@@ -28,7 +28,7 @@
     **D-1** (the device decides, by rule) and **D-2** (the model writes the line and only the line),
     to a mode whose every decision is already the device's;
   - [ADR 0046](0046-ai-analysis-on-the-riders-instance-as-a-tool-calling-agent.md) **D-14**, invariant
-    (d) as narrowed for the analysis endpoint, to one new block of counts sent with a ride's summary;
+    (d) as narrowed for the analysis endpoint, to one new block of counts sent in the write-up job's input;
   - [ADR 0101](0101-the-ai-group-ride.md) **D-5** (cues, the announcer, the rate limits and what the
     debrief may say), which this ADR keeps whole and builds beside, and **D-7** row 4
 - **Is stricter than**: [ADR 0077](0077-the-ai-pacers-line-may-name-a-cadence-or-power-target.md)
@@ -75,7 +75,8 @@ optional additions for a rider who has an instance with a local model and has ag
   may (Q4).
 - **A model-written line brings ADR 0101 D-7 row 4 closer**: the pending *virtual coach*
   application. No spoken voice is added (owner ruling 2 of 2026-11-26).
-- **The write-up facts are a new thing sent.** The write-up's tools read synced `ride-summary` items
+- **The write-up facts are a new thing sent.** The write-up of the asked-about ride reads the job's
+  input; its tools read synced `ride-summary` items of *other* rides only
   (`apps/instance/src/analysis/tools/reads.ts`), and `GroupRideFact` *"stays on this device: no
   sync rule sends it"* (`packages/store/src/records.ts`). So invariant (d), as ADR 0046 D-14
   narrows it, applies: counts and durations, and no location.
@@ -132,7 +133,8 @@ The device decides everything about the line except its words (ADR 0083 D-1, D-2
 
 1. **At most one ask per rotation** (Q3). A rotation, here, is the rider's own cycle: from one time
    the rider is back in the line after a pull to the next. So the first line can come only after the
-   rider's first pull, and a rider who sits in is asked nothing (Q9).
+   rider's first pull, and a rider who sits in is asked nothing (Q9). **A ride with 3 bots never
+   asks** (D-2.2's last condition, and the costs below); 4 bots gives one window per rotation.
 2. **Only while it is quiet.** The device asks only when all of these hold at the decision window:
    - the rider's role is **`in-line`** and the line's phase is **`steady`**;
    - **no event cue** of ADR 0101 D-5.2's first table was selected in the last **10 s** (so the
@@ -254,8 +256,17 @@ and one per listed word, and the prompt's worked examples accepted.
 
 ### D-6 — The counts sent for the write-up
 
-1. **An optional `groupRide` block in the ride's summary** (#3439), holding exactly these fields
-   (Q5), each a non-negative whole number:
+0. **The carrier is the write-up job's input, not the synced ride summary.** The write-up of a ride
+   reads the job input the device builds (`ToolContext.input`, from `instance-job.ts`
+   `analysisJobRequest`). The read tools leave the asked-about ride out of `recent_rides` and the
+   history index (`tools/reads.ts`, `tools.ts` `rideId`), so a block in the synced `ride-summary`
+   item would reach only **later** rides' write-ups, never the ride it describes. The block goes in
+   the job input, so the write-up of the group ride itself can mention the pulls taken. **The synced
+   `ride-summary` item carries no group-ride field**, and a later ride's write-up does not see an
+   earlier ride's counts (*the author's choice*, Q5). Putting the block in both is a follow-up the
+   owner may ask for.
+1. **An optional `groupRide` block in the write-up job's input** (#3439), holding exactly these
+   fields (Q5), each a non-negative whole number:
 
    | Field | What it is | Kind |
    |---|---|---|
@@ -278,17 +289,23 @@ and one per listed word, and the prompt's worked examples accepted.
 4. **A ride with no group ride has no block**, and its summary is byte-identical to today's. **A
    ride whose log was cut short (`logCut`) has no block either**: its counts would be too low and
    could not say so.
-5. **Sent only under the sync the summary already has.** A rider who does not sync sends nothing.
+5. **Sent only when the rider asks their own instance for a write-up**, under the consent that
+   job already has (ADR 0046). A rider who does not ask for one sends nothing; sync is not involved.
+   The block is added to the sent-fields gate (`sent-fields.test.ts`, `INSTANCE_SENDS`) with the six
+   field names, so the disclosure the rider reads names it and a seventh field fails a test. **A
+   hosted job (#1796) does not carry it**: the block is for the rider's own instance only, until a
+   later ADR says otherwise.
 6. **Read field by field on the instance** (#3440): an unknown field, a negative or non-integer
-   value, or `frontS` or `draftS` above `withGroupS` drops the **block** whole, never the summary,
+   value, or `frontS` or `draftS` above `withGroupS` drops the **block** whole, never the job,
    and the write-up then has no group ride, never zeros. An instance from before #3440 must not
-   drop a summary for carrying the block; #3439 says how it reads one.
+   refuse a job for carrying the block; #3439 says how it reads one.
 7. **How the write-up may word them**: ADR 0101 D-5.8's rules for the debrief, unchanged. Counts
    and durations only; no judgement of the rider's body (ADR 0030), no medical wording, no praise
    for effort and no urging to push harder next time, and no load-metric trademark. The write-up's
    existing screen (ADR 0046 D-11) still reads every word before it renders.
 8. **Invariant (d), as ADR 0046 D-14 narrows it**, holds: six numbers, no location, no picture, to
-   the rider's own instance under the consent it already has, read only by the read-only tools.
+   the rider's own instance in the job input under the consent it already has, read only by the
+   read-only tools.
 
 ### D-7 — The trainer, and the patent note
 
@@ -338,9 +355,9 @@ and one per listed word, and the prompt's worked examples accepted.
 |---|---|---|---|
 | **Q1** | Build Phase 6 at all? | **Yes, after Phase 2**, as an option off by default behind the AI pacer's existing consent | D-1 |
 | **Q2** | The same consent as the AI pacer? | **Yes**: the same consent and the same instance setting, with one sentence added that names the group ride (D-1.2's draft) | D-1.2 |
-| **Q3** | How often a line? | **At most one per rotation**, only while the rider is `in-line` and at least 10 s from any time-critical event (`pull-off`, `last-wheel`), with no `next-up` or `your-pull` due while it is out. An answer later than the pacer's late limit (5 s) is dropped | D-2.1 to D-2.3 |
+| **Q3** | How often a line? | **At most one per rotation**, only while the rider is `in-line` and at least 10 s from any time-critical event (`pull-off`, `last-wheel`), with no `next-up` or `your-pull` due while it is out. An answer later than the pacer's late limit (5 s) is dropped. **With 3 bots, the minimum ADR 0101 Q3 accepted, no line is ever asked** | D-2.1 to D-2.3 |
 | **Q4** | Heart rate in the line's prompt? | **No.** The group-ride state sent is roles, counts, durations and the group's speed only | D-4.1, D-4.2 |
-| **Q5** | Which write-up facts? | **Pulls taken, time on the front, time in the draft, time with the group, gaps closed, and the stated average beside the average ridden**, the stated average sent as a duration | D-6.1 |
+| **Q5** | Which write-up facts? | **Pulls taken, time on the front, time in the draft, time with the group, gaps closed, and the stated average beside the average ridden**, the stated average sent as a duration, **in the write-up job's input** (the ride's own write-up cannot read its synced summary) | D-6.0, D-6.1 |
 | **Q6** | May the line give a rotation instruction (*"pull off"*, *"ease"*, *"close the gap"*)? | **No.** The cues own the rotation, and a model does not know the next second | D-3.5 |
 | **Q7** | Is a capital letter inside a sentence refused, so no place or name can be shown, at the cost of *I*? | **Yes**: the cues are held to the same rule, and *we* and *you* read well | D-3.6 |
 | **Q8** | Does the patent-risk acceptance of 2026-11-16 (the AI pacer) and of 2026-11-26 (ruling 4) extend to a model-written line in the group ride? | **Yes**, on the same footing as the pacer's line, with trainer safety held and no synthesised voice. Not a freedom-to-operate opinion | D-7.2 |
@@ -369,9 +386,14 @@ and one per listed word, and the prompt's worked examples accepted.
   cost.
 - **It holds the instance's model slot for the whole ride**, so a group ride with the line on keeps
   another rider's AI race or pacer ride off that instance, and write-ups wait.
-- **A new block leaves the device** with every synced ride that was a group ride: six numbers, no
-  location. A rider who syncs and does not want it sent has no switch for it but not syncing; #3439
-  says whether one is needed.
+- **A new block leaves the device** with every write-up job for a group ride: six numbers, no
+  location. A rider who asks for a write-up and does not want it sent has no switch for it but not
+  asking; #3439 says whether one is needed. **Later rides' write-ups do not see it** (D-6.0).
+- **Few lines in a small group.** A line needs the rider `in-line` with no `second-wheel` change
+  next. In a 4-rider line (3 bots) only one seat is `in-line`, and the latched member is appended to
+  the order, so the next change always makes the rider `second-wheel`: **a ride with 3 bots, the
+  minimum ADR 0101 Q3 accepted, never shows a line.** 4 bots gives one window per rotation and 5
+  gives two.
 - **Row 4 is nearer** than ADR 0101 left it, on no reading of the claims (D-7.2).
 - **Not measured**: the prompt's token cost, its latency on the owner's PC, and how many lines the
   screen refuses. #3437 owes the last two before the tablet ride.
@@ -382,8 +404,8 @@ and one per listed word, and the prompt's worked examples accepted.
 |---|---|
 | #3437 | D-3 (the screen, in `packages/domain`, with the effort-up list moved there), D-4 (the state, no heart rate, the request shape), D-5 (the route, sealed-only, the slot, the consent code, cross-athlete, the harness) |
 | #3438 | D-1 (the switch, no instance loses only the line, `no-network.test.ts` unmodified), D-2 (when it asks and shows, its own place, rank 5i, no sound, never kept), D-7.1 (the gate's new case) |
-| #3439 | D-6.1 to D-6.5 (exactly the six fields, from the debrief's function, no block on a cut log or a solo ride) |
-| #3440 | D-6.6 to D-6.8 (read field by field, dropped whole, the debrief's wording rules) |
+| #3439 | D-6.0 to D-6.5 (the job input is the carrier and the summary is untouched; exactly the six fields, from the debrief's function, no block on a cut log or a solo ride; `sent-fields.test.ts` and `INSTANCE_SENDS`; no hosted job) |
+| #3440 | D-6.6 to D-6.8 (the job's block read field by field, dropped whole, the debrief's wording rules) |
 
 ### Not decided here
 
