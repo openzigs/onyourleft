@@ -20,7 +20,8 @@
  *   {@link GROUP_RIDE_MOST_BOTS} bots, {@link GROUP_RIDE_DEFAULT_BOTS} unless
  *   chosen (D-3.4).
  * - **The kind of ride** (#3420): `no-drop`, the default (the owner's ruling
- *   3 of 2026-11-26), or `drop` (`@onyourleft/domain` §`GROUP_RIDE_KINDS`).
+ *   3 of 2026-11-26), `drop`, or `soft-drop` (#3421) (`@onyourleft/domain`
+ *   §`GROUP_RIDE_KINDS`).
  *   A choice without one is `no-drop`.
  *
  * ## Remembered on the device

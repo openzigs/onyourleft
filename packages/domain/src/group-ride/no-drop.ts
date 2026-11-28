@@ -156,6 +156,20 @@
  * The rider's physics is no more tethered here than anywhere: being dropped
  * changes the bots' order and nothing the rider rides.
  *
+ * **A soft drop (#3421)** hands `drop` in for the windows the front is on a
+ * climb and not for the others, so a rider dropped on a climb is still
+ * dropped over its crest, under the no-drop rules. There:
+ *
+ * - a dropped rider is behind, as one off the back is: the line waits for
+ *   them, or regroups for them over the crest, and a sweep goes back;
+ * - inside the reach while the line regroups, they are back on the end of
+ *   the order (`gapped`, until they are on the wheel), and the regroup ends
+ *   as it does for any rider, once they have been inside the reach for
+ *   {@link NO_DROP_SETTLE_MS};
+ * - a dropped rider is measured from the line without the sweep;
+ * - the top of a climb is only seen on a no-drop window, so a crest read in
+ *   the last window of the climb still begins the regroup in the next.
+ *
  * ## What it never does
  *
  * It returns nothing for the rider but a standing: no speed, no power, no
@@ -477,7 +491,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       const upTheRoad = ahead.filter((id) => at(id).distanceM >= rider.distanceM);
       const tail =
         state.standing === 'dropped'
-          ? lineTail(ahead)
+          ? lineTail(ahead.filter((id) => id !== state.sweep))
           : drop
             ? (upTheRoad[upTheRoad.length - 1] ?? last)
             : sweeper !== null && state.sweep === sweeper
@@ -509,7 +523,9 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   if (state.standing === 'dropped') {
     // A bot aside and up the road from them latches on first: the rider joins behind it.
     const latchingAhead = aside !== null && at(aside).distanceM > rider.distanceM;
-    if (standing === 'with' && !latchingAhead) order = [...order, riderId];
+    // Inside the reach while the line regroups for them (#3421), they are back on too.
+    const regrouped = state.hold === 'regrouping' && !drop && standing === 'gapped';
+    if ((standing === 'with' || regrouped) && !latchingAhead) order = [...order, riderId];
     else standing = 'dropped';
   } else if (drop && standing === 'off-the-back') {
     warningEndsAtMs = state.warningEndsAtMs ?? view.atMs + GROUP_DROP_WARNING_MS;
@@ -526,8 +542,9 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
 
   // Whether the line holds for the rider: never on a drop ride.
   const overTheTop = pacerTerrainAt(view.course, frontM) === 'over-the-top';
+  const beyond = standing === 'off-the-back' || standing === 'dropped';
   const waits =
-    standing === 'off-the-back' ||
+    beyond ||
     (state.hold === 'waiting' && standing === 'gapped') ||
     (view.riderStopped && standing !== 'off-the-front');
   let hold: NoDropHold | null;
@@ -535,7 +552,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   if (drop) {
     hold = null;
   } else if (state.hold === 'regrouping') {
-    insideSinceMs = standing === 'off-the-back' ? null : (state.insideSinceMs ?? view.atMs);
+    insideSinceMs = beyond ? null : (state.insideSinceMs ?? view.atMs);
     if (insideSinceMs !== null && view.atMs - insideSinceMs >= NO_DROP_SETTLE_MS) {
       hold = waits ? 'waiting' : null;
       insideSinceMs = null;
@@ -544,7 +561,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     }
   } else if (overTheTop && !state.overTheTop && behind) {
     hold = 'regrouping';
-    insideSinceMs = standing === 'off-the-back' ? null : view.atMs;
+    insideSinceMs = beyond ? null : view.atMs;
   } else {
     hold = waits ? 'waiting' : null;
   }
@@ -629,7 +646,9 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       shortGapM,
       longGapM,
       insideSinceMs,
-      overTheTop,
+      // Seen only on a window with the no-drop rules, so a soft drop's regroup
+      // begins on the first of them over the crest (#3421).
+      overTheTop: drop ? false : overTheTop,
       warningEndsAtMs,
     },
     rotation: line,

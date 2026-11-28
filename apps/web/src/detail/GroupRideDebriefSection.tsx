@@ -117,7 +117,8 @@ export function GroupRideDebriefSection({
             <Reading value={String(debrief.gapsClosed)} />
           </dd>
         </div>
-        {debrief.kind === 'drop' ? (
+        {/* A drop ride and a soft drop (#3421) can drop the rider; a no-drop ride cannot. */}
+        {debrief.kind !== 'no-drop' ? (
           <div>
             <dt>{WORDS.drops}</dt>
             <dd>

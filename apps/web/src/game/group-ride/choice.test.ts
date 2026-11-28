@@ -84,7 +84,7 @@ describe('the setup kept on the device', () => {
     // No kind: a value kept before #3420.
     expect(read(kept)).toStrictEqual({ ...kept, kind: 'no-drop' });
     // An unknown kind.
-    expect(read({ ...kept, kind: 'soft-drop' })).toStrictEqual({ ...kept, kind: 'no-drop' });
+    expect(read({ ...kept, kind: 'hard-drop' })).toStrictEqual({ ...kept, kind: 'no-drop' });
     expect(read({ ...kept, kind: 'Drop' }).kind).toBe('no-drop');
     // A kind that is not a string.
     for (const kind of [1, true, null, ['drop'], { kind: 'drop' }]) {
@@ -95,6 +95,8 @@ describe('the setup kept on the device', () => {
     }
     // And the one that reads.
     expect(read({ ...kept, kind: 'drop' })).toStrictEqual({ ...kept, kind: 'drop' });
+    // #3421: a soft drop is one of the list.
+    expect(read({ ...kept, kind: 'soft-drop' })).toStrictEqual({ ...kept, kind: 'soft-drop' });
   });
 
   it('keeps each part that reads beside one that does not', () => {

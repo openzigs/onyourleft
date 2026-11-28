@@ -867,6 +867,185 @@ describe('a drop ride, the rider dropped and re-joining, reaches no trainer writ
   });
 });
 
+/** Where the soft drop's climb starts and ends (#3421): 400 m at 6 %, after a flat start. */
+const SOFT_CLIMB_FROM = 400;
+const SOFT_CLIMB_TO = SOFT_CLIMB_FROM + 400;
+/** The power the soft drop's rider eases to on the climb, watts: dropped, and still moving. */
+const SOFT_EASED_WATTS = 100;
+/** The most frames the soft drop is given: a stage that never ends throws, naming it. */
+const SOFT_FRAMES_MOST = 600;
+
+/** Where the line's front is, metres: its furthest bot, from the newest step. */
+function lineFrontAt(session: GroupRideSession | undefined): number {
+  return Math.max(...Object.values(session?.state.bots ?? {}).map((bot) => bot.distanceM));
+}
+
+/** The soft drop's road: flat, a climb, and flat over its top. */
+const SOFT_ROUTE: RidableRoute = {
+  id: 'route-soft-climb',
+  name: 'Flat with a climb',
+  profile: northRoute(
+    SOFT_CLIMB_TO + 1_000,
+    (along) => 0.06 * (Math.min(Math.max(along, SOFT_CLIMB_FROM), SOFT_CLIMB_TO) - SOFT_CLIMB_FROM),
+  ),
+  attempts: 0,
+};
+
+/** What the soft drop did, beside what it wrote (#3421). */
+interface SoftRun extends DropRun {
+  /** Every phase the line was in while the rider was on the climb. */
+  readonly climbingPhases: ReadonlySet<string>;
+}
+
+/**
+ * A soft drop on a climb (#3421), or, handed one, **the same power on the same
+ * frames at the same draft factors with no group**. The rider holds the wheel
+ * to the climb, eases on it until the group drops them and its front is over
+ * the top, then holds the wheel again: the line regroups for them, and they
+ * are back in it.
+ */
+async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
+  seen.given = [];
+  seen.replay = replayOf?.given;
+  seen.replayed = 0;
+  seen.session = undefined;
+  seen.cued = [];
+  powerNow = 150;
+  const seeded = vi
+    .spyOn(globalThis.crypto, 'getRandomValues')
+    .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
+      (array as unknown as Uint32Array)[0] = 7;
+      return array;
+    });
+  const written: Write[] = [];
+  mounted = await mount(
+    <GameView
+      port={{ ...port, listRoutes: () => Promise.resolve([SOFT_ROUTE]) }}
+      renderer={() => Promise.resolve(renderer)}
+      trainer={writingTrainer(written)}
+      now={() => nowMs}
+    />,
+  );
+  await settle();
+  if (replayOf === undefined) {
+    await clickThrough(
+      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+        (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
+      ),
+    );
+    const kind = queryAll<HTMLLabelElement>(mounted.container, 'label').find(
+      (label) => label.textContent === 'Kind of group ride',
+    );
+    await chooseOption(
+      document.getElementById(kind?.htmlFor ?? '') as HTMLSelectElement,
+      'soft-drop',
+    );
+    await settle();
+  }
+  await clickThrough(
+    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      (button.textContent ?? '').startsWith('Ride '),
+    ),
+  );
+  const powers: number[] = [];
+  const roles: string[] = [];
+  const phases = new Set<string>();
+  const climbingPhases = new Set<string>();
+  const line = (): GroupRideSession | undefined => seen.session;
+  let stage: 'to-the-climb' | 'eased' | 'back' | 'after' = 'to-the-climb';
+  let since = 0;
+  for (let frame = 0; ; frame += 1) {
+    if (replayOf === undefined) {
+      const role = line()?.role;
+      if (stage === 'to-the-climb' && seen.odometer() >= SOFT_CLIMB_FROM + 20) {
+        [stage, since] = ['eased', 0];
+      }
+      if (stage === 'eased' && role === 'dropped' && lineFrontAt(line()) > SOFT_CLIMB_TO + 20) {
+        [stage, since] = ['back', 0];
+      }
+      if (stage === 'back' && role !== undefined && role !== 'dropped' && role !== 'gapped') {
+        [stage, since] = ['after', 0];
+      }
+      if (stage === 'after' && since >= DROP_ON_THE_WHEEL) break;
+      if (frame >= SOFT_FRAMES_MOST) {
+        throw new Error(`the soft drop stuck ${stage}: ${role ?? 'none'}, ${roles.join(' ')}`);
+      }
+      powerNow = stage === 'eased' ? SOFT_EASED_WATTS : holdingWatts();
+      since += 1;
+    } else {
+      if (frame >= replayOf.powers.length) break;
+      powerNow = replayOf.powers[frame] as number;
+    }
+    powers.push(powerNow);
+    await oneFrame(frame, DROP_FRAME_MS);
+    const now = line();
+    if (now !== undefined) {
+      if (roles.at(-1) !== now.role) roles.push(now.role);
+      phases.add(now.phase);
+      const odometer = seen.odometer();
+      if (odometer >= SOFT_CLIMB_FROM && odometer < SOFT_CLIMB_TO) climbingPhases.add(now.phase);
+    }
+  }
+  await settle();
+  const distance = seen.odometer();
+  const given = [...seen.given];
+  const cued = [...seen.cued];
+  mounted.unmount();
+  mounted = undefined;
+  await settle();
+  seeded.mockRestore();
+  return { written: [...written], given, distance, powers, roles, phases, cued, climbingPhases };
+}
+
+/** The soft drop and its groupless twin, each ridden once. @see ridden */
+const softRuns = new Map<string, Promise<SoftRun>>();
+function softRide(name: 'soft' | 'twin'): Promise<SoftRun> {
+  let run = softRuns.get(name);
+  if (run === undefined) {
+    run = name === 'soft' ? rideSoft() : softRide('soft').then(rideSoft);
+    softRuns.set(name, run);
+    run.catch(() => softRuns.delete(name));
+  }
+  return run;
+}
+
+describe('a soft drop on a climb, the rider dropped and regrouped for, reaches no trainer write — #3421', () => {
+  it('drops the rider on the climb with no wait there, regroups over its top, and has them back in the line', async () => {
+    const soft = await softRide('soft');
+    expect(soft.roles).toContain('dropped');
+    expect([...soft.climbingPhases]).not.toContain('waiting');
+    expect([...soft.phases]).toContain('regrouping');
+    const dropped = soft.roles.indexOf('dropped');
+    expect(soft.roles.slice(dropped + 1).some((role) => role === 'last-wheel')).toBe(true);
+    const from = soft.cued.indexOf('drop-warning');
+    expect(from).toBeGreaterThan(-1);
+    expect(soft.cued.slice(from)).toStrictEqual(
+      expect.arrayContaining(['drop-warning', 'dropped', 'regroup']),
+    );
+    // The trainer was sent the climb.
+    expect(Math.max(...grades(soft))).toBeGreaterThan(5);
+    expect(Math.min(...soft.given)).toBeLessThan(0.7);
+  });
+
+  it('sends the same writes, write for write, as the same power at the same draft factors with no group', async () => {
+    const soft = await softRide('soft');
+    const twin = await softRide('twin');
+    expect(twin.roles).toStrictEqual([]);
+    expect(twin.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(soft.given.length);
+    expect(twin.powers).toStrictEqual(soft.powers);
+    expect(twin.distance).toBe(soft.distance);
+    expect(twin.written.length).toBe(soft.written.length);
+    soft.written.forEach((write, index) => {
+      expect(twin.written[index], `write ${String(index)}`).toStrictEqual(write);
+    });
+    expect(soft.written.at(-1)).toStrictEqual({ kind: 'release' });
+    expect(soft.written.filter((write) => write.kind === 'release')).toHaveLength(
+      twin.written.filter((write) => write.kind === 'release').length,
+    );
+  });
+});
+
 /** Where the worst case's rise starts, metres: 500 m at 2.5 %, short of a climb, for the rider to stop on. */
 const RISE_FROM = 2_200;
 const RISE_TO = RISE_FROM + 500;

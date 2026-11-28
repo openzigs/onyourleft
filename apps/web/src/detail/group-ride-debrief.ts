@@ -32,8 +32,8 @@
  * - **Gaps opened and closed**: each time the rider went from the line to
  *   gapped or off the back, and each time they came back to it, from a gap
  *   or from being dropped.
- * - **Times dropped** (#3420): on a drop ride, each time the rider's role
- *   became `dropped`. A fact with no kind was ridden `no-drop`, so a ride
+ * - **Times dropped** (#3420): on a drop ride or a soft drop (#3421), each
+ *   time the rider's role became `dropped`. A fact with no kind was ridden `no-drop`, so a ride
  *   kept before #3420 reads as it did and has no such line.
  * - **The target average beside the average ridden** (ADR 0101 D-2.6, Q1):
  *   the average the rider chose, and the ride's distance over its moving

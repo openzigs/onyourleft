@@ -794,4 +794,21 @@ describe('a drop ride’s cues — #3420', () => {
     const { said } = cuesOver(windows);
     for (const kind of CUE_DROP_KINDS) expect(kinds(said)).not.toContain(kind);
   });
+
+  it('tells a dropped rider that a soft drop’s line regroups for them over the crest (#3421)', () => {
+    // Dropped from 130 s; the line regroups from 140 s.
+    const dropped = roleFrom('dropped', 130_000, 200_000);
+    const step = (window: LineWindow): RotationStep => {
+      const ridden = dropped(window);
+      return window.atMs >= 140_000
+        ? { ...ridden, state: { ...ridden.state, phase: 'regrouping' } }
+        : ridden;
+    };
+    const { said } = cuesOver(windows, { step });
+    expect(
+      said
+        .filter((each) => each.atMs >= 130_000 && each.atMs < 200_000 && each.cue !== null)
+        .map((each) => each.cue?.kind),
+    ).toEqual(['dropped', 'regroup']);
+  });
 });

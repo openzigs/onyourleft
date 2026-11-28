@@ -114,6 +114,13 @@
  * {@link GroupRideTick.warningEndsAtMs} is the warning's countdown, for the
  * cue selector and the HUD.
  *
+ * ## A soft drop (#3421)
+ *
+ * {@link GroupRoad.kind} `soft-drop`: the drop rules for the windows the
+ * front is on a climb, from its start to its crest (`lineClimbAheadM` is 0),
+ * and the no-drop rules for every other, so on the flat it is a no-drop ride
+ * tick for tick. Its ticks are booked as a no-drop ride's.
+ *
  * ## Room-portable, seeded, and nothing reaches a trainer
  *
  * Only `+ − × ÷`, comparisons, `Math.min` and `Math.max` (ADR 0067 D-5.2); no
@@ -376,8 +383,11 @@ export function stepGroupRide(
   // No-drop decides first, on the same windows: the rider's seat, the sweep,
   // and whether the line holds for the rider and how fast. On a drop ride it
   // decides the rider's standing only: the warning, and dropped (#3420).
-  const drop = (road.kind ?? GROUP_RIDE_DEFAULT_KIND) === 'drop';
-  const rules = road.noDrop !== false && !drop;
+  const kind = road.kind ?? GROUP_RIDE_DEFAULT_KIND;
+  // A soft drop rides the drop rules from a climb's start to its crest (#3421).
+  const climbAheadM = lineClimbAheadM(course, frontM);
+  const drop = kind === 'drop' || (kind === 'soft-drop' && climbAheadM === 0);
+  const rules = road.noDrop !== false && kind !== 'drop';
   let noDrop = state.noDrop;
   let lineBefore = state.rotation;
   if (road.noDrop !== false) {
@@ -422,7 +432,7 @@ export function stepGroupRide(
     groupSpeedMps,
     members,
     energy,
-    climbAheadM: lineClimbAheadM(course, frontM),
+    climbAheadM,
     bendRadiusM: input.bendRadiusM ?? null,
     riderSignal: input.riderSignal ?? false,
     riderSittingIn: input.riderSittingIn ?? false,

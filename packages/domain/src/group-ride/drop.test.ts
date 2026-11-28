@@ -116,14 +116,15 @@ const BEYOND = NO_DROP_REACH_METRES + 10;
 
 describe('the kinds of ride', () => {
   it('is a closed list, no-drop first and the default', () => {
-    expect(GROUP_RIDE_KINDS).toEqual(['no-drop', 'drop']);
+    expect(GROUP_RIDE_KINDS).toEqual(['no-drop', 'drop', 'soft-drop']);
     expect(GROUP_RIDE_DEFAULT_KIND).toBe('no-drop');
   });
 
   it('reads a kind from the list and nothing else', () => {
     expect(isGroupRideKind('drop')).toBe(true);
     expect(isGroupRideKind('no-drop')).toBe(true);
-    for (const odd of ['Drop', 'soft-drop', '', 1, null, undefined, {}, ['drop']]) {
+    expect(isGroupRideKind('soft-drop')).toBe(true);
+    for (const odd of ['Drop', 'soft drop', '', 1, null, undefined, {}, ['drop']]) {
       expect(isGroupRideKind(odd)).toBe(false);
     }
   });
@@ -452,5 +453,133 @@ describe('the role through stepGroupRide — #3420', () => {
     expect(ticks.some(({ step }) => step.rotation.state.phase === 'waiting')).toBe(true);
     expect(ticks.every(({ step }) => step.rotation.roles['you'] !== 'dropped')).toBe(true);
     expect(ticks.every(({ step }) => step.warningEndsAtMs === null)).toBe(true);
+  });
+});
+
+describe('a soft drop — #3421', () => {
+  /** The rule's state with the rider dropped, a window after the countdown ended. */
+  function droppedState(): { readonly state: NoDropState; readonly line: RotationState } {
+    let state = startNoDrop(0);
+    let line = lineOf();
+    for (let atMs = 0; atMs <= GROUP_DROP_WARNING_MS; atMs += ROTATION_WINDOW_MS) {
+      const step = windowAt(state, line, atMs, BEYOND);
+      state = step.state;
+      line = step.rotation;
+    }
+    expect(state.standing).toBe('dropped');
+    return { state, line };
+  }
+  const NEXT = GROUP_DROP_WARNING_MS + ROTATION_WINDOW_MS;
+
+  it('waits, and sends a sweep, for a rider still dropped on a window with the no-drop rules', () => {
+    const { state, line } = droppedState();
+    const step = windowAt(state, line, NEXT, BEYOND, {});
+    expect(step.state.standing).toBe('dropped');
+    expect(step.state.hold).toBe('waiting');
+    expect(step.state.sweep).toBe('b3');
+    expect(step.rotation.phase).toBe('waiting');
+    // On a window with the drop rules, as on the climb, nobody waits.
+    const climbing = windowAt(state, line, NEXT, BEYOND);
+    expect(climbing.state.hold).toBeNull();
+  });
+
+  it('puts a dropped rider back on the end of the order inside the reach while the line regroups', () => {
+    const { state, line } = droppedState();
+    const regrouping = { ...state, hold: 'regrouping' as const };
+    const held = { ...line, phase: 'regrouping' as const };
+    const inside = NO_DROP_REACH_METRES - 5;
+    const step = windowAt(regrouping, held, NEXT, inside, {});
+    expect(step.state.standing).toBe('gapped');
+    expect(step.rotation.order).toEqual(['b1', 'b2', 'b3', 'you']);
+    // And the regroup runs on, its settle counted from now.
+    expect(step.state.hold).toBe('regrouping');
+    expect(step.state.insideSinceMs).toBe(NEXT);
+    // Beyond the reach, still dropped, the settle not begun.
+    const beyond = windowAt(regrouping, held, NEXT, BEYOND, {});
+    expect(beyond.state.standing).toBe('dropped');
+    expect(beyond.state.insideSinceMs).toBeNull();
+    // Not while the line has no regroup: then the wheel band, as on a drop ride.
+    const waiting = windowAt({ ...state, hold: 'waiting' }, line, NEXT, inside, {});
+    expect(waiting.state.standing).toBe('dropped');
+  });
+
+  it('measures a dropped rider from the line, not from the sweep come back to them', () => {
+    const { state, line } = droppedState();
+    const swept = { ...state, sweep: 'b3' };
+    const members = membersAt(NEXT, 0);
+    // The rider 27 m behind b2, off its wheel; the sweep b3 come back to 2 m ahead of them.
+    const riderM = (members.b2 as MemberView).distanceM - 27;
+    const you = { ...(members.you as MemberView), distanceM: riderM };
+    const step = stepNoDrop(swept, {
+      atMs: NEXT,
+      rotation: line,
+      members: { ...members, you, b3: { ...you, distanceM: riderM + 2 } },
+      groupSpeedMps: PLAN_MPS,
+      course: FLAT,
+      riderStopped: false,
+    });
+    // On the sweep's wheel, but not on the line's: still dropped.
+    expect(step.state.standing).toBe('dropped');
+    expect(step.state.behindM).toBeCloseTo(27, 9);
+    expect(step.rotation.order).toEqual(['b1', 'b2', 'b3']);
+  });
+
+  it('sees the top of a climb only on a window with the no-drop rules, and regroups on the first of them', () => {
+    // A climb from 100 m to 490 m: at 500 m the front is just over its top.
+    const crest = courseOf([
+      [100, 0],
+      [390, 6],
+      [2_000, 0],
+    ]);
+    const { state, line } = droppedState();
+    const view = {
+      atMs: NEXT,
+      rotation: line,
+      members: membersAt(0, BEYOND),
+      groupSpeedMps: PLAN_MPS,
+      course: crest,
+      riderStopped: false,
+    };
+    // Read on the climb's last window with the drop rules: not seen, so not used up.
+    const last = stepNoDrop({ ...state, overTheTop: false }, { ...view, drop: true });
+    expect(last.state.overTheTop).toBe(false);
+    expect(last.state.hold).toBeNull();
+    // The next window, with the no-drop rules: over the top, and the line regroups.
+    const over = stepNoDrop(last.state, { ...view, atMs: NEXT + ROTATION_WINDOW_MS });
+    expect(over.state.overTheTop).toBe(true);
+    expect(over.state.hold).toBe('regrouping');
+  });
+
+  it('rides the drop rules only with the front on a climb, through stepGroupRide', () => {
+    /** The first tick of a soft drop with the rider beyond the reach of the line, on `course`. */
+    const first = (course: GroupRoad['course']) => {
+      const road: GroupRoad = { course, plan: PLAN, physics: standIn(), kind: 'soft-drop' };
+      const state = startGroupRide({
+        line: MEMBERS,
+        seed: 3,
+        atMs: 0,
+        rider: { distanceM: 100, speedMps: PLAN_MPS },
+      });
+      const lastBot = Math.min(...['b1', 'b2', 'b3'].map((id) => state.bots[id]?.distanceM ?? 0));
+      return stepGroupRide(
+        state,
+        { elapsedSeconds: 0.25, rider: { distanceM: lastBot - BEYOND, speedMps: PLAN_MPS } },
+        road,
+      );
+    };
+    // On a climb: warned, and nobody waits.
+    const climbing = first(
+      courseOf([
+        [1_000, 6],
+        [2_000, 0],
+      ]),
+    );
+    expect(climbing.line.climbAheadM).toBe(0);
+    expect(climbing.warningEndsAtMs).toBe(GROUP_DROP_WARNING_MS);
+    expect(climbing.rotation.state.phase).not.toBe('waiting');
+    // On the flat: no warning, and the line waits, as a no-drop line does.
+    const flat = first(FLAT);
+    expect(flat.warningEndsAtMs).toBeNull();
+    expect(flat.rotation.state.phase).toBe('waiting');
   });
 });
