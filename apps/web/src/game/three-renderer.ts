@@ -7888,9 +7888,6 @@ export function roadsideGeometryOf(scene: Object3D): RoadsideGeometry | undefine
  * `field-life-shapes.ts` §`FIELD_LIFE_NODES` names, its triangles not
  * indexed, with its colour a corner as linear RGB, by its name; or `undefined`
  * where any one is missing or has no colour.
- *
- * @test-facing read by `field-life-belt.test.ts` off a scene made from the
- * committed file's own nodes
  */
 export function fieldLifeShapesOf(scene: Object3D): FieldLifeShapes | undefined {
   const meshes = new Map<string, Mesh>();

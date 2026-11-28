@@ -73,16 +73,28 @@ export const FIELD_LIFE_ANIMAL_POSES: readonly Exclude<FieldLifePose, 'lying'>[]
 /** The levels of detail, near first. */
 export const FIELD_LIFE_LEVELS: readonly FieldLifeLevel[] = ['near', 'far'];
 
-/** A round bale's diameter and its width along its axis, metres: 1.5 m across, 1.2 m wide. */
+/**
+ * A round bale's diameter and its width along its axis, metres: 1.5 m across, 1.2 m wide.
+ *
+ * @unwired the asset pipeline's (`tools/realistic/sources.ts`), which makes the bale to it; the view draws the made shape
+ */
 export const BALE_SIZE = { diameter: 1.5, width: 1.2 } as const;
 
-/** How long each animal is drawn, nose to rump, metres. */
+/**
+ * How long each animal is drawn, nose to rump, metres.
+ *
+ * @unwired the asset pipeline's (`tools/realistic/sources.ts`), which scales the pack's models to it; the view draws the made shapes
+ */
 export const FIELD_LIFE_LENGTH_METRES: Readonly<Record<'cow' | 'sheep', number>> = {
   cow: 2.4,
   sheep: 1.3,
 };
 
-/** The most triangles each shape is cut to: inside `animal` (600), `animal-far` (60) and `bale` (60). */
+/**
+ * The most triangles each shape is cut to: inside `animal` (600), `animal-far` (60) and `bale` (60).
+ *
+ * @unwired the asset pipeline's (`tools/realistic/sources.ts`), which cuts the pack's models to it; `realistic-budget.test.ts` holds the made file
+ */
 export const FIELD_LIFE_SHAPE_TRIANGLES = { near: 560, far: 56, bale: 60 } as const;
 
 /** The node a shape is named by in the GLB: `cow-holstein-grazing-near`, and `bale`. */
