@@ -117,6 +117,29 @@ const BAD: readonly unknown[] = [
     ...FACT,
     presses: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({ at: 1, press: 'pull-off' })),
   },
+  // #3383: the corrections, which the debrief counts.
+  { ...FACT, corrections: 'a correction' },
+  { ...FACT, corrections: [null] },
+  { ...FACT, corrections: [{ at: 20, kind: 'go-harder', quiet: false }] },
+  { ...FACT, corrections: [{ at: -1, kind: 'close-gap', quiet: false }] },
+  { ...FACT, corrections: [{ at: '20', kind: 'close-gap', quiet: false }] },
+  { ...FACT, corrections: [{ at: 20, kind: 'close-gap' }] },
+  { ...FACT, corrections: [{ at: 20, kind: 'close-gap', quiet: 'yes' }] },
+  {
+    ...FACT,
+    corrections: [
+      { at: 40, kind: 'close-gap', quiet: false },
+      { at: 20, kind: 'surging', quiet: false },
+    ],
+  },
+  {
+    ...FACT,
+    corrections: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({
+      at: 1,
+      kind: 'close-gap',
+      quiet: true,
+    })),
+  },
 ];
 
 /** What is wrong with `bad`, short enough to read in a failure. */
@@ -231,6 +254,58 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
   });
 
+  it('keeps each correction and quiet mark in order, and none as none — #3383', async () => {
+    const open = await opened();
+    const corrected: GroupRideFact = {
+      ...FACT,
+      version: 2,
+      corrections: [
+        { at: 24, kind: 'close-gap', quiet: false },
+        { at: 44, kind: 'close-gap', quiet: false },
+        { at: 64, kind: 'close-gap', quiet: true },
+        { at: 84, kind: 'surging', quiet: false },
+        { at: 84, kind: 'close-gap', quiet: false },
+      ],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: corrected } });
+    const none = rideFor(ATHLETE_A, { rideFacts: { groupRide: { ...FACT, corrections: [] } } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(none);
+      },
+      async (store) => ({
+        corrected: await store.getActivity(ATHLETE_A, ride.id),
+        none: await store.getActivity(ATHLETE_A, none.id),
+        theirs: await store.getActivity(ATHLETE_B, ride.id),
+      }),
+    );
+    expect(read.corrected?.rideFacts?.groupRide).toStrictEqual(corrected);
+    // An empty list says there were none, and is kept: unlike presses, absent is not none.
+    expect(read.none?.rideFacts?.groupRide).toStrictEqual({ ...FACT, corrections: [] });
+    expect(read.theirs).toBeUndefined();
+  });
+
+  it('reads a fact kept before its corrections were, with them absent and not none — #3383', async () => {
+    const open = await opened();
+    const ride = rideFor(ATHLETE_A, {
+      rideFacts: {
+        groupRide: { ...FACT, corrections: [{ at: 24, kind: 'surging', quiet: false }] },
+      },
+    });
+    await open.write(async (store) => store.putActivity(ride));
+    await open.discard();
+    // The row as a build before #3383 wrote it: the same group ride, with no such key.
+    await behindTheStore(open.databaseName, async (raw) => {
+      const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+      const row = await table.get(ride.id);
+      await table.put({ ...row, rideFacts: { groupRide: FACT } });
+    });
+    const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+    expect(read?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read?.rideFacts?.groupRide).not.toHaveProperty('corrections');
+  });
+
   it('reads a ride saved before the field existed, with the field absent', async () => {
     const open = await opened();
     const ride = rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: FACT } });
@@ -282,10 +357,14 @@ describe('the group ride kept with its ride — #3303', () => {
       ...FACT,
       planted: 'x',
       log: FACT.log.map((entry) => ({ ...entry, planted: 'x' })),
+      corrections: [{ at: 24, kind: 'surging' as const, quiet: true, planted: 'x' }],
     };
     const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: planted } });
     await open.write(async (store) => store.putActivity(ride));
     const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
-    expect(read?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read?.rideFacts?.groupRide).toStrictEqual({
+      ...FACT,
+      corrections: [{ at: 24, kind: 'surging', quiet: true }],
+    });
   });
 });

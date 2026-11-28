@@ -1160,7 +1160,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         log of phase and role changes, and since #3310
                         `ridden`, where the log ends on the group's own
                         clock, which a HUD pause parts from the
-                        recording's); no fact is handed
+                        recording's, and since #3383 every correction
+                        said and quiet mark kept, empty when none and
+                        absent only from an older fact); no fact is handed
                         until a recording's elapsed time has been read.
                         `group-ride-wiring.test.tsx` drives the real picker
                         and reads the simulation's own draft factor, the
