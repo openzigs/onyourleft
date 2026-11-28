@@ -42,6 +42,7 @@ import {
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   readLapRaceModelRecord,
   readPacerDecisionRecord,
+  isGroupRideKind,
   LINE_PHASES,
   RIDER_ROLES,
   ROTATION_LINE_LEAST,
@@ -219,6 +220,8 @@ export interface PersistedRideFacts {
   /** @see RideFacts.groupRide — #3303. Re-read whole on the way in and out: @see groupRideOf */
   groupRide?: {
     version: unknown;
+    /** #3420. */
+    kind?: unknown;
     seed: unknown;
     startedAt: unknown;
     /** #3310. */
@@ -745,6 +748,7 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
   if (group !== undefined) {
     row.groupRide = {
       version: group.version,
+      ...(group.kind === undefined ? {} : { kind: group.kind }),
       seed: group.seed,
       startedAt: group.startedAt,
       ...(group.ridden === undefined ? {} : { ridden: group.ridden }),
@@ -895,19 +899,23 @@ export function lapRacesOf(value: unknown): readonly LapRaceModelRecord[] | unde
  */
 export function groupRideOf(value: unknown): GroupRideFact | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { version, seed, startedAt, ridden, targetSpeed, bots, log, logCut, presses } = value as {
-    presses?: unknown;
-    ridden?: unknown;
-    version?: unknown;
-    seed?: unknown;
-    startedAt?: unknown;
-    targetSpeed?: unknown;
-    bots?: unknown;
-    log?: unknown;
-    logCut?: unknown;
-  };
+  const { version, kind, seed, startedAt, ridden, targetSpeed, bots, log, logCut, presses } =
+    value as {
+      kind?: unknown;
+      presses?: unknown;
+      ridden?: unknown;
+      version?: unknown;
+      seed?: unknown;
+      startedAt?: unknown;
+      targetSpeed?: unknown;
+      bots?: unknown;
+      log?: unknown;
+      logCut?: unknown;
+    };
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)
     return undefined;
+  // #3420: absent is a no-drop ride; a kind from outside the list does not read.
+  if (kind !== undefined && !isGroupRideKind(kind)) return undefined;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0) return undefined;
   // Any sign: below nought for a recording begun part-way through the group ride.
   if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return undefined;
@@ -960,6 +968,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
   }
   return {
     version,
+    ...(kind === undefined ? {} : { kind }),
     seed,
     startedAt,
     ...(typeof ridden === 'number' ? { ridden } : {}),

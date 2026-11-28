@@ -117,6 +117,11 @@ const BAD: readonly unknown[] = [
     ...FACT,
     presses: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({ at: 1, press: 'pull-off' })),
   },
+  // #3420: a kind of ride from outside the list, or not a word.
+  { ...FACT, kind: 'race' },
+  { ...FACT, kind: 'Drop' },
+  { ...FACT, kind: 1 },
+  { ...FACT, kind: null },
 ];
 
 /** What is wrong with `bad`, short enough to read in a failure. */
@@ -229,6 +234,33 @@ describe('the group ride kept with its ride — #3303', () => {
     );
     expect(read.pressed?.rideFacts?.groupRide).toStrictEqual(pressed);
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
+  });
+
+  it('keeps a drop ride with its kind and its dropped entries, read on a fresh connection (#3420)', async () => {
+    const open = await opened();
+    const drop: GroupRideFact = {
+      ...FACT,
+      version: 3,
+      kind: 'drop',
+      log: [
+        ...FACT.log.slice(0, 3),
+        { at: 60, phase: 'steady', role: 'off-the-back', groupSpeed: 8.3 },
+        { at: 70, phase: 'steady', role: 'dropped', groupSpeed: 8.3 },
+        { at: 104.5, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+      ],
+      ridden: 130,
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: drop } });
+    const read = await open.roundTrip(
+      async (store) => store.putActivity(ride),
+      async (store) => store.getActivity(ATHLETE_A, ride.id),
+    );
+    expect(read?.rideFacts?.groupRide).toStrictEqual(drop);
+    expect(read?.rideFacts?.groupRide?.kind).toBe('drop');
+    expect(read?.rideFacts?.groupRide?.log.map((entry) => entry.role)).toContain('dropped');
+    // A no-drop ride kept before #3420 has no kind: read as it was written.
+    expect(groupRideOf(FACT)).not.toHaveProperty('kind');
+    expect(groupRideOf({ ...FACT, kind: 'no-drop' })).toStrictEqual({ ...FACT, kind: 'no-drop' });
   });
 
   it('reads a ride saved before the field existed, with the field absent', async () => {

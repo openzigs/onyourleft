@@ -15,7 +15,9 @@ import {
   GROUP_RIDE_CODE_VERSION,
   LINE_PHASES,
   RIDER_ROLES,
+  GROUP_DROP_WARNING_MS,
   watts,
+  type GroupRideKind,
   type RouteProfile,
 } from '@onyourleft/domain';
 import { GROUP_RIDE_LOG_MOST } from '@onyourleft/store';
@@ -54,10 +56,19 @@ const THIRTY = 30 / 3.6;
 const FRAME_MS = 250;
 
 function started(
-  options: { readonly bots?: number; readonly seed?: number; readonly profile?: RouteProfile } = {},
+  options: {
+    readonly bots?: number;
+    readonly seed?: number;
+    readonly profile?: RouteProfile;
+    readonly kind?: GroupRideKind;
+  } = {},
 ): GroupRideSession {
   const session = startGroupRideSession({
-    choice: { targetSpeed: THIRTY, bots: options.bots ?? 5 },
+    choice: {
+      targetSpeed: THIRTY,
+      bots: options.bots ?? 5,
+      ...(options.kind === undefined ? {} : { kind: options.kind }),
+    },
     profile: options.profile ?? FLAT,
     riderDistance: 0,
     riderSpeed: 0,
@@ -818,7 +829,7 @@ describe('what the ride keeps of the rider’s presses — #3307', () => {
     // It rides on with the ride, beside the log.
     const after = last(hold(pressed, 5));
     expect(factOf(after).presses).toStrictEqual([{ at, press: 'pull-off' }]);
-    expect(factOf(after).version).toBe(2);
+    expect(factOf(after).version).toBe(GROUP_RIDE_CODE_VERSION);
   });
 
   it('keeps each sit-in choice with its ride time, in order, and no choice that changed nothing', () => {
@@ -872,5 +883,92 @@ describe('the sit-in choice — #3307, ADR 0101 D-3.7', () => {
     const turn = back.findIndex((frame) => frame.role === 'on-front');
     expect(turn).toBeGreaterThanOrEqual(0);
     expect(pullers(back.slice(0, turn + 1)).length).toBeLessThanOrEqual(from.botIds.length + 1);
+  });
+});
+
+describe('a drop ride — #3420', () => {
+  /**
+   * A rider placed frame by frame behind the group's last bot: on its wheel
+   * for 20 s, 40 m behind it, beyond the reach, from 20 s to 45 s, and on its
+   * wheel again after (the rider is read and never written, so a test may
+   * place them). Each frame's session and the strip the HUD reads.
+   */
+  function dropAndComeBack(kind: GroupRideKind | undefined) {
+    let session = started({ bots: 3, ...(kind === undefined ? {} : { kind }) });
+    const frames: { session: GroupRideSession; strip: ReturnType<typeof groupRideStrip> }[] = [];
+    const frame = FRAME_MS / 1_000;
+    for (let at = FRAME_MS; at <= 70_000; at += FRAME_MS) {
+      const bots = session.botIds.map((id) => session.state.bots[id]);
+      const lastBot = bots.reduce((low, bot) =>
+        bot !== undefined && (low === undefined || bot.distanceM < low.distanceM) ? bot : low,
+      );
+      const behind = at > 20_000 && at <= 45_000 ? 40 : BOT_TACTIC_WHEEL_GAP_METRES;
+      const speedMps = lastBot?.speedMps ?? THIRTY;
+      session = stepGroupRideSession(session, {
+        ticks: Math.round(frame / SIMULATION_STEP_SECONDS),
+        rider: { distanceM: (lastBot?.distanceM ?? 0) + speedMps * frame - behind, speedMps },
+        riderStopped: false,
+        powerWatts: 150,
+        thresholdWatts: null,
+      });
+      frames.push({ session, strip: groupRideStrip(session, true) });
+    }
+    return frames;
+  }
+  const drop = dropAndComeBack('drop');
+
+  it('rides the road as a drop ride: the rider warned, dropped, and back on the last wheel', () => {
+    expect(drop[0]?.session.road.kind).toBe('drop');
+    const roles = drop.map(({ session }) => session.role);
+    const warned = roles.indexOf('off-the-back');
+    const dropped = roles.indexOf('dropped');
+    expect(warned).toBeGreaterThan(0);
+    expect(dropped).toBeGreaterThan(warned);
+    const back = roles.findIndex((role, index) => index > dropped && role !== 'dropped');
+    expect(roles[back]).toBe('last-wheel');
+    // The group never waited for them.
+    expect(drop.every(({ session }) => session.phase !== 'waiting')).toBe(true);
+  });
+
+  it('selects the warning, then dropped, then back-in-line, each once, for the HUD and the announcer', () => {
+    const kinds = drop
+      .filter(({ session }, index) => session.cue !== drop[index - 1]?.session.cue)
+      .map(({ session }) => session.cue?.kind);
+    const after = kinds.slice(kinds.indexOf('drop-warning'));
+    expect(after.slice(0, 3)).toEqual(['drop-warning', 'dropped', 'back-in-line']);
+    expect(kinds.filter((kind) => kind === 'drop-warning')).toHaveLength(1);
+    expect(kinds.filter((kind) => kind === 'dropped')).toHaveLength(1);
+  });
+
+  it('gives the strip the countdown while warned, and the gap to the group while dropped', () => {
+    const warned = drop.filter(({ session }) => session.role === 'off-the-back');
+    const counted = warned.map(({ strip }) => strip.warningLeftSeconds);
+    expect(counted[0]).toBe(GROUP_DROP_WARNING_MS / 1_000);
+    expect(counted.every((left) => left !== undefined && left >= 0)).toBe(true);
+    expect(counted.at(-1)).toBeLessThanOrEqual(1);
+    const dropped = drop.filter(({ session }) => session.role === 'dropped');
+    expect(dropped.length).toBeGreaterThan(40);
+    for (const { strip } of dropped.slice(4, -8)) {
+      expect(strip.droppedMetres).toBeGreaterThan(30);
+      expect(strip.warningLeftSeconds).toBeUndefined();
+    }
+    const inLine = drop.filter(
+      ({ session }) => session.role !== 'dropped' && session.role !== 'off-the-back',
+    );
+    expect(inLine.every(({ strip }) => strip.droppedMetres === undefined)).toBe(true);
+    expect(inLine.every(({ strip }) => strip.warningLeftSeconds === undefined)).toBe(true);
+  });
+
+  it('keeps the kind with the ride, and the dropped entries in its log', () => {
+    const end = last(drop).session;
+    const fact = groupRideFact(groupRideTimed(end, end.state.atMs / 1_000));
+    expect(fact?.kind).toBe('drop');
+    expect(fact?.version).toBe(GROUP_RIDE_CODE_VERSION);
+    expect(fact?.log.map((entry) => entry.role)).toContain('dropped');
+    // A no-drop ride names no kind, as every ride kept before #3420.
+    const noDrop = last(dropAndComeBack(undefined)).session;
+    const kept = groupRideFact(groupRideTimed(noDrop, 0));
+    expect(kept).not.toHaveProperty('kind');
+    expect(kept?.log.map((entry) => entry.role)).not.toContain('dropped');
   });
 });

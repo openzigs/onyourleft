@@ -30,7 +30,11 @@
  * - **Time with the group**: the seconds in any of the line's own roles
  *   (`@onyourleft/domain` §`isLineRole`), the front included.
  * - **Gaps opened and closed**: each time the rider went from the line to
- *   gapped or off the back, and each time they came back to it.
+ *   gapped or off the back, and each time they came back to it, from a gap
+ *   or from being dropped.
+ * - **Times dropped** (#3420): on a drop ride, each time the rider's role
+ *   became `dropped`. A fact with no kind was ridden `no-drop`, so a ride
+ *   kept before #3420 reads as it did and has no such line.
  * - **The target average beside the average ridden** (ADR 0101 D-2.6, Q1):
  *   the average the rider chose, and the ride's distance over its moving
  *   time, as a lap's average is (`recording/laps.ts`). Time the group spent
@@ -41,8 +45,10 @@
  */
 
 import {
+  GROUP_RIDE_DEFAULT_KIND,
   isLineRole,
   metresPerSecond,
+  type GroupRideKind,
   type MetresPerSecond,
   type RiderRole,
 } from '@onyourleft/domain';
@@ -64,6 +70,10 @@ export interface GroupRideDebrief {
   readonly gapsOpened: number;
   /** Times the rider came back to the line from a gap. */
   readonly gapsClosed: number;
+  /** The kind of ride (#3420): `no-drop` for a fact that names none. */
+  readonly kind: GroupRideKind;
+  /** Times the rider's role became `dropped` (#3420); 0 on a no-drop ride. */
+  readonly drops: number;
   /** The average the rider chose for the ride. */
   readonly targetSpeed: MetresPerSecond;
   /** The ride's distance over its moving time, or `undefined` with neither. */
@@ -79,9 +89,9 @@ function onAWheel(role: RiderRole): boolean {
   );
 }
 
-/** A role that is a gap behind the line. */
+/** A role that is a gap behind the line, or dropped from it (#3420). */
 function aGap(role: RiderRole): boolean {
-  return role === 'gapped' || role === 'off-the-back';
+  return role === 'gapped' || role === 'off-the-back' || role === 'dropped';
 }
 
 /**
@@ -105,6 +115,7 @@ export function groupRideDebrief(
   let withGroupSeconds = 0;
   let gapsOpened = 0;
   let gapsClosed = 0;
+  let drops = 0;
   fact.log.forEach((entry, index) => {
     const before = fact.log[index - 1];
     const span = Math.max(0, (fact.log[index + 1]?.at ?? end) - entry.at);
@@ -112,6 +123,7 @@ export function groupRideDebrief(
     if (entry.role === 'on-front') frontSeconds += span;
     if (onAWheel(entry.role)) draftSeconds += span;
     if (isLineRole(entry.role)) withGroupSeconds += span;
+    if (entry.role === 'dropped' && before?.role !== 'dropped') drops += 1;
     if (before !== undefined) {
       if (aGap(entry.role) && isLineRole(before.role)) gapsOpened += 1;
       if (isLineRole(entry.role) && aGap(before.role)) gapsClosed += 1;
@@ -125,6 +137,8 @@ export function groupRideDebrief(
     withGroupSeconds,
     gapsOpened,
     gapsClosed,
+    kind: fact.kind ?? GROUP_RIDE_DEFAULT_KIND,
+    drops,
     targetSpeed: metresPerSecond(fact.targetSpeed),
     riddenSpeed:
       ride.movingTime > 0 && ride.distance > 0

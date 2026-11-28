@@ -25,10 +25,47 @@ describe('the group ride debrief — #3310', () => {
       withGroupSeconds: 540,
       gapsOpened: 1,
       gapsClosed: 1,
+      kind: 'no-drop',
+      drops: 0,
       targetSpeed: 30 / 3.6,
       riddenSpeed: 7.5,
       logCut: false,
     });
+  });
+
+  it('counts a drop ride’s drops, and leaves the time dropped out of the time with the group (#3420)', () => {
+    const fact: GroupRideFact = {
+      ...WAITED,
+      version: 3,
+      kind: 'drop',
+      ridden: 300,
+      log: [
+        { at: 0, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+        { at: 60, phase: 'steady', role: 'off-the-back', groupSpeed: 8.3 },
+        { at: 70, phase: 'steady', role: 'dropped', groupSpeed: 8.3 },
+        { at: 70, phase: 'changing', role: 'dropped', groupSpeed: 8.3 },
+        { at: 130, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+        { at: 200, phase: 'steady', role: 'gapped', groupSpeed: 8.3 },
+        { at: 210, phase: 'steady', role: 'off-the-back', groupSpeed: 8.3 },
+        { at: 220, phase: 'steady', role: 'dropped', groupSpeed: 8.3 },
+      ],
+    };
+    const debrief = groupRideDebrief(fact, WAITED_RIDE);
+    expect(debrief.kind).toBe('drop');
+    // Twice, the second logged under two phases counted once.
+    expect(debrief.drops).toBe(2);
+    // With the group: 0–60 s and 130–200 s; dropped for 60 s and 80 s, and none of it is.
+    expect(debrief.withGroupSeconds).toBe(130);
+    // Two gaps opened, one closed: by riding back on from dropped.
+    expect(debrief.gapsOpened).toBe(2);
+    expect(debrief.gapsClosed).toBe(1);
+  });
+
+  it('treats a fact with no kind, kept before #3420, as a no-drop ride with no drops', () => {
+    expect(WAITED).not.toHaveProperty('kind');
+    const debrief = groupRideDebrief(WAITED, WAITED_RIDE);
+    expect(debrief.kind).toBe('no-drop');
+    expect(debrief.drops).toBe(0);
   });
 
   it('counts one pull for a turn on the front logged twice, as the phase changed under it', () => {

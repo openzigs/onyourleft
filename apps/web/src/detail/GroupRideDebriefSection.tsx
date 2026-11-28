@@ -3,7 +3,8 @@
 /**
  * **The ride page's group ride debrief** — #3310, ADR 0101 D-5.8: pulls
  * taken, time on the front, in the draft and with the group, gaps opened and
- * closed, and the target average beside the average ridden.
+ * closed, on a drop ride the times the rider was dropped (#3420), and the
+ * target average beside the average ridden.
  *
  * Counts and durations only (`group-ride-debrief.ts` says what each counts):
  * no judgement of the rider's body, no medical wording (ADR 0030), no
@@ -40,6 +41,7 @@ export const GROUP_RIDE_DEBRIEF_WORDS = {
   withGroup: 'Time with the group',
   gapsOpened: 'Gaps opened',
   gapsClosed: 'Gaps closed',
+  drops: 'Times dropped',
   target: 'Target average',
   ridden: 'Average ridden',
   riddenNote: 'Time the group waited is not made up.',
@@ -115,6 +117,14 @@ export function GroupRideDebriefSection({
             <Reading value={String(debrief.gapsClosed)} />
           </dd>
         </div>
+        {debrief.kind === 'drop' ? (
+          <div>
+            <dt>{WORDS.drops}</dt>
+            <dd>
+              <Reading value={String(debrief.drops)} />
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt>{WORDS.target}</dt>
           <dd>
@@ -125,8 +135,14 @@ export function GroupRideDebriefSection({
           <div>
             <dt>{WORDS.ridden}</dt>
             <dd>
-              <Reading value={ridden.value} unit={ridden.unit} />{' '}
-              <span className="oyl-ride-summary__note oyl-muted">{WORDS.riddenNote}</span>
+              <Reading value={ridden.value} unit={ridden.unit} />
+              {/* A drop ride's group never waits (#3420): there is no waiting to make up. */}
+              {debrief.kind === 'drop' ? null : (
+                <>
+                  {' '}
+                  <span className="oyl-ride-summary__note oyl-muted">{WORDS.riddenNote}</span>
+                </>
+              )}
             </dd>
           </div>
         )}

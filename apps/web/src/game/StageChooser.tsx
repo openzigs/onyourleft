@@ -62,10 +62,13 @@ import { useId, useState, type JSX } from 'react';
 import {
   BOT_TIER_WATTS_PER_KILOGRAM,
   BOT_TIERS,
+  GROUP_RIDE_KINDS,
+  isGroupRideKind,
   MAXIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   type BotPacerPlan,
   type BotTier,
+  type GroupRideKind,
   type Metres,
   type RouteProfile,
   type Wind,
@@ -173,6 +176,8 @@ const GROUP_UNAVAILABLE_ID = 'oyl-game-group-unavailable';
 /** The group ride's speed box and size select (#3303), labelled by a `<label for>` as the boxes below are. */
 const GROUP_SPEED_ID = 'oyl-game-group-speed';
 const GROUP_SIZE_ID = 'oyl-game-group-size';
+/** The group ride's kind select (#3420). */
+const GROUP_KIND_ID = 'oyl-game-group-kind';
 
 /**
  * The three number boxes' ids — #994. Each box is labelled by a `<label for>`
@@ -274,6 +279,9 @@ export interface GroupRideOffer {
   /** How many bots ride in the line. */
   readonly bots: number;
   readonly onBots: (value: number) => void;
+  /** The kind of ride (#3420): no-drop unless the rider chose a drop ride. */
+  readonly kind: GroupRideKind;
+  readonly onKind: (value: GroupRideKind) => void;
   /** The group asked for on the chosen route, or why it cannot be made there. */
   readonly asked: GroupRideAsked;
   /**
@@ -2091,9 +2099,19 @@ function LapRaceControl(props: {
 /** The group ride's words on the chooser — #3303; drafts for the owner's approval (ADR 0101 Q16). */
 const GROUP_RIDE_CHOICE_TEXT = {
   label: 'Ride with a group',
-  hint: 'A line of riders takes turns on the front and shelters you. Nobody is left behind: the group waits for you.',
+  /** The switch's description, by the kind of ride chosen (#3420). */
+  hint: {
+    'no-drop':
+      'A line of riders takes turns on the front and shelters you. Nobody is left behind: the group waits for you.',
+    drop: 'A line of riders takes turns on the front and shelters you. The group holds its pace: leave the draft and, after one warning, it rides on without you.',
+  } satisfies Readonly<Record<GroupRideKind, string>>,
   speed: (unit: string): string => `Group average speed, ${unit}`,
   size: 'Riders in the group, besides you',
+  kind: 'Kind of group ride',
+  kinds: {
+    'no-drop': 'No drop: the group waits for you',
+    drop: 'Drop: the group rides on',
+  } satisfies Readonly<Record<GroupRideKind, string>>,
 } as const;
 
 /**
@@ -2133,7 +2151,7 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
       </label>
       {offered ? (
         <p id={`${GROUP_UNAVAILABLE_ID}-hint`} className="tw:m-0">
-          {GROUP_RIDE_CHOICE_TEXT.hint}
+          {GROUP_RIDE_CHOICE_TEXT.hint[offer.kind]}
         </p>
       ) : (
         <p id={GROUP_UNAVAILABLE_ID} className="tw:m-0">
@@ -2171,6 +2189,22 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
             {sizes.map((size) => (
               <option key={size} value={String(size)}>
                 {String(size)}
+              </option>
+            ))}
+          </select>
+          <label htmlFor={GROUP_KIND_ID}>{GROUP_RIDE_CHOICE_TEXT.kind}</label>
+          <select
+            id={GROUP_KIND_ID}
+            className="oyl-input"
+            value={offer.kind}
+            onChange={(event) => {
+              const kind = event.target.value;
+              if (isGroupRideKind(kind)) offer.onKind(kind);
+            }}
+          >
+            {GROUP_RIDE_KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {GROUP_RIDE_CHOICE_TEXT.kinds[kind]}
               </option>
             ))}
           </select>

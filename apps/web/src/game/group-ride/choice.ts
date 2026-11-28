@@ -19,13 +19,18 @@
  * - **The size of the group**: {@link GROUP_RIDE_LEAST_BOTS} to
  *   {@link GROUP_RIDE_MOST_BOTS} bots, {@link GROUP_RIDE_DEFAULT_BOTS} unless
  *   chosen (D-3.4).
+ * - **The kind of ride** (#3420): `no-drop`, the default (the owner's ruling
+ *   3 of 2026-11-26), or `drop` (`@onyourleft/domain` §`GROUP_RIDE_KINDS`).
+ *   A choice without one is `no-drop`.
  *
  * ## Remembered on the device
  *
  * {@link readGroupRideKept} and {@link writeGroupRideKept}: one key, plain
  * JSON, and anything that does not read is the default, as every device
  * preference here. The chooser's first render reads it, so the switch, the
- * speed and the size are as the rider left them after a reload.
+ * speed, the size and the kind are as the rider left them after a reload. A
+ * kind that does not read, a kept value from before #3420 included, is
+ * `no-drop`.
  *
  * ## What it is not offered beside
  *
@@ -40,11 +45,14 @@
  */
 
 import {
+  GROUP_RIDE_DEFAULT_KIND,
   GroupRideError,
+  isGroupRideKind,
   metresPerSecond,
   planGroupRide,
   type GroupPlan,
   type GroupPlanRefusal,
+  type GroupRideKind,
   type RouteProfile,
 } from '@onyourleft/domain';
 import { groupRidePhysics } from '@onyourleft/physics';
@@ -78,12 +86,15 @@ export interface GroupRideChoice {
   readonly targetSpeed: number;
   /** How many bots ride in the line beside the rider. */
   readonly bots: number;
+  /** The kind of ride (#3420); absent, `no-drop`. */
+  readonly kind?: GroupRideKind;
 }
 
 /** What the device remembers of the setup. */
 export interface GroupRideKept extends GroupRideChoice {
   /** Whether the switch was on. */
   readonly on: boolean;
+  readonly kind: GroupRideKind;
 }
 
 /** The setup on a device that has kept none. */
@@ -91,6 +102,7 @@ export const DEFAULT_GROUP_RIDE: GroupRideKept = {
   on: false,
   targetSpeed: GROUP_RIDE_DEFAULT_SPEED,
   bots: GROUP_RIDE_DEFAULT_BOTS,
+  kind: GROUP_RIDE_DEFAULT_KIND,
 };
 
 /** Whether `bots` is a size a group may have. */
@@ -117,10 +129,11 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
     return DEFAULT_GROUP_RIDE;
   }
   if (typeof raw !== 'object' || raw === null) return DEFAULT_GROUP_RIDE;
-  const { on, targetSpeed, bots } = raw as {
+  const { on, targetSpeed, bots, kind } = raw as {
     on?: unknown;
     targetSpeed?: unknown;
     bots?: unknown;
+    kind?: unknown;
   };
   return {
     on: on === true,
@@ -129,6 +142,8 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
         ? targetSpeed
         : DEFAULT_GROUP_RIDE.targetSpeed,
     bots: groupRideSized(bots) ? bots : DEFAULT_GROUP_RIDE.bots,
+    // #3420: none, an unknown one or not a word, and the ride is no-drop.
+    kind: isGroupRideKind(kind) ? kind : DEFAULT_GROUP_RIDE.kind,
   };
 }
 
@@ -144,7 +159,12 @@ export function writeGroupRideKept(
   try {
     storage.setItem(
       GROUP_RIDE_STORAGE_KEY,
-      JSON.stringify({ on: kept.on, targetSpeed: kept.targetSpeed, bots: kept.bots }),
+      JSON.stringify({
+        on: kept.on,
+        targetSpeed: kept.targetSpeed,
+        bots: kept.bots,
+        kind: kept.kind,
+      }),
     );
     return true;
   } catch {
@@ -244,6 +264,7 @@ function reachable(speed: number, units: UnitSystem, round: (value: number) => n
  * @param bots - the size chosen.
  * @param course - the route chosen, or `undefined` before one is: no group
  *   and no complaint.
+ * @param kind - the kind of ride (#3420); a `no-drop` choice names none.
  */
 export function groupRideAsked(
   wanted: boolean,
@@ -251,6 +272,7 @@ export function groupRideAsked(
   bots: number,
   units: UnitSystem,
   course: RouteProfile | undefined,
+  kind: GroupRideKind = GROUP_RIDE_DEFAULT_KIND,
 ): GroupRideAsked {
   if (!wanted || course === undefined) return NO_GROUP;
   const targetSpeed = groupSpeedTyped(speedText, units);
@@ -265,7 +287,11 @@ export function groupRideAsked(
         `${String(GROUP_RIDE_MOST_BOTS)} riders.`,
     };
   }
-  const choice: GroupRideChoice = { targetSpeed, bots };
+  const choice: GroupRideChoice = {
+    targetSpeed,
+    bots,
+    ...(kind === GROUP_RIDE_DEFAULT_KIND ? {} : { kind }),
+  };
   let plan: GroupPlan | GroupPlanRefusal;
   try {
     plan = groupRidePlan(choice, course);

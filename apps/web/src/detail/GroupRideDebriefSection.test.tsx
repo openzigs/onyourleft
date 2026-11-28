@@ -238,6 +238,34 @@ describe('the group ride debrief on the ride page — #3310', () => {
     expect(hers.debrief?.[W.target]).toBe('36.0 km/h');
   });
 
+  it('shows a drop ride’s times dropped, read back from a fresh store, and no waiting to make up (#3420)', async () => {
+    const drop: GroupRideFact = {
+      ...GROUP_RIDE_WAITED,
+      version: 3,
+      kind: 'drop',
+      log: [
+        { at: 0, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+        { at: 200, phase: 'steady', role: 'off-the-back', groupSpeed: 8.3 },
+        { at: 210, phase: 'steady', role: 'dropped', groupSpeed: 8.3 },
+        { at: 300, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+      ],
+    };
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: drop });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief?.[W.drops]).toBe('1');
+    // With the group 0–200 s and 300–600 s: the time dropped is not.
+    expect(page.debrief?.[W.withGroup]).toBe('8:20');
+    expect(page.debrief?.[W.ridden]).toBe('27.0 km/h');
+    expect(page.text).not.toContain(W.riddenNote);
+  });
+
+  it('shows no times dropped for a ride kept with no kind: a no-drop ride, as before #3420', async () => {
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: GROUP_RIDE_WAITED });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief).not.toHaveProperty(W.drops);
+    expect(page.debrief?.[W.ridden]).toBe(`27.0 km/h ${W.riddenNote}`);
+  });
+
   it('shows the target and the ridden averages in the rider’s units, apart where the group waited', async () => {
     await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: GROUP_RIDE_WAITED });
     const metric = await openPage(ATHLETE_A, RIDE_A, 'metric');

@@ -80,6 +80,16 @@
  * wire the same at the same frame, and the release after *End ride* the same
  * bytes. The release when a ride is left is the worst case's.
  *
+ * ## A drop ride (#3420)
+ *
+ * A fifth ride, chosen as a **drop ride** on the chooser's kind select: the
+ * rider holds the last wheel, eases off it until the group warns them and
+ * drops them, and then holds the wheel again, which rides them back up to the
+ * group's last wheel. Its twin is the same power on the same frames at the
+ * same draft factors with no group, and every write is equal, in order, the
+ * release included. The worst case selects every cue kind a no-drop ride can;
+ * a drop ride's two kinds are this ride's.
+ *
  * The static half, that no module of the mode imports the trainer, is
  * `group-ride-imports-cannot-reach-trainer.test.ts` beside this file, and
  * `check:wiring`'s WIRE005.
@@ -95,6 +105,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BOT_TACTIC_WHEEL_GAP_METRES,
+  CUE_DROP_KINDS,
   CUE_KINDS,
   seconds,
   thresholdShare,
@@ -692,6 +703,170 @@ describe('a pull-off press and a sit-in choice reach no trainer write — #3307,
   });
 });
 
+/** What the drop ride did, beside what it wrote (#3420). */
+interface DropRun extends Run {
+  /** The power the rider held on each frame, in order. */
+  readonly powers: readonly number[];
+  /** Every role the rider held, in the order they first held it. */
+  readonly roles: readonly string[];
+  /** Every phase the line was in. */
+  readonly phases: ReadonlySet<string>;
+  /** Every cue kind selected, in order. */
+  readonly cued: readonly CueKind[];
+}
+
+/** The drop ride's frame: half a second, as the pressed ride's (#1688: cheaper, never a longer timeout). */
+const DROP_FRAME_MS = 500;
+/** Frames on the wheel before the rider eases off it, and after they are back on it. */
+const DROP_ON_THE_WHEEL = 20;
+/** The power the rider eases to, watts: well under the group's, and still pedalling. */
+const DROP_EASED_WATTS = 60;
+/** The most frames the drop ride is given: a stage that never ends throws, naming it. */
+const DROP_FRAMES_MOST = 400;
+
+/**
+ * A drop ride (#3420), or, handed one, **the same power on the same frames at
+ * the same draft factors with no group**. Chosen on the real chooser's kind
+ * select. The rider holds the last wheel, eases off it until the group drops
+ * them, holds the wheel again, which rides them back up to the group's last
+ * wheel, and rides on it a while.
+ */
+async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
+  seen.given = [];
+  seen.replay = replayOf?.given;
+  seen.replayed = 0;
+  seen.session = undefined;
+  seen.cued = [];
+  powerNow = 150;
+  const seeded = vi
+    .spyOn(globalThis.crypto, 'getRandomValues')
+    .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
+      (array as unknown as Uint32Array)[0] = 7;
+      return array;
+    });
+  const written: Write[] = [];
+  mounted = await mount(
+    <GameView
+      port={port}
+      renderer={() => Promise.resolve(renderer)}
+      trainer={writingTrainer(written)}
+      now={() => nowMs}
+    />,
+  );
+  await settle();
+  if (replayOf === undefined) {
+    await clickThrough(
+      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+        (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
+      ),
+    );
+    const kind = queryAll<HTMLLabelElement>(mounted.container, 'label').find(
+      (label) => label.textContent === 'Kind of group ride',
+    );
+    await chooseOption(document.getElementById(kind?.htmlFor ?? '') as HTMLSelectElement, 'drop');
+    await settle();
+  }
+  await clickThrough(
+    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      (button.textContent ?? '').startsWith('Ride '),
+    ),
+  );
+  const powers: number[] = [];
+  const roles: string[] = [];
+  const phases = new Set<string>();
+  const line = (): GroupRideSession | undefined => seen.session;
+  let stage: 'on' | 'eased' | 'back' | 'after' = 'on';
+  let since = 0;
+  for (let frame = 0; ; frame += 1) {
+    if (replayOf === undefined) {
+      const role = line()?.role;
+      if (stage === 'on' && since >= DROP_ON_THE_WHEEL) [stage, since] = ['eased', 0];
+      if (stage === 'eased' && role === 'dropped') [stage, since] = ['back', 0];
+      if (stage === 'back' && role !== undefined && role !== 'dropped')
+        [stage, since] = ['after', 0];
+      if (stage === 'after' && since >= DROP_ON_THE_WHEEL) break;
+      if (frame >= DROP_FRAMES_MOST) {
+        throw new Error(`the drop ride stuck ${stage}: ${role ?? 'none'}`);
+      }
+      // Holding the wheel rides a dropped rider back up to the last one: theirs is the last bot.
+      powerNow = stage === 'eased' ? DROP_EASED_WATTS : holdingWatts();
+      since += 1;
+    } else {
+      if (frame >= replayOf.powers.length) break;
+      powerNow = replayOf.powers[frame] as number;
+    }
+    powers.push(powerNow);
+    await oneFrame(frame, DROP_FRAME_MS);
+    const now = line();
+    if (now !== undefined) {
+      if (roles.at(-1) !== now.role) roles.push(now.role);
+      phases.add(now.phase);
+    }
+  }
+  await settle();
+  const distance = seen.odometer();
+  const given = [...seen.given];
+  const cued = [...seen.cued];
+  mounted.unmount();
+  mounted = undefined;
+  await settle();
+  seeded.mockRestore();
+  return { written: [...written], given, distance, powers, roles, phases, cued };
+}
+
+/** The drop ride and its groupless twin, each ridden once. @see ridden */
+const dropRuns = new Map<string, Promise<DropRun>>();
+function dropRide(name: 'drop' | 'twin'): Promise<DropRun> {
+  let run = dropRuns.get(name);
+  if (run === undefined) {
+    run = name === 'drop' ? rideDrop() : dropRide('drop').then(rideDrop);
+    dropRuns.set(name, run);
+    run.catch(() => dropRuns.delete(name));
+  }
+  return run;
+}
+
+describe('a drop ride, the rider dropped and re-joining, reaches no trainer write — #3420', () => {
+  it('drops the rider after the warning, and has them back on the last wheel, with the line never waiting', async () => {
+    const drop = await dropRide('drop');
+    const dropped = drop.roles.indexOf('dropped');
+    expect(drop.roles.indexOf('off-the-back')).toBeGreaterThan(-1);
+    expect(dropped).toBeGreaterThan(drop.roles.indexOf('off-the-back'));
+    expect(drop.roles[dropped + 1]).toBe('last-wheel');
+    expect([...drop.phases]).not.toContain('waiting');
+    expect([...drop.phases]).not.toContain('regrouping');
+    // Said: the warning, dropped, and the re-join, in that order.
+    const from = drop.cued.indexOf('drop-warning');
+    expect(from).toBeGreaterThan(-1);
+    expect(drop.cued.slice(from, from + 3)).toStrictEqual([
+      'drop-warning',
+      'dropped',
+      'back-in-line',
+    ]);
+    // The rider was sheltered and then not: the draft took effect both ways.
+    expect(Math.min(...drop.given)).toBeLessThan(0.7);
+    expect(drop.given).toContain(1);
+  });
+
+  it('sends the same writes, write for write, as the same power at the same draft factors with no group', async () => {
+    const drop = await dropRide('drop');
+    const twin = await dropRide('twin');
+    expect(twin.roles).toStrictEqual([]);
+    expect(twin.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(drop.given.length);
+    expect(twin.powers).toStrictEqual(drop.powers);
+    expect(twin.distance).toBe(drop.distance);
+    expect(twin.written.length).toBe(drop.written.length);
+    drop.written.forEach((write, index) => {
+      expect(twin.written[index], `write ${String(index)}`).toStrictEqual(write);
+    });
+    expect(drop.written.at(-1)).toStrictEqual({ kind: 'release' });
+    expect(drop.written.filter((write) => write.kind === 'release')).toHaveLength(
+      twin.written.filter((write) => write.kind === 'release').length,
+    );
+  });
+});
+
 /** Where the worst case's rise starts, metres: 500 m at 2.5 %, short of a climb, for the rider to stop on. */
 const RISE_FROM = 2_200;
 const RISE_TO = RISE_FROM + 500;
@@ -1156,8 +1331,10 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
 
   it('selects every cue kind, events and corrections, and draws them on the cue line', async () => {
     const worst = await worstRide('worst');
-    expect(new Set(worst.cued)).toStrictEqual(new Set(CUE_KINDS));
-    expect(worst.cueLineFrames).toBeGreaterThan(CUE_KINDS.length);
+    // Every kind a no-drop ride can select: a drop ride's two (#3420) are the drop case's.
+    const noDropKinds = CUE_KINDS.filter((kind) => !(CUE_DROP_KINDS as CueKind[]).includes(kind));
+    expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));
+    expect(worst.cueLineFrames).toBeGreaterThan(noDropKinds.length);
   });
 
   it('takes a pull, presses pull off, sits in, is gapped, falls off the back, is swept, waits to a stop and regroups over a climb', async () => {

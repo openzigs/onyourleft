@@ -18,6 +18,7 @@ import type { JSX } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  CUE_DROP_KINDS,
   CUE_EVENT_KINDS,
   CUE_KINDS,
   ROTATION_RIDER_PULL_MS,
@@ -277,8 +278,11 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
         cleared.add(last.kind);
       }
     }
-    // Every event kind was selected by the script, and so was on the HUD.
-    for (const kind of CUE_EVENT_KINDS) expect(selected, kind).toContain(kind);
+    // Every event kind a no-drop ride selects was selected by the script, and
+    // so was on the HUD. A drop ride's two (#3420) are the drop case's below.
+    for (const kind of CUE_EVENT_KINDS.filter((each) => !CUE_DROP_KINDS.includes(each))) {
+      expect(selected, kind).toContain(kind);
+    }
     // The rider's first turn, in order.
     expect(selected.slice(0, 6)).toEqual([
       'next-up',
@@ -389,6 +393,30 @@ describe('the role strip on the real HUD — #3305', () => {
     expect(group.replace('Target average 30', '')).not.toMatch(/\d/);
     expect(line).not.toContain('Pull');
     expect(group).toContain('Target average 30');
+  });
+
+  it('shows a drop ride’s countdown under the place while the warning runs (#3420)', async () => {
+    mounted = await mount(panel({ ...IN_LINE, place: 6, warningLeftSeconds: 7 }, undefined));
+    expect(field('In line')).toBe('In line 6 of 6 Dropped in 7 s');
+    // The pull's countdown, on the front, comes first: a rider on the front is never off the back.
+    const [line] = groupRideReadings(
+      { ...IN_LINE, pullLeftSeconds: 12, warningLeftSeconds: 7 },
+      'metric',
+    );
+    expect(line?.detail).toBe('Pull 12 s');
+  });
+
+  it('shows the gap to the group in place of a place in the line once the rider is dropped (#3420)', async () => {
+    const dropped: GroupRideHud = { ...IN_LINE, place: 6, droppedMetres: 84.4 };
+    mounted = await mount(panel(dropped, undefined));
+    expect(field('In line')).toBeUndefined();
+    expect(field('Dropped')).toBe('Dropped 84 m behind the group');
+    expect(field('Group')).toBe('Group 31 km/h Target average 30');
+    const [imperial] = groupRideReadings(dropped, 'imperial');
+    expect(`${imperial?.value ?? ''} ${imperial?.unit ?? ''}`).toBe('277 ft');
+    // No reading: a dash, never a figure about a rider the ride cannot read.
+    const [lost] = groupRideReadings({ ...dropped, live: false }, 'metric');
+    expect(lost?.value).toBe(NO_READING);
   });
 
   it('puts nothing on an ordinary ride’s HUD', async () => {
@@ -575,6 +603,10 @@ describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, AD
     GROUP_RIDE_TEXT.pull(30),
     GROUP_RIDE_TEXT.gap('1.2 m'),
     GROUP_RIDE_TEXT.target('30'),
+    // #3420: a drop ride's.
+    GROUP_RIDE_TEXT.warning(7),
+    GROUP_RIDE_TEXT.dropped,
+    GROUP_RIDE_TEXT.behind,
   ];
   const CUES: readonly string[] = CUE_KINDS.map((kind) => GROUP_RIDE_CUE_TEXT[kind]);
 

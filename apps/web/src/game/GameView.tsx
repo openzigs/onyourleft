@@ -459,6 +459,7 @@ import {
   type BeatsPerMinute,
   type BotPacerPlan,
   type GhostTrack,
+  type GroupRideKind,
   type Kilograms,
   type RouteProfile,
   type Seconds,
@@ -1729,6 +1730,8 @@ function GameScreen({
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
+      // #3420: the kind of ride, no-drop unless the rider chose a drop ride.
+      kind: kept.kind,
     };
   });
   const groupSetupRef = useRef(groupSetup);
@@ -1737,7 +1740,12 @@ function GameScreen({
   unitsOfGroupRef.current = units;
   /** Change the setup and keep it on the device: a speed that does not read keeps the last that did. */
   const changeGroup = useCallback(
-    (change: { readonly on?: boolean; readonly speed?: string; readonly bots?: number }) => {
+    (change: {
+      readonly on?: boolean;
+      readonly speed?: string;
+      readonly bots?: number;
+      readonly kind?: GroupRideKind;
+    }) => {
       const before = groupSetupRef.current;
       const speed = change.speed ?? before.speed;
       const next = {
@@ -1745,8 +1753,14 @@ function GameScreen({
         speed,
         bots: change.bots ?? before.bots,
         targetSpeed: groupSpeedTyped(speed, unitsOfGroupRef.current) ?? before.targetSpeed,
+        kind: change.kind ?? before.kind,
       };
-      if (next.on === before.on && next.speed === before.speed && next.bots === before.bots) {
+      if (
+        next.on === before.on &&
+        next.speed === before.speed &&
+        next.bots === before.bots &&
+        next.kind === before.kind
+      ) {
         return;
       }
       groupSetupRef.current = next;
@@ -1820,6 +1834,12 @@ function GameScreen({
   const chooseGroupBots = useCallback(
     (bots: number) => {
       changeGroup({ bots });
+    },
+    [changeGroup],
+  );
+  const chooseGroupKind = useCallback(
+    (kind: GroupRideKind) => {
+      changeGroup({ kind });
     },
     [changeGroup],
   );
@@ -3059,8 +3079,16 @@ function GameScreen({
   // there. The plan is solved here, once per choice, and never in a press.
   const groupCourse = corridorRoute?.profile;
   const groupAsked = useMemo(
-    () => groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse),
-    [groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse],
+    () =>
+      groupRideAsked(
+        groupSetup.on,
+        groupSetup.speed,
+        groupSetup.bots,
+        units,
+        groupCourse,
+        groupSetup.kind,
+      ),
+    [groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse, groupSetup.kind],
   );
   useEffect(() => {
     corridorStateRef.current = undefined;
@@ -6045,6 +6073,8 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            kind: groupSetup.kind,
+            onKind: chooseGroupKind,
             speedUnit: speedUnit(units),
             asked:
               groupUnavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
