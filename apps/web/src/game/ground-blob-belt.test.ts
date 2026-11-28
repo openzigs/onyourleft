@@ -203,6 +203,32 @@ describe('GroundBlobBelt.update — #1674', () => {
     expect(result.drawn).toBeGreaterThan(0);
   });
 
+  it('draws every blob lighter under cloud by the share it is given, each where it was — PR #3409', () => {
+    const frame = frameOn(hairpinRoute(30), 650);
+    const lists = castersBeside(frame.corridor.centre);
+    const sun = SUNS[1] as SunStyle;
+    const read = (share?: number): { count: number; strengths: number[]; matrices: number[] } => {
+      const belt = new GroundBlobBelt();
+      if (share !== undefined) belt.setShare(share);
+      belt.update(lists, frame.corridor, frame.terrain.mesh, sun);
+      const count = belt.mesh.count;
+      const strength = belt.mesh.geometry.getAttribute('blobStrength');
+      const strengths = Array.from({ length: count }, (_, at) => strength.getX(at));
+      const matrices = Array.from(belt.mesh.instanceMatrix.array.slice(0, count * 16));
+      belt.dispose();
+      return { count, strengths, matrices };
+    };
+    const clear = read();
+    const cloud = read(0.3);
+    expect(clear.count).toBeGreaterThan(0);
+    expect(cloud.count).toBe(clear.count);
+    expect(cloud.matrices).toEqual(clear.matrices);
+    cloud.strengths.forEach((value, at) =>
+      expect(value).toBeCloseTo((clear.strengths[at] as number) * 0.3, 6),
+    );
+    expect(Math.max(...clear.strengths)).toBeGreaterThan(0);
+  });
+
   it('draws byte for byte what it drew before #1674', () => {
     const hash = createHash('sha256');
     let drawn = 0;

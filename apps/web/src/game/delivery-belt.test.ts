@@ -522,6 +522,24 @@ describe('Delivery’s belt — #1814', () => {
     }
     belt.update({ ...pieces, weather: { rain: true, dusk: false } }, eye, 1);
     expect(belt.rainShown()).toBe(true);
+    // PR #3409: an ordinary ride in rain has no round and still rains; a
+    // round in rain the caller says is dry does not, so the flag is what decides.
+    belt.update(undefined, eye, 1, true);
+    expect(belt.rainShown()).toBe(true);
+    belt.update(undefined, eye, 1, false);
+    expect(belt.rainShown()).toBe(false);
+    belt.update({ ...pieces, weather: { rain: true, dusk: false } }, eye, 1, false);
+    expect(belt.rainShown()).toBe(false);
+    // And under reduced motion an ordinary ride's rain does not fall either.
+    vi.stubGlobal('matchMedia', media);
+    try {
+      belt.update(undefined, eye, 1, true);
+      expect(belt.rainShown()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    belt.update({ ...pieces, weather: { rain: true, dusk: false } }, eye, 1);
+    expect(belt.rainShown()).toBe(true);
     // Hidden with the belt.
     belt.setShown(false);
     expect(belt.rainShown()).toBe(false);
