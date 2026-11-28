@@ -138,6 +138,12 @@ describe('which rides count — #3423', () => {
     expect(kmh(await soloPace(ATHLETE_A))).toBeCloseTo((78 + 40 / 3) / (10 / 3), 6);
   });
 
+  it('leaves out a ride that went nowhere, such as a heart-rate-only session', async () => {
+    for (const speed of [24, 26, 28]) await ride(ATHLETE_A, speed);
+    await ride(ATHLETE_A, 0);
+    expect(kmh(await soloPace(ATHLETE_A))).toBeCloseTo(26, 6);
+  });
+
   it('takes the latest ten that count, so an old fast season is not averaged in', async () => {
     await ride(ATHLETE_A, 40);
     for (let each = 0; each < 10; each += 1) await ride(ATHLETE_A, 25);
