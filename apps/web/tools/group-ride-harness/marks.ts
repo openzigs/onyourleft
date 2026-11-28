@@ -10,8 +10,8 @@
  *
  * | Mark | Rider | Courses | Holds |
  * |---|---|---|---|
- * | `finishes-with-group` | `weak`, `absent`, `climb-stop` | all | no more than the draft's reach behind the nearest member ahead at the finish |
- * | `stays-in-reach` | `weak`, `absent`, `climb-stop` | all | never beyond the draft's reach for longer than {@link RECOVERY_SECONDS} |
+ * | `finishes-with-group` | `weak`, `absent`, `climb-stop`, `crest-stop` | all | no more than the draft's reach behind the nearest member ahead at the finish |
+ * | `stays-in-reach` | `weak`, `absent`, `climb-stop`, `crest-stop` | all | never beyond the draft's reach for longer than {@link RECOVERY_SECONDS} |
  * | `no-crawl-after-stop` | `climb-stop` | all | the group at a crawl (`score.ts` §`CRAWL_MPS`) for no more than {@link CLIMB_STOP_CRAWL_SECONDS} |
  * | `makes-the-average` | `steady` | hilly | the group's average within 1 % of the one asked |
  * | `takes-a-pull` | `never-presses` | all | at least one turn on the front |
@@ -94,7 +94,7 @@ export const CLIMB_STOP_CRAWL_SECONDS = 540;
 
 /** The marks. See the file comment's table. */
 export const PASS_MARKS: readonly PassMark[] = [
-  ...(['weak', 'absent', 'climb-stop'] as const).map((rider): PassMark => ({
+  ...(['weak', 'absent', 'climb-stop', 'crest-stop'] as const).map((rider): PassMark => ({
     mark: 'finishes-with-group',
     rider,
     courses: ALL_COURSES,
@@ -103,7 +103,7 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) => score.finishBehindM,
     most: DRAFT_REACH_METRES,
   })),
-  ...(['weak', 'absent', 'climb-stop'] as const).map((rider): PassMark => ({
+  ...(['weak', 'absent', 'climb-stop', 'crest-stop'] as const).map((rider): PassMark => ({
     mark: 'stays-in-reach',
     rider,
     courses: ALL_COURSES,
