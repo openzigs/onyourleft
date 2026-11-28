@@ -1311,9 +1311,14 @@ describe('the required check is one job over every shard — #1285', () => {
   });
 
   it('runs every job on the standard runner, on actions pinned to a commit — CLAUDE.md §8', () => {
+    // The `ios` shard (#1756) is the one job a Linux runner cannot do, and it
+    // is EXACTLY `macos-latest`: every `-large` / `-xlarge` label is billed
+    // even on this public repository. apps/mobile/tools/ios-ci.test.mjs holds
+    // the rest of that job.
     for (const [id, job] of jobs) {
-      expect(jobField(job, 'runs-on'), id).toBe('ubuntu-latest');
+      expect(jobField(job, 'runs-on'), id).toBe(id === 'ios' ? 'macos-latest' : 'ubuntu-latest');
     }
+    expect(jobs.has('ios')).toBe(true);
     const uses = [...workflow.matchAll(/^ +uses: (\S+)/gm)].map((match) => String(match[1]));
     expect(uses.length).toBeGreaterThan(jobs.size);
     for (const action of uses) expect(action).toMatch(/^[\w-]+\/[\w-]+@[0-9a-f]{40}$/);
@@ -1326,10 +1331,13 @@ describe('the required check is one job over every shard — #1285', () => {
     // is a red case, and so is a new row that leaves a stop too close. When a
     // row turns this red the answer is that section's "what is next", not a
     // smaller number here.
+    // `ios` (#1756) has the table of its own, §"The iOS shard — #1756": it
+    // ran on three commits of its own, not on the rows of the shared table.
     const measured = measuredShards();
+    const measuredIos = measuredShards('ios-measurements');
     for (const [id, job] of shards) {
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
-      const slowest = Math.max(...measured(id));
+      const slowest = Math.max(...(id === 'ios' ? measuredIos(id) : measured(id)));
       // A figure under a minute is a typo, not a shard that installs.
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
