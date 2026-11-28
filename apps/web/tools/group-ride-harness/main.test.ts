@@ -74,12 +74,13 @@ describe('the group-ride harness', () => {
     const markLines = lines.filter((line) => line.startsWith('pass ') || line.startsWith('BELOW'));
     expect(markLines.map((line) => line.split(':')[0])).toEqual([
       'pass  steady flat pulls-on-time',
+      'pass  steady flat presses-pull-off',
       'pass  steady flat no-correction',
       'pass  steady flat cue-ceiling',
     ]);
     // Each mark's reason is written beside it: the marks' own words, after the score.
     expect(markLines.map((line) => line.split(' -- ')[1])).toEqual(
-      ['pulls-on-time', 'no-correction', 'cue-ceiling'].map(
+      ['pulls-on-time', 'presses-pull-off', 'no-correction', 'cue-ceiling'].map(
         (mark) => PASS_MARKS.find((each) => each.mark === mark)?.reason,
       ),
     );

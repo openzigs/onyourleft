@@ -36,6 +36,12 @@ export interface ScriptedRider {
   readonly signalAfterMs?: number;
   /** On the front, from this long into their pull, they ride this far under the group's speed. */
   readonly fade?: { readonly afterMs: number; readonly underMps: number };
+  /**
+   * On the front, they gain on a group's speed above their own by no more
+   * than this each window, m/s (#3410): over a crest the plan's speed steps
+   * up at once, and no rider can. Absent, they ride the group's speed at once.
+   */
+  readonly gainMpsPerWindow?: number;
   /** From when they sit in, ms of ride time; absent, never. */
   readonly sittingInFromMs?: number;
 }
@@ -155,12 +161,11 @@ export function rideLine(script: LineScript): {
       fade !== undefined &&
       state.pull !== null &&
       atMs - state.pull.fromMs >= fade.afterMs;
-    const frontSpeed =
-      front === riderId
-        ? fading
-          ? group - (fade?.underMps ?? 0)
-          : group
-        : (step.demands[front] as number);
+    const riderAsked = fading ? group - (fade?.underMps ?? 0) : group;
+    const gain = script.rider?.gainMpsPerWindow;
+    const riderSpeed =
+      gain === undefined ? riderAsked : Math.min(riderAsked, (speed.get(front) as number) + gain);
+    const frontSpeed = front === riderId ? riderSpeed : (step.demands[front] as number);
     const aside = state.aside;
 
     // The steps inside the window read the line moving on; they decide nothing.

@@ -50,6 +50,20 @@
  * {@link ROTATION_FADE_DWELL_MS} is brought round anyway. Neither a press nor a
  * fade is held by a bend or a climb: nobody is kept on the front.
  *
+ * **A rider gaining on the group's speed is closing, not fading** (#3410). Over
+ * a crest the group's speed (the plan's, for the road under the front) steps
+ * up at once, from about 20 to about 48 km/h on the harness's rolling course,
+ * and nobody on the front can follow a step like that. So the dwell is judged
+ * on what the rider did over it: one whose speed rose over the dwell by
+ * {@link ROTATION_FADE_CLOSING_MPS2} for each of its seconds or more was
+ * closing, and starts a new dwell from there instead of being brought round. A
+ * rider who stops gaining while still under is brought round at the end of the
+ * dwell that shows it. The gain is read over the dwell and not window by
+ * window, so a speed that wavers is not taken for closing. The comparison is
+ * with the rider's own speed and not with the line behind them, because the
+ * member behind rides the rider's wheel: it slows when they do, and could
+ * never show them fading.
+ *
  * A rider who sits in is never put on the front: the bot behind them pulls
  * through in their place. **A rider never has to signal anything to stay in
  * the group**: one who holds a wheel and does nothing else only ever holds the
@@ -130,6 +144,16 @@ export const ROTATION_FADE_MARGIN_MPS = 1.5 / 3.6;
 /** A rider fading on the front this long is brought round, ms: **5 s**. */
 export const ROTATION_FADE_DWELL_MS = 5_000;
 
+/**
+ * A rider on the front whose speed rose over a fade's dwell at least this
+ * fast, m/s², was closing on the group's speed and not fading: **0.05**, 0.9
+ * km/h over the 5 s dwell (#3410). Coming over a crest at 20 km/h the
+ * harness's steady rider gains at seven times this, and still at more than
+ * twice it 1.5 km/h short of the group's speed; a rider who eases on the
+ * level, or holds a speed under the group's, gains nothing.
+ */
+export const ROTATION_FADE_CLOSING_MPS2 = 0.05;
+
 /** No pull change starts this close before a climb, metres, nor on it: **300**. */
 export const ROTATION_CLIMB_HOLD_METRES = 300;
 
@@ -204,8 +228,10 @@ export interface RotationPull {
   readonly endsAtMs: number;
   /** How many pull-off asks the rider has had in this pull: at most two. */
   readonly asked: 0 | 1 | 2;
-  /** Since when the rider on the front has been fading, or `null`. */
+  /** Since when the rider on the front has been fading, or `null`: the start of the dwell running. */
   readonly fadingSinceMs: number | null;
+  /** The rider's speed at {@link fadingSinceMs}, m/s, or `null`: what their gain over the dwell is read from (#3410). */
+  readonly fadingFromMps: number | null;
 }
 
 /** A line's whole state between windows: plain data. */
@@ -388,6 +414,7 @@ function startPull(
         endsAtMs: view.atMs + ROTATION_RIDER_PULL_MS,
         asked: 0,
         fadingSinceMs: null,
+        fadingFromMps: null,
       },
       random,
     };
@@ -414,6 +441,7 @@ function startPull(
       endsAtMs: view.atMs + length,
       asked: 0,
       fadingSinceMs: null,
+      fadingFromMps: null,
     },
     random: next,
   };
@@ -474,10 +502,20 @@ function decideSteady(
   const requests: RotationRequest[] = [];
   if (front === riderId) {
     const speed = (view.members[front] as MemberView).speedMps;
-    const fading = speed < view.groupSpeedMps - ROTATION_FADE_MARGIN_MPS;
-    const fadingSinceMs = fading ? (pull.fadingSinceMs ?? view.atMs) : null;
-    running = { ...pull, fadingSinceMs };
-    const faded = fadingSinceMs !== null && view.atMs - fadingSinceMs >= ROTATION_FADE_DWELL_MS;
+    const under = speed < view.groupSpeedMps - ROTATION_FADE_MARGIN_MPS;
+    const sinceMs = under ? (pull.fadingSinceMs ?? view.atMs) : null;
+    const fromMps = under ? (pull.fadingFromMps ?? speed) : null;
+    const dwelt = sinceMs !== null && view.atMs - sinceMs >= ROTATION_FADE_DWELL_MS;
+    // Over a crest the group's speed steps up at once: a rider gaining on it
+    // over the dwell was closing, and a new dwell starts here (#3410).
+    const closing =
+      dwelt &&
+      fromMps !== null &&
+      speed - fromMps >= (ROTATION_FADE_CLOSING_MPS2 * (view.atMs - sinceMs)) / 1_000;
+    running = closing
+      ? { ...pull, fadingSinceMs: view.atMs, fadingFromMps: speed }
+      : { ...pull, fadingSinceMs: sinceMs, fadingFromMps: fromMps };
+    const faded = dwelt && !closing;
     comeRound = signal || faded;
     if (!comeRound && !hold) {
       if (running.asked === 0 && view.atMs >= running.endsAtMs) {

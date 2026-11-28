@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
 
 import {
+  FULL_PULL_SECONDS,
   holds,
   markRide,
   ON_TIME_PULL_SECONDS,
@@ -236,10 +237,14 @@ describe('the marks', () => {
     expect(reach(behind(RECOVERY_SECONDS + 1))).toBe(false);
   });
 
-  it('the steady rider is held to the average on the hilly course only, and to pulling on time, no correction and the ceiling everywhere', () => {
-    expect(
-      markRide('steady', 'flat', scoreRide(record(seconds(600)))).map((each) => each.mark),
-    ).toEqual(['pulls-on-time', 'no-correction', 'cue-ceiling']);
+  it('the steady rider is held to the average on the hilly course only, and to pulling on time, pressing, no correction and the ceiling everywhere', () => {
+    for (const course of ['flat', 'hilly', 'rolling'] as const) {
+      expect(
+        markRide('steady', course, scoreRide(record(seconds(600))))
+          .map((each) => each.mark)
+          .filter((mark) => mark !== 'makes-the-average'),
+      ).toEqual(['pulls-on-time', 'presses-pull-off', 'no-correction', 'cue-ceiling']);
+    }
     const nagged = scoreRide(
       record(
         seconds(60, (at) => ({
@@ -260,8 +265,41 @@ describe('the marks', () => {
     expect(markRide('steady', 'hilly', nagged).map((each) => [each.mark, each.passed])).toEqual([
       ['makes-the-average', false],
       ['pulls-on-time', false],
+      ['presses-pull-off', false],
       ['no-correction', false],
       ['cue-ceiling', false],
+    ]);
+  });
+
+  it('a steady rider whose turn on the front is cut short of the pull, or who never presses, is below the mark (#3410)', () => {
+    const turn = (long: number, presses: number) =>
+      markRide(
+        'steady',
+        'rolling',
+        scoreRide(
+          record(
+            seconds(60, (at) => ({
+              front: GROUP_RIDE_RIDER_ID,
+              role: at < long ? 'on-front' : 'in-line',
+            })),
+            { presses },
+          ),
+        ),
+      )
+        .filter((each) => each.mark === 'pulls-on-time' || each.mark === 'presses-pull-off')
+        .map((each) => [each.mark, each.passed]);
+    expect(turn(FULL_PULL_SECONDS, 1)).toEqual([
+      ['pulls-on-time', true],
+      ['presses-pull-off', true],
+    ]);
+    // What the rolling course scored before #3410: a 26 s turn ended by the fade rule, no press.
+    expect(turn(26, 0)).toEqual([
+      ['pulls-on-time', false],
+      ['presses-pull-off', false],
+    ]);
+    expect(turn(FULL_PULL_SECONDS - 1, 1)).toEqual([
+      ['pulls-on-time', false],
+      ['presses-pull-off', true],
     ]);
   });
 
@@ -271,6 +309,7 @@ describe('the marks', () => {
       ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_FADE_DWELL_MS,
     );
     expect(ON_TIME_PULL_SECONDS * 1_000).toBe(ROTATION_RIDER_PULL_MS + ROTATION_WINDOW_MS);
+    expect(FULL_PULL_SECONDS * 1_000).toBe(ROTATION_RIDER_PULL_MS);
   });
 
   it('a rider who never presses is held to a turn on the front and to being passed within the bound', () => {
@@ -286,9 +325,12 @@ describe('the marks', () => {
     ).toEqual([false, true]);
   });
 
-  it('the surger is held to a surging correction on the flat and hilly courses, not the rolling one', () => {
+  it('the surger is held to a surging correction on every course, the rolling one included since #3410', () => {
     const none = scoreRide(record(seconds(60)));
-    expect(markRide('surger', 'flat', none).map((each) => each.passed)).toEqual([false]);
-    expect(markRide('surger', 'rolling', none)).toEqual([]);
+    for (const course of ['flat', 'hilly', 'rolling'] as const) {
+      expect(markRide('surger', course, none).map((each) => [each.mark, each.passed])).toEqual([
+        ['surging-said', false],
+      ]);
+    }
   });
 });
