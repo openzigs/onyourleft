@@ -25,6 +25,7 @@ import {
   type Countryside,
   type LandClassMask,
 } from './land-class';
+import { pastureFixture } from './footprint-fixtures-testing';
 import { northRoute, valleyRoute } from './route-fixtures-testing';
 import {
   scatterAt,
@@ -581,6 +582,43 @@ describe('#3286 a field gate where the field’s boundary meets the road', () =>
           item.z < MIDDLE.minZ + 2 * BOUNDARY_PIECE_METRES,
       ),
     ).toBe(true);
+  });
+});
+
+describe('#3286 the realistic page’s pasture shows a gate — the owner’s finding of 2026-11-28 on #3384', () => {
+  it('hangs a gate in the roadside where each field starts past a wood, on the fixture as the page draws it', () => {
+    const { profile, origin, corridor } = pastureFixture();
+    const gates = structuresAt(
+      profile,
+      origin,
+      scatterSeed(profile),
+      0,
+      profile.totalDistance,
+      ALL,
+      undefined,
+      landClassMask(corridor),
+      undefined,
+      COUNTRYSIDE,
+    ).filter(
+      (item) => item.kind === 'fence' && item.scale === FIELD_GATE_SCALE && Math.abs(item.x) < 8,
+    );
+    // The grassland starts past the right-hand wood at 1 600 m, the farmland
+    // past the left-hand one at 1 550 m: a gate within a piece and a half of
+    // each. The fixture's right (`landBeside`'s positive offset) is local −x.
+    for (const [along, side] of [
+      [1_600, -1],
+      [1_550, 1],
+    ] as const) {
+      expect(
+        gates.some(
+          (gate) =>
+            Math.sign(gate.x) === side &&
+            gate.z > along &&
+            gate.z < along + 1.5 * BOUNDARY_PIECE_METRES,
+        ),
+        `${String(along)} ${String(side)}`,
+      ).toBe(true);
+    }
   });
 });
 

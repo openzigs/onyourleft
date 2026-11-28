@@ -1549,12 +1549,17 @@ export function sceneryFixture(latitude = FIXTURE_LATITUDE): {
  * `levers=-field-life`; a `date=` in September or October for the bales).
  * No real place, no building.
  *
- * - **Right, 900–1 500 m**: a meadow from 8 m back to 300 m.
+ * - **Right, 900–1 500 m**: a meadow from 4 m back to 300 m.
  * - **Right, 1 500–1 600 m**: a wood, from 4 m back.
  * - **Right, 1 600–2 200 m**: grassland, the same shape.
- * - **Left, 900–1 450 m**: farmland from 8 m back, then a wood to 1 550 m,
+ * - **Left, 900–1 450 m**: farmland from 4 m back, then a wood to 1 550 m,
  *   then farmland again to 2 200 m — where each field starts past the wood,
  *   its gate is in the roadside.
+ *
+ * ⚠️ **Every field reaches 4 m from the road's line**, the owner's finding of
+ * 2026-11-28 on #3384: mapped from 8 m back, no field reached the roadside
+ * and the fixture showed no gate. `countryside.test.ts` holds a gate past
+ * each wood, on this fixture.
  */
 export function pastureFixture(latitude = FIXTURE_LATITUDE): {
   readonly profile: RouteProfile;
@@ -1574,12 +1579,12 @@ export function pastureFixture(latitude = FIXTURE_LATITUDE): {
       covered: () => true,
       coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
       landUse: [
-        land('meadow', 900, 1_500, 8, 300),
+        land('meadow', 900, 1_500, 4, 300),
         land('wood', 1_500, 1_600, 4, 300),
-        land('grassland', 1_600, 2_200, 8, 300),
-        land('farmland', 900, 1_450, -300, -8),
+        land('grassland', 1_600, 2_200, 4, 300),
+        land('farmland', 900, 1_450, -300, -4),
         land('wood', 1_450, 1_550, -300, -4),
-        land('farmland', 1_550, 2_200, -300, -8),
+        land('farmland', 1_550, 2_200, -300, -4),
       ],
       buildings: [],
       paths: [],
