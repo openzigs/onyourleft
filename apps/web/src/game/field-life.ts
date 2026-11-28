@@ -39,8 +39,10 @@
  *
  * ## Still, by the issue
  *
- * No walk cycle: an animal is grazing (head down), head up or lying, chosen
- * by its hash.
+ * No walk cycle: an animal is grazing (head down) or head up, chosen by its
+ * hash. Since the owner's ruling of 2026-11-28 on #3384 the animals are
+ * Quaternius's models (`field-life-shapes.ts`), held in those two poses; none
+ * lies down.
  *
  * ## The season is the view's
  *
@@ -58,7 +60,7 @@ import { mixInto, uniformFrom } from './seeded';
 /** What stands in a field. */
 export type FieldLifeKind = 'cow' | 'sheep' | 'bale';
 
-/** How an animal stands: head down in the grass, head up, or lying. A bale is `lying`. */
+/** How a piece stands: an animal head down in the grass or head up; a bale is `lying`. */
 export type FieldLifePose = 'grazing' | 'head-up' | 'lying';
 
 /** Which of a piece's two shapes it is drawn as. A bale has one, at both. */
@@ -137,9 +139,8 @@ const SHEEP_FLOCK = { least: 5, most: 10, spread: 11 } as const;
 /** How many bales a baled field's cell holds, and how far from its middle they lie, metres. */
 const BALE_FIELD = { least: 4, most: 9, spread: 24 } as const;
 
-/** The shares of an animal's poses: grazing, then head up; the rest lie down. */
-const GRAZING_SHARE = 0.55;
-const HEAD_UP_SHARE = 0.3;
+/** The share of animals grazing, head down; the rest stand with their heads up. */
+const GRAZING_SHARE = 0.6;
 
 /** How far round the place asked about a piece is planned, metres: **200**. */
 export const FIELD_LIFE_REACH_METRES = 200;
@@ -412,14 +413,7 @@ function cellMembers(
     const posed = uniformFrom(each, 3);
     placed.push({
       kind,
-      pose:
-        kind === 'bale'
-          ? 'lying'
-          : posed < GRAZING_SHARE
-            ? 'grazing'
-            : posed < GRAZING_SHARE + HEAD_UP_SHARE
-              ? 'head-up'
-              : 'lying',
+      pose: kind === 'bale' ? 'lying' : posed < GRAZING_SHARE ? 'grazing' : 'head-up',
       x,
       z,
       heading: uniformFrom(each, 2) * 2 * Math.PI,

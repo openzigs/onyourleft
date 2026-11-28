@@ -222,8 +222,9 @@ describe('#3286 what a frame is handed', () => {
   it('gives a herd one coat and every pose, and each piece a heading of its own', () => {
     const animals = along(on).filter((piece) => piece.kind !== 'bale');
     expect(new Set(animals.map((piece) => piece.pose))).toStrictEqual(
-      new Set(['grazing', 'head-up', 'lying']),
+      new Set(['grazing', 'head-up']),
     );
+    // Since the owner's ruling of 2026-11-28 on #3384, held in the pack's two poses: none lies down.
     expect(new Set(animals.map((piece) => piece.heading)).size).toBe(animals.length);
     expect(new Set(animals.map((piece) => fieldLifeLook(piece, 4))).size).toBeGreaterThan(1);
     expect(fieldLifeLook({ look: 7 }, 4)).toBe(3);

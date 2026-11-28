@@ -10,6 +10,8 @@ import {
   alsoWritten,
   assetRecord,
   DELIVERY_CAR_SOURCE,
+  FIELD_LIFE_SCRIPT,
+  FIELD_LIFE_SOURCE,
   sketchfabVerdict,
   AMBIENTCG_GROUND_TEXTURES,
   AMBIENTCG_PHRASE,
@@ -69,6 +71,7 @@ import {
   REALISTIC_RIDER,
   REALISTIC_RIDER_FEMALE,
   REALISTIC_DELIVERY_CAR,
+  REALISTIC_FIELD_LIFE,
   REALISTIC_DELIVERY_CAR_ATLAS,
   REALISTIC_DOWNTOWN_KIT,
   REALISTIC_DELIVERY_CAR_BODIES,
@@ -77,6 +80,7 @@ import {
   TOWN_STRUCTURE_SURFACES,
 } from '../../src/game/realistic-assets';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
+import { FIELD_LIFE_NODES } from '../../src/game/field-life-shapes';
 
 const polyHaven = SOURCES.find((source) => source.id === 'farm_field') as AssetSource;
 const makeHuman = SOURCES.find((source) => source.id === 'makehuman') as AssetSource;
@@ -741,10 +745,11 @@ describe('what --check requires of a run’s report — #900 item 2', () => {
     // the three cars that replaced it; and the people (PR #2844), whose skirt
     // and hands a run must have found; #2839: and the female rider, held to
     // the rider's own figures; #3334: and the downtown kit, whose pieces and
-    // their triangles a run must have made.
+    // their triangles a run must have made; #3286: and the field life's shapes.
     expect(files.sort()).toEqual(
       [
         REALISTIC_DELIVERY_CAR,
+        REALISTIC_FIELD_LIFE,
         REALISTIC_DOWNTOWN_KIT.model,
         REALISTIC_PEOPLE.model,
         REALISTIC_RIDER,
@@ -1342,5 +1347,43 @@ describe('the PSX cars: a placed archive with no Sketchfab record — #2847, ADR
       );
     }
     expect(DELIVERY_CAR_SOURCE.widthMetres).toBe(2 * OBSTACLE_KINDS['parked-car'].halfWidth);
+  });
+});
+
+describe('the field life: Quaternius’s Farm Animal Pack — #3286, the owner’s ruling of 2026-11-28 on #3384', () => {
+  const source = SOURCES.find((each) => each.id === FIELD_LIFE_SOURCE.id) as AssetSource;
+  const lock = JSON.parse(
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'inputs.lock.json'), 'utf8'),
+  ) as InputLock;
+
+  it('asks its run for every shape the view reads, by name, and reads only the two FBX files', () => {
+    const output = OUTPUTS.find((each) => each.file === REALISTIC_FIELD_LIFE);
+    expect(output?.recipe.how).toBe('blender');
+    if (output?.recipe.how !== 'blender') return;
+    expect(output.recipe.script).toBe(FIELD_LIFE_SCRIPT);
+    expect(output.recipe.args.map((each) => each.split('|')[0])).toEqual(
+      FIELD_LIFE_NODES.map((node) => node.name),
+    );
+    // The FBX files, never the pack's `.blend`, which can carry a script.
+    for (const arg of output.recipe.args) expect(arg).not.toMatch(/\.blend/);
+    expect(source.origin.from).toBe('placed');
+    if (source.origin.from !== 'placed') return;
+    expect(source.origin.members.map((member) => member.path).sort()).toEqual([
+      'FBX/Cow.fbx',
+      'FBX/Sheep.fbx',
+    ]);
+  });
+
+  it('is held to its own page’s CC0 line, and records whom it credits', () => {
+    expect(licenceVerdict(source, `<div>${FIELD_LIFE_SOURCE.licencePhrase}</div>`)).toMatchObject({
+      kept: true,
+      licence: 'CC0-1.0',
+    });
+    expect(licenceVerdict(source, '<div>License QAL</div>')).toMatchObject({ kept: false });
+    const record = Object.fromEntries(assetRecord(REALISTIC_FIELD_LIFE, lock, 'digest'));
+    expect(record.licence).toBe('CC0-1.0');
+    expect(record.creator).toBe('Quaternius');
+    expect(record.input).toBe(FIELD_LIFE_SOURCE.licencePage);
+    expect(record.script).toBe('apps/web/tools/realistic/blender/process_field_life.py');
   });
 });

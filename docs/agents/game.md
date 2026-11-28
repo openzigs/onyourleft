@@ -2154,8 +2154,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         life in the mapped fields (#3286): SCENERY, never read
                         by a simulation or the trainer. Small seeded herds of
                         cows and sheep on a mapped `meadow` or `grassland`,
-                        still (grazing, head up or lying, by hash; no walk
-                        cycle), and round bales on mapped `farmland`. Hashed
+                        still (grazing or head up, by hash; no walk cycle),
+                        and round bales on mapped `farmland`. Hashed
                         from the seed and a fixed cell of the ground, so a
                         place is the same on every ask. A piece stands inside
                         its own polygon by `FIELD_LIFE_EDGE_METRES` (4), where
@@ -2170,8 +2170,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         starts; none in the tropics or with no hemisphere.
                         `scene.ts` asks about the road 40 m ahead, again per
                         16 m cell, and stands each on the frame's ground.
-                        Shapes are boxes and one prism built in code
-                        (`field-life-shapes.ts`), no file. Drawn by
+                        Shapes since #3384's ruling: Quaternius's CC0 Farm
+                        Animal Pack cow and sheep and a pipeline-made bale,
+                        one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
+                        nodes in `field-life-shapes.ts`, made by
+                        `tools/realistic/blender/process_field_life.py`);
+                        no shapes loaded, no belt. Shed at rung 2 with the
+                        parked cars (`quality.ts` §`SCENERY_STOPS_AT`). Drawn by
                         `three-renderer.ts` §`FieldLifeBelt`: ONE merged mesh,
                         one call, inside `realistic-budget.ts`
                         §`REALISTIC_FIELD_LIFE_TRIANGLES` (6 120, the caps at

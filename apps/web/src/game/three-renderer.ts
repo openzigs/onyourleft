@@ -543,6 +543,7 @@ import {
   REALISTIC_HOUSE_ATLAS,
   REALISTIC_HOUSE_MODEL_IDS,
   REALISTIC_DOWNTOWN_KIT,
+  REALISTIC_FIELD_LIFE,
   houseModelFile,
   REALISTIC_ROADSIDE_MODEL_NAMES,
   REALISTIC_ROADSIDE_MODELS,
@@ -637,11 +638,15 @@ import {
   FIELD_ANIMALS_NEAR_MAX,
   FIELD_BALES_MAX,
   balesInSeason,
-  fieldLifeLook,
   type FieldLife,
   type FieldLifeInView,
 } from './field-life';
-import { COW_COATS, fieldLifeShape, type FieldLifeShape } from './field-life-shapes';
+import {
+  FIELD_LIFE_NODES,
+  fieldLifeNodeOf,
+  type FieldLifeShape,
+  type FieldLifeShapes,
+} from './field-life-shapes';
 import {
   LOGO_BOARDS_PER_FRAME,
   billboardLogoPlace,
@@ -7804,6 +7809,15 @@ interface RealisticWorld {
    */
   readonly deliveryCar?: DeliveryCarGeometry;
   /**
+   * The cows, the sheep and the bale in the fields — #3286, since the owner's
+   * ruling of 2026-11-28 on #3384 Quaternius's Farm Animal Pack's
+   * (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`), every shape by its
+   * node's name. Absent where a loader gave a scene without every shape (a
+   * test's), and then no field life is drawn: there is no other shape to
+   * draw it as.
+   */
+  readonly fieldLife?: FieldLifeShapes;
+  /**
    * The people on the pavements — the owner's request of 2026-11-18: three
    * dressed bodies and their atlas (`realistic-assets.ts`
    * §`REALISTIC_PEOPLE`), which `PeopleBelt` poses and draws. Absent where a
@@ -7867,6 +7881,31 @@ export function roadsideGeometryOf(scene: Object3D): RoadsideGeometry | undefine
     if (found === undefined && (node as Partial<Mesh>).isMesh === true) found = node as Mesh;
   });
   return meshGeometryOf(found);
+}
+
+/**
+ * The field life's GLB as `FieldLifeBelt` copies it — #3286: every mesh
+ * `field-life-shapes.ts` §`FIELD_LIFE_NODES` names, its triangles not
+ * indexed, with its colour a corner as linear RGB, by its name; or `undefined`
+ * where any one is missing or has no colour.
+ *
+ * @test-facing read by `field-life-belt.test.ts` off a scene made from the
+ * committed file's own nodes
+ */
+export function fieldLifeShapesOf(scene: Object3D): FieldLifeShapes | undefined {
+  const meshes = new Map<string, Mesh>();
+  scene.traverse((node) => {
+    if ((node as Partial<Mesh>).isMesh === true && !meshes.has(node.name)) {
+      meshes.set(node.name, node as Mesh);
+    }
+  });
+  const shapes = new Map<string, FieldLifeShape>();
+  for (const { name } of FIELD_LIFE_NODES) {
+    const geometry = meshGeometryOf(meshes.get(name));
+    if (geometry === undefined) return undefined;
+    shapes.set(name, geometry);
+  }
+  return shapes;
 }
 
 /**
@@ -8540,6 +8579,8 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
       model(() => loaders.model(realisticUrl(houseModelFile(id)))),
     );
     const houseAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_HOUSE_ATLAS)));
+    // #3286: the field life's shapes, likewise.
+    const fieldLifeScene = model(() => loaders.model(realisticUrl(REALISTIC_FIELD_LIFE)));
     // #3334: the downtown kit's facade pieces and their atlas, likewise.
     const kitScene = model(() => loaders.model(realisticUrl(REALISTIC_DOWNTOWN_KIT.model)));
     const kitAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_DOWNTOWN_KIT.atlas)));
@@ -8635,6 +8676,7 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
       houseAtlas,
       kitScene,
       kitAtlas,
+      fieldLifeScene,
       ...roadsideScenes.map((each) => each.scene),
       ...litterScenes.map((each) => each.scene),
       chainLinkScene,
@@ -8876,6 +8918,8 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
     const people: RealisticPeople | undefined = anybody
       ? { scene: peopleModel, atlas: peopleTexture }
       : undefined;
+    // #3286: the field life's shapes, copied once, or none.
+    const fieldLife = fieldLifeShapesOf(await fieldLifeScene);
     const previous = realisticWorld;
     realisticWorld = {
       sky: skyRead,
@@ -8897,6 +8941,7 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
       ...(litter === undefined ? {} : { litter }),
       ...(chainLink === undefined ? {} : { chainLink }),
       ...(deliveryCar === undefined ? {} : { deliveryCar }),
+      ...(fieldLife === undefined ? {} : { fieldLife }),
       ...(people === undefined ? {} : { people }),
     };
     // #545: the near-plane cull's shapes, built now rather than on a frame.
@@ -19330,39 +19375,35 @@ export class ParkedCarBelt {
 /** No cars: a frame that carries none. @see ParkedCarBelt.update */
 const NO_CARS: readonly ParkedCar[] = [];
 
-/** The shape one piece of field life is drawn as — #3286: its own kind, pose, level and coat. */
-function fieldLifeShapeOf(piece: FieldLife): FieldLifeShape {
-  return fieldLifeShape(
-    piece.kind,
-    piece.pose,
-    piece.level,
-    fieldLifeLook(piece, COW_COATS.length),
-  );
+/** The shape one piece of field life is drawn as — #3286: its kind's coat by its hash, its pose and its level. */
+function fieldLifeShapeOf(shapes: FieldLifeShapes, piece: FieldLife): FieldLifeShape {
+  const shape = shapes.get(fieldLifeNodeOf(piece));
+  if (shape === undefined) throw new Error(`no field life shape ${fieldLifeNodeOf(piece)}`);
+  return shape;
 }
 
 /**
- * The most triangles a frame's field life can be — #3286: `field-life.ts`
- * §`FIELD_ANIMALS_NEAR_MAX` animals each the heaviest near shape, the rest of
- * §`FIELD_ANIMALS_MAX` each the heaviest far one, and §`FIELD_BALES_MAX`
- * bales. A hard bound: the belt draws no more of either, and none past the
- * near cap at its near level.
+ * The most triangles a frame's field life can be, of `shapes` — #3286:
+ * `field-life.ts` §`FIELD_ANIMALS_NEAR_MAX` animals each the heaviest near
+ * shape, the rest of §`FIELD_ANIMALS_MAX` each the heaviest far one, and
+ * §`FIELD_BALES_MAX` bales. A hard bound: the belt draws no more of either,
+ * and none past the near cap at its near level.
  *
  * @test-facing held to `realistic-budget.ts` §`REALISTIC_FIELD_LIFE_TRIANGLES`
- * by `field-life-belt.test.ts` and `realistic-budget.test.ts`
+ * by `field-life-belt.test.ts` and `realistic-budget.test.ts`, on the
+ * committed shapes
  */
-export function fieldLifeWorstTriangles(): number {
-  const heaviest = (kind: 'cow' | 'sheep' | 'bale', level: 'near' | 'far'): number =>
+export function fieldLifeWorstTriangles(shapes: FieldLifeShapes): number {
+  const heaviest = (kinds: readonly string[], level: 'near' | 'far'): number =>
     Math.max(
-      ...(['grazing', 'head-up', 'lying'] as const).flatMap((pose) =>
-        COW_COATS.map((_, coat) => fieldLifeShape(kind, pose, level, coat).triangles),
-      ),
+      ...FIELD_LIFE_NODES.filter(
+        (node) => kinds.includes(node.kind) && (node.kind === 'bale' || node.level === level),
+      ).map((node) => shapes.get(node.name)?.triangles ?? Number.POSITIVE_INFINITY),
     );
-  const animal = (level: 'near' | 'far'): number =>
-    Math.max(heaviest('cow', level), heaviest('sheep', level));
   return (
-    FIELD_ANIMALS_NEAR_MAX * animal('near') +
-    (FIELD_ANIMALS_MAX - FIELD_ANIMALS_NEAR_MAX) * animal('far') +
-    FIELD_BALES_MAX * Math.max(heaviest('bale', 'near'), heaviest('bale', 'far'))
+    FIELD_ANIMALS_NEAR_MAX * heaviest(['cow', 'sheep'], 'near') +
+    (FIELD_ANIMALS_MAX - FIELD_ANIMALS_NEAR_MAX) * heaviest(['cow', 'sheep'], 'far') +
+    FIELD_BALES_MAX * heaviest(['bale'], 'near')
   );
 }
 
@@ -19394,24 +19435,31 @@ export interface FieldLifeStats {
  * last told (`port.ts` §`GameView.setSeason`), so a ride in spring passes no
  * bale and an autumn ride the same fields baled.
  *
+ * Its shapes are the field life's GLB's (`realistic-assets.ts`
+ * §`REALISTIC_FIELD_LIFE`, read by {@link fieldLifeShapesOf}): Quaternius's
+ * cow and sheep since the owner's ruling of 2026-11-28 on #3384, where they
+ * were boxes built in code. So the belt is built only once the realistic
+ * world has loaded them.
+ *
  * Held to `realistic-budget.ts` §`REALISTIC_FIELD_LIFE_TRIANGLES` and
  * §`REALISTIC_FIELD_LIFE_DRAW_CALLS`. No texture, no shadow caster, nothing
  * transparent, no new pass.
  */
 export class FieldLifeBelt {
   readonly #mesh: Mesh;
+  readonly #shapes: FieldLifeShapes;
   readonly #matrix = new Matrix4();
   readonly #turn = new Quaternion();
   readonly #at = new Vector3();
   readonly #one = new Vector3(1, 1, 1);
   readonly #up = new Vector3(0, 1, 0);
   readonly #corner = new Vector3();
-  readonly #paint = new Color();
   #held: readonly FieldLife[] | undefined;
   #heldBales = false;
   #stats: FieldLifeStats = { animals: 0, near: 0, bales: 0, triangles: 0, rebuilds: 0 };
 
-  constructor() {
+  constructor(shapes: FieldLifeShapes) {
+    this.#shapes = shapes;
     this.#mesh = new Mesh(
       new BufferGeometry(),
       withAtmosphere(
@@ -19469,7 +19517,7 @@ export class FieldLifeBelt {
       if (piece.kind === 'bale') {
         if (!bales || baleCount >= FIELD_BALES_MAX) continue;
         baleCount += 1;
-        drawn.push({ piece, shape: fieldLifeShapeOf(piece) });
+        drawn.push({ piece, shape: fieldLifeShapeOf(this.#shapes, piece) });
         continue;
       }
       if (animals >= FIELD_ANIMALS_MAX) continue;
@@ -19478,7 +19526,7 @@ export class FieldLifeBelt {
       const near = piece.level === 'near' && nearLeft > 0;
       if (near) nearLeft -= 1;
       const shown = near || piece.level === 'far' ? piece : { ...piece, level: 'far' as const };
-      drawn.push({ piece: shown, shape: fieldLifeShapeOf(shown) });
+      drawn.push({ piece: shown, shape: fieldLifeShapeOf(this.#shapes, shown) });
     }
     const corners = drawn.reduce((sum, each) => sum + each.shape.triangles * 3, 0);
     const position = new Float32Array(corners * 3);
@@ -19498,11 +19546,9 @@ export class FieldLifeBelt {
           .fromArray(shape.normal, corner * 3)
           .applyQuaternion(this.#turn)
           .toArray(normal, to);
-        this.#paint.setHex(shape.colour[corner] as number);
-        colour[to] = this.#paint.r;
-        colour[to + 1] = this.#paint.g;
-        colour[to + 2] = this.#paint.b;
       }
+      // The pack's colours, linear, a corner at a time.
+      colour.set(shape.colour, at * 3);
       at += shape.triangles * 3;
     }
     const geometry = new BufferGeometry();
@@ -26688,6 +26734,14 @@ export function disposeMappedBuildingMaterials(materials: MappedBuildingMaterial
  * Hidden, as a belt with nothing to draw is: `compile` reads hidden objects,
  * and nothing is ever drawn from them.
  */
+/**
+ * The name both of {@link mappedBuildingWarmUp}'s meshes carry — #3286, the
+ * owner's finding of 2026-11-28 on #3384: the realistic page's layer switch
+ * (`browser/realistic/layers.ts`) places them by it, since they join the
+ * scene through no belt's `addTo` and draw nothing.
+ */
+export const MAPPED_BUILDING_WARM_UP = 'mapped-building-warm-up';
+
 export function mappedBuildingWarmUp(materials: MappedBuildingMaterials): {
   readonly surfaces: Mesh;
   readonly models: Mesh;
@@ -26703,6 +26757,7 @@ export function mappedBuildingWarmUp(materials: MappedBuildingMaterials): {
   const hidden = (mesh: Mesh): Mesh => {
     mesh.frustumCulled = false;
     mesh.visible = false;
+    mesh.name = MAPPED_BUILDING_WARM_UP;
     return mesh;
   };
   const shared: readonly (readonly [string, number])[] = [
@@ -30725,8 +30780,9 @@ class ThreeGameView implements GameView {
    * last told ({@link setSeason}); hidden on every frame with none.
    */
   #updateFieldLife(view: FieldLifeInView | undefined): void {
-    if (this.#fieldLife === undefined && (view?.pieces.length ?? 0) > 0) {
-      this.#fieldLife = new FieldLifeBelt();
+    const shapes = realisticWorld?.fieldLife;
+    if (this.#fieldLife === undefined && shapes !== undefined && (view?.pieces.length ?? 0) > 0) {
+      this.#fieldLife = new FieldLifeBelt(shapes);
       this.#fieldLife.addTo(this.#scene);
     }
     this.#fieldLife?.update(view, this.#season);

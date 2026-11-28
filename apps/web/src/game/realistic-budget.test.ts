@@ -49,6 +49,7 @@ import {
   REALISTIC_HOUSE_MODEL_IDS,
   houseModelFile,
   REALISTIC_DELIVERY_CAR,
+  REALISTIC_FIELD_LIFE,
   REALISTIC_DELIVERY_CAR_BODIES,
   TOWN_STRUCTURE_SURFACES,
   type RealisticModel,
@@ -105,6 +106,7 @@ import { FIELD_ANIMALS_MAX, FIELD_ANIMALS_NEAR_MAX, FIELD_BALES_MAX } from './fi
 import {
   chainLinkFacts,
   deliveryCarFacts,
+  fieldLifeFacts,
   fileImageSize,
   fileKtx2Facts,
   modelFacts,
@@ -920,7 +922,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_GUARD_RAIL_TRIANGLES;
     console.log(
       `#3286: field life at its ceiling ${String(REALISTIC_FIELD_LIFE_TRIANGLES)} triangles ` +
-        `(${String(fieldLifeWorstTriangles())} as built); the fullest frame ` +
+        `(${String(fieldLifeWorstTriangles(fieldLifeFacts(join(SHIPPED, REALISTIC_FIELD_LIFE)).shapes))} as built); the fullest frame ` +
         `${String(fullest)} before it, ${String(fullest + REALISTIC_FIELD_LIFE_TRIANGLES)} with it, ` +
         `of ${String(REALISTIC_FRAME_TRIANGLES)}`,
     );
@@ -954,9 +956,12 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         trees,
       ).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     }
-    // What is built is inside the ceiling the frame prices, which is the caps
-    // at their classes' ceilings: a cow may grow to 600 without either moving.
-    expect(fieldLifeWorstTriangles()).toBeLessThanOrEqual(REALISTIC_FIELD_LIFE_TRIANGLES);
+    // What is built — the committed cow, sheep and bale since #3384 — is inside
+    // the ceiling the frame prices, which is the caps at their classes'
+    // ceilings: a cow may grow to 600 without either moving.
+    expect(
+      fieldLifeWorstTriangles(fieldLifeFacts(join(SHIPPED, REALISTIC_FIELD_LIFE)).shapes),
+    ).toBeLessThanOrEqual(REALISTIC_FIELD_LIFE_TRIANGLES);
     expect(REALISTIC_FIELD_LIFE_TRIANGLES).toBe(
       FIELD_ANIMALS_NEAR_MAX * REALISTIC_TRIANGLES.animal +
         (FIELD_ANIMALS_MAX - FIELD_ANIMALS_NEAR_MAX) * REALISTIC_TRIANGLES['animal-far'] +
