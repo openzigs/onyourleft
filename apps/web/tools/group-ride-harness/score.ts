@@ -31,7 +31,9 @@
  * And for a rider who pulls off and does not ease (#3442): the longest the
  * line is in one pull change (`changing` or `latching`), how often `ease` is
  * said again within one drift back, and the seconds the rider is
- * `off-the-front`.
+ * `off-the-front`. And for a rider who rides off the front (#3441): the
+ * widest gap between the bots of the line while they are off it, the front
+ * changes then, and the rider's turns on the front after it.
  */
 
 import {
@@ -112,6 +114,12 @@ export interface RideScore {
   readonly easeRepeats: number;
   /** Seconds the rider was `off-the-front`. */
   readonly offFrontSeconds: number;
+  /** The widest gap between two bots of the line, the rider not counted, while the rider was `off-the-front`, metres; 0 if never. */
+  readonly offFrontBotGapM: number;
+  /** How many times the front changed while the rider was `off-the-front`. */
+  readonly offFrontRotations: number;
+  /** The rider's turns on the front after the last window they were `off-the-front`; all of them if never. */
+  readonly pullsAfterOffFront: number;
 }
 
 const rounded = (value: number): number => {
@@ -155,6 +163,14 @@ function easeRepeatsOf(record: RideRecord): number {
   const eases = record.cues.filter((each) => each.kind === 'ease').map((each) => each.seconds);
   return eases.filter(
     (at, index) => index > 0 && at - (eases[index - 1] as number) < EASE_AGAIN_SECONDS,
+  ).length;
+}
+
+/** The rider's turns on the front in `windows`: each run of windows with them there. */
+function turnsOf(windows: readonly WindowSample[]): number {
+  return windows.filter(
+    (each, index) =>
+      each.front === GROUP_RIDE_RIDER_ID && windows[index - 1]?.front !== GROUP_RIDE_RIDER_ID,
   ).length;
 }
 
@@ -239,5 +255,23 @@ export function scoreRide(record: RideRecord): RideScore {
     ),
     easeRepeats: easeRepeatsOf(record),
     offFrontSeconds: windows.filter((each) => each.role === 'off-the-front').length,
+    offFrontBotGapM: rounded(
+      Math.max(
+        0,
+        ...windows
+          .filter((each) => each.role === 'off-the-front')
+          .map((each) => each.widestBotGapM),
+      ),
+    ),
+    offFrontRotations: windows.filter(
+      (each, index) =>
+        index > 0 &&
+        each.role === 'off-the-front' &&
+        (windows[index - 1] as WindowSample).role === 'off-the-front' &&
+        each.front !== (windows[index - 1] as WindowSample).front,
+    ).length,
+    pullsAfterOffFront: turnsOf(
+      windows.slice(windows.findLastIndex((each) => each.role === 'off-the-front') + 1),
+    ),
   };
 }

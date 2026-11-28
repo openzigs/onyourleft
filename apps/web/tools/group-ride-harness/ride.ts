@@ -81,6 +81,8 @@ export interface WindowSample {
   readonly front: string;
   /** The largest gap between two neighbours of the line, front first, the rider included where they are in it; metres. */
   readonly widestGapM: number;
+  /** The same, the rider not counted: the gaps between the bots of the line (#3441); metres. */
+  readonly widestBotGapM: number;
   /** How far the rider is behind the group, the sweep not counted, metres; 0 with nobody ahead. */
   readonly behindM: number;
   /** The group's speed now, m/s. */
@@ -131,10 +133,9 @@ function behindOf(group: GroupNow, rider: MemberView): number {
   return nearest === Number.POSITIVE_INFINITY ? 0 : nearest;
 }
 
-/** The widest gap between neighbours of the line as it is ordered, front first; metres. */
-function widestGapOf(group: GroupNow, rider: MemberView): number {
+/** The widest gap between neighbours of `order`, front first; metres. */
+function widestGapOf(group: GroupNow, rider: MemberView, order: readonly string[]): number {
   const at = membersOf(group, rider);
-  const { order } = group.state.rotation;
   let widest = 0;
   for (let seat = 1; seat < order.length; seat += 1) {
     const ahead = at.get(order[seat - 1] as string) as number;
@@ -253,7 +254,12 @@ export function rideScripted(asked: RideAsked): RideRecord {
         phase: tick.state.rotation.phase,
         role: group.role,
         front: tick.state.rotation.order[0] as string,
-        widestGapM: widestGapOf(group, rider),
+        widestGapM: widestGapOf(group, rider, tick.state.rotation.order),
+        widestBotGapM: widestGapOf(
+          group,
+          rider,
+          tick.state.rotation.order.filter((id) => id !== GROUP_RIDE_RIDER_ID),
+        ),
         behindM: behindOf(group, rider),
         groupSpeedMps: group.groupSpeedMps,
       });

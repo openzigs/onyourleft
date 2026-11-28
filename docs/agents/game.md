@@ -137,9 +137,10 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides eight scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides nine scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, the owner's
-`fixed-power` at 120 W, and `keeps-power`, who pulls off and does not ease, #3442) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
+`fixed-power` at 120 W, `keeps-power`, who pulls off and does not ease, #3442, and `attacker`, two
+minutes off the front at 300 W, #3441) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
 the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
 (`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
 scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
