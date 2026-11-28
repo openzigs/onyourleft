@@ -616,9 +616,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the device. The ride puts it on `SceneFrame.weather`
                         (absent in clear daylight, so the frame is today's);
                         `weather-look.ts` draws it as a Delivery level's is,
-                        in both worlds, for no call and no triangle. A round's
-                        own weather wins. ⚠️ Its rain keeps the haze and
-                        draws no streaks: the 40 m reveal is Delivery's alone
+                        in both worlds, for no call and no triangle but rain's
+                        streaks, the belt's one call (PR #3409, which also
+                        darkened the cloud, softened its shadows and wet the
+                        road). A round's own weather wins. ⚠️ Its rain keeps
+                        the haze: the 40 m reveal is Delivery's alone
     src/game/scatter.ts where the scenery goes, what kind it is and — since
                         #367 — which of that kind's shapes it wears (#243) — a
                         seeded, stateless hash of where you are rather than a

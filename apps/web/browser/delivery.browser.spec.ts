@@ -59,7 +59,13 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
 import { DELIVERY_MOST_VERTEX_ATTRIBUTES } from '../src/game/realistic-budget';
+import {
+  OVERCAST_SHADOW_SHARE,
+  RAIN_ROAD_SHEEN,
+  RAIN_SHADOW_SHARE,
+} from '../src/game/weather-look';
 
 import type { Box, StageItem } from './ride-harness';
 import { OVERLAY_VIEWPORTS, describeItem, measure, openRide } from './ride-stage';
@@ -355,7 +361,7 @@ test.describe('Delivery’s belt — #1814', () => {
     }
   });
 
-  test('draws an ordinary ride in each of its four looks for the clear day’s calls and triangles, keeps its haze in rain, and draws a ride with no look as today — #3281', async ({
+  test('draws an ordinary ride in each of its four looks for the clear day’s calls and triangles but rain’s one call, keeps its haze, and draws a ride with no look as today — #3281, PR #3409', async ({
     page,
   }) => {
     await open(page);
@@ -368,11 +374,23 @@ test.describe('Delivery’s belt — #1814', () => {
     expect(clear).toEqual(none);
     expect(none.calls).toBeGreaterThan(0);
     expect(none.triangles).toBeGreaterThan(0);
-    for (const look of [overcast, rain, dusk]) {
+    for (const look of [overcast, dusk]) {
       // No draw call and no triangle: a re-lighting, never more drawn.
       expect(look.calls).toBe(clear.calls);
       expect(look.triangles).toBe(clear.triangles);
       expect(look.rainShown).toBe(false);
+    }
+    // PR #3409: the rain falls, as the belt's ONE rain call — exactly what
+    // an empty round's rain costs, the control — and nothing else is added.
+    expect(rain.rainShown).toBe(true);
+    expect(deliveryRain.rainShown).toBe(true);
+    expect(rain.calls).toBe(clear.calls + 1);
+    expect(rain.calls).toBe(deliveryRain.calls);
+    expect(rain.triangles).toBe(deliveryRain.triangles);
+    expect(rain.triangles).toBeGreaterThan(clear.triangles);
+    // No streak stands nearer the camera than 2.5 m (PR #2522's ruling).
+    expect(rain.readback?.rainClearance ?? 0).toBeGreaterThanOrEqual(2.5);
+    for (const look of [overcast, rain, dusk]) {
       // Fairness: no look thins how far ahead the road is seen.
       expect(look.readback?.fogDensity).toBe(clear.readback?.fogDensity);
       // And the look was drawn: the sky is not the clear day's.
@@ -382,9 +400,30 @@ test.describe('Delivery’s belt — #1814', () => {
     expect(deliveryRain.readback?.fogDensity ?? 0).toBeGreaterThan(
       (clear.readback?.fogDensity ?? Infinity) * 1.5,
     );
-    // Rain darkens the road as wet; an overcast leaves it dry.
+    // Rain darkens the road as wet, with the sky's sheen on it; an overcast leaves it dry.
     expect(overcast.readback?.roadTint).toEqual(clear.readback?.roadTint);
     expect(rain.readback?.roadTint[0] ?? 1).toBeLessThan(clear.readback?.roadTint[0] ?? 0);
+    expect(rain.readback?.roadSheen).toBe(RAIN_ROAD_SHEEN);
+    for (const look of [none, clear, overcast, dusk]) expect(look.readback?.roadSheen).toBe(0);
+    // PR #3409: under cloud the rider's shadow is lighter — the shadow map's
+    // catcher on this rung and the blob a lower rung draws — and the clear
+    // day's and the approved dusk's are as they were.
+    for (const look of [none, clear, dusk]) {
+      expect(look.readback?.mapShadow).toBeCloseTo(CONTACT_SHADOW_DARKNESS, 6);
+      expect(look.readback?.blobShadow).toBe(1);
+    }
+    expect(overcast.readback?.mapShadow).toBeCloseTo(
+      CONTACT_SHADOW_DARKNESS * OVERCAST_SHADOW_SHARE,
+      6,
+    );
+    expect(overcast.readback?.blobShadow).toBeCloseTo(OVERCAST_SHADOW_SHARE, 6);
+    expect(rain.readback?.mapShadow).toBeCloseTo(CONTACT_SHADOW_DARKNESS * RAIN_SHADOW_SHARE, 6);
+    expect(rain.readback?.blobShadow).toBeCloseTo(RAIN_SHADOW_SHARE, 6);
+    // The stylised world has no realistic road and no silhouettes.
+    expect(rain.readback?.realisticRoad).toBeUndefined();
+    expect(rain.readback?.silhouetteShadow).toBeUndefined();
+    expect(rain.readback?.skyShare).toBeUndefined();
+    expect(rain.readback?.sceneryShadow).toBeUndefined();
     // Dusk shades the scenery as the ground; the others do not.
     expect(dusk.readback?.sceneryShade[0] ?? 1).toBeLessThan(1);
     expect(overcast.readback?.sceneryShade).toEqual([1, 1, 1]);

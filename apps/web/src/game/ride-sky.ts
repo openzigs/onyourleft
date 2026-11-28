@@ -11,7 +11,8 @@
  *
  * The look is drawn through `weather-look.ts`, in both worlds, re-lighting
  * what is already there: no draw call, no triangle, no byte of download
- * (`port.ts` §`SceneFrame.weather`). Nothing here reaches the simulation,
+ * (`port.ts` §`SceneFrame.weather`) — but for rain's falling streaks, one
+ * instanced call the owner asked for on PR #3409 (2026-11-28). Nothing here reaches the simulation,
  * the grade or the trainer. ⚠️ **It never reads the rider's location or the
  * real weather**: the choice is the rider's, and nothing is fetched
  * (`privacy/no-network.test.ts`).

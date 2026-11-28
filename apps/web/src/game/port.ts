@@ -577,7 +577,8 @@ export interface SceneFrame {
   /**
    * An ordinary ride's light and weather — #3281, the rider's choice before
    * the ride (`ride-sky.ts`): overcast, rain or dusk, drawn as a Delivery
-   * level's are (`weather-look.ts`), in both worlds and for no draw call.
+   * level's are (`weather-look.ts`), in both worlds — a re-lighting for no
+   * draw call, but for rain's falling streaks, its one call (PR #3409).
    * **Absent in clear daylight**, so a ride nobody chose a look for hands the
    * view the frame it always has. A frame carrying {@link delivery} draws the
    * round's own weather and never this one. ⚠️ Rain here keeps the haze

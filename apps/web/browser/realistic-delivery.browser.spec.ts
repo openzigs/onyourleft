@@ -80,7 +80,14 @@ import {
 } from '../src/game/realistic-budget';
 import { VILLAGE_HOLD_METRES } from '../src/demo/synthetic-road';
 import { THROW_WINDOW_BEFORE_METRES } from '../src/game/delivery/throw';
-import { REALISTIC_DUSK_EXPOSURE_SHARE, REALISTIC_EXPOSURE } from '../src/game/realistic-light';
+import {
+  REALISTIC_DUSK_EXPOSURE_SHARE,
+  REALISTIC_EXPOSURE,
+  realisticExposureShareIn,
+  realisticSkyShareIn,
+} from '../src/game/realistic-light';
+import { rideWeatherOf, type RideLook } from '../src/game/ride-sky';
+import { shadowShareIn, WET_ROAD_ROUGHNESS, WET_ROAD_SHADE } from '../src/game/weather-look';
 
 import { NIGHTLY } from './nightly';
 import { REALISTIC_LOAD_BUDGET_MS, ride, SIXTEENTH_PAGE } from './realistic-ride';
@@ -107,8 +114,10 @@ const SIGHTED = `?world=stylised&ladder=0&panel=0&seconds=1&at=${String(VILLAGE_
 /**
  * #3281: the page's last frame, its round taken off, drawn as an ordinary
  * ride in each of the four looks — every look at the clear day's calls and
- * triangles and under its haze, and the realistic world's dusk at its dimmer
- * exposure. Read off a load another case pays for, so it costs the shard
+ * triangles but rain's one call (PR #3409), under its haze, and the
+ * realistic world's dusk at its dimmer exposure; since PR #3409 rain and an
+ * overcast dimmer too, the road wet in rain and the riders' silhouettes
+ * lighter under cloud. Read off a load another case pays for, so it costs the shard
  * none, and on a sixteenth of the page: CI draws this world in software, and
  * at 1280×800 a frame took seconds (the first run of this case, 38 frames,
  * ran out its case's time). The owner's photographs are taken off the same
@@ -128,16 +137,44 @@ async function looksOnThePage(page: Page): Promise<void> {
     return draw();
   });
   const { clear } = looks;
+  const silhouette = clear.weather.readback?.silhouetteShadow ?? Number.NaN;
   for (const [name, look] of Object.entries(looks)) {
     console.log(`#3281 realistic ride look ${name}: ${JSON.stringify(look)}`);
-    expect(look.calls, `${name}: draw calls`).toBe(clear.calls);
-    expect(look.triangles, `${name}: triangles`).toBe(clear.triangles);
-    expect(look.weather.rain, `${name}: no falling rain`).toBe(false);
+    const raining = name === 'rain';
+    // PR #3409: rain's streaks are the one call it adds, and nothing else does.
+    expect(look.calls, `${name}: draw calls`).toBe(clear.calls + (raining ? 1 : 0));
+    if (raining) expect(look.triangles, `${name}: triangles`).toBeGreaterThan(clear.triangles);
+    else expect(look.triangles, `${name}: triangles`).toBe(clear.triangles);
+    expect(look.weather.rain, `${name}: falling rain`).toBe(raining);
     expect(look.weather.readback?.fogDensity, `${name}: the haze`).toBe(
       clear.weather.readback?.fogDensity,
     );
+    const weather = rideWeatherOf(name as RideLook);
+    expect(look.weather.exposure, `${name}: exposure`).toBeCloseTo(
+      REALISTIC_EXPOSURE * realisticExposureShareIn(weather),
+      6,
+    );
+    // Wet in rain, the dry photograph otherwise.
+    expect(look.weather.readback?.realisticRoad, `${name}: the road`).toEqual(
+      raining
+        ? { shade: WET_ROAD_SHADE, roughness: WET_ROAD_ROUGHNESS }
+        : clear.weather.readback?.realisticRoad,
+    );
+    expect(look.weather.readback?.silhouetteShadow, `${name}: the riders' shadow`).toBeCloseTo(
+      silhouette * shadowShareIn(weather),
+      6,
+    );
+    expect(look.weather.readback?.sceneryShadow, `${name}: the scenery's shadows`).toBe(
+      shadowShareIn(weather),
+    );
+    expect(look.weather.readback?.skyShare, `${name}: the sky`).toBeCloseTo(
+      realisticSkyShareIn(weather),
+      6,
+    );
   }
   expect(clear.calls).toBeGreaterThan(0);
+  expect(clear.weather.readback?.realisticRoad?.roughness).toBeGreaterThan(WET_ROAD_ROUGHNESS);
+  expect(silhouette).toBeGreaterThan(0);
   expect(clear.weather.exposure).toBeCloseTo(REALISTIC_EXPOSURE, 6);
   expect(looks.dusk.weather.exposure).toBeCloseTo(
     REALISTIC_EXPOSURE * REALISTIC_DUSK_EXPOSURE_SHARE,
@@ -272,11 +309,15 @@ test.describe('the realistic page’s village frame, delivering — #1815', { ta
     expect(level.result.lastFrame.calls).toBeLessThanOrEqual(DELIVERY_VILLAGE_DRAW_CALLS);
     expect(level.result.lastFrame.triangles).toBeLessThanOrEqual(DELIVERY_VILLAGE_FRAME_TRIANGLES);
     expect(level.result.drawCalls).toBe(level.result.lastFrame.calls);
-    // #2366: the rain was drawn, in its one call, and the realistic world's exposure dimmed for dusk.
+    // #2366: the rain was drawn, in its one call, and the realistic world's exposure dimmed for dusk
+    // — since PR #3409 the darker of the dusk's and the rain's.
     expect(level.page.weather?.rain).toBe(true);
     expect(level.page.weather?.exposure).toBeCloseTo(
-      REALISTIC_EXPOSURE * REALISTIC_DUSK_EXPOSURE_SHARE,
+      REALISTIC_EXPOSURE * realisticExposureShareIn({ rain: true, dusk: true }),
       6,
+    );
+    expect(level.page.weather?.exposure).toBeLessThan(
+      REALISTIC_EXPOSURE * REALISTIC_DUSK_EXPOSURE_SHARE,
     );
     // PR #2522: the plants, the hedges and the far impostors went down with the
     // ground — darker, and warm — and no streak stood by the camera.
