@@ -1407,6 +1407,15 @@ export const NEIGHBOURHOOD_TO = 2_100;
  *   over, and no sign at its crossing;
  * - **2 250 m to 2 850 m**: a line beside the road, 14 m off its left, that
  *   never crosses it.
+ *
+ * Since the tablet check on #3270, the two shapes a real map has and the
+ * lines above did not:
+ *
+ * - **600 m**: a bridge mapped short, as a real one is: a line at grade each
+ *   side, cut 7 m off the road's centreline where a bridge 14 m long takes
+ *   over. No level crossing, and no sign under it.
+ * - **800 m**: a double track square across the road at grade, its lines
+ *   4.5 m apart: a crossbuck before the nearest rail each way.
  */
 export function railFixture(latitude = FIXTURE_LATITUDE): {
   readonly profile: RouteProfile;
@@ -1448,6 +1457,32 @@ export function railFixture(latitude = FIXTURE_LATITUDE): {
         { kindDetail: 'rail', grade: 'ground', line: across(1_700, 30) },
         { kindDetail: 'rail', grade: 'bridge', line: across(2_000, 0) },
         { kindDetail: 'disused', grade: 'ground', line: across(1_450, 0) },
+        {
+          kindDetail: 'rail',
+          grade: 'ground',
+          line: ringBeside(profile, origin, [
+            [600, -200],
+            [600, -7],
+          ]),
+        },
+        {
+          kindDetail: 'rail',
+          grade: 'bridge',
+          line: ringBeside(profile, origin, [
+            [600, -7],
+            [600, 7],
+          ]),
+        },
+        {
+          kindDetail: 'rail',
+          grade: 'ground',
+          line: ringBeside(profile, origin, [
+            [600, 7],
+            [600, 200],
+          ]),
+        },
+        { kindDetail: 'rail', grade: 'ground', line: across(800, 0) },
+        { kindDetail: 'rail', grade: 'ground', line: across(804.5, 0) },
         {
           kindDetail: 'rail',
           grade: 'ground',

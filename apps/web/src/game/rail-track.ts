@@ -91,8 +91,10 @@ import type { RouteProfile } from '@onyourleft/domain';
 
 import {
   BALLAST,
+  JUNCTION_MERGE_METRES,
   levelCrossings,
   linearColour,
+  RAIL_ENDS_MEET_METRES,
   RAIL_HALF_GAUGE_METRES,
   RAIL_MAX_METRES,
   RAIL_ON_ROAD_METRES,
@@ -285,8 +287,8 @@ const ON_CARRIAGEWAY_METRES = ROAD_WIDTH_METRES / 2 + 0.5;
  */
 export const CROSSING_CUTS_PER_PIECE = 2;
 
-/** How close two lines' ends must be to be one track, in metres: **2**. */
-const JOINED_METRES = 2;
+/** How close two lines' ends must be to be one track, in metres: `cross-streets.ts`' **2**. */
+const JOINED_METRES = RAIL_ENDS_MEET_METRES;
 
 /** The farthest column of drawn ground from the road, in metres. */
 const GROUND_LATERAL_METRES = TERRAIN_COLUMN_OFFSETS[TERRAIN_COLUMN_OFFSETS.length - 1] as number;
@@ -906,6 +908,13 @@ interface Row {
   readonly reach: number;
   /** A deck's row in its open span: a girder on piers. A deck's other rows are on the bank past its abutment. */
   readonly open: boolean;
+  /**
+   * A row of the track joined to a bridge over the route that is open span
+   * because an abutment there would have no room — #3270: its seat, the
+   * bank's grass front under the span and its wings clear of the road. The
+   * span runs on to the next row, where the abutment stands.
+   */
+  readonly joined: boolean;
   /** How far from where its track's bridge crosses the route; `Infinity` where it crosses none. */
   readonly over: number;
 }
@@ -954,6 +963,22 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
           from: standingAt(ground, piece.span.from[0], piece.span.from[1]),
           to: standingAt(ground, piece.span.to[0], piece.span.to[1]),
         };
+  /** A point a metre on from `row` along its track `(dx, dz)`, away from its bridge's nearest crossing. */
+  const awayFrom = (row: Row, dx: number, dz: number): { x: number; z: number } => {
+    let nearest: RailOver | undefined;
+    let least = Infinity;
+    for (const crossing of piece.overs) {
+      const away = Math.hypot(row.x - crossing.x, row.z - crossing.z);
+      if (away < least) {
+        least = away;
+        nearest = crossing;
+      }
+    }
+    const length = Math.hypot(dx, dz) || 1;
+    const out =
+      nearest === undefined || (row.x - nearest.x) * dx + (row.z - nearest.z) * dz >= 0 ? 1 : -1;
+    return { x: row.x + (out * dx) / length, z: row.z + (out * dz) / length };
+  };
   /** How far off the road the last row's centre was, where it had one. */
   let lastDistance: number | undefined;
   /** The row at `(x, z)`, `along` metres from the piece's first station, the track running `(dx, dz)` there. */
@@ -1056,7 +1081,7 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
     const fr = at(half + runs.right);
     if (fl === undefined || fr === undefined) return undefined;
     const footOf = (stood: Standing): number => stood.ground - FOOT_METRES;
-    return {
+    const row: Row = {
       x,
       z,
       ax,
@@ -1071,8 +1096,17 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       under: centre.y,
       reach: half + Math.max(runs.left, runs.right),
       open,
+      joined: false,
       over,
     };
+    // #3270: track joined to a bridge over the route, near enough to its crossing to be under the
+    // girder's level, stays open span until an abutment has room to stand on its seat. A bridge is
+    // mapped barely longer than the road is wide, and an abutment where it ends stood from the
+    // track to the ground: a tall flat wall each side of the road.
+    if (piece.deck || piece.overs.length === 0 || open || !lifted || over > DECK_SPAN_HALF_METRES) {
+      return row;
+    }
+    return abutment(row, awayFrom(row, dx, dz), false) ? row : { ...row, open: true, joined: true };
   };
   /** How long the step that ends at station `index` is, and how far along the piece that station. */
   const stepOf = (index: number): number =>
@@ -1137,7 +1171,8 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
     // bed is over the carriageway, when the step is span and the bank starts at its far row.
     const span =
       (a.open && b.open) ||
-      (a.open !== b.open && (a.open ? a : b).distance < OVER_CARRIAGEWAY_METRES);
+      (a.open !== b.open &&
+        ((a.open ? a : b).distance < OVER_CARRIAGEWAY_METRES || (a.open ? a : b).joined));
     // The bed: a shoulder or a wall each side, or an open span's girder, and the crown.
     if (span) {
       fascia(a, b, -1);
@@ -1305,9 +1340,13 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
    * Where the track is no higher than the seat the face stands in the ground
    * and there is no slope. Far off the face and its wings are one face.
    */
-  const abutment = (end: Row, bank: { readonly x: number; readonly z: number }): void => {
+  const abutment = (
+    end: Row,
+    bank: { readonly x: number; readonly z: number },
+    draw = true,
+  ): boolean => {
     const length = Math.hypot(end.x - bank.x, end.z - bank.z);
-    if (!(length > 0)) return;
+    if (!(length > 0)) return false;
     // Forward: out of the bank, under the span.
     const ux = (end.x - bank.x) / length;
     const uz = (end.z - bank.z) / length;
@@ -1376,9 +1415,13 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
           Math.sign(stood.near.lateral) === side
         );
       });
-      if (closes) mesh.quad(EMBANKMENT_GRASS, end.footLeft, end.left, end.right, end.footRight);
-      return;
+      if (draw && closes) {
+        mesh.quad(EMBANKMENT_GRASS, end.footLeft, end.left, end.right, end.footRight);
+      }
+      return false;
     }
+    // It fits where it stands on its seat: a face down to the ground is a wall.
+    if (!draw) return seated;
     if (near) {
       mesh.quad(
         ABUTMENT,
@@ -1408,7 +1451,7 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
         PIER_FOOT,
       );
     }
-    if (!seated) return;
+    if (!seated) return seated;
     // The ground under the span is not the ground at the abutment: the front runs out to
     // where it meets it, found in two steps.
     let run = EMBANKMENT_RUN * (seat - foot);
@@ -1426,7 +1469,7 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       at(end.reach, ahead, run),
       at(-end.reach, ahead, run),
     );
-    if (!near) return;
+    if (!near) return seated;
     // The corner each side, between the bank's side and its front.
     for (const [sign, low] of [
       [-1, end.footLeft],
@@ -1435,6 +1478,7 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       const corner = at(sign * end.reach, ahead, run);
       mesh.quad(EMBANKMENT_GRASS, at(sign * shoulder, seat), low, corner, corner);
     }
+    return seated;
   };
   const spanEnd = piece.span === undefined ? 0 : piece.span.fromMetres + piece.span.metres;
   const startsSpan = piece.span !== undefined && piece.fromMetres === piece.span.fromMetres;
@@ -1449,22 +1493,24 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       if (a.open !== b.open) {
         const last = a.open ? a : b;
         const bank = a.open ? b : a;
-        if (last.distance < OVER_CARRIAGEWAY_METRES) {
+        if (last.distance < OVER_CARRIAGEWAY_METRES || last.joined) {
           abutment(bank, { x: 2 * bank.x - last.x, z: 2 * bank.z - last.z });
         } else {
           abutment(last, bank);
         }
       }
       // A bridge mapped shorter than its open span ends where the mapped span does.
-      // …unless that is in the road's corridor, where the track joined to it is open too and
-      // the abutment is where that ends.
+      // …unless that is in the road's corridor, or so near it that an abutment there has no room
+      // (#3270: it stood from the track to the ground, a tall flat wall), where the track joined
+      // to it is open too and the abutment is where that ends.
       if (
         index === 1 &&
         startsSpan &&
         piece.deckJoins?.start !== true &&
         a.open &&
         a.over <= DECK_SPAN_HALF_METRES &&
-        a.distance >= OVER_CARRIAGEWAY_METRES
+        a.distance >= OVER_CARRIAGEWAY_METRES &&
+        abutment(a, { x: 2 * a.x - b.x, z: 2 * a.z - b.z }, false)
       ) {
         abutment(a, { x: 2 * a.x - b.x, z: 2 * a.z - b.z });
       }
@@ -1474,7 +1520,8 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
         piece.deckJoins?.end !== true &&
         b.open &&
         b.over <= DECK_SPAN_HALF_METRES &&
-        b.distance >= OVER_CARRIAGEWAY_METRES
+        b.distance >= OVER_CARRIAGEWAY_METRES &&
+        abutment(b, { x: 2 * b.x - a.x, z: 2 * b.z - a.z }, false)
       ) {
         abutment(b, { x: 2 * b.x - a.x, z: 2 * b.z - a.z });
       }
@@ -1549,16 +1596,26 @@ function tagNear(
 }
 
 /**
+ * How far along the road from where the crossing's own line meets a sign's
+ * line another track may meet it and be the same crossing's, in metres:
+ * `cross-streets.ts`' **12**, the reach that merges arms into one junction.
+ */
+const CROSSING_TRACKS_METRES = JUNCTION_MERGE_METRES;
+
+/**
  * One level crossing's signs as triangles — #3253: a **crossbuck** on the
  * rider's right each way the road is ridden, {@link CROSSBUCK_SETBACK_METRES}
- * short of the track; under it a pair of **lights** where the crossing is
- * tagged with lights or gates, and a **gate**, raised, where it is tagged
- * with gates. `undefined` where the track leaves the road too shallowly to
- * stand a sign before it.
+ * short of the nearest track that way (#3270: a crossing of two or three
+ * tracks is one junction, found from one of its lines, and the sign stands
+ * before the first the rider meets, read from `pieces` at grade); under it a
+ * pair of **lights** where the crossing is tagged with lights or gates, and
+ * a **gate**, raised, where it is tagged with gates. `undefined` where the
+ * track leaves the road too shallowly to stand a sign before it.
  */
 export function crossingFurniture(
   junction: Junction,
   tags: readonly RailCrossingTag[],
+  pieces: readonly RailTrackPiece[],
   profile: RouteProfile,
   origin: CorridorOrigin,
   seed: number,
@@ -1586,11 +1643,42 @@ export function crossingFurniture(
   const gates = tag?.gates === true;
   const ground: Ground = { profile, origin, seed, land, ways: waterways(profile, seed, land) };
   const mesh = new Builder();
+  // The tracks at grade near enough to be this crossing's: a piece's box within reach of it.
+  const reach = CROSSING_TRACKS_METRES + ROAD_WIDTH_METRES + CROSSBUCK_VERGE_METRES;
+  const nearby = pieces.filter(
+    (piece) =>
+      !piece.deck &&
+      piece.minX - reach <= frame.x &&
+      frame.x <= piece.maxX + reach &&
+      piece.minZ - reach <= frame.z &&
+      frame.z <= piece.maxZ + reach,
+  );
   for (const way of [1, -1] as const) {
     // The rider's right, this way along the road.
     const lateral = way * (ROAD_WIDTH_METRES / 2 + CROSSBUCK_VERGE_METRES);
     const meets = (lateral * alongRoad) / acrossRoad;
-    const ahead = meets - (way * CROSSBUCK_SETBACK_METRES) / Math.abs(acrossRoad);
+    // Where along the sign's line the first track this way meets it.
+    let first = meets;
+    for (const piece of nearby) {
+      const { line } = piece;
+      for (let at = 0; at + 3 < line.length; at += 2) {
+        const ax = (line[at] as number) - frame.x;
+        const az = (line[at + 1] as number) - frame.z;
+        const bx = (line[at + 2] as number) - frame.x;
+        const bz = (line[at + 3] as number) - frame.z;
+        const sa = ax * fx + az * fz;
+        const la = ax * nx + az * nz;
+        const sb = bx * fx + bz * fz;
+        const lb = bx * nx + bz * nz;
+        if (la === lb || (la - lateral) * (lb - lateral) > 0) continue;
+        const crossed = sa + ((sb - sa) * (lateral - la)) / (lb - la);
+        if (Math.abs(crossed - meets) > CROSSING_TRACKS_METRES) continue;
+        const across = Math.abs(lb - la) / Math.hypot(sb - sa, lb - la);
+        if (across < 0.2 || way * (crossed - first) >= 0) continue;
+        first = crossed;
+      }
+    }
+    const ahead = first - (way * CROSSBUCK_SETBACK_METRES) / Math.abs(acrossRoad);
     const x = frame.x + fx * ahead + nx * lateral;
     const z = frame.z + fz * ahead + nz * lateral;
     const stood = standingAt(ground, x, z);
@@ -1808,6 +1896,7 @@ export function railTrackAt(
           : (crossingFurniture(
               junction,
               track.corridor.railCrossings ?? [],
+              track.pieces,
               profile,
               origin,
               seed,

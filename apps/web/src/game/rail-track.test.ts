@@ -17,6 +17,7 @@ import type { RailFeature, StreetFeature, StreetGrade } from '@onyourleft/map-fe
 
 import {
   BALLAST,
+  levelCrossings,
   onSideRoad,
   RAIL_HALF_GAUGE_METRES,
   RAIL_MAX_METRES,
@@ -1446,8 +1447,10 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
     ['square to the road and ending at its edge', [-4, 4], 0, 6],
     ['at an angle, its ends half a metre off the road’s edge', [-4, 4], 16, 6],
     ['square to the road, its ends a metre off the road’s edge', [-4.5, 4.5], 0, 6],
-    // Both faces would stand in the road, so neither is drawn: the span ends at the bank's own wall.
-    ['at 20 degrees, its ends clear of the road but its abutments’ faces not', [-5.4, 5.4], 15, 0],
+    // Both faces would stand in the road at the mapped ends, so the span runs on along the track
+    // joined to it to where each has room (#3270: before, neither was drawn and the bank's end
+    // stood as a wall).
+    ['at 20 degrees, its ends clear of the road but its abutments’ faces not', [-5.4, 5.4], 15, 6],
   ] as const)(
     'on a bridge mapped to end by the road, %s: no concrete on it',
     (_, ends, lean, count) => {
@@ -1558,9 +1561,12 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
   );
 
   it('closes the bank’s end in grass where no abutment can stand clear of the road', () => {
-    // 30 degrees from the road, 24 m long: its wings would reach the carriageway.
-    const lean = 12 * Math.cos(Math.PI / 6);
-    const out = 12 * Math.sin(Math.PI / 6);
+    // 12 degrees from the road, 24 m long: no abutment can stand clear of the road anywhere along
+    // the track joined to it within its open span. (At 30 degrees one could before #3270 moved the
+    // abutment out along that track to where it has room, and now does.)
+    const skew = (12 * Math.PI) / 180;
+    const lean = 12 * Math.cos(skew);
+    const out = 12 * Math.sin(skew);
     const quads = frame(
       corridorOf([
         rail([
@@ -1583,9 +1589,9 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
     expect(quads.filter(is(ABUTMENT))).toEqual([]);
     // The closing face: grass square across the track, from one foot of the bank to the other.
     const alongTrack = (c: Corner): number =>
-      (c.along - site) * Math.cos(Math.PI / 6) + c.lateral * Math.sin(Math.PI / 6);
+      (c.along - site) * Math.cos(skew) + c.lateral * Math.sin(skew);
     const acrossTrack = (c: Corner): number =>
-      (c.along - site) * Math.sin(Math.PI / 6) - c.lateral * Math.cos(Math.PI / 6);
+      (c.along - site) * Math.sin(skew) - c.lateral * Math.cos(skew);
     const ends = quads.filter(
       (quad) =>
         is(EMBANKMENT_GRASS)(quad) &&
@@ -1596,17 +1602,35 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
     expect(inTheRoad(solids(quads))).toBe(0);
   });
 
-  it.each([12, 24, 48])(
-    'on a %i m bridge, shorter than the open span: an abutment each end',
-    (length) => {
+  it.each([
+    [12, true],
+    [24, true],
+    [48, false],
+  ] as const)(
+    'on a %i m bridge, shorter than the open span: an abutment each end, on its seat (moved out: %s)',
+    (length, moved) => {
       const quads = frame(bridgeOver(site, length));
       const concrete = quads.filter(is(ABUTMENT));
-      // A face and two wings at each end of the mapped span.
+      // A face and two wings at each end of the span.
       expect(concrete).toHaveLength(6);
       const faces = concrete.filter((quad) => span(quad, (c) => c.lateral) < 1);
       expect(faces).toHaveLength(2);
       for (const face of faces) {
-        expect(Math.abs(centre(face).lateral)).toBeCloseTo(length / 2, 0);
+        // At the mapped end where it has room for its seat; where that is too near the road
+        // (#3270), farther out along the track joined to it, inside the open span.
+        const out = Math.abs(centre(face).lateral);
+        if (moved) {
+          expect(out).toBeGreaterThan(length / 2 + 1);
+          expect(out).toBeLessThan(DECK_SPAN_HALF_METRES);
+        } else {
+          expect(out).toBeCloseTo(length / 2, 0);
+        }
+        // Short, from under the ballast to its seat: never a wall down to the ground.
+        const ys = face.corners.map((corner) => corner.y);
+        expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(
+          ABUTMENT_SEAT_METRES - DECK_KERB_METRES,
+          2,
+        );
       }
       expect(inTheRoad(solids(quads))).toBe(0);
       // It clears the road, and its girder is the open span.
@@ -1618,6 +1642,196 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
       expect(quads.filter(is(EMBANKMENT_GRASS)).length).toBeGreaterThan(10);
     },
   );
+});
+
+describe('a rail bridge mapped short, as a real one is — #3270', () => {
+  // A real map cuts the line where its tags change: a bridge a few metres longer than the road is
+  // wide, and a line at grade each side whose end is within a junction's reach of the road.
+  const at = dryStretch(80, 200, 3_400) + 40;
+  const short = corridorOf([
+    rail([
+      [at, -200],
+      [at, -7],
+    ]),
+    rail(
+      [
+        [at, -7],
+        [at, 7],
+      ],
+      'bridge',
+    ),
+    rail([
+      [at, 7],
+      [at, 200],
+    ]),
+  ]);
+  const quads = quadsOf(trackOf(frameAt(at - 30, short)));
+  const half = ROAD_WIDTH_METRES / 2;
+  /** How tall a face is where it stands: the most two of its corners over one spot differ. */
+  const tall = (quad: Quad): number =>
+    Math.max(
+      ...quad.corners.flatMap((a) =>
+        quad.corners
+          .filter((b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.3)
+          .map((b) => Math.abs(a.y - b.y)),
+      ),
+    );
+
+  it('is no level crossing: no crossbuck under it and no road surface carried over the road', () => {
+    expect(levelCrossings(short, ROLLING, ORIGIN, SEED)).toEqual([]);
+    expect(quads.filter(is(CROSSBUCK_WHITE))).toEqual([]);
+    expect(quads.filter(is(CROSSING_PANEL))).toEqual([]);
+    // Non-vacuity: the bridge is drawn, its girder over the road.
+    const girders = quads.filter(is(DECK_GIRDER));
+    expect(girders.some((quad) => quad.corners.some((c) => Math.abs(c.lateral) < half))).toBe(true);
+  });
+
+  it('meets the road in its grass bank and a short abutment, never a tall flat wall', () => {
+    // The bank and what closes it: grass, the abutment's concrete and the bed's shoulder.
+    const bank = quads.filter(
+      (quad) =>
+        is(EMBANKMENT_GRASS)(quad) ||
+        is(ABUTMENT)(quad) ||
+        is(BALLAST_SHOULDER)(quad) ||
+        is(BALLAST)(quad),
+    );
+    expect(bank.filter(is(EMBANKMENT_GRASS)).length).toBeGreaterThan(40);
+    // No upright face of it taller than an abutment's, from under the ballast to its seat.
+    const tallest = Math.max(...bank.map(tall));
+    expect(tallest).toBeLessThanOrEqual(ABUTMENT_SEAT_METRES);
+    // The bank's end is an abutment over a grass front, one each side of the road…
+    const faces = quads.filter(is(ABUTMENT));
+    expect(faces.filter((quad) => centre(quad).lateral < 0).length).toBeGreaterThan(0);
+    expect(faces.filter((quad) => centre(quad).lateral > 0).length).toBeGreaterThan(0);
+    // The girder runs on to each face it bears on: no bank between the span and its abutment.
+    for (const side of [-1, 1]) {
+      const face = Math.max(
+        ...faces
+          .filter((quad) => Math.sign(centre(quad).lateral) === side)
+          .filter((quad) => span(quad, (c) => c.lateral) < 1)
+          .map((quad) => Math.abs(centre(quad).lateral)),
+      );
+      const girder = Math.max(
+        ...quads
+          .filter(is(DECK_GIRDER))
+          .flatMap((quad) => quad.corners)
+          .filter((corner) => Math.sign(corner.lateral) === side)
+          .map((corner) => Math.abs(corner.lateral)),
+      );
+      expect(girder).toBeGreaterThan(face - 0.2);
+    }
+    // …and nothing of it stands within the clearance over the road.
+    const clear = DECK_CLEARANCE_METRES - DECK_KERB_METRES - DECK_GIRDER_METRES;
+    for (const corner of quads.flatMap((quad) => quad.corners)) {
+      if (Math.abs(corner.lateral) > half + 2) continue;
+      expect(corner.y - roadAt(corner.along)).toBeGreaterThan(clear - 0.01);
+    }
+  });
+  it('and a line at grade mapped as two where it crosses is still a level crossing, signed', () => {
+    // The control: the cut that stops a crossing is a bridge's end, not any end.
+    const split = corridorOf([
+      rail([
+        [at, -200],
+        [at, 0],
+      ]),
+      rail([
+        [at, 0],
+        [at, 200],
+      ]),
+    ]);
+    expect(levelCrossings(split, ROLLING, ORIGIN, SEED)).toHaveLength(1);
+    expect(quadsOf(trackOf(frameAt(at - 30, split))).filter(is(CROSSBUCK_WHITE))).toHaveLength(4);
+  });
+});
+
+describe('a level crossing of more than one track — #3270', () => {
+  const at = dryStretch(80, 200, 1_500) + 40;
+  /** Lines `along = at + offset + slope × lateral`, 200 m each side of the road. */
+  const crossing = (offsets: readonly number[], slope = 0) =>
+    corridorOf(
+      offsets.map((offset) =>
+        rail([
+          [at + offset - slope * 200, -200],
+          [at + offset + slope * 200, 200],
+        ]),
+      ),
+    );
+  const cases: readonly { name: string; offsets: readonly number[]; slope?: number }[] = [
+    { name: 'one track', offsets: [0] },
+    { name: 'a double track 4.5 m apart', offsets: [0, 4.5] },
+    { name: 'a double track 8 m apart', offsets: [0, 8] },
+    { name: 'a triple track', offsets: [0, 4.5, 9] },
+    { name: 'a double track at a skew', offsets: [0, 5], slope: Math.tan(Math.PI / 6) },
+  ];
+
+  it.each(cases)(
+    'stands each crossbuck before the nearest rail each way: $name',
+    ({ offsets, slope = 0 }) => {
+      const boards = quadsOf(trackOf(frameAt(at - 30, crossing(offsets, slope)))).filter(
+        is(CROSSBUCK_WHITE),
+      );
+      // Two crossed boards a sign, a sign each way: one crossing, however many tracks.
+      expect(boards).toHaveLength(4);
+      for (const board of boards) {
+        const place = centre(board);
+        // How far square to each track's centreline the sign is, signed with the road's direction.
+        const square = offsets.map(
+          (offset) => (place.along - at - offset - slope * place.lateral) / Math.hypot(1, slope),
+        );
+        // On the rider's right each way: going up the road, before every track; coming down, past.
+        const approach = Math.sign(place.lateral);
+        for (const each of square) {
+          expect(each * approach).toBeLessThan(-(RAIL_HALF_GAUGE_METRES + RAIL_HEAD_WIDTH_METRES));
+        }
+        const nearest = Math.min(...square.map((each) => Math.abs(each)));
+        // Its setback from the nearest, to the boards' few centimetres toward the rider.
+        expect(Math.abs(nearest - CROSSBUCK_SETBACK_METRES)).toBeLessThan(0.1);
+      }
+    },
+  );
+
+  /** Each sign's place: its two crossed boards share it. */
+  const placesOf = (corridor: WorldCorridor): { along: number; lateral: number }[] => {
+    const places: { along: number; lateral: number }[] = [];
+    for (const board of quadsOf(trackOf(frameAt(at - 30, corridor))).filter(is(CROSSBUCK_WHITE))) {
+      const here = centre(board);
+      if (!places.some((p) => Math.hypot(p.along - here.along, p.lateral - here.lateral) < 0.5)) {
+        places.push(here);
+      }
+    }
+    return places;
+  };
+
+  it('and two crossings 16 m apart keep a sign each way each, by their own track', () => {
+    // Past the 12 m that merges arms into one junction, so two crossings, each signed for itself.
+    const places = placesOf(crossing([0, 16]));
+    expect(places).toHaveLength(4);
+    for (const place of places) {
+      const nearest = Math.min(...[0, 16].map((offset) => Math.abs(place.along - at - offset)));
+      expect(Math.abs(nearest - CROSSBUCK_SETBACK_METRES)).toBeLessThan(0.1);
+    }
+  });
+
+  it('and a bridge beside it does not move its signs: they stand by the track at grade', () => {
+    const beside = corridorOf([
+      rail([
+        [at, -200],
+        [at, 200],
+      ]),
+      rail(
+        [
+          [at - 10, -60],
+          [at - 10, 60],
+        ],
+        'bridge',
+      ),
+    ]);
+    const places = placesOf(beside);
+    expect(places).toHaveLength(2);
+    for (const place of places) {
+      expect(Math.abs(Math.abs(place.along - at) - CROSSBUCK_SETBACK_METRES)).toBeLessThan(0.1);
+    }
+  });
 });
 
 describe('a disused line — #3253', () => {

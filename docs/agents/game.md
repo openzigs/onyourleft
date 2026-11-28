@@ -2754,7 +2754,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         railway (`WorldCorridor.rails`) crosses the route at
                         grade (§`levelCrossings`) is FOUND here; since #3253
                         `rail-track.ts` draws it, and `scene.ts` hands
-                        `sideRoadsAt` none.
+                        `sideRoadsAt` none. Since #3270 a line at grade whose
+                        end meets a bridge's or a tunnel's end makes none
+                        there: a real map cuts a short bridge's line within a
+                        junction's reach of the road.
                         ⚠️ **Since #2695 an unpaved way** wherever a mapped
                         `track` or `bridleway` (`WorldCorridor.paths`) leaves
                         the route (§`mappedTracks`): gravel or earth, 3 m or
@@ -2767,7 +2770,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the fog: a ballast bed with shoulders, sleepers every
                         0.6 m and two rails at standard gauge; at a level
                         crossing the road's surface across the bed and a
-                        crossbuck each way, with lights and a gate ONLY where
+                        crossbuck each way before the nearest track (#3270:
+                        of two or three), with lights and a gate ONLY where
                         `WorldCorridor.railCrossings` tags them (⚠️ no decoder
                         fills that yet, so a real map's crossings are
                         crossbucks alone); on a bridge a deck carrying the
@@ -2780,7 +2784,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         elsewhere under a long skew bridge, whose deck is
                         straight and does not follow the road); an open span
                         32 m each side, less where the mapped bridge ends
-                        sooner and more for as far as the road runs under it,
+                        sooner (where an abutment has room there: #3270, else
+                        on along the track joined to it to where one does)
+                        and more for as far as the road runs under it,
                         ending in a grass embankment that falls at 1 in 2 —
                         at a short abutment where one stands clear of the
                         road, else at a grass end, or open — none of
