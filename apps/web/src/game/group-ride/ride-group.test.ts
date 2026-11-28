@@ -22,6 +22,7 @@ import { GROUP_RIDE_LOG_MOST } from '@onyourleft/store';
 import { describe, expect, it } from 'vitest';
 
 import { riderMassFor } from '../../athlete/mass';
+import { GROUP_RIDE_SPEED_KEY, GROUP_RIDE_TEXT, groupRideReadings } from '../hud/group-ride-hud';
 import { LANE_OFFSETS_METRES } from '../lanes';
 import { BIKE_LENGTH_METRES, PACK_ABREAST_METRES } from '../lap-race/pack-layout';
 import { rideConditionsFor } from '../rider';
@@ -42,6 +43,8 @@ import {
   groupRideTimed,
   groupRideStrip,
   pressGroupPullOff,
+  pressGroupTarget,
+  retargetGroupSession,
   setGroupSitIn,
   startGroupRideSession,
   stepGroupRideSession,
@@ -818,7 +821,7 @@ describe('what the ride keeps of the rider’s presses — #3307', () => {
     // It rides on with the ride, beside the log.
     const after = last(hold(pressed, 5));
     expect(factOf(after).presses).toStrictEqual([{ at, press: 'pull-off' }]);
-    expect(factOf(after).version).toBe(2);
+    expect(factOf(after).version).toBe(3);
   });
 
   it('keeps each sit-in choice with its ride time, in order, and no choice that changed nothing', () => {
@@ -872,5 +875,139 @@ describe('the sit-in choice — #3307, ADR 0101 D-3.7', () => {
     const turn = back.findIndex((frame) => frame.role === 'on-front');
     expect(turn).toBeGreaterThanOrEqual(0);
     expect(pullers(back.slice(0, turn + 1)).length).toBeLessThanOrEqual(from.botIds.length + 1);
+  });
+});
+
+describe('the Slower and Faster presses — #3424', () => {
+  /** A session part-way down the road, riding with the line. */
+  const along = (): GroupRideSession => last(hold(started({ bots: 3 }), 30));
+
+  it('moves the target one km/h up or down for the rest of the ride, on a plan solved from the rider’s odometer', () => {
+    const before = along();
+    const faster = pressGroupTarget(before, 'faster', 'metric');
+    expect(faster.targetSpeed).toBeCloseTo(THIRTY + 1 / 3.6, 12);
+    // What the rider chose at the press is not rewritten: the fact keeps it.
+    expect(faster.choice).toBe(before.choice);
+    const planned = groupRidePlan(
+      { ...before.choice, targetSpeed: faster.targetSpeed },
+      FLAT,
+      before.rider.distanceM,
+    );
+    if ('error' in planned) throw planned.error;
+    expect(faster.road.plan.basePower).toBe(planned.basePower);
+    expect(faster.road.plan.basePower as number).toBeGreaterThan(before.road.plan.basePower);
+    // The ledger restarts at the press: on time on the new plan.
+    const frontId = faster.state.rotation.order[0] as string;
+    const frontAt = faster.state.bots[frontId]?.distanceM ?? faster.rider.distanceM;
+    expect(faster.state.ledger.ridingSeconds).toBe(faster.road.plan.plannedSecondsAt(frontAt));
+    expect(faster.targetLimit).toBeUndefined();
+
+    const slower = pressGroupTarget(faster, 'slower', 'metric');
+    expect(slower.targetSpeed).toBeCloseTo(THIRTY, 12);
+  });
+
+  it('steps one mph in imperial units', () => {
+    const faster = pressGroupTarget(along(), 'faster', 'imperial');
+    expect(faster.targetSpeed - THIRTY).toBeCloseTo(1_609.344 / 3_600, 12);
+  });
+
+  it('is one step a press, five presses five steps, and keeps each with the target it set', () => {
+    let session = along();
+    const at = session.state.atMs / 1_000;
+    for (let press = 0; press < 5; press += 1)
+      session = pressGroupTarget(session, 'faster', 'metric');
+    expect(session.targetSpeed).toBeCloseTo(THIRTY + 5 / 3.6, 12);
+    expect(factOf(session).presses?.map((each) => each.press)).toStrictEqual([
+      'faster',
+      'faster',
+      'faster',
+      'faster',
+      'faster',
+    ]);
+    expect(factOf(session).presses?.map((each) => each.at)).toStrictEqual([at, at, at, at, at]);
+    expect(factOf(session).presses?.at(-1)?.targetSpeed).toBe(session.targetSpeed);
+    // The fact keeps the average chosen at the press as its own.
+    expect(factOf(session).targetSpeed).toBe(THIRTY);
+    expect(factOf(session).version).toBe(GROUP_RIDE_CODE_VERSION);
+  });
+
+  it('shows the new average under the group’s speed now on the HUD’s Group field', () => {
+    const faster = pressGroupTarget(
+      pressGroupTarget(along(), 'faster', 'metric'),
+      'faster',
+      'metric',
+    );
+    const group = groupRideReadings(groupRideStrip(faster, true), 'metric').find(
+      (reading) => reading.key === GROUP_RIDE_SPEED_KEY,
+    );
+    expect(group?.detail).toBe(GROUP_RIDE_TEXT.target('32'));
+  });
+
+  it('refuses a step past what the group can make on the road left: target and plan unchanged, and says which', () => {
+    let session = along();
+    let refusedAt: GroupRideSession | undefined;
+    for (let press = 0; press < 200 && refusedAt === undefined; press += 1) {
+      const next = pressGroupTarget(session, 'faster', 'metric');
+      if (next.targetLimit !== undefined) refusedAt = session;
+      session = next;
+    }
+    if (refusedAt === undefined) throw new Error('the group was never at its fastest');
+    expect(session.targetLimit).toBe('fastest');
+    expect(session.targetSpeed).toBe(refusedAt.targetSpeed);
+    expect(session.road).toBe(refusedAt.road);
+    expect(session.state).toBe(refusedAt.state);
+    expect(session.presses).toBe(refusedAt.presses);
+    // A press the group takes clears it.
+    expect(pressGroupTarget(session, 'slower', 'metric').targetLimit).toBeUndefined();
+
+    let slow = along();
+    for (let press = 0; press < 200 && slow.targetLimit === undefined; press += 1) {
+      slow = pressGroupTarget(slow, 'slower', 'metric');
+    }
+    expect(slow.targetLimit).toBe('slowest');
+    expect(slow.targetSpeed).toBeGreaterThan(0);
+  });
+
+  it('changes nothing past a finish, where the group ride is over', () => {
+    const short = northRoute(300, () => 0);
+    const done = hold(started({ bots: 3, profile: short }), 120).find(groupRideFinished);
+    if (done === undefined) throw new Error('the rider never finished');
+    expect(pressGroupTarget(done, 'faster', 'metric')).toBe(done);
+  });
+
+  it('replays: the saved ride under its kept version, with its presses, makes the same log', () => {
+    const presses: Record<number, 'slower' | 'faster'> = {
+      20_000: 'faster',
+      20_250: 'faster',
+      45_000: 'slower',
+      70_000: 'faster',
+    };
+    const ridden = last(
+      hold(started({ bots: 3 }), 90, (session, atMs) => {
+        const press = presses[atMs];
+        return press === undefined ? session : pressGroupTarget(session, press, 'metric');
+      }),
+    );
+    const kept = factOf(ridden);
+    expect(kept.presses?.filter((each) => each.targetSpeed !== undefined)).toHaveLength(4);
+
+    /** The line from the kept fact alone: its seed, size, first target and presses. */
+    const replay = (withPresses: boolean): GroupRideSession =>
+      last(
+        hold(started({ bots: kept.bots, seed: kept.seed }), 90, (session) => {
+          let next = session;
+          for (const each of withPresses ? (kept.presses ?? []) : []) {
+            if (each.at !== session.state.atMs / 1_000 || each.targetSpeed === undefined) {
+              continue;
+            }
+            next = retargetGroupSession(next, each.press as 'slower' | 'faster', each.targetSpeed);
+          }
+          return next;
+        }),
+      );
+    expect(kept.version).toBe(GROUP_RIDE_CODE_VERSION);
+    expect(factOf(replay(true)).log).toStrictEqual(kept.log);
+    // The presses are why: without them the line rides another ride.
+    expect(factOf(replay(false)).log).not.toStrictEqual(kept.log);
   });
 });

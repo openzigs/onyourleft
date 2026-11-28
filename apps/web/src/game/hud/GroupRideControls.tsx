@@ -2,7 +2,8 @@
 
 /**
  * The HUD's group-ride controls — #3307, epic #3296, ADR 0101 D-3.7: the
- * **pull-off** press and the **sit-in** choice.
+ * **pull-off** press and the **sit-in** choice; and since #3424 the
+ * **Slower** and **Faster** presses.
  *
  * ## Pull off: one button, one key
  *
@@ -32,6 +33,19 @@
  * The design system's toggle (`aria-pressed`, and a fill a sighted rider
  * sees), at the ride-time size. On, the rider is never given the front; off,
  * they take their turn as it comes round. Available at any time in the ride.
+ *
+ * ## Slower and Faster: two buttons, no key (#3424)
+ *
+ * Each press is one step of the group's target, down or up
+ * ({@link GroupRideRiderInput.changeTarget}), and the new number is the
+ * group's average for the rest of the ride. **One press is one step**: a
+ * click by pointer always is, and a held Enter key's repeats are dropped,
+ * under `lanes.ts`' rule for ride-time keys, so holding the key down is one
+ * step until it is let go. No keyboard key of their own: the lane keys are
+ * steering's and the pull-off's (the issue's owner question 3). A step the
+ * group cannot make on the road left is refused by the ride, and while it
+ * stands the control says so in a sentence, plain text in the panel (#445's
+ * rule), which describes the button that was refused.
  *
  * ## The touch lock stays whole
  *
@@ -89,6 +103,21 @@ export const PULL_OFF_BY_KEY_SENTENCE =
  */
 export const SIT_IN_BUTTON_LABEL = 'Sit in';
 
+/** What the two target buttons say, and so their accessible names (#3424). New wording, for the owner. */
+export const GROUP_TARGET_BUTTON_LABEL = { slower: 'Slower', faster: 'Faster' } as const;
+
+/**
+ * Why a target press was refused, while it stands (#3424). New wording, for
+ * the owner's approval in #3424's pull request.
+ */
+export const GROUP_TARGET_LIMIT_SENTENCE = {
+  fastest: 'The group is at its fastest: it cannot average more on the road ahead.',
+  slowest: 'The group is at its slowest: it cannot average less on the road ahead.',
+} as const;
+
+/** The id the refused target button names while a refusal stands. One HUD per page. */
+const TARGET_LIMIT_ID = 'oyl-hud-group-target-limit';
+
 /** The id the button's `aria-describedby` names while the lock is on. One HUD per page. */
 const NOTE_ID = 'oyl-hud-pull-off-note';
 
@@ -112,6 +141,45 @@ export function pullOffPadPorts(input: Pick<GroupRideRiderInput, 'pullOff'>): {
     },
     items: { useItem: input.pullOff },
   };
+}
+
+/**
+ * *Slower* or *Faster*: a ride-time button whose every pointer click is one
+ * step, and a held Enter key one step until it is let go (#3424).
+ */
+function TargetButton(props: {
+  readonly press: 'slower' | 'faster';
+  readonly input: GroupRideRiderInput;
+  readonly describedBy: string | undefined;
+}): JSX.Element {
+  const { press, input } = props;
+  // Whether the key that will activate this button is a held key's repeat.
+  const repeating = useRef(false);
+  return (
+    <button
+      type="button"
+      className={`oyl-hud__control ${RIDE_SIZE_CLASS}`}
+      onKeyDown={(event) => {
+        repeating.current = event.repeat;
+      }}
+      onKeyUp={() => {
+        repeating.current = false;
+      }}
+      onBlur={() => {
+        repeating.current = false;
+      }}
+      onClick={(event) => {
+        // A click from a key (`detail` 0) while the key repeats is the held
+        // key's, not a press: one step until it is let go.
+        if (event.detail === 0 && repeating.current) return;
+        input.changeTarget(press);
+      }}
+      aria-describedby={props.describedBy}
+      style={{ minWidth: CONTROL_MINIMUM_PIXELS, minHeight: CONTROL_MINIMUM_PIXELS }}
+    >
+      {GROUP_TARGET_BUTTON_LABEL[press]}
+    </button>
+  );
 }
 
 export interface GroupRideControlsProps {
@@ -185,6 +253,21 @@ export function GroupRideControls(props: GroupRideControlsProps): JSX.Element {
       >
         {SIT_IN_BUTTON_LABEL}
       </Button>
+      <TargetButton
+        press="slower"
+        input={input}
+        describedBy={input.targetLimit === 'slowest' ? TARGET_LIMIT_ID : undefined}
+      />
+      <TargetButton
+        press="faster"
+        input={input}
+        describedBy={input.targetLimit === 'fastest' ? TARGET_LIMIT_ID : undefined}
+      />
+      {input.targetLimit === undefined ? null : (
+        <p id={TARGET_LIMIT_ID} className="oyl-hud__item-note">
+          {GROUP_TARGET_LIMIT_SENTENCE[input.targetLimit]}
+        </p>
+      )}
     </div>
   );
 }

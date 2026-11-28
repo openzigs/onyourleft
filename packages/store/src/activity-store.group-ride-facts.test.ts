@@ -117,6 +117,12 @@ const BAD: readonly unknown[] = [
     ...FACT,
     presses: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({ at: 1, press: 'pull-off' })),
   },
+  // #3424: a target press carries the target it set, and only a target press does.
+  { ...FACT, presses: [{ at: 20, press: 'faster' }] },
+  { ...FACT, presses: [{ at: 20, press: 'slower', targetSpeed: 0 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: Number.NaN }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: '9' }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-off', targetSpeed: 9 }] },
 ];
 
 /** What is wrong with `bad`, short enough to read in a failure. */
@@ -229,6 +235,44 @@ describe('the group ride kept with its ride — #3303', () => {
     );
     expect(read.pressed?.rideFacts?.groupRide).toStrictEqual(pressed);
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
+  });
+
+  it('keeps each Slower and Faster press with the target it set, in order, on a fresh connection (#3424)', async () => {
+    const open = await opened();
+    const retargeted: GroupRideFact = {
+      ...FACT,
+      version: 3,
+      presses: [
+        { at: 30, press: 'faster', targetSpeed: 31 / 3.6 },
+        { at: 30, press: 'faster', targetSpeed: 32 / 3.6 },
+        { at: 55, press: 'sit-in' },
+        { at: 80.5, press: 'slower', targetSpeed: 31 / 3.6 },
+      ],
+    };
+    // A ride kept under the rules before #3424, with presses of its own and none of these.
+    const before: GroupRideFact = {
+      ...FACT,
+      version: 2,
+      presses: [{ at: 71, press: 'pull-off' }],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: retargeted } });
+    const older = rideFor(ATHLETE_A, { rideFacts: { groupRide: before } });
+    await open.write(async (store) => {
+      await store.putActivity(ride);
+      await store.putActivity(older);
+    });
+    await open.discard();
+    const read = await open.read(async (store) => ({
+      ride: await store.getActivity(ATHLETE_A, ride.id),
+      older: await store.getActivity(ATHLETE_A, older.id),
+    }));
+    expect(read.ride?.rideFacts?.groupRide).toStrictEqual(retargeted);
+    expect(read.older?.rideFacts?.groupRide).toStrictEqual(before);
+    expect(
+      read.older?.rideFacts?.groupRide?.presses?.some(
+        (each) => each.press === 'slower' || each.press === 'faster',
+      ),
+    ).toBe(false);
   });
 
   it('reads a ride saved before the field existed, with the field absent', async () => {

@@ -14,5 +14,10 @@
  * - **2** (#3307): the rider's pull-off press and sit-in choice are inputs to
  *   the rotation, and the kept ride lists them (`GroupRideFact.presses`), so
  *   a replay hands the line the presses it was ridden with.
+ * - **3** (#3424): the rider's *Slower* and *Faster* presses change the
+ *   target mid-ride, and the plan is solved again for the rest of the ride
+ *   from the press (`plan.ts` §`GroupPlanInput.fromOdometer`, `step.ts`
+ *   §`retargetGroupRide`). Each kept press carries the target it set
+ *   (`GroupRidePress.targetSpeed`), so a replay re-solves where the ride did.
  */
-export const GROUP_RIDE_CODE_VERSION = 2;
+export const GROUP_RIDE_CODE_VERSION = 3;

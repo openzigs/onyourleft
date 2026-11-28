@@ -321,6 +321,29 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
 }
 
 /**
+ * The group on a new plan from here — #3424: the rider changed the target
+ * mid-ride, and the caller solved `plan` for the rest of the ride from the
+ * rider's odometer (`plan.ts` §`GroupPlanInput.fromOdometer`). **The ledger
+ * restarts from the press**: the group is on time at the front's odometer on
+ * the new plan, so time it was late or early on the old one is not chased
+ * on the new. Everything else carries on as it was: the rotation, no-drop,
+ * the bots, and a held tick's road, which is booked on the new plan's time.
+ * Hand the same `plan` to every step after, in {@link GroupRoad.plan}.
+ *
+ * @param rider - the rider as the last step ended: the front's odometer
+ *   where they are on the front.
+ */
+export function retargetGroupRide(
+  state: GroupRideState,
+  rider: MemberView,
+  plan: GroupPlan,
+): GroupRideState {
+  const frontId = state.rotation.order[0] as string;
+  const frontM = state.bots[frontId]?.distanceM ?? rider.distanceM;
+  return { ...state, ledger: { ridingSeconds: plan.plannedSecondsAt(frontM) } };
+}
+
+/**
  * The group one tick on. See the file comment for what each bot rides.
  *
  * @throws {GroupRideError} `view-out-of-range` for a tick that does not cover

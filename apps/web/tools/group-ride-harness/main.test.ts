@@ -83,7 +83,7 @@ describe('the group-ride harness', () => {
         (mark) => PASS_MARKS.find((each) => each.mark === mark)?.reason,
       ),
     );
-    expect([...files.keys()]).toEqual(['out/group-ride-v2-seed-3309.json']);
+    expect([...files.keys()]).toEqual(['out/group-ride-v3-seed-3309.json']);
   });
 
   it('exits 1 below a pass mark, and says which and why', async () => {

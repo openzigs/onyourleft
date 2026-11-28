@@ -26,6 +26,7 @@ describe('the group ride debrief — #3310', () => {
       gapsOpened: 1,
       gapsClosed: 1,
       targetSpeed: 30 / 3.6,
+      targets: [],
       riddenSpeed: 7.5,
       logCut: false,
     });
@@ -91,5 +92,29 @@ describe('the group ride debrief — #3310', () => {
     expect(debrief.averagePullSeconds).toBeUndefined();
     expect(debrief.riddenSpeed).toBeUndefined();
     expect(debrief.draftSeconds).toBe(600);
+  });
+});
+
+describe('each target set during the ride — #3424', () => {
+  it('lists every Slower and Faster press the group took, with when and the target, oldest first', () => {
+    const retargeted: GroupRideFact = {
+      ...WAITED,
+      version: 3,
+      presses: [
+        { at: 100, press: 'faster', targetSpeed: 31 / 3.6 },
+        { at: 150, press: 'pull-off' },
+        { at: 200, press: 'slower', targetSpeed: 30 / 3.6 },
+        { at: 200, press: 'slower', targetSpeed: 29 / 3.6 },
+        { at: 300, press: 'sit-in' },
+      ],
+    };
+    const debrief = groupRideDebrief(retargeted, WAITED_RIDE);
+    // Two presses at one instant are one change: the last.
+    expect(debrief.targets).toStrictEqual([
+      { at: 100, targetSpeed: 31 / 3.6 },
+      { at: 200, targetSpeed: 29 / 3.6 },
+    ]);
+    // The average chosen at the start is still the ride's own.
+    expect(debrief.targetSpeed).toBe(30 / 3.6);
   });
 });

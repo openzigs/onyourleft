@@ -655,3 +655,33 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Nothing here reaches a trainer (D-6.1). Built in `packages/domain/src/group-ride/plan.ts`;
   the `loop` reason is gone from `apps/web/src/game/group-ride/choice.ts`
   §`groupRideUnavailable`. (#3369)
+- **2026-11-28** — **Proposed, for the owner's acceptance on #3424's pull request. D-2.2's
+  *"The plan solves once, at the start, from the course only"* is no longer true of a ride in
+  which the rider presses *Slower* or *Faster*.** #3424 lets the rider change the group's target
+  during the ride, one step at a time: 1 km/h, or 1 mph in imperial units (ADR 0020). A new
+  target needs a new plan, so each press the group takes **solves the plan again, from the
+  rider's odometer, for the rest of the ride**: on a route with a finish, for the road from there
+  to the finish; on a loop, for one lap from there, which matches the loop amendment of
+  2026-11-28 above. **The D-2.5 ledger restarts at the press**, on time on the new plan, so time
+  the group was late or early before the press is not chased afterwards. D-2.6 holds as written.
+  A step the group cannot make on the road left is refused in the same way D-2.2 refuses a
+  target at the start: the target and the plan stay as they were, and the HUD says the group is
+  at its fastest or its slowest. Each press the group takes is kept with the ride, with the target
+  it set, so a replay can solve the plan again at the same point, and `GROUP_RIDE_CODE_VERSION`
+  is 3. Questions for the owner, each with a recommended answer:
+  1. **After a change, what does the average mean?** *Recommended:* the new number is the
+     group's average for the rest of the ride from the press, and on a loop for each lap from
+     the press. The ride page lists each target and the time it was set, and shows the average
+     ridden next to the last one. The average ridden is still the whole ride's distance divided by
+     its moving time, because the saved ride keeps no odometer for a press.
+  2. **Step size?** *Recommended:* 1 km/h, or 1 mph.
+  3. **Where are the controls?** *Recommended:* next to *Pull off* in the HUD's group-ride
+     controls, with no keyboard key of their own in this change, because the lane keys belong
+     to steering and the pull-off. A held Enter key on a focused button counts as one step until
+     it is released.
+
+  None of these numbers is sent to a trainer (D-6.1): `group-ride-cannot-reach-trainer.test.tsx`
+  presses *Faster* five times and *Slower* five times and records the same writes as the same ride
+  with no group. Built in `packages/domain/src/group-ride/plan.ts` (`fromOdometer`) and `step.ts`
+  (`retargetGroupRide`), and in `apps/web/src/game/group-ride/ride-group.ts`
+  (`pressGroupTarget`). (#3424)

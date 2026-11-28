@@ -35,6 +35,10 @@
  *   the average the rider chose, and the ride's distance over its moving
  *   time, as a lap's average is (`recording/laps.ts`). Time the group spent
  *   waiting is not made up, so the two may differ, and both are shown.
+ * - **Each target the rider set during the ride** (#3424): every *Slower* or
+ *   *Faster* press the group took, with the target it set and when on the
+ *   group's clock; presses at the same instant are one change, the last.
+ *   The section shows the average ridden beside the last of them.
  *
  * Corrections are not here: the saved fact keeps none (#3303), and a count
  * this page cannot read is not made up either.
@@ -66,10 +70,34 @@ export interface GroupRideDebrief {
   readonly gapsClosed: number;
   /** The average the rider chose for the ride. */
   readonly targetSpeed: MetresPerSecond;
+  /**
+   * Each target set during the ride after it (#3424), oldest first: when, in
+   * seconds of the group's clock, and the average from then on.
+   */
+  readonly targets: readonly GroupRideTargetSet[];
   /** The ride's distance over its moving time, or `undefined` with neither. */
   readonly riddenSpeed: MetresPerSecond | undefined;
   /** Whether the ride changed more often than the log keeps (`GroupRideFact.logCut`). */
   readonly logCut: boolean;
+}
+
+/** A target the rider set during the ride (#3424). */
+export interface GroupRideTargetSet {
+  /** Seconds of the group's clock when it was set. */
+  readonly at: number;
+  /** The average for the rest of the ride from then. */
+  readonly targetSpeed: MetresPerSecond;
+}
+
+/** Each target set by a press, the last of any set at one instant. */
+function targetsSet(fact: GroupRideFact): GroupRideTargetSet[] {
+  const set: GroupRideTargetSet[] = [];
+  for (const press of fact.presses ?? []) {
+    if (press.targetSpeed === undefined) continue;
+    if (set.at(-1)?.at === press.at) set.pop();
+    set.push({ at: press.at, targetSpeed: metresPerSecond(press.targetSpeed) });
+  }
+  return set;
 }
 
 /** The roles on a wheel in the line: "in the draft" here. */
@@ -126,6 +154,7 @@ export function groupRideDebrief(
     gapsOpened,
     gapsClosed,
     targetSpeed: metresPerSecond(fact.targetSpeed),
+    targets: targetsSet(fact),
     riddenSpeed:
       ride.movingTime > 0 && ride.distance > 0
         ? metresPerSecond(ride.distance / ride.movingTime)

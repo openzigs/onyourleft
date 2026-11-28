@@ -67,6 +67,18 @@
  * accepted by the owner). The wrap is `%`, which IEEE 754 computes exactly,
  * so no rounding can differ between two machines.
  *
+ * ## A target changed during the ride (#3424)
+ *
+ * {@link GroupPlanInput.fromOdometer} solves the plan for **the rest of the
+ * ride from that odometer**: on a route with a finish, the road from there to
+ * the finish, so the new target is the group's average over what is left; on
+ * a loop, one lap from there, which is the same road as any whole lap, so the
+ * plan is the lap's at the new target and the target is the average for each
+ * lap from the press (ADR 0101's amendment of 2026-11-28 on D-2.2). The
+ * caller restarts the ledger at the press (`step.ts` §`retargetGroupRide`).
+ * Before that odometer the plan reads its first cell, and books no planned
+ * time.
+ *
  * ## Room-portable, and from no recorded ride
  *
  * Only `+ − × ÷`, comparisons, `Math.min`, `Math.max` and `Math.sqrt` (ADR 0067
@@ -173,6 +185,12 @@ export interface GroupPlanInput {
   readonly frontSpeed: GroupSpeedModel;
   /** The most base power the group can hold, watts; {@link GROUP_PLAN_DEFAULT_CAPACITY_WATTS} by default. */
   readonly capacityWatts?: number;
+  /**
+   * Where the plan starts, metres: a target changed mid-ride (#3424) is the
+   * average from here on. Absent or at most nought, the whole route. On a
+   * route with a finish it must be before the finish. @see the file comment
+   */
+  readonly fromOdometer?: number;
 }
 
 /**
@@ -287,6 +305,20 @@ function cellsOf(course: RouteProfile): readonly Cell[] {
 }
 
 /**
+ * The cells of the road from `from` on (#3424): those before it dropped, and
+ * the one it falls in cut to start there, its grade and factor kept.
+ */
+function cellsFrom(cells: readonly Cell[], from: number): readonly Cell[] {
+  const left: Cell[] = [];
+  for (const cell of cells) {
+    const end = cell.start + cell.length;
+    if (end <= from) continue;
+    left.push(cell.start >= from ? cell : { ...cell, start: from, length: end - from });
+  }
+  return left;
+}
+
+/**
  * The front's steady speed in each cell at `base`, checked. A road repeats its
  * grades (every level cell is one question), so each distinct power and grade
  * is asked of the model once.
@@ -327,7 +359,9 @@ function timeOver(cells: readonly Cell[], speeds: readonly number[]): number {
  * @throws {GroupRideError} `target-out-of-range` for a target that is not a
  * finite speed above zero, `capacity-out-of-range` for a capacity under
  * {@link GROUP_PLAN_LEAST_BASE_WATTS}, `speed-out-of-range` for a speed model
- * that answers anything but a finite speed above zero.
+ * that answers anything but a finite speed above zero, `odometer-not-finite`
+ * for a {@link GroupPlanInput.fromOdometer} that is not a finite number of
+ * metres, and `odometer-past-finish` for one at or past a route's finish.
  */
 export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefusal {
   const target: number = input.targetSpeed;
@@ -345,8 +379,26 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
         `${String(GROUP_PLAN_LEAST_BASE_WATTS)} W`,
     );
   }
-  const distance = input.course.totalDistance as number;
-  const cells = cellsOf(input.course);
+  const loop = input.course.loop;
+  const total = input.course.totalDistance as number;
+  const asked = input.fromOdometer ?? 0;
+  if (!Number.isFinite(asked)) {
+    throw new GroupRideError(
+      'odometer-not-finite',
+      "a group plan's starting odometer must be a finite number of metres",
+    );
+  }
+  const from = Math.max(0, asked);
+  if (!loop && from >= total) {
+    throw new GroupRideError(
+      'odometer-past-finish',
+      "a group plan's starting odometer must be before the route's finish",
+    );
+  }
+  // #3424: on a route with a finish, only the road left from `from`; a lap
+  // of a loop from any point is the same road as a whole lap.
+  const cells = loop || from === 0 ? cellsOf(input.course) : cellsFrom(cellsOf(input.course), from);
+  const distance = loop ? total : total - from;
   const goal = distance / target;
   const timeAt = (base: number): number => timeOver(cells, speedsAt(cells, base, input.frontSpeed));
 
@@ -411,7 +463,6 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
 
   /** The planned time of one whole pass, seconds: `distance ÷ target`, to the solve's precision. */
   const passSeconds = elapsed;
-  const loop = input.course.loop;
 
   /**
    * Where on one pass `odometer` is: on a loop, wrapped into `[0, distance)`

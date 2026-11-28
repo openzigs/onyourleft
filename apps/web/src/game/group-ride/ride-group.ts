@@ -94,9 +94,21 @@
  *   putting the rider aside (above).
  * - **Sit in**, {@link setGroupSitIn}: a choice held while on, handed to the
  *   rotation as `riderSittingIn` on every step.
+ * - **Slower** and **Faster**, {@link pressGroupTarget} (#3424): one step of
+ *   the target down or up, 1 km/h or 1 mph (ADR 0020). **The new number is
+ *   the group's average for the rest of the ride from the press**: the plan
+ *   is solved again from the rider's odometer (on a loop, a lap from there),
+ *   and the ledger restarts at the press (`@onyourleft/domain`
+ *   §`retargetGroupRide`). A step the group cannot make on the road left is
+ *   refused, the target and the plan do not move, and
+ *   {@link GroupRideSession.targetLimit} says it is at its fastest or
+ *   slowest. One call is one step: a held key's repeats are the HUD's to drop.
  *
  * Every press taken and every sit-in choice goes in
- * {@link GroupRideSession.presses} with its ride time, and so in the fact.
+ * {@link GroupRideSession.presses} with its ride time, and so in the fact; a
+ * target press with the target it set, so a replay re-solves where the ride
+ * did ({@link retargetGroupSession}). A refused one is not kept: it changed
+ * nothing.
  *
  * ## The group ride ends at the finish
  *
@@ -120,6 +132,7 @@ import {
   GROUP_RIDE_CODE_VERSION,
   nextUnit,
   raceRandom,
+  retargetGroupRide,
   startCues,
   startGroupRide,
   stepCues,
@@ -139,6 +152,7 @@ import {
   type GroupRideFact,
   type GroupRideLogEntry,
   type GroupRidePress,
+  type UnitSystem,
 } from '@onyourleft/store';
 
 import { LANE_OFFSETS_METRES, sidewaysSpeedOf, stepSteer, type SteerState } from '../lanes';
@@ -161,6 +175,7 @@ import {
 } from '../hud/group-ride-hud';
 import type { RaceBotInput } from '../scene';
 import { SIMULATION_STEP_SECONDS } from '../simulation';
+import { speedFrom } from '../../units/format';
 
 import { groupRidePlan, groupRideSized, type GroupRideChoice } from './choice';
 
@@ -239,9 +254,23 @@ export function groupLine(
   return line;
 }
 
+/** A press that changes the group's target (#3424). */
+export type GroupTargetPress = 'slower' | 'faster';
+
+/** Why a target press was refused: the group is at its fastest, or its slowest, on the road left. */
+export type GroupTargetLimit = 'fastest' | 'slowest';
+
 /** A group ride between frames: plain data, replaced whole by each step. */
 export interface GroupRideSession {
+  /** What the rider chose at the press: the first target and the size. */
   readonly choice: GroupRideChoice;
+  /**
+   * The group's average for the rest of the ride, metres a second: the
+   * choice's until a *Slower* or *Faster* press moves it (#3424).
+   */
+  readonly targetSpeed: number;
+  /** Why the last target press was refused, until one is taken. @see GroupTargetLimit */
+  readonly targetLimit: GroupTargetLimit | undefined;
   /** The line's seed. Kept with the ride ({@link groupRideFact}). */
   readonly seed: number;
   /** The course, its plan and the physics: fixed for the ride. */
@@ -420,6 +449,8 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
   const riderSteer: SteerState = { lane: GROUP_LINE_LANE, offset: LINE_LATERAL };
   return {
     choice,
+    targetSpeed: choice.targetSpeed,
+    targetLimit: undefined,
     seed,
     road: { course: profile, plan, physics: groupRidePhysics() },
     state,
@@ -456,10 +487,15 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
 function pressKept(
   session: GroupRideSession,
   press: GroupRidePress['press'],
+  targetSpeed?: number,
 ): Pick<GroupRideSession, 'presses' | 'logCut'> {
+  const at = session.state.atMs / 1_000;
   return session.presses.length < GROUP_RIDE_LOG_MOST
     ? {
-        presses: [...session.presses, { at: session.state.atMs / 1_000, press }],
+        presses: [
+          ...session.presses,
+          targetSpeed === undefined ? { at, press } : { at, press, targetSpeed },
+        ],
         logCut: session.logCut,
       }
     : { presses: session.presses, logCut: true };
@@ -479,6 +515,62 @@ export function pressGroupPullOff(session: GroupRideSession): GroupRideSession {
     pullOffAsked: true,
     riderSteer: { ...session.riderSteer, lane: GROUP_PULL_OFF_LANE },
   };
+}
+
+/**
+ * The session with the group's target set to `targetSpeed` for the rest of
+ * the ride, by `press` (#3424): the plan solved again from the rider's
+ * odometer as the last step ended, and the ledger restarted there, both read
+ * by every step from the next on. Refused, with {@link GroupTargetLimit}, for
+ * a target the group cannot make on the road left, and the target and plan
+ * are as they were. Past the finish, the same session: the group ride is over.
+ *
+ * {@link pressGroupTarget} is the rider's press; a replay hands the kept
+ * target here, so it re-solves where the ride did whatever the units.
+ */
+export function retargetGroupSession(
+  session: GroupRideSession,
+  press: GroupTargetPress,
+  targetSpeed: number,
+): GroupRideSession {
+  if (groupRideFinished(session)) return session;
+  const refused: GroupRideSession = {
+    ...session,
+    targetLimit: press === 'faster' ? 'fastest' : 'slowest',
+  };
+  if (!(targetSpeed > 0)) return refused;
+  const plan = groupRidePlan(
+    { ...session.choice, targetSpeed },
+    session.road.course,
+    session.rider.distanceM,
+  );
+  if ('error' in plan) return refused;
+  return {
+    ...session,
+    ...pressKept(session, press, targetSpeed),
+    targetSpeed,
+    targetLimit: undefined,
+    road: { ...session.road, plan },
+    state: retargetGroupRide(session.state, session.rider, plan),
+  };
+}
+
+/**
+ * The session after the rider pressed *Slower* or *Faster* (#3424): the
+ * target one step down or up, **1 km/h or 1 mph** in the rider's units
+ * (ADR 0020, through `units/format.ts`). @see retargetGroupSession
+ */
+export function pressGroupTarget(
+  session: GroupRideSession,
+  press: GroupTargetPress,
+  units: UnitSystem,
+): GroupRideSession {
+  const step: number = speedFrom(1, units);
+  return retargetGroupSession(
+    session,
+    press,
+    session.targetSpeed + (press === 'faster' ? step : -step),
+  );
 }
 
 /** The session with the rider sitting in, or not (#3307): read by every step from the next on. */
@@ -688,7 +780,8 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     gapMetres: gap !== undefined && gap > 0 ? gap : undefined,
     pullLeftSeconds: pulling,
     groupSpeed: session.groupSpeedMps,
-    targetSpeed: session.choice.targetSpeed,
+    // #3424: the average for the rest of the ride, as the last press set it.
+    targetSpeed: session.targetSpeed,
     live,
   };
 }

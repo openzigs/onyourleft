@@ -3,7 +3,8 @@
 /**
  * **The ride page's group ride debrief** — #3310, ADR 0101 D-5.8: pulls
  * taken, time on the front, in the draft and with the group, gaps opened and
- * closed, and the target average beside the average ridden.
+ * closed, and the target average beside the average ridden; and since #3424
+ * each target the rider set during the ride, with when, before it.
  *
  * Counts and durations only (`group-ride-debrief.ts` says what each counts):
  * no judgement of the rider's body, no medical wording (ADR 0030), no
@@ -41,6 +42,8 @@ export const GROUP_RIDE_DEBRIEF_WORDS = {
   gapsOpened: 'Gaps opened',
   gapsClosed: 'Gaps closed',
   target: 'Target average',
+  /** Followed by when, on the group's clock (#3424). */
+  targetFrom: 'Target average from',
   ridden: 'Average ridden',
   riddenNote: 'Time the group waited is not made up.',
   logCut: 'The ride changed more often than its log keeps, so these count its first part.',
@@ -121,6 +124,18 @@ export function GroupRideDebriefSection({
             <Reading value={target.value} unit={target.unit} />
           </dd>
         </div>
+        {/* #3424: each target the rider set during the ride, when, the last nearest the average ridden. */}
+        {debrief.targets.map((set, index) => {
+          const shown = formatSpeed(set.targetSpeed, units);
+          return (
+            <div key={`${String(index)}-${String(set.at)}`}>
+              <dt>{`${WORDS.targetFrom} ${formatDuration(set.at)}`}</dt>
+              <dd>
+                <Reading value={shown.value} unit={shown.unit} />
+              </dd>
+            </div>
+          );
+        })}
         {ridden === undefined ? null : (
           <div>
             <dt>{WORDS.ridden}</dt>

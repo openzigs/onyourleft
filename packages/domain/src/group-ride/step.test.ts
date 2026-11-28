@@ -30,6 +30,7 @@ import type { GroupLedger, GroupPlan } from './plan';
 import type { LineMember, MemberView } from './rotation';
 import stepSource from './step.ts?raw';
 import {
+  retargetGroupRide,
   startGroupRide,
   stepGroupRide,
   type GroupPhysics,
@@ -884,5 +885,44 @@ describe('room-portable and seeded', () => {
     const again = stepGroupRide(state, input, roadOn(standIn()));
     expect(again.state).toEqual(once.state);
     expect(again.draft).toEqual(once.draft);
+  });
+});
+
+describe('a target changed during the ride — #3424', () => {
+  /** A new plan whose planned time is three times the odometer's metres at 8 m/s. */
+  const NEW_PLAN: GroupPlan = {
+    ...PLAN,
+    targetSpeed: metresPerSecond(9),
+    plannedSecondsAt: (odometer) => (3 * odometer) / GROUP_MPS,
+  };
+
+  it('restarts the ledger on time at the front’s odometer on the new plan, and keeps the rest', () => {
+    const ridden = stepGroupRide(
+      { ...start(), ledger: { ridingSeconds: 40 } },
+      { elapsedSeconds: 0.5, rider: RIDER_AT },
+      roadOn(standIn()),
+    ).state;
+    const frontAt = ridden.bots.b1?.distanceM as number;
+    const again = retargetGroupRide(ridden, RIDER_AT, NEW_PLAN);
+    expect(again.ledger).toEqual({ ridingSeconds: (3 * frontAt) / GROUP_MPS });
+    expect({ ...again, ledger: ridden.ledger }).toEqual(ridden);
+    // So the next tick's front rides the new plan on time: no lift for the 40 s it was late.
+    const physics = standIn();
+    const next = stepGroupRide(
+      again,
+      { elapsedSeconds: 0.5, rider: RIDER_AT },
+      { course: COURSE, plan: NEW_PLAN, physics },
+    );
+    expect(next.state.ledger.ridingSeconds).toBeCloseTo((3 * frontAt) / GROUP_MPS + 0.5, 9);
+  });
+
+  it('reads the rider’s odometer where the rider is on the front', () => {
+    const line: readonly LineMember[] = [RIDER, bot('b1'), bot('b2')];
+    const state = start(line);
+    expect(state.rotation.order[0]).toBe('you');
+    const rider: MemberView = { distanceM: 2_000, speedMps: GROUP_MPS };
+    expect(retargetGroupRide(state, rider, NEW_PLAN).ledger).toEqual({
+      ridingSeconds: (3 * 2_000) / GROUP_MPS,
+    });
   });
 });
