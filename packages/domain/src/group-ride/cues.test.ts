@@ -31,6 +31,7 @@ import { GroupRideError } from './errors';
 import type { LinePhase, RiderRole } from './roles';
 import { rideLine, SCRIPT_GROUP_SPEED_MPS, type LineScript, type LineWindow } from './line-testing';
 import {
+  ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
   ROTATION_WINDOW_MS,
   type LineMember,
@@ -489,6 +490,19 @@ describe('nothing during a hard effort beyond the cue that started it', () => {
     }).windows;
     const { said } = cuesOver(windows);
     expect(kinds(said)).toEqual(['your-pull', 'climb', 'last-wheel']);
+  });
+
+  it('a pull whose time is up on the climb: pull-off is said, and once more after the grace (#3443)', () => {
+    const line = [RIDER, bot('b1'), bot('b2'), bot('b3')];
+    const windows = rideLine({ line, seed: 1, seconds: 60, climbAheadM }).windows;
+    const { said } = cuesOver(windows);
+    const cued = said.filter((each) => each.cue !== null);
+    expect(cued.map((each) => [each.atMs, each.cue?.kind])).toEqual([
+      [0, 'your-pull'],
+      [expect.any(Number), 'climb'],
+      [ROTATION_RIDER_PULL_MS, 'pull-off'],
+      [ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS, 'pull-off'],
+    ]);
   });
 });
 

@@ -50,6 +50,12 @@
  * {@link ROTATION_FADE_DWELL_MS} is brought round anyway. Neither a press nor a
  * fade is held by a bend or a climb: nobody is kept on the front.
  *
+ * **Nor is the ask held by a climb** (#3443): the climb hold is the bots'. A
+ * rider is told to pull off on a climb as on the level, at the pull's target,
+ * because a rider who waits to be told would otherwise pull to the crest (21
+ * minutes on the review's 6 km climb). A tight bend still defers the ask until
+ * the road straightens, which is seconds, not minutes.
+ *
  * A rider who sits in is never put on the front: the bot behind them pulls
  * through in their place. **A rider never has to signal anything to stay in
  * the group**: one who holds a wheel and does nothing else only ever holds the
@@ -429,11 +435,16 @@ function tired(state: RotationState, view: RotationView, id: string): boolean {
   );
 }
 
-/** Whether the road ahead holds a pull change: a tight bend, or a climb close ahead or under the front. */
+/** Whether the road just ahead is a bend tighter than {@link ROTATION_BEND_RADIUS_METRES}. */
+function onTightBend(view: RotationView): boolean {
+  return view.bendRadiusM !== null && view.bendRadiusM < ROTATION_BEND_RADIUS_METRES;
+}
+
+/** Whether the road ahead holds a bot's pull change: a tight bend, or a climb close ahead or under the front. */
 function held(view: RotationView): boolean {
   return (
     (view.climbAheadM !== null && view.climbAheadM <= ROTATION_CLIMB_HOLD_METRES) ||
-    (view.bendRadiusM !== null && view.bendRadiusM < ROTATION_BEND_RADIUS_METRES)
+    onTightBend(view)
   );
 }
 
@@ -460,7 +471,6 @@ function decideSteady(
   riderId: string | null,
 ): Decided {
   const front = order[0] as string;
-  const hold = held(view);
   const keep = (next: RotationPull, requests: readonly RotationRequest[] = []): Decided => ({
     phase: 'steady',
     order,
@@ -479,7 +489,8 @@ function decideSteady(
     running = { ...pull, fadingSinceMs };
     const faded = fadingSinceMs !== null && view.atMs - fadingSinceMs >= ROTATION_FADE_DWELL_MS;
     comeRound = signal || faded;
-    if (!comeRound && !hold) {
+    // The rider is asked on a climb as on the level (#3443); only a tight bend defers it.
+    if (!comeRound && !onTightBend(view)) {
       if (running.asked === 0 && view.atMs >= running.endsAtMs) {
         running = { ...running, asked: 1 };
         requests.push({ kind: 'pull-off-due' });
@@ -489,7 +500,7 @@ function decideSteady(
       }
     }
   } else {
-    comeRound = !hold && (view.atMs >= pull.endsAtMs || tired(state, view, front));
+    comeRound = !held(view) && (view.atMs >= pull.endsAtMs || tired(state, view, front));
   }
   const rest = seated(order.slice(1), riderId, view.riderSittingIn);
   if (!comeRound || rest.length === 0 || (rest[0] === riderId && view.riderSittingIn)) {

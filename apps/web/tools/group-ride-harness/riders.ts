@@ -14,6 +14,7 @@
  * | `absent` | as `steady`, but stops pedalling for {@link ABSENT_FROM_SECONDS}–{@link ABSENT_TO_SECONDS} |
  * | `never-presses` | as `steady`, but never presses pull off: at the pull's end they fade on the front by {@link FADE_KMH} |
  * | `fixed-power` | {@link FIXED_WATTS} whatever the group does: the owner's note (3) on #3309 |
+ * | `waits-for-cue` | as `steady`, but presses pull off only once the `pull-off` cue has been selected in their turn on the front (#3443) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -26,7 +27,10 @@
  * theirs to show.
  *
  * The six of the issue are the first six; `fixed-power` is the seventh, for
- * the owner's note, and has no pass mark (`marks.ts`).
+ * the owner's note, and has no pass mark (`marks.ts`). `waits-for-cue` is
+ * the eighth (#3443): `steady` reads the rotation's own state to know when
+ * its pull's time is up, so it presses even where the rider is never told
+ * to; this one reads only what the HUD says, as a rider on a trainer does.
  */
 
 import {
@@ -53,6 +57,7 @@ export const SCRIPTED_RIDERS = [
   'absent',
   'never-presses',
   'fixed-power',
+  'waits-for-cue',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -115,6 +120,12 @@ export interface GroupNow {
   readonly riderDraft: number;
   /** The group's speed now, m/s. */
   readonly groupSpeedMps: number;
+  /**
+   * Whether the cue selector has chosen `pull-off` since the rider's present
+   * turn on the front began: what a rider reading the HUD's cue line knows.
+   * `false` off the front.
+   */
+  readonly toldToPullOff: boolean;
 }
 
 /** What a scripted rider reads as a tick begins. */
@@ -261,6 +272,12 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       return { ...riding, ...wheelHolder(moment, pullIsUp(group) ? -FADE_KMH : 0, 0) };
     case 'fixed-power':
       return { ...riding, brakes: false, wanted: FIXED_WATTS };
+    case 'waits-for-cue':
+      return {
+        ...riding,
+        ...wheelHolder(moment, 0, 0),
+        press: group.role === 'on-front' && group.toldToPullOff,
+      };
     default:
       return who satisfies never;
   }

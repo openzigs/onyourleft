@@ -137,9 +137,10 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides seven scripted riders (`steady`,
-`surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
-`fixed-power` at 120 W) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
+group physics, and `src/game/group-ride/ride-group.ts`. It rides eight scripted riders (`steady`,
+`surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, the owner's
+`fixed-power` at 120 W, and `waits-for-cue`, who presses only once the HUD says pull off, #3443) over
+four synthetic 6 km courses (flat, hilly, rolling, and climb, 2 km at +6 %) on the line and plan
 the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
 (`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
 scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
@@ -149,7 +150,7 @@ issue: the slip after a rejoin, cohesion at a crawl, `past-front` a minute, the 
 then each pass mark with its reason beside it, writes the scores, numbers and seeds only, under
 `tools/group-ride-harness/results/` (ignored by git), and **exits 1 below a pass mark**. It needs no
 model and no network, so **two runs write the same bytes**, and unlike the model harness **its marks
-are a CI gate**: `marks.flat.test.ts`, `marks.hilly.test.ts` and `marks.rolling.test.ts` ride every
+are a CI gate**: `marks.flat.test.ts`, `marks.hilly.test.ts`, `marks.rolling.test.ts` and `marks.climb.test.ts` ride every
 marked rider in `pnpm run test`. The marks and their reasons are in `tools/group-ride-harness/marks.ts`; a change that
 moves a mark on purpose moves it there, in the same pull request, with the reason. A stop on a climb
 is not ridden yet: #3405 and #3406 are what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).

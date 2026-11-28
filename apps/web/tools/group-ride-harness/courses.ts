@@ -50,9 +50,21 @@ export const ROLLING_COURSE: readonly Stretch[] = [
   [1_000, 0],
 ];
 
+/**
+ * A long climb (#3443): 2 km level, **2 km at +6 %**, then 2 km level. The
+ * first 2 km are the review's own course's, so the rider reaches the front
+ * inside the 300 m before the climb (`ROTATION_CLIMB_HOLD_METRES`), and the
+ * climb is long enough that a pull held to its crest is many minutes long.
+ */
+export const CLIMB_COURSE: readonly Stretch[] = [
+  [2_000, 0],
+  [2_000, 6],
+  [2_000, 0],
+];
+
 /** A fixture course, by its name in the score table. */
 export interface HarnessCourse {
-  readonly name: 'flat' | 'hilly' | 'rolling';
+  readonly name: 'flat' | 'hilly' | 'rolling' | 'climb';
   readonly profile: RouteProfile;
 }
 
@@ -61,4 +73,5 @@ export const HARNESS_COURSES: readonly HarnessCourse[] = [
   { name: 'flat', profile: courseOf(FLAT_COURSE) },
   { name: 'hilly', profile: courseOf(HILLY_COURSE) },
   { name: 'rolling', profile: courseOf(ROLLING_COURSE) },
+  { name: 'climb', profile: courseOf(CLIMB_COURSE) },
 ];

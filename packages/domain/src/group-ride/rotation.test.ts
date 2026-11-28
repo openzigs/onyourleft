@@ -289,19 +289,58 @@ describe('the rider’s pull asks for the pull-off once, and once more, and neve
     ]);
   });
 
-  it('not while a climb holds the change: the ask waits for the crest', () => {
+  it('on a climb as on the level: the climb holds a bot’s change, not the rider’s ask (#3443)', () => {
     const line = [RIDER, bot('b1'), bot('b2')];
-    // The climb starts 400 m in and crests at 600 m; the front is at 250 m at 30 s.
+    // The climb starts 300 m in and crests at 2 000 m; the front is at 250 m at 30 s.
     const { windows } = rideLine({
       line,
       seed: 1,
       seconds: 120,
-      climbAheadM: (frontM) => (frontM < 400 ? 400 - frontM : frontM < 600 ? 0 : null),
+      climbAheadM: (frontM) => (frontM < 300 ? 300 - frontM : frontM < 2_000 ? 0 : null),
+    });
+    const asked = windows.flatMap((window) =>
+      window.requests.map((request) => [window.atMs, request.kind]),
+    );
+    expect(asked).toEqual([
+      [ROTATION_RIDER_PULL_MS, 'pull-off-due'],
+      [ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS, 'pull-off-repeat'],
+    ]);
+    // Both asks came inside the hold: the first just before the climb, the repeat on it.
+    const due = windowAt(windows, ROTATION_RIDER_PULL_MS);
+    expect(due.view.climbAheadM).toBeGreaterThan(0);
+    expect(due.view.climbAheadM).toBeLessThanOrEqual(ROTATION_CLIMB_HOLD_METRES);
+    expect(
+      windowAt(windows, ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS).view.climbAheadM,
+    ).toBe(0);
+  });
+
+  it('a rider told on a climb who presses then is off the front at once', () => {
+    const line = [RIDER, bot('b1'), bot('b2')];
+    const { windows } = rideLine({
+      line,
+      seed: 1,
+      seconds: 60,
+      rider: { signalAfterMs: ROTATION_RIDER_PULL_MS + ROTATION_WINDOW_MS },
+      climbAheadM: () => 0,
+    });
+    expect(windowAt(windows, ROTATION_RIDER_PULL_MS).requests).toEqual([{ kind: 'pull-off-due' }]);
+    expect(changes(windows)[0]?.atMs).toBe(ROTATION_RIDER_PULL_MS + ROTATION_WINDOW_MS);
+  });
+
+  it('a tight bend defers the ask until the road straightens', () => {
+    const line = [RIDER, bot('b1'), bot('b2')];
+    // The front is at about 250 m at 30 s: the bend runs on to 300 m.
+    const { windows } = rideLine({
+      line,
+      seed: 1,
+      seconds: 60,
+      bendRadiusM: (frontM) => (frontM < 300 ? 15 : null),
     });
     const due = windows.find((window) => window.requests.length > 0) as LineWindow;
+    expect(due.atMs).toBeGreaterThan(ROTATION_RIDER_PULL_MS);
     expect(due.requests).toEqual([{ kind: 'pull-off-due' }]);
-    expect(due.view.climbAheadM).toBeNull();
-    expect(windows[windows.indexOf(due) - 1]?.view.climbAheadM).toBe(0);
+    expect(due.view.bendRadiusM).toBeNull();
+    expect(windows[windows.indexOf(due) - 1]?.view.bendRadiusM).toBe(15);
   });
 });
 

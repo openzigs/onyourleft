@@ -24,6 +24,7 @@ import {
   ON_TIME_PULL_SECONDS,
   RECOVERY_SECONDS,
   STUCK_ON_FRONT_SECONDS,
+  TOLD_PULL_SECONDS,
 } from './marks';
 import type { RideRecord, WindowSample } from './ride';
 import {
@@ -271,6 +272,34 @@ describe('the marks', () => {
       ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_FADE_DWELL_MS,
     );
     expect(ON_TIME_PULL_SECONDS * 1_000).toBe(ROTATION_RIDER_PULL_MS + ROTATION_WINDOW_MS);
+    expect(TOLD_PULL_SECONDS * 1_000).toBe(ROTATION_RIDER_PULL_MS + 2 * ROTATION_WINDOW_MS);
+  });
+
+  it('a rider who waits for the cue is held to pulling when told on every course, the climb one included (#3443)', () => {
+    const turn = (onFront: number) =>
+      scoreRide(
+        record(
+          seconds(60, (at) => ({
+            front: GROUP_RIDE_RIDER_ID,
+            role: at < onFront ? 'on-front' : 'in-line',
+          })),
+        ),
+      );
+    for (const course of ['flat', 'hilly', 'rolling', 'climb'] as const) {
+      expect(
+        markRide('waits-for-cue', course, turn(TOLD_PULL_SECONDS)).map((each) => [
+          each.mark,
+          each.passed,
+        ]),
+      ).toEqual([['pulls-when-told', true]]);
+      expect(
+        markRide('waits-for-cue', course, turn(TOLD_PULL_SECONDS + 1)).map((each) => each.passed),
+      ).toEqual([false]);
+    }
+    // The climb course asks nothing of #3309's riders: their marks stand as they were set.
+    for (const rider of ['steady', 'never-presses', 'weak', 'absent', 'surger'] as const) {
+      expect(markRide(rider, 'climb', turn(TOLD_PULL_SECONDS))).toEqual([]);
+    }
   });
 
   it('a rider who never presses is held to a turn on the front and to being passed within the bound', () => {

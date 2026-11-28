@@ -15,6 +15,7 @@ import {
   GROUP_RIDE_CODE_VERSION,
   LINE_PHASES,
   RIDER_ROLES,
+  ROTATION_RIDER_GRACE_MS,
   watts,
   type RouteProfile,
 } from '@onyourleft/domain';
@@ -493,7 +494,11 @@ describe("the rider's cue and the role strip — #3305", () => {
    * front, then under it once *Pull off now* has been shown, so the line
    * comes round; easing while drifting back; and on the last wheel after.
    */
-  function holdTheWheel(seconds: number, power: number | null): readonly Held[] {
+  function holdTheWheel(
+    seconds: number,
+    power: number | null,
+    easesWhenAsked = true,
+  ): readonly Held[] {
     let session = started({ bots: 3 });
     const gap =
       (session.state.bots[last(session.botIds)]?.distanceM ?? 0) - session.rider.distanceM;
@@ -506,7 +511,8 @@ describe("the rider's cue and the role strip — #3305", () => {
       const ahead = wheel === undefined ? undefined : session.state.bots[wheel];
       let rider = session.rider;
       if (seat === 0) {
-        const asked = session.cue?.kind === 'pull-off' || session.cue?.kind === 'ease';
+        const asked =
+          easesWhenAsked && (session.cue?.kind === 'pull-off' || session.cue?.kind === 'ease');
         const speedMps = asked ? Math.max(0, session.groupSpeedMps - 1) : session.groupSpeedMps;
         rider = { distanceM: rider.distanceM + speedMps * frame, speedMps };
       } else if (seat < 0 && session.role === 'drifting-back') {
@@ -593,6 +599,27 @@ describe("the rider's cue and the role strip — #3305", () => {
     expect(front.every(({ strip }) => strip.gapMetres === undefined && strip.place === 1)).toBe(
       true,
     );
+  });
+
+  it('the countdown sits at 0 s for no longer than the grace, for a rider who stays on the front (#3443)', () => {
+    // The rider holds the group's speed on the front and never pulls off: nobody is kept there, nor put off.
+    const held = holdTheWheel(200, 180, false);
+    const front = held.filter(({ session }) => session.role === 'on-front');
+    const zero = front.filter(({ strip }) => strip.pullLeftSeconds === 0);
+    expect(zero.length).toBeGreaterThan(0);
+    const firstZeroMs = (zero[0] as Held).session.state.atMs;
+    const lastZeroMs = last(zero).session.state.atMs;
+    expect(lastZeroMs - firstZeroMs).toBeLessThan(ROTATION_RIDER_GRACE_MS);
+    expect(lastZeroMs - firstZeroMs).toBeGreaterThanOrEqual(ROTATION_RIDER_GRACE_MS - FRAME_MS);
+    // Still on the front after the grace, with no countdown: the place, and nothing under it.
+    const after = front.filter(({ session }) => session.state.atMs > lastZeroMs);
+    expect(after.length).toBeGreaterThan(40);
+    expect(
+      after.every(
+        ({ strip }) =>
+          strip.pullLeftSeconds === undefined && strip.gapMetres === undefined && strip.place === 1,
+      ),
+    ).toBe(true);
   });
 
   it('the strip reads the place in the line, the gap to the wheel ahead and both speeds', () => {

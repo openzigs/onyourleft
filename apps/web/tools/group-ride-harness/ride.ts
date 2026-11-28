@@ -181,6 +181,7 @@ export function rideScripted(asked: RideAsked): RideRecord {
     role: state.rotation.roles[GROUP_RIDE_RIDER_ID] ?? 'last-wheel',
     riderDraft: 1,
     groupSpeedMps: plan.speedNowAt(0),
+    toldToPullOff: false,
   };
   let cueState = startCues(0);
   const windows: WindowSample[] = [];
@@ -237,12 +238,16 @@ export function rideScripted(asked: RideAsked): RideRecord {
           )
         : rolled.speedMps;
     rider = { distanceM: rolled.distanceM, speedMps };
+    const role = tick.rotation.roles[GROUP_RIDE_RIDER_ID] ?? group.role;
     group = {
       state: tick.state,
       road,
-      role: tick.rotation.roles[GROUP_RIDE_RIDER_ID] ?? group.role,
+      role,
       riderDraft: draft,
       groupSpeedMps: tick.groupSpeedMps,
+      // Told in this turn on the front, and forgotten once off it (#3443).
+      toldToPullOff:
+        role === 'on-front' && (group.toldToPullOff || chosen.cue?.kind === 'pull-off'),
     };
 
     if (tick.state.atMs % 1_000 === 0) {

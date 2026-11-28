@@ -19,12 +19,19 @@
  * | `no-correction` | `steady` | all | no correction said or marked |
  * | `cue-ceiling` | `steady` | all | cues a minute at or below #3302's ceiling |
  * | `pulls-on-time` | `steady` | all | no turn on the front longer than the pull and the window its press waits for |
+ * | `pulls-when-told` | `waits-for-cue` | all, and climb | no turn on the front longer than the pull, a window for the cue and one for the press |
  *
  * `surging-said` is not asked of the rolling course: there the rider's turns
  * are cut short by the rotation's fade rule at a crest, where the group's
  * speed steps up faster than anyone on the front can follow it, so a surge
  * seldom has its dwell. The scores show it (`presses` is 0 for the steady
  * rider there); it is a finding for the rotation (#3410), not a mark.
+ *
+ * "All" is the three courses of #3309: their marks stand as they were set.
+ * The `climb` course (#3443) carries one mark, `pulls-when-told`, for the
+ * rider who presses only when the HUD tells them to: there they reach the
+ * front inside the 300 m before a 2 km climb, where a pull-off that is never
+ * asked for kept them on the front to the crest.
  */
 
 import { CUE_CEILING_PER_MINUTE } from '@onyourleft/domain';
@@ -73,6 +80,17 @@ export const STUCK_ON_FRONT_SECONDS = 45;
  * {@link STUCK_ON_FRONT_SECONDS} is one.
  */
 export const ON_TIME_PULL_SECONDS = 31;
+
+/**
+ * The longest a rider who presses only when told is on the front, seconds:
+ * **32**, the rider's pull (`ROTATION_RIDER_PULL_MS`, 30 s), one decision
+ * window in which the `pull-off` cue may wait behind another event due with
+ * it (`cues.ts`: two are said a window apart), and the one window the press
+ * then waits for. A number, for the reason {@link STUCK_ON_FRONT_SECONDS} is
+ * one. Before #3443 the rider was not told on a climb and this was 385 s on
+ * the `climb` course.
+ */
+export const TOLD_PULL_SECONDS = 32;
 
 /**
  * The longest a rider the group waits for may be beyond the draft's reach,
@@ -144,6 +162,15 @@ export const PASS_MARKS: readonly PassMark[] = [
       "ADR 0101 D-3.7, the rider's press: a rider who presses pull off when the pull's time is up is off the front within a window of it",
     scored: (score) => score.riderLongestPullSeconds,
     most: ON_TIME_PULL_SECONDS,
+  },
+  {
+    mark: 'pulls-when-told',
+    rider: 'waits-for-cue',
+    courses: [...ALL_COURSES, 'climb'],
+    reason:
+      'ADR 0101 D-5.2, `pull-off` when the pull timer ends: a rider who presses only when told is told on a climb as on the level, and is off the front within two windows of the pull',
+    scored: (score) => score.riderLongestPullSeconds,
+    most: TOLD_PULL_SECONDS,
   },
   {
     mark: 'no-correction',

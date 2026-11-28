@@ -120,6 +120,7 @@ import {
   GROUP_RIDE_CODE_VERSION,
   nextUnit,
   raceRandom,
+  ROTATION_RIDER_GRACE_MS,
   startCues,
   startGroupRide,
   stepCues,
@@ -664,6 +665,11 @@ export function stepGroupRideSession(
  * seconds left **only while the rider is on the front**, the group's speed
  * now and the average chosen. `live` is whether the rider's power reading is.
  *
+ * The countdown stops at 0 s for the grace (`ROTATION_RIDER_GRACE_MS`) and
+ * then goes (#3443): by then the rotation has asked for the pull-off twice and
+ * asks no more in that pull, so a 0 s held for as long as a rider stays on the
+ * front would count down to nothing.
+ *
  * A rider aside, drifting back or latching on, is out of the line's order
  * until they are on the last wheel: their place is the back, where they are
  * going, and their wheel the last one.
@@ -676,7 +682,10 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
   const wheelAt = wheel === undefined ? undefined : bots[wheel]?.distanceM;
   const gap = wheelAt === undefined ? undefined : wheelAt - session.rider.distanceM;
   const pulling =
-    session.role === 'on-front' && pull !== null && pull.by === GROUP_RIDE_RIDER_ID
+    session.role === 'on-front' &&
+    pull !== null &&
+    pull.by === GROUP_RIDE_RIDER_ID &&
+    atMs < pull.endsAtMs + ROTATION_RIDER_GRACE_MS
       ? Math.max(0, Math.ceil((pull.endsAtMs - atMs) / 1_000))
       : undefined;
   return {

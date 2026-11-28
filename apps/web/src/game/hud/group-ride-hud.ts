@@ -15,7 +15,8 @@
  *
  * *In line* — the rider's place in the line and the line's size, and under
  * it **the pull's countdown while the rider is on the front and at no other
- * time** (D-3.6), or else the gap to the wheel ahead. *Group* — the group's
+ * time** (D-3.6), held at 0 s for no longer than the pull's grace (#3443), or
+ * else the gap to the wheel ahead. *Group* — the group's
  * speed now, and under it the average the rider chose for the ride (D-2.7:
  * two speeds, because the group rides faster than the average on the flat
  * and slower on a climb). Two fields, in a lap race's two places and under
@@ -129,7 +130,7 @@ export interface GroupRideHud {
   readonly of: number;
   /** Odometer metres to the wheel ahead; `undefined` on the front, or level with or past that wheel. */
   readonly gapMetres: number | undefined;
-  /** Whole seconds left of the rider's pull; `undefined` unless they are on the front. */
+  /** Whole seconds left of the rider's pull; `undefined` unless they are on the front, and after the pull's grace (#3443). */
   readonly pullLeftSeconds: number | undefined;
   /** The group's speed now, m/s. */
   readonly groupSpeed: number;

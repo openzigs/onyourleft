@@ -49,8 +49,9 @@
  * - **Nothing during a hard effort beyond the cue that started it.** The hard
  *   effort is a climb, from its `climb` cue to its crest: no correction and no
  *   event but the two the line's safety needs, `pull-off` and `last-wheel`.
- *   (The rotation starts no pull change there, so those come only from the
- *   rider's own press.)
+ *   (The rotation starts no bot's pull change there, but it still asks the
+ *   rider to pull off when their pull's time is up, #3443, so `pull-off` is
+ *   said on a climb as on the level, and `last-wheel` follows the press.)
  * - **No kind urges more effort** ({@link CUE_ASK}), and no cue carries a
  *   power, or any number, for the rider to reach.
  *
