@@ -30,7 +30,7 @@ import {
   type FootprintPlan,
   type FootprintVerdict,
 } from './footprint-buildings';
-import { ARCHETYPE_FEATURES } from './house-archetypes';
+import { archetypeFeaturesOf } from './house-archetypes';
 import { ROAD_CLEARANCE_METRES } from './landform';
 import { FIXTURE_LATITUDE, northRoute, plannerRoute } from './route-fixtures-testing';
 import { corridorOrigin, drawnRoadFrame, type CorridorOrigin } from './terrain';
@@ -1476,6 +1476,69 @@ export function yardsFixture(latitude = FIXTURE_LATITUDE): {
       ),
       paths: [],
       streets: [],
+    },
+  };
+}
+
+/**
+ * #3252's fixture: every setting the scenery plan names beside 3 km of level
+ * road, and the grounds its fences and its noise barrier stand beside, for
+ * the owner's by-eye frames (`?town=scenery`). **Rectangles and one straight
+ * line from arithmetic, no real place.**
+ *
+ * - **Right, 900–1 100 m**: allotments, 12 m to 80 m back — a timber fence.
+ * - **Right, 1 100–1 300 m**: a park, from 4 m back.
+ * - **Right, 1 300–1 700 m**: residential land, 8 m to 120 m back, and from
+ *   1 200 m to 2 400 m a highway 40 m out along the road — a noise barrier
+ *   where the houses are, and none through the field after them.
+ * - **Right, 1 900–2 300 m**: a field, the same shape.
+ * - **Left, 900–1 300 m**: a field with a wood behind it from 60 m.
+ * - **Left, 1 300–1 700 m**: a wood from 4 m back.
+ * - **Left, 1 700–2 300 m**: a park, then open ground no land use names.
+ */
+export function sceneryFixture(latitude = FIXTURE_LATITUDE): {
+  readonly profile: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly corridor: WorldCorridor;
+} {
+  const profile = northRoute(3_000, () => 10, { latitude });
+  const origin = corridorOrigin(profile);
+  const land = (kind: string, from: number, to: number, near: number, far: number) =>
+    landBeside(profile, origin, 'landuse', kind, from, to, near, far);
+  return {
+    profile,
+    origin,
+    corridor: {
+      routeId: 'scenery',
+      origin,
+      covered: () => true,
+      coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
+      landUse: [
+        land('allotments', 900, 1_100, 12, 80),
+        land('park', 1_100, 1_300, 4, 200),
+        land('residential', 1_300, 1_700, 8, 120),
+        land('farmland', 1_900, 2_300, 8, 120),
+        land('farmland', 900, 1_300, -60, -4),
+        land('wood', 900, 1_300, -300, -60),
+        land('wood', 1_300, 1_700, -300, -4),
+        land('park', 1_700, 2_000, -300, -4),
+      ],
+      buildings: [],
+      paths: [],
+      streets: [
+        {
+          ...streetBeside(
+            profile,
+            origin,
+            [
+              [1_200, 40],
+              [2_400, 40],
+            ],
+            'motorway',
+          ),
+          kind: 'highway',
+        },
+      ],
     },
   };
 }
@@ -3073,7 +3136,7 @@ export function planFingerprint(plans: readonly FootprintPlan[], withPaint = tru
  * `archetype-porches.test.ts`.
  */
 export function eavesOverhangOf(plan: FootprintPlan): number {
-  const eaves = plan.archetype === 'unknown' ? 'seeded' : ARCHETYPE_FEATURES[plan.archetype].eaves;
+  const eaves = archetypeFeaturesOf(plan.archetype)?.eaves ?? 'seeded';
   return eaves === 'seeded' ? EAVES_OVERHANG_METRES : eaves;
 }
 
@@ -3154,4 +3217,92 @@ export function nationalForestTownFixture(boundary = 'forest'): {
  */
 export function plinthTriangles(plan: FootprintPlan): number {
   return plan.triangles.plinth.length / (3 * FOOTPRINT_VERTEX_FLOATS);
+}
+
+/**
+ * #3287: the stretches of {@link settingsFixture}, in metres along its road —
+ * whole windows of `urban-class.ts`' 100 m, each long enough to be a run of
+ * its own, and the suburban and the commercial one inside the 900 m to
+ * 2 100 m the realistic page's town rides.
+ */
+export const SETTINGS_STRETCHES = {
+  rural: { from: 100, to: 1_100 },
+  suburban: { from: 1_100, to: 1_600 },
+  commercial: { from: 1_600, to: 2_100 },
+} as const;
+
+/** Land reaches past the urban sweep's ±250 m. */
+const SETTINGS_REACH = 260;
+/** The commercial land, either side: 61 of the sweep's 101 samples. */
+const SETTINGS_COMMERCIAL_REACH = 150;
+/**
+ * A rural stretch's ribbon of built-up land, either side: 9 of the sweep's
+ * 101 samples, under `urban-class.ts` §`RURAL_MAX_BUILT_UP`'s tenth, and wide
+ * enough for a lot at the setback to stand on.
+ */
+const SETTINGS_RIBBON_REACH = 23;
+
+/**
+ * A road through three settings — #3287, and the realistic page's
+ * `town=settings`: a straight level road with NO footprints, so every house
+ * beside it is a lot (`settlements.ts` §`lotsAt`). Beside its first kilometre,
+ * and again past 2 100 m, farmland with a ribbon of houses' land along the
+ * road, too narrow to read as a village: `rural`. From 1 100 m residential
+ * land: `village`, a suburb. From 1 600 m commercial land 150 m either side:
+ * `town`. The class is `urban-class.ts`' own reading of that land.
+ */
+export function settingsFixture(latitude = FIXTURE_LATITUDE): {
+  readonly profile: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly corridor: WorldCorridor;
+} {
+  const profile = northRoute(3_000, () => 10, { latitude });
+  const origin = corridorOrigin(profile);
+  const land = (kind: string, from: number, to: number, near: number, far: number) =>
+    landBeside(profile, origin, 'landuse', kind, from, to, near, far);
+  const { rural, suburban, commercial } = SETTINGS_STRETCHES;
+  const ribbon = (from: number, to: number): LandUseFeature[] => [
+    land('farmland', from, to, SETTINGS_RIBBON_REACH, SETTINGS_REACH),
+    land('farmland', from, to, -SETTINGS_REACH, -SETTINGS_RIBBON_REACH),
+    land('residential', from, to, -SETTINGS_RIBBON_REACH, SETTINGS_RIBBON_REACH),
+  ];
+  return {
+    profile,
+    origin,
+    corridor: {
+      routeId: 'settings-fixture',
+      origin,
+      covered: () => true,
+      coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
+      landUse: [
+        ...ribbon(rural.from, rural.to),
+        land('residential', suburban.from, suburban.to, -SETTINGS_REACH, SETTINGS_REACH),
+        land(
+          'commercial',
+          commercial.from,
+          commercial.to,
+          -SETTINGS_COMMERCIAL_REACH,
+          SETTINGS_COMMERCIAL_REACH,
+        ),
+        land(
+          'residential',
+          commercial.from,
+          commercial.to,
+          SETTINGS_COMMERCIAL_REACH,
+          SETTINGS_REACH,
+        ),
+        land(
+          'residential',
+          commercial.from,
+          commercial.to,
+          -SETTINGS_REACH,
+          -SETTINGS_COMMERCIAL_REACH,
+        ),
+        ...ribbon(commercial.to, 2_900),
+      ],
+      buildings: [],
+      paths: [],
+      streets: [],
+    },
+  };
 }

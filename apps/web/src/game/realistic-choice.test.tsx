@@ -321,6 +321,31 @@ describe('which world a ride draws — #475', () => {
     expect(new Set(asked())).toEqual(new Set([true]));
   });
 
+  it('says an ordinary ride may stand parked cars, in either world — #3278', async () => {
+    // The consumer of `SceneInput.parkedCars`, optional the unsafe way round:
+    // a `GameView` that forgot it would leave every street empty, with every
+    // `parked-cars-scene.test.ts` case green. `delivery-wiring.test.tsx` reads
+    // that a Delivery round says it may not.
+    const asked = (): readonly (boolean | undefined)[] =>
+      vi.mocked(sceneFrame).mock.calls.map(([input]) => input.parkedCars);
+    vi.mocked(sceneFrame).mockClear();
+    await ride();
+    await frames(1000 / 60, 5);
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([true]));
+    mounted?.unmount();
+    mounted = undefined;
+    rendered = [];
+
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
+    await ride();
+    await settleLoad({ loaded: true });
+    vi.mocked(sceneFrame).mockClear();
+    await frames(1000 / 60, 5);
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([true]));
+  });
+
   it('falls back to the stylised top and says so when the load fails — ADR 0026 D-7', async () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     // The plain top, not the shadow map's rung, though the map is the
@@ -385,17 +410,23 @@ describe('which world a ride draws — #475', () => {
     // #2289: the swap's frames are not counted, however slow…
     await frames(hot, REALISTIC_SETTLING_SAMPLES);
     expect(told).toEqual([]);
-    // …and a realistic world that stays slow after them still leaves.
+    // …and a realistic world that stays slow after them walks every realistic
+    // rung (#3282), saying nothing while it is still realistic…
+    for (let rung = 1; rung < REALISTIC_LADDER.length; rung += 1) {
+      await frames(hot, SUSTAINED_SAMPLES + 2);
+    }
+    expect(told).toEqual(REALISTIC_LADDER.slice(1));
+    expect(mounted?.container.textContent).not.toContain(REALISTIC_WORLD_LEFT_NOTICE);
+    // …and still leaves, and says so once.
     await frames(hot, SUSTAINED_SAMPLES + 2);
-    await frames(hot, SUSTAINED_SAMPLES + 2);
-    expect(told).toEqual([REALISTIC_LADDER[1], qualitySettings(0)]);
+    expect(told).toEqual([...REALISTIC_LADDER.slice(1), qualitySettings(0)]);
     expect(mounted?.container.textContent).toContain(REALISTIC_WORLD_LEFT_NOTICE);
     // Cool for a long time: the stylised ladder climbs nowhere above its top,
     // and nothing hands the ride back to the realistic world.
     await frames(1000 / 60, 3 * (SUSTAINED_SAMPLES + 2));
-    expect(told.every((each) => each.world === 'stylised' || each === REALISTIC_LADDER[1])).toBe(
-      true,
-    );
+    expect(
+      told.every((each) => each.world === 'stylised' || REALISTIC_LADDER.slice(1).includes(each)),
+    ).toBe(true);
     expect(told.at(-1)).toEqual(qualitySettings(0));
   });
 
@@ -453,16 +484,17 @@ describe('which world a ride draws — #475', () => {
     await settleLoad({ loaded: true });
     await frames(1000 / 60, REALISTIC_SETTLING_SAMPLES);
     const hot = FRAME_MS_REDUCE_ABOVE + 10;
-    await frames(hot, SUSTAINED_SAMPLES);
-    await frames(hot, SUSTAINED_SAMPLES);
+    // #3282: one run a realistic rung, and the last leaves.
+    for (let rung = 0; rung < REALISTIC_LADDER.length; rung += 1) {
+      await frames(hot, SUSTAINED_SAMPLES);
+    }
     expect(mounted?.container.textContent).toContain(REALISTIC_WORLD_LEFT_NOTICE);
     const report = readRealisticReport(localStorage);
     expect(report?.settling).toMatchObject({ frames: REALISTIC_SETTLING_SAMPLES, slow: 0 });
-    expect(report?.steps.map((step) => [step.rung, step.left])).toEqual([
-      [0, false],
-      [1, true],
-    ]);
-    const left = report?.steps[1];
+    expect(report?.steps.map((step) => [step.rung, step.left])).toEqual(
+      REALISTIC_LADDER.map((_, rung) => [rung, rung === REALISTIC_LADDER.length - 1]),
+    );
+    const left = report?.steps.at(-1);
     // Frame time fired, every sample of the window.
     expect(left).toMatchObject({
       frames: SUSTAINED_SAMPLES,

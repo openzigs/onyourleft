@@ -42,6 +42,7 @@ import type { KitColour, RiderBody } from '@onyourleft/store';
 import type { FootwayPiece } from './footway-surfaces';
 import type { HorizonRelief, TerrainMesh } from './landform';
 import type { ParkDressingInView } from './park-dressing';
+import type { ParkedCarsInView } from './parked-cars';
 import type { MappedBuildingsInView } from './mapped-buildings';
 import type { Embankment } from './overpasses';
 import type { PeopleInView } from './people';
@@ -54,6 +55,7 @@ import type { SideRoad } from './cross-streets';
 import type { StreetNamesInView } from './street-names';
 import type { VillageStreet } from './streets';
 import type { RoadCorridor } from './terrain';
+import type { GuardRailPart } from './roadside-safety';
 import type { BridgePart, WaterSurface } from './waterways';
 import type { WorldStyle } from './world';
 
@@ -573,6 +575,18 @@ export interface SceneFrame {
    */
   readonly delivery?: DeliveryInView | undefined;
   /**
+   * An ordinary ride's light and weather — #3281, the rider's choice before
+   * the ride (`ride-sky.ts`): overcast, rain or dusk, drawn as a Delivery
+   * level's are (`weather-look.ts`), in both worlds — a re-lighting for no
+   * draw call, but for rain's falling streaks, its one call (PR #3409).
+   * **Absent in clear daylight**, so a ride nobody chose a look for hands the
+   * view the frame it always has. A frame carrying {@link delivery} draws the
+   * round's own weather and never this one. ⚠️ Rain here keeps the haze
+   * (`weather-look.ts` §`weatheredWorld`): no look shortens how far the
+   * rider sees the road, and the 40 m reveal is Delivery's alone.
+   */
+  readonly weather?: DeliveryWeatherFrame | undefined;
+  /**
    * A lap race's pick-up points and the puddles on the road — #1902
    * (`lap-race/in-view.ts` §`lapRaceInView`). Drawn with every marker's
    * {@link RiderMarker.hit} in at most three instanced calls
@@ -596,6 +610,42 @@ export interface SceneFrame {
    * test off the belt it fills.
    */
   readonly parkDressing?: ParkDressingInView | undefined;
+  /**
+   * The parked cars about the road ahead of the rider — #3278
+   * (`parked-cars.ts`): on mapped houses' driveways, on shops' aprons and at
+   * the kerbs of mapped side streets, each a place, a heading, a look and a
+   * level of detail, drawn in
+   * ONE call of their own (`three-renderer.ts` §`ParkedCarBelt`). Scenery:
+   * no simulation, score or trainer reads one. Realistic world only.
+   * **Absent on every ride with no corridor, and on every frame of a
+   * Delivery round**, whose parked cars are its own obstacles
+   * (`scene.ts` §`SceneInput.parkedCars`); `parked-cars.ts`
+   * §`NO_PARKED_CARS` (empty) where none is in reach.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `parked-cars-scene.test.ts` reads it back off `sceneFrame`, and
+   * `parked-car-belt.test.ts` off the belt it fills.
+   */
+  readonly parkedCars?: ParkedCarsInView | undefined;
+  /**
+   * The guard rails beside the road in view — #3284 (`roadside-safety.ts`
+   * §`guardRailParts`): boxes drawn as instances of the overpass box
+   * (`three-renderer.ts` §`BridgeBelt`), so no mesh of their own. Realistic
+   * world only. Scenery only.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `roadside-safety.test.ts` reads it back off `sceneFrame`, and off the
+   * belt it fills.
+   */
+  readonly guardRails?: readonly GuardRailPart[] | undefined;
+  /**
+   * The marker posts along the open road in view — #3284
+   * (`roadside-safety.ts` §`markerPostItems`): `post` scenery items, drawn
+   * after {@link scatter} in that kind's mesh. ⚠️ **Not in {@link scatter}**,
+   * whose arrangement is pinned (`arrangement-unchanged.test.ts`). Realistic
+   * world only. Optional, as {@link guardRails} is, and read back the same way.
+   */
+  readonly markerPosts?: readonly ScatterItem[] | undefined;
 }
 
 /**
@@ -668,6 +718,14 @@ export interface DeliveryObstaclePiece extends DeliveryPiece {
    * every parked car, nothing on it moves. Read for a car only.
    */
   readonly car?: DeliveryCarMotion;
+  /**
+   * How far a dog has run since it was set going, in metres — #3288: what the
+   * realistic world's dog trots through (`three-renderer.ts`
+   * §`deliveryDogPose`). It stops growing when the dog stops. Absent, as for
+   * every other kind, nothing on it moves. Read for a dog only, and by the
+   * drawing alone: nothing collides with it or scores by it.
+   */
+  readonly ranMetres?: number;
 }
 
 /**
@@ -715,6 +773,11 @@ export interface DeliveryInView {
 export interface DeliveryWeatherFrame {
   readonly rain: boolean;
   readonly dusk: boolean;
+  /**
+   * #3281: a grey sky and a duller sun with no rain — an ordinary ride's
+   * look (`ride-sky.ts`); no level file states it. Absent, not overcast.
+   */
+  readonly overcast?: boolean;
 }
 
 /**

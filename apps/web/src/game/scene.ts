@@ -24,7 +24,9 @@
 import type { RiderBody, UnitSystem } from '@onyourleft/store';
 
 import { billboardsAt, clearOfBillboards, nearestBillboards, type Billboard } from './billboards';
-import { lineStands, linesNear } from './gantry';
+import type { FootprintPlan } from './footprint-buildings';
+import { lineStands, linesNear, type PlacedStand } from './gantry';
+import { clearOfTheRoadOn, drawnPastTheFinish } from './past-the-finish';
 import {
   distanceOnRoute,
   ghostDistanceAt,
@@ -98,6 +100,7 @@ import {
 } from './scatter';
 import { FOLIAGE_SWAY_METRES } from './foliage-light';
 import { sceneryPlanRadius } from './near-field';
+import { drawnScale } from './scenery-plan';
 import {
   gradeCrossingsAt,
   mappedGradeCrossings,
@@ -127,6 +130,7 @@ import {
   corridorOrigin,
   BEND_SMOOTHING_METRES,
   drawnRoadFrame,
+  drawnRoadPosition,
   localGroundPosition,
   roadCorridor,
   VIEW_AHEAD_METRES,
@@ -164,13 +168,15 @@ import {
   type SideRoad,
 } from './cross-streets';
 import { footwaysInView, NO_FOOTWAYS } from './footway-surfaces';
-import { NO_PAVEMENT_DATA, pavementSides } from './footways';
+import { NO_PAVEMENT_DATA, pavementSides, type PavementSides } from './footways';
 import { riddenSpanParts, riddenSpans, sideDeckParts } from './mapped-spans';
 import {
   NEARBY_STREET_LIFT_METRES,
   nearbyStreets,
   nearbyStreetsAt,
+  NO_NEARBY_STREETS,
   routeGround,
+  type NearbyStreets,
   type NearbyStreetScan,
 } from './nearby-streets';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
@@ -188,15 +194,31 @@ import {
   streetWalks,
   type PeopleInView,
   type Person,
-  type WalkKind,
 } from './people';
+import { APRON } from './shop-aprons';
+import { benchSitters, gantrySpectators, shopStanders, stillPeopleAt } from './still-people';
 import { parkDressingInView, type ParkDressingInView } from './park-dressing';
+import {
+  NO_PARKED_CARS,
+  PARKED_CAR_AHEAD_METRES,
+  PARKED_CAR_CELL_METRES,
+  parkedCarsAt,
+  parkedCarsSeenFrom,
+  type ParkedCarsInView,
+} from './parked-cars';
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
-import { sceneryAnchor } from './scenery-anchor';
-import { streetsAt, type VillageStreet } from './streets';
+import { roadsideInView } from './roadside-safety';
+import { routeOf, sceneryAnchor } from './scenery-anchor';
+import {
+  CITY_PAVEMENT_WIDTH_METRES,
+  cityPavementOn,
+  streetsAt,
+  type VillageStreet,
+} from './streets';
 import {
   bridgeParts,
+  bridgeSpans,
   MAXIMUM_BRIDGE_PARTS,
   onOpenWater,
   waterSurface,
@@ -223,7 +245,7 @@ import {
   type CyclistInReach,
   type SceneryCyclist,
 } from './scenery-cyclists';
-import { NO_URBAN_CLASS } from './urban-class';
+import { NO_URBAN_CLASS, type UrbanClassMap } from './urban-class';
 import { positionAt, type GeographicPosition, type RouteProfile } from '@onyourleft/domain';
 
 /** One junction of an open-world ride. @see SceneInput.junctionsSeen */
@@ -582,6 +604,19 @@ export interface SceneInput {
    */
   readonly parkDressingOff?: boolean | undefined;
   /**
+   * Whether this ride may stand parked cars on its mapped driveways, aprons
+   * and side streets — #3278 (`parked-cars.ts`): `GameView` says so on every
+   * ride but a Delivery round, whose parked cars are obstacles it places by
+   * its own rules and must not be mistaken for scenery. The realistic page
+   * says so unless its `-parked-cars` lever is off. Scenery only: no
+   * simulation or trainer reads a car.
+   *
+   * ⚠️ **Optional the UNSAFE way round**, which `check-wiring.mjs` §Limits
+   * names: a ride that forgot it has empty streets. `realistic-choice.test.tsx`
+   * §"#3278" reads it back off what `GameView` asked `sceneFrame` for.
+   */
+  readonly parkedCars?: boolean | undefined;
+  /**
    * #2973's nearby streets left undrawn: only the route, its junctions'
    * stubs and its overpasses' roads (`nearby-streets.ts`) — the realistic
    * page's `-nearby-streets` lever, and nothing else. Optional the safe way
@@ -787,8 +822,24 @@ function withWaysPlaced(input: SceneInput): SceneInput {
   return placed === ways ? input : { ...input, waysOut: placed };
 }
 
+/**
+ * `input` drawn on past its route's end where the view reaches it — #3336,
+ * `past-the-finish.ts`: the same object everywhere else.
+ */
+function drawnOnPastTheEnd(input: SceneInput): SceneInput {
+  const odometer = Math.max(input.state.ride.distance, input.riderDistance ?? 0);
+  const profile = drawnPastTheFinish(input.profile, odometer);
+  if (profile === input.profile) return input;
+  // …and no mapped building stands on the road drawn on.
+  return input.mappedBuildings === undefined
+    ? { ...input, profile }
+    : { ...input, profile, mappedBuildings: clearOfTheRoadOn(input.mappedBuildings, profile) };
+}
+
 /** Builds one frame. */
-export function sceneFrame(handed: SceneInput): SceneFrame {
+export function sceneFrame(given: SceneInput): SceneFrame {
+  // #3336: past a route's end, the road and the world go on.
+  const handed = drawnOnPastTheEnd(given);
   // #3119: the ways out whose scenery this frame may place, a few new ones a frame.
   const input = withWaysPlaced(handed);
   // #1998: where the rider is DRAWN — eased off for a sharp bend — which is
@@ -908,14 +959,18 @@ export function sceneFrame(handed: SceneInput): SceneFrame {
   const crossings = crossingsInView(input, corridor, seed, riderDistance, streamBridges.length);
   // #2973: and the mapped streets that never touch the route, out to the fog —
   // side roads too, so the same mesh draws them and the scenery keeps off them.
+  const nearbyFound: NearbyStreets =
+    input.worldCorridor === undefined || input.nearbyStreetsOff === true
+      ? NO_NEARBY_STREETS
+      : input.streetScans === undefined
+        ? nearbyStreets(input.worldCorridor, input.profile, input.origin)
+        : // #3107: an open-world ride's, a slice a frame.
+          input.streetScans.nearby.streets(input.worldCorridor, input.profile, input.origin);
   const nearby =
     input.worldCorridor === undefined || input.nearbyStreetsOff === true
       ? NO_SIDE_ROADS
       : nearbyStreetsAt(
-          input.streetScans === undefined
-            ? nearbyStreets(input.worldCorridor, input.profile, input.origin)
-            : // #3107: an open-world ride's, a slice a frame.
-              input.streetScans.nearby.streets(input.worldCorridor, input.profile, input.origin),
+          nearbyFound,
           input.profile,
           input.origin,
           seed,
@@ -1009,6 +1064,40 @@ export function sceneFrame(handed: SceneInput): SceneFrame {
     seed,
     input.landClass ?? NO_LAND_CLASS,
   );
+  // #679: what stands at the lines, in the rider's units, near the rider.
+  // #3336: at the ROUTE's lines, on a route drawn past its end too.
+  const lines = linesNear(
+    routeOf(input.profile),
+    corridor,
+    riderDistance,
+    lineStands(routeOf(input.profile), input.units ?? 'metric'),
+  );
+  const footways =
+    input.worldCorridor === undefined || input.footwaysOff === true
+      ? NO_FOOTWAYS
+      : footwaysInView(
+          input.worldCorridor,
+          input.profile,
+          input.origin,
+          seed,
+          input.landClass ?? NO_LAND_CLASS,
+          camera.x,
+          camera.z,
+          streets,
+        );
+  const roadside = roadsideInView({
+    profile: input.profile,
+    origin: input.origin,
+    seed,
+    land: input.landClass ?? NO_LAND_CLASS,
+    corridor,
+    riderDistance,
+    bridges: bridgeSpans(input.profile, corridor, ways),
+    sideRoads,
+    footways,
+    streets,
+    scenery: items,
+  });
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
     ...(input.mappedBuildings === undefined
@@ -1030,12 +1119,20 @@ export function sceneFrame(handed: SceneInput): SceneFrame {
     // bounded passes over at most `WORLD_SAMPLE_LIMIT` samples, and a cache
     // keyed on a profile is a second source of truth that a route change has
     // to remember to clear. `world.ts` says what the bound buys.
-    world: worldStyle(input.profile),
+    // #3336: a route drawn past its end keeps the route's own.
+    world: worldStyle(routeOf(input.profile)),
     // #2685: the golf courses' and cemeteries' ground and what stands on it,
     // round the camera, stood on this frame's ground as the scenery is.
     ...(input.worldCorridor === undefined || input.parkDressingOff === true
       ? {}
       : { parkDressing: parkDressing(input, input.worldCorridor, seed, camera, ground) }),
+    // #3278: the cars parked on the mapped driveways, aprons and side streets
+    // about the road ahead of the rider — scenery, and none in a Delivery round.
+    ...(input.worldCorridor === undefined || input.parkedCars !== true
+      ? {}
+      : {
+          parkedCars: parkedCars(input, input.worldCorridor, nearbyFound, seed, riderDistance),
+        }),
     // #2099: and only where this frame's ground is drawn. The scenery is
     // placed from the route and the ground's reach is the frame's, which a
     // sharp bend tapers in before and after it. @see standingOnGround
@@ -1067,23 +1164,17 @@ export function sceneFrame(handed: SceneInput): SceneFrame {
         }),
     // #2972: the corridor's mapped footways drawn as surfaces round the camera,
     // off those streets' pavements (#1620), and a zebra where one crosses the road.
-    footways:
-      input.worldCorridor === undefined || input.footwaysOff === true
-        ? NO_FOOTWAYS
-        : footwaysInView(
-            input.worldCorridor,
-            input.profile,
-            input.origin,
-            seed,
-            input.landClass ?? NO_LAND_CLASS,
-            camera.x,
-            camera.z,
-            streets,
-          ),
+    footways,
+    // #3284: the guard rails and marker posts on the open road, broken at
+    // every side road, footway and field gate, and none along a kerb.
+    guardRails: roadside.rails,
+    markerPosts: roadside.posts,
     // #1541: the people on those streets' pavements and the corridor's
     // footways, near the rider, at the ride's own clock.
     // #1619: and off the side roads, drawn or mapped, as off the road.
     // #2728: each on the ground drawn under them, and nobody on the drawn water.
+    // #3285: and the still people — on the benches, behind the lines' barriers
+    // and at the shop fronts — inside the same budget.
     people: people(
       input,
       streets,
@@ -1093,6 +1184,7 @@ export function sceneFrame(handed: SceneInput): SceneFrame {
         ? sideRoads
         : [...crossSideRoads, ...crossings.roads, ...withinPeopleReach(nearby, camera)],
       ground,
+      lines,
     ),
     // #2722: and the other cyclists on the road, kept clear of the rider.
     // #3095: and along every way out, as the way's own view places them.
@@ -1110,13 +1202,7 @@ export function sceneFrame(handed: SceneInput): SceneFrame {
     // #2974: and the channels beside the road laid on this frame's ground,
     // and the mapped pools round the camera.
     water: water(input, corridor, ways, streamBridges, crossings, nearby, ground, camera, seed),
-    // #679: what stands at the lines, in the rider's units, near the rider.
-    lines: linesNear(
-      input.profile,
-      corridor,
-      riderDistance,
-      lineStands(input.profile, input.units ?? 'metric'),
-    ),
+    lines,
   };
 }
 
@@ -1170,6 +1256,7 @@ function people(
   seed: number,
   sideRoads: readonly SideRoad[],
   ground: TerrainMesh,
+  stands: readonly PlacedStand[],
 ): PeopleInView {
   const near = input.people ?? 0;
   if (near <= 0) return NO_PEOPLE;
@@ -1185,15 +1272,25 @@ function people(
       ...clearOfPavements(footwayWalks(input.worldCorridor, profile, origin, land, rule), streets),
     );
   }
+  const seconds = ghostClock(input.state);
   const placed = peopleAt(lines, {
     x: camera.x,
     z: camera.z,
-    seconds: ghostClock(input.state),
+    seconds,
     near,
     rule,
     // #1619: nobody on a side road this frame draws, either.
     road: besideSideRoads(road, sideRoads),
     ground: groundOf(profile, origin, seed, land),
+    // #3285: and the people who are not walking, counted in the same budget.
+    still: stillPeopleAt(
+      [
+        benchSitters(streets),
+        gantrySpectators(stands),
+        shopStanders(input.mappedBuildings?.plans ?? NO_PLANS),
+      ],
+      { x: camera.x, z: camera.z, seconds },
+    ),
   });
   // #2728: a person's `y` is `terrainHeightAt`'s at the stretch of road they are
   // nearest, read at their line's points and carried straight between them. The
@@ -1232,13 +1329,158 @@ function stood(
   const footways = standingOnGround(
     kept.filter((person) => !STREET_WALKS.has(person.on)),
     ground,
+    // #3285: a shop front's stander on its apron, which is laid that far over the ground.
+  ).map((person) =>
+    person.on === 'shop-front' ? { ...person, y: person.y + APRON.lift } : person,
   );
   // Back in the order `peopleAt` gave, nearest first.
   return [...onStreets, ...footways].sort((a, b) => a.distance - b.distance);
 }
 
-/** What a village's street draws its walkers on, at its own top. @see stood */
-const STREET_WALKS: ReadonlySet<WalkKind> = new Set<WalkKind>(['pavement', 'door-path']);
+/**
+ * What a village's street draws its walkers on, at its own top — and, since
+ * #3285, its benches' sitters, whose `y` is the pavement the bench stands on. @see stood
+ */
+const STREET_WALKS: ReadonlySet<Person['on']> = new Set<Person['on']>([
+  'pavement',
+  'door-path',
+  'bench',
+]);
+
+/** No mapped building: a ride with none. */
+const NO_PLANS: readonly FootprintPlan[] = [];
+
+/**
+ * How far behind a city centre's kerb its pavement's back is, and a hand, in
+ * metres: a parked car stands behind it. @see parkedCars
+ */
+const CITY_PAVEMENT_CLEAR_METRES = CITY_PAVEMENT_WIDTH_METRES + 0.2;
+
+/** How much of a parked car's clearance from the road is verge, in metres: **1**. @see parkedCars */
+const PARKED_VERGE_METRES = 1;
+
+/**
+ * How far a place is from the middle of ANY stretch of the ridden road, as a
+ * parked car is kept off it — #3278: the drawn road's own distance, less a
+ * city centre's pavement where one is laid on that side (`streets.ts`
+ * §`cityPavementOn`, #1637), which is 3.5 m against the metre of verge a car
+ * otherwise keeps. So a car stands behind a city's pavement and not on it.
+ * With no urban class there is no city centre, and it is
+ * `road-grid.ts` §`distanceToDrawnRoad` exactly; `sides` is read only with one.
+ */
+export function roadBehindPavements(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  urban: UrbanClassMap | undefined,
+  sides: () => PavementSides,
+): (x: number, z: number, reach: number) => number {
+  if (urban === undefined) {
+    return (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach);
+  }
+  const mapped = sides();
+  return (x, z, reach) => {
+    const beside = nearestOnDrawnRoad(profile, origin, x, z, reach + CITY_PAVEMENT_CLEAR_METRES);
+    if (beside === undefined) return Number.POSITIVE_INFINITY;
+    return cityPavementOn(profile, urban, mapped, beside.along, beside.lateral < 0 ? -1 : 1)
+      ? beside.distance - (CITY_PAVEMENT_CLEAR_METRES - PARKED_VERGE_METRES)
+      : beside.distance;
+  };
+}
+
+/** The last answer {@link parkedCars} gave, and everything it was asked with. */
+let lastParked:
+  | {
+      readonly profile: RouteProfile;
+      readonly corridor: WorldCorridor;
+      readonly buildings: MappedBuildings | undefined;
+      readonly streets: NearbyStreets;
+      readonly seed: number;
+      readonly cellX: number;
+      readonly cellZ: number;
+      readonly view: ParkedCarsInView;
+    }
+  | undefined;
+
+/**
+ * The parked cars in reach — #3278 (`parked-cars.ts`), chosen about the road
+ * {@link PARKED_CAR_AHEAD_METRES} ahead of the rider: the road and not the
+ * camera, so a lane change, the eye's sway and a bend's look-ahead move
+ * nothing. Asked again only when that place enters another
+ * {@link PARKED_CAR_CELL_METRES} cell, or the road, the corridor, the
+ * buildings or the streets read are not the ones it was last asked with;
+ * every frame between is the last answer.
+ *
+ * WHICH of them have their wheels is said every frame, about the rider's own
+ * place on the road (`parked-cars.ts` §`parkedCarsSeenFrom`): the place asked
+ * about is 40 m up the road, and on a street with more cars than the near
+ * cap the wheels went to the cars up there and not to the one beside the
+ * rider. That is a distance a car and no planning; it hands back the list it
+ * was handed until a car's level changes, so every frame between hands the
+ * view the same object and its belt rebuilds nothing.
+ * @see SceneFrame.parkedCars
+ */
+function parkedCars(
+  input: SceneInput,
+  corridor: WorldCorridor,
+  streets: NearbyStreets,
+  seed: number,
+  riderDistance: number,
+): ParkedCarsInView {
+  const buildings = input.mappedBuildings;
+  if ((buildings?.plans.length ?? 0) === 0 && streets.pieces.length === 0) return NO_PARKED_CARS;
+  const about = drawnRoadPosition(
+    input.profile,
+    input.origin,
+    riderDistance + PARKED_CAR_AHEAD_METRES,
+  );
+  const cellX = Math.floor(about.x / PARKED_CAR_CELL_METRES);
+  const cellZ = Math.floor(about.z / PARKED_CAR_CELL_METRES);
+  // The rider's place on the road, and not the camera's: a lane change moves no wheel.
+  const rider = drawnRoadPosition(input.profile, input.origin, riderDistance);
+  const last = lastParked;
+  if (
+    last !== undefined &&
+    last.profile === input.profile &&
+    last.corridor === corridor &&
+    last.buildings === buildings &&
+    last.streets === streets &&
+    last.seed === seed &&
+    last.cellX === cellX &&
+    last.cellZ === cellZ
+  ) {
+    const seen = parkedCarsSeenFrom(last.view, rider.x, rider.z);
+    if (seen !== last.view) lastParked = { ...last, view: seen };
+    return seen;
+  }
+  const { profile, origin } = input;
+  const land = input.landClass ?? NO_LAND_CLASS;
+  const ground = routeGround(profile, origin, seed, land);
+  const planned = parkedCarsAt(
+    {
+      seed,
+      plots: buildings?.plans ?? [],
+      radii: buildings?.radii ?? [],
+      pieces: streets.pieces,
+      streets: corridor.streets,
+      paths: corridor.paths,
+      // An open-world ride may ride any street next: no car at a kerb there.
+      kerbs: sceneryAnchor(profile) === undefined,
+      road: roadBehindPavements(
+        profile,
+        origin,
+        // #1637: fixed at the press, so a lookup — as `streetsAt` is handed it.
+        urbanOfTown(input.mappedTown, profile),
+        (): PavementSides => pavementSides(corridor, profile, origin),
+      ),
+      ground: (x, z) => ground.about(x, z),
+    },
+    about.x,
+    about.z,
+  );
+  const view = parkedCarsSeenFrom(planned, rider.x, rider.z);
+  lastParked = { profile, corridor, buildings, streets, seed, cellX, cellZ, view };
+  return view;
+}
 
 /** The golf courses and cemeteries in reach — #2685. @see SceneFrame.parkDressing */
 function parkDressing(
@@ -1492,7 +1734,8 @@ export function sideRoadNaturalMargin(item: ScatterItem): number {
     sceneryPlanRadius(item.kind, 'stylised'),
   );
   const sway = item.kind === 'rock' ? 0 : FOLIAGE_SWAY_METRES;
-  return Math.max(SIDE_ROAD_SCENERY_MARGIN_METRES, reach * item.scale + sway);
+  // #3252's review: by the size it is DRAWN at, as the renderer sizes it.
+  return Math.max(SIDE_ROAD_SCENERY_MARGIN_METRES, reach * drawnScale(item).across + sway);
 }
 
 /**

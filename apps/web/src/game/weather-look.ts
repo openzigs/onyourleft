@@ -27,8 +27,37 @@
  * still show inside `delivery/in-view.ts` §`LOW_LIGHT_REVEAL_METRES`, and each
  * marker still glows, whatever the light.
  *
+ * ## Any ride, since #3281
+ *
+ * An ordinary ride carries a look too (`port.ts` §`SceneFrame.weather`, the
+ * rider's choice in `ride-sky.ts`), drawn through these same functions, with
+ * one look a level never states — **overcast**: the rain's grey sky, a
+ * lighter grey and a less dull sun, with a dry road. ⚠️ **An ordinary ride's
+ * rain keeps the haze** ({@link weatheredWorld}'s `thickensHaze`): no look
+ * shortens how far ahead the rider sees the road there, and the 40 m reveal
+ * is Delivery's alone.
+ *
+ * ## Stronger cloud, since PR #3409
+ *
+ * The owner's ruling of 2026-11-28 on PR #3409, from the tablet: dusk as it
+ * is; overcast and rain stronger, in both worlds. So under cloud
+ *
+ * - the sky and the light are darker and greyer (the shares below, and in
+ *   the realistic world `realistic-light.ts` §`realisticExposureShareIn` and
+ *   §`realisticSkyShareIn`);
+ * - the light comes from high overhead ({@link CLOUD_SUN_ELEVATION_DEGREES})
+ *   and every sun shadow is lighter ({@link shadowShareIn}), the rider's
+ *   included, so the shadows are soft and short;
+ * - in rain the road is wet: darker ({@link RAIN_ROAD_TINT},
+ *   {@link WET_ROAD_SHADE}) with a little of the sky's sheen
+ *   ({@link RAIN_ROAD_SHEEN}, {@link WET_ROAD_ROUGHNESS});
+ * - and an ordinary ride's rain falls, as a Delivery round's does: the
+ *   belt's ONE instanced call (`three-renderer.ts` §`DeliveryBelt`), none
+ *   under `prefers-reduced-motion` (#2366's convention). Its only call; the
+ *   rest is colours, intensities and one uniform.
+ *
  * This project's own numbers, for the owner's approval in #2508's pull
- * request. Pure: no three, no DOM.
+ * request, and the overcast's in #3281's. Pure: no three, no DOM.
  */
 
 import type { DeliveryWeatherFrame } from './port';
@@ -64,14 +93,68 @@ export const RAIN_FOG_SHARE = 1.8;
 /** The grey a rain sky is drawn toward, sRGB. */
 export const RAIN_SKY_GREY = 0x6b737c;
 
-/** How far toward {@link RAIN_SKY_GREY} the sky and the horizon are drawn in rain. */
-export const RAIN_GREY_SHARE = 0.55;
+/**
+ * How far toward {@link RAIN_SKY_GREY} the sky and the horizon are drawn in
+ * rain — #2508's 0.55, **0.85** since the owner's ruling of 2026-11-28 on PR
+ * #3409 ("a darker, greyer sky and light").
+ */
+export const RAIN_GREY_SHARE = 0.85;
 
-/** What share of its light the sun gives through rain cloud. */
-export const RAIN_DIRECT_SHARE = 0.5;
+/**
+ * What share of its light the sun gives through rain cloud — #2508's 0.5,
+ * **0.2** since PR #3409's ruling: under rain cloud the sun is all but gone,
+ * and what lights the world is the sky.
+ */
+export const RAIN_DIRECT_SHARE = 0.2;
 
-/** What share of its light the sky gives under rain cloud. */
-export const RAIN_AMBIENT_SHARE = 0.8;
+/** What share of its light the sky gives under rain cloud — #2508's 0.8, **0.7** since PR #3409's ruling. */
+export const RAIN_AMBIENT_SHARE = 0.7;
+
+/**
+ * How far toward {@link RAIN_SKY_GREY} the sky and the horizon are drawn when
+ * overcast — #3281's 0.4, **0.7** since PR #3409's ruling: still less than rain's.
+ */
+export const OVERCAST_GREY_SHARE = 0.7;
+
+/**
+ * What share of its light the sun gives through an overcast — #3281's 0.65,
+ * **0.35** since PR #3409's ruling: still more than through rain cloud.
+ */
+export const OVERCAST_DIRECT_SHARE = 0.35;
+
+/** What share of its light the sky gives under an overcast — #3281's 0.9, **0.85** since PR #3409's ruling. */
+export const OVERCAST_AMBIENT_SHARE = 0.85;
+
+/**
+ * How high the sun's light comes from under an overcast or rain cloud,
+ * degrees above the horizon, its bearing kept — PR #3409's ruling ("soft or
+ * no sun shadows, the rider's included"): **80**. Under cloud the light is
+ * the sky's, from above, so every shadow this program casts from the one sun
+ * (`contact-shadow.ts` §`sunThrowPerMetre`, the stylised shadow map, the
+ * realistic riders' silhouettes and the scenery's ground blobs) falls short,
+ * under its caster, as a soft contact shadow does on a grey day. The bearing
+ * is kept so the realistic world's photographed sky is not turned.
+ */
+export const CLOUD_SUN_ELEVATION_DEGREES = 80;
+
+/**
+ * How dark a shadow is under an overcast, and under rain cloud, as a share of
+ * its clear-day darkness — PR #3409's ruling: **0.5** and **0.3**. Applied by
+ * `three-renderer.ts` to every sun shadow it draws, the riders' and the
+ * scenery's, in both worlds, as a material's opacity or a uniform: no call.
+ * @see shadowShareIn
+ */
+export const OVERCAST_SHADOW_SHARE = 0.5;
+export const RAIN_SHADOW_SHARE = 0.3;
+
+/**
+ * Whether `weather` greys the sky — #3281: rain does, and so does an
+ * overcast. The realistic world grades its photograph once for both
+ * (`three-renderer.ts` §`weatheredSkyOf`).
+ */
+export function greysTheSky(weather?: DeliveryWeatherFrame): boolean {
+  return weather?.rain === true || weather?.overcast === true;
+}
 
 /** `from` moved `share` of the way to `to`, each sRGB channel. */
 function mixed(from: number, to: number, share: number): number {
@@ -96,27 +179,50 @@ function tinted(colour: number, tint: readonly [number, number, number]): number
   return out;
 }
 
-/** The sun at dusk: low, its bearing kept, and dimmer. */
-function duskSun(sun: SunStyle): SunStyle {
+/** `sun` stood `degrees` above the horizon, its bearing kept, a unit vector. */
+function sunAt(sun: SunStyle, degrees: number): SunStyle {
   const level = Math.hypot(sun.x, sun.z);
   // An overhead sun has no bearing: it sets in the north.
   const [x, z] = level > 1e-9 ? [sun.x / level, sun.z / level] : [0, 1];
-  const elevation = (DUSK_SUN_ELEVATION_DEGREES * Math.PI) / 180;
+  const elevation = (degrees * Math.PI) / 180;
+  return { ...sun, x: x * Math.cos(elevation), y: Math.sin(elevation), z: z * Math.cos(elevation) };
+}
+
+/** The sun at dusk: low, its bearing kept, and dimmer. */
+function duskSun(sun: SunStyle): SunStyle {
   return {
-    x: x * Math.cos(elevation),
-    y: Math.sin(elevation),
-    z: z * Math.cos(elevation),
+    ...sunAt(sun, DUSK_SUN_ELEVATION_DEGREES),
     ambient: sun.ambient * DUSK_AMBIENT_SHARE,
     direct: sun.direct * DUSK_DIRECT_SHARE,
   };
 }
 
 /**
- * The world a frame is drawn in, under `weather` — #2508. Clear daylight, or
- * no weather, is `world` itself. Dusk and rain together are dusk, then rain.
+ * How dark a sun shadow is drawn under `weather`, as a share of its clear-day
+ * darkness — PR #3409's ruling: {@link RAIN_SHADOW_SHARE} in rain,
+ * {@link OVERCAST_SHADOW_SHARE} under an overcast, 1 otherwise (dusk keeps its
+ * shadows, approved as it is).
  */
-export function weatheredWorld(world: WorldStyle, weather?: DeliveryWeatherFrame): WorldStyle {
-  if (weather === undefined || (!weather.dusk && !weather.rain)) return world;
+export function shadowShareIn(weather?: DeliveryWeatherFrame): number {
+  if (weather?.rain === true) return RAIN_SHADOW_SHARE;
+  if (weather?.overcast === true) return OVERCAST_SHADOW_SHARE;
+  return 1;
+}
+
+/**
+ * The world a frame is drawn in, under `weather` — #2508. Clear daylight, or
+ * no weather, is `world` itself. Dusk and rain together are dusk, then rain;
+ * an overcast (#3281) is drawn only without rain, which already greys the
+ * sky more. `thickensHaze` is a Delivery round's (#3281): rain thickens the
+ * haze there, beside its markers' 40 m reveal, and on an ordinary ride it
+ * does not, so no look shortens how far ahead the road is seen.
+ */
+export function weatheredWorld(
+  world: WorldStyle,
+  weather?: DeliveryWeatherFrame,
+  thickensHaze = true,
+): WorldStyle {
+  if (weather === undefined || (!weather.dusk && !greysTheSky(weather))) return world;
   let out = world;
   if (weather.dusk) {
     out = {
@@ -132,11 +238,24 @@ export function weatheredWorld(world: WorldStyle, weather?: DeliveryWeatherFrame
       ...out,
       skyColour: mixed(out.skyColour, RAIN_SKY_GREY, RAIN_GREY_SHARE),
       horizonColour: mixed(out.horizonColour, RAIN_SKY_GREY, RAIN_GREY_SHARE),
-      fogDensity: out.fogDensity * RAIN_FOG_SHARE,
+      fogDensity: thickensHaze ? out.fogDensity * RAIN_FOG_SHARE : out.fogDensity,
       sun: {
-        ...out.sun,
+        // PR #3409: the light from above, so the shadows fall short and soft.
+        ...sunAt(out.sun, CLOUD_SUN_ELEVATION_DEGREES),
         ambient: out.sun.ambient * RAIN_AMBIENT_SHARE,
         direct: out.sun.direct * RAIN_DIRECT_SHARE,
+      },
+    };
+  } else if (weather.overcast === true) {
+    // #3281: the rain's grey, lighter, and its haze untouched.
+    out = {
+      ...out,
+      skyColour: mixed(out.skyColour, RAIN_SKY_GREY, OVERCAST_GREY_SHARE),
+      horizonColour: mixed(out.horizonColour, RAIN_SKY_GREY, OVERCAST_GREY_SHARE),
+      sun: {
+        ...sunAt(out.sun, CLOUD_SUN_ELEVATION_DEGREES),
+        ambient: out.sun.ambient * OVERCAST_AMBIENT_SHARE,
+        direct: out.sun.direct * OVERCAST_DIRECT_SHARE,
       },
     };
   }
@@ -152,8 +271,40 @@ export function weatheredWorld(world: WorldStyle, weather?: DeliveryWeatherFrame
  */
 export const DUSK_ROAD_TINT: readonly [number, number, number] = [0.36, 0.32, 0.28];
 
-/** The stylised road's paint in rain, linear: darker, as a wet road is. */
-export const RAIN_ROAD_TINT: readonly [number, number, number] = [0.7, 0.7, 0.72];
+/**
+ * The stylised road's paint in rain, linear: darker, as a wet road is —
+ * #2508's [0.7, 0.7, 0.72], **[0.5, 0.52, 0.56]** since PR #3409's ruling
+ * ("a wet-looking road, darker"), a little cooler for the grey sky in it.
+ */
+export const RAIN_ROAD_TINT: readonly [number, number, number] = [0.5, 0.52, 0.56];
+
+/**
+ * How much of the sky a wet road gives back at a grazing look — PR #3409's
+ * ruling ("with a little sheen"): **0.45**. The stylised road's fragment
+ * mixes toward the drawn horizon's colour by this share times
+ * `(1 − |view.y|)⁴`, so the road far ahead, seen edge-on, shines with the sky
+ * and the road under the rider, seen from above, does not
+ * (`three-renderer.ts` §`withWetSheen`). One uniform, no texture and no call.
+ * The realistic road is a lit material and takes {@link WET_ROAD_ROUGHNESS}
+ * instead, which gives the photographed sky back the same way.
+ * @see wetSheenIn
+ */
+export const RAIN_ROAD_SHEEN = 0.45;
+
+/**
+ * The realistic road in rain — PR #3409's ruling: its colour **0.6** of the
+ * dry photograph's, each channel, and its roughness **0.35** where the dry
+ * road's is 0.9 (`three-renderer.ts` §`photographicRoadMaterial`), so the
+ * environment's grey sky glints off it. A material's colour and roughness,
+ * changed per frame: no texture, no shader and no call.
+ */
+export const WET_ROAD_SHADE = 0.6;
+export const WET_ROAD_ROUGHNESS = 0.35;
+
+/** How much sky the stylised road gives back under `weather`: {@link RAIN_ROAD_SHEEN} in rain, nought dry. */
+export function wetSheenIn(weather?: DeliveryWeatherFrame): number {
+  return weather?.rain === true ? RAIN_ROAD_SHEEN : 0;
+}
 
 /** The stylised road's paint under `weather`, linear: white (its own colours) in clear daylight. */
 export function roadTintIn(weather?: DeliveryWeatherFrame): readonly [number, number, number] {
@@ -260,11 +411,13 @@ export class WeatherShading {
   #direct = Number.NaN;
   #dusk = false;
   #rain = false;
+  #overcast = false;
 
   /** This frame's, for `world` (the route's own, before the weather) under `weather`. */
   update(world: WorldStyle, weather?: DeliveryWeatherFrame): void {
     const dusk = weather?.dusk === true;
     const rain = weather?.rain === true;
+    const overcast = weather?.overcast === true;
     // The drawn sun's light follows from the route's and the weather alone,
     // and only its ambient and direct reach the share.
     if (
@@ -272,7 +425,8 @@ export class WeatherShading {
       world.sun.ambient === this.#ambient &&
       world.sun.direct === this.#direct &&
       dusk === this.#dusk &&
-      rain === this.#rain
+      rain === this.#rain &&
+      overcast === this.#overcast
     ) {
       return;
     }
@@ -281,6 +435,7 @@ export class WeatherShading {
     this.#direct = world.sun.direct;
     this.#dusk = dusk;
     this.#rain = rain;
+    this.#overcast = overcast;
     sceneryShadeIn(world, weather, this.shade);
     sunShareIn(world.sun, weatheredWorld(world, weather).sun, weather, this.share);
   }
