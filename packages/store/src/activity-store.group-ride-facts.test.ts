@@ -117,7 +117,14 @@ const BAD: readonly unknown[] = [
     ...FACT,
     presses: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({ at: 1, press: 'pull-off' })),
   },
-  // #3383: the corrections, which the debrief counts.
+];
+
+/**
+ * #3383: facts whose corrections do not read. Held through the reader the
+ * store reads with on the way in and out, each one, and the first through the
+ * store both ways: the planted loop above is a store round trip a case.
+ */
+const BAD_CORRECTIONS: readonly unknown[] = [
   { ...FACT, corrections: 'a correction' },
   { ...FACT, corrections: [null] },
   { ...FACT, corrections: [{ at: 20, kind: 'go-harder', quiet: false }] },
@@ -284,6 +291,30 @@ describe('the group ride kept with its ride — #3303', () => {
     // An empty list says there were none, and is kept: unlike presses, absent is not none.
     expect(read.none?.rideFacts?.groupRide).toStrictEqual({ ...FACT, corrections: [] });
     expect(read.theirs).toBeUndefined();
+  });
+
+  it('leaves out a fact whose corrections do not read, both ways, and keeps the ride — #3383', async () => {
+    for (const bad of BAD_CORRECTIONS) expect(groupRideOf(bad), said(bad)).toBeUndefined();
+    const open = await opened();
+    const [bad] = BAD_CORRECTIONS;
+    const ride = rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: bad as never } });
+    await open.write(async (store) => store.putActivity(ride));
+    expect(
+      (await open.read((store) => store.getActivity(ATHLETE_A, ride.id)))?.rideFacts,
+    ).toStrictEqual({
+      drafted: true,
+    });
+    const planted = rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: FACT } });
+    await open.write(async (store) => store.putActivity(planted));
+    await open.discard();
+    await behindTheStore(open.databaseName, async (raw) => {
+      const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+      const row = await table.get(planted.id);
+      await table.put({ ...row, rideFacts: { drafted: true, groupRide: BAD_CORRECTIONS.at(-2) } });
+    });
+    const read = await open.read((store) => store.getActivity(ATHLETE_A, planted.id));
+    expect(read?.id).toBe(planted.id);
+    expect(read?.rideFacts).toStrictEqual({ drafted: true });
   });
 
   it('reads a fact kept before its corrections were, with them absent and not none — #3383', async () => {

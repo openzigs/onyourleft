@@ -852,7 +852,7 @@ describe('what the ride keeps of the rider’s presses — #3307', () => {
 
 describe('what the ride keeps of the corrections — #3383, ADR 0101 D-5.6, D-5.8', () => {
   // A rider who rides the line 3 m off the wheel: over the cue's 2 m, inside the wheel band.
-  const frames = rideLine({ seconds: 240, wheelGapMetres: 3, powerWatts: 180 });
+  const frames = rideLine({ seconds: 150, wheelGapMetres: 3, powerWatts: 180 });
   const end = last(frames).session;
 
   it('keeps each correction said and each quiet mark, in order, on the group’s clock', () => {

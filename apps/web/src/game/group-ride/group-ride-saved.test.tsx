@@ -149,7 +149,7 @@ describe('a group ride is kept with its ride on the device — #3303', () => {
 describe('a group ride keeps its corrections — #3383, ADR 0101 D-5.6', () => {
   it('keeps each correction and quiet mark of a scripted ride in order, read back on a fresh connection', async () => {
     // Three metres off the wheel, over the cue's two: told to close the gap twice, then marked.
-    const end = rideLine({ seconds: 240, wheelGapMetres: 3, powerWatts: 180 }).at(-1)?.session;
+    const end = rideLine({ seconds: 150, wheelGapMetres: 3, powerWatts: 180 }).at(-1)?.session;
     if (end === undefined) throw new Error('the scripted ride rode nothing');
     const fact = groupRideFact(groupRideTimed(end, 0));
     if (fact === undefined) throw new Error('a timed group ride keeps a fact');
