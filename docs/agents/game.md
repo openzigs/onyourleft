@@ -719,6 +719,46 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `model-bytes-testing.ts` beside it is the INDEPENDENT
                         glTF and PNG reader the gate reproduces that table with
                         — the same argument `identity-verifier.test.ts` makes
+    src/game/stylised-shapes.ts
+                        the stylised world's shapes by setting (#3287) —
+                        `buildingSettingOf`, the urban class read as rural,
+                        suburban or commercial; `stylisedFoldOf`, which of its
+                        mesh's shapes an item is; and `writeStylisedTint`, its
+                        seeded tint. The shapes are Kenney files:
+                        `scenery-models.ts` §`STYLISED_FOLD_MODELS` names the
+                        City Kit (Suburban) houses, City Kit (Commercial)
+                        buildings and Nature Kit trees and stones drawn BESIDE
+                        each mesh's own model. ⚠️ **A shape is
+                        no longer a mesh, and a reviewer who remembers "a
+                        variant is a draw call" is reading the old file**: a
+                        mesh that holds several shapes is a three
+                        `BatchedMesh` (`three-renderer.ts` §`ScatterBelt`),
+                        drawn in ONE call through `WEBGL_multi_draw`, each
+                        instance as the one shape it names. So the mesh count,
+                        `MAXIMUM_SCENERY_VARIANTS` and every draw-call ceiling
+                        are what they were, and an item submits its own
+                        shape's triangles and no other's
+                        (`STYLISED_SHAPE_TRIANGLES`: 2 006 at most for a
+                        building). ⚠️ **Only where the driver has
+                        `WEBGL_multi_draw`**: without it three draws a
+                        `BatchedMesh` one call an instance, so the view builds
+                        a belt that draws each mesh's own model alone, as
+                        before #3287. ⚠️ **A multi-draw is not one of the
+                        context's four draw entry points**: every counter in
+                        `browser/` counts it through
+                        `browser/realistic/draws.ts` §`watchMultiDraws`, and
+                        `game-harness.ts` §`countingTextures` leaves a
+                        batch's instance tables out of #366's count of
+                        pictures. ⚠️ **No shape is built in code**
+                        (they were, until the owner placed the archives on
+                        2026-11-26). ⚠️ **The two City Kits declare one atlas
+                        name for two images**: `sceneryAtlasOf` answers a
+                        commercial building with its own kit's, and a folded
+                        building is turned half a turn to face the road
+                        (`loadSceneryModels`). The setting is written on
+                        a mapped town's lot by `settlements.ts` §`lotsAt`
+                        (`ScatterItem.lotSetting`); a ride with no urban class has
+                        none, and draws the three Kenney buildings as before
     src/game/models/    the committed .glb files — Kenney CC0, upstream bytes,
                         one ASSETS.toml row each (ADR 0022 D-5). ⚠️ **"Kenney
                         CC0, upstream bytes" describes the STYLISED world only
@@ -1062,9 +1102,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         offered on a circuit, a level or the open world, and
                         **unavailable, with the reason as the switch's
                         description**, while a workout holds the trainer,
-                        the draft is switched off, or the route is a loop
-                        (the plan is one pass; laps are #3369). It ends at
-                        a finish: past it, *Keep riding* rides alone. A
+                        or the draft is switched off; another mode switched
+                        on then leaves the device's setting alone. On a
+                        loop it rides lap after lap (#3369: the plan read at
+                        the odometer mod the lap, its time counting laps).
+                        It ends at a finish: past it, *Keep riding* rides
+                        alone. A
                         target the plan refuses
                         on the chosen route blocks *Ride* with the most (or
                         least) the group can average there. Solo only, never
@@ -1101,7 +1144,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         only. A drawing only: nothing reads it back
                         (`line-drawing.test.ts`, every step of a scripted
                         rotation from `line-testing.ts`; the browser case
-                        is `lap-race.browser.spec.ts` §"#3304"). What
+                        is `lap-race.browser.spec.ts` §"#3304"). ⚠️ **The
+                        camera stands back and up** on a group ride
+                        (#3371: `camera.ts` §`GROUP_RIDE_CAMERA`, 8.5 m
+                        back and 3.5 m up, eased by `GameView` over 1.5 s
+                        and back at the finish), applied by `groupRidePose`
+                        to the pose's x/z, so every cull that stands the
+                        eye behind x/z sees it; the solo camera is
+                        untouched. What
                         the ride keeps goes through the port's
                         `groupRideStepped` to the controller's
                         `noteGroupRide` and is saved as
@@ -2517,8 +2567,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         Drawn at the near level only, as a model is
                         (`FootprintPlan.kit`; its extrusion is its far level
                         and the same height); never where a house model fits
-                        (the brick shop stays), on a part, or under a pitched
-                        roof. A city centre's own lots (#1637) ARE wrapped,
+                        (the brick shop stays), on a part, under a pitched
+                        roof, or round a courtyard (#3350: the wrap roofs
+                        its outer ring alone, and the extrusion keeps the
+                        courtyard open). A city centre's own lots (#1637) ARE wrapped,
                         as a mapped shop is. One more draw call for
                         every wrap in view, counted INSIDE
                         `MAPPED_BUILDING_DRAW_CALLS` as the models' is;
@@ -2580,6 +2632,34 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         and wreathe village doors in the belt; a MAPPED door's
                         wreath is the facade's `WREATH_GLSL` (`oylWreath`, 0
                         calls), its gate control the `facade-wreath` lever
+    src/game/roadside-safety.ts
+                        the open road's own safety furniture (#3284), placed by
+                        rule because no map carries it: a steel W-beam guard
+                        rail where the landform falls more than 3 m within
+                        24 m of the edge (`terrainHeightAt`), on the outside of
+                        a bend under 60 m radius over a 1 m fall, and 20 m along
+                        each approach to a stream bridge from its parapet's end
+                        (`waterways.ts` §`bridgeSpans`); a marker post every
+                        50 m each side (25 m on a bend under 200 m) where no
+                        rail runs. Neither across a side road's mouth or a
+                        driveway (the frame's side roads, on their own side of
+                        the centreline only), a field gate, a footway, on
+                        mapped built-up land or along a kerbed pavement
+                        (`SceneFrame.streets`). Sampled on the ODOMETER's 2 m
+                        grid, never the sliding corridor rows, so a run's ends
+                        stay put. ⚠️ **The rail's top is read off the road's own
+                        edge vertices** (`RoadCorridor.vertices`), 0.75 m over
+                        them at every row. ⚠️ **Realistic world only, and no
+                        mesh of its own**: the rail is `SceneFrame.guardRails`,
+                        instances of `BridgeBelt`'s overpass box (≤
+                        `REALISTIC_GUARD_RAIL_BOXES`, its triangle row in the
+                        worst-frame sum); the posts are
+                        `SceneFrame.markerPosts`, `post` scenery items the
+                        renderer hands its belts after the scatter
+                        (`withMarkerPosts`), kept out of `SceneFrame.scatter`
+                        whose arrangement is pinned. The stylised world's
+                        scenery-free frame is held to exactly 11 calls, so it
+                        draws neither
     src/game/footways.ts
                         footways from the corridor's map data (#1551) —
                         `pavementSides`, the side of the drawn road's NORMAL a

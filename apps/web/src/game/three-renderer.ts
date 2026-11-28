@@ -172,6 +172,7 @@ import {
   Group,
   HalfFloatType,
   InstancedBufferAttribute,
+  BatchedMesh,
   InstancedMesh,
   LatheGeometry,
   LinearFilter,
@@ -493,7 +494,7 @@ import {
   type TerrainMesh,
 } from './landform';
 import type { QualitySettings } from './quality';
-import { GAITS, gaitPose } from './gait';
+import { MOTIONS, motionPose } from './gait';
 import {
   ANIMATION_BYTES_PER_TEXEL,
   GAIT_ROWS,
@@ -587,6 +588,7 @@ import { bannerCells } from './gantry-wording';
 import { bannerPlace, boxPoint, standPoint, type PlacedBox, type PlacedStand } from './gantry';
 import type { Billboard } from './billboards';
 import {
+  BENCH_SEAT_TOP_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
   FURNITURE_SURFACES,
@@ -686,10 +688,12 @@ import {
   REALISTIC_NEAR_MESHES,
   REALISTIC_REMOTE_RIDERS,
   REALISTIC_REMOTE_STYLISED_RIDERS,
+  REALISTIC_GUARD_RAIL_BOXES,
   REALISTIC_STRUCTURE_ITEMS,
   REALISTIC_TREE_LEVELS,
   REALISTIC_TRIANGLES,
 } from './realistic-budget';
+import type { GuardRailPart } from './roadside-safety';
 import { MAXIMUM_DRAWN_SET } from '../net/interest';
 import {
   FOLIAGE_TINT,
@@ -765,10 +769,13 @@ import {
 import {
   MAXIMUM_SCENERY_VARIANTS,
   SCENERY_MODELS,
+  STYLISED_FOLD_MODELS,
+  sceneryAtlasOf,
   sceneryResourceUrl,
   type SceneryModel,
 } from './scenery-models';
 import { atlasColourAt, tonedForTheSun, type AtlasImage, type LinearRgb } from './scenery-palette';
+import { stylisedFoldOf, stylisedTinted, writeStylisedTint } from './stylised-shapes';
 import type {
   CameraPose,
   DeliveryCarMotion,
@@ -1965,6 +1972,16 @@ export function prepareSceneryGeometry(
     }
   }
 
+  return fittedToKind(merged, kind);
+}
+
+/**
+ * A shape made to fit its kind, in place: scaled so its largest extent is
+ * {@link sceneryFitMetres}, centred on x and z, its base at y = 0.
+ * {@link prepareSceneryGeometry}'s last step, so a file folded into a mesh
+ * (#3287) takes the room its mesh's own model takes, by the same arithmetic.
+ */
+function fittedToKind(merged: BufferGeometry, kind: SceneryKind): BufferGeometry {
   // One helper rather than the same guard written three times: `boundingBox`
   // is nullable because a geometry may have no positions, and the box has to be
   // read twice — before the scale to size it, and after, because scaling a
@@ -1989,6 +2006,105 @@ export function prepareSceneryGeometry(
   const centre = fitted.getCenter(new Vector3());
   merged.translate(-centre.x, -fitted.min.y, -centre.z);
   return merged;
+}
+
+/**
+ * The instance attribute a tinted stylised mesh's instances carry — #3287,
+ * three numbers: what the item's tint takes OFF each channel
+ * (`stylised-shapes.ts` §`writeStylisedTint`, as `1 − tint`).
+ *
+ * ⚠️ **Written that way round so that a mesh with no such attribute is drawn
+ * as it always was.** A driver reads `(0, 0, 0)` for an attribute a geometry
+ * does not carry: nothing taken off. So a post, a barn and a wall carry no
+ * buffer for it at all, and the whole belt still wears one material.
+ *
+ * ⚠️ **It no longer says which shape an instance is.** Until 2026-11-27 its
+ * fourth number did, and the vertex shader folded away the shapes an instance
+ * was not — which made every instance submit every shape its mesh held, three
+ * houses' triangles for one. A mesh of several shapes is a
+ * {@link BatchedMesh} now ({@link ScatterBelt}), which submits the one.
+ */
+export const STYLISED_INSTANCE_ATTRIBUTE = 'oylInstance';
+
+/**
+ * The function {@link withStylisedInstances} declares in the vertex program —
+ * #3287: a vertex's own colour, less what the instance's tint takes off each
+ * channel. Exported for `stylised-folds.test.ts`, which runs it.
+ */
+export const STYLISED_INSTANCE_GLSL = `vec3 oylTinted(vec3 colour, vec3 off) {
+  return colour * (vec3(1.0) - off);
+}`;
+
+/** The materials {@link withStylisedInstances} has taught. */
+const STYLISED_INSTANCES_TAUGHT = new WeakSet<Material>();
+
+/**
+ * Whether a material draws each instance as the one shape and in the tint its
+ * {@link STYLISED_INSTANCE_ATTRIBUTE} says — #3287.
+ *
+ * @test-facing held by `stylised-folds.test.ts`
+ */
+export function readsStylisedInstances(material: Material): boolean {
+  return STYLISED_INSTANCES_TAUGHT.has(material);
+}
+
+/**
+ * Teaches a stylised scenery material its instances' tint — #3287,
+ * {@link STYLISED_INSTANCE_GLSL}, applied where three has the vertex's
+ * colour. Throws, as every splice here does, if
+ * three's program no longer holds an include it is spliced at.
+ */
+function withStylisedInstances<M extends Material>(material: M): M {
+  STYLISED_INSTANCES_TAUGHT.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#3287's tints";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\nattribute vec3 ${STYLISED_INSTANCE_ATTRIBUTE};\n${STYLISED_INSTANCE_GLSL}`,
+        'vertex',
+        spliced,
+      ),
+      '#include <color_vertex>',
+      `#include <color_vertex>\nvColor.rgb = oylTinted(vColor.rgb, ${STYLISED_INSTANCE_ATTRIBUTE});`,
+      'vertex',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-stylised-instances`;
+  return material;
+}
+
+/**
+ * The stylised belt's pair — #3287: {@link vertexColouredMaterials}, taught
+ * each instance's tint. One pair for the whole belt still.
+ */
+function stylisedSceneryMaterials(): ShadedMaterials {
+  const pair = vertexColouredMaterials();
+  return { lit: withStylisedInstances(pair.lit), flat: withStylisedInstances(pair.flat) };
+}
+
+/**
+ * Whether #3287's shapes are folded in beside the models — the browser gate's
+ * control, and nothing else's. @see setStylisedFolds
+ */
+let stylisedFoldsOn = true;
+
+/**
+ * Loads the models, from the next {@link loadSceneryModels} on, with #3287's
+ * shapes beside them, or with the models alone — the browser gate's
+ * control: the same frame drawn as it was before, in the same browser, for
+ * what the shapes cost and for the building a setting must NOT draw.
+ *
+ * @test-facing `apps/web/browser/game-harness.ts` §`foldProbe` loads the
+ * models with none, for the control; the product never switches them off
+ */
+export function setStylisedFolds(on: boolean): void {
+  stylisedFoldsOn = on;
 }
 
 /**
@@ -2120,14 +2236,26 @@ function readImagePixels(image: unknown): AtlasImage | undefined {
  */
 let sceneryGeometries: ReadonlyMap<SceneryKind, readonly BufferGeometry[]> = new Map();
 
+/**
+ * The files drawn BESIDE each of {@link sceneryGeometries}' models — #3287,
+ * `scenery-models.ts` §`STYLISED_FOLD_MODELS`: by kind, then by mesh in the
+ * same order, each fitted as its mesh's own model is. Empty for a mesh that
+ * has none, or any of whose files could not be read. Module state for
+ * `sceneryGeometries`' reason, and written by the same load.
+ */
+let sceneryFolds: ReadonlyMap<SceneryKind, readonly (readonly BufferGeometry[])[]> = new Map();
+
 /** Reads one model's scene out of its file. Replaced in tests; @see loadSceneryModels. */
 async function readModelScene(url: string): Promise<Object3D> {
+  // #3287: a model is answered with the atlas of the kit it came from. Both
+  // City Kits declare theirs under one name, and they are not one image.
+  const atlas = sceneryAtlasOf(url);
   // ⚠️ The manager is what makes `sceneryResourceUrl` binding rather than
   // advisory: `GLTFLoader` resolves every external URI a file declares through
   // it, so this is the one place a model could reach the network and the one
   // place that is refused. `scenery-models.ts` says what it answers with.
   const manager = new LoadingManager();
-  manager.setURLModifier(sceneryResourceUrl);
+  manager.setURLModifier((asked) => sceneryResourceUrl(asked, atlas));
   return (await new GLTFLoader(manager).loadAsync(url)).scene;
 }
 
@@ -2152,6 +2280,7 @@ export async function loadSceneryModels(
   readImage: (image: unknown) => AtlasImage | undefined = readImagePixels,
 ): Promise<void> {
   const loaded = new Map<SceneryKind, readonly BufferGeometry[]>();
+  const folded = new Map<SceneryKind, readonly (readonly BufferGeometry[])[]>();
   await Promise.all(
     SCENERY_KINDS.map(async (kind) => {
       const models: readonly SceneryModel[] = SCENERY_MODELS[kind] ?? [];
@@ -2162,24 +2291,57 @@ export async function loadSceneryModels(
       // guard, and #367's own framing is that the budget must be somewhere the
       // ladder can see.
       const wanted = models.slice(0, MAXIMUM_SCENERY_VARIANTS);
+      const read = async (model: SceneryModel): Promise<BufferGeometry> => {
+        const scene = await load(model.url);
+        try {
+          return prepareSceneryGeometry(scene, kind, readImage);
+        } finally {
+          // ⚠️ **What makes "no texture reaches the GPU" structural rather
+          // than a claim about timing.** The loader built a
+          // `MeshStandardMaterial` and, for a building, a `Texture` holding
+          // the atlas; three allocates nothing on the device until the
+          // first draw, so neither has cost anything yet — and neither
+          // exists by the time anything could. ADR 0022 D-7 is about the
+          // material specifically, and this is where it stops being
+          // reachable at all.
+          releaseLoadedScene(scene);
+        }
+      };
+      // #3287: the files drawn beside a mesh's model, in its draw call
+      // ({@link ScatterBelt} §`batched`).
+      // ⚠️ **All of a mesh's or none**: a building's fold is its setting's by
+      // INDEX, so a list with a hole in it would draw a suburban lot as the
+      // commercial building. A mesh any of whose folds cannot be read keeps
+      // its model alone — the trade stated above: a rider loses variety,
+      // never an item.
+      //
+      // ⚠️ **A folded building is turned half a turn.** A City Kit building's
+      // front — its door and its garden, a shop's window — is on its −z, and
+      // a lot's house is stood with its +z to the road (`settlements.ts`
+      // §`lotsAt`): unturned, a shop shows the road a blank wall. Fitted
+      // first, so it turns about its own middle. The three models a mesh has
+      // always had are left as they stand, backs to the road: turning them
+      // is a change to every ride with no setting, and not #3287's.
+      const turned = async (model: SceneryModel): Promise<BufferGeometry> => {
+        const geometry = await read(model);
+        return kind === 'building' ? geometry.rotateY(Math.PI) : geometry;
+      };
+      const foldsOf = async (mesh: number): Promise<readonly BufferGeometry[]> => {
+        const folded = stylisedFoldsOn ? (STYLISED_FOLD_MODELS[kind]?.[mesh] ?? []) : [];
+        const settled = await Promise.allSettled(folded.map(turned));
+        const made = settled.flatMap((each) => (each.status === 'fulfilled' ? [each.value] : []));
+        if (made.length === folded.length) return made;
+        for (const geometry of made) geometry.dispose();
+        return [];
+      };
       const shapes = await Promise.all(
-        wanted.map(async (model) => {
+        wanted.map(async (model, mesh) => {
+          // Started together; `foldsOf` settles every read and never rejects.
+          const folding = foldsOf(mesh);
           try {
-            const scene = await load(model.url);
-            try {
-              return prepareSceneryGeometry(scene, kind, readImage);
-            } finally {
-              // ⚠️ **What makes "no texture reaches the GPU" structural rather
-              // than a claim about timing.** The loader built a
-              // `MeshStandardMaterial` and, for a building, a `Texture` holding
-              // the atlas; three allocates nothing on the device until the
-              // first draw, so neither has cost anything yet — and neither
-              // exists by the time anything could. ADR 0022 D-7 is about the
-              // material specifically, and this is where it stops being
-              // reachable at all.
-              releaseLoadedScene(scene);
-            }
+            return { own: await read(model), folds: await folding };
           } catch {
+            for (const geometry of await folding) geometry.dispose();
             // Keep the primitive for this variant. @see the note above.
             return undefined;
           }
@@ -2190,9 +2352,17 @@ export async function loadSceneryModels(
       // every other place — `ScatterBelt` takes a variant modulo this list's
       // length, and a `[geometry, undefined]` would make every other item
       // vanish. Losing variety is the documented trade; losing items is not.
-      const kept = shapes.filter((shape): shape is BufferGeometry => shape !== undefined);
+      const kept = shapes.filter((shape) => shape !== undefined);
       if (kept.length > 0) {
-        loaded.set(kind, kept);
+        // A kind with no model loaded keeps its primitive alone.
+        loaded.set(
+          kind,
+          kept.map((shape) => shape.own),
+        );
+        folded.set(
+          kind,
+          kept.map((shape) => shape.folds),
+        );
       }
     }),
   );
@@ -2201,7 +2371,11 @@ export async function loadSceneryModels(
       geometry.dispose();
     }
   }
+  for (const meshes of sceneryFolds.values()) {
+    for (const geometry of meshes.flat()) geometry.dispose();
+  }
   sceneryGeometries = loaded;
+  sceneryFolds = folded;
   // #545: the near-plane cull's shapes, built now rather than on a frame.
   warmNearFieldShapes('stylised');
 }
@@ -2249,6 +2423,13 @@ export const OVERPASS_COLOURS: Readonly<Record<BridgeFinish, number>> = {
   road: ROAD_COLOUR,
   concrete: PAVEMENT_COLOUR,
 };
+
+/**
+ * A guard rail's galvanised steel — #3284, its beam's and its posts'
+ * (`roadside-safety.ts` §`guardRailParts`). This repository's own, drawn in
+ * the overpass box (@see BridgeBelt), so no texture and no byte of the build.
+ */
+export const GUARD_RAIL_COLOUR = 0x9aa0a3;
 
 /** One coloured solid of a piece of street furniture — #1536. */
 interface FurniturePart {
@@ -2340,7 +2521,8 @@ const FURNITURE_STYLE: Readonly<
       // Three seat slats, the sitter facing the road (+z).
       ...[0.13, -0.01, -0.15].map((z) => ({
         colour: BENCH_WOOD,
-        geometry: () => block(1.8, 0.04, 0.12, 0, 0.43, z),
+        // #3285: its top is the seat a sitter's hips meet (`streets.ts`).
+        geometry: () => block(1.8, 0.04, 0.12, 0, BENCH_SEAT_TOP_METRES - 0.04, z),
       })),
       // Two back slats, behind the seat.
       ...[0.58, 0.74].map((y) => ({
@@ -2796,11 +2978,11 @@ export interface ScatterFold {
  * {@link ScatterFold}'s shape: replaced only when {@link reserve} grew the
  * matrices, so each growth strands one buffer, and the doubling bounds them.
  */
-function foldChannel(mesh: InstancedMesh, name: string): InstancedBufferAttribute {
+function foldChannel(mesh: InstancedMesh, name: string, size = 1): InstancedBufferAttribute {
   const needed = mesh.instanceMatrix.count;
   const held = mesh.geometry.getAttribute(name) as InstancedBufferAttribute | undefined;
   if (held !== undefined && held.count >= needed) return held;
-  const channel = new InstancedBufferAttribute(new Float32Array(needed), 1);
+  const channel = new InstancedBufferAttribute(new Float32Array(needed * size), size);
   channel.setUsage(DynamicDrawUsage);
   mesh.geometry.setAttribute(name, channel);
   return channel;
@@ -2898,6 +3080,48 @@ export class ScatterBelt {
   readonly #folded = new Set<InstancedMesh>();
 
   /**
+   * Whether this is the stylised world's belt — #3287: the one built with no
+   * materials of another's and not lit physically. It alone wears
+   * {@link stylisedSceneryMaterials}.
+   */
+  readonly #stylised: boolean;
+  /**
+   * #3287: the stylised instanced meshes whose instances carry
+   * {@link STYLISED_INSTANCE_ATTRIBUTE} — those of a tinted kind. Every other
+   * mesh is drawn from the attribute's default, and carries no buffer.
+   */
+  readonly #held = new Set<InstancedMesh>();
+  /**
+   * #3287: the meshes that hold SEVERAL shapes, by the key an instanced mesh
+   * of the same kind and variant would have — a mesh's own model and the
+   * files folded in beside it (`scenery-models.ts` §`STYLISED_FOLD_MODELS`).
+   *
+   * ⚠️ **A `BatchedMesh`, because an instanced draw is ONE shape.** It draws
+   * every instance in one call through `WEBGL_multi_draw`, each as the ONE
+   * geometry it names, so an instance submits its own shape's triangles and
+   * no other's. (Until 2026-11-27 the shapes were merged into an instanced
+   * mesh's geometry and the vertex shader folded away the ones an instance
+   * was not, which submitted all of them: three houses' triangles a house.)
+   *
+   * ⚠️ **Only where the caller says the driver has `WEBGL_multi_draw`**
+   * (`batched`). Without it three draws a `BatchedMesh` one call an INSTANCE,
+   * which is the draw-call budget spent many times over; so a belt built
+   * without it draws each mesh's own model alone, instanced, as before
+   * #3287 — a rider loses variety, never an item, and never a frame.
+   *
+   * What it costs beside the instanced mesh it stands in for: three small
+   * data textures a mesh — its matrices, which instance each draw is, and
+   * its colours — uploaded when a frame's items change.
+   */
+  readonly #batches = new Map<string, BatchedMesh>();
+  /** How many shapes each of {@link #batches}' meshes holds. */
+  readonly #batchShapes = new Map<BatchedMesh, number>();
+  /** How many instances of each {@link #batches} mesh the last update drew. */
+  readonly #batched = new Map<BatchedMesh, number>();
+  readonly #tintScratch = new Float32Array(3);
+  readonly #tintColour = new Color();
+
+  /**
    * @param models the shapes to draw, by kind, in variant order. Defaults to
    * whatever {@link loadSceneryModels} has loaded, which is what the shipped
    * client gets; a kind with no entry is drawn as {@link SCATTER_STYLE}'s
@@ -2935,11 +3159,21 @@ export class ScatterBelt {
        * pair, which the belt then owns and releases. @see ScatterFold
        */
       readonly fold?: ScatterFold;
+      /**
+       * #3287: whether the driver has `WEBGL_multi_draw`, so a mesh of
+       * several shapes may be a `BatchedMesh`. @see #batches
+       */
+      readonly batched?: boolean;
     } = {},
   ) {
+    this.#stylised = options.materials === undefined && options.physical !== true;
+    const folds =
+      this.#stylised && options.batched === true && models === sceneryGeometries
+        ? sceneryFolds
+        : undefined;
     this.#materials =
       options.materials ??
-      (options.physical === true ? physicalMaterials() : vertexColouredMaterials());
+      (options.physical === true ? physicalMaterials() : stylisedSceneryMaterials());
     this.#skip = options.skip ?? new Set();
     this.#tint = options.tint;
     this.#fold = options.fold;
@@ -2957,6 +3191,11 @@ export class ScatterBelt {
       );
       for (let variant = 0; variant < (this.#shapes.get(kind) ?? 1); variant += 1) {
         const model = shapes[variant];
+        const beside = model === undefined ? [] : (folds?.get(kind)?.[variant] ?? []);
+        if (model !== undefined && beside.length > 0) {
+          this.#batches.set(beltKey(kind, variant), this.#batchOf([model, ...beside]));
+          continue;
+        }
         const mesh = new InstancedMesh(
           // ⚠️ **A copy of the model, not the model.** {@link dispose} releases
           // every geometry the belt is wearing, and the loaded ones are shared
@@ -2987,6 +3226,12 @@ export class ScatterBelt {
         if (this.#fold?.kind === kind) {
           foldChannel(mesh, this.#fold.attribute);
           this.#folded.add(mesh);
+        }
+        // #3287: a stylised mesh of several shapes, or of a tinted kind,
+        // carries which shape each instance is and its tint.
+        if (this.#stylised && stylisedTinted(kind)) {
+          this.#held.add(mesh);
+          foldChannel(mesh, STYLISED_INSTANCE_ATTRIBUTE, 3);
         }
         // three's constructor fills every slot with the identity matrix and
         // sets `count` to the capacity. A belt that drew before its first frame
@@ -3021,7 +3266,82 @@ export class ScatterBelt {
   get drawnItems(): number {
     let drawn = 0;
     for (const mesh of this.#meshes.values()) drawn += mesh.count;
+    for (const count of this.#batched.values()) drawn += count;
     return drawn;
+  }
+
+  /**
+   * One mesh of several shapes — #3287: `parts` copied into one
+   * `BatchedMesh`, in order, so a shape's geometry id is its place in the
+   * list. Nothing of `parts` is kept or released: the loaded geometries are
+   * shared by every belt a tab builds.
+   */
+  #batchOf(parts: readonly BufferGeometry[]): BatchedMesh {
+    // A batch's geometries must agree about being indexed, and one kit's
+    // files need not agree with another's. Levelled down, as
+    // `prepareSceneryGeometry` levels a file's own parts.
+    const indexed = parts.every((part) => part.index !== null);
+    const ready = indexed
+      ? parts
+      : parts.map((part) => (part.index === null ? part : part.toNonIndexed()));
+    let vertices = 0;
+    let indices = 0;
+    for (const part of ready) {
+      vertices += part.getAttribute('position').count;
+      indices += part.index?.count ?? 0;
+    }
+    const batch = new BatchedMesh(
+      SCATTER_INSTANCE_CAPACITY,
+      vertices,
+      indices,
+      this.#materials.lit,
+    );
+    // The belt has already decided what is in view (`inView`); three's own
+    // pass over every instance, a frame, buys nothing.
+    batch.perObjectFrustumCulled = false;
+    batch.sortObjects = false;
+    batch.frustumCulled = false;
+    for (const part of ready) batch.addGeometry(part);
+    for (const part of ready) if (!parts.includes(part)) part.dispose();
+    // ⚠️ **Every batch carries a colour table from the start, a building's
+    // too**, all white until a tinted kind writes its own. three compiles a
+    // batch with colours and one without as two programs, and makes the table
+    // on the first colour written: a ride's first tree would then link a
+    // program on the frame it came into view (#3107). So one program draws
+    // every batch, and {@link warm} lets `prepare` link it before a ride.
+    const first = batch.addInstance(0);
+    batch.setColorAt(first, this.#tintColour.setRGB(1, 1, 1));
+    batch.setVisibleAt(first, false);
+    batch.visible = false;
+    this.#batchShapes.set(batch, parts.length);
+    this.#batched.set(batch, 0);
+    return batch;
+  }
+
+  /** The meshes of several shapes one kind is drawn across — #3287. @see #batches */
+  batchesOf(kind: SceneryKind): readonly BatchedMesh[] {
+    const found: BatchedMesh[] = [];
+    for (let variant = 0; variant < (this.#shapes.get(kind) ?? 0); variant += 1) {
+      const batch = this.#batches.get(beltKey(kind, variant));
+      if (batch !== undefined) found.push(batch);
+    }
+    return found;
+  }
+
+  /**
+   * Shows every mesh of several shapes, with whatever it last drew — #3287,
+   * for `ThreeGameView.prepare`: three links a program for a mesh it can
+   * see, and a first frame need not hold a tree or a house. A batch that
+   * drew nothing still draws nothing; the next {@link update} hides it again.
+   */
+  warm(): void {
+    if (!this.#shown) return;
+    for (const batch of this.#batches.values()) batch.visible = true;
+  }
+
+  /** How many instances of `batch` the last {@link update} drew — #3287. */
+  batchedCount(batch: BatchedMesh): number {
+    return this.#batched.get(batch) ?? 0;
   }
 
   /** Every mesh one kind is drawn across. @see ScatterBelt.meshes */
@@ -3077,6 +3397,7 @@ export class ScatterBelt {
           ? this.#fold.materials[shading]
           : this.#materials[shading];
     }
+    for (const batch of this.#batches.values()) batch.material = this.#materials[shading];
   }
 
   /**
@@ -3141,6 +3462,7 @@ export class ScatterBelt {
     for (const mesh of this.#meshes.values()) {
       scene.add(mesh);
     }
+    for (const batch of this.#batches.values()) scene.add(batch);
   }
 
   /**
@@ -3154,6 +3476,7 @@ export class ScatterBelt {
       for (const mesh of this.#meshes.values()) {
         mesh.visible = false;
       }
+      for (const batch of this.#batches.values()) batch.visible = false;
     }
   }
 
@@ -3197,10 +3520,13 @@ export class ScatterBelt {
     for (const key of this.#meshes.keys()) {
       this.#counts.set(key, 0);
     }
+    for (const key of this.#batches.keys()) {
+      this.#counts.set(key, 0);
+    }
     let admitted = 0;
     for (const item of items) {
       const key = this.#keyFor(item);
-      const mesh = this.#meshes.get(key);
+      const mesh = this.#meshes.get(key) ?? this.#batches.get(key);
       if ((mesh === undefined && !this.#skip.has(item.kind)) || !inView(item, pose)) {
         continue;
       }
@@ -3220,20 +3546,61 @@ export class ScatterBelt {
       if (this.#fold !== undefined && this.#folded.has(mesh)) {
         foldChannel(mesh, this.#fold.attribute);
       }
+      if (this.#held.has(mesh)) foldChannel(mesh, STYLISED_INSTANCE_ATTRIBUTE, 3);
       // Rewound here rather than tracked in a second map: the next loop uses
       // `mesh.count` as its write cursor and this is where it starts.
       mesh.count = 0;
     }
+    for (const [key, batch] of this.#batches) {
+      // Hidden first and shown again as each is written: that is what tells
+      // three its list of draws is stale, which a new shape alone does not.
+      const before = this.#batched.get(batch) ?? 0;
+      for (let at = 0; at < before; at += 1) batch.setVisibleAt(at, false);
+      const needed = this.#counts.get(key) ?? 0;
+      if (needed > batch.maxInstanceCount) {
+        batch.setInstanceCount(Math.max(needed, batch.maxInstanceCount * 2));
+      }
+      while (batch.instanceCount < needed) batch.setVisibleAt(batch.addInstance(0), false);
+      this.#batched.set(batch, 0);
+    }
     admitted = 0;
     for (const item of items) {
-      const mesh = this.#meshes.get(this.#keyFor(item));
-      if ((mesh === undefined && !this.#skip.has(item.kind)) || !inView(item, pose)) {
+      const key = this.#keyFor(item);
+      const mesh = this.#meshes.get(key);
+      const batch = mesh === undefined ? this.#batches.get(key) : undefined;
+      if (
+        (mesh === undefined && batch === undefined && !this.#skip.has(item.kind)) ||
+        !inView(item, pose)
+      ) {
         continue;
       }
       if (admitted >= this.#budget) {
         break;
       }
       admitted += 1;
+      if (batch !== undefined) {
+        const at = this.#batched.get(batch) ?? 0;
+        this.#position.set(item.x, item.y, item.z);
+        this.#quaternion.setFromAxisAngle(this.#up, item.rotation);
+        this.#scale.setScalar(item.scale);
+        this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
+        batch.setGeometryIdAt(at, stylisedFoldOf(item, this.#batchShapes.get(batch) ?? 1));
+        batch.setMatrixAt(at, this.#matrix);
+        if (stylisedTinted(item.kind)) {
+          writeStylisedTint(item.kind, item.x, item.z, this.#tintScratch, 0);
+          batch.setColorAt(
+            at,
+            this.#tintColour.setRGB(
+              this.#tintScratch[0] as number,
+              this.#tintScratch[1] as number,
+              this.#tintScratch[2] as number,
+            ),
+          );
+        }
+        batch.setVisibleAt(at, true);
+        this.#batched.set(batch, at + 1);
+        continue;
+      }
       if (mesh === undefined) {
         continue;
       }
@@ -3262,6 +3629,18 @@ export class ScatterBelt {
           this.#fold.shapeOf(item),
         );
       }
+      // #3287: its tint, as what it takes off each channel.
+      // @see STYLISED_INSTANCE_ATTRIBUTE
+      if (this.#held.has(mesh)) {
+        const channels = (
+          mesh.geometry.getAttribute(STYLISED_INSTANCE_ATTRIBUTE) as InstancedBufferAttribute
+        ).array as Float32Array;
+        const at = mesh.count * 3;
+        writeStylisedTint(item.kind, item.x, item.z, channels, at);
+        channels[at] = 1 - (channels[at] as number);
+        channels[at + 1] = 1 - (channels[at + 1] as number);
+        channels[at + 2] = 1 - (channels[at + 2] as number);
+      }
       mesh.count += 1;
     }
     for (const mesh of this.#meshes.values()) {
@@ -3273,6 +3652,9 @@ export class ScatterBelt {
         if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
         if (this.#fold !== undefined && this.#folded.has(mesh)) {
           mesh.geometry.getAttribute(this.#fold.attribute).needsUpdate = true;
+        }
+        if (this.#held.has(mesh)) {
+          mesh.geometry.getAttribute(STYLISED_INSTANCE_ATTRIBUTE).needsUpdate = true;
         }
         // three caches a bounding sphere until it is asked to recompute one,
         // and the instances move every frame. Without this the belt is culled
@@ -3286,10 +3668,12 @@ export class ScatterBelt {
       // projected, sorted or bound at all.
       mesh.visible = mesh.count > 0;
     }
+    for (const [batch, drawn] of this.#batched) batch.visible = drawn > 0;
   }
 
   /** Releases every GPU resource the belt owns. */
   dispose(): void {
+    for (const batch of this.#batches.values()) batch.dispose();
     for (const mesh of this.#meshes.values()) {
       mesh.geometry.dispose();
       mesh.dispose();
@@ -6917,6 +7301,13 @@ function environmentScaleFor(zenith: LinearColour, target: number): number {
  * submit here are what they were; the second box costs a draw call on a
  * frame with an overpass in view, and none on any other.
  *
+ * ⚠️ **Since #3284 the overpass box also draws the guard rails**
+ * (`roadside-safety.ts`), after the overpasses' blocks, in
+ * {@link GUARD_RAIL_COLOUR}, up to `realistic-budget.ts`
+ * §`REALISTIC_GUARD_RAIL_BOXES` more instances — in the REALISTIC world only.
+ * The stylised world's scenery-free frame is held to exactly
+ * `STYLISED_SCENE_DRAW_CALLS`, so the stylised world draws no rail.
+ *
  * Exported for `three-renderer.test.ts`, for {@link ScatterBelt}'s reasons.
  */
 export class BridgeBelt {
@@ -6952,6 +7343,8 @@ export class BridgeBelt {
     road: new Color(OVERPASS_COLOURS.road),
     concrete: new Color(OVERPASS_COLOURS.concrete),
   };
+  /** #3284: the guard rails' steel. */
+  readonly #steel = new Color(GUARD_RAIL_COLOUR);
   readonly #along = new Vector3();
   readonly #across = new Vector3();
   readonly #up = new Vector3();
@@ -6967,7 +7360,12 @@ export class BridgeBelt {
     this.#mesh.visible = false;
     const plain = new BoxGeometry(1, 1, 1);
     paintEveryVertex(plain, 0xffffff);
-    this.#overpass = new InstancedMesh(plain, this.#overpassMaterials.lit, MAXIMUM_BRIDGE_PARTS);
+    // #3284: and room for the guard rails after the overpasses' blocks.
+    this.#overpass = new InstancedMesh(
+      plain,
+      this.#overpassMaterials.lit,
+      MAXIMUM_BRIDGE_PARTS + REALISTIC_GUARD_RAIL_BOXES,
+    );
     this.#overpass.instanceMatrix.setUsage(DynamicDrawUsage);
     // The colour buffer from the start, so the mesh's program is the same every frame.
     this.#overpass.setColorAt(0, this.#finishes.concrete);
@@ -7054,27 +7452,33 @@ export class BridgeBelt {
   /**
    * One box a part: `length` along its axis, `width` across it level, and
    * `height` up. Allocates nothing.
+   *
+   * @param rails #3284: the guard rails' boxes, drawn as overpass instances
+   * after the overpasses' own — in the realistic world only.
    */
-  update(parts: readonly BridgePart[]): void {
+  update(parts: readonly BridgePart[], rails: readonly GuardRailPart[] = NO_RAILS): void {
     let stone = 0;
     let overpass = 0;
     for (const part of parts) {
       const finish = part.finish;
       if ((finish === undefined ? stone : overpass) >= MAXIMUM_BRIDGE_PARTS) continue;
-      this.#along.set(part.axisX, part.axisY, part.axisZ).normalize();
-      this.#across.crossVectors(this.#vertical, this.#along).normalize();
-      this.#up.crossVectors(this.#along, this.#across).normalize();
-      this.#across.multiplyScalar(part.width);
-      this.#up.multiplyScalar(part.height);
-      this.#along.multiplyScalar(part.length);
-      this.#matrix.makeBasis(this.#across, this.#up, this.#along);
-      this.#matrix.setPosition(part.x, part.y, part.z);
+      this.#basis(part);
       if (finish === undefined) {
         this.#mesh.setMatrixAt(stone, this.#matrix);
         stone += 1;
       } else {
         this.#overpass.setMatrixAt(overpass, this.#matrix);
         this.#overpass.setColorAt(overpass, this.#finishes[finish]);
+        overpass += 1;
+      }
+    }
+    if (this.#world === 'realistic') {
+      const room = Math.min(rails.length, REALISTIC_GUARD_RAIL_BOXES);
+      for (let index = 0; index < room; index += 1) {
+        const part = rails[index] as GuardRailPart;
+        this.#basis(part);
+        this.#overpass.setMatrixAt(overpass, this.#matrix);
+        this.#overpass.setColorAt(overpass, this.#steel);
         overpass += 1;
       }
     }
@@ -7087,6 +7491,23 @@ export class BridgeBelt {
       this.#overpass.instanceColor.needsUpdate = overpass > 0;
     }
     this.#overpass.visible = overpass > 0;
+  }
+
+  /** {@link #matrix} as `part`'s box. */
+  #basis(
+    part: Pick<
+      BridgePart,
+      'x' | 'y' | 'z' | 'axisX' | 'axisY' | 'axisZ' | 'length' | 'width' | 'height'
+    >,
+  ): void {
+    this.#along.set(part.axisX, part.axisY, part.axisZ).normalize();
+    this.#across.crossVectors(this.#vertical, this.#along).normalize();
+    this.#up.crossVectors(this.#along, this.#across).normalize();
+    this.#across.multiplyScalar(part.width);
+    this.#up.multiplyScalar(part.height);
+    this.#along.multiplyScalar(part.length);
+    this.#matrix.makeBasis(this.#across, this.#up, this.#along);
+    this.#matrix.setPosition(part.x, part.y, part.z);
   }
 
   dispose(): void {
@@ -7102,6 +7523,26 @@ export class BridgeBelt {
     this.#overpassPhysical.dispose();
     this.#stone?.material.dispose();
   }
+}
+
+/** No guard rail: a frame that carries none. @see BridgeBelt.update */
+const NO_RAILS: readonly GuardRailPart[] = [];
+
+/**
+ * The scenery a frame's belts are handed — #3284: its scatter, and in the
+ * realistic world its marker posts after it (`roadside-safety.ts`
+ * §`markerPostItems`), so a rung's scenery budget spends them last and they
+ * are drawn in the `post` kind's mesh, the one the scatter's bend posts are.
+ * The scatter itself, the same array, wherever there is no post to add: the
+ * stylised world, whose scenery-free frame is held to exactly
+ * `realistic-budget.ts` §`STYLISED_SCENE_DRAW_CALLS`, draws none.
+ */
+export function withMarkerPosts(
+  frame: Pick<SceneFrame, 'scatter' | 'markerPosts'>,
+  drawing: QualitySettings['world'],
+): readonly ScatterItem[] {
+  const posts = drawing === 'realistic' ? (frame.markerPosts ?? []) : [];
+  return posts.length === 0 ? frame.scatter : [...frame.scatter, ...posts];
 }
 
 /** A photographed surface's two maps. @see RealisticWorld.structures */
@@ -12120,7 +12561,8 @@ function furnitureSurfaceGeometry(
  * one geometry, so the frame draws the same triangles in the same places in
  * two calls. Instancing cannot do that — an instanced draw is ONE shape — and
  * three's `BatchedMesh` draws through `WEBGL_multi_draw`, which the owner's
- * page's counter does not see (`browser/realistic/draws.ts`).
+ * page's counter did not see then (`browser/realistic/draws.ts`; since #3287
+ * it does, and the stylised scenery is one).
  *
  * ⚠️ **Rebuilt only when the pieces in reach change**, as
  * {@link PavementBelt} is when its streets do: `streets.ts` hands every frame
@@ -13059,7 +13501,8 @@ function parkedCarPaint(piece: DeliveryObstaclePiece): number {
  * draw no pixel. That is what lets a wheelie bin, a hand trolley and a cone
  * share one instanced call: an instanced draw is ONE geometry, and three's
  * `BatchedMesh` draws through `WEBGL_multi_draw`, which the owner's page's
- * counter does not see (`browser/realistic/draws.ts`).
+ * counter did not see then (`browser/realistic/draws.ts`; since #3287 it
+ * does, and the stylised scenery is one).
  *
  * The cost is the other kinds' vertices run through the vertex shader and
  * dropped before any pixel: no pass, no fragment, no transparency.
@@ -20872,7 +21315,7 @@ export class PeopleBelt {
         person.look.bottoms,
         person.look.shoes,
       );
-      const pose = gaitPose(person.gait, person.phase);
+      const pose = motionPose(person.gait, person.phase);
       this.#farMotion.setXYZW(index, person.yaw, pose.left.hip, pose.right.hip, person.look.hair);
     });
     riding.forEach((cyclist, at) => {
@@ -21208,14 +21651,15 @@ function bakedPeople(scene: Object3D, ride: (crankAngle: number) => SkinnedMesh)
     const bent = { L: restElbow('L'), R: restElbow('R') };
     const posed = new Float32Array(person.columns * 3);
     const base = layout.base[body] ?? 0;
-    GAITS.forEach((gait, gaitAt) => {
+    // #3285: and each still pose after the gaits, in `gait.ts` §`MOTIONS`' order.
+    MOTIONS.forEach((gait, gaitAt) => {
       for (let phase = 0; phase < PHASES[gait]; phase += 1) {
         ordered.forEach((bone, at) => {
           bone.quaternion.copy(restQuaternions[at] as Quaternion);
           bone.position.copy(restPositions[at] as Vector3);
         });
         scene.updateMatrixWorld(true);
-        const pose = gaitPose(gait, phase / PHASES[gait]);
+        const pose = motionPose(gait, phase / PHASES[gait]);
         for (const [side, limb, sign] of [
           ['L', pose.left, -1],
           ['R', pose.right, 1],
@@ -21441,7 +21885,7 @@ vec3 oylNormalOf(float packed) {
 
 /** Which gait's phases an instance's `oylGait` has, as a GLSL expression. */
 function gaitChoiceGlsl(of: (gaitAt: number) => number, otherwise: number): string {
-  return GAITS.reduceRight(
+  return MOTIONS.reduceRight(
     (rest, _gait, gaitAt) => `(oylGait == ${String(gaitAt)} ? ${String(of(gaitAt))} : ${rest})`,
     String(otherwise),
   );
@@ -21492,7 +21936,7 @@ int oylColumn = int(oylColumnOf(oylCorner.r));
 vOylUv = oylCorner.ba;
 int oylGait = int(oylMotion.x + 0.5);
 // #2722: a scenery cyclist's ride is the rows after every block, the first body's alone.
-int oylPhases = ${gaitChoiceGlsl((gaitAt) => PHASES[GAITS[gaitAt] as (typeof GAITS)[number]], RIDE_PHASES)};
+int oylPhases = ${gaitChoiceGlsl((gaitAt) => PHASES[MOTIONS[gaitAt] as (typeof MOTIONS)[number]], RIDE_PHASES)};
 int oylBase = oylGait == ${String(RIDE_GAIT_INDEX)}
   ? ${String(baked.layout.blocks * GAIT_ROWS)}
   : oylBlock * ${String(GAIT_ROWS)} + ${gaitChoiceGlsl(gaitRow, 0)};
@@ -28677,9 +29121,15 @@ function nearFieldShapesOf(
   if (geometries === undefined || geometries.length === 0) return undefined;
   const cached = nearFieldTriangles.get(geometries);
   if (cached !== undefined) return cached;
-  const built = geometries.map((geometry) => {
-    const out = new Float32Array(triangleNumbers(geometry));
-    writeTriangles(geometry, 1, out, 0);
+  // #3287: a mesh's item is drawn as its model or as a file folded in beside
+  // it, so the cull is given every one of them — the union, which is the
+  // conservative answer for whichever an item is.
+  const folds = sceneryFolds.get(kind) ?? [];
+  const built = geometries.map((geometry, mesh) => {
+    const parts = [geometry, ...(folds[mesh] ?? [])];
+    const out = new Float32Array(parts.reduce((sum, part) => sum + triangleNumbers(part), 0));
+    let at = 0;
+    for (const part of parts) at = writeTriangles(part, 1, out, at);
     return out;
   });
   nearFieldTriangles.set(geometries, built);
@@ -29607,7 +30057,7 @@ class ThreeGameView implements GameView {
    * from `SceneFrame.scatter` being unread, and `game.browser.spec.ts` reads
    * the drawing buffer back beside the road for exactly that reason.
    */
-  readonly #scatter = new ScatterBelt();
+  readonly #scatter: ScatterBelt;
   /**
    * The stylised world's start and finish gantries, unlettered — #966. The
    * realistic world draws its own, lettered ({@link RealisticDrawing}).
@@ -29706,6 +30156,11 @@ class ThreeGameView implements GameView {
     if (renderer !== undefined) renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.#renderer = renderer;
     this.hasContext = renderer !== undefined;
+    // #3287: a mesh of several shapes is a `BatchedMesh` only where the
+    // driver draws one in a single call. @see ScatterBelt
+    this.#scatter = new ScatterBelt(undefined, {
+      batched: renderer?.extensions.has('WEBGL_multi_draw') === true,
+    });
 
     this.#scene.background = this.#sky;
     this.#scene.fog = this.#fog;
@@ -29883,7 +30338,8 @@ class ThreeGameView implements GameView {
       // #475: on the realistic rungs the water reflects the realistic sky; #2508, the one drawn.
       this.#drawnSky(),
     );
-    this.#bridges.update(frame.water.bridges);
+    // #3284: and the guard rails, in the overpass box.
+    this.#bridges.update(frame.water.bridges, frame.guardRails);
     this.#updateRoad(frame);
     // #1565: the cross streets, in whatever the road wears this frame.
     this.#sideRoads.setMaterial(this.#road.material as Material);
@@ -29897,9 +30353,11 @@ class ThreeGameView implements GameView {
     // #545: and neither is handed an item the near plane would cut, for THIS
     // frame's aspect and THIS world's shapes. `near-field.ts` says what that is,
     // and why it asks the triangles rather than a box.
+    // #3284: and, in the realistic world, the marker posts. @see withMarkerPosts
+    const placed = withMarkerPosts(frame, this.#drawing);
     const scenery = this.#clearOfTheCamera
       ? clearOfTheCamera(
-          frame.scatter,
+          placed,
           rig,
           this.#camera.aspect,
           this.#drawing,
@@ -29907,7 +30365,7 @@ class ThreeGameView implements GameView {
           // #630: the realistic foliage sways, so it is cleared by its sway too.
           this.#drawing === 'realistic' ? FOLIAGE_SWAY_METRES : 0,
         )
-      : frame.scatter;
+      : placed;
     this.#scatter.update(scenery, frame.camera);
     // #1835: the near pyramid the people and the mapped buildings are cleared
     // of — only in the realistic world, the one that draws them, and only with
@@ -30206,6 +30664,9 @@ class ThreeGameView implements GameView {
     }
     try {
       this.#stage(frame);
+      // #3287: and the program the batched scenery is drawn with, whether or
+      // not this frame holds any of it.
+      this.#scatter.warm();
       // Not `compileAsync`: its own poll can neither be stopped nor survive the
       // view going away. @see programsLinked
       renderer.compile(this.#scene, this.#camera);
