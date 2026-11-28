@@ -2927,7 +2927,8 @@ export const OUTPUTS: readonly OutputSpec[] = [
       script: FIELD_LIFE_SCRIPT,
       args: FIELD_LIFE_NODES.map(fieldLifeShapeArgument),
     },
-    modified: `the pack's cow and sheep, each read from its FBX: held still in its rest pose (head up) or with its neck and head turned down to the grass (grazing), the armature applied and every animation dropped; each face coloured for its material by a coat (the cow in the pack's own black and white, or recoloured brown; the sheep's fleece a little warmer than the pack's white), collapse-decimated to at most ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles near and ${String(FIELD_LIFE_SHAPE_TRIANGLES.far)} far, scaled evenly to ${String(FIELD_LIFE_LENGTH_METRES.cow)} m (cow) and ${String(FIELD_LIFE_LENGTH_METRES.sheep)} m (sheep) nose to rump and stood on the origin, shaded flat; its materials, texture coordinates and vertex colours dropped for one colour a corner; ${String(FIELD_LIFE_NODES.length - 1)} shapes, and a round bale that is not the pack's, made by this repository's script; one mesh a shape named by what it is, geometry and colour only, no picture`,
+    // Kept short: the Credits screen lays it in a column (#2067's height case).
+    modified: `the pack's cow and sheep, held still head up or grazing, two cow coats and a fleece, cut to ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles, one colour a corner; the round bale is this repository's own`,
     credit: { creator: 'Quaternius', url: FIELD_LIFE_SOURCE.page },
   },
 ];
