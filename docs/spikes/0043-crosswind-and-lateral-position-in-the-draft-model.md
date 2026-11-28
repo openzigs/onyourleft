@@ -341,8 +341,8 @@ a vector resolved against the heading on each tick. No new data source and nothi
 conditions from `ridingConditions` with no headwind, so **the group ride's bots ride still air**.
 Whether the rider's own tick in a group ride takes the typed wind was not traced. Any crosswind
 model has to give the bots the ride's air first, headwind included, or the bots and the rider ride
-different air. That is a question for #3430 (or for a bug, if a group ride is found to offer a wind
-today), and nothing in this spike changes it.
+different air. Filed as [#3458](https://github.com/openzigs/onyourleft/issues/3458), a bug if a group ride is found to offer a wind
+today. Nothing in this spike changes it.
 
 ### 6.2 Replay
 
@@ -457,4 +457,4 @@ few riders would type. Record a no, and keep §3 as the shape a later model star
 | **Q4** | If built: lateral position as lanes, a steered offset, or a derived slot? | **A derived slot** (§4 (c)): no new input, no continuous steer, nothing new on the wire | §4 |
 | **Q5** | If built: what bounds the echelon? | **5.8 m, the racing line's limit either side**: the three lanes and the road's edge, a drawing constant. The riders who do not fit ride guttered at the leeward edge with the table's shelter, and the group still does not leave them | §5 |
 | **Q6** | If built: the lap race in the same version? | **The model once, in `packages/physics`**; the lap race's adoption a separate issue under #2598 | §8.3 |
-| **Q7** | Is the group-ride bots' still air (§6.1) a question for now? | **Yes, checked before anything else here is built**: if a group ride offers a wind today, the bots and the rider ride different air, which is a bug whatever Q1's answer is | §6.1 |
+| **Q7** | Is the group-ride bots' still air (§6.1) a question for now? | **Yes, checked before anything else here is built** ([#3458](https://github.com/openzigs/onyourleft/issues/3458)): if a group ride offers a wind today, the bots and the rider ride different air, which is a bug whatever Q1's answer is | §6.1 |
