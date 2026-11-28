@@ -1,4 +1,4 @@
-# ADR 0102: Bots and a group line in a room — the room runs the line, each device writes its own cues, and nothing a room sends reaches a trainer
+# ADR 0104: Bots and a group line in a room — the room runs the line, each device writes its own cues, and nothing a room sends reaches a trainer
 
 - **Status**: **Proposed, 2026-11-28**, for the owner. **Nothing in it is decided until the owner
   accepts it** on its pull request. Every decision below says which owner question (Q1 to Q12, in
@@ -11,12 +11,14 @@
 - **Issue**: [#3432](https://github.com/openzigs/onyourleft/issues/3432), Phase 5 of the epic
   [#3296](https://github.com/openzigs/onyourleft/issues/3296), split from the placeholder
   [#3314](https://github.com/openzigs/onyourleft/issues/3314). It blocks #3433, #3434 and #3435
-- **Number**: **0102**. On 2026-11-28 `main` (`160e92a97`) holds no `docs/adr/` file numbered
-  above 0101, and `docs/agents/conventions.md` §7 gives 0102 as the next free number. Checked
-  before writing, as `.claude/delivery.md` asks: no open pull request adds an ADR file numbered 0102
-  or above (the open pull requests that add or change ADR files touch 0054, 0096, 0098, 0100 and
-  0101), and no open issue names 0102. 0098 is still claimed by the open pull request
-  [#2966](https://github.com/openzigs/onyourleft/pull/2966). The next free number is then **0103**
+- **Number**: **0104**. On 2026-11-28 `main` (`160e92a97`) holds no `docs/adr/` file numbered
+  above 0101, and `docs/agents/conventions.md` §7 gave 0102 as the next free number. Checked
+  against the open pull requests, as `.claude/delivery.md` asks: the open pull request #3459
+  (opened 22:20Z) adds `0102-optional-model-touches-in-the-ai-group-ride.md` and #3463 (22:31Z)
+  adds a file numbered 0103, so **0102 and 0103 are claimed and skipped**, and this record takes
+  0104. The other open pull requests that add or change ADR files touch 0054, 0096, 0098, 0100 and
+  0101, and no open issue names 0104. 0098 is still claimed by the open pull request #2966. The
+  next free number is then **0105**
 - **Supersedes, in part and only once accepted** (D-8 has the table and the exact pointers):
   - **the owner's acceptance of 2026-09-28**, its clause *"no bot pacer in rooms"* (quoted in
     [ADR 0038](0038-drafting-in-the-first-multiplayer-release.md)'s Context), for a room of kind
