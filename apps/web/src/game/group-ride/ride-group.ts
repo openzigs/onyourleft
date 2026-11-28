@@ -102,8 +102,10 @@
  *
  * The plan is one pass of the route ({@link groupRideFinished}): on a route
  * with a finish, the group ride ends when the rider reaches it, and a rider
- * who answers *Keep riding* rides on alone. A loop is not offered a group
- * (`choice.ts` §`groupRideUnavailable`; laps are #3369's).
+ * who answers *Keep riding* rides on alone. A loop has no finish, and the
+ * group rides it lap after lap (#3369): `@onyourleft/domain` §`planGroupRide`
+ * reads the plan at the odometer wrapped into the lap and counts the laps in
+ * its planned time.
  *
  * ## Nothing here reaches a trainer
  *
@@ -489,8 +491,11 @@ export function setGroupSitIn(session: GroupRideSession, sittingIn: boolean): Gr
 /**
  * The session with where its clock begins on the recording's — the review of
  * PR #3364: the log's `at` is the group's own seconds from the press, and
- * this ties them to the recording's timeline, pauses included on both, so
- * the debrief (#3310) can line the log up with the samples. Fixed from the
+ * this ties them to the recording's timeline at the start. Only there: the
+ * recording's elapsed time counts every second, and the group's clock only
+ * the simulation steps that ran, so the two part after a HUD pause or a long
+ * stall, and the debrief (#3310) reads its durations on the group's clock
+ * alone, to `GroupRideFact.ridden` ({@link groupRideFact}). Fixed from the
  * first frame a recording's elapsed time is read and never moved after, to
  * within the recording's own tick. Usually about nought, as the recording
  * starts at the press; less than nought for a recording begun part-way
@@ -511,7 +516,7 @@ export function groupRideTimed(
  * Whether the rider has reached the finish of the route the group rides —
  * the review of PR #3364: the plan is one pass of the route, and past its
  * end it would read the last cell for ever, so the group ride ends there.
- * Never on a loop, which has no finish (and is offered no group).
+ * Never on a loop, which has no finish: the plan is ridden lap after lap (#3369).
  */
 export function groupRideFinished(session: GroupRideSession): boolean {
   const { course } = session.road;
@@ -753,6 +758,8 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
     version: GROUP_RIDE_CODE_VERSION,
     seed: session.seed,
     startedAt: session.startedAt,
+    // #3310: where the last log entry ends, on the group's own clock.
+    ridden: session.state.atMs / 1_000,
     targetSpeed: session.choice.targetSpeed,
     bots: session.choice.bots,
     log: session.log,

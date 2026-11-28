@@ -24,7 +24,8 @@
 import type { RiderBody, UnitSystem } from '@onyourleft/store';
 
 import { billboardsAt, clearOfBillboards, nearestBillboards, type Billboard } from './billboards';
-import { lineStands, linesNear } from './gantry';
+import type { FootprintPlan } from './footprint-buildings';
+import { lineStands, linesNear, type PlacedStand } from './gantry';
 import { clearOfTheRoadOn, drawnPastTheFinish } from './past-the-finish';
 import {
   distanceOnRoute,
@@ -155,7 +156,6 @@ import {
 import {
   boardsClearOfSideRoads,
   clearOfSideRoads,
-  levelCrossings,
   mappedJunctions,
   mappedTracks,
   onSideRoad,
@@ -178,6 +178,7 @@ import {
   type NearbyStreets,
   type NearbyStreetScan,
 } from './nearby-streets';
+import { railTrack, railTrackAt } from './rail-track';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
@@ -193,8 +194,9 @@ import {
   streetWalks,
   type PeopleInView,
   type Person,
-  type WalkKind,
 } from './people';
+import { APRON } from './shop-aprons';
+import { benchSitters, gantrySpectators, shopStanders, stillPeopleAt } from './still-people';
 import { parkDressingInView, type ParkDressingInView } from './park-dressing';
 import {
   NO_PARKED_CARS,
@@ -207,6 +209,7 @@ import {
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
+import { roadsideInView } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
   CITY_PAVEMENT_WIDTH_METRES,
@@ -216,6 +219,7 @@ import {
 } from './streets';
 import {
   bridgeParts,
+  bridgeSpans,
   MAXIMUM_BRIDGE_PARTS,
   onOpenWater,
   waterSurface,
@@ -896,21 +900,12 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     (corridor.centre[0] as CorridorPoint).along,
     (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
     riderDistance,
-    // #2660: and a level crossing wherever a mapped railway crosses at grade,
-    // drawn with them and kept clear of the scenery as they are.
     input.worldCorridor === undefined
       ? []
       : joinedJunctions(
-          joinedJunctions(
-            junctions ?? [],
-            levelCrossings(
-              input.worldCorridor,
-              input.profile,
-              input.origin,
-              seed,
-              input.landClass ?? NO_LAND_CLASS,
-            ),
-          ),
+          // #3253: a level crossing is no longer an arm of these. The railway
+          // is drawn along its whole line, the crossing with it (`railway` below).
+          junctions ?? [],
           // #2695: and a mapped track or bridleway, drawn unpaved.
           mappedTracks(
             input.worldCorridor,
@@ -974,14 +969,33 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           riderDistance,
           input.landClass ?? NO_LAND_CLASS,
         );
+  // #3253: and the mapped railway in view — ballast, sleepers and rails along
+  // every line, the road's surface and the signs at a level crossing, a deck
+  // on a bridge. Side roads too: the same mesh draws them, in the same call,
+  // and the scenery keeps off the track as off a street.
+  const railway =
+    input.worldCorridor === undefined
+      ? NO_SIDE_ROADS
+      : railTrackAt(
+          railTrack(input.worldCorridor, input.profile, input.origin),
+          input.profile,
+          input.origin,
+          seed,
+          riderDistance,
+          input.landClass ?? NO_LAND_CLASS,
+        );
   const streetRoads =
-    crossings.roads.length === 0 && nearby.length === 0 && surfaces.length === 0
+    crossings.roads.length === 0 &&
+    nearby.length === 0 &&
+    surfaces.length === 0 &&
+    railway.length === 0
       ? crossSideRoads
       : [
           ...crossSideRoads,
           ...crossings.roads,
           ...nearby,
           ...surfaces.map((surface) => surface.road),
+          ...railway,
         ];
   // #3106: and every way out of an open-world junction, wherever none of the
   // above draws it — a fork, a street mapped on a bridge — so no way the
@@ -1061,6 +1075,40 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     seed,
     input.landClass ?? NO_LAND_CLASS,
   );
+  // #679: what stands at the lines, in the rider's units, near the rider.
+  // #3336: at the ROUTE's lines, on a route drawn past its end too.
+  const lines = linesNear(
+    routeOf(input.profile),
+    corridor,
+    riderDistance,
+    lineStands(routeOf(input.profile), input.units ?? 'metric'),
+  );
+  const footways =
+    input.worldCorridor === undefined || input.footwaysOff === true
+      ? NO_FOOTWAYS
+      : footwaysInView(
+          input.worldCorridor,
+          input.profile,
+          input.origin,
+          seed,
+          input.landClass ?? NO_LAND_CLASS,
+          camera.x,
+          camera.z,
+          streets,
+        );
+  const roadside = roadsideInView({
+    profile: input.profile,
+    origin: input.origin,
+    seed,
+    land: input.landClass ?? NO_LAND_CLASS,
+    corridor,
+    riderDistance,
+    bridges: bridgeSpans(input.profile, corridor, ways),
+    sideRoads,
+    footways,
+    streets,
+    scenery: items,
+  });
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
     ...(input.mappedBuildings === undefined
@@ -1146,23 +1194,17 @@ export function sceneFrame(given: SceneInput): SceneFrame {
         }),
     // #2972: the corridor's mapped footways drawn as surfaces round the camera,
     // off those streets' pavements (#1620), and a zebra where one crosses the road.
-    footways:
-      input.worldCorridor === undefined || input.footwaysOff === true
-        ? NO_FOOTWAYS
-        : footwaysInView(
-            input.worldCorridor,
-            input.profile,
-            input.origin,
-            seed,
-            input.landClass ?? NO_LAND_CLASS,
-            camera.x,
-            camera.z,
-            streets,
-          ),
+    footways,
+    // #3284: the guard rails and marker posts on the open road, broken at
+    // every side road, footway and field gate, and none along a kerb.
+    guardRails: roadside.rails,
+    markerPosts: roadside.posts,
     // #1541: the people on those streets' pavements and the corridor's
     // footways, near the rider, at the ride's own clock.
     // #1619: and off the side roads, drawn or mapped, as off the road.
     // #2728: each on the ground drawn under them, and nobody on the drawn water.
+    // #3285: and the still people — on the benches, behind the lines' barriers
+    // and at the shop fronts — inside the same budget.
     people: people(
       input,
       streets,
@@ -1170,8 +1212,15 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       seed,
       nearby.length === 0
         ? sideRoads
-        : [...crossSideRoads, ...crossings.roads, ...withinPeopleReach(nearby, camera)],
+        : [
+            ...crossSideRoads,
+            ...crossings.roads,
+            // #1619, #3253: the track keeps people off it with a street in view too.
+            ...railway,
+            ...withinPeopleReach(nearby, camera),
+          ],
       ground,
+      lines,
     ),
     // #2722: and the other cyclists on the road, kept clear of the rider.
     // #3095: and along every way out, as the way's own view places them.
@@ -1189,14 +1238,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #2974: and the channels beside the road laid on this frame's ground,
     // and the mapped pools round the camera.
     water: water(input, corridor, ways, streamBridges, crossings, nearby, ground, camera, seed),
-    // #679: what stands at the lines, in the rider's units, near the rider.
-    // #3336: at the ROUTE's lines, on a route drawn past its end too.
-    lines: linesNear(
-      routeOf(input.profile),
-      corridor,
-      riderDistance,
-      lineStands(routeOf(input.profile), input.units ?? 'metric'),
-    ),
+    lines,
   };
 }
 
@@ -1250,6 +1292,7 @@ function people(
   seed: number,
   sideRoads: readonly SideRoad[],
   ground: TerrainMesh,
+  stands: readonly PlacedStand[],
 ): PeopleInView {
   const near = input.people ?? 0;
   if (near <= 0) return NO_PEOPLE;
@@ -1265,15 +1308,25 @@ function people(
       ...clearOfPavements(footwayWalks(input.worldCorridor, profile, origin, land, rule), streets),
     );
   }
+  const seconds = ghostClock(input.state);
   const placed = peopleAt(lines, {
     x: camera.x,
     z: camera.z,
-    seconds: ghostClock(input.state),
+    seconds,
     near,
     rule,
     // #1619: nobody on a side road this frame draws, either.
     road: besideSideRoads(road, sideRoads),
     ground: groundOf(profile, origin, seed, land),
+    // #3285: and the people who are not walking, counted in the same budget.
+    still: stillPeopleAt(
+      [
+        benchSitters(streets),
+        gantrySpectators(stands),
+        shopStanders(input.mappedBuildings?.plans ?? NO_PLANS),
+      ],
+      { x: camera.x, z: camera.z, seconds },
+    ),
   });
   // #2728: a person's `y` is `terrainHeightAt`'s at the stretch of road they are
   // nearest, read at their line's points and carried straight between them. The
@@ -1312,13 +1365,26 @@ function stood(
   const footways = standingOnGround(
     kept.filter((person) => !STREET_WALKS.has(person.on)),
     ground,
+    // #3285: a shop front's stander on its apron, which is laid that far over the ground.
+  ).map((person) =>
+    person.on === 'shop-front' ? { ...person, y: person.y + APRON.lift } : person,
   );
   // Back in the order `peopleAt` gave, nearest first.
   return [...onStreets, ...footways].sort((a, b) => a.distance - b.distance);
 }
 
-/** What a village's street draws its walkers on, at its own top. @see stood */
-const STREET_WALKS: ReadonlySet<WalkKind> = new Set<WalkKind>(['pavement', 'door-path']);
+/**
+ * What a village's street draws its walkers on, at its own top — and, since
+ * #3285, its benches' sitters, whose `y` is the pavement the bench stands on. @see stood
+ */
+const STREET_WALKS: ReadonlySet<Person['on']> = new Set<Person['on']>([
+  'pavement',
+  'door-path',
+  'bench',
+]);
+
+/** No mapped building: a ride with none. */
+const NO_PLANS: readonly FootprintPlan[] = [];
 
 /**
  * How far behind a city centre's kerb its pavement's back is, and a hand, in

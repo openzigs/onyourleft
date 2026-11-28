@@ -110,6 +110,14 @@ import { readSoloDraftChoice } from './solo-draft-preference';
 import { draftedRide, soloDraftPercent, type SoloDraftSources } from './solo-draft';
 import { readRealisticWorldChoice } from './world-preference';
 import { readHolidayDecorations } from './holiday-preference';
+import {
+  readRideSkyChoice,
+  rideLookOf,
+  rideSkySeed,
+  rideWeatherOf,
+  writeRideSkyChoice,
+  type RideSkyChoice,
+} from './ride-sky';
 import { deviceToday, NO_SEASON, seasonOn, type CalendarDay, type Season } from './season';
 import { routeHemisphere, routeLatitudeMagnitude } from './world';
 import { createGradientSession, type GradientSession, type GradientSessionState } from './gradient';
@@ -129,6 +137,8 @@ import { drawnLine } from './drawn-line';
 import {
   dampedHeading,
   dampedLookAhead,
+  easedGroupRideShare,
+  groupRidePose,
   pivotDuringUTurn,
   turnedPose,
   type GroundHeading,
@@ -171,7 +181,7 @@ import { GameSimulation, ghostClock, SIMULATION_STEP_SECONDS, type GameState } f
 import { corridorOrigin } from './terrain';
 import { routeStreetNameLabels } from './route-street-names';
 import type { StreetNameLabel } from './street-names';
-import type { GameRenderer, GameView as RendererView } from './port';
+import type { DeliveryWeatherFrame, GameRenderer, GameView as RendererView } from './port';
 import { NO_SENSORS, type GameSensors } from './sensors';
 import { CaptureRecording } from './capture-recording';
 import {
@@ -385,6 +395,7 @@ import {
   readGroupRideKept,
   writeGroupRideKept,
   type GroupRideChoice,
+  type GroupRideUnavailable,
 } from './group-ride/choice';
 import {
   groupRideDrawing,
@@ -1752,32 +1763,50 @@ function GameScreen({
     },
     [keptStorage],
   );
+  /** Why the picker last drew the group as not offered, or `undefined` where it was offered. */
+  const groupUnavailableRef = useRef<GroupRideUnavailable | undefined>(undefined);
+  /**
+   * The group switched off by another mode going on — one mode a ride. Where
+   * the group is offered the rider sees it go off, and the device keeps that.
+   * Where it is not (a workout, the draft off), the rider never saw it on: it
+   * goes off on this screen only and **the device keeps the rider's setting**
+   * (#3369), as a course opened for a game leaves it.
+   */
+  const groupOffForAnother = useCallback(() => {
+    if (groupUnavailableRef.current === undefined) {
+      changeGroup({ on: false });
+      return;
+    }
+    const next = { ...groupSetupRef.current, on: false };
+    groupSetupRef.current = next;
+    setGroupSetup(next);
+  }, [changeGroup]);
   const chooseDelivery = useCallback(
     (value: boolean) => {
       setWithDelivery(value);
       if (value) {
         setWithLapRace(false);
-        changeGroup({ on: false });
+        groupOffForAnother();
       }
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const chooseLapRace = useCallback(
     (value: boolean) => {
       setWithLapRace(value);
       if (value) {
         setWithDelivery(false);
-        changeGroup({ on: false });
+        groupOffForAnother();
       }
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const choosePacer = useCallback(
     (value: boolean) => {
       setWithPacer(value);
-      if (value) changeGroup({ on: false });
+      if (value) groupOffForAnother();
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const chooseGroup = useCallback(
     (value: boolean) => {
@@ -1820,6 +1849,15 @@ function GameScreen({
   const [withWind, setWithWind] = useState(false);
   const [windSpeed, setWindSpeed] = useState('');
   const [windFrom, setWindFrom] = useState(String(DEFAULT_WIND_FROM_BEARING));
+  /**
+   * #3281: the ride's light and weather, the device's choice — read when the
+   * setup opens and written when the rider changes it, so it survives a restart.
+   */
+  const [rideSky, setRideSky] = useState<RideSkyChoice>(() => readRideSkyChoice(deviceStorage()));
+  const chooseRideSky = useCallback((choice: RideSkyChoice): void => {
+    setRideSky(choice);
+    writeRideSkyChoice(deviceStorage(), choice);
+  }, []);
   const [phase, setPhase] = useState<Phase>('choosing');
   /**
    * The room this device is in — made or joined on the picker's room panel
@@ -1975,6 +2013,12 @@ function GameScreen({
    * midnight keeps the day it started on.
    */
   const seasonRef = useRef<Season>(NO_SEASON);
+  /**
+   * #3281: what THIS ride's frames carry for its light and weather, settled
+   * at the press — `undefined` in clear daylight and on a Delivery round,
+   * which rides in its own (`port.ts` §`SceneFrame.weather`).
+   */
+  const rideWeatherRef = useRef<DeliveryWeatherFrame | undefined>(undefined);
   /**
    * Whether THIS ride asked for the realistic world — read from the device at
    * the start of the ride (`world-preference.ts`), off unless the rider chose
@@ -3735,6 +3779,11 @@ function GameScreen({
       // or there were no houses to count (the map still being read, a read
       // that failed, offline, the tiles off), which is never "too few".
       const deliveryAsked = deliveryWanted;
+      // #3281: the ride's light and weather, settled once here and held for
+      // the ride — *Surprise me* seeded by this ride. A round rides in its own.
+      rideWeatherRef.current = deliveryAsked
+        ? undefined
+        : rideWeatherOf(rideLookOf(rideSky, rideSkySeed(route.id, Date.now())));
       deliveryOwedRef.current = NOTHING_OWED;
       throwAskedRef.current = undefined;
       deliveryRef.current = undefined;
@@ -3921,6 +3970,7 @@ function GameScreen({
       inventedSensors,
       level,
       preview,
+      rideSky,
     ],
   );
 
@@ -4043,6 +4093,10 @@ function GameScreen({
     // #3045: and how far ahead it looked, which `camera.ts` §`dampedLookAhead`
     // eases toward the frame's, so a turnaround's exit does not pitch the view.
     let cameraLookAhead: number | undefined;
+    // #3371: how far toward the group ride's camera, further back and higher,
+    // the chase camera is, which `camera.ts` §`easedGroupRideShare` eases
+    // toward one on a group ride and nought on every other.
+    let cameraGroupShare: number | undefined;
     // #3066: how far the point the camera turned about stood from the drawn
     // rider on the frame before, and, from a U-turn pressed in an open-world
     // ride until `camera.ts` §`pivotDuringUTurn` hands that point back, how
@@ -5387,6 +5441,14 @@ function GameScreen({
           unturned.camera.targetAheadMetres,
           (at - cameraHeadingAt) / 1000,
         );
+        // #3371: a group ride's camera stands back and up, so the rider sees
+        // the line ahead and the bots coming past; it eases back to the solo
+        // camera when the group is gone. By the same clock.
+        cameraGroupShare = easedGroupRideShare(
+          cameraGroupShare,
+          grouping === undefined ? 0 : 1,
+          (at - cameraHeadingAt) / 1000,
+        );
         cameraHeadingAt = at;
         // #3066: across a pressed U-turn, the camera turns about the drawn
         // rider, who moves smoothly through it, rather than about a point
@@ -5408,7 +5470,12 @@ function GameScreen({
             : { x: carried.x - riderMarker.x, z: carried.z - riderMarker.z };
         const scene = {
           ...unturned,
-          camera: turnedPose(carried, cameraHeading, cameraLookAhead),
+          // #3371: moved back and up last, after the turn, so the heading and
+          // the look-ahead are damped about the point they always were.
+          camera: groupRidePose(
+            turnedPose(carried, cameraHeading, cameraLookAhead),
+            cameraGroupShare,
+          ),
         };
         // #1814, #1815: the round's parcels, markers and obstacles, on the
         // frame's own corridor. A frame carrying them is held to Delivery's
@@ -5421,9 +5488,14 @@ function GameScreen({
         // before a step, and a parcel drawn behind its throw would be worse.
         // Where a parcel lands is the step's either way (`throw.ts`).
         const round = deliveryRef.current;
+        // #3281: an ordinary ride's light and weather, which a clear day does
+        // not carry at all, so its frame is the one it always was.
+        const rideWeather = rideWeatherRef.current;
         const rounded =
           round === undefined
-            ? scene
+            ? rideWeather === undefined
+              ? scene
+              : { ...scene, weather: rideWeather }
             : {
                 ...scene,
                 delivery: deliveryInView({
@@ -5882,6 +5954,16 @@ function GameScreen({
   if (!onTheStage) {
     // One snapshot read for both notices, so they describe the same moment.
     const trainerNow = props.trainer?.readTrainer();
+    // #3303, ADR 0101 D-1: whether a group ride is offered is read here, as
+    // the trainer notice is: a workout started on the Ride screen, or the
+    // draft switched off in Settings, is seen at once. A loop is offered one
+    // (#3369). Kept for the other modes' switches, which leave the device's
+    // setting alone while the group is not offered.
+    const groupUnavailable = groupRideUnavailable(
+      trainerNow?.kind === 'workout',
+      readSoloDraftChoice(deviceStorage()),
+    );
+    groupUnavailableRef.current = groupUnavailable;
     return (
       <>
         {rideEnded === undefined ? null : <RideEndedNotice ended={rideEnded} />}
@@ -5973,6 +6055,8 @@ function GameScreen({
           windUnit={speedUnit(units)}
           position={position}
           onPosition={setPosition}
+          // #3281: the ride's light and weather, kept on the device.
+          sky={{ chosen: rideSky, onChoose: chooseRideSky }}
           // #1818: a Delivery round, with the week this device kept, read
           // here for `worldChosen`'s reason: a round ridden since is seen at once.
           delivery={{
@@ -5988,11 +6072,9 @@ function GameScreen({
             // either world.
             courses,
           }}
-          // #3303, ADR 0101 D-1: a group ride, beside the pacer. Whether it is
-          // offered is read here, as the trainer notice is: a workout started
-          // on the Ride screen, or the draft switched off in Settings, is seen
-          // at once.
-          groupRide={((unavailable) => ({
+          // #3303, ADR 0101 D-1: a group ride, beside the pacer, offered as
+          // `groupUnavailable` above says.
+          groupRide={{
             chosen: groupSetup.on,
             onChoose: chooseGroup,
             speed: groupSetup.speed,
@@ -6000,16 +6082,13 @@ function GameScreen({
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
             speedUnit: speedUnit(units),
-            asked: unavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
+            asked:
+              groupUnavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
             unavailable:
-              unavailable === undefined ? undefined : GROUP_RIDE_UNAVAILABLE_TEXT[unavailable],
-          }))(
-            groupRideUnavailable(
-              trainerNow?.kind === 'workout',
-              readSoloDraftChoice(deviceStorage()),
-              groupCourse?.loop === true,
-            ),
-          )}
+              groupUnavailable === undefined
+                ? undefined
+                : GROUP_RIDE_UNAVAILABLE_TEXT[groupUnavailable],
+          }}
           // #1907: a lap race, offered on a loop; the assisted setting read
           // here, as the week is, so one changed in Settings is seen at once.
           lapRace={{
