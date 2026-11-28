@@ -20,6 +20,8 @@ import {
   CUE_EVENT_KINDS,
   CUE_KINDS,
   CUE_PAST_FRONT_DWELL_MS,
+  CUE_PAST_FRONT_METRES,
+  CUE_RUN_QUIET_MS,
   startCues,
   stepCues,
   type Cue,
@@ -235,6 +237,107 @@ describe('the same correction at most twice in a row, then a quiet mark', () => 
   });
 });
 
+describe('a run of the same correction ends after a quiet time (#3446)', () => {
+  /** The rider named off the front through each of `spells`, `[from, to)` in seconds, whatever their seat. */
+  const offFrontIn =
+    (spells: readonly (readonly [number, number])[]) =>
+    (window: LineWindow): RotationStep =>
+      spells.some(([from, to]) => window.atMs >= from * 1_000 && window.atMs < to * 1_000)
+        ? { ...window.step, roles: { ...window.step.roles, you: 'off-the-front' } }
+        : window.step;
+
+  /** Each `past-front` said or marked: when, and which. */
+  function pastFront(spells: readonly (readonly [number, number])[]): [number, string][] {
+    const windows = ride({ rider: CLEAN, seconds: 400 });
+    const { said } = cuesOver(windows, { step: offFrontIn(spells) });
+    return said.flatMap((each): [number, string][] =>
+      each.cue?.kind === 'past-front'
+        ? [[each.atMs, 'said']]
+        : each.mark === 'past-front'
+          ? [[each.atMs, 'mark']]
+          : [],
+    );
+  }
+
+  const first = 100_000 + CUE_PAST_FRONT_DWELL_MS;
+  const marked = first + 2 * CUE_CORRECTION_GAP_MS;
+
+  it('the same band broken again a quiet time after the last mark: said again, within the 20 s limit', () => {
+    // Out from 100 s to 150 s: said, said, marked; then in band until the run has ended.
+    const again = marked / 1_000 + CUE_RUN_QUIET_MS / 1_000;
+    expect(
+      pastFront([
+        [100, 150],
+        [again, again + 30],
+      ]),
+    ).toEqual([
+      [first, 'said'],
+      [first + CUE_CORRECTION_GAP_MS, 'said'],
+      [marked, 'mark'],
+      [again * 1_000 + CUE_PAST_FRONT_DWELL_MS, 'said'],
+      [again * 1_000 + CUE_PAST_FRONT_DWELL_MS + CUE_CORRECTION_GAP_MS, 'said'],
+    ]);
+  });
+
+  it('broken again sooner than the quiet time: still the same run, a mark', () => {
+    const soon = marked / 1_000 + CUE_RUN_QUIET_MS / 1_000 - 10;
+    expect(
+      pastFront([
+        [100, 150],
+        [soon, soon + 10],
+      ]),
+    ).toEqual([
+      [first, 'said'],
+      [first + CUE_CORRECTION_GAP_MS, 'said'],
+      [marked, 'mark'],
+      [soon * 1_000 + CUE_PAST_FRONT_DWELL_MS, 'mark'],
+    ]);
+  });
+
+  it('a band that stays broken is marked each time the limit opens, and its run never ends', () => {
+    const marks = pastFront([[100, 400]]).filter(([, how]) => how === 'mark');
+    expect(pastFront([[100, 400]]).filter(([, how]) => how === 'said')).toHaveLength(2);
+    expect(marks.map(([at]) => at)).toEqual(
+      Array.from({ length: marks.length }, (_, at) => marked + at * CUE_CORRECTION_GAP_MS),
+    );
+    expect(marks.length).toBeGreaterThan(CUE_RUN_QUIET_MS / CUE_CORRECTION_GAP_MS);
+  });
+});
+
+describe('past-front is past the wheel band: a rider who sits in is passed over, not told (#3446)', () => {
+  /** A ride sitting in from the start, the rider `ahead` metres past the front whenever they are its next wheel. */
+  function sitIn(ahead: number): readonly Said[] {
+    const windows = ride({ rider: { sittingInFromMs: 0 }, seconds: 300 });
+    // The rotation gives the front to the bot on the rider's wheel, who comes through from behind.
+    const passedOver = windows.filter(
+      (window) =>
+        window.step.roles['you'] === 'sitting-in' && window.step.state.order.indexOf('you') === 1,
+    );
+    expect(passedOver.length).toBeGreaterThan(CUE_PAST_FRONT_DWELL_MS / ROTATION_WINDOW_MS);
+    const view = (window: LineWindow): RotationView =>
+      passedOver.includes(window)
+        ? moveRider(window.view, {
+            distanceM:
+              (window.view.members[window.step.state.order[0] as string] as MemberView).distanceM +
+              ahead,
+          })
+        : window.view;
+    return cuesOver(windows, { view }).said;
+  }
+
+  const pastFronts = (said: readonly Said[]): number =>
+    said.filter((each) => each.cue?.kind === 'past-front' || each.mark === 'past-front').length;
+
+  it('ahead of the bot coming through by its wheel gap, every second wheel: no past-front, said or marked', () => {
+    expect(pastFronts(sitIn(0.65))).toBe(0);
+    expect(pastFronts(sitIn(CUE_PAST_FRONT_METRES))).toBe(0);
+  });
+
+  it('further ahead than the wheel band: past-front, as before', () => {
+    expect(pastFronts(sitIn(CUE_PAST_FRONT_METRES + 0.5))).toBeGreaterThan(0);
+  });
+});
+
 describe('a rider no-drop names off the front (#3301)', () => {
   it('is told past-front after its dwell: `off-the-front` is the same fact, and no wheel role is left to read it by', () => {
     const windows = ride({ rider: CLEAN, seconds: 200 });
@@ -263,7 +366,7 @@ describe('at most one correction every 20 s; events are never held', () => {
       }
       if (window.atMs >= 136_000 && window.atMs < 170_000) {
         const front = window.view.members[window.step.state.order[0] as string] as MemberView;
-        return moveRider(window.view, { distanceM: front.distanceM + 1 });
+        return moveRider(window.view, { distanceM: front.distanceM + CUE_PAST_FRONT_METRES + 0.5 });
       }
       return window.view;
     };

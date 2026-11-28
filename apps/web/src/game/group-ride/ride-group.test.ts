@@ -48,6 +48,7 @@ import {
   type GroupRideSession,
 } from './ride-group';
 import { GROUP_RIDE_PULL_OFF_SIDE } from './rider-input';
+import { GROUP_RIDE_MARK_SHOWN_SECONDS } from '../hud/group-ride-hud';
 
 const FLAT = northRoute(20_000, () => 0);
 const THIRTY = 30 / 3.6;
@@ -493,10 +494,12 @@ describe("the rider's cue and the role strip — #3305", () => {
    * front, then under it once *Pull off now* has been shown, so the line
    * comes round; easing while drifting back; and on the last wheel after.
    */
-  function holdTheWheel(seconds: number, power: number | null): readonly Held[] {
+  function holdTheWheel(seconds: number, power: number | null, further = 0): readonly Held[] {
     let session = started({ bots: 3 });
     const gap =
-      (session.state.bots[last(session.botIds)]?.distanceM ?? 0) - session.rider.distanceM;
+      (session.state.bots[last(session.botIds)]?.distanceM ?? 0) -
+      session.rider.distanceM +
+      further;
     const held: Held[] = [];
     const frame = FRAME_MS / 1_000;
     for (let at = FRAME_MS; at <= seconds * 1_000; at += FRAME_MS) {
@@ -591,6 +594,50 @@ describe("the rider's cue and the role strip — #3305", () => {
     ).toBe(true);
     // On the front there is no wheel ahead, and the place is the first of four.
     expect(front.every(({ strip }) => strip.gapMetres === undefined && strip.place === 1)).toBe(
+      true,
+    );
+  });
+
+  it('keeps a quiet mark in place of a third close-gap in a row, on the strip for its shown time, and never as a cue (#3446)', () => {
+    // 3 m further off every wheel than the line's gap: over the 2 m band, inside the 5 m one.
+    const held = holdTheWheel(200, 180, 3);
+    const said = cuesOf(held).filter((kind) => kind === 'close-gap');
+    expect(said).toStrictEqual(['close-gap', 'close-gap']);
+    const marked = held.filter(
+      ({ session }, index) =>
+        session.mark !== undefined && session.mark !== held[index - 1]?.session.mark,
+    );
+    expect(marked.length).toBeGreaterThan(0);
+    for (const { session, strip } of marked) {
+      expect(session.mark?.kind).toBe('close-gap');
+      expect(strip.mark).toBe('close-gap');
+      // Kept with the instant it was kept at, on the group's clock.
+      const at = session.mark?.atSeconds ?? Number.NaN;
+      expect(at).toBeLessThanOrEqual(session.state.atMs / 1_000);
+      expect(at).toBeGreaterThan(session.state.atMs / 1_000 - FRAME_MS / 1_000 - 1e-9);
+    }
+    // A mark is not a cue: the frame that keeps it selects none, so nothing is shown on the cue line, said or sounded.
+    const first = marked[0] as Held;
+    const before = held[held.indexOf(first) - 1] as Held;
+    expect(first.session.cue).toBe(before.session.cue);
+    // On the strip for its shown time and then gone.
+    const shown = held.filter(
+      ({ session, strip }) =>
+        strip.mark !== undefined &&
+        session.state.atMs / 1_000 - (session.mark?.atSeconds ?? Number.NaN) <
+          GROUP_RIDE_MARK_SHOWN_SECONDS,
+    );
+    expect(shown.length).toBe(held.filter(({ strip }) => strip.mark !== undefined).length);
+    const firstAt = first.session.mark?.atSeconds ?? Number.NaN;
+    const after = held.find(
+      ({ session }) =>
+        session.mark === first.session.mark &&
+        session.state.atMs / 1_000 - firstAt >= GROUP_RIDE_MARK_SHOWN_SECONDS,
+    );
+    expect(after).toBeDefined();
+    expect(after?.strip.mark).toBeUndefined();
+    // With no power reading, no mark at all.
+    expect(holdTheWheel(200, null, 3).every(({ session }) => session.mark === undefined)).toBe(
       true,
     );
   });

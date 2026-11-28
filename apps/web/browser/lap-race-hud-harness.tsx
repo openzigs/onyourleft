@@ -45,10 +45,12 @@
  * The same stage with a group ride on it in place of a race, through the
  * **real** `game/hud/group-ride-hud.ts` and `GroupRideCue.tsx`: the strip's
  * two fields take a race's two places, and the cue line is the longest
- * sentence a cue has, on the notices cell. Three stages, each the widest of
+ * sentence a cue has, on the notices cell. Four stages, each the widest of
  * its kind: `group-wheel` (eighth of eight, a two-digit gap), `group-front`
- * (the pull's countdown at its longest) and `group-lost` (no power reading:
- * dashes). `?text=` sets the HUD's text size, as it does for `?corner=race`.
+ * (the pull's countdown at its longest), `group-lost` (no power reading:
+ * dashes) and `group-marked` (#3446: `group-wheel` with the longest quiet
+ * mark on the strip). `?text=` sets the HUD's text size, as it does for
+ * `?corner=race`.
  *
  * ## `?group=controls` — the pull-off button lit and unlit (#3371)
  *
@@ -73,6 +75,7 @@ import { flushSync } from 'react-dom';
 
 import {
   BOT_PACING_STYLES,
+  CUE_CORRECTION_KINDS,
   CUE_KINDS,
   MAXIMUM_WIND_SPEED_METRES_PER_SECOND,
   altitudeMetres,
@@ -104,7 +107,11 @@ import {
   HUD_TEXT_SIZES,
   type HudLayoutPreference,
 } from '../src/game/hud/hud-layout-preference';
-import { GROUP_RIDE_CUE_TEXT, type GroupRideHud } from '../src/game/hud/group-ride-hud';
+import {
+  GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_MARK_TEXT,
+  type GroupRideHud,
+} from '../src/game/hud/group-ride-hud';
 import { GROUP_RIDE_CUE_CLASS, groupCueNotice } from '../src/game/hud/GroupRideCue';
 import { botName, lapRaceStandings, type LapRaceHud } from '../src/game/hud/lap-race-hud';
 import { LAP_RACE_MOST_BOTS, LAP_RACE_MOST_LAPS } from '../src/game/lap-race/choice';
@@ -517,6 +524,11 @@ export const LONGEST_CUE = [...CUE_KINDS]
   .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
   .sort((a, b) => b.length - a.length)[0] as string;
 
+/** #3446: the correction whose quiet mark has the most words: what the strip must hold. */
+const LONGEST_MARK = CUE_CORRECTION_KINDS.reduce((longest, kind) =>
+  GROUP_RIDE_MARK_TEXT[kind].length > GROUP_RIDE_MARK_TEXT[longest].length ? kind : longest,
+);
+
 const GROUP = SEARCH.get('group') === 'ride';
 /** #3371: `?group=controls`. @see the file header */
 const GROUP_CONTROLS = SEARCH.get('group') === 'controls';
@@ -539,6 +551,7 @@ const GROUP_STAGES: readonly { readonly stage: string; readonly group: GroupRide
     group: { ...GROUP_ON_A_WHEEL, place: 1, gapMetres: undefined, pullLeftSeconds: 30 },
   },
   { stage: 'group-lost', group: { ...GROUP_ON_A_WHEEL, live: false } },
+  { stage: 'group-marked', group: { ...GROUP_ON_A_WHEEL, mark: LONGEST_MARK } },
 ];
 
 /** `?group=ride`: a group ride's strip and cue line on the widest ride's stage. @see the file header */

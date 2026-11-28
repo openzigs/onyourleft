@@ -14,6 +14,7 @@
  * | `absent` | as `steady`, but stops pedalling for {@link ABSENT_FROM_SECONDS}–{@link ABSENT_TO_SECONDS} |
  * | `never-presses` | as `steady`, but never presses pull off: at the pull's end they fade on the front by {@link FADE_KMH} |
  * | `fixed-power` | {@link FIXED_WATTS} whatever the group does: the owner's note (3) on #3309 |
+ * | `sits-in` | as `steady`, but sits in from the press: never takes the front, and is passed over (#3446) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -26,7 +27,9 @@
  * theirs to show.
  *
  * The six of the issue are the first six; `fixed-power` is the seventh, for
- * the owner's note, and has no pass mark (`marks.ts`).
+ * the owner's note, and has no pass mark (`marks.ts`). `sits-in` is the
+ * Phase 1 review's rider (#3446): told `past-front` each time the line passed
+ * them over, until the band had the wheel band in it.
  */
 
 import {
@@ -53,6 +56,7 @@ export const SCRIPTED_RIDERS = [
   'absent',
   'never-presses',
   'fixed-power',
+  'sits-in',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -141,6 +145,8 @@ export interface RiderAction {
   readonly stopped: boolean;
   /** Whether they press pull off in this tick. */
   readonly press: boolean;
+  /** Whether they sit in (`setGroupSitIn`); absent, they do not. */
+  readonly sitsIn?: boolean;
 }
 
 /** The grade at `odometer` on the course, percent; held to the course's ends. */
@@ -261,6 +267,8 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       return { ...riding, ...wheelHolder(moment, pullIsUp(group) ? -FADE_KMH : 0, 0) };
     case 'fixed-power':
       return { ...riding, brakes: false, wanted: FIXED_WATTS };
+    case 'sits-in':
+      return { ...riding, ...wheelHolder(moment, 0, 0), sitsIn: true };
     default:
       return who satisfies never;
   }

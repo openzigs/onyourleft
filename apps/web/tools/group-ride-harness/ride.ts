@@ -209,7 +209,7 @@ export function rideScripted(asked: RideAsked): RideRecord {
         elapsedSeconds: HARNESS_TICK_SECONDS,
         rider,
         riderSignal: press,
-        riderSittingIn: false,
+        riderSittingIn: action.sitsIn === true,
         riderStopped: action.stopped,
       },
       road,

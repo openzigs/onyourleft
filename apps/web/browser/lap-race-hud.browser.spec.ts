@@ -61,9 +61,9 @@ import { applyInsets, NO_INSETS, PIXEL_TABLET_LANDSCAPE_INSETS, type Insets } fr
 
 import type { Box, LapRaceStageMeasurement } from './lap-race-hud-harness';
 
-import { CUE_KINDS } from '@onyourleft/domain';
+import { CUE_CORRECTION_KINDS, CUE_KINDS } from '@onyourleft/domain';
 
-import { GROUP_RIDE_CUE_TEXT } from '../src/game/hud/group-ride-hud';
+import { GROUP_RIDE_CUE_TEXT, GROUP_RIDE_MARK_TEXT } from '../src/game/hud/group-ride-hud';
 
 const TABLETS = new Set(['1280×800', '1024×768', '800×1280']);
 const RACE_READINGS = ['Place', 'Item'] as const;
@@ -1079,9 +1079,13 @@ test.describe('#2837 a lap race’s standings take the room the hidden controls 
  * still be 1.5 times a notice and at most three lines.
  */
 const GROUP_READINGS = ['In line', 'Group'] as const;
-const GROUP_STAGES = ['group-wheel', 'group-front', 'group-lost'] as const;
+const GROUP_STAGES = ['group-wheel', 'group-front', 'group-lost', 'group-marked'] as const;
 const LONGEST_CUE = [...CUE_KINDS]
   .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
+  .sort((a, b) => b.length - a.length)[0] as string;
+/** #3446: the quiet mark with the most words, as the harness's `group-marked` stage draws it. */
+const LONGEST_MARK = [...CUE_CORRECTION_KINDS]
+  .map((kind) => GROUP_RIDE_MARK_TEXT[kind])
   .sort((a, b) => b.length - a.length)[0] as string;
 
 /** The strip's fields and the cue line as CSS that undoes #3305's placing: the control. */
@@ -1146,6 +1150,8 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(field(stageOf(measured, 'group-front'), 'In line').detail).toBe('Pull 30 s');
     expect(field(stageOf(measured, 'group-lost'), 'In line').detail).toBeUndefined();
     expect(field(stageOf(measured, 'group-wheel'), 'Group').detail).toBe('Target average 38');
+    // #3446: the longest quiet mark, on the strip in place of the average chosen.
+    expect(field(stageOf(measured, 'group-marked'), 'Group').detail).toBe(LONGEST_MARK);
     // On a phone the strip adds no row: the wind and the ghost's gap give way to it.
     if (!isTablet(viewport)) {
       const none = stageOf(await open(page, viewport), 'none');

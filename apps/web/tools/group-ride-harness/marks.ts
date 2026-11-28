@@ -16,7 +16,7 @@
  * | `takes-a-pull` | `never-presses` | all | at least one turn on the front |
  * | `not-stuck-on-front` | `never-presses` | all | no turn on the front longer than the pull, its grace and the fade's dwell |
  * | `surging-said` | `surger` | flat, hilly | `surging` said or marked at least once |
- * | `no-correction` | `steady` | all | no correction said or marked |
+ * | `no-correction` | `steady`, `sits-in` | all | no correction said or marked |
  * | `cue-ceiling` | `steady` | all | cues a minute at or below #3302's ceiling |
  * | `pulls-on-time` | `steady` | all | no turn on the front longer than the pull and the window its press waits for |
  *
@@ -150,6 +150,15 @@ export const PASS_MARKS: readonly PassMark[] = [
     rider: 'steady',
     courses: ALL_COURSES,
     reason: '#3302 bandwidth: a rider who holds the wheel and pulls on time is never corrected',
+    scored: (score) => score.correctionsAll,
+    most: 0,
+  },
+  {
+    mark: 'no-correction',
+    rider: 'sits-in',
+    courses: ALL_COURSES,
+    reason:
+      '#3446: a rider who sits in and holds the wheel is passed over by the line, and is never told past-front for it',
     scored: (score) => score.correctionsAll,
     most: 0,
   },

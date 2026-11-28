@@ -30,6 +30,18 @@
  * rider the ride cannot read. The average under *Group* stays: it is the
  * rider's own choice, not a reading.
  *
+ * ## The quiet mark (#3446, D-5.6)
+ *
+ * The same correction said twice in a row comes back as a quiet mark
+ * (`@onyourleft/domain` §`stepCues`), and it is drawn **on the strip**: for
+ * {@link GROUP_RIDE_MARK_SHOWN_SECONDS} of the group's clock the *Group*
+ * field's detail is the mark's few words ({@link GROUP_RIDE_MARK_TEXT}) in
+ * place of the average chosen, and the field takes the dashed outline
+ * (`HudReading.alert`), a shape and never a tint alone. It is not a cue: no
+ * sentence on the cue line, no sound, and nothing for `announce.ts`, whose
+ * live region never reads a field of the strip. With no power reading no
+ * mark is drawn.
+ *
  * ⚠️ **The countdown is on the strip only.** The HUD's fields are not a live
  * region, no reading here is in `announce.ts` §`ANNOUNCEABLE_READINGS`, and
  * {@link groupRideCueEvent} is handed a cue and nothing else, so a second
@@ -60,7 +72,7 @@
  * Pure: no clock, no state.
  */
 
-import { metresPerSecond, type CueKind } from '@onyourleft/domain';
+import { metresPerSecond, type CueCorrectionKind, type CueKind } from '@onyourleft/domain';
 import type { UnitSystem } from '@onyourleft/store';
 
 import { formatSmallDistance, formatSpeed, smallDistanceUnit } from '../../units/format';
@@ -97,6 +109,23 @@ export const GROUP_RIDE_CUE_LABEL = 'Group ride';
  * A feel parameter for the owner's ride.
  */
 export const GROUP_RIDE_CUE_SHOWN_SECONDS = 8;
+
+/**
+ * The few words a quiet mark draws on the strip, for each correction (#3446).
+ * ⚠️ For the owner's approval: drafts, the cue's own sentence cut short. None
+ * asks for more effort or carries a number, and none is longer than the
+ * widest the average chosen they stand in for has been drawn at (19).
+ */
+export const GROUP_RIDE_MARK_TEXT: Readonly<Record<CueCorrectionKind, string>> = {
+  'close-gap': 'Gap to the wheel',
+  surging: 'Above group speed',
+  'past-front': 'Past the front',
+  'eased-too-much': 'Past the last wheel',
+  'shorter-pull': 'Try a shorter pull',
+};
+
+/** How long a quiet mark stays on the strip, seconds of the group's clock: the cue line's **8**. */
+export const GROUP_RIDE_MARK_SHOWN_SECONDS = GROUP_RIDE_CUE_SHOWN_SECONDS;
 
 /** The strip's words. ⚠️ For the owner's approval. */
 export const GROUP_RIDE_TEXT = {
@@ -137,6 +166,8 @@ export interface GroupRideHud {
   readonly targetSpeed: number;
   /** Whether the rider's power reading is live. Without one the strip's values are dashes. */
   readonly live: boolean;
+  /** The quiet mark showing now (#3446), or `undefined`. @see groupRideMarkShowing */
+  readonly mark?: CueCorrectionKind | undefined;
 }
 
 /** The gap to the wheel ahead: tenths of a metre, or whole feet. */
@@ -160,6 +191,7 @@ export function groupRideReadings(
         : undefined;
   const speed = formatSpeed(metresPerSecond(Math.max(0, hud.groupSpeed)), units, 0);
   const target = formatSpeed(metresPerSecond(Math.max(0, hud.targetSpeed)), units, 0);
+  const mark = hud.live ? hud.mark : undefined;
   return [
     {
       key: GROUP_RIDE_LINE_KEY,
@@ -175,7 +207,9 @@ export function groupRideReadings(
       value: hud.live ? speed.value : NO_READING,
       unit: speed.unit,
       stale: !hud.live,
-      detail: GROUP_RIDE_TEXT.target(target.value),
+      detail:
+        mark === undefined ? GROUP_RIDE_TEXT.target(target.value) : GROUP_RIDE_MARK_TEXT[mark],
+      ...(mark === undefined ? {} : { alert: true }),
     },
   ];
 }
@@ -216,6 +250,35 @@ export function groupRideCueShowing(
   return nowSeconds - cue.atSeconds < GROUP_RIDE_CUE_SHOWN_SECONDS
     ? GROUP_RIDE_CUE_TEXT[cue.kind]
     : undefined;
+}
+
+/** The quiet mark last kept: its correction and when, on the group's clock (#3446). */
+export interface GroupRideMarkShown {
+  readonly kind: CueCorrectionKind;
+  /** When it was kept, seconds of the group's clock. */
+  readonly atSeconds: number;
+}
+
+/** The mark to keep after a window's answer: the one just kept, or `previous` where there was none. */
+export function groupRideMarkSelected(
+  previous: GroupRideMarkShown | undefined,
+  selected: CueCorrectionKind | null,
+  atSeconds: number,
+): GroupRideMarkShown | undefined {
+  return selected === null ? previous : { kind: selected, atSeconds };
+}
+
+/**
+ * The mark on the strip at `nowSeconds` of the group's clock: the last one's
+ * kind for {@link GROUP_RIDE_MARK_SHOWN_SECONDS} from when it was kept, and
+ * `undefined` before any and after that.
+ */
+export function groupRideMarkShowing(
+  mark: GroupRideMarkShown | undefined,
+  nowSeconds: number,
+): CueCorrectionKind | undefined {
+  if (mark === undefined) return undefined;
+  return nowSeconds - mark.atSeconds < GROUP_RIDE_MARK_SHOWN_SECONDS ? mark.kind : undefined;
 }
 
 /**

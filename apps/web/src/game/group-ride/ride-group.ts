@@ -30,6 +30,10 @@
  *   the group's clock. The HUD's cue line and the announcer read it
  *   (`hud/group-ride-hud.ts`); {@link groupRideStrip} is the HUD's role strip.
  *   **With no power reading the selector says nothing** (ADR 0101 D-6.11).
+ * - **{@link GroupRideSession.mark}**, the quiet mark (#3446, D-5.6): a
+ *   correction the selector kept as a mark in place of a third cue in a row,
+ *   with its instant. The strip draws it for its shown time; it is never a
+ *   cue, so the cue line, the announcer and a sound never see it.
  *
  * ## The rider has stopped
  *
@@ -156,8 +160,11 @@ import type { LapRaceDrawing } from '../lap-race/ride-race';
 import { botSkinFor, seededRiderBody } from '../rider-body';
 import {
   groupRideCueSelected,
+  groupRideMarkSelected,
+  groupRideMarkShowing,
   type GroupRideCueShown,
   type GroupRideHud,
+  type GroupRideMarkShown,
 } from '../hud/group-ride-hud';
 import type { RaceBotInput } from '../scene';
 import { SIMULATION_STEP_SECONDS } from '../simulation';
@@ -263,6 +270,8 @@ export interface GroupRideSession {
   readonly cues: CueState;
   /** The last cue selected, `undefined` before the ride's first. @see GroupRideCueShown */
   readonly cue: GroupRideCueShown | undefined;
+  /** The last quiet mark kept (#3446), `undefined` before the ride's first. @see GroupRideMarkShown */
+  readonly mark: GroupRideMarkShown | undefined;
   /** Where the pack layout draws each bot. */
   readonly pack: PackLayout;
   /**
@@ -442,6 +451,7 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     steeredBefore: LINE_LATERAL,
     cues: startCues(0),
     cue: undefined,
+    mark: undefined,
     log: [{ at: 0, phase, role, groupSpeed: groupSpeedMps }],
     logCut: false,
     startedAt: undefined,
@@ -568,7 +578,7 @@ export function stepGroupRideSession(
   if (ticks === 0) return session;
   const from = session.rider;
   const to = step.rider;
-  let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue } = session;
+  let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue, mark } = session;
   let { riderSteer, steeredBefore, pullOffAsked } = session;
   let log = session.log;
   const powerWatts = cueWatts(step.powerWatts);
@@ -605,6 +615,7 @@ export function stepGroupRideSession(
     });
     cues = chosen.state;
     cue = groupRideCueSelected(cue, chosen.cue, ridden.line.atMs / 1_000);
+    mark = groupRideMarkSelected(mark, chosen.mark, ridden.line.atMs / 1_000);
     const phaseNow = ridden.rotation.state.phase;
     const roleNow = ridden.rotation.roles[GROUP_RIDE_RIDER_ID] ?? role;
     if (phaseNow !== phase || roleNow !== role) {
@@ -648,6 +659,7 @@ export function stepGroupRideSession(
     role,
     cues,
     cue,
+    mark,
     pack,
     riderSteer,
     steeredBefore,
@@ -662,7 +674,8 @@ export function stepGroupRideSession(
  * The group as the HUD's role strip reads it (#3305, `hud/group-ride-hud.ts`):
  * the rider's place in the line, the gap to the wheel ahead, the pull's
  * seconds left **only while the rider is on the front**, the group's speed
- * now and the average chosen. `live` is whether the rider's power reading is.
+ * now and the average chosen; and the quiet mark while it is shown (#3446).
+ * `live` is whether the rider's power reading is.
  *
  * A rider aside, drifting back or latching on, is out of the line's order
  * until they are on the last wheel: their place is the back, where they are
@@ -687,6 +700,7 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     groupSpeed: session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
+    mark: groupRideMarkShowing(session.mark, atMs / 1_000),
   };
 }
 
