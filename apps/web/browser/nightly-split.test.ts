@@ -1331,10 +1331,13 @@ describe('the required check is one job over every shard — #1285', () => {
     // is a red case, and so is a new row that leaves a stop too close. When a
     // row turns this red the answer is that section's "what is next", not a
     // smaller number here.
+    // `ios` (#1756) has the table of its own, §"The iOS shard — #1756": it
+    // ran on three commits of its own, not on the rows of the shared table.
     const measured = measuredShards();
+    const measuredIos = measuredShards('ios-measurements');
     for (const [id, job] of shards) {
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
-      const slowest = Math.max(...measured(id));
+      const slowest = Math.max(...(id === 'ios' ? measuredIos(id) : measured(id)));
       // A figure under a minute is a typo, not a shard that installs.
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
