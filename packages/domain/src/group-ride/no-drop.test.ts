@@ -115,6 +115,7 @@ describe('where the rider stands', () => {
       behindM: step.state.behindM,
       shortGapM: step.state.shortGapM,
       longGapM: step.state.longGapM,
+      restarting: false,
       insideSinceMs: null,
       overTheTop: false,
     });
@@ -549,6 +550,49 @@ describe('the rider’s pace, remembered from the first wait (the owner’s ruli
     const stopped = next(released, 1_000, 0.65, 0, { riderStopped: true }).state;
     expect(stopped.paceShare).toBe(0.75);
     expect(stopped.hold).toBe('waiting');
+  });
+
+  it('is not seeded by a standing start: the wait a stop began seeds nothing while the rider sets off from rest (#3405)', () => {
+    // Stopped 6 m off b3's wheel, at rest: the line waits, and knows the rider stopped in it.
+    const stopped = next(START, 0, 6, 0, { riderStopped: true }).state;
+    expect(stopped).toMatchObject({ hold: 'waiting', standing: 'gapped', restarting: true });
+    // Riding again, at a crawl and still off the wheel: a wait with the rider behind, and no pace.
+    const setting = next(stopped, 1_000, 6, 0.5).state;
+    expect(setting).toMatchObject({ hold: 'waiting', standing: 'gapped', restarting: true });
+    expect(setting.paceShare).toBeNull();
+    // Back on the wheel and riding: the hold ends, and the line rides the plan's speed.
+    const back = next(setting, 2_000, 0.65, 3).state;
+    expect(back).toMatchObject({ hold: null, restarting: false, paceShare: null });
+    expect(back.easedSpeedMps).toBeNull();
+  });
+
+  it('is not moved by a standing start either: a remembered pace stays while the rider sets off from a stop', () => {
+    const stopped = next(released, 1_000, 6, 0, { riderStopped: true }).state;
+    expect(stopped).toMatchObject({ hold: 'waiting', restarting: true, paceShare: 0.75 });
+    // Off the wheel at 1 of the plan's 8 m/s: a rider who was riding would move the pace toward it.
+    expect(next(stopped, 2_000, 6, 1).state.paceShare).toBe(0.75);
+    // A rider who comes off the wheel without stopping first still moves it.
+    expect(next(released, 2_000, 6, 1).state.paceShare).toBeCloseTo(0.75 + (0.125 - 0.75) / 20, 12);
+  });
+
+  it('seeds the pace from a later wait the rider was riding through, once the stop’s hold has ended', () => {
+    const stopped = next(START, 0, 6, 0, { riderStopped: true }).state;
+    const back = next(stopped, 1_000, 0.65, 3).state;
+    expect(back).toMatchObject({ hold: null, restarting: false });
+    // Off the back 40 m at 6 m/s: a wait begun by riding, which is a pace.
+    const dropped = next(back, 2_000, 40, 6).state;
+    expect(dropped).toMatchObject({ hold: 'waiting', restarting: false, paceShare: 0.75 });
+  });
+
+  it('keeps the stop through a regroup over the top: the hold it began is the same hold', () => {
+    const stopped: NoDropState = {
+      ...START,
+      hold: 'regrouping',
+      restarting: true,
+      insideSinceMs: 0,
+    };
+    const step = next(stopped, 1_000, 12, 2).state;
+    expect(step).toMatchObject({ hold: 'regrouping', restarting: true, paceShare: null });
   });
 
   it('never slows the line for a rider who is off the front', () => {

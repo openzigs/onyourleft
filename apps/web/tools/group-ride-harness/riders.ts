@@ -14,6 +14,7 @@
  * | `absent` | as `steady`, but stops pedalling for {@link ABSENT_FROM_SECONDS}–{@link ABSENT_TO_SECONDS} |
  * | `never-presses` | as `steady`, but never presses pull off: at the pull's end they fade on the front by {@link FADE_KMH} |
  * | `fixed-power` | {@link FIXED_WATTS} whatever the group does: the owner's note (3) on #3309 |
+ * | `climb-stop` | as `absent`, but the stop is {@link CLIMB_STOP_FROM_SECONDS}–{@link CLIMB_STOP_TO_SECONDS}, on the rolling course's first climb (#3405) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -26,7 +27,8 @@
  * theirs to show.
  *
  * The six of the issue are the first six; `fixed-power` is the seventh, for
- * the owner's note, and has no pass mark (`marks.ts`).
+ * the owner's note, and has no pass mark (`marks.ts`); `climb-stop` is the
+ * eighth, for #3405.
  */
 
 import {
@@ -53,6 +55,7 @@ export const SCRIPTED_RIDERS = [
   'absent',
   'never-presses',
   'fixed-power',
+  'climb-stop',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -82,18 +85,30 @@ export const WEAK_SHARE = 0.6;
 /**
  * When the `absent` rider stops pedalling, seconds into the ride: about
  * 500 m in, on the level kilometre every course starts with, so the stop
- * scores the wait and not the road.
+ * scores the wait and not the road. A stop on a climb is
+ * {@link CLIMB_STOP_FROM_SECONDS}'s.
  *
- * ⚠️ A stop on a climb is the case to ride next: one at 180 s, on the rolling
- * course's first climb, left the group at a crawl for most of half an hour
- * after the rider started again (#3405), and one just before a crest let the
- * waiting bots roll on down the descent (#3406). Each issue moves this stop,
- * or adds a rider, once it is fixed; until then it would slow the gate or fail it.
+ * ⚠️ A stop just before a crest is the case to ride next: it let the waiting
+ * bots roll on down the descent (#3406). That issue adds its rider once it is
+ * fixed; until then it would fail the gate.
  */
 export const ABSENT_FROM_SECONDS = 60;
 
 /** When the `absent` rider starts again: **three minutes** later. */
 export const ABSENT_TO_SECONDS = 240;
+
+/**
+ * When the `climb-stop` rider stops pedalling, seconds into the ride:
+ * **180**, on the rolling course's first climb, about 1 450 m in (#3405). On
+ * the flat course it is level road, and on the hilly one the foot of its
+ * climb. Before #3405 the group set off again from that stop at a crawl and
+ * stayed at one for most of half an hour: the pace it remembered was seeded
+ * from the rider's standing start.
+ */
+export const CLIMB_STOP_FROM_SECONDS = 180;
+
+/** When the `climb-stop` rider starts again: **three minutes** later, as the `absent` rider does. */
+export const CLIMB_STOP_TO_SECONDS = 360;
 
 /** How far under the group's speed the `never-presses` rider fades once their pull's time is up, km/h. */
 export const FADE_KMH = 3;
@@ -255,6 +270,10 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       };
     case 'absent':
       return seconds >= ABSENT_FROM_SECONDS && seconds < ABSENT_TO_SECONDS
+        ? { wanted: 0, brakes: false, stopped: true, press: false }
+        : { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
+    case 'climb-stop':
+      return seconds >= CLIMB_STOP_FROM_SECONDS && seconds < CLIMB_STOP_TO_SECONDS
         ? { wanted: 0, brakes: false, stopped: true, press: false }
         : { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
     case 'never-presses':
