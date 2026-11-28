@@ -93,8 +93,9 @@ an FTMS Reset", is reading an old file. On the owner's trainer an acknowledged `
 (2026-09-21) — while also revoking control. The owner **accepted end-of-ride retention** on the
 condition, measured and met, that the app can take control again. So `TrainerControl.letGo()` in
 `packages/sensors/protocol` sends a **Stop** and keeps control, and every release goes through
-`ride/controller.ts` §`releaseTrainer` — *End ERG*, the end of a workout, stopping a ride, and a game
-ride ending by button or by navigating away. What survives from #442 is structural: one release; it
+`ride/controller.ts` §`releaseTrainer` — *End ERG*, the end of a workout, stopping a ride, a game
+ride ending by button or by navigating away, and (#3404) a game-ride frame that throws with no
+optional mode left to end (`game/ride-fault.ts`; `ride-loop-fault.test.tsx`). What survives from #442 is structural: one release; it
 is **not reported as a loss** (no "Control lost", and a workout ends rather than pausing); nothing
 takes control back after one; and a refused Stop is reported as **Not released**.
 ⚠️ **Since [#2348](https://github.com/openzigs/onyourleft/issues/2348) the end of a workout writes the
@@ -130,6 +131,28 @@ prompt rode the flat race to a 16 s quiet run and to a 73 s one). Compare
 timings only between runs on one machine, and score the bots on the instance PC: a machine that
 answers a seven-bot call past the race's 8 s limit (the development Mac took 10.6 s on 2026-11-18)
 rides the seeded race and fails on late answers.
+
+⚠️ **Before any change to the AI group ride's rules, run the group-ride harness**
+([#3309](https://github.com/openzigs/onyourleft/issues/3309)), and again before the owner's tablet
+ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
+`-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
+rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
+group physics, and `src/game/group-ride/ride-group.ts`. It rides seven scripted riders (`steady`,
+`surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
+`fixed-power` at 120 W) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
+the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
+(`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
+scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
+way, and at the game's tick a marked ride ran past a case's 5 s under the nightly coverage run. It prints a score table, numbers only (cohesion, rotations, cues a minute,
+corrections, time beyond the draft reach, the average made, and the four of the owner's note on the
+issue: the slip after a rejoin, cohesion at a crawl, `past-front` a minute, the group's speed swing),
+then each pass mark with its reason beside it, writes the scores, numbers and seeds only, under
+`tools/group-ride-harness/results/` (ignored by git), and **exits 1 below a pass mark**. It needs no
+model and no network, so **two runs write the same bytes**, and unlike the model harness **its marks
+are a CI gate**: `marks.flat.test.ts`, `marks.hilly.test.ts` and `marks.rolling.test.ts` ride every
+marked rider in `pnpm run test`. The marks and their reasons are in `tools/group-ride-harness/marks.ts`; a change that
+moves a mark on purpose moves it there, in the same pull request, with the reason. A stop on a climb
+is not ridden yet: #3405 and #3406 are what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
 
@@ -696,6 +719,46 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `model-bytes-testing.ts` beside it is the INDEPENDENT
                         glTF and PNG reader the gate reproduces that table with
                         — the same argument `identity-verifier.test.ts` makes
+    src/game/stylised-shapes.ts
+                        the stylised world's shapes by setting (#3287) —
+                        `buildingSettingOf`, the urban class read as rural,
+                        suburban or commercial; `stylisedFoldOf`, which of its
+                        mesh's shapes an item is; and `writeStylisedTint`, its
+                        seeded tint. The shapes are Kenney files:
+                        `scenery-models.ts` §`STYLISED_FOLD_MODELS` names the
+                        City Kit (Suburban) houses, City Kit (Commercial)
+                        buildings and Nature Kit trees and stones drawn BESIDE
+                        each mesh's own model. ⚠️ **A shape is
+                        no longer a mesh, and a reviewer who remembers "a
+                        variant is a draw call" is reading the old file**: a
+                        mesh that holds several shapes is a three
+                        `BatchedMesh` (`three-renderer.ts` §`ScatterBelt`),
+                        drawn in ONE call through `WEBGL_multi_draw`, each
+                        instance as the one shape it names. So the mesh count,
+                        `MAXIMUM_SCENERY_VARIANTS` and every draw-call ceiling
+                        are what they were, and an item submits its own
+                        shape's triangles and no other's
+                        (`STYLISED_SHAPE_TRIANGLES`: 2 006 at most for a
+                        building). ⚠️ **Only where the driver has
+                        `WEBGL_multi_draw`**: without it three draws a
+                        `BatchedMesh` one call an instance, so the view builds
+                        a belt that draws each mesh's own model alone, as
+                        before #3287. ⚠️ **A multi-draw is not one of the
+                        context's four draw entry points**: every counter in
+                        `browser/` counts it through
+                        `browser/realistic/draws.ts` §`watchMultiDraws`, and
+                        `game-harness.ts` §`countingTextures` leaves a
+                        batch's instance tables out of #366's count of
+                        pictures. ⚠️ **No shape is built in code**
+                        (they were, until the owner placed the archives on
+                        2026-11-26). ⚠️ **The two City Kits declare one atlas
+                        name for two images**: `sceneryAtlasOf` answers a
+                        commercial building with its own kit's, and a folded
+                        building is turned half a turn to face the road
+                        (`loadSceneryModels`). The setting is written on
+                        a mapped town's lot by `settlements.ts` §`lotsAt`
+                        (`ScatterItem.lotSetting`); a ride with no urban class has
+                        none, and draws the three Kenney buildings as before
     src/game/models/    the committed .glb files — Kenney CC0, upstream bytes,
                         one ASSETS.toml row each (ADR 0022 D-5). ⚠️ **"Kenney
                         CC0, upstream bytes" describes the STYLISED world only
@@ -887,7 +950,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         measured it does NOT remove the grade — nor did the
                         Reset PR #442 tried** (#372, §4h). ⚠️ It sends the **grade and nothing
                         else** — the rider's wind is out of scope and their drag
-                        area would double-count against the game's own physics
+                        area would double-count against the game's own physics.
+                        Past a point-to-point route's end (#3345) it eases the
+                        grade to 0 % over about 100 m, at 1 % a second at most
+                        and only ever toward flat; not on a loop or an
+                        open-world view (`gradient.test.ts`,
+                        `trainer-wiring.test.tsx` §"#3345")
     src/game/trainer-port.ts
                         what the game may ask of a trainer, and the five things
                         it is told when it may not (#362). ⚠️ A `*-port.ts` on
@@ -1022,6 +1090,138 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `lap-race/bot-weave.test.ts` is the gate, read at
                         60 fps through `lapRaceDrawing` and the scene's
                         markers
+    src/game/group-ride/choice.ts, ride-group.ts
+                        the AI group ride inside a game ride (#3303, epic
+                        #3296, ADR 0101): `GameView` holds one per ride,
+                        asked for by the chooser (`StageChooser.tsx`
+                        §`GroupRideControl`, *Ride with a group* in *Your
+                        ride* beside the pacer: an average speed in the
+                        rider's units and 3 to 7 bots, kept on the device by
+                        `choice.ts`; one mode a ride, so it and the pacer,
+                        the race and the round switch each other off). Not
+                        offered on a circuit, a level or the open world, and
+                        **unavailable, with the reason as the switch's
+                        description**, while a workout holds the trainer,
+                        or the draft is switched off; another mode switched
+                        on then leaves the device's setting alone. On a
+                        loop it rides lap after lap (#3369: the plan read at
+                        the odometer mod the lap, its time counting laps).
+                        It ends at a finish: past it, *Keep riding* rides
+                        alone. A
+                        target the plan refuses
+                        on the chosen route blocks *Ride* with the most (or
+                        least) the group can average there. Solo only, never
+                        beside a race or a round. Started at the press (the
+                        bots formed up ahead of the rider, the rider on the
+                        last wheel, ONE seed kept with the ride), then
+                        stepped one tick a simulation step that ran through
+                        domain `stepGroupRide` on physics'
+                        `groupRidePhysics`, AFTER the grade is sampled. Out
+                        of each tick: the rider's draft, handed to
+                        `GameSimulation.draftWith` as a race's is (and the
+                        simulation keeps the in-draft state, so the Draft
+                        field and the saved ride's "drafted" are the solo
+                        draft's own); `groupSpeedMps`, which is the paced
+                        speed while the line is paced to the rider; and the
+                        phase and the rider's role, for the log. **The
+                        rider has stopped** (`riderStopped`) while the
+                        recording under the ride is paused, the recorder's
+                        auto-pause included, or the power reading is not
+                        live. The bots are drawn through the lap race's
+                        pack layout **in single file** (#3304:
+                        `stepPackLayout`'s `singleFile`, a row to each
+                        member, a bike length and the wheel gap apart, in
+                        the middle lane) and the rider is never moved along
+                        the road. The member the rules have aside
+                        (`rotation.aside`) is drawn one lane to the LEFT
+                        (`GROUP_PULL_OFF_LANE`), beside the line and no row
+                        of it, and comes back across only once the line has
+                        drawn them a bike length of room; when that member
+                        is the rider it is the rider's own lane that moves,
+                        by `lanes.ts` §`stepSteer`, out through
+                        `steeredLateral`, and the lane follows the role, so
+                        a pull-off press (#3307) needs to reach the rules
+                        only. A drawing only: nothing reads it back
+                        (`line-drawing.test.ts`, every step of a scripted
+                        rotation from `line-testing.ts`; the browser case
+                        is `lap-race.browser.spec.ts` §"#3304"). ⚠️ **The
+                        camera stands back and up** on a group ride
+                        (#3371: `camera.ts` §`GROUP_RIDE_CAMERA`, 8.5 m
+                        back and 3.5 m up, eased by `GameView` over 1.5 s
+                        and back at the finish), applied by `groupRidePose`
+                        to the pose's x/z, so every cull that stands the
+                        eye behind x/z sees it; the solo camera is
+                        untouched. What
+                        the ride keeps goes through the port's
+                        `groupRideStepped` to the controller's
+                        `noteGroupRide` and is saved as
+                        `RideFacts.groupRide` (seed, average, size, rules'
+                        version, `startedAt` on the recording's clock, a
+                        log of phase and role changes); no fact is handed
+                        until a recording's elapsed time has been read.
+                        `group-ride-wiring.test.tsx` drives the real picker
+                        and reads the simulation's own draft factor, the
+                        frame's bots and what the recording is handed. ⚠️
+                        **A constant-power rider has no brake**: in the
+                        line's shelter the same watts are faster than the
+                        line, so a simulated rider drifts through the bots
+                        and off the front, then back
+    src/game/group-ride/rider-input.ts, hud/GroupRideControls.tsx
+                        what the rider can tell the group (#3307, ADR 0101
+                        D-3.7, D-6.5): **pull off**, a discrete press taken
+                        only while the rider's role is `on-front`, and **sit
+                        in**, a toggle. `GameView` hands the HUD a
+                        `GroupRideRiderInput` on a group ride
+                        (`HudPanelProps.groupRide`); the HUD draws *Pull off
+                        left* (72 px, `aria-disabled` off the front) and
+                        *Sit in* (the design toggle at the 48 px ride size)
+                        in the actions panel, inside the touch lock, held
+                        drawn while the rider is on the front
+                        (`controlsHeld`). Three inputs, one press: the lane
+                        key toward `GROUP_RIDE_PULL_OFF_SIDE` (**A**, left,
+                        one fixed side), the button, and a pad through
+                        `GamepadIntents` (`pullOffPadPorts`: a lane change
+                        left, and every button a lap race uses its item
+                        on). The press goes to `ride-group.ts`
+                        §`pressGroupPullOff`: ONE flag, handed to the
+                        rotation as `riderSignal` on the next step, so a
+                        held key or a mashed button is one pull-off; it
+                        also moves the rider's DRAWN lane a lane left
+                        through `lanes.ts` (`SceneInput.steeredLateral`),
+                        back to the line's once they are neither on the
+                        front nor drifting back. ⚠️ A press as the rider
+                        ARRIVES on the front, before the line is steady,
+                        is held by the rotation and ends the pull as soon
+                        as it is. Sit-in is `setGroupSitIn`, handed as
+                        `riderSittingIn` on every step. Neither choice
+                        outlives the ride, and **what was pressed is kept
+                        with it**: each press taken and each sit-in choice,
+                        with its ride time, in `GroupRideFact.presses`
+                        (`pull-off`, `sit-in`, `sit-out`; absent when
+                        nothing was pressed; a mashed button is one entry),
+                        because the line replays from them as well as the
+                        seed, and `GROUP_RIDE_CODE_VERSION` is **2** from
+                        here. Neither reaches the simulation, the gradient
+                        session or the trainer's port.
+                        `group-ride-wiring.test.tsx` §"#3307" ends a pull by
+                        each input through the real `GameView`, with a rider
+                        who holds a wheel. ⚠️ A group ride now mounts
+                        `GamepadIntents`, which asks for ONE animation
+                        frame at mount: a test that hands out frames one
+                        callback at a time loses a ride frame to it
+    src/game/group-ride/group-ride-cannot-reach-trainer.test.tsx
+                        ADR 0101 D-6.6, the owner's ruling 4: **its first
+                        case** (#3303). In simulation mode a ride with the
+                        group sends the trainer, write for write and the
+                        release included, what the same ride sends without
+                        the group at the same draft factors (kept from the
+                        first ride and handed to the second by a wrapped
+                        `GameSimulation`). **The presses** (#3307): a ride
+                        that presses pull off before every frame, ends a
+                        pull by a press, toggles sit-in and eases off the
+                        back is held, write for write, to the same power on
+                        the same frames at the same factors with no group.
+                        #3308 completes it (ERG, the worst case)
     src/game/lap-race/room-race.ts
                         a lap race in a ROOM (#1911, ADR 0060 D-5.4): from
                         the room's first frame of a room whose welcome says
@@ -1596,6 +1796,36 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         on a ride running a race (#1906);
                         `browser/lap-race-hud.browser.spec.ts` holds the
                         layout on the HUD harness's stage, not in a real ride
+    src/game/hud/group-ride-hud.ts, src/game/hud/GroupRideCue.tsx
+                        an AI group ride on the HUD (#3305, ADR 0101 D-5).
+                        **The role strip** is two fields in a lap race's two
+                        places and under its class (a ride runs one mode):
+                        *In line* (place of how many; under it the pull's
+                        countdown ONLY while the rider is on the front, else
+                        the gap to the wheel ahead) and *Group* (the group's
+                        speed now; under it the average chosen). With no
+                        power reading both values are a dash, never a zero.
+                        **The cue line** is one sentence per kind of domain
+                        `CUE_KINDS` (`GROUP_RIDE_CUE_TEXT`, a record, so a
+                        kind without one is a type error; ⚠️ every sentence
+                        is the owner's to approve), a labelled notice drawn
+                        as the AI pacer's line, on the HUD for 8 s of the
+                        group's clock. `ride-group.ts` steps domain
+                        `stepCues` on each tick's rotation and the view it
+                        read (`GroupRideTick.line`) with the rider's power
+                        (no reading, no cue) and keeps the last cue;
+                        `groupRideStrip` builds the strip. The sentence is
+                        offered to `announce.ts` ONCE, as `group-ride-cue`
+                        (rank 5d′: below every safety and workout sentence,
+                        above a lap and every reading; follows the
+                        announcement setting): behind a higher sentence it
+                        is dropped, never queued, and stays on the line.
+                        The countdown is never offered.
+                        `group-ride-hud.test.tsx` rides a scripted rotation
+                        (domain `./group-ride-line-testing`) through the
+                        real selector onto the real HUD and screens every
+                        sentence; `browser/lap-race-hud.browser.spec.ts`
+                        §"#3305" holds the layout (`?group=ride`)
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above
@@ -2365,8 +2595,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         Drawn at the near level only, as a model is
                         (`FootprintPlan.kit`; its extrusion is its far level
                         and the same height); never where a house model fits
-                        (the brick shop stays), on a part, or under a pitched
-                        roof. A city centre's own lots (#1637) ARE wrapped,
+                        (the brick shop stays), on a part, under a pitched
+                        roof, or round a courtyard (#3350: the wrap roofs
+                        its outer ring alone, and the extrusion keeps the
+                        courtyard open). A city centre's own lots (#1637) ARE wrapped,
                         as a mapped shop is. One more draw call for
                         every wrap in view, counted INSIDE
                         `MAPPED_BUILDING_DRAW_CALLS` as the models' is;
@@ -2428,6 +2660,34 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         and wreathe village doors in the belt; a MAPPED door's
                         wreath is the facade's `WREATH_GLSL` (`oylWreath`, 0
                         calls), its gate control the `facade-wreath` lever
+    src/game/roadside-safety.ts
+                        the open road's own safety furniture (#3284), placed by
+                        rule because no map carries it: a steel W-beam guard
+                        rail where the landform falls more than 3 m within
+                        24 m of the edge (`terrainHeightAt`), on the outside of
+                        a bend under 60 m radius over a 1 m fall, and 20 m along
+                        each approach to a stream bridge from its parapet's end
+                        (`waterways.ts` §`bridgeSpans`); a marker post every
+                        50 m each side (25 m on a bend under 200 m) where no
+                        rail runs. Neither across a side road's mouth or a
+                        driveway (the frame's side roads, on their own side of
+                        the centreline only), a field gate, a footway, on
+                        mapped built-up land or along a kerbed pavement
+                        (`SceneFrame.streets`). Sampled on the ODOMETER's 2 m
+                        grid, never the sliding corridor rows, so a run's ends
+                        stay put. ⚠️ **The rail's top is read off the road's own
+                        edge vertices** (`RoadCorridor.vertices`), 0.75 m over
+                        them at every row. ⚠️ **Realistic world only, and no
+                        mesh of its own**: the rail is `SceneFrame.guardRails`,
+                        instances of `BridgeBelt`'s overpass box (≤
+                        `REALISTIC_GUARD_RAIL_BOXES`, its triangle row in the
+                        worst-frame sum); the posts are
+                        `SceneFrame.markerPosts`, `post` scenery items the
+                        renderer hands its belts after the scatter
+                        (`withMarkerPosts`), kept out of `SceneFrame.scatter`
+                        whose arrangement is pinned. The stylised world's
+                        scenery-free frame is held to exactly 11 calls, so it
+                        draws neither
     src/game/footways.ts
                         footways from the corridor's map data (#1551) —
                         `pavementSides`, the side of the drawn road's NORMAL a
