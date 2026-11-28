@@ -6,6 +6,7 @@
  * case; the fixture courses are ridden by `marks.*.test.ts`.
  */
 
+import { GROUP_RIDE_CODE_VERSION } from '@onyourleft/domain';
 import { courseOf } from '@onyourleft/domain/group-ride-testing';
 import { describe, expect, it } from 'vitest';
 
@@ -83,7 +84,10 @@ describe('the group-ride harness', () => {
         (mark) => PASS_MARKS.find((each) => each.mark === mark)?.reason,
       ),
     );
-    expect([...files.keys()]).toEqual(['out/group-ride-v2-seed-3309.json']);
+    // Named for the rules it was ridden under, which a change to them raises (#3420).
+    expect([...files.keys()]).toEqual([
+      `out/group-ride-v${String(GROUP_RIDE_CODE_VERSION)}-seed-3309.json`,
+    ]);
   });
 
   it('exits 1 below a pass mark, and says which and why', async () => {
