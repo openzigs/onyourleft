@@ -17,7 +17,7 @@
  * | `next-up` | the rider's role becomes `second-wheel` |
  * | `your-pull` | the rider's role becomes `on-front` |
  * | `pull-off` | the rotation asks for it (`pull-off-due`, and its one `pull-off-repeat`) |
- * | `ease` | the rider's role becomes `drifting-back` |
+ * | `ease` | the rider's role becomes `drifting-back`; and once more {@link CUE_EASE_REPEAT_MS} later if they are still drifting back and not yet level with the last wheel (#3442) |
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching` to a wheel |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
@@ -150,6 +150,14 @@ export type Cue =
 /** The events the line's safety needs: said even during a hard effort. */
 export const CUE_TIME_CRITICAL: readonly CueEventKind[] = ['pull-off', 'last-wheel'];
 
+/**
+ * A rider still drifting back this long after `ease`, and not yet level with
+ * the last wheel, hears it once more, ms: **10 s**, the pull-off's own grace
+ * (`ROTATION_RIDER_GRACE_MS`). An event, so no correction limit holds it; at
+ * `ROTATION_RIDER_DRIFT_MOST_MS` the rotation seats them anyway (#3442).
+ */
+export const CUE_EASE_REPEAT_MS = 10_000;
+
 /** One bike length, odometer metres: drifting back this close to level with the last wheel, `last-wheel`. **1.8**. */
 export const CUE_LAST_WHEEL_METRES = 1.8;
 
@@ -232,6 +240,8 @@ export interface CueState {
   readonly climbing: boolean;
   /** Whether `last-wheel` has been said in this drift back. */
   readonly lastWheelSaid: boolean;
+  /** When `ease` is said once more in this drift back, or `null` once it has been, or outside one. */
+  readonly easeRepeatAtMs: number | null;
   /** The rider's power on the front this pull: a sum and a count of windows. */
   readonly pullWatts: { readonly sum: number; readonly windows: number };
   /** Whether a `shorter-pull` waits for the rider to be back on a wheel. */
@@ -283,6 +293,7 @@ export function startCues(atMs: number): CueState {
     marks: noMarks,
     climbing: false,
     lastWheelSaid: false,
+    easeRepeatAtMs: null,
     pullWatts: { sum: 0, windows: 0 },
     shorterPullDue: false,
   };
@@ -346,7 +357,13 @@ function eventsNow(
     'next-up': role === 'second-wheel' && was !== 'second-wheel',
     'your-pull': role === 'on-front' && was !== 'on-front',
     'pull-off': rotation.requests.length > 0,
-    ease: role === 'drifting-back' && was !== 'drifting-back',
+    ease:
+      role === 'drifting-back' &&
+      (was !== 'drifting-back' ||
+        (state.easeRepeatAtMs !== null &&
+          line.atMs >= state.easeRepeatAtMs &&
+          !state.lastWheelSaid &&
+          levelM > CUE_LAST_WHEEL_METRES)),
     'last-wheel':
       role === 'drifting-back' && !state.lastWheelSaid && levelM <= CUE_LAST_WHEEL_METRES,
     'back-in-line': was === 'latching' && onWheel(role),
@@ -481,6 +498,16 @@ export function stepCues(state: CueState, view: CueView): CueStep {
       role === 'drifting-back'
         ? state.lastWheelSaid || (view.powerWatts !== null && detected.includes('last-wheel'))
         : false,
+    // The one repeat of `ease`: set as a drift back begins, spent once it is
+    // detected, and dropped outside a drift back.
+    easeRepeatAtMs:
+      role !== 'drifting-back'
+        ? null
+        : state.role !== 'drifting-back'
+          ? view.line.atMs + CUE_EASE_REPEAT_MS
+          : detected.includes('ease')
+            ? null
+            : state.easeRepeatAtMs,
     pullWatts,
     shorterPullDue,
     outSinceMs,

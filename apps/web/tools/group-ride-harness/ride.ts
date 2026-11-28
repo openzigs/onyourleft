@@ -187,6 +187,7 @@ export function rideScripted(asked: RideAsked): RideRecord {
   const cues: { kind: CueKind; seconds: number }[] = [];
   let presses = 0;
   let pressing = false;
+  let frontWatts: number | null = null;
   let groupFinishSeconds: number | null = null;
   let riderFinishSeconds: number | null = null;
   let finishBehindM: number | null = null;
@@ -197,12 +198,13 @@ export function rideScripted(asked: RideAsked): RideRecord {
   for (let step = 0; step < mostTicks; step += 1) {
     const seconds = step * HARNESS_TICK_SECONDS;
     const grade: number = gradeAt(profile, Math.min(rider.distanceM, total));
-    const action = riderAction(asked.rider, { seconds, group, rider, grade, own });
+    const action = riderAction(asked.rider, { seconds, group, rider, grade, own, frontWatts });
     // A press is taken only on the front, and a held one is one press, as `pressGroupPullOff` has it.
     const press = action.press && group.role === 'on-front';
     if (press && !pressing) presses += 1;
     pressing = press;
     const watts = Math.min(RIDER_MOST_WATTS, Math.max(0, action.wanted));
+    if (group.role === 'on-front') frontWatts = watts;
     const tick = stepGroupRide(
       group.state,
       {

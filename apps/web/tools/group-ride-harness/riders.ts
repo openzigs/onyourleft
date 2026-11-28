@@ -14,6 +14,7 @@
  * | `absent` | as `steady`, but stops pedalling for {@link ABSENT_FROM_SECONDS}–{@link ABSENT_TO_SECONDS} |
  * | `never-presses` | as `steady`, but never presses pull off: at the pull's end they fade on the front by {@link FADE_KMH} |
  * | `fixed-power` | {@link FIXED_WATTS} whatever the group does: the owner's note (3) on #3309 |
+ * | `keeps-power` | as `steady`, but once aside after a pull keeps pedalling what they rode on the front, and does not ease (#3442) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -26,7 +27,9 @@
  * theirs to show.
  *
  * The six of the issue are the first six; `fixed-power` is the seventh, for
- * the owner's note, and has no pass mark (`marks.ts`).
+ * the owner's note, and has no pass mark (`marks.ts`). `keeps-power` is the
+ * Phase 1 review's: what a first-time rider is likely to do after pressing
+ * pull off. Once they take a seat they hold the wheel again, as `steady` does.
  */
 
 import {
@@ -53,6 +56,7 @@ export const SCRIPTED_RIDERS = [
   'absent',
   'never-presses',
   'fixed-power',
+  'keeps-power',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -129,6 +133,8 @@ export interface RiderMoment {
   readonly grade: number;
   /** The physics at the rider's own mass. */
   readonly own: GroupRidePhysics;
+  /** What the rider pedalled in their last tick on the front, watts; `null` before their first pull. */
+  readonly frontWatts: number | null;
 }
 
 /** What a scripted rider does in a tick. */
@@ -261,6 +267,14 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       return { ...riding, ...wheelHolder(moment, pullIsUp(group) ? -FADE_KMH : 0, 0) };
     case 'fixed-power':
       return { ...riding, brakes: false, wanted: FIXED_WATTS };
+    case 'keeps-power': {
+      // Aside after a pull, and not latching on: the power of the pull, no ease.
+      const aside = !group.state.rotation.order.includes(GROUP_RIDE_RIDER_ID);
+      if (aside && group.role !== 'latching' && moment.frontWatts !== null) {
+        return { ...riding, brakes: false, wanted: moment.frontWatts };
+      }
+      return { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
+    }
     default:
       return who satisfies never;
   }

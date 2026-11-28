@@ -389,6 +389,42 @@ describe('the member aside', () => {
     const { call } = tickAside('latching', 8);
     expect(call.powerWatts).toBe(0);
   });
+
+  it('latching with the rider seated last but up the road, rides onto the last bot and never after the rider (#3442)', () => {
+    const physics = standIn();
+    const state = start();
+    const b3 = state.bots.b3 as NonNullable<typeof state.bots.b3>;
+    const b1 = {
+      ...(state.bots.b1 as NonNullable<typeof state.bots.b1>),
+      distanceM: b3.distanceM - 2,
+    };
+    const tick = stepGroupRide(
+      {
+        ...state,
+        bots: { ...state.bots, b1 },
+        rotation: {
+          ...state.rotation,
+          phase: 'latching',
+          order: ['b2', 'b3', 'you'],
+          aside: 'b1',
+          nextWindowAtMs: 1_000,
+          roles: { b1: 'latching', b2: 'on-front', b3: 'second-wheel', you: 'last-wheel' },
+          demands: { b1: GROUP_MPS * 1.12, b2: GROUP_MPS, b3: GROUP_MPS },
+        },
+      },
+      // 40 m up the road from b3 at 11 m/s: off the front.
+      { elapsedSeconds: 0.5, rider: { distanceM: b3.distanceM + 40, speedMps: 11 } },
+      roadOn(physics),
+    );
+    // Two metres behind b3 at its speed, in b3's shelter: the wheel rule on b3.
+    const onB3 = botWheelWatts({
+      gapMetres: 2,
+      closingMetresPerSecond: 0,
+      holdWatts: physics.holdWatts(GROUP_MPS, 0, 0.6),
+      cpWatts: CP,
+    });
+    expect(tick.state.bots.b1?.powerWatts).toBeCloseTo(onB3, 9);
+  });
 });
 
 describe("the wheel's surplus in the feed-forward", () => {

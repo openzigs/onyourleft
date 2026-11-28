@@ -86,6 +86,9 @@ const COLUMNS: readonly (readonly [string, (score: RideScore) => number | boolea
   ['crawl-cohesion', (s) => s.crawlCohesion],
   ['speed-least-kmh', (s) => s.groupSpeedLeastKmh],
   ['speed-most-kmh', (s) => s.groupSpeedMostKmh],
+  ['longest-change-s', (s) => s.longestChangeSeconds],
+  ['ease-again', (s) => s.easeRepeats],
+  ['off-front-s', (s) => s.offFrontSeconds],
 ];
 
 const cell = (value: number | boolean | null): string =>

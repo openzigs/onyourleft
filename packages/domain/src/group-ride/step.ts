@@ -29,7 +29,7 @@
  * | the sweep (#3301) | the wheel rule on a place a wheel gap ahead of the rider, at the rider's speed |
  * | on a wheel | the wheel rule (below) on the member ahead of it in the line, **the rider's wheel where that is the rider** |
  * | aside, drifting back | what holds the speed the rotation asks of it, or that share under the front's own speed where the line is slower |
- * | aside, latching | the wheel rule on the last wheel |
+ * | aside, latching | the wheel rule on the last wheel: `rotation.ts` §`latchWheelOf`, never a rider up the road |
  *
  * The second row is ADR 0101 D-3.5 and D-3.8 on the road: a bot that has just
  * come to the front still has the old front rider's shelter for a few
@@ -131,6 +131,7 @@ import {
 import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan } from './plan';
 import type { RiderRole } from './roles';
 import {
+  latchWheelOf,
   ROTATION_EASE_SHARE,
   startRotation,
   stepRotation,
@@ -507,7 +508,8 @@ export function stepGroupRide(
       // speed where the line is slower than it is asked: behind a rider on
       // the front who cannot hold the group's speed it still drops back
       // (#3301), and the line is not left waiting for a change to finish.
-      const last = onWheel(order[order.length - 1] as string);
+      // The last wheel, the rider not counted where they are not on it (#3442).
+      const last = onWheel(latchWheelOf(order, riderId, members));
       const drift = Math.min(asked, at(order[0] as string).speedMps * (1 - ROTATION_EASE_SHARE));
       wanted = rotation.roles[id] === 'latching' ? last : Math.max(last, held(drift));
     }

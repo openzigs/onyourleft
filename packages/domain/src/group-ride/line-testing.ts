@@ -38,6 +38,11 @@ export interface ScriptedRider {
   readonly fade?: { readonly afterMs: number; readonly underMps: number };
   /** From when they sit in, ms of ride time; absent, never. */
   readonly sittingInFromMs?: number;
+  /**
+   * Aside after a pull, they ease by this share of the group's speed; absent,
+   * by the bots' `ROTATION_EASE_SHARE`. At 0 they keep their power (#3442).
+   */
+  readonly easeShare?: number;
 }
 
 /** A ride for {@link rideLine}. */
@@ -186,9 +191,10 @@ export function rideLine(script: LineScript): {
       // asked, eases and closes up by the same shares.
       const role = step.roles[aside];
       const was = distance.get(aside) as number;
+      const ease = script.rider?.easeShare ?? ROTATION_EASE_SHARE;
       const asked =
         step.demands[aside] ??
-        group * (role === 'latching' ? 1 + ROTATION_CATCH_UP_SHARE : 1 - ROTATION_EASE_SHARE);
+        group * (role === 'latching' ? 1 + ROTATION_CATCH_UP_SHARE : 1 - ease);
       // It cannot pass the last wheel: it closes up to it and no further.
       const at =
         role === 'latching' ? Math.min(ahead - SCRIPT_WHEEL_GAP_METRES, was + asked) : was + asked;

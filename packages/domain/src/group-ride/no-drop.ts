@@ -23,7 +23,7 @@
  * |---|---|
  * | `gapped` | more than {@link NO_DROP_GAPPED_METRES} behind it, inside the draft's reach |
  * | `off-the-back` | more than {@link NO_DROP_REACH_METRES} behind it |
- * | `off-the-front` | in the line, not on the front, and more than the wheel band ahead of every bot of it |
+ * | `off-the-front` | not on the front, in the line or aside after a pull, and more than the wheel band ahead of every bot of it |
  * | `with` | anything else, a rider on the front included |
  *
  * A rider at the back of the line, the usual place to lose a wheel, is
@@ -397,7 +397,9 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   let standing: RiderStanding = 'with';
   let behindM = 0;
   if (last !== undefined) {
-    if (seatNow > 0 && pastEvery(ahead)) {
+    // Aside after a pull counts too: a rider who never drifted back and rode
+    // away up the road is off the front, not still drifting (#3442).
+    if (seatNow !== 0 && pastEvery(ahead)) {
       standing = 'off-the-front';
     } else {
       const tail =

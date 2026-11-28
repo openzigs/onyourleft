@@ -18,6 +18,7 @@
  * | `forming` | `steady` | every gap is inside the wheel band, or {@link ROTATION_FORMING_MOST_MS} has passed |
  * | `steady` | `changing` | a bot's pull timer ends or it is tired; the rider presses pull off; the rider fades on the front |
  * | `changing` | `latching` | the old front rider is behind the last wheel |
+ * | `changing` | `steady` | the rider is aside and not behind the last wheel {@link ROTATION_RIDER_DRIFT_MOST_MS} after the change began: they take the last seat (#3442) |
  * | `latching` | `steady` | the old front rider's gap to the last wheel is inside the wheel band |
  * | `waiting`, `regrouping` | — | `no-drop.ts` (#3301) moves the line into and out of them; here they hold |
  *
@@ -49,6 +50,29 @@
  * whose speed is under the group's by {@link ROTATION_FADE_MARGIN_MPS} for
  * {@link ROTATION_FADE_DWELL_MS} is brought round anyway. Neither a press nor a
  * fade is held by a bend or a climb: nobody is kept on the front.
+ *
+ * ## A rider who does not drift back (#3442)
+ *
+ * Physics is single file (ADR 0101 D-3.3), so a rider who presses pull off
+ * and keeps the power they rode on the front is sheltered by whichever bot is
+ * just ahead of them, or is ahead of them all, and holds the line's speed
+ * beside it. Nothing here moves them (D-4.5). So a change does not wait for
+ * them: a rider aside who is not behind the last wheel
+ * {@link ROTATION_RIDER_DRIFT_MOST_MS} after the change began **takes the
+ * last seat** there and then, as `no-drop.ts` seats a rider who goes off the
+ * front, and the line is `steady` again with the bot that took over on the
+ * front.
+ *
+ * ## The last wheel, the rider not counted where they are not on it
+ *
+ * A member aside latches onto {@link latchWheelOf}: the order's last member,
+ * **but not a rider seated last who is more than the wheel band ahead of the
+ * bot in front of them**,
+ * one who went off the front (#3441) or took the last seat without drifting
+ * back. Then it is that bot, and the member latching takes the seat behind
+ * it, in front of the rider, so no bot rides a wheel up the road to them and
+ * the line goes on rotating among the bots. The rider takes their seat at
+ * the back once they are behind that bot, as a rider who drifts back does.
  *
  * A rider who sits in is never put on the front: the bot behind them pulls
  * through in their place. **A rider never has to signal anything to stay in
@@ -117,6 +141,13 @@ export const ROTATION_CATCH_UP_SHARE = 0.12;
  * their band is wider (ADR 0101 draft, #3326: up to 5 m is ordinary latching).
  */
 export const ROTATION_RIDER_WHEEL_BAND_METRES = 5;
+
+/**
+ * A rider aside who is not behind the last wheel this long after the change
+ * began takes the last seat, ms: **20 s**. A rider who eases as the bots do
+ * is past a line of eight in under ten (#3442).
+ */
+export const ROTATION_RIDER_DRIFT_MOST_MS = 20_000;
 
 /** The rider's pull's target, ms: **30 s**. */
 export const ROTATION_RIDER_PULL_MS = 30_000;
@@ -362,6 +393,26 @@ function closedUp(view: RotationView, order: readonly string[]): boolean {
   );
 }
 
+/**
+ * The wheel a member aside latches onto: the last of `order`, unless that is
+ * the rider and they are more than the wheel band ahead of the member in
+ * front of them, where it is that member. A rider who only overlaps it is
+ * still the last wheel. See the file comment; `step.ts` rides the same wheel.
+ */
+export function latchWheelOf(
+  order: readonly string[],
+  riderId: string | null,
+  members: Readonly<Record<string, MemberView>>,
+): string {
+  const last = order[order.length - 1] as string;
+  const before = order[order.length - 2];
+  if (last !== riderId || before === undefined) return last;
+  const riderM = (members[last] as MemberView).distanceM;
+  return riderM > (members[before] as MemberView).distanceM + ROTATION_WHEEL_BAND_METRES
+    ? before
+    : last;
+}
+
 /** `order` with a sitting-in rider moved off the front, behind the member who pulls through. */
 function seated(order: readonly string[], riderId: string | null, sittingIn: boolean): string[] {
   const seats = [...order];
@@ -538,20 +589,31 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
     }
     case 'changing': {
       const aside = state.aside as string;
-      const last = order[order.length - 1] as string;
-      return same(distanceOf(view, aside) < distanceOf(view, last) ? 'latching' : 'changing');
+      const wheel = latchWheelOf(order, riderId, view.members);
+      if (distanceOf(view, aside) < distanceOf(view, wheel)) return same('latching');
+      // A rider who has not drifted back takes the last seat: the change does not wait (#3442).
+      // The pull the change started is the new front's, from the window it began.
+      const began = (state.pull as RotationPull).fromMs;
+      if (aside === riderId && view.atMs - began >= ROTATION_RIDER_DRIFT_MOST_MS) {
+        return { ...same('steady'), order: [...order, aside], aside: null };
+      }
+      return same('changing');
     }
     case 'latching': {
       const aside = state.aside as string;
-      const last = order[order.length - 1] as string;
+      const wheel = latchWheelOf(order, riderId, view.members);
       const band =
-        aside === riderIdOf(state.line)
-          ? ROTATION_RIDER_WHEEL_BAND_METRES
-          : ROTATION_WHEEL_BAND_METRES;
-      if (distanceOf(view, last) - distanceOf(view, aside) > band) {
+        aside === riderId ? ROTATION_RIDER_WHEEL_BAND_METRES : ROTATION_WHEEL_BAND_METRES;
+      if (distanceOf(view, wheel) - distanceOf(view, aside) > band) {
         return same('latching');
       }
-      return { ...same('steady'), order: [...order, aside], aside: null };
+      // Behind the wheel it latched onto: in front of a rider who is not on it.
+      const seat = order.indexOf(wheel) + 1;
+      return {
+        ...same('steady'),
+        order: [...order.slice(0, seat), aside, ...order.slice(seat)],
+        aside: null,
+      };
     }
     // `no-drop.ts` (#3301) moves the line into and out of these; here they hold.
     case 'waiting':

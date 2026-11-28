@@ -19,12 +19,24 @@
  * | `no-correction` | `steady` | all | no correction said or marked |
  * | `cue-ceiling` | `steady` | all | cues a minute at or below #3302's ceiling |
  * | `pulls-on-time` | `steady` | all | no turn on the front longer than the pull and the window its press waits for |
+ * | `change-ends` | `keeps-power` | all | no pull change longer than the rider's drift bound |
+ * | `back-in-turn` | `keeps-power` | all | at least two turns on the front: back in the order after a pull, and round again |
+ * | `ease-said-again` | `keeps-power` | flat, hilly | `ease` said again within a drift back |
+ * | `off-front-said` | `keeps-power` | hilly | `past-front` said or marked at least once |
  *
  * `surging-said` is not asked of the rolling course: there the rider's turns
  * are cut short by the rotation's fade rule at a crest, where the group's
  * speed steps up faster than anyone on the front can follow it, so a surge
  * seldom has its dwell. The scores show it (`presses` is 0 for the steady
  * rider there); it is a finding for the rotation (#3410), not a mark.
+ *
+ * `keeps-power` (#3442) presses pull off and rides on at the pull's power.
+ * On the rolling course its turns end at a crest by the same fade rule, never
+ * by a press, and its drift back is on a climb, where nothing but the safety
+ * cues is said: so `ease-said-again` and `off-front-said` are asked of the
+ * other two courses, and `off-front-said` only of the hilly one, the one
+ * where it rides away up the road. The rolling course still scores the
+ * seconds it is `off-the-front`.
  */
 
 import { CUE_CEILING_PER_MINUTE } from '@onyourleft/domain';
@@ -73,6 +85,14 @@ export const STUCK_ON_FRONT_SECONDS = 45;
  * {@link STUCK_ON_FRONT_SECONDS} is one.
  */
 export const ON_TIME_PULL_SECONDS = 31;
+
+/**
+ * The longest one pull change may take with a rider who does not drift back,
+ * seconds: **20**, the rotation's drift bound (`ROTATION_RIDER_DRIFT_MOST_MS`)
+ * as it stands. A number, for the reason {@link STUCK_ON_FRONT_SECONDS} is
+ * one: a rotation that waits longer for the rider goes red here.
+ */
+export const CHANGE_MOST_SECONDS = 20;
 
 /**
  * The longest a rider the group waits for may be beyond the draft's reach,
@@ -144,6 +164,41 @@ export const PASS_MARKS: readonly PassMark[] = [
       "ADR 0101 D-3.7, the rider's press: a rider who presses pull off when the pull's time is up is off the front within a window of it",
     scored: (score) => score.riderLongestPullSeconds,
     most: ON_TIME_PULL_SECONDS,
+  },
+  {
+    mark: 'change-ends',
+    rider: 'keeps-power',
+    courses: ALL_COURSES,
+    reason:
+      '#3442: a rider who pulls off and keeps their power takes the last seat within the drift bound, and the line rotates on',
+    scored: (score) => score.longestChangeSeconds,
+    most: CHANGE_MOST_SECONDS,
+  },
+  {
+    mark: 'back-in-turn',
+    rider: 'keeps-power',
+    courses: ALL_COURSES,
+    reason:
+      '#3442: a rider who pulls off and keeps their power is back in the order and comes to the front again',
+    scored: (score) => score.riderPulls,
+    least: 2,
+  },
+  {
+    mark: 'ease-said-again',
+    rider: 'keeps-power',
+    courses: ['flat', 'hilly'],
+    reason:
+      '#3442: a rider who has not drifted back is told once more to ease, an event that never urges more effort',
+    scored: (score) => score.easeRepeats,
+    least: 1,
+  },
+  {
+    mark: 'off-front-said',
+    rider: 'keeps-power',
+    courses: ['hilly'],
+    reason: '#3442: a rider aside who rides away up the road is off the front, and is told so',
+    scored: (score) => score.corrections['past-front'],
+    least: 1,
   },
   {
     mark: 'no-correction',

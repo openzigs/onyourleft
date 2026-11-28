@@ -17,6 +17,7 @@ import {
   CUE_CEILING_PER_MINUTE,
   CUE_CORRECTION_GAP_MS,
   CUE_CORRECTION_KINDS,
+  CUE_EASE_REPEAT_MS,
   CUE_EVENT_KINDS,
   CUE_KINDS,
   CUE_PAST_FRONT_DWELL_MS,
@@ -31,6 +32,7 @@ import { GroupRideError } from './errors';
 import type { LinePhase, RiderRole } from './roles';
 import { rideLine, SCRIPT_GROUP_SPEED_MPS, type LineScript, type LineWindow } from './line-testing';
 import {
+  ROTATION_RIDER_DRIFT_MOST_MS,
   ROTATION_RIDER_PULL_MS,
   ROTATION_WINDOW_MS,
   type LineMember,
@@ -166,6 +168,51 @@ describe('the next rotation cues the same events again', () => {
       'last-wheel',
       'back-in-line',
     ]);
+  });
+});
+
+describe('a rider who has not drifted back hears ease once more (#3442)', () => {
+  it('at the repeat, once, and nothing else of the drift until they are seated', () => {
+    const windows = ride({ rider: { ...CLEAN, easeShare: 0 }, seconds: 400 });
+    const { said } = cuesOver(windows);
+    const first = said.findIndex((each) => each.cue?.kind === 'ease');
+    expect(first).toBeGreaterThan(0);
+    const easeAt = (said[first] as Said).atMs;
+    const drift = said.filter(
+      (each) => each.atMs >= easeAt && each.atMs < easeAt + ROTATION_RIDER_DRIFT_MOST_MS,
+    );
+    expect(
+      drift.flatMap((each) => (each.cue === null ? [] : [[each.cue.kind, each.atMs]])),
+    ).toEqual([
+      ['ease', easeAt],
+      ['ease', easeAt + CUE_EASE_REPEAT_MS],
+    ]);
+    // An event, which asks the rider to ride easier and never harder.
+    expect(CUE_ASK.ease).toBe('ease');
+  });
+
+  it('a rider level with the last wheel by then is not told again: last-wheel is what they hear', () => {
+    // Easing 1 %, a twelfth of the bots': one length from level after about 9 s.
+    const { said } = cuesOver(ride({ rider: { ...CLEAN, easeShare: 0.01 }, seconds: 400 }));
+    const first = said.findIndex((each) => each.cue?.kind === 'ease');
+    const easeAt = (said[first] as Said).atMs;
+    const drift = said.filter(
+      (each) => each.atMs >= easeAt && each.atMs < easeAt + ROTATION_RIDER_DRIFT_MOST_MS,
+    );
+    const heard = drift.flatMap((each) => (each.cue === null ? [] : [[each.cue.kind, each.atMs]]));
+    expect(heard[0]).toEqual(['ease', easeAt]);
+    expect(heard[1]?.[0]).toBe('last-wheel');
+    expect(heard[1]?.[1]).toBeLessThan(easeAt + CUE_EASE_REPEAT_MS);
+    expect(heard.filter(([kind]) => kind === 'ease')).toHaveLength(1);
+  });
+
+  it('a rider who drifts back as asked hears it once a drift, never twice', () => {
+    const { said } = cuesOver(ride({ rider: CLEAN, seconds: 900 }));
+    const eases = said.filter((each) => each.cue?.kind === 'ease').map((each) => each.atMs);
+    expect(eases.length).toBeGreaterThanOrEqual(3);
+    eases.slice(1).forEach((at, index) => {
+      expect(at - (eases[index] as number)).toBeGreaterThan(ROTATION_RIDER_DRIFT_MOST_MS);
+    });
   });
 });
 

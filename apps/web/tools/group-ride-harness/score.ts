@@ -27,12 +27,18 @@
  *    still inside the band;
  * 3. how often `past-front` is said or marked, a minute;
  * 4. the least and the most the group's speed is while it rotates.
+ *
+ * And for a rider who pulls off and does not ease (#3442): the longest the
+ * line is in one pull change (`changing` or `latching`), how often `ease` is
+ * said again within one drift back, and the seconds the rider is
+ * `off-the-front`.
  */
 
 import {
   CUE_CORRECTION_KINDS,
   NO_DROP_GAPPED_METRES,
   NO_DROP_PACE_MEMORY_SECONDS,
+  ROTATION_RIDER_DRIFT_MOST_MS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   type CueCorrectionKind,
   type RiderRole,
@@ -51,6 +57,13 @@ export const REJOIN_WATCH_SECONDS = NO_DROP_PACE_MEMORY_SECONDS;
 
 /** A group under this speed is at a crawl, m/s: the owner's note (2), **2.5 m/s**. */
 export const CRAWL_MPS = 2.5;
+
+/**
+ * Two `ease` cues this close, seconds, are one drift back's: the rotation's
+ * bound on a drift (`ROTATION_RIDER_DRIFT_MOST_MS`), **20 s**. Drifts back
+ * are a whole rotation of the line apart.
+ */
+export const EASE_AGAIN_SECONDS = ROTATION_RIDER_DRIFT_MOST_MS / 1_000;
 
 /** Decimal places a score keeps. */
 export const SCORE_DECIMALS = 3;
@@ -93,6 +106,12 @@ export interface RideScore {
   /** The least and most the group's speed was while it rotated (not forming, waiting or regrouping), km/h. */
   readonly groupSpeedLeastKmh: number;
   readonly groupSpeedMostKmh: number;
+  /** The longest unbroken run of windows the line was `changing` or `latching`, seconds: one pull change. */
+  readonly longestChangeSeconds: number;
+  /** How many times `ease` was said again within {@link EASE_AGAIN_SECONDS} of the last time: its repeat in one drift back. */
+  readonly easeRepeats: number;
+  /** Seconds the rider was `off-the-front`. */
+  readonly offFrontSeconds: number;
 }
 
 const rounded = (value: number): number => {
@@ -129,6 +148,14 @@ export function rejoinsOf(windows: readonly WindowSample[]): readonly number[] {
     if (ADRIFT.includes(before.role) && !ADRIFT.includes(now.role)) at.push(now.seconds);
   }
   return at;
+}
+
+/** How often `ease` was said within {@link EASE_AGAIN_SECONDS} of the time before. */
+function easeRepeatsOf(record: RideRecord): number {
+  const eases = record.cues.filter((each) => each.kind === 'ease').map((each) => each.seconds);
+  return eases.filter(
+    (at, index) => index > 0 && at - (eases[index - 1] as number) < EASE_AGAIN_SECONDS,
+  ).length;
 }
 
 /** `record` scored. */
@@ -206,5 +233,11 @@ export function scoreRide(record: RideRecord): RideScore {
     pastFrontPerMinute: rounded(perMinute(corrections['past-front'])),
     groupSpeedLeastKmh: speeds.length === 0 ? 0 : rounded(Math.min(...speeds)),
     groupSpeedMostKmh: speeds.length === 0 ? 0 : rounded(Math.max(...speeds)),
+    longestChangeSeconds: longestRun(
+      windows,
+      (each) => each.phase === 'changing' || each.phase === 'latching',
+    ),
+    easeRepeats: easeRepeatsOf(record),
+    offFrontSeconds: windows.filter((each) => each.role === 'off-the-front').length,
   };
 }

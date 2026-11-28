@@ -252,6 +252,28 @@ describe('a rider off the front', () => {
     const members = membersAt({ you: 500.65, b1: 500, b2: 499.35, b3: 498.7 });
     expect(decide(members, { rotation }).state.standing).toBe('with');
   });
+
+  it('is a rider aside after a pull who is more than the wheel band ahead of every bot: they never drifted back (#3442)', () => {
+    const rotation = lineOf(['b1', 'b2', 'b3'], 'changing', 'you');
+    // At the band, still drifting; past it, off the front; 600 m up the road, the same.
+    expect(
+      decide(membersAt({ you: 501, b1: 500, b2: 499.35, b3: 498.7 }), { rotation }).state.standing,
+    ).toBe('with');
+    for (const riderM of [501.01, 1_100]) {
+      const step = decide(membersAt({ you: riderM, b1: 500, b2: 499.35, b3: 498.7 }, 11), {
+        rotation,
+      });
+      expect(step.state).toMatchObject({
+        standing: 'off-the-front',
+        sweep: null,
+        hold: null,
+        easedSpeedMps: null,
+      });
+      // Still aside: the rotation, not this rule, seats them.
+      expect(step.rotation).toBe(rotation);
+      expect(noDropRole(step.state.standing, 'drifting-back')).toBe('off-the-front');
+    }
+  });
 });
 
 describe('waiting', () => {

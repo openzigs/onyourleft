@@ -21,10 +21,13 @@ import {
   ROTATION_EASE_SHARE,
   ROTATION_FADE_DWELL_MS,
   ROTATION_FORMING_MOST_MS,
+  ROTATION_RIDER_DRIFT_MOST_MS,
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
+  ROTATION_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
+  latchWheelOf,
   startRotation,
   stepRotation,
   type LineMember,
@@ -553,6 +556,114 @@ describe('a latching member is asked to close up, and the line does not freeze',
     expect(stepRotation(latching, back(ROTATION_RIDER_WHEEL_BAND_METRES - 0.5)).state.phase).toBe(
       'steady',
     );
+  });
+});
+
+describe('a rider who pulls off and does not drift back takes the last seat (#3442)', () => {
+  const keeps = { signalAfterMs: 5_000, easeShare: 0 } as const;
+  const ride = (): readonly LineWindow[] =>
+    rideLine({ line: SIX, seed: 4, seconds: 900, rider: keeps }).windows;
+  /** The window each of the rider's drifts back began in. */
+  const drifts = (windows: readonly LineWindow[]): number[] =>
+    windows.flatMap((window, at) =>
+      window.view.atMs > 0 &&
+      window.step.state.aside === 'you' &&
+      windows[at - 1]?.step.state.aside !== 'you'
+        ? [at]
+        : [],
+    );
+
+  it('at the drift bound and not before: the change ends, they are last in the order, and the bot that took over pulls on', () => {
+    const windows = ride();
+    const began = drifts(windows)[0] as number;
+    const front = windows[began]?.order[0];
+    const bound = ROTATION_RIDER_DRIFT_MOST_MS / ROTATION_WINDOW_MS;
+    // Level with the front all the while: never behind the last wheel, so never latching.
+    for (const window of windows.slice(began, began + bound)) {
+      expect(window.phase).toBe('changing');
+      expect(window.roles['you']).toBe('drifting-back');
+    }
+    const seated = windows[began + bound] as LineWindow;
+    expect(seated.phase).toBe('steady');
+    expect(seated.step.state.aside).toBeNull();
+    expect(seated.order[seated.order.length - 1]).toBe('you');
+    expect(seated.order[0]).toBe(front);
+    expect(seated.roles['you']).toBe('last-wheel');
+  });
+
+  it('and the line goes on rotating: every change ends, and the rider comes round to the front again', () => {
+    const windows = ride();
+    expect(drifts(windows).length).toBeGreaterThanOrEqual(3);
+    expect(changes(windows).length).toBeGreaterThanOrEqual(20);
+    let run = 0;
+    for (const window of windows) {
+      run = window.phase === 'changing' || window.phase === 'latching' ? run + 1 : 0;
+      expect(run).toBeLessThanOrEqual(ROTATION_RIDER_DRIFT_MOST_MS / ROTATION_WINDOW_MS);
+    }
+  });
+
+  it('a rider who eases as the bots do drifts back and latches on as before: the bound never seats them', () => {
+    const { windows } = rideLine({
+      line: SIX,
+      seed: 4,
+      seconds: 900,
+      rider: { signalAfterMs: 5_000 },
+    });
+    const began = drifts(windows);
+    expect(began.length).toBeGreaterThanOrEqual(3);
+    for (const at of began) {
+      const latched = windows.slice(at).findIndex((window) => window.roles['you'] === 'latching');
+      expect(latched).toBeGreaterThan(0);
+      expect(latched).toBeLessThan(ROTATION_RIDER_DRIFT_MOST_MS / ROTATION_WINDOW_MS);
+    }
+  });
+});
+
+describe('the last wheel a member aside latches onto: never a rider up the road (#3442)', () => {
+  const at = (metres: number) => ({ distanceM: metres, speedMps: SCRIPT_GROUP_SPEED_MPS });
+  const members = (riderM: number) => ({ b1: at(2), b2: at(1.5), b3: at(1), you: at(riderM) });
+
+  it('is the order’s last; a rider seated last is it unless they are more than the wheel band ahead of the bot before them', () => {
+    expect(latchWheelOf(['b1', 'b2', 'b3'], 'you', members(0))).toBe('b3');
+    expect(latchWheelOf(['b1', 'b2', 'b3', 'you'], 'you', members(0.5))).toBe('you');
+    expect(
+      latchWheelOf(['b1', 'b2', 'b3', 'you'], 'you', members(1 + ROTATION_WHEEL_BAND_METRES)),
+    ).toBe('you');
+    expect(
+      latchWheelOf(['b1', 'b2', 'b3', 'you'], 'you', members(1.01 + ROTATION_WHEEL_BAND_METRES)),
+    ).toBe('b3');
+    expect(latchWheelOf(['b1', 'b2', 'b3', 'you'], 'you', members(400))).toBe('b3');
+    // A rider in the middle of the order, and a line of the rider alone, are as they were.
+    expect(latchWheelOf(['b1', 'you', 'b3'], 'you', members(400))).toBe('b3');
+    expect(latchWheelOf(['you'], 'you', members(400))).toBe('you');
+    expect(latchWheelOf(['b1', 'b2', 'b3'], null, members(400))).toBe('b3');
+  });
+
+  it('a bot latching behind the last bot is seated in front of the rider up the road, and a change does not wait for the rider', () => {
+    const line = [bot('b1'), bot('b2'), bot('b3'), RIDER];
+    const state: RotationState = {
+      ...startRotation({ line, seed: 1, atMs: 0 }),
+      phase: 'changing',
+      order: ['b2', 'b3', 'you'],
+      aside: 'b1',
+      pull: { by: 'b2', fromMs: 0, endsAtMs: 30_000, asked: 0, fadingSinceMs: null },
+    };
+    const view = (b1M: number): RotationView => {
+      const base = viewOf(state, 1_000);
+      return {
+        ...base,
+        members: { ...base.members, b1: at(b1M), b2: at(1), b3: at(0.5), you: at(60) },
+      };
+    };
+    // Behind b3, not behind the rider 60 m up the road: latching, on b3.
+    const latching = stepRotation(state, view(0.2)).state;
+    expect(latching.phase).toBe('latching');
+    // On b3's wheel: steady, with b1 behind it and the rider still last.
+    const steady = stepRotation(latching, { ...view(0.2), atMs: 2_000 }).state;
+    expect(steady.phase).toBe('steady');
+    expect(steady.order).toEqual(['b2', 'b3', 'b1', 'you']);
+    // Still ahead of b3: changing, waiting for nobody but itself.
+    expect(stepRotation(state, view(0.6)).state.phase).toBe('changing');
   });
 });
 
