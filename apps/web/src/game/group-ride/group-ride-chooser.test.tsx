@@ -48,6 +48,10 @@ function offer(asked: GroupRideAsked = ASKED): GroupRideOffer {
     speedUnit: 'km/h',
     bots: 4,
     onBots: () => undefined,
+    coaching: 'learn',
+    onCoaching: () => undefined,
+    fade: true,
+    onFade: () => undefined,
     asked,
     unavailable: undefined,
   };

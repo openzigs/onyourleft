@@ -458,6 +458,7 @@ import {
   pacerGap,
   type BeatsPerMinute,
   type BotPacerPlan,
+  type CueLevel,
   type GhostTrack,
   type Kilograms,
   type RouteProfile,
@@ -1729,6 +1730,9 @@ function GameScreen({
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
+      // #3422: the coaching last chosen; learn, fading, on a device that kept none.
+      level: kept.level,
+      fade: kept.fade,
     };
   });
   const groupSetupRef = useRef(groupSetup);
@@ -1737,7 +1741,13 @@ function GameScreen({
   unitsOfGroupRef.current = units;
   /** Change the setup and keep it on the device: a speed that does not read keeps the last that did. */
   const changeGroup = useCallback(
-    (change: { readonly on?: boolean; readonly speed?: string; readonly bots?: number }) => {
+    (change: {
+      readonly on?: boolean;
+      readonly speed?: string;
+      readonly bots?: number;
+      readonly level?: CueLevel;
+      readonly fade?: boolean;
+    }) => {
       const before = groupSetupRef.current;
       const speed = change.speed ?? before.speed;
       const next = {
@@ -1745,8 +1755,16 @@ function GameScreen({
         speed,
         bots: change.bots ?? before.bots,
         targetSpeed: groupSpeedTyped(speed, unitsOfGroupRef.current) ?? before.targetSpeed,
+        level: change.level ?? before.level,
+        fade: change.fade ?? before.fade,
       };
-      if (next.on === before.on && next.speed === before.speed && next.bots === before.bots) {
+      if (
+        next.on === before.on &&
+        next.speed === before.speed &&
+        next.bots === before.bots &&
+        next.level === before.level &&
+        next.fade === before.fade
+      ) {
         return;
       }
       groupSetupRef.current = next;
@@ -1820,6 +1838,19 @@ function GameScreen({
   const chooseGroupBots = useCallback(
     (bots: number) => {
       changeGroup({ bots });
+    },
+    [changeGroup],
+  );
+  // #3422: the coaching level, and whether learn fades.
+  const chooseGroupLevel = useCallback(
+    (level: CueLevel) => {
+      changeGroup({ level });
+    },
+    [changeGroup],
+  );
+  const chooseGroupFade = useCallback(
+    (fade: boolean) => {
+      changeGroup({ fade });
     },
     [changeGroup],
   );
@@ -3059,8 +3090,20 @@ function GameScreen({
   // there. The plan is solved here, once per choice, and never in a press.
   const groupCourse = corridorRoute?.profile;
   const groupAsked = useMemo(
-    () => groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse),
-    [groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse],
+    () =>
+      groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse, {
+        level: groupSetup.level,
+        fade: groupSetup.fade,
+      }),
+    [
+      groupSetup.on,
+      groupSetup.speed,
+      groupSetup.bots,
+      groupSetup.level,
+      groupSetup.fade,
+      units,
+      groupCourse,
+    ],
   );
   useEffect(() => {
     corridorStateRef.current = undefined;
@@ -4834,7 +4877,12 @@ function GameScreen({
       const groupCueNow =
         groupCued === undefined
           ? undefined
-          : groupRideCueShowing(groupCued.cue, groupCued.state.atMs / 1_000);
+          : groupRideCueShowing(
+              groupCued.cue,
+              groupCued.state.atMs / 1_000,
+              // #3422: Quiet draws no cue line; the strip carries it.
+              groupCued.cues.level,
+            );
       if (groupCueNow !== groupCueRef.current) {
         groupCueRef.current = groupCueNow;
         setGroupCue(groupCueNow);
@@ -6045,6 +6093,10 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            coaching: groupSetup.level,
+            onCoaching: chooseGroupLevel,
+            fade: groupSetup.fade,
+            onFade: chooseGroupFade,
             speedUnit: speedUnit(units),
             asked:
               groupUnavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
@@ -6509,7 +6561,12 @@ function GameScreen({
         groupRide={
           groupRideRef.current === undefined
             ? undefined
-            : groupRideStrip(groupRideRef.current, state?.input.live === true)
+            : groupRideStrip(
+                groupRideRef.current,
+                state?.input.live === true,
+                // #3422: in Quiet the strip carries the cue offered this frame, as the announcer is.
+                { cue: groupCueOfferedRef.current },
+              )
         }
         onFollowNext={
           roomRef.current === undefined || (roomFrameRef.current?.remoteRiders.length ?? 0) === 0

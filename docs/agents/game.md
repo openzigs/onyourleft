@@ -1840,7 +1840,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (domain `./group-ride-line-testing`) through the
                         real selector onto the real HUD and screens every
                         sentence; `browser/lap-race-hud.browser.spec.ts`
-                        §"#3305" holds the layout (`?group=ride`)
+                        §"#3305" holds the layout (`?group=ride`).
+                        **Coaching levels** (#3422, ADR 0101 D-5.7): domain
+                        `CUE_LEVELS` handed to `startCues`, the table
+                        `CUE_LEVEL_KINDS`; learn fades to remind after
+                        `CUE_FADE_CLEAN_ROTATIONS`. In Quiet there is no cue
+                        line: the *In line* field is labelled with the role
+                        (`GROUP_RIDE_ROLE_TEXT`) or the cue's word
+                        (`GROUP_RIDE_QUIET_CUE_TEXT`), carrying the cue
+                        `GameView` offered the announcer that frame
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above

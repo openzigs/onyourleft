@@ -164,6 +164,29 @@ describe('the group ride on the picker — #3303', () => {
     expectClean();
   });
 
+  it('offers a labelled coaching level and a fade switch described by what it does, both reachable, and audits clean (#3422)', async () => {
+    mounted = await picker();
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    const coaching = labelled<HTMLSelectElement>(mounted.container, 'Coaching');
+    expect(coaching?.value).toBe('learn');
+    expect([...(coaching?.options ?? [])].map((option) => option.value)).toStrictEqual([
+      'learn',
+      'remind',
+      'quiet',
+    ]);
+    const fade = queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find(
+      (input) => (input.closest('label')?.textContent ?? '').includes('Fade the coaching'),
+    );
+    expect(fade?.getAttribute('role')).toBe('switch');
+    expect(fade?.checked).toBe(true);
+    expect(description(fade)).toContain('Learn becomes Remind');
+    const reachable = keyboardReachableElements(document);
+    expect(reachable).toContain(coaching);
+    expect(reachable).toContain(fade);
+    expectClean();
+  });
+
   it('refused, says why in an alert that travels with the speed box and with Ride, and audits clean', async () => {
     mounted = await picker();
     await activateWithKeyboard(groupSwitch(mounted.container));

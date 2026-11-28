@@ -33,6 +33,7 @@ import type {
   GradePercent,
   Kilocalories,
   Kilograms,
+  CueLevel,
   LapRaceModelRecord,
   LinePhase,
   Metres,
@@ -754,6 +755,20 @@ export interface GroupRideFact {
    * version 1, which had no press.
    */
   readonly presses?: readonly GroupRidePress[];
+  /**
+   * The coaching level the rider chose at setup (#3422, `@onyourleft/domain`
+   * §`CUE_LEVELS`). **Absent reads as `learn`**: every ride kept before levels
+   * existed was coached at it. A level this build does not name is left out,
+   * and the rest of the fact is kept: the cues are not what the line replays.
+   */
+  readonly level?: CueLevel;
+  /**
+   * When `learn` faded to `remind`, seconds of the group ride from nought as
+   * {@link GroupRideLogEntry.at} is (#3422). Absent for a ride that never
+   * faded, and for every ride kept before levels existed; left out on a level
+   * other than `learn`, which never fades.
+   */
+  readonly fadedAt?: number;
 }
 
 /**

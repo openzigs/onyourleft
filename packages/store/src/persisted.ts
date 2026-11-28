@@ -42,6 +42,7 @@ import {
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   readLapRaceModelRecord,
   readPacerDecisionRecord,
+  CUE_LEVELS,
   LINE_PHASES,
   RIDER_ROLES,
   ROTATION_LINE_LEAST,
@@ -227,6 +228,9 @@ export interface PersistedRideFacts {
     logCut?: true;
     /** #3307. */
     presses?: unknown[];
+    /** #3422. */
+    level?: unknown;
+    fadedAt?: unknown;
   };
   /** @see RideFacts.pacerModel — #2712. Re-read whole on the way in and out: @see pacerModelOf */
   pacerModel?: {
@@ -752,6 +756,8 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       ...(group.presses === undefined
         ? {}
         : { presses: group.presses.map(({ at, press }) => ({ at, press })) }),
+      ...(group.level === undefined ? {} : { level: group.level }),
+      ...(group.fadedAt === undefined ? {} : { fadedAt: group.fadedAt }),
     };
   }
   // #2712: the AI pacer's log, through its reader on the way in too.
@@ -892,16 +898,19 @@ export function lapRacesOf(value: unknown): readonly LapRaceModelRecord[] | unde
  */
 export function groupRideOf(value: unknown): GroupRideFact | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { version, seed, startedAt, targetSpeed, bots, log, logCut, presses } = value as {
-    presses?: unknown;
-    version?: unknown;
-    seed?: unknown;
-    startedAt?: unknown;
-    targetSpeed?: unknown;
-    bots?: unknown;
-    log?: unknown;
-    logCut?: unknown;
-  };
+  const { version, seed, startedAt, targetSpeed, bots, log, logCut, presses, level, fadedAt } =
+    value as {
+      level?: unknown;
+      fadedAt?: unknown;
+      presses?: unknown;
+      version?: unknown;
+      seed?: unknown;
+      startedAt?: unknown;
+      targetSpeed?: unknown;
+      bots?: unknown;
+      log?: unknown;
+      logCut?: unknown;
+    };
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)
     return undefined;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0) return undefined;
@@ -948,6 +957,16 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
       pressed.push({ at, press: kind });
     }
   }
+  // #3422: the coaching, each part left out on its own where it does not
+  // read, never the fact: the line does not replay from it.
+  const coached = CUE_LEVELS.find((known) => known === level);
+  const faded =
+    typeof fadedAt === 'number' &&
+    Number.isFinite(fadedAt) &&
+    fadedAt >= 0 &&
+    (coached === undefined || coached === 'learn')
+      ? fadedAt
+      : undefined;
   return {
     version,
     seed,
@@ -957,6 +976,8 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     log: read,
     ...(logCut === true ? { logCut: true as const } : {}),
     ...(pressed.length === 0 ? {} : { presses: pressed }),
+    ...(coached === undefined ? {} : { level: coached }),
+    ...(faded === undefined ? {} : { fadedAt: faded }),
   };
 }
 
