@@ -1079,7 +1079,16 @@ test.describe('#2837 a lap race’s standings take the room the hidden controls 
  * still be 1.5 times a notice and at most three lines.
  */
 const GROUP_READINGS = ['In line', 'Group'] as const;
-const GROUP_STAGES = ['group-wheel', 'group-front', 'group-lost'] as const;
+const GROUP_STAGES = [
+  'group-wheel',
+  'group-front',
+  'group-lost',
+  'group-warned',
+  'group-dropped',
+] as const;
+/** #3420: dropped, the strip's first field is *Dropped*, the gap to the group in place of a place. */
+const readingsOf = (stage: LapRaceStageMeasurement): readonly string[] =>
+  stage.stage === 'group-dropped' ? ['Dropped', 'Group'] : GROUP_READINGS;
 const LONGEST_CUE = [...CUE_KINDS]
   .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
   .sort((a, b) => b.length - a.length)[0] as string;
@@ -1099,7 +1108,7 @@ function groupFaults(stage: LapRaceStageMeasurement, viewport: Viewport): string
   const faults = [...stageFaults(stage, viewport)];
   const secondary = stage.secondary;
   if (secondary === undefined) return [...faults, 'no secondary panel'];
-  for (const label of GROUP_READINGS) {
+  for (const label of readingsOf(stage)) {
     const reading = stage.fields.find((each) => each.label === label);
     if (reading === undefined) {
       faults.push(`no ${label} field`);
@@ -1146,6 +1155,9 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(field(stageOf(measured, 'group-front'), 'In line').detail).toBe('Pull 30 s');
     expect(field(stageOf(measured, 'group-lost'), 'In line').detail).toBeUndefined();
     expect(field(stageOf(measured, 'group-wheel'), 'Group').detail).toBe('Target average 38');
+    // #3420: a drop ride's countdown, and the gap to the group once dropped.
+    expect(field(stageOf(measured, 'group-warned'), 'In line').detail).toBe('Dropped in 10 s');
+    expect(field(stageOf(measured, 'group-dropped'), 'Dropped').detail).toBe('behind the group');
     // On a phone the strip adds no row: the wind and the ghost's gap give way to it.
     if (!isTablet(viewport)) {
       const none = stageOf(await open(page, viewport), 'none');
@@ -1178,6 +1190,20 @@ for (const text of ['large', 'extra-large'] as const) {
     }
   });
 }
+
+test('#3420 a drop ride’s countdown and the gap to the group at 1280×800 — photographed for the owner', async ({
+  page,
+}, testInfo) => {
+  const viewport = tablet('1280×800');
+  const measured = await open(page, viewport, '?group=ride');
+  for (const stage of ['group-warned', 'group-dropped'] as const) {
+    expect(groupFaults(stageOf(measured, stage), viewport), stage).toEqual([]);
+    // Written to the test's output too, so a local run leaves the files.
+    const path = testInfo.outputPath(`3420-${stage}-1280x800.png`);
+    await page.locator(`[data-oyl-lap-race-stage="${stage}"]`).screenshot({ path });
+    await testInfo.attach(`3420-${stage}-1280x800`, { path, contentType: 'image/png' });
+  }
+});
 
 test('#3305 the group ride measurement can fail: with the give-way rule undone, the strip adds a row on a phone', async ({
   page,
