@@ -43,7 +43,8 @@
  * same frames at the same draft factors, with no group and so no press**:
  * every write equal, in order, the release included. The second case of its
  * block shows the presses bit, so the equality is not two rides in which
- * nothing was pressed.
+ * nothing was pressed. **Slower and Faster** (#3424) are held the same way:
+ * five of each pressed on the HUD, each seen to move the target.
  *
  * ## The worst case (#3308, ADR 0101 D-6.1 to D-6.6)
  *
@@ -1423,10 +1424,29 @@ interface RetargetedRun extends Run {
 }
 
 /** The frames *Faster* is pressed before, then *Slower*: five of each (#3424). */
-const FASTER_FRAMES: ReadonlySet<number> = new Set([10, 14, 18, 22, 26]);
-const SLOWER_FRAMES: ReadonlySet<number> = new Set([50, 54, 58, 62, 66]);
-/** The retargeted ride's frames, at {@link PRESSED_FRAME_MS}: a minute. */
-const RETARGETED_FRAMES = 120;
+const FASTER_FRAMES: ReadonlySet<number> = new Set([6, 8, 10, 12, 14]);
+const SLOWER_FRAMES: ReadonlySet<number> = new Set([30, 32, 34, 36, 38]);
+/** The retargeted ride's frames, at {@link PRESSED_FRAME_MS}: half a minute. */
+const RETARGETED_FRAMES = 60;
+
+/**
+ * The retargeted ride's road: 600 m, 4 m up and down every 100 m in straight
+ * pieces, so the trainer is sent a road that rises and falls all the while.
+ * Short, because the plan is solved again at each of the ten presses and a
+ * solve reads every cell of the road left: on {@link ROUTE}'s 4 km ten solves
+ * cost this case two seconds before coverage (#3414's shape: a slow case is
+ * made cheaper, never given a longer timeout).
+ */
+const STEPPED: RidableRoute = {
+  id: 'route-stepped',
+  name: 'Stepped',
+  profile: northRoute(600, (along) => {
+    const phase = (along % 200) / 100;
+    return 4 * (phase <= 1 ? phase : 2 - phase);
+  }),
+  attempts: 0,
+};
+const steppedPort: GamePort = { ...port, listRoutes: () => Promise.resolve([STEPPED]) };
 
 /**
  * The ride with *Faster* pressed five times and *Slower* five times on the
@@ -1448,7 +1468,7 @@ async function rideRetargeted(replayOf?: RetargetedRun): Promise<RetargetedRun> 
   const written: Write[] = [];
   mounted = await mount(
     <GameView
-      port={port}
+      port={steppedPort}
       renderer={() => Promise.resolve(renderer)}
       trainer={writingTrainer(written)}
       now={() => nowMs}
