@@ -91,6 +91,14 @@ import {
   type WorldQualityState,
 } from './quality';
 import {
+  MODE_ENDED_LABEL,
+  modeEndedText,
+  RIDE_STOPPED_LABEL,
+  rideFaultLog,
+  rideStoppedText,
+  type RideMode,
+} from './ride-fault';
+import {
   REALISTIC_WORLD_LEFT_NOTICE,
   realisticWorldNotice,
   type RealisticWorldOutcome,
@@ -377,6 +385,7 @@ import {
   readGroupRideKept,
   writeGroupRideKept,
   type GroupRideChoice,
+  type GroupRideUnavailable,
 } from './group-ride/choice';
 import {
   groupRideDrawing,
@@ -1744,32 +1753,50 @@ function GameScreen({
     },
     [keptStorage],
   );
+  /** Why the picker last drew the group as not offered, or `undefined` where it was offered. */
+  const groupUnavailableRef = useRef<GroupRideUnavailable | undefined>(undefined);
+  /**
+   * The group switched off by another mode going on — one mode a ride. Where
+   * the group is offered the rider sees it go off, and the device keeps that.
+   * Where it is not (a workout, the draft off), the rider never saw it on: it
+   * goes off on this screen only and **the device keeps the rider's setting**
+   * (#3369), as a course opened for a game leaves it.
+   */
+  const groupOffForAnother = useCallback(() => {
+    if (groupUnavailableRef.current === undefined) {
+      changeGroup({ on: false });
+      return;
+    }
+    const next = { ...groupSetupRef.current, on: false };
+    groupSetupRef.current = next;
+    setGroupSetup(next);
+  }, [changeGroup]);
   const chooseDelivery = useCallback(
     (value: boolean) => {
       setWithDelivery(value);
       if (value) {
         setWithLapRace(false);
-        changeGroup({ on: false });
+        groupOffForAnother();
       }
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const chooseLapRace = useCallback(
     (value: boolean) => {
       setWithLapRace(value);
       if (value) {
         setWithDelivery(false);
-        changeGroup({ on: false });
+        groupOffForAnother();
       }
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const choosePacer = useCallback(
     (value: boolean) => {
       setWithPacer(value);
-      if (value) changeGroup({ on: false });
+      if (value) groupOffForAnother();
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const chooseGroup = useCallback(
     (value: boolean) => {
@@ -1985,6 +2012,19 @@ function GameScreen({
   const [worldNotice, setWorldNotice] = useState<
     { readonly text: string; readonly from: number } | undefined
   >(undefined);
+  /**
+   * #3404: the optional modes a fault in a frame ended, said for
+   * STANDING_NOTICE_SECONDS of ride from when it ended, on the world notice's
+   * rule. @see ride-fault.ts
+   */
+  const [modeEnded, setModeEnded] = useState<
+    { readonly text: string; readonly from: number } | undefined
+  >(undefined);
+  /**
+   * #3404: what the rider is told once the core of the ride failed and the
+   * loop stopped, the trainer let go. Stands until the ride ends. @see ride-fault.ts
+   */
+  const [rideStopped, setRideStopped] = useState<string | undefined>(undefined);
   /**
    * What the HUD says of a Delivery round asked for and not ridden, and the
    * ride time it says it from — #1818, on the world notice's rule: too few
@@ -3345,6 +3385,9 @@ function GameScreen({
       setQualityLevel(INITIAL_QUALITY.level);
       setRealisticRung(realistic);
       setWorldNotice(undefined);
+      // #3404: a new ride starts with no fault said of the last.
+      setModeEnded(undefined);
+      setRideStopped(undefined);
       shadowMapRef.current = !realistic && readShadowMapChoice(deviceStorage());
       slopesRef.current = slopesOf(profile);
       slopeAnnouncedRef.current = undefined;
@@ -4173,10 +4216,14 @@ function GameScreen({
       observer?.observe(canvas);
     }
 
-    const tick = (): void => {
+    /**
+     * One animation frame of the ride. Returns whether the loop goes on: it
+     * stops when the ride has gone. A throw is {@link tick}'s to answer.
+     */
+    const rideFrame = (): boolean => {
       const simulation = simulationRef.current;
       if (simulation === undefined) {
-        return;
+        return false;
       }
       const at = clock();
       // ⚠️ **The frame cap decides whether this animation frame is DRAWN — #476
@@ -4888,7 +4935,8 @@ function GameScreen({
       // when this loop does not run. It READS the ride and writes nothing the
       // trainer is sent (DL5): the gradient above samples the simulation alone, and
       // is sampled BEFORE this, so a fault in the round cannot stop the loop
-      // short of this frame's grade write.
+      // short of this frame's grade write — and since #3404 it does not stop
+      // the loop at all: `tick` ends the round and rides on.
       // #3153: a capture's scripted presses, through the HUD's own ports, so
       // each is taken as a rider's press is.
       const cues = captureCuesRef.current;
@@ -5592,6 +5640,84 @@ function GameScreen({
           setWorldNotice({ text: REALISTIC_WORLD_LEFT_NOTICE, from: simulation.state.elapsed });
         }
       }
+      return true;
+    };
+    /**
+     * #3404: a frame that threw. The optional modes it was running end and the
+     * loop goes on; with none running, the core of the ride failed, so the
+     * trainer is let go as *End ride* lets it go, the loop stops and the
+     * rider is told. Returns whether the loop goes on. @see ride-fault.ts
+     */
+    const frameFailed = (error: unknown): boolean => {
+      const ended: RideMode[] = [];
+      if (groupRideRef.current !== undefined) {
+        groupRideRef.current = undefined;
+        ended.push('group-ride');
+      }
+      const racing = lapRaceRef.current;
+      if (racing !== undefined) {
+        lapRaceRef.current = undefined;
+        // #2710's hold on the instance's model, let go as `teardown` lets it go.
+        if (racing.model !== undefined) void tacticsRef.current?.endTacticsRace();
+        ended.push('lap-race');
+      }
+      if (deliveryRef.current !== undefined) {
+        deliveryRef.current = undefined;
+        throwAskedRef.current = undefined;
+        crashRef.current = undefined;
+        crashShownRef.current = undefined;
+        ended.push('delivery');
+      }
+      // ⚠️ The pacer's clean-up writes its log through the trainer port, the
+      // call a fault may have come from, so it can throw a second time. A
+      // throw here must not escape `tick`: the ride would freeze with the
+      // trainer holding its grade. It takes the core answer below instead.
+      let cleanedUp = true;
+      const directed = modelPacerRef.current;
+      if (directed !== undefined) {
+        modelPacerRef.current = undefined;
+        pacerSayRef.current = undefined;
+        pacerDoingRef.current = undefined;
+        try {
+          directed.director.end();
+          ended.push('ai-pacer');
+        } catch {
+          cleanedUp = false;
+        }
+        setPacerSay(undefined);
+      }
+      const simulation = simulationRef.current;
+      if (cleanedUp && ended.length > 0) {
+        // A race's or a group's shelter ends with it: the rider rides alone.
+        if (ended.includes('group-ride') || ended.includes('lap-race')) simulation?.draftWith(1);
+        console.error(rideFaultLog(ended, error));
+        const text = modeEndedText(ended);
+        setModeEnded({ text, from: simulation?.state.elapsed ?? 0 });
+        setAnnouncement(text);
+        return true;
+      }
+      // ⚠️ **First**, for `teardown`'s reason: no load left on the rider.
+      const gradient = gradientRef.current;
+      gradient?.stop();
+      loopRunningRef.current = false;
+      console.error(rideFaultLog([], error));
+      const text = rideStoppedText(gradient !== undefined);
+      setRideStopped(text);
+      setAnnouncement(text);
+      return false;
+    };
+    /**
+     * The loop's one callback, asking for the next frame only at its end.
+     * ⚠️ **#3404: it catches.** Before it did, a throw anywhere in a frame
+     * escaped, the next frame was never asked for, and the ride froze with the
+     * trainer holding the last grade it was sent.
+     */
+    const tick = (): void => {
+      try {
+        if (!rideFrame()) return;
+      } catch (error: unknown) {
+        if (!frameFailed(error)) return;
+      }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -5775,6 +5901,16 @@ function GameScreen({
   if (!onTheStage) {
     // One snapshot read for both notices, so they describe the same moment.
     const trainerNow = props.trainer?.readTrainer();
+    // #3303, ADR 0101 D-1: whether a group ride is offered is read here, as
+    // the trainer notice is: a workout started on the Ride screen, or the
+    // draft switched off in Settings, is seen at once. A loop is offered one
+    // (#3369). Kept for the other modes' switches, which leave the device's
+    // setting alone while the group is not offered.
+    const groupUnavailable = groupRideUnavailable(
+      trainerNow?.kind === 'workout',
+      readSoloDraftChoice(deviceStorage()),
+    );
+    groupUnavailableRef.current = groupUnavailable;
     return (
       <>
         {rideEnded === undefined ? null : <RideEndedNotice ended={rideEnded} />}
@@ -5881,11 +6017,9 @@ function GameScreen({
             // either world.
             courses,
           }}
-          // #3303, ADR 0101 D-1: a group ride, beside the pacer. Whether it is
-          // offered is read here, as the trainer notice is: a workout started
-          // on the Ride screen, or the draft switched off in Settings, is seen
-          // at once.
-          groupRide={((unavailable) => ({
+          // #3303, ADR 0101 D-1: a group ride, beside the pacer, offered as
+          // `groupUnavailable` above says.
+          groupRide={{
             chosen: groupSetup.on,
             onChoose: chooseGroup,
             speed: groupSetup.speed,
@@ -5893,16 +6027,13 @@ function GameScreen({
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
             speedUnit: speedUnit(units),
-            asked: unavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
+            asked:
+              groupUnavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
             unavailable:
-              unavailable === undefined ? undefined : GROUP_RIDE_UNAVAILABLE_TEXT[unavailable],
-          }))(
-            groupRideUnavailable(
-              trainerNow?.kind === 'workout',
-              readSoloDraftChoice(deviceStorage()),
-              groupCourse?.loop === true,
-            ),
-          )}
+              groupUnavailable === undefined
+                ? undefined
+                : GROUP_RIDE_UNAVAILABLE_TEXT[groupUnavailable],
+          }}
           // #1907: a lap race, offered on a loop; the assisted setting read
           // here, as the week is, so one changed in Settings is seen at once.
           lapRace={{
@@ -6592,6 +6723,14 @@ function GameScreen({
               }
         }
         notices={[
+          // #3404: the core of the ride failed, and the loop has stopped.
+          // First, above the Trainer fault, which says a refused release.
+          // Not `live`: the HUD's one region said it as it happened.
+          rideStopped === undefined ? undefined : (
+            <StatusMessage key="ride-stopped" tone="danger" label={RIDE_STOPPED_LABEL}>
+              {rideStopped}
+            </StatusMessage>
+          ),
           gradient?.fault === undefined ? undefined : (
             // Not `live` since #445, for the road notice's reason above.
             <StatusMessage key="fault" tone="danger" label="Trainer">
@@ -6744,6 +6883,14 @@ function GameScreen({
           (state?.elapsed ?? 0) - worldNotice.from >= STANDING_NOTICE_SECONDS ? undefined : (
             <StatusMessage key="world" tone="info" label="Standard world">
               {worldNotice.text}
+            </StatusMessage>
+          ),
+          // #3404: the modes a fault ended, on the world notice's rule. Not
+          // `live`: the HUD's one region said it as it happened.
+          modeEnded === undefined ||
+          (state?.elapsed ?? 0) - modeEnded.from >= STANDING_NOTICE_SECONDS ? undefined : (
+            <StatusMessage key="mode-ended" tone="warning" label={MODE_ENDED_LABEL}>
+              {modeEnded.text}
             </StatusMessage>
           ),
           // #2710: a solo race's AI bots, in the race notice's word, for
