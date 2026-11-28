@@ -29,6 +29,7 @@ import type { RideRecord, WindowSample } from './ride';
 import {
   COHESION_BAND_METRES,
   CRAWL_MPS,
+  EASE_AGAIN_SECONDS,
   REJOIN_WATCH_SECONDS,
   rejoinsOf,
   scoreRide,
@@ -201,6 +202,33 @@ describe('scoreRide', () => {
   });
 });
 
+describe('scoreRide: a rider who pulls off and does not ease (#3442)', () => {
+  it('the longest change is the longest run of changing and latching windows, unbroken', () => {
+    const phases = [
+      'changing',
+      'latching',
+      'steady',
+      'changing',
+      'changing',
+      'latching',
+      'latching',
+    ];
+    const windows = seconds(7, (at) => ({ phase: phases[at] as WindowSample['phase'] }));
+    expect(scoreRide(record(windows)).longestChangeSeconds).toBe(4);
+  });
+
+  it('counts an ease said again within the drift bound, and not one a rotation later', () => {
+    const ease = (at: number) => ({ kind: 'ease' as const, seconds: at });
+    const cues = [ease(10), ease(20), ease(200), ease(200 + EASE_AGAIN_SECONDS)];
+    expect(scoreRide(record(seconds(300), { cues })).easeRepeats).toBe(1);
+  });
+
+  it('counts the seconds the rider is off the front', () => {
+    const windows = seconds(5, (at) => (at % 2 === 0 ? { role: 'off-the-front' } : {}));
+    expect(scoreRide(record(windows)).offFrontSeconds).toBe(3);
+  });
+});
+
 describe('the marks', () => {
   it('a mark holds at its bound and not past it, and never with no score', () => {
     expect(holds({ most: 1 }, 1)).toBe(true);
@@ -284,6 +312,19 @@ describe('the marks', () => {
     expect(
       markRide('never-presses', 'flat', scoreRide(record(seconds(60)))).map((each) => each.passed),
     ).toEqual([false, true]);
+  });
+
+  it('the rider who keeps their power is held to the change ending and a turn after it everywhere, the ease repeat on two courses and past-front on one (#3442)', () => {
+    const marks = (course: 'flat' | 'hilly' | 'rolling') =>
+      markRide('keeps-power', course, scoreRide(record(seconds(10)))).map((each) => each.mark);
+    expect(marks('flat')).toEqual(['change-ends', 'back-in-turn', 'ease-said-again']);
+    expect(marks('hilly')).toEqual([
+      'change-ends',
+      'back-in-turn',
+      'ease-said-again',
+      'off-front-said',
+    ]);
+    expect(marks('rolling')).toEqual(['change-ends', 'back-in-turn']);
   });
 
   it('the surger is held to a surging correction on the flat and hilly courses, not the rolling one', () => {
