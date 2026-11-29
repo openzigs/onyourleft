@@ -7,6 +7,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { CUE_LEVELS } from '@onyourleft/domain';
+
 import { speedFrom } from '../../units/format';
 import { northRoute, steadyClimb } from '../route-fixtures-testing';
 
@@ -59,6 +61,8 @@ describe('the setup kept on the device', () => {
       targetSpeed: 30 / 3.6,
       bots: 5,
       walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
     });
     const throwing = {
       getItem: () => {
@@ -75,7 +79,14 @@ describe('the setup kept on the device', () => {
 
   it('reads back what was written, through the one key', () => {
     const storage = memoryStorage();
-    const kept = { on: true, targetSpeed: 9.5, bots: 7, walkthroughSeen: true };
+    const kept = {
+      on: true,
+      targetSpeed: 9.5,
+      bots: 7,
+      walkthroughSeen: true,
+      level: 'quiet',
+      fade: false,
+    } as const;
     expect(writeGroupRideKept(storage, kept)).toBe(true);
     expect(readGroupRideKept(storage)).toStrictEqual(kept);
     expect(storage.getItem(GROUP_RIDE_STORAGE_KEY)).not.toBeNull();
@@ -89,16 +100,72 @@ describe('the setup kept on the device', () => {
       targetSpeed: 9,
       bots: GROUP_RIDE_DEFAULT_BOTS,
       walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
     });
     expect(read({ on: 'yes', targetSpeed: -3, bots: 4, walkthroughSeen: 'yes' })).toStrictEqual({
       on: false,
       targetSpeed: DEFAULT_GROUP_RIDE.targetSpeed,
       bots: 4,
       walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
     });
     expect(read({ targetSpeed: 'fast', bots: 3.5 })).toStrictEqual(DEFAULT_GROUP_RIDE);
     expect(read({ on: true, bots: GROUP_RIDE_LEAST_BOTS - 1 }).bots).toBe(GROUP_RIDE_DEFAULT_BOTS);
     expect(read({ on: true, bots: GROUP_RIDE_MOST_BOTS }).bots).toBe(GROUP_RIDE_MOST_BOTS);
+  });
+
+  it('keeps the coaching level and the fade switch through a reload, each level of the list — #3422', () => {
+    for (const level of CUE_LEVELS) {
+      for (const fade of [true, false]) {
+        const storage = memoryStorage();
+        const kept = { on: true, targetSpeed: 8, bots: 4, walkthroughSeen: false, level, fade };
+        expect(writeGroupRideKept(storage, kept)).toBe(true);
+        // A reload: a fresh read of the same storage.
+        const read = readGroupRideKept(storage);
+        expect(read.level, `${level} ${String(fade)}`).toBe(level);
+        expect(read.fade, `${level} ${String(fade)}`).toBe(fade);
+        expect(read).toStrictEqual(kept);
+      }
+    }
+  });
+
+  it('reads an unknown level as learn, and a fade that is not a yes or a no as on — #3422', () => {
+    const read = (value: unknown) =>
+      readGroupRideKept(memoryStorage({ [GROUP_RIDE_STORAGE_KEY]: JSON.stringify(value) }));
+    for (const level of ['loud', 'Learn', 2, null, ['quiet']]) {
+      const kept = read({ on: true, targetSpeed: 9, bots: 4, level, fade: false });
+      expect(kept.level, JSON.stringify(level)).toBe('learn');
+      // The rest beside it is kept.
+      expect(kept.fade).toBe(false);
+      expect(kept.bots).toBe(4);
+    }
+    for (const fade of ['no', 0, null]) {
+      expect(read({ level: 'remind', fade }).fade, JSON.stringify(fade)).toBe(true);
+      expect(read({ level: 'remind', fade }).level).toBe('remind');
+    }
+    // A setup kept before levels existed: learn, fading.
+    expect(read({ on: true, targetSpeed: 9, bots: 4 })).toStrictEqual({
+      on: true,
+      targetSpeed: 9,
+      bots: 4,
+      walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
+    });
+  });
+});
+
+describe('the coaching carried into the ride — #3422', () => {
+  it('is in the choice the chooser rides, as chosen; absent where none was named', () => {
+    const asked = groupRideAsked(true, '30', 5, 'metric', FLAT, { level: 'quiet', fade: false });
+    expect(asked.ride?.level).toBe('quiet');
+    expect(asked.ride?.fade).toBe(false);
+    const plain = groupRideAsked(true, '30', 5, 'metric', FLAT);
+    expect(plain.ride).toBeDefined();
+    expect(plain.ride).not.toHaveProperty('level');
+    expect(plain.ride).not.toHaveProperty('fade');
   });
 });
 

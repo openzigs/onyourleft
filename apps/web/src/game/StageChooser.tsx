@@ -62,10 +62,13 @@ import { useId, useState, type JSX } from 'react';
 import {
   BOT_TIER_WATTS_PER_KILOGRAM,
   BOT_TIERS,
+  CUE_FADE_CLEAN_ROTATIONS,
+  CUE_LEVELS,
   MAXIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   type BotPacerPlan,
   type BotTier,
+  type CueLevel,
   type Metres,
   type RouteProfile,
   type Wind,
@@ -176,6 +179,10 @@ const GROUP_UNAVAILABLE_ID = 'oyl-game-group-unavailable';
 /** The group ride's speed box and size select (#3303), labelled by a `<label for>` as the boxes below are. */
 const GROUP_SPEED_ID = 'oyl-game-group-speed';
 const GROUP_SIZE_ID = 'oyl-game-group-size';
+/** The coaching level select (#3422), labelled the same way. */
+const GROUP_COACHING_ID = 'oyl-game-group-coaching';
+/** What *Fade the coaching* is described by (#3422). */
+const GROUP_FADE_HINT_ID = 'oyl-game-group-fade-hint';
 const GROUP_SUGGEST_ID = 'oyl-game-group-suggest';
 
 /** What the average is, over the route or each lap (#3447): what the speed box is described by. */
@@ -289,6 +296,12 @@ export interface GroupRideOffer {
   /** How many bots ride in the line. */
   readonly bots: number;
   readonly onBots: (value: number) => void;
+  /** The coaching level chosen (#3422). */
+  readonly coaching: CueLevel;
+  readonly onCoaching: (value: CueLevel) => void;
+  /** Whether *Fade the coaching* is on (#3422): offered for `learn` only, the one level that fades. */
+  readonly fade: boolean;
+  readonly onFade: (value: boolean) => void;
   /**
    * Whether the route chosen is a loop, whose average is each lap's rather
    * than the whole route's (#3447, `GROUP_RIDE_AVERAGE_TEXT`).
@@ -2195,6 +2208,15 @@ const GROUP_RIDE_CHOICE_TEXT = {
   hint: 'A line of riders takes turns on the front and shelters you. Nobody is left behind: the group waits for you.',
   speed: (unit: string): string => `Group average speed, ${unit}`,
   size: 'Riders in the group, besides you',
+  // #3422: the coaching levels and the fade.
+  coaching: 'Coaching',
+  levels: {
+    learn: 'Learn: every cue, with corrections',
+    remind: 'Remind: only the cues that matter most',
+    quiet: 'Quiet: no cue line, the strip shows your role',
+  } satisfies Readonly<Record<CueLevel, string>>,
+  fade: 'Fade the coaching',
+  fadeHint: `After ${String(CUE_FADE_CLEAN_ROTATIONS)} clean turns in the line, Learn becomes Remind.`,
   suggested: 'A little below your own pace on your recent solo rides.',
   use: (speed: string, unit: string): string => `Use ${speed} ${unit}`,
 } as const;
@@ -2309,6 +2331,41 @@ function GroupRideControl(props: {
               </option>
             ))}
           </select>
+          <label htmlFor={GROUP_COACHING_ID}>{GROUP_RIDE_CHOICE_TEXT.coaching}</label>
+          <select
+            id={GROUP_COACHING_ID}
+            className="oyl-input"
+            value={offer.coaching}
+            onChange={(event) => {
+              const chosen = CUE_LEVELS.find((level) => level === event.target.value);
+              if (chosen !== undefined) offer.onCoaching(chosen);
+            }}
+          >
+            {CUE_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {GROUP_RIDE_CHOICE_TEXT.levels[level]}
+              </option>
+            ))}
+          </select>
+          {offer.coaching === 'learn' ? (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={offer.fade}
+                  aria-describedby={GROUP_FADE_HINT_ID}
+                  onChange={(event) => {
+                    offer.onFade(event.target.checked);
+                  }}
+                />
+                {GROUP_RIDE_CHOICE_TEXT.fade}
+              </label>
+              <p id={GROUP_FADE_HINT_ID} className="tw:m-0">
+                {GROUP_RIDE_CHOICE_TEXT.fadeHint}
+              </p>
+            </>
+          ) : null}
         </div>
       ) : null}
       {on && offer.walkthrough !== undefined ? (

@@ -43,6 +43,7 @@ import {
   readLapRaceModelRecord,
   readPacerDecisionRecord,
   CUE_CORRECTION_KINDS,
+  CUE_LEVELS,
   LINE_PHASES,
   RIDER_ROLES,
   ROTATION_LINE_LEAST,
@@ -235,6 +236,9 @@ export interface PersistedRideFacts {
     presses?: unknown[];
     /** #3425. */
     walkthrough?: true;
+    /** #3422. */
+    level?: unknown;
+    fadedAt?: unknown;
     /** #3383. */
     corrections?: unknown[];
   };
@@ -765,6 +769,8 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
         ? {}
         : { presses: group.presses.map(({ at, press }) => ({ at, press })) }),
       ...(group.walkthrough === true ? { walkthrough: true as const } : {}),
+      ...(group.level === undefined ? {} : { level: group.level }),
+      ...(group.fadedAt === undefined ? {} : { fadedAt: group.fadedAt }),
       ...(group.corrections === undefined
         ? {}
         : {
@@ -924,10 +930,14 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     log,
     logCut,
     presses,
+    level,
+    fadedAt,
     corrections,
     walkthrough,
   } = value as {
     walkthrough?: unknown;
+    level?: unknown;
+    fadedAt?: unknown;
     presses?: unknown;
     corrections?: unknown;
     ridden?: unknown;
@@ -1001,6 +1011,16 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
       pressed.push({ at, press: kind });
     }
   }
+  // #3422: the coaching, each part left out on its own where it does not
+  // read, never the fact: the line does not replay from it.
+  const coached = CUE_LEVELS.find((known) => known === level);
+  const faded =
+    typeof fadedAt === 'number' &&
+    Number.isFinite(fadedAt) &&
+    fadedAt >= 0 &&
+    (coached === undefined || coached === 'learn')
+      ? fadedAt
+      : undefined;
   // #3383: absent for a fact kept before the field, whose corrections are not
   // known; an empty list is a ride with none, and is kept as one.
   let corrected: GroupRideCorrection[] | undefined;
@@ -1029,6 +1049,8 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     ...(logCut === true ? { logCut: true as const } : {}),
     ...(pressed.length === 0 ? {} : { presses: pressed }),
     ...(walkthrough === true ? { walkthrough: true as const } : {}),
+    ...(coached === undefined ? {} : { level: coached }),
+    ...(faded === undefined ? {} : { fadedAt: faded }),
     ...(corrected === undefined ? {} : { corrections: corrected }),
   };
 }

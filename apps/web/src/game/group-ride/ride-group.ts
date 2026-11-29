@@ -82,11 +82,12 @@
  * ({@link groupRideTimed}), and a log with an entry each time the line's
  * phase or the rider's role changed, each with the group's speed then
  * (`@onyourleft/store` §`GroupRideFact`), what the rider told the
- * group, and **every correction the cue selector returned** (#3383): each
+ * group, **every correction the cue selector returned** (#3383): each
  * said as a cue, and each kept as a quiet mark in place of a third in a row
  * (ADR 0101 D-5.6), with its time on the group's clock, for the debrief to
- * count (D-5.8). Numbers and words from closed lists: no place, no
- * coordinate, no text.
+ * count (D-5.8), and the coaching level chosen with the instant `learn`
+ * faded, if it did (#3422). Numbers and words from closed lists: no place,
+ * no coordinate, no text.
  *
  * ## What the rider can tell the group (#3307, ADR 0101 D-3.7)
  *
@@ -495,7 +496,8 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     ),
     riderSteer,
     steeredBefore: LINE_LATERAL,
-    cues: startCues(0),
+    // #3422: the coaching chosen; a choice that names none is coached as before levels.
+    cues: startCues(0, { level: choice.level ?? 'learn', fade: choice.fade === true }),
     cue: undefined,
     log: [{ at: 0, phase, role, groupSpeed: groupSpeedMps }],
     logCut: false,
@@ -814,8 +816,17 @@ export function stepGroupRideSession(
  * A rider aside, drifting back or latching on, is out of the line's order
  * until they are on the last wheel: their place is the back, where they are
  * going, and their wheel the last one.
+ *
+ * In Quiet (#3422) the strip also carries the cue: `carrying.cue` is the one
+ * to carry, none included, and the session's last where `carrying` is absent.
+ * `GameView` names the cue it has offered the announcer, so the strip changes
+ * on the frame the cue is said and its sound requested, not a frame before.
  */
-export function groupRideStrip(session: GroupRideSession, live: boolean): GroupRideHud {
+export function groupRideStrip(
+  session: GroupRideSession,
+  live: boolean,
+  carrying?: { readonly cue: GroupRideCueShown | undefined },
+): GroupRideHud {
   const { rotation, atMs, bots } = session.state;
   const { order, pull } = rotation;
   const at = order.indexOf(GROUP_RIDE_RIDER_ID);
@@ -826,6 +837,19 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     session.role === 'on-front' && pull !== null && pull.by === GROUP_RIDE_RIDER_ID
       ? Math.max(0, Math.ceil((pull.endsAtMs - atMs) / 1_000))
       : undefined;
+  // #3422: in Quiet, with a live reading, the strip names the rider's role,
+  // or the cue for as long as the cue line would have shown it.
+  const shown = carrying === undefined ? session.cue : carrying.cue;
+  const quiet =
+    session.cues.level === 'quiet' && live
+      ? {
+          role: session.role,
+          cue:
+            shown !== undefined && atMs / 1_000 - shown.atSeconds < GROUP_RIDE_CUE_SHOWN_SECONDS
+              ? shown.kind
+              : undefined,
+        }
+      : undefined;
   return {
     place: at < 0 ? rotation.line.length : at + 1,
     of: rotation.line.length,
@@ -834,6 +858,7 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     groupSpeed: session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
+    ...(quiet === undefined ? {} : { quiet }),
   };
 }
 
@@ -915,6 +940,9 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
     ...(session.presses.length === 0 ? {} : { presses: session.presses }),
     // #3425: a walkthrough is ridden on a line and a pull of its own.
     ...(session.choice.walkthrough === true ? { walkthrough: true as const } : {}),
+    // #3422: the level chosen, and when learn faded, on the group's clock as the log is.
+    level: session.choice.level ?? 'learn',
+    ...(session.cues.fadedAtMs === null ? {} : { fadedAt: session.cues.fadedAtMs / 1_000 }),
     // #3383: kept empty too, so the debrief can tell none from not known.
     corrections: session.corrections,
   };

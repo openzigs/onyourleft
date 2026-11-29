@@ -33,6 +33,7 @@ import { BOT_TACTIC_WHEEL_GAP_METRES, watts } from '@onyourleft/domain';
 import type { GroupRideFact } from '@onyourleft/store';
 
 import { chooseOption, mount, queryAll, settle, typeInto, type Mounted } from '../../testing/mount';
+import { endRideAnswer } from '../end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
 import type { PadSnapshot } from '../gamepad-port';
@@ -72,6 +73,8 @@ const seen = vi.hoisted(() => ({
   drawn: [] as Pick<SceneFrame, 'camera' | 'markers'>[],
   /** #3425: end the first-ride walkthrough at its next step, as a whole rotation ridden would. */
   completeWalkthrough: false,
+  /** Every cue sentence offered the announcer, in order (#3422): where #3306 requests its sound. */
+  offered: [] as string[],
 }));
 
 vi.mock('./walkthrough', async (importOriginal) => {
@@ -82,6 +85,18 @@ vi.mock('./walkthrough', async (importOriginal) => {
       seen.completeWalkthrough
         ? { step: 'done' as const, ended: 'completed' as const }
         : actual.stepWalkthrough(...args),
+  };
+});
+
+vi.mock('../hud/group-ride-hud', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../hud/group-ride-hud')>();
+  return {
+    ...actual,
+    groupRideCueEvent: (...args: Parameters<typeof actual.groupRideCueEvent>) => {
+      const offer = actual.groupRideCueEvent(...args);
+      if (offer.event !== undefined) seen.offered.push(offer.event.text);
+      return offer;
+    },
   };
 });
 
@@ -273,6 +288,8 @@ const labelled = <T extends HTMLElement>(text: string): T | undefined => {
 
 const speedBox = (): HTMLInputElement | undefined => labelled('Group average speed');
 const sizeSelect = (): HTMLSelectElement | undefined => labelled('Riders in the group');
+const coachingSelect = (): HTMLSelectElement | undefined => labelled('Coaching');
+const fadeSwitch = (): HTMLInputElement | undefined => toggle('Fade the coaching');
 
 const rideButton = (): HTMLButtonElement | undefined =>
   queryAll<HTMLButtonElement>(root(), 'button').find((button) =>
@@ -290,6 +307,10 @@ interface Setup {
   readonly group?: boolean;
   readonly speed?: string;
   readonly size?: string;
+  /** The coaching level to choose (#3422); as the device kept it unless said. */
+  readonly coaching?: 'learn' | 'remind' | 'quiet';
+  /** Turn *Fade the coaching* to this (#3422); as the device kept it unless said. */
+  readonly fade?: boolean;
   readonly port?: GameTrainerPort | undefined;
   /** The rider's readings on each frame; live at {@link RIDER_WATTS} unless said. */
   readonly read?: () => GameSensors;
@@ -327,6 +348,13 @@ async function open(setup: Setup = {}): Promise<void> {
   }
   if (setup.size !== undefined) {
     await chooseOption(sizeSelect() as HTMLSelectElement, setup.size);
+    await settle();
+  }
+  if (setup.fade !== undefined && fadeSwitch()?.checked !== setup.fade) {
+    await clickThrough(fadeSwitch());
+  }
+  if (setup.coaching !== undefined) {
+    await chooseOption(coachingSelect() as HTMLSelectElement, setup.coaching);
     await settle();
   }
 }
@@ -484,6 +512,35 @@ describe('the setup is remembered on the device — #3303', () => {
     await open();
     expect(groupSwitch()?.checked).toBe(false);
     expect(speedBox()).toBeUndefined();
+  });
+
+  it('reads back the coaching level after a reload, and rides it: the ride keeps the level chosen (#3422)', async () => {
+    await open({ group: true, coaching: 'quiet' });
+    // Fading is learn's alone: offered for learn only.
+    expect(fadeSwitch()).toBeUndefined();
+    mounted?.unmount();
+    mounted = undefined;
+    await open({ port: ridePort() });
+    expect(coachingSelect()?.value).toBe('quiet');
+    await clickThrough(rideButton());
+    await frames(8);
+    expect(facts.at(-1)?.level).toBe('quiet');
+    expect(facts.at(-1)).not.toHaveProperty('fadedAt');
+  });
+
+  it('starts on learn with fading on, and remembers fading turned off (#3422)', async () => {
+    await open({ group: true });
+    expect(coachingSelect()?.value).toBe('learn');
+    expect(fadeSwitch()?.checked).toBe(true);
+    await clickThrough(fadeSwitch());
+    mounted?.unmount();
+    mounted = undefined;
+    await open({ port: ridePort() });
+    expect(coachingSelect()?.value).toBe('learn');
+    expect(fadeSwitch()?.checked).toBe(false);
+    await clickThrough(rideButton());
+    await frames(8);
+    expect(facts.at(-1)?.level).toBe('learn');
   });
 
   it('touches nothing on the device until the rider changes the setup', async () => {
@@ -857,6 +914,58 @@ describe('the group on the HUD: the role strip and the cue line — #3305', () =
     expect([...heard].every((sentence) => !/\d/.test(sentence))).toBe(true);
   });
 
+  it('in Quiet: no cue line; the strip names the role, carries the cue on the frame it is said, and the announcer says it (#3422)', async () => {
+    announcementsOn();
+    let paused = false;
+    await ride(
+      { group: true, coaching: 'quiet', port: ridePort({ autoPaused: () => paused }) },
+      20,
+    );
+    // The strip's place field is labelled with the rider's role: the last wheel, at the press.
+    expect(field('In line')).toBeUndefined();
+    expect(field('Last wheel')).toMatch(/^6 of 6/);
+    seen.offered = [];
+    paused = true;
+    let carried: number | undefined;
+    let offered: number | undefined;
+    for (let frame = 0; frame < 8; frame += 1) {
+      await frames(1);
+      // Never a cue line in Quiet.
+      expect(cueLine()).toBeUndefined();
+      if (carried === undefined && field('Regrouping') !== undefined) carried = frame;
+      if (offered === undefined && seen.offered.includes(REGROUP)) offered = frame;
+    }
+    // The strip carries the cue from the frame it is offered the announcer,
+    // where #3306 requests its sound: never a frame after, nor before.
+    expect(offered).toBeDefined();
+    expect(carried).toBe(offered);
+    // And the announcer said it.
+    expect(region()).toBe(REGROUP);
+  });
+
+  it('a second Quiet ride in the same screen starts with no cue on its strip, not the last ride’s (#3422)', async () => {
+    let paused = false;
+    await ride(
+      { group: true, coaching: 'quiet', port: ridePort({ autoPaused: () => paused }) },
+      20,
+    );
+    paused = true;
+    await frames(8);
+    expect(field('Regrouping')).toBeDefined();
+    paused = false;
+    await clickThrough(
+      queryAll<HTMLButtonElement>(root(), 'button').find((button) =>
+        (button.textContent ?? '').startsWith('End ride'),
+      ),
+    );
+    await clickThrough(endRideAnswer(document, 'End ride'));
+    await settle();
+    await clickThrough(rideButton());
+    await frames(4);
+    expect(field('Regrouping')).toBeUndefined();
+    expect(field('Last wheel')).toMatch(/^6 of 6/);
+  });
+
   it('shows the cue with announcements off, and says nothing', async () => {
     let paused = false;
     await ride({ group: true, port: ridePort({ autoPaused: () => paused }) }, 20);
@@ -1173,7 +1282,13 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
 
   it('is never forced: Ride rides the group chosen, with no walkthrough, and leaves it offered', async () => {
     await ride({ group: true, port: ridePort() }, 8);
-    expect(seen.session?.choice).toStrictEqual({ targetSpeed: 30 / 3.6, bots: 5 });
+    // #3422: the chooser names the coaching, so the choice carries it.
+    expect(seen.session?.choice).toStrictEqual({
+      targetSpeed: 30 / 3.6,
+      bots: 5,
+      level: 'learn',
+      fade: true,
+    });
     expect(seen.session?.walkthrough).toBeUndefined();
     expect(facts.at(-1)).not.toHaveProperty('walkthrough');
     expect(kept().walkthroughSeen).toBe(false);
