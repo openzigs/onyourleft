@@ -212,6 +212,28 @@ describe('the group ride debrief on the ride page — #3310', () => {
     expect(page.debrief?.[W.withGroup]).toBe('8:30');
   });
 
+  it('shows the group’s own average for a ride ridden on alone past the finish — #3449', async () => {
+    // The group: 2,000 m in its 300 s, 24 km/h, then the finish. The
+    // recording: ten minutes at 9 m/s, 32.4 km/h, the solo riding included.
+    await save({
+      id: RIDE_A,
+      athlete: ATHLETE_A,
+      groupRide: { ...B_FACT, riddenDistance: 2_000 },
+      speed: 9,
+    });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief?.[W.ridden]).toBe(`24.0 km/h ${W.riddenNote}`);
+    expect(page.text).not.toContain('32.4');
+    expect(page.text).not.toContain(W.riddenWholeNote);
+  });
+
+  it('reads a ride saved before #3449 from its whole totals, and says so', async () => {
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: B_FACT, speed: 9 });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief?.[W.ridden]).toBe(`32.4 km/h ${W.riddenWholeNote}`);
+    expect(page.text).not.toContain(W.riddenNote);
+  });
+
   it('counts the corrections kept with the ride, and says no count for a ride kept before them — #3383', async () => {
     await save({
       id: RIDE_A,
