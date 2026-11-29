@@ -21,9 +21,18 @@ It has the same authority as the root file. Where the text below says "this file
   recommendations. It supersedes in part the owner's acceptance of 2026-09-28 (*"no bot pacer in
   rooms"*), ADR 0060 D-8 and D-14 Q3, ADR 0067 D-5.1 and ADR 0028 D-7.2, and the accepting commit
   appended the dated `## Amendments` pointers its D-8 lists to ADR 0060, 0067, 0028 and 0038. No open pull request or
-  issue claimed 0104. 0102 is claimed by the open pull request #3459 (the optional model touches
-  in the AI group ride) and 0103 by the open pull request #3463, so both were skipped. 0098 is
+  issue claimed 0104. 0102 was then claimed by the open pull request #3459 (the optional model touches
+  in the AI group ride, now ADR 0102 below) and 0103 by the open pull request #3463, so both were skipped. 0098 is
   still claimed by the open pull request #2966. The next free number is **0105**.
+  ⚠️ **0102 is [ADR 0102](../adr/0102-optional-model-touches-in-the-ai-group-ride.md)**, taken by
+  [#3436](https://github.com/openzigs/onyourleft/issues/3436) on 2026-11-28 for the AI group ride's
+  optional model touches (Phase 6 of the epic #3296): one screened, model-written line between
+  rotations and six counts sent in the write-up job's input. **Accepted** by the owner on
+  2026-11-28 on its pull request #3459, with its nine questions answered as recommended. It
+  supersedes ADR 0101 D-1.2 in part; ADR 0101's `## Amendments` pointer waits for #3438, which
+  builds the line (its D-8). No open
+  pull request or issue claimed 0102; 0098 is still claimed by the open pull request #2966. The
+  next free number was then **0103**.
   ⚠️ **0101 is [ADR 0101](../adr/0101-the-ai-group-ride.md)**, taken by
   [#3297](https://github.com/openzigs/onyourleft/issues/3297) on 2026-11-26 for the AI group ride
   (epic [#3296](https://github.com/openzigs/onyourleft/issues/3296)): a solo ride in a paceline of
@@ -36,7 +45,7 @@ It has the same authority as the root file. Where the text below says "this file
   [#3261](https://github.com/openzigs/onyourleft/pull/3261), which adds an ADR numbered 0100 for
   #3245's street names on a saved-route ride; the 0099 paragraph below said 0100 was free, and
   that was stale. 0098 is still claimed by the open pull request #2966. The next free number was
-  **0102**, which #3459 claimed (see the 0104 entry above).
+  then **0102**, which ADR 0102 above took.
   ⚠️ **0057 is [ADR 0057](../adr/0057-store-fees-the-publisher-pays-are-outside-adr-0036-d-7.md)**,
   taken by [#1748](https://github.com/openzigs/onyourleft/issues/1748) on 2026-11-26. It says that
   store fees the publisher pays are outside ADR 0036 D-7. It was **Proposed**, and the owner
@@ -69,7 +78,7 @@ It has the same authority as the root file. Where the text below says "this file
   only; ADR 0054 and ADR 0096 each gained one dated `## Amendments` pointer, and a second, for
   #3344, recording that it was accepted. ADR 0100 gained its own `## Amendments` for #3344. 0098 is claimed by the
   open pull request #2966, and 0099 is ADR 0099 (#3250). 0101 is ADR 0101, above, so the next
-  free number is **0102**.
+  free number was then **0102**.
   ⚠️ **0097 is [ADR 0097](../adr/0097-in-browser-valhalla-is-a-routing-tier-when-there-is-no-instance.md)**,
   taken by [#2734](https://github.com/openzigs/onyourleft/issues/2734) on 2026-11-24 for in-browser
   Valhalla as a routing tier when no instance routes a leg, **Accepted** the same day on the owner's
