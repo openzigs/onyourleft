@@ -19,6 +19,9 @@
  * - **The size of the group**: {@link GROUP_RIDE_LEAST_BOTS} to
  *   {@link GROUP_RIDE_MOST_BOTS} bots, {@link GROUP_RIDE_DEFAULT_BOTS} unless
  *   chosen (D-3.4).
+ * - **The coaching** (#3422, ADR 0101 D-5.7): a level from
+ *   `@onyourleft/domain` §`CUE_LEVELS`, `learn` unless chosen, and whether
+ *   `learn` fades, on unless switched off (*Fade the coaching*).
  *
  * ## Remembered on the device
  *
@@ -40,9 +43,11 @@
  */
 
 import {
+  CUE_LEVELS,
   GroupRideError,
   metresPerSecond,
   planGroupRide,
+  type CueLevel,
   type GroupPlan,
   type GroupPlanRefusal,
   type RouteProfile,
@@ -78,12 +83,27 @@ export interface GroupRideChoice {
   readonly targetSpeed: number;
   /** How many bots ride in the line beside the rider. */
   readonly bots: number;
+  /**
+   * The coaching level (#3422, `@onyourleft/domain` §`CUE_LEVELS`). Absent is
+   * `learn`; the chooser always names one.
+   */
+  readonly level?: CueLevel | undefined;
+  /**
+   * Whether `learn` fades to `remind` after clean rotations (#3422). Absent is
+   * off, so a choice that names no coaching is coached as before levels
+   * existed; the chooser always names it, on unless the rider turned it off.
+   */
+  readonly fade?: boolean | undefined;
 }
 
 /** What the device remembers of the setup. */
 export interface GroupRideKept extends GroupRideChoice {
   /** Whether the switch was on. */
   readonly on: boolean;
+  /** The level last chosen: `learn` on a device that has kept none (#3422, owner question 3). */
+  readonly level: CueLevel;
+  /** Whether *Fade the coaching* was on: on by default (#3422). */
+  readonly fade: boolean;
 }
 
 /** The setup on a device that has kept none. */
@@ -91,6 +111,8 @@ export const DEFAULT_GROUP_RIDE: GroupRideKept = {
   on: false,
   targetSpeed: GROUP_RIDE_DEFAULT_SPEED,
   bots: GROUP_RIDE_DEFAULT_BOTS,
+  level: 'learn',
+  fade: true,
 };
 
 /** Whether `bots` is a size a group may have. */
@@ -117,10 +139,12 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
     return DEFAULT_GROUP_RIDE;
   }
   if (typeof raw !== 'object' || raw === null) return DEFAULT_GROUP_RIDE;
-  const { on, targetSpeed, bots } = raw as {
+  const { on, targetSpeed, bots, level, fade } = raw as {
     on?: unknown;
     targetSpeed?: unknown;
     bots?: unknown;
+    level?: unknown;
+    fade?: unknown;
   };
   return {
     on: on === true,
@@ -129,6 +153,9 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
         ? targetSpeed
         : DEFAULT_GROUP_RIDE.targetSpeed,
     bots: groupRideSized(bots) ? bots : DEFAULT_GROUP_RIDE.bots,
+    // #3422: an unknown level, or none, is learn; a fade that is not a yes or a no is on.
+    level: CUE_LEVELS.find((known) => known === level) ?? DEFAULT_GROUP_RIDE.level,
+    fade: typeof fade === 'boolean' ? fade : DEFAULT_GROUP_RIDE.fade,
   };
 }
 
@@ -144,7 +171,13 @@ export function writeGroupRideKept(
   try {
     storage.setItem(
       GROUP_RIDE_STORAGE_KEY,
-      JSON.stringify({ on: kept.on, targetSpeed: kept.targetSpeed, bots: kept.bots }),
+      JSON.stringify({
+        on: kept.on,
+        targetSpeed: kept.targetSpeed,
+        bots: kept.bots,
+        level: kept.level,
+        fade: kept.fade,
+      }),
     );
     return true;
   } catch {
@@ -302,6 +335,8 @@ function reachable(speed: number, units: UnitSystem, round: (value: number) => n
  * @param bots - the size chosen.
  * @param course - the route chosen, or `undefined` before one is: no group
  *   and no complaint.
+ * @param coaching - the level and the fade chosen (#3422), carried into the
+ *   choice as they are; absent, the choice names none.
  */
 export function groupRideAsked(
   wanted: boolean,
@@ -309,6 +344,7 @@ export function groupRideAsked(
   bots: number,
   units: UnitSystem,
   course: RouteProfile | undefined,
+  coaching?: { readonly level: CueLevel; readonly fade: boolean },
 ): GroupRideAsked {
   if (!wanted || course === undefined) return NO_GROUP;
   const targetSpeed = groupSpeedTyped(speedText, units);
@@ -323,7 +359,10 @@ export function groupRideAsked(
         `${String(GROUP_RIDE_MOST_BOTS)} riders.`,
     };
   }
-  const choice: GroupRideChoice = { targetSpeed, bots };
+  const choice: GroupRideChoice =
+    coaching === undefined
+      ? { targetSpeed, bots }
+      : { targetSpeed, bots, level: coaching.level, fade: coaching.fade };
   let plan: GroupPlan | GroupPlanRefusal;
   try {
     plan = groupRidePlan(choice, course);
