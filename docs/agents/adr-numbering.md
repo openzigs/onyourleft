@@ -15,8 +15,10 @@ It has the same authority as the root file. Where the text below says "this file
   ⚠️ **0102 is [ADR 0102](../adr/0102-optional-model-touches-in-the-ai-group-ride.md)**, taken by
   [#3436](https://github.com/openzigs/onyourleft/issues/3436) on 2026-11-28 for the AI group ride's
   optional model touches (Phase 6 of the epic #3296): one screened, model-written line between
-  rotations and six counts sent with a ride's summary for the write-up. **Proposed**, with nine
-  questions for the owner. It supersedes nothing while Proposed, so no ADR gained a pointer. No open
+  rotations and six counts sent in the write-up job's input. **Accepted** by the owner on
+  2026-11-28 on its pull request #3459, with its nine questions answered as recommended. It
+  supersedes ADR 0101 D-1.2 in part; ADR 0101's `## Amendments` pointer waits for #3438, which
+  builds the line (its D-8). No open
   pull request or issue claimed 0102; 0098 is still claimed by the open pull request #2966. The
   next free number is **0103**.
   ⚠️ **0101 is [ADR 0101](../adr/0101-the-ai-group-ride.md)**, taken by

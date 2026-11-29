@@ -1,7 +1,10 @@
 # ADR 0102: Optional model touches in the AI group ride — one screened line between rotations, and counts for the write-up
 
-- **Status**: **Proposed**, 2026-11-28, for the owner. It takes effect only when the owner accepts
-  it and answers the questions in D-9. **Nothing is built by this ADR**: #3437 and #3438 build the
+- **Status**: **Accepted, 2026-11-28**, by the owner, on its pull request
+  ([#3459](https://github.com/openzigs/onyourleft/pull/3459#issuecomment-7248504833)): *"the Phase 6
+  ADR (optional model touches) is **accepted** as proposed. Mark it Accepted. Building waits for
+  Phase 2."* **Q1 to Q9** in D-9 are accepted as recommended; each row's status reads accepted.
+  **Nothing is built by this ADR**, and nothing is built before Phase 2: #3437 and #3438 build the
   line, #3439 and #3440 the write-up's counts, and each is revised to the accepted ADR first
 - **Date**: 2026-11-28
 - **Deciders**: **the owner**, who answers D-9. **The author** drafted everything else; a figure or
@@ -16,10 +19,11 @@
   pull request adds an ADR file numbered above 0101 (0098 is claimed by the open pull request
   [#2966](https://github.com/openzigs/onyourleft/pull/2966)),
   and no open issue claims 0102. The next free number is then **0103**
-- **Supersedes**: **nothing** while it is Proposed. When it is accepted, it supersedes in part
+- **Supersedes**: in part, since its acceptance on 2026-11-28,
   [ADR 0101](0101-the-ai-group-ride.md) **D-1.2**'s *"every sentence the rider is shown is written
   in this repository"*, for a group ride the rider has chosen to ride with the line on (D-1), and
-  only for the one line D-2 to D-5 bound. D-8 says why no `## Amendments` entry is added before then
+  only for the one line D-2 to D-5 bound. D-8 says why the `## Amendments` entry on ADR 0101 waits
+  for #3438, which builds the line
 - **Extends, by decision number**:
   - [ADR 0072](0072-a-model-directs-the-bot-pacer-during-a-ride.md) **D-4** (the line of feedback,
     its screen and that it is never kept), **D-6** (no model output reaches the trainer) and
@@ -337,7 +341,7 @@ and one per listed word, and the prompt's worked examples accepted.
 
 | Statement | What happens to it |
 |---|---|
-| ADR 0101 D-1.2, *"every sentence the rider is shown is written in this repository"* | **No longer true of a ride with the line on, once this is accepted and #3438 is built.** The accepting commit, or #3438's pull request, adds one dated `## Amendments` pointer to ADR 0101; not this one, because ADR 0013 gives an amendment one job, a statement that has become false, and nothing is built here. D-1.2's *"no instance, no model, no network"* stays true of every ride without the line |
+| ADR 0101 D-1.2, *"every sentence the rider is shown is written in this repository"* | **No longer true of a ride with the line on, once #3438 is built** (this ADR was accepted on 2026-11-28). #3438's pull request adds one dated `## Amendments` pointer to ADR 0101; not the accepting commit, because ADR 0013 gives an amendment one job, a statement that has become false, and nothing is built here, so the sentence is still true of every ride on `main`. D-1.2's *"no instance, no model, no network"* stays true of every ride without the line |
 | ADR 0101 D-1.2, *"no-network.test.ts stays green unmodified through Phases 0 to 4"* | Still true, and true of Phase 6 too (D-1.3) |
 | ADR 0101 D-5 | Unchanged. The line is not a cue: no kind, no sound, its own place, below the cue's rank |
 | ADR 0101 D-6.9, D-6.10 and D-6.12 | Unchanged, and held by D-3 and D-4 |
@@ -348,20 +352,21 @@ and one per listed word, and the prompt's worked examples accepted.
 
 ### D-9 — Questions for the owner
 
-⚠️ **Every answer below is a recommendation, and none is decided by this ADR.** Q1 to Q5 are
-#3436's; Q6 to Q9 are the author's.
+**The owner accepted every recommendation below as written on 2026-11-28**, on the pull request
+[#3459](https://github.com/openzigs/onyourleft/pull/3459#issuecomment-7248504833) (*"accepted as
+proposed"*), and said building waits for Phase 2. Q1 to Q5 are #3436's; Q6 to Q9 are the author's.
 
-| # | Question | Recommendation | Where |
-|---|---|---|---|
-| **Q1** | Build Phase 6 at all? | **Yes, after Phase 2**, as an option off by default behind the AI pacer's existing consent | D-1 |
-| **Q2** | The same consent as the AI pacer? | **Yes**: the same consent and the same instance setting, with one sentence added that names the group ride (D-1.2's draft) | D-1.2 |
-| **Q3** | How often a line? | **At most one per rotation**, only while the rider is `in-line` and at least 10 s from any time-critical event (`pull-off`, `last-wheel`), with no `next-up` or `your-pull` due while it is out. An answer later than the pacer's late limit (5 s) is dropped. **With 3 bots, the minimum ADR 0101 Q3 accepted, no line is ever asked** | D-2.1 to D-2.3 |
-| **Q4** | Heart rate in the line's prompt? | **No.** The group-ride state sent is roles, counts, durations and the group's speed only | D-4.1, D-4.2 |
-| **Q5** | Which write-up facts? | **Pulls taken, time on the front, time in the draft, time with the group, gaps closed, and the stated average beside the average ridden**, the stated average sent as a duration, **in the write-up job's input** (the ride's own write-up cannot read its synced summary) | D-6.0, D-6.1 |
-| **Q6** | May the line give a rotation instruction (*"pull off"*, *"ease"*, *"close the gap"*)? | **No.** The cues own the rotation, and a model does not know the next second | D-3.5 |
-| **Q7** | Is a capital letter inside a sentence refused, so no place or name can be shown, at the cost of *I*? | **Yes**: the cues are held to the same rule, and *we* and *you* read well | D-3.6 |
-| **Q8** | Does the patent-risk acceptance of 2026-11-16 (the AI pacer) and of 2026-11-26 (ruling 4) extend to a model-written line in the group ride? | **Yes**, on the same footing as the pacer's line, with trainer safety held and no synthesised voice. Not a freedom-to-operate opinion | D-7.2 |
-| **Q9** | Is a rider who sits in sent a line? | **Not in the first build**: a rider who sits in has no rotation, and a line on a timer would be the pacer's, not a group's | D-2.1 |
+| # | Question | Recommendation | Where | Status |
+|---|---|---|---|---|
+| **Q1** | Build Phase 6 at all? | **Yes, after Phase 2**, as an option off by default behind the AI pacer's existing consent | D-1 | Accepted by the owner, 2026-11-28 |
+| **Q2** | The same consent as the AI pacer? | **Yes**: the same consent and the same instance setting, with one sentence added that names the group ride (D-1.2's draft) | D-1.2 | Accepted by the owner, 2026-11-28 |
+| **Q3** | How often a line? | **At most one per rotation**, only while the rider is `in-line` and at least 10 s from any time-critical event (`pull-off`, `last-wheel`), with no `next-up` or `your-pull` due while it is out. An answer later than the pacer's late limit (5 s) is dropped. **With 3 bots, the minimum ADR 0101 Q3 accepted, no line is ever asked** | D-2.1 to D-2.3 | Accepted by the owner, 2026-11-28 |
+| **Q4** | Heart rate in the line's prompt? | **No.** The group-ride state sent is roles, counts, durations and the group's speed only | D-4.1, D-4.2 | Accepted by the owner, 2026-11-28 |
+| **Q5** | Which write-up facts? | **Pulls taken, time on the front, time in the draft, time with the group, gaps closed, and the stated average beside the average ridden**, the stated average sent as a duration, **in the write-up job's input** (the ride's own write-up cannot read its synced summary) | D-6.0, D-6.1 | Accepted by the owner, 2026-11-28 |
+| **Q6** | May the line give a rotation instruction (*"pull off"*, *"ease"*, *"close the gap"*)? | **No.** The cues own the rotation, and a model does not know the next second | D-3.5 | Accepted by the owner, 2026-11-28 |
+| **Q7** | Is a capital letter inside a sentence refused, so no place or name can be shown, at the cost of *I*? | **Yes**: the cues are held to the same rule, and *we* and *you* read well | D-3.6 | Accepted by the owner, 2026-11-28 |
+| **Q8** | Does the patent-risk acceptance of 2026-11-16 (the AI pacer) and of 2026-11-26 (ruling 4) extend to a model-written line in the group ride? | **Yes**, on the same footing as the pacer's line, with trainer safety held and no synthesised voice. Not a freedom-to-operate opinion | D-7.2 | Accepted by the owner, 2026-11-28 |
+| **Q9** | Is a rider who sits in sent a line? | **Not in the first build**: a rider who sits in has no rotation, and a line on a timer would be the pacer's, not a group's | D-2.1 | Accepted by the owner, 2026-11-28 |
 
 ---
 
