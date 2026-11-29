@@ -57,10 +57,20 @@
  * Not owed: a cue a higher sentence took the window from is dropped, never
  * queued (D-5.5), and it is still on the HUD line.
  *
+ * ## Coaching levels (#3422, ADR 0101 D-5.7)
+ *
+ * `learn` and `remind` draw as above; which cues they select is the domain's
+ * (`@onyourleft/domain` §`CUE_LEVEL_KINDS`). **`quiet` draws no cue line**,
+ * and so that a sound is never the only carrier (D-5.3) the strip's place
+ * field is labelled with the rider's role ({@link GROUP_RIDE_ROLE_TEXT}), or
+ * with the cue's word for its shown time ({@link GROUP_RIDE_QUIET_CUE_TEXT}):
+ * the label changes on the frame the cue is selected. Every cue is still
+ * offered to the announcer, once.
+ *
  * Pure: no clock, no state.
  */
 
-import { metresPerSecond, type CueKind } from '@onyourleft/domain';
+import { metresPerSecond, type CueKind, type CueLevel, type RiderRole } from '@onyourleft/domain';
 import type { UnitSystem } from '@onyourleft/store';
 
 import { formatSmallDistance, formatSpeed, smallDistanceUnit } from '../../units/format';
@@ -86,6 +96,8 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   'past-front': 'You are past the front. Ease and drop back into the line.',
   'eased-too-much': 'You have drifted past the last wheel. Come back to it smoothly.',
   'shorter-pull': 'Next time, try a shorter pull.',
+  // #3422: said once, when learn fades to remind. Not an ADR 0101 D-5.2 draft: this build's.
+  'coaching-fades': 'You have the rotation now. Fewer cues from here.',
 };
 
 /** The cue line's label, as the pacer's line has *Your pacer*. ⚠️ For the owner's approval. */
@@ -106,6 +118,38 @@ export const GROUP_RIDE_TEXT = {
   gap: (distance: string): string => `Gap ${distance}`,
   target: (speed: string): string => `Target average ${speed}`,
 } as const;
+
+/**
+ * In Quiet, the strip's place field is labelled with the rider's role
+ * (#3422): the carrier of the role changes Quiet's sounds mark, so a sound is
+ * never the only one (ADR 0101 D-5.3). ⚠️ For the owner's approval.
+ */
+export const GROUP_RIDE_ROLE_TEXT: Readonly<Record<RiderRole, string>> = {
+  'on-front': 'Pulling',
+  'second-wheel': 'Next up',
+  'in-line': 'In line',
+  'last-wheel': 'Last wheel',
+  'drifting-back': 'Easing back',
+  latching: 'Latching',
+  gapped: 'Gapped',
+  'off-the-back': 'Behind',
+  'off-the-front': 'Ahead',
+  'sitting-in': 'Sitting in',
+};
+
+/**
+ * In Quiet, the label for as long as the cue line would have shown the cue
+ * (#3422): each kind Quiet selects has a word here, so the strip changes on
+ * the frame the cue is selected even when the role does not (a `pull-off`
+ * ask, a `last-wheel`, a `regroup`). `group-ride-hud.test.tsx` holds it to
+ * `@onyourleft/domain` §`CUE_LEVEL_KINDS`. ⚠️ For the owner's approval.
+ */
+export const GROUP_RIDE_QUIET_CUE_TEXT: Readonly<Partial<Record<CueKind, string>>> = {
+  'your-pull': 'Your pull',
+  'pull-off': 'Pull off',
+  'last-wheel': 'Slot in',
+  regroup: 'Regrouping',
+};
 
 /** The key of the strip's place field. */
 export const GROUP_RIDE_LINE_KEY = 'group-ride-line';
@@ -137,6 +181,19 @@ export interface GroupRideHud {
   readonly targetSpeed: number;
   /** Whether the rider's power reading is live. Without one the strip's values are dashes. */
   readonly live: boolean;
+  /**
+   * In Quiet with a live reading (#3422): the rider's role, and the kind of
+   * the cue for its shown time, which label the place field in place of *In
+   * line*. Absent at every other level, whose strip is as it was.
+   */
+  readonly quiet?: { readonly role: RiderRole; readonly cue: CueKind | undefined } | undefined;
+}
+
+/** The place field's label: *In line*, or in Quiet the cue's word or the role's. */
+function lineLabel(quiet: GroupRideHud['quiet']): string {
+  if (quiet === undefined) return GROUP_RIDE_TEXT.line;
+  const cued = quiet.cue === undefined ? undefined : GROUP_RIDE_QUIET_CUE_TEXT[quiet.cue];
+  return cued ?? GROUP_RIDE_ROLE_TEXT[quiet.role];
 }
 
 /** The gap to the wheel ahead: tenths of a metre, or whole feet. */
@@ -163,7 +220,7 @@ export function groupRideReadings(
   return [
     {
       key: GROUP_RIDE_LINE_KEY,
-      label: GROUP_RIDE_TEXT.line,
+      label: lineLabel(hud.live ? hud.quiet : undefined),
       value: hud.live ? String(hud.place) : NO_READING,
       unit: `of ${String(hud.of)}`,
       stale: !hud.live,
@@ -206,13 +263,16 @@ export function groupRideCueSelected(
 /**
  * The sentence on the cue line at `nowSeconds` of the group's clock: the last
  * cue's, for {@link GROUP_RIDE_CUE_SHOWN_SECONDS} from when it was selected,
- * and `undefined` before any and after that.
+ * and `undefined` before any and after that. **In Quiet there is no cue line**
+ * (#3422): the strip carries the cue ({@link GroupRideHud.quiet}), and the
+ * announcer is still offered it ({@link groupRideCueEvent}).
  */
 export function groupRideCueShowing(
   cue: GroupRideCueShown | undefined,
   nowSeconds: number,
+  level: CueLevel = 'learn',
 ): string | undefined {
-  if (cue === undefined) return undefined;
+  if (cue === undefined || level === 'quiet') return undefined;
   return nowSeconds - cue.atSeconds < GROUP_RIDE_CUE_SHOWN_SECONDS
     ? GROUP_RIDE_CUE_TEXT[cue.kind]
     : undefined;
