@@ -191,6 +191,8 @@ describe('the group ride debrief on the ride page — #3310', () => {
       [W.gapsOpened]: '1',
       [W.gapsClosed]: '1',
       [W.target]: '30.0 km/h',
+      // #3383: four corrections, the quiet mark among them.
+      [W.corrections]: `4 ${W.including} 1 ${W.quietMark}`,
       [W.ridden]: `27.0 km/h ${W.riddenNote}`,
     });
     // ADR 0066 D-5: the ride keeps its "Draft" row beside it.
@@ -208,6 +210,39 @@ describe('the group ride debrief on the ride page — #3310', () => {
     // The last entry, sitting in from 540 s, is 30 s and not 60.
     expect(page.debrief?.[W.draft]).toBe('5:00');
     expect(page.debrief?.[W.withGroup]).toBe('8:30');
+  });
+
+  it('counts the corrections kept with the ride, and says no count for a ride kept before them — #3383', async () => {
+    await save({
+      id: RIDE_A,
+      athlete: ATHLETE_A,
+      groupRide: {
+        ...GROUP_RIDE_WAITED,
+        corrections: [
+          { at: 70, kind: 'close-gap', quiet: false },
+          { at: 90, kind: 'close-gap', quiet: true },
+          { at: 110, kind: 'close-gap', quiet: true },
+        ],
+      },
+    });
+    const { corrections, ...before } = GROUP_RIDE_WAITED;
+    void corrections;
+    await save({ id: RIDE_B, athlete: ATHLETE_A, groupRide: before });
+    await save({
+      id: PLAIN,
+      athlete: ATHLETE_A,
+      groupRide: { ...GROUP_RIDE_WAITED, corrections: [] },
+    });
+    const marked = await openPage(ATHLETE_A, RIDE_A);
+    expect(marked.debrief?.[W.corrections]).toBe(`3 ${W.including} 2 ${W.quietMarks}`);
+    // Kept before #3383: no line at all, never a nought it does not know.
+    const old = await openPage(ATHLETE_A, RIDE_B);
+    expect(old.debrief?.[W.pulls]).toBe('2');
+    expect(old.debrief).not.toHaveProperty(W.corrections);
+    expect(old.text).not.toContain(W.corrections);
+    // None at all, kept as none: a nought it does know, and no quiet marks.
+    const none = await openPage(ATHLETE_A, PLAIN);
+    expect(none.debrief?.[W.corrections]).toBe('0');
   });
 
   it('shows no debrief and no empty heading for a ride with no group ride', async () => {

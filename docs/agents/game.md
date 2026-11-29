@@ -137,9 +137,9 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides seven scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides ten scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
-`fixed-power` at 120 W) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
+`fixed-power` at 120 W, and #3444's `follows-6m`, `follows-12m` and `wanders-15m`) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
 the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
 (`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
 scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
@@ -609,6 +609,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         is solved rather than written down, and the provenance
                         of every other one. Pure, so the renderer stays the
                         only file that names three
+    src/game/ride-sky.ts
+                        an ordinary ride's light and weather (#3281): clear,
+                        overcast, rain, dusk or *Surprise me* (seeded by the
+                        route and the start), chosen in the setup and kept on
+                        the device. The ride puts it on `SceneFrame.weather`
+                        (absent in clear daylight, so the frame is today's);
+                        `weather-look.ts` draws it as a Delivery level's is,
+                        in both worlds, for no call and no triangle but rain's
+                        streaks, the belt's one call (PR #3409, which also
+                        darkened the cloud, softened its shadows and wet the
+                        road). A round's own weather wins. ⚠️ Its rain keeps
+                        the haze: the 40 m reveal is Delivery's alone
     src/game/scatter.ts where the scenery goes, what kind it is and — since
                         #367 — which of that kind's shapes it wears (#243) — a
                         seeded, stateless hash of where you are rather than a
@@ -1160,7 +1172,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         log of phase and role changes, and since #3310
                         `ridden`, where the log ends on the group's own
                         clock, which a HUD pause parts from the
-                        recording's); no fact is handed
+                        recording's, and since #3383 every correction
+                        said and quiet mark kept, empty when none and
+                        absent only from an older fact); no fact is handed
                         until a recording's elapsed time has been read.
                         `group-ride-wiring.test.tsx` drives the real picker
                         and reads the simulation's own draft factor, the
@@ -2548,7 +2562,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         trim; `metal`), its window, cornice, shop front,
                         door, an awning or a sign band, pilasters, and a
                         fire escape on some brick fronts. `kitPaletteOf`
-                        colours it from the plan's OWN paints: every vertex
+                        colours it from the plan's OWN paints (#3352: a
+                        mapped wall colour as its skin's nearest shade,
+                        `KitWrap.wallShade`, and `paintTown` keeps
+                        neighbouring wraps' shades apart): every vertex
                         carries a class (wall, trim, accent, fixed) and the
                         atlas is baked neutral where the building colours it.
                         `wrapFootprint` walks the footprint's OWN outline: 2 m
@@ -2817,15 +2834,55 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         is broken at its crossroads with dropped kerbs.
                         ⚠️ **Since #2660 a level crossing** wherever a mapped
                         railway (`WorldCorridor.rails`) crosses the route at
-                        grade (§`levelCrossings`): ballast and two rails a
-                        side road's length off each side, the rails carried
-                        across the carriageway, in the same mesh under the
-                        same frame bound — no crossbuck, signal or barrier.
+                        grade (§`levelCrossings`) is FOUND here; since #3253
+                        `rail-track.ts` draws it, and `scene.ts` hands
+                        `sideRoadsAt` none. Since #3270 a line at grade whose
+                        end meets a bridge's or a tunnel's end makes none
+                        there: a real map cuts a short bridge's line within a
+                        junction's reach of the road.
                         ⚠️ **Since #2695 an unpaved way** wherever a mapped
                         `track` or `bridleway` (`WorldCorridor.paths`) leaves
                         the route (§`mappedTracks`): gravel or earth, 3 m or
                         2 m wide, no give-way line, joined as a side road is,
                         in the same mesh under the same frame bound
+    src/game/rail-track.ts
+                        railway track (#3253, ADR 0099 D-1: built in code, no
+                        model and no texture) — every mapped line of
+                        `WorldCorridor.rails` at grade or on a bridge, out to
+                        the fog: a ballast bed with shoulders, sleepers every
+                        0.6 m and two rails at standard gauge; at a level
+                        crossing the road's surface across the bed and a
+                        crossbuck each way before the nearest track (#3270:
+                        of two or three), with lights and a gate ONLY where
+                        `WorldCorridor.railCrossings` tags them (⚠️ no decoder
+                        fills that yet, so a real map's crossings are
+                        crossbucks alone); on a bridge a deck carrying the
+                        same track on a plate girder with its ballast's edge
+                        and a railing, on capped piers, level across its span;
+                        where it crosses the route its track is lifted so its
+                        girder is at least 5.25 m over the ROAD's own height
+                        at the road's highest point under it, at any angle
+                        (6.8 m to the track square to a level road; more
+                        elsewhere under a long skew bridge, whose deck is
+                        straight and does not follow the road); an open span
+                        32 m each side, less where the mapped bridge ends
+                        sooner (where an abutment has room there: #3270, else
+                        on along the track joined to it to where one does)
+                        and more for as far as the road runs under it,
+                        ending in a grass embankment that falls at 1 in 2 —
+                        at a short abutment where one stands clear of the
+                        road, else at a grass end, or open — none of
+                        it on the carriageway; a
+                        `disused` line rusted and grown over, with no sign at
+                        its crossing. ⚠️ **Grounded on
+                        `cross-streets.ts` §`standingBesideRoad`**, the one
+                        formula a side road stands on: never a height of its
+                        own. ⚠️ **Side roads, not a belt of its own**:
+                        `scene.ts` appends the pieces in view to the frame's
+                        `sideRoads`, so `SideRoadBelt` draws them in its ONE
+                        call and the clearances keep the scenery off. At most
+                        `realistic-budget.ts` §`REALISTIC_RAIL_TRACK_TRIANGLES`
+                        a frame, chosen again every 40 m. Page `town=rail`.
     src/game/nearby-streets.ts
                         nearby streets (#2973) — the mapped `ground` streets
                         off the route drawn out to the fog (400 m): a street
