@@ -18,5 +18,8 @@
  *   (`RotationSetup.riderPullMs`), and the first-ride walkthrough is: three
  *   bots and a 15 s pull, kept as `GroupRideFact.walkthrough`. A line set up
  *   without one rides exactly as under 2.
+ * - **4** (#3500): after the rider presses pull off, the new front comes past
+ *   them at the catch-up margin whatever they ride, rather than held in their
+ *   shelter, so the change completes in a bounded time.
  */
-export const GROUP_RIDE_CODE_VERSION = 3;
+export const GROUP_RIDE_CODE_VERSION = 4;

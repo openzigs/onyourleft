@@ -368,6 +368,48 @@ describe('a full rotation does not yo-yo the line (criterion 5)', () => {
   });
 });
 
+describe('#3500: after a press, the new front comes past even if the rider has not eased', () => {
+  // A rider who presses at 20 s and keeps the power that holds 30 km/h in the
+  // open air: aside, they never ease. Before #3500 the line stayed in
+  // `changing` for the rest of the ride, the new front held in their shelter.
+  const holding = groupRidePhysics(RIDER_MASS_KILOGRAMS).holdWatts(TARGET_KMH * KMH, 0, 1);
+  const pressed = (): GroupRide =>
+    rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: [RIDER, bot('b1'), bot('b2'), bot('b3'), bot('b4'), bot('b5')],
+      seconds: 120,
+      rider: { watts: holding, pressAfterSeconds: 20 },
+    });
+
+  it('the change is steady again within 30 s of the press, with the rider on the last wheel', () => {
+    const { frames } = pressed();
+    const from = frames.findIndex((frame) => frame.tick.state.rotation.aside === YOU);
+    expect(from).toBeGreaterThan(0);
+    const back = frames.findIndex(
+      (frame, index) => index > from && frame.tick.state.rotation.aside === null,
+    );
+    expect(back).toBeGreaterThan(from);
+    const took = ((frames[back] as Frame).atMs - (frames[from] as Frame).atMs) / 1_000;
+    expect(took).toBeLessThanOrEqual(30);
+    expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
+  });
+
+  it('a rider who eases as asked is passed at the line’s speed: no bot rides over it for them', () => {
+    // The default rider eases aside; the line holds within 0.5 km/h (criterion 5 above).
+    const eased = rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: [RIDER, bot('b1'), bot('b2'), bot('b3'), bot('b4'), bot('b5')],
+      seconds: 60,
+    });
+    for (const frame of eased.frames) {
+      const front = (frame.at[frame.order[0] as string] as MemberView).speedMps;
+      expect(front).toBeLessThanOrEqual(frame.groupSpeedMps + 0.5 * KMH);
+    }
+  });
+});
+
 describe("the plan's promise survives real stepping (criterion 6)", () => {
   it('finishes the hilly fixture within 1 % of distance ÷ target', () => {
     const goal = (HILLY.totalDistance as number) / (TARGET_KMH * KMH);

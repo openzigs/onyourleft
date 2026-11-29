@@ -120,7 +120,9 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   },
   'no-pass-through': {
     screen: on(3498, 'hilly', 'rolling'),
-    'presses-holds': on(3498, 'hilly'),
+    // Flat and rolling from #3500: once the change completes, this rider is
+    // back in the line and rolls through it as #3498 has every steady effort.
+    'presses-holds': on(3498, 'flat', 'hilly', 'rolling'),
     'effort-150': on(3498, 'flat'),
   },
   'gets-the-front': {
@@ -134,7 +136,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
     screen: on(3501, 'flat', 'hilly', 'rolling'),
     'effort-180': on(3501, 'flat'),
   },
-  'change-bounded': { 'presses-holds': on(3500, 'flat', 'rolling') },
 };
 
 /**

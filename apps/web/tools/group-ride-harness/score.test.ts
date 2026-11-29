@@ -410,15 +410,23 @@ describe("#3502's scores", () => {
   });
 
   it('a ride written red awaits its issue and is not below the gate; the same mark elsewhere is a gate', () => {
+    const ahead = scoreRide(
+      record(seconds(60, (at) => ({ role: at < 5 ? 'off-the-front' : 'last-wheel' }))),
+    );
+    const never = (course: 'flat' | 'hilly') =>
+      markRide('screen', course, ahead).find((each) => each.mark === 'never-ahead') as MarkResult;
+    expect(WRITTEN_RED['never-ahead']?.screen?.hilly).toBe(3498);
+    expect(never('hilly')).toMatchObject({ passed: false, awaits: 3498 });
+    expect(belowGate(never('hilly'))).toBe(false);
+    expect(never('flat')).toMatchObject({ passed: false, awaits: null });
+    expect(belowGate(never('flat'))).toBe(true);
+    // #3500 took change-bounded off WRITTEN_RED: it is a gate for every rider and course now.
+    expect(WRITTEN_RED['change-bounded']).toBeUndefined();
     const slow = scoreRide(record(seconds(60), { changeSeconds: [CHANGE_MOST_SECONDS + 1] }));
-    const change = (rider: 'presses-holds' | 'steady', course: 'flat' | 'hilly') =>
-      markRide(rider, course, slow).find((each) => each.mark === 'change-bounded') as MarkResult;
-    expect(WRITTEN_RED['change-bounded']?.['presses-holds']?.flat).toBe(3500);
-    expect(change('presses-holds', 'flat')).toMatchObject({ passed: false, awaits: 3500 });
-    expect(belowGate(change('presses-holds', 'flat'))).toBe(false);
-    expect(change('presses-holds', 'hilly')).toMatchObject({ passed: false, awaits: null });
-    expect(belowGate(change('presses-holds', 'hilly'))).toBe(true);
-    expect(belowGate(change('steady', 'flat'))).toBe(true);
+    const change = markRide('presses-holds', 'flat', slow).find(
+      (each) => each.mark === 'change-bounded',
+    ) as MarkResult;
+    expect(belowGate(change)).toBe(true);
     const quick = scoreRide(record(seconds(60), { changeSeconds: [CHANGE_MOST_SECONDS] }));
     expect(
       markRide('steady', 'flat', quick).find((each) => each.mark === 'change-bounded')?.passed,
