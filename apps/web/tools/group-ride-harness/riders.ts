@@ -17,6 +17,8 @@
  * | `follows-6m` | as `steady`, but {@link FOLLOW_NEAR_METRES} behind the line, past the wheel band: #3444 |
  * | `follows-12m` | the same, {@link FOLLOW_FAR_METRES} behind it |
  * | `wanders-15m` | the same, wandering out to {@link WANDER_METRES} behind it and back every {@link WANDER_CYCLE_SECONDS} s |
+ * | `sweep-wheel-6m` | as `steady`, but {@link SWEEP_WHEEL_NEAR_METRES} behind every wheel but the sweep's, whose wheel they take: #3466 |
+ * | `sweep-wheel-12m` | the same, {@link SWEEP_WHEEL_FAR_METRES} behind every other wheel |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -31,7 +33,9 @@
  * The six of the issue are the first six; `fixed-power` is the seventh, for
  * the owner's note, and has no pass mark (`marks.ts`). The three followers
  * are #3444's: a rider who follows past the wheel band, where the remembered
- * pace once followed the line's own speed down to a standstill.
+ * pace once followed the line's own speed down to a standstill. The two
+ * sweep-wheel riders are #3466's: #3444's followers, but taking the sweep's
+ * wheel when it comes back, as #3444's review rider did.
  */
 
 import {
@@ -61,6 +65,8 @@ export const SCRIPTED_RIDERS = [
   'follows-6m',
   'follows-12m',
   'wanders-15m',
+  'sweep-wheel-6m',
+  'sweep-wheel-12m',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -126,6 +132,16 @@ export const WANDER_METRES = 15;
 export const WANDER_CYCLE_SECONDS = 120;
 
 /**
+ * How far behind every wheel but the sweep's the `sweep-wheel-6m` rider
+ * sits, metres: **6**, past the 5 m wheel band (`NO_DROP_GAPPED_METRES`), so
+ * the sweep comes back to them and they take its wheel (#3466).
+ */
+export const SWEEP_WHEEL_NEAR_METRES = 6;
+
+/** The same for the `sweep-wheel-12m` rider, metres: **12**, well inside the 30 m reach. */
+export const SWEEP_WHEEL_FAR_METRES = 12;
+
+/**
  * The group as the last tick left it: what `ride-group.ts` keeps of each tick
  * (`GroupRideSession`'s `state`, `road`, `role`, `riderDraft` and
  * `groupSpeedMps`), and all a scripted rider reads of it.
@@ -179,8 +195,13 @@ function onWheel(moment: RiderMoment, id: string, furtherM: number): number {
   const wheel = group.state.bots[id] as GroupBot;
   // The wheel's own surplus over holding its speed, at the rider's mass: so
   // the rider goes with a wheel that is speeding up, as a bot behind it does.
+  // ⚠️ Not the sweep's (#3466): it rides at the rider's own speed and adds the
+  // rider's own change of speed as its surplus (`step.ts`), so what it shows
+  // is the rider's own effort handed back. Read here, each of the two read
+  // the other's and the pair slowed itself to a crawl. A person on a trainer
+  // sees the sweep's gap and speed, which the correction below still reads.
   const surplus =
-    wheel.powerWatts === null
+    wheel.powerWatts === null || id === group.state.noDrop.sweep
       ? 0
       : ((wheel.powerWatts -
           physics.holdWatts(
@@ -267,12 +288,8 @@ export function driftAt(seconds: number): number {
  *
  * ⚠️ **The sweep is not the wheel they follow.** A rider who follows the
  * group at a distance follows the group: the sweep that drops back to them
- * (#3301) rides at their own speed a wheel gap ahead of them, and a scripted
- * rider on its wheel, as the `gap-opener` would be, rides with a wheel that
- * reads their own surplus as they read its, so the two slow each other with
- * nobody leading. That scores the script, not the rule: the review of
- * 2026-11-28 that found #3444 rode its followers that way, and the pair fell
- * back from the line on every course whatever the rule did.
+ * (#3301) rides at their own speed a wheel gap ahead of them. A rider who
+ * takes its wheel instead is `sweep-wheel-6m` and `sweep-wheel-12m` (#3466).
  */
 function follower(moment: RiderMoment, distanceM: number): Pedalled {
   const { group } = moment;
@@ -330,6 +347,18 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       return { ...riding, ...follower(moment, FOLLOW_FAR_METRES), press: pullIsUp(group) };
     case 'wanders-15m':
       return { ...riding, ...follower(moment, wanderAt(seconds)), press: pullIsUp(group) };
+    case 'sweep-wheel-6m':
+      return {
+        ...riding,
+        ...wheelHolder(moment, 0, SWEEP_WHEEL_NEAR_METRES - BOT_TACTIC_WHEEL_GAP_METRES),
+        press: pullIsUp(group),
+      };
+    case 'sweep-wheel-12m':
+      return {
+        ...riding,
+        ...wheelHolder(moment, 0, SWEEP_WHEEL_FAR_METRES - BOT_TACTIC_WHEEL_GAP_METRES),
+        press: pullIsUp(group),
+      };
     default:
       return who satisfies never;
   }
