@@ -56,7 +56,7 @@ import type { SoloDraftState } from '../solo-draft';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 import { REALISTIC_WORLD_STORAGE_KEY } from '../world-preference';
 
-import { GROUP_RIDE_WALKTHROUGH_TEXT } from '../hud/group-ride-hud';
+import { GROUP_RIDE_CUE_TEXT, GROUP_RIDE_WALKTHROUGH_TEXT } from '../hud/group-ride-hud';
 
 import {
   GROUP_RIDE_STORAGE_KEY,
@@ -882,7 +882,7 @@ describe('the group on the HUD: the role strip and the cue line — #3305', () =
   const region = (): string =>
     (queryAll(root(), '[data-oyl-announcer="hud"]')[0]?.textContent ?? '').trim();
 
-  const REGROUP = 'The group is easing until you are back.';
+  const REGROUP = 'The group is waiting for you.';
   const announcementsOn = (): void => {
     localStorage.setItem(
       ANNOUNCEMENTS_STORAGE_KEY,
@@ -1386,11 +1386,11 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     const cueLine = (): string =>
       (queryAll(root(), '.oyl-hud__pacer-say')[0]?.textContent ?? '').replace(/\s+/g, ' ').trim();
     expect(region()).toBe(RIDE_MAY_STOP_SPOKEN);
-    expect(cueLine()).toBe('iGroup ride: The group is easing until you are back.');
+    expect(cueLine()).toBe(`iGroup ride: ${GROUP_RIDE_CUE_TEXT.regroup}`);
     // Dropped, not queued: the regroup sentence never reaches the region.
     for (let more = 0; more < 20; more += 1) {
       await frames(1);
-      expect(region()).not.toContain('The group is easing');
+      expect(region()).not.toContain(GROUP_RIDE_CUE_TEXT.regroup);
     }
   });
 

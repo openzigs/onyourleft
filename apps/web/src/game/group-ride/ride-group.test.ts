@@ -1049,6 +1049,19 @@ describe('the sit-in choice — #3307, ADR 0101 D-3.7', () => {
   });
 });
 
+describe('the line held for the rider on the strip — #3421', () => {
+  it('says the line is waiting while it waits or regroups, and nothing while it rides', () => {
+    const session = started();
+    expect(groupRideStrip(session, true).waiting).toBeUndefined();
+    for (const phase of ['waiting', 'regrouping'] as const) {
+      expect(groupRideStrip({ ...session, phase }, true).waiting).toBe(true);
+    }
+    for (const phase of ['steady', 'changing', 'latching'] as const) {
+      expect(groupRideStrip({ ...session, phase }, true).waiting).toBeUndefined();
+    }
+  });
+});
+
 describe('a drop ride — #3420', () => {
   /**
    * A rider placed frame by frame behind the group's last bot: on its wheel

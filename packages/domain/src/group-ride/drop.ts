@@ -7,6 +7,7 @@
  * |---|---|
  * | `no-drop` | waits, sweeps and regroups for the rider: `no-drop.ts` (#3301). **The default** (the owner's ruling 3 of 2026-11-26) |
  * | `drop` | holds its plan whatever the rider does: no wait, no sweep, no pace remembered, and every tick booked, so the group makes its stated average (ruling 1). A rider who leaves the draft gets **one warning**, a countdown of {@link GROUP_DROP_WARNING_MS}, and is then `dropped` |
+ * | `soft-drop` | (#3421) the drop rules from a climb's start to its crest, where `climb-ahead.ts` §`lineClimbAheadM` is 0, and the no-drop rules everywhere else, the remembered pace included. Over the crest, with the rider behind or dropped, the line regroups as a no-drop line does, with no lower limit |
  *
  * A closed list: a kind from outside it, kept by another build or typed by
  * hand, is not guessed at. Where a kept value does not read, the ride is
@@ -19,7 +20,7 @@
  */
 
 /** Every kind of group ride, the default first. */
-export const GROUP_RIDE_KINDS = ['no-drop', 'drop'] as const;
+export const GROUP_RIDE_KINDS = ['no-drop', 'drop', 'soft-drop'] as const;
 
 /** One of {@link GROUP_RIDE_KINDS}. */
 export type GroupRideKind = (typeof GROUP_RIDE_KINDS)[number];
