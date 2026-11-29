@@ -20,7 +20,7 @@ import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import { RoutePicker, type GroupRideOffer, type RidableRoute } from '../StageChooser';
 import { windChoice } from '../wind-choice';
 
-import type { GroupRideAsked } from './choice';
+import { GROUP_RIDE_AVERAGE_TEXT, type GroupRideAsked } from './choice';
 
 const OWN: RidableRoute = {
   id: 'a',
@@ -39,7 +39,7 @@ const CIRCUIT: RidableRoute = {
 
 const ASKED: GroupRideAsked = { ride: { targetSpeed: 8, bots: 4 }, problem: undefined };
 
-function offer(asked: GroupRideAsked = ASKED): GroupRideOffer {
+function offer(asked: GroupRideAsked = ASKED, loop = false): GroupRideOffer {
   return {
     chosen: true,
     onChoose: () => undefined,
@@ -48,6 +48,7 @@ function offer(asked: GroupRideAsked = ASKED): GroupRideOffer {
     speedUnit: 'km/h',
     bots: 4,
     onBots: () => undefined,
+    loop,
     asked,
     unavailable: undefined,
   };
@@ -58,6 +59,7 @@ type Started = Parameters<Parameters<typeof RoutePicker>[0]['onStart']>;
 function Chooser(props: {
   readonly picked: string;
   readonly asked?: GroupRideAsked;
+  readonly loop?: boolean;
   readonly onStart: (...started: Started) => void;
 }): JSX.Element {
   return (
@@ -100,7 +102,7 @@ function Chooser(props: {
           onChoice: () => undefined,
           assisted: false,
         }}
-        groupRide={offer(props.asked)}
+        groupRide={offer(props.asked, props.loop)}
         onStart={(...started) => {
           props.onStart(...started);
           return Promise.resolve();
@@ -120,13 +122,19 @@ afterEach(() => {
 async function chooser(
   picked: string,
   asked?: GroupRideAsked,
+  loop?: boolean,
 ): Promise<{ readonly started: Started[]; readonly root: ParentNode }> {
   const started: Started[] = [];
   const onStart = vi.fn((...each: Started) => {
     started.push(each);
   });
   mounted = await mount(
-    <Chooser picked={picked} onStart={onStart} {...(asked === undefined ? {} : { asked })} />,
+    <Chooser
+      picked={picked}
+      onStart={onStart}
+      {...(asked === undefined ? {} : { asked })}
+      {...(loop === undefined ? {} : { loop })}
+    />,
   );
   await settle();
   return { started, root: mounted.container };
@@ -190,4 +198,58 @@ describe('where the chooser offers a group ride — #3303', () => {
       expect(groupOf(started[0])).toBeUndefined();
     });
   }
+});
+
+describe('what the chooser says the average is — #3447, ADR 0101’s What this costs', () => {
+  /** The speed box, and what its `aria-describedby` reads out. */
+  function speedBox(root: ParentNode): {
+    readonly box: HTMLInputElement | undefined;
+    readonly described: string;
+  } {
+    const box = queryAll<HTMLInputElement>(root, 'input[type="number"]').find(
+      (input) => input.closest('.oyl-game__group-ride') !== null,
+    );
+    const described = (box?.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .filter((id) => id !== '')
+      .map((id) => document.getElementById(id)?.textContent ?? `(no ${id})`)
+      .join(' ');
+    return { box, described };
+  }
+
+  it('says on a route that the number is the whole route’s average, ridden faster on the flat and slower on climbs', async () => {
+    const { root } = await chooser(OWN.id);
+    const { box, described } = speedBox(root);
+    expect(box).toBeDefined();
+    expect(root.textContent).toContain(GROUP_RIDE_AVERAGE_TEXT.route);
+    expect(root.textContent).not.toContain(GROUP_RIDE_AVERAGE_TEXT.loop);
+    // It travels with the box the number is typed in.
+    expect(described).toBe(GROUP_RIDE_AVERAGE_TEXT.route);
+  });
+
+  it('says on a loop that it is each lap’s average (the amendment of 2026-11-28)', async () => {
+    const { root } = await chooser(OWN.id, undefined, true);
+    expect(root.textContent).toContain(GROUP_RIDE_AVERAGE_TEXT.loop);
+    expect(root.textContent).not.toContain(GROUP_RIDE_AVERAGE_TEXT.route);
+    expect(speedBox(root).described).toBe(GROUP_RIDE_AVERAGE_TEXT.loop);
+  });
+
+  it('keeps the sentence beside a refusal: the box is described by both', async () => {
+    const { root } = await chooser(OWN.id, { ride: undefined, problem: 'The group cannot.' });
+    expect(speedBox(root).described).toBe(`${GROUP_RIDE_AVERAGE_TEXT.route} The group cannot.`);
+  });
+
+  it('is one plain sentence each, with no number and no place', () => {
+    for (const sentence of Object.values(GROUP_RIDE_AVERAGE_TEXT)) {
+      expect(sentence, sentence).not.toMatch(/\d/);
+      expect(sentence.split(/[.!?]/).filter((part) => part.trim() !== '')).toHaveLength(1);
+      expect(sentence, sentence).toMatch(/faster on the flat and downhill/);
+      expect(sentence, sentence).toMatch(/slower on climbs/);
+      expect(sentence, sentence).not.toMatch(
+        /\b(?:road|street|avenue|lane|hill|park|bridge|town|city|village|near)\b/i,
+      );
+    }
+    expect(GROUP_RIDE_AVERAGE_TEXT.route).toMatch(/whole route/);
+    expect(GROUP_RIDE_AVERAGE_TEXT.loop).toMatch(/each lap/);
+  });
 });

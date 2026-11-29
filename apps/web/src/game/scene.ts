@@ -208,6 +208,7 @@ import {
 } from './parked-cars';
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
+import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
 import { roadsideInView } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
@@ -1150,6 +1151,25 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     scatter: standingOnGround(items, ground, groundedFootprintOf),
     // #966: the billboards in view, out of the structures' budget.
     billboards,
+    // #3279: the road signs placed from the route along this frame's road,
+    // off its side roads, its driveways and its village pavements.
+    signs: nearestSigns(
+      signsClearOf(
+        roadSignsAt(
+          input.profile,
+          input.origin,
+          seed,
+          (corridor.centre[0] as CorridorPoint).along,
+          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+          input.landClass ?? NO_LAND_CLASS,
+        ),
+        sideRoads,
+        SCENERY_CLEARANCE,
+        streets,
+        input.mappedBuildings,
+      ),
+      riderDistance,
+    ),
     sideRoads,
     streets,
     // #3052: an open-world ride's street names, on their streets' surfaces.
@@ -3012,6 +3032,14 @@ function drawnRider(input: SceneInput): EasedPlace {
  * (`nearby-streets.ts` §`routeGround`) — #3052's names are painted on it —
  * or `undefined` off the drawn ground.
  */
+function streetSurfaceAt(
+  input: SceneInput,
+  seed: number,
+): (x: number, z: number) => number | undefined {
+  const ground = routeGround(input.profile, input.origin, seed, input.landClass ?? NO_LAND_CLASS);
+  return (x, z) => ground.about(x, z)?.(x, z);
+}
+
 /** A route ride's road as its street names are laid on it — #3261. @see RouteLabelRoad */
 function routeLabelRoad(input: SceneInput, seed: number): RouteLabelRoad {
   const profile = input.profile;
@@ -3026,14 +3054,6 @@ function routeLabelRoad(input: SceneInput, seed: number): RouteLabelRoad {
       return Math.min(apart, profile.totalDistance - apart);
     },
   };
-}
-
-function streetSurfaceAt(
-  input: SceneInput,
-  seed: number,
-): (x: number, z: number) => number | undefined {
-  const ground = routeGround(input.profile, input.origin, seed, input.landClass ?? NO_LAND_CLASS);
-  return (x, z) => ground.about(x, z)?.(x, z);
 }
 
 export interface PlacedRider {
