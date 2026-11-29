@@ -1884,9 +1884,13 @@ async function run(): Promise<void> {
   // #3495: the group's strip on the HUD, its place in a line of eight.
   if (GROUP_RIDE) {
     await until('the group ride on the HUD', () =>
-      [...document.querySelectorAll('.oyl-hud__field--group-ride')].find((field) =>
-        (field.querySelector('dd')?.textContent ?? '').includes('of 8'),
-      ),
+      COLLAPSED_ASKED.length > 0
+        ? // A panel collapsed takes its group fields out of the DOM; the
+          // group's own controls are what is left to wait on.
+          document.querySelector('.oyl-hud__pull-off')
+        : [...document.querySelectorAll('.oyl-hud__field--group-ride')].find((field) =>
+            (field.querySelector('dd')?.textContent ?? '').includes('of 8'),
+          ),
     );
   }
   // #1816: the round, at its start — twelve houses left on day 7.

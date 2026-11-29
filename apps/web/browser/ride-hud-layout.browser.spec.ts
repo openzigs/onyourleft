@@ -1257,6 +1257,30 @@ for (const viewport of OVERLAY_VIEWPORTS) {
   }
 }
 
+/**
+ * #3495 (review): on a tablet held upright a group ride never draws the
+ * totals strip, with the readout's panel collapsed to its tab (the focus arrangement has
+ * no other): the rule keys on the
+ * group ride itself, not on a group field, which leaves the DOM with the
+ * panel holding it.
+ */
+for (const viewport of OVERLAY_VIEWPORTS.filter((each) => STRIP_UPRIGHT.has(each.name))) {
+  for (const collapsed of ['primary']) {
+    test(`#3495 a group ride with the ${collapsed} panel collapsed still gives the totals strip way — ${viewport.name}`, async ({
+      browser,
+    }) => {
+      const page = await sharedRide(
+        browser,
+        viewport,
+        `?group=ride&arrangement=focus&totals=strip&collapsed=${collapsed}`,
+      );
+      for (const [how, seen] of await bothWays(page)) {
+        expect(seen.givenWay, how).toContain('the totals strip');
+      }
+    });
+  }
+}
+
 test('#3495 a group ride with nothing chosen keeps the full arrangement as it was', async ({
   browser,
 }) => {

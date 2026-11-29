@@ -14957,19 +14957,17 @@ html:has(.oyl-open-world__go) {
  * approval, in #3495's pull request.
  * ========================================================================== */
 @media (min-width: 46rem) and (width < 51rem) and (min-height: 68rem) {
-  .oyl-game--riding
-    .oyl-hud:has(> .oyl-hud__totals):not(:has(.oyl-hud__field--group-ride))
-    > .oyl-hud__route {
+  .oyl-game--riding .oyl-hud:has(> .oyl-hud__totals):not([data-oyl-group-ride]) > .oyl-hud__route {
     grid-row: route-start / span 2;
   }
 
   .oyl-game--riding
-    .oyl-hud:has(> .oyl-hud__totals):not(:has(.oyl-hud__field--group-ride))
+    .oyl-hud:has(> .oyl-hud__totals):not([data-oyl-group-ride])
     > .oyl-hud__actions {
     grid-row: actions-end / span 1;
   }
 
-  .oyl-game--riding .oyl-hud:not(:has(.oyl-hud__field--group-ride)) > .oyl-hud__totals {
+  .oyl-game--riding .oyl-hud:not([data-oyl-group-ride]) > .oyl-hud__totals {
     display: grid;
     grid-area: actions;
     align-self: end;

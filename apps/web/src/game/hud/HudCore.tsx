@@ -523,6 +523,11 @@ export function HudCore(props: HudCoreProps): JSX.Element {
       data-oyl-hud-text={layout.textSize}
       data-oyl-hud-arrangement={focus ? 'focus' : 'full'}
       data-oyl-hud-totals={totals ? 'strip' : undefined}
+      // #3495: an AI group ride, whatever panel is collapsed: the group's fields
+      // leave the DOM with the panel holding them, its actions panel (pull off,
+      // sit in) does not, and `theme.css` §"THE TOTALS STRIP ON A TABLET HELD
+      // UPRIGHT" keys on this, not on a field.
+      data-oyl-group-ride={props.groupRideInput === undefined ? undefined : ''}
     >
       {/*
         A description list, because that is what these are: a label and its

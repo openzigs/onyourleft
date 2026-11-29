@@ -162,6 +162,27 @@ describe('a group ride keeps the rider’s chosen arrangement — #3495', () => 
     expect(labelsIn('.oyl-hud')).not.toContain('Draft');
   });
 
+  it('marks the HUD a group ride whatever is drawn, for the strip rule that cannot see a collapsed field', async () => {
+    const groupRideInput = {
+      onFront: false,
+      sittingIn: true,
+      pullOff: () => undefined,
+      sitIn: () => undefined,
+    };
+    const marked = async (props: Partial<Parameters<typeof HudPanel>[0]>): Promise<boolean> => {
+      mounted?.unmount();
+      mounted = await mount(<HudPanel {...base} {...props} />);
+      return (
+        mounted.container.querySelector('.oyl-hud')?.hasAttribute('data-oyl-group-ride') ?? false
+      );
+    };
+    expect(await marked({ groupRideInput })).toBe(true);
+    expect(await marked({ groupRideInput, layout: focus })).toBe(true);
+    // The group's fields gone with no group reading, the pull-off still the ride's.
+    expect(await marked({ groupRideInput, groupRide: undefined })).toBe(true);
+    expect(await marked({ groupRide: undefined })).toBe(false);
+  });
+
   it('leaves the full arrangement as it was', async () => {
     mounted = await mount(<HudPanel {...base} />);
     expect(mounted.container.querySelector('.oyl-hud__focus')).toBeNull();
