@@ -12,6 +12,7 @@ import { getHeapSpaceStatistics, GCProfiler } from 'node:v8';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CLOUD_SUN_ELEVATION_DEGREES,
   DAY_SUN_COLOUR,
   DUSK_AMBIENT_SHARE,
   DUSK_DIRECT_SHARE,
@@ -21,18 +22,29 @@ import {
   DUSK_SKY_COLOUR,
   DUSK_SUN_COLOUR,
   DUSK_SUN_ELEVATION_DEGREES,
+  greysTheSky,
+  OVERCAST_AMBIENT_SHARE,
+  OVERCAST_DIRECT_SHARE,
+  OVERCAST_GREY_SHARE,
+  OVERCAST_SHADOW_SHARE,
   RAIN_AMBIENT_SHARE,
   RAIN_DIRECT_SHARE,
   RAIN_FOG_SHARE,
   RAIN_GREY_SHARE,
+  RAIN_ROAD_SHEEN,
   RAIN_ROAD_TINT,
+  RAIN_SHADOW_SHARE,
   RAIN_SKY_GREY,
   roadTintIn,
+  shadowShareIn,
   sunShareIn,
   sceneryShadeIn,
   sunColourIn,
   weatheredWorld,
   WeatherShading,
+  WET_ROAD_ROUGHNESS,
+  WET_ROAD_SHADE,
+  wetSheenIn,
 } from './weather-look';
 import type { WorldStyle } from './world';
 
@@ -76,11 +88,17 @@ describe('a Delivery level’s dusk and rain, as the world a frame is drawn in �
     expect(DUSK_GROUND_TINT).toEqual([0.62, 0.52, 0.44]);
     expect(RAIN_FOG_SHARE).toBe(1.8);
     expect(RAIN_SKY_GREY).toBe(0x6b737c);
-    expect(RAIN_GREY_SHARE).toBe(0.55);
-    expect(RAIN_DIRECT_SHARE).toBe(0.5);
-    expect(RAIN_AMBIENT_SHARE).toBe(0.8);
+    // PR #3409's ruling: a darker, greyer rain, and a wetter road.
+    expect(RAIN_GREY_SHARE).toBe(0.85);
+    expect(RAIN_DIRECT_SHARE).toBe(0.2);
+    expect(RAIN_AMBIENT_SHARE).toBe(0.7);
     expect(DUSK_ROAD_TINT).toEqual([0.36, 0.32, 0.28]);
-    expect(RAIN_ROAD_TINT).toEqual([0.7, 0.7, 0.72]);
+    expect(RAIN_ROAD_TINT).toEqual([0.5, 0.52, 0.56]);
+    expect(RAIN_ROAD_SHEEN).toBe(0.45);
+    expect(WET_ROAD_SHADE).toBe(0.6);
+    expect(WET_ROAD_ROUGHNESS).toBe(0.35);
+    expect(CLOUD_SUN_ELEVATION_DEGREES).toBe(80);
+    expect(RAIN_SHADOW_SHARE).toBe(0.3);
   });
 
   it('paints the unlit stylised road down at dusk and in rain, and leaves it its own colours by day', () => {
@@ -146,8 +164,7 @@ describe('a Delivery level’s dusk and rain, as the world a frame is drawn in �
     expect(rain.fogDensity).toBeCloseTo(DAY.fogDensity * RAIN_FOG_SHARE, 12);
     expect(rain.sun.direct).toBeCloseTo(DAY.sun.direct * RAIN_DIRECT_SHARE, 12);
     expect(rain.sun.ambient).toBeCloseTo(DAY.sun.ambient * RAIN_AMBIENT_SHARE, 12);
-    expect([rain.sun.x, rain.sun.y, rain.sun.z]).toEqual([DAY.sun.x, DAY.sun.y, DAY.sun.z]);
-    // Each channel 55 % of the way to the grey.
+    // Each channel 85 % of the way to the grey.
     const toward = (from: number): number[] =>
       channels(from).map((value, at) =>
         Math.round(value + ((channels(RAIN_SKY_GREY)[at] as number) - value) * RAIN_GREY_SHARE),
@@ -155,6 +172,47 @@ describe('a Delivery level’s dusk and rain, as the world a frame is drawn in �
     expect(channels(rain.skyColour)).toEqual(toward(DAY.skyColour));
     expect(channels(rain.horizonColour)).toEqual(toward(DAY.horizonColour));
     expect(rain.groundColour).toBe(DAY.groundColour);
+  });
+
+  it('lights rain and an overcast from high overhead, on the day’s bearing, so every shadow falls short — PR #3409', () => {
+    for (const weather of [
+      { rain: true, dusk: false },
+      { rain: false, dusk: false, overcast: true },
+      { rain: true, dusk: true },
+    ]) {
+      const { sun } = weatheredWorld(DAY, weather);
+      expect(Math.asin(sun.y) * (180 / Math.PI)).toBeCloseTo(CLOUD_SUN_ELEVATION_DEGREES, 9);
+      expect(Math.hypot(sun.x, sun.y, sun.z)).toBeCloseTo(1, 12);
+      expect(Math.atan2(sun.x, sun.z)).toBeCloseTo(Math.atan2(DAY.sun.x, DAY.sun.z), 12);
+      // A shadow's throw, `1 / tan(elevation)` a metre up: under a fifth of the day's.
+      const throwOf = (y: number): number => Math.sqrt(1 - y * y) / y;
+      expect(throwOf(sun.y)).toBeLessThan(throwOf(DAY.sun.y) / 5);
+    }
+    // Clear daylight and the dusk keep their own sun, the dusk approved as it is.
+    expect(weatheredWorld(DAY, { rain: false, dusk: false }).sun).toBe(DAY.sun);
+    expect(Math.asin(weatheredWorld(DAY, { rain: false, dusk: true }).sun.y)).toBeCloseTo(
+      (DUSK_SUN_ELEVATION_DEGREES * Math.PI) / 180,
+      12,
+    );
+  });
+
+  it('lightens every sun shadow under cloud, rain most, and leaves clear daylight and the dusk theirs — PR #3409', () => {
+    expect(shadowShareIn()).toBe(1);
+    expect(shadowShareIn({ rain: false, dusk: false })).toBe(1);
+    expect(shadowShareIn({ rain: false, dusk: true })).toBe(1);
+    expect(shadowShareIn({ rain: false, dusk: false, overcast: true })).toBe(OVERCAST_SHADOW_SHARE);
+    expect(shadowShareIn({ rain: true, dusk: false })).toBe(RAIN_SHADOW_SHARE);
+    expect(shadowShareIn({ rain: true, dusk: true, overcast: true })).toBe(RAIN_SHADOW_SHARE);
+    expect(RAIN_SHADOW_SHARE).toBeLessThan(OVERCAST_SHADOW_SHARE);
+    expect(OVERCAST_SHADOW_SHARE).toBeLessThan(1);
+  });
+
+  it('gives the stylised road a sheen of the sky in rain and none dry — PR #3409', () => {
+    expect(wetSheenIn()).toBe(0);
+    expect(wetSheenIn({ rain: false, dusk: true })).toBe(0);
+    expect(wetSheenIn({ rain: false, dusk: false, overcast: true })).toBe(0);
+    expect(wetSheenIn({ rain: true, dusk: false })).toBe(RAIN_ROAD_SHEEN);
+    expect(wetSheenIn({ rain: true, dusk: true })).toBe(RAIN_ROAD_SHEEN);
   });
 
   it('draws rain at dusk as the dusk, then the rain', () => {
@@ -403,5 +461,66 @@ describe('a frame’s shade and share are held, not worked out again — PR #252
     expectAsGiven(DAY);
     expect(light.shade).toBe(shade);
     expect(light.share).toBe(share);
+  });
+});
+
+describe('an ordinary ride’s looks, drawn through the same world — #3281', () => {
+  it('pins the overcast’s numbers, for the owner’s approval', () => {
+    // PR #3409's ruling: darker and greyer than #3281's 0.4, 0.65 and 0.9.
+    expect(OVERCAST_GREY_SHARE).toBe(0.7);
+    expect(OVERCAST_DIRECT_SHARE).toBe(0.35);
+    expect(OVERCAST_AMBIENT_SHARE).toBe(0.85);
+    expect(OVERCAST_SHADOW_SHARE).toBe(0.5);
+  });
+
+  it('draws an overcast greyer and duller than the day, lighter than rain, with the haze and the road as they are', () => {
+    const overcast = { rain: false, dusk: false, overcast: true };
+    const drawn = weatheredWorld(DAY, overcast);
+    const rain = weatheredWorld(DAY, { rain: true, dusk: false }, false);
+    expect(greysTheSky(overcast)).toBe(true);
+    // Greyer: the sky's channels closer together than the day's, and not as close as rain's.
+    const spread = (colour: number): number =>
+      Math.max(...channels(colour)) - Math.min(...channels(colour));
+    expect(spread(drawn.skyColour)).toBeLessThan(spread(DAY.skyColour));
+    expect(spread(drawn.skyColour)).toBeGreaterThan(spread(rain.skyColour));
+    expect(drawn.sun.direct).toBeCloseTo(DAY.sun.direct * OVERCAST_DIRECT_SHARE, 12);
+    expect(drawn.sun.ambient).toBeCloseTo(DAY.sun.ambient * OVERCAST_AMBIENT_SHARE, 12);
+    expect(drawn.sun.direct).toBeGreaterThan(rain.sun.direct);
+    // Dry, and the distance as clear as the day's.
+    expect(drawn.fogDensity).toBe(DAY.fogDensity);
+    expect(drawn.groundColour).toBe(DAY.groundColour);
+    expect(roadTintIn(overcast)).toEqual([1, 1, 1]);
+    expect(sceneryShadeIn(DAY, overcast)).toEqual([1, 1, 1]);
+    // Rain already greys the sky more, so rain with an overcast is rain.
+    expect(weatheredWorld(DAY, { rain: true, dusk: false, overcast: true })).toEqual(
+      weatheredWorld(DAY, { rain: true, dusk: false }),
+    );
+  });
+
+  it('keeps the haze in an ordinary ride’s rain, where a Delivery round’s thickens it', () => {
+    for (const dusk of [false, true]) {
+      const weather = { rain: true, dusk };
+      const ordinary = weatheredWorld(DAY, weather, false);
+      const round = weatheredWorld(DAY, weather);
+      expect(ordinary.fogDensity).toBe(DAY.fogDensity);
+      expect(round.fogDensity).toBeCloseTo(DAY.fogDensity * RAIN_FOG_SHARE, 12);
+      // Everything else the rain re-lights is the same in both.
+      expect({ ...ordinary, fogDensity: 0 }).toEqual({ ...round, fogDensity: 0 });
+    }
+  });
+
+  it('hands a ride with no look the world itself', () => {
+    expect(weatheredWorld(DAY, undefined, false)).toBe(DAY);
+    expect(weatheredWorld(DAY, { rain: false, dusk: false }, false)).toBe(DAY);
+  });
+
+  it('works the shading out again when only the overcast changes', () => {
+    const light = new WeatherShading();
+    light.update(DAY, { rain: false, dusk: false });
+    expect(light.share).toEqual([1, 1, 1]);
+    const overcast = { rain: false, dusk: false, overcast: true };
+    light.update(DAY, overcast);
+    expect(light.share).toEqual(sunShareIn(DAY.sun, weatheredWorld(DAY, overcast).sun, overcast));
+    expect(light.share[0]).toBeLessThan(1);
   });
 });
