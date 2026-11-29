@@ -222,6 +222,46 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(groupRideOf(FACT)).toStrictEqual(FACT);
   });
 
+  it('keeps the metres ridden with the group, nought included — #3449', async () => {
+    const open = await opened();
+    const ended: GroupRideFact = { ...FACT, ridden: 180.5, riddenDistance: 1_444.25 };
+    const still: GroupRideFact = { ...FACT, ridden: 96.5, riddenDistance: 0 };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: ended } });
+    const other = rideFor(ATHLETE_A, { rideFacts: { groupRide: still } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(other);
+      },
+      async (store) => ({
+        ended: await store.getActivity(ATHLETE_A, ride.id),
+        still: await store.getActivity(ATHLETE_A, other.id),
+      }),
+    );
+    expect(read.ended?.rideFacts?.groupRide?.riddenDistance).toBe(1_444.25);
+    expect(read.ended?.rideFacts?.groupRide).toStrictEqual(ended);
+    expect(read.still?.rideFacts?.groupRide).toStrictEqual(still);
+  });
+
+  it('leaves out a fact whose metres ridden do not read, and keeps the ride — #3449', async () => {
+    const open = await opened();
+    const ride = rideFor(ATHLETE_A, {
+      rideFacts: { drafted: true, groupRide: { ...FACT, ridden: 180, riddenDistance: -1 } },
+    });
+    await open.write(async (store) => store.putActivity(ride));
+    const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+    expect(read?.id).toBe(ride.id);
+    expect(read?.rideFacts).toStrictEqual({ drafted: true });
+    for (const riddenDistance of [Number.NaN, Number.POSITIVE_INFINITY, '120', -0.5, null]) {
+      expect(
+        groupRideOf({ ...FACT, ridden: 180, riddenDistance }),
+        String(riddenDistance),
+      ).toBeUndefined();
+    }
+    // A fact kept before #3449 has none, and reads with none.
+    expect(groupRideOf({ ...FACT, ridden: 180 })).not.toHaveProperty('riddenDistance');
+  });
+
   it('keeps a log that was cut short, and says so', async () => {
     const open = await opened();
     const cut: GroupRideFact = { ...FACT, logCut: true };

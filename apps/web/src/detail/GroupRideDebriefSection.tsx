@@ -3,9 +3,11 @@
 /**
  * **The ride page's group ride debrief** — #3310, ADR 0101 D-5.8: pulls
  * taken, time on the front, in the draft and with the group, gaps opened and
- * closed, the target average beside the average ridden, and since #3383 the
- * corrections counted, quiet marks included. A ride whose fact predates the
- * corrections has no such line, rather than a nought it does not know.
+ * closed, the target average beside the average ridden: the group's own, or
+ * for a ride saved before #3449 the whole ride's, said in words; and since
+ * #3383 the corrections counted, quiet marks included. A ride whose fact
+ * predates the corrections has no such line, rather than a nought it does
+ * not know.
  *
  * Counts and durations only (`group-ride-debrief.ts` says what each counts):
  * no judgement of the rider's body, no medical wording (ADR 0030), no
@@ -45,6 +47,8 @@ export const GROUP_RIDE_DEBRIEF_WORDS = {
   target: 'Target average',
   ridden: 'Average ridden',
   riddenNote: 'Time the group waited is not made up.',
+  riddenWholeNote:
+    'Saved before the group’s own distance was kept, so this is the whole ride’s average.',
   corrections: 'Corrections',
   including: 'including',
   quietMark: 'quiet mark',
@@ -150,7 +154,9 @@ export function GroupRideDebriefSection({
             <dt>{WORDS.ridden}</dt>
             <dd>
               <Reading value={ridden.value} unit={ridden.unit} />{' '}
-              <span className="oyl-ride-summary__note oyl-muted">{WORDS.riddenNote}</span>
+              <span className="oyl-ride-summary__note oyl-muted">
+                {debrief.riddenOver === 'group' ? WORDS.riddenNote : WORDS.riddenWholeNote}
+              </span>
             </dd>
           </div>
         )}
