@@ -406,6 +406,24 @@ describe('the role strip on the real HUD — #3305', () => {
     expect(line?.detail).toBe('Pull 12 s');
   });
 
+  it('shows how far off the back a warned rider is, never the seat they are losing (#3420, combo-1128c)', async () => {
+    const warned: GroupRideHud = {
+      ...IN_LINE,
+      place: 5,
+      warningLeftSeconds: 5,
+      offBackMetres: 31.2,
+    };
+    mounted = await mount(panel(warned, undefined));
+    expect(field('In line')).toBeUndefined();
+    expect(field('Off the back')).toBe('Off the back 31 m Dropped in 5 s');
+    const [imperial] = groupRideReadings(warned, 'imperial');
+    expect(`${imperial?.value ?? ''} ${imperial?.unit ?? ''}`).toBe('102 ft');
+    // No reading: a dash and no countdown.
+    const [lost] = groupRideReadings({ ...warned, live: false }, 'metric');
+    expect(lost?.value).toBe(NO_READING);
+    expect(lost?.detail).toBeUndefined();
+  });
+
   it('shows the gap to the group in place of a place in the line once the rider is dropped (#3420)', async () => {
     const dropped: GroupRideHud = { ...IN_LINE, place: 6, droppedMetres: 84.4 };
     mounted = await mount(panel(dropped, undefined));

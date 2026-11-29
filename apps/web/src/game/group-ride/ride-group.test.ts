@@ -946,6 +946,14 @@ describe('a drop ride — #3420', () => {
     expect(counted[0]).toBe(GROUP_DROP_WARNING_MS / 1_000);
     expect(counted.every((left) => left !== undefined && left >= 0)).toBe(true);
     expect(counted.at(-1)).toBeLessThanOrEqual(1);
+    // combo-1128c: warned 40 m behind the last bot, the strip says where the
+    // rider is, last and off the back, never the seat in the line being lost.
+    const settled = warned.slice(4);
+    expect(settled.length).toBeGreaterThan(10);
+    for (const { strip } of settled) {
+      expect(strip.place).toBe(strip.of);
+      expect(strip.offBackMetres).toBeGreaterThan(30);
+    }
     const dropped = drop.filter(({ session }) => session.role === 'dropped');
     expect(dropped.length).toBeGreaterThan(40);
     for (const { strip } of dropped.slice(4, -8)) {
@@ -957,6 +965,8 @@ describe('a drop ride — #3420', () => {
     );
     expect(inLine.every(({ strip }) => strip.droppedMetres === undefined)).toBe(true);
     expect(inLine.every(({ strip }) => strip.warningLeftSeconds === undefined)).toBe(true);
+    expect(inLine.every(({ strip }) => strip.offBackMetres === undefined)).toBe(true);
+    expect(dropped.every(({ strip }) => strip.offBackMetres === undefined)).toBe(true);
   });
 
   it('keeps the kind with the ride, and the dropped entries in its log', () => {

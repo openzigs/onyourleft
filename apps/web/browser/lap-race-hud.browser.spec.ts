@@ -1084,11 +1084,16 @@ const GROUP_STAGES = [
   'group-front',
   'group-lost',
   'group-warned',
+  'group-off-back',
   'group-dropped',
 ] as const;
-/** #3420: dropped, the strip's first field is *Dropped*, the gap to the group in place of a place. */
+/** #3420: dropped, or warned off the back, the strip's first field says so, with the gap to the group in place of a place. */
 const readingsOf = (stage: LapRaceStageMeasurement): readonly string[] =>
-  stage.stage === 'group-dropped' ? ['Dropped', 'Group'] : GROUP_READINGS;
+  stage.stage === 'group-dropped'
+    ? ['Dropped', 'Group']
+    : stage.stage === 'group-off-back'
+      ? ['Off the back', 'Group']
+      : GROUP_READINGS;
 const LONGEST_CUE = [...CUE_KINDS]
   .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
   .sort((a, b) => b.length - a.length)[0] as string;
@@ -1157,6 +1162,9 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(field(stageOf(measured, 'group-wheel'), 'Group').detail).toBe('Target average 38');
     // #3420: a drop ride's countdown, and the gap to the group once dropped.
     expect(field(stageOf(measured, 'group-warned'), 'In line').detail).toBe('Dropped in 10 s');
+    expect(field(stageOf(measured, 'group-off-back'), 'Off the back').detail).toBe(
+      'Dropped in 10 s',
+    );
     expect(field(stageOf(measured, 'group-dropped'), 'Dropped').detail).toBe('behind the group');
     // On a phone the strip adds no row: the wind and the ghost's gap give way to it.
     if (!isTablet(viewport)) {

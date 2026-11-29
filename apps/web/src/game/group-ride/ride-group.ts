@@ -694,12 +694,23 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
   // #3420: a drop ride's countdown, and, dropped, the gap to the group's last wheel.
   const warningEndsAtMs = session.state.noDrop.warningEndsAtMs;
   const dropped = session.role === 'dropped' && wheelAt !== undefined;
+  // While warned, the rider's standing on the road, never the seat they are
+  // losing: their place among the group by odometer, and, behind every one of
+  // its riders, how far behind the last of them (combo-1128c).
+  const others = rotation.line
+    .filter((member) => member.id !== GROUP_RIDE_RIDER_ID)
+    .map((member) => bots[member.id]?.distanceM)
+    .filter((distanceM): distanceM is number => distanceM !== undefined);
+  const ahead = others.filter((distanceM) => distanceM > session.rider.distanceM);
+  const warned = warningEndsAtMs !== null && !dropped;
+  const offTheBack = warned && others.length > 0 && ahead.length === others.length;
   return {
     ...(warningEndsAtMs === null
       ? {}
       : { warningLeftSeconds: Math.max(0, Math.ceil((warningEndsAtMs - atMs) / 1_000)) }),
     ...(dropped ? { droppedMetres: Math.max(0, wheelAt - session.rider.distanceM) } : {}),
-    place: at < 0 ? rotation.line.length : at + 1,
+    ...(offTheBack ? { offBackMetres: Math.min(...ahead) - session.rider.distanceM } : {}),
+    place: warned ? ahead.length + 1 : at < 0 ? rotation.line.length : at + 1,
     of: rotation.line.length,
     gapMetres: gap !== undefined && gap > 0 ? gap : undefined,
     pullLeftSeconds: pulling,
