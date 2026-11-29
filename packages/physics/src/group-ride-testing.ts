@@ -21,6 +21,9 @@
  *   which comes back to sit a wheel gap ahead of them, they take the wheel.
  * - `watts`: a fixed power, whatever the group does.
  * - `share` (#3301): that share of the plan's power on the road under them.
+ * - `attack` (#3441): for a while a fixed power up the road; after it, off
+ *   the front, they ease as a member aside does until the line comes back
+ *   to them, then hold the wheel.
  * - `stop` (#3301): for a while they pedal nothing, and the group is told
  *   they have stopped. They roll to rest through the physics, as a rider on
  *   a trainer does: nothing here stops them short.
@@ -98,6 +101,16 @@ export interface RiderScript {
   readonly watts?: number;
   /** A share of the plan's power on the road under them, in place of holding the wheel. */
   readonly share?: number;
+  /**
+   * From `fromSeconds` to `toSeconds` they ride `watts` up the road; after
+   * it, while still off the front, they sit up as a member aside does, then
+   * hold the wheel (#3441).
+   */
+  readonly attack?: {
+    readonly fromSeconds: number;
+    readonly toSeconds: number;
+    readonly watts: number;
+  };
   /** From `fromSeconds` to `toSeconds` they pedal nothing and the group is told they have stopped. */
   readonly stop?: { readonly fromSeconds: number; readonly toSeconds: number };
   /** How long into their own pull they press pull off, seconds; 20 unless named. */
@@ -281,6 +294,16 @@ export function rideGroup(script: GroupScript): GroupRide {
       wanted = riding.watts;
     } else if (riding.share !== undefined) {
       wanted = riding.share * plan.powerAt(rider.distanceM, GROUP_LEDGER_START);
+    } else if (
+      riding.attack !== undefined &&
+      seconds >= riding.attack.fromSeconds &&
+      (seconds < riding.attack.toSeconds || tick.rotation.roles[YOU] === 'off-the-front')
+    ) {
+      wanted =
+        seconds < riding.attack.toSeconds
+          ? riding.attack.watts
+          : held(tick.groupSpeedMps * (1 - ROTATION_EASE_SHARE));
+      brakes = false;
     } else if (slow !== undefined && seconds >= slow.fromSeconds && seconds < slow.toSeconds) {
       slowTo ??= rider.speedMps - slow.kmh / 3.6;
       wanted = held(slowTo);

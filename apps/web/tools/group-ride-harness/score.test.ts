@@ -51,6 +51,7 @@ function window(seconds: number, over: Partial<WindowSample> = {}): WindowSample
     role: 'in-line',
     front: 'bot-1',
     widestGapM: 0.6,
+    widestBotGapM: 0.6,
     behindM: 0.6,
     groupSpeedMps: 30 / 3.6,
     ...over,
@@ -199,6 +200,40 @@ describe('scoreRide', () => {
     const score = scoreRide(record(windows));
     expect(score.groupSpeedLeastKmh).toBe(18);
     expect(score.groupSpeedMostKmh).toBe(36);
+  });
+});
+
+describe('scoreRide: a rider who rides off the front (#3441)', () => {
+  const OFF = { role: 'off-the-front' } as const;
+  it('the bots’ widest gap is read only while the rider is off the front, and the rider is not counted', () => {
+    const windows = seconds(6, (at) =>
+      at < 2
+        ? { widestBotGapM: 9, widestGapM: 9 }
+        : { ...OFF, widestBotGapM: at === 4 ? 0.9 : 0.6, widestGapM: 250 },
+    );
+    expect(scoreRide(record(windows)).offFrontBotGapM).toBe(0.9);
+    expect(scoreRide(record(seconds(3))).offFrontBotGapM).toBe(0);
+  });
+
+  it('counts the front changes between two windows off the front, and not the one they leave it in', () => {
+    const fronts = ['bot-1', 'bot-2', 'bot-2', 'bot-3', 'bot-4', 'bot-5'];
+    const windows = seconds(6, (at) => ({
+      front: fronts[at],
+      ...(at >= 1 && at <= 3 ? OFF : {}),
+    }));
+    // bot-1 → bot-2 is into the first window off the front; bot-3 → bot-4 is out of it.
+    expect(scoreRide(record(windows)).offFrontRotations).toBe(1);
+  });
+
+  it('counts the rider’s turns after the last window off the front only, and all of them if never off it', () => {
+    const fronts = [GROUP_RIDE_RIDER_ID, 'bot-1', 'bot-1', 'bot-2', GROUP_RIDE_RIDER_ID, 'bot-3'];
+    const windows = seconds(6, (at) => ({
+      front: fronts[at],
+      ...(at === 2 ? OFF : {}),
+    }));
+    expect(scoreRide(record(windows)).pullsAfterOffFront).toBe(1);
+    const never = seconds(6, (at) => ({ front: fronts[at] }));
+    expect(scoreRide(record(never)).pullsAfterOffFront).toBe(2);
   });
 });
 

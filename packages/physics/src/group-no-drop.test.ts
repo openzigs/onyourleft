@@ -635,6 +635,82 @@ describe('a rider who rides off the front is not chased (criterion 6)', () => {
   });
 });
 
+describe('a rider who rides off the front for good is not chased, and the line rotates without them (#3441, D-3.8)', () => {
+  // From the last wheel, the usual place, at 300 W: about 37 km/h against the line's 30.
+  const ride = ridden(() =>
+    rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: RIDER_LAST,
+      seconds: 600,
+      rider: { watts: 300 },
+    }),
+  );
+  const offFront = (): readonly Frame[] =>
+    windowsOf(ride().frames).filter((frame) => standing(frame) === 'off-the-front');
+
+  it('keeps every bot inside the wheel band of the bot ahead of it in the line, the rider not counted, and none up the road', () => {
+    expect(offFront().length).toBeGreaterThan(500);
+    for (const frame of offFront()) {
+      const line = frame.order.filter((id) => id !== YOU);
+      line.slice(1).forEach((id, seat) => {
+        const gap = at(frame, line[seat] as string).distanceM - at(frame, id).distanceM;
+        expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES);
+      });
+      // Nobody, the member aside included, leaves the line toward the rider.
+      const frontM = at(frame, line[0] as string).distanceM;
+      for (const id of Object.keys(frame.rode)) {
+        expect(at(frame, id).distanceM).toBeLessThanOrEqual(
+          frontM + BOT_TACTIC_WHEEL_FURTHEST_METRES,
+        );
+      }
+    }
+  });
+
+  it('goes on rotating among the bots: every change ends, each in a few seconds', () => {
+    const frames = offFront();
+    const ended = frames.filter(
+      (frame, index) =>
+        index > 0 && frame.phase === 'steady' && frames[index - 1]?.phase === 'latching',
+    );
+    expect(ended.length).toBeGreaterThanOrEqual(12);
+    let run = 0;
+    for (const frame of frames) {
+      run = frame.phase === 'changing' || frame.phase === 'latching' ? run + 1 : 0;
+      expect(run).toBeLessThanOrEqual(15);
+    }
+    // And the rider stays last: no bot is seated behind a rider up the road.
+    for (const frame of frames) expect(frame.order[frame.order.length - 1]).toBe(YOU);
+  });
+});
+
+describe('a rider back from off the front takes their seat at the back when the line comes back to them (#3441)', () => {
+  // Two minutes at 300 W from the last wheel, then easing until the line is back.
+  const ride = ridden(() =>
+    rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: RIDER_LAST,
+      seconds: 900,
+      rider: { attack: { fromSeconds: 60, toSeconds: 180, watts: 300 } },
+    }),
+  );
+
+  it('is last in the line once it has passed them, a bot latches on behind them, and they come round to the front', () => {
+    const frames = windowsOf(ride().frames);
+    const back = frames.findLastIndex((frame) => standing(frame) === 'off-the-front') + 1;
+    expect(back).toBeGreaterThan(180);
+    const after = frames.slice(back);
+    // The line came back to them: on its last wheel, with the line, never waited for.
+    expect(after[0]?.order[after[0].order.length - 1]).toBe(YOU);
+    expect(after.every((frame) => hold(frame) === null)).toBe(true);
+    // A bot pulls off and is seated behind them: they are the last wheel, not passed by.
+    const behind = after.findIndex((frame) => frame.order.indexOf(YOU) < frame.order.length - 1);
+    expect(behind).toBeGreaterThan(0);
+    expect(after.slice(behind).some((frame) => frame.roles[YOU] === 'on-front')).toBe(true);
+  });
+});
+
 describe('the rider’s simulated speed is unchanged by the rule (criterion 7)', () => {
   const WATTS = 150;
   const script = {

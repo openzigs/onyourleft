@@ -23,6 +23,9 @@
  * | `back-in-turn` | `keeps-power` | all | at least two turns on the front: back in the order after a pull, and round again |
  * | `ease-said-again` | `keeps-power` | flat, hilly | `ease` said again within a drift back |
  * | `off-front-said` | `keeps-power` | hilly | `past-front` said or marked at least once |
+ * | `not-chased` | `attacker` | all | while they are off the front, no gap between two bots of the line wider than the wheel band |
+ * | `rotates-without-rider` | `attacker` | all | the front changes at least twice while they are off it |
+ * | `seated-after-off-front` | `attacker` | all | at least one turn on the front after the line comes back to them |
  *
  * `surging-said` is not asked of the rolling course: there the rider's turns
  * are cut short by the rotation's fade rule at a crest, where the group's
@@ -39,7 +42,7 @@
  * seconds it is `off-the-front`.
  */
 
-import { CUE_CEILING_PER_MINUTE } from '@onyourleft/domain';
+import { CUE_CEILING_PER_MINUTE, ROTATION_WHEEL_BAND_METRES } from '@onyourleft/domain';
 import { DRAFT_REACH_METRES } from '@onyourleft/physics';
 
 import type { HarnessCourse } from './courses';
@@ -198,6 +201,32 @@ export const PASS_MARKS: readonly PassMark[] = [
     courses: ['hilly'],
     reason: '#3442: a rider aside who rides away up the road is off the front, and is told so',
     scored: (score) => score.corrections['past-front'],
+    least: 1,
+  },
+  {
+    mark: 'not-chased',
+    rider: 'attacker',
+    courses: ALL_COURSES,
+    reason:
+      'ADR 0101 D-3.8, the group does not chase: while the rider is off the front every bot of the line stays inside the wheel band of the bot ahead of it',
+    scored: (score) => score.offFrontBotGapM,
+    most: ROTATION_WHEEL_BAND_METRES,
+  },
+  {
+    mark: 'rotates-without-rider',
+    rider: 'attacker',
+    courses: ALL_COURSES,
+    reason: '#3441: the line goes on rotating among the bots while the rider is off the front',
+    scored: (score) => score.offFrontRotations,
+    least: 2,
+  },
+  {
+    mark: 'seated-after-off-front',
+    rider: 'attacker',
+    courses: ALL_COURSES,
+    reason:
+      '#3441: the rider takes their seat at the back when the line comes back to them, and comes round to the front again',
+    scored: (score) => score.pullsAfterOffFront,
     least: 1,
   },
   {

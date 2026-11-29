@@ -89,6 +89,9 @@ const COLUMNS: readonly (readonly [string, (score: RideScore) => number | boolea
   ['longest-change-s', (s) => s.longestChangeSeconds],
   ['ease-again', (s) => s.easeRepeats],
   ['off-front-s', (s) => s.offFrontSeconds],
+  ['off-front-bot-gap-m', (s) => s.offFrontBotGapM],
+  ['off-front-rotations', (s) => s.offFrontRotations],
+  ['pulls-after-off-front', (s) => s.pullsAfterOffFront],
 ];
 
 const cell = (value: number | boolean | null): string =>

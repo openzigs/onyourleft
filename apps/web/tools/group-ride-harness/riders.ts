@@ -15,6 +15,7 @@
  * | `never-presses` | as `steady`, but never presses pull off: at the pull's end they fade on the front by {@link FADE_KMH} |
  * | `fixed-power` | {@link FIXED_WATTS} whatever the group does: the owner's note (3) on #3309 |
  * | `keeps-power` | as `steady`, but once aside after a pull keeps pedalling what they rode on the front, and does not ease (#3442) |
+ * | `attacker` | rides off the front at {@link ATTACK_WATTS} from {@link ATTACK_FROM_SECONDS} to {@link ATTACK_TO_SECONDS}, then sits up while still off the front, then as `steady` (#3441) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -30,6 +31,8 @@
  * the owner's note, and has no pass mark (`marks.ts`). `keeps-power` is the
  * Phase 1 review's: what a first-time rider is likely to do after pressing
  * pull off. Once they take a seat they hold the wheel again, as `steady` does.
+ * `attacker` is the review's too: a rider stronger than the group who rides
+ * away, then sits up and lets the line come back to them.
  */
 
 import {
@@ -57,6 +60,7 @@ export const SCRIPTED_RIDERS = [
   'never-presses',
   'fixed-power',
   'keeps-power',
+  'attacker',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -104,6 +108,19 @@ export const FADE_KMH = 3;
 
 /** The `fixed-power` rider's watts: the owner's simulated rider of note (3). */
 export const FIXED_WATTS = 120;
+
+/** The `attacker`'s watts off the front: the Phase 1 review's strong rider, well over the group's. */
+export const ATTACK_WATTS = 300;
+
+/** When the `attacker` rides off the front, seconds: once the line has formed, on the level kilometre. */
+export const ATTACK_FROM_SECONDS = 60;
+
+/**
+ * When the `attacker` sits up, seconds: **two minutes** off the front, about
+ * 250 m up the road, and the line rotates without them for about four more
+ * while it comes back to them. A 6 km course leaves time for their own turn after.
+ */
+export const ATTACK_TO_SECONDS = 180;
 
 /**
  * The group as the last tick left it: what `ride-group.ts` keeps of each tick
@@ -267,6 +284,19 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       return { ...riding, ...wheelHolder(moment, pullIsUp(group) ? -FADE_KMH : 0, 0) };
     case 'fixed-power':
       return { ...riding, brakes: false, wanted: FIXED_WATTS };
+    case 'attacker':
+      if (seconds >= ATTACK_FROM_SECONDS && seconds < ATTACK_TO_SECONDS) {
+        return { ...riding, brakes: false, wanted: ATTACK_WATTS };
+      }
+      // Up the road after it, they sit up as a rider aside does and let the line come back.
+      if (group.role === 'off-the-front') {
+        return {
+          ...riding,
+          brakes: false,
+          wanted: heldAt(moment, group.groupSpeedMps * (1 - ROTATION_EASE_SHARE)),
+        };
+      }
+      return { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
     case 'keeps-power': {
       // Aside after a pull, and not latching on: the power of the pull, no ease.
       const aside = !group.state.rotation.order.includes(GROUP_RIDE_RIDER_ID);
