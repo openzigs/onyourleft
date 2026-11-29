@@ -15,11 +15,12 @@ It has the same authority as the root file. Where the text below says "this file
   ⚠️ **0104 is [ADR 0104](../adr/0104-bots-and-a-group-line-in-a-ride-room.md)**, taken by
   [#3432](https://github.com/openzigs/onyourleft/issues/3432) on 2026-11-28 for bots and a group
   line in a room of kind `ride` (Phase 5 of the epic
-  [#3296](https://github.com/openzigs/onyourleft/issues/3296)). **Proposed**, with twelve
-  questions put to the owner, each with a recommended answer **the owner has not given**. Once
-  accepted it supersedes in part the owner's acceptance of 2026-09-28 (*"no bot pacer in rooms"*),
-  ADR 0060 D-8 and D-14 Q3, ADR 0067 D-5.1 and ADR 0028 D-7.2; no ADR gains an `## Amendments`
-  entry until then, and its D-8 lists the four the accepting commit adds. No open pull request or
+  [#3296](https://github.com/openzigs/onyourleft/issues/3296)). **Accepted** by the owner on
+  2026-11-28 on its pull request #3464, with an answer to each of its twelve questions; Q2 (a human
+  ride leader is allowed) and Q4 (drop and soft drop are offered in a room) depart from the
+  recommendations. It supersedes in part the owner's acceptance of 2026-09-28 (*"no bot pacer in
+  rooms"*), ADR 0060 D-8 and D-14 Q3, ADR 0067 D-5.1 and ADR 0028 D-7.2, and the accepting commit
+  appended the dated `## Amendments` pointers its D-8 lists to ADR 0060, 0067, 0028 and 0038. No open pull request or
   issue claimed 0104. 0102 is claimed by the open pull request #3459 (the optional model touches
   in the AI group ride) and 0103 by the open pull request #3463, so both were skipped. 0098 is
   still claimed by the open pull request #2966. The next free number is **0105**.

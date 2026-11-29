@@ -600,3 +600,14 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   publication rule (power or W/kg, never both) still holds for what a room publishes, though it no
   longer keeps the watts from a racer who does the arithmetic. The rider is told before they make or
   ride a race (ADR 0051 D-1 names the sentence and its test).
+- **2026-11-28** — **D-7.2's *"No instructor, and nobody leading a session"* is superseded in part
+  by [ADR 0104](0104-bots-and-a-group-line-in-a-ride-room.md), for a group-ride room with a leader**, accepted by the owner on 2026-11-28 on [#3464](https://github.com/openzigs/onyourleft/pull/3464#issuecomment-7248542946) (its
+  Q2): *"a human ride leader is allowed … A person in the room may lead: set the line's pace and
+  order."* In a room of kind `ride` whose creator turned the leader on, one person in the room
+  leads at a time and may set the line's pace and order, and nothing else (ADR 0104 D-3.6 to
+  D-3.9). **D-7.2 is kept** for every other room, for a group-line room made without a leader, and
+  in a led room for everything but the pace and the order: nobody instructs, no words of one rider
+  reach another through the app, and nobody is called an instructor or a coach. There are still no
+  standings. The owner sent this element, and D-7.1's class element, to #1234's counsel brief (ADR
+  0104 D-7 rows 3 and 4); neither is a risk cleared. **D-7.1 and D-7.3 to D-7.6 are unchanged.**
+  This entry only points there; nothing else in this ADR changes. (#3432)
