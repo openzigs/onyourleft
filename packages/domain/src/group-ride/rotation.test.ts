@@ -298,14 +298,42 @@ describe('steady → changing', () => {
     expect(before.atMs).toBe(at - ROTATION_WINDOW_MS);
   });
 
-  it('#3499: a climb or a bend holds the next rider coming through, as it holds every change', () => {
+  it('#3499: a bend under the line in the hand-over window defers the next rider coming through until the road clears', () => {
     const line = [RIDER, bot('b1'), bot('b2')];
-    const { windows } = rideLine({ line, seed: 1, seconds: 120, bendRadiusM: () => 20 });
-    expect(
-      windows.some((window) =>
-        window.requests.some((request) => request.kind === 'coming-through'),
-      ),
-    ).toBe(false);
+    const at = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    // Flat to 430 m: both asks are made on it (the front is near 250 m and 330 m), then a tight bend to 560 m,
+    // which is under the line when the hand-over is due (the front is near 460 m).
+    const bendRadiusM = (frontM: number): number | null =>
+      frontM >= 430 && frontM < 560 ? 20 : null;
+    const { windows } = rideLine({ line, seed: 1, seconds: 120, bendRadiusM });
+    const asks = windows.filter((window) =>
+      window.requests.some((request) => request.kind === 'pull-off-repeat'),
+    );
+    expect(asks).toHaveLength(1);
+    // Both asks were made on the flat; the bend is under the line when the hand-over is due.
+    expect(windowAt(windows, at).view.bendRadiusM).toBe(20);
+    expect(windowAt(windows, at).order[0]).toBe('you');
+    const through = windows.find((window) =>
+      window.requests.some((request) => request.kind === 'coming-through'),
+    ) as LineWindow;
+    expect(through.atMs).toBeGreaterThan(at);
+    expect(through.view.bendRadiusM).toBeNull();
+    expect(through.order).toEqual(['b1', 'you', 'b2']);
+  });
+
+  it('#3499: a climb ahead in the hand-over window defers the next rider coming through until the crest', () => {
+    const line = [RIDER, bot('b1'), bot('b2')];
+    const at = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    // Flat to 430 m; the climb is under the line from there and crests at 560 m.
+    const climbAheadM = (frontM: number): number | null =>
+      frontM < 430 ? null : frontM < 560 ? 0 : null;
+    const { windows } = rideLine({ line, seed: 1, seconds: 120, climbAheadM });
+    expect(windowAt(windows, at).view.climbAheadM).toBe(0);
+    const through = windows.find((window) =>
+      window.requests.some((request) => request.kind === 'coming-through'),
+    ) as LineWindow;
+    expect(through.atMs).toBeGreaterThan(at);
+    expect(through.view.climbAheadM).toBeNull();
   });
 });
 
