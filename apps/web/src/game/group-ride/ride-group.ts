@@ -317,6 +317,12 @@ export interface GroupRideSession {
    * `undefined` until a recording has been read. @see groupRideTimed
    */
   readonly startedAt: number | undefined;
+  /**
+   * The rider's odometer at the press, metres: where the group's clock read
+   * nought. What the rider has ridden with the group is {@link rider}'s less
+   * this (#3449, `GroupRideFact.riddenDistance`).
+   */
+  readonly riddenFrom: number;
   /** Whether the rider has chosen to sit in. @see setGroupSitIn */
   readonly sittingIn: boolean;
   /** A pull-off press the rotation has not been handed yet: one flag, never a count. */
@@ -494,6 +500,7 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     log: [{ at: 0, phase, role, groupSpeed: groupSpeedMps }],
     logCut: false,
     startedAt: undefined,
+    riddenFrom: input.riderDistance,
     sittingIn: false,
     pullOffPressed: false,
     pullOffAsked: false,
@@ -897,6 +904,10 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
     startedAt: session.startedAt,
     // #3310: where the last log entry ends, on the group's own clock.
     ridden: session.state.atMs / 1_000,
+    // #3449: the metres ridden with the group to there, so the debrief's
+    // average is the group's and not the recording's, which runs on past a
+    // finish when the rider keeps riding alone.
+    riddenDistance: Math.max(0, session.rider.distanceM - session.riddenFrom),
     targetSpeed: session.choice.targetSpeed,
     bots: session.choice.bots,
     log: session.log,

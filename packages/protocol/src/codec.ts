@@ -22,6 +22,7 @@
  * | 10 | `missing-key` | a required key absent |
  * | 11 | `too-long` | an array over its stated bound |
  * | 12 | `bad-value` | a value of the wrong type, out of range, not matching its pattern, or repeated where it must be distinct |
+ * | 13 | `bad-value` | a relation between fields the schema cannot state ({@link readRelations}, #3433): a group line in a race, a frame rider flagged finished, a line member who is not a rider of the frame, an aside member or a leader not in the line, a leader who is a bot, a line order that is not the room's line |
  *
  * ⚠️ **The decoder never throws.** Malformed input from a stranger is the
  * normal case for a room, and a throw is a code path the caller has to
@@ -33,14 +34,22 @@
  * line of refusals cannot become a place a stranger's payload is kept.
  */
 
-import type { ClientMessage, ProtocolMessage, RoomMessage } from './messages';
-import { PROTOCOL_VERSION } from './messages';
+import type {
+  ClientMessage,
+  Frame,
+  LineOrder,
+  ProtocolMessage,
+  RoomMessage,
+  Welcome,
+} from './messages';
+import { FLAG_BOT, FLAG_FINISHED, PROTOCOL_VERSION } from './messages';
 import {
   CLIENT_MESSAGE_TYPES,
   CLIENT_OUTCOME_FIELDS,
   MAXIMUM_MESSAGE_BYTES,
   MAXIMUM_NESTING_DEPTH,
   MESSAGE_FIELDS,
+  MINIMUM_LINE_MEMBERS,
   ROOM_MESSAGE_TYPES,
   type Field,
   type Shape,
@@ -90,6 +99,14 @@ export type Decoded<M> =
 export interface DecodeExpectations {
   /** The room's `@onyourleft/physics` `PHYSICS_VERSION`. */
   readonly physicsVersion: number;
+  /**
+   * The room rider numbers of the group line the room is riding, for a
+   * {@link LineOrder} (#3433, ADR 0104 D-3.7): an order must name each of
+   * them once and nobody else. **Absent where the room has no line**, and a
+   * `line-order` is then refused: a room that forgot to say what its line is
+   * accepts no order, rather than any.
+   */
+  readonly lineMembers?: readonly number[];
 }
 
 /** Thrown by {@link encodeMessage} for a message this format cannot carry. Only ever our own code's mistake. */
@@ -311,10 +328,95 @@ function readList(value: unknown, maximumLength: number, path: string): readonly
   return value;
 }
 
+/**
+ * The relations between fields that a {@link Shape} cannot state — #3433.
+ * Run on a message the schema has already accepted, so every value here is
+ * of its declared shape.
+ *
+ * @param againstLine whether a `line-order` is held to
+ *   {@link DecodeExpectations.lineMembers}. Only a room knows its line; the
+ *   encoder, which checks what the format can carry, does not.
+ */
+function readRelations(
+  message: ProtocolMessage,
+  expectations: DecodeExpectations | undefined,
+  againstLine: boolean,
+): void {
+  switch (message.type) {
+    case 'welcome':
+      return readWelcomeRelations(message);
+    case 'frame':
+      return readFrameRelations(message);
+    case 'line-order':
+      if (againstLine) readOrderRelations(message, expectations);
+      return;
+    default:
+      return;
+  }
+}
+
+/** ADR 0104 D-1.3: a group line is in a room of kind `ride` and nowhere else. */
+function readWelcomeRelations(welcome: Welcome): void {
+  if (welcome.roomConfig.groupLine !== undefined && welcome.roomConfig.kind !== 'ride') {
+    refuse('bad-value', 'welcome.roomConfig.groupLine is only in a room of kind ride');
+  }
+}
+
+function readFrameRelations(frame: Frame): void {
+  const flags = new Map<number, number>();
+  frame.riders.forEach((rider, index) => {
+    // FLAG_FINISHED is a standings flag; widening the slot for FLAG_BOT must not admit it.
+    if ((rider.flags & FLAG_FINISHED) !== 0) {
+      refuse('bad-value', `frame.riders[${String(index)}][4] must not carry the finished flag`);
+    }
+    flags.set(rider.riderId, rider.flags);
+  });
+  const { line } = frame;
+  if (line === undefined) return;
+  if (line.order.length < MINIMUM_LINE_MEMBERS) {
+    refuse('bad-value', `frame.line.order holds fewer than ${String(MINIMUM_LINE_MEMBERS)}`);
+  }
+  line.order.forEach((member, index) => {
+    if (!flags.has(member.riderId)) {
+      refuse('bad-value', `frame.line.order[${String(index)}][0] must be a rider of this frame`);
+    }
+  });
+  const members = new Set(line.order.map((member) => member.riderId));
+  if (line.aside !== undefined && !members.has(line.aside)) {
+    refuse('bad-value', 'frame.line.aside must be a member of the line’s order');
+  }
+  if (line.leader !== undefined) {
+    if (!members.has(line.leader)) {
+      refuse('bad-value', 'frame.line.leader must be a member of the line’s order');
+    }
+    // ADR 0104 D-3.6: the leader is always a person in the room, never a bot.
+    if (((flags.get(line.leader) ?? 0) & FLAG_BOT) !== 0) {
+      refuse('bad-value', 'frame.line.leader must be a human, never a bot');
+    }
+  }
+}
+
+/** ADR 0104 D-3.7: the order of the line the room is riding — each member once, nobody else. */
+function readOrderRelations(order: LineOrder, expectations: DecodeExpectations | undefined): void {
+  const line = expectations?.lineMembers;
+  if (line === undefined) {
+    return refuse('bad-value', 'line-order arrived where there is no line to order');
+  }
+  order.frontFirst.forEach((riderId, index) => {
+    if (!line.includes(riderId)) {
+      refuse('bad-value', `line-order.frontFirst[${String(index)}] must be a member of the line`);
+    }
+  });
+  if (order.frontFirst.length !== new Set(line).size) {
+    refuse('bad-value', 'line-order.frontFirst must name every member of the line');
+  }
+}
+
 function decodeWith<M extends ProtocolMessage>(
   text: string,
   accepted: readonly M['type'][],
   expectations: DecodeExpectations | undefined,
+  againstLine = true,
 ): Decoded<M> {
   try {
     if (typeof text !== 'string') {
@@ -354,7 +456,9 @@ function decodeWith<M extends ProtocolMessage>(
       }
     }
     const fields = readFields(parsed, MESSAGE_FIELDS[messageType], messageType, ['type']);
-    return { ok: true, message: { type: messageType, ...fields } as M };
+    const message = { type: messageType, ...fields } as M;
+    readRelations(message, expectations, againstLine);
+    return { ok: true, message };
   } catch (error) {
     if (error instanceof Refused) {
       return { ok: false, refusal: error.refusal };
@@ -381,9 +485,12 @@ function readHandshake(
 }
 
 /**
- * Decode what a **room** receives: a `hello`, a `report`, and in a lap race an `item-use` or a `lane` (#1908); nothing else.
+ * Decode what a **room** receives: a `hello`, a `report`, in a lap race an
+ * `item-use` or a `lane` (#1908), and in a group line a `line-press`, a
+ * `line-pace` or a `line-order` (#3433); nothing else.
  *
- * @param expectations the room's own physics version, which a hello must share.
+ * @param expectations the room's own physics version, which a hello must
+ *   share, and its group line's members, which a `line-order` must name.
  */
 export function decodeClientMessage(
   text: string,
@@ -445,6 +552,8 @@ function fieldsToWire(
  * {@link ProtocolEncodeError} instead. So `decode(encode(m)) ≡ m` holds for
  * everything `encode` returns, and a `NaN`, a negative power or a rider list
  * over the bound is our own bug caught here rather than a refusal at a room.
+ * The one check it cannot make is a `line-order` against the room's line,
+ * which only the room knows ({@link DecodeExpectations.lineMembers}).
  */
 export function encodeMessage(message: ProtocolMessage): string {
   const fields = MESSAGE_FIELDS[message.type] as Readonly<Record<string, Field>>;
@@ -457,6 +566,8 @@ export function encodeMessage(message: ProtocolMessage): string {
         text,
         CLIENT_MESSAGE_TYPES,
         message.type === 'hello' ? { physicsVersion: message.physicsVersion } : undefined,
+        // A line order is held to the room's line where the room decodes it.
+        false,
       )
     : decodeWith<RoomMessage>(text, ROOM_MESSAGE_TYPES, undefined);
   if (!decoded.ok) {

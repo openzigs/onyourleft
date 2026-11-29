@@ -12,7 +12,7 @@
  * of the belt's own buffers.
  */
 
-import { getHeapStatistics, GCProfiler } from 'node:v8';
+import { getHeapSpaceStatistics, GCProfiler } from 'node:v8';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -957,27 +957,59 @@ describe('the wraps in a moving ride — #3334, PR #3343’s review', () => {
         }
       }
     };
-    frames(20_000);
+    // Warm up, so the measured windows run optimised code as a ride does.
+    frames(100_000);
+    // #3476: the whole heap's growth over one collection-free window failed on CI at
+    // 66 928 B against 64 KiB, and passed on a rerun. Measured locally, the whole heap
+    // grew 58 to 126 KB in the first window after a 20 000-frame warm-up, and +245 KB
+    // then -223 KB in two later ones, with no collection in any of them; the young
+    // generation grew about 3 KB in every window. That growth is the compiler's (code,
+    // feedback, what a compiler thread allocates), not the frames'. Two things make the
+    // measure the frames' own, as #3370 did for the weather's:
+    //
+    // - **The young generation only.** What a frame makes and drops is put there, by the
+    //   thread running the frames: a small object in `new_space`, a large one in
+    //   `new_large_object_space`.
+    // - **The smallest of several windows.** An allocation on every frame is in every
+    //   window, or forces a collection that spoils it until the attempts run out; either
+    //   fails. A one-off lands in one window and is not the smallest.
+    //
+    // What this cannot see is growth in some windows only (a store copied as it doubles)
+    // or an object kept long enough to be allocated old. The belt's own refill keeps
+    // nothing between frames, and the case asserts below that no frame rewrote it.
+    const youngBytes = (): number => {
+      let bytes = 0;
+      for (const space of getHeapSpaceStatistics()) {
+        if (space.space_name === 'new_space' || space.space_name === 'new_large_object_space') {
+          bytes += space.space_used_size;
+        }
+      }
+      return bytes;
+    };
+    const WINDOWS = 5;
     const attempts: string[] = [];
-    let measured = false;
-    for (let attempt = 0; attempt < 8 && !measured; attempt += 1) {
+    const leftBehind: number[] = [];
+    for (let attempt = 0; attempt < 16 && leftBehind.length < WINDOWS; attempt += 1) {
       const profiler = new GCProfiler();
       profiler.start();
-      const before = getHeapStatistics().used_heap_size;
+      const before = youngBytes();
       frames(20_000);
-      const after = getHeapStatistics().used_heap_size;
+      const after = youngBytes();
       const { statistics } = profiler.stop();
+      // A collection inside the window would hide an allocation: measure again.
       if (statistics.length > 0) {
         attempts.push('collected');
         continue;
       }
-      measured = true;
-      // As the other belts' cases allow: 64 KiB over 20 000 frames, about three bytes a frame.
-      expect(after - before).toBeLessThan(64 * 1024);
+      attempts.push(`${after - before} B`);
+      leftBehind.push(after - before);
     }
-    expect(measured, attempts.join(', ')).toBe(true);
+    const said = attempts.join(', ');
+    expect(leftBehind.length, said).toBe(WINDOWS);
+    // As the other belts' cases allow: 64 KiB over 20 000 frames, about three bytes a frame.
+    expect(Math.min(...leftBehind), said).toBeLessThan(64 * 1024);
     // No frame rewrote the belt, though the stride was crossed on every pass.
-    expect(sink).toBeGreaterThanOrEqual(40_000);
+    expect(sink).toBeGreaterThanOrEqual(100_000 + WINDOWS * 20_000);
     expect(ride.belt.refills).toBe(refills);
   });
 
