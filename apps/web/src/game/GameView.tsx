@@ -389,6 +389,7 @@ import { DEFAULT_LAP_RACE_CHOICE, type LapRaceChoice } from './lap-race/choice';
 import {
   GROUP_RIDE_UNAVAILABLE_TEXT,
   groupRideAsked,
+  groupRideSuggested,
   groupRideUnavailable,
   groupSpeedText,
   groupSpeedTyped,
@@ -397,6 +398,7 @@ import {
   type GroupRideChoice,
   type GroupRideUnavailable,
 } from './group-ride/choice';
+import type { GroupRideSuggestPort } from './group-ride/suggest-port';
 import {
   groupRideDrawing,
   groupRideFact,
@@ -591,6 +593,15 @@ export interface GamePort {
    * threshold the rider set, never a default. Read once as the game opens.
    */
   ownThresholdHeartRate?(): Promise<BeatsPerMinute | undefined>;
+  /**
+   * The rider's OWN recent solo pace, for the group ride's suggested speed —
+   * #3423 (`group-ride/suggest-port.ts`): the local athlete's rides on this
+   * device and only theirs. Read once as the game opens; nothing is sent and
+   * nothing is kept. Absent, nothing is suggested. ⚠️ An optional member, so
+   * a `main.tsx` that stopped supplying it is held by `check:wiring`'s
+   * `WIRE001` on `suggest-port.ts`, which only `main.tsx` imports.
+   */
+  groupRideSuggest?: GroupRideSuggestPort;
   /**
    * ONE other rider's consented attempt on a route, as a ghost — #331, ADR
    * 0039. Fetched from the instance by the route's digest
@@ -1132,6 +1143,30 @@ function useOwnThresholdHeartRate(port: GamePort | undefined): BeatsPerMinute | 
     };
   }, [port]);
   return threshold;
+}
+
+/**
+ * The rider's own solo pace, read once as the game opens — #3423, for the
+ * group ride's suggested speed. `undefined` while it is read, when too few
+ * rides count, and when the store cannot be read: each suggests nothing.
+ */
+function useGroupRideSoloPace(port: GamePort | undefined): number | undefined {
+  const [pace, setPace] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    void port?.groupRideSuggest
+      ?.soloPace()
+      .then((found) => {
+        if (live) setPace(found);
+      })
+      .catch(() => {
+        // A store that cannot be read suggests nothing: the default stays.
+      });
+    return () => {
+      live = false;
+    };
+  }, [port]);
+  return pace;
 }
 
 /**
@@ -2280,6 +2315,7 @@ function GameScreen({
   const rideTotals = useRideTotals(props.trainer);
   /** @see useOwnThresholdPower */
   const thresholdPower = useOwnThresholdPower(props.port);
+  const groupSoloPace = useGroupRideSoloPace(props.port);
   /** @see useOwnThresholdHeartRate */
   const thresholdHeartRate = useOwnThresholdHeartRate(props.port);
   /** Both thresholds, for the AI pacer's ask in the frame loop (#2760). */
@@ -3084,6 +3120,12 @@ function GameScreen({
   const groupAsked = useMemo(
     () => groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse),
     [groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse],
+  );
+  // #3423: a speed to suggest from the rider's own solo pace, held to what the
+  // group can make on the route chosen. Shown, never put in the box by itself.
+  const groupSuggested = useMemo(
+    () => groupRideSuggested(groupSoloPace, units, groupCourse),
+    [groupSoloPace, units, groupCourse],
   );
   useEffect(() => {
     corridorStateRef.current = undefined;
@@ -6086,6 +6128,7 @@ function GameScreen({
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
             speedUnit: speedUnit(units),
+            suggested: groupSuggested === undefined ? undefined : String(groupSuggested),
             asked:
               groupUnavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
             unavailable:
