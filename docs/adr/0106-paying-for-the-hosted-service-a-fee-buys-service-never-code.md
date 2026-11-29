@@ -1,14 +1,18 @@
 # ADR 0106: Paying for the hosted service — a fee buys service, never code
 
-- **Status**: **Proposed, 2026-11-29**, for the owner. It stays Proposed until the owner accepts it
-  on its pull request. **D-1 to D-5 record the owner's rulings of 2026-11-29**; the rest is the
-  author's and is marked *the author's choice* where it is made, and the questions the rulings
-  leave open are in *What the owner has not decided*. **Nothing is built by this ADR**, and **no
-  price is fixed by it**
+- **Status**: **Accepted (2026-11-29)**, by the owner, who on 2026-11-29 answered four of its open
+  questions (Context, *The owner's answers of 2026-11-29*) and accepted it, which also confirms
+  the sponsorware reading of D-1.3. **D-1 to D-7 record the owner's six rulings of 2026-11-29**
+  (ruling 1 is D-1, 2 is D-2, 3 is D-3, 4 and 5 are D-5, and 6 is D-4, D-6 and D-7), and **D-2's
+  free write-ups, D-3's prices, D-5.2's provider and D-6.2's refunds record the owner's answers**
+  of the same day; D-8 is the author's synthesis, and every other point is the author's and is
+  marked *the author's choice* where it is made. **Still open**, and not accepted by that
+  acceptance, are Q5 (whether Apple accepts the iOS app with no in-app purchase) and Q7
+  (donations), in *What the owner has not decided*. **Nothing is built by this ADR**
 - **Date**: 2026-11-29
-- **Deciders**: **the owner**, in rulings given for this ADR on 2026-11-29 and recorded in Context
-  in the author's words (given in conversation, so there is no verbatim text to quote; the owner's
-  acceptance on the pull request is the record). **The author** wrote the wording, the comparison
+- **Deciders**: **the owner**, in rulings given for this ADR on 2026-11-29 and in answers to its
+  open questions given the same day, recorded in Context in the author's words (given in
+  conversation, so there is no verbatim text to quote; the owner's acceptance is the record). **The author** wrote the wording, the comparison
   and the engineering
 - **Issue**: the hosted-service epic [#3504](https://github.com/openzigs/onyourleft/issues/3504),
   filed with this pull request, beside
@@ -28,11 +32,12 @@
 >
 > **The code is free and stays free**; a fee buys the project's **service** on its own box, never a
 > feature of the source. A small fee pays for hosted AI write-ups on the project's key and for
-> higher limits on the hosted instance, with **a monthly plan and a cheaper yearly plan** (about
-> $3 a month or $25 a year, **indicative only**; the price is the owner's to set). It is sold **on
-> the web**, recommended through a **merchant of record** that charges and files EU VAT and US
-> sales tax, with **no purchase screen, price or payment link inside the apps at first**, because
-> of the app stores' rules. The instance learns of a payment from a signed webhook and keeps one
+> higher limits on the hosted instance, with **a monthly plan and a cheaper yearly plan**: **$3 a
+> month or $25 a year, in US dollars, tax included**. A new hosted account gets **3 free write-ups,
+> once**. It is sold **on the web**, through **Paddle** as the merchant of record, which charges
+> and files EU VAT and US sales tax, with **no purchase screen, price or payment link inside the
+> apps at first**, because of the app stores' rules. A refund in full is given on request within
+> 14 days of the first charge or of a yearly renewal. The instance learns of a payment from a signed webhook and keeps one
 > entitlement per athlete; it never sees a card. A self-hosted instance shows nothing paid.
 
 ---
@@ -51,6 +56,19 @@
 5. **No in-app purchase UI at first**, and the app-store rules recorded as the reason.
 6. **An entitlement flag on the instance, a webhook, and a web account page**; refunds and
    cancellation; what a self-hoster sees (nothing paid).
+
+### The owner's answers of 2026-11-29
+
+Later the same day the owner answered four of the questions this ADR had left open, and accepted
+it. Recorded in the author's words, each as an owner ruling, with the decision it became:
+
+7. **The price is $3 a month or $25 a year, in US dollars, tax included** (was Q2; D-3).
+8. **The merchant of record is Paddle** (was Q3; D-5.2).
+9. **3 free AI write-ups, once, for each new hosted account** (was Q6; D-2).
+10. **Refunds in full within 14 days of the first charge or of a yearly renewal, no questions
+    asked** (was Q4; D-6.2).
+
+By accepting the ADR the owner also confirmed the sponsorware reading of D-1.3, which was Q1.
 
 ### What the rules already say
 
@@ -129,8 +147,8 @@ record** and charges, files and remits that tax.
    - **Higher limits**: a self-hosted instance has none (D-7).
 3. **So it is not sponsorware under ADR 0057 D-3.3**: no feature, source file or build is available
    only to people who pay. What is available only to people who pay is the project spending its own
-   money on their behalf. *The author's reading* of D-3.3, which the owner confirms by accepting
-   this ADR (Q1). If a feature ever existed only on the hosted instance and only for payers, it
+   money on their behalf. *The author's reading* of D-3.3, which the owner confirmed by accepting
+   this ADR on 2026-11-29. If a feature ever existed only on the hosted instance and only for payers, it
    would be sponsorware, and this ADR would be wrong.
 4. **It is optional under ADR 0057 D-3.1.** No path in the app needs it; a rider who never pays,
    or never uses the hosted instance, keeps every feature they have.
@@ -142,19 +160,29 @@ record** and charges, files and remits that tax.
 - **Higher limits** on the hosted instance: storage, rides synced a month, rooms (ADR 0105 D-3.3).
 - **Nothing else.** A free hosted account keeps sync, history and rooms within their limits, export
   and deletion, and the right to bring its own model key.
+- **3 free write-ups, once, for each new hosted account** (answer 9), on the project's key, so a
+  rider can see what they would pay for. They are given once per account, not each month; they
+  run under the same consent naming the service (ADR 0105 D-6.2) and count against the spend
+  ceiling like any other job (ADR 0105 D-6.4). The invite-only beta, the confirmed email before
+  the first sync and the sign-up cost (ADR 0105 D-4.3) are what keep new accounts from being made
+  to farm them; the instance keeps no record of a deleted account to check against.
 
 ### D-3 — Two plans, the yearly one cheaper (ruling 3)
 
 - **A monthly plan and a yearly plan**, the same entitlement, the yearly price below twelve months
-  of the monthly. **Indicatively about $3 a month and about $25 a year.** These are **not
-  decided**: the final prices, the currencies, and whether VAT is shown inside the price are the
-  owner's (Q2).
-- **Why yearly is cheaper**: a fixed fee per charge. At the indicative prices the monthly plan loses
-  about $5 to $8 a year to fees and the yearly one about $1.20 to $2.08 (the table above).
-- **What the fee must cover**, from the report's model: about $11 a month at 100 hosted riders and
-  $30 at 1,000, box, storage and AI included. At $25 a year after about 10% fees and VAT inside the
-  price, about 20 payers cover 1,000 riders; the 2% to 5% paying share is the report's assumption,
-  with no source read for it.
+  of the monthly: **$3 a month or $25 a year, in US dollars, tax included** (answer 7). The price
+  a rider sees is the price they pay; the provider takes VAT or sales tax out of it.
+- **Why yearly is cheaper**: a fixed fee per charge. At these prices the monthly plan loses about
+  $7.80 a year to Paddle's fee and the yearly one $1.75 (the table above).
+- **What the fee must cover**: **about $6 to $9 a month at 100 hosted riders and $17 to $23 at
+  1,000**, box, backups, mail and hosted AI included, the sum of
+  [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md)'s cost table and the
+  same figure ADR 0105 states. A yearly payer leaves about $19 a year after Paddle's $1.75 and VAT
+  at a 20% rate inside the price ($25 / 1.2 = $20.83, less $1.75); a monthly payer about $22 a
+  year ($3 / 1.2 = $2.50, less $0.65, twelve times). So **about 6 payers cover 100 riders** ($9 ×
+  12 = $108 a year) and **about 15 cover 1,000** ($23 × 12 = $276). Those are the author's
+  arithmetic; the 2% to 5% paying share is the research report's assumption, with no source read
+  for it.
 
 ### D-4 — The instance holds one entitlement per athlete, set by a signed webhook (ruling 6)
 
@@ -181,17 +209,27 @@ record** and charges, files and remits that tax.
 ### D-5 — Sold on the web, through a merchant of record, with no purchase UI in the apps (rulings 4 and 5)
 
 1. **A web account page on the hosted instance's origin**, over TLS on the box (ADR 0105 D-2.3),
-   signed into by the rider's emailed link or code through a separate, single-use billing token that
-   only a POST redeems (ADR 0105 D-2.3), and later a passkey (ADR 0105 D-2.4). It
+   signed into by a **separate billing token** (ADR 0105 D-2.3): single-use, scoped to billing
+   only, so it can never add a device key, recover an account or reach rider data, and **redeemed
+   only by a POST** from the page, never by the GET that opening a link makes, so a mail scanner
+   that prefetches the link neither spends it nor obtains a session. The rider types the mailed
+   billing code into the page, or, once ADR 0105 Q10 allows links, opens a mailed link that
+   carries the token in the URL **fragment**, never the path or query. The page sends
+   `Referrer-Policy: no-referrer` and `Cache-Control: no-store` and loads no third-party resource.
+   Later a passkey signs in too (ADR 0105 D-2.4). It
    shows the plan, starts a checkout, opens the provider's portal to cancel or change plan, and
    lists invoices from the provider. **It holds no rider data**: no ride, no history, no sync. That
    keeps it outside ADR 0047 D-11, whose rule is about sealed features in a web build loaded from a
    website; the page offers none.
-2. **A merchant of record is recommended** (Q3 picks it): Paddle, Lemon Squeezy, Polar, or Stripe
-   Managed Payments if Stripe is preferred. It is the seller, so it charges, files and remits EU
-   VAT, UK VAT and US sales tax, and handles chargebacks. **Plain Stripe is cheaper by 2 to 4
-   points and leaves the project to register for the non-Union OSS and file each quarter**, which
-   is not worth it for a few hundred payers.
+2. **Paddle is the merchant of record** (answer 8), over Lemon Squeezy, Polar and Stripe Managed
+   Payments. It is the seller, so it charges, files and remits EU VAT, UK VAT and US sales tax,
+   and handles chargebacks. Its fees, refund terms, payout terms and acceptance of the project as
+   a seller are re-read on the day of integration. **Plain Stripe is cheaper than Paddle by about 2
+   points on the yearly plan and 8 on the monthly** (4.8% against 7%, and 14% against 22%, the
+   table above; 2 to 4 points and 3 to 8 points across the merchants of record in it), **and
+   leaves the project to register for the non-Union OSS and file each quarter**, which is not
+   worth it for a few hundred payers. ADR 0105 D-8.1 holds: no checkout takes money until counsel
+   has reviewed the privacy policy and the legal duties.
 3. **No purchase screen, price, payment link or call to action inside the apps at first.** The app
    may show that an account has the paid plan and how much of its quota is left, because that is
    the state of the rider's own account. The reasons, from the store rules above:
@@ -210,15 +248,15 @@ record** and charges, files and remits that tax.
 
 ### D-6 — Cancellation and refunds
 
-*The author's choice*, for the owner (Q4):
+D-6.2 is the owner's answer of 2026-11-29; the rest is *the author's choice*, accepted with the
+ADR:
 
 1. **Cancel at any time** on the web account page or the provider's portal. The plan stays active
    to the end of the paid period and does not renew. No question, no retention screen.
-2. **Refunds**: a full refund on request within 14 days of the first charge **or of a yearly
-   renewal**, whether or not hosted AI was used; outside that, no pro-rata refund, except where the
-   law or the provider's own terms give one. The EU's 14-day withdrawal right for digital services
-   is the floor, and how a merchant of record applies it is the provider's terms, read before the
-   pick (Q3).
+2. **Refunds, in full, within 14 days of the first charge or of a yearly renewal, no questions
+   asked** (answer 10), whether or not hosted AI was used; outside that, no pro-rata refund, except
+   where the law or the provider's own terms give one. The EU's 14-day withdrawal right for digital
+   services is the floor, and how Paddle applies it is its terms, read before integration.
 3. **A renewal reminder** by mail before each yearly renewal, with the price and the date.
 4. **When a plan ends, no data is lost.** The account drops to the free limits; nothing synced is
    deleted, export and deletion keep working, and a rider over a free limit is refused new uploads,
@@ -242,8 +280,8 @@ record** and charges, files and remits that tax.
 ### D-8 — Duties a fee brings
 
 - **The DSA**: a paid plan makes the hosted service *"normally provided for remuneration"* more
-  likely (spike 0019 left that question open for a free service). Counsel's question in ADR 0105
-  Q7 includes this.
+  likely (spike 0019 left that question open for a free service). Counsel's questions in ADR 0105
+  D-8.1 include this.
 - **Consumer law**: clear pricing with tax, the withdrawal right, cancellation as easy as sign-up,
   and terms of sale, written before the first charge.
 - **Privacy**: the merchant of record is named in the privacy policy, with what it receives (email,
@@ -264,8 +302,8 @@ record** and charges, files and remits that tax.
 ### What this costs, stated plainly
 
 - **A seller's duties**: consumer law, refunds, tax through the provider, and support mail.
-- **2 to 4 points more in fees** for a merchant of record than for plain Stripe, in exchange for
-  not filing VAT.
+- **More in fees than plain Stripe**: about 2 points on the yearly plan and 8 on the monthly, for
+  Paddle (D-5.2), in exchange for not filing VAT.
 - **Riders on iOS and Android cannot pay from the app**, and the app cannot tell them where to.
   Some will not find the web page.
 - **A second store of personal data**, the provider's, which the privacy policy must name.
@@ -278,8 +316,9 @@ record** and charges, files and remits that tax.
 | Work | Constraint |
 |---|---|
 | The entitlement and webhook | D-4; signature verified before parsing; idempotent; a test that a wrongly signed call changes nothing |
-| The web account page | D-5.1: no rider data; sign-in by ADR 0105 D-2.3 |
-| The merchant-of-record integration | D-5.2, D-6; the provider's refund terms read first |
+| The web account page | D-5.1: no rider data; a billing-only token redeemed only by a POST, in the fragment when it comes by link; `no-referrer`, `no-store`, no third-party resource; tests that a GET spends nothing and that the token reaches no rider-data route |
+| The merchant-of-record integration | D-5.2, D-6: Paddle; $3 a month and $25 a year, USD, tax included; refunds in full within 14 days of the first charge or a yearly renewal; the provider's terms read first; no live charge before counsel (ADR 0105 D-8.1) |
+| Free write-ups | D-2: 3 per new hosted account, once, inside the spend ceiling; a test that a fourth is refused before a key is read |
 | The apps | D-5.3: no price, link or purchase screen; plan state only |
 | Self-hosted instances | D-7: off unless configured; a test that an unconfigured instance serves no webhook and no account page |
 | `docs/cost-model.md` | D-8 |
@@ -288,22 +327,13 @@ record** and charges, files and remits that tax.
 
 ## What the owner has not decided
 
-Each has the author's recommendation, which **the owner has not given**.
+Each has the author's recommendation, which **the owner has not given**. Q1 to Q4 and Q6 were
+answered on 2026-11-29 (D-1.3, D-3, D-5.2, D-6.2, D-2) and are taken off this list; the numbers of
+the rest are kept, so that references to them still hold.
 
-1. **Q1 — The sponsorware reading (D-1.3).** That a fee for the project spending its own money on a
-   rider's behalf is not a feature available only to payers. *Recommended*: accept.
-2. **Q2 — The prices.** The monthly and yearly figures, currencies, and tax shown inside the price.
-   *Recommended*: $3 a month and $25 a year in USD, tax included where the provider allows it.
-3. **Q3 — The provider.** Paddle, Lemon Squeezy, Polar or Stripe Managed Payments. *Recommended*:
-   pick on the provider's acceptance of a small US LLC, payout terms, its refund terms, its webhook
-   signing, and whether it can sell to EU and UK consumers from day one; re-read the fees on the day.
-4. **Q4 — Refunds (D-6.2).** *Recommended*: as drafted.
 5. **Q5 — The iOS review question.** Read guideline 3.1.3(f) and (b) first-hand before the first iOS
    build that can reach the hosted instance, and decide then whether the iOS app needs in-app
    purchase. *Recommended*: web-only until a review says otherwise.
-6. **Q6 — A free trial or a free quota of hosted write-ups** for free accounts. *Recommended*: a
-   small free quota (for example 3 a month) so riders can see what they would pay for, if the spend
-   ceiling allows it.
 7. **Q7 — Supporters.** Whether donations exist beside the plan, and whether a donation unlocks
    anything (if it does, it is a sale, not a donation). *Recommended*: no donations at first.
 
