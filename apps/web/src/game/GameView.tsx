@@ -84,9 +84,9 @@ import {
   qualitySettings,
   realisticArrivalLapsed,
   realisticWorldArrived,
-  readRenderScaleCap,
   readShadowMapChoice,
   rungFor,
+  startingRenderScaleCap,
   worldRung,
   type QualityLevel,
   type QualitySettings,
@@ -307,6 +307,7 @@ import {
 } from './hud/announce-preference';
 import { hudReadings } from './hud/fields';
 import { useUnits } from '../units/context';
+import { platformCapacitor, shellKind } from '../support/capacitor';
 import {
   gameDeliveryFromHash,
   gamePlayFromHash,
@@ -2245,9 +2246,11 @@ function GameScreen({
    */
   const shadowMapRef = useRef(false);
   /**
-   * The render-scale ceiling THIS device stored for a measurement, read at the
-   * start of each ride like {@link shadowMapRef} — #3358. `undefined`, which is
-   * every rider's device, is no ceiling. @see quality.ts RENDER_SCALE_STORAGE_KEY
+   * The render-scale ceiling this ride draws under, read at the start of each
+   * ride like {@link shadowMapRef}: what THIS device stored for a measurement
+   * (#3358), or 0.67 on an iPhone or iPad (#3401). `undefined`, which is every
+   * Android device and browser that stored nothing, is no ceiling.
+   * @see quality.ts startingRenderScaleCap
    */
   const renderScaleCapRef = useRef<number | undefined>(undefined);
   const gradientFaultRef = useRef<string | undefined>(undefined);
@@ -3475,7 +3478,11 @@ function GameScreen({
       setModeEnded(undefined);
       setRideStopped(undefined);
       shadowMapRef.current = !realistic && readShadowMapChoice(deviceStorage());
-      renderScaleCapRef.current = readRenderScaleCap(deviceStorage());
+      // #3401: and an iPhone or iPad starts at 0.67 unless it stored its own.
+      renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), {
+        shell: shellKind(platformCapacitor()),
+        devicePixelRatio: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1,
+      });
       slopesRef.current = slopesOf(profile);
       slopeAnnouncedRef.current = undefined;
       // ⚠️ **Read at the start of the ride and held for its length**, which is

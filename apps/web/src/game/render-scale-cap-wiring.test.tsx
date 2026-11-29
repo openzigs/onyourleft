@@ -186,3 +186,21 @@ describe('a render-scale ceiling reaches the realistic world when it arrives —
     expect(handedOnArrival(rungs, before)).toEqual(REALISTIC_LADDER[0]);
   });
 });
+
+describe('an iPad’s realistic lap race is drawn at 0.67 from start to arrival — #3401', () => {
+  it('builds the view and hands the arriving realistic world 0.67, with nothing stored', async () => {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios' });
+    vi.stubGlobal('devicePixelRatio', 2);
+    const rungs: QualitySettings[] = [];
+    const { renderer, arrive } = recordingRenderer(rungs);
+    await rideARace(renderer);
+    await pump(3);
+    const before = rungs.length;
+    await arrive();
+
+    expect(rungs[0]?.renderScale).toBe(0.67);
+    const realistic = handedOnArrival(rungs, before);
+    expect(realistic.renderScale).toBe(0.67);
+    expect({ ...realistic, renderScale: 1 }).toEqual(REALISTIC_LADDER[0]);
+  });
+});

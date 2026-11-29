@@ -1074,8 +1074,12 @@ export function readShadowMapChoice(
  * ⚠️ **There is no control for it on any screen, deliberately**, on
  * {@link RIDER_SHADOW_MAP_STORAGE_KEY}'s ground: it exists to be MEASURED, set
  * from the page over the Web Inspector bridge (or `webview-probe.mjs` on
- * Android), and a starting render scale for high-DPR devices is a product
- * decision this key only gathers the evidence for.
+ * Android).
+ *
+ * ⚠️ **Since #3401 a stored value REPLACES the device's own starting ceiling**
+ * ({@link startingRenderScaleCap}), so on an iPhone or iPad `"1"` draws the
+ * ladder's own rungs again: the reading without the 0.67 start that the
+ * owner's second ride compares against.
  *
  * ⚠️ **It is a ceiling, never a floor or a multiplier.** A rung that already
  * draws at or below it is drawn as the ladder says, so a hot device still steps
@@ -1116,6 +1120,87 @@ export function capRenderScale(
   return cap === undefined || settings.renderScale <= cap
     ? settings
     : { ...settings, renderScale: cap };
+}
+
+/**
+ * The render scale an iPhone or iPad starts a ride at — #3401, the owner's
+ * ruling of 2026-11-29: *"high-DPR WebKit (iOS and iPadOS) starts at render
+ * scale 0.67 … The quality ladder still steps up and down from there."*
+ *
+ * ## The measurement it rests on
+ *
+ * A realistic lap race (7 bots, 200 W) on a current test iPad, 1180×820 CSS px
+ * at a pixel ratio of 2, 90 s per setting through {@link RENDER_SCALE_STORAGE_KEY}:
+ *
+ * | Ceiling | Megapixels | fps | p50 | p99 | frames over 50 ms |
+ * |---|---|---|---|---|---|
+ * | none | 3.87 | 27.3 | 38 ms | 52 ms | 34 |
+ * | 0.83 | 2.66 | 45.2 | 21 ms | 36 ms | 0 |
+ * | 0.67 | 1.74 | 55.4 | 17 ms | 25 ms | 1 |
+ *
+ * The frame rate follows the pixels, so that ride is limited by fill rate. A
+ * 38 ms frame is neither hot ({@link FRAME_MS_REDUCE_ABOVE}) nor cool
+ * ({@link FRAME_MS_RESTORE_BELOW}), so the ladder alone never took it off 1.
+ *
+ * ## ⚠️ A ceiling, as the measurement was — not a rung
+ *
+ * It is applied exactly as a stored value is ({@link capRenderScale}), because
+ * that is what was measured. The ladder still moves on frame time from level
+ * 0, and every rung keeps its own scenery and frame cap: level 1 and 2 draw
+ * at 0.67 rather than 0.83, and the floor still draws at its own 0.5. **It is
+ * not a lower rung the ladder may climb out of**: at 0.67 the frames are about
+ * 17 ms, which is cool, so a ladder free to raise the resolution would climb
+ * back to 1 and stop there at 38 ms, the ride the ruling exists to end.
+ * Aiming the ladder at 60 on every device was the other choice in #3401, and
+ * it is not this one; no threshold moves for any device.
+ *
+ * ⚠️ Provenance: one 90 s simulated ride per setting on one iPad. The owner's
+ * ruling asks for a second reading on a real ride, and this is the number to
+ * change if that reading disagrees.
+ */
+export const HIGH_DPR_WEBKIT_RENDER_SCALE = 0.67;
+
+/**
+ * The device pixel ratio from which an iPhone or iPad starts at
+ * {@link HIGH_DPR_WEBKIT_RENDER_SCALE} — #3401. 2, the measured iPad's own;
+ * every current iPhone and iPad is 2 or 3.
+ */
+export const HIGH_DEVICE_PIXEL_RATIO = 2;
+
+/** What {@link startingRenderScaleCap} is told about this device — #3401. */
+export interface RenderScaleDevice {
+  /**
+   * Which native shell this is (`support/capacitor.ts` §`shellKind`), or
+   * `undefined` for a browser. Only `'ios'` — the iOS and iPadOS app, where
+   * every page is drawn by WebKit — starts lower.
+   */
+  readonly shell: 'android' | 'ios' | undefined;
+  /** `window.devicePixelRatio` at the start of the ride. */
+  readonly devicePixelRatio: number;
+}
+
+/**
+ * The render-scale ceiling a ride starts with, read once at its start —
+ * #3401. What this device stored under {@link RENDER_SCALE_STORAGE_KEY} when
+ * that is a ceiling ({@link readRenderScaleCap}); otherwise
+ * {@link HIGH_DPR_WEBKIT_RENDER_SCALE} in the iOS app at a pixel ratio of
+ * {@link HIGH_DEVICE_PIXEL_RATIO} or more; otherwise none, which is every
+ * Android device and every browser, drawn exactly as before.
+ *
+ * ⚠️ **The iOS shell, not the user agent.** iPadOS Safari reports itself as a
+ * Mac, and a Mac is not what was measured; the shell's own platform is the one
+ * answer that names an iPhone or iPad and nothing else.
+ */
+export function startingRenderScaleCap(
+  storage: { getItem(key: string): string | null } | undefined,
+  device: RenderScaleDevice,
+): number | undefined {
+  return (
+    readRenderScaleCap(storage) ??
+    (device.shell === 'ios' && device.devicePixelRatio >= HIGH_DEVICE_PIXEL_RATIO
+      ? HIGH_DPR_WEBKIT_RENDER_SCALE
+      : undefined)
+  );
 }
 
 /**

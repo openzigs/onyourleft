@@ -1864,6 +1864,49 @@ describe('GameView — a render-scale ceiling this device stored (#3358)', () =>
   });
 });
 
+describe('GameView — an iPhone or iPad starts at render scale 0.67 (#3401)', () => {
+  /** This page as the iOS (or Android) app at a pixel ratio, as Capacitor and WebKit report it. */
+  function inTheShell(platform: 'ios' | 'android', ratio: number): void {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => platform });
+    vi.stubGlobal('devicePixelRatio', ratio);
+  }
+
+  afterEach(() => {
+    localStorage.removeItem(RENDER_SCALE_STORAGE_KEY);
+  });
+
+  it('builds the view at 0.67 on an iPad, and the ladder still steps down and back up under it', async () => {
+    inTheShell('ios', 2);
+    await startRiding({ pacer: false });
+
+    expect(created.map((rung) => rung.renderScale)).toEqual([0.67]);
+    expect({ ...created[0], renderScale: RIDER_SHADOW_MAP_RUNG.renderScale }).toEqual(
+      RIDER_SHADOW_MAP_RUNG,
+    );
+    // Hot: down to level 1, its scenery shed, its pixels still 0.67 …
+    await pump(SUSTAINED_SAMPLES + 2);
+    expect(rungs[rungs.length - 1]?.label).toBe(qualitySettings(1).label);
+    expect(rungs[rungs.length - 1]?.renderScale).toBe(0.67);
+    // … and cool again: back up to level 0, at 0.67 and not at 1.
+    await pump(SUSTAINED_SAMPLES + 2, 17);
+    expect(rungs[rungs.length - 1]?.label).toBe(qualitySettings(0).label);
+    expect(rungs[rungs.length - 1]?.renderScale).toBe(0.67);
+  });
+
+  it('draws an Android tablet at the ladder’s own rungs, and an iPad that stored "1" too', async () => {
+    inTheShell('android', 2);
+    await startRiding({ pacer: false });
+    expect(created).toEqual([RIDER_SHADOW_MAP_RUNG]);
+    mounted?.unmount();
+    mounted = undefined;
+
+    inTheShell('ios', 2);
+    localStorage.setItem(RENDER_SCALE_STORAGE_KEY, '1');
+    await startRiding({ pacer: false });
+    expect(created).toEqual([RIDER_SHADOW_MAP_RUNG, RIDER_SHADOW_MAP_RUNG]);
+  });
+});
+
 /**
  * The frame cap, through the real loop — #476.
  *
