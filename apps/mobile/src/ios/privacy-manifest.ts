@@ -175,19 +175,31 @@ const ENTITIES: Readonly<Record<string, string>> = {
 
 function tokens(xml: string): Token[] {
   const found: Token[] = [];
-  // A comment, the XML declaration and the DOCTYPE are read as tokens and
-  // dropped, not cut out of the text first: one pass, so nothing a removal
-  // joins together is left to be read as markup.
-  const pattern =
-    /(<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>)|<(\/?)([A-Za-z]+)(?:\s[^>]*?)?(\/?)>|([^<]+)/y;
+  const pattern = /<(\/?)([A-Za-z]+)(?:\s[^>]*?)?(\/?)>|([^<]+)/y;
   while (pattern.lastIndex < xml.length) {
     const at = pattern.lastIndex;
+    // A comment, the XML declaration and the DOCTYPE are passed over where
+    // they stand, not cut out of the text first: one pass, so nothing a
+    // removal joins together is left to be read as markup. XML ends a comment
+    // only at `-->`; one never ended throws.
+    const skip = (
+      [
+        ['<!--', '-->'],
+        ['<?', '?>'],
+        ['<!DOCTYPE', '>'],
+      ] as const
+    ).find(([open]) => xml.startsWith(open, at));
+    if (skip !== undefined) {
+      const end = xml.indexOf(skip[1], at + skip[0].length);
+      if (end === -1) throw new Error(`plist: ${skip[0]} at offset ${String(at)} never ends`);
+      pattern.lastIndex = end + skip[1].length;
+      continue;
+    }
     const match = pattern.exec(xml);
     if (match === null) {
       throw new Error(`plist: unreadable markup at offset ${String(at)}`);
     }
-    const [, skipped, closing, name, empty, text] = match;
-    if (skipped !== undefined) continue;
+    const [, closing, name, empty, text] = match;
     if (text !== undefined) {
       found.push({
         kind: 'text',
