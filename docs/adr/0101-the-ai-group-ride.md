@@ -655,6 +655,37 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Nothing here reaches a trainer (D-6.1). Built in `packages/domain/src/group-ride/plan.ts`;
   the `loop` reason is gone from `apps/web/src/game/group-ride/choice.ts`
   §`groupRideUnavailable`. (#3369)
+- **2026-11-28** — **Proposed, for the owner: D-3's line is not the only line a group ride
+  rides, nor D-3.7's pull the only pull.** #3425 adds a **first-ride walkthrough**: one slow
+  rotation, each step said on the cue line *before* the change it names, offered on the setup the
+  first time the group ride is switched on on a device, with *Skip*, and from the setup at any
+  time after; never forced. Its line is **three bots** with the rider on the last wheel, at
+  **85 % of the speed suggested from the rider's own rides** (#3423), or **22 km/h** with none,
+  held inside the speeds the plan can make on the route (D-2.2's refusal is never shown for it:
+  the speed is brought 1 % inside the most or the least instead). The rider's pull is **15 s**,
+  set at the start through `RotationSetup.riderPullMs`, so the rotation's rules are unchanged and
+  a line set up without one is exactly the line before (`GROUP_RIDE_CODE_VERSION` is 3). The
+  script reads the line after the rules decide and hands nothing back: no step waits for a press,
+  and a rider who never presses is brought round by the fade rule and the steps follow. Its seven
+  sentences and the one that ends it when the rider sits in are drafts under Q16, in
+  `apps/web/src/game/hud/group-ride-hud.ts` §`GROUP_RIDE_WALKTHROUGH_TEXT`; the ordinary cues
+  are not shown while it runs, and after it the ride has every cue (#3422's *Learn*). The
+  questions, each with a recommendation:
+  1. **When is it offered?** *Recommended:* on a device's first group ride, with *Skip*, and from
+     the setup at any time; never forced. Skipping or riding it to its end is kept as seen.
+  2. **How slow, and how long a pull?** *Recommended:* 85 % of the suggested speed (22 km/h with
+     none), three bots, a 15 s pull.
+  3. **The seven sentences**, drafts listed in #3425's pull request. *Recommended:* as drafted.
+  4. **Does sitting in mark it seen?** *Recommended: no.* Only *Skip* and its end do, so a rider
+     who stopped part-way is offered it again next time, with *Skip*.
+  5. **The 15 s pull for the rest of the ride.** *Recommended:* keep it for the ride, because it
+     is set once at the start; changing it mid-ride would be a rule the line itself changes.
+  6. **The speed after it.** *Recommended:* the chosen speed, as the issue asks, once #3424's
+     re-plan for the road left is on `main`; until then the ride keeps the walkthrough's speed.
+
+  Nothing here reaches a trainer (D-6.1); `group-ride-cannot-reach-trainer.test.tsx` rides it.
+  Built in `packages/domain/src/group-ride/rotation.ts` and
+  `apps/web/src/game/group-ride/walkthrough.ts`. (#3425)
 - **2026-11-28** — **Accepted by the owner on 2026-11-28. The 2026-11-27 entry's items 1 to 3
   are no longer the whole of how the pace is read for a rider who follows at a distance.**
   Built as that entry states it, a rider who follows more than 5 m behind the wheel slowed the
@@ -697,3 +728,41 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Every figure is a feel parameter for the harness (#3309) and the owner's ride. The rule is
   the bots' alone and changes nothing of the rider's speed (D-4.5); nothing reaches a trainer
   (D-6.1). Built in `packages/domain/src/group-ride/no-drop.ts` and `step.ts`. (#3444)
+- **2026-11-28** — **Proposed, for the owner (#3422). D-5.7's Phase 2: three coaching levels and a
+  fade, and how *Quiet* keeps D-5.3 true.** Built as a selection over the closed cue lists and a
+  scale on the bands, with no new rule: `learn` (every event, corrections on: Phase 1's one level,
+  window for window), `remind` (only `pull-off`, `last-wheel`, `your-pull` and `regroup`, with the
+  gap, surge and latch bands 1.5 times wider) and `quiet` (`remind`'s events, no correction and no
+  mark). In `learn`, after three clean rotations the level becomes `remind` and a new event,
+  `coaching-fades`, is said once; a rotation is clean when it held the rider's own pull and no
+  correction was selected in it. The fade is never undone in the ride and never goes to `quiet`, and
+  a switch (*Fade the coaching*, on by default) turns it off. The ride keeps the level chosen and the
+  instant of any fade; a ride kept before reads as `learn` with no fade. Four questions are put to
+  the owner, each with the answer built:
+  1. **Quiet and D-5.3** (*"a sound is never the only carrier"*): *recommended*, Quiet draws no cue
+     line, and the role strip is the visible carrier: its place field is labelled with the rider's
+     role, or with a short word for the cue while the cue line would have shown it, changing on the
+     frame the cue is offered to the announcer (where #3306 requests its sound). Every cue is still
+     offered to the announcer. So D-5.3 holds as written.
+  2. **When Learn fades**: *recommended*, after 3 clean rotations, to Remind only, said once; on by
+     default, with a switch.
+  3. **The default level**: *recommended*, Learn on a device that has kept no group ride, then the
+     level last chosen.
+  4. **What Remind keeps**: *recommended*, `pull-off`, `last-wheel`, `your-pull` and `regroup`, with
+     bands 1.5 times wider; `past-front` has no band to widen and `shorter-pull` is a share of the
+     rider's threshold, so both are as in Learn.
+
+  Every new sentence and strip word is a draft for the owner's approval (Q16). Nothing here reaches a
+  trainer (D-6.1): `group-ride-cannot-reach-trainer.test.tsx` rides each level and records the same
+  writes. Built in `packages/domain/src/group-ride/cues.ts`, `apps/web/src/game/group-ride/choice.ts`
+  and `apps/web/src/game/hud/group-ride-hud.ts`. (#3422)
+- **2026-11-28** — **D-3.7's and Q6's *"one fixed side"* is no longer the whole of the pull-off
+  side, and Q18's echelons are answered.** [ADR 0103](0103-crosswind-and-echelons-no-new-physics-version-now.md),
+  accepted by the owner on 2026-11-28 on
+  [#3463](https://github.com/openzigs/onyourleft/pull/3463#issuecomment-7248504641), decides in its
+  D-7 that the side follows the wind: **to windward at a crosswind component of at least 1 m/s**,
+  chosen once per rotation decision window and held for a whole turn, and the fixed side otherwise.
+  It waits for the bots to ride the ride's air (#3458), and #3431 builds it; until then the fixed
+  side is what a ride does. On Q18, ADR 0103 D-1 answers *not now*: `PHYSICS_VERSION` stays 2, so
+  D-3.3 holds as written for Phase 4 too, #3430 is parked, and ADR 0103 D-2 says what reopens it.
+  The press is unchanged and still cannot reach the trainer (D-6.5). (#3429)

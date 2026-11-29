@@ -9,11 +9,22 @@
  *   node apps/mobile/tools/ios-ci.mjs xcode
  *       the Xcode `xcodebuild` actually runs is at least Apple's upload floor —
  *       the iOS counterpart of `REL002`
+ *   node apps/mobile/tools/ios-ci.mjs catalog <Assets.xcassets>
+ *       the asset catalog compiled by Apple's own asset compiler, `actool`,
+ *       with a warning or an error from it a failure (#1759): `actool` says a
+ *       required icon size is missing only as a warning and exits 0, and
+ *       `xcodebuild` builds on through one. Then the same compile of a copy
+ *       with one required size taken out, which must fail, so a compiler that
+ *       stopped saying so turns this red rather than quietly green
  *   node apps/mobile/tools/ios-ci.mjs built-app <App.app>
  *       the BUILT `.app`'s Info.plist, read through `plutil`: the bundle ID, the
  *       device families, the deployment target, the usage strings, exactly
- *       the background modes the shipped features use, and the
- *       export-compliance value `RELEASE.md` records (#1777)
+ *       the background modes the shipped features use, the export-compliance
+ *       value `RELEASE.md` records (#1777), and the icon and launch screen it
+ *       names; its compiled `Assets.car`, read through `assetutil`:
+ *       every icon size for iPhone and iPad, the launch mark, and the launch
+ *       background in each appearance (#1759); and the `capacitor.config.json`
+ *       Capacitor reads at start, for the WebView's background
  *   node apps/mobile/tools/ios-ci.mjs boot
  *       starts the simulator's boot early in the job, so it overlaps the build
  *   node apps/mobile/tools/ios-ci.mjs launch <App.app>
@@ -31,7 +42,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -64,6 +76,21 @@ export const STILL_RUNNING_AFTER_S = 30;
  * - `usageDescriptions`: the plugin's documentation says the app crashes on
  *   first Bluetooth use without the Bluetooth string, and the camera (#383)
  *   needs its own. The local-network strings are #1774's.
+ * - `iconName`, `icons`: #1759 with D-3, the brand icon (the Android
+ *   launcher's, `apps/web/tools/brand/brand.json`) at every size iOS 17 draws
+ *   for iPhone and for iPad — the home screen, Spotlight, Settings and
+ *   notifications — and the 1024 px App Store icon, as `assetutil` names each
+ *   rendition: an idiom, a scale and a width in pixels. No iPad size at 1x:
+ *   every iPad that runs iOS 17 has a 2x screen, `actool` calls 76 pt at 1x a
+ *   size only iOS 9 and earlier used, and at 20 px the mark's resampling
+ *   reaches the icon's edge, which `brand/provenance.test.ts` refuses.
+ * - `launchStoryboard`, `launchBackground`, `splash`: #1759. The launch
+ *   screen's background is the colour set `LaunchBackground`, one colour per
+ *   system appearance, each the canvas the page STARTS on in that appearance
+ *   (`theme-selection.ts` `DEFAULT_THEME_CHOICE`; `ios-ci.test.mjs` holds these
+ *   to it), and the mark on it is the image set `Splash` at 1x, 2x and 3x.
+ * - `webViewBackground`: #1759, `capacitor.config.ts` `ios.backgroundColor`,
+ *   as `cap sync` writes it into the app.
  *
  * `ITSAppUsesNonExemptEncryption` is not here: its expected value is the
  * answer `RELEASE.md` records (#1777), read by {@link encryptionProblems}.
@@ -77,7 +104,38 @@ export const EXPECTED = Object.freeze({
     'NSBluetoothAlwaysUsageDescription',
     'NSCameraUsageDescription',
   ]),
+  iconName: 'AppIcon',
+  icons: Object.freeze([
+    // iPhone: notification 20 pt, Settings 29 pt, Spotlight 40 pt, home 60 pt.
+    'phone@2x/40',
+    'phone@3x/60',
+    'phone@2x/58',
+    'phone@3x/87',
+    'phone@2x/80',
+    'phone@3x/120',
+    'phone@2x/120',
+    'phone@3x/180',
+    // iPad: the same three small sizes, home 76 pt, iPad Pro home 83.5 pt.
+    'pad@2x/40',
+    'pad@2x/58',
+    'pad@2x/80',
+    'pad@2x/152',
+    'pad@2x/167',
+    // The App Store's.
+    'marketing@1x/1024',
+  ]),
+  launchStoryboard: 'LaunchScreen',
+  launchBackground: Object.freeze({ any: '#101215', dark: '#101215' }),
+  splash: Object.freeze(['universal@1x/288', 'universal@2x/576', 'universal@3x/864']),
+  webViewBackground: '#101215',
 });
+
+/**
+ * The size of the asset catalog's icon set that the `catalog` check takes out
+ * of a copy, to see the compiler refuse it: the iPad Pro's home-screen icon,
+ * a size `actool` requires of an app for iPad.
+ */
+export const CONTROL_SIZE = Object.freeze({ idiom: 'ipad', size: '83.5x83.5', scale: '2x' });
 
 /**
  * The version `xcodebuild -version` prints on its first line, `Xcode 26.6`, or
@@ -181,6 +239,31 @@ export function builtAppProblems(info, expected = EXPECTED) {
     );
   }
 
+  // `actool` writes these from the icon set it compiled; with no icon set
+  // they are absent, and the home screen shows a blank tile.
+  for (const key of ['CFBundleIcons', 'CFBundleIcons~ipad']) {
+    const icons = plist[key];
+    const primary =
+      icons !== null && typeof icons === 'object' && 'CFBundlePrimaryIcon' in icons
+        ? /** @type {{ CFBundlePrimaryIcon: unknown }} */ (icons).CFBundlePrimaryIcon
+        : undefined;
+    const name =
+      primary !== null && typeof primary === 'object' && 'CFBundleIconName' in primary
+        ? /** @type {{ CFBundleIconName: unknown }} */ (primary).CFBundleIconName
+        : undefined;
+    if (name !== expected.iconName) {
+      problems.push(
+        `${key}.CFBundlePrimaryIcon.CFBundleIconName is ${JSON.stringify(name)}, not ${JSON.stringify(expected.iconName)}`,
+      );
+    }
+  }
+
+  if (plist['UILaunchStoryboardName'] !== expected.launchStoryboard) {
+    problems.push(
+      `UILaunchStoryboardName is ${JSON.stringify(plist['UILaunchStoryboardName'])}, not ${JSON.stringify(expected.launchStoryboard)}`,
+    );
+  }
+
   return problems;
 }
 
@@ -236,6 +319,162 @@ export function encryptionProblems(info, releaseText) {
   return [
     `ITSAppUsesNonExemptEncryption is ${shown}, but ${RELEASE_DOC} records ${recorded ? 'YES' : 'NO'}`,
   ];
+}
+
+/**
+ * Every warning and error in what `actool --output-format
+ * human-readable-text` printed. `actool` exits 0 on a warning, and a missing
+ * required icon size is only a warning, so its output is the verdict.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function actoolProblems(text) {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /: (?:warning|error): /.test(line))
+    .filter((line, at, lines) => lines.indexOf(line) === at);
+}
+
+/**
+ * The colour in an `assetutil` rendition as `#rrggbb`, or `null` when it is
+ * not one opaque sRGB colour.
+ *
+ * @param {Record<string, unknown>} rendition
+ * @returns {string | null}
+ */
+function renditionHex(rendition) {
+  const components = rendition['Color components'];
+  if (
+    rendition['Colorspace'] !== 'srgb' ||
+    !Array.isArray(components) ||
+    components.length !== 4 ||
+    !components.every((value) => typeof value === 'number') ||
+    components[3] !== 1
+  ) {
+    return null;
+  }
+  return `#${components
+    .slice(0, 3)
+    .map((value) =>
+      Math.round(value * 255)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+}
+
+/**
+ * Every way the built app's compiled asset catalog, as `assetutil --info`
+ * prints it, differs from {@link EXPECTED}: an icon size missing, the launch
+ * mark missing a scale, or the launch background not the page's canvas in
+ * either appearance (or not set per appearance at all).
+ *
+ * @param {unknown} info what `xcrun assetutil --info Assets.car` printed, parsed
+ * @param {typeof EXPECTED} [expected]
+ * @returns {string[]}
+ */
+export function builtAssetProblems(info, expected = EXPECTED) {
+  if (!Array.isArray(info)) return ['the built Assets.car listing is not a list'];
+  /** @type {Record<string, unknown>[]} */
+  const renditions = info.filter(
+    (entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry),
+  );
+  /** @param {string} name @param {string} type */
+  const sizes = (name, type) =>
+    new Set(
+      renditions
+        .filter((entry) => entry['Name'] === name && entry['AssetType'] === type)
+        .filter((entry) => entry['PixelWidth'] === entry['PixelHeight'])
+        .map(
+          (entry) =>
+            `${String(entry['Idiom'])}@${String(entry['Scale'])}x/${String(entry['PixelWidth'])}`,
+        ),
+    );
+  const problems = [];
+
+  const icons = sizes(expected.iconName, 'Icon Image');
+  for (const icon of expected.icons) {
+    if (!icons.has(icon))
+      problems.push(`the icon ${expected.iconName} has no ${icon} px rendition`);
+  }
+
+  const splash = sizes('Splash', 'Image');
+  for (const scale of expected.splash) {
+    if (!splash.has(scale)) problems.push(`the launch image Splash has no ${scale} px rendition`);
+  }
+
+  const colours = renditions.filter(
+    (entry) => entry['Name'] === 'LaunchBackground' && entry['AssetType'] === 'Color',
+  );
+  for (const [appearance, wanted] of Object.entries(expected.launchBackground)) {
+    const found = colours.filter((entry) =>
+      appearance === 'dark'
+        ? entry['Appearance'] === 'UIAppearanceDark'
+        : entry['Appearance'] === undefined,
+    );
+    const hex = found.length === 1 && found[0] !== undefined ? renditionHex(found[0]) : null;
+    if (hex !== wanted) {
+      problems.push(
+        `the launch background LaunchBackground in the ${appearance} appearance is ` +
+          `${found.length === 0 ? 'missing' : (hex ?? 'not one opaque sRGB colour')}, not ${wanted}`,
+      );
+    }
+  }
+
+  return problems;
+}
+
+/**
+ * Every way the `capacitor.config.json` in the built app, the file Capacitor
+ * reads at start, differs from {@link EXPECTED}.
+ *
+ * @param {unknown} config
+ * @param {typeof EXPECTED} [expected]
+ * @returns {string[]}
+ */
+export function builtConfigProblems(config, expected = EXPECTED) {
+  const ios =
+    config !== null && typeof config === 'object' && 'ios' in config
+      ? /** @type {{ ios: unknown }} */ (config).ios
+      : undefined;
+  const colour =
+    ios !== null && typeof ios === 'object' && 'backgroundColor' in ios
+      ? /** @type {{ backgroundColor: unknown }} */ (ios).backgroundColor
+      : undefined;
+  return typeof colour === 'string' && colour.toLowerCase() === expected.webViewBackground
+    ? []
+    : [
+        `ios.backgroundColor is ${JSON.stringify(colour)}, not ${JSON.stringify(expected.webViewBackground)}: ` +
+          'the WebView is white behind a page that starts dark',
+      ];
+}
+
+/**
+ * An icon set's `Contents.json` with one size taken out: the `catalog`
+ * check's control. Throws when the set has no such size, so a control that
+ * removed nothing cannot pass for one that worked.
+ *
+ * @param {string} text the icon set's `Contents.json`
+ * @param {{ idiom: string, size: string, scale: string }} [size]
+ * @returns {string}
+ */
+export function withoutIconSize(text, size = CONTROL_SIZE) {
+  const contents = JSON.parse(text);
+  const images = Array.isArray(contents?.images) ? contents.images : [];
+  const kept = images.filter(
+    (/** @type {Record<string, unknown>} */ image) =>
+      !(
+        image['idiom'] === size.idiom &&
+        image['size'] === size.size &&
+        image['scale'] === size.scale
+      ),
+  );
+  if (kept.length === images.length) {
+    throw new Error(`the icon set has no ${size.idiom} ${size.size}@${size.scale} to take out`);
+  }
+  return JSON.stringify({ ...contents, images: kept }, null, 2);
 }
 
 /**
@@ -373,6 +612,81 @@ function checkXcode() {
   return verdict(xcodeProblems(text), 'the selected Xcode');
 }
 
+/**
+ * What `actool` prints for a catalog, compiled as `xcodebuild` compiles the
+ * app's: for iPhone and iPad, at the deployment target, with the icon set the
+ * project names. Into a directory of its own, which is removed.
+ *
+ * @param {string} catalog
+ * @returns {string}
+ */
+function compileCatalog(catalog) {
+  const out = mkdtempSync(join(tmpdir(), 'ios-ci-actool-'));
+  try {
+    return run('xcrun', [
+      'actool',
+      catalog,
+      '--compile',
+      out,
+      '--platform',
+      'iphoneos',
+      '--minimum-deployment-target',
+      EXPECTED.minimumOS,
+      '--app-icon',
+      EXPECTED.iconName,
+      '--target-device',
+      'iphone',
+      '--target-device',
+      'ipad',
+      '--output-partial-info-plist',
+      join(out, 'partial.plist'),
+      '--warnings',
+      '--errors',
+      '--notices',
+      '--output-format',
+      'human-readable-text',
+    ]);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+/** @param {string} catalog */
+function checkCatalog(catalog) {
+  const text = compileCatalog(catalog);
+  console.log(text.trim());
+  const problems = actoolProblems(text);
+  // The control: the same compile of a copy missing one required size must
+  // fail, or the check above could not see a missing icon either.
+  const copy = mkdtempSync(join(tmpdir(), 'ios-ci-control-'));
+  try {
+    const altered = join(copy, 'Assets.xcassets');
+    cpSync(catalog, altered, { recursive: true });
+    const contents = join(altered, `${EXPECTED.iconName}.appiconset`, 'Contents.json');
+    const missing = `${CONTROL_SIZE.size}@${CONTROL_SIZE.scale}`;
+    let without = null;
+    try {
+      without = withoutIconSize(readFileSync(contents, 'utf8'));
+    } catch (error) {
+      // The catalog itself lacks the size: the compile above has said so.
+      problems.push(`no control: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (without !== null) {
+      writeFileSync(contents, without);
+      const control = actoolProblems(compileCatalog(altered));
+      console.log(`control, ${missing} taken out:\n${control.join('\n')}`);
+      if (!control.some((line) => line.includes(missing))) {
+        problems.push(
+          `actool said nothing of a missing ${missing} ${CONTROL_SIZE.idiom} icon, so this check cannot see one`,
+        );
+      }
+    }
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+  return verdict(problems, catalog);
+}
+
 /** @param {string} app */
 function checkBuiltApp(app) {
   const info = JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Info.plist')]));
@@ -383,13 +697,36 @@ function checkBuiltApp(app) {
     'UIBackgroundModes',
     'ITSAppUsesNonExemptEncryption',
     ...EXPECTED.usageDescriptions,
+    'CFBundleIcons',
+    'CFBundleIcons~ipad',
+    'UILaunchStoryboardName',
   ]) {
     console.log(`${key} = ${JSON.stringify(info[key])}`);
   }
+  const assets = JSON.parse(run('xcrun', ['assetutil', '--info', join(app, 'Assets.car')]));
+  for (const entry of Array.isArray(assets) ? assets : []) {
+    if (entry?.Name === undefined || String(entry.Name).startsWith('ZZZZPacked')) continue;
+    const size = entry.PixelWidth === undefined ? '' : ` ${String(entry.PixelWidth)} px`;
+    const colour =
+      entry['Color components'] === undefined
+        ? ''
+        : ` ${JSON.stringify(entry['Color components'])}`;
+    console.log(
+      `Assets.car: ${String(entry.Name)} ${String(entry.AssetType)} ${String(entry.Idiom)}` +
+        ` @${String(entry.Scale)}x${size}${colour}${entry.Appearance === undefined ? '' : ` ${String(entry.Appearance)}`}`,
+    );
+  }
+  const config = JSON.parse(readFileSync(join(app, 'capacitor.config.json'), 'utf8'));
+  console.log(`capacitor.config.json ios = ${JSON.stringify(config?.ios)}`);
   const release = readFileSync(join(ROOT, RELEASE_DOC), 'utf8');
   return verdict(
-    [...builtAppProblems(info), ...encryptionProblems(info, release)],
-    `${app}/Info.plist`,
+    [
+      ...builtAppProblems(info),
+      ...encryptionProblems(info, release),
+      ...builtAssetProblems(assets),
+      ...builtConfigProblems(config),
+    ],
+    app,
   );
 }
 
@@ -488,11 +825,12 @@ async function main() {
   const [command, app] = process.argv.slice(2);
   if (command === 'xcode') return checkXcode();
   if (command === 'boot') return checkBoot();
+  if (command === 'catalog' && app !== undefined) return checkCatalog(app);
   if ((command === 'built-app' || command === 'launch') && app !== undefined) {
     return command === 'built-app' ? checkBuiltApp(app) : checkLaunch(app);
   }
   console.error(
-    'usage: node apps/mobile/tools/ios-ci.mjs xcode | boot | built-app <App.app> | launch <App.app>',
+    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | built-app <App.app> | launch <App.app>',
   );
   return 2;
 }

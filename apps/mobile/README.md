@@ -84,6 +84,7 @@ shipped inside **`@capacitor/cli` 8.5.2**, under the same MIT licence and notice
 iOS shard — #1756"):
 
 ```bash
+node apps/mobile/tools/ios-ci.mjs catalog apps/mobile/ios/App/App/Assets.xcassets
 pnpm --filter @onyourleft/web run build
 pnpm --filter @onyourleft/mobile exec cap sync ios
 xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App -configuration Debug \
@@ -95,8 +96,18 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
 
 - **Exempt, as template output**: the four Swift files `AppDelegate.swift`, `SceneDelegate.swift`,
   `CapApp-SPM/Package.swift` and `CapApp-SPM/Sources/CapApp-SPM/CapApp-SPM.swift`, named one at a
-  time in `.spdx-exempt` since `LIC002` scans `.swift`; and the template's icon and splash pictures,
-  recorded in `ASSETS.toml` as MIT (#1759 replaces them).
+  time in `.spdx-exempt` since `LIC002` scans `.swift`. The template's icon and white splash
+  pictures are gone (#1759).
+- **The icon and the launch screen (#1759)**: every picture in `Assets.xcassets` is an output of the
+  brand pipeline (`apps/web/tools/brand/brand.json`), from the same source, family and kind as the
+  Android launcher icon and splash mark, so `ASSETS.toml` records them as the owner's CC-BY-4.0 art
+  with no new licence. `Base.lproj/LaunchScreen.storyboard` centres the mark on the colour set
+  `LaunchBackground`, one colour per system appearance, each the canvas the page starts on in it;
+  Capacitor's splash plugin shows the same storyboard until the page has painted, and
+  `capacitor.config.ts` `ios.backgroundColor` paints the WebView behind the page the same colour.
+  `src/ios/launch-screen.test.ts` holds the source to the palette; `ios-ci.mjs catalog` fails on any
+  warning from the asset compiler, and `built-app` reads the icon sizes and both launch colours back
+  from the built `Assets.car`. A cold start on a device is not proved here.
 - **Ours to maintain**, and carrying no extension the header rules scan: `App/App/Info.plist` (the
   Bluetooth and camera usage strings, `UIBackgroundModes` holding `bluetooth-central` alone, and
   `ITSAppUsesNonExemptEncryption`, which must match the answer [`RELEASE.md`](RELEASE.md) §12

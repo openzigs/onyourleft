@@ -137,9 +137,9 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides ten scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides eleven scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
-`fixed-power` at 120 W, and #3444's `follows-6m`, `follows-12m` and `wanders-15m`) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
+`fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, and `climb-stop`, three minutes on a climb, #3405) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
 the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
 (`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
 scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
@@ -151,8 +151,8 @@ then each pass mark with its reason beside it, writes the scores, numbers and se
 model and no network, so **two runs write the same bytes**, and unlike the model harness **its marks
 are a CI gate**: `marks.flat.test.ts`, `marks.hilly.test.ts` and `marks.rolling.test.ts` ride every
 marked rider in `pnpm run test`. The marks and their reasons are in `tools/group-ride-harness/marks.ts`; a change that
-moves a mark on purpose moves it there, in the same pull request, with the reason. A stop on a climb
-is not ridden yet: #3405 and #3406 are what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
+moves a mark on purpose moves it there, in the same pull request, with the reason. A stop just
+before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
 
@@ -1226,6 +1226,35 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `GamepadIntents`, which asks for ONE animation
                         frame at mount: a test that hands out frames one
                         callback at a time loses a ride frame to it
+    src/game/group-ride/walkthrough.ts
+                        the FIRST-RIDE WALKTHROUGH (#3425): one slow
+                        rotation, each step said on the cue line BEFORE the
+                        change it names. Offered on *Your ride* the first
+                        time the group is switched on on a device, with
+                        *Skip* (`StageChooser.tsx`
+                        §`GroupWalkthroughControl`), and from the setup's
+                        own *Show me how it works* at any time after;
+                        `GroupRideKept.walkthroughSeen` keeps a skip or a
+                        ride to the end. Its group is `choice.ts`
+                        §`groupWalkthroughChoice`: three bots, 85 % of a
+                        suggested speed or 22 km/h with none, held inside
+                        the plan's reachable range, and a 15 s rider's pull
+                        through domain `RotationSetup.riderPullMs`
+                        (`GROUP_RIDE_CODE_VERSION` **3**; absent, the line
+                        is `main`'s, which `rotation.test.ts` holds to
+                        `fixtures/rotation-main.ts`). `stepWalkthrough` is a
+                        ratchet that READS the line after the rules decide
+                        and hands nothing back, so no step waits for a
+                        press and no rule waits for a step; the ordinary
+                        cues are not shown while it runs nor for the shown
+                        time of its last sentence. Sitting in ends it with
+                        one sentence. The fact says so
+                        (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
+                        is handed to it yet (#3423), and after it the ride
+                        keeps the walkthrough's speed: changing to the
+                        chosen one waits on #3424's re-plan.
+                        `walkthrough.test.ts` holds each sentence's frame
+                        before its change in the line's own log
     src/game/group-ride/group-ride-cannot-reach-trainer.test.tsx
                         ADR 0101 D-6.6, the owner's ruling 4: **its first
                         case** (#3303). In simulation mode a ride with the
@@ -1246,6 +1275,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ridden a part a case. **ERG**: a workout with the
                         group forced beside it sends the same bytes at the
                         same frames, and the same release after *End ride*.
+                        **The walkthrough** (#3425): started by the setup's
+                        *Show me how it works*, held write for write to the
+                        same ride at the same factors with no group.
                         ⚠️ No sound yet: #3306 adds its ride here
     src/game/group-ride/group-ride-imports-cannot-reach-trainer.test.ts
                         its static half (#3308): the shared walk and
@@ -1857,7 +1889,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (domain `./group-ride-line-testing`) through the
                         real selector onto the real HUD and screens every
                         sentence; `browser/lap-race-hud.browser.spec.ts`
-                        §"#3305" holds the layout (`?group=ride`)
+                        §"#3305" holds the layout (`?group=ride`).
+                        **Coaching levels** (#3422, ADR 0101 D-5.7): domain
+                        `CUE_LEVELS` handed to `startCues`, the table
+                        `CUE_LEVEL_KINDS`; learn fades to remind after
+                        `CUE_FADE_CLEAN_ROTATIONS`. In Quiet there is no cue
+                        line: the *In line* field is labelled with the role
+                        (`GROUP_RIDE_ROLE_TEXT`) or the cue's word
+                        (`GROUP_RIDE_QUIET_CUE_TEXT`), carrying the cue
+                        `GameView` offered the announcer that frame
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above
@@ -2182,6 +2222,73 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`GameView`: every ride but a Delivery round); lever
                         `-parked-cars`, pages `town=houses`, `town=commercial`
                         and `town=streets`.
+    src/game/field-life.ts
+                        life in the mapped fields (#3286): SCENERY, never read
+                        by a simulation or the trainer. Small seeded herds of
+                        cows and sheep on a mapped `meadow` or `grassland`,
+                        still (grazing or head up, by hash; no walk cycle),
+                        and round bales on mapped `farmland`. Hashed
+                        from the seed and a fixed cell of the ground, so a
+                        place is the same on every ask. A piece stands inside
+                        its own polygon by `FIELD_LIFE_EDGE_METRES` (4), where
+                        the mask says `farmland`, ≥ 25 m from ANY stretch of
+                        the ridden road and 10 m from every mapped street and
+                        path: never on a road or a verge. ⚠️ **Mapped fields
+                        only**: the procedural world, the owner's village and
+                        wooded holds have none. ⚠️ **The bales are the VIEW's
+                        to show** (`balesInSeason`, from the season it was told
+                        by `GameView.setSeason`): late summer and autumn, from
+                        1 September (the clock's first autumn) until its winter
+                        starts; none in the tropics or with no hemisphere.
+                        `scene.ts` asks about the road 40 m ahead, again per
+                        16 m cell, and stands each on the frame's ground.
+                        Shapes since #3384's ruling: Quaternius's CC0 Farm
+                        Animal Pack cow and sheep and a pipeline-made bale,
+                        one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
+                        nodes in `field-life-shapes.ts`, made by
+                        `tools/realistic/blender/process_field_life.py`);
+                        no shapes loaded, no belt. Shed at rung 2 with the
+                        parked cars (`quality.ts` §`SCENERY_STOPS_AT`). Drawn by
+                        `three-renderer.ts` §`FieldLifeBelt`: ONE merged mesh,
+                        one call, inside `realistic-budget.ts`
+                        §`REALISTIC_FIELD_LIFE_TRIANGLES` (6 120, the caps at
+                        `REALISTIC_TRIANGLES`' `animal` 600, `animal-far` 60
+                        and `bale` 60) and §`REALISTIC_FIELD_LIFE_DRAW_CALLS`
+                        (1). A mapped field's roadside gate stands where the
+                        field starts past another mapped class (`settlements.ts`
+                        §`atFieldMouth`), in the fence's own draw. Lever
+                        `-field-life`.
+    src/game/moving-cars.ts
+                        the moving cars of an ordinary ride (#3283): SCENERY,
+                        never a hazard, no sound and no game event. Oncoming
+                        in the other half (middle 2.05 m out) and crossing a
+                        mapped crossroads whose street runs straight over the
+                        route. ⚠️ **A function of the rider's drawn distance,
+                        never a clock** (the cyclists' rule): a replay at any
+                        frame rate draws the same traffic, and a crossing car
+                        has left the carriageway by `MOVING_CAR_CLEAR_METRES`
+                        when the rider is `JUNCTION_CLEAR_METRES` (40 m) short
+                        at ANY speed; the cost is that a car's speed is a share
+                        of the rider's. Rates by the ridden road's setting
+                        (`trafficSettingAt`, off the mapped way it runs along):
+                        none on a path or cycleway, 0.5 a km on a lane, 2.5 in
+                        a town, 5 on a major road. ⚠️ **One rule for the
+                        oncoming half**: a car is dropped where an oncoming
+                        cyclist or an earlier cell's car would come within the
+                        gap along the road, or where the rider's own line comes
+                        within it at an apex; the cyclists are never moved.
+                        Only on a route ride with map data, at a rung that
+                        draws people, and never in a lap race, a room, a
+                        Delivery round, beside the pacer or a ghost, or on an
+                        open-world ride (#2916). Drawn by §`ParkedCarBelt` in
+                        its one call, ≤ `MOVING_CARS_MAX` (3), each with its
+                        wheels and in a parked car's place, so the belt's worst
+                        frame is #3278's; pose by `deliveryCarPose`, baked on
+                        the CPU, only the moving cars' range re-uploaded a
+                        frame (`realistic-budget.ts`
+                        §`REALISTIC_MOVING_CAR_TRIANGLES`). `SceneFrame.movingCars`,
+                        said by `SceneInput.movingCars` (`GameView`: a free ride
+                        or a workout).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as

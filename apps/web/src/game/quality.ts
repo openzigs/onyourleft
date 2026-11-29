@@ -564,6 +564,7 @@ export const OPTIONAL_SCENERY = [
   'decorations',
   'farPeople',
   'parkedCars',
+  'fieldLife',
 ] as const;
 
 /** One of {@link OPTIONAL_SCENERY}. */
@@ -576,7 +577,7 @@ export type SceneryShown = Readonly<Record<OptionalScenery, boolean>>;
  * The first rung of {@link REALISTIC_LADDER} that does NOT draw each optional
  * belt — #3282, cheapest loss first: the scenery cyclists and the litter at
  * rung 1, then the park dressing, the decorations, the far band of people and
- * the parked cars at rung 2.
+ * the parked cars at rung 2, and since #3286 the field life with them.
  *
  * ## ⚠️ Provenance — the issue's proposal, for the owner to approve by screenshot
  *
@@ -595,6 +596,8 @@ export const SCENERY_STOPS_AT: Readonly<Record<OptionalScenery, number>> = {
   decorations: 2,
   farPeople: 2,
   parkedCars: 2,
+  // #3286: the cows, sheep and bales, standing dressing as the parked cars are.
+  fieldLife: 2,
 };
 
 /** The optional belts rung `level` of {@link REALISTIC_LADDER} draws. @see SCENERY_STOPS_AT */
@@ -1056,6 +1059,151 @@ export function readShadowMapChoice(
   } catch {
     return true;
   }
+}
+
+/**
+ * Where THIS device may cap the render scale for a measurement — #3358.
+ *
+ * ## Why it exists
+ *
+ * A realistic lap race on a high-pixel-ratio iPad ran at about 29 fps, and the
+ * ladder left it on level 0: {@link FRAME_MS_REDUCE_ABOVE} calls a 34 ms frame
+ * neither hot nor cool, so no step down is ever taken and `renderScale` stays 1.
+ * Whether that frame rate is bought with pixels is the question, and the way to
+ * answer it is to draw the same ride at 0.83 and 0.67 and read the frame times.
+ * This key is the debug override that does it in the shipped app, where the
+ * owner's harness page and its `?levers=` are not reachable.
+ *
+ * ⚠️ **There is no control for it on any screen, deliberately**, on
+ * {@link RIDER_SHADOW_MAP_STORAGE_KEY}'s ground: it exists to be MEASURED, set
+ * from the page over the Web Inspector bridge (or `webview-probe.mjs` on
+ * Android).
+ *
+ * ⚠️ **Since #3401 a stored value REPLACES the device's own starting ceiling**
+ * ({@link startingRenderScaleCap}), so on an iPhone or iPad `"1"` draws the
+ * ladder's own rungs again: the reading without the 0.67 start that the
+ * owner's second ride compares against.
+ *
+ * ⚠️ **It is a ceiling, never a floor or a multiplier.** A rung that already
+ * draws at or below it is drawn as the ladder says, so a hot device still steps
+ * down to 0.67 and 0.5 underneath it, and nothing stored here can make a frame
+ * draw more pixels than the rung would ({@link capRenderScale}).
+ */
+export const RENDER_SCALE_STORAGE_KEY = 'oyl.game.renderScale';
+
+/**
+ * The render-scale ceiling this device stored under
+ * {@link RENDER_SCALE_STORAGE_KEY}, or `undefined` for none. Only a number in
+ * (0, 1] is a ceiling: anything else — absent, empty, not a number, zero,
+ * negative, above 1, or a storage that cannot be read — is no ceiling at all,
+ * because a stray value must not blur a rider's world or ask it for more pixels.
+ */
+export function readRenderScaleCap(
+  storage: { getItem(key: string): string | null } | undefined,
+): number | undefined {
+  try {
+    // Absent and not-a-number are NaN, which fails both comparisons; empty and
+    // blank are 0 to `Number`, which fails the first.
+    const cap = Number(storage?.getItem(RENDER_SCALE_STORAGE_KEY) ?? Number.NaN);
+    return cap > 0 && cap <= 1 ? cap : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A rung with its `renderScale` held to `cap` — #3358. The rung itself, the
+ * same object, when there is no cap or it does not bind, so an uncapped ride
+ * hands the renderer exactly the ladder's own settings.
+ */
+export function capRenderScale(
+  settings: QualitySettings,
+  cap: number | undefined,
+): QualitySettings {
+  return cap === undefined || settings.renderScale <= cap
+    ? settings
+    : { ...settings, renderScale: cap };
+}
+
+/**
+ * The render scale an iPhone or iPad starts a ride at — #3401, the owner's
+ * ruling of 2026-11-29: *"high-DPR WebKit (iOS and iPadOS) starts at render
+ * scale 0.67 … The quality ladder still steps up and down from there."*
+ *
+ * ## The measurement it rests on
+ *
+ * A realistic lap race (7 bots, 200 W) on a current test iPad, 1180×820 CSS px
+ * at a pixel ratio of 2, 90 s per setting through {@link RENDER_SCALE_STORAGE_KEY}:
+ *
+ * | Ceiling | Megapixels | fps | p50 | p99 | frames over 50 ms |
+ * |---|---|---|---|---|---|
+ * | none | 3.87 | 27.3 | 38 ms | 52 ms | 34 |
+ * | 0.83 | 2.66 | 45.2 | 21 ms | 36 ms | 0 |
+ * | 0.67 | 1.74 | 55.4 | 17 ms | 25 ms | 1 |
+ *
+ * The frame rate follows the pixels, so that ride is limited by fill rate. A
+ * 38 ms frame is neither hot ({@link FRAME_MS_REDUCE_ABOVE}) nor cool
+ * ({@link FRAME_MS_RESTORE_BELOW}), so the ladder alone never took it off 1.
+ *
+ * ## ⚠️ A ceiling, as the measurement was — not a rung
+ *
+ * It is applied exactly as a stored value is ({@link capRenderScale}), because
+ * that is what was measured. The ladder still moves on frame time from level
+ * 0, and every rung keeps its own scenery and frame cap: level 1 and 2 draw
+ * at 0.67 rather than 0.83, and the floor still draws at its own 0.5. **It is
+ * not a lower rung the ladder may climb out of**: at 0.67 the frames are about
+ * 17 ms, which is cool, so a ladder free to raise the resolution would climb
+ * back to 1 and stop there at 38 ms, the ride the ruling exists to end.
+ * Aiming the ladder at 60 on every device was the other choice in #3401, and
+ * it is not this one; no threshold moves for any device.
+ *
+ * ⚠️ Provenance: one 90 s simulated ride per setting on one iPad. The owner's
+ * ruling asks for a second reading on a real ride, and this is the number to
+ * change if that reading disagrees.
+ */
+export const HIGH_DPR_WEBKIT_RENDER_SCALE = 0.67;
+
+/**
+ * The device pixel ratio from which an iPhone or iPad starts at
+ * {@link HIGH_DPR_WEBKIT_RENDER_SCALE} — #3401. 2, the measured iPad's own;
+ * every current iPhone and iPad is 2 or 3.
+ */
+export const HIGH_DEVICE_PIXEL_RATIO = 2;
+
+/** What {@link startingRenderScaleCap} is told about this device — #3401. */
+export interface RenderScaleDevice {
+  /**
+   * Which native shell this is (`support/capacitor.ts` §`shellKind`), or
+   * `undefined` for a browser. Only `'ios'` — the iOS and iPadOS app, where
+   * every page is drawn by WebKit — starts lower.
+   */
+  readonly shell: 'android' | 'ios' | undefined;
+  /** `window.devicePixelRatio` at the start of the ride. */
+  readonly devicePixelRatio: number;
+}
+
+/**
+ * The render-scale ceiling a ride starts with, read once at its start —
+ * #3401. What this device stored under {@link RENDER_SCALE_STORAGE_KEY} when
+ * that is a ceiling ({@link readRenderScaleCap}); otherwise
+ * {@link HIGH_DPR_WEBKIT_RENDER_SCALE} in the iOS app at a pixel ratio of
+ * {@link HIGH_DEVICE_PIXEL_RATIO} or more; otherwise none, which is every
+ * Android device and every browser, drawn exactly as before.
+ *
+ * ⚠️ **The iOS shell, not the user agent.** iPadOS Safari reports itself as a
+ * Mac, and a Mac is not what was measured; the shell's own platform is the one
+ * answer that names an iPhone or iPad and nothing else.
+ */
+export function startingRenderScaleCap(
+  storage: { getItem(key: string): string | null } | undefined,
+  device: RenderScaleDevice,
+): number | undefined {
+  return (
+    readRenderScaleCap(storage) ??
+    (device.shell === 'ios' && device.devicePixelRatio >= HIGH_DEVICE_PIXEL_RATIO
+      ? HIGH_DPR_WEBKIT_RENDER_SCALE
+      : undefined)
+  );
 }
 
 /**

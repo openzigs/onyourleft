@@ -42,7 +42,8 @@
  * ## The rider's pull
  *
  * The rider reaches the front as any member does. Their pull's target is
- * {@link ROTATION_RIDER_PULL_MS}; at it the rotation asks for a pull-off
+ * {@link ROTATION_RIDER_PULL_MS}, or {@link RotationSetup.riderPullMs} where the
+ * line was set up with one (#3425: the first-ride walkthrough's short pull); at it the rotation asks for a pull-off
  * (`pull-off-due`), and once more {@link ROTATION_RIDER_GRACE_MS} later
  * (`pull-off-repeat`), and never again in that pull. The rider may press pull
  * off at any time, and the line comes round at once. With no press, a rider
@@ -155,6 +156,12 @@ export interface RotationSetup {
   readonly seed: number;
   /** The ride time it starts at, ms. */
   readonly atMs: number;
+  /**
+   * The rider's pull's target, ms, for the whole ride (#3425); absent,
+   * {@link ROTATION_RIDER_PULL_MS}, and the line is exactly as it was before
+   * the field existed. At least one decision window.
+   */
+  readonly riderPullMs?: number;
 }
 
 /** Where a member is, along the road only. */
@@ -213,6 +220,8 @@ export interface RotationState {
   readonly phase: LinePhase;
   /** The members as the line was set up: their kinds and capacities. */
   readonly line: readonly LineMember[];
+  /** {@link RotationSetup.riderPullMs}, present only where the setup named one. */
+  readonly riderPullMs?: number;
   /** The line, front first, without the member aside. */
   readonly order: readonly string[];
   /** The old front member, out of the line while it drifts back and latches on, or `null`. */
@@ -288,10 +297,16 @@ export function startRotation(setup: RotationSetup): RotationState {
     throw new GroupRideError('seed-not-integer', 'a line seed must be a whole number');
   }
   if (!finite(setup.atMs)) throw outOfRange('a line start must be a finite number of milliseconds');
+  const { riderPullMs } = setup;
+  if (riderPullMs !== undefined && !(finite(riderPullMs) && riderPullMs >= ROTATION_WINDOW_MS)) {
+    throw outOfRange("a rider's pull must be a finite number of milliseconds, a window or more");
+  }
   const order = setup.line.map((member) => member.id);
   return {
     phase: 'forming',
     line: setup.line,
+    // Absent unless named, so a line set up without one is `main`'s to the field.
+    ...(riderPullMs === undefined ? {} : { riderPullMs }),
     order,
     aside: null,
     pull: null,
@@ -385,7 +400,7 @@ function startPull(
       pull: {
         by: front,
         fromMs: view.atMs,
-        endsAtMs: view.atMs + ROTATION_RIDER_PULL_MS,
+        endsAtMs: view.atMs + (state.riderPullMs ?? ROTATION_RIDER_PULL_MS),
         asked: 0,
         fadingSinceMs: null,
       },
