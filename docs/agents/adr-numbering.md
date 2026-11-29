@@ -12,6 +12,17 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0103 is [ADR 0103](../adr/0103-crosswind-and-echelons-no-new-physics-version-now.md)**,
+  taken by [#3429](https://github.com/openzigs/onyourleft/issues/3429) on 2026-11-28 for crosswind
+  and echelons in the AI group ride (epic [#3296](https://github.com/openzigs/onyourleft/issues/3296)),
+  on [spike 0043](../spikes/0043-crosswind-and-lateral-position-in-the-draft-model.md). **Accepted**
+  by the owner on 2026-11-28 on its pull request #3463, with its eight questions answered as
+  recommended: no new `PHYSICS_VERSION` now and a pull-off side that follows the wind. It
+  supersedes nothing; ADR 0101 gained a dated `## Amendments` pointer for its D-7. It took
+  0103 because **0102 was claimed** by the pull request
+  [#3459](https://github.com/openzigs/onyourleft/pull/3459), which added ADR 0102 below for
+  #3436; the 0101 entry below said 0102 was free, and that was stale. 0098 is still claimed by the
+  open pull request #2966. The next free number is **0104**.
   ⚠️ **0102 is [ADR 0102](../adr/0102-optional-model-touches-in-the-ai-group-ride.md)**, taken by
   [#3436](https://github.com/openzigs/onyourleft/issues/3436) on 2026-11-28 for the AI group ride's
   optional model touches (Phase 6 of the epic #3296): one screened, model-written line between
@@ -20,7 +31,7 @@ It has the same authority as the root file. Where the text below says "this file
   supersedes ADR 0101 D-1.2 in part; ADR 0101's `## Amendments` pointer waits for #3438, which
   builds the line (its D-8). No open
   pull request or issue claimed 0102; 0098 is still claimed by the open pull request #2966. The
-  next free number is **0103**.
+  next free number was then **0103**, which ADR 0103 above took.
   ⚠️ **0101 is [ADR 0101](../adr/0101-the-ai-group-ride.md)**, taken by
   [#3297](https://github.com/openzigs/onyourleft/issues/3297) on 2026-11-26 for the AI group ride
   (epic [#3296](https://github.com/openzigs/onyourleft/issues/3296)): a solo ride in a paceline of
