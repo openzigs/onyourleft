@@ -775,7 +775,7 @@ describe('the group on the HUD: the role strip and the cue line — #3305', () =
   const region = (): string =>
     (queryAll(root(), '[data-oyl-announcer="hud"]')[0]?.textContent ?? '').trim();
 
-  const REGROUP = 'The group is easing until you are back.';
+  const REGROUP = 'The group is waiting for you.';
   const announcementsOn = (): void => {
     localStorage.setItem(
       ANNOUNCEMENTS_STORAGE_KEY,

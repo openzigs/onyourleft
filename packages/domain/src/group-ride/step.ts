@@ -121,6 +121,15 @@
  * and the no-drop rules for every other, so on the flat it is a no-drop ride
  * tick for tick. Its ticks are booked as a no-drop ride's.
  *
+ * A climb's crest is where the pacer's terrain reads `over-the-top`. An
+ * easing inside a climb, where the road levels for a stretch and climbs
+ * again, reads `before-climb`, and `lineClimbAheadM` is not 0 there; so a
+ * rider already warned or dropped on the climb **keeps the drop rules through
+ * it** to the crest. Without that the no-drop rules took the easing: the line
+ * stopped and waited for the dropped rider half way up, and the gap closed
+ * while they were still dropped (the tablet, combo-1128c; the harness's
+ * `soft-drop.climb.test.ts`).
+ *
  * ## Room-portable, seeded, and nothing reaches a trainer
  *
  * Only `+ − × ÷`, comparisons, `Math.min` and `Math.max` (ADR 0067 D-5.2); no
@@ -136,6 +145,7 @@ import {
 } from '../lap-race/tactics';
 import { fullBotEnergy, spendableWatts, stepWbal, type BotEnergy } from '../lap-race/wbal';
 import { gradeAt, type RouteProfile } from '../route/profile';
+import { pacerTerrainAt } from '../pacer/terrain-rule';
 import { lineClimbAheadM } from './climb-ahead';
 import { GROUP_RIDE_DEFAULT_KIND, type GroupRideKind } from './drop';
 import { GroupRideError } from './errors';
@@ -386,7 +396,12 @@ export function stepGroupRide(
   const kind = road.kind ?? GROUP_RIDE_DEFAULT_KIND;
   // A soft drop rides the drop rules from a climb's start to its crest (#3421).
   const climbAheadM = lineClimbAheadM(course, frontM);
-  const drop = kind === 'drop' || (kind === 'soft-drop' && climbAheadM === 0);
+  // A rider warned or dropped on it keeps them through an easing to its crest.
+  const droppedOnTheClimb =
+    (state.noDrop.standing === 'dropped' || state.noDrop.warningEndsAtMs !== null) &&
+    pacerTerrainAt(course, frontM) === 'before-climb';
+  const drop =
+    kind === 'drop' || (kind === 'soft-drop' && (climbAheadM === 0 || droppedOnTheClimb));
   const rules = road.noDrop !== false && kind !== 'drop';
   let noDrop = state.noDrop;
   let lineBefore = state.rotation;

@@ -33,6 +33,11 @@
  * line they are losing (combo-1128c: "In line 5 of 6" for a rider last and
  * 30 m off the back).
  *
+ * **While the line is held for the rider** (#3421), waiting or regrouping, the
+ * *Group* field reads *Waiting for you* in place of the group's speed and the
+ * average chosen: a held line may stand at 0, and "0 mph" beside a cue that
+ * said the group was "easing" read as a ride that had broken (combo-1128c).
+ *
  * ⚠️ **With no power reading both values are a dash, never a zero** (the
  * epic's safety rule 11, ADR 0101 D-6.11): the cues have stopped and the line
  * is waiting, so a place, a gap or a speed here would be a figure about a
@@ -89,7 +94,9 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   'last-wheel': 'The last wheel is coming. Slot in behind it.',
   'back-in-line': 'Back in the line. Recover.',
   climb: 'Climb ahead. The group holds a steady effort and the speed will drop.',
-  regroup: 'The group is easing until you are back.',
+  // #3421, combo-1128c: "easing" read as broken beside a group standing at
+  // 0 mph over the top. A draft for the owner's approval.
+  regroup: 'The group is waiting for you.',
   // #3420, drafts for the owner's approval (ADR 0101 Q16): neither urges more effort.
   'drop-warning': 'You have left the draft. Close the gap smoothly to stay with the group.',
   dropped: 'The group has ridden on. Ride your own pace, and rejoin its last wheel.',
@@ -122,6 +129,9 @@ export const GROUP_RIDE_TEXT = {
   dropped: 'Dropped',
   offTheBack: 'Off the back',
   behind: 'behind the group',
+  // #3421: the line held for the rider, in place of its speed.
+  waiting: 'Waiting',
+  forYou: 'for you',
 } as const;
 
 /** The key of the strip's place field. */
@@ -163,6 +173,11 @@ export interface GroupRideHud {
    * and the rider is behind every rider of the group (#3420); absent otherwise.
    */
   readonly offBackMetres?: number | undefined;
+  /**
+   * Whether the line is held for the rider, waiting or regrouping (#3421): the
+   * *Group* field says so in place of a speed that may be 0. Absent, it is not.
+   */
+  readonly waiting?: boolean | undefined;
 }
 
 /** The gap to the wheel ahead: tenths of a metre, or whole feet. */
@@ -228,10 +243,15 @@ export function groupRideReadings(
     {
       key: GROUP_RIDE_SPEED_KEY,
       label: GROUP_RIDE_TEXT.group,
-      value: hud.live ? speed.value : NO_READING,
-      unit: speed.unit,
+      ...(hud.live && hud.waiting === true
+        ? // #3421: held for the rider, "Waiting for you", never "0 mph".
+          { value: GROUP_RIDE_TEXT.waiting, unit: '', word: true, detail: GROUP_RIDE_TEXT.forYou }
+        : {
+            value: hud.live ? speed.value : NO_READING,
+            unit: speed.unit,
+            detail: GROUP_RIDE_TEXT.target(target.value),
+          }),
       stale: !hud.live,
-      detail: GROUP_RIDE_TEXT.target(target.value),
     },
   ];
 }

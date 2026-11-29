@@ -40,6 +40,7 @@ import {
   stepGroupRide,
   type CueCorrectionKind,
   type CueKind,
+  type GroupRideKind,
   type GroupRoad,
   type LinePhase,
   type MemberView,
@@ -150,6 +151,8 @@ export interface RideAsked {
   readonly course: HarnessCourse;
   readonly seed?: number;
   readonly targetKmh?: number;
+  /** The kind of group ride (`drop.ts`); absent, the default, as the game's chooser starts it. */
+  readonly kind?: GroupRideKind;
 }
 
 /**
@@ -167,7 +170,12 @@ export function rideScripted(asked: RideAsked): RideRecord {
   const choice = { targetSpeed: targetKmh / 3.6, bots: GROUP_RIDE_DEFAULT_BOTS };
   const plan = groupRidePlan(choice, profile);
   if ('error' in plan) throw new Error('the plan refused the ride');
-  const road: GroupRoad = { course: profile, plan, physics: groupRidePhysics() };
+  const road: GroupRoad = {
+    course: profile,
+    plan,
+    physics: groupRidePhysics(),
+    ...(asked.kind === undefined ? {} : { kind: asked.kind }),
+  };
   let rider: MemberView = { distanceM: 0, speedMps: choice.targetSpeed };
   const state = startGroupRide({
     line: groupLine(choice.bots, seed, plan.basePower),

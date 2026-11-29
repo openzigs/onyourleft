@@ -717,6 +717,8 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     groupSpeed: session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
+    // #3421: the line held for the rider; the strip says so in place of its speed.
+    ...(session.phase === 'waiting' || session.phase === 'regrouping' ? { waiting: true } : {}),
   };
 }
 

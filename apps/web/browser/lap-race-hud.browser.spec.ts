@@ -1086,6 +1086,7 @@ const GROUP_STAGES = [
   'group-warned',
   'group-off-back',
   'group-dropped',
+  'group-waiting',
 ] as const;
 /** #3420: dropped, or warned off the back, the strip's first field says so, with the gap to the group in place of a place. */
 const readingsOf = (stage: LapRaceStageMeasurement): readonly string[] =>
@@ -1165,6 +1166,8 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(field(stageOf(measured, 'group-off-back'), 'Off the back').detail).toBe(
       'Dropped in 10 s',
     );
+    // #3421: the line held for the rider.
+    expect(field(stageOf(measured, 'group-waiting'), 'Group').detail).toBe('for you');
     expect(field(stageOf(measured, 'group-dropped'), 'Dropped').detail).toBe('behind the group');
     // On a phone the strip adds no row: the wind and the ghost's gap give way to it.
     if (!isTablet(viewport)) {
