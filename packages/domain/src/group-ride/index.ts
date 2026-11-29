@@ -119,6 +119,7 @@ export type { NoDropHold, NoDropState, NoDropStep, NoDropView, RiderStanding } f
 export {
   NO_DROP_FULL_EASE_SECONDS,
   NO_DROP_GAPPED_METRES,
+  NO_DROP_PACE_AT_PLAN,
   NO_DROP_PACE_GAP_SECONDS,
   NO_DROP_PACE_MARGIN,
   NO_DROP_PACE_MEMORY_SECONDS,

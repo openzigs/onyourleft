@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { CUE_LEVELS } from '@onyourleft/domain';
 
+import { speedFrom } from '../../units/format';
 import { northRoute, steadyClimb } from '../route-fixtures-testing';
 
 import {
@@ -17,9 +18,11 @@ import {
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
   GROUP_RIDE_STORAGE_KEY,
+  GROUP_RIDE_SUGGEST_SHARE,
   GROUP_RIDE_UNAVAILABLE_TEXT,
   groupRideAsked,
   groupRidePlan,
+  groupRideSuggested,
   groupRideUnavailable,
   groupSpeedText,
   groupSpeedTyped,
@@ -268,5 +271,54 @@ describe('the group asked for', () => {
       const plan = groupRidePlan({ targetSpeed: Number(text) / 3.6, bots: 5 }, climb);
       expect(asked.ride === undefined, text).toBe('error' in plan);
     }
+  });
+});
+
+describe('the speed suggested from the rider’s own solo pace — #3423', () => {
+  it('is the share of the pace, rounded down to a whole km/h', () => {
+    expect(GROUP_RIDE_SUGGEST_SHARE).toBe(0.9);
+    // 0.9 × 29.9 = 26.91: 26, never 27.
+    expect(groupRideSuggested(speedFrom(29.9, 'metric'), 'metric', FLAT)).toBe(26);
+    expect(groupRideSuggested(speedFrom(30, 'metric'), 'metric', FLAT)).toBe(27);
+  });
+
+  it('in imperial units, a pace of 17.9 mph suggests 16 mph, through units/format.ts', () => {
+    // 0.9 × 17.9 = 16.11 mph, rounded down. In km/h the same pace is 28.8, so 25.
+    const pace = speedFrom(17.9, 'imperial');
+    expect(groupRideSuggested(pace, 'imperial', FLAT)).toBe(16);
+    expect(groupRideSuggested(pace, 'metric', FLAT)).toBe(25);
+  });
+
+  it('suggests nothing with no pace, no route, or a pace under one unit', () => {
+    expect(groupRideSuggested(undefined, 'metric', FLAT)).toBeUndefined();
+    expect(groupRideSuggested(speedFrom(30, 'metric'), 'metric', undefined)).toBeUndefined();
+    expect(groupRideSuggested(speedFrom(1, 'metric'), 'metric', FLAT)).toBeUndefined();
+  });
+
+  it('above what the group can average on the route, is the most it can, and that is ridden', () => {
+    const climb = steadyClimb();
+    const pace = speedFrom(40, 'metric');
+    // The 36 km/h the pace alone would suggest is refused on this climb.
+    expect(groupRideAsked(true, '36', 5, 'metric', climb).ride).toBeUndefined();
+    const suggested = groupRideSuggested(pace, 'metric', climb);
+    expect(suggested).toBeDefined();
+    expect(suggested).toBeLessThan(36);
+    // Typed in, the group takes it; one more is refused, so it is the most.
+    expect(groupRideAsked(true, String(suggested), 5, 'metric', climb).ride).toBeDefined();
+    expect(
+      groupRideAsked(true, String((suggested ?? 0) + 1), 5, 'metric', climb).ride,
+    ).toBeUndefined();
+  });
+
+  it('under what the group can average on the route, is the least it can, and that is ridden', () => {
+    // Downhill all the way, the gentlest group still rolls faster than a crawl.
+    const descent = northRoute(3_000, (along) => -along * 0.06);
+    expect(groupRideAsked(true, '4', 5, 'metric', descent).ride).toBeUndefined();
+    const suggested = groupRideSuggested(speedFrom(5, 'metric'), 'metric', descent);
+    expect(suggested).toBeGreaterThan(4);
+    expect(groupRideAsked(true, String(suggested), 5, 'metric', descent).ride).toBeDefined();
+    expect(
+      groupRideAsked(true, String((suggested ?? 0) - 1), 5, 'metric', descent).ride,
+    ).toBeUndefined();
   });
 });

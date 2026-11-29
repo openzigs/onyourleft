@@ -79,7 +79,14 @@ export interface LineScript {
   readonly latchGapMetres?: number;
   /** How long the rider holds the group's speed on the front, seconds; {@link SCRIPT_PULL_SECONDS} unless named (#3422). */
   readonly pullSeconds?: number;
-  /** The rider's power handed the cue selector, watts; none unless named, so no cue (#3422). */
+  /**
+   * How far behind a wheel the rider holds in the line, metres;
+   * {@link SCRIPT_WHEEL_GAP_METRES} unless named. Over the cue's 2 m and
+   * inside the wheel band, they ride the line and are told to close the gap
+   * (#3383).
+   */
+  readonly wheelGapMetres?: number;
+  /** The rider's power, watts, handed to the cue selector; none unless named, so no cue (#3383). */
   readonly powerWatts?: number;
   /** The coaching the group starts at (#3422); none named unless said. */
   readonly coaching?: { readonly level: CueLevel; readonly fade: boolean };
@@ -94,11 +101,12 @@ function scriptedSpeed(
   at: number,
   latchGap: number,
   pullSeconds: number,
+  wheelGap: number,
 ): number {
   const { rotation, bots } = session.state;
   const where = (id: string): { readonly distanceM: number; readonly speedMps: number } =>
     id === GROUP_RIDE_RIDER_ID ? session.rider : (bots[id] ?? session.rider);
-  const onWheel = (id: string, back = SCRIPT_WHEEL_GAP_METRES): number => {
+  const onWheel = (id: string, back = wheelGap): number => {
     const wheel = where(id);
     const gap = wheel.distanceM - session.rider.distanceM;
     return wheel.speedMps + Math.max(-1, Math.min(1, gap - back));
@@ -143,6 +151,7 @@ export function rideLine(script: LineScript): readonly LineFrame[] {
       at,
       script.latchGapMetres ?? SCRIPT_WHEEL_GAP_METRES,
       script.pullSeconds ?? SCRIPT_PULL_SECONDS,
+      script.wheelGapMetres ?? SCRIPT_WHEEL_GAP_METRES,
     );
     session = stepGroupRideSession(session, {
       ticks: 1,

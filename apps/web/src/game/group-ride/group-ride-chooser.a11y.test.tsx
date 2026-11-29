@@ -13,9 +13,15 @@
  * - **not offered**, with a workout holding the trainer at a set power or the
  *   draft switched off: the switch is disabled and **its accessible
  *   description is the reason**, so a rider who reaches it hears why;
- * - on a loop, offered as on any other route (#3369).
+ * - on a loop, offered as on any other route (#3369);
+ * - with a speed suggested from the rider's own solo rides (#3423): a named
+ *   button, described by why it is suggested, reached by keyboard, that fills
+ *   the box when pressed and never by itself.
+ * - and in each, the speed box described by what its number is (#3447): the
+ *   whole route's average, or each lap's on a loop.
  */
 
+import { type JSX } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { watts } from '@onyourleft/domain';
@@ -23,6 +29,7 @@ import { watts } from '@onyourleft/domain';
 import { auditAccessibility, formatViolations, keyboardReachableElements } from '../../a11y/audit';
 import {
   activateWithKeyboard,
+  chooseOption,
   mount,
   queryAll,
   settle,
@@ -34,7 +41,13 @@ import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import { SOLO_DRAFT_STORAGE_KEY } from '../solo-draft-preference';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 
-import { GROUP_RIDE_STORAGE_KEY, GROUP_RIDE_UNAVAILABLE_TEXT } from './choice';
+import { speedFrom } from '../../units/format';
+
+import {
+  GROUP_RIDE_AVERAGE_TEXT,
+  GROUP_RIDE_STORAGE_KEY,
+  GROUP_RIDE_UNAVAILABLE_TEXT,
+} from './choice';
 
 const ROUTE: RidableRoute = {
   id: 'a',
@@ -51,7 +64,9 @@ const LOOP: RidableRoute = {
   attempts: 0,
 };
 
-const portFor = (route: RidableRoute): GamePort => ({
+/** The port, with the rider's solo pace for #3423's suggestion where `pace` is given. */
+const portFor = (route: RidableRoute, pace?: number): GamePort => ({
+  ...(pace === undefined ? {} : { groupRideSuggest: { soloPace: () => Promise.resolve(pace) } }),
   listRoutes: () => Promise.resolve([route]),
   loadGhost: () => Promise.resolve(undefined),
   readSensors: () => ({
@@ -82,13 +97,21 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function picker(workout = false, route: RidableRoute = ROUTE): Promise<Mounted> {
-  const tree = await mount(
+function pickerTree(workout: boolean, port: GamePort): JSX.Element {
+  return (
     <main>
       <h1>Trainer game</h1>
-      <GameView port={portFor(route)} trainer={trainer(workout)} />
-    </main>,
+      <GameView port={port} trainer={trainer(workout)} />
+    </main>
   );
+}
+
+async function picker(
+  workout = false,
+  route: RidableRoute = ROUTE,
+  port: GamePort = portFor(route),
+): Promise<Mounted> {
+  const tree = await mount(pickerTree(workout, port));
   await settle();
   return tree;
 }
@@ -161,6 +184,8 @@ describe('the group ride on the picker — #3303', () => {
     expect(reachable).toContain(speed);
     expect(reachable).toContain(size);
     expect(speed?.getAttribute('aria-invalid')).toBeNull();
+    // #3447: what the number is travels with the box it is typed in.
+    expect(description(speed)).toBe(GROUP_RIDE_AVERAGE_TEXT.route);
     expectClean();
   });
 
@@ -199,7 +224,8 @@ describe('the group ride on the picker — #3303', () => {
     );
     expect(alert).toBeDefined();
     expect(speed?.getAttribute('aria-invalid')).toBe('true');
-    expect(description(speed)).toBe(alert?.textContent);
+    // #3447: the average's sentence, then the refusal.
+    expect(description(speed)).toBe(`${GROUP_RIDE_AVERAGE_TEXT.route} ${alert?.textContent ?? ''}`);
     expect(description(rideButton(mounted.container))).toContain(alert?.textContent ?? '(none)');
     expectClean();
   });
@@ -243,7 +269,70 @@ describe('the group ride on the picker — #3303', () => {
     const speed = labelled<HTMLInputElement>(mounted.container, 'Group average speed, km/h');
     expect(speed?.value).toBe('30');
     expect(speed?.getAttribute('aria-invalid')).toBeNull();
+    // #3447: a loop's average is each lap's, and the box says so.
+    expect(description(speed)).toBe(GROUP_RIDE_AVERAGE_TEXT.loop);
+    expect(mounted.container.textContent).not.toContain(GROUP_RIDE_AVERAGE_TEXT.route);
     expect(keyboardReachableElements(document)).toContain(control);
+    expectClean();
+  });
+});
+
+const useButton = (root: ParentNode): HTMLButtonElement | undefined =>
+  queryAll<HTMLButtonElement>(root, 'button').find((button) =>
+    (button.textContent ?? '').startsWith('Use '),
+  );
+
+describe('the speed suggested from the rider’s own solo rides — #3423', () => {
+  /** 0.9 × 26 km/h = 23.4: 23 km/h suggested. */
+  const PACE = speedFrom(26, 'metric');
+
+  it('is a named button beside the box, described by why, reached by keyboard, and audits clean', async () => {
+    mounted = await picker(false, ROUTE, portFor(ROUTE, PACE));
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    const use = useButton(mounted.container);
+    expect(use?.textContent).toBe('Use 23 km/h');
+    expect(description(use)).toBe('A little below your own pace on your recent solo rides.');
+    expect(keyboardReachableElements(document)).toContain(use);
+    expectClean();
+  });
+
+  it('never changes the box by itself, across a re-render; pressed by keyboard, fills it', async () => {
+    const port = portFor(ROUTE, PACE);
+    mounted = await picker(false, ROUTE, port);
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    const speed = (): HTMLInputElement | undefined =>
+      labelled<HTMLInputElement>(document, 'Group average speed, km/h');
+    expect(speed()?.value).toBe('30');
+    // Re-rendered from above, and by a change of its own: the box keeps 30.
+    await mounted.rerender(pickerTree(false, port));
+    await settle();
+    const size = labelled<HTMLSelectElement>(document, 'Riders in the group, besides you');
+    await chooseOption(size as HTMLSelectElement, '4');
+    await settle();
+    expect(speed()?.value).toBe('30');
+
+    await activateWithKeyboard(useButton(mounted.container) as HTMLButtonElement);
+    await settle();
+    expect(speed()?.value).toBe('23');
+    expect(speed()?.getAttribute('aria-invalid')).toBeNull();
+    // Kept on the device as a typed speed is: the press goes through the box's own path.
+    expect(JSON.parse(localStorage.getItem(GROUP_RIDE_STORAGE_KEY) ?? '{}')).toMatchObject({
+      targetSpeed: speedFrom(23, 'metric'),
+    });
+    expectClean();
+  });
+
+  it('with no pace to go on, offers no button and the box shows the speed the device kept', async () => {
+    localStorage.setItem(
+      GROUP_RIDE_STORAGE_KEY,
+      JSON.stringify({ on: true, targetSpeed: 28 / 3.6, bots: 5 }),
+    );
+    mounted = await picker(false, ROUTE, portFor(ROUTE, undefined));
+    expect(groupSwitch(mounted.container).checked).toBe(true);
+    expect(labelled<HTMLInputElement>(document, 'Group average speed, km/h')?.value).toBe('28');
+    expect(useButton(mounted.container)).toBeUndefined();
     expectClean();
   });
 });
