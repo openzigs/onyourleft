@@ -19,7 +19,9 @@ import {
   ROTATION_CATCH_UP_SHARE,
   ROTATION_CLIMB_HOLD_METRES,
   ROTATION_EASE_SHARE,
+  ROTATION_FADE_CLOSING_MPS2,
   ROTATION_FADE_DWELL_MS,
+  ROTATION_FADE_MARGIN_MPS,
   ROTATION_FORMING_MOST_MS,
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
@@ -267,6 +269,112 @@ describe('steady → changing', () => {
     expect(change.roles['you']).toBe('drifting-back');
     // One window short of the dwell, still on the front.
     expect(windowAt(windows, change.atMs - ROTATION_WINDOW_MS).roles['you']).toBe('on-front');
+  });
+
+  describe('over a crest, where the group’s speed steps up faster than anyone can follow (#3410)', () => {
+    /** The rider on the front from 0; the plan's speed steps from 20 to 48 km/h at 10 s, as the harness's rolling course does. */
+    const line = [RIDER, bot('b1'), bot('b2'), bot('b3')];
+    const crestMs = 10_000;
+    const groupSpeed = (atMs: number): number => (atMs < crestMs ? 20 / 3.6 : 48 / 3.6);
+    const perWindow = (mps2: number): number => (mps2 * ROTATION_WINDOW_MS) / 1_000;
+
+    it('a rider gaining on it is not fading: the pull runs to its target and their press ends it', () => {
+      const { windows } = rideLine({
+        line,
+        seed: 1,
+        seconds: 60,
+        groupSpeed,
+        rider: {
+          signalAfterMs: ROTATION_RIDER_PULL_MS,
+          gainMpsPerWindow: perWindow(3 * ROTATION_FADE_CLOSING_MPS2),
+        },
+      });
+      // Under the group's speed by more than the fade's margin for the whole of the pull.
+      const pull = windows.filter(
+        (window) => window.atMs > crestMs && window.atMs < ROTATION_RIDER_PULL_MS,
+      );
+      expect(
+        pull.every(
+          (window) =>
+            (window.view.members['you']?.speedMps as number) <
+            window.view.groupSpeedMps - ROTATION_FADE_MARGIN_MPS,
+        ),
+      ).toBe(true);
+      const change = changes(windows)[0] as LineWindow;
+      expect(change.atMs).toBe(ROTATION_RIDER_PULL_MS);
+      expect(change.view.riderSignal).toBe(true);
+      expect(windowAt(windows, ROTATION_RIDER_PULL_MS - ROTATION_WINDOW_MS).roles['you']).toBe(
+        'on-front',
+      );
+    });
+
+    it('a rider gaining on it slower than a rider closing does is fading, and is brought round', () => {
+      const { windows } = rideLine({
+        line,
+        seed: 1,
+        seconds: 60,
+        groupSpeed,
+        rider: {
+          signalAfterMs: ROTATION_RIDER_PULL_MS,
+          gainMpsPerWindow: perWindow(ROTATION_FADE_CLOSING_MPS2 / 2),
+        },
+      });
+      const change = changes(windows)[0] as LineWindow;
+      expect(change.view.riderSignal).toBe(false);
+      expect(change.atMs).toBe(crestMs + ROTATION_FADE_DWELL_MS);
+      expect(change.roles['you']).toBe('drifting-back');
+    });
+
+    it('a rider who stops gaining while still under it is brought round at the end of the dwell that shows it', () => {
+      const { windows } = rideLine({
+        line,
+        seed: 1,
+        seconds: 60,
+        groupSpeed,
+        rider: {
+          gainMpsPerWindow: perWindow(10 * ROTATION_FADE_CLOSING_MPS2),
+          // From 20 s they ride 2 m/s under the group's speed: about 41 km/h, which they reach and hold.
+          fade: { afterMs: 20_000, underMps: 2 },
+        },
+      });
+      const speedAt = (atMs: number): number =>
+        windowAt(windows, atMs).view.members['you']?.speedMps as number;
+      // The first window after the crest that the rider did not gain in.
+      const level = windows.find(
+        (window) =>
+          window.atMs > crestMs &&
+          speedAt(window.atMs) === speedAt(window.atMs - ROTATION_WINDOW_MS),
+      ) as LineWindow;
+      expect(level.atMs).toBeGreaterThan(20_000);
+      expect(speedAt(level.atMs)).toBeLessThan(groupSpeed(level.atMs) - ROTATION_FADE_MARGIN_MPS);
+      const change = changes(windows)[0] as LineWindow;
+      expect(change.view.riderSignal).toBe(false);
+      // Gaining, it was kept on through dwell after dwell; level, it is brought round within one more.
+      expect(change.atMs).toBeGreaterThanOrEqual(
+        level.atMs + ROTATION_FADE_DWELL_MS - ROTATION_WINDOW_MS,
+      );
+      expect(change.atMs).toBeLessThanOrEqual(level.atMs + 2 * ROTATION_FADE_DWELL_MS);
+      expect(speedAt(change.atMs)).toBe(speedAt(change.atMs - ROTATION_FADE_DWELL_MS));
+    });
+
+    it('a speed that wavers is read over the dwell, not taken for closing window by window', () => {
+      const front = [RIDER, bot('b1'), bot('b2')];
+      let state = startRotation({ line: front, seed: 1, atMs: 0 });
+      state = stepRotation(state, viewOf(state, 0)).state;
+      expect(state.phase).toBe('steady');
+      let changedAt: number | null = null;
+      for (let window = 1; window <= 20 && changedAt === null; window += 1) {
+        const atMs = window * ROTATION_WINDOW_MS;
+        const view = viewOf(state, atMs);
+        // 3 km/h under the group's speed, and up by 0.5 km/h in every other window: a gain in one
+        // window over a closing rider's, and under it over the dwell.
+        const wavering = SCRIPT_GROUP_SPEED_MPS - 3 / 3.6 + (window % 2 === 0 ? 0.5 / 3.6 : 0);
+        const you = { ...(view.members['you'] as { distanceM: number }), speedMps: wavering };
+        state = stepRotation(state, { ...view, members: { ...view.members, you } }).state;
+        if (state.phase === 'changing') changedAt = atMs;
+      }
+      expect(changedAt).toBe(ROTATION_WINDOW_MS + ROTATION_FADE_DWELL_MS);
+    });
   });
 
   it('a rider who rides the group’s speed on the front is not brought round', () => {
