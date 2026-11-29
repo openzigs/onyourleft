@@ -98,6 +98,7 @@ import {
   GROUP_RIDE_AVERAGE_TEXT,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
+  GROUP_WALKTHROUGH_OFFER_TEXT,
   type GroupRideAsked,
   type GroupRideChoice,
 } from './group-ride/choice';
@@ -315,6 +316,27 @@ export interface GroupRideOffer {
    * described by it.
    */
   readonly unavailable: string | undefined;
+  /**
+   * The first-ride walkthrough on the chosen route (#3425), or `undefined`
+   * where the group can ride none there. @see GroupWalkthroughOffer
+   */
+  readonly walkthrough?: GroupWalkthroughOffer | undefined;
+}
+
+/**
+ * The first-ride walkthrough, as the group ride's setup offers it — #3425:
+ * one slow rotation, each step explained before it happens. Offered with
+ * *Skip* until it is skipped or ridden to its end on this device, and from
+ * the setup's own entry at any time. Never forced: *Ride* rides the group
+ * chosen, as it always has.
+ */
+export interface GroupWalkthroughOffer {
+  /** The walkthrough's group: three bots at its slow speed (`group-ride/choice.ts` §`groupWalkthroughChoice`). */
+  readonly choice: GroupRideChoice;
+  /** Whether it was skipped or ridden to its end on this device: then it is not offered unprompted. */
+  readonly seen: boolean;
+  /** The rider pressed *Skip*. */
+  readonly onSkip: () => void;
 }
 
 /**
@@ -828,6 +850,30 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // #1818: offered with the realistic world only (DL6), so asked for only
   // then, or on a built-in level, which rides in it for that ride (#2362).
   const deliveryOffer = props.worldChosen || onLevel ? props.delivery : undefined;
+  /**
+   * A ride on a route that is not a built-in circuit, with `group`: *Ride*'s
+   * own press, and the first-ride walkthrough's (#3425), which is the same
+   * ride with the walkthrough's group.
+   */
+  const startOwn = (group: GroupRideChoice | undefined): void => {
+    // #331: another rider's ghost REPLACES the rider's own — one
+    // ghost at a time (ADR 0021 D-4.1) — so the two are never both
+    // sent as true.
+    const riderGhost = props.riderGhostOffered === true && props.withRiderGhost === true;
+    void props.onStart(
+      chosen,
+      !riderGhost && props.withGhost && chosen.attempts > 0,
+      props.choice.plan,
+      props.air.wind,
+      props.position,
+      riderGhost,
+      deliveryOffer?.chosen === true,
+      // #1907: the race switched on. The press decides on the
+      // route: one that is not a loop rides no race (`GameView`).
+      props.lapRace?.chosen === true ? props.lapRace.choice : undefined,
+      group,
+    );
+  };
   // #2294: every card says what its route holds for a round, once one is chosen.
   const courses =
     deliveryOffer?.chosen === true && deliveryOffer.courses !== undefined
@@ -981,24 +1027,8 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
                 );
                 return;
               }
-              // #331: another rider's ghost REPLACES the rider's own — one
-              // ghost at a time (ADR 0021 D-4.1) — so the two are never both
-              // sent as true.
-              const riderGhost = props.riderGhostOffered === true && props.withRiderGhost === true;
-              void props.onStart(
-                chosen,
-                !riderGhost && props.withGhost && chosen.attempts > 0,
-                props.choice.plan,
-                props.air.wind,
-                props.position,
-                riderGhost,
-                deliveryOffer?.chosen === true,
-                // #1907: the race switched on. The press decides on the
-                // route: one that is not a loop rides no race (`GameView`).
-                props.lapRace?.chosen === true ? props.lapRace.choice : undefined,
-                // #3303: the group asked for, as the setup made it.
-                groupRide?.asked.ride,
-              );
+              // #3303: the group asked for, as the setup made it.
+              startOwn(groupRide?.asked.ride);
             }}
           >
             {/*
@@ -1099,7 +1129,17 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
             aiPacer={props.aiPacer}
           />
         )}
-        {groupRide === undefined ? null : <GroupRideControl offer={groupRide} />}
+        {groupRide === undefined ? null : (
+          <GroupRideControl
+            offer={groupRide}
+            starting={refused || props.asking}
+            describedBy={describedBy}
+            onWalkthrough={(choice) => {
+              // #3425: the walkthrough is a ride of the group, started as *Ride* starts one.
+              if (!refused) startOwn(choice);
+            }}
+          />
+        )}
         <PositionControl position={props.position} onPosition={props.onPosition} />
         <WindControls
           withWind={props.withWind}
@@ -2159,6 +2199,9 @@ function LapRaceControl(props: {
   );
 }
 
+/** The id of the walkthrough's offer, which names its group of buttons (#3425). */
+const GROUP_WALKTHROUGH_ID = 'oyl-game-group-walkthrough';
+
 /** The group ride's words on the chooser — #3303; drafts for the owner's approval (ADR 0101 Q16). */
 const GROUP_RIDE_CHOICE_TEXT = {
   label: 'Ride with a group',
@@ -2189,7 +2232,15 @@ const GROUP_RIDE_CHOICE_TEXT = {
  * The refusal is the pacer's shape: `role="alert"`, and the speed box is
  * `aria-invalid` and described by it.
  */
-function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Element {
+function GroupRideControl(props: {
+  readonly offer: GroupRideOffer;
+  /** Whether *Ride* is unavailable now: a box refuses, or the trainer is being asked. */
+  readonly starting: boolean;
+  /** What *Ride* is described by, which the walkthrough's start is described by too. */
+  readonly describedBy: string | undefined;
+  /** Start the first-ride walkthrough (#3425). */
+  readonly onWalkthrough: (choice: GroupRideChoice) => void;
+}): JSX.Element {
   const { offer } = props;
   const offered = offer.unavailable === undefined;
   const on = offered && offer.chosen;
@@ -2317,11 +2368,66 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
           ) : null}
         </div>
       ) : null}
+      {on && offer.walkthrough !== undefined ? (
+        <GroupWalkthroughControl
+          offer={offer.walkthrough}
+          starting={props.starting}
+          describedBy={props.describedBy}
+          onWalkthrough={props.onWalkthrough}
+        />
+      ) : null}
       {problem === undefined ? null : (
         <p className="oyl-game__problem tw:m-0" id={GROUP_PROBLEM_ID} role="alert">
           {problem}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * The first-ride walkthrough on the group ride's setup — #3425. Until it is
+ * seen on this device: a sentence and two buttons, *Show me how it works* and
+ * *Skip*, a named group. After: the one button, the setup's own entry, at any
+ * time. Never forced: nothing here is in *Ride*'s way. The start is *Ride*'s,
+ * unavailable when *Ride* is and described by what *Ride* is (#255's rule),
+ * and *Skip* keeps the answer on the device.
+ */
+function GroupWalkthroughControl(props: {
+  readonly offer: GroupWalkthroughOffer;
+  readonly starting: boolean;
+  readonly describedBy: string | undefined;
+  readonly onWalkthrough: (choice: GroupRideChoice) => void;
+}): JSX.Element {
+  const { offer } = props;
+  const show = (
+    <Button
+      variant="secondary"
+      unavailable={props.starting}
+      describedBy={props.describedBy}
+      onClick={() => {
+        if (!props.starting) props.onWalkthrough(offer.choice);
+      }}
+    >
+      {GROUP_WALKTHROUGH_OFFER_TEXT.show}
+    </Button>
+  );
+  if (offer.seen) return <div className="tw:flex tw:flex-wrap tw:gap-xs">{show}</div>;
+  return (
+    <div
+      role="group"
+      aria-labelledby={GROUP_WALKTHROUGH_ID}
+      className="tw:flex tw:flex-col tw:items-start tw:gap-xs"
+    >
+      <p id={GROUP_WALKTHROUGH_ID} className="tw:m-0">
+        {GROUP_WALKTHROUGH_OFFER_TEXT.prompt}
+      </p>
+      <div className="tw:flex tw:flex-wrap tw:gap-xs">
+        {show}
+        <Button variant="tertiary" onClick={offer.onSkip}>
+          {GROUP_WALKTHROUGH_OFFER_TEXT.skip}
+        </Button>
+      </div>
     </div>
   );
 }

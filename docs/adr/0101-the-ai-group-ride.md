@@ -655,6 +655,37 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Nothing here reaches a trainer (D-6.1). Built in `packages/domain/src/group-ride/plan.ts`;
   the `loop` reason is gone from `apps/web/src/game/group-ride/choice.ts`
   §`groupRideUnavailable`. (#3369)
+- **2026-11-28** — **Proposed, for the owner: D-3's line is not the only line a group ride
+  rides, nor D-3.7's pull the only pull.** #3425 adds a **first-ride walkthrough**: one slow
+  rotation, each step said on the cue line *before* the change it names, offered on the setup the
+  first time the group ride is switched on on a device, with *Skip*, and from the setup at any
+  time after; never forced. Its line is **three bots** with the rider on the last wheel, at
+  **85 % of the speed suggested from the rider's own rides** (#3423), or **22 km/h** with none,
+  held inside the speeds the plan can make on the route (D-2.2's refusal is never shown for it:
+  the speed is brought 1 % inside the most or the least instead). The rider's pull is **15 s**,
+  set at the start through `RotationSetup.riderPullMs`, so the rotation's rules are unchanged and
+  a line set up without one is exactly the line before (`GROUP_RIDE_CODE_VERSION` is 3). The
+  script reads the line after the rules decide and hands nothing back: no step waits for a press,
+  and a rider who never presses is brought round by the fade rule and the steps follow. Its seven
+  sentences and the one that ends it when the rider sits in are drafts under Q16, in
+  `apps/web/src/game/hud/group-ride-hud.ts` §`GROUP_RIDE_WALKTHROUGH_TEXT`; the ordinary cues
+  are not shown while it runs, and after it the ride has every cue (#3422's *Learn*). The
+  questions, each with a recommendation:
+  1. **When is it offered?** *Recommended:* on a device's first group ride, with *Skip*, and from
+     the setup at any time; never forced. Skipping or riding it to its end is kept as seen.
+  2. **How slow, and how long a pull?** *Recommended:* 85 % of the suggested speed (22 km/h with
+     none), three bots, a 15 s pull.
+  3. **The seven sentences**, drafts listed in #3425's pull request. *Recommended:* as drafted.
+  4. **Does sitting in mark it seen?** *Recommended: no.* Only *Skip* and its end do, so a rider
+     who stopped part-way is offered it again next time, with *Skip*.
+  5. **The 15 s pull for the rest of the ride.** *Recommended:* keep it for the ride, because it
+     is set once at the start; changing it mid-ride would be a rule the line itself changes.
+  6. **The speed after it.** *Recommended:* the chosen speed, as the issue asks, once #3424's
+     re-plan for the road left is on `main`; until then the ride keeps the walkthrough's speed.
+
+  Nothing here reaches a trainer (D-6.1); `group-ride-cannot-reach-trainer.test.tsx` rides it.
+  Built in `packages/domain/src/group-ride/rotation.ts` and
+  `apps/web/src/game/group-ride/walkthrough.ts`. (#3425)
 - **2026-11-28** — **Accepted by the owner on 2026-11-28. The 2026-11-27 entry's items 1 to 3
   are no longer the whole of how the pace is read for a rider who follows at a distance.**
   Built as that entry states it, a rider who follows more than 5 m behind the wheel slowed the
