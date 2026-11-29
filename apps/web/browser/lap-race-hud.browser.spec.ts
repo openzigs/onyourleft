@@ -1136,6 +1136,58 @@ function groupFaults(stage: LapRaceStageMeasurement, viewport: Viewport): string
   return faults;
 }
 
+/**
+ * #3446: what is wrong with the quiet mark on `marked`'s *Group* field,
+ * against the same field unmarked on `unmarked`; empty when nothing is. The
+ * mark's outline is a ring from the field's box grown by its offset to that
+ * grown again by its width: the field's label, value and phrase must lie
+ * wholly inside the ring, never under it, and the ring on no other field. And
+ * the mark moves nothing: the field, its label and its value are where they
+ * are unmarked, to a pixel.
+ */
+function markFaults(marked: LapRaceStageMeasurement, unmarked: LapRaceStageMeasurement): string[] {
+  const faults: string[] = [];
+  const on = field(marked, 'Group');
+  const off = field(unmarked, 'Group');
+  if (on.outlineStyle !== 'dashed') faults.push(`the mark's outline is ${on.outlineStyle}`);
+  if (on.outlineWidth < 2) faults.push(`the mark's outline is ${String(on.outlineWidth)} px`);
+  const grow = (box: Box, by: number): Box => ({
+    left: box.left - by,
+    top: box.top - by,
+    right: box.right + by,
+    bottom: box.bottom + by,
+    width: box.width + 2 * by,
+    height: box.height + 2 * by,
+  });
+  const inner = grow(on.box, on.outlineOffset);
+  const outer = grow(on.box, on.outlineOffset + on.outlineWidth);
+  for (const { part, box } of on.content.filter((each) => laidOut(each.box))) {
+    const clear =
+      box.left >= inner.left - 0.5 &&
+      box.right <= inner.right + 0.5 &&
+      box.top >= inner.top - 0.5 &&
+      box.bottom <= inner.bottom + 0.5;
+    if (!clear) faults.push(`the mark's outline is drawn over the field's ${part}`);
+  }
+  for (const other of marked.fields.filter((each) => each.label !== 'Group' && laidOut(each.box))) {
+    if (overlap(outer, other.box)) faults.push(`the mark's outline is on ${other.label}`);
+  }
+  const moved = (a: Box, b: Box): boolean =>
+    Math.abs(a.left - b.left) > 1 || Math.abs(a.top - b.top) > 1;
+  if (moved(on.box, off.box)) faults.push('the marked field is not where it is unmarked');
+  for (const part of ['label', 'value'] as const) {
+    const a = on.content.find((each) => each.part === part);
+    const b = off.content.find((each) => each.part === part);
+    if (a === undefined || b === undefined) faults.push(`no ${part} to compare`);
+    else if (moved(a.box, b.box)) faults.push(`the mark moves the field's ${part}`);
+  }
+  return faults;
+}
+
+/** #3446's control: the quiet mark's outline as #3446 first drew it, inside the field's box. */
+const MARK_DRAWN_INSIDE = `
+  .oyl-hud__field--group-ride.oyl-hud__field--alert { outline-offset: -3px !important; }`;
+
 for (const viewport of OVERLAY_VIEWPORTS) {
   test(`#3305 a group ride's role strip and cue line fit beside the HUD's fields — ${viewport.name}`, async ({
     page,
@@ -1152,6 +1204,11 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(field(stageOf(measured, 'group-wheel'), 'Group').detail).toBe('Target average 38');
     // #3446: the longest quiet mark, on the strip in place of the average chosen.
     expect(field(stageOf(measured, 'group-marked'), 'Group').detail).toBe(LONGEST_MARK);
+    // #3446: the mark's outline over no content, and moving nothing.
+    expect(
+      markFaults(stageOf(measured, 'group-marked'), stageOf(measured, 'group-wheel')),
+      viewport.name,
+    ).toEqual([]);
     // On a phone the strip adds no row: the wind and the ghost's gap give way to it.
     if (!isTablet(viewport)) {
       const none = stageOf(await open(page, viewport), 'none');
@@ -1283,4 +1340,16 @@ test.describe('#3371 the pull-off button says whether it can be used', () => {
       await testInfo.attach(`3371-${stage}-1280x800`, { path, contentType: 'image/png' });
     }
   });
+});
+
+test('#3446 the quiet mark measurement can fail: with the outline drawn inside the field, it is over the content', async ({
+  page,
+}) => {
+  const viewport = tablet('1280×800');
+  await open(page, viewport, '?group=ride');
+  await page.addStyleTag({ content: MARK_DRAWN_INSIDE });
+  const measured = await remeasure(page);
+  expect(
+    markFaults(stageOf(measured, 'group-marked'), stageOf(measured, 'group-wheel')),
+  ).not.toEqual([]);
 });

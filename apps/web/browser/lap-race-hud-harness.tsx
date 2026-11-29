@@ -149,6 +149,14 @@ export interface LapRaceStageMeasurement {
     readonly valueOverflows: boolean;
     readonly outlineStyle: string;
     readonly outlineWidth: number;
+    /** #3446: how far the outline is drawn outside the field's box (negative: inside it). */
+    readonly outlineOffset: number;
+    /**
+     * #3446: the field's own content, its label, value and phrase, each laid
+     * out where it is drawn; so an outline drawn over them, or a mark that
+     * moves them, is caught.
+     */
+    readonly content: readonly { readonly part: string; readonly box: Box }[];
     /** The phrase under the value (`HudReading.detail`), or `undefined` with none. */
     readonly detail: string | undefined;
   }[];
@@ -714,6 +722,11 @@ function measure(): readonly LapRaceStageMeasurement[] {
           valueOverflows: value === null ? true : value.scrollWidth > value.clientWidth,
           outlineStyle: style.outlineStyle,
           outlineWidth: Number.parseFloat(style.outlineWidth) || 0,
+          outlineOffset: Number.parseFloat(style.outlineOffset) || 0,
+          content: (['label', 'value', 'detail'] as const).flatMap((part) => {
+            const element = field.querySelector(`.oyl-hud__${part}`);
+            return element === null ? [] : [{ part, box: boxIn(element, origin) }];
+          }),
           detail: detail === null ? undefined : textOf(detail),
         };
       }),

@@ -10916,6 +10916,20 @@ html:has(.oyl-open-world__go) {
 }
 
 /*
+ * #3446: a group ride's quiet mark is that dashed outline on the *Group*
+ * field, drawn OUTSIDE the field's box, as the draft's ring is (§"IN THE
+ * DRAFT"). `.oyl-hud__field` has no padding, so the ring drawn inside it ran
+ * over the field's label, its number and the mark's own words under them
+ * (the tablet, combo-1128c). Outside, it covers none of them, and as an
+ * outline it still takes no space, so the mark coming and going moves
+ * nothing; the grid's gap is wider than the ring, so it touches no neighbour.
+ * `lap-race-hud.browser.spec.ts` §`markFaults` holds all three.
+ */
+.oyl-hud__field--group-ride.oyl-hud__field--alert {
+  outline-offset: 0;
+}
+
+/*
  * A DELIVERY ROUND ON THE STAGE — #1816, found by
  * `ride-delivery.browser.spec.ts`, the first gate to measure a round inside a
  * real game ride (#1846's review asked for it).
