@@ -146,6 +146,41 @@
  * cannot hold the line's speed comes off it, and the wait that follows seeds
  * the pace with what they ride.
  *
+ * ## 6. A drop ride: one warning, then `dropped` (#3420)
+ *
+ * {@link NoDropView.drop} is the caller's word that a drop ride's rules apply
+ * (`drop.ts`). The rider's standing is measured as above, and then:
+ *
+ * - **No hold, no sweep, no pace.** The line never waits or regroups, no bot
+ *   goes back, and the line is never eased: it rides the plan. A rider who
+ *   stops is not waited for either.
+ * - **The wheels behind go round.** A rider `gapped` or `off-the-back` with
+ *   bots behind them in the line gives up their seat to the back of it, as
+ *   one who goes off the front does, so those bots close on a bot's wheel and
+ *   are not left with the rider. They are measured from the last bot still
+ *   up the road from them, so a bot going round them is not yet ahead.
+ * - **One warning.** The window the rider is first `off-the-back`, a
+ *   countdown of `GROUP_DROP_WARNING_MS` starts
+ *   ({@link NoDropState.warningEndsAtMs}). Back inside the reach at any window
+ *   before it ends, it is cancelled; a later departure starts a new one.
+ * - **Dropped.** Still beyond the reach at the window it ends, their standing
+ *   is `dropped` and **they leave the order**, and the seat aside if they had
+ *   pulled off, so the line closes up on its own wheels and a bot that pulls
+ *   off latches onto the last bot and not onto a rider far behind it. The
+ *   line's change, if one was theirs, ends: it is `steady`.
+ * - **Back on.** A dropped rider is measured from the line's last bot: the
+ *   last of those that ride inside the draft's reach of the one ahead, from
+ *   the front back, so a bot that was on the rider's own wheel and is riding
+ *   back up to the line is not taken for it. Inside
+ *   {@link NO_DROP_GAPPED_METRES} of it (the rider's wheel band) they are put
+ *   back on the end of the order, so their role is `last-wheel` again; where
+ *   a bot that has pulled off is up the road from them, it latches on first
+ *   and they join behind it. Until then they stay `dropped`, whatever rules
+ *   the window rides.
+ *
+ * The rider's physics is no more tethered here than anywhere: being dropped
+ * changes the bots' order and nothing the rider rides.
+ *
  * ## What it never does
  *
  * It returns nothing for the rider but a standing: no speed, no power, no
@@ -164,6 +199,7 @@
  */
 
 import { BOT_TACTIC_WHEEL_GAP_METRES } from '../lap-race/tactics';
+import { GROUP_DROP_WARNING_MS } from './drop';
 import { pacerTerrainAt } from '../pacer/terrain-rule';
 import type { RouteProfile } from '../route/profile';
 import { GroupRideError } from './errors';
@@ -259,7 +295,13 @@ export const NO_DROP_PACE_MOST = 2;
 export const NO_DROP_PACE_AT_PLAN = 1 / (1 + NO_DROP_PACE_MARGIN);
 
 /** Where the rider stands to the line. */
-export const RIDER_STANDINGS = ['with', 'gapped', 'off-the-back', 'off-the-front'] as const;
+export const RIDER_STANDINGS = [
+  'with',
+  'gapped',
+  'off-the-back',
+  'off-the-front',
+  'dropped',
+] as const;
 
 /** One of {@link RIDER_STANDINGS}. */
 export type RiderStanding = (typeof RIDER_STANDINGS)[number];
@@ -316,6 +358,11 @@ export interface NoDropState {
   readonly insideSinceMs: number | null;
   /** Whether the front was over the top of a climb at the last window. */
   readonly overTheTop: boolean;
+  /**
+   * When a drop ride's warning ends, ms, while one runs (#3420, §6): the
+   * rider is beyond the reach and not yet `dropped`. `null` otherwise.
+   */
+  readonly warningEndsAtMs: number | null;
 }
 
 /** What the rule reads. */
@@ -337,6 +384,8 @@ export interface NoDropView {
   readonly course: RouteProfile;
   /** Whether the rider has stopped pedalling or has no power reading. The caller's word. */
   readonly riderStopped: boolean;
+  /** Whether a drop ride's rules apply in this window (#3420, §6); absent, the no-drop rules. */
+  readonly drop?: boolean;
 }
 
 /** One step's answer. */
@@ -361,6 +410,7 @@ export function startNoDrop(atMs: number): NoDropState {
     restarting: false,
     insideSinceMs: null,
     overTheTop: false,
+    warningEndsAtMs: null,
   };
 }
 
@@ -368,14 +418,16 @@ export function startNoDrop(atMs: number): NoDropState {
  * The rider's role with their standing: `off-the-back` and `off-the-front`
  * in place of any role, and `gapped` in place of a wheel's. A rider who is
  * aside after a pull keeps `drifting-back` or `latching` while they are
- * inside the reach, which is what the cues for a drift back read.
+ * inside the reach, which is what the cues for a drift back read. A
+ * `dropped` rider (#3420) has no role in the line, and `role` is not read.
  */
-export function noDropRole(standing: RiderStanding, role: RiderRole): RiderRole {
+export function noDropRole(standing: RiderStanding, role: RiderRole | undefined): RiderRole {
   switch (standing) {
     case 'with':
-      return role;
+      return role as RiderRole;
     case 'off-the-back':
     case 'off-the-front':
+    case 'dropped':
       return standing;
     case 'gapped':
       return role === 'drifting-back' || role === 'latching' ? role : 'gapped';
@@ -428,6 +480,24 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   const pastEvery = (line: readonly string[]): boolean =>
     line.every((id) => rider.distanceM > at(id).distanceM + ROTATION_WHEEL_BAND_METRES);
 
+  /**
+   * The last bot of the line that holds together, from the front back: each
+   * inside the draft's reach of the one ahead. A dropped rider is measured
+   * from it, not from a bot that was on their own wheel when they were
+   * dropped and is now riding back up to the line (#3420).
+   */
+  const lineTail = (line: readonly string[]): string => {
+    let end = 0;
+    while (
+      end + 1 < line.length &&
+      at(line[end] as string).distanceM - at(line[end + 1] as string).distanceM <=
+        NO_DROP_REACH_METRES
+    ) {
+      end += 1;
+    }
+    return line[end] as string;
+  };
+
   // A rider who goes off the front gives up their seat.
   let order = rotation.order;
   const seat = order.indexOf(riderId);
@@ -435,8 +505,12 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     order = [...order.filter((id) => id !== riderId), riderId];
   }
 
+  const drop = view.drop === true;
+
   // Where the rider stands, from the last bot of the line ahead of them, the
   // sweep not counted. Aside, the whole line is ahead of where they rejoin.
+  // On a drop ride, from the last of those still up the road from them: a bot
+  // that was behind them and is going round them is not yet ahead (§6).
   const seatNow = order.indexOf(riderId);
   const ahead = seatNow < 0 ? order : order.slice(0, seatNow);
   const last = ahead[ahead.length - 1];
@@ -447,8 +521,15 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     if (seatNow > 0 && pastEvery(ahead)) {
       standing = 'off-the-front';
     } else {
+      const upTheRoad = ahead.filter((id) => at(id).distanceM >= rider.distanceM);
       const tail =
-        sweeper !== null && state.sweep === sweeper ? (ahead[ahead.length - 2] as string) : last;
+        state.standing === 'dropped'
+          ? lineTail(ahead)
+          : drop
+            ? (upTheRoad[upTheRoad.length - 1] ?? last)
+            : sweeper !== null && state.sweep === sweeper
+              ? (ahead[ahead.length - 2] as string)
+              : last;
       behindM = Math.max(0, at(tail).distanceM - rider.distanceM);
       standing =
         behindM > NO_DROP_REACH_METRES
@@ -458,10 +539,39 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
             : 'with';
     }
   }
-  const behind = standing === 'gapped' || standing === 'off-the-back';
-  const sweep = behind ? sweeper : null;
+  // A drop ride (#3420, §6): a rider off the wheel gives up their seat, so the
+  // bots behind go round; one warning beyond the reach, then dropped and out
+  // of the order; back on the last wheel, back on the end of it. Dropped
+  // holds whatever rules the window rides, until the rider is on that wheel.
+  if (
+    drop &&
+    (standing === 'gapped' || standing === 'off-the-back') &&
+    seatNow >= 0 &&
+    seatNow < order.length - 1
+  ) {
+    order = [...order.filter((id) => id !== riderId), riderId];
+  }
+  let aside = rotation.aside;
+  let warningEndsAtMs: number | null = null;
+  if (state.standing === 'dropped') {
+    // A bot aside and up the road from them latches on first: the rider joins behind it.
+    const latchingAhead = aside !== null && at(aside).distanceM > rider.distanceM;
+    if (standing === 'with' && !latchingAhead) order = [...order, riderId];
+    else standing = 'dropped';
+  } else if (drop && standing === 'off-the-back') {
+    warningEndsAtMs = state.warningEndsAtMs ?? view.atMs + GROUP_DROP_WARNING_MS;
+    if (view.atMs >= warningEndsAtMs) {
+      standing = 'dropped';
+      warningEndsAtMs = null;
+      order = order.filter((id) => id !== riderId);
+      if (aside === riderId) aside = null;
+    }
+  }
 
-  // Whether the line holds for the rider.
+  const behind = standing === 'gapped' || standing === 'off-the-back' || standing === 'dropped';
+  const sweep = behind && !drop ? sweeper : null;
+
+  // Whether the line holds for the rider: never on a drop ride.
   const overTheTop = pacerTerrainAt(view.course, frontM) === 'over-the-top';
   const waits =
     standing === 'off-the-back' ||
@@ -469,7 +579,9 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     (view.riderStopped && standing !== 'off-the-front');
   let hold: NoDropHold | null;
   let insideSinceMs: number | null = null;
-  if (state.hold === 'regrouping') {
+  if (drop) {
+    hold = null;
+  } else if (state.hold === 'regrouping') {
     insideSinceMs = standing === 'off-the-back' ? null : (state.insideSinceMs ?? view.atMs);
     if (insideSinceMs !== null && view.atMs - insideSinceMs >= NO_DROP_SETTLE_MS) {
       hold = waits ? 'waiting' : null;
@@ -506,11 +618,11 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
 
   // The rider's pace, remembered from the first wait on. A stop is not a pace,
   // nor is setting off from one in the hold it began (#3405), and a plan that
-  // asks no speed has no share to take.
+  // asks no speed has no share to take. A drop ride remembers none.
   const restarting = hold !== null && (view.riderStopped || state.restarting);
   const planMps = view.groupSpeedMps;
   let paceShare = state.paceShare;
-  if (!view.riderStopped && !restarting && planMps > 0) {
+  if (!drop && !view.riderStopped && !restarting && planMps > 0) {
     const step = ROTATION_WINDOW_MS / (1_000 * NO_DROP_PACE_SECONDS);
     const rise = 1 + step * NO_DROP_PACE_MARGIN;
     const slip = 1 - step * NO_DROP_PACE_SLIP_STEP * NO_DROP_PACE_MARGIN;
@@ -554,7 +666,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   // back as they come off the wheel, or off their own distance. No floor.
   // Never for a rider off the front.
   let asked = planMps;
-  if (standing !== 'off-the-front') {
+  if (standing !== 'off-the-front' && !drop) {
     if (hold !== null) {
       const whole = rider.speedMps * NO_DROP_FULL_EASE_SECONDS;
       const share = behindM >= whole ? 1 : behindM / whole;
@@ -589,12 +701,21 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   }
   const easedSpeedMps = hold !== null || asked < planMps ? asked : null;
 
-  // The line's phase follows the hold.
+  // The line's phase follows the hold. A change that was the dropped rider's ends.
   const wasHeld = rotation.phase === 'waiting' || rotation.phase === 'regrouping';
   const phase: LinePhase =
-    hold ?? (wasHeld ? (rotation.aside === null ? 'steady' : 'changing') : rotation.phase);
+    hold ??
+    (wasHeld
+      ? aside === null
+        ? 'steady'
+        : 'changing'
+      : aside !== rotation.aside
+        ? 'steady'
+        : rotation.phase);
   const line =
-    order === rotation.order && phase === rotation.phase ? rotation : { ...rotation, order, phase };
+    order === rotation.order && phase === rotation.phase && aside === rotation.aside
+      ? rotation
+      : { ...rotation, order, phase, aside };
 
   return {
     state: {
@@ -610,6 +731,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       restarting,
       insideSinceMs,
       overTheTop,
+      warningEndsAtMs,
     },
     rotation: line,
   };

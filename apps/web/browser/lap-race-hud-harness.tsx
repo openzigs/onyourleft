@@ -45,10 +45,14 @@
  * The same stage with a group ride on it in place of a race, through the
  * **real** `game/hud/group-ride-hud.ts` and `GroupRideCue.tsx`: the strip's
  * two fields take a race's two places, and the cue line is the longest
- * sentence a cue has, on the notices cell. Three stages, each the widest of
+ * sentence a cue has, on the notices cell. Six stages, each the widest of
  * its kind: `group-wheel` (eighth of eight, a two-digit gap), `group-front`
- * (the pull's countdown at its longest) and `group-lost` (no power reading:
- * dashes). `?text=` sets the HUD's text size, as it does for `?corner=race`.
+ * (the pull's countdown at its longest), `group-lost` (no power reading:
+ * dashes), and a drop ride's two (#3420): `group-warned` (the countdown to
+ * being dropped at its longest), `group-off-back` (warned and behind the
+ * last wheel: *Off the back*, a four-digit gap and the countdown) and
+ * `group-dropped` (*Dropped*, a four-digit gap to the group). `?text=` sets the HUD's text size, as it does for
+ * `?corner=race`.
  *
  * ## `?group=controls` — the pull-off button lit and unlit (#3371)
  *
@@ -561,6 +565,13 @@ const GROUP_STAGES: readonly { readonly stage: string; readonly group: GroupRide
     group: { ...GROUP_ON_A_WHEEL, place: 1, gapMetres: undefined, pullLeftSeconds: 30 },
   },
   { stage: 'group-lost', group: { ...GROUP_ON_A_WHEEL, live: false } },
+  // #3420: a drop ride's countdown, and the gap to the group once dropped.
+  { stage: 'group-warned', group: { ...GROUP_ON_A_WHEEL, warningLeftSeconds: 10 } },
+  {
+    stage: 'group-off-back',
+    group: { ...GROUP_ON_A_WHEEL, warningLeftSeconds: 10, offBackMetres: 1_234 },
+  },
+  { stage: 'group-dropped', group: { ...GROUP_ON_A_WHEEL, droppedMetres: 1_234 } },
 ];
 
 /** `?group=ride`: a group ride's strip and cue line on the widest ride's stage. @see the file header */

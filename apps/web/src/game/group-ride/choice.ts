@@ -19,6 +19,9 @@
  * - **The size of the group**: {@link GROUP_RIDE_LEAST_BOTS} to
  *   {@link GROUP_RIDE_MOST_BOTS} bots, {@link GROUP_RIDE_DEFAULT_BOTS} unless
  *   chosen (D-3.4).
+ * - **The kind of ride** (#3420): `no-drop`, the default (the owner's ruling
+ *   3 of 2026-11-26), or `drop` (`@onyourleft/domain` §`GROUP_RIDE_KINDS`).
+ *   A choice without one is `no-drop`.
  * - **The coaching** (#3422, ADR 0101 D-5.7): a level from
  *   `@onyourleft/domain` §`CUE_LEVELS`, `learn` unless chosen, and whether
  *   `learn` fades, on unless switched off (*Fade the coaching*).
@@ -28,7 +31,9 @@
  * {@link readGroupRideKept} and {@link writeGroupRideKept}: one key, plain
  * JSON, and anything that does not read is the default, as every device
  * preference here. The chooser's first render reads it, so the switch, the
- * speed and the size are as the rider left them after a reload.
+ * speed, the size and the kind are as the rider left them after a reload. A
+ * kind that does not read, a kept value from before #3420 included, is
+ * `no-drop`.
  *
  * ## The first-ride walkthrough (#3425)
  *
@@ -56,13 +61,16 @@
  */
 
 import {
+  GROUP_RIDE_DEFAULT_KIND,
   CUE_LEVELS,
   GroupRideError,
+  isGroupRideKind,
   metresPerSecond,
   planGroupRide,
   type CueLevel,
   type GroupPlan,
   type GroupPlanRefusal,
+  type GroupRideKind,
   type RouteProfile,
 } from '@onyourleft/domain';
 import { groupRidePhysics } from '@onyourleft/physics';
@@ -96,6 +104,8 @@ export interface GroupRideChoice {
   readonly targetSpeed: number;
   /** How many bots ride in the line beside the rider. */
   readonly bots: number;
+  /** The kind of ride (#3420); absent, `no-drop`. */
+  readonly kind?: GroupRideKind;
   /** `true` for the first-ride walkthrough (#3425). @see groupWalkthroughChoice */
   readonly walkthrough?: true;
   /**
@@ -115,6 +125,7 @@ export interface GroupRideChoice {
 export interface GroupRideKept extends GroupRideChoice {
   /** Whether the switch was on. */
   readonly on: boolean;
+  readonly kind: GroupRideKind;
   /**
    * Whether the first-ride walkthrough was skipped or ridden to its end on
    * this device (#3425): then it is no longer offered unprompted, and the
@@ -132,6 +143,7 @@ export const DEFAULT_GROUP_RIDE: GroupRideKept = {
   on: false,
   targetSpeed: GROUP_RIDE_DEFAULT_SPEED,
   bots: GROUP_RIDE_DEFAULT_BOTS,
+  kind: GROUP_RIDE_DEFAULT_KIND,
   walkthroughSeen: false,
   level: 'learn',
   fade: true,
@@ -161,10 +173,11 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
     return DEFAULT_GROUP_RIDE;
   }
   if (typeof raw !== 'object' || raw === null) return DEFAULT_GROUP_RIDE;
-  const { on, targetSpeed, bots, walkthroughSeen, level, fade } = raw as {
+  const { on, targetSpeed, bots, kind, walkthroughSeen, level, fade } = raw as {
     on?: unknown;
     targetSpeed?: unknown;
     bots?: unknown;
+    kind?: unknown;
     walkthroughSeen?: unknown;
     level?: unknown;
     fade?: unknown;
@@ -177,6 +190,8 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
         ? targetSpeed
         : DEFAULT_GROUP_RIDE.targetSpeed,
     bots: groupRideSized(bots) ? bots : DEFAULT_GROUP_RIDE.bots,
+    // #3420: none, an unknown one or not a word, and the ride is no-drop.
+    kind: isGroupRideKind(kind) ? kind : DEFAULT_GROUP_RIDE.kind,
     // #3422: an unknown level, or none, is learn; a fade that is not a yes or a no is on.
     level: CUE_LEVELS.find((known) => known === level) ?? DEFAULT_GROUP_RIDE.level,
     fade: typeof fade === 'boolean' ? fade : DEFAULT_GROUP_RIDE.fade,
@@ -199,6 +214,7 @@ export function writeGroupRideKept(
         on: kept.on,
         targetSpeed: kept.targetSpeed,
         bots: kept.bots,
+        kind: kept.kind,
         walkthroughSeen: kept.walkthroughSeen,
         level: kept.level,
         fade: kept.fade,
@@ -435,6 +451,7 @@ function reachable(speed: number, units: UnitSystem, round: (value: number) => n
  *   and no complaint.
  * @param coaching - the level and the fade chosen (#3422), carried into the
  *   choice as they are; absent, the choice names none.
+ * @param kind - the kind of ride (#3420); a `no-drop` choice names none.
  */
 export function groupRideAsked(
   wanted: boolean,
@@ -443,6 +460,7 @@ export function groupRideAsked(
   units: UnitSystem,
   course: RouteProfile | undefined,
   coaching?: { readonly level: CueLevel; readonly fade: boolean },
+  kind: GroupRideKind = GROUP_RIDE_DEFAULT_KIND,
 ): GroupRideAsked {
   if (!wanted || course === undefined) return NO_GROUP;
   const targetSpeed = groupSpeedTyped(speedText, units);
@@ -457,10 +475,12 @@ export function groupRideAsked(
         `${String(GROUP_RIDE_MOST_BOTS)} riders.`,
     };
   }
-  const choice: GroupRideChoice =
-    coaching === undefined
-      ? { targetSpeed, bots }
-      : { targetSpeed, bots, level: coaching.level, fade: coaching.fade };
+  const choice: GroupRideChoice = {
+    targetSpeed,
+    bots,
+    ...(kind === GROUP_RIDE_DEFAULT_KIND ? {} : { kind }),
+    ...(coaching === undefined ? {} : { level: coaching.level, fade: coaching.fade }),
+  };
   let plan: GroupPlan | GroupPlanRefusal;
   try {
     plan = groupRidePlan(choice, course);

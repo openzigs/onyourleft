@@ -435,7 +435,8 @@ export type LineRole =
   | 'gapped'
   | 'off-the-back'
   | 'off-the-front'
-  | 'sitting-in';
+  | 'sitting-in'
+  | 'dropped';
 
 /** One member of a group line and its role. On the wire, a two-slot array in this order. */
 export interface LineMember {

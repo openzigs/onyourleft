@@ -24,6 +24,17 @@
  * HUD"); a ride runs one mode, so the two never meet. On a phone the ghost's
  * gap and the wind give way to them, as they do to a race's.
  *
+ * **On a drop ride** (#3420): while the rider's warning runs, the countdown to
+ * being dropped is under the place, in the pull's countdown's place; once
+ * they are dropped the field is *Dropped*, with **the gap to the group** in
+ * place of a place in the line, until they are back on its last wheel.
+ * While warned and behind every rider of the group the field is *Off the
+ * back*, with how far behind its last wheel they are, never the seat in the
+ * line they are losing (combo-1128c: "In line 5 of 6" for a rider last and
+ * 30 m off the back). In Quiet (#3422) these two win over the role's or the
+ * cue's label, the more urgent state; the drop kinds' Quiet words are *Close
+ * up* and *Dropped*.
+ *
  * ⚠️ **With no power reading both values are a dash, never a zero** (the
  * epic's safety rule 11, ADR 0101 D-6.11): the cues have stopped and the line
  * is waiting, so a place, a gap or a speed here would be a figure about a
@@ -93,6 +104,9 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   'back-in-line': 'Back in the line. Recover.',
   climb: 'Climb ahead. The group holds a steady effort and the speed will drop.',
   regroup: 'The group is easing until you are back.',
+  // #3420, drafts for the owner's approval (ADR 0101 Q16): neither urges more effort.
+  'drop-warning': 'You have left the draft. Close the gap smoothly to stay with the group.',
+  dropped: 'The group has ridden on. Ride your own pace, and rejoin its last wheel.',
   'close-gap': 'A gap has opened. Close it smoothly.',
   surging: "You are above the group's speed. Ease back to it.",
   'past-front': 'You are past the front. Ease and drop back into the line.',
@@ -140,6 +154,11 @@ export const GROUP_RIDE_TEXT = {
   pull: (seconds: number): string => `Pull ${String(seconds)} s`,
   gap: (distance: string): string => `Gap ${distance}`,
   target: (speed: string): string => `Target average ${speed}`,
+  // #3420: a drop ride.
+  warning: (seconds: number): string => `Dropped in ${String(seconds)} s`,
+  dropped: 'Dropped',
+  offTheBack: 'Off the back',
+  behind: 'behind the group',
 } as const;
 
 /**
@@ -158,6 +177,8 @@ export const GROUP_RIDE_ROLE_TEXT: Readonly<Record<RiderRole, string>> = {
   'off-the-back': 'Behind',
   'off-the-front': 'Ahead',
   'sitting-in': 'Sitting in',
+  // #3420: a drop ride's own role; the strip's Dropped field shows it first.
+  dropped: 'Dropped',
 };
 
 /**
@@ -172,6 +193,9 @@ export const GROUP_RIDE_QUIET_CUE_TEXT: Readonly<Partial<Record<CueKind, string>
   'pull-off': 'Pull off',
   'last-wheel': 'Slot in',
   regroup: 'Regrouping',
+  // #3420: a drop ride's two kinds, which every level says.
+  'drop-warning': 'Close up',
+  dropped: 'Dropped',
 };
 
 /** The key of the strip's place field. */
@@ -204,6 +228,15 @@ export interface GroupRideHud {
   readonly targetSpeed: number;
   /** Whether the rider's power reading is live. Without one the strip's values are dashes. */
   readonly live: boolean;
+  /** Whole seconds left of a drop ride's warning, while it runs (#3420); absent otherwise. */
+  readonly warningLeftSeconds?: number | undefined;
+  /** Odometer metres to the group's last wheel while the rider is dropped (#3420); absent otherwise. */
+  readonly droppedMetres?: number | undefined;
+  /**
+   * Odometer metres to the group's last wheel while a drop ride's warning runs
+   * and the rider is behind every rider of the group (#3420); absent otherwise.
+   */
+  readonly offBackMetres?: number | undefined;
   /**
    * In Quiet with a live reading (#3422): the rider's role, and the kind of
    * the cue for its shown time, which label the place field in place of *In
@@ -235,20 +268,51 @@ export function groupRideReadings(
   const under =
     hud.pullLeftSeconds !== undefined
       ? GROUP_RIDE_TEXT.pull(hud.pullLeftSeconds)
-      : hud.gapMetres !== undefined && hud.gapMetres > 0
-        ? GROUP_RIDE_TEXT.gap(gapText(hud.gapMetres, units))
-        : undefined;
+      : hud.warningLeftSeconds !== undefined
+        ? GROUP_RIDE_TEXT.warning(hud.warningLeftSeconds)
+        : hud.gapMetres !== undefined && hud.gapMetres > 0
+          ? GROUP_RIDE_TEXT.gap(gapText(hud.gapMetres, units))
+          : undefined;
   const speed = formatSpeed(metresPerSecond(Math.max(0, hud.groupSpeed)), units, 0);
   const target = formatSpeed(metresPerSecond(Math.max(0, hud.targetSpeed)), units, 0);
+  // #3420: dropped, the gap to the group in place of a place in the line.
+  const behind =
+    hud.droppedMetres === undefined
+      ? undefined
+      : formatSmallDistance(Math.max(0, hud.droppedMetres), units);
+  // And warned, behind the last wheel: how far, in place of the seat being lost.
+  const offBack =
+    behind !== undefined || hud.pullLeftSeconds !== undefined || hud.offBackMetres === undefined
+      ? undefined
+      : formatSmallDistance(Math.max(0, hud.offBackMetres), units);
   return [
-    {
-      key: GROUP_RIDE_LINE_KEY,
-      label: lineLabel(hud.live ? hud.quiet : undefined),
-      value: hud.live ? String(hud.place) : NO_READING,
-      unit: `of ${String(hud.of)}`,
-      stale: !hud.live,
-      ...(hud.live && under !== undefined ? { detail: under } : {}),
-    },
+    offBack !== undefined
+      ? {
+          key: GROUP_RIDE_LINE_KEY,
+          label: GROUP_RIDE_TEXT.offTheBack,
+          value: hud.live ? offBack.value : NO_READING,
+          unit: offBack.unit,
+          stale: !hud.live,
+          ...(hud.live && under !== undefined ? { detail: under } : {}),
+        }
+      : behind === undefined
+        ? {
+            key: GROUP_RIDE_LINE_KEY,
+            // Quiet labels the line's place; Off the back and Dropped above win (#3422 with #3420).
+            label: lineLabel(hud.live ? hud.quiet : undefined),
+            value: hud.live ? String(hud.place) : NO_READING,
+            unit: `of ${String(hud.of)}`,
+            stale: !hud.live,
+            ...(hud.live && under !== undefined ? { detail: under } : {}),
+          }
+        : {
+            key: GROUP_RIDE_LINE_KEY,
+            label: GROUP_RIDE_TEXT.dropped,
+            value: hud.live ? behind.value : NO_READING,
+            unit: behind.unit,
+            stale: !hud.live,
+            detail: GROUP_RIDE_TEXT.behind,
+          },
     {
       key: GROUP_RIDE_SPEED_KEY,
       label: GROUP_RIDE_TEXT.group,

@@ -60,6 +60,7 @@ describe('the setup kept on the device', () => {
       on: false,
       targetSpeed: 30 / 3.6,
       bots: 5,
+      kind: 'no-drop',
       walkthroughSeen: false,
       level: 'learn',
       fade: true,
@@ -83,6 +84,7 @@ describe('the setup kept on the device', () => {
       on: true,
       targetSpeed: 9.5,
       bots: 7,
+      kind: 'drop',
       walkthroughSeen: true,
       level: 'quiet',
       fade: false,
@@ -90,15 +92,46 @@ describe('the setup kept on the device', () => {
     expect(writeGroupRideKept(storage, kept)).toBe(true);
     expect(readGroupRideKept(storage)).toStrictEqual(kept);
     expect(storage.getItem(GROUP_RIDE_STORAGE_KEY)).not.toBeNull();
+    // And a no-drop ride, written over it.
+    expect(writeGroupRideKept(storage, { ...kept, kind: 'no-drop' })).toBe(true);
+    expect(readGroupRideKept(storage).kind).toBe('no-drop');
+  });
+
+  it('reads the kind of ride as no-drop where it does not read: none, an unknown one, or not a word (#3420)', () => {
+    const read = (value: unknown) =>
+      readGroupRideKept(memoryStorage({ [GROUP_RIDE_STORAGE_KEY]: JSON.stringify(value) }));
+    const kept = { on: true, targetSpeed: 9, bots: 4 };
+    // What #3422 and #3425 read beside it, absent here.
+    const rest = { walkthroughSeen: false, level: 'learn', fade: true } as const;
+    // No kind: a value kept before #3420.
+    expect(read(kept)).toStrictEqual({ ...kept, ...rest, kind: 'no-drop' });
+    // An unknown kind.
+    expect(read({ ...kept, kind: 'soft-drop' })).toStrictEqual({
+      ...kept,
+      ...rest,
+      kind: 'no-drop',
+    });
+    expect(read({ ...kept, kind: 'Drop' }).kind).toBe('no-drop');
+    // A kind that is not a string.
+    for (const kind of [1, true, null, ['drop'], { kind: 'drop' }]) {
+      expect(read({ ...kept, kind }), JSON.stringify(kind)).toStrictEqual({
+        ...kept,
+        ...rest,
+        kind: 'no-drop',
+      });
+    }
+    // And the one that reads.
+    expect(read({ ...kept, kind: 'drop' })).toStrictEqual({ ...kept, ...rest, kind: 'drop' });
   });
 
   it('keeps each part that reads beside one that does not', () => {
     const read = (value: unknown) =>
       readGroupRideKept(memoryStorage({ [GROUP_RIDE_STORAGE_KEY]: JSON.stringify(value) }));
-    expect(read({ on: true, targetSpeed: 9, bots: 12 })).toStrictEqual({
+    expect(read({ on: true, targetSpeed: 9, bots: 12, kind: 'drop' })).toStrictEqual({
       on: true,
       targetSpeed: 9,
       bots: GROUP_RIDE_DEFAULT_BOTS,
+      kind: 'drop',
       walkthroughSeen: false,
       level: 'learn',
       fade: true,
@@ -107,6 +140,7 @@ describe('the setup kept on the device', () => {
       on: false,
       targetSpeed: DEFAULT_GROUP_RIDE.targetSpeed,
       bots: 4,
+      kind: 'no-drop',
       walkthroughSeen: false,
       level: 'learn',
       fade: true,
@@ -120,7 +154,15 @@ describe('the setup kept on the device', () => {
     for (const level of CUE_LEVELS) {
       for (const fade of [true, false]) {
         const storage = memoryStorage();
-        const kept = { on: true, targetSpeed: 8, bots: 4, walkthroughSeen: false, level, fade };
+        const kept = {
+          on: true,
+          targetSpeed: 8,
+          bots: 4,
+          kind: 'drop' as const,
+          walkthroughSeen: false,
+          level,
+          fade,
+        };
         expect(writeGroupRideKept(storage, kept)).toBe(true);
         // A reload: a fresh read of the same storage.
         const read = readGroupRideKept(storage);
@@ -150,6 +192,7 @@ describe('the setup kept on the device', () => {
       on: true,
       targetSpeed: 9,
       bots: 4,
+      kind: 'no-drop',
       walkthroughSeen: false,
       level: 'learn',
       fade: true,
@@ -226,6 +269,16 @@ describe('the group asked for', () => {
     const imperial = groupRideAsked(true, '20', 3, 'imperial', FLAT);
     expect(imperial.ride?.targetSpeed).toBeCloseTo(20 * 0.44704, 6);
     expect(imperial.ride?.bots).toBe(3);
+  });
+
+  it('names the kind of ride for a drop ride, and none for a no-drop one (#3420)', () => {
+    expect(groupRideAsked(true, '30', 5, 'metric', FLAT, undefined, 'drop').ride?.kind).toBe(
+      'drop',
+    );
+    expect(
+      groupRideAsked(true, '30', 5, 'metric', FLAT, undefined, 'no-drop').ride,
+    ).not.toHaveProperty('kind');
+    expect(groupRideAsked(true, '30', 5, 'metric', FLAT).ride).not.toHaveProperty('kind');
   });
 
   it('refuses an empty or wordy speed, and a size out of range, in words', () => {
