@@ -12,12 +12,13 @@
  * of the belt's own buffers.
  */
 
-import { getHeapStatistics, GCProfiler } from 'node:v8';
+import { getHeapSpaceStatistics, GCProfiler } from 'node:v8';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   KIT_ATLAS_PIXELS,
+  KIT_BRICK_SHADES,
   KIT_CELLS,
   KIT_GUTTER_PIXELS,
   KIT_PIECES,
@@ -956,27 +957,59 @@ describe('the wraps in a moving ride — #3334, PR #3343’s review', () => {
         }
       }
     };
-    frames(20_000);
+    // Warm up, so the measured windows run optimised code as a ride does.
+    frames(100_000);
+    // #3476: the whole heap's growth over one collection-free window failed on CI at
+    // 66 928 B against 64 KiB, and passed on a rerun. Measured locally, the whole heap
+    // grew 58 to 126 KB in the first window after a 20 000-frame warm-up, and +245 KB
+    // then -223 KB in two later ones, with no collection in any of them; the young
+    // generation grew about 3 KB in every window. That growth is the compiler's (code,
+    // feedback, what a compiler thread allocates), not the frames'. Two things make the
+    // measure the frames' own, as #3370 did for the weather's:
+    //
+    // - **The young generation only.** What a frame makes and drops is put there, by the
+    //   thread running the frames: a small object in `new_space`, a large one in
+    //   `new_large_object_space`.
+    // - **The smallest of several windows.** An allocation on every frame is in every
+    //   window, or forces a collection that spoils it until the attempts run out; either
+    //   fails. A one-off lands in one window and is not the smallest.
+    //
+    // What this cannot see is growth in some windows only (a store copied as it doubles)
+    // or an object kept long enough to be allocated old. The belt's own refill keeps
+    // nothing between frames, and the case asserts below that no frame rewrote it.
+    const youngBytes = (): number => {
+      let bytes = 0;
+      for (const space of getHeapSpaceStatistics()) {
+        if (space.space_name === 'new_space' || space.space_name === 'new_large_object_space') {
+          bytes += space.space_used_size;
+        }
+      }
+      return bytes;
+    };
+    const WINDOWS = 5;
     const attempts: string[] = [];
-    let measured = false;
-    for (let attempt = 0; attempt < 8 && !measured; attempt += 1) {
+    const leftBehind: number[] = [];
+    for (let attempt = 0; attempt < 16 && leftBehind.length < WINDOWS; attempt += 1) {
       const profiler = new GCProfiler();
       profiler.start();
-      const before = getHeapStatistics().used_heap_size;
+      const before = youngBytes();
       frames(20_000);
-      const after = getHeapStatistics().used_heap_size;
+      const after = youngBytes();
       const { statistics } = profiler.stop();
+      // A collection inside the window would hide an allocation: measure again.
       if (statistics.length > 0) {
         attempts.push('collected');
         continue;
       }
-      measured = true;
-      // As the other belts' cases allow: 64 KiB over 20 000 frames, about three bytes a frame.
-      expect(after - before).toBeLessThan(64 * 1024);
+      attempts.push(`${after - before} B`);
+      leftBehind.push(after - before);
     }
-    expect(measured, attempts.join(', ')).toBe(true);
+    const said = attempts.join(', ');
+    expect(leftBehind.length, said).toBe(WINDOWS);
+    // As the other belts' cases allow: 64 KiB over 20 000 frames, about three bytes a frame.
+    expect(Math.min(...leftBehind), said).toBeLessThan(64 * 1024);
     // No frame rewrote the belt, though the stride was crossed on every pass.
-    expect(sink).toBeGreaterThanOrEqual(40_000);
+    expect(sink).toBeGreaterThanOrEqual(100_000 + WINDOWS * 20_000);
     expect(ride.belt.refills).toBe(refills);
   });
 
@@ -1065,7 +1098,7 @@ describe('the belt, with the committed kit — #3334', () => {
       expect(highest).toBeCloseTo(plan.eaves + 0.5, 3);
       // Every vertex in one of its own three colours, or the atlas as it is; and its wall's
       // colour on some of them.
-      const palette = kitPaletteOf(wrap.style.skin, plan.paint);
+      const palette = kitPaletteOf(wrap.style.skin, plan.paint, wrap.wallShade);
       const own = [[1, 1, 1], palette.wall, palette.trim, palette.accent].map((each) =>
         each.map((channel) => Math.fround(channel)).join(),
       );
@@ -1171,6 +1204,51 @@ describe('the belt, with the committed kit — #3334', () => {
     expect([...without.mesh.geometry.getAttribute('position').array]).toEqual([
       ...bare.mesh.geometry.getAttribute('position').array,
     ]);
+  });
+
+  it('walls a brick wrap whose wall colour is mapped in the kit’s brick shade nearest it — #3352', () => {
+    // The same street, every footprint brick and tagged white: buff, the palest shade, on
+    // every brick wrap, where its extrusion's own entry would have walled it otherwise.
+    const tagged = footprintPlans(
+      {
+        ...street.corridor,
+        buildings: street.corridor.buildings.map((building) => ({
+          ...building,
+          wallMaterial: 'brick',
+          wallColour: 0,
+        })),
+      },
+      landClassMask(street.corridor),
+      street.profile,
+      street.origin,
+      undefined,
+      everywhere('town'),
+    ).plans;
+    const belt = aBelt(mappedBuildingsOf(tagged), withKit);
+    const rider = roadAt(1_150);
+    const stats = belt.refill(rider.x, rider.z, MAPPED_BUILDING_TRIANGLES);
+    expect(stats.kitted).toBeGreaterThan(0);
+    const colour = belt.kitMesh.geometry.getAttribute('color').array;
+    const buff = (KIT_BRICK_SHADES[1] as readonly number[]).map((each) => Math.fround(each)).join();
+    let brick = 0;
+    let elsewhere = 0;
+    for (let place = 0; ; place += 1) {
+      const drawn = belt.drawnAt(place);
+      if (drawn === undefined) break;
+      const plan = tagged[drawn.plan] as FootprintPlan;
+      const wrap = plan.kit;
+      if (drawn.modelAt < 0 || wrap === undefined || wrap.style.skin !== 'brick') continue;
+      brick += 1;
+      const worn = new Set<string>();
+      for (let vertex = drawn.modelAt; vertex < drawn.modelAt + wrap.triangles * 3; vertex += 1) {
+        worn.add([...colour.slice(vertex * 3, vertex * 3 + 3)].join());
+      }
+      expect(worn.has(buff), String(drawn.plan)).toBe(true);
+      if (plan.paint.wall % KIT_BRICK_SHADES.length !== 1) elsewhere += 1;
+    }
+    expect(brick).toBeGreaterThan(0);
+    // The control: their extrusions' entry would not have chosen buff.
+    expect(elsewhere).toBeGreaterThan(0);
   });
 
   it('hides a wrapped building the near plane would cut, in its own range, and writes it back', () => {
