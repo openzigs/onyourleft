@@ -391,6 +391,137 @@ describe('a rider who stops for five minutes (criterion 3)', () => {
   });
 });
 
+describe('a rider who stops for three minutes on a climb has the group back at the plan’s speed (#3405)', () => {
+  /** The stated recovery time, seconds: the paced line's, from below. */
+  const RECOVERY_SECONDS = 360;
+  const STOP_FROM = 150;
+  const STOP_TO = 330;
+  /** Level, 2 km at 4 %, level: the stop falls part way up the climb, far from its top. */
+  const CLIMB = courseOf([
+    [1_000, 0],
+    [2_000, 4],
+    [1_000, 0],
+  ]);
+  const ride = ridden(() =>
+    rideGroup({
+      course: CLIMB,
+      targetKmh: TARGET_KMH,
+      line: RIDER_LAST,
+      seconds: STOP_TO + RECOVERY_SECONDS + 60,
+      rider: { stop: { fromSeconds: STOP_FROM, toSeconds: STOP_TO } },
+    }),
+  );
+  const restart = (): Frame =>
+    ride().frames.find((frame) => frame.atMs === STOP_TO * 1_000) as Frame;
+
+  it('stops on the climb, and sets off from rest off the wheel: the case a standing start seeded', () => {
+    const frame = restart();
+    expect(gradeAt(CLIMB, at(frame, YOU).distanceM)).toBeCloseTo(4, 9);
+    expect(at(frame, YOU).speedMps).toBe(0);
+    expect(hold(frame)).toBe('waiting');
+    expect(behindLine(frame)).toBeGreaterThan(NO_DROP_GAPPED_METRES);
+  });
+
+  it('does not take the standing start for a pace: the line is at the plan’s speed with the rider on a wheel within the recovery time', () => {
+    const { frames, plan } = ride();
+    const from = frames.findIndex((frame) => frame.atMs >= (STOP_TO + RECOVERY_SECONDS) * 1_000);
+    expect((frames.length - from) * TICK_SECONDS).toBeGreaterThanOrEqual(60);
+    for (let index = from; index < frames.length; index += 1) {
+      const frame = frames[index] as Frame;
+      expect(eased(frame)).toBe(false);
+      const front = at(frame, frontAt(frames, index));
+      expect(frame.groupSpeedMps).toBe(plan.speedNowAt(front.distanceM));
+      expect(standing(frame)).toBe('with');
+    }
+  });
+
+  it('remembers no pace from the stop: one wait, and the rider held the wheel through the rest', () => {
+    const { frames } = ride();
+    expect(waitsBegun(frames)).toBe(1);
+    expect(frames.every((frame) => frame.tick.state.noDrop.paceShare === null)).toBe(true);
+  });
+});
+
+describe('a rider who stops just before a crest finds the group stopped within the reach (#3406)', () => {
+  const STOP_FROM = 1;
+  const STOP_TO = 120;
+  /** Level, 500 m at 4 %, 500 m at −4 %, level: the top is at 1 500 m. */
+  const CREST = courseOf([
+    [1_000, 0],
+    [500, 4],
+    [500, -4],
+    [1_000, 0],
+  ]);
+  const TOP_M = 1_500;
+  const bots = ['b1', 'b2', 'b3', 'b4', 'b5'];
+  // The line forms up on the climb with the rider last, and they stop at once:
+  // they roll to rest short of the top, and the front of the line is over it.
+  const ride = ridden(() =>
+    rideGroup({
+      course: CREST,
+      targetKmh: TARGET_KMH,
+      line: RIDER_LAST,
+      fromM: 1_459,
+      seconds: STOP_TO + 30,
+      rider: { stop: { fromSeconds: STOP_FROM, toSeconds: STOP_TO } },
+    }),
+  );
+  const restart = (): Frame =>
+    ride().frames.find((frame) => frame.atMs === STOP_TO * 1_000) as Frame;
+
+  it('is the case: the rider at rest short of the top, and bots of the line over it', () => {
+    const frame = restart();
+    expect(at(frame, YOU).speedMps).toBe(0);
+    expect(at(frame, YOU).distanceM).toBeLessThan(TOP_M);
+    expect(bots.some((id) => at(frame, id).distanceM > TOP_M)).toBe(true);
+    expect(hold(frame)).toBe('waiting');
+  });
+
+  it('has every bot stopped within the draft’s reach of the rider when they start again', () => {
+    const frame = restart();
+    for (const id of bots) {
+      expect(at(frame, id).speedMps).toBe(0);
+      expect(Math.abs(at(frame, id).distanceM - at(frame, YOU).distanceM)).toBeLessThanOrEqual(
+        DRAFT_REACH_METRES,
+      );
+    }
+  });
+
+  it('never has the rider beyond the reach of the line while they are stopped, and it does not roll on', () => {
+    const { frames } = ride();
+    const stopped = frames.filter(
+      (frame) => frame.atMs > STOP_FROM * 1_000 && frame.atMs < STOP_TO * 1_000,
+    );
+    expect(longestBeyondReach(stopped)).toBe(0);
+    const atRest = stopped.filter((frame) => at(frame, YOU).speedMps === 0);
+    expect(atRest.length * TICK_SECONDS).toBeGreaterThan(60);
+    const first = atRest[0] as Frame;
+    const last = atRest[atRest.length - 1] as Frame;
+    for (const id of bots) {
+      expect(at(last, id).distanceM - at(first, id).distanceM).toBeLessThan(DRAFT_REACH_METRES);
+    }
+  });
+
+  it('leaves the rider’s physics alone: they roll to rest on their own physics, at the draft handed back', () => {
+    const { frames } = ride();
+    const own = groupRidePhysics(RIDER_MASS_KILOGRAMS);
+    const from = frames.findIndex((frame) => frame.atMs === STOP_FROM * 1_000);
+    const to = frames.findIndex((frame) => frame.atMs === STOP_TO * 1_000);
+    for (let index = from; index < to; index += 1) {
+      const frame = frames[index] as Frame;
+      const was = at(frame, YOU);
+      const rolled = own.advance(
+        was,
+        0,
+        gradeAt(CREST, was.distanceM),
+        TICK_SECONDS,
+        frame.draft[YOU] as number,
+      );
+      expect(at(frames[index + 1] as Frame, YOU)).toEqual(rolled);
+    }
+  });
+});
+
 describe('a gapped rider is given a wheel, and the rest of the line rides on (criterion 4)', () => {
   /** The stated time, seconds: from the rider gapping to the sweep sitting in the wheel band ahead of them. */
   const SWEEP_SECONDS = 25;
