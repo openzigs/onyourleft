@@ -15,9 +15,10 @@ It has the same authority as the root file. Where the text below says "this file
   ⚠️ **0103 is [ADR 0103](../adr/0103-crosswind-and-echelons-no-new-physics-version-now.md)**,
   taken by [#3429](https://github.com/openzigs/onyourleft/issues/3429) on 2026-11-28 for crosswind
   and echelons in the AI group ride (epic [#3296](https://github.com/openzigs/onyourleft/issues/3296)),
-  on [spike 0043](../spikes/0043-crosswind-and-lateral-position-in-the-draft-model.md). **Proposed**:
-  it recommends no new `PHYSICS_VERSION` now and a pull-off side that follows the wind, with eight
-  questions for the owner. It supersedes nothing as proposed, so no ADR gained a pointer. It took
+  on [spike 0043](../spikes/0043-crosswind-and-lateral-position-in-the-draft-model.md). **Accepted**
+  by the owner on 2026-11-28 on its pull request #3463, with its eight questions answered as
+  recommended: no new `PHYSICS_VERSION` now and a pull-off side that follows the wind. It
+  supersedes nothing; ADR 0101 gained a dated `## Amendments` pointer for its D-7. It took
   0103 because **0102 is claimed** by the open pull request
   [#3459](https://github.com/openzigs/onyourleft/pull/3459), which adds an ADR numbered 0102 for
   #3436; the 0101 entry below said 0102 was free, and that was stale. 0098 is still claimed by the

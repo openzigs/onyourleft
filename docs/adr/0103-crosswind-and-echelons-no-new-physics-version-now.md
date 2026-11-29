@@ -1,8 +1,11 @@
 # ADR 0103: Crosswind and echelons — no new physics version now, and the pull-off side follows the wind
 
-- **Status**: **Proposed, 2026-11-28**, for the owner. It stays Proposed until the owner accepts it
-  on its pull request. **Every decision below is proposed** and names the question in *What the
-  owner has not decided* that it rests on. **Nothing is built by this ADR**
+- **Status**: **Accepted, 2026-11-28**, by the owner, on its pull request
+  ([#3463](https://github.com/openzigs/onyourleft/pull/3463#issuecomment-7248504641)): *"ADR 0103 is **accepted** as proposed: no new physics version now, echelons
+  parked (#3430 parked, #3431 narrowed to the pull-off side), the bots' still air (#3458) fixed
+  first, and D-2's reopening conditions. Mark the ADR Accepted."* **Q1 to Q8** in *What the owner
+  has decided* are accepted as recommended; each row's status reads accepted. **Nothing is built by
+  this ADR**
 - **Date**: 2026-11-28
 - **Deciders**: **the owner**, on Q1 to Q8. **The author** drafted the rest from
   [spike 0043](../spikes/0043-crosswind-and-lateral-position-in-the-draft-model.md)
@@ -20,14 +23,15 @@
   ADR numbered 0102 for #3436. 0098 is still claimed by the open pull request
   [#2966](https://github.com/openzigs/onyourleft/pull/2966). Checked again before opening: no other
   open pull request adds an ADR file numbered 0103 or above. The next free number is then **0104**
-- **Supersedes**: **nothing.** If the owner answers Q1 as recommended, no earlier decision is
+- **Supersedes**: **nothing.** The owner answered Q1 as recommended, so no earlier decision is
   reversed: [ADR 0038](0038-drafting-in-the-first-multiplayer-release.md) **D-3.4** and ADR 0101
   **D-3.3** are **kept**, and D-7 below **extends** ADR 0101 **D-3.7** as its Q6 anticipated. If the
   owner answers Q1 *go* instead, D-3 below would **supersede ADR 0038 D-3.4 for solo rides by name**,
   and **supersede ADR 0101 D-3.3** where it says there is no new `physicsVersion` and no lateral
   position in the physics, for Phase 4 on; ADR 0101 D-3.3 stays true for Phases 1 to 3, which is
-  what it was written for. **No earlier ADR's body is edited, and none gains an `## Amendments` entry
-  in this pull request** (D-11)
+  what it was written for. **No earlier ADR's body is edited.** The accepting commit appended one
+  dated `## Amendments` pointer to ADR 0101 for D-7, and none to ADR 0038, because Q1 is not *go*
+  (D-11)
 - **Relates to**: [ADR 0007](0007-patent-posture.md) D1 and D7,
   [ADR 0009](0009-clean-room-posture.md), [ADR 0013](0013-adr-amendments.md),
   [ADR 0028](0028-racing-fairness.md) D-2 rule 5, ADR 0038 D-1, D-2 and D-3,
@@ -37,7 +41,7 @@
   D-0 (ruling 3), D-3, D-6, D-7 and Q6, Q18, and
   [spike 0030](../spikes/0030-lap-race-expression-line-and-patent-read.md) §6
 
-> ## ⚠️ What this ADR proposes, in one paragraph
+> ## ⚠️ What this ADR decides, in one paragraph (accepted 2026-11-28)
 >
 > **No new `PHYSICS_VERSION` now.** The draft model stays ADR 0038 D-3's, on odometer distances
 > only, for every ride. The spike found a first-hand source for the shelter's width in still air
@@ -85,10 +89,11 @@ down.
 
 ## Decision
 
-### D-0 — What is decided and what is proposed
+### D-0 — What is decided
 
-**Nothing here is decided until the owner accepts it.** Each decision is *proposed* and names its
-question. ADR 0101's four rulings of 2026-11-26 (its D-0) are not reopened by any of it, and
+**The owner accepted every decision below on 2026-11-28** ([#3463](https://github.com/openzigs/onyourleft/pull/3463#issuecomment-7248504641)), each with its question's
+recommended answer. The words *proposed* and *recommended* below record what was put to the owner;
+D-3, D-5 and D-6 stay the model a *go* would build, inert while D-1 holds. ADR 0101's four rulings of 2026-11-26 (its D-0) are not reopened by any of it, and
 **ruling 3 holds under every answer: in a no-drop ride the group does not leave the rider.**
 
 ### D-1 — No new physics version now (Q1)
@@ -278,8 +283,8 @@ acceptance.
 
 ### D-11 — Its relation to earlier ADRs
 
-**No earlier ADR's body is edited, and none gains an `## Amendments` entry in this pull request.**
-Each statement this ADR comes near:
+**No earlier ADR's body is edited.** Each statement this ADR comes near, with the owner's answer to
+Q1 (no *go*, 2026-11-28) in the *Under D-1* column:
 
 | Statement | Under D-1 (recommended) | Under a *go* |
 |---|---|---|
@@ -289,9 +294,8 @@ Each statement this ADR comes near:
 | ADR 0101 Q18, echelons *"behind their own ADR and a new `physicsVersion`"* | Answered: this is the ADR, and it says not now | Answered: D-3 |
 | ADR 0038 D-1, a draft is a multiplier on `C_D·A` and nothing else | **Kept** | **Kept**: D-3's `k` is still that multiplier |
 
-**When the owner accepts this ADR**, the accepting commit appends a dated pointer to ADR 0101's
-`## Amendments` for D-7, and, if the answer to Q1 is *go*, to ADR 0038's for D-3.4. That is the
-accepting commit's job, not this one's.
+**The accepting commit (2026-11-28) appended a dated pointer to ADR 0101's `## Amendments` for
+D-7.** The answer to Q1 is not *go*, so ADR 0038 gained none for D-3.4; a later *go* (D-2) adds it.
 
 ---
 
@@ -332,20 +336,21 @@ A yaw-dependent drag area for any rider, a side force, gusts or a weather source
 
 ---
 
-## What the owner has not decided
+## What the owner has decided
 
-Each row is a question for the owner, with the author's recommendation. **None is decided.**
+Each row was a question for the owner, with the author's recommendation. **The owner accepted every
+recommended answer on 2026-11-28** ([#3463](https://github.com/openzigs/onyourleft/pull/3463#issuecomment-7248504641)).
 
 | # | Question | Recommended answer | Decision | Status |
 |---|---|---|---|---|
-| **Q1** | Is echelon riding worth a new physics version now? | **No.** Record the no; park #3430 with D-2's three reasons to reopen. The spike found a first-hand source for the shelter's width in still air and none good enough for a crosswind, and a group ride of 4 to 8 riders would feel the model only above about 45° of yaw | D-1, D-2 | Open |
-| **Q2** | Should the pull-off side follow the wind now, without the model, and #3431 be narrowed to it? | **Yes**: to windward at a crosswind of at least 1 m/s, the fixed side otherwise, held for a whole turn; the echelon formation and its cues wait with #3430 | D-7, D-1.4 | Open |
-| **Q3** | Rooms on version 2's answer until Phase 5? And if a 3 is ever built, may a room stored at 2 open on a 3 build? | **Yes and yes**: rooms only, the room protocol unchanged; `planFor` admits 2 and 3 as one answer for a room, held by D-3.4's reduction against the stored vectors | D-4, D-3.7 | Open |
-| **Q4** | If built, lateral position as lanes, a steered offset, or a derived slot? | **A derived slot**: no new input, no continuous steer, nothing new on the wire | D-5 | Open |
-| **Q5** | If built, road width and who gets no shelter? | **5.8 m**, the three drawn lanes and the road's edge, a drawing constant. The riders who do not fit ride guttered at the leeward edge with the table's shelter, and the group still does not leave them | D-6 | Open |
-| **Q6** | The lap race too? | **The model once, in `packages/physics`**; the lap race's adoption a separate issue under #2598 | D-9 | Open |
-| **Q7** | Should the group ride's bots ride the ride's air, headwind included, before Phase 4 goes on? | **Yes, first**: if a group ride offers a wind today, the bots and the rider ride different air, whatever Q1's answer | D-1.5 | Open |
-| **Q8** | If D-3 is ever built, does ADR 0101 D-7 item 1's patent-risk acceptance cover a lateral or crosswind term in the group ride's draft? | **The owner's call**, asked when D-3 is reopened rather than now, with D-10's claim read done first | D-10 | Open |
+| **Q1** | Is echelon riding worth a new physics version now? | **No.** Record the no; park #3430 with D-2's three reasons to reopen. The spike found a first-hand source for the shelter's width in still air and none good enough for a crosswind, and a group ride of 4 to 8 riders would feel the model only above about 45° of yaw | D-1, D-2 | Accepted by the owner, 2026-11-28 |
+| **Q2** | Should the pull-off side follow the wind now, without the model, and #3431 be narrowed to it? | **Yes**: to windward at a crosswind of at least 1 m/s, the fixed side otherwise, held for a whole turn; the echelon formation and its cues wait with #3430 | D-7, D-1.4 | Accepted by the owner, 2026-11-28 |
+| **Q3** | Rooms on version 2's answer until Phase 5? And if a 3 is ever built, may a room stored at 2 open on a 3 build? | **Yes and yes**: rooms only, the room protocol unchanged; `planFor` admits 2 and 3 as one answer for a room, held by D-3.4's reduction against the stored vectors | D-4, D-3.7 | Accepted by the owner, 2026-11-28 |
+| **Q4** | If built, lateral position as lanes, a steered offset, or a derived slot? | **A derived slot**: no new input, no continuous steer, nothing new on the wire | D-5 | Accepted by the owner, 2026-11-28 |
+| **Q5** | If built, road width and who gets no shelter? | **5.8 m**, the three drawn lanes and the road's edge, a drawing constant. The riders who do not fit ride guttered at the leeward edge with the table's shelter, and the group still does not leave them | D-6 | Accepted by the owner, 2026-11-28 |
+| **Q6** | The lap race too? | **The model once, in `packages/physics`**; the lap race's adoption a separate issue under #2598 | D-9 | Accepted by the owner, 2026-11-28 |
+| **Q7** | Should the group ride's bots ride the ride's air, headwind included, before Phase 4 goes on? | **Yes, first**: if a group ride offers a wind today, the bots and the rider ride different air, whatever Q1's answer | D-1.5 | Accepted by the owner, 2026-11-28 |
+| **Q8** | If D-3 is ever built, does ADR 0101 D-7 item 1's patent-risk acceptance cover a lateral or crosswind term in the group ride's draft? | **The owner's call**, asked when D-3 is reopened rather than now, with D-10's claim read done first | D-10 | Accepted by the owner, 2026-11-28 |
 
 ---
 
