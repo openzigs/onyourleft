@@ -114,7 +114,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
     'effort-200': on(3498, 'flat'),
   },
   'turns-in-order': {
-    screen: on(3498, 'hilly'),
     'effort-150': on(3498, 'flat'),
     'effort-180': on(3498, 'flat'),
   },
@@ -127,12 +126,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
     screen: on(3498, 'hilly', 'rolling'),
     'effort-180': on(3498, 'flat'),
     'effort-200': on(3498, 'flat'),
-  },
-  'place-agrees': {
-    steady: on(3501, 'flat', 'hilly', 'rolling'),
-    'never-presses': on(3501, 'flat', 'hilly', 'rolling'),
-    screen: on(3501, 'flat', 'hilly', 'rolling'),
-    'effort-180': on(3501, 'flat'),
   },
   'change-bounded': { 'presses-holds': on(3500, 'flat', 'rolling') },
 };

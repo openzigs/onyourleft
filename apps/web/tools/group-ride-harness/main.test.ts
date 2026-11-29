@@ -104,19 +104,25 @@ describe('the group-ride harness', () => {
   });
 
   it('prints a ride written red as awaiting its issue, and does not exit 1 for it (#3502)', async () => {
-    // The steady rider's ride with In line reading one place off the screen all the way.
-    const off = (asked: RideAsked): RideRecord => {
+    // The 180 W rider's ride with a window off the front: never-ahead is written red for it on the flat course.
+    const ahead = (asked: RideAsked): RideRecord => {
       const ridden = shortRide(asked);
       return {
         ...ridden,
-        windows: ridden.windows.map((each) => ({ ...each, drawnPlace: each.shownPlace + 1 })),
+        windows: ridden.windows.map((each, at) =>
+          at === 5 ? { ...each, role: 'off-the-front' } : each,
+        ),
       };
     };
-    const { code, lines } = await run(['--rider', 'steady', '--course', 'flat'], off);
-    expect(WRITTEN_RED['place-agrees']?.steady?.flat).toBe(3501);
-    expect(code).toBe(0);
-    expect(lines.find((line) => line.includes(' steady flat place-agrees:'))).toMatch(
-      /^AWAITS #3501 steady flat place-agrees: 0 \(least 1\) -- #3501/u,
+    const { code, lines } = await run(['--rider', 'effort-180', '--course', 'flat'], ahead);
+    expect(WRITTEN_RED['never-ahead']?.['effort-180']?.flat).toBe(3498);
+    // The same exit code and the same count below the gates as the ride without the window off the front.
+    const plain = await run(['--rider', 'effort-180', '--course', 'flat']);
+    expect(code).toBe(plain.code);
+    const summary = (each: readonly string[]) => each.find((line) => /gated marks/u.test(line));
+    expect(summary(lines)).toBe(summary(plain.lines));
+    expect(lines.find((line) => line.includes(' effort-180 flat never-ahead:'))).toMatch(
+      /^AWAITS #3498 effort-180 flat never-ahead: \d+ \(most 0\) -- #3498/u,
     );
     expect(lines.some((line) => /^awaiting a fix: \d+ marks written red$/u.test(line))).toBe(true);
   });

@@ -692,10 +692,11 @@ describe("the rider's cue and the role strip — #3305", () => {
     expect(
       left.every((seconds, index) => index === 0 || seconds <= (left[index - 1] as number)),
     ).toBe(true);
-    // On the front there is no wheel ahead, and the place is the first of four.
-    expect(front.every(({ strip }) => strip.gapMetres === undefined && strip.place === 1)).toBe(
-      true,
-    );
+    // On the front there is no wheel ahead, and the place is what is drawn
+    // (#3501): first of four once the bot that pulled off is drawn behind.
+    expect(front.every(({ strip }) => strip.gapMetres === undefined)).toBe(true);
+    expect(front.every(({ session, strip }) => strip.place === screenPlace(session))).toBe(true);
+    expect(front.some(({ strip }) => strip.place === 1)).toBe(true);
   });
 
   it('the strip reads the place in the line, the gap to the wheel ahead and both speeds', () => {
@@ -709,15 +710,19 @@ describe("the rider's cue and the role strip — #3305", () => {
     for (const { session, strip } of held) {
       const { order } = session.state.rotation;
       const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
-      expect(strip.groupSpeed).toBe(session.groupSpeedMps);
+      // #3501: the speed the line rides, its front's; and the place the screen shows.
+      const front = order[0] as string;
+      expect(strip.groupSpeed).toBe(
+        front === GROUP_RIDE_RIDER_ID
+          ? session.rider.speedMps
+          : session.state.bots[front]?.speedMps,
+      );
+      expect(strip.place).toBe(screenPlace(session));
       if (seat > 0) {
-        expect(strip.place).toBe(seat + 1);
         const wheel = session.state.bots[order[seat - 1] as string]?.distanceM ?? Number.NaN;
         expect(strip.gapMetres).toBeCloseTo(wheel - session.rider.distanceM, 9);
         expect(strip.gapMetres).toBeGreaterThan(0);
       }
-      // Aside, drifting back or latching on: bound for the back, and the last wheel is theirs.
-      if (seat < 0) expect(strip.place).toBe(4);
     }
     // The rider moved up the line as the bots took their turns.
     expect(new Set(held.map(({ strip }) => strip.place))).toStrictEqual(new Set([4, 3, 2, 1]));
@@ -730,6 +735,15 @@ describe("the rider's cue and the role strip — #3305", () => {
     }
   });
 });
+
+/**
+ * The rider's place as the frame draws it (#3501): one more than the bots
+ * `groupRideDrawing` puts ahead of them along the road at the newest tick.
+ */
+function screenPlace(session: GroupRideSession): number {
+  const { raceBots } = groupRideDrawing(session, session.rider.distanceM, 0);
+  return 1 + raceBots.filter((bot) => bot.distanceMetres > session.rider.distanceM).length;
+}
 
 /**
  * A scripted rider who holds the wheel (#3307): placed, frame by frame, a

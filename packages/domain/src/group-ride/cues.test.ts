@@ -30,6 +30,7 @@ import {
   stepCues,
   type Cue,
   type CueCoaching,
+  type CueEventKind,
   type CueCorrectionKind,
   type CueKind,
   type CueLevel,
@@ -410,6 +411,41 @@ function scenario(
       throw new Error('a kind with no scenario');
   }
 }
+
+describe('#3501: a queued event whose moment has passed is dropped, not said late', () => {
+  /** The clean ride's cues to `at`, then a window with `pending` queued and the role there. */
+  const queuedAt = (role: RiderRole, pending: CueEventKind) => {
+    const windows = ride({ rider: CLEAN, seconds: 300 });
+    const at = windows.findIndex((window, index) => index > 5 && window.step.roles['you'] === role);
+    const before = cuesOver(windows.slice(0, at)).state;
+    const window = windows[at] as LineWindow;
+    return stepCues(
+      { ...before, pending: [{ kind: pending, atMs: window.atMs - ROTATION_WINDOW_MS }] },
+      { rotation: window.step, line: window.view, powerWatts: 200, thresholdWatts: null },
+    );
+  };
+
+  it('next-up queued, and the rider already on the front: dropped, and nothing said of it', () => {
+    const step = queuedAt('on-front', 'next-up');
+    expect(step.cue?.kind).not.toBe('next-up');
+    expect(step.state.pending.map((each) => each.kind)).not.toContain('next-up');
+  });
+
+  it('ease queued, and the rider already back on a wheel: dropped', () => {
+    const step = queuedAt('in-line', 'ease');
+    expect(step.cue?.kind).not.toBe('ease');
+    expect(step.state.pending.map((each) => each.kind)).not.toContain('ease');
+  });
+
+  it('one still true is said a window late, as before', () => {
+    expect(queuedAt('on-front', 'your-pull').cue?.kind).toBe('your-pull');
+    expect(queuedAt('in-line', 'climb').cue?.kind).toBe('climb');
+  });
+
+  it('last-wheel queued, and the rider latching on behind it: still said', () => {
+    expect(queuedAt('latching', 'last-wheel').cue?.kind).toBe('last-wheel');
+  });
+});
 
 describe('with no power reading, no cue at all', () => {
   it.each(CUE_KINDS)('%s: said with power, silent without it', (kind) => {
