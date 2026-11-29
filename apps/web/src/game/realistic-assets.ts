@@ -915,6 +915,16 @@ export const REALISTIC_DELIVERY_CAR_ATLAS = 'cars_atlas_256.ktx2';
 export const REALISTIC_DELIVERY_CAR_BODIES = ['saloon', 'hatchback', 'wagon'] as const;
 
 /**
+ * The cows, the sheep and the bale in the mapped fields — #3286, since the
+ * owner's ruling of 2026-11-28 on #3384 the cow and the sheep of Quaternius's
+ * CC0 Farm Animal Pack (ADR 0099 D-1) and a bale the pipeline makes:
+ * `field-life-shapes.ts` §`FIELD_LIFE_NODES` names its nodes, each one
+ * primitive of positions, normals and a colour a corner, and no material.
+ * `three-renderer.ts` §`FieldLifeBelt` bakes a frame's pieces into one mesh.
+ */
+export const REALISTIC_FIELD_LIFE = 'field_life.glb';
+
+/**
  * The people on the pavements — the owner's request of 2026-11-18 ("can we
  * use a real model for the pedestrian"): MakeHuman's CC0 base mesh in three
  * builds, each dressed in MakeHuman's own CC0 clothes, shoes and hair by
@@ -993,6 +1003,7 @@ export function realisticFiles(): readonly string[] {
     REALISTIC_DELIVERY_CAR_ATLAS,
     REALISTIC_PEOPLE.model,
     REALISTIC_PEOPLE.atlas,
+    REALISTIC_FIELD_LIFE,
   ];
 }
 
