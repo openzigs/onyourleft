@@ -7,6 +7,9 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { CUE_LEVELS } from '@onyourleft/domain';
+
+import { speedFrom } from '../../units/format';
 import { northRoute, steadyClimb } from '../route-fixtures-testing';
 
 import {
@@ -15,9 +18,11 @@ import {
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
   GROUP_RIDE_STORAGE_KEY,
+  GROUP_RIDE_SUGGEST_SHARE,
   GROUP_RIDE_UNAVAILABLE_TEXT,
   groupRideAsked,
   groupRidePlan,
+  groupRideSuggested,
   groupRideUnavailable,
   groupSpeedText,
   groupSpeedTyped,
@@ -47,7 +52,13 @@ describe('the setup kept on the device', () => {
         text,
       ).toStrictEqual(DEFAULT_GROUP_RIDE);
     }
-    expect(DEFAULT_GROUP_RIDE).toStrictEqual({ on: false, targetSpeed: 30 / 3.6, bots: 5 });
+    expect(DEFAULT_GROUP_RIDE).toStrictEqual({
+      on: false,
+      targetSpeed: 30 / 3.6,
+      bots: 5,
+      level: 'learn',
+      fade: true,
+    });
     const throwing = {
       getItem: () => {
         throw new Error('blocked');
@@ -63,7 +74,7 @@ describe('the setup kept on the device', () => {
 
   it('reads back what was written, through the one key', () => {
     const storage = memoryStorage();
-    const kept = { on: true, targetSpeed: 9.5, bots: 7 };
+    const kept = { on: true, targetSpeed: 9.5, bots: 7, level: 'quiet', fade: false } as const;
     expect(writeGroupRideKept(storage, kept)).toBe(true);
     expect(readGroupRideKept(storage)).toStrictEqual(kept);
     expect(storage.getItem(GROUP_RIDE_STORAGE_KEY)).not.toBeNull();
@@ -76,15 +87,70 @@ describe('the setup kept on the device', () => {
       on: true,
       targetSpeed: 9,
       bots: GROUP_RIDE_DEFAULT_BOTS,
+      level: 'learn',
+      fade: true,
     });
     expect(read({ on: 'yes', targetSpeed: -3, bots: 4 })).toStrictEqual({
       on: false,
       targetSpeed: DEFAULT_GROUP_RIDE.targetSpeed,
       bots: 4,
+      level: 'learn',
+      fade: true,
     });
     expect(read({ targetSpeed: 'fast', bots: 3.5 })).toStrictEqual(DEFAULT_GROUP_RIDE);
     expect(read({ on: true, bots: GROUP_RIDE_LEAST_BOTS - 1 }).bots).toBe(GROUP_RIDE_DEFAULT_BOTS);
     expect(read({ on: true, bots: GROUP_RIDE_MOST_BOTS }).bots).toBe(GROUP_RIDE_MOST_BOTS);
+  });
+
+  it('keeps the coaching level and the fade switch through a reload, each level of the list — #3422', () => {
+    for (const level of CUE_LEVELS) {
+      for (const fade of [true, false]) {
+        const storage = memoryStorage();
+        const kept = { on: true, targetSpeed: 8, bots: 4, level, fade };
+        expect(writeGroupRideKept(storage, kept)).toBe(true);
+        // A reload: a fresh read of the same storage.
+        const read = readGroupRideKept(storage);
+        expect(read.level, `${level} ${String(fade)}`).toBe(level);
+        expect(read.fade, `${level} ${String(fade)}`).toBe(fade);
+        expect(read).toStrictEqual(kept);
+      }
+    }
+  });
+
+  it('reads an unknown level as learn, and a fade that is not a yes or a no as on — #3422', () => {
+    const read = (value: unknown) =>
+      readGroupRideKept(memoryStorage({ [GROUP_RIDE_STORAGE_KEY]: JSON.stringify(value) }));
+    for (const level of ['loud', 'Learn', 2, null, ['quiet']]) {
+      const kept = read({ on: true, targetSpeed: 9, bots: 4, level, fade: false });
+      expect(kept.level, JSON.stringify(level)).toBe('learn');
+      // The rest beside it is kept.
+      expect(kept.fade).toBe(false);
+      expect(kept.bots).toBe(4);
+    }
+    for (const fade of ['no', 0, null]) {
+      expect(read({ level: 'remind', fade }).fade, JSON.stringify(fade)).toBe(true);
+      expect(read({ level: 'remind', fade }).level).toBe('remind');
+    }
+    // A setup kept before levels existed: learn, fading.
+    expect(read({ on: true, targetSpeed: 9, bots: 4 })).toStrictEqual({
+      on: true,
+      targetSpeed: 9,
+      bots: 4,
+      level: 'learn',
+      fade: true,
+    });
+  });
+});
+
+describe('the coaching carried into the ride — #3422', () => {
+  it('is in the choice the chooser rides, as chosen; absent where none was named', () => {
+    const asked = groupRideAsked(true, '30', 5, 'metric', FLAT, { level: 'quiet', fade: false });
+    expect(asked.ride?.level).toBe('quiet');
+    expect(asked.ride?.fade).toBe(false);
+    const plain = groupRideAsked(true, '30', 5, 'metric', FLAT);
+    expect(plain.ride).toBeDefined();
+    expect(plain.ride).not.toHaveProperty('level');
+    expect(plain.ride).not.toHaveProperty('fade');
   });
 });
 
@@ -205,5 +271,54 @@ describe('the group asked for', () => {
       const plan = groupRidePlan({ targetSpeed: Number(text) / 3.6, bots: 5 }, climb);
       expect(asked.ride === undefined, text).toBe('error' in plan);
     }
+  });
+});
+
+describe('the speed suggested from the rider’s own solo pace — #3423', () => {
+  it('is the share of the pace, rounded down to a whole km/h', () => {
+    expect(GROUP_RIDE_SUGGEST_SHARE).toBe(0.9);
+    // 0.9 × 29.9 = 26.91: 26, never 27.
+    expect(groupRideSuggested(speedFrom(29.9, 'metric'), 'metric', FLAT)).toBe(26);
+    expect(groupRideSuggested(speedFrom(30, 'metric'), 'metric', FLAT)).toBe(27);
+  });
+
+  it('in imperial units, a pace of 17.9 mph suggests 16 mph, through units/format.ts', () => {
+    // 0.9 × 17.9 = 16.11 mph, rounded down. In km/h the same pace is 28.8, so 25.
+    const pace = speedFrom(17.9, 'imperial');
+    expect(groupRideSuggested(pace, 'imperial', FLAT)).toBe(16);
+    expect(groupRideSuggested(pace, 'metric', FLAT)).toBe(25);
+  });
+
+  it('suggests nothing with no pace, no route, or a pace under one unit', () => {
+    expect(groupRideSuggested(undefined, 'metric', FLAT)).toBeUndefined();
+    expect(groupRideSuggested(speedFrom(30, 'metric'), 'metric', undefined)).toBeUndefined();
+    expect(groupRideSuggested(speedFrom(1, 'metric'), 'metric', FLAT)).toBeUndefined();
+  });
+
+  it('above what the group can average on the route, is the most it can, and that is ridden', () => {
+    const climb = steadyClimb();
+    const pace = speedFrom(40, 'metric');
+    // The 36 km/h the pace alone would suggest is refused on this climb.
+    expect(groupRideAsked(true, '36', 5, 'metric', climb).ride).toBeUndefined();
+    const suggested = groupRideSuggested(pace, 'metric', climb);
+    expect(suggested).toBeDefined();
+    expect(suggested).toBeLessThan(36);
+    // Typed in, the group takes it; one more is refused, so it is the most.
+    expect(groupRideAsked(true, String(suggested), 5, 'metric', climb).ride).toBeDefined();
+    expect(
+      groupRideAsked(true, String((suggested ?? 0) + 1), 5, 'metric', climb).ride,
+    ).toBeUndefined();
+  });
+
+  it('under what the group can average on the route, is the least it can, and that is ridden', () => {
+    // Downhill all the way, the gentlest group still rolls faster than a crawl.
+    const descent = northRoute(3_000, (along) => -along * 0.06);
+    expect(groupRideAsked(true, '4', 5, 'metric', descent).ride).toBeUndefined();
+    const suggested = groupRideSuggested(speedFrom(5, 'metric'), 'metric', descent);
+    expect(suggested).toBeGreaterThan(4);
+    expect(groupRideAsked(true, String(suggested), 5, 'metric', descent).ride).toBeDefined();
+    expect(
+      groupRideAsked(true, String((suggested ?? 0) - 1), 5, 'metric', descent).ride,
+    ).toBeUndefined();
   });
 });

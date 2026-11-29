@@ -77,6 +77,7 @@ import type { PacerDoing } from './pacer-doing';
 import { DEFAULT_WIND_FROM_BEARING, windChoice } from './wind-choice';
 import {
   ARRIVING_REALISTIC_QUALITY,
+  capRenderScale,
   INITIAL_QUALITY,
   keepsShadowMap,
   nextWorldQuality,
@@ -85,6 +86,7 @@ import {
   realisticWorldArrived,
   readShadowMapChoice,
   rungFor,
+  startingRenderScaleCap,
   worldRung,
   type QualityLevel,
   type QualitySettings,
@@ -305,6 +307,7 @@ import {
 } from './hud/announce-preference';
 import { hudReadings } from './hud/fields';
 import { useUnits } from '../units/context';
+import { platformCapacitor, shellKind } from '../support/capacitor';
 import {
   gameDeliveryFromHash,
   gamePlayFromHash,
@@ -389,6 +392,7 @@ import { DEFAULT_LAP_RACE_CHOICE, type LapRaceChoice } from './lap-race/choice';
 import {
   GROUP_RIDE_UNAVAILABLE_TEXT,
   groupRideAsked,
+  groupRideSuggested,
   groupRideUnavailable,
   groupSpeedText,
   groupSpeedTyped,
@@ -397,6 +401,7 @@ import {
   type GroupRideChoice,
   type GroupRideUnavailable,
 } from './group-ride/choice';
+import type { GroupRideSuggestPort } from './group-ride/suggest-port';
 import {
   groupRideDrawing,
   groupRideFact,
@@ -466,6 +471,7 @@ import {
   pacerGap,
   type BeatsPerMinute,
   type BotPacerPlan,
+  type CueLevel,
   type GhostTrack,
   type Kilograms,
   type RouteProfile,
@@ -591,6 +597,15 @@ export interface GamePort {
    * threshold the rider set, never a default. Read once as the game opens.
    */
   ownThresholdHeartRate?(): Promise<BeatsPerMinute | undefined>;
+  /**
+   * The rider's OWN recent solo pace, for the group ride's suggested speed —
+   * #3423 (`group-ride/suggest-port.ts`): the local athlete's rides on this
+   * device and only theirs. Read once as the game opens; nothing is sent and
+   * nothing is kept. Absent, nothing is suggested. ⚠️ An optional member, so
+   * a `main.tsx` that stopped supplying it is held by `check:wiring`'s
+   * `WIRE001` on `suggest-port.ts`, which only `main.tsx` imports.
+   */
+  groupRideSuggest?: GroupRideSuggestPort;
   /**
    * ONE other rider's consented attempt on a route, as a ghost — #331, ADR
    * 0039. Fetched from the instance by the route's digest
@@ -1135,6 +1150,30 @@ function useOwnThresholdHeartRate(port: GamePort | undefined): BeatsPerMinute | 
 }
 
 /**
+ * The rider's own solo pace, read once as the game opens — #3423, for the
+ * group ride's suggested speed. `undefined` while it is read, when too few
+ * rides count, and when the store cannot be read: each suggests nothing.
+ */
+function useGroupRideSoloPace(port: GamePort | undefined): number | undefined {
+  const [pace, setPace] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    void port?.groupRideSuggest
+      ?.soloPace()
+      .then((found) => {
+        if (live) setPace(found);
+      })
+      .catch(() => {
+        // A store that cannot be read suggests nothing: the default stays.
+      });
+    return () => {
+      live = false;
+    };
+  }, [port]);
+  return pace;
+}
+
+/**
  * The rider's own threshold power, read once as the game opens — #2077.
  * `undefined` while it is read and when none is set: the zone indicator's
  * answer to both is not to be drawn. @see GamePort.ownThresholdPower
@@ -1286,9 +1325,20 @@ function beginWaitingRound(waiting: { current: (() => void) | undefined }): void
  * where the rider shadow map lives. ONE function for the view's first rung,
  * every rung change and the swap once the realistic world has loaded, so the
  * three cannot disagree about which world a ride is in.
+ *
+ * #3358: and with the device's render-scale ceiling applied on every one of
+ * them, so a measurement at 0.83 is 0.83 from the first frame to the last.
+ * `quality.ts` §`RENDER_SCALE_STORAGE_KEY`.
  */
-function rungOf(world: WorldQualityState, shadowMap: boolean): QualitySettings {
-  return world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap);
+function rungOf(
+  world: WorldQualityState,
+  shadowMap: boolean,
+  renderScaleCap: number | undefined,
+): QualitySettings {
+  return capRenderScale(
+    world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap),
+    renderScaleCap,
+  );
 }
 
 /**
@@ -1737,6 +1787,9 @@ function GameScreen({
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
+      // #3422: the coaching last chosen; learn, fading, on a device that kept none.
+      level: kept.level,
+      fade: kept.fade,
     };
   });
   const groupSetupRef = useRef(groupSetup);
@@ -1745,7 +1798,13 @@ function GameScreen({
   unitsOfGroupRef.current = units;
   /** Change the setup and keep it on the device: a speed that does not read keeps the last that did. */
   const changeGroup = useCallback(
-    (change: { readonly on?: boolean; readonly speed?: string; readonly bots?: number }) => {
+    (change: {
+      readonly on?: boolean;
+      readonly speed?: string;
+      readonly bots?: number;
+      readonly level?: CueLevel;
+      readonly fade?: boolean;
+    }) => {
       const before = groupSetupRef.current;
       const speed = change.speed ?? before.speed;
       const next = {
@@ -1753,8 +1812,16 @@ function GameScreen({
         speed,
         bots: change.bots ?? before.bots,
         targetSpeed: groupSpeedTyped(speed, unitsOfGroupRef.current) ?? before.targetSpeed,
+        level: change.level ?? before.level,
+        fade: change.fade ?? before.fade,
       };
-      if (next.on === before.on && next.speed === before.speed && next.bots === before.bots) {
+      if (
+        next.on === before.on &&
+        next.speed === before.speed &&
+        next.bots === before.bots &&
+        next.level === before.level &&
+        next.fade === before.fade
+      ) {
         return;
       }
       groupSetupRef.current = next;
@@ -1828,6 +1895,19 @@ function GameScreen({
   const chooseGroupBots = useCallback(
     (bots: number) => {
       changeGroup({ bots });
+    },
+    [changeGroup],
+  );
+  // #3422: the coaching level, and whether learn fades.
+  const chooseGroupLevel = useCallback(
+    (level: CueLevel) => {
+      changeGroup({ level });
+    },
+    [changeGroup],
+  );
+  const chooseGroupFade = useCallback(
+    (fade: boolean) => {
+      changeGroup({ fade });
     },
     [changeGroup],
   );
@@ -2196,6 +2276,14 @@ function GameScreen({
    * step down clears it for the rest of the ride. @see rungFor
    */
   const shadowMapRef = useRef(false);
+  /**
+   * The render-scale ceiling this ride draws under, read at the start of each
+   * ride like {@link shadowMapRef}: what THIS device stored for a measurement
+   * (#3358), or 0.67 on an iPhone or iPad (#3401). `undefined`, which is every
+   * Android device and browser that stored nothing, is no ceiling.
+   * @see quality.ts startingRenderScaleCap
+   */
+  const renderScaleCapRef = useRef<number | undefined>(undefined);
   const gradientFaultRef = useRef<string | undefined>(undefined);
   /**
    * The running workout's eased sentence last seen, so one is said once — #585.
@@ -2280,6 +2368,7 @@ function GameScreen({
   const rideTotals = useRideTotals(props.trainer);
   /** @see useOwnThresholdPower */
   const thresholdPower = useOwnThresholdPower(props.port);
+  const groupSoloPace = useGroupRideSoloPace(props.port);
   /** @see useOwnThresholdHeartRate */
   const thresholdHeartRate = useOwnThresholdHeartRate(props.port);
   /** Both thresholds, for the AI pacer's ask in the frame loop (#2760). */
@@ -3082,8 +3171,26 @@ function GameScreen({
   // there. The plan is solved here, once per choice, and never in a press.
   const groupCourse = corridorRoute?.profile;
   const groupAsked = useMemo(
-    () => groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse),
-    [groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse],
+    () =>
+      groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse, {
+        level: groupSetup.level,
+        fade: groupSetup.fade,
+      }),
+    [
+      groupSetup.on,
+      groupSetup.speed,
+      groupSetup.bots,
+      groupSetup.level,
+      groupSetup.fade,
+      units,
+      groupCourse,
+    ],
+  );
+  // #3423: a speed to suggest from the rider's own solo pace, held to what the
+  // group can make on the route chosen. Shown, never put in the box by itself.
+  const groupSuggested = useMemo(
+    () => groupRideSuggested(groupSoloPace, units, groupCourse),
+    [groupSoloPace, units, groupCourse],
   );
   useEffect(() => {
     corridorStateRef.current = undefined;
@@ -3414,6 +3521,11 @@ function GameScreen({
       setModeEnded(undefined);
       setRideStopped(undefined);
       shadowMapRef.current = !realistic && readShadowMapChoice(deviceStorage());
+      // #3401: and an iPhone or iPad starts at 0.67 unless it stored its own.
+      renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), {
+        shell: shellKind(platformCapacitor()),
+        devicePixelRatio: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1,
+      });
       slopesRef.current = slopesOf(profile);
       slopeAnnouncedRef.current = undefined;
       // ⚠️ **Read at the start of the ride and held for its length**, which is
@@ -3479,6 +3591,8 @@ function GameScreen({
           ? undefined
           : createJunctionChoice(openRoad.route, () => simulation.state.elapsed);
       junctionSaidRef.current = NO_JUNCTION_ANNOUNCED;
+      // #3422: the last ride's offered cue is not this ride's; the strip reads it.
+      groupCueOfferedRef.current = undefined;
       // #2712, ADR 0072: the AI pacer, on a solo ride with a pacer whose
       // rider switched it on and consented — never in a room, a race or a
       // simulated ride. Every ask is logged with the recording under the ride.
@@ -3739,6 +3853,10 @@ function GameScreen({
       // #3245: and the names of the streets a saved route is on, placed ONCE,
       // here, from the same corridor. None where the world is not drawn from
       // it, and none on a built-in circuit or level, whose line is ours.
+      // ⚠️ `onLevel` names none today without this guard: a level's corridor
+      // is its own file's (`levels.ts` §`levelCorridor`), with no street at
+      // all. It is kept so ADR 0100 D-2.6's "a built-in level has no labels"
+      // does not rest on what a level file happens to hold.
       const routeLabels =
         worldCorridorRef.current === undefined || onCircuit || onLevel
           ? []
@@ -4134,7 +4252,10 @@ function GameScreen({
             return;
           }
           if (viewRef.current === undefined) {
-            const view = renderer.create(canvas, rungOf(qualityRef.current, shadowMapRef.current));
+            const view = renderer.create(
+              canvas,
+              rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+            );
             viewRef.current = view;
             // #623: dressed before its first frame. @see kitColourRef
             view.setRiderKit(kitColourRef.current);
@@ -4158,7 +4279,9 @@ function GameScreen({
                 if (outcome.loaded) {
                   // #2289: the next frames upload the world; they are not counted.
                   qualityRef.current = realisticWorldArrived(qualityRef.current);
-                  view.setQuality(rungOf(qualityRef.current, shadowMapRef.current));
+                  view.setQuality(
+                    rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+                  );
                   // #2663: and the view is PREPARED again before it draws the
                   // world it now holds, as it was for the ride's first frame
                   // (#547). Drawn at once, its programs linked and its
@@ -4863,7 +4986,12 @@ function GameScreen({
       const groupCueNow =
         groupCued === undefined
           ? undefined
-          : groupRideCueShowing(groupCued.cue, groupCued.state.atMs / 1_000);
+          : groupRideCueShowing(
+              groupCued.cue,
+              groupCued.state.atMs / 1_000,
+              // #3422: Quiet draws no cue line; the strip carries it.
+              groupCued.cues.level,
+            );
       if (groupCueNow !== groupCueRef.current) {
         groupCueRef.current = groupCueNow;
         setGroupCue(groupCueNow);
@@ -5798,6 +5926,7 @@ function GameScreen({
     const settings = rungOf(
       { realistic: realisticRung, quality: { level: qualityLevel, pressure: 0 } },
       shadowMapRef.current,
+      renderScaleCapRef.current,
     );
     // ⚠️ Both halves of the rung, from one place. The renderer stops submitting
     // the instances and `sceneFrame` stops placing them — #245, and
@@ -6081,7 +6210,14 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            coaching: groupSetup.level,
+            onCoaching: chooseGroupLevel,
+            fade: groupSetup.fade,
+            onFade: chooseGroupFade,
+            // #3447: a loop's average is each lap's, and the chooser says so.
+            loop: groupCourse?.loop === true,
             speedUnit: speedUnit(units),
+            suggested: groupSuggested === undefined ? undefined : String(groupSuggested),
             asked:
               groupUnavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
             unavailable:
@@ -6545,7 +6681,12 @@ function GameScreen({
         groupRide={
           groupRideRef.current === undefined
             ? undefined
-            : groupRideStrip(groupRideRef.current, state?.input.live === true)
+            : groupRideStrip(
+                groupRideRef.current,
+                state?.input.live === true,
+                // #3422: in Quiet the strip carries the cue offered this frame, as the announcer is.
+                { cue: groupCueOfferedRef.current },
+              )
         }
         onFollowNext={
           roomRef.current === undefined || (roomFrameRef.current?.remoteRiders.length ?? 0) === 0
