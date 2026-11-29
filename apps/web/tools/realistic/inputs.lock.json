@@ -2620,6 +2620,34 @@
           "sha256": "52449f201ad3cf606a2eb2972702b10051c369cdc67b6fadd109502b4735d7fb"
         }
       ]
+    },
+    {
+      "id": "quaternius-farm-animal-pack",
+      "licence": "CC0-1.0",
+      "licencePage": "https://quaternius.com/packs/farmanimal.html",
+      "evidence": "License<div class=\"text-right\"><a href=\"https://creativecommons.org/publicdomain/zero/1.0/\" target=\"_blank\" >CC0</a>",
+      "read": "2026-11-28",
+      "authors": "Quaternius",
+      "files": [
+        {
+          "path": "Farm Animals Animated  by Quaternius.zip",
+          "url": "https://quaternius.itch.io/lowpoly-animated-animals",
+          "bytes": 6963285,
+          "sha256": "b4bc5f209368cafc21962934e7d676cf1cfb1f746a363086cd9f45c4385db70e"
+        },
+        {
+          "path": "FBX/Cow.fbx",
+          "url": "https://quaternius.itch.io/lowpoly-animated-animals#FBX/Cow.fbx",
+          "bytes": 1044076,
+          "sha256": "0202789cad8c1debb8ae5b4a47d1a5d2e5f93a0875878bc0b05a80e42ae37e8d"
+        },
+        {
+          "path": "FBX/Sheep.fbx",
+          "url": "https://quaternius.itch.io/lowpoly-animated-animals#FBX/Sheep.fbx",
+          "bytes": 356796,
+          "sha256": "4a3fc559cc9f37e3e3f216af1dab30cb411ec9b268eb98676f1d5c18a430d33e"
+        }
+      ]
     }
   ]
 }
