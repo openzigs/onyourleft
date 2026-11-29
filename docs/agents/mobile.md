@@ -98,8 +98,10 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         instrument every #615 issue is measured with. The
                         summary's arithmetic IS decidable, so it has a Vitest
                         suite (`tools/**/*.test.mjs`, in the mobile project).
-                        Since #1756 `ios-ci.mjs` is the iOS job's three
-                        checks (the Xcode floor, the built Info.plist, the
-                        simulator launch), macOS-only like the job, with its
+                        Since #1756 `ios-ci.mjs` is the iOS job's checks
+                        (the Xcode floor, the asset catalog with no
+                        compiler warning (#1759), the built Info.plist,
+                        Assets.car and config, the simulator launch),
+                        macOS-only like the job, with its
                         decisions tested in `ios-ci.test.mjs` on any machine
 ```
