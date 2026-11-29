@@ -17,6 +17,8 @@
  * - with a speed suggested from the rider's own solo rides (#3423): a named
  *   button, described by why it is suggested, reached by keyboard, that fills
  *   the box when pressed and never by itself.
+ * - and in each, the speed box described by what its number is (#3447): the
+ *   whole route's average, or each lap's on a loop.
  */
 
 import { type JSX } from 'react';
@@ -41,7 +43,11 @@ import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 
 import { speedFrom } from '../../units/format';
 
-import { GROUP_RIDE_STORAGE_KEY, GROUP_RIDE_UNAVAILABLE_TEXT } from './choice';
+import {
+  GROUP_RIDE_AVERAGE_TEXT,
+  GROUP_RIDE_STORAGE_KEY,
+  GROUP_RIDE_UNAVAILABLE_TEXT,
+} from './choice';
 
 const ROUTE: RidableRoute = {
   id: 'a',
@@ -178,6 +184,8 @@ describe('the group ride on the picker — #3303', () => {
     expect(reachable).toContain(speed);
     expect(reachable).toContain(size);
     expect(speed?.getAttribute('aria-invalid')).toBeNull();
+    // #3447: what the number is travels with the box it is typed in.
+    expect(description(speed)).toBe(GROUP_RIDE_AVERAGE_TEXT.route);
     expectClean();
   });
 
@@ -193,7 +201,8 @@ describe('the group ride on the picker — #3303', () => {
     );
     expect(alert).toBeDefined();
     expect(speed?.getAttribute('aria-invalid')).toBe('true');
-    expect(description(speed)).toBe(alert?.textContent);
+    // #3447: the average's sentence, then the refusal.
+    expect(description(speed)).toBe(`${GROUP_RIDE_AVERAGE_TEXT.route} ${alert?.textContent ?? ''}`);
     expect(description(rideButton(mounted.container))).toContain(alert?.textContent ?? '(none)');
     expectClean();
   });
@@ -237,6 +246,9 @@ describe('the group ride on the picker — #3303', () => {
     const speed = labelled<HTMLInputElement>(mounted.container, 'Group average speed, km/h');
     expect(speed?.value).toBe('30');
     expect(speed?.getAttribute('aria-invalid')).toBeNull();
+    // #3447: a loop's average is each lap's, and the box says so.
+    expect(description(speed)).toBe(GROUP_RIDE_AVERAGE_TEXT.loop);
+    expect(mounted.container.textContent).not.toContain(GROUP_RIDE_AVERAGE_TEXT.route);
     expect(keyboardReachableElements(document)).toContain(control);
     expectClean();
   });

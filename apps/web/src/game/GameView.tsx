@@ -6127,6 +6127,8 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            // #3447: a loop's average is each lap's, and the chooser says so.
+            loop: groupCourse?.loop === true,
             speedUnit: speedUnit(units),
             suggested: groupSuggested === undefined ? undefined : String(groupSuggested),
             asked:

@@ -183,6 +183,20 @@ export const GROUP_RIDE_UNAVAILABLE_TEXT: Readonly<Record<GroupRideUnavailable, 
 };
 
 /**
+ * What the average the rider chooses is — #3447, ADR 0101's *What this
+ * costs*: the group's average over the whole route, or over each lap of a
+ * loop (the amendment of 2026-11-28), held by riding faster than it on the
+ * flat and downhill and slower on climbs. One sentence each, shown with the
+ * speed box and describing it; drafts for the owner's approval (Q16). Plain
+ * words, no place and no number.
+ */
+export const GROUP_RIDE_AVERAGE_TEXT = {
+  route:
+    'This is the group’s average over the whole route: to make it, the group rides faster on the flat and downhill, and slower on climbs.',
+  loop: 'This is the group’s average over each lap: to make it, the group rides faster on the flat and downhill, and slower on climbs.',
+} as const;
+
+/**
  * Why a group ride is not offered, or `undefined` where it is — ADR 0101
  * D-1.5. A workout comes first: it is the one the rider cannot change from
  * this screen; then the draft, changed in Settings. A loop is offered one

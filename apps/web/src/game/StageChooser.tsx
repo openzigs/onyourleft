@@ -92,6 +92,7 @@ import { corridorStateText, type CorridorState } from './world-data/corridor';
 import { BOT_TIER_TEXT } from './hud/lap-race-hud';
 import { LAP_RACE_MOST_BOTS, LAP_RACE_MOST_LAPS, type LapRaceChoice } from './lap-race/choice';
 import {
+  GROUP_RIDE_AVERAGE_TEXT,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
   type GroupRideAsked,
@@ -175,6 +176,9 @@ const GROUP_UNAVAILABLE_ID = 'oyl-game-group-unavailable';
 const GROUP_SPEED_ID = 'oyl-game-group-speed';
 const GROUP_SIZE_ID = 'oyl-game-group-size';
 const GROUP_SUGGEST_ID = 'oyl-game-group-suggest';
+
+/** What the average is, over the route or each lap (#3447): what the speed box is described by. */
+const GROUP_AVERAGE_ID = 'oyl-game-group-average';
 
 /**
  * The three number boxes' ids — #994. Each box is labelled by a `<label for>`
@@ -284,6 +288,11 @@ export interface GroupRideOffer {
   /** How many bots ride in the line. */
   readonly bots: number;
   readonly onBots: (value: number) => void;
+  /**
+   * Whether the route chosen is a loop, whose average is each lap's rather
+   * than the whole route's (#3447, `GROUP_RIDE_AVERAGE_TEXT`).
+   */
+  readonly loop: boolean;
   /** The group asked for on the chosen route, or why it cannot be made there. */
   readonly asked: GroupRideAsked;
   /**
@@ -2195,6 +2204,9 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
       {on ? (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-xs">
           <label htmlFor={GROUP_SPEED_ID}>{GROUP_RIDE_CHOICE_TEXT.speed(offer.speedUnit)}</label>
+          <p id={GROUP_AVERAGE_ID} className="tw:m-0">
+            {offer.loop ? GROUP_RIDE_AVERAGE_TEXT.loop : GROUP_RIDE_AVERAGE_TEXT.route}
+          </p>
           <Stepper name="group average speed" step={1} min={1}>
             <input
               id={GROUP_SPEED_ID}
@@ -2205,7 +2217,9 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
               step={1}
               value={offer.speed}
               aria-invalid={problem === undefined ? undefined : true}
-              aria-describedby={problem === undefined ? undefined : GROUP_PROBLEM_ID}
+              aria-describedby={
+                problem === undefined ? GROUP_AVERAGE_ID : `${GROUP_AVERAGE_ID} ${GROUP_PROBLEM_ID}`
+              }
               onChange={(event) => {
                 offer.onSpeed(event.target.value);
               }}
