@@ -2683,15 +2683,15 @@ tool = "Blender 4.4.3, then KTX-Software v4.4.2"
 
 # #3286: the cows and sheep in the mapped fields, Quaternius's CC0 Farm Animal Pack, and a round bale made by the pipeline (ADR 0099 D-1).
 # The pack's own page (`input`) read "License CC0" on 2026-11-28, and its itch.io page (`url`) reads "CC0 License". The archive carries no licence file.
-# The archive was downloaded through that itch.io page's own free download for #3384's lane (the pack's Drive folder answered "Quota exceeded"),
+# The archive was downloaded through that itch.io page's own free download by the agent working #3384, under the owner's ruling (the pack's Drive folder answered "Quota exceeded"),
 # placed by hand and never committed (ADR 0049 D-11): "Farm Animals Animated  by Quaternius.zip", 6 963 285 bytes,
 # SHA-256 b4bc5f209368cafc21962934e7d676cf1cfb1f746a363086cd9f45c4385db70e, pinned in inputs.lock.json. Only its two FBX files are read.
 [[asset]]
 path = "apps/web/public/realistic/field_life.glb"
-source = "itch.io (the owner’s download, #3286), quaternius-farm-animal-pack by Quaternius; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+source = "itch.io (downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384, #3286), quaternius-farm-animal-pack by Quaternius; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
 licence = "CC0-1.0"
 read = "2026-11-28"
-sha256 = "f042ac73628c994374a7eeb1dcf50a2b99c955891f3d7a0ec3a35a7dcaca3921"
+sha256 = "d31632a5cfce7cf712a174e7d313f2d42e595bfdefb7635e324ea9ae9fd2934c"
 creator = "Quaternius"
 url = "https://quaternius.itch.io/lowpoly-animated-animals"
 modified = "the pack's cow and sheep, held still head up or grazing, two cow coats and a fleece, cut to 560 triangles, one colour a corner; the round bale is this repository's own"

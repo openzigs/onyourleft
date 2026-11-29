@@ -228,10 +228,17 @@ describe('the shapes — #3286, Quaternius’s cow and sheep since #3384', () =>
           const { position } = shape(kind, pose, level);
           expect(Math.min(...along(position, 1)), `${kind} ${pose} ${level}`).toBeCloseTo(0, 4);
           const z = along(position, 2);
-          expect(Math.max(...z) - Math.min(...z), `${kind} ${pose}`).toBeCloseTo(
-            FIELD_LIFE_LENGTH_METRES[kind],
-            3,
-          );
+          // Its length is its REST pose's (head up); grazing, it is shorter.
+          const length = Math.max(...z) - Math.min(...z);
+          if (pose === 'head-up') {
+            // The far level loses a few centimetres to its cut.
+            expect(
+              Math.abs(length - FIELD_LIFE_LENGTH_METRES[kind]),
+              `${kind} ${level}`,
+            ).toBeLessThan(level === 'near' ? 0.02 : 0.05);
+          } else {
+            expect(length, `${kind} ${level}`).toBeLessThan(FIELD_LIFE_LENGTH_METRES[kind]);
+          }
         }
       }
     }
@@ -253,6 +260,22 @@ describe('the shapes — #3286, Quaternius’s cow and sheep since #3384', () =>
       expect(Math.max(...front(kind, 'head-up'))).toBeGreaterThan(
         Math.max(...front(kind, 'grazing')),
       );
+    }
+  });
+
+  it('is one animal’s size in either pose: as wide across its body, which no pose moves — #3384’s review', () => {
+    // Each pose was once scaled on its own to the same nose-to-rump length,
+    // and a grazing animal, shorter nose to rump, came out 8–13 % bigger:
+    // 4 % wider for the cow, 3.5 % for the sheep. The pose turns the neck and
+    // head about the animal's own left-right axis, so its width is its size.
+    const width = (kind: (typeof ANIMALS)[number], pose: FieldLifePose): number => {
+      const x = along(shape(kind, pose, 'near').position, 0);
+      return Math.max(...x) - Math.min(...x);
+    };
+    for (const kind of ANIMALS) {
+      const up = width(kind, 'head-up');
+      expect(up, kind).toBeGreaterThan(0.3);
+      expect(Math.abs(width(kind, 'grazing') - up) / up, kind).toBeLessThan(0.01);
     }
   });
 

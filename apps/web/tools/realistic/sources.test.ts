@@ -1382,6 +1382,10 @@ describe('the field life: Quaternius’s Farm Animal Pack — #3286, the owner�
     expect(licenceVerdict(source, '<div>License QAL</div>')).toMatchObject({ kept: false });
     const record = Object.fromEntries(assetRecord(REALISTIC_FIELD_LIFE, lock, 'digest'));
     expect(record.licence).toBe('CC0-1.0');
+    // #3384's review: says who downloaded it, which was not the owner.
+    expect(record.source).toMatch(
+      /^itch\.io \(downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384, #3286\), /,
+    );
     expect(record.creator).toBe('Quaternius');
     expect(record.input).toBe(FIELD_LIFE_SOURCE.licencePage);
     expect(record.script).toBe('apps/web/tools/realistic/blender/process_field_life.py');

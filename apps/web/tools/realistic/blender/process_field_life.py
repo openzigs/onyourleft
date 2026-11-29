@@ -21,7 +21,8 @@ and each <shape> is `name|source|pose|coat|size|triangles`:
   the bale, which lies on its side;
 - `coat` names an entry of COATS: the colour each of the pack's materials is
   given (`-` for the bale);
-- `size` is the animal's length nose to rump in metres (the bale's diameter);
+- `size` is the animal's length nose to rump in metres, in its rest pose (the
+  bale's diameter);
 - `triangles` is the most the shape may be, which `realistic-budget.ts`
   section REALISTIC_TRIANGLES holds the committed file to.
 
@@ -40,8 +41,11 @@ picture.
 3. Give each face its coat's colour for its material, and weld, triangulate
    and collapse-decimate to `triangles` (repeated until it is at most that,
    a collapse lands near its ratio, not on it).
-4. Bring it to `size` nose to rump, scaled evenly (the pack's own
-   proportions), its footprint centred at x = y = 0 and its hooves on z = 0,
+4. Scale it evenly (the pack's own proportions) by what brings its REST pose
+   to `size` nose to rump, read before it is posed, so both poses of an
+   animal are one animal's size: a grazing animal is shorter nose to rump,
+   and scaled on its own it came out 8-13 % bigger (#3384's review). Its
+   footprint centred at x = y = 0 and its hooves on z = 0,
    its nose along -y as the pack has it -- glTF's +z, which is the way
    `field-life.ts`' heading points a piece.
 5. Shade it flat, as the pack is drawn, and export the GLB: one node a shape,
@@ -180,7 +184,6 @@ def cut_to(obj, most):
     bpy.ops.mesh.remove_doubles(threshold=1e-5)
     bpy.ops.mesh.quads_convert_to_tris()
     bpy.ops.object.mode_set(mode="OBJECT")
-    ratio = 1.0
     for _ in range(40):
         if triangles(obj) <= most:
             return
@@ -191,12 +194,21 @@ def cut_to(obj, most):
     raise SystemExit(f"{obj.name}: could not cut to {most} triangles ({triangles(obj)})")
 
 
-def stand(obj, length):
-    """Step 4: `length` nose to rump, scaled evenly, the footprint centred and the hooves on z = 0."""
+def rest_length(mesh_obj, armature):
+    """Step 4's measure: the mesh's length nose to rump in the rest pose, in the world's frame."""
+    pose(armature, "head-up")
+    evaluated = mesh_obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    ys = [(mesh_obj.matrix_world @ v.co).y for v in mesh.vertices]
+    evaluated.to_mesh_clear()
+    return max(ys) - min(ys)
+
+
+def stand(obj, scale):
+    """Step 4: scaled evenly by `scale`, the footprint centred and the hooves on z = 0."""
     co = [v.co.copy() for v in obj.data.vertices]
     low = Vector((min(c.x for c in co), min(c.y for c in co), min(c.z for c in co)))
     high = Vector((max(c.x for c in co), max(c.y for c in co), max(c.z for c in co)))
-    scale = length / (high.y - low.y)
     shift = Vector(((low.x + high.x) / 2, (low.y + high.y) / 2, low.z))
     for vertex in obj.data.vertices:
         vertex.co = (vertex.co - shift) * scale
@@ -206,6 +218,8 @@ def stand(obj, length):
 def animal(name, source, how, coat, length, most):
     mesh_obj, armature, added = import_animal(source)
     source_tris = triangles(mesh_obj)
+    # Step 4's scale, from the rest pose, before any other pose is taken.
+    scale = length / rest_length(mesh_obj, armature)
     pose(armature, how)
     select_only(mesh_obj)
     for modifier in list(mesh_obj.modifiers):
@@ -226,7 +240,7 @@ def animal(name, source, how, coat, length, most):
         bpy.data.actions.remove(action)
     colour_faces(mesh_obj, coat)
     cut_to(mesh_obj, most)
-    stand(mesh_obj, length)
+    stand(mesh_obj, scale)
     mesh_obj.name = name
     mesh_obj.data.name = name
     return mesh_obj, source_tris
