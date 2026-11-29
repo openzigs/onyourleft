@@ -19,6 +19,8 @@
  * | `no-correction` | `steady` | all | no correction said or marked |
  * | `cue-ceiling` | `steady` | all | cues a minute at or below #3302's ceiling |
  * | `pulls-on-time` | `steady` | all | no turn on the front longer than the pull and the window its press waits for |
+ * | `follows-at-plan` | `follows-6m`, `follows-12m` | all | the group's average within {@link FOLLOWER_AVERAGE_PERCENT} % of the one asked |
+ * | `wanders-at-pace` | `wanders-15m` | all | the group's average within {@link WANDERER_AVERAGE_PERCENT} % of the one asked |
  *
  * `surging-said` is not asked of the rolling course: there the rider's turns
  * are cut short by the rotation's fade rule at a crest, where the group's
@@ -80,6 +82,24 @@ export const ON_TIME_PULL_SECONDS = 31;
  * §`group-no-drop.test.ts` states for #3301's rider at 60 %.
  */
 export const RECOVERY_SECONDS = 20;
+
+/**
+ * How far the group's average may be from the one asked with a rider who
+ * follows at a steady distance past the wheel band, percent: **5** (#3444).
+ * They can hold the plan, so the group should ride it; the harness measured
+ * them within 3.3 % on every course. A number, for the reason
+ * {@link STUCK_ON_FRONT_SECONDS} is one.
+ */
+export const FOLLOWER_AVERAGE_PERCENT = 5;
+
+/**
+ * The same for a rider whose gap wanders out to 15 m and back, percent:
+ * **20** (#3444). Losing 15 m in a minute reads as losing ground, so the line
+ * eases for it; the harness measured 12.5 % under on the rolling course and
+ * within 1.1 % on the other two. Before #3444 that ride stalled on the rolling
+ * course and never finished.
+ */
+export const WANDERER_AVERAGE_PERCENT = 20;
 
 /** The marks. See the file comment's table. */
 export const PASS_MARKS: readonly PassMark[] = [
@@ -144,6 +164,26 @@ export const PASS_MARKS: readonly PassMark[] = [
       "ADR 0101 D-3.7, the rider's press: a rider who presses pull off when the pull's time is up is off the front within a window of it",
     scored: (score) => score.riderLongestPullSeconds,
     most: ON_TIME_PULL_SECONDS,
+  },
+  ...(['follows-6m', 'follows-12m'] as const).map((rider): PassMark => ({
+    mark: 'follows-at-plan',
+    rider,
+    courses: ALL_COURSES,
+    reason:
+      "#3444: a rider who follows at a steady distance past the wheel band, and can hold the plan, has the group at the plan's speed: the remembered pace does not follow the line's own speed down",
+    scored: (score) =>
+      score.averageOffPercent === null ? null : Math.abs(score.averageOffPercent),
+    most: FOLLOWER_AVERAGE_PERCENT,
+  })),
+  {
+    mark: 'wanders-at-pace',
+    rider: 'wanders-15m',
+    courses: ALL_COURSES,
+    reason:
+      '#3444: a rider whose gap wanders out to 15 m and back every 2 minutes finishes with a group near the speed asked, not one at a standstill',
+    scored: (score) =>
+      score.averageOffPercent === null ? null : Math.abs(score.averageOffPercent),
+    most: WANDERER_AVERAGE_PERCENT,
   },
   {
     mark: 'no-correction',

@@ -3,7 +3,9 @@
 /**
  * **The ride page's group ride debrief** — #3310, ADR 0101 D-5.8: pulls
  * taken, time on the front, in the draft and with the group, gaps opened and
- * closed, and the target average beside the average ridden.
+ * closed, the target average beside the average ridden, and since #3383 the
+ * corrections counted, quiet marks included. A ride whose fact predates the
+ * corrections has no such line, rather than a nought it does not know.
  *
  * Counts and durations only (`group-ride-debrief.ts` says what each counts):
  * no judgement of the rider's body, no medical wording (ADR 0030), no
@@ -43,6 +45,10 @@ export const GROUP_RIDE_DEBRIEF_WORDS = {
   target: 'Target average',
   ridden: 'Average ridden',
   riddenNote: 'Time the group waited is not made up.',
+  corrections: 'Corrections',
+  including: 'including',
+  quietMark: 'quiet mark',
+  quietMarks: 'quiet marks',
   logCut: 'The ride changed more often than its log keeps, so these count its first part.',
 } as const;
 
@@ -121,6 +127,24 @@ export function GroupRideDebriefSection({
             <Reading value={target.value} unit={target.unit} />
           </dd>
         </div>
+        {debrief.corrections === undefined ? null : (
+          <div>
+            <dt>{WORDS.corrections}</dt>
+            <dd>
+              <Reading value={String(debrief.corrections.count)} />
+              {debrief.corrections.quiet === 0 ? null : (
+                <>
+                  {' '}
+                  <span className="oyl-ride-summary__note oyl-muted">
+                    {`${WORDS.including} ${String(debrief.corrections.quiet)} ${
+                      debrief.corrections.quiet === 1 ? WORDS.quietMark : WORDS.quietMarks
+                    }`}
+                  </span>
+                </>
+              )}
+            </dd>
+          </div>
+        )}
         {ridden === undefined ? null : (
           <div>
             <dt>{WORDS.ridden}</dt>
