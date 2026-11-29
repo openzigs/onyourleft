@@ -1230,9 +1230,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         dropped). `ride-group.ts` §`pressGroupTarget`
                         re-solves the plan from the rider's odometer
                         (`GroupPlanInput.fromOdometer`; a lap on a loop) and
-                        restarts the ledger there (`retargetGroupRide`); a
-                        step the road left cannot take is refused with
-                        `targetLimit`. Each taken press is kept with the
+                        restarts the ledger at the press (`retargetGroupRide`
+                        with the press point). ⚠️ **Never solve a plan inside
+                        a press**: the solve is begun in the press and
+                        carried on `GROUP_RETARGET_CELLS_PER_TICK` cells a
+                        simulation step (`startGroupPlanSolve`,
+                        `advanceGroupPlanSolve`), a fixed count so a replay
+                        takes the plan on the same step. A step the line
+                        cannot take on the road left, within
+                        `capacityWatts` (`groupLineCapacity`), is refused
+                        with `targetLimit`, labelled by the plan's reason; a
+                        press toward the road's reach goes to its edge
+                        (`GroupPlanInput.reachable`). Each taken press is kept with the
                         target it set (`GroupRidePress.targetSpeed`), the
                         debrief lists each, and `GROUP_RIDE_CODE_VERSION` is
                         **3** from here

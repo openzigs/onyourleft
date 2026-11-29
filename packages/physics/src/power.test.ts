@@ -107,6 +107,57 @@ describe('steadyStateSpeedMetresPerSecond', () => {
     );
   });
 
+  it('answers what bisecting on powerRequired answers, to the bit (#3424)', () => {
+    // The solver works the terms that do not depend on the speed out once. It
+    // must still be the inverse of `powerRequired`, exactly: the group plan and
+    // a replay of a kept ride read its answers as they are. So this is the
+    // search as it was written over `powerRequired`, and every answer is held
+    // to it with `toBe`. A drift in any term, or a reordered sum, is a
+    // different last bit somewhere in the sweep.
+    const byPowerRequired = (input: Parameters<typeof steadyStateSpeedMetresPerSecond>[0]) => {
+      const costAt = (speed: number): number =>
+        powerRequired({
+          groundSpeed: metresPerSecond(speed),
+          headwindMetresPerSecond: input.headwindMetresPerSecond,
+          totalMass: input.totalMass,
+          grade: input.grade,
+          airDensityKilogramsPerCubicMetre: input.airDensityKilogramsPerCubicMetre,
+          coefficients: input.coefficients,
+        }).totalWatts;
+      let low = 0;
+      let high = 1;
+      while (costAt(high) < input.powerWatts) high = Math.min(high * 2, 200);
+      for (let step = 0; step < 80; step += 1) {
+        const middle = (low + high) / 2;
+        if (costAt(middle) < input.powerWatts) low = middle;
+        else high = middle;
+      }
+      return (low + high) / 2;
+    };
+    const roads = [
+      road,
+      { ...road, coefficients: undefined },
+      { ...road, totalMass: kilograms(63.7), airDensityKilogramsPerCubicMetre: 1.1 },
+      {
+        ...road,
+        coefficients: { ...withDragArea(0.31), bearingFrictionConstantNewtons: 0.3 },
+        headwindMetresPerSecond: 3.3,
+      },
+      { ...road, headwindMetresPerSecond: -4.1 },
+    ];
+    let compared = 0;
+    for (const each of roads) {
+      for (const grade of [-12, -6.35, -2, -0.05, 0, 0.7, 3.141, 8, 15.5]) {
+        for (const powerWatts of [1, 37.5, 99.9, 180, 263.25, 412, 525, 1_100]) {
+          const input = { ...each, grade: gradePercent(grade), powerWatts };
+          expect(steadyStateSpeedMetresPerSecond(input)).toBe(byPowerRequired(input));
+          compared += 1;
+        }
+      }
+    }
+    expect(compared).toBe(roads.length * 9 * 8);
+  });
+
   it('solves a power that sits exactly on the first bracket, without doubling', () => {
     // The loop's other edge: a target so small that `costAt(1)` already exceeds
     // it, so the bracket is never widened. A guard written as `while` rather

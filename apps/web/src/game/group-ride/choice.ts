@@ -43,8 +43,11 @@ import {
   GroupRideError,
   metresPerSecond,
   planGroupRide,
+  startGroupPlanSolve,
   type GroupPlan,
   type GroupPlanRefusal,
+  type GroupPlanSolving,
+  type GroupReachCode,
   type RouteProfile,
 } from '@onyourleft/domain';
 import { groupRidePhysics } from '@onyourleft/physics';
@@ -205,21 +208,42 @@ export function groupRideUnavailable(
  * The plan for `choice` on `course`, on the group's own physics: the one call
  * the chooser refuses by and the ride is ridden by, so the two cannot differ.
  * `fromOdometer`, a target changed mid-ride (#3424): the plan for the rest of
- * the ride from there (`@onyourleft/domain` §`GroupPlanInput.fromOdometer`),
- * within `capacityWatts`, the base power the line's weakest bot holds.
+ * the ride from there (`@onyourleft/domain` §`GroupPlanInput.fromOdometer`).
  */
 export function groupRidePlan(
   choice: GroupRideChoice,
   course: RouteProfile,
   fromOdometer?: number,
-  capacityWatts?: number,
 ): GroupPlan | GroupPlanRefusal {
   return planGroupRide({
     course,
     targetSpeed: metresPerSecond(choice.targetSpeed),
     frontSpeed: groupRidePhysics().frontSpeed,
     ...(fromOdometer === undefined ? {} : { fromOdometer }),
-    ...(capacityWatts === undefined ? {} : { capacityWatts }),
+  });
+}
+
+/**
+ * {@link groupRidePlan}'s solve, begun and not run (#3424): a target changed
+ * during the ride, carried on a slice a step by `ride-group.ts`, from
+ * `fromOdometer` and within `capacityWatts`. `reachable` is where a target
+ * out of the road's reach goes instead, or `undefined` to refuse it
+ * (`@onyourleft/domain` §`GroupPlanInput.reachable`).
+ */
+export function groupRidePlanSolve(
+  choice: GroupRideChoice,
+  course: RouteProfile,
+  fromOdometer: number,
+  capacityWatts: number,
+  reachable: (code: GroupReachCode, averageMetresPerSecond: number) => number | undefined,
+): GroupPlanSolving {
+  return startGroupPlanSolve({
+    course,
+    targetSpeed: metresPerSecond(choice.targetSpeed),
+    frontSpeed: groupRidePhysics().frontSpeed,
+    fromOdometer,
+    capacityWatts,
+    reachable,
   });
 }
 

@@ -30,6 +30,7 @@ import type { GroupLedger, GroupPlan } from './plan';
 import type { LineMember, MemberView } from './rotation';
 import stepSource from './step.ts?raw';
 import {
+  groupRetargetPoint,
   retargetGroupRide,
   startGroupRide,
   stepGroupRide,
@@ -914,6 +915,30 @@ describe('a target changed during the ride — #3424', () => {
       { course: COURSE, plan: NEW_PLAN, physics },
     );
     expect(next.state.ledger.ridingSeconds).toBeCloseTo((3 * frontAt) / GROUP_MPS + 0.5, 9);
+  });
+
+  it('a plan handed in steps after the press is on time at the press, plus the riding since', () => {
+    // The press, 40 s into the ride; then ten ticks on the old plan, three of
+    // them waiting, while the new plan is solved.
+    const atPress = { ...start(), ledger: { ridingSeconds: 40 } };
+    const pressed = groupRetargetPoint(atPress, RIDER_AT);
+    expect(pressed).toStrictEqual({
+      frontM: atPress.bots.b1?.distanceM as number,
+      ridingSeconds: 40,
+    });
+    let later = atPress;
+    for (let tick = 0; tick < 10; tick += 1) {
+      later = {
+        ...later,
+        ledger: { ridingSeconds: later.ledger.ridingSeconds + (tick < 3 ? 0 : 0.5) },
+      };
+    }
+    const again = retargetGroupRide(later, RIDER_AT, NEW_PLAN, pressed);
+    expect(again.ledger.ridingSeconds).toBe((3 * pressed.frontM) / GROUP_MPS + 3.5);
+    // Handed in at the press itself, it is the plan solved there.
+    expect(retargetGroupRide(atPress, RIDER_AT, NEW_PLAN, pressed)).toStrictEqual(
+      retargetGroupRide(atPress, RIDER_AT, NEW_PLAN),
+    );
   });
 
   it('reads the rider’s odometer where the rider is on the front', () => {

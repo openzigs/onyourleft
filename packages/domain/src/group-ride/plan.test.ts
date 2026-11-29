@@ -24,14 +24,18 @@ import {
 import planSource from './plan.ts?raw';
 import errorsSource from './errors.ts?raw';
 import {
+  advanceGroupPlanSolve,
   GROUP_LEDGER_START,
   GROUP_PLAN_LEAST_BASE_WATTS,
   groupGradeFactor,
   planGroupRide,
+  startGroupPlanSolve,
   stepGroupLedger,
   type GroupLedger,
   type GroupPlan,
+  type GroupPlanInput,
   type GroupPlanRefusal,
+  type GroupPlanSolving,
   type GroupSpeedModel,
 } from './plan';
 
@@ -703,5 +707,178 @@ describe('a target changed during the ride is the average from the press — #34
     }
     // Behind the start is the whole route.
     expect(replanned(flat, -40, TARGET).basePower).toBe(planned(flat).basePower);
+  });
+});
+
+describe('a re-solve carried on a slice at a time is the plan solved at once — #3424', () => {
+  /** Every number a plan answers, every 10 m of `course`, as its bytes. */
+  function bytesOf(plan: GroupPlan, course: RouteProfile): string {
+    const rows: number[] = [plan.basePower, plan.distance];
+    for (let at = 0; at <= (course.totalDistance as number); at += 10) {
+      rows.push(
+        plan.plannedSecondsAt(at),
+        plan.speedNowAt(at),
+        plan.powerAt(at, { ridingSeconds: at / 8 }),
+      );
+    }
+    return JSON.stringify(
+      rows.map((value) => [...new Uint8Array(new Float64Array([value]).buffer)]),
+    );
+  }
+
+  /** `input` solved `cells` cells at a time, and how many slices it took. */
+  function sliced(
+    input: GroupPlanInput,
+    cells: number,
+  ): { readonly result: GroupPlan | GroupPlanRefusal; readonly slices: number } {
+    let solving: GroupPlanSolving | GroupPlan | GroupPlanRefusal = startGroupPlanSolve(input);
+    let slices = 0;
+    while ('setup' in solving) {
+      solving = advanceGroupPlanSolve(solving, cells);
+      slices += 1;
+    }
+    return { result: solving, slices };
+  }
+
+  const inputs: readonly GroupPlanInput[] = [
+    { course: hilly, targetSpeed: kmh(27), frontSpeed: standInSpeed },
+    { course: hilly, targetSpeed: kmh(25), frontSpeed: standInSpeed, fromOdometer: 3_005 },
+    { course: flat, targetSpeed: kmh(33), frontSpeed: standInSpeed, fromOdometer: 5_000 },
+    {
+      course: { ...hilly, loop: true },
+      targetSpeed: kmh(29),
+      frontSpeed: standInSpeed,
+      fromOdometer: 16_000,
+    },
+  ];
+
+  it('gives the same plan, to the bit, whatever the size of the slices', () => {
+    for (const input of inputs) {
+      const atOnce = planGroupRide(input);
+      if ('error' in atOnce) throw atOnce.error;
+      const cells = input.course.grades.length - 1;
+      for (const size of [1, 7, 333, cells, cells + 1, 50 * cells]) {
+        const { result } = sliced(input, size);
+        if ('error' in result) throw result.error;
+        expect(bytesOf(result, input.course)).toBe(bytesOf(atOnce, input.course));
+      }
+    }
+  });
+
+  it('does no more than the slice asks: a solve of the road takes many slices of a few cells', () => {
+    const input = inputs[1] as GroupPlanInput;
+    // The road left is 700 cells, ridden at least four times: the bracket's
+    // two ends, a step of the search and the plan's speeds.
+    expect(sliced(input, 100).slices).toBeGreaterThanOrEqual(28);
+    expect(sliced(input, Infinity).slices).toBe(1);
+    // A slice of nought carries nothing on.
+    const start = startGroupPlanSolve(input);
+    const still = advanceGroupPlanSolve(start, 0) as GroupPlanSolving;
+    expect(still.pass.index).toBe(0);
+    expect(still.stage).toStrictEqual(start.stage);
+  });
+
+  it('refuses, sliced, as it refuses at once, with the same reason and reach', () => {
+    for (const target of [kmh(60), kmh(4)]) {
+      const input: GroupPlanInput = {
+        course: hilly,
+        targetSpeed: target,
+        frontSpeed: standInSpeed,
+        fromOdometer: 2_000,
+      };
+      const atOnce = planGroupRide(input) as GroupPlanRefusal;
+      const { result } = sliced(input, 13);
+      expect('error' in result).toBe(true);
+      const { error } = result as GroupPlanRefusal;
+      expect(error.code).toBe(atOnce.error.code);
+      expect(error.reachableAverageMetresPerSecond).toBe(
+        atOnce.error.reachableAverageMetresPerSecond,
+      );
+    }
+  });
+
+  it('carried on twice from the same point, answers the same both times', () => {
+    const input = inputs[0] as GroupPlanInput;
+    const halfway = advanceGroupPlanSolve(startGroupPlanSolve(input), 5_000) as GroupPlanSolving;
+    const once = advanceGroupPlanSolve(halfway, Infinity) as GroupPlan;
+    const twice = advanceGroupPlanSolve(halfway, Infinity) as GroupPlan;
+    expect(bytesOf(twice, input.course)).toBe(bytesOf(once, input.course));
+  });
+
+  it('moves a target out of reach to the one `reachable` names, at the cost of a fresh solve for it', () => {
+    const atMost = refused(hilly, kmh(60)).reachableAverageMetresPerSecond as number;
+    const most = (
+      planGroupRide({
+        course: hilly,
+        targetSpeed: metresPerSecond(atMost),
+        frontSpeed: standInSpeed,
+        fromOdometer: 3_000,
+      }) as GroupPlanRefusal
+    ).error.reachableAverageMetresPerSecond as number;
+    const least = (
+      planGroupRide({
+        course: hilly,
+        targetSpeed: kmh(3),
+        frontSpeed: standInSpeed,
+        fromOdometer: 3_000,
+      }) as GroupPlanRefusal
+    ).error.reachableAverageMetresPerSecond as number;
+    for (const [asked, moved, code] of [
+      [kmh(60), most * 0.99, 'target-unreachable'],
+      [kmh(3), least * 1.01, 'target-too-slow'],
+    ] as const) {
+      const heard: [string, number][] = [];
+      const input: GroupPlanInput = {
+        course: hilly,
+        targetSpeed: asked,
+        frontSpeed: standInSpeed,
+        fromOdometer: 3_000,
+        reachable: (why, average) => {
+          heard.push([why, average]);
+          return moved;
+        },
+      };
+      const fresh: GroupPlanInput = { ...input, targetSpeed: metresPerSecond(moved) };
+      delete (fresh as { reachable?: unknown }).reachable;
+      const { result, slices } = sliced(input, 97);
+      if ('error' in result) throw result.error;
+      expect(heard).toStrictEqual([[code, code === 'target-unreachable' ? most : least]]);
+      expect(result.targetSpeed).toBe(moved);
+      const again = sliced(fresh, 97);
+      if ('error' in again.result) throw again.result.error;
+      expect(bytesOf(result, hilly)).toBe(bytesOf(again.result, hilly));
+      // The same work, slice for slice: a replay of the moved target lands on the same step.
+      expect(slices).toBe(again.slices);
+    }
+  });
+
+  it('refuses as before where `reachable` names nothing, or a target still out of reach', () => {
+    for (const answer of [undefined, kmh(70), Number.NaN, -1]) {
+      const result = planGroupRide({
+        course: hilly,
+        targetSpeed: kmh(60),
+        frontSpeed: standInSpeed,
+        fromOdometer: 3_000,
+        reachable: () => answer,
+      });
+      expect('error' in result && result.error.code).toBe('target-unreachable');
+      expect('error' in result && result.error.message).toContain('60.0 km/h');
+    }
+  });
+
+  it('refuses at the start what the plan refuses', () => {
+    expect(() =>
+      startGroupPlanSolve({
+        course: flat,
+        targetSpeed: TARGET,
+        frontSpeed: standInSpeed,
+        fromOdometer: 10_000,
+      }),
+    ).toThrow(expect.objectContaining({ code: 'odometer-past-finish' }));
+  });
+
+  it('is exported from the package', () => {
+    expect(domain.startGroupPlanSolve).toBe(startGroupPlanSolve);
+    expect(domain.advanceGroupPlanSolve).toBe(advanceGroupPlanSolve);
   });
 });

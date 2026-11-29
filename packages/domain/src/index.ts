@@ -1053,6 +1053,8 @@ export type {
   GroupPlan,
   GroupPlanInput,
   GroupPlanRefusal,
+  GroupPlanSolving,
+  GroupReachCode,
   GroupSpeedModel,
 } from './group-ride/plan';
 export {
@@ -1065,7 +1067,9 @@ export {
   GROUP_PLAN_LEAST_BASE_WATTS,
   GROUP_PLAN_MAXIMUM_UPLIFT,
   GROUP_PLAN_SOLVE_STEPS,
+  advanceGroupPlanSolve,
   groupGradeFactor,
   planGroupRide,
+  startGroupPlanSolve,
   stepGroupLedger,
 } from './group-ride/plan';

@@ -99,16 +99,24 @@
  *   the group's average for the rest of the ride from the press**: the plan
  *   is solved again from the rider's odometer (on a loop, a lap from there),
  *   and the ledger restarts at the press (`@onyourleft/domain`
- *   §`retargetGroupRide`). A step the group cannot make on the road left is
- *   refused, the target and the plan do not move, and
- *   {@link GroupRideSession.targetLimit} says it is at its fastest or
- *   slowest. One call is one step: a held key's repeats are the HUD's to drop.
+ *   §`retargetGroupRide`). The solve is not done in the press: it is carried
+ *   on {@link GROUP_RETARGET_CELLS_PER_TICK} cells of the road a simulation
+ *   step ({@link GroupRideSession.retargeting}), so a long road does not
+ *   stall a frame, and the group takes the new plan on the step it is done.
+ *   A step the line cannot make on the road left, within what its bots were
+ *   sized to hold ({@link GroupRideSession.capacityWatts}), is refused, the
+ *   target and the plan do not move, and {@link GroupRideSession.targetLimit}
+ *   says why: the group is at its fastest or slowest there. A press toward
+ *   what the road left allows, from a target it rules out, goes to the edge
+ *   of it instead. One call is one step: a held key's repeats are the HUD's
+ *   to drop.
  *
  * Every press taken and every sit-in choice goes in
  * {@link GroupRideSession.presses} with its ride time, and so in the fact; a
- * target press with the target it set, so a replay re-solves where the ride
- * did ({@link retargetGroupSession}). A refused one is not kept: it changed
- * nothing.
+ * target press with the target it set and the time it was pressed, so a
+ * replay that hands it to {@link retargetGroupSession} then solves from the
+ * same odometer and, the work a step being fixed, takes the plan on the same
+ * step. A refused one is not kept: it changed nothing.
  *
  * ## The group ride ends at the finish
  *
@@ -128,9 +136,11 @@
  */
 
 import {
+  advanceGroupPlanSolve,
   GROUP_PLAN_FACTOR_CEILING,
-  GROUP_PLAN_LEAST_BASE_WATTS,
   GROUP_RIDE_CODE_VERSION,
+  groupRetargetPoint,
+  metresPerSecond,
   nextUnit,
   raceRandom,
   retargetGroupRide,
@@ -139,6 +149,9 @@ import {
   stepCues,
   stepGroupRide,
   type CueState,
+  type GroupPlanSolving,
+  type GroupReachCode,
+  type GroupRetargetPoint,
   type GroupRideState,
   type GroupRoad,
   type LineMember,
@@ -176,9 +189,9 @@ import {
 } from '../hud/group-ride-hud';
 import type { RaceBotInput } from '../scene';
 import { SIMULATION_STEP_SECONDS } from '../simulation';
-import { speedFrom } from '../../units/format';
+import { speedFrom, speedIn } from '../../units/format';
 
-import { groupRidePlan, groupRideSized, type GroupRideChoice } from './choice';
+import { groupRidePlan, groupRidePlanSolve, groupRideSized, type GroupRideChoice } from './choice';
 
 /** The rider's id in the line. */
 export const GROUP_RIDE_RIDER_ID = 'rider';
@@ -224,6 +237,22 @@ const PULL_OFF_LATERAL = LANE_OFFSETS_METRES[GROUP_PULL_OFF_LANE] as number;
 /** Two bicycles this near along the road are nose to tail at best, less a rounding. */
 const ROOM_METRES = BIKE_LENGTH_METRES - 1e-6;
 
+/**
+ * The most base power a line sized for `basePowerWatts` holds, watts (#3424):
+ * the base whose fresh line {@link groupLine} would size no stronger. Each bot
+ * is its strength times the line's size, so every bot of this line is at
+ * least as strong as the same bot of a fresh line at this base, and the
+ * weakest still holds the front at the most the plan asks without spending
+ * its reserve, as at the start. The starting base, or more where the line was
+ * sized at {@link GROUP_BOT_CP_WATTS} for a gentler one.
+ */
+export function groupLineCapacity(basePowerWatts: number): number {
+  return Math.max(
+    GROUP_BOT_CP_WATTS / (GROUP_BOT_CP_MARGIN * GROUP_PLAN_FACTOR_CEILING),
+    basePowerWatts,
+  );
+}
+
 /** The line of a group of `bots`, front first, the rider on the last wheel. */
 export function groupLine(
   bots: number,
@@ -261,6 +290,28 @@ export type GroupTargetPress = 'slower' | 'faster';
 /** Why a target press was refused: the group is at its fastest, or its slowest, on the road left. */
 export type GroupTargetLimit = 'fastest' | 'slowest';
 
+/**
+ * How much of a re-solve a simulation step carries on (#3424): **2 000 cells**
+ * of the road, each a 10 m cell ridden at one power. A plan's solve rides the
+ * road left up to 27 times, so a press 1 km into a 40 km road is taken about
+ * 2.7 s later, and a press on a 4 km road a quarter of a second later. A
+ * fixed count rather than a time, so a replay takes the plan on the same step
+ * as the ride did. *The author's choice*: measured at about 1 ms a step on a
+ * desktop, under the 50 ms between steps on a slower tablet too.
+ */
+export const GROUP_RETARGET_CELLS_PER_TICK = 2_000;
+
+/** A *Slower* or *Faster* press whose plan is being solved (#3424). @see GroupRideSession.retargeting */
+export interface GroupRetargeting {
+  readonly press: GroupTargetPress;
+  /** The group's clock at the press, seconds: when the press is kept as made. */
+  readonly at: number;
+  /** Where the group was at the press, for the ledger (`@onyourleft/domain` §`retargetGroupRide`). */
+  readonly pressed: GroupRetargetPoint;
+  /** The solve, from the rider's odometer at the press. */
+  readonly solving: GroupPlanSolving;
+}
+
 /** A group ride between frames: plain data, replaced whole by each step. */
 export interface GroupRideSession {
   /** What the rider chose at the press: the first target and the size. */
@@ -272,6 +323,15 @@ export interface GroupRideSession {
   readonly targetSpeed: number;
   /** Why the last target press was refused, until one is taken. @see GroupTargetLimit */
   readonly targetLimit: GroupTargetLimit | undefined;
+  /**
+   * The most base power the plan may ask of this line, watts (#3424): what
+   * its bots were sized to hold at the press of the group ride
+   * ({@link groupLineCapacity}). A re-solve is held to it, so a target the
+   * line cannot hold is refused rather than ridden short.
+   */
+  readonly capacityWatts: number;
+  /** A target press whose plan is still being solved, or `undefined` with none. @see GROUP_RETARGET_CELLS_PER_TICK */
+  readonly retargeting: GroupRetargeting | undefined;
   /** The line's seed. Kept with the ride ({@link groupRideFact}). */
   readonly seed: number;
   /** The course, its plan and the physics: fixed for the ride. */
@@ -452,6 +512,8 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     choice,
     targetSpeed: choice.targetSpeed,
     targetLimit: undefined,
+    capacityWatts: groupLineCapacity(plan.basePower),
+    retargeting: undefined,
     seed,
     road: { course: profile, plan, physics: groupRidePhysics() },
     state,
@@ -484,22 +546,30 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
   };
 }
 
-/** `session` with `press` kept, at the ride time its last step ended; past the most kept, the cut is said. */
+/**
+ * `presses` with `press` kept, at `at` on the group's clock (by default, where
+ * its last step ended), after every press kept at or before then; past the
+ * most kept, the cut is said.
+ */
 function pressKept(
-  session: GroupRideSession,
+  session: Pick<GroupRideSession, 'presses' | 'logCut' | 'state'>,
   press: GroupRidePress['press'],
   targetSpeed?: number,
+  at: number = session.state.atMs / 1_000,
 ): Pick<GroupRideSession, 'presses' | 'logCut'> {
-  const at = session.state.atMs / 1_000;
-  return session.presses.length < GROUP_RIDE_LOG_MOST
-    ? {
-        presses: [
-          ...session.presses,
-          targetSpeed === undefined ? { at, press } : { at, press, targetSpeed },
-        ],
-        logCut: session.logCut,
-      }
-    : { presses: session.presses, logCut: true };
+  if (session.presses.length >= GROUP_RIDE_LOG_MOST) {
+    return { presses: session.presses, logCut: true };
+  }
+  // A target press is kept when its plan is taken, a few steps after it was
+  // pressed; a press made in between is kept before it.
+  const kept: GroupRidePress =
+    targetSpeed === undefined ? { at, press } : { at, press, targetSpeed };
+  const after = session.presses.findIndex((each) => each.at > at);
+  const presses =
+    after < 0
+      ? [...session.presses, kept]
+      : [...session.presses.slice(0, after), kept, ...session.presses.slice(after)];
+  return { presses, logCut: session.logCut };
 }
 
 /**
@@ -519,63 +589,114 @@ export function pressGroupPullOff(session: GroupRideSession): GroupRideSession {
 }
 
 /**
- * The session with the group's target set to `targetSpeed` for the rest of
- * the ride, by `press` (#3424): the plan solved again from the rider's
- * odometer as the last step ended, and the ledger restarted there, both read
- * by every step from the next on. Refused, with {@link GroupTargetLimit}, for
- * a target the group cannot make on the road left, and the target and plan
- * are as they were. Past the finish, the same session: the group ride is over.
+ * The session with the group's target to be `targetSpeed` for the rest of
+ * the ride, by `press` (#3424): the plan's solve begun from the rider's
+ * odometer as the last step ended, to be carried on by the steps after
+ * ({@link GroupRideSession.retargeting}) and taken by the group on the step
+ * it is done, with the ledger restarted at the press. A press while another
+ * is being solved takes its place. Past the finish, the same session: the
+ * group ride is over.
+ *
+ * A target the line cannot make on the road left, within its
+ * {@link GroupRideSession.capacityWatts}, is refused once the solve finds the
+ * road's reach, and {@link GroupRideSession.targetLimit} says why, from the
+ * plan's reason and not the button: the road left can rule out the target
+ * the group is on, a climb to the finish its pace or a descent to the finish
+ * its ease. A press toward what the road allows from there is not refused but
+ * goes to the edge of it, rounded into reach to a tenth of the rider's unit,
+ * so the rider is never left with both buttons refused.
  *
  * {@link pressGroupTarget} is the rider's press; a replay hands the kept
- * target here, so it re-solves where the ride did whatever the units.
+ * target here at the kept time, so it re-solves where the ride did whatever
+ * the units, and takes the plan on the same step.
  */
 export function retargetGroupSession(
   session: GroupRideSession,
   press: GroupTargetPress,
   targetSpeed: number,
+  units: UnitSystem = 'metric',
 ): GroupRideSession {
   if (groupRideFinished(session)) return session;
-  const refusedWith = (limit: GroupTargetLimit): GroupRideSession => ({
-    ...session,
-    targetLimit: limit,
-  });
-  if (!(targetSpeed > 0)) return refusedWith(press === 'faster' ? 'fastest' : 'slowest');
-  // `groupLine` sized each bot to hold the front at the starting plan's base
-  // with a margin, so the most the front may ask is what the weakest holds.
-  const weakest = Math.min(
-    ...session.state.rotation.line.flatMap((member) =>
-      member.kind === 'bot' ? [member.capacity.cpWatts] : [],
-    ),
-  );
-  const capacity = Math.max(
-    GROUP_PLAN_LEAST_BASE_WATTS,
-    weakest / (GROUP_BOT_CP_MARGIN * GROUP_PLAN_FACTOR_CEILING),
-  );
-  const plan = groupRidePlan(
+  if (!(targetSpeed > 0)) {
+    return { ...session, targetLimit: press === 'faster' ? 'fastest' : 'slowest' };
+  }
+  const solving = groupRidePlanSolve(
     { ...session.choice, targetSpeed },
     session.road.course,
     session.rider.distanceM,
-    capacity,
+    session.capacityWatts,
+    towardReach(press, units),
   );
-  // Why the plan refused, not which button was pressed: the road left can rule
-  // out the current target itself, and a press either way meets that.
-  if ('error' in plan) {
-    return refusedWith(plan.error.code === 'target-too-slow' ? 'slowest' : 'fastest');
-  }
   return {
     ...session,
-    ...pressKept(session, press, targetSpeed),
+    targetLimit: undefined,
+    retargeting: {
+      press,
+      at: session.state.atMs / 1_000,
+      pressed: groupRetargetPoint(session.state, session.rider),
+      solving,
+    },
+  };
+}
+
+/**
+ * Where a refused target goes instead, for a press toward what the road
+ * allows: a *Slower* press from a target too fast for it to the most it can
+ * average, rounded down to a tenth of the rider's unit; a *Faster* one from
+ * a target too gentle, to the least, rounded up. A press away from it is
+ * refused, as a step past the edge is.
+ */
+function towardReach(
+  press: GroupTargetPress,
+  units: UnitSystem,
+): (code: GroupReachCode, average: number) => number | undefined {
+  return (code, average) => {
+    const shown = speedIn(metresPerSecond(average), units) * 10;
+    if (code === 'target-unreachable') {
+      return press === 'slower' ? speedFrom(Math.floor(shown) / 10, units) : undefined;
+    }
+    return press === 'faster' ? speedFrom(Math.ceil(shown) / 10, units) : undefined;
+  };
+}
+
+/** Why a refused target was refused, as the HUD says it: the plan's reason, not the button. */
+function limitOf(code: string): GroupTargetLimit {
+  return code === 'target-too-slow' ? 'slowest' : 'fastest';
+}
+
+/**
+ * `session` one simulation step further into its re-solve, if one is being
+ * solved, at `rider`, where the step begins: the plan taken once done (the
+ * target, the ledger from the press, and the press kept), or the refusal said.
+ */
+function retargetStep(session: GroupRideSession, rider: MemberView): GroupRideSession {
+  const { retargeting } = session;
+  if (retargeting === undefined) return session;
+  const solved = advanceGroupPlanSolve(retargeting.solving, GROUP_RETARGET_CELLS_PER_TICK);
+  if ('setup' in solved) {
+    return { ...session, retargeting: { ...retargeting, solving: solved } };
+  }
+  if ('error' in solved) {
+    return { ...session, retargeting: undefined, targetLimit: limitOf(solved.error.code) };
+  }
+  const targetSpeed: number = solved.targetSpeed;
+  return {
+    ...session,
+    ...pressKept(session, retargeting.press, targetSpeed, retargeting.at),
+    retargeting: undefined,
     targetSpeed,
     targetLimit: undefined,
-    road: { ...session.road, plan },
-    state: retargetGroupRide(session.state, session.rider, plan),
+    road: { ...session.road, plan: solved },
+    state: retargetGroupRide(session.state, rider, solved, retargeting.pressed),
   };
 }
 
 /**
  * The session after the rider pressed *Slower* or *Faster* (#3424): the
- * target one step down or up, **1 km/h or 1 mph** in the rider's units
- * (ADR 0020, through `units/format.ts`). @see retargetGroupSession
+ * target one step down or up from the last one pressed, **1 km/h or 1 mph**
+ * in the rider's units (ADR 0020, through `units/format.ts`). A press while
+ * one is being solved steps from that one's target.
+ * @see retargetGroupSession
  */
 export function pressGroupTarget(
   session: GroupRideSession,
@@ -583,11 +704,8 @@ export function pressGroupTarget(
   units: UnitSystem,
 ): GroupRideSession {
   const step: number = speedFrom(1, units);
-  return retargetGroupSession(
-    session,
-    press,
-    session.targetSpeed + (press === 'faster' ? step : -step),
-  );
+  const from: number = session.retargeting?.solving.target ?? session.targetSpeed;
+  return retargetGroupSession(session, press, from + (press === 'faster' ? step : -step), units);
 }
 
 /** The session with the rider sitting in, or not (#3307): read by every step from the next on. */
@@ -683,6 +801,8 @@ export function stepGroupRideSession(
   let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue } = session;
   let { riderSteer, steeredBefore, pullOffAsked } = session;
   let log = session.log;
+  // #3424: a target press being solved, carried on a slice a step.
+  let retargeted = session;
   const powerWatts = cueWatts(step.powerWatts);
   const thresholdWatts = cueWatts(step.thresholdWatts);
   for (let tick = 0; tick < ticks; tick += 1) {
@@ -691,6 +811,10 @@ export function stepGroupRideSession(
       distanceM: from.distanceM + (to.distanceM - from.distanceM) * share,
       speedMps: from.speedMps + (to.speedMps - from.speedMps) * share,
     };
+    if (retargeted.retargeting !== undefined) {
+      retargeted = retargetStep({ ...retargeted, state, logCut }, rider);
+      ({ state, logCut } = retargeted);
+    }
     const before = state;
     const ridden = stepGroupRide(
       state,
@@ -703,7 +827,7 @@ export function stepGroupRideSession(
         riderSignal: session.pullOffPressed,
         riderSittingIn: session.sittingIn,
       },
-      session.road,
+      retargeted.road,
     );
     state = ridden.state;
     riderDraft = ridden.draft[GROUP_RIDE_RIDER_ID] ?? 1;
@@ -751,7 +875,7 @@ export function stepGroupRideSession(
     );
   }
   return {
-    ...session,
+    ...retargeted,
     state,
     rider: to,
     riderDraft,
@@ -797,8 +921,9 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     gapMetres: gap !== undefined && gap > 0 ? gap : undefined,
     pullLeftSeconds: pulling,
     groupSpeed: session.groupSpeedMps,
-    // #3424: the average for the rest of the ride, as the last press set it.
-    targetSpeed: session.targetSpeed,
+    // #3424: the average for the rest of the ride, as the last press set it,
+    // from the press: one being solved shows its target while it is.
+    targetSpeed: session.retargeting?.solving.target ?? session.targetSpeed,
     live,
   };
 }

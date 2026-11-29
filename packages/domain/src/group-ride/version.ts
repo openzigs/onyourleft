@@ -19,5 +19,8 @@
  *   from the press (`plan.ts` §`GroupPlanInput.fromOdometer`, `step.ts`
  *   §`retargetGroupRide`). Each kept press carries the target it set
  *   (`GroupRidePress.targetSpeed`), so a replay re-solves where the ride did.
+ *   The solve is carried on over the simulation steps after the press, a
+ *   fixed slice a step, so a replay takes the new plan on the same step. A
+ *   plan solved at the start is the same, to the bit, as under version 2.
  */
 export const GROUP_RIDE_CODE_VERSION = 3;

@@ -321,6 +321,30 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
 }
 
 /**
+ * Where a target was changed, for the ledger to restart from (#3424): the
+ * front's odometer and the group's riding time at the press.
+ * @see retargetGroupRide
+ */
+export interface GroupRetargetPoint {
+  /** The front's odometer at the press, metres. */
+  readonly frontM: number;
+  /** The ledger's riding time at the press, seconds. */
+  readonly ridingSeconds: number;
+}
+
+/**
+ * Where the group is as `state` and `rider` stand, for a press now: the
+ * front's odometer, the rider's where they are on the front.
+ */
+export function groupRetargetPoint(state: GroupRideState, rider: MemberView): GroupRetargetPoint {
+  const frontId = state.rotation.order[0] as string;
+  return {
+    frontM: state.bots[frontId]?.distanceM ?? rider.distanceM,
+    ridingSeconds: state.ledger.ridingSeconds,
+  };
+}
+
+/**
  * The group on a new plan from here — #3424: the rider changed the target
  * mid-ride, and the caller solved `plan` for the rest of the ride from the
  * rider's odometer (`plan.ts` §`GroupPlanInput.fromOdometer`). **The ledger
@@ -330,17 +354,30 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
  * the bots, and a held tick's road, which is booked on the new plan's time.
  * Hand the same `plan` to every step after, in {@link GroupRoad.plan}.
  *
+ * A plan solved over the steps after the press (the caller's choice, so a
+ * long road's solve does not stall a frame) is handed here once it is done,
+ * with `pressed`, where the press was: the ledger is then on the new plan's
+ * time at the press, plus the riding the group did on the old one since. So
+ * the new target is the average **from the press**, as ADR 0101's amendment
+ * of 2026-11-28 has it, however many steps the solve took; time the group
+ * waited in them is not booked, as rule 6 has it.
+ *
  * @param rider - the rider as the last step ended: the front's odometer
  *   where they are on the front.
+ * @param pressed - where the press was ({@link groupRetargetPoint}); the
+ *   group as it stands by default, for a plan solved at the press.
  */
 export function retargetGroupRide(
   state: GroupRideState,
   rider: MemberView,
   plan: GroupPlan,
+  pressed: GroupRetargetPoint = groupRetargetPoint(state, rider),
 ): GroupRideState {
-  const frontId = state.rotation.order[0] as string;
-  const frontM = state.bots[frontId]?.distanceM ?? rider.distanceM;
-  return { ...state, ledger: { ridingSeconds: plan.plannedSecondsAt(frontM) } };
+  const since = state.ledger.ridingSeconds - pressed.ridingSeconds;
+  return {
+    ...state,
+    ledger: { ridingSeconds: plan.plannedSecondsAt(pressed.frontM) + since },
+  };
 }
 
 /**

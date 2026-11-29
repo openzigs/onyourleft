@@ -13,15 +13,20 @@
  */
 
 import type { GradePercent, Kilograms, MetresPerSecond, Seconds } from '@onyourleft/domain';
-import { metresPerSecond } from '@onyourleft/domain';
 
 import type { PhysicsCoefficients } from './coefficients';
-import { drivetrainEfficiency, withDefaultCoefficients } from './coefficients';
+import {
+  dragAreaSquareMetres,
+  drivetrainEfficiency,
+  withDefaultCoefficients,
+} from './coefficients';
 import { PhysicsError } from './physics-error';
 import {
   airSpeedMetresPerSecond,
   effectiveMassKilograms,
+  gravityForceNewtons,
   resistiveForces,
+  rollingResistanceForceNewtons,
   type ResistiveForces,
 } from './terms';
 
@@ -204,15 +209,33 @@ export function steadyStateSpeedMetresPerSecond(input: SteadyStateInput): number
     );
   }
 
-  const costAt = (speed: number): number =>
-    powerRequired({
-      groundSpeed: metresPerSecond(speed),
-      headwindMetresPerSecond: input.headwindMetresPerSecond,
-      totalMass: input.totalMass,
-      grade: input.grade,
-      airDensityKilogramsPerCubicMetre: input.airDensityKilogramsPerCubicMetre,
-      coefficients: input.coefficients,
-    }).totalWatts;
+  // #3424: `powerRequired`'s total at a steady speed, with what does not
+  // depend on the speed worked out once rather than on each of the ~85 calls.
+  // The same operations on the same numbers in the same order, so every cost,
+  // and so every answer, is the same to the bit (`power.test.ts` holds it to
+  // `powerRequired`): only the objects and the repeated trigonometry are gone.
+  const coefficients = withDefaultCoefficients(input.coefficients);
+  const headwind = input.headwindMetresPerSecond ?? 0;
+  const halfDensityArea =
+    0.5 *
+    input.airDensityKilogramsPerCubicMetre *
+    (dragAreaSquareMetres(coefficients) + coefficients.spokeDragAreaSquareMetres);
+  const rollingNewtons = rollingResistanceForceNewtons(input);
+  const gravityNewtons = gravityForceNewtons(input);
+  const efficiency = drivetrainEfficiency(coefficients);
+  const costAt = (speed: number): number => {
+    const air = speed + headwind;
+    const aerodynamicNewtons = halfDensityArea * air * Math.abs(air);
+    const bearingNewtons =
+      coefficients.bearingFrictionConstantNewtons +
+      coefficients.bearingFrictionPerMetrePerSecondNewtonSeconds * speed;
+    const netWatts =
+      aerodynamicNewtons * speed +
+      rollingNewtons * speed +
+      bearingNewtons * speed +
+      gravityNewtons * speed;
+    return netWatts / efficiency;
+  };
 
   // At zero speed every term of the balance is multiplied by zero, so the cost
   // is zero and the lower end of the bracket is below any positive target.

@@ -100,11 +100,13 @@ export type {
   GroupRideInput,
   GroupRideSetup,
   GroupRideState,
+  GroupRetargetPoint,
   GroupRideTick,
   GroupRoad,
 } from './step';
 export {
   GROUP_LEDGER_RESUME_SHARE,
+  groupRetargetPoint,
   retargetGroupRide,
   startGroupRide,
   stepGroupRide,
