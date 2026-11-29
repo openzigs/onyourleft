@@ -335,6 +335,11 @@ describe('the group ride kept with its ride — #3303', () => {
     // A no-drop ride kept before #3420 has no kind: read as it was written.
     expect(groupRideOf(FACT)).not.toHaveProperty('kind');
     expect(groupRideOf({ ...FACT, kind: 'no-drop' })).toStrictEqual({ ...FACT, kind: 'no-drop' });
+    // #3421: a soft drop is one of the list.
+    expect(groupRideOf({ ...FACT, kind: 'soft-drop' })).toStrictEqual({
+      ...FACT,
+      kind: 'soft-drop',
+    });
   });
 
   it('keeps that the ride was the first-ride walkthrough, and reads none as no field (#3425)', async () => {

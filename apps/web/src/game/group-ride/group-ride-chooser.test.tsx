@@ -234,7 +234,7 @@ describe('the kind of group ride — #3420', () => {
     const select = kindSelect(root);
     expect(select?.value).toBe('no-drop');
     expect(queryAll<HTMLOptionElement>(select ?? root, 'option').map((each) => each.value)).toEqual(
-      ['no-drop', 'drop'],
+      ['no-drop', 'drop', 'soft-drop'],
     );
     await chooseOption(select as HTMLSelectElement, 'drop');
     expect(kindsChosen).toEqual(['drop']);
@@ -248,6 +248,11 @@ describe('the kind of group ride — #3420', () => {
     expect(kindSelect(drop.root)?.value).toBe('drop');
     expect(drop.root.textContent).not.toContain('Nobody is left behind');
     expect(drop.root.textContent).toContain('rides on without you');
+    mounted?.unmount();
+    // #3421: a soft drop waits on the flat and over the top, and not up a climb.
+    const soft = await chooser(OWN.id, ASKED, 'soft-drop');
+    expect(kindSelect(soft.root)?.value).toBe('soft-drop');
+    expect(soft.root.textContent).toContain('rides its own pace up a climb');
   });
 });
 

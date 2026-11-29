@@ -2218,6 +2218,8 @@ const GROUP_RIDE_CHOICE_TEXT = {
     'no-drop':
       'A line of riders takes turns on the front and shelters you. Nobody is left behind: the group waits for you.',
     drop: 'A line of riders takes turns on the front and shelters you. The group holds its pace: leave the draft and, after one warning, it rides on without you.',
+    'soft-drop':
+      'A line of riders takes turns on the front and shelters you. The group waits for you on the flat, rides its own pace up a climb, and waits for you over the top.',
   } satisfies Readonly<Record<GroupRideKind, string>>,
   speed: (unit: string): string => `Group average speed, ${unit}`,
   size: 'Riders in the group, besides you',
@@ -2225,6 +2227,7 @@ const GROUP_RIDE_CHOICE_TEXT = {
   kinds: {
     'no-drop': 'No drop: the group waits for you',
     drop: 'Drop: the group rides on',
+    'soft-drop': 'Soft drop: the group waits at the top of a climb',
   } satisfies Readonly<Record<GroupRideKind, string>>,
   // #3422: the coaching levels and the fade.
   coaching: 'Coaching',

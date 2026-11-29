@@ -316,10 +316,31 @@ describe('the group ride debrief on the ride page — #3310', () => {
     expect(page.text).not.toContain(W.riddenNote);
   });
 
+  it('shows a soft drop’s times dropped, and keeps the note that waiting is not made up (#3421)', async () => {
+    const soft: GroupRideFact = {
+      ...GROUP_RIDE_WAITED,
+      version: 4,
+      kind: 'soft-drop',
+      log: [
+        { at: 0, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+        { at: 200, phase: 'steady', role: 'off-the-back', groupSpeed: 5 },
+        { at: 210, phase: 'steady', role: 'dropped', groupSpeed: 5 },
+        { at: 260, phase: 'regrouping', role: 'dropped', groupSpeed: 2 },
+        { at: 300, phase: 'regrouping', role: 'gapped', groupSpeed: 3 },
+        { at: 320, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+      ],
+    };
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: soft });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief?.[W.drops]).toBe('1');
+    // A soft drop's group waits over the top: the note stays.
+    expect(page.debrief?.[W.ridden]).toBe(`27.0 km/h ${W.riddenNote}`);
+  });
+
   it('reads a drop ride kept with every other field beside its kind, from a fresh store: level, fade, corrections, distance and target (#3420 with #3422, #3383, #3449)', async () => {
     const every: GroupRideFact = {
       ...GROUP_RIDE_WAITED,
-      version: 4,
+      version: 5,
       kind: 'drop',
       level: 'learn',
       fadedAt: 250,

@@ -471,6 +471,28 @@ describe('the role strip on the real HUD — #3305', () => {
     expect(lost?.detail).toBeUndefined();
   });
 
+  it('says the group is waiting for the rider in place of its speed while the line is held (#3421)', async () => {
+    const held: GroupRideHud = { ...IN_LINE, groupSpeed: 0, waiting: true };
+    mounted = await mount(panel(held, undefined));
+    expect(field('Group')).toBe('Group Waiting for you');
+    const [, group] = groupRideReadings(held, 'imperial');
+    expect(group?.word).toBe(true);
+    expect(group?.unit).toBe('');
+    // Riding again, the speed and the average chosen are back.
+    const [, riding] = groupRideReadings({ ...held, waiting: undefined }, 'metric');
+    expect(`${riding?.value ?? ''} ${riding?.unit ?? ''} ${riding?.detail ?? ''}`).toBe(
+      '0 km/h Target average 30',
+    );
+    // No reading: a dash, never a word about a line the ride cannot place the rider on.
+    const [, lost] = groupRideReadings({ ...held, live: false }, 'metric');
+    expect(lost?.value).toBe(NO_READING);
+  });
+
+  it('says "waiting" in the regroup cue, never "easing" (#3421)', () => {
+    expect(GROUP_RIDE_CUE_TEXT.regroup).toBe('The group is waiting for you.');
+    expect(GROUP_RIDE_CUE_TEXT.regroup).not.toMatch(/eas/i);
+  });
+
   it('shows the gap to the group in place of a place in the line once the rider is dropped (#3420)', async () => {
     const dropped: GroupRideHud = { ...IN_LINE, place: 6, droppedMetres: 84.4 };
     mounted = await mount(panel(dropped, undefined));

@@ -31,7 +31,8 @@
  *
  * ## A dropped rider (#3420)
  *
- * While the rider's role is `dropped` nothing is said but `dropped` itself:
+ * While the rider's role is `dropped` nothing is said but `dropped` itself,
+ * and `regroup` where a soft drop's line regroups for them over a crest (#3421):
  * an event that was waiting is let go, and no correction applies to a rider
  * out of the line. The re-join is `back-in-line`, in the window they are on
  * the last wheel again. The two drop kinds ({@link CUE_DROP_KINDS}) are said
@@ -626,8 +627,9 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     (each) =>
       // Only what the level says (#3422); the drop kinds it always says (#3420).
       levelSays(state.level, each.kind) &&
-      // A dropped rider hears that they are dropped, and nothing else (#3420).
-      (role !== 'dropped' || each.kind === 'dropped') &&
+      // A dropped rider hears that they are dropped, and nothing else (#3420)
+      // but that the line regroups for them, on a soft drop (#3421).
+      (role !== 'dropped' || each.kind === 'dropped' || each.kind === 'regroup') &&
       // Nothing during a hard effort beyond the cue that started it.
       (!hard ||
         CUE_TIME_CRITICAL.includes(each.kind) ||

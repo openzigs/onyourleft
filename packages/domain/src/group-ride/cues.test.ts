@@ -1080,6 +1080,23 @@ describe('a drop ride’s cues — #3420', () => {
     const { said } = cuesOver(windows);
     for (const kind of CUE_DROP_KINDS) expect(kinds(said)).not.toContain(kind);
   });
+
+  it('tells a dropped rider that a soft drop’s line regroups for them over the crest (#3421)', () => {
+    // Dropped from 130 s; the line regroups from 140 s.
+    const dropped = roleFrom('dropped', 130_000, 200_000);
+    const step = (window: LineWindow): RotationStep => {
+      const ridden = dropped(window);
+      return window.atMs >= 140_000
+        ? { ...ridden, state: { ...ridden.state, phase: 'regrouping' } }
+        : ridden;
+    };
+    const { said } = cuesOver(windows, { step });
+    expect(
+      said
+        .filter((each) => each.atMs >= 130_000 && each.atMs < 200_000 && each.cue !== null)
+        .map((each) => each.cue?.kind),
+    ).toEqual(['dropped', 'regroup']);
+  });
 });
 
 describe('a drop ride’s cues at every coaching level, and the fade — #3420 with #3422', () => {
@@ -1105,29 +1122,28 @@ describe('a drop ride’s cues at every coaching level, and the fade — #3420 w
     }
   });
 
-  it('at quiet a dropped rider still hears only dropped, and nothing is marked', () => {
+  it('at quiet a dropped rider still hears only dropped, and the regroup for them, and nothing is marked', () => {
     const windows = ride({ rider: CLEAN, seconds: 260 });
-    // The line begins to regroup while the rider is dropped: Quiet says a
-    // regroup, and the dropped rider's filter holds it all the same.
+    // While the rider is dropped the line asks for a pull-off (which Quiet
+    // says to a rider in the line) and then regroups (#3421): the dropped
+    // rider's filter holds the first and lets the second through.
+    const asked = (step: RotationStep, atMs: number): RotationStep =>
+      atMs >= 140_000 && atMs < 145_000
+        ? { ...step, requests: [{ kind: 'pull-off-due' }] }
+        : atMs >= 150_000 && atMs < 155_000
+          ? { ...step, state: { ...step.state, phase: 'regrouping' } }
+          : step;
     const dropped = roleFrom('dropped', 130_000, 160_000);
-    const step = (window: LineWindow): RotationStep => {
-      const made = dropped(window);
-      return window.atMs >= 140_000 && window.atMs < 150_000
-        ? { ...made, state: { ...made.state, phase: 'regrouping' } }
-        : made;
-    };
+    const step = (window: LineWindow): RotationStep => asked(dropped(window), window.atMs);
     const { said } = cuesOver(windows, { step, coaching: { level: 'quiet' } });
     const during = said.filter((each) => each.atMs >= 130_000 && each.atMs < 160_000);
-    expect(kinds(during)).toEqual(['dropped']);
+    expect(kinds(during)).toEqual(['dropped', 'regroup']);
     expect(said.every((each) => each.mark === null)).toBe(true);
-    // The same regroup, on a wheel, is said at Quiet: the alteration bites.
-    const onWheel = (window: LineWindow): RotationStep =>
-      window.atMs >= 140_000 && window.atMs < 150_000
-        ? { ...window.step, state: { ...window.step.state, phase: 'regrouping' } }
-        : window.step;
+    // The same ask, on a wheel, is said at Quiet: the alteration bites.
+    const onWheel = (window: LineWindow): RotationStep => asked(window.step, window.atMs);
     const heard = cuesOver(windows, { step: onWheel, coaching: { level: 'quiet' } }).said;
     expect(kinds(heard.filter((each) => each.atMs >= 140_000 && each.atMs < 160_000))).toContain(
-      'regroup',
+      'pull-off',
     );
   });
 
