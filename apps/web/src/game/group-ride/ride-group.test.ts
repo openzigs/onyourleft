@@ -10,6 +10,7 @@
  */
 
 import {
+  advanceGroupPlanSolve,
   BOT_TACTIC_WHEEL_GAP_METRES,
   GROUP_PLAN_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
@@ -51,6 +52,7 @@ import {
   setGroupSitIn,
   startGroupRideSession,
   stepGroupRideSession,
+  type GroupRetargeting,
   type GroupRideSession,
 } from './ride-group';
 import { GROUP_RIDE_PULL_OFF_SIDE } from './rider-input';
@@ -914,6 +916,17 @@ describe('the Slower and Faster presses — #3424', () => {
     return { before, after: now, steps };
   }
 
+  /** `session` one simulation step on, the rider on the group's speed. */
+  const solvedStep = (now: GroupRideSession): GroupRideSession =>
+    stepGroupRideSession(now, {
+      ticks: 1,
+      rider: {
+        distanceM: now.rider.distanceM + now.groupSpeedMps * SIMULATION_STEP_SECONDS,
+        speedMps: now.groupSpeedMps,
+      },
+      riderStopped: false,
+    });
+
   /** `session` after `press`, once the group has taken or refused it. */
   const pressed = (
     session: GroupRideSession,
@@ -1041,6 +1054,65 @@ describe('the Slower and Faster presses — #3424', () => {
     });
     // The same two presses with the first solved alone take it on the same step.
     expect(solved(pressGroupTarget(below, 'faster', 'metric')).steps).toBe(solved(twice).steps);
+  });
+
+  it('says nothing of an older press refused while a newer one is still solved', () => {
+    // At the edge, Faster (refused, past it) and at once Slower (back to it, taken).
+    const edge = pressed(belowTheEdge(), 'faster');
+    let session = pressGroupTarget(pressGroupTarget(edge, 'faster', 'metric'), 'slower', 'metric');
+    expect(session.retargets).toHaveLength(2);
+    while (session.retargets.length === 2) session = solvedStep(session);
+    // The press past the edge is refused first: it was not the newest, so no word.
+    expect(session.retargets).toHaveLength(1);
+    expect(session.targetLimit).toBeUndefined();
+    expect(solved(session).after.targetLimit).toBeUndefined();
+  });
+
+  it('a newer press taken first drops the older one still being solved', () => {
+    const twice = pressGroupTarget(
+      pressGroupTarget(along(), 'faster', 'metric'),
+      'faster',
+      'metric',
+    );
+    // The newer one's solve a slice from done, the older one's not begun.
+    let nearly = (twice.retargets[1] as GroupRetargeting).solving;
+    for (;;) {
+      const next = advanceGroupPlanSolve(nearly, 500);
+      if (!('setup' in next)) break;
+      nearly = next;
+    }
+    const raced: GroupRideSession = {
+      ...twice,
+      retargets: [
+        twice.retargets[0] as GroupRetargeting,
+        { ...(twice.retargets[1] as GroupRetargeting), solving: nearly },
+      ],
+    };
+    const first = solvedStep(raced);
+    expect(first.retargets).toHaveLength(0);
+    expect(first.targetSpeed).toBeCloseTo(THIRTY + 2 / 3.6, 12);
+    expect(factOf(first).presses?.filter((each) => each.targetSpeed !== undefined)).toHaveLength(1);
+  });
+
+  it('a newer press taken after an older one restarts the ledger from its own press', () => {
+    let session = pressGroupTarget(along(), 'faster', 'metric');
+    session = solvedStep(session);
+    session = pressGroupTarget(session, 'faster', 'metric');
+    const point = session.retargets[1]?.pressed;
+    if (point === undefined) throw new Error('no second press');
+    let steps = 0;
+    while (session.retargets.length > 0) {
+      session = solvedStep(session);
+      steps += 1;
+    }
+    // Both taken, the older first: the newer one's ledger is its own press's.
+    expect(factOf(session).presses?.filter((each) => each.targetSpeed !== undefined)).toHaveLength(
+      2,
+    );
+    expect(session.state.ledger.ridingSeconds).toBeCloseTo(
+      session.road.plan.plannedSecondsAt(point.frontM) + steps * SIMULATION_STEP_SECONDS,
+      9,
+    );
   });
 
   it('replays two quick presses toward the edge: the one taken, on the same step, the same log', () => {
