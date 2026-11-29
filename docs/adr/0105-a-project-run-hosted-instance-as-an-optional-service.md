@@ -34,6 +34,11 @@
     only on the rider's own key"*, and point 5's *"Share mode stays withdrawn"* in its
     **2026-11-14 amendment**. D-6 below brings back D-9's Share mode, on a key the project pays
     for, with D-9's Q10 consent rule kept whole. Everywhere else both entries stand
+  - [ADR 0048](0048-workouts-that-change-during-the-ride.md) **D-11**'s *"The operator's key is never used for
+    a rider's job — a re-plan or a post-ride analysis"*, for re-plans, which D-6.4 counts against
+    a quota on the project's key and ADR 0106 D-2 sells. Everything else in D-11 stands: a
+    hosted model on a rider's own key still needs that rider's consent naming the endpoint, with
+    every input masked, and the operator's key is still never used on any other instance
   - [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) **D-8**'s *"a typed
     code, and no link of any kind"* for the two mailed tokens, on the conditions of D-2.3 below
   - [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) **D-6**'s list of
@@ -218,8 +223,10 @@ instance.
    - **A link opened in a browser never redeems the token.** The page it opens shows the code and
      says to type it into the app, and offers nothing else; only the app redeems a token, inside a
      sealed request signed with a key of its own (ADR 0047 D-7, D-8). The one other use is the web
-     account page of ADR 0106 D-5, which a link may sign into for billing only and which holds no
-     rider data.
+     account page of ADR 0106 D-5, which uses a **separate billing token**: single-use, scoped to
+     billing only (it can never add a device key or recover an account), and redeemed **only by a
+     POST** from the page's own button, never by a GET, so a mail scanner that prefetches the link
+     neither spends the token nor is handed a session. The page holds no rider data.
    - **The token is single-use and short-lived**, as today (30 minutes for recovery, 24 hours for
      confirming an address), and every rule ADR 0047 D-8 gives the mailed tokens (the 7-day hold,
      the voiding on removal, the re-check at redemption) applies to a link's token unchanged.
@@ -364,6 +371,7 @@ service's own position is asked with it (Q7).
 | [0002](0002-local-first-architecture.md) A, D | Applied: the project runs a public instance, which A left open, and D's *"leaving costs a re-sync"* is D-1.4. No amendment |
 | [0036](0036-a-self-hostable-instance-server-now.md) D-1.4, D-3, D-7 | D-1.4 and D-3 kept; D-7's owner's call made (D-1.5). A dated pointer entry |
 | [0046](0046-ai-analysis-on-the-riders-instance-as-a-tool-calling-agent.md) | Its 2026-10-09 entry and 2026-11-14 point 5 superseded on the hosted instance only (D-6); Q10 consent kept. A dated pointer entry |
+| [0048](0048-workouts-that-change-during-the-ride.md) D-11 | The operator's key is never used for a rider's re-plan: superseded on the hosted instance only, for re-plans on the project's key within D-6.4's quota and ceiling; the rider-consent and masking rules kept. A dated pointer entry |
 | [0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-6, D-8, D-10, D-11 | D-8's no-link rule superseded on the hosted instance on D-2.3's conditions; D-6 extended by the card in the app (D-2.5); D-10 applied (D-5); D-11 unchanged (Q4). A dated pointer entry |
 | [0057](0057-store-fees-the-publisher-pays-are-outside-adr-0036-d-7.md) D-2, D-3 | Applied as written; ADR 0106 says why a fee for the hosted service is within them |
 | [0040](0040-a-history-index-on-the-riders-instance.md) D-5, D-6 | Unchanged; whether the hosted box runs the embedding model on a CPU is Q4 |

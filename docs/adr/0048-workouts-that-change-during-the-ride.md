@@ -889,3 +889,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   another device deleted there, and never indexed for history or read by an analysis tool. The
   disclosure's sentence *"They are not sent to your instance when you sync"* is replaced, with the
   privacy policy and the Data Safety answer, subject to the owner's approval of the wording. (#1315)
+- **2026-11-29** — **Once [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md)
+  is Accepted, D-11's *"The operator's key is never used for a rider's job — a re-plan or a
+  post-ride analysis"* is superseded for re-plans on the project's hosted instance only.** The
+  owner ruled on 2026-11-29 that hosted AI on that instance runs on a key the project pays for,
+  within a quota per rider and a monthly spend ceiling (ADR 0105 D-6.4), and ADR 0106 D-2 sells
+  re-plans on it. A hosted model's use for a rider's re-plan still needs that rider's consent
+  naming the endpoint, with every input and tool result masked. On every other instance D-11 stands
+  as written. This entry only points there. The body above is not edited.

@@ -181,7 +181,8 @@ record** and charges, files and remits that tax.
 ### D-5 — Sold on the web, through a merchant of record, with no purchase UI in the apps (rulings 4 and 5)
 
 1. **A web account page on the hosted instance's origin**, over TLS on the box (ADR 0105 D-2.3),
-   signed into by the rider's email link or code (ADR 0105 D-2.3) and later a passkey (ADR 0105 D-2.4). It
+   signed into by the rider's emailed link or code through a separate, single-use billing token that
+   only a POST redeems (ADR 0105 D-2.3), and later a passkey (ADR 0105 D-2.4). It
    shows the plan, starts a checkout, opens the provider's portal to cancel or change plan, and
    lists invoices from the provider. **It holds no rider data**: no ride, no history, no sync. That
    keeps it outside ADR 0047 D-11, whose rule is about sealed features in a web build loaded from a
