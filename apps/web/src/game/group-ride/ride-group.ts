@@ -305,10 +305,11 @@ export const GROUP_RETARGET_CELLS_PER_TICK = 2_000;
  * How many target presses are solved at once, at most (#3424): **4**. A
  * press made while others are solved does not stop them, so a quick second
  * press past the edge of the road's reach, refused, leaves the first one it
- * stepped from to be taken. Past four, the second oldest is dropped: the
- * oldest is the one nearest a target the group can make, and the newest are
- * what the rider is pressing for. Each is carried on by its own slice, so
- * five quick presses cost a step four slices for the second or two they take.
+ * stepped from to be taken. A fifth press while four are solved is not made:
+ * the same session, nothing changed, because dropping a press already being
+ * solved can drop the edge of the road's reach and leave the group refused at
+ * a speed it could make. Each is carried on by its own slice, so a step costs
+ * four slices for the second or two the presses take.
  */
 export const GROUP_RETARGET_MOST_SOLVED = 4;
 
@@ -620,7 +621,8 @@ export function pressGroupPullOff(session: GroupRideSession): GroupRideSession {
  * ({@link GroupRideSession.retargets}) and taken by the group on the step
  * it is done, with the ledger restarted at the press. A press while others
  * are being solved is solved beside them: taken, it drops them; refused, the
- * one it stepped from may still be taken. Past the finish, the same session:
+ * one it stepped from may still be taken. With {@link GROUP_RETARGET_MOST_SOLVED}
+ * already being solved, the press is not made: the same session. Past the finish, the same session:
  * the group ride is over.
  *
  * A target the line cannot make on the road left, within its
@@ -643,6 +645,7 @@ export function retargetGroupSession(
   units: UnitSystem = 'metric',
 ): GroupRideSession {
   if (groupRideFinished(session)) return session;
+  if (session.retargets.length >= GROUP_RETARGET_MOST_SOLVED) return session;
   const seq = session.targetPresses + 1;
   if (!(targetSpeed > 0)) {
     return {
@@ -672,10 +675,7 @@ export function retargetGroupSession(
     ...session,
     targetLimit: undefined,
     targetPresses: seq,
-    retargets:
-      retargets.length > GROUP_RETARGET_MOST_SOLVED
-        ? [retargets[0] as GroupRetargeting, ...retargets.slice(2)]
-        : retargets,
+    retargets,
   };
 }
 

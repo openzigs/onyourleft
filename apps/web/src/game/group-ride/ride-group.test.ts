@@ -1001,17 +1001,18 @@ describe('the Slower and Faster presses — #3424', () => {
     expect(factOf(session).version).toBe(GROUP_RIDE_CODE_VERSION);
   });
 
-  it('five quick presses, made before the first is solved, are five steps, the last kept at its press', () => {
+  it('five quick presses, made before the first is solved: four are solved, the fifth is not made', () => {
     let session = along();
     const ats: number[] = [];
-    for (let press = 0; press < 5; press += 1) {
+    for (let press = 0; press < 4; press += 1) {
       ats.push(session.state.atMs / 1_000);
       session = pressGroupTarget(session, 'faster', 'metric');
     }
-    // Solved side by side, at most four at once.
-    expect(session.retargets.length).toBeLessThanOrEqual(GROUP_RETARGET_MOST_SOLVED);
+    expect(session.retargets).toHaveLength(GROUP_RETARGET_MOST_SOLVED);
+    // The fifth leaves the session as it was: nothing pending is dropped.
+    expect(pressGroupTarget(session, 'faster', 'metric')).toBe(session);
     const { after } = solved(session);
-    expect(after.targetSpeed).toBeCloseTo(THIRTY + 5 / 3.6, 12);
+    expect(after.targetSpeed).toBeCloseTo(THIRTY + 4 / 3.6, 12);
     const kept = factOf(after).presses ?? [];
     expect(kept.at(-1)).toStrictEqual({
       at: ats.at(-1),
@@ -1021,6 +1022,18 @@ describe('the Slower and Faster presses — #3424', () => {
     // Whatever was taken on the way, it is kept in the order it was pressed.
     const keptAts = kept.map((each) => each.at);
     expect(keptAts).toStrictEqual([...keptAts].sort((a, b) => a - b));
+  });
+
+  it('five quick presses over the edge of the road: the edge is not dropped, so the sentence is true', () => {
+    const below = belowTheEdge();
+    let session = pressed(below, 'slower');
+    for (let press = 0; press < 5; press += 1) {
+      session = pressGroupTarget(session, 'faster', 'metric');
+    }
+    const { after } = solved(session);
+    // The edge is one step above `below`, and it is what the group rides at.
+    expect(after.targetSpeed).toBeCloseTo(below.targetSpeed + 1 / 3.6, 12);
+    expect(after.targetLimit).toBe('fastest');
   });
 
   /**
