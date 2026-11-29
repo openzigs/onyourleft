@@ -237,6 +237,22 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
     expect(throws.getZ(1)).toBe(0);
   });
 
+  it('draws its silhouettes lighter under cloud, as a share of the darkness asked of it — PR #3409', () => {
+    const belt = new RiderSilhouetteBelt(silhouette);
+    const material = belt.mesh.material as unknown as {
+      uniforms: { oylDarkness: { value: number } };
+    };
+    const base = material.uniforms.oylDarkness.value;
+    expect(belt.darkness()).toBe(base);
+    belt.setShare(0.5);
+    expect(material.uniforms.oylDarkness.value).toBeCloseTo(base * 0.5, 12);
+    // The gate's own darkness kept under the weather's share, either order.
+    belt.setDarkness(0.8);
+    expect(material.uniforms.oylDarkness.value).toBeCloseTo(0.4, 12);
+    belt.setShare(1);
+    expect(belt.darkness()).toBeCloseTo(0.8, 12);
+  });
+
   it('draws nothing until it is shown, and nothing once it is hidden', () => {
     const belt = new RiderSilhouetteBelt(silhouette);
     belt.place([at('rider', 0)], sun);

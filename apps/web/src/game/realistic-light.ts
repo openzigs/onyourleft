@@ -53,6 +53,7 @@
  * Pure: no three, no DOM. `three-renderer.ts` applies what this decides.
  */
 
+import type { DeliveryWeatherFrame } from './port';
 import { ROAD_SURFACE_GRAIN } from './terrain';
 
 /**
@@ -90,18 +91,50 @@ export const REALISTIC_DUSK_EXPOSURE_SHARE = 0.7;
 
 /**
  * How bright the photographed sky is drawn in rain, as a share of its
- * daytime brightness — #2508: **0.7**, a darker sky under the rain cloud. The
- * haze converges on the same darker sky. A lighting change and no draw call.
+ * daytime brightness — #2508's 0.7, lowered since the owner's ruling of
+ * 2026-11-28 on PR #3409 ("a darker, greyer sky"): **0.5**. The haze converges on the
+ * same darker sky. A lighting change and no draw call.
  */
-export const REALISTIC_RAIN_SKY_SHARE = 0.7;
+export const REALISTIC_RAIN_SKY_SHARE = 0.5;
+
+/** The same under an overcast — PR #3409's ruling: **0.7**, darker than the day's and lighter than rain's. */
+export const REALISTIC_OVERCAST_SKY_SHARE = 0.7;
 
 /**
- * How far the photographed sky is drawn toward a flat grey in rain — #2508:
- * **0.8**, so the blue and the white clouds read as one overcast, each texel
- * toward its own luminance in {@link RAIN_SKY_GREY_TINT}, a cool grey.
+ * How much of {@link REALISTIC_EXPOSURE} the realistic world is drawn with in
+ * rain, and under an overcast — PR #3409's ruling ("a darker, greyer sky and
+ * light"): **0.62** and **0.75**, the whole frame a little darker as under
+ * cloud, as {@link REALISTIC_DUSK_EXPOSURE_SHARE} is for dusk. A dusk under
+ * cloud takes the darker of the two and not their product, which at 0.43
+ * would be the 0.45 that #2508 found left the road too dark to ride. No draw
+ * call. @see realisticExposureShareIn
+ */
+export const REALISTIC_RAIN_EXPOSURE_SHARE = 0.62;
+export const REALISTIC_OVERCAST_EXPOSURE_SHARE = 0.75;
+
+/** The share of {@link REALISTIC_EXPOSURE} a frame under `weather` is drawn with. */
+export function realisticExposureShareIn(weather?: DeliveryWeatherFrame): number {
+  const dusk = weather?.dusk === true ? REALISTIC_DUSK_EXPOSURE_SHARE : 1;
+  if (weather?.rain === true) return Math.min(dusk, REALISTIC_RAIN_EXPOSURE_SHARE);
+  if (weather?.overcast === true) return Math.min(dusk, REALISTIC_OVERCAST_EXPOSURE_SHARE);
+  return dusk;
+}
+
+/** The share of its daytime brightness the photographed sky is drawn with under `weather`. */
+export function realisticSkyShareIn(weather?: DeliveryWeatherFrame): number {
+  if (weather?.rain === true) return REALISTIC_RAIN_SKY_SHARE;
+  if (weather?.overcast === true) return REALISTIC_OVERCAST_SKY_SHARE;
+  return 1;
+}
+
+/**
+ * How far the photographed sky is drawn toward a flat grey in rain — #2508's
+ * 0.8, **0.92** since PR #3409's ruling, so the blue and the white clouds
+ * read as one grey cloud, each texel toward its own luminance in
+ * {@link RAIN_SKY_GREY_TINT}, a cool grey. An overcast is graded the same.
  * @see rainSkyTexel
  */
-export const RAIN_SKY_GREYING = 0.8;
+export const RAIN_SKY_GREYING = 0.92;
 export const RAIN_SKY_GREY_TINT: LinearColour = [0.95, 1, 1.08];
 
 /** One texel of the photographed sky in rain, linear: toward its own grey. @see RAIN_SKY_GREYING */

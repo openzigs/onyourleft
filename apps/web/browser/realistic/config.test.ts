@@ -583,6 +583,16 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(harness).toMatch(/config\.town === 'pois'\s*\?\s*poiStreetFixture\(latitude\)/);
   });
 
+  it('rides the road of three settings through #3287’s fixture, which is where it is wired', () => {
+    expect(parseConfig('?town=settings&world=stylised&at=1300').town).toBe('settings');
+    expect(configQuery(parseConfig('?town=settings'))).toBe('?town=settings');
+    const harness = readFileSync(
+      fileURLToPath(new URL('../realistic-harness.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(harness).toMatch(/config\.town === 'settings'\s*\?\s*settingsFixture\(latitude\)/);
+  });
+
   it('rides the untagged street through #2023’s fixture, which is where it is wired', () => {
     expect(parseConfig('?town=untagged').town).toBe('untagged');
     const harness = readFileSync(
@@ -926,7 +936,7 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
 
   it('refuses a value it does not know', () => {
     expect(() => parseConfig('?world=photoreal')).toThrow(/world is one of realistic, stylised/);
-    expect(() => parseConfig('?rung=2')).toThrow(/rung is one of 0, 1/);
+    expect(() => parseConfig('?rung=5')).toThrow(/rung is one of 0, 1, 2, 3, 4/);
     expect(() => parseConfig('?ladder=yes')).toThrow(/ladder/);
     expect(() => parseConfig('?seconds=0')).toThrow(/seconds is a number of at least 1/);
     expect(() => parseConfig('?at=-5')).toThrow(/at is a number of at least 0/);
@@ -1061,6 +1071,27 @@ describe('where the page’s roads are ridden, for the route’s own season — 
       expect(() => parseConfig(`?place=${encodeURIComponent(bad)}`)).toThrow(
         /place is one of south, nordic/,
       );
+    }
+  });
+});
+
+describe('an ordinary ride’s light and weather on the page — #3281', () => {
+  it('draws clear daylight when the URL names no look', () => {
+    expect(parseConfig('').look).toBeUndefined();
+    expect(DEFAULT_CONFIG.look).toBeUndefined();
+  });
+
+  it('reads each look, and writes it back as the same configuration', () => {
+    for (const look of ['overcast', 'rain', 'dusk', 'rain-dusk'] as const) {
+      const config = parseConfig(`?look=${look}&route=village`);
+      expect(config.look).toBe(look);
+      expect(parseConfig(configQuery(config))).toEqual(config);
+    }
+  });
+
+  it('refuses a look it does not know', () => {
+    for (const bad of ['clear', 'Dusk', 'snow']) {
+      expect(() => parseConfig(`?look=${bad}`)).toThrow(/look is one of overcast/);
     }
   });
 });
