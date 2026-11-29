@@ -294,7 +294,15 @@ export const REALISTIC_TEXTURE_PIXELS = {
  */
 export const REALISTIC_TRIANGLES: Readonly<
   Record<
-    RealisticVegetationKind | 'tree-middle' | 'rider' | 'structure' | 'roadside' | 'chain-link',
+    | RealisticVegetationKind
+    | 'tree-middle'
+    | 'rider'
+    | 'structure'
+    | 'roadside'
+    | 'chain-link'
+    | 'animal'
+    | 'animal-far'
+    | 'bale',
     number
   >
 > = {
@@ -379,6 +387,19 @@ export const REALISTIC_TRIANGLES: Readonly<
    * §`builtFenceGeometry`, {@link REALISTIC_STRUCTURE_MESHES}.
    */
   'chain-link': 180,
+  /**
+   * One grazing animal at its near level — #3286, ADR 0099 D-4 item 1:
+   * **600**, the issue's proposal. Since the owner's ruling of 2026-11-28 on
+   * #3384, Quaternius's CC0 Farm Animal Pack's cow and sheep, cut to 556 by
+   * the pipeline (`field-life-shapes.ts` §`FIELD_LIFE_SHAPE_TRIANGLES`, 560 at
+   * most). Held by `field-life-belt.test.ts`, which reads every committed
+   * shape off `field_life.glb` and counts.
+   */
+  animal: 600,
+  /** The same animal at its far level — #3286: **60**; the pack's animal cut to 54 today. */
+  'animal-far': 60,
+  /** One round bale, either level — #3286: **60**; the pipeline's 14-sided bale, 52 today. */
+  bale: 60,
 };
 
 /**
@@ -1409,6 +1430,69 @@ export const REALISTIC_PARKED_CAR_TRIANGLES = 13_440;
  * run time
  */
 export const REALISTIC_PARKED_CAR_DRAW_CALLS = 1;
+
+/**
+ * The most triangles a frame's field life may add — #3286 (`field-life.ts`):
+ * **6 120**, every slot priced at its class's CEILING and not at what is
+ * built — `field-life.ts` §`FIELD_ANIMALS_NEAR_MAX` (6) animals at
+ * {@link REALISTIC_TRIANGLES}' `animal` (600), the rest of §`FIELD_ANIMALS_MAX`
+ * (24) at `animal-far` (60), and §`FIELD_BALES_MAX` (18) bales at `bale` (60).
+ * As built, since #3384's models, the worst is 6 × 556 + 24 × 54 + 18 × 52 =
+ * 5 568 (`three-renderer.ts` §`fieldLifeWorstTriangles`, on the committed
+ * shapes), inside this figure.
+ *
+ * ⚠️ **INSIDE {@link REALISTIC_FRAME_TRIANGLES}**, by that constant's own
+ * rule: the realistic world's alone. `realistic-budget.test.ts` adds it to the
+ * fullest frame the caps allow, a street of parked cars included, and holds
+ * the sum; no ceiling was raised to make the room. Since #3384 the shapes are
+ * one GLB, `field_life.glb` (about 373 KB of {@link REALISTIC_BUILD_BYTES}),
+ * with no texture.
+ *
+ * @test-facing held by `realistic-budget.test.ts` and `field-life-belt.test.ts`
+ */
+export const REALISTIC_FIELD_LIFE_TRIANGLES = 6_120;
+
+/**
+ * The draw calls a frame's field life may add — #3286: **1**, one merged mesh
+ * of every cow, sheep and bale (`three-renderer.ts` §`FieldLifeBelt`), and
+ * none on a frame that carries no piece.
+ *
+ * ⚠️ **Accounted against {@link REALISTIC_WOODED_DRAW_CALLS} (35), which is
+ * not raised.** A piece stands only on a MAPPED meadow, grassland or farmland,
+ * so neither of the views that ceiling is held at — the gate's wooded valley
+ * and the owner's page at `at=2550`, both procedural, no corridor — builds
+ * the belt, and each makes the calls it made; nor does the frozen village
+ * frame ({@link REALISTIC_VILLAGE_DRAW_CALLS}). On mapped countryside the call
+ * is one more than the same frame with the realistic page's `-field-life`
+ * lever, and a field has none of a town's parked cars or a park's pieces.
+ *
+ * @test-facing held by `field-life-belt.test.ts`, which counts the meshes the
+ * belt adds to a scene; nothing in the product applies a draw-call ceiling at
+ * run time
+ */
+export const REALISTIC_FIELD_LIFE_DRAW_CALLS = 1;
+
+/**
+ * The most triangles a frame's moving cars may submit — #3283: **1 344**,
+ * `moving-cars.ts` §`MOVING_CARS_MAX` (3) cars, each the heaviest body with
+ * its four wheels (the hatchback's 336 and 4 × 28 = 448).
+ *
+ * ⚠️ **INSIDE {@link REALISTIC_PARKED_CAR_TRIANGLES}, not beside it.** The
+ * parked cars' belt draws the moving cars in its own mesh and its one call
+ * ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}), and each moving car takes one of
+ * `parked-cars.ts` §`PARKED_CARS_NEAR_MAX`'s places with its wheels and one
+ * of §`PARKED_CARS_MAX`'s: the nearest parked cars give theirs up. So the
+ * belt's worst frame is the one #3278 priced, `realistic-budget.test.ts`'s
+ * worst-frame sum holds it unchanged, and no ceiling above was raised. No
+ * file: the bodies are the committed `realistic-assets.ts`
+ * §`REALISTIC_DELIVERY_CAR`, so the set's bytes do not change. The tablet's
+ * reading on a town street is the owner's (#733).
+ *
+ * @test-facing held by `parked-car-belt.test.ts` (the belt as built, priced
+ * off the committed file) and `realistic-budget.test.ts` (inside the parked
+ * cars' term)
+ */
+export const REALISTIC_MOVING_CAR_TRIANGLES = 1_344;
 
 /**
  * The most triangles a frame's road signs may submit — #3279: **576**, the

@@ -42,7 +42,9 @@ import type { KitColour, RiderBody } from '@onyourleft/store';
 import type { FootwayPiece } from './footway-surfaces';
 import type { HorizonRelief, TerrainMesh } from './landform';
 import type { ParkDressingInView } from './park-dressing';
+import type { MovingCar } from './moving-car-frame';
 import type { ParkedCarsInView } from './parked-cars';
+import type { FieldLifeInView } from './field-life';
 import type { MappedBuildingsInView } from './mapped-buildings';
 import type { Embankment } from './overpasses';
 import type { PeopleInView } from './people';
@@ -637,6 +639,21 @@ export interface SceneFrame {
    */
   readonly parkedCars?: ParkedCarsInView | undefined;
   /**
+   * The cars driving on the road — #3283 (`moving-cars.ts`): oncoming in the
+   * other lane and crossing ahead at a mapped crossroads, at most
+   * `moving-cars.ts` §`MOVING_CARS_MAX`, nearest first, each a place, a
+   * heading, a look and how far its wheels have rolled and steer. Drawn by
+   * the parked cars' belt, in its one call and inside its caps
+   * (`three-renderer.ts` §`ParkedCarBelt`). Scenery: no simulation, event,
+   * score or trainer reads one. Realistic world only. **Absent on every frame
+   * with none**, and on every frame `scene.ts` §`SceneInput.movingCars` rules out.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `moving-cars-scene.test.ts` reads it back off `sceneFrame`, and
+   * `parked-car-belt.test.ts` off the belt it fills.
+   */
+  readonly movingCars?: readonly MovingCar[] | undefined;
+  /**
    * The guard rails beside the road in view — #3284 (`roadside-safety.ts`
    * §`guardRailParts`): boxes drawn as instances of the overpass box
    * (`three-renderer.ts` §`BridgeBelt`), so no mesh of their own. Realistic
@@ -655,6 +672,22 @@ export interface SceneFrame {
    * world only. Optional, as {@link guardRails} is, and read back the same way.
    */
   readonly markerPosts?: readonly ScatterItem[] | undefined;
+  /**
+   * The cows and sheep grazing on the mapped meadows and grassland in reach,
+   * and the round bales on its mapped farmland — #3286 (`field-life.ts`),
+   * each a place, a heading, a pose and a level of detail, drawn in ONE call
+   * of their own (`three-renderer.ts` §`FieldLifeBelt`), the bales only in
+   * the late summer and autumn the view was told of ({@link GameView.setSeason}).
+   * Scenery: no simulation, score or trainer reads one. Realistic world only.
+   * **Absent on every ride with no corridor**, and on the realistic page with
+   * its `-field-life` lever off (`scene.ts` §`SceneInput.fieldLifeOff`);
+   * `field-life.ts` §`NO_FIELD_LIFE` (empty) where no field is in reach.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `field-life-scene.test.ts` reads it back off `sceneFrame`, and
+   * `field-life-belt.test.ts` off the belt it fills.
+   */
+  readonly fieldLife?: FieldLifeInView | undefined;
 }
 
 /**

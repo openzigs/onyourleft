@@ -23,6 +23,8 @@ import {
   ARRIVING_REALISTIC_QUALITY,
   DISPLAY_RATE,
   FRAME_MS_REDUCE_ABOVE,
+  HIGH_DEVICE_PIXEL_RATIO,
+  HIGH_DPR_WEBKIT_RENDER_SCALE,
   INITIAL_QUALITY,
   INITIAL_REALISTIC_QUALITY,
   QUALITY_LADDER,
@@ -30,20 +32,24 @@ import {
   REALISTIC_LADDER,
   REALISTIC_ARRIVAL_LIMIT_MS,
   REALISTIC_SETTLING_SAMPLES,
+  RENDER_SCALE_STORAGE_KEY,
   RIDER_SHADOW_MAP_RUNG,
   RIDER_SHADOW_MAP_STORAGE_KEY,
   SHADOW_MAP_OFF,
   SUSTAINED_SAMPLES,
   TARGET_FRAMES_PER_SECOND,
+  capRenderScale,
   frameTimeHot,
   keepsShadowMap,
   nextQuality,
   nextWorldQuality,
   qualitySettings,
+  readRenderScaleCap,
   readShadowMapChoice,
   realisticArrivalLapsed,
   realisticWorldArrived,
   rungFor,
+  startingRenderScaleCap,
   worldRung,
   type QualityLevel,
   type QualitySample,
@@ -1058,5 +1064,114 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
       false,
       false,
     ]);
+  });
+});
+
+describe('a render-scale ceiling a device stores for a measurement — #3358', () => {
+  const storing = (value: string | null) => ({ getItem: () => value });
+
+  it('reads a number in (0, 1] off this device, and anything else is no ceiling', () => {
+    expect(RENDER_SCALE_STORAGE_KEY).toBe('oyl.game.renderScale');
+    expect(readRenderScaleCap(storing('0.83'))).toBe(0.83);
+    expect(readRenderScaleCap(storing('0.67'))).toBe(0.67);
+    expect(readRenderScaleCap(storing(' 0.5 '))).toBe(0.5);
+    expect(readRenderScaleCap(storing('1'))).toBe(1);
+    // A stray value must neither blur the world nor ask it for more pixels.
+    for (const stray of [null, '', '  ', 'off', '0', '-0.5', '1.5', 'NaN', 'Infinity']) {
+      expect(readRenderScaleCap(storing(stray))).toBeUndefined();
+    }
+    expect(readRenderScaleCap(undefined)).toBeUndefined();
+    expect(
+      readRenderScaleCap({
+        getItem: () => {
+          throw new Error('blocked');
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('holds a rung to the ceiling, and leaves a rung at or under it as the ladder says', () => {
+    const full = qualitySettings(0);
+    const capped = capRenderScale(full, 0.67);
+    expect(capped.renderScale).toBe(0.67);
+    // Only the render scale: every other figure on the rung is the ladder's.
+    expect({ ...capped, renderScale: full.renderScale }).toEqual(full);
+    // A ceiling, not a multiplier: level 1 (0.83) under a 0.83 ceiling is 0.83,
+    // and the floor rung (0.5) under a 0.67 ceiling is still 0.5.
+    expect(capRenderScale(qualitySettings(1), 0.83)).toBe(qualitySettings(1));
+    expect(capRenderScale(qualitySettings(1), 0.67).renderScale).toBe(0.67);
+    expect(capRenderScale(qualitySettings(4), 0.67)).toBe(qualitySettings(4));
+    // No ceiling is the rung itself, the same object.
+    expect(capRenderScale(full, undefined)).toBe(full);
+    expect(capRenderScale(REALISTIC_LADDER[0] as QualitySettings, 0.83).renderScale).toBe(0.83);
+  });
+});
+
+describe('an iPhone or iPad starts at render scale 0.67 — the owner’s ruling, #3401', () => {
+  const storing = (value: string | null) => ({ getItem: () => value });
+  const nothing = storing(null);
+  const ipad = { shell: 'ios', devicePixelRatio: 2 } as const;
+
+  it('is 0.67 from a pixel ratio of 2, in the iOS app and nowhere else', () => {
+    expect(HIGH_DPR_WEBKIT_RENDER_SCALE).toBe(0.67);
+    expect(HIGH_DEVICE_PIXEL_RATIO).toBe(2);
+    expect(startingRenderScaleCap(nothing, ipad)).toBe(0.67);
+    expect(startingRenderScaleCap(nothing, { shell: 'ios', devicePixelRatio: 3 })).toBe(0.67);
+    expect(startingRenderScaleCap(undefined, ipad)).toBe(0.67);
+    // Not high-DPR: drawn as the ladder says.
+    expect(
+      startingRenderScaleCap(nothing, { shell: 'ios', devicePixelRatio: 1.5 }),
+    ).toBeUndefined();
+    // The Android tablet holds 59 fps at 1 (#3358): no ceiling, at any ratio.
+    expect(
+      startingRenderScaleCap(nothing, { shell: 'android', devicePixelRatio: 2 }),
+    ).toBeUndefined();
+    expect(
+      startingRenderScaleCap(nothing, { shell: 'android', devicePixelRatio: 3 }),
+    ).toBeUndefined();
+    // A browser, a Mac's Safari included, is not what was measured.
+    expect(
+      startingRenderScaleCap(nothing, { shell: undefined, devicePixelRatio: 2 }),
+    ).toBeUndefined();
+  });
+
+  it('gives way to a ceiling this device stored, "1" included, and not to a stray value', () => {
+    expect(startingRenderScaleCap(storing('0.83'), ipad)).toBe(0.83);
+    // The owner’s comparison ride: the ladder’s own rungs on the iPad again.
+    expect(startingRenderScaleCap(storing('1'), ipad)).toBe(1);
+    expect(capRenderScale(qualitySettings(0), startingRenderScaleCap(storing('1'), ipad))).toBe(
+      qualitySettings(0),
+    );
+    for (const stray of ['', 'off', '0', '1.5']) {
+      expect(startingRenderScaleCap(storing(stray), ipad)).toBe(0.67);
+    }
+    // The #3358 measuring key still works on every other device.
+    expect(startingRenderScaleCap(storing('0.83'), { shell: 'android', devicePixelRatio: 2 })).toBe(
+      0.83,
+    );
+  });
+
+  it('is a ceiling the ladder walks under, not a rung it climbs out of', () => {
+    const cap = startingRenderScaleCap(nothing, ipad);
+    // Level 0 keeps everything but its pixels …
+    const top = capRenderScale(qualitySettings(0), cap);
+    expect(top.renderScale).toBe(0.67);
+    expect({ ...top, renderScale: 1 }).toEqual(qualitySettings(0));
+    // … the steps down shed what they shed, under it …
+    expect(QUALITY_LADDER.map((rung) => capRenderScale(rung, cap).renderScale)).toEqual([
+      0.67, 0.67, 0.67, 0.67, 0.5,
+    ]);
+    expect(capRenderScale(REALISTIC_LADDER[0] as QualitySettings, cap).renderScale).toBe(0.67);
+    // … and a cool 17 ms frame climbing the ladder back to level 0 is still 0.67.
+    let state = nextQuality(INITIAL_QUALITY, { frameMs: FRAME_MS_REDUCE_ABOVE + 10 });
+    for (let sample = 0; sample < SUSTAINED_SAMPLES; sample += 1) {
+      state = nextQuality(state, { frameMs: FRAME_MS_REDUCE_ABOVE + 10 });
+    }
+    expect(state.level).toBe(1);
+    for (let sample = 0; sample < SUSTAINED_SAMPLES; sample += 1) {
+      state = nextQuality(state, { frameMs: 17 });
+    }
+    expect(state.level).toBe(0);
+    expect(capRenderScale(qualitySettings(state.level), cap).renderScale).toBe(0.67);
   });
 });

@@ -117,6 +117,10 @@ const BAD: readonly unknown[] = [
     ...FACT,
     presses: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({ at: 1, press: 'pull-off' })),
   },
+  // #3425: the walkthrough's mark, which the line replays from too.
+  { ...FACT, walkthrough: false },
+  { ...FACT, walkthrough: 'yes' },
+  { ...FACT, walkthrough: 1 },
 ];
 
 /**
@@ -301,6 +305,28 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
   });
 
+  it('keeps that the ride was the first-ride walkthrough, and reads none as no field (#3425)', async () => {
+    const open = await opened();
+    const walked: GroupRideFact = { ...FACT, version: 3, bots: 3, walkthrough: true };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: walked } });
+    const other = rideFor(ATHLETE_A, { rideFacts: { groupRide: FACT } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(other);
+      },
+      async (store) => ({
+        walked: await store.getActivity(ATHLETE_A, ride.id),
+        other: await store.getActivity(ATHLETE_A, other.id),
+        theirs: await store.getActivity(ATHLETE_B, ride.id),
+      }),
+    );
+    expect(read.walked?.rideFacts?.groupRide).toStrictEqual(walked);
+    expect(read.other?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read.other?.rideFacts?.groupRide).not.toHaveProperty('walkthrough');
+    expect(read.theirs).toBeUndefined();
+  });
+
   it('keeps each correction and quiet mark in order, and none as none — #3383', async () => {
     const open = await opened();
     const corrected: GroupRideFact = {
@@ -377,6 +403,25 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(read?.rideFacts?.groupRide).not.toHaveProperty('corrections');
   });
 
+  it('keeps a walkthrough mark and its corrections together, each read back (#3425, #3383)', async () => {
+    const open = await opened();
+    const both: GroupRideFact = {
+      ...FACT,
+      version: 3,
+      bots: 3,
+      walkthrough: true,
+      corrections: [{ at: 24, kind: 'close-gap', quiet: false }],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: both } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+      },
+      async (store) => store.getActivity(ATHLETE_A, ride.id),
+    );
+    expect(read?.rideFacts?.groupRide).toStrictEqual(both);
+  });
+
   it('reads a ride saved before the field existed, with the field absent', async () => {
     const open = await opened();
     const ride = rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: FACT } });
@@ -419,6 +464,84 @@ describe('the group ride kept with its ride — #3303', () => {
       const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
       expect(read?.id, said(planted)).toBe(ride.id);
       expect(read?.rideFacts, said(planted)).toStrictEqual({ drafted: true });
+    }
+  });
+
+  it('keeps the coaching level chosen and the instant learn faded, on a fresh connection (#3422)', async () => {
+    const open = await opened();
+    const faded: GroupRideFact = { ...FACT, version: 2, level: 'learn', fadedAt: 612.5 };
+    const quiet: GroupRideFact = { ...FACT, version: 2, level: 'quiet' };
+    const rides = [faded, quiet].map((groupRide) =>
+      rideFor(ATHLETE_A, { rideFacts: { groupRide } }),
+    );
+    const read = await open.roundTrip(
+      async (store) => {
+        for (const ride of rides) await store.putActivity(ride);
+      },
+      async (store) => Promise.all(rides.map((ride) => store.getActivity(ATHLETE_A, ride.id))),
+    );
+    expect(read[0]?.rideFacts?.groupRide).toStrictEqual(faded);
+    expect(read[0]?.rideFacts?.groupRide?.level).toBe('learn');
+    expect(read[0]?.rideFacts?.groupRide?.fadedAt).toBe(612.5);
+    expect(read[1]?.rideFacts?.groupRide).toStrictEqual(quiet);
+    expect(read[1]?.rideFacts?.groupRide).not.toHaveProperty('fadedAt');
+  });
+
+  it('reads a group ride saved before levels existed with both absent: learn, no fade (#3422)', async () => {
+    const open = await opened();
+    const ride = rideFor(ATHLETE_A, {
+      rideFacts: { groupRide: { ...FACT, level: 'remind', fadedAt: 3 } },
+    });
+    await open.write(async (store) => store.putActivity(ride));
+    await open.discard();
+    // The row as a build before #3422 wrote it: the same fact, with neither key.
+    await behindTheStore(open.databaseName, async (raw) => {
+      const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+      const row = await table.get(ride.id);
+      await table.put({ ...row, rideFacts: { groupRide: FACT } });
+    });
+    const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+    expect(read?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read?.rideFacts?.groupRide).not.toHaveProperty('level');
+    expect(read?.rideFacts?.groupRide).not.toHaveProperty('fadedAt');
+  });
+
+  it('leaves out a level it does not name, or a fade that does not read, and keeps the rest (#3422)', async () => {
+    const open = await opened();
+    for (const [planted, kept] of [
+      [{ ...FACT, level: 'loud' }, FACT],
+      [
+        { ...FACT, level: 7, fadedAt: 10 },
+        { ...FACT, fadedAt: 10 },
+      ],
+      [
+        { ...FACT, level: 'learn', fadedAt: Number.NaN },
+        { ...FACT, level: 'learn' },
+      ],
+      [
+        { ...FACT, level: 'learn', fadedAt: -1 },
+        { ...FACT, level: 'learn' },
+      ],
+      [
+        { ...FACT, level: 'learn', fadedAt: '10' },
+        { ...FACT, level: 'learn' },
+      ],
+      // Only learn fades.
+      [
+        { ...FACT, level: 'quiet', fadedAt: 10 },
+        { ...FACT, level: 'quiet' },
+      ],
+    ] as const) {
+      const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: FACT } });
+      await open.write(async (store) => store.putActivity(ride));
+      await open.discard();
+      await behindTheStore(open.databaseName, async (raw) => {
+        const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+        const row = await table.get(ride.id);
+        await table.put({ ...row, rideFacts: { groupRide: planted } });
+      });
+      const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+      expect(read?.rideFacts?.groupRide, said(planted)).toStrictEqual(kept);
     }
   });
 

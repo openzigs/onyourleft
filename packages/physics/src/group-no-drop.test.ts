@@ -391,6 +391,57 @@ describe('a rider who stops for five minutes (criterion 3)', () => {
   });
 });
 
+describe('a rider who stops for three minutes on a climb has the group back at the plan’s speed (#3405)', () => {
+  /** The stated recovery time, seconds: the paced line's, from below. */
+  const RECOVERY_SECONDS = 360;
+  const STOP_FROM = 150;
+  const STOP_TO = 330;
+  /** Level, 2 km at 4 %, level: the stop falls part way up the climb, far from its top. */
+  const CLIMB = courseOf([
+    [1_000, 0],
+    [2_000, 4],
+    [1_000, 0],
+  ]);
+  const ride = ridden(() =>
+    rideGroup({
+      course: CLIMB,
+      targetKmh: TARGET_KMH,
+      line: RIDER_LAST,
+      seconds: STOP_TO + RECOVERY_SECONDS + 60,
+      rider: { stop: { fromSeconds: STOP_FROM, toSeconds: STOP_TO } },
+    }),
+  );
+  const restart = (): Frame =>
+    ride().frames.find((frame) => frame.atMs === STOP_TO * 1_000) as Frame;
+
+  it('stops on the climb, and sets off from rest off the wheel: the case a standing start seeded', () => {
+    const frame = restart();
+    expect(gradeAt(CLIMB, at(frame, YOU).distanceM)).toBeCloseTo(4, 9);
+    expect(at(frame, YOU).speedMps).toBe(0);
+    expect(hold(frame)).toBe('waiting');
+    expect(behindLine(frame)).toBeGreaterThan(NO_DROP_GAPPED_METRES);
+  });
+
+  it('does not take the standing start for a pace: the line is at the plan’s speed with the rider on a wheel within the recovery time', () => {
+    const { frames, plan } = ride();
+    const from = frames.findIndex((frame) => frame.atMs >= (STOP_TO + RECOVERY_SECONDS) * 1_000);
+    expect((frames.length - from) * TICK_SECONDS).toBeGreaterThanOrEqual(60);
+    for (let index = from; index < frames.length; index += 1) {
+      const frame = frames[index] as Frame;
+      expect(eased(frame)).toBe(false);
+      const front = at(frame, frontAt(frames, index));
+      expect(frame.groupSpeedMps).toBe(plan.speedNowAt(front.distanceM));
+      expect(standing(frame)).toBe('with');
+    }
+  });
+
+  it('remembers no pace from the stop: one wait, and the rider held the wheel through the rest', () => {
+    const { frames } = ride();
+    expect(waitsBegun(frames)).toBe(1);
+    expect(frames.every((frame) => frame.tick.state.noDrop.paceShare === null)).toBe(true);
+  });
+});
+
 describe('a gapped rider is given a wheel, and the rest of the line rides on (criterion 4)', () => {
   /** The stated time, seconds: from the rider gapping to the sweep sitting in the wheel band ahead of them. */
   const SWEEP_SECONDS = 25;

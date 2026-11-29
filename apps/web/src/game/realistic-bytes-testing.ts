@@ -361,9 +361,33 @@ export interface ChainLinkFacts {
  * model, from glTF 2.0's own accessors and with nothing of the renderer's.
  */
 export function chainLinkFacts(path: string): ChainLinkFacts {
+  const named = namedPrimitives(path).named;
+  return { frame: named('frame'), wire: named('wire') };
+}
+
+/**
+ * A GLB's nodes by name, each its one primitive read as {@link roadsideFacts}
+ * reads a model, with its `TEXCOORD_0` — #1274's reader, shared since #3286.
+ */
+function namedPrimitives(path: string): {
+  readonly named: (name: string) => RoadsideFacts & { readonly uv: Float32Array };
+  readonly nodes: readonly {
+    readonly name?: string;
+    readonly mesh?: number;
+    readonly translation?: readonly number[];
+    readonly rotation?: readonly number[];
+    readonly scale?: readonly number[];
+  }[];
+} {
   const file = readGlb(path);
   const json = file.json as unknown as {
-    readonly nodes?: readonly { readonly name?: string; readonly mesh?: number }[];
+    readonly nodes?: readonly {
+      readonly name?: string;
+      readonly mesh?: number;
+      readonly translation?: readonly number[];
+      readonly rotation?: readonly number[];
+      readonly scale?: readonly number[];
+    }[];
     readonly meshes?: readonly {
       readonly primitives: readonly {
         readonly indices?: number;
@@ -424,7 +448,36 @@ export function chainLinkFacts(path: string): ChainLinkFacts {
       images: (json.images ?? []).length,
     };
   };
-  return { frame: named('frame'), wire: named('wire') };
+  return { named, nodes: json.nodes ?? [] };
+}
+
+/** The committed field life — #3286: every shape by its node's name, and each node's place. */
+export interface FieldLifeFacts {
+  readonly shapes: ReadonlyMap<string, RoadsideFacts>;
+  /** Every node's name, and whether it stands where its mesh is: no translation, rotation or scale. */
+  readonly nodes: readonly { readonly name: string; readonly identity: boolean }[];
+}
+
+/**
+ * Reads the committed field life — #3286: each named node's one primitive,
+ * from glTF 2.0's own accessors and with nothing of the renderer's.
+ */
+export function fieldLifeFacts(path: string): FieldLifeFacts {
+  const { named, nodes } = namedPrimitives(path);
+  const shapes = new Map<string, RoadsideFacts>();
+  const places: { readonly name: string; readonly identity: boolean }[] = [];
+  for (const node of nodes) {
+    if (node.name === undefined || node.mesh === undefined) continue;
+    shapes.set(node.name, named(node.name));
+    places.push({
+      name: node.name,
+      identity:
+        (node.translation ?? [0, 0, 0]).every((each) => each === 0) &&
+        (node.rotation ?? [0, 0, 0, 1]).every((each, at) => each === (at === 3 ? 1 : 0)) &&
+        (node.scale ?? [1, 1, 1]).every((each) => each === 1),
+    });
+  }
+  return { shapes, nodes: places };
 }
 
 /** One node of the committed car, as glTF 2.0 records it — #2540. @see deliveryCarFacts */
