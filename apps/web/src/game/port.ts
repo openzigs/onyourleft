@@ -49,6 +49,7 @@ import type { PeopleInView } from './people';
 import type { SceneryCyclist } from './scenery-cyclists';
 import type { QualitySettings } from './quality';
 import type { RealisticWorldOutcome } from './realistic-assets';
+import type { RoadSign } from './road-signs';
 import type { ScatterItem } from './scatter';
 import type { Season } from './season';
 import type { SideRoad } from './cross-streets';
@@ -498,6 +499,14 @@ export interface SceneFrame {
    */
   readonly billboards: readonly Billboard[];
   /**
+   * The road signs in reach — #3279 (`road-signs.ts`): a climb's, a
+   * descent's, a bend's chevrons and a summit's board, placed from the route
+   * and kept off the road, the side roads, the driveways and the pavements.
+   * Drawn by the realistic world alone (`three-renderer.ts` §`RoadSignBelt`).
+   * Absent, or empty, where none is in reach.
+   */
+  readonly signs?: readonly RoadSign[] | undefined;
+  /**
    * The village streets in view — #1535 (`streets.ts`): each village's kerbed
    * pavements, the same objects every frame while the same villages are in
    * view, drawn in both worlds by one mesh (`three-renderer.ts`
@@ -574,6 +583,18 @@ export interface SceneFrame {
    * `delivery-harness.ts` hands a view one too.
    */
   readonly delivery?: DeliveryInView | undefined;
+  /**
+   * An ordinary ride's light and weather — #3281, the rider's choice before
+   * the ride (`ride-sky.ts`): overcast, rain or dusk, drawn as a Delivery
+   * level's are (`weather-look.ts`), in both worlds — a re-lighting for no
+   * draw call, but for rain's falling streaks, its one call (PR #3409).
+   * **Absent in clear daylight**, so a ride nobody chose a look for hands the
+   * view the frame it always has. A frame carrying {@link delivery} draws the
+   * round's own weather and never this one. ⚠️ Rain here keeps the haze
+   * (`weather-look.ts` §`weatheredWorld`): no look shortens how far the
+   * rider sees the road, and the 40 m reveal is Delivery's alone.
+   */
+  readonly weather?: DeliveryWeatherFrame | undefined;
   /**
    * A lap race's pick-up points and the puddles on the road — #1902
    * (`lap-race/in-view.ts` §`lapRaceInView`). Drawn with every marker's
@@ -761,6 +782,11 @@ export interface DeliveryInView {
 export interface DeliveryWeatherFrame {
   readonly rain: boolean;
   readonly dusk: boolean;
+  /**
+   * #3281: a grey sky and a duller sun with no rain — an ordinary ride's
+   * look (`ride-sky.ts`); no level file states it. Absent, not overcast.
+   */
+  readonly overcast?: boolean;
 }
 
 /**
