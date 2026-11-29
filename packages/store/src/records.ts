@@ -26,6 +26,7 @@
 
 import type {
   BeatsPerMinute,
+  CueCorrectionKind,
   DegreesBearing,
   EffortVisibility,
   RouteProfile,
@@ -34,10 +35,12 @@ import type {
   Kilocalories,
   Kilograms,
   LapRaceModelRecord,
+  LinePhase,
   Metres,
   PacerDecisionRecord,
   ReplanRecord,
   RevolutionsPerMinute,
+  RiderRole,
   Seconds,
   SegmentSport,
   SegmentVisibility,
@@ -659,6 +662,144 @@ export interface RideFacts {
    * without it is matched exactly as before.
    */
   readonly openWorld?: boolean;
+  /**
+   * The AI group ride this ride was ridden in — #3303, epic #3296, ADR 0101:
+   * the line's seed, the average the rider chose, the size of the group, the
+   * rules' version and the line's log, so the ride page can say what happened
+   * (#3310) and the line replays under the rules it was ridden with. Known
+   * only while riding, like {@link drafted}; absent for every other ride, and
+   * for one brought in from a file or recovered after a crash. It stays on
+   * this device: no sync rule sends it.
+   *
+   * Optional, so it stays off the migration path for the reason above: a ride
+   * saved before #3303 reads back with the field absent.
+   *
+   * ⚠️ **A fact that does not read is dropped whole, never the ride**, as
+   * {@link pacerModel} is: an entry missing from the middle of the log would
+   * be a different ride.
+   */
+  readonly groupRide?: GroupRideFact;
+}
+
+/** The most entries a group ride's log holds: {@link GroupRideFact.log}. */
+export const GROUP_RIDE_LOG_MOST = 5_000;
+
+/**
+ * One entry of a group ride's log: what the line was doing and where the
+ * rider stood in it, from `at` until the next entry. Words from closed lists
+ * and numbers, and no text.
+ */
+export interface GroupRideLogEntry {
+  /** Seconds of the group ride ridden when this began, from nought: @see GroupRideFact.startedAt */
+  readonly at: number;
+  /** The line's phase (`@onyourleft/domain` §`LINE_PHASES`). */
+  readonly phase: LinePhase;
+  /** The rider's role in the line (`@onyourleft/domain` §`RIDER_ROLES`). */
+  readonly role: RiderRole;
+  /**
+   * The group's speed then, metres a second: the plan's on the road under the
+   * front, or the eased speed while the line held for the rider or was paced
+   * to them (ADR 0101's amendment of 2026-11-27).
+   */
+  readonly groupSpeed: number;
+}
+
+/** Every press a group ride keeps. @see GroupRidePress */
+export const GROUP_RIDE_PRESSES = ['pull-off', 'sit-in', 'sit-out'] as const;
+
+/**
+ * One thing the rider told the group (#3307, ADR 0101 D-3.7): a pull-off
+ * press that was taken, so one made on the front, or the sit-in choice
+ * turned on (`sit-in`) or off (`sit-out`). A word from a closed list and a
+ * time, and no text.
+ */
+export interface GroupRidePress {
+  /** Seconds of the group ride ridden when it was made, from nought. */
+  readonly at: number;
+  readonly press: (typeof GROUP_RIDE_PRESSES)[number];
+}
+
+/**
+ * One correction the rider's cue selector returned (#3383, ADR 0101 D-5.6):
+ * said as a cue, or kept as a quiet mark on the role strip in place of a
+ * third of the same in a row. A word from a closed list, a time and a flag,
+ * and no text.
+ */
+export interface GroupRideCorrection {
+  /** Seconds of the group ride ridden when it was returned, from nought, on the log's clock. */
+  readonly at: number;
+  /** Which correction (`@onyourleft/domain` §`CUE_CORRECTION_KINDS`). */
+  readonly kind: CueCorrectionKind;
+  /** `true` for a quiet mark, which was not said; `false` for a cue that was. */
+  readonly quiet: boolean;
+}
+
+/** @see RideFacts.groupRide */
+export interface GroupRideFact {
+  /** The rules it was ridden under (`@onyourleft/domain` §`GROUP_RIDE_CODE_VERSION`). */
+  readonly version: number;
+  /** The line's seed: every draw the line made came from it. */
+  readonly seed: number;
+  /**
+   * The recording's elapsed seconds when the group's clock read nought:
+   * about nought when the recording began at the press, and less than nought
+   * when it began part-way through the group ride.
+   *
+   * ⚠️ **Only near the start is a log entry's `at` plus this where it falls
+   * on the saved ride's timeline** (#3310, from PR #3364's delta review): the
+   * recording's elapsed time counts every second, and the group's clock only
+   * the simulation steps that ran, so the two part after a HUD pause or a
+   * long stall. A duration in the group ride is read on the group's clock
+   * alone, to {@link ridden}.
+   */
+  readonly startedAt: number;
+  /**
+   * Seconds of the group ride ridden when it was last kept, on the group's
+   * own clock as the log's `at` is: where the last log entry ends (#3310).
+   * Never before the last entry's `at`. Absent from a fact kept before #3310,
+   * whose last entry is read to the recording's end instead.
+   */
+  readonly ridden?: number;
+  /**
+   * Metres the rider rode with the group, on the group's own clock: from
+   * where it read nought to {@link ridden} (#3449). The debrief's average
+   * ridden is this over {@link ridden}, so riding on alone past a finish is
+   * not counted in it. Never below nought. Absent from a fact kept before
+   * #3449, whose average is read from the whole ride's totals instead.
+   */
+  readonly riddenDistance?: number;
+  /** The average speed the rider chose for the whole ride, metres a second (ADR 0101 D-2.1). */
+  readonly targetSpeed: number;
+  /** How many bots rode in the line beside the rider. */
+  readonly bots: number;
+  /**
+   * The line's log, oldest first: an entry each time the line's phase or the
+   * rider's role changed, the first at the start. At most
+   * {@link GROUP_RIDE_LOG_MOST} entries.
+   */
+  readonly log: readonly GroupRideLogEntry[];
+  /**
+   * `true` when the ride had more changes than the log holds, more presses
+   * than {@link presses} does, or more corrections than {@link corrections}
+   * does, and the rest were not kept.
+   */
+  readonly logCut?: true;
+  /**
+   * What the rider told the group, oldest first (#3307): what the line
+   * decided depends on these as well as on the seed, so a ride is replayed
+   * with them. At most {@link GROUP_RIDE_LOG_MOST}. Absent for a ride in
+   * which the rider pressed nothing, and for every ride kept under rules
+   * version 1, which had no press.
+   */
+  readonly presses?: readonly GroupRidePress[];
+  /**
+   * Every correction said and every quiet mark kept, oldest first (#3383),
+   * so the debrief can count them. At most {@link GROUP_RIDE_LOG_MOST}; past
+   * that, {@link logCut}. Kept, **empty when there was none**, by every ride
+   * since #3383; **absent** only from a fact kept before it, whose
+   * corrections are not known — never read as none.
+   */
+  readonly corrections?: readonly GroupRideCorrection[];
 }
 
 /**
@@ -2047,7 +2188,7 @@ export type WorldCorridorTileState =
  * drain (#2974, proposed); footway lines
  * with `kind` and `kind_detail`; street lines with `kind`, `kind_detail`,
  * whether each is a bridge or a tunnel and, where the glyph atlas can paint
- * it, the street's mapped name (#3245, ADR 0100, proposed); railway lines
+ * it, the street's mapped name (#3245, ADR 0100); railway lines
  * with `kind_detail` and whether each is a bridge or a tunnel (#2660,
  * proposed); place points with
  * `kind`, `kind_detail` and `population_rank` (ADR 0055 D-6.1, #1632); and

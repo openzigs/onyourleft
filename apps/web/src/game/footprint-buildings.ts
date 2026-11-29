@@ -383,6 +383,7 @@ import {
 import {
   AWNING_PAINTS,
   DOOR_PAINTS,
+  MAPPED_PALETTE,
   mappedPaintEntry,
   paintsOf,
   roofPaintsOf,
@@ -457,7 +458,7 @@ import {
   type PlanHouseArchetype,
   type RoofVariant,
 } from './house-archetypes';
-import { kitKindOf, wrapFootprint, type KitWrap } from './facade-kit';
+import { kitKindOf, kitWallCount, kitWallShadeOf, wrapFootprint, type KitWrap } from './facade-kit';
 import {
   frontOf,
   HOUSE_MODELS,
@@ -6029,6 +6030,26 @@ export const TERRACE_STOREYS: readonly number[] = [3, 4];
 /** The key a terraced block's storeys are hashed under, apart from every other draw. */
 const TERRACE_KEY = 0x16_37;
 
+/**
+ * How far toward its centroid a terraced block's ring is drawn in before it is
+ * tested against the blocks already placed, as a share of the way: **0.05** —
+ * #3416. Drawn in, a block meets a neighbour it only shares a side wall with
+ * not at all (it stands at least 0.3 m off a plot's 12 m depth), and still
+ * meets one planned on the same place, or across part of it.
+ */
+const TERRACE_TWIN_SHRINK = 0.05;
+
+/** The ring drawn in by {@link TERRACE_TWIN_SHRINK} toward its own centroid. */
+function drawnIn(ring: Ring): Float32Array {
+  const { x, z } = centroidOf(ring);
+  const into = new Float32Array(ring.length);
+  for (let at = 0; at + 1 < ring.length; at += 2) {
+    into[at] = (ring[at] as number) + (x - (ring[at] as number)) * TERRACE_TWIN_SHRINK;
+    into[at + 1] = (ring[at + 1] as number) + (z - (ring[at + 1] as number)) * TERRACE_TWIN_SHRINK;
+  }
+  return into;
+}
+
 /** The road's stretches near the block `terracePlans` is deciding. */
 const terraceSegments: number[] = [];
 
@@ -6063,7 +6084,14 @@ const terraceScratch = new Float64Array(LOT_FLOATS);
  * #1719 each was planned with none, and a taller block's side kept its
  * windows down to the pavement against its neighbour.
  *
- * The first lap only: a plan stands in the corridor's frame, once a place.
+ * ⚠️ **One block a place — #3416.** A plan stands in the corridor's frame, so
+ * a road ridden twice (an out-and-back, a lollipop's stem) would be planned
+ * twice: the way back's plots lie on the way out's, and the two blocks of one
+ * place would each take every edge for a party wall with the other, leaving a
+ * roof floating over a strip of wall. So a block is dropped where it overlaps
+ * one already placed ({@link TERRACE_TWIN_SHRINK}); a neighbour that only
+ * shares a side wall with it is not an overlap. The way out's blocks come
+ * first, so they are the ones that stand.
  */
 function terracePlans(
   corridor: WorldCorridor,
@@ -6092,6 +6120,8 @@ function terracePlans(
   const back = front + TERRACE_DEPTH_METRES;
   const lot = { x: span / 2, back: -TERRACE_DEPTH_METRES / 2, front: TERRACE_DEPTH_METRES / 2 };
   const blocks: Measured[] = [];
+  // #3416: every block placed so far, so a road ridden twice is planned once.
+  const placed = new RingGrid([]);
   for (let plot = grid.first; plot <= grid.last; plot += 1) {
     const from = plot * span - shift;
     const to = (plot + 1) * span - shift;
@@ -6135,6 +6165,7 @@ function terracePlans(
       ) {
         continue;
       }
+      if (placed.meets(drawnIn(ring), -1)) continue;
       const draw = uniformFrom(
         slotHash(draws, wrappedCell(grid, plot), TERRACE_KEY + (side === 1 ? 1 : 2)),
         0,
@@ -6171,6 +6202,7 @@ function terracePlans(
       );
       if (typeof measured === 'string') continue;
       blocks.push(measured);
+      placed.add(ring);
     }
   }
   const party = partyWallsOf(blocks);
@@ -6324,6 +6356,16 @@ function paintTown(
   const key = (ix: number, iz: number): number => (ix + 0x8000) * 0x1_0000 + (iz + 0x8000);
   const alike = (each: FootprintPlan): boolean =>
     near.some((other) => paintedAlike(other.plan, each));
+  // #3352: the wraps whose wall is a mapped colour's shade, by cell, and a wrap's neighbours.
+  const pinnedWraps = new Map<number, FootprintPlan[]>();
+  for (const plan of plans) {
+    if (plan.kit?.wallShade === undefined) continue;
+    const cell = key(Math.floor(plan.centroid.x / reach), Math.floor(plan.centroid.z / reach));
+    const list = pinnedWraps.get(cell);
+    if (list === undefined) pinnedWraps.set(cell, [plan]);
+    else list.push(plan);
+  }
+  const walled: Neighbour[] = [];
   for (const [index, plan] of plans.entries()) {
     const fixed = pinned[index] ?? NOT_PINNED;
     const ix = Math.floor(plan.centroid.x / reach);
@@ -6384,6 +6426,38 @@ function paintTown(
           door: (paint.door + step) % DOOR_PAINTS.length,
         },
       };
+    }
+    // #3352: a wrap's wall is its skin's own list, which the extrusion's entry indexes round,
+    // and a pinned wrap's is its mapped colour's nearest of it: so two neighbours whose
+    // entries are apart can still be walled in one shade. A wrap not pinned takes the next
+    // shade along that no wrap of its skin within reach wears, its extrusion's paint as it is;
+    // a pinned one's counted wherever it is in the corridor's order, since it never moves.
+    const wrap = candidate.kit;
+    if (!kept && wrap !== undefined && wrap.wallShade === undefined) {
+      const skin = wrap.style.skin;
+      walled.length = 0;
+      walled.push(...near);
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dz = -1; dz <= 1; dz += 1) {
+          for (const other of pinnedWraps.get(key(ix + dx, iz + dz)) ?? []) {
+            const apart = Math.hypot(
+              other.centroid.x - plan.centroid.x,
+              other.centroid.z - plan.centroid.z,
+            );
+            if (apart <= reach) walled.push({ plan: other, apart });
+          }
+        }
+      }
+      const worn = (shade: number): number =>
+        nearestWearer(
+          walled,
+          (other) =>
+            other.kit?.style.skin === skin && kitWallShadeOf(other.kit, other.paint.wall) === shade,
+        );
+      const own = kitWallShadeOf(wrap, candidate.paint.wall);
+      const shade =
+        worn(own) === Number.POSITIVE_INFINITY ? own : farthestEntry(own, kitWallCount(skin), worn);
+      if (shade !== own) candidate = { ...candidate, kit: { ...wrap, wallShade: shade } };
     }
     const cell = key(ix, iz);
     const list = cells.get(cell);
@@ -8713,6 +8787,8 @@ function planFootprint(
   // for it (`facade-kit.ts` §`kitKindOf`): a commercial footprint, or a terrace's house,
   // beside a town's or a city centre's street. Only a whole building with a front and a flat
   // roof, which is what the wrap draws, so its far level — this extrusion — is the same shape.
+  // #3350: and with no courtyard: the wrap roofs its outer ring alone, so a holed footprint's
+  // roof would close over the courtyard its extrusion keeps open, at the near level's reach.
   // Never where a house model fits (the owner's ruling on #3273: the brick shop stays), nor a
   // mapped type that is not a shop's or a house's, nor a landmark.
   const kitKind =
@@ -8720,6 +8796,7 @@ function planFootprint(
     model === undefined &&
     front !== undefined &&
     roof === 'flat' &&
+    !holed &&
     !part &&
     !outbuilding &&
     !pole &&
@@ -8761,6 +8838,13 @@ function planFootprint(
                 pole
                 ? 'corrugated'
                 : wallSurfaceOf(use, storeys, roof, share(STREAM_WALL));
+  // #3352: the mapped wall colour, where it is the plan's wall paint: as `pinnedPaintOf` reads it.
+  const mappedWallColour =
+    choice.mappedPaint === true &&
+    building.wallColour !== null &&
+    mappedPaintOf(building.wallColour, wallSurface, false) !== undefined
+      ? MAPPED_PALETTE[building.wallColour]
+      : undefined;
   const kit =
     kitKind === undefined || front === undefined
       ? undefined
@@ -8773,6 +8857,9 @@ function planFootprint(
           storeys,
           // What it is walled in and painted is its extrusion's, so the two levels are one building.
           surface: wallSurface,
+          // #3352: and a mapped wall colour, which `paintTown` keeps (`pinnedPaintOf`), is the
+          // wrap's too: the nearest of its skin's own shades, which the extrusion's entry is not.
+          ...(mappedWallColour === undefined ? {} : { colour: mappedWallColour }),
           seed: Math.floor(share(STREAM_FACADE_KIT) * 0x1_0000_0000),
           awning: shop !== undefined && shop.awning > 0,
           parapet: PARAPET_METRES,
