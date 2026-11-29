@@ -794,6 +794,15 @@ export interface GroupRideFact {
    */
   readonly presses?: readonly GroupRidePress[];
   /**
+   * `true` when the ride was the first-ride walkthrough (#3425): one slow
+   * rotation, three bots and a rider's pull of its own
+   * (`@onyourleft/domain` §`RotationSetup.riderPullMs`), each step explained
+   * before it happens. Under rules version 3 that is all a replay needs
+   * beside {@link seed} and {@link presses}: the walkthrough's group speed is
+   * {@link targetSpeed}. Absent for every other ride.
+   */
+  readonly walkthrough?: true;
+  /**
    * Every correction said and every quiet mark kept, oldest first (#3383),
    * so the debrief can count them. At most {@link GROUP_RIDE_LOG_MOST}; past
    * that, {@link logCut}. Kept, **empty when there was none**, by every ride

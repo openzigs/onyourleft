@@ -62,14 +62,18 @@ import {
   GROUP_RIDE_QUIET_CUE_TEXT,
   GROUP_RIDE_ROLE_TEXT,
   GROUP_RIDE_TEXT,
+  GROUP_RIDE_WALKTHROUGH_TEXT,
   groupRideCueEvent,
   groupRideCueSelected,
   groupRideCueShowing,
   groupRideReadings,
   type GroupRideCueShown,
+  type GroupRideLineShown,
   type GroupRideHud,
 } from './group-ride-hud';
 import { GROUP_RIDE_CUE_CLASS, groupCueNotice } from './GroupRideCue';
+import { GROUP_WALKTHROUGH_OFFER_TEXT } from '../group-ride/choice';
+import { WALKTHROUGH_STEPS } from '../group-ride/walkthrough';
 import { HudPanel } from './HudPanel';
 
 let mounted: Mounted | undefined;
@@ -240,6 +244,41 @@ describe('one sentence for every cue kind — #3305', () => {
     expect(Object.keys(GROUP_RIDE_CUE_TEXT).sort()).toEqual([...CUE_KINDS].sort());
     // Exactly one each: no two kinds read alike.
     expect(new Set(Object.values(GROUP_RIDE_CUE_TEXT)).size).toBe(CUE_KINDS.length);
+  });
+});
+
+describe('one sentence for every step of the first-ride walkthrough — #3425', () => {
+  it('has a sentence for each step and for sitting in, and for nothing else, none alike', () => {
+    expect(Object.keys(GROUP_RIDE_WALKTHROUGH_TEXT).sort()).toEqual(
+      [...WALKTHROUGH_STEPS, 'sat-in'].sort(),
+    );
+    const sentences = Object.values(GROUP_RIDE_WALKTHROUGH_TEXT);
+    expect(new Set(sentences).size).toBe(WALKTHROUGH_STEPS.length + 1);
+    // None is a cue's: the walkthrough says the step before it, a cue says it as it happens.
+    for (const sentence of sentences) {
+      expect(Object.values(GROUP_RIDE_CUE_TEXT)).not.toContain(sentence);
+    }
+  });
+
+  it('holds a step on the line until the next replaces it, and the end for a cue’s shown time', () => {
+    const step = { walkthrough: 'turn-coming', atSeconds: 10, held: true } as const;
+    expect(groupRideCueShowing(step, 10)).toBe(GROUP_RIDE_WALKTHROUGH_TEXT['turn-coming']);
+    expect(groupRideCueShowing(step, 10 + 600)).toBe(GROUP_RIDE_WALKTHROUGH_TEXT['turn-coming']);
+    const end = { walkthrough: 'done', atSeconds: 10, held: false } as const;
+    expect(groupRideCueShowing(end, 10 + GROUP_RIDE_CUE_SHOWN_SECONDS - 0.1)).toBe(
+      GROUP_RIDE_WALKTHROUGH_TEXT.done,
+    );
+    expect(groupRideCueShowing(end, 10 + GROUP_RIDE_CUE_SHOWN_SECONDS)).toBeUndefined();
+  });
+
+  it('offers each line to the announcer once, at the cue’s rank, by identity', () => {
+    const step: GroupRideLineShown = { walkthrough: 'pull-off', atSeconds: 4, held: true };
+    const offer = groupRideCueEvent(step, undefined);
+    expect(offer.event).toStrictEqual({
+      kind: 'group-ride-cue',
+      text: GROUP_RIDE_WALKTHROUGH_TEXT['pull-off'],
+    });
+    expect(groupRideCueEvent(step, offer.offered).event).toBeUndefined();
   });
 });
 
@@ -516,7 +555,7 @@ describe('the pull’s countdown never reaches the live region — #3305, ADR 01
     expect(from).toBeGreaterThan(0);
     let cues = startCues(0);
     let shown: GroupRideCueShown | undefined;
-    let offered: GroupRideCueShown | undefined;
+    let offered: GroupRideLineShown | undefined;
     let state: AnnouncerState = INITIAL_ANNOUNCER;
     mounted = await mount(panel(stripOf(windows[0] as LineWindow), undefined));
     const updates: string[] = [];
@@ -607,6 +646,9 @@ describe('Quiet never makes sound the only carrier — #3422', () => {
       expect(groupRideCueShowing(frame.session.cue, now, 'quiet')).toBeUndefined();
       const previous = offered;
       const offer = groupRideCueEvent(frame.session.cue, previous);
+      if (offer.offered !== undefined && 'walkthrough' in offer.offered) {
+        throw new Error('a ride at Quiet offers no walkthrough line');
+      }
       offered = offer.offered;
       if (offer.event === undefined || offered === undefined) continue;
       const { kind } = offered;
@@ -692,11 +734,18 @@ describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, AD
     GROUP_RIDE_TEXT.pull(30),
     GROUP_RIDE_TEXT.gap('1.2 m'),
     GROUP_RIDE_TEXT.target('30'),
+    // #3425: the first-ride walkthrough's lines, and its words on the setup.
+    ...Object.values(GROUP_RIDE_WALKTHROUGH_TEXT),
+    ...Object.values(GROUP_WALKTHROUGH_OFFER_TEXT),
     // #3422: Quiet's words on the strip.
     ...Object.values(GROUP_RIDE_ROLE_TEXT),
     ...Object.values(GROUP_RIDE_QUIET_CUE_TEXT),
   ];
-  const CUES: readonly string[] = CUE_KINDS.map((kind) => GROUP_RIDE_CUE_TEXT[kind]);
+  const CUES: readonly string[] = [
+    ...CUE_KINDS.map((kind) => GROUP_RIDE_CUE_TEXT[kind]),
+    // #3425: said on the cue line as a cue is, so screened as one.
+    ...Object.values(GROUP_RIDE_WALKTHROUGH_TEXT),
+  ];
 
   /**
    * The fixed "effort up" list: words that ask the rider for more. A cue asks

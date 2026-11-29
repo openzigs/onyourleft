@@ -203,7 +203,7 @@ services:
 
   # Cloudflare Tunnel (ADR 0037 D-8). Outbound only. Pinned by digest, as
   # every image here is: `docker buildx imagetools inspect
-  # cloudflare/cloudflared:2026.10.3`, read 2026-10-26. Apache-2.0. 2026.10.2 is
+  # cloudflare/cloudflared:2026.11.2`, read 2026-11-29. Apache-2.0. 2026.10.2 is
   # the first release that no longer trusts the eight weak-keyed eMudhra
   # (emSign) intermediates (Cloudflare's notice of 2026-10-20): stay at or above it.
   #
@@ -212,7 +212,7 @@ services:
   # The token is `:-` and not `:?` because compose reads EVERY service's
   # variables, profile on or not; `deploy.sh` refuses the profile without it.
   tunnel:
-    image: cloudflare/cloudflared:2026.10.3@sha256:faa8e0a1475f137c910be6025f43c8e4092fdd35461b31e19fd1390657a1ff39
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     profiles: ['cloudflare']
     # `--metrics` serves cloudflared's `/ready` for the instance's Status
     # (#2604), bound to its address on `tunnel_metrics` ALONE: that server also

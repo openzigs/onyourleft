@@ -1226,6 +1226,35 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `GamepadIntents`, which asks for ONE animation
                         frame at mount: a test that hands out frames one
                         callback at a time loses a ride frame to it
+    src/game/group-ride/walkthrough.ts
+                        the FIRST-RIDE WALKTHROUGH (#3425): one slow
+                        rotation, each step said on the cue line BEFORE the
+                        change it names. Offered on *Your ride* the first
+                        time the group is switched on on a device, with
+                        *Skip* (`StageChooser.tsx`
+                        §`GroupWalkthroughControl`), and from the setup's
+                        own *Show me how it works* at any time after;
+                        `GroupRideKept.walkthroughSeen` keeps a skip or a
+                        ride to the end. Its group is `choice.ts`
+                        §`groupWalkthroughChoice`: three bots, 85 % of a
+                        suggested speed or 22 km/h with none, held inside
+                        the plan's reachable range, and a 15 s rider's pull
+                        through domain `RotationSetup.riderPullMs`
+                        (`GROUP_RIDE_CODE_VERSION` **3**; absent, the line
+                        is `main`'s, which `rotation.test.ts` holds to
+                        `fixtures/rotation-main.ts`). `stepWalkthrough` is a
+                        ratchet that READS the line after the rules decide
+                        and hands nothing back, so no step waits for a
+                        press and no rule waits for a step; the ordinary
+                        cues are not shown while it runs nor for the shown
+                        time of its last sentence. Sitting in ends it with
+                        one sentence. The fact says so
+                        (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
+                        is handed to it yet (#3423), and after it the ride
+                        keeps the walkthrough's speed: changing to the
+                        chosen one waits on #3424's re-plan.
+                        `walkthrough.test.ts` holds each sentence's frame
+                        before its change in the line's own log
     src/game/group-ride/group-ride-cannot-reach-trainer.test.tsx
                         ADR 0101 D-6.6, the owner's ruling 4: **its first
                         case** (#3303). In simulation mode a ride with the
@@ -1246,6 +1275,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ridden a part a case. **ERG**: a workout with the
                         group forced beside it sends the same bytes at the
                         same frames, and the same release after *End ride*.
+                        **The walkthrough** (#3425): started by the setup's
+                        *Show me how it works*, held write for write to the
+                        same ride at the same factors with no group.
                         ⚠️ No sound yet: #3306 adds its ride here
     src/game/group-ride/group-ride-imports-cannot-reach-trainer.test.ts
                         its static half (#3308): the shared walk and
