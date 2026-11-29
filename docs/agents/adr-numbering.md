@@ -12,6 +12,11 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0107 is [ADR 0107](../adr/0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md)**,
+  taken by [#3475](https://github.com/openzigs/onyourleft/issues/3475) on 2026-11-29: Quaternius CC0
+  kits are admitted for the animals in the fields, on the owner's ruling of 2026-11-28 on #3384.
+  **Proposed**. It supersedes ADR 0099 D-1 in part (the *For* cell of its Quaternius row); ADR 0099
+  gains its `## Amendments` pointer on acceptance. The next free number is **0108**.
   ⚠️ **0105 is [ADR 0105](../adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)
   and 0106 is [ADR 0106](../adr/0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md)**,
   taken together on 2026-11-29 in one pull request for the hosted-service epic
@@ -22,7 +27,7 @@ It has the same authority as the root file. Where the text below says "this file
   0047 each gained a dated `## Amendments` pointer; ADR 0106 supersedes nothing. They skipped
   **0104**, which the open pull request [#3464](https://github.com/openzigs/onyourleft/pull/3464)
   claims for #3432; the 0103 entry below said 0104 was free, and that was stale. 0098 is still
-  claimed by the open pull request #2966. The next free number is **0107**.
+  claimed by the open pull request #2966. The next free number was **0107**, which ADR 0107 above took.
   ⚠️ **0103 is [ADR 0103](../adr/0103-crosswind-and-echelons-no-new-physics-version-now.md)**,
   taken by [#3429](https://github.com/openzigs/onyourleft/issues/3429) on 2026-11-28 for crosswind
   and echelons in the AI group ride (epic [#3296](https://github.com/openzigs/onyourleft/issues/3296)),

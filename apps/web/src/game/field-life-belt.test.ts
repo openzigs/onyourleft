@@ -266,7 +266,7 @@ describe('the shapes — #3286, Quaternius’s cow and sheep since #3384', () =>
   it('is one animal’s size in either pose: as wide across its body, which no pose moves — #3384’s review', () => {
     // Each pose was once scaled on its own to the same nose-to-rump length,
     // and a grazing animal, shorter nose to rump, came out 8–13 % bigger:
-    // 4 % wider for the cow, 3.5 % for the sheep. The pose turns the neck and
+    // 13 % wider for the cow, 8 % for the sheep. The pose turns the neck and
     // head about the animal's own left-right axis, so its width is its size.
     const width = (kind: (typeof ANIMALS)[number], pose: FieldLifePose): number => {
       const x = along(shape(kind, pose, 'near').position, 0);
