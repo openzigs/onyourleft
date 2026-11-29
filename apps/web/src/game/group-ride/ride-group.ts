@@ -81,9 +81,13 @@
  * version, where the group's clock begins on the recording's
  * ({@link groupRideTimed}), and a log with an entry each time the line's
  * phase or the rider's role changed, each with the group's speed then
- * (`@onyourleft/store` §`GroupRideFact`), and what the rider told the
- * group. Numbers and words from closed lists: no place, no coordinate, no
- * text.
+ * (`@onyourleft/store` §`GroupRideFact`), what the rider told the
+ * group, **every correction the cue selector returned** (#3383): each
+ * said as a cue, and each kept as a quiet mark in place of a third in a row
+ * (ADR 0101 D-5.6), with its time on the group's clock, for the debrief to
+ * count (D-5.8), and the coaching level chosen with the instant `learn`
+ * faded, if it did (#3422). Numbers and words from closed lists: no place,
+ * no coordinate, no text.
  *
  * ## What the rider can tell the group (#3307, ADR 0101 D-3.7)
  *
@@ -136,6 +140,7 @@ import {
 import { groupRidePhysics } from '@onyourleft/physics';
 import {
   GROUP_RIDE_LOG_MOST,
+  type GroupRideCorrection,
   type GroupRideFact,
   type GroupRideLogEntry,
   type GroupRidePress,
@@ -155,6 +160,7 @@ import {
 import type { LapRaceDrawing } from '../lap-race/ride-race';
 import { botSkinFor, seededRiderBody } from '../rider-body';
 import {
+  GROUP_RIDE_CUE_SHOWN_SECONDS,
   groupRideCueSelected,
   type GroupRideCueShown,
   type GroupRideHud,
@@ -282,6 +288,12 @@ export interface GroupRideSession {
    * `undefined` until a recording has been read. @see groupRideTimed
    */
   readonly startedAt: number | undefined;
+  /**
+   * The rider's odometer at the press, metres: where the group's clock read
+   * nought. What the rider has ridden with the group is {@link rider}'s less
+   * this (#3449, `GroupRideFact.riddenDistance`).
+   */
+  readonly riddenFrom: number;
   /** Whether the rider has chosen to sit in. @see setGroupSitIn */
   readonly sittingIn: boolean;
   /** A pull-off press the rotation has not been handed yet: one flag, never a count. */
@@ -294,6 +306,8 @@ export interface GroupRideSession {
   readonly pullOffAsked: boolean;
   /** Every press taken and every sit-in choice so far, oldest first. @see GroupRideFact.presses */
   readonly presses: readonly GroupRidePress[];
+  /** Every correction said and every quiet mark so far, oldest first. @see GroupRideFact.corrections */
+  readonly corrections: readonly GroupRideCorrection[];
 }
 
 /** What {@link startGroupRideSession} reads. */
@@ -440,15 +454,18 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     ),
     riderSteer,
     steeredBefore: LINE_LATERAL,
-    cues: startCues(0),
+    // #3422: the coaching chosen; a choice that names none is coached as before levels.
+    cues: startCues(0, { level: choice.level ?? 'learn', fade: choice.fade === true }),
     cue: undefined,
     log: [{ at: 0, phase, role, groupSpeed: groupSpeedMps }],
     logCut: false,
     startedAt: undefined,
+    riddenFrom: input.riderDistance,
     sittingIn: false,
     pullOffPressed: false,
     pullOffAsked: false,
     presses: [],
+    corrections: [],
   };
 }
 
@@ -573,7 +590,7 @@ export function stepGroupRideSession(
   const to = step.rider;
   let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue } = session;
   let { riderSteer, steeredBefore, pullOffAsked } = session;
-  let log = session.log;
+  let { log, corrections } = session;
   const powerWatts = cueWatts(step.powerWatts);
   const thresholdWatts = cueWatts(step.thresholdWatts);
   for (let tick = 0; tick < ticks; tick += 1) {
@@ -608,6 +625,20 @@ export function stepGroupRideSession(
     });
     cues = chosen.state;
     cue = groupRideCueSelected(cue, chosen.cue, ridden.line.atMs / 1_000);
+    // #3383: each correction said, and each kept as a quiet mark instead.
+    const corrected =
+      chosen.cue?.family === 'correction'
+        ? { kind: chosen.cue.kind, quiet: false }
+        : chosen.mark === null
+          ? undefined
+          : { kind: chosen.mark, quiet: true };
+    if (corrected !== undefined) {
+      if (corrections.length < GROUP_RIDE_LOG_MOST) {
+        corrections = [...corrections, { at: ridden.line.atMs / 1_000, ...corrected }];
+      } else {
+        logCut = true;
+      }
+    }
     const phaseNow = ridden.rotation.state.phase;
     const roleNow = ridden.rotation.roles[GROUP_RIDE_RIDER_ID] ?? role;
     if (phaseNow !== phase || roleNow !== role) {
@@ -656,6 +687,7 @@ export function stepGroupRideSession(
     steeredBefore,
     log,
     logCut,
+    corrections,
     pullOffPressed: false,
     pullOffAsked,
   };
@@ -670,8 +702,17 @@ export function stepGroupRideSession(
  * A rider aside, drifting back or latching on, is out of the line's order
  * until they are on the last wheel: their place is the back, where they are
  * going, and their wheel the last one.
+ *
+ * In Quiet (#3422) the strip also carries the cue: `carrying.cue` is the one
+ * to carry, none included, and the session's last where `carrying` is absent.
+ * `GameView` names the cue it has offered the announcer, so the strip changes
+ * on the frame the cue is said and its sound requested, not a frame before.
  */
-export function groupRideStrip(session: GroupRideSession, live: boolean): GroupRideHud {
+export function groupRideStrip(
+  session: GroupRideSession,
+  live: boolean,
+  carrying?: { readonly cue: GroupRideCueShown | undefined },
+): GroupRideHud {
   const { rotation, atMs, bots } = session.state;
   const { order, pull } = rotation;
   const at = order.indexOf(GROUP_RIDE_RIDER_ID);
@@ -682,6 +723,19 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     session.role === 'on-front' && pull !== null && pull.by === GROUP_RIDE_RIDER_ID
       ? Math.max(0, Math.ceil((pull.endsAtMs - atMs) / 1_000))
       : undefined;
+  // #3422: in Quiet, with a live reading, the strip names the rider's role,
+  // or the cue for as long as the cue line would have shown it.
+  const shown = carrying === undefined ? session.cue : carrying.cue;
+  const quiet =
+    session.cues.level === 'quiet' && live
+      ? {
+          role: session.role,
+          cue:
+            shown !== undefined && atMs / 1_000 - shown.atSeconds < GROUP_RIDE_CUE_SHOWN_SECONDS
+              ? shown.kind
+              : undefined,
+        }
+      : undefined;
   return {
     place: at < 0 ? rotation.line.length : at + 1,
     of: rotation.line.length,
@@ -690,6 +744,7 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     groupSpeed: session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
+    ...(quiet === undefined ? {} : { quiet }),
   };
 }
 
@@ -760,10 +815,19 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
     startedAt: session.startedAt,
     // #3310: where the last log entry ends, on the group's own clock.
     ridden: session.state.atMs / 1_000,
+    // #3449: the metres ridden with the group to there, so the debrief's
+    // average is the group's and not the recording's, which runs on past a
+    // finish when the rider keeps riding alone.
+    riddenDistance: Math.max(0, session.rider.distanceM - session.riddenFrom),
     targetSpeed: session.choice.targetSpeed,
     bots: session.choice.bots,
     log: session.log,
     ...(session.logCut ? { logCut: true as const } : {}),
     ...(session.presses.length === 0 ? {} : { presses: session.presses }),
+    // #3422: the level chosen, and when learn faded, on the group's clock as the log is.
+    level: session.choice.level ?? 'learn',
+    ...(session.cues.fadedAtMs === null ? {} : { fadedAt: session.cues.fadedAtMs / 1_000 }),
+    // #3383: kept empty too, so the debrief can tell none from not known.
+    corrections: session.corrections,
   };
 }

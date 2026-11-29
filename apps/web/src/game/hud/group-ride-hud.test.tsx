@@ -20,6 +20,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   CUE_EVENT_KINDS,
   CUE_KINDS,
+  CUE_LEVEL_KINDS,
+  RIDER_ROLES,
   ROTATION_RIDER_PULL_MS,
   ROTATION_WINDOW_MS,
   altitudeMetres,
@@ -38,6 +40,8 @@ import {
 import { rideLine, type LineWindow } from '@onyourleft/domain/group-ride-line-testing';
 
 import { mount, type Mounted } from '../../testing/mount';
+import { rideLine as rideSession, type LineFrame } from '../group-ride/line-testing';
+import { groupRideStrip } from '../group-ride/ride-group';
 import { atStartLine } from '../simulation';
 
 import {
@@ -55,6 +59,8 @@ import {
   GROUP_RIDE_CUE_LABEL,
   GROUP_RIDE_CUE_SHOWN_SECONDS,
   GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_QUIET_CUE_TEXT,
+  GROUP_RIDE_ROLE_TEXT,
   GROUP_RIDE_TEXT,
   groupRideCueEvent,
   groupRideCueSelected,
@@ -277,8 +283,11 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
         cleared.add(last.kind);
       }
     }
-    // Every event kind was selected by the script, and so was on the HUD.
-    for (const kind of CUE_EVENT_KINDS) expect(selected, kind).toContain(kind);
+    // Every event kind was selected by the script, and so was on the HUD: all
+    // but the fade (#3422), which is selected only with fading on.
+    for (const kind of CUE_EVENT_KINDS) {
+      if (kind !== 'coaching-fades') expect(selected, kind).toContain(kind);
+    }
     // The rider's first turn, in order.
     expect(selected.slice(0, 6)).toEqual([
       'next-up',
@@ -565,6 +574,114 @@ describe('the pull’s countdown never reaches the live region — #3305, ADR 01
   });
 });
 
+/**
+ * #3422, ADR 0101 D-5.3: **Quiet never makes sound the only carrier.** A real
+ * session (`group-ride/line-testing.ts`, the scripted rider at a live power)
+ * coached at Quiet, its pull held past the ask so the line asks it off, and
+ * stopped late so the line waits. Each frame is what `GameView` does with it:
+ * the cue is offered the announcer (where #3306 requests its sound), and the
+ * strip carries the cue offered.
+ */
+describe('Quiet never makes sound the only carrier — #3422', () => {
+  /** The label of the strip's place field, as drawn. */
+  const placeLabel = (): string =>
+    text(document.querySelector('.oyl-hud__field--group-ride dt') ?? undefined);
+
+  it('for each kind Quiet selects, the strip changes on the frame the cue is offered, and the announcer is offered the sentence', async () => {
+    const frames = rideSession({
+      seconds: 300,
+      pullSeconds: 45,
+      powerWatts: 180,
+      coaching: { level: 'quiet', fade: true },
+      stopped: (at) => at >= 270 && at < 280,
+    });
+    const first = frames[0] as LineFrame;
+    mounted = await mount(
+      panel(groupRideStrip(first.session, true, { cue: undefined }), undefined),
+    );
+    let offered: GroupRideCueShown | undefined;
+    const carried = new Set<CueKind>();
+    for (const [index, frame] of frames.entries()) {
+      const now = frame.session.state.atMs / 1_000;
+      // Never a cue line in Quiet.
+      expect(groupRideCueShowing(frame.session.cue, now, 'quiet')).toBeUndefined();
+      const previous = offered;
+      const offer = groupRideCueEvent(frame.session.cue, previous);
+      offered = offer.offered;
+      if (offer.event === undefined || offered === undefined) continue;
+      const { kind } = offered;
+      const before = (frames[index - 1] ?? first).session;
+      await mounted.rerender(
+        panel(
+          groupRideStrip(before, true, { cue: previous }),
+          groupRideCueShowing(previous, now, 'quiet'),
+        ),
+      );
+      const was = placeLabel();
+      await mounted.rerender(
+        panel(
+          groupRideStrip(frame.session, true, { cue: offered }),
+          groupRideCueShowing(offered, now, 'quiet'),
+        ),
+      );
+      const is = placeLabel();
+      expect(is, `${kind} at ${String(now)} s`).not.toBe(was);
+      expect(is).toBe(GROUP_RIDE_QUIET_CUE_TEXT[kind]);
+      expect(cueLine()).toBeUndefined();
+      // The announcer is offered the cue's sentence on that frame.
+      expect(offer.event).toStrictEqual({
+        kind: 'group-ride-cue',
+        text: GROUP_RIDE_CUE_TEXT[kind],
+      });
+      carried.add(kind);
+    }
+    expect([...carried].sort()).toStrictEqual([...CUE_LEVEL_KINDS.quiet].sort());
+    // Between cues the strip names the role.
+    const last = (frames.at(-1) as LineFrame).session;
+    await mounted.rerender(panel(groupRideStrip(last, true, { cue: undefined }), undefined));
+    expect(placeLabel()).toBe(GROUP_RIDE_ROLE_TEXT[last.role]);
+  });
+
+  it('has a word for every kind Quiet can select and every role, none of them a cue line', () => {
+    for (const kind of CUE_LEVEL_KINDS.quiet) {
+      expect(GROUP_RIDE_QUIET_CUE_TEXT[kind], kind).toBeTypeOf('string');
+    }
+    expect(Object.keys(GROUP_RIDE_ROLE_TEXT).sort()).toStrictEqual([...RIDER_ROLES].sort());
+    // Learn and remind keep the strip as it was.
+    const [line] = groupRideReadings(
+      {
+        place: 2,
+        of: 6,
+        gapMetres: 1,
+        pullLeftSeconds: undefined,
+        groupSpeed: 8,
+        targetSpeed: 8,
+        live: true,
+      },
+      'metric',
+    );
+    expect(line?.label).toBe(GROUP_RIDE_TEXT.line);
+    // With no reading, Quiet's label is the strip's own too: no role read off a rider the ride cannot read.
+    const [lost] = groupRideReadings(
+      {
+        place: 2,
+        of: 6,
+        gapMetres: 1,
+        pullLeftSeconds: undefined,
+        groupSpeed: 8,
+        targetSpeed: 8,
+        live: false,
+        quiet: { role: 'in-line', cue: 'regroup' },
+      },
+      'metric',
+    );
+    expect(lost?.label).toBe(GROUP_RIDE_TEXT.line);
+    expect(groupRideCueShowing({ kind: 'regroup', atSeconds: 0 }, 1, 'remind')).toBe(
+      GROUP_RIDE_CUE_TEXT.regroup,
+    );
+  });
+});
+
 describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, ADR 0101 D-5.4)', () => {
   /** Every word the group ride puts on the HUD or says: the cues, the label and the strip's. */
   const SENTENCES: readonly string[] = [
@@ -575,6 +692,9 @@ describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, AD
     GROUP_RIDE_TEXT.pull(30),
     GROUP_RIDE_TEXT.gap('1.2 m'),
     GROUP_RIDE_TEXT.target('30'),
+    // #3422: Quiet's words on the strip.
+    ...Object.values(GROUP_RIDE_ROLE_TEXT),
+    ...Object.values(GROUP_RIDE_QUIET_CUE_TEXT),
   ];
   const CUES: readonly string[] = CUE_KINDS.map((kind) => GROUP_RIDE_CUE_TEXT[kind]);
 
