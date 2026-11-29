@@ -200,6 +200,8 @@ export interface GroupRideSetup {
   readonly atMs: number;
   /** Where the rider is and how fast: the bots form up around them, at their speed. */
   readonly rider: MemberView;
+  /** The rider's pull's target, ms (#3425): `RotationSetup.riderPullMs`. Absent, the rotation's own. */
+  readonly riderPullMs?: number;
 }
 
 /** One bot of the group, between ticks. */
@@ -312,7 +314,12 @@ function riderIdOf(line: readonly LineMember[]): string {
  *   rider, and as `startRotation`.
  */
 export function startGroupRide(setup: GroupRideSetup): GroupRideState {
-  const rotation = startRotation({ line: setup.line, seed: setup.seed, atMs: setup.atMs });
+  const rotation = startRotation({
+    line: setup.line,
+    seed: setup.seed,
+    atMs: setup.atMs,
+    ...(setup.riderPullMs === undefined ? {} : { riderPullMs: setup.riderPullMs }),
+  });
   const riderId = riderIdOf(setup.line);
   const riderSeat = setup.line.findIndex((member) => member.id === riderId);
   const bots: Record<string, GroupBot> = {};

@@ -138,6 +138,15 @@ describe('a group ride is kept with its ride on the device — #3303', () => {
     expect(await historyCard()).toMatch(/· drafted$/);
   });
 
+  it('keeps that the ride was the first-ride walkthrough, read back on a fresh connection — #3425', async () => {
+    const walked: GroupRideFact = { ...FACT, version: 3, bots: 3, walkthrough: true };
+    await save({ groupRide: walked, drafted: true });
+    await harness.discard();
+    const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, RIDE));
+    expect(read?.rideFacts?.groupRide).toStrictEqual(walked);
+    expect(read?.rideFacts?.groupRide?.walkthrough).toBe(true);
+  });
+
   it('keeps no group with a ride that had none', async () => {
     await save({});
     const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, RIDE));

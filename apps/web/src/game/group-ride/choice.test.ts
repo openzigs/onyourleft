@@ -7,6 +7,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { CUE_LEVELS } from '@onyourleft/domain';
+
 import { speedFrom } from '../../units/format';
 import { northRoute, steadyClimb } from '../route-fixtures-testing';
 
@@ -18,10 +20,14 @@ import {
   GROUP_RIDE_STORAGE_KEY,
   GROUP_RIDE_SUGGEST_SHARE,
   GROUP_RIDE_UNAVAILABLE_TEXT,
+  GROUP_WALKTHROUGH_BOTS,
+  GROUP_WALKTHROUGH_FALLBACK_SPEED,
+  GROUP_WALKTHROUGH_REACH_MARGIN,
   groupRideAsked,
   groupRidePlan,
   groupRideSuggested,
   groupRideUnavailable,
+  groupWalkthroughChoice,
   groupSpeedText,
   groupSpeedTyped,
   readGroupRideKept,
@@ -55,6 +61,9 @@ describe('the setup kept on the device', () => {
       targetSpeed: 30 / 3.6,
       bots: 5,
       kind: 'no-drop',
+      walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
     });
     const throwing = {
       getItem: () => {
@@ -71,7 +80,15 @@ describe('the setup kept on the device', () => {
 
   it('reads back what was written, through the one key', () => {
     const storage = memoryStorage();
-    const kept = { on: true, targetSpeed: 9.5, bots: 7, kind: 'drop' } as const;
+    const kept = {
+      on: true,
+      targetSpeed: 9.5,
+      bots: 7,
+      kind: 'drop',
+      walkthroughSeen: true,
+      level: 'quiet',
+      fade: false,
+    } as const;
     expect(writeGroupRideKept(storage, kept)).toBe(true);
     expect(readGroupRideKept(storage)).toStrictEqual(kept);
     expect(storage.getItem(GROUP_RIDE_STORAGE_KEY)).not.toBeNull();
@@ -84,20 +101,27 @@ describe('the setup kept on the device', () => {
     const read = (value: unknown) =>
       readGroupRideKept(memoryStorage({ [GROUP_RIDE_STORAGE_KEY]: JSON.stringify(value) }));
     const kept = { on: true, targetSpeed: 9, bots: 4 };
+    // What #3422 and #3425 read beside it, absent here.
+    const rest = { walkthroughSeen: false, level: 'learn', fade: true } as const;
     // No kind: a value kept before #3420.
-    expect(read(kept)).toStrictEqual({ ...kept, kind: 'no-drop' });
+    expect(read(kept)).toStrictEqual({ ...kept, ...rest, kind: 'no-drop' });
     // An unknown kind.
-    expect(read({ ...kept, kind: 'soft-drop' })).toStrictEqual({ ...kept, kind: 'no-drop' });
+    expect(read({ ...kept, kind: 'soft-drop' })).toStrictEqual({
+      ...kept,
+      ...rest,
+      kind: 'no-drop',
+    });
     expect(read({ ...kept, kind: 'Drop' }).kind).toBe('no-drop');
     // A kind that is not a string.
     for (const kind of [1, true, null, ['drop'], { kind: 'drop' }]) {
       expect(read({ ...kept, kind }), JSON.stringify(kind)).toStrictEqual({
         ...kept,
+        ...rest,
         kind: 'no-drop',
       });
     }
     // And the one that reads.
-    expect(read({ ...kept, kind: 'drop' })).toStrictEqual({ ...kept, kind: 'drop' });
+    expect(read({ ...kept, kind: 'drop' })).toStrictEqual({ ...kept, ...rest, kind: 'drop' });
   });
 
   it('keeps each part that reads beside one that does not', () => {
@@ -108,16 +132,83 @@ describe('the setup kept on the device', () => {
       targetSpeed: 9,
       bots: GROUP_RIDE_DEFAULT_BOTS,
       kind: 'drop',
+      walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
     });
-    expect(read({ on: 'yes', targetSpeed: -3, bots: 4 })).toStrictEqual({
+    expect(read({ on: 'yes', targetSpeed: -3, bots: 4, walkthroughSeen: 'yes' })).toStrictEqual({
       on: false,
       targetSpeed: DEFAULT_GROUP_RIDE.targetSpeed,
       bots: 4,
       kind: 'no-drop',
+      walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
     });
     expect(read({ targetSpeed: 'fast', bots: 3.5 })).toStrictEqual(DEFAULT_GROUP_RIDE);
     expect(read({ on: true, bots: GROUP_RIDE_LEAST_BOTS - 1 }).bots).toBe(GROUP_RIDE_DEFAULT_BOTS);
     expect(read({ on: true, bots: GROUP_RIDE_MOST_BOTS }).bots).toBe(GROUP_RIDE_MOST_BOTS);
+  });
+
+  it('keeps the coaching level and the fade switch through a reload, each level of the list — #3422', () => {
+    for (const level of CUE_LEVELS) {
+      for (const fade of [true, false]) {
+        const storage = memoryStorage();
+        const kept = {
+          on: true,
+          targetSpeed: 8,
+          bots: 4,
+          kind: 'drop' as const,
+          walkthroughSeen: false,
+          level,
+          fade,
+        };
+        expect(writeGroupRideKept(storage, kept)).toBe(true);
+        // A reload: a fresh read of the same storage.
+        const read = readGroupRideKept(storage);
+        expect(read.level, `${level} ${String(fade)}`).toBe(level);
+        expect(read.fade, `${level} ${String(fade)}`).toBe(fade);
+        expect(read).toStrictEqual(kept);
+      }
+    }
+  });
+
+  it('reads an unknown level as learn, and a fade that is not a yes or a no as on — #3422', () => {
+    const read = (value: unknown) =>
+      readGroupRideKept(memoryStorage({ [GROUP_RIDE_STORAGE_KEY]: JSON.stringify(value) }));
+    for (const level of ['loud', 'Learn', 2, null, ['quiet']]) {
+      const kept = read({ on: true, targetSpeed: 9, bots: 4, level, fade: false });
+      expect(kept.level, JSON.stringify(level)).toBe('learn');
+      // The rest beside it is kept.
+      expect(kept.fade).toBe(false);
+      expect(kept.bots).toBe(4);
+    }
+    for (const fade of ['no', 0, null]) {
+      expect(read({ level: 'remind', fade }).fade, JSON.stringify(fade)).toBe(true);
+      expect(read({ level: 'remind', fade }).level).toBe('remind');
+    }
+    // A setup kept before levels existed: learn, fading.
+    expect(read({ on: true, targetSpeed: 9, bots: 4 })).toStrictEqual({
+      on: true,
+      targetSpeed: 9,
+      bots: 4,
+      kind: 'no-drop',
+      walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
+    });
+  });
+});
+
+describe('the coaching carried into the ride — #3422', () => {
+  it('is in the choice the chooser rides, as chosen; absent where none was named', () => {
+    const asked = groupRideAsked(true, '30', 5, 'metric', FLAT, { level: 'quiet', fade: false });
+    expect(asked.ride?.level).toBe('quiet');
+    expect(asked.ride?.fade).toBe(false);
+    const plain = groupRideAsked(true, '30', 5, 'metric', FLAT);
+    expect(plain.ride).toBeDefined();
+    expect(plain.ride).not.toHaveProperty('level');
+    expect(plain.ride).not.toHaveProperty('fade');
   });
 });
 
@@ -181,10 +272,12 @@ describe('the group asked for', () => {
   });
 
   it('names the kind of ride for a drop ride, and none for a no-drop one (#3420)', () => {
-    expect(groupRideAsked(true, '30', 5, 'metric', FLAT, 'drop').ride?.kind).toBe('drop');
-    expect(groupRideAsked(true, '30', 5, 'metric', FLAT, 'no-drop').ride).not.toHaveProperty(
-      'kind',
+    expect(groupRideAsked(true, '30', 5, 'metric', FLAT, undefined, 'drop').ride?.kind).toBe(
+      'drop',
     );
+    expect(
+      groupRideAsked(true, '30', 5, 'metric', FLAT, undefined, 'no-drop').ride,
+    ).not.toHaveProperty('kind');
     expect(groupRideAsked(true, '30', 5, 'metric', FLAT).ride).not.toHaveProperty('kind');
   });
 
@@ -246,6 +339,65 @@ describe('the group asked for', () => {
       const plan = groupRidePlan({ targetSpeed: Number(text) / 3.6, bots: 5 }, climb);
       expect(asked.ride === undefined, text).toBe('error' in plan);
     }
+  });
+});
+
+describe('the first-ride walkthrough’s group — #3425', () => {
+  /** Whether the plan the ride is ridden by takes `choice` on `course`. */
+  const ridable = (choice: { targetSpeed: number; bots: number }, course = FLAT): boolean =>
+    !('error' in groupRidePlan(choice, course));
+
+  it('rides under a suggested speed: 85 % of it, three bots, marked as the walkthrough', () => {
+    const suggested = 30 / 3.6;
+    const choice = groupWalkthroughChoice(FLAT, suggested);
+    expect(choice).toStrictEqual({
+      targetSpeed: 0.85 * suggested,
+      bots: GROUP_WALKTHROUGH_BOTS,
+      walkthrough: true,
+    });
+    expect(choice?.targetSpeed).toBeLessThan(suggested);
+    expect(GROUP_WALKTHROUGH_BOTS).toBe(3);
+    expect(ridable(choice as { targetSpeed: number; bots: number })).toBe(true);
+  });
+
+  it('with no suggestion, rides the stated fallback of 22 km/h', () => {
+    expect(GROUP_WALKTHROUGH_FALLBACK_SPEED).toBeCloseTo(22 / 3.6, 12);
+    for (const none of [undefined, Number.NaN, 0, -4]) {
+      expect(groupWalkthroughChoice(FLAT, none)?.targetSpeed, String(none)).toBe(
+        GROUP_WALKTHROUGH_FALLBACK_SPEED,
+      );
+    }
+  });
+
+  it('on a climb too steep for the fallback, rides just under the most the group can average there', () => {
+    const wall = northRoute(3_000, (along) => along * 0.15);
+    const refused = groupRidePlan({ targetSpeed: GROUP_WALKTHROUGH_FALLBACK_SPEED, bots: 3 }, wall);
+    expect('error' in refused && refused.error.code).toBe('target-unreachable');
+    const most =
+      'error' in refused
+        ? (refused.error.reachableAverageMetresPerSecond ?? Number.NaN)
+        : Number.NaN;
+    const choice = groupWalkthroughChoice(wall, undefined);
+    expect(choice?.targetSpeed).toBeCloseTo(most * (1 - GROUP_WALKTHROUGH_REACH_MARGIN), 12);
+    expect(choice?.targetSpeed).toBeLessThan(most);
+    expect(ridable(choice as { targetSpeed: number; bots: number }, wall)).toBe(true);
+  });
+
+  it('on a descent too steep for the fallback, rides just over the least the group can average there', () => {
+    const descent = northRoute(3_000, (along) => -along * 0.06);
+    const refused = groupRidePlan(
+      { targetSpeed: GROUP_WALKTHROUGH_FALLBACK_SPEED, bots: 3 },
+      descent,
+    );
+    expect('error' in refused && refused.error.code).toBe('target-too-slow');
+    const least =
+      'error' in refused
+        ? (refused.error.reachableAverageMetresPerSecond ?? Number.NaN)
+        : Number.NaN;
+    const choice = groupWalkthroughChoice(descent, undefined);
+    expect(choice?.targetSpeed).toBeCloseTo(least * (1 + GROUP_WALKTHROUGH_REACH_MARGIN), 12);
+    expect(choice?.targetSpeed).toBeGreaterThan(least);
+    expect(ridable(choice as { targetSpeed: number; bots: number }, descent)).toBe(true);
   });
 });
 

@@ -61,6 +61,10 @@ function offer(
     onKind: (chosen) => {
       kindsChosen.push(chosen);
     },
+    coaching: 'learn',
+    onCoaching: () => undefined,
+    fade: true,
+    onFade: () => undefined,
     loop,
     asked,
     unavailable: undefined,

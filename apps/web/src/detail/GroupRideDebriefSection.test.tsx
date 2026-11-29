@@ -316,6 +316,34 @@ describe('the group ride debrief on the ride page — #3310', () => {
     expect(page.text).not.toContain(W.riddenNote);
   });
 
+  it('reads a drop ride kept with every other field beside its kind, from a fresh store: level, fade, corrections, distance and target (#3420 with #3422, #3383, #3449)', async () => {
+    const every: GroupRideFact = {
+      ...GROUP_RIDE_WAITED,
+      version: 4,
+      kind: 'drop',
+      level: 'learn',
+      fadedAt: 250,
+      corrections: [
+        { at: 70, kind: 'close-gap', quiet: false },
+        { at: 90, kind: 'close-gap', quiet: true },
+        { at: 110, kind: 'close-gap', quiet: true },
+      ],
+      log: [
+        { at: 0, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+        { at: 200, phase: 'steady', role: 'off-the-back', groupSpeed: 8.3 },
+        { at: 210, phase: 'steady', role: 'dropped', groupSpeed: 8.3 },
+        { at: 300, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+      ],
+    };
+    expect(every.riddenDistance).toBe(4_500);
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: every });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief?.[W.drops]).toBe('1');
+    expect(page.debrief?.[W.corrections]).toBe(`3 ${W.including} 2 ${W.quietMarks}`);
+    expect(page.debrief?.[W.ridden]).toBe('27.0 km/h');
+    expect(page.debrief?.[W.target]).toBe('30.0 km/h');
+  });
+
   it('shows no times dropped for a ride kept with no kind: a no-drop ride, as before #3420', async () => {
     await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: GROUP_RIDE_WAITED });
     const page = await openPage(ATHLETE_A, RIDE_A);
