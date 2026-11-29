@@ -918,7 +918,9 @@ describe('what the ride keeps of the rider’s presses — #3307', () => {
     // It rides on with the ride, beside the log.
     const after = last(hold(pressed, 5));
     expect(factOf(after).presses).toStrictEqual([{ at, press: 'pull-off' }]);
-    expect(factOf(after).version).toBe(2);
+    // Kept under the rules that had presses: 2, and every version since (#3425's is 3).
+    expect(factOf(after).version).toBe(GROUP_RIDE_CODE_VERSION);
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(2);
   });
 
   it('keeps each sit-in choice with its ride time, in order, and no choice that changed nothing', () => {
