@@ -22,6 +22,7 @@
  * | `pulls-on-time` | `steady` | all | no turn on the front longer than the pull and the window its press waits for |
  * | `follows-at-plan` | `follows-6m`, `follows-12m` | all | the group's average within {@link FOLLOWER_AVERAGE_PERCENT} % of the one asked |
  * | `wanders-at-pace` | `wanders-15m` | all | the group's average within {@link WANDERER_AVERAGE_PERCENT} % of the one asked |
+ * | `sweep-wheel-at-pace` | `sweep-wheel-6m` | flat, hilly | the group's average within {@link SWEEP_WHEEL_AVERAGE_PERCENT} % of the one asked |
  * | `no-flicker` | `steady`, `screen`, the four efforts, `presses-holds`, `breaks-away` | all | no role flip (`score.ts` §`FLICKER_SECONDS`) |
  * | `never-ahead` | `steady`, `never-presses`, `screen`, `presses-holds` (all); `effort-150`–`effort-200` (flat) | | no second `off-the-front` |
  * | `turns-in-order` | as `never-ahead` | | every new front the one after the last in the line's order |
@@ -46,6 +47,11 @@
  * speed steps up faster than anyone on the front can follow it, so a surge
  * seldom has its dwell. The scores show it (`presses` is 0 for the steady
  * rider there); it is a finding for the rotation (#3410), not a mark.
+ *
+ * `sweep-wheel-at-pace` is asked of neither the rolling course nor the
+ * `sweep-wheel-12m` rider: there the group still ends far under the speed
+ * asked, or the ride never finishes, for a cause past the sweep's wheel
+ * (#3481). The scores show them.
  */
 
 import { CUE_CEILING_PER_MINUTE } from '@onyourleft/domain';
@@ -99,6 +105,9 @@ const on = (
  */
 export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   'no-correction': { steady: on(NO_CORRECTION_ISSUE, 'hilly', 'rolling') },
+  // #3466's measured 8.6 % under on the hilly course with five bots at a quarter-second tick;
+  // the deeper line at the game's tick is 22.4 % under. The loss left is #3481's.
+  'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'hilly') },
   'no-flicker': {
     screen: on(3498, 'hilly', 'rolling'),
     'effort-150': on(3498, 'flat', 'hilly', 'rolling'),
@@ -106,6 +115,8 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
     'effort-200': on(3498, 'flat', 'hilly', 'rolling'),
     'effort-250': on(3498, 'flat', 'hilly', 'rolling'),
     'breaks-away': on(3498, 'flat', 'hilly', 'rolling'),
+    // From #3466's wheel-holder, which no longer reads the sweep's surplus.
+    'presses-holds': on(3498, 'hilly'),
   },
   'never-ahead': {
     screen: on(3498, 'hilly', 'rolling'),
@@ -119,7 +130,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   },
   'no-pass-through': {
     screen: on(3498, 'hilly', 'rolling'),
-    'presses-holds': on(3498, 'hilly'),
     'effort-150': on(3498, 'flat'),
   },
   'gets-the-front': {
@@ -183,6 +193,15 @@ export const FOLLOWER_AVERAGE_PERCENT = 5;
  * course and never finished.
  */
 export const WANDERER_AVERAGE_PERCENT = 20;
+
+/**
+ * The same for a rider who takes the sweep's wheel and follows 6 m back from
+ * every other, percent: **10** (#3466). With the sweep's surplus read back
+ * to it (`riders.ts` §`onWheel`), the pair slowed each other: 15.6 % under on
+ * the flat course and 81.1 % under on the hilly one. Without it the harness
+ * measured 5.8 % and 8.6 % under.
+ */
+export const SWEEP_WHEEL_AVERAGE_PERCENT = 10;
 
 /**
  * The longest a change may take after the rider presses pull off, seconds:
@@ -299,6 +318,16 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) =>
       score.averageOffPercent === null ? null : Math.abs(score.averageOffPercent),
     most: WANDERER_AVERAGE_PERCENT,
+  },
+  {
+    mark: 'sweep-wheel-at-pace',
+    rider: 'sweep-wheel-6m',
+    courses: ['flat', 'hilly'],
+    reason:
+      "#3466: a rider who takes the sweep's wheel when it comes back does not slow the group with it: the two do not read each other's effort",
+    scored: (score) =>
+      score.averageOffPercent === null ? null : Math.abs(score.averageOffPercent),
+    most: SWEEP_WHEEL_AVERAGE_PERCENT,
   },
   {
     mark: 'no-correction',
