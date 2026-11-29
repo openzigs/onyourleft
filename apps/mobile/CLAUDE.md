@@ -13,7 +13,8 @@ Claude Code loads this file whenever a session works on files under `apps/mobile
   trainer game and HUD live in `apps/web/src/game/` ([`docs/agents/game.md`](../../docs/agents/game.md) §4h).
 - CI builds no Android. Do not claim an Android behaviour works until a validation part is filled in.
 - CI DOES build iOS (#1756): the `ios` shard of `rules.yml` builds `ios/` unsigned on `macos-latest`,
-  reads the built `Info.plist` and launches the app in a simulator (`tools/ios-ci.mjs`). A
+  reads the built `Info.plist` and privacy manifest (#1775) and launches the app in a simulator
+  (`tools/ios-ci.mjs`). New native code means a rescan: `src/ios/privacy-manifest.test.ts` does it. A
   simulator is not a device: an iOS behaviour is proved only on one. Nothing that identifies the
   Apple team (team ID, profile, certificate) is committed; local signing reads the team from the
   developer's own Xcode.
