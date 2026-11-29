@@ -18,12 +18,19 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import config from '../capacitor.config.ts';
+import { DEFAULT_THEME_CHOICE, resolveTheme } from '../../web/src/design/theme-selection.ts';
+import { paletteColours } from '../../web/src/design/tokens.ts';
 
 import {
+  CONTROL_SIZE,
   EXPECTED,
   STILL_RUNNING_AFTER_S,
   XCODE_FLOOR,
+  actoolProblems,
   builtAppProblems,
+  builtAssetProblems,
+  builtConfigProblems,
+  withoutIconSize,
   launchedPid,
   parseXcodeVersion,
   runningPid,
@@ -84,6 +91,16 @@ const BUILT = Object.freeze({
     'On Your Left connects to your smart trainer and sensors over Bluetooth.',
   NSCameraUsageDescription: 'On Your Left opens the camera only when you turn it on.',
   CFBundleSupportedPlatforms: ['iPhoneSimulator'],
+  CFBundleIcons: {
+    CFBundlePrimaryIcon: { CFBundleIconFiles: ['AppIcon60x60'], CFBundleIconName: 'AppIcon' },
+  },
+  'CFBundleIcons~ipad': {
+    CFBundlePrimaryIcon: {
+      CFBundleIconFiles: ['AppIcon60x60', 'AppIcon76x76'],
+      CFBundleIconName: 'AppIcon',
+    },
+  },
+  UILaunchStoryboardName: 'LaunchScreen',
 });
 
 /** @param {Record<string, unknown>} change */
@@ -163,6 +180,290 @@ describe('the built Info.plist', () => {
     ).toHaveLength(2);
     expect(builtAppProblems(null)).toEqual(['the built Info.plist is not a dictionary']);
     expect(builtAppProblems([])).toEqual(['the built Info.plist is not a dictionary']);
+  });
+});
+
+describe('the icon and launch screen the built Info.plist names — #1759', () => {
+  it('fails an app with no icon set compiled into it, on iPhone or on iPad', () => {
+    expect(builtAppProblems(built({ CFBundleIcons: undefined }))).toEqual([
+      'CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName is undefined, not "AppIcon"',
+    ]);
+    expect(
+      builtAppProblems(
+        built({ 'CFBundleIcons~ipad': { CFBundlePrimaryIcon: { CFBundleIconName: 'Other' } } }),
+      ),
+    ).toEqual([
+      'CFBundleIcons~ipad.CFBundlePrimaryIcon.CFBundleIconName is "Other", not "AppIcon"',
+    ]);
+  });
+
+  it('fails a launch screen other than the storyboard', () => {
+    expect(builtAppProblems(built({ UILaunchStoryboardName: undefined }))).toEqual([
+      'UILaunchStoryboardName is undefined, not "LaunchScreen"',
+    ]);
+  });
+});
+
+/** The canvas the page starts on, in each appearance (`night-colours.test.ts`). */
+const startingCanvas = (/** @type {boolean} */ devicePrefersDark) =>
+  paletteColours(resolveTheme(DEFAULT_THEME_CHOICE, devicePrefersDark)).canvas;
+
+const CANVAS = [0.06274509803921569, 0.07058823529411765, 0.08235294117647059, 1];
+
+/**
+ * What `xcrun assetutil --info` printed for the `Assets.car` of this tree's
+ * own simulator build on 2026-11-29, cut to the fields the check reads, with
+ * its header and the packed-image and multi-sized entries left in.
+ */
+const RENDITIONS = Object.freeze([
+  { AssetStorageVersion: 'IBCocoaTouchImageCatalogTool-25012', Platform: 'ios' },
+  {
+    Name: 'LaunchBackground',
+    AssetType: 'Color',
+    Idiom: 'universal',
+    Scale: 1,
+    Colorspace: 'srgb',
+    'Color components': CANVAS,
+  },
+  {
+    Name: 'LaunchBackground',
+    AssetType: 'Color',
+    Idiom: 'universal',
+    Scale: 1,
+    Colorspace: 'srgb',
+    'Color components': CANVAS,
+    Appearance: 'UIAppearanceDark',
+  },
+  ...[
+    ['marketing', 1, 1024],
+    ['phone', 2, 40],
+    ['phone', 2, 58],
+    ['phone', 2, 80],
+    ['phone', 2, 120],
+    ['phone', 2, 180],
+    ['pad', 2, 40],
+    ['pad', 2, 58],
+    ['pad', 2, 80],
+    ['pad', 2, 152],
+    ['pad', 2, 167],
+    ['phone', 3, 60],
+    ['phone', 3, 87],
+    ['phone', 3, 120],
+    ['phone', 3, 180],
+  ].map(([Idiom, Scale, px]) => ({
+    Name: 'AppIcon',
+    AssetType: 'Icon Image',
+    Idiom,
+    Scale,
+    PixelWidth: px,
+    PixelHeight: px,
+    Colorspace: 'srgb',
+  })),
+  ...[
+    [1, 288],
+    [2, 576],
+    [3, 864],
+  ].map(([Scale, px]) => ({
+    Name: 'Splash',
+    AssetType: 'Image',
+    Idiom: 'universal',
+    Scale,
+    PixelWidth: px,
+    PixelHeight: px,
+    Colorspace: 'srgb',
+  })),
+  { Name: 'AppIcon', AssetType: 'MultiSized Image', Idiom: 'phone', Scale: 1 },
+  {
+    Name: 'ZZZZPackedAsset-2.1.0-gamut0',
+    AssetType: 'PackedImage',
+    Idiom: 'pad',
+    Scale: 2,
+    PixelWidth: 324,
+    PixelHeight: 170,
+  },
+]);
+
+/** @param {(entry: Record<string, unknown>) => Record<string, unknown> | null} change */
+const renditions = (change) =>
+  RENDITIONS.map((entry) => change({ ...entry })).filter((entry) => entry !== null);
+
+describe('the built Assets.car — #1759', () => {
+  it('passes the catalog this tree builds', () => {
+    expect(builtAssetProblems(RENDITIONS)).toEqual([]);
+  });
+
+  it('fails a missing icon size, naming it', () => {
+    const without167 = renditions((entry) =>
+      entry['Name'] === 'AppIcon' && entry['PixelWidth'] === 167 ? null : entry,
+    );
+    expect(builtAssetProblems(without167)).toEqual([
+      'the icon AppIcon has no pad@2x/167 px rendition',
+    ]);
+    // The iPhone's home-screen icon, at 3x.
+    const without180 = renditions((entry) =>
+      entry['Idiom'] === 'phone' && entry['Scale'] === 3 && entry['PixelWidth'] === 180
+        ? null
+        : entry,
+    );
+    expect(builtAssetProblems(without180)).toEqual([
+      'the icon AppIcon has no phone@3x/180 px rendition',
+    ]);
+  });
+
+  it('fails an icon at the wrong size, and the launch mark missing a scale', () => {
+    const wrong = renditions((entry) =>
+      entry['PixelWidth'] === 1024 ? { ...entry, PixelWidth: 512, PixelHeight: 512 } : entry,
+    );
+    expect(builtAssetProblems(wrong)).toEqual([
+      'the icon AppIcon has no marketing@1x/1024 px rendition',
+    ]);
+    const noSplash = renditions((entry) =>
+      entry['Name'] === 'Splash' && entry['Scale'] === 3 ? null : entry,
+    );
+    expect(builtAssetProblems(noSplash)).toEqual([
+      'the launch image Splash has no universal@3x/864 px rendition',
+    ]);
+  });
+
+  it('fails a launch background that is light, or that has no dark appearance', () => {
+    const white = renditions((entry) =>
+      entry['Appearance'] === 'UIAppearanceDark'
+        ? { ...entry, 'Color components': [1, 1, 1, 1] }
+        : entry,
+    );
+    expect(builtAssetProblems(white)).toEqual([
+      'the launch background LaunchBackground in the dark appearance is #ffffff, not #101215',
+    ]);
+    const anyOnly = renditions((entry) =>
+      entry['Appearance'] === 'UIAppearanceDark' ? null : entry,
+    );
+    expect(builtAssetProblems(anyOnly)).toEqual([
+      'the launch background LaunchBackground in the dark appearance is missing, not #101215',
+    ]);
+    const translucent = renditions((entry) =>
+      entry['Name'] === 'LaunchBackground' && entry['Appearance'] === undefined
+        ? { ...entry, 'Color components': [...CANVAS.slice(0, 3), 0.5] }
+        : entry,
+    );
+    expect(builtAssetProblems(translucent)).toEqual([
+      'the launch background LaunchBackground in the any appearance is not one opaque sRGB colour, not #101215',
+    ]);
+  });
+
+  it('refuses a listing that is not a list', () => {
+    expect(builtAssetProblems({})).toEqual(['the built Assets.car listing is not a list']);
+  });
+
+  it('expects the launch background the page starts on, in each appearance', () => {
+    expect(EXPECTED.launchBackground.any).toBe(startingCanvas(false));
+    expect(EXPECTED.launchBackground.dark).toBe(startingCanvas(true));
+    expect(EXPECTED.webViewBackground).toBe(startingCanvas(false));
+    expect(EXPECTED.webViewBackground).toBe(startingCanvas(true));
+  });
+
+  it('expects exactly the sizes the icon set declares', () => {
+    /** @type {{ images: { idiom: string, size: string, scale: string }[] }} */
+    const set = JSON.parse(
+      read(
+        'apps',
+        'mobile',
+        'ios',
+        'App',
+        'App',
+        'Assets.xcassets',
+        'AppIcon.appiconset',
+        'Contents.json',
+      ),
+    );
+    const idiom = { iphone: 'phone', ipad: 'pad', 'ios-marketing': 'marketing' };
+    const declared = set.images.map((image) => {
+      const scale = Number.parseInt(image.scale, 10);
+      const pixels = Number.parseFloat(image.size) * scale;
+      return `${idiom[/** @type {keyof typeof idiom} */ (image.idiom)]}@${String(scale)}x/${String(pixels)}`;
+    });
+    expect([...declared].sort()).toEqual([...EXPECTED.icons].sort());
+  });
+});
+
+describe('the capacitor.config.json in the built app — #1759', () => {
+  it('passes the config this tree syncs, and capacitor.config.ts is it', () => {
+    expect(builtConfigProblems(config)).toEqual([]);
+    expect(builtConfigProblems({ ios: { backgroundColor: '#101215' } })).toEqual([]);
+  });
+
+  it('fails a WebView left at Capacitor’s system background, or set light', () => {
+    for (const ios of [{ scheme: 'App' }, { backgroundColor: '#ffffff' }, undefined]) {
+      expect(builtConfigProblems({ ios }), JSON.stringify(ios)).toHaveLength(1);
+    }
+    expect(builtConfigProblems(null)).toHaveLength(1);
+  });
+});
+
+/**
+ * What `actool --output-format human-readable-text` printed on 2026-11-29
+ * (Xcode 27.2) for this tree's catalog with the iPad Pro's 83.5 pt entry
+ * taken out of the icon set and its picture left in.
+ */
+const ACTOOL_MISSING = [
+  '/* com.apple.actool.document.warnings */',
+  '/tmp/x/Assets.xcassets:./AppIcon.appiconset/(null)[2d][AppIcon-167.png]: warning: The app icon set "AppIcon" has an unassigned child.',
+  '/tmp/x/Assets.xcassets:./AppIcon.appiconset: warning: A 83.5x83.5@2x app icon is required for iPad apps targeting iOS 9.0 and later',
+  '/tmp/x/Assets.xcassets:./AppIcon.appiconset/(null)[2d][AppIcon-167.png]: warning: The app icon set "AppIcon" has an unassigned child.',
+  '/* com.apple.actool.compilation-results */',
+  '/tmp/out/AppIcon60x60@2x.png',
+  '/tmp/out/Assets.car',
+  '',
+].join('\n');
+
+describe('the asset compiler’s warnings — #1759', () => {
+  it('passes a compile that printed only its results', () => {
+    expect(
+      actoolProblems(
+        '/* com.apple.actool.compilation-results */\n/tmp/out/AppIcon60x60@2x.png\n/tmp/out/Assets.car\n',
+      ),
+    ).toEqual([]);
+  });
+
+  it('fails a missing icon size, which actool prints as a warning and exits 0 on', () => {
+    const problems = actoolProblems(ACTOOL_MISSING);
+    // Each line once: actool repeats itself.
+    expect(problems).toHaveLength(2);
+    expect(problems.some((line) => line.includes('83.5x83.5@2x app icon is required'))).toBe(true);
+  });
+
+  it('fails an error, and not a notice', () => {
+    expect(
+      actoolProblems('/x/Assets.xcassets: error: The file "Contents.json" could not be read.\n'),
+    ).toHaveLength(1);
+    expect(
+      actoolProblems(
+        '/x/Assets.xcassets:./AppIcon.appiconset/[][ipad][76x76][][][1x][][][][]: notice: 76x76@1x app icons only apply to iPad apps targeting releases of iOS prior to 10.0.\n',
+      ),
+    ).toEqual([]);
+  });
+
+  it('takes the control’s size out of the committed icon set, and refuses a set without it', () => {
+    const path = [
+      'apps',
+      'mobile',
+      'ios',
+      'App',
+      'App',
+      'Assets.xcassets',
+      'AppIcon.appiconset',
+      'Contents.json',
+    ];
+    const committed = read(...path);
+    const before = JSON.parse(committed).images;
+    const after = JSON.parse(withoutIconSize(committed)).images;
+    expect(after).toHaveLength(before.length - 1);
+    expect(
+      after.some(
+        (/** @type {Record<string, string>} */ image) =>
+          image['idiom'] === CONTROL_SIZE.idiom && image['size'] === CONTROL_SIZE.size,
+      ),
+    ).toBe(false);
+    expect(() => withoutIconSize(withoutIconSize(committed))).toThrow(/no ipad 83\.5x83\.5@2x/);
   });
 });
 
@@ -300,6 +601,7 @@ function iosJobProblems(workflow) {
   for (const command of [
     'pnpm install --frozen-lockfile',
     'node apps/mobile/tools/ios-ci.mjs xcode',
+    'node apps/mobile/tools/ios-ci.mjs catalog apps/mobile/ios/App/App/Assets.xcassets',
     'node apps/mobile/tools/ios-ci.mjs boot',
     'pnpm --filter @onyourleft/mobile exec cap sync ios',
     'node apps/mobile/tools/ios-ci.mjs built-app ',
