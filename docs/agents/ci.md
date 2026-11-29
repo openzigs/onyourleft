@@ -2703,6 +2703,12 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   signs nothing, holds no secret and uploads nothing.
 - **Xcode is selected** by `DEVELOPER_DIR`, not taken from the image's default, and
   `ios-ci.mjs xcode` fails by name when the image no longer carries it.
+- **An asset-compiler warning fails** (#1759). `actool` reports a missing required icon size only as
+  a warning and exits 0, and `xcodebuild` builds on through it, so `ios-ci.mjs catalog` compiles
+  `Assets.xcassets` itself and fails on any warning or error; then compiles a copy with the iPad
+  Pro's 83.5 pt icon taken out and fails unless `actool` names it, so the step cannot go quietly
+  blind. `built-app` reads every icon size and the launch background in each appearance back from
+  the built `Assets.car` through `assetutil`.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).
