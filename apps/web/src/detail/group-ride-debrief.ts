@@ -42,8 +42,11 @@
  *   moving time, as a lap's is (`recording/laps.ts`), and
  *   {@link GroupRideDebrief.riddenOver} says so, for the section to say it.
  *
- * Corrections are not here: the saved fact keeps none (#3303), and a count
- * this page cannot read is not made up either.
+ * - **Corrections** (#3383, ADR 0101 D-5.6): each the cue selector returned,
+ *   said or kept as a quiet mark on the role strip, and how many of them
+ *   were quiet marks. A fact kept before #3383 has no list, and gets no
+ *   count: a nought it does not know is not made up. A list cut short
+ *   (`logCut`) counts what it kept.
  */
 
 import {
@@ -85,6 +88,12 @@ export interface GroupRideDebrief {
   readonly riddenOver: 'group' | 'ride';
   /** Whether the ride changed more often than the log keeps (`GroupRideFact.logCut`). */
   readonly logCut: boolean;
+  /**
+   * The corrections said and the quiet marks kept, all of them, and how many
+   * were quiet marks; `undefined` for a fact kept before #3383, which has none
+   * to count.
+   */
+  readonly corrections: { readonly count: number; readonly quiet: number } | undefined;
 }
 
 /** The roles on a wheel in the line: "in the draft" here. */
@@ -151,5 +160,12 @@ export function groupRideDebrief(
     riddenSpeed: time > 0 && distance > 0 ? metresPerSecond(distance / time) : undefined,
     riddenOver,
     logCut: fact.logCut === true,
+    corrections:
+      fact.corrections === undefined
+        ? undefined
+        : {
+            count: fact.corrections.length,
+            quiet: fact.corrections.filter((each) => each.quiet).length,
+          },
   };
 }

@@ -29,7 +29,33 @@ describe('the group ride debrief — #3310', () => {
       riddenSpeed: 7.5,
       riddenOver: 'group',
       logCut: false,
+      corrections: { count: 4, quiet: 1 },
     });
+  });
+
+  it('counts every correction, quiet marks included, and none as none — #3383', () => {
+    const said: GroupRideFact = {
+      ...WAITED,
+      corrections: [{ at: 70, kind: 'close-gap', quiet: false }],
+    };
+    expect(groupRideDebrief(said, WAITED_RIDE).corrections).toStrictEqual({ count: 1, quiet: 0 });
+    const quiet: GroupRideFact = {
+      ...WAITED,
+      corrections: [
+        { at: 110, kind: 'close-gap', quiet: true },
+        { at: 130, kind: 'close-gap', quiet: true },
+      ],
+    };
+    expect(groupRideDebrief(quiet, WAITED_RIDE).corrections).toStrictEqual({ count: 2, quiet: 2 });
+    expect(groupRideDebrief({ ...WAITED, corrections: [] }, WAITED_RIDE).corrections).toStrictEqual(
+      { count: 0, quiet: 0 },
+    );
+  });
+
+  it('counts no corrections for a fact kept before they were, rather than a nought — #3383', () => {
+    const { corrections, ...before } = WAITED;
+    void corrections;
+    expect(groupRideDebrief(before, WAITED_RIDE).corrections).toBeUndefined();
   });
 
   it('counts one pull for a turn on the front logged twice, as the phase changed under it', () => {

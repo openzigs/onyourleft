@@ -306,6 +306,9 @@ export function installFakeIntersectionObserver(): FakeIntersectionObservers {
  * the back, 540 s. Ridden at 27 km/h: 4,500 m with the group in its 600 s
  * (#3449), and {@link GROUP_RIDE_WAITED_RIDE}'s the same, as nothing was
  * ridden alone.
+ * Corrections (#3383): told to close the gap twice in the line, then a quiet
+ * mark in place of a third, and once to hold the speed on the front: four,
+ * one of them a quiet mark.
  */
 export const GROUP_RIDE_WAITED: GroupRideFact = {
   version: 2,
@@ -329,6 +332,12 @@ export const GROUP_RIDE_WAITED: GroupRideFact = {
     { at: 420, phase: 'regrouping', role: 'last-wheel', groupSpeed: 6 },
     { at: 480, phase: 'steady', role: 'on-front', groupSpeed: 8.3 },
     { at: 540, phase: 'steady', role: 'sitting-in', groupSpeed: 8.3 },
+  ],
+  corrections: [
+    { at: 70, kind: 'close-gap', quiet: false },
+    { at: 90, kind: 'close-gap', quiet: false },
+    { at: 110, kind: 'close-gap', quiet: true },
+    { at: 160, kind: 'surging', quiet: false },
   ],
 };
 

@@ -42,6 +42,7 @@ import {
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   readLapRaceModelRecord,
   readPacerDecisionRecord,
+  CUE_CORRECTION_KINDS,
   LINE_PHASES,
   RIDER_ROLES,
   ROTATION_LINE_LEAST,
@@ -84,6 +85,7 @@ import type {
   ActivityCaloriesBasis,
   ActivityRecord,
   DraftSpan,
+  GroupRideCorrection,
   GroupRideFact,
   GroupRideLogEntry,
   GroupRidePress,
@@ -231,6 +233,8 @@ export interface PersistedRideFacts {
     logCut?: true;
     /** #3307. */
     presses?: unknown[];
+    /** #3383. */
+    corrections?: unknown[];
   };
   /** @see RideFacts.pacerModel — #2712. Re-read whole on the way in and out: @see pacerModelOf */
   pacerModel?: {
@@ -758,6 +762,11 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       ...(group.presses === undefined
         ? {}
         : { presses: group.presses.map(({ at, press }) => ({ at, press })) }),
+      ...(group.corrections === undefined
+        ? {}
+        : {
+            corrections: group.corrections.map(({ at, kind, quiet }) => ({ at, kind, quiet })),
+          }),
     };
   }
   // #2712: the AI pacer's log, through its reader on the way in too.
@@ -894,7 +903,9 @@ export function lapRacesOf(value: unknown): readonly LapRaceModelRecord[] | unde
  * word in it is one of `@onyourleft/domain`'s own. The rider's presses
  * (#3307) are read the same way, in time order and from their closed list,
  * and a fact whose presses do not read is dropped whole too: the line
- * replays from them.
+ * replays from them. Its corrections (#3383) are read the same way again,
+ * and an empty list is kept as one: it says there were none, where an absent
+ * one says nothing is known.
  */
 export function groupRideOf(value: unknown): GroupRideFact | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -909,8 +920,10 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     log,
     logCut,
     presses,
+    corrections,
   } = value as {
     presses?: unknown;
+    corrections?: unknown;
     ridden?: unknown;
     riddenDistance?: unknown;
     version?: unknown;
@@ -979,6 +992,22 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
       pressed.push({ at, press: kind });
     }
   }
+  // #3383: absent for a fact kept before the field, whose corrections are not
+  // known; an empty list is a ride with none, and is kept as one.
+  let corrected: GroupRideCorrection[] | undefined;
+  if (corrections !== undefined) {
+    if (!Array.isArray(corrections) || corrections.length > GROUP_RIDE_LOG_MOST) return undefined;
+    corrected = [];
+    for (const each of corrections as unknown[]) {
+      if (typeof each !== 'object' || each === null) return undefined;
+      const { at, kind, quiet } = each as { at?: unknown; kind?: unknown; quiet?: unknown };
+      if (typeof at !== 'number' || !Number.isFinite(at) || at < (corrected.at(-1)?.at ?? 0))
+        return undefined;
+      const known = CUE_CORRECTION_KINDS.find((word) => word === kind);
+      if (known === undefined || typeof quiet !== 'boolean') return undefined;
+      corrected.push({ at, kind: known, quiet });
+    }
+  }
   return {
     version,
     seed,
@@ -990,6 +1019,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     log: read,
     ...(logCut === true ? { logCut: true as const } : {}),
     ...(pressed.length === 0 ? {} : { presses: pressed }),
+    ...(corrected === undefined ? {} : { corrections: corrected }),
   };
 }
 
