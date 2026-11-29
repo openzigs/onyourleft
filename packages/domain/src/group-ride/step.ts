@@ -125,7 +125,9 @@
  * easing inside a climb, where the road levels for a stretch and climbs
  * again, reads `before-climb`, and `lineClimbAheadM` is not 0 there; so a
  * rider already warned or dropped on the climb **keeps the drop rules through
- * it** to the crest. Without that the no-drop rules took the easing: the line
+ * it** to the crest, if the window before rode them: the road before the next
+ * climb reads the same, and a wait for a rider dropped on an earlier climb goes
+ * on over it. Without that the no-drop rules took the easing: the line
  * stopped and waited for the dropped rider half way up, and the gap closed
  * while they were still dropped (the tablet, combo-1128c; the harness's
  * `soft-drop.climb.test.ts`).
@@ -248,6 +250,12 @@ export interface GroupRideState {
    * after a tick that was ridden.
    */
   readonly heldFromM: number | null;
+  /**
+   * Whether the last tick rode the drop rules (a drop ride, or a soft drop on
+   * a climb), so a soft drop's easing inside a climb is told from the road
+   * before the next one (#3421).
+   */
+  readonly onDropRules: boolean;
   /** Every bot, by id. Never the rider. */
   readonly bots: Readonly<Record<string, GroupBot>>;
   /**
@@ -349,6 +357,7 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
     ledger: GROUP_LEDGER_START,
     noDrop: startNoDrop(setup.atMs),
     heldFromM: null,
+    onDropRules: false,
     bots,
     riderWas: null,
   };
@@ -396,8 +405,11 @@ export function stepGroupRide(
   const kind = road.kind ?? GROUP_RIDE_DEFAULT_KIND;
   // A soft drop rides the drop rules from a climb's start to its crest (#3421).
   const climbAheadM = lineClimbAheadM(course, frontM);
-  // A rider warned or dropped on it keeps them through an easing to its crest.
+  // A rider warned or dropped on it keeps them through an easing to its crest,
+  // but only while the last window rode them: a wait or regroup for a rider
+  // dropped on an earlier climb runs on over the road before the next one.
   const droppedOnTheClimb =
+    state.onDropRules &&
     (state.noDrop.standing === 'dropped' || state.noDrop.warningEndsAtMs !== null) &&
     pacerTerrainAt(course, frontM) === 'before-climb';
   const drop =
@@ -589,6 +601,7 @@ export function stepGroupRide(
       ledger: stepGroupLedger(ledger, elapsed, unbooked),
       noDrop,
       heldFromM: unbooked ? frontM : null,
+      onDropRules: drop,
       bots,
       riderWas: { speedMps: input.rider.speedMps, elapsedSeconds: elapsed },
     },

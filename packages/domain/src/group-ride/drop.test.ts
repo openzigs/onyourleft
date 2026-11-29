@@ -582,4 +582,92 @@ describe('a soft drop — #3421', () => {
     expect(flat.warningEndsAtMs).toBeNull();
     expect(flat.rotation.state.phase).toBe('waiting');
   });
+
+  describe('through stepGroupRide, a rider already dropped', () => {
+    /** 200 m of flat, then a climb: the front at 100 m reads `before-climb`. */
+    const BEFORE = courseOf([
+      [300, 0],
+      [1_000, 6],
+      [2_000, 0],
+    ]);
+    const road = (course: GroupRoad['course'], kind: GroupRoad['kind']): GroupRoad => ({
+      course,
+      plan: PLAN,
+      physics: standIn(),
+      ...(kind === undefined ? {} : { kind }),
+    });
+    /** A line at 100 m with the rider dropped and the line waiting, the last window as given. */
+    const waitingFor = (onDropRules: boolean) => {
+      const state = startGroupRide({
+        line: MEMBERS,
+        seed: 3,
+        atMs: 0,
+        rider: { distanceM: 100, speedMps: PLAN_MPS },
+      });
+      return {
+        ...state,
+        onDropRules,
+        noDrop: { ...state.noDrop, standing: 'dropped' as const, hold: 'waiting' as const },
+      };
+    };
+    const tickFrom = (state: ReturnType<typeof waitingFor>, kind: GroupRoad['kind']) => {
+      const lastBot = Math.min(...['b1', 'b2', 'b3'].map((id) => state.bots[id]?.distanceM ?? 0));
+      return stepGroupRide(
+        state,
+        { elapsedSeconds: 0.25, rider: { distanceM: lastBot - BEYOND, speedMps: PLAN_MPS } },
+        road(BEFORE, kind),
+      );
+    };
+
+    it('keeps its wait over the road before the next climb, when the last window rode the no-drop rules', () => {
+      const answer = tickFrom(waitingFor(false), 'soft-drop');
+      expect(answer.line.climbAheadM).toBeGreaterThan(0);
+      expect(answer.state.noDrop.hold).toBe('waiting');
+      expect(answer.rotation.state.phase).toBe('waiting');
+      expect(answer.state.onDropRules).toBe(false);
+    });
+
+    it('keeps the drop rules through an easing inside the climb, when the last window rode them', () => {
+      const answer = tickFrom(waitingFor(true), 'soft-drop');
+      expect(answer.state.noDrop.hold).toBeNull();
+      expect(answer.rotation.state.phase).not.toBe('waiting');
+      expect(answer.state.onDropRules).toBe(true);
+    });
+
+    it('books a soft drop on a climb as a no-drop ride is booked, not as a drop ride is', () => {
+      const climbing = road(
+        courseOf([
+          [1_000, 6],
+          [2_000, 0],
+        ]),
+        'soft-drop',
+      );
+      const start = startGroupRide({
+        line: MEMBERS,
+        seed: 3,
+        atMs: 0,
+        rider: { distanceM: 100, speedMps: PLAN_MPS },
+      });
+      // The line is held, and its front is well under the plan's speed.
+      const slow = Object.fromEntries(
+        Object.entries(start.bots).map(([id, bot]) => [id, { ...bot, speedMps: 0.5 }]),
+      );
+      const held = { ...start, heldFromM: 90, bots: slow };
+      const rider = { distanceM: 100, speedMps: PLAN_MPS };
+      // A drop ride's held window is booked as riding: nothing is held back.
+      const dropRide = stepGroupRide(
+        held,
+        { elapsedSeconds: 0.25, rider },
+        {
+          ...climbing,
+          kind: 'drop',
+        },
+      );
+      expect(dropRide.state.heldFromM).toBeNull();
+      // A soft drop on its climb is booked as a no-drop ride's: the held window stays unbooked.
+      const soft = stepGroupRide(held, { elapsedSeconds: 0.25, rider }, climbing);
+      expect(soft.line.climbAheadM).toBe(0);
+      expect(soft.state.heldFromM).not.toBeNull();
+    });
+  });
 });
