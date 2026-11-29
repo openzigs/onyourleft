@@ -84,7 +84,7 @@ describe('the group-ride harness', () => {
         (mark) => PASS_MARKS.find((each) => each.mark === mark)?.reason,
       ),
     );
-    // Named for the rules it was ridden under, which a change to them raises (#3420).
+    // Named for the rules the rides were ridden under (#3421 raised them to 5).
     expect([...files.keys()]).toEqual([
       `out/group-ride-v${String(GROUP_RIDE_CODE_VERSION)}-seed-3309.json`,
     ]);

@@ -43,6 +43,8 @@ import {
   readLapRaceModelRecord,
   readPacerDecisionRecord,
   isGroupRideKind,
+  CUE_CORRECTION_KINDS,
+  CUE_LEVELS,
   LINE_PHASES,
   RIDER_ROLES,
   ROTATION_LINE_LEAST,
@@ -85,6 +87,7 @@ import type {
   ActivityCaloriesBasis,
   ActivityRecord,
   DraftSpan,
+  GroupRideCorrection,
   GroupRideFact,
   GroupRideLogEntry,
   GroupRidePress,
@@ -226,12 +229,21 @@ export interface PersistedRideFacts {
     startedAt: unknown;
     /** #3310. */
     ridden?: unknown;
+    /** #3449. */
+    riddenDistance?: unknown;
     targetSpeed: unknown;
     bots: unknown;
     log: unknown[];
     logCut?: true;
     /** #3307. */
     presses?: unknown[];
+    /** #3425. */
+    walkthrough?: true;
+    /** #3422. */
+    level?: unknown;
+    fadedAt?: unknown;
+    /** #3383. */
+    corrections?: unknown[];
   };
   /** @see RideFacts.pacerModel — #2712. Re-read whole on the way in and out: @see pacerModelOf */
   pacerModel?: {
@@ -752,6 +764,7 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       seed: group.seed,
       startedAt: group.startedAt,
       ...(group.ridden === undefined ? {} : { ridden: group.ridden }),
+      ...(group.riddenDistance === undefined ? {} : { riddenDistance: group.riddenDistance }),
       targetSpeed: group.targetSpeed,
       bots: group.bots,
       log: group.log.map(({ at, phase, role, groupSpeed }) => ({ at, phase, role, groupSpeed })),
@@ -759,6 +772,14 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       ...(group.presses === undefined
         ? {}
         : { presses: group.presses.map(({ at, press }) => ({ at, press })) }),
+      ...(group.walkthrough === true ? { walkthrough: true as const } : {}),
+      ...(group.level === undefined ? {} : { level: group.level }),
+      ...(group.fadedAt === undefined ? {} : { fadedAt: group.fadedAt }),
+      ...(group.corrections === undefined
+        ? {}
+        : {
+            corrections: group.corrections.map(({ at, kind, quiet }) => ({ at, kind, quiet })),
+          }),
     };
   }
   // #2712: the AI pacer's log, through its reader on the way in too.
@@ -895,27 +916,53 @@ export function lapRacesOf(value: unknown): readonly LapRaceModelRecord[] | unde
  * word in it is one of `@onyourleft/domain`'s own. The rider's presses
  * (#3307) are read the same way, in time order and from their closed list,
  * and a fact whose presses do not read is dropped whole too: the line
- * replays from them.
+ * replays from them. Its corrections (#3383) are read the same way again,
+ * and an empty list is kept as one: it says there were none, where an absent
+ * one says nothing is known. So is one whose walkthrough mark (#3425) is not
+ * `true`.
  */
 export function groupRideOf(value: unknown): GroupRideFact | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { version, kind, seed, startedAt, ridden, targetSpeed, bots, log, logCut, presses } =
-    value as {
-      kind?: unknown;
-      presses?: unknown;
-      ridden?: unknown;
-      version?: unknown;
-      seed?: unknown;
-      startedAt?: unknown;
-      targetSpeed?: unknown;
-      bots?: unknown;
-      log?: unknown;
-      logCut?: unknown;
-    };
+  const {
+    version,
+    kind,
+    seed,
+    startedAt,
+    ridden,
+    riddenDistance,
+    targetSpeed,
+    bots,
+    log,
+    logCut,
+    presses,
+    level,
+    fadedAt,
+    corrections,
+    walkthrough,
+  } = value as {
+    kind?: unknown;
+    walkthrough?: unknown;
+    level?: unknown;
+    fadedAt?: unknown;
+    presses?: unknown;
+    corrections?: unknown;
+    ridden?: unknown;
+    riddenDistance?: unknown;
+    version?: unknown;
+    seed?: unknown;
+    startedAt?: unknown;
+    targetSpeed?: unknown;
+    bots?: unknown;
+    log?: unknown;
+    logCut?: unknown;
+  };
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)
     return undefined;
   // #3420: absent is a no-drop ride; a kind from outside the list does not read.
   if (kind !== undefined && !isGroupRideKind(kind)) return undefined;
+  // #3425: the walkthrough is ridden on a line of its own, so a mark that does
+  // not read is a ride that would not replay: dropped whole, as a bad press is.
+  if (walkthrough !== undefined && walkthrough !== true) return undefined;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0) return undefined;
   // Any sign: below nought for a recording begun part-way through the group ride.
   if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return undefined;
@@ -953,6 +1000,12 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     (typeof ridden !== 'number' || !Number.isFinite(ridden) || ridden < (read.at(-1)?.at ?? 0))
   )
     return undefined;
+  // #3449: the metres ridden with the group, to `ridden`; never below nought.
+  if (
+    riddenDistance !== undefined &&
+    (typeof riddenDistance !== 'number' || !Number.isFinite(riddenDistance) || riddenDistance < 0)
+  )
+    return undefined;
   const pressed: GroupRidePress[] = [];
   if (presses !== undefined) {
     if (!Array.isArray(presses) || presses.length > GROUP_RIDE_LOG_MOST) return undefined;
@@ -966,17 +1019,48 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
       pressed.push({ at, press: kind });
     }
   }
+  // #3422: the coaching, each part left out on its own where it does not
+  // read, never the fact: the line does not replay from it.
+  const coached = CUE_LEVELS.find((known) => known === level);
+  const faded =
+    typeof fadedAt === 'number' &&
+    Number.isFinite(fadedAt) &&
+    fadedAt >= 0 &&
+    (coached === undefined || coached === 'learn')
+      ? fadedAt
+      : undefined;
+  // #3383: absent for a fact kept before the field, whose corrections are not
+  // known; an empty list is a ride with none, and is kept as one.
+  let corrected: GroupRideCorrection[] | undefined;
+  if (corrections !== undefined) {
+    if (!Array.isArray(corrections) || corrections.length > GROUP_RIDE_LOG_MOST) return undefined;
+    corrected = [];
+    for (const each of corrections as unknown[]) {
+      if (typeof each !== 'object' || each === null) return undefined;
+      const { at, kind, quiet } = each as { at?: unknown; kind?: unknown; quiet?: unknown };
+      if (typeof at !== 'number' || !Number.isFinite(at) || at < (corrected.at(-1)?.at ?? 0))
+        return undefined;
+      const known = CUE_CORRECTION_KINDS.find((word) => word === kind);
+      if (known === undefined || typeof quiet !== 'boolean') return undefined;
+      corrected.push({ at, kind: known, quiet });
+    }
+  }
   return {
     version,
     ...(kind === undefined ? {} : { kind }),
     seed,
     startedAt,
     ...(typeof ridden === 'number' ? { ridden } : {}),
+    ...(typeof riddenDistance === 'number' ? { riddenDistance } : {}),
     targetSpeed,
     bots,
     log: read,
     ...(logCut === true ? { logCut: true as const } : {}),
     ...(pressed.length === 0 ? {} : { presses: pressed }),
+    ...(walkthrough === true ? { walkthrough: true as const } : {}),
+    ...(coached === undefined ? {} : { level: coached }),
+    ...(faded === undefined ? {} : { fadedAt: faded }),
+    ...(corrected === undefined ? {} : { corrections: corrected }),
   };
 }
 

@@ -15,7 +15,10 @@
  * client → room   report  { sequence, atMs, powerWatts, cadenceRpm? }        every 500 ms
  * client → room   item-use { sequence, atMs }                               a lap race only
  * client → room   lane    { sequence, atMs, lane }                           a lap race only
- * room → client   frame   { tick, ackSequence?, riders: [[id, dm, cm/s, draft %, flags, …lap]], itemEvents? }   every 1 s
+ * client → room   line-press { sequence, atMs, press }                       a group line only
+ * client → room   line-pace  { sequence, atMs, step }                        a led group line only
+ * client → room   line-order { sequence, atMs, frontFirst: [riderId, …] }    a led group line only
+ * room → client   frame   { tick, ackSequence?, riders: [[id, dm, cm/s, draft %, flags, …lap]], itemEvents?, line? }   every 1 s
  * room → client   countdown { startsInMs }                                  a race only
  * room → client   name    { riderId, displayName }                           a race only
  * room → client   standings { tick, riders: [[id, gap ds, W/kg ×10, flags]] }  a race only, every 1 s
@@ -72,8 +75,16 @@
  * `protocol-mismatch` at its hello instead, and told to update. In the same
  * unreleased version, #876 added {@link VoiceLink}: the room's link changed
  * under riders it had already welcomed.
+ *
+ * **5** since #3433 (ADR 0104, accepted on #3464, D-2.4 to D-2.7): a group line in a room of kind `ride`. A welcome may carry
+ * the line's settings ({@link RoomConfig.groupLine}), a frame may carry the
+ * line's state ({@link Frame.line}) and mark a rider as a bot
+ * ({@link FLAG_BOT}), and a client may send a {@link LinePress}, and in a led
+ * line a {@link LinePace} and a {@link LineOrder}. A version-4 build would
+ * refuse such a welcome and frame as an unknown key; it is refused
+ * `protocol-mismatch` at its hello instead, as version 4 refused version 3.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Where a rider's hands are, fixed by the race — `@onyourleft/physics`' `RidingPosition`. */
 export type RidingPosition = 'upright' | 'hoods' | 'drops';
@@ -127,6 +138,76 @@ export interface LaneChange {
 }
 
 /**
+ * A rider's press in a group line — #3433, ADR 0104 D-2.7, restating
+ * `@onyourleft/store` §`GROUP_RIDE_PRESSES` for the three a room takes.
+ * `pull-off` ends the rider's pull; `sit-in` and `sit-out` start and end
+ * sitting in (ADR 0101 D-3.7).
+ */
+export type LinePressKind = 'pull-off' | 'sit-in' | 'sit-out';
+
+/**
+ * A group line's input: the rider pressed — #3433, ADR 0104 D-2.7.
+ *
+ * ⚠️ **An input, never an outcome** (ADR 0060 D-5.4's rule). The room decides
+ * what a press does, by the solo mode's rules: a pull-off from a rider who is
+ * not on the front changes nothing. It carries **no rider id** (the room
+ * attaches it from the connection) and no field for a power, a resistance or
+ * an ERG target, which `line-schema.test.ts` holds.
+ */
+export interface LinePress {
+  readonly type: 'line-press';
+  /** Increasing per rider, as a {@link Report}'s. */
+  readonly sequence: number;
+  /** The client's own clock when the rider pressed, in milliseconds. */
+  readonly atMs: number;
+  readonly press: LinePressKind;
+}
+
+/** One step of the line's pace: the solo mode's *Slower* (`down`) or *Faster* (`up`) step (#3424). */
+export type PaceStep = 'down' | 'up';
+
+/**
+ * A ride leader's input: step the line's pace down or up — #3433, ADR 0104
+ * D-3.7.
+ *
+ * ⚠️ **One step, never a number.** What a step is, and the bounds of the
+ * line's target speed, are the room's (D-3.7): a client cannot name a speed,
+ * so it cannot name one past them. **Never a power, a resistance or an ERG
+ * target for anyone, the leader included** (D-6.5). The room takes it only
+ * from the connection it holds as the leader's (D-2.7); from any other it
+ * changes nothing. No rider id: the room attaches it.
+ */
+export interface LinePace {
+  readonly type: 'line-pace';
+  /** Increasing per rider, as a {@link Report}'s. */
+  readonly sequence: number;
+  /** The client's own clock when the leader pressed, in milliseconds. */
+  readonly atMs: number;
+  readonly step: PaceStep;
+}
+
+/**
+ * A ride leader's input: the order the line's members take the front, front
+ * first — #3433, ADR 0104 D-3.7. Applied by the room from the next pull-off,
+ * never to the pull under way; no human is moved.
+ *
+ * ⚠️ **Every member of the line, once each.** A room decodes it against the
+ * line it is riding (`codec.ts` §`DecodeExpectations.lineMembers`), and refuses
+ * an order that names a member twice, a rider who is not in the line, or
+ * leaves a member out. As {@link LinePace}, it is taken only from the leader's
+ * connection and carries no rider id of the sender.
+ */
+export interface LineOrder {
+  readonly type: 'line-order';
+  /** Increasing per rider, as a {@link Report}'s. */
+  readonly sequence: number;
+  /** The client's own clock when the leader set it, in milliseconds. */
+  readonly atMs: number;
+  /** Room rider numbers, front first. Not `order`, which a client may never send (`CLIENT_OUTCOME_FIELDS`). */
+  readonly frontFirst: readonly number[];
+}
+
+/**
  * An item, by key — `@onyourleft/domain` §`ItemKind`, restated because this
  * package has no production dependency (`lap-race-agreement.test.ts` holds the
  * two equal). A key, never a rider-facing word.
@@ -144,6 +225,34 @@ export interface LapRaceConfig {
   /** How many laps of the route the race is: 1 to `schema.ts` §`MAXIMUM_LAPS`. */
   readonly laps: number;
   readonly items: Items;
+}
+
+/**
+ * How a group line treats a rider who falls off it — ADR 0104 D-4, chosen when
+ * the room is made and fixed for it. `no-drop`, the default, waits for the
+ * slowest human with no lower limit; `drop` holds its pace; `soft-drop` drops
+ * on climbs and regroups after each.
+ */
+export type DropRule = 'no-drop' | 'drop' | 'soft-drop';
+
+/**
+ * A group line's settings, said in the welcome so every rider knows them
+ * before they join — #3433, ADR 0104 D-1.2, D-2.5. Present in a room of kind
+ * `ride` with a group line, and only there.
+ *
+ * ⚠️ **No seed** (D-2.4): the line's seed stays the room's, as a lap race's
+ * does. No client steps the rules, so none needs it.
+ */
+export interface GroupLineConfig {
+  /**
+   * `@onyourleft/domain` §`GROUP_RIDE_CODE_VERSION` of the rules the room runs
+   * (D-2.5). A client on other rules shows none of the line's cues: it leaves
+   * the room and says why.
+   */
+  readonly rulesVersion: number;
+  readonly drop: DropRule;
+  /** Whether the line has a ride leader (D-3.6): `off` by default, and for the room's life. */
+  readonly leader: 'on' | 'off';
 }
 
 /** What kind of room this is: a race has a finish order, a group ride does not. */
@@ -171,6 +280,11 @@ export interface RoomConfig {
    * so a welcome cannot carry laps without an items setting or the reverse.
    */
   readonly lapRace?: LapRaceConfig;
+  /**
+   * Present in a room of kind `ride` with a group line, and only there
+   * (#3433, ADR 0104 D-1.3): the decoder refuses it in a race.
+   */
+  readonly groupLine?: GroupLineConfig;
 }
 
 /** A room's drafting setting (#787). */
@@ -243,6 +357,14 @@ export const FLAG_COASTING = 2;
 export const FLAG_FINISHED = 4;
 
 /**
+ * In a frame only: this rider is one of a group line's bots — #3433, ADR
+ * 0104 D-2.6. A bot rides under a room rider number from the room's own
+ * range, never reused for a human and never an athlete id, as no room rider
+ * number is. A frame's flags never carry {@link FLAG_FINISHED}.
+ */
+export const FLAG_BOT = 8;
+
+/**
  * One rider in a frame. On the wire, a five-slot array in this order — or, in
  * a lap race, nine: the five, then {@link raceOffsetCentimetres},
  * {@link lane}, {@link held} and {@link lapsDone}, all four or none
@@ -260,7 +382,7 @@ export interface FrameRider {
    * alone and in a room with drafting off.
    */
   readonly draftPercent: number;
-  /** {@link FLAG_PLAUSIBILITY} and {@link FLAG_COASTING}, or'd. */
+  /** {@link FLAG_PLAUSIBILITY}, {@link FLAG_COASTING} and {@link FLAG_BOT}, or'd. */
   readonly flags: number;
   /**
    * A lap race only: how far items have moved this rider from their effort
@@ -295,6 +417,65 @@ export interface ItemEvent {
   readonly item: ItemKey;
 }
 
+/**
+ * A group line's phase — `@onyourleft/domain` §`LINE_PHASES`, restated
+ * because this package has no production dependency
+ * (`group-line-agreement.test.ts` holds the two equal).
+ */
+export type LinePhase = 'forming' | 'steady' | 'changing' | 'latching' | 'waiting' | 'regrouping';
+
+/** A member's role in a group line — `@onyourleft/domain` §`RIDER_ROLES`, restated likewise. */
+export type LineRole =
+  | 'on-front'
+  | 'second-wheel'
+  | 'in-line'
+  | 'last-wheel'
+  | 'drifting-back'
+  | 'latching'
+  | 'gapped'
+  | 'off-the-back'
+  | 'off-the-front'
+  | 'sitting-in';
+
+/** One member of a group line and its role. On the wire, a two-slot array in this order. */
+export interface LineMember {
+  /** A room rider number: a human's, or a bot's ({@link FLAG_BOT}). */
+  readonly riderId: number;
+  readonly role: LineRole;
+}
+
+/**
+ * A group line's state on this frame's tick — #3433, ADR 0104 D-2.4. In the
+ * frame and not a message of its own, so the roles are those of the positions
+ * beside them, and the tick is the frame's own {@link Frame.tick}: a second
+ * copy could only disagree with it.
+ *
+ * ⚠️ **The line's state and nothing per rider** (D-2.3): no cue, no sentence,
+ * no correction and no gap. Each device works out its own rider's cues from
+ * this and its own power (#3435). **No coordinate and no place** (ADR 0004 D,
+ * D-9.2): rider numbers, a phase, roles and a speed. No field for a power, a
+ * resistance or an ERG target (D-6.6), which `line-schema.test.ts` holds.
+ *
+ * The decoder holds the relations a schema cannot state (`codec.ts`
+ * §`readRelations`): every member is a rider of the same frame, the member
+ * aside and the leader are members, and the leader is not a bot.
+ */
+export interface FrameLine {
+  readonly phase: LinePhase;
+  /**
+   * Every member of the line, front first, one role each: `schema.ts`
+   * §`MINIMUM_LINE_MEMBERS` to §`MAXIMUM_LINE_MEMBERS`, none twice. The member
+   * aside is listed where the room has them.
+   */
+  readonly order: readonly LineMember[];
+  /** The member out of the line after a pull, if any. */
+  readonly aside?: number;
+  /** The group's speed, in whole centimetres a second, as a frame rider's. */
+  readonly speedCentimetresPerSecond: number;
+  /** In a led room (D-3.6), the ride leader's room rider number: always a human member. */
+  readonly leader?: number;
+}
+
 /** The room's tick: the whole field, once a second. */
 export interface Frame {
   readonly type: 'frame';
@@ -308,6 +489,8 @@ export interface Frame {
    * announcement, never state: every outcome is also in {@link riders}.
    */
   readonly itemEvents?: readonly ItemEvent[];
+  /** A group line only (#3433): the line's state on this tick. */
+  readonly line?: FrameLine;
 }
 
 /**
@@ -411,7 +594,8 @@ export interface VoiceLink {
 }
 
 /** What a client may send. */
-export type ClientMessage = Hello | Report | ItemUse | LaneChange;
+export type ClientMessage =
+  Hello | Report | ItemUse | LaneChange | LinePress | LinePace | LineOrder;
 
 /** What a room may send. */
 export type RoomMessage =

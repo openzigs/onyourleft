@@ -31,7 +31,9 @@
  * While warned and behind every rider of the group the field is *Off the
  * back*, with how far behind its last wheel they are, never the seat in the
  * line they are losing (combo-1128c: "In line 5 of 6" for a rider last and
- * 30 m off the back).
+ * 30 m off the back). In Quiet (#3422) these two win over the role's or the
+ * cue's label, the more urgent state; the drop kinds' Quiet words are *Close
+ * up* and *Dropped*.
  *
  * **While the line is held for the rider** (#3421), waiting or regrouping, the
  * *Group* field reads *Waiting for you* in place of the group's speed and the
@@ -69,15 +71,27 @@
  * A cue is offered to `announce.ts` **once**, on the frame it is selected,
  * as `group-ride-cue`: one rank, below every safety and workout sentence.
  * Not owed: a cue a higher sentence took the window from is dropped, never
- * queued (D-5.5), and it is still on the HUD line.
+ * queued (D-5.5), and it is still on the HUD line. A line of the first-ride
+ * walkthrough (#3425) is offered the same way, once, at the same rank.
+ *
+ * ## Coaching levels (#3422, ADR 0101 D-5.7)
+ *
+ * `learn` and `remind` draw as above; which cues they select is the domain's
+ * (`@onyourleft/domain` §`CUE_LEVEL_KINDS`). **`quiet` draws no cue line**,
+ * and so that a sound is never the only carrier (D-5.3) the strip's place
+ * field is labelled with the rider's role ({@link GROUP_RIDE_ROLE_TEXT}), or
+ * with the cue's word for its shown time ({@link GROUP_RIDE_QUIET_CUE_TEXT}):
+ * the label changes on the frame the cue is selected. Every cue is still
+ * offered to the announcer, once.
  *
  * Pure: no clock, no state.
  */
 
-import { metresPerSecond, type CueKind } from '@onyourleft/domain';
+import { metresPerSecond, type CueKind, type CueLevel, type RiderRole } from '@onyourleft/domain';
 import type { UnitSystem } from '@onyourleft/store';
 
 import { formatSmallDistance, formatSpeed, smallDistanceUnit } from '../../units/format';
+import type { WalkthroughStep } from '../group-ride/walkthrough';
 
 import type { AnnouncementEvent } from './announce';
 import { NO_READING, type HudReading } from './fields';
@@ -105,6 +119,29 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   'past-front': 'You are past the front. Ease and drop back into the line.',
   'eased-too-much': 'You have drifted past the last wheel. Come back to it smoothly.',
   'shorter-pull': 'Next time, try a shorter pull.',
+  // #3422: said once, when learn fades to remind. Not an ADR 0101 D-5.2 draft: this build's.
+  'coaching-fades': 'You have the rotation now. Fewer cues from here.',
+};
+
+/** A line of the first-ride walkthrough (#3425): one of its steps, or the sentence that ends it when the rider sits in. */
+export type WalkthroughLine = WalkthroughStep | 'sat-in';
+
+/**
+ * The one sentence for each step of the first-ride walkthrough (#3425,
+ * `group-ride/walkthrough.ts`), each said **before** the change it names and
+ * held on the cue line until the next replaces it; and the one sentence that
+ * ends it when the rider sits in. ⚠️ Drafts for the owner's approval (ADR 0101
+ * Q16): none urges more effort, none carries a number, and none corrects.
+ */
+export const GROUP_RIDE_WALKTHROUGH_TEXT: Readonly<Record<WalkthroughLine, string>> = {
+  'hold-wheel': 'Hold the wheel in front of you: stay close behind it, at its speed.',
+  'turn-coming': 'Your turn on the front is coming. Stay on the wheel as the line moves up.',
+  'on-front': "Next you are on the front. Hold the group's speed there, no faster.",
+  'pull-off': 'Pull off now: press pull off and move to the side.',
+  ease: 'Ease a little and let the line pass you.',
+  'last-wheel': 'The last wheel is coming. Slot in behind it as it passes.',
+  done: 'You did it: one whole turn of the line. The ride carries on as usual.',
+  'sat-in': 'You are sitting in, so the walkthrough has ended. The group shelters you.',
 };
 
 /** The cue line's label, as the pacer's line has *Your pacer*. ⚠️ For the owner's approval. */
@@ -133,6 +170,43 @@ export const GROUP_RIDE_TEXT = {
   waiting: 'Waiting',
   forYou: 'for you',
 } as const;
+
+/**
+ * In Quiet, the strip's place field is labelled with the rider's role
+ * (#3422): the carrier of the role changes Quiet's sounds mark, so a sound is
+ * never the only one (ADR 0101 D-5.3). ⚠️ For the owner's approval.
+ */
+export const GROUP_RIDE_ROLE_TEXT: Readonly<Record<RiderRole, string>> = {
+  'on-front': 'Pulling',
+  'second-wheel': 'Next up',
+  'in-line': 'In line',
+  'last-wheel': 'Last wheel',
+  'drifting-back': 'Easing back',
+  latching: 'Latching',
+  gapped: 'Gapped',
+  'off-the-back': 'Behind',
+  'off-the-front': 'Ahead',
+  'sitting-in': 'Sitting in',
+  // #3420: a drop ride's own role; the strip's Dropped field shows it first.
+  dropped: 'Dropped',
+};
+
+/**
+ * In Quiet, the label for as long as the cue line would have shown the cue
+ * (#3422): each kind Quiet selects has a word here, so the strip changes on
+ * the frame the cue is selected even when the role does not (a `pull-off`
+ * ask, a `last-wheel`, a `regroup`). `group-ride-hud.test.tsx` holds it to
+ * `@onyourleft/domain` §`CUE_LEVEL_KINDS`. ⚠️ For the owner's approval.
+ */
+export const GROUP_RIDE_QUIET_CUE_TEXT: Readonly<Partial<Record<CueKind, string>>> = {
+  'your-pull': 'Your pull',
+  'pull-off': 'Pull off',
+  'last-wheel': 'Slot in',
+  regroup: 'Regrouping',
+  // #3420: a drop ride's two kinds, which every level says.
+  'drop-warning': 'Close up',
+  dropped: 'Dropped',
+};
 
 /** The key of the strip's place field. */
 export const GROUP_RIDE_LINE_KEY = 'group-ride-line';
@@ -178,6 +252,19 @@ export interface GroupRideHud {
    * *Group* field says so in place of a speed that may be 0. Absent, it is not.
    */
   readonly waiting?: boolean | undefined;
+  /**
+   * In Quiet with a live reading (#3422): the rider's role, and the kind of
+   * the cue for its shown time, which label the place field in place of *In
+   * line*. Absent at every other level, whose strip is as it was.
+   */
+  readonly quiet?: { readonly role: RiderRole; readonly cue: CueKind | undefined } | undefined;
+}
+
+/** The place field's label: *In line*, or in Quiet the cue's word or the role's. */
+function lineLabel(quiet: GroupRideHud['quiet']): string {
+  if (quiet === undefined) return GROUP_RIDE_TEXT.line;
+  const cued = quiet.cue === undefined ? undefined : GROUP_RIDE_QUIET_CUE_TEXT[quiet.cue];
+  return cued ?? GROUP_RIDE_ROLE_TEXT[quiet.role];
 }
 
 /** The gap to the wheel ahead: tenths of a metre, or whole feet. */
@@ -226,7 +313,8 @@ export function groupRideReadings(
       : behind === undefined
         ? {
             key: GROUP_RIDE_LINE_KEY,
-            label: GROUP_RIDE_TEXT.line,
+            // Quiet labels the line's place; Off the back and Dropped above win (#3422 with #3420).
+            label: lineLabel(hud.live ? hud.quiet : undefined),
             value: hud.live ? String(hud.place) : NO_READING,
             unit: `of ${String(hud.of)}`,
             stale: !hud.live,
@@ -268,6 +356,30 @@ export interface GroupRideCueShown {
 }
 
 /**
+ * A line of the first-ride walkthrough on the cue line (#3425). A step is
+ * `held`: on the line until the next replaces it, because it explains what
+ * comes next and the rider has until then to read it. The sentence that ends
+ * the walkthrough is not: it is shown for {@link GROUP_RIDE_CUE_SHOWN_SECONDS},
+ * as a cue is. An object of its own each time, as a cue is.
+ */
+export interface GroupRideWalkthroughShown {
+  readonly walkthrough: WalkthroughLine;
+  /** When it was put on the line, seconds of the group's clock. */
+  readonly atSeconds: number;
+  readonly held: boolean;
+}
+
+/** What is on the cue line: a cue, or a line of the walkthrough. */
+export type GroupRideLineShown = GroupRideCueShown | GroupRideWalkthroughShown;
+
+/** The sentence of whatever is on the line. */
+function lineText(line: GroupRideLineShown): string {
+  return 'walkthrough' in line
+    ? GROUP_RIDE_WALKTHROUGH_TEXT[line.walkthrough]
+    : GROUP_RIDE_CUE_TEXT[line.kind];
+}
+
+/**
  * The cue to keep after a window's answer: the one just selected, or
  * `previous` itself where the window selected none.
  */
@@ -282,16 +394,19 @@ export function groupRideCueSelected(
 /**
  * The sentence on the cue line at `nowSeconds` of the group's clock: the last
  * cue's, for {@link GROUP_RIDE_CUE_SHOWN_SECONDS} from when it was selected,
- * and `undefined` before any and after that.
+ * and `undefined` before any and after that. A held walkthrough step is shown
+ * for as long as it is the line's (#3425). **In Quiet there is no cue line**
+ * (#3422): the strip carries the cue ({@link GroupRideHud.quiet}), and the
+ * announcer is still offered it ({@link groupRideCueEvent}).
  */
 export function groupRideCueShowing(
-  cue: GroupRideCueShown | undefined,
+  cue: GroupRideLineShown | undefined,
   nowSeconds: number,
+  level: CueLevel = 'learn',
 ): string | undefined {
-  if (cue === undefined) return undefined;
-  return nowSeconds - cue.atSeconds < GROUP_RIDE_CUE_SHOWN_SECONDS
-    ? GROUP_RIDE_CUE_TEXT[cue.kind]
-    : undefined;
+  if (cue === undefined || level === 'quiet') return undefined;
+  if ('walkthrough' in cue && cue.held) return lineText(cue);
+  return nowSeconds - cue.atSeconds < GROUP_RIDE_CUE_SHOWN_SECONDS ? lineText(cue) : undefined;
 }
 
 /**
@@ -301,12 +416,12 @@ export function groupRideCueShowing(
  * keeps.
  */
 export function groupRideCueEvent(
-  cue: GroupRideCueShown | undefined,
-  offered: GroupRideCueShown | undefined,
+  cue: GroupRideLineShown | undefined,
+  offered: GroupRideLineShown | undefined,
 ): {
   readonly event: AnnouncementEvent | undefined;
-  readonly offered: GroupRideCueShown | undefined;
+  readonly offered: GroupRideLineShown | undefined;
 } {
   if (cue === undefined || cue === offered) return { event: undefined, offered };
-  return { event: { kind: 'group-ride-cue', text: GROUP_RIDE_CUE_TEXT[cue.kind] }, offered: cue };
+  return { event: { kind: 'group-ride-cue', text: lineText(cue) }, offered: cue };
 }

@@ -191,6 +191,8 @@ describe('the group ride debrief on the ride page — #3310', () => {
       [W.gapsOpened]: '1',
       [W.gapsClosed]: '1',
       [W.target]: '30.0 km/h',
+      // #3383: four corrections, the quiet mark among them.
+      [W.corrections]: `4 ${W.including} 1 ${W.quietMark}`,
       [W.ridden]: `27.0 km/h ${W.riddenNote}`,
     });
     // ADR 0066 D-5: the ride keeps its "Draft" row beside it.
@@ -208,6 +210,61 @@ describe('the group ride debrief on the ride page — #3310', () => {
     // The last entry, sitting in from 540 s, is 30 s and not 60.
     expect(page.debrief?.[W.draft]).toBe('5:00');
     expect(page.debrief?.[W.withGroup]).toBe('8:30');
+  });
+
+  it('shows the group’s own average for a ride ridden on alone past the finish — #3449', async () => {
+    // The group: 2,000 m in its 300 s, 24 km/h, then the finish. The
+    // recording: ten minutes at 9 m/s, 32.4 km/h, the solo riding included.
+    await save({
+      id: RIDE_A,
+      athlete: ATHLETE_A,
+      groupRide: { ...B_FACT, riddenDistance: 2_000 },
+      speed: 9,
+    });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief?.[W.ridden]).toBe(`24.0 km/h ${W.riddenNote}`);
+    expect(page.text).not.toContain('32.4');
+    expect(page.text).not.toContain(W.riddenWholeNote);
+  });
+
+  it('reads a ride saved before #3449 from its whole totals, and says so', async () => {
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: B_FACT, speed: 9 });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief?.[W.ridden]).toBe(`32.4 km/h ${W.riddenWholeNote}`);
+    expect(page.text).not.toContain(W.riddenNote);
+  });
+
+  it('counts the corrections kept with the ride, and says no count for a ride kept before them — #3383', async () => {
+    await save({
+      id: RIDE_A,
+      athlete: ATHLETE_A,
+      groupRide: {
+        ...GROUP_RIDE_WAITED,
+        corrections: [
+          { at: 70, kind: 'close-gap', quiet: false },
+          { at: 90, kind: 'close-gap', quiet: true },
+          { at: 110, kind: 'close-gap', quiet: true },
+        ],
+      },
+    });
+    const { corrections, ...before } = GROUP_RIDE_WAITED;
+    void corrections;
+    await save({ id: RIDE_B, athlete: ATHLETE_A, groupRide: before });
+    await save({
+      id: PLAIN,
+      athlete: ATHLETE_A,
+      groupRide: { ...GROUP_RIDE_WAITED, corrections: [] },
+    });
+    const marked = await openPage(ATHLETE_A, RIDE_A);
+    expect(marked.debrief?.[W.corrections]).toBe(`3 ${W.including} 2 ${W.quietMarks}`);
+    // Kept before #3383: no line at all, never a nought it does not know.
+    const old = await openPage(ATHLETE_A, RIDE_B);
+    expect(old.debrief?.[W.pulls]).toBe('2');
+    expect(old.debrief).not.toHaveProperty(W.corrections);
+    expect(old.text).not.toContain(W.corrections);
+    // None at all, kept as none: a nought it does know, and no quiet marks.
+    const none = await openPage(ATHLETE_A, PLAIN);
+    expect(none.debrief?.[W.corrections]).toBe('0');
   });
 
   it('shows no debrief and no empty heading for a ride with no group ride', async () => {
@@ -278,6 +335,34 @@ describe('the group ride debrief on the ride page — #3310', () => {
     expect(page.debrief?.[W.drops]).toBe('1');
     // A soft drop's group waits over the top: the note stays.
     expect(page.debrief?.[W.ridden]).toBe(`27.0 km/h ${W.riddenNote}`);
+  });
+
+  it('reads a drop ride kept with every other field beside its kind, from a fresh store: level, fade, corrections, distance and target (#3420 with #3422, #3383, #3449)', async () => {
+    const every: GroupRideFact = {
+      ...GROUP_RIDE_WAITED,
+      version: 5,
+      kind: 'drop',
+      level: 'learn',
+      fadedAt: 250,
+      corrections: [
+        { at: 70, kind: 'close-gap', quiet: false },
+        { at: 90, kind: 'close-gap', quiet: true },
+        { at: 110, kind: 'close-gap', quiet: true },
+      ],
+      log: [
+        { at: 0, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+        { at: 200, phase: 'steady', role: 'off-the-back', groupSpeed: 8.3 },
+        { at: 210, phase: 'steady', role: 'dropped', groupSpeed: 8.3 },
+        { at: 300, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+      ],
+    };
+    expect(every.riddenDistance).toBe(4_500);
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: every });
+    const page = await openPage(ATHLETE_A, RIDE_A);
+    expect(page.debrief?.[W.drops]).toBe('1');
+    expect(page.debrief?.[W.corrections]).toBe(`3 ${W.including} 2 ${W.quietMarks}`);
+    expect(page.debrief?.[W.ridden]).toBe('27.0 km/h');
+    expect(page.debrief?.[W.target]).toBe('30.0 km/h');
   });
 
   it('shows no times dropped for a ride kept with no kind: a no-drop ride, as before #3420', async () => {
