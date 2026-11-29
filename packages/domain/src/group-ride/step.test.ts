@@ -922,3 +922,17 @@ describe('room-portable and seeded', () => {
     expect(again.draft).toEqual(once.draft);
   });
 });
+
+describe("the rider's pull, handed to the rotation — #3425", () => {
+  it('a setup that names one hands it to the line, and one that names none hands nothing', () => {
+    const named = startGroupRide({
+      line: LINE,
+      seed: 3,
+      atMs: 0,
+      rider: RIDER_AT,
+      riderPullMs: 15_000,
+    });
+    expect(named.rotation.riderPullMs).toBe(15_000);
+    expect('riderPullMs' in start().rotation).toBe(false);
+  });
+});

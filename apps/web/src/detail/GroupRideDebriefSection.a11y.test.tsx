@@ -98,6 +98,14 @@ describe('the group ride debrief passes the audit — #3310', () => {
     expect(section.textContent).toContain(GROUP_RIDE_DEBRIEF_WORDS.logCut);
   });
 
+  it('with a fact saved before #3449: the whole ride’s average, said in words', async () => {
+    const { riddenDistance, ...before } = GROUP_RIDE_WAITED;
+    void riddenDistance;
+    const section = await openWith(before);
+    expectClean('a group ride saved before its own distance was kept');
+    expect(section.textContent).toContain(GROUP_RIDE_DEBRIEF_WORDS.riddenWholeNote);
+  });
+
   it('with no pull: no average pull row, and still clean', async () => {
     const section = await openWith({
       ...GROUP_RIDE_WAITED,

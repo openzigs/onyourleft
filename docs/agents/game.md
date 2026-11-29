@@ -137,10 +137,10 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides nine scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides twelve scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, the owner's
-`fixed-power` at 120 W, `keeps-power`, who pulls off and does not ease, #3442, and `attacker`, two
-minutes off the front at 300 W, #3441) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
+`fixed-power` at 120 W, `keeps-power`, who pulls off and does not ease, #3442, `attacker`, two
+minutes off the front at 300 W, #3441, and #3444's `follows-6m`, `follows-12m` and `wanders-15m`) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
 the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
 (`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
 scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
@@ -1173,7 +1173,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         log of phase and role changes, and since #3310
                         `ridden`, where the log ends on the group's own
                         clock, which a HUD pause parts from the
-                        recording's); no fact is handed
+                        recording's, and since #3383 every correction
+                        said and quiet mark kept, empty when none and
+                        absent only from an older fact); no fact is handed
                         until a recording's elapsed time has been read.
                         `group-ride-wiring.test.tsx` drives the real picker
                         and reads the simulation's own draft factor, the
@@ -1225,6 +1227,35 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `GamepadIntents`, which asks for ONE animation
                         frame at mount: a test that hands out frames one
                         callback at a time loses a ride frame to it
+    src/game/group-ride/walkthrough.ts
+                        the FIRST-RIDE WALKTHROUGH (#3425): one slow
+                        rotation, each step said on the cue line BEFORE the
+                        change it names. Offered on *Your ride* the first
+                        time the group is switched on on a device, with
+                        *Skip* (`StageChooser.tsx`
+                        §`GroupWalkthroughControl`), and from the setup's
+                        own *Show me how it works* at any time after;
+                        `GroupRideKept.walkthroughSeen` keeps a skip or a
+                        ride to the end. Its group is `choice.ts`
+                        §`groupWalkthroughChoice`: three bots, 85 % of a
+                        suggested speed or 22 km/h with none, held inside
+                        the plan's reachable range, and a 15 s rider's pull
+                        through domain `RotationSetup.riderPullMs`
+                        (`GROUP_RIDE_CODE_VERSION` **3**; absent, the line
+                        is `main`'s, which `rotation.test.ts` holds to
+                        `fixtures/rotation-main.ts`). `stepWalkthrough` is a
+                        ratchet that READS the line after the rules decide
+                        and hands nothing back, so no step waits for a
+                        press and no rule waits for a step; the ordinary
+                        cues are not shown while it runs nor for the shown
+                        time of its last sentence. Sitting in ends it with
+                        one sentence. The fact says so
+                        (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
+                        is handed to it yet (#3423), and after it the ride
+                        keeps the walkthrough's speed: changing to the
+                        chosen one waits on #3424's re-plan.
+                        `walkthrough.test.ts` holds each sentence's frame
+                        before its change in the line's own log
     src/game/group-ride/group-ride-cannot-reach-trainer.test.tsx
                         ADR 0101 D-6.6, the owner's ruling 4: **its first
                         case** (#3303). In simulation mode a ride with the
@@ -1245,6 +1276,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ridden a part a case. **ERG**: a workout with the
                         group forced beside it sends the same bytes at the
                         same frames, and the same release after *End ride*.
+                        **The walkthrough** (#3425): started by the setup's
+                        *Show me how it works*, held write for write to the
+                        same ride at the same factors with no group.
                         ⚠️ No sound yet: #3306 adds its ride here
     src/game/group-ride/group-ride-imports-cannot-reach-trainer.test.ts
                         its static half (#3308): the shared walk and
@@ -1856,7 +1890,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (domain `./group-ride-line-testing`) through the
                         real selector onto the real HUD and screens every
                         sentence; `browser/lap-race-hud.browser.spec.ts`
-                        §"#3305" holds the layout (`?group=ride`)
+                        §"#3305" holds the layout (`?group=ride`).
+                        **Coaching levels** (#3422, ADR 0101 D-5.7): domain
+                        `CUE_LEVELS` handed to `startCues`, the table
+                        `CUE_LEVEL_KINDS`; learn fades to remind after
+                        `CUE_FADE_CLEAN_ROTATIONS`. In Quiet there is no cue
+                        line: the *In line* field is labelled with the role
+                        (`GROUP_RIDE_ROLE_TEXT`) or the cue's word
+                        (`GROUP_RIDE_QUIET_CUE_TEXT`), carrying the cue
+                        `GameView` offered the announcer that frame
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above
@@ -2561,7 +2603,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         trim; `metal`), its window, cornice, shop front,
                         door, an awning or a sign band, pilasters, and a
                         fire escape on some brick fronts. `kitPaletteOf`
-                        colours it from the plan's OWN paints: every vertex
+                        colours it from the plan's OWN paints (#3352: a
+                        mapped wall colour as its skin's nearest shade,
+                        `KitWrap.wallShade`, and `paintTown` keeps
+                        neighbouring wraps' shades apart): every vertex
                         carries a class (wall, trim, accent, fixed) and the
                         atlas is baked neutral where the building colours it.
                         `wrapFootprint` walks the footprint's OWN outline: 2 m

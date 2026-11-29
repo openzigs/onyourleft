@@ -16,6 +16,9 @@
  * | `fixed-power` | {@link FIXED_WATTS} whatever the group does: the owner's note (3) on #3309 |
  * | `keeps-power` | as `steady`, but once aside after a pull keeps pedalling what they rode on the front, and does not ease (#3442) |
  * | `attacker` | rides off the front at {@link ATTACK_WATTS} from {@link ATTACK_FROM_SECONDS} to {@link ATTACK_TO_SECONDS}, then sits up while still off the front, then as `steady` (#3441) |
+ * | `follows-6m` | as `steady`, but {@link FOLLOW_NEAR_METRES} behind the line, past the wheel band: #3444 |
+ * | `follows-12m` | the same, {@link FOLLOW_FAR_METRES} behind it |
+ * | `wanders-15m` | the same, wandering out to {@link WANDER_METRES} behind it and back every {@link WANDER_CYCLE_SECONDS} s |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -32,7 +35,9 @@
  * Phase 1 review's: what a first-time rider is likely to do after pressing
  * pull off. Once they take a seat they hold the wheel again, as `steady` does.
  * `attacker` is the review's too: a rider stronger than the group who rides
- * away, then sits up and lets the line come back to them.
+ * away, then sits up and lets the line come back to them. The three followers
+ * are #3444's: a rider who follows past the wheel band, where the remembered
+ * pace once followed the line's own speed down to a standstill.
  */
 
 import {
@@ -61,6 +66,9 @@ export const SCRIPTED_RIDERS = [
   'fixed-power',
   'keeps-power',
   'attacker',
+  'follows-6m',
+  'follows-12m',
+  'wanders-15m',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -121,6 +129,22 @@ export const ATTACK_FROM_SECONDS = 60;
  * while it comes back to them. A 6 km course leaves time for their own turn after.
  */
 export const ATTACK_TO_SECONDS = 180;
+
+/**
+ * How far behind the line the `follows-6m` rider sits, metres: **6**, past the
+ * 5 m wheel band (`NO_DROP_GAPPED_METRES`), where #3444 found the group
+ * brought to a standstill once the pace was remembered.
+ */
+export const FOLLOW_NEAR_METRES = 6;
+
+/** How far behind the line the `follows-12m` rider sits, metres: **12**, well inside the 30 m reach. */
+export const FOLLOW_FAR_METRES = 12;
+
+/** How far behind the line the `wanders-15m` rider wanders out to, metres: #3444's **15**. */
+export const WANDER_METRES = 15;
+
+/** How long one of the `wanders-15m` rider's wanders out and back takes, seconds: #3444's **2 minutes**. */
+export const WANDER_CYCLE_SECONDS = 120;
 
 /**
  * The group as the last tick left it: what `ride-group.ts` keeps of each tick
@@ -259,6 +283,45 @@ export function driftAt(seconds: number): number {
   return Math.max(0, out * DRIFT_METRES - BOT_TACTIC_WHEEL_GAP_METRES);
 }
 
+/**
+ * A follower: on the front, the group's speed now, with no brake; behind,
+ * `distanceM` behind the line's wheel ahead of them, and aside, behind its
+ * last wheel, easing to let it pass as a wheel-holder does.
+ *
+ * ⚠️ **The sweep is not the wheel they follow.** A rider who follows the
+ * group at a distance follows the group: the sweep that drops back to them
+ * (#3301) rides at their own speed a wheel gap ahead of them, and a scripted
+ * rider on its wheel, as the `gap-opener` would be, rides with a wheel that
+ * reads their own surplus as they read its, so the two slow each other with
+ * nobody leading. That scores the script, not the rule: the review of
+ * 2026-11-28 that found #3444 rode its followers that way, and the pair fell
+ * back from the line on every course whatever the rule did.
+ */
+function follower(moment: RiderMoment, distanceM: number): Pedalled {
+  const { group } = moment;
+  const { order } = group.state.rotation;
+  const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
+  const ahead = (seat < 0 ? order : order.slice(0, seat)).filter(
+    (id) => id !== group.state.noDrop.sweep,
+  );
+  const wheel = ahead[ahead.length - 1];
+  if (seat === 0 || wheel === undefined) return wheelHolder(moment, 0, 0);
+  const further = Math.max(0, distanceM - BOT_TACTIC_WHEEL_GAP_METRES);
+  const on = onWheel(moment, wheel, further);
+  if (seat > 0 || group.role === 'latching') return { wanted: on, brakes: true };
+  return {
+    wanted: Math.max(on, heldAt(moment, group.groupSpeedMps * (1 - ROTATION_EASE_SHARE))),
+    brakes: true,
+  };
+}
+
+/** How far behind the line the `wanders-15m` rider is at `seconds`: out to {@link WANDER_METRES} and back. */
+export function wanderAt(seconds: number): number {
+  const phase = (seconds % WANDER_CYCLE_SECONDS) / WANDER_CYCLE_SECONDS;
+  const out = phase < 0.5 ? phase * 2 : 2 - phase * 2;
+  return Math.max(BOT_TACTIC_WHEEL_GAP_METRES, out * WANDER_METRES);
+}
+
 /** What `who` does in the tick that `moment` begins. */
 export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderAction {
   const { group, seconds } = moment;
@@ -305,6 +368,12 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       }
       return { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
     }
+    case 'follows-6m':
+      return { ...riding, ...follower(moment, FOLLOW_NEAR_METRES), press: pullIsUp(group) };
+    case 'follows-12m':
+      return { ...riding, ...follower(moment, FOLLOW_FAR_METRES), press: pullIsUp(group) };
+    case 'wanders-15m':
+      return { ...riding, ...follower(moment, wanderAt(seconds)), press: pullIsUp(group) };
     default:
       return who satisfies never;
   }

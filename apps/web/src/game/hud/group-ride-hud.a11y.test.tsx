@@ -38,7 +38,12 @@ import { paletteColours, THEMES } from '../../design/tokens';
 import { mount, type Mounted } from '../../testing/mount';
 import { atStartLine } from '../simulation';
 
-import { GROUP_RIDE_CUE_TEXT, type GroupRideHud } from './group-ride-hud';
+import {
+  GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_WALKTHROUGH_TEXT,
+  type GroupRideHud,
+  type WalkthroughLine,
+} from './group-ride-hud';
 import { GROUP_RIDE_CUE_CLASS, groupCueNotice } from './GroupRideCue';
 import { DEFAULT_HUD_LAYOUT, HUD_TEXT_SIZES, type HudTextSize } from './hud-layout-preference';
 import { HudPanel } from './HudPanel';
@@ -206,6 +211,24 @@ describe('the cue line, as a screen reader reads it — #3305', () => {
     expect(text(region)).toBe(sentence);
     expect(formatViolations(auditAccessibility(document))).toBe('');
   });
+});
+
+describe('the first-ride walkthrough on the cue line, as a screen reader reads it — #3425', () => {
+  it.each(Object.keys(GROUP_RIDE_WALKTHROUGH_TEXT) as WalkthroughLine[])(
+    '%s: the same labelled notice a cue is, not live, and the HUD audits clean, at the largest text too',
+    async (line) => {
+      const sentence = GROUP_RIDE_WALKTHROUGH_TEXT[line];
+      for (const size of ['normal', HUD_TEXT_SIZES.at(-1) ?? 'normal'] as const) {
+        mounted?.unmount();
+        mounted = await mount(panel(ON_A_WHEEL, sentence, size));
+        const notice = document.querySelector(`.${GROUP_RIDE_CUE_CLASS}`);
+        expect(text(notice)).toContain(`Group ride: ${sentence}`);
+        expect(notice?.closest('[role="status"], [aria-live]')).toBeNull();
+        expect(document.querySelectorAll('[role="status"], [aria-live]')).toHaveLength(1);
+        expect(formatViolations(auditAccessibility(document))).toBe('');
+      }
+    },
+  );
 });
 
 describe('at each HUD text size, the tablet’s large sizes included — #3305', () => {
