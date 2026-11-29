@@ -11,8 +11,9 @@
  *       the iOS counterpart of `REL002`
  *   node apps/mobile/tools/ios-ci.mjs built-app <App.app>
  *       the BUILT `.app`'s Info.plist, read through `plutil`: the bundle ID, the
- *       device families, the deployment target, the usage strings and exactly
- *       the background modes the shipped features use
+ *       device families, the deployment target, the usage strings, exactly
+ *       the background modes the shipped features use, and the
+ *       export-compliance value `RELEASE.md` records (#1777)
  *   node apps/mobile/tools/ios-ci.mjs boot
  *       starts the simulator's boot early in the job, so it overlaps the build
  *   node apps/mobile/tools/ios-ci.mjs launch <App.app>
@@ -30,10 +31,14 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as wait } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/** The repository root, from this file's place in it. */
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /**
  * Apple's upload floor: since 2026-04-28 an app uploaded to App Store Connect
@@ -58,8 +63,10 @@ export const STILL_RUNNING_AFTER_S = 30;
  *   App Review rejection (guideline 2.5.4), so the list is EXACT.
  * - `usageDescriptions`: the plugin's documentation says the app crashes on
  *   first Bluetooth use without the Bluetooth string, and the camera (#383)
- *   needs its own. The local-network strings are #1774's, the encryption key
- *   #1777's.
+ *   needs its own. The local-network strings are #1774's.
+ *
+ * `ITSAppUsesNonExemptEncryption` is not here: its expected value is the
+ * answer `RELEASE.md` records (#1777), read by {@link encryptionProblems}.
  */
 export const EXPECTED = Object.freeze({
   bundleId: 'dev.openzigs.onyourleft',
@@ -175,6 +182,60 @@ export function builtAppProblems(info, expected = EXPECTED) {
   }
 
   return problems;
+}
+
+/** Where the export-compliance answer is recorded (#1777), from the root. */
+export const RELEASE_DOC = 'apps/mobile/RELEASE.md';
+
+/**
+ * The record: a line of its own, so that a sentence quoting it is not it.
+ * Apple's documentation writes the value `NO` or `YES`; `plutil` reads either
+ * as the boolean.
+ */
+const RECORD = /^Recorded value: `ITSAppUsesNonExemptEncryption` = `(YES|NO)`[ \t]*$/gm;
+
+/**
+ * The `ITSAppUsesNonExemptEncryption` value `RELEASE.md` records as the answer
+ * to App Store Connect's questionnaire: `true` for YES, `false` for NO, and
+ * `null` unless there is exactly one record, since two would leave the build
+ * to choose between them.
+ *
+ * @param {string} text the release document
+ * @returns {boolean | null}
+ */
+export function recordedNonExemptEncryption(text) {
+  const records = [...text.matchAll(RECORD)];
+  if (records.length !== 1) return null;
+  return records[0]?.[1] === 'YES';
+}
+
+/**
+ * Every way the built Info.plist's `ITSAppUsesNonExemptEncryption` differs
+ * from the answer `RELEASE.md` records (#1777). The document is the source:
+ * a changed answer there fails the build until `Info.plist` follows it, and
+ * a changed `Info.plist` fails until the document records why.
+ *
+ * @param {unknown} info the plist, as `plutil -convert json` reads it
+ * @param {string} releaseText the release document
+ * @returns {string[]}
+ */
+export function encryptionProblems(info, releaseText) {
+  if (info === null || typeof info !== 'object' || Array.isArray(info)) {
+    return ['the built Info.plist is not a dictionary'];
+  }
+  const recorded = recordedNonExemptEncryption(releaseText);
+  if (recorded === null) {
+    return [
+      `${RELEASE_DOC} records no single answer: the record is one line ` +
+        '"Recorded value: `ITSAppUsesNonExemptEncryption` = `YES`" or "… = `NO`"',
+    ];
+  }
+  const value = /** @type {Record<string, unknown>} */ (info)['ITSAppUsesNonExemptEncryption'];
+  if (value === recorded) return [];
+  const shown = value === undefined ? 'missing' : JSON.stringify(value);
+  return [
+    `ITSAppUsesNonExemptEncryption is ${shown}, but ${RELEASE_DOC} records ${recorded ? 'YES' : 'NO'}`,
+  ];
 }
 
 /**
@@ -320,11 +381,16 @@ function checkBuiltApp(app) {
     'UIDeviceFamily',
     'MinimumOSVersion',
     'UIBackgroundModes',
+    'ITSAppUsesNonExemptEncryption',
     ...EXPECTED.usageDescriptions,
   ]) {
     console.log(`${key} = ${JSON.stringify(info[key])}`);
   }
-  return verdict(builtAppProblems(info), `${app}/Info.plist`);
+  const release = readFileSync(join(ROOT, RELEASE_DOC), 'utf8');
+  return verdict(
+    [...builtAppProblems(info), ...encryptionProblems(info, release)],
+    `${app}/Info.plist`,
+  );
 }
 
 /** @param {string} app */

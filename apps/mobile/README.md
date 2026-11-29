@@ -98,7 +98,9 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   time in `.spdx-exempt` since `LIC002` scans `.swift`; and the template's icon and splash pictures,
   recorded in `ASSETS.toml` as MIT (#1759 replaces them).
 - **Ours to maintain**, and carrying no extension the header rules scan: `App/App/Info.plist` (the
-  Bluetooth and camera usage strings, and `UIBackgroundModes` holding `bluetooth-central` alone) and
+  Bluetooth and camera usage strings, `UIBackgroundModes` holding `bluetooth-central` alone, and
+  `ITSAppUsesNonExemptEncryption`, which must match the answer [`RELEASE.md`](RELEASE.md) §12
+  records, #1777) and
   `App/App.xcodeproj/project.pbxproj` (the deployment target, iOS 17.0 by D-9; iPhone and iPad by
   D-3; the bundle ID `dev.openzigs.onyourleft` by D-12). **No team is set** and none may be
   committed: a signed local build takes the team from the developer's own Xcode, and CI signs
