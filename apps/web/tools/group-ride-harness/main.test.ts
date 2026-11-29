@@ -2,7 +2,7 @@
 
 /**
  * #3309: the command, and the file it writes. The rides here are short
- * (`SHORT`, a 3 km course of this file's own) so two whole runs fit in a
+ * (`SHORT`, a 1.5 km course of this file's own) so two whole runs fit in a
  * case; the fixture courses are ridden by `marks.*.test.ts`.
  */
 
@@ -12,19 +12,22 @@ import { describe, expect, it } from 'vitest';
 
 import type { HarnessCourse } from './courses';
 import { main, readCommand, runHarness } from './main';
-import { PASS_MARKS } from './marks';
+import { marksFor, PASS_MARKS, WRITTEN_RED } from './marks';
 import { assertNumbersOnly, resultFileText } from './results';
 import { rideScripted, type RideAsked, type RideRecord } from './ride';
 import { SCRIPTED_RIDERS } from './riders';
 
-/** 3 km: level, a short climb and its descent, level. Synthetic, as every course here. */
+/**
+ * 1.5 km: level, a short climb and its descent, level. Synthetic, as every
+ * course here; short because a ride is at the game's tick with its drawing (#3502).
+ */
 const SHORT: HarnessCourse = {
   name: 'hilly',
   profile: courseOf([
-    [1_000, 0],
-    [400, 6],
-    [400, -6],
-    [1_200, 0],
+    [500, 0],
+    [300, 6],
+    [300, -6],
+    [400, 0],
   ]),
 };
 
@@ -72,17 +75,16 @@ describe('the group-ride harness', () => {
     const cells = row?.trim().split(/\s+/u) ?? [];
     expect(cells.slice(0, 2)).toEqual(['steady', 'flat']);
     for (const each of cells.slice(2)) expect(each).toMatch(/^(-?\d+(\.\d+)?|-|yes|no)$/u);
-    const markLines = lines.filter((line) => line.startsWith('pass ') || line.startsWith('BELOW'));
-    expect(markLines.map((line) => line.split(':')[0])).toEqual([
-      'pass  steady flat pulls-on-time',
-      'pass  steady flat no-correction',
-      'pass  steady flat cue-ceiling',
-    ]);
+    const asked = marksFor('steady', 'flat').map((each) => each.mark);
+    const markLines = lines.filter((line) => /^(pass |BELOW|AWAITS)/u.test(line));
+    // Held or written red (#3502), never below a gate: the exit code is 0.
+    expect(
+      markLines.map((line) => line.split(':')[0]?.replace(/^(pass |AWAITS #\d+) /u, '')),
+    ).toEqual(asked.map((mark) => `steady flat ${mark}`));
+    for (const line of markLines) expect(line).toMatch(/^(pass |AWAITS #\d+) /u);
     // Each mark's reason is written beside it: the marks' own words, after the score.
     expect(markLines.map((line) => line.split(' -- ')[1])).toEqual(
-      ['pulls-on-time', 'no-correction', 'cue-ceiling'].map(
-        (mark) => PASS_MARKS.find((each) => each.mark === mark)?.reason,
-      ),
+      asked.map((mark) => PASS_MARKS.find((each) => each.mark === mark)?.reason),
     );
     // Named for the rules the rides were ridden under (#3425 raised them to 3).
     expect([...files.keys()]).toEqual([
@@ -95,10 +97,46 @@ describe('the group-ride harness', () => {
     const dropped = (asked: RideAsked): RideRecord => ({ ...shortRide(asked), finishBehindM: 400 });
     const { code, lines } = await run(['--rider', 'weak', '--course', 'flat'], dropped);
     expect(code).toBe(1);
-    expect(lines).toContain('BELOW THE PASS MARK: 1 of 2 marks');
+    expect(lines).toContain('BELOW THE PASS MARK: 1 of 2 gated marks');
     expect(lines.find((line) => line.startsWith('BELOW weak flat finishes-with-group'))).toMatch(
       /: 400 \(most 30\) -- owner ruling 3/u,
     );
+  });
+
+  it('prints a ride written red as awaiting its issue, and does not exit 1 for it (#3502)', async () => {
+    // The steady rider's ride with In line reading one place off the screen all the way.
+    const off = (asked: RideAsked): RideRecord => {
+      const ridden = shortRide(asked);
+      return {
+        ...ridden,
+        windows: ridden.windows.map((each) => ({ ...each, drawnPlace: each.shownPlace + 1 })),
+      };
+    };
+    const { code, lines } = await run(['--rider', 'steady', '--course', 'flat'], off);
+    expect(WRITTEN_RED['place-agrees']?.steady?.flat).toBe(3501);
+    expect(code).toBe(0);
+    expect(lines.find((line) => line.includes(' steady flat place-agrees:'))).toMatch(
+      /^AWAITS #3501 steady flat place-agrees: 0 \(least 1\) -- #3501/u,
+    );
+    expect(lines.some((line) => /^awaiting a fix: \d+ marks written red$/u.test(line))).toBe(true);
+  });
+
+  it('exits 1 below a mark that is a gate on that course though written red on another', async () => {
+    // never-ahead is written red for the screen rider on the hilly course: on the flat one it is a gate.
+    expect(WRITTEN_RED['never-ahead']?.screen?.hilly).toBe(3498);
+    expect(WRITTEN_RED['never-ahead']?.screen?.flat).toBeUndefined();
+    const ahead = (asked: RideAsked): RideRecord => {
+      const ridden = shortRide(asked);
+      return {
+        ...ridden,
+        windows: ridden.windows.map((each, at) =>
+          at === 5 ? { ...each, role: 'off-the-front' } : each,
+        ),
+      };
+    };
+    const { code, lines } = await run(['--rider', 'screen', '--course', 'flat'], ahead);
+    expect(code).toBe(1);
+    expect(lines.find((line) => line.includes(' screen flat never-ahead:'))).toMatch(/^BELOW /u);
   });
 
   it('exits 2 for a command it cannot read', async () => {

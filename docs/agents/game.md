@@ -137,21 +137,30 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides eleven scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides eighteen scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
-`fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, and `climb-stop`, three minutes on a climb, #3405) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
-the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
-(`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
-scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
-way, and at the game's tick a marked ride ran past a case's 5 s under the nightly coverage run. It prints a score table, numbers only (cohesion, rotations, cues a minute,
-corrections, time beyond the draft reach, the average made, and the four of the owner's note on the
-issue: the slip after a rejoin, cohesion at a crawl, `past-front` a minute, the group's speed swing),
-then each pass mark with its reason beside it, writes the scores, numbers and seeds only, under
+`fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three
+minutes on a climb, #3405, and #3502's `screen`, who steers by the drawing and the HUD, the steady
+efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`) over three synthetic 6 km
+courses (flat, hilly, rolling). **Since #3502 it rides the session as the game does**
+(`startGroupRideSession`, `stepGroupRideSession`, `pressGroupPullOff`): the rules, the cues and the
+drawing, at the game's 0.05 s tick, with **7 bots**, on one seed fixed in the harness. Before #3502 it
+rode the rules alone at 0.25 s with 5 bots, and passed every mark while the owner's ride never had a
+pull. It prints a score table, numbers only (cohesion, rotations, cues a minute, corrections, time
+beyond the draft reach, the average made, the four of the owner's note on the issue, and #3502's six:
+role flips a minute, time `off-the-front`, turns out of order, *In line* against the drawn place,
+the longest change after a press, and bots through a rider who holds their place), then each pass
+mark with its reason beside it, writes the scores, numbers and seeds only, under
 `tools/group-ride-harness/results/` (ignored by git), and **exits 1 below a pass mark**. It needs no
 model and no network, so **two runs write the same bytes**, and unlike the model harness **its marks
 are a CI gate**: `marks.flat.test.ts`, `marks.hilly.test.ts` and `marks.rolling.test.ts` ride every
-marked rider in `pnpm run test`. The marks and their reasons are in `tools/group-ride-harness/marks.ts`; a change that
-moves a mark on purpose moves it there, in the same pull request, with the reason. A stop just
+marked rider in `pnpm run test`, two minutes of ride a case, because one case a ride at the game's
+tick runs past a case's 5 s under coverage. The marks and their reasons are in
+`tools/group-ride-harness/marks.ts`; a change that moves a mark on purpose moves it there, in the same
+pull request, with the reason. ⚠️ **A ride written red is not yet a gate**: `marks.ts`
+§`WRITTEN_RED` lists each ride below its mark on the day #3502 wrote it, with the issue that fixes it;
+the command prints it `AWAITS #n` and the tests hold it red, so **the pull request that fixes it must
+take its entry off**, and from then it is a gate. A stop just
 before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
