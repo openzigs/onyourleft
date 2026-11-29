@@ -88,6 +88,8 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   'next-up': 'You are next on the front.',
   'your-pull': "Your pull. Hold the group's speed, no faster.",
   'pull-off': 'Pull off now.',
+  // #3499: when the next rider comes past one who overstayed. Not an ADR 0101 D-5.2 draft: this build's.
+  'coming-through': 'The next rider is coming through. Drop in behind them.',
   ease: 'Ease a little and let the line pass.',
   'last-wheel': 'The last wheel is coming. Slot in behind it.',
   'back-in-line': 'Back in the line. Recover.',
@@ -170,6 +172,7 @@ export const GROUP_RIDE_ROLE_TEXT: Readonly<Record<RiderRole, string>> = {
 export const GROUP_RIDE_QUIET_CUE_TEXT: Readonly<Partial<Record<CueKind, string>>> = {
   'your-pull': 'Your pull',
   'pull-off': 'Pull off',
+  'coming-through': 'Coming through',
   'last-wheel': 'Slot in',
   regroup: 'Regrouping',
 };

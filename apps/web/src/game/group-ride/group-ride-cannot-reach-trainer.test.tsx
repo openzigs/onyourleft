@@ -1323,9 +1323,13 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   it('selects every cue kind, events and corrections, and draws them on the cue line', async () => {
     const worst = await worstRide('worst');
     // All but the fade (#3422), which needs three clean rotations this ride
-    // never rides: the coaching levels' own case below holds a level to its writes.
+    // never rides: the coaching levels' own case below holds a level to its
+    // writes; and the next rider coming through (#3499), which needs a rider
+    // who overstays 55 s on the front, and this one presses or fades. It
+    // writes nothing: a cue is a kind for the HUD and the announcer, as
+    // `pull-off` is (`@onyourleft/domain` §`cues.ts`).
     expect(new Set(worst.cued)).toStrictEqual(
-      new Set(CUE_KINDS.filter((kind) => kind !== 'coaching-fades')),
+      new Set(CUE_KINDS.filter((kind) => kind !== 'coaching-fades' && kind !== 'coming-through')),
     );
     expect(worst.cueLineFrames).toBeGreaterThan(CUE_KINDS.length);
   });

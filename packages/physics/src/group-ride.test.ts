@@ -368,6 +368,64 @@ describe('a full rotation does not yo-yo the line (criterion 5)', () => {
   });
 });
 
+describe('#3499: a rider who overstays the front is brought round by the next rider', () => {
+  // On the front from the start at what holds the group's speed in the open
+  // air, whatever happens: never presses, never fades, never eases.
+  const holding = groupRidePhysics(RIDER_MASS_KILOGRAMS).holdWatts(TARGET_KMH * KMH, 0, 1);
+  const overstay = (): GroupRide =>
+    rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: [RIDER, bot('b1'), bot('b2')],
+      seconds: 90,
+      rider: { watts: holding, pressAfterSeconds: 1_000 },
+    });
+  const comingThrough = (frames: readonly Frame[]): number =>
+    frames.findIndex((frame) =>
+      frame.tick.rotation.requests.some((request) => request.kind === 'coming-through'),
+    );
+
+  it('the next rider comes past within 15 s of taking the front, and the rider drops in behind it', () => {
+    const { frames } = overstay();
+    const at = comingThrough(frames);
+    expect(at).toBeGreaterThan(0);
+    const through = frames[at] as Frame;
+    expect(through.atMs).toBe(55_000);
+    expect(through.order.slice(0, 2)).toEqual(['b1', YOU]);
+    // Taking the front, b1 was behind the rider on the road.
+    expect((through.at.b1 as MemberView).distanceM).toBeLessThan(
+      (through.at[YOU] as MemberView).distanceM,
+    );
+    const past = frames
+      .slice(at)
+      .find(
+        (frame) => (frame.at.b1 as MemberView).distanceM > (frame.at[YOU] as MemberView).distanceM,
+      ) as Frame;
+    expect(past).toBeDefined();
+    expect(past.atMs - through.atMs).toBeLessThanOrEqual(15_000);
+    // And the rider was not sent to the back for it: on the seat behind b1 while it came past.
+    for (const frame of frames.slice(at, frames.indexOf(past) + 1)) {
+      expect(frame.order.indexOf(YOU)).toBe(1);
+    }
+  });
+
+  it('the bot on the wheel of a rider surging on their pull holds the group speed: the rider gaps off the front', () => {
+    const surge = rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: [RIDER, bot('b1'), bot('b2')],
+      seconds: 25,
+      rider: { watts: holding * 1.6, pressAfterSeconds: 1_000 },
+    });
+    const last = surge.frames.at(-1) as Frame;
+    // Past the follow band's dwell, b1 rides the group's speed and no faster.
+    expect((last.at.b1 as MemberView).speedMps).toBeLessThanOrEqual(last.groupSpeedMps + 0.1 * KMH);
+    expect(
+      (last.at[YOU] as MemberView).distanceM - (last.at.b1 as MemberView).distanceM,
+    ).toBeGreaterThan(5);
+  });
+});
+
 describe("the plan's promise survives real stepping (criterion 6)", () => {
   it('finishes the hilly fixture within 1 % of distance ÷ target', () => {
     const goal = (HILLY.totalDistance as number) / (TARGET_KMH * KMH);

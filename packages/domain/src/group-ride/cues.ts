@@ -17,6 +17,7 @@
  * | `next-up` | the rider's role becomes `second-wheel` |
  * | `your-pull` | the rider's role becomes `on-front` |
  * | `pull-off` | the rotation asks for it (`pull-off-due`, and its one `pull-off-repeat`) |
+ * | `coming-through` | the rider overstayed, and the member on their wheel takes the front past them (#3499) |
  * | `ease` | the rider's role becomes `drifting-back` |
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching` to a wheel |
@@ -115,6 +116,7 @@ export const CUE_EVENT_KINDS = [
   'next-up',
   'your-pull',
   'pull-off',
+  'coming-through',
   'ease',
   'last-wheel',
   'back-in-line',
@@ -161,6 +163,7 @@ export const CUE_ASK: Readonly<Record<CueKind, CueAsk>> = {
   'next-up': 'inform',
   'your-pull': 'hold',
   'pull-off': 'position',
+  'coming-through': 'position',
   ease: 'ease',
   'last-wheel': 'position',
   'back-in-line': 'ease',
@@ -190,10 +193,13 @@ export type CueLevel = (typeof CUE_LEVELS)[number];
 
 /**
  * The events `remind` and `quiet` keep, *proposed*: {@link CUE_TIME_CRITICAL},
- * the rider's pull, and the line easing for them.
+ * the rider's pull, the next rider coming through (#3499), and the line
+ * easing for them.
  */
 export const CUE_REMIND_EVENT_KINDS: readonly CueEventKind[] = [
   ...CUE_TIME_CRITICAL,
+  // #3499: a bot coming past the rider is said at every level, as the ask it follows is.
+  'coming-through',
   'your-pull',
   'regroup',
 ];
@@ -462,10 +468,15 @@ function eventsNow(
   const order = rotation.state.order;
   const last = order[order.length - 1] as string;
   const levelM = member(line, rider).distanceM - member(line, last).distanceM;
+  const through = rotation.requests.some((each) => each.kind === 'coming-through');
   const happened: Record<CueEventKind, boolean> = {
-    'next-up': role === 'second-wheel' && was !== 'second-wheel',
+    // Not as the next rider comes through them: that cue says where they go (#3499).
+    'next-up': role === 'second-wheel' && was !== 'second-wheel' && !through,
     'your-pull': role === 'on-front' && was !== 'on-front',
-    'pull-off': rotation.requests.length > 0,
+    'pull-off': rotation.requests.some(
+      (each) => each.kind === 'pull-off-due' || each.kind === 'pull-off-repeat',
+    ),
+    'coming-through': through,
     ease: role === 'drifting-back' && was !== 'drifting-back',
     'last-wheel':
       role === 'drifting-back' && !state.lastWheelSaid && levelM <= CUE_LAST_WHEEL_METRES,

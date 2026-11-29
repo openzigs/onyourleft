@@ -24,6 +24,7 @@ import {
   ROTATION_FORMING_MOST_MS,
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
+  ROTATION_RIDER_THROUGH_MS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
   startRotation,
@@ -270,10 +271,41 @@ describe('steady → changing', () => {
     expect(windowAt(windows, change.atMs - ROTATION_WINDOW_MS).roles['you']).toBe('on-front');
   });
 
-  it('a rider who rides the group’s speed on the front is not brought round', () => {
+  it('a rider who rides the group’s speed on the front is not brought round by a change: never put aside', () => {
     const line = [RIDER, bot('b1'), bot('b2')];
     const { windows } = rideLine({ line, seed: 1, seconds: 300 });
-    expect(changes(windows)).toEqual([]);
+    // The bots rotate among themselves after the next rider comes through (#3499); the rider is never the one aside.
+    expect(changes(windows).filter((window) => window.step.state.aside === 'you')).toEqual([]);
+  });
+
+  it('#3499: asked twice and still on the front, the rider is passed by the next rider 15 s later and drops in behind it', () => {
+    expect(ROTATION_RIDER_THROUGH_MS).toBe(15_000);
+    const line = [RIDER, bot('b1'), bot('b2')];
+    const { windows } = rideLine({ line, seed: 1, seconds: 120 });
+    const through = windows.find((window) =>
+      window.requests.some((request) => request.kind === 'coming-through'),
+    ) as LineWindow;
+    const at = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    expect(through.atMs).toBe(at);
+    // Not a change with the rider aside: the bot on their wheel has the front, the rider the seat behind it.
+    expect(through.phase).toBe('steady');
+    expect(through.order).toEqual(['b1', 'you', 'b2']);
+    expect(through.roles['you']).toBe('second-wheel');
+    expect(through.step.state.pull?.by).toBe('b1');
+    // The window before, the rider was still on the front.
+    const before = windows[windows.indexOf(through) - 1] as LineWindow;
+    expect(before.order[0]).toBe('you');
+    expect(before.atMs).toBe(at - ROTATION_WINDOW_MS);
+  });
+
+  it('#3499: a climb or a bend holds the next rider coming through, as it holds every change', () => {
+    const line = [RIDER, bot('b1'), bot('b2')];
+    const { windows } = rideLine({ line, seed: 1, seconds: 120, bendRadiusM: () => 20 });
+    expect(
+      windows.some((window) =>
+        window.requests.some((request) => request.kind === 'coming-through'),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -284,9 +316,14 @@ describe('the rider’s pull asks for the pull-off once, and once more, and neve
     const asked = windows.flatMap((window) =>
       window.requests.map((request) => [window.atMs, request.kind]),
     );
-    expect(asked).toEqual([
+    // Then, from #3499, the next rider comes through: the first pull's asks are these two.
+    expect(asked.slice(0, 3)).toEqual([
       [ROTATION_RIDER_PULL_MS, 'pull-off-due'],
       [ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS, 'pull-off-repeat'],
+      [
+        ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS,
+        'coming-through',
+      ],
     ]);
   });
 
@@ -376,8 +413,13 @@ describe('a rider who never signals and holds a wheel stays in the group with no
       expect(['forming', 'steady', 'changing', 'latching']).toContain(window.phase);
     }
     const asked = windows.flatMap((window) => window.requests.map((request) => request.kind));
-    expect(asked.filter((kind) => kind === 'pull-off-repeat').length).toBeLessThanOrEqual(1);
-    expect(asked.filter((kind) => kind === 'pull-off-due').length).toBeLessThanOrEqual(1);
+    // Each of the rider's pulls asks once, and once more, and then the next
+    // rider comes through (#3499): never a third ask, and nobody kept there.
+    const count = (kind: string): number => asked.filter((each) => each === kind).length;
+    expect(count('pull-off-due')).toBeGreaterThan(1);
+    expect(count('pull-off-due') - count('pull-off-repeat')).toBeLessThanOrEqual(1);
+    expect(count('pull-off-repeat') - count('coming-through')).toBeLessThanOrEqual(1);
+    expect(asked.join(' ')).not.toMatch(/pull-off-repeat pull-off-repeat/u);
   });
 });
 

@@ -131,7 +131,9 @@ import {
 import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan } from './plan';
 import type { RiderRole } from './roles';
 import {
+  ROTATION_CATCH_UP_SHARE,
   ROTATION_EASE_SHARE,
+  riderSurging,
   startRotation,
   stepRotation,
   type LineMember,
@@ -503,14 +505,34 @@ export function stepGroupRide(
         // A held or paced line rides the eased speed, and sits up when it is over it.
         wanted = Math.min(planned, held(asked));
       } else {
-        const sheltered = ids.some((other) => {
-          const ahead = at(other).distanceM - own.distanceM;
-          return ahead > 0 && ahead <= NO_DROP_REACH_METRES;
+        const ahead = ids.filter((other) => {
+          const by = at(other).distanceM - own.distanceM;
+          return by > 0 && by <= NO_DROP_REACH_METRES;
         });
-        wanted = sheltered ? Math.min(planned, Math.max(0, held(asked))) : planned;
+        // #3499: the one ahead of it is the rider on the seat behind it, whom
+        // it has come through: it comes past at the catch-up margin, and is
+        // not held back in the shelter of the one it is passing. Never for a
+        // rider off the front, whom the line does not chase (Q11).
+        const through =
+          noDrop.standing !== 'off-the-front' &&
+          ahead.length > 0 &&
+          ahead.every((other) => other === riderId && order.indexOf(other) === 1);
+        wanted =
+          ahead.length === 0
+            ? planned
+            : Math.min(
+                planned,
+                Math.max(0, held(through ? asked * (1 + ROTATION_CATCH_UP_SHARE) : asked)),
+              );
       }
     } else if (seat > 0) {
       wanted = onWheel(order[seat - 1] as string);
+      // #3499: on the wheel of a rider surging on their pull, it holds the
+      // group's speed, no faster. The rider gaps off the front; the line
+      // holds the plan and does not chase (Q11).
+      if (seat === 1 && order[0] === riderId && riderSurging(rotation.state, state.atMs)) {
+        wanted = Math.min(wanted, held(asked));
+      }
     } else {
       // Aside: toward the last wheel from the moment it pulls off, so it
       // arrives behind it at the line's speed. Drifting back, it eases no

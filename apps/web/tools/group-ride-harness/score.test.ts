@@ -11,6 +11,7 @@ import {
   ROTATION_FADE_DWELL_MS,
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
+  ROTATION_RIDER_THROUGH_MS,
   ROTATION_WINDOW_MS,
 } from '@onyourleft/domain';
 import { DRAFT_REACH_METRES } from '@onyourleft/physics';
@@ -21,11 +22,13 @@ import { GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
 import {
   belowGate,
   CHANGE_MOST_SECONDS,
+  FRONT_DRAG_MOST_KMH,
   holds,
   markRide,
   WRITTEN_RED,
   type MarkResult,
   ON_TIME_PULL_SECONDS,
+  OVERSTAY_MOST_SECONDS,
   RECOVERY_SECONDS,
   STUCK_ON_FRONT_SECONDS,
 } from './marks';
@@ -35,6 +38,7 @@ import {
   CRAWL_MPS,
   FLICKER_SECONDS,
   flipsOf,
+  frontDragOf,
   REJOIN_WATCH_SECONDS,
   rejoinsOf,
   scoreRide,
@@ -67,6 +71,7 @@ function window(seconds: number, over: Partial<WindowSample> = {}): WindowSample
     groupSpeedMps: 30 / 3.6,
     shownPlace: 4,
     drawnPlace: 4,
+    lineSpeedMps: 30 / 3.6,
     ...over,
   };
 }
@@ -328,10 +333,59 @@ describe('the marks', () => {
     ).toEqual([false, true]);
   });
 
-  it('the surger is held to a surging correction on the flat and hilly courses, not the rolling one', () => {
+  it('the surger is held to a surging correction and to the line holding the plan on the flat and hilly courses, not the rolling one', () => {
     const none = scoreRide(record(seconds(60)));
-    expect(markRide('surger', 'flat', none).map((each) => each.passed)).toEqual([false]);
+    expect(markRide('surger', 'flat', none).map((each) => [each.mark, each.passed])).toEqual([
+      ['surging-said', false],
+      ['holds-the-plan', true],
+    ]);
     expect(markRide('surger', 'rolling', none)).toEqual([]);
+  });
+
+  it('#3499: the line dragged by a rider on the front is the most of one turn, on the mean; and an overstay is held to its bound', () => {
+    const at = (kmh: number, role: WindowSample['role'] = 'on-front') => ({
+      role,
+      lineSpeedMps: (30 + kmh) / 3.6,
+    });
+    // A turn of four windows at +4, +4, 0, 0 km/h: 2 on the mean; another of one at +3; +9 off the front is not counted.
+    const windows = [
+      window(1, at(4)),
+      window(2, at(4)),
+      window(3, at(0)),
+      window(4, at(0)),
+      window(5, at(9, 'in-line')),
+      window(6, at(3)),
+    ];
+    expect(frontDragOf(windows)).toBeCloseTo(3, 9);
+    expect(frontDragOf(windows.slice(0, 5))).toBeCloseTo(2, 9);
+    expect(frontDragOf([window(1, at(9, 'in-line'))])).toBe(0);
+    const dragged = scoreRide(record(windows));
+    expect(dragged.frontDragKmh).toBe(3);
+    const drag = (score: typeof dragged) =>
+      markRide('surger', 'flat', score).find((each) => each.mark === 'holds-the-plan')?.passed;
+    expect(FRONT_DRAG_MOST_KMH).toBe(2.5);
+    expect(drag(dragged)).toBe(false);
+    expect(drag(scoreRide(record(windows.slice(0, 5))))).toBe(true);
+    // Brought round: on the front past the pull, its grace and the 15 s, and not at them.
+    expect(OVERSTAY_MOST_SECONDS * 1_000).toBe(
+      ROTATION_RIDER_PULL_MS +
+        ROTATION_RIDER_GRACE_MS +
+        ROTATION_RIDER_THROUGH_MS +
+        ROTATION_WINDOW_MS,
+    );
+    const front = (count: number) =>
+      scoreRide(
+        record(
+          seconds(count + 5, (index) => ({
+            front: GROUP_RIDE_RIDER_ID,
+            role: index < count ? 'on-front' : 'in-line',
+          })),
+        ),
+      );
+    const round = (score: typeof dragged) =>
+      markRide('effort-150', 'flat', score).find((each) => each.mark === 'brought-round')?.passed;
+    expect(round(front(OVERSTAY_MOST_SECONDS))).toBe(true);
+    expect(round(front(OVERSTAY_MOST_SECONDS + 1))).toBe(false);
   });
 });
 

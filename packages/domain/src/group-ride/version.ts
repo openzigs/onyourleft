@@ -18,5 +18,9 @@
  *   (`RotationSetup.riderPullMs`), and the first-ride walkthrough is: three
  *   bots and a 15 s pull, kept as `GroupRideFact.walkthrough`. A line set up
  *   without one rides exactly as under 2.
+ * - **4** (#3499): a rider who overstays the front is passed by the member
+ *   on their wheel 15 s (`ROTATION_RIDER_THROUGH_MS`) after the second ask, and
+ *   drops in behind it; the bot on the wheel of a rider on their pull follows
+ *   them no faster than the group's speed.
  */
-export const GROUP_RIDE_CODE_VERSION = 3;
+export const GROUP_RIDE_CODE_VERSION = 4;
