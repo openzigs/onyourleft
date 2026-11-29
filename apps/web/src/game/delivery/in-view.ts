@@ -80,6 +80,16 @@
  * ring for a hit, a cross for a miss (`three-renderer.ts` §`markerShape`). It
  * is drawn in rain and at dusk as in daylight: the rider has just thrown there.
  *
+ * **Always where the chase camera sees it** (the owner's ruling of 2026-11-29
+ * on #3260): a parcel carries the rider's speed, so it comes down level with
+ * the rider, beside or behind the eye {@link CAMERA_BEHIND_RIDER_METRES} back,
+ * and out of the frame. Given the rider's distance, a mark the camera would not
+ * see is drawn instead at the nearest place it does: at least
+ * {@link LANDED_MARK_AHEAD_METRES} ahead of the rider, and no further across
+ * than {@link LANDED_MARK_SPREAD} of its depth in front of the eye, on its own
+ * side of the road ({@link inChaseView}). It is placed on each frame, so for
+ * the 1.5 s it is shown it keeps that place ahead of the rider.
+ *
  * ## Nothing here leaves the ride
  *
  * Positions are held in memory for the frame (DL11), and nothing here formats
@@ -95,6 +105,7 @@ import type {
 } from '../port';
 import type { CorridorPoint, RoadCorridor } from '../terrain';
 
+import { CAMERA_BEHIND_RIDER_METRES } from './camera-clear';
 import {
   carPullingOut,
   obstacleAcross,
@@ -252,7 +263,7 @@ export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
 
   // #2577: where each parcel came down lately, a hit on its house and a miss where it fell.
   for (const landed of input.landed ?? []) {
-    const mark = landedMark(landed, input.targets, input.noDelivery ?? [], centre);
+    const mark = landedMark(landed, input.targets, input.noDelivery ?? [], centre, riderAlong);
     if (mark !== undefined) markers.push(mark);
   }
 
@@ -327,15 +338,55 @@ export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
 }
 
 /**
+ * How far ahead of the rider a landing's mark stands at the least, metres:
+ * **10**, so 14.5 m in front of the chase camera's eye, clear of the rider's
+ * own figure and of the bottom of the frame. This project's own number, for the
+ * owner's ruling of 2026-11-29 on #3260. @see the header
+ */
+export const LANDED_MARK_AHEAD_METRES = 10;
+
+/**
+ * How far across a landing's mark may stand, per metre of depth in front of
+ * the eye, measured from the road's centre: **0.35**. The narrowest frame the
+ * camera draws, a phone upright, sees 0.46 to each side of its axis
+ * (`camera.ts` §`horizontalSpread`), and the eye follows the rider across the
+ * road, so this leaves room for the rider's own lane. @see the header
+ */
+export const LANDED_MARK_SPREAD = 0.35;
+
+/** Half the widest mark, the miss's cross, metres (`three-renderer.ts`): kept inside the view whole. */
+const LANDED_MARK_HALF_WIDTH_METRES = 0.7;
+
+/**
+ * Where a mark at `along`, `across` metres right of the centre, is drawn for a
+ * rider at `riderAlong` (#3260): where it is when the chase camera sees it,
+ * otherwise moved ahead to {@link LANDED_MARK_AHEAD_METRES} past the rider and
+ * in to {@link LANDED_MARK_SPREAD} of its depth, on its own side.
+ */
+function inChaseView(
+  along: number,
+  across: number,
+  riderAlong: number,
+): { readonly along: number; readonly across: number } {
+  const ahead = Math.max(along, riderAlong + LANDED_MARK_AHEAD_METRES);
+  const depth = ahead - (riderAlong - CAMERA_BEHIND_RIDER_METRES);
+  const limit = Math.max(0, depth * LANDED_MARK_SPREAD - LANDED_MARK_HALF_WIDTH_METRES);
+  return { along: ahead, across: Math.min(limit, Math.max(-limit, across)) };
+}
+
+/**
  * The mark a landing leaves (#2577): on the house that caught it, where its
  * marker stood, or, for a parcel no house caught, on the ground where it came
- * down. `undefined` off the frame's corridor.
+ * down; moved to where the chase camera sees it when that is not in view and
+ * the rider's distance is given ({@link inChaseView}, #3260). `undefined` off
+ * the frame's corridor.
  */
 function landedMark(
   landed: ParcelLanded,
   targets: readonly DeliveryTarget[],
   noDelivery: readonly DeliveryTarget[],
   centre: readonly CorridorPoint[],
+  riderAlong: number | undefined,
 ): DeliveryMarkerPiece | undefined {
   const kind = landed.kind === 'delivered' ? 'delivered' : 'missed';
   const house =
@@ -344,13 +395,29 @@ function landedMark(
       : landed.kind === 'delivered'
         ? targets.find((target) => target.position === landed.house)
         : noDelivery[landed.house];
+  let natural: DeliveryMarkerPiece;
+  let along: number;
+  let across: number;
   if (house !== undefined) {
-    if (onCorridor(centre, house.distance) === undefined) return undefined;
-    return { x: house.x, y: house.y, z: house.z, yaw: house.yaw, kind };
+    const at = onCorridor(centre, house.distance);
+    if (at === undefined) return undefined;
+    natural = { x: house.x, y: house.y, z: house.z, yaw: house.yaw, kind };
+    along = house.distance;
+    // The doorstep's offset to the right of the road there: `placed`'s right, read back.
+    across = -(house.x - at.x) * at.headingZ + (house.z - at.z) * at.headingX;
+  } else {
+    const at = onCorridor(centre, landed.along);
+    if (at === undefined) return undefined;
+    along = landed.along;
+    across = landed.side === 'right' ? landed.across : -landed.across;
+    natural = { ...placed(at, across, 0, 0), kind };
   }
-  const at = onCorridor(centre, landed.along);
-  if (at === undefined) return undefined;
-  return { ...placed(at, landed.side === 'right' ? landed.across : -landed.across, 0, 0), kind };
+  if (riderAlong === undefined || !Number.isFinite(riderAlong)) return natural;
+  const seen = inChaseView(along, across, riderAlong);
+  if (seen.along === along && seen.across === across) return natural;
+  const at = onCorridor(centre, seen.along);
+  if (at === undefined) return natural;
+  return { ...placed(at, seen.across, 0, 0), kind };
 }
 
 /**

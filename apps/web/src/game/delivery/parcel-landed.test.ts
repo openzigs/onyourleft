@@ -11,11 +11,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { CAMERA_BEHIND_METRES, NEAR_PLANE_METRES, horizontalSpread } from '../camera';
 import type { PreferenceStorage } from '../hud/announce-preference';
-import { roadCorridor } from '../terrain';
+import { roadCorridor, type CorridorPoint } from '../terrain';
 
 import { deliveryTown } from './delivery-town-testing';
-import { deliveryInView } from './in-view';
+import { LANDED_MARK_AHEAD_METRES, deliveryInView } from './in-view';
 import {
   LANDING_SHOWN_SECONDS,
   LANDING_SHOWN_TICKS,
@@ -259,6 +260,130 @@ describe('a parcel’s landing, shown — #2577', () => {
     expect(landings).toHaveLength(1);
     expect(landings[0]?.points).toBe(0);
     expect(landed.score).toBe(over.score);
+  });
+});
+
+/** Where `along` falls on `centre`, and the road's heading there. */
+function pointAt(centre: readonly CorridorPoint[], along: number) {
+  const index = centre.findIndex((point, at) => at > 0 && point.along >= along);
+  const to = centre[index] as CorridorPoint;
+  const from = centre[index - 1] as CorridorPoint;
+  const share = (along - from.along) / (to.along - from.along);
+  const length = Math.hypot(to.x - from.x, to.z - from.z);
+  return {
+    x: from.x + (to.x - from.x) * share,
+    z: from.z + (to.z - from.z) * share,
+    headingX: (to.x - from.x) / length,
+    headingZ: (to.z - from.z) / length,
+  };
+}
+
+/** The frame's landing marks as `GameView` hands them: with the rider's distance. */
+function landingMarks(ride: DeliveryRide) {
+  return deliveryInView({
+    corridor: roadCorridor(town.profile, town.origin, ride.along),
+    targets: ride.targets,
+    round: ride.round,
+    throws: ride.throws,
+    obstacles: ride.obstacles,
+    obstacleState: ride.obstacleState,
+    noDelivery: ride.noDeliveryTargets,
+    riderAlong: ride.along,
+    landed: ride.landed,
+  }).markers.filter((marker) => marker.kind === 'delivered' || marker.kind === 'missed');
+}
+
+/**
+ * Whether the chase camera sees `mark` (#3260): in front of the eye, CAMERA_BEHIND_METRES behind
+ * a rider on the road's centre, past the near plane and past the rider, whose own figure fills the
+ * middle of the frame nearer, and inside the narrowest frame drawn, a phone upright (9 : 19.5), with
+ * the cross's half width to spare.
+ */
+function seenByTheChaseCamera(ride: DeliveryRide, mark: { x: number; z: number }): boolean {
+  const { centre } = roadCorridor(town.profile, town.origin, ride.along);
+  const rider = pointAt(centre, ride.along);
+  const eye = pointAt(centre, ride.along - CAMERA_BEHIND_METRES);
+  const dx = mark.x - eye.x;
+  const dz = mark.z - eye.z;
+  const depth = dx * rider.headingX + dz * rider.headingZ;
+  const across = Math.abs(-dx * rider.headingZ + dz * rider.headingX);
+  return (
+    depth > NEAR_PLANE_METRES &&
+    depth > CAMERA_BEHIND_METRES + 1 &&
+    across + 0.7 <= depth * horizontalSpread(9 / 19.5)
+  );
+}
+
+describe('a landing’s mark, always where the chase camera sees it — the owner’s ruling on #3260', () => {
+  /** Ride on from a throw until its mark has gone, and every frame's landing marks on the way. */
+  function framesAfter(throwTo: 'same' | 'away') {
+    const ride = started();
+    const target = ride.throwTargets[0] as ThrowTarget;
+    const side = throwTo === 'same' ? target.side : target.side === 'right' ? 'left' : 'right';
+    const thrown = rideTo(rideTo(ride, throwPoint(target)).ride, throwPoint(target) + 0.4, side);
+    let now = untilLanded(thrown.ride).ride;
+    expect(now.landed).toHaveLength(1);
+    const frames: { ride: DeliveryRide; marks: ReturnType<typeof landingMarks> }[] = [];
+    while (now.landed.length > 0) {
+      frames.push({ ride: now, marks: landingMarks(now) });
+      now = rideTo(now, now.rideAlong + SPEED * DELIVERY_TICK_SECONDS).ride;
+    }
+    return frames;
+  }
+
+  it.each([
+    ['a hit’s ring', 'same', 'delivered'],
+    ['a miss’s cross', 'away', 'missed'],
+  ] as const)('draws %s in view on every frame it is shown', (_name, throwTo, kind) => {
+    const frames = framesAfter(throwTo);
+    expect(frames.length).toBeGreaterThan(20);
+    for (const { ride, marks } of frames) {
+      expect(marks).toHaveLength(1);
+      expect(marks[0]?.kind).toBe(kind);
+      expect(seenByTheChaseCamera(ride, marks[0] as { x: number; z: number })).toBe(true);
+    }
+  });
+
+  it('keeps the mark on its side of the road, ahead of the rider', () => {
+    for (const throwTo of ['same', 'away'] as const) {
+      const [first] = framesAfter(throwTo);
+      if (first === undefined) throw new Error('no frame');
+      const { centre } = roadCorridor(town.profile, town.origin, first.ride.along);
+      const rider = pointAt(centre, first.ride.along);
+      const mark = first.marks[0] as { x: number; z: number };
+      const dx = mark.x - rider.x;
+      const dz = mark.z - rider.z;
+      expect(dx * rider.headingX + dz * rider.headingZ).toBeCloseTo(LANDED_MARK_AHEAD_METRES, 0);
+      const right = -dx * rider.headingZ + dz * rider.headingX;
+      const landing = first.ride.landed[0];
+      expect(Math.sign(right)).toBe(landing?.side === 'right' ? 1 : -1);
+      expect(Math.abs(right)).toBeGreaterThan(CARRIAGEWAY_HALF_WIDTH_METRES / 2);
+    }
+  });
+
+  it('leaves a mark the camera already sees where it came down', () => {
+    const ride = started();
+    const along = ride.along + 30;
+    const landed: ParcelLanded = {
+      kind: 'missed',
+      tick: 0,
+      points: 0,
+      along,
+      across: 3,
+      side: 'right',
+    };
+    const marks = landingMarks({ ...ride, landed: [landed], throws: { ...ride.throws, tick: 0 } });
+    const without = deliveryInView({
+      corridor: roadCorridor(town.profile, town.origin, ride.along),
+      targets: [],
+      round: ride.round,
+      throws: { ...ride.throws, tick: 0 },
+      obstacles: [],
+      obstacleState: ride.obstacleState,
+      landed: [landed],
+    }).markers;
+    expect(marks).toEqual(without);
+    expect(marks).toHaveLength(1);
   });
 });
 
