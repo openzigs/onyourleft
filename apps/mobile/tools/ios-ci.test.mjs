@@ -24,6 +24,7 @@ import { paletteColours } from '../../web/src/design/tokens.ts';
 import {
   CONTROL_SIZE,
   EXPECTED,
+  SOURCE_PRIVACY_MANIFEST,
   STILL_RUNNING_AFTER_S,
   XCODE_FLOOR,
   actoolProblems,
@@ -34,6 +35,7 @@ import {
   withoutIconSize,
   launchedPid,
   parseXcodeVersion,
+  privacyManifestProblems,
   recordedNonExemptEncryption,
   runningPid,
   simulatorFor,
@@ -183,6 +185,71 @@ describe('the built Info.plist', () => {
     ).toHaveLength(2);
     expect(builtAppProblems(null)).toEqual(['the built Info.plist is not a dictionary']);
     expect(builtAppProblems([])).toEqual(['the built Info.plist is not a dictionary']);
+  });
+});
+
+describe('the built privacy manifest — #1775', () => {
+  // As `plutil -convert json` reads it; the committed file's own reading is
+  // privacy-manifest.test.ts's.
+  const SOURCE = Object.freeze({
+    NSPrivacyTracking: false,
+    NSPrivacyTrackingDomains: [],
+    NSPrivacyAccessedAPITypes: [],
+    NSPrivacyCollectedDataTypes: [
+      {
+        NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypeFitness',
+        NSPrivacyCollectedDataTypeLinked: true,
+        NSPrivacyCollectedDataTypeTracking: false,
+        NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+      },
+    ],
+  });
+  const CAPACITOR = [
+    { name: 'Capacitor.framework', hasManifest: true },
+    { name: 'Cordova.framework', hasManifest: true },
+  ];
+
+  it('passes the committed manifest, in any key order, beside frameworks that carry theirs', () => {
+    const reordered = Object.fromEntries(Object.entries(SOURCE).reverse());
+    expect(privacyManifestProblems(reordered, SOURCE, CAPACITOR)).toEqual([]);
+  });
+
+  it('fails an app built without its manifest — one left out of the target', () => {
+    expect(privacyManifestProblems(null, SOURCE, CAPACITOR)).toEqual([
+      'the built app has no PrivacyInfo.xcprivacy: the manifest is not in the App target’s resources',
+    ]);
+  });
+
+  it('fails a built manifest that is not the committed one, and one that tracks', () => {
+    expect(
+      privacyManifestProblems({ ...SOURCE, NSPrivacyCollectedDataTypes: [] }, SOURCE, CAPACITOR),
+    ).toEqual([
+      'the built PrivacyInfo.xcprivacy is not the one committed at apps/mobile/ios/App/App',
+    ]);
+    expect(
+      privacyManifestProblems({ ...SOURCE, NSPrivacyTracking: true }, SOURCE, CAPACITOR),
+    ).toHaveLength(2);
+  });
+
+  it('fails an embedded framework with no manifest of its own', () => {
+    expect(
+      privacyManifestProblems(SOURCE, SOURCE, [
+        ...CAPACITOR,
+        { name: 'Plugin.framework', hasManifest: false },
+      ]),
+    ).toEqual(['Frameworks/Plugin.framework has no PrivacyInfo.xcprivacy']);
+  });
+
+  it('reads the manifest the App target copies', () => {
+    expect(SOURCE_PRIVACY_MANIFEST).toBe(
+      join(ROOT, 'apps', 'mobile', 'ios', 'App', 'App', 'PrivacyInfo.xcprivacy'),
+    );
+    // The App target's Resources phase copies it into the `.app`.
+    const project = read('apps', 'mobile', 'ios', 'App', 'App.xcodeproj', 'project.pbxproj');
+    const resources = /\/\* Resources \*\/ = \{\s*isa = PBXResourcesBuildPhase;[\s\S]*?\};/.exec(
+      project,
+    )?.[0];
+    expect(resources).toContain('PrivacyInfo.xcprivacy in Resources');
   });
 });
 

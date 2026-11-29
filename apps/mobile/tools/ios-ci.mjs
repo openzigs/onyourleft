@@ -23,8 +23,10 @@
  *       value `RELEASE.md` records (#1777), and the icon and launch screen it
  *       names; its compiled `Assets.car`, read through `assetutil`:
  *       every icon size for iPhone and iPad, the launch mark, and the launch
- *       background in each appearance (#1759); and the `capacitor.config.json`
- *       Capacitor reads at start, for the WebView's background
+ *       background in each appearance (#1759); the `capacitor.config.json`
+ *       Capacitor reads at start, for the WebView's background; and its privacy
+ *       manifest (#1775): present, the committed one, and one in every
+ *       embedded framework
  *   node apps/mobile/tools/ios-ci.mjs boot
  *       starts the simulator's boot early in the job, so it overlaps the build
  *   node apps/mobile/tools/ios-ci.mjs launch <App.app>
@@ -42,7 +44,15 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -319,6 +329,66 @@ export function encryptionProblems(info, releaseText) {
   return [
     `ITSAppUsesNonExemptEncryption is ${shown}, but ${RELEASE_DOC} records ${recorded ? 'YES' : 'NO'}`,
   ];
+}
+
+/**
+ * The privacy manifest Xcode copies into the app (#1775). What it must say is
+ * `src/ios/privacy-manifest.ts`'s, and `privacy-manifest.test.ts` holds it there.
+ */
+export const SOURCE_PRIVACY_MANIFEST = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'ios',
+  'App',
+  'App',
+  'PrivacyInfo.xcprivacy',
+);
+
+/** @param {unknown} value @returns {string} JSON with every object's keys sorted */
+const canonical = (value) =>
+  JSON.stringify(value, (_, inner) =>
+    inner !== null && typeof inner === 'object' && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : inner,
+  );
+
+/**
+ * Every way the BUILT app's privacy manifests fall short (#1775). A manifest
+ * left out of the App target's resources is a manifest that was never
+ * uploaded, and Apple reads an SDK's use from the SDK's own manifest, so each
+ * embedded framework needs one too.
+ *
+ * @param {unknown} built the built app's PrivacyInfo.xcprivacy as JSON, or `null` when it has none
+ * @param {unknown} source the committed one, as JSON
+ * @param {readonly { name: string, hasManifest: boolean }[]} frameworks the app's `Frameworks/*.framework`
+ * @returns {string[]}
+ */
+export function privacyManifestProblems(built, source, frameworks) {
+  const problems = [];
+  if (built === null) {
+    problems.push(
+      'the built app has no PrivacyInfo.xcprivacy: the manifest is not in the App target’s resources',
+    );
+  } else {
+    if (canonical(built) !== canonical(source)) {
+      problems.push(
+        'the built PrivacyInfo.xcprivacy is not the one committed at apps/mobile/ios/App/App',
+      );
+    }
+    const tracking =
+      built !== null && typeof built === 'object' && 'NSPrivacyTracking' in built
+        ? built.NSPrivacyTracking
+        : undefined;
+    if (tracking !== false) {
+      problems.push(
+        `the built manifest's NSPrivacyTracking is ${JSON.stringify(tracking)}, not false`,
+      );
+    }
+  }
+  for (const { name, hasManifest } of frameworks) {
+    if (!hasManifest) problems.push(`Frameworks/${name} has no PrivacyInfo.xcprivacy`);
+  }
+  return problems;
 }
 
 /**
@@ -719,7 +789,7 @@ function checkBuiltApp(app) {
   const config = JSON.parse(readFileSync(join(app, 'capacitor.config.json'), 'utf8'));
   console.log(`capacitor.config.json ios = ${JSON.stringify(config?.ios)}`);
   const release = readFileSync(join(ROOT, RELEASE_DOC), 'utf8');
-  return verdict(
+  const plistVerdict = verdict(
     [
       ...builtAppProblems(info),
       ...encryptionProblems(info, release),
@@ -728,6 +798,31 @@ function checkBuiltApp(app) {
     ],
     app,
   );
+
+  /** @param {string} path */
+  const plistJson = (path) => JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', path]));
+  const builtManifest = join(app, 'PrivacyInfo.xcprivacy');
+  const frameworksDir = join(app, 'Frameworks');
+  const frameworks = existsSync(frameworksDir)
+    ? readdirSync(frameworksDir)
+        .filter((name) => name.endsWith('.framework'))
+        .map((name) => ({
+          name,
+          hasManifest: existsSync(join(frameworksDir, name, 'PrivacyInfo.xcprivacy')),
+        }))
+    : [];
+  for (const { name, hasManifest } of frameworks) {
+    console.log(`Frameworks/${name}: ${hasManifest ? 'has' : 'has NO'} PrivacyInfo.xcprivacy`);
+  }
+  const manifestVerdict = verdict(
+    privacyManifestProblems(
+      existsSync(builtManifest) ? plistJson(builtManifest) : null,
+      plistJson(SOURCE_PRIVACY_MANIFEST),
+      frameworks,
+    ),
+    `${app}/PrivacyInfo.xcprivacy`,
+  );
+  return Math.max(plistVerdict, manifestVerdict);
 }
 
 /** @param {string} app */
