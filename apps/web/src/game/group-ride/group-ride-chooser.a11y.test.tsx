@@ -13,7 +13,9 @@
  * - **not offered**, with a workout holding the trainer at a set power or the
  *   draft switched off: the switch is disabled and **its accessible
  *   description is the reason**, so a rider who reaches it hears why;
- * - on a loop, offered as on any other route (#3369).
+ * - on a loop, offered as on any other route (#3369);
+ * - and in each, the speed box described by what its number is (#3447): the
+ *   whole route's average, or each lap's on a loop.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -34,7 +36,11 @@ import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import { SOLO_DRAFT_STORAGE_KEY } from '../solo-draft-preference';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 
-import { GROUP_RIDE_STORAGE_KEY, GROUP_RIDE_UNAVAILABLE_TEXT } from './choice';
+import {
+  GROUP_RIDE_AVERAGE_TEXT,
+  GROUP_RIDE_STORAGE_KEY,
+  GROUP_RIDE_UNAVAILABLE_TEXT,
+} from './choice';
 
 const ROUTE: RidableRoute = {
   id: 'a',
@@ -161,6 +167,8 @@ describe('the group ride on the picker — #3303', () => {
     expect(reachable).toContain(speed);
     expect(reachable).toContain(size);
     expect(speed?.getAttribute('aria-invalid')).toBeNull();
+    // #3447: what the number is travels with the box it is typed in.
+    expect(description(speed)).toBe(GROUP_RIDE_AVERAGE_TEXT.route);
     expectClean();
   });
 
@@ -176,7 +184,8 @@ describe('the group ride on the picker — #3303', () => {
     );
     expect(alert).toBeDefined();
     expect(speed?.getAttribute('aria-invalid')).toBe('true');
-    expect(description(speed)).toBe(alert?.textContent);
+    // #3447: the average's sentence, then the refusal.
+    expect(description(speed)).toBe(`${GROUP_RIDE_AVERAGE_TEXT.route} ${alert?.textContent ?? ''}`);
     expect(description(rideButton(mounted.container))).toContain(alert?.textContent ?? '(none)');
     expectClean();
   });
@@ -220,6 +229,9 @@ describe('the group ride on the picker — #3303', () => {
     const speed = labelled<HTMLInputElement>(mounted.container, 'Group average speed, km/h');
     expect(speed?.value).toBe('30');
     expect(speed?.getAttribute('aria-invalid')).toBeNull();
+    // #3447: a loop's average is each lap's, and the box says so.
+    expect(description(speed)).toBe(GROUP_RIDE_AVERAGE_TEXT.loop);
+    expect(mounted.container.textContent).not.toContain(GROUP_RIDE_AVERAGE_TEXT.route);
     expect(keyboardReachableElements(document)).toContain(control);
     expectClean();
   });
