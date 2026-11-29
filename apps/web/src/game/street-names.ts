@@ -194,9 +194,10 @@ export const ROUTE_STREET_NAME_MAX_LINES = 3;
 export const ROUTE_STREET_NAME_LANE_MARGIN_METRES = 0.2;
 
 /**
- * The road-marking abbreviation of a street name's last word, by the word in
+ * The road-marking abbreviation of a street name's type, by the word in
  * capitals — #3344: a long name is abbreviated before it is stacked, as
- * "MAIN ST" is painted, never shrunk.
+ * "MAIN ST" is painted, never shrunk. Wherever the type is in the name, not
+ * only last ({@link roadMarkingText}).
  */
 export const ROUTE_STREET_NAME_ABBREVIATIONS: Readonly<Record<string, string>> = Object.freeze({
   STREET: 'ST',
@@ -212,6 +213,42 @@ export const ROUTE_STREET_NAME_ABBREVIATIONS: Readonly<Record<string, string>> =
   TERRACE: 'TER',
   CIRCLE: 'CIR',
 });
+
+/**
+ * The road-marking abbreviation of a compass direction in a street name, by
+ * the word in capitals — PR #3346's tablet check: a city's names end in their
+ * quadrant ("… Street Northwest"), and spelled out it needs a line of its own.
+ */
+export const ROUTE_STREET_NAME_DIRECTIONS: Readonly<Record<string, string>> = Object.freeze({
+  NORTH: 'N',
+  SOUTH: 'S',
+  EAST: 'E',
+  WEST: 'W',
+  NORTHEAST: 'NE',
+  NORTHWEST: 'NW',
+  SOUTHEAST: 'SE',
+  SOUTHWEST: 'SW',
+});
+
+/** A direction as {@link ROUTE_STREET_NAME_DIRECTIONS} spells it, in capitals, or `undefined` for any other word. */
+function directionOf(word: string): string | undefined {
+  const short = ROUTE_STREET_NAME_DIRECTIONS[word];
+  if (short !== undefined) return short;
+  return Object.values(ROUTE_STREET_NAME_DIRECTIONS).includes(word) ? word : undefined;
+}
+
+/** A run of directions, abbreviated, a north or south then an east or west run together: "NORTH WEST" is "NW". */
+function directionsOf(words: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const word of words) {
+    const short = directionOf(word) as string;
+    const before = out[out.length - 1];
+    if ((before === 'N' || before === 'S') && (short === 'E' || short === 'W')) {
+      out[out.length - 1] = before + short;
+    } else out.push(short);
+  }
+  return out;
+}
 
 /**
  * The near and far side of the room a route ride's name has, metres right of
@@ -236,15 +273,38 @@ export const ROUTE_STREET_NAME_LINE_WIDTH_METRES = LANE_OUTER_METRES - LANE_INNE
 const LANE_TARGET_METRES = (LANE_INNER_METRES + (LANE_OFFSETS_METRES[2] as number)) / 2;
 
 /**
- * A route ride's name as a road marking spells it — #3344: in capitals, its
- * last word abbreviated by {@link ROUTE_STREET_NAME_ABBREVIATIONS} ("Testa
- * Street" is "TESTA ST"), spaces run together.
+ * A route ride's name as a road marking spells it — #3344: in capitals,
+ * spaces run together, and abbreviated:
+ *
+ * - every street type by {@link ROUTE_STREET_NAME_ABBREVIATIONS} but the
+ *   name's own first word ("Testa Street" is "TESTA ST", "16th Street
+ *   Northwest" "16TH ST NW", but "Lane Testa Road" "LANE TESTA RD");
+ * - PR #3346's tablet check: the directions it starts or ends with, by
+ *   {@link ROUTE_STREET_NAME_DIRECTIONS} ("North Testa Avenue" is "N TESTA
+ *   AVE", "… Road North West" "… RD NW"). A direction in the middle is part
+ *   of the name, and so are the directions of a name with nothing else but a
+ *   street type ("North Street" is "NORTH ST").
  */
 export function roadMarkingText(name: string): string {
   const words = name.toUpperCase().trim().split(/\s+/u);
-  const last = words.length - 1;
-  words[last] = ROUTE_STREET_NAME_ABBREVIATIONS[words[last] as string] ?? (words[last] as string);
-  return words.join(' ');
+  let first = 0;
+  while (first < words.length && directionOf(words[first] as string) !== undefined) first += 1;
+  let end = words.length;
+  while (end > first && directionOf(words[end - 1] as string) !== undefined) end -= 1;
+  const core = words.slice(first, end);
+  const named =
+    core.length > 1 ||
+    (core.length === 1 && ROUTE_STREET_NAME_ABBREVIATIONS[core[0] as string] === undefined);
+  const own = named ? core : words;
+  const spelled = own.map((word, index) =>
+    index === 0 ? word : (ROUTE_STREET_NAME_ABBREVIATIONS[word] ?? word),
+  );
+  if (!named) return spelled.join(' ');
+  return [
+    ...directionsOf(words.slice(0, first)),
+    ...spelled,
+    ...directionsOf(words.slice(end)),
+  ].join(' ');
 }
 
 /** How a route ride's name is laid across its lane — #3344. @see routeNameLayout */

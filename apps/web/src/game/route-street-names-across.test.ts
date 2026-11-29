@@ -42,6 +42,7 @@ import {
   ROUTE_STREET_NAME_ABBREVIATIONS,
   ROUTE_STREET_NAME_CAP_SHARE,
   ROUTE_STREET_NAME_CELL_LENGTH_METRES,
+  ROUTE_STREET_NAME_DIRECTIONS,
   ROUTE_STREET_NAME_GLYPH_LENGTH_METRES,
   ROUTE_STREET_NAME_GLYPH_MIN_WIDTH_METRES,
   ROUTE_STREET_NAME_GLYPH_WIDTH_METRES,
@@ -268,7 +269,7 @@ describe('a route ride’s street name reads across the lane, as a road marking 
     ).toStrictEqual([]);
   });
 
-  it('abbreviates a name’s last word as road markings do, by a small table', () => {
+  it('abbreviates a name’s street type as road markings do, by a small table', () => {
     expect(ROUTE_STREET_NAME_ABBREVIATIONS).toStrictEqual({
       STREET: 'ST',
       ROAD: 'RD',
@@ -287,13 +288,58 @@ describe('a route ride’s street name reads across the lane, as a road marking 
       const suffix = word.charAt(0) + word.slice(1).toLowerCase();
       expect(roadMarkingText(`Testa ${suffix}`)).toBe(`TESTA ${short}`);
     }
-    // Only the last word: a suffix word earlier in the name is spelled out.
+    // Not the name's own first word: a type word that starts the name is part of it.
     expect(roadMarkingText('Lane Testa Road')).toBe('LANE TESTA RD');
     // A word not in the table is kept, in capitals.
     expect(roadMarkingText('Testa Way')).toBe('TESTA WAY');
     // And the abbreviation is what is laid out: "TEST AVE" on two full-size lines.
     expect(layoutOf(ABBREVIATED).lines).toStrictEqual(['TEST', 'AVE']);
     expect(layoutOf(ABBREVIATED).width).toBe(ROUTE_STREET_NAME_GLYPH_WIDTH_METRES);
+  });
+
+  it('abbreviates a type that is not last, and the directions a name starts or ends with — PR #3346’s tablet check', () => {
+    expect(ROUTE_STREET_NAME_DIRECTIONS).toStrictEqual({
+      NORTH: 'N',
+      SOUTH: 'S',
+      EAST: 'E',
+      WEST: 'W',
+      NORTHEAST: 'NE',
+      NORTHWEST: 'NW',
+      SOUTHEAST: 'SE',
+      SOUTHWEST: 'SW',
+    });
+    for (const [word, short] of Object.entries(ROUTE_STREET_NAME_DIRECTIONS)) {
+      const direction = word.charAt(0) + word.slice(1).toLowerCase();
+      expect(roadMarkingText(`Testa Street ${direction}`)).toBe(`TESTA ST ${short}`);
+      expect(roadMarkingText(`${direction} Testa Street`)).toBe(`${short} TESTA ST`);
+      // Already abbreviated, it is kept.
+      expect(roadMarkingText(`Testa Street ${short}`)).toBe(`TESTA ST ${short}`);
+    }
+    // A street type wherever it is but first, not only last.
+    expect(roadMarkingText('Old Testa Road Spur')).toBe('OLD TESTA RD SPUR');
+    expect(roadMarkingText('Testa Lane Road')).toBe('TESTA LN RD');
+    // A quadrant spelled as two words is run together.
+    expect(roadMarkingText('Testa Road North West')).toBe('TESTA RD NW');
+    // A direction in the middle is part of the name; so is one beside nothing but a type.
+    expect(roadMarkingText('Testa North Road')).toBe('TESTA NORTH RD');
+    expect(roadMarkingText('North Street')).toBe('NORTH ST');
+    expect(roadMarkingText('North Lane Avenue')).toBe('N LANE AVE');
+
+    // An invented "<Word> Street Northwest": spelled out, it fits no three lines and had no label.
+    expect(layoutOf('Testa Street Northwest').lines).toStrictEqual(['TESTA', 'ST NW']);
+    // "<Letter> Street NW": the type abbreviated though it is not last.
+    expect(layoutOf('X Street NW').lines).toStrictEqual(['X ST', 'NW']);
+    expect(layoutOf('X Street NW').width).toBe(ROUTE_STREET_NAME_GLYPH_WIDTH_METRES);
+    // A leading "North <Word> Avenue".
+    expect(layoutOf('North Tesk Avenue').lines).toStrictEqual(['N', 'TESK', 'AVE']);
+    expect(layoutOf('North Tesk Avenue').width).toBe(ROUTE_STREET_NAME_GLYPH_WIDTH_METRES);
+    // A long word is still broken across lines, within three lines and the 0.45 m floor.
+    const long = layoutOf('Hollencrest Drive Northwest');
+    expect(long.lines).toStrictEqual(['HOLLEN', 'CREST', 'DR NW']);
+    expect(long.width).toBeGreaterThanOrEqual(ROUTE_STREET_NAME_GLYPH_MIN_WIDTH_METRES);
+    // And each is placed on its street, as the scene draws it.
+    const names = ['Testa Street Northwest', 'X Street NW', 'North Tesk Avenue'];
+    expect(labelsOf(names).map((label) => label.text)).toStrictEqual(expect.arrayContaining(names));
   });
 
   it('stacks a long name onto up to three lines along the road, the first nearest the rider, each read left to right', () => {
@@ -520,7 +566,8 @@ describe('a route ride on a city grid names the streets it joins — PR #3346’
     [0, -1, 160],
   ];
 
-  it('paints a name just after each street it joins, at least 1.5 a kilometre', () => {
+  /** Every street of {@link LEGS} named in turn from `names`: each is named, its first label within 60 m of the join, 1.5 a kilometre. */
+  function namesEveryStreet(names: readonly string[]): void {
     const latitude = 40;
     const perLatitude = 111_320;
     const perLongitude = perLatitude * Math.cos((latitude * Math.PI) / 180);
@@ -554,15 +601,39 @@ describe('a route ride on a city grid names the streets it joins — PR #3346’
       const line: number[] = [];
       for (let route = from; route < to; route += 20) line.push(...at(route));
       line.push(...at(to));
-      return { line: Float32Array.from(line), name: GRID_NAMES[index] as string };
+      return { line: Float32Array.from(line), name: names[index] as string };
     });
     const labels = routeStreetNameLabels(streets, grid, origin);
     // Every street joined is named, its first label within 60 m of the join.
     for (const [index, [from]] of joins.entries()) {
-      const first = labels.find((label) => label.text === GRID_NAMES[index]);
-      expect(first, GRID_NAMES[index]).toBeDefined();
+      const first = labels.find((label) => label.text === names[index]);
+      expect(first, names[index]).toBeDefined();
       expect((first?.along ?? Number.NaN) - from).toBeLessThan(60);
     }
     expect(labels.length / (road.total / 1_000)).toBeGreaterThanOrEqual(1.5);
+  }
+
+  it('paints a name just after each street it joins, at least 1.5 a kilometre', () => {
+    namesEveryStreet(GRID_NAMES);
+  });
+
+  it('names the streets of a city whose names carry their quadrant, at least 1.5 a kilometre — PR #3346’s second tablet check', () => {
+    // The same grid, its streets' invented names led or followed by a direction, as a city's quadrants are.
+    namesEveryStreet([
+      'Testa Street Northwest',
+      'X Street NW',
+      '71st Street Northwest',
+      'Quorrin Avenue Northwest',
+      'North Brelmont Avenue',
+      'Y Street Southeast',
+      'Vask Lane NE',
+      'Hollencrest Drive Southwest',
+      'South Ternwick Street',
+      '68th Street NW',
+      'Pellidor Avenue Northeast',
+      'East Gantry Road',
+      'Faxon Way West',
+      'Dellmore Avenue Northwest',
+    ]);
   });
 });

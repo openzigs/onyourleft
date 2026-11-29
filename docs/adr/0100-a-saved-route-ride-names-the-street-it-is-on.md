@@ -192,3 +192,14 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   more than six letters, which no line of the lane holds at 0.45 m a letter, is broken across lines
   into the fewest pieces as near alike in length as they can be ("HOLLEN", "CREST"), and only
   where the name's whole words fit no way; a name that still does not fit is skipped.
+- **2026-11-28** — **PR #3346's second tablet check: a name ending in a direction had no
+  label.** Only a name's last word was abbreviated, so in a city whose street names end in their
+  quadrant ("… Street Northwest") neither the direction nor the street type was, the name needed
+  four lines or more, and whole routes painted no name. A route ride's name now has every street
+  type abbreviated wherever it is in the name, except the name's own first word ("Lane …" stays
+  a name), and the compass directions it starts or ends with abbreviated to N, S, E, W, NE, NW,
+  SE or SW, a north or south and an east or west written apart run together (`street-names.ts`
+  §`roadMarkingText`). A direction in the middle of a name is part of it, and so are the
+  directions of a name that holds nothing else but a street type ("North Street" is `NORTH ST`).
+  Across the lane, the 5 m capitals, the three lines, the 0.45 m floor, breaking a long word and
+  skipping rather than shrinking all stand.
