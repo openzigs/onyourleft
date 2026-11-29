@@ -451,8 +451,10 @@ apps/                 AGPL-3.0-or-later, without exception
                         ride's DEBRIEF (`GroupRideDebriefSection.tsx`,
                         `group-ride-debrief.ts`): counts and durations from
                         `RideFacts.groupRide` on the group's own clock, to
-                        its `ridden`, never the recording's; nothing for a
-                        ride in no group ride
+                        its `ridden`, never the recording's, and since
+                        #3383 the corrections counted, quiet marks
+                        included, with no such line for a fact kept before
+                        them; nothing for a ride in no group ride
     src/instance/       the client half of signing in to an instance (#772) and
                         of linking this device to an athlete (#773): the local
                         athlete first, then the device key, then challenge →

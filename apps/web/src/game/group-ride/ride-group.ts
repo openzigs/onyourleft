@@ -81,9 +81,12 @@
  * version, where the group's clock begins on the recording's
  * ({@link groupRideTimed}), and a log with an entry each time the line's
  * phase or the rider's role changed, each with the group's speed then
- * (`@onyourleft/store` §`GroupRideFact`), and what the rider told the
- * group. Numbers and words from closed lists: no place, no coordinate, no
- * text.
+ * (`@onyourleft/store` §`GroupRideFact`), what the rider told the
+ * group, and **every correction the cue selector returned** (#3383): each
+ * said as a cue, and each kept as a quiet mark in place of a third in a row
+ * (ADR 0101 D-5.6), with its time on the group's clock, for the debrief to
+ * count (D-5.8). Numbers and words from closed lists: no place, no
+ * coordinate, no text.
  *
  * ## What the rider can tell the group (#3307, ADR 0101 D-3.7)
  *
@@ -136,6 +139,7 @@ import {
 import { groupRidePhysics } from '@onyourleft/physics';
 import {
   GROUP_RIDE_LOG_MOST,
+  type GroupRideCorrection,
   type GroupRideFact,
   type GroupRideLogEntry,
   type GroupRidePress,
@@ -294,6 +298,8 @@ export interface GroupRideSession {
   readonly pullOffAsked: boolean;
   /** Every press taken and every sit-in choice so far, oldest first. @see GroupRideFact.presses */
   readonly presses: readonly GroupRidePress[];
+  /** Every correction said and every quiet mark so far, oldest first. @see GroupRideFact.corrections */
+  readonly corrections: readonly GroupRideCorrection[];
 }
 
 /** What {@link startGroupRideSession} reads. */
@@ -449,6 +455,7 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     pullOffPressed: false,
     pullOffAsked: false,
     presses: [],
+    corrections: [],
   };
 }
 
@@ -573,7 +580,7 @@ export function stepGroupRideSession(
   const to = step.rider;
   let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue } = session;
   let { riderSteer, steeredBefore, pullOffAsked } = session;
-  let log = session.log;
+  let { log, corrections } = session;
   const powerWatts = cueWatts(step.powerWatts);
   const thresholdWatts = cueWatts(step.thresholdWatts);
   for (let tick = 0; tick < ticks; tick += 1) {
@@ -608,6 +615,20 @@ export function stepGroupRideSession(
     });
     cues = chosen.state;
     cue = groupRideCueSelected(cue, chosen.cue, ridden.line.atMs / 1_000);
+    // #3383: each correction said, and each kept as a quiet mark instead.
+    const corrected =
+      chosen.cue?.family === 'correction'
+        ? { kind: chosen.cue.kind, quiet: false }
+        : chosen.mark === null
+          ? undefined
+          : { kind: chosen.mark, quiet: true };
+    if (corrected !== undefined) {
+      if (corrections.length < GROUP_RIDE_LOG_MOST) {
+        corrections = [...corrections, { at: ridden.line.atMs / 1_000, ...corrected }];
+      } else {
+        logCut = true;
+      }
+    }
     const phaseNow = ridden.rotation.state.phase;
     const roleNow = ridden.rotation.roles[GROUP_RIDE_RIDER_ID] ?? role;
     if (phaseNow !== phase || roleNow !== role) {
@@ -656,6 +677,7 @@ export function stepGroupRideSession(
     steeredBefore,
     log,
     logCut,
+    corrections,
     pullOffPressed: false,
     pullOffAsked,
   };
@@ -765,5 +787,7 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
     log: session.log,
     ...(session.logCut ? { logCut: true as const } : {}),
     ...(session.presses.length === 0 ? {} : { presses: session.presses }),
+    // #3383: kept empty too, so the debrief can tell none from not known.
+    corrections: session.corrections,
   };
 }
