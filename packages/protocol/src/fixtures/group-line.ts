@@ -71,6 +71,11 @@ function pace(step: unknown): string {
   return JSON.stringify({ type: 'line-pace', sequence: 3, atMs: 1_727_600_000_000, step });
 }
 
+/** `text`, a message, with one key more. */
+function withKey(text: string, key: string, value: unknown): string {
+  return JSON.stringify({ [key]: value, ...(JSON.parse(text) as Record<string, unknown>) });
+}
+
 /** The unaltered messages each refusal below alters. */
 export const VALID = {
   frame: frame(LINE),
@@ -331,7 +336,7 @@ export const REFUSALS: readonly RefusalFixture[] = [
   {
     name: 'a pace input naming its sender',
     side: 'room-receives',
-    text: pace('up').replace('{', '{"riderId":12,'),
+    text: withKey(pace('up'), 'riderId', 12),
     reason: 'unknown-key',
     detail: 'line-pace carries "riderId", which is not part of this format',
     hidden: '12',
@@ -339,7 +344,7 @@ export const REFUSALS: readonly RefusalFixture[] = [
   {
     name: 'a pace input carrying a power target',
     side: 'room-receives',
-    text: pace('up').replace('{', '{"targetWatts":300,'),
+    text: withKey(pace('up'), 'targetWatts', 300),
     reason: 'unknown-key',
     detail: 'line-pace carries "targetWatts", which is not part of this format',
     hidden: '300',
@@ -347,7 +352,7 @@ export const REFUSALS: readonly RefusalFixture[] = [
   {
     name: 'an order input claiming the leadership',
     side: 'room-receives',
-    text: VALID.order.replace('{', '{"leader":12,'),
+    text: withKey(VALID.order, 'leader', 12),
     reason: 'outcome-from-client',
     detail: 'line-order carries "leader", an outcome the room decides',
     hidden: '12',
