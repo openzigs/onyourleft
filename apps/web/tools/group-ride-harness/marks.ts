@@ -131,7 +131,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   },
   'no-pass-through': {
     screen: on(3498, 'hilly', 'rolling'),
-    'presses-holds': on(3498, 'hilly'),
     'effort-150': on(3498, 'flat'),
   },
   'gets-the-front': {
