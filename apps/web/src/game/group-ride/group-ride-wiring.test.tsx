@@ -50,7 +50,14 @@ import type { SoloDraftState } from '../solo-draft';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 import { REALISTIC_WORLD_STORAGE_KEY } from '../world-preference';
 
-import { GROUP_RIDE_STORAGE_KEY, GROUP_RIDE_UNAVAILABLE_TEXT } from './choice';
+import { GROUP_RIDE_WALKTHROUGH_TEXT } from '../hud/group-ride-hud';
+
+import {
+  GROUP_RIDE_STORAGE_KEY,
+  GROUP_RIDE_UNAVAILABLE_TEXT,
+  GROUP_WALKTHROUGH_FALLBACK_SPEED,
+  GROUP_WALKTHROUGH_OFFER_TEXT,
+} from './choice';
 import type { GroupRideSession } from './ride-group';
 
 /** What the wrapped seams saw, for one case. Reset before each. */
@@ -63,7 +70,20 @@ const seen = vi.hoisted(() => ({
   session: undefined as GroupRideSession | undefined,
   /** Every frame the renderer was handed, in order (#3371): its camera and its riders. */
   drawn: [] as Pick<SceneFrame, 'camera' | 'markers'>[],
+  /** #3425: end the first-ride walkthrough at its next step, as a whole rotation ridden would. */
+  completeWalkthrough: false,
 }));
+
+vi.mock('./walkthrough', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./walkthrough')>();
+  return {
+    ...actual,
+    stepWalkthrough: (...args: Parameters<typeof actual.stepWalkthrough>) =>
+      seen.completeWalkthrough
+        ? { step: 'done' as const, ended: 'completed' as const }
+        : actual.stepWalkthrough(...args),
+  };
+});
 
 vi.mock('./ride-group', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./ride-group')>();
@@ -193,6 +213,7 @@ beforeEach(() => {
   seen.frames.length = 0;
   seen.session = undefined;
   seen.drawn.length = 0;
+  seen.completeWalkthrough = false;
   pending = [];
   nowMs = 1_000_000;
   facts = [];
@@ -1099,5 +1120,89 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     expect(hudButton('End ride')).toBeDefined();
     expect(hudButton(PULL_OFF_BUTTON_LABEL)).toBeUndefined();
     expect(hudButton(SIT_IN_BUTTON_LABEL)).toBeUndefined();
+  });
+});
+
+describe('the first-ride walkthrough, offered on Your ride and kept as seen — #3425', () => {
+  const button = (text: string): HTMLButtonElement | undefined =>
+    queryAll<HTMLButtonElement>(root(), 'button').find((each) => each.textContent === text);
+  const showMe = (): HTMLButtonElement | undefined => button(GROUP_WALKTHROUGH_OFFER_TEXT.show);
+  const skip = (): HTMLButtonElement | undefined => button(GROUP_WALKTHROUGH_OFFER_TEXT.skip);
+  /** What the device kept of the setup, as it was written. */
+  const kept = (): { readonly walkthroughSeen?: unknown; readonly on?: unknown } =>
+    JSON.parse(localStorage.getItem(GROUP_RIDE_STORAGE_KEY) ?? '{}') as {
+      walkthroughSeen?: unknown;
+    };
+  /** Leave the screen and open it again, as a reload does: the device's setup read afresh. */
+  async function reload(): Promise<void> {
+    mounted?.unmount();
+    mounted = undefined;
+    await open({ port: ridePort() });
+  }
+
+  it('is offered with Skip the first time the group is switched on, and not before', async () => {
+    await open({ port: ridePort() });
+    expect(showMe()).toBeUndefined();
+    await clickThrough(groupSwitch());
+    expect(showMe()).toBeDefined();
+    expect(skip()).toBeDefined();
+    expect(root().textContent).toContain(GROUP_WALKTHROUGH_OFFER_TEXT.prompt);
+  });
+
+  it('Skip keeps it seen: a reload offers it only from the setup’s own entry', async () => {
+    await open({ group: true, port: ridePort() });
+    await clickThrough(skip());
+    expect(skip()).toBeUndefined();
+    expect(showMe()).toBeDefined();
+    expect(kept().walkthroughSeen).toBe(true);
+    // A speed changed after keeps the answer: the setup is written whole.
+    await typeInto(speedBox() as HTMLInputElement, '28');
+    await settle();
+    expect(kept().walkthroughSeen).toBe(true);
+    await reload();
+    expect(groupSwitch()?.checked).toBe(true);
+    expect(skip()).toBeUndefined();
+    expect(root().textContent).not.toContain(GROUP_WALKTHROUGH_OFFER_TEXT.prompt);
+    expect(showMe()).toBeDefined();
+  });
+
+  it('is never forced: Ride rides the group chosen, with no walkthrough, and leaves it offered', async () => {
+    await ride({ group: true, port: ridePort() }, 8);
+    expect(seen.session?.choice).toStrictEqual({ targetSpeed: 30 / 3.6, bots: 5 });
+    expect(seen.session?.walkthrough).toBeUndefined();
+    expect(facts.at(-1)).not.toHaveProperty('walkthrough');
+    expect(kept().walkthroughSeen).toBe(false);
+  });
+
+  it('Show me rides it: three bots at its speed, its first step on the cue line, kept as one with the ride', async () => {
+    await open({ group: true, port: ridePort() });
+    await clickThrough(showMe());
+    await frames(8);
+    expect(seen.session?.choice).toStrictEqual({
+      targetSpeed: GROUP_WALKTHROUGH_FALLBACK_SPEED,
+      bots: 3,
+      walkthrough: true,
+    });
+    expect(seen.session?.botIds).toHaveLength(3);
+    expect(root().textContent).toContain(GROUP_RIDE_WALKTHROUGH_TEXT['hold-wheel']);
+    expect(facts.at(-1)?.walkthrough).toBe(true);
+    // Started is not seen: only Skip and the end are.
+    expect(kept().walkthroughSeen).toBe(false);
+  });
+
+  it('ridden to its end keeps it seen: a reload offers it only from the setup’s own entry', async () => {
+    await open({ group: true, port: ridePort() });
+    await clickThrough(showMe());
+    await frames(2);
+    expect(kept().walkthroughSeen).toBe(false);
+    seen.completeWalkthrough = true;
+    await frames(4);
+    expect(seen.session?.walkthrough?.ended).toBe('completed');
+    expect(root().textContent).toContain(GROUP_RIDE_WALKTHROUGH_TEXT.done);
+    expect(kept().walkthroughSeen).toBe(true);
+    seen.completeWalkthrough = false;
+    await reload();
+    expect(skip()).toBeUndefined();
+    expect(showMe()).toBeDefined();
   });
 });

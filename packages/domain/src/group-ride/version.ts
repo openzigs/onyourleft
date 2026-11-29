@@ -14,5 +14,9 @@
  * - **2** (#3307): the rider's pull-off press and sit-in choice are inputs to
  *   the rotation, and the kept ride lists them (`GroupRideFact.presses`), so
  *   a replay hands the line the presses it was ridden with.
+ * - **3** (#3425): a line may be set up with a rider's pull of its own
+ *   (`RotationSetup.riderPullMs`), and the first-ride walkthrough is: three
+ *   bots and a 15 s pull, kept as `GroupRideFact.walkthrough`. A line set up
+ *   without one rides exactly as under 2.
  */
-export const GROUP_RIDE_CODE_VERSION = 2;
+export const GROUP_RIDE_CODE_VERSION = 3;

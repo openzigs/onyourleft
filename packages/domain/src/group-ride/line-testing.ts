@@ -56,6 +56,8 @@ export interface LineScript {
   readonly energy?: (id: string, atMs: number) => BotEnergy;
   /** Steps per window: above 1, the steps between windows read views that move on. */
   readonly ticksPerWindow?: number;
+  /** The rider's pull's target, ms (#3425): `RotationSetup.riderPullMs`; absent, none is named. */
+  readonly riderPullMs?: number;
 }
 
 /** One decision window of a scripted ride. */
@@ -85,7 +87,12 @@ export function rideLine(script: LineScript): {
   const riderId = script.line.find((member) => member.kind === 'rider')?.id ?? null;
   const speedAt = script.groupSpeed ?? (() => SCRIPT_GROUP_SPEED_MPS);
   const ticks = script.ticksPerWindow ?? 1;
-  let state = startRotation({ line: script.line, seed: script.seed, atMs: 0 });
+  let state = startRotation({
+    line: script.line,
+    seed: script.seed,
+    atMs: 0,
+    ...(script.riderPullMs === undefined ? {} : { riderPullMs: script.riderPullMs }),
+  });
   const distance = new Map<string, number>();
   const speed = new Map<string, number>();
   script.line.forEach((member, at) => {

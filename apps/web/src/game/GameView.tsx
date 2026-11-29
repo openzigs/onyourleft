@@ -390,6 +390,7 @@ import {
   GROUP_RIDE_UNAVAILABLE_TEXT,
   groupRideAsked,
   groupRideUnavailable,
+  groupWalkthroughChoice,
   groupSpeedText,
   groupSpeedTyped,
   readGroupRideKept,
@@ -401,6 +402,7 @@ import {
   groupRideDrawing,
   groupRideFact,
   groupRideFinished,
+  groupRideLineOf,
   groupRideTimed,
   groupRideStrip,
   pressGroupPullOff,
@@ -423,7 +425,7 @@ import { lapRaceInView } from './lap-race/in-view';
 import {
   groupRideCueEvent,
   groupRideCueShowing,
-  type GroupRideCueShown,
+  type GroupRideLineShown,
 } from './hud/group-ride-hud';
 import { groupCueNotice } from './hud/GroupRideCue';
 import { lapRaceStandings, riderEntry, type LapRaceHud } from './hud/lap-race-hud';
@@ -1737,6 +1739,8 @@ function GameScreen({
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
+      // #3425: whether the first-ride walkthrough was skipped or ridden to its end here.
+      walkthroughSeen: kept.walkthroughSeen,
     };
   });
   const groupSetupRef = useRef(groupSetup);
@@ -1745,7 +1749,12 @@ function GameScreen({
   unitsOfGroupRef.current = units;
   /** Change the setup and keep it on the device: a speed that does not read keeps the last that did. */
   const changeGroup = useCallback(
-    (change: { readonly on?: boolean; readonly speed?: string; readonly bots?: number }) => {
+    (change: {
+      readonly on?: boolean;
+      readonly speed?: string;
+      readonly bots?: number;
+      readonly walkthroughSeen?: true;
+    }) => {
       const before = groupSetupRef.current;
       const speed = change.speed ?? before.speed;
       const next = {
@@ -1753,8 +1762,14 @@ function GameScreen({
         speed,
         bots: change.bots ?? before.bots,
         targetSpeed: groupSpeedTyped(speed, unitsOfGroupRef.current) ?? before.targetSpeed,
+        walkthroughSeen: change.walkthroughSeen ?? before.walkthroughSeen,
       };
-      if (next.on === before.on && next.speed === before.speed && next.bots === before.bots) {
+      if (
+        next.on === before.on &&
+        next.speed === before.speed &&
+        next.bots === before.bots &&
+        next.walkthroughSeen === before.walkthroughSeen
+      ) {
         return;
       }
       groupSetupRef.current = next;
@@ -1831,6 +1846,16 @@ function GameScreen({
     },
     [changeGroup],
   );
+  /**
+   * #3425: the first-ride walkthrough skipped, or ridden to its end, kept on
+   * this device so it is not offered again unprompted. The ride's frame loop
+   * reads it through the ref, as it reads the setup.
+   */
+  const seeGroupWalkthrough = useCallback(() => {
+    changeGroup({ walkthroughSeen: true });
+  }, [changeGroup]);
+  const seeGroupWalkthroughRef = useRef(seeGroupWalkthrough);
+  seeGroupWalkthroughRef.current = seeGroupWalkthrough;
   const [intensity, setIntensity] = useState(
     String(captureScene?.pacer?.wattsPerKilogram ?? DEFAULT_PACER_INTENSITY),
   );
@@ -2597,7 +2622,7 @@ function GameScreen({
    */
   const [groupCue, setGroupCue] = useState<string | undefined>();
   const groupCueRef = useRef<string | undefined>(undefined);
-  const groupCueOfferedRef = useRef<GroupRideCueShown | undefined>(undefined);
+  const groupCueOfferedRef = useRef<GroupRideLineShown | undefined>(undefined);
   /**
    * The lap race this ride runs IN A ROOM, while it runs one — #1911: from
    * the room's first frame of a room whose welcome says it is a lap race, to
@@ -3084,6 +3109,15 @@ function GameScreen({
   const groupAsked = useMemo(
     () => groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse),
     [groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse],
+  );
+  // #3425: the first-ride walkthrough on the same route, solved here once per
+  // route, as the group is. No speed is suggested to it yet: #3423 brings one.
+  const groupWalkthrough = useMemo(
+    () =>
+      groupSetup.on && groupCourse !== undefined
+        ? groupWalkthroughChoice(groupCourse, undefined)
+        : undefined,
+    [groupSetup.on, groupCourse],
   );
   useEffect(() => {
     corridorStateRef.current = undefined;
@@ -4859,16 +4893,18 @@ function GameScreen({
       // shown time and to the announcer once, on the frame it was selected
       // (`announce.ts` rank 5d′): behind a higher sentence it is dropped, not
       // queued, and stays on the line. The pull's countdown is never offered.
+      // #3425: the line is the first-ride walkthrough's while it is the newer.
       const groupCued = groupRideRef.current;
+      const groupLine = groupCued === undefined ? undefined : groupRideLineOf(groupCued);
       const groupCueNow =
         groupCued === undefined
           ? undefined
-          : groupRideCueShowing(groupCued.cue, groupCued.state.atMs / 1_000);
+          : groupRideCueShowing(groupLine, groupCued.state.atMs / 1_000);
       if (groupCueNow !== groupCueRef.current) {
         groupCueRef.current = groupCueNow;
         setGroupCue(groupCueNow);
       }
-      const groupCueOffer = groupRideCueEvent(groupCued?.cue, groupCueOfferedRef.current);
+      const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
       groupCueOfferedRef.current = groupCueOffer.offered;
       if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
       // #2546: no power on its cadence while the rider is held on a race's
@@ -5130,6 +5166,10 @@ function GameScreen({
         // route with one, as the plan does. *Keep riding* rides on alone.
         const finished = groupRideFinished(timed);
         groupRideRef.current = finished ? undefined : timed;
+        // #3425: the first-ride walkthrough ridden to its end is seen on this device.
+        if (grouped.walkthrough?.ended === undefined && timed.walkthrough?.ended === 'completed') {
+          seeGroupWalkthroughRef.current();
+        }
         // D-3.2: the rider's draft from the line, ridden from the next step
         // on as a race's is: a multiplier on the rider's drag in the
         // simulation and nothing else. After the grade above was sampled, so
@@ -6088,6 +6128,15 @@ function GameScreen({
               groupUnavailable === undefined
                 ? undefined
                 : GROUP_RIDE_UNAVAILABLE_TEXT[groupUnavailable],
+            // #3425: the first-ride walkthrough, offered unprompted until seen.
+            walkthrough:
+              groupWalkthrough === undefined
+                ? undefined
+                : {
+                    choice: groupWalkthrough,
+                    seen: groupSetup.walkthroughSeen,
+                    onSkip: seeGroupWalkthrough,
+                  },
           }}
           // #1907: a lap race, offered on a loop; the assisted setting read
           // here, as the week is, so one changed in Settings is seen at once.

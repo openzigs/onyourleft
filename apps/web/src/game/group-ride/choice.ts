@@ -27,6 +27,19 @@
  * preference here. The chooser's first render reads it, so the switch, the
  * speed and the size are as the rider left them after a reload.
  *
+ * ## The first-ride walkthrough (#3425)
+ *
+ * {@link groupWalkthroughChoice}: one slow rotation with each step explained
+ * before it happens (`walkthrough.ts`), on the route chosen, with a line of
+ * {@link GROUP_WALKTHROUGH_BOTS} bots and a rider's pull of
+ * {@link GROUP_WALKTHROUGH_RIDER_PULL_MS}, at
+ * {@link GROUP_WALKTHROUGH_SPEED_SHARE} of a suggested speed or
+ * {@link GROUP_WALKTHROUGH_FALLBACK_SPEED} with none, **held inside the
+ * speeds the plan can make on that route**. Offered the first time the group
+ * ride is switched on on a device, with *Skip*, and from the setup at any time
+ * after; never forced. {@link GroupRideKept.walkthroughSeen} keeps whether it
+ * was skipped or completed.
+ *
  * ## What it is not offered beside
  *
  * {@link groupRideUnavailable}: a workout holding the trainer at a set power
@@ -78,12 +91,20 @@ export interface GroupRideChoice {
   readonly targetSpeed: number;
   /** How many bots ride in the line beside the rider. */
   readonly bots: number;
+  /** `true` for the first-ride walkthrough (#3425). @see groupWalkthroughChoice */
+  readonly walkthrough?: true;
 }
 
 /** What the device remembers of the setup. */
 export interface GroupRideKept extends GroupRideChoice {
   /** Whether the switch was on. */
   readonly on: boolean;
+  /**
+   * Whether the first-ride walkthrough was skipped or ridden to its end on
+   * this device (#3425): then it is no longer offered unprompted, and the
+   * setup's own entry still offers it.
+   */
+  readonly walkthroughSeen: boolean;
 }
 
 /** The setup on a device that has kept none. */
@@ -91,6 +112,7 @@ export const DEFAULT_GROUP_RIDE: GroupRideKept = {
   on: false,
   targetSpeed: GROUP_RIDE_DEFAULT_SPEED,
   bots: GROUP_RIDE_DEFAULT_BOTS,
+  walkthroughSeen: false,
 };
 
 /** Whether `bots` is a size a group may have. */
@@ -117,13 +139,15 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
     return DEFAULT_GROUP_RIDE;
   }
   if (typeof raw !== 'object' || raw === null) return DEFAULT_GROUP_RIDE;
-  const { on, targetSpeed, bots } = raw as {
+  const { on, targetSpeed, bots, walkthroughSeen } = raw as {
     on?: unknown;
     targetSpeed?: unknown;
     bots?: unknown;
+    walkthroughSeen?: unknown;
   };
   return {
     on: on === true,
+    walkthroughSeen: walkthroughSeen === true,
     targetSpeed:
       typeof targetSpeed === 'number' && Number.isFinite(targetSpeed) && targetSpeed > 0
         ? targetSpeed
@@ -144,7 +168,12 @@ export function writeGroupRideKept(
   try {
     storage.setItem(
       GROUP_RIDE_STORAGE_KEY,
-      JSON.stringify({ on: kept.on, targetSpeed: kept.targetSpeed, bots: kept.bots }),
+      JSON.stringify({
+        on: kept.on,
+        targetSpeed: kept.targetSpeed,
+        bots: kept.bots,
+        walkthroughSeen: kept.walkthroughSeen,
+      }),
     );
     return true;
   } catch {
@@ -214,6 +243,79 @@ export function groupRidePlan(
     targetSpeed: metresPerSecond(choice.targetSpeed),
     frontSpeed: groupRidePhysics().frontSpeed,
   });
+}
+
+/** The walkthrough's line: **three bots**, the fewest a group holds (#3425, owner question 2). */
+export const GROUP_WALKTHROUGH_BOTS = GROUP_RIDE_LEAST_BOTS;
+
+/** The walkthrough rides at this share of a suggested speed: **85 %** (#3425, owner question 2). */
+export const GROUP_WALKTHROUGH_SPEED_SHARE = 0.85;
+
+/** The walkthrough's speed with no suggestion, metres a second: **22 km/h** (#3425, owner question 2). */
+export const GROUP_WALKTHROUGH_FALLBACK_SPEED: number = speedFrom(22, 'metric');
+
+/** The rider's pull in the walkthrough, ms: **15 s**, half the ordinary pull (#3425, owner question 2). */
+export const GROUP_WALKTHROUGH_RIDER_PULL_MS = 15_000;
+
+/**
+ * How far inside the plan's reachable range a walkthrough speed outside it is
+ * brought: **1 %** of the most or the least it can average, so the plan solved
+ * for it is not refused at the very edge by its own rounding.
+ */
+export const GROUP_WALKTHROUGH_REACH_MARGIN = 0.01;
+
+/** The walkthrough's words on the setup (#3425). ⚠️ Drafts for the owner's approval (ADR 0101 Q16). */
+export const GROUP_WALKTHROUGH_OFFER_TEXT = {
+  prompt:
+    'New to riding in a line? Ride one slow turn of it, each step explained before it happens.',
+  show: 'Show me how it works (one slow rotation)',
+  skip: 'Skip',
+} as const;
+
+/**
+ * The first-ride walkthrough on `course`, or `undefined` where the plan can
+ * make no speed there at all — #3425. Its speed is
+ * {@link GROUP_WALKTHROUGH_SPEED_SHARE} of `suggested`, the speed suggested
+ * from the rider's own rides (#3423), or {@link GROUP_WALKTHROUGH_FALLBACK_SPEED}
+ * with none; and a speed the plan refuses on this route is brought inside what
+ * it can make, by {@link GROUP_WALKTHROUGH_REACH_MARGIN}. Solved by the same
+ * {@link groupRidePlan} the ride is ridden by, so the two cannot differ.
+ *
+ * @param suggested - metres a second, or `undefined` with no suggestion.
+ */
+export function groupWalkthroughChoice(
+  course: RouteProfile,
+  suggested: number | undefined,
+): GroupRideChoice | undefined {
+  const wanted =
+    suggested !== undefined && Number.isFinite(suggested) && suggested > 0
+      ? GROUP_WALKTHROUGH_SPEED_SHARE * suggested
+      : GROUP_WALKTHROUGH_FALLBACK_SPEED;
+  /** The walkthrough at `targetSpeed`, or what the plan says is wrong with it. */
+  const tried = (targetSpeed: number): GroupRideChoice | GroupPlanRefusal | undefined => {
+    const choice: GroupRideChoice = {
+      targetSpeed,
+      bots: GROUP_WALKTHROUGH_BOTS,
+      walkthrough: true,
+    };
+    try {
+      const plan = groupRidePlan(choice, course);
+      return 'error' in plan ? plan : choice;
+    } catch (error) {
+      if (error instanceof GroupRideError) return undefined;
+      throw error;
+    }
+  };
+  const first = tried(wanted);
+  if (first === undefined || !('error' in first)) return first;
+  const within = first.error.reachableAverageMetresPerSecond;
+  if (within === undefined) return undefined;
+  const second = tried(
+    first.error.code === 'target-too-slow'
+      ? within * (1 + GROUP_WALKTHROUGH_REACH_MARGIN)
+      : within * (1 - GROUP_WALKTHROUGH_REACH_MARGIN),
+  );
+  return second === undefined || 'error' in second ? undefined : second;
 }
 
 /** What the rider asked for, or what is wrong with it. At most one is defined. */

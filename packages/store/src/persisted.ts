@@ -229,6 +229,8 @@ export interface PersistedRideFacts {
     logCut?: true;
     /** #3307. */
     presses?: unknown[];
+    /** #3425. */
+    walkthrough?: true;
   };
   /** @see RideFacts.pacerModel — #2712. Re-read whole on the way in and out: @see pacerModelOf */
   pacerModel?: {
@@ -755,6 +757,7 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       ...(group.presses === undefined
         ? {}
         : { presses: group.presses.map(({ at, press }) => ({ at, press })) }),
+      ...(group.walkthrough === true ? { walkthrough: true as const } : {}),
     };
   }
   // #2712: the AI pacer's log, through its reader on the way in too.
@@ -891,23 +894,28 @@ export function lapRacesOf(value: unknown): readonly LapRaceModelRecord[] | unde
  * word in it is one of `@onyourleft/domain`'s own. The rider's presses
  * (#3307) are read the same way, in time order and from their closed list,
  * and a fact whose presses do not read is dropped whole too: the line
- * replays from them.
+ * replays from them. So is one whose walkthrough mark (#3425) is not `true`.
  */
 export function groupRideOf(value: unknown): GroupRideFact | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { version, seed, startedAt, ridden, targetSpeed, bots, log, logCut, presses } = value as {
-    presses?: unknown;
-    ridden?: unknown;
-    version?: unknown;
-    seed?: unknown;
-    startedAt?: unknown;
-    targetSpeed?: unknown;
-    bots?: unknown;
-    log?: unknown;
-    logCut?: unknown;
-  };
+  const { version, seed, startedAt, ridden, targetSpeed, bots, log, logCut, presses, walkthrough } =
+    value as {
+      walkthrough?: unknown;
+      presses?: unknown;
+      ridden?: unknown;
+      version?: unknown;
+      seed?: unknown;
+      startedAt?: unknown;
+      targetSpeed?: unknown;
+      bots?: unknown;
+      log?: unknown;
+      logCut?: unknown;
+    };
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)
     return undefined;
+  // #3425: the walkthrough is ridden on a line of its own, so a mark that does
+  // not read is a ride that would not replay: dropped whole, as a bad press is.
+  if (walkthrough !== undefined && walkthrough !== true) return undefined;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0) return undefined;
   // Any sign: below nought for a recording begun part-way through the group ride.
   if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return undefined;
@@ -968,6 +976,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     log: read,
     ...(logCut === true ? { logCut: true as const } : {}),
     ...(pressed.length === 0 ? {} : { presses: pressed }),
+    ...(walkthrough === true ? { walkthrough: true as const } : {}),
   };
 }
 

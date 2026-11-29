@@ -34,7 +34,11 @@ import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import { SOLO_DRAFT_STORAGE_KEY } from '../solo-draft-preference';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 
-import { GROUP_RIDE_STORAGE_KEY, GROUP_RIDE_UNAVAILABLE_TEXT } from './choice';
+import {
+  GROUP_RIDE_STORAGE_KEY,
+  GROUP_RIDE_UNAVAILABLE_TEXT,
+  GROUP_WALKTHROUGH_OFFER_TEXT,
+} from './choice';
 
 const ROUTE: RidableRoute = {
   id: 'a',
@@ -221,6 +225,59 @@ describe('the group ride on the picker — #3303', () => {
     expect(speed?.value).toBe('30');
     expect(speed?.getAttribute('aria-invalid')).toBeNull();
     expect(keyboardReachableElements(document)).toContain(control);
+    expectClean();
+  });
+});
+
+describe('the first-ride walkthrough on the picker — #3425', () => {
+  const button = (root: ParentNode, words: string): HTMLButtonElement | undefined =>
+    queryAll<HTMLButtonElement>(root, 'button').find((each) => each.textContent === words);
+
+  it('unseen: a group named by its sentence, two named buttons reached by keyboard, and audits clean', async () => {
+    mounted = await picker();
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    const show = button(mounted.container, GROUP_WALKTHROUGH_OFFER_TEXT.show);
+    const skip = button(mounted.container, GROUP_WALKTHROUGH_OFFER_TEXT.skip);
+    expect(show).toBeDefined();
+    expect(skip).toBeDefined();
+    const group = show?.closest('[role="group"]');
+    expect(group).not.toBeNull();
+    expect(group?.contains(skip ?? null)).toBe(true);
+    const named = document.getElementById(group?.getAttribute('aria-labelledby') ?? '');
+    expect(named?.textContent).toBe(GROUP_WALKTHROUGH_OFFER_TEXT.prompt);
+    const reachable = keyboardReachableElements(document);
+    expect(reachable).toContain(show);
+    expect(reachable).toContain(skip);
+    expectClean();
+  });
+
+  it('skipped by keyboard: the setup’s own entry stays, reached by keyboard, and audits clean', async () => {
+    mounted = await picker();
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    await activateWithKeyboard(
+      button(mounted.container, GROUP_WALKTHROUGH_OFFER_TEXT.skip) as HTMLButtonElement,
+    );
+    await settle();
+    expect(button(mounted.container, GROUP_WALKTHROUGH_OFFER_TEXT.skip)).toBeUndefined();
+    const show = button(mounted.container, GROUP_WALKTHROUGH_OFFER_TEXT.show);
+    expect(show).toBeDefined();
+    expect(keyboardReachableElements(document)).toContain(show);
+    expectClean();
+  });
+
+  it('refused, its start is unavailable and described by the refusal, as Ride is, and audits clean', async () => {
+    mounted = await picker();
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    const speed = labelled<HTMLInputElement>(mounted.container, 'Group average speed, km/h');
+    await typeInto(speed as HTMLInputElement, '90');
+    await settle();
+    const show = button(mounted.container, GROUP_WALKTHROUGH_OFFER_TEXT.show);
+    expect(show?.getAttribute('aria-disabled')).toBe('true');
+    expect(description(show)).toBe(description(rideButton(mounted.container)));
+    expect(description(show)).toContain('The group cannot average 90 km/h on this route.');
     expectClean();
   });
 });
