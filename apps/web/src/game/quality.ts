@@ -564,6 +564,7 @@ export const OPTIONAL_SCENERY = [
   'decorations',
   'farPeople',
   'parkedCars',
+  'fieldLife',
 ] as const;
 
 /** One of {@link OPTIONAL_SCENERY}. */
@@ -576,7 +577,7 @@ export type SceneryShown = Readonly<Record<OptionalScenery, boolean>>;
  * The first rung of {@link REALISTIC_LADDER} that does NOT draw each optional
  * belt — #3282, cheapest loss first: the scenery cyclists and the litter at
  * rung 1, then the park dressing, the decorations, the far band of people and
- * the parked cars at rung 2.
+ * the parked cars at rung 2, and since #3286 the field life with them.
  *
  * ## ⚠️ Provenance — the issue's proposal, for the owner to approve by screenshot
  *
@@ -595,6 +596,8 @@ export const SCENERY_STOPS_AT: Readonly<Record<OptionalScenery, number>> = {
   decorations: 2,
   farPeople: 2,
   parkedCars: 2,
+  // #3286: the cows, sheep and bales, standing dressing as the parked cars are.
+  fieldLife: 2,
 };
 
 /** The optional belts rung `level` of {@link REALISTIC_LADDER} draws. @see SCENERY_STOPS_AT */
