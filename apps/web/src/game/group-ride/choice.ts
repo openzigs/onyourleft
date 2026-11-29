@@ -205,18 +205,21 @@ export function groupRideUnavailable(
  * The plan for `choice` on `course`, on the group's own physics: the one call
  * the chooser refuses by and the ride is ridden by, so the two cannot differ.
  * `fromOdometer`, a target changed mid-ride (#3424): the plan for the rest of
- * the ride from there (`@onyourleft/domain` §`GroupPlanInput.fromOdometer`).
+ * the ride from there (`@onyourleft/domain` §`GroupPlanInput.fromOdometer`),
+ * within `capacityWatts`, the base power the line's weakest bot holds.
  */
 export function groupRidePlan(
   choice: GroupRideChoice,
   course: RouteProfile,
   fromOdometer?: number,
+  capacityWatts?: number,
 ): GroupPlan | GroupPlanRefusal {
   return planGroupRide({
     course,
     targetSpeed: metresPerSecond(choice.targetSpeed),
     frontSpeed: groupRidePhysics().frontSpeed,
     ...(fromOdometer === undefined ? {} : { fromOdometer }),
+    ...(capacityWatts === undefined ? {} : { capacityWatts }),
   });
 }
 

@@ -129,6 +129,7 @@
 
 import {
   GROUP_PLAN_FACTOR_CEILING,
+  GROUP_PLAN_LEAST_BASE_WATTS,
   GROUP_RIDE_CODE_VERSION,
   nextUnit,
   raceRandom,
@@ -534,17 +535,33 @@ export function retargetGroupSession(
   targetSpeed: number,
 ): GroupRideSession {
   if (groupRideFinished(session)) return session;
-  const refused: GroupRideSession = {
+  const refusedWith = (limit: GroupTargetLimit): GroupRideSession => ({
     ...session,
-    targetLimit: press === 'faster' ? 'fastest' : 'slowest',
-  };
-  if (!(targetSpeed > 0)) return refused;
+    targetLimit: limit,
+  });
+  if (!(targetSpeed > 0)) return refusedWith(press === 'faster' ? 'fastest' : 'slowest');
+  // `groupLine` sized each bot to hold the front at the starting plan's base
+  // with a margin, so the most the front may ask is what the weakest holds.
+  const weakest = Math.min(
+    ...session.state.rotation.line.flatMap((member) =>
+      member.kind === 'bot' ? [member.capacity.cpWatts] : [],
+    ),
+  );
+  const capacity = Math.max(
+    GROUP_PLAN_LEAST_BASE_WATTS,
+    weakest / (GROUP_BOT_CP_MARGIN * GROUP_PLAN_FACTOR_CEILING),
+  );
   const plan = groupRidePlan(
     { ...session.choice, targetSpeed },
     session.road.course,
     session.rider.distanceM,
+    capacity,
   );
-  if ('error' in plan) return refused;
+  // Why the plan refused, not which button was pressed: the road left can rule
+  // out the current target itself, and a press either way meets that.
+  if ('error' in plan) {
+    return refusedWith(plan.error.code === 'target-too-slow' ? 'slowest' : 'fastest');
+  }
   return {
     ...session,
     ...pressKept(session, press, targetSpeed),

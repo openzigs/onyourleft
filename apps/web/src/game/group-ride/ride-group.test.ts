@@ -32,6 +32,7 @@ import { GameSimulation, SIMULATION_STEP_SECONDS } from '../simulation';
 
 import { groupRidePlan } from './choice';
 import {
+  GROUP_BOT_CP_MARGIN,
   GROUP_BOT_CP_WATTS,
   GROUP_BOT_STRENGTH_SPREAD,
   GROUP_PULL_OFF_LANE,
@@ -966,6 +967,92 @@ describe('the Slower and Faster presses — #3424', () => {
     }
     expect(slow.targetLimit).toBe('slowest');
     expect(slow.targetSpeed).toBeGreaterThan(0);
+  });
+
+  it('says why the plan refused, not which button was pressed: a target the road left rules out is "fastest" even on Slower', () => {
+    // 12 km flat, then 4 km at 8 %: from 12.5 km the most the group can average is under 27 km/h.
+    const hill = northRoute(16_000, (along) => (along < 12_000 ? 0 : (along - 12_000) * 0.08));
+    const begun = startGroupRideSession({
+      choice: { targetSpeed: 20 / 3.6, bots: 3 },
+      profile: hill,
+      riderDistance: 12_500,
+      riderSpeed: 7,
+      seed: 7,
+    });
+    if (begun === undefined) throw new Error('the group did not start');
+    const ruledOut: GroupRideSession = { ...begun, targetSpeed: 28 / 3.6 };
+    const slower = pressGroupTarget(ruledOut, 'slower', 'metric');
+    expect(slower.targetSpeed).toBe(ruledOut.targetSpeed);
+    expect(slower.targetLimit).toBe('fastest');
+    expect(pressGroupTarget(ruledOut, 'faster', 'metric').targetLimit).toBe('fastest');
+  });
+
+  it('plans within what the weakest bot of this line holds, not the plan’s default capacity (ADR 0101 D-3.4)', () => {
+    const begun = startGroupRideSession({
+      choice: { targetSpeed: 25 / 3.6, bots: 3 },
+      profile: FLAT,
+      riderDistance: 0,
+      riderSpeed: 0,
+      seed: 7,
+    });
+    if (begun === undefined) throw new Error('the group did not start');
+    const weakest = Math.min(
+      ...begun.state.rotation.line.flatMap((member) =>
+        member.kind === 'bot' ? [member.capacity.cpWatts] : [],
+      ),
+    );
+    let session = begun;
+    for (let press = 0; press < 200 && session.targetLimit === undefined; press += 1) {
+      session = pressGroupTarget(session, 'faster', 'metric');
+    }
+    expect(session.targetLimit).toBe('fastest');
+    // The base the front holds is never more than the weakest bot's sizing allows.
+    expect(
+      GROUP_BOT_CP_MARGIN * GROUP_PLAN_FACTOR_CEILING * (session.road.plan.basePower as number),
+    ).toBeLessThanOrEqual(weakest + 1e-6);
+  });
+
+  it('says why the plan refused, not which button was pressed: a target the road left rules out is "fastest" even on Slower', () => {
+    // 12 km flat, then 4 km at 8 %: from 12.5 km the most the group can average is under 27 km/h.
+    const hill = northRoute(16_000, (along) => (along < 12_000 ? 0 : (along - 12_000) * 0.08));
+    const begun = startGroupRideSession({
+      choice: { targetSpeed: 20 / 3.6, bots: 3 },
+      profile: hill,
+      riderDistance: 12_500,
+      riderSpeed: 7,
+      seed: 7,
+    });
+    if (begun === undefined) throw new Error('the group did not start');
+    const ruledOut: GroupRideSession = { ...begun, targetSpeed: 28 / 3.6 };
+    const slower = pressGroupTarget(ruledOut, 'slower', 'metric');
+    expect(slower.targetSpeed).toBe(ruledOut.targetSpeed);
+    expect(slower.targetLimit).toBe('fastest');
+    expect(pressGroupTarget(ruledOut, 'faster', 'metric').targetLimit).toBe('fastest');
+  });
+
+  it('plans within what the weakest bot of this line holds, not the plan’s default capacity (ADR 0101 D-3.4)', () => {
+    const begun = startGroupRideSession({
+      choice: { targetSpeed: 25 / 3.6, bots: 3 },
+      profile: FLAT,
+      riderDistance: 0,
+      riderSpeed: 0,
+      seed: 7,
+    });
+    if (begun === undefined) throw new Error('the group did not start');
+    const weakest = Math.min(
+      ...begun.state.rotation.line.flatMap((member) =>
+        member.kind === 'bot' ? [member.capacity.cpWatts] : [],
+      ),
+    );
+    let session = begun;
+    for (let press = 0; press < 200 && session.targetLimit === undefined; press += 1) {
+      session = pressGroupTarget(session, 'faster', 'metric');
+    }
+    expect(session.targetLimit).toBe('fastest');
+    // The base the front holds is never more than the weakest bot's sizing allows.
+    expect(
+      GROUP_BOT_CP_MARGIN * GROUP_PLAN_FACTOR_CEILING * (session.road.plan.basePower as number),
+    ).toBeLessThanOrEqual(weakest + 1e-6);
   });
 
   it('changes nothing past a finish, where the group ride is over', () => {
