@@ -319,6 +319,7 @@ const BELT_RUNGS: Readonly<Record<string, readonly string[] | { readonly core: s
   SideRoadBelt: { core: 'the cross streets, which are road' },
   FootwayBelt: { core: 'the mapped footways and zebras, which are road surface' },
   StreetNameBelt: { core: 'the street names an open-world rider steers by' },
+  RoadSignBelt: { core: 'the climb, descent and bend warnings, one call — #3279' },
   DeliveryBelt: { core: 'a Delivery round’s game pieces' },
   LapRaceBelt: { core: 'a lap race’s game pieces' },
   RealisticDrawing: { core: 'the realistic world’s container, not a belt' },

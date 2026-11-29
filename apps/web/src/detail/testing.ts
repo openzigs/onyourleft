@@ -303,13 +303,19 @@ export function installFakeIntersectionObserver(): FakeIntersectionObservers {
  * line, two pulls, one gap that the group waited for, and its answers worked
  * by hand. Draft: 20 + 40 + 60 + 30 + 60 + 60 + 60 = 330 s on a wheel; front
  * 120 + 60 = 180 s; with the group, all but the 20 s gapped and the 40 s off
- * the back, 540 s. Ridden at {@link GROUP_RIDE_WAITED_RIDE}'s 27 km/h.
+ * the back, 540 s. Ridden at 27 km/h: 4,500 m with the group in its 600 s
+ * (#3449), and {@link GROUP_RIDE_WAITED_RIDE}'s the same, as nothing was
+ * ridden alone.
+ * Corrections (#3383): told to close the gap twice in the line, then a quiet
+ * mark in place of a third, and once to hold the speed on the front: four,
+ * one of them a quiet mark.
  */
 export const GROUP_RIDE_WAITED: GroupRideFact = {
   version: 2,
   seed: 3_310,
   startedAt: 0,
   ridden: 600,
+  riddenDistance: 4_500,
   targetSpeed: kilometresPerHourToMetresPerSecond(kilometresPerHour(30)),
   bots: 5,
   log: [
@@ -326,6 +332,12 @@ export const GROUP_RIDE_WAITED: GroupRideFact = {
     { at: 420, phase: 'regrouping', role: 'last-wheel', groupSpeed: 6 },
     { at: 480, phase: 'steady', role: 'on-front', groupSpeed: 8.3 },
     { at: 540, phase: 'steady', role: 'sitting-in', groupSpeed: 8.3 },
+  ],
+  corrections: [
+    { at: 70, kind: 'close-gap', quiet: false },
+    { at: 90, kind: 'close-gap', quiet: false },
+    { at: 110, kind: 'close-gap', quiet: true },
+    { at: 160, kind: 'surging', quiet: false },
   ],
 };
 

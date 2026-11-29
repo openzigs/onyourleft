@@ -11,11 +11,14 @@
 
 import {
   BOT_TACTIC_WHEEL_GAP_METRES,
+  CUE_CORRECTION_KINDS,
+  CUE_SAME_CORRECTION_MOST,
   GROUP_PLAN_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   LINE_PHASES,
   RIDER_ROLES,
   watts,
+  type CueLevel,
   type RouteProfile,
 } from '@onyourleft/domain';
 import { GROUP_RIDE_LOG_MOST } from '@onyourleft/store';
@@ -47,6 +50,7 @@ import {
   stepGroupRideSession,
   type GroupRideSession,
 } from './ride-group';
+import { rideLine } from './line-testing';
 import { GROUP_RIDE_PULL_OFF_SIDE } from './rider-input';
 
 const FLAT = northRoute(20_000, () => 0);
@@ -54,10 +58,15 @@ const THIRTY = 30 / 3.6;
 const FRAME_MS = 250;
 
 function started(
-  options: { readonly bots?: number; readonly seed?: number; readonly profile?: RouteProfile } = {},
+  options: {
+    readonly bots?: number;
+    readonly seed?: number;
+    readonly profile?: RouteProfile;
+    readonly coaching?: { readonly level: CueLevel; readonly fade: boolean };
+  } = {},
 ): GroupRideSession {
   const session = startGroupRideSession({
-    choice: { targetSpeed: THIRTY, bots: options.bots ?? 5 },
+    choice: { targetSpeed: THIRTY, bots: options.bots ?? 5, ...options.coaching },
     profile: options.profile ?? FLAT,
     riderDistance: 0,
     riderSpeed: 0,
@@ -337,10 +346,17 @@ describe('what the ride keeps of its group', () => {
       startedAt: 0,
       // #3310: where the last entry ends, on the group's own clock.
       ridden: end.state.atMs / 1_000,
+      // #3449: the metres ridden with the group, on the simulation's odometer.
+      riddenDistance: end.rider.distanceM,
       targetSpeed: THIRTY,
       bots: 4,
       log: end.log,
+      // #3422: a choice that names no level is coached at learn, and kept so.
+      level: 'learn',
+      // #3383: none in a ride with no power reading, and kept as none.
+      corrections: [],
     });
+    expect(fact.riddenDistance).toBeGreaterThan(0);
     expect(fact.ridden).toBeGreaterThanOrEqual(fact.log.at(-1)?.at ?? Number.POSITIVE_INFINITY);
     // An entry for each change, in time order, in the rules' own words.
     expect(fact.log.length).toBeGreaterThan(1);
@@ -400,6 +416,44 @@ describe('the group ride ends at the finish — the review of PR #3364', () => {
     expect(ends).toBeGreaterThan(0);
     expect(frames[ends]?.rider.distanceM).toBeGreaterThanOrEqual(short.totalDistance);
     expect(frames[ends - 1]?.rider.distanceM).toBeLessThan(short.totalDistance);
+  });
+
+  it('keeps the metres from the press to the finish, not the road ridden on alone after — #3449', () => {
+    // Pressed 1 km along the road, with the finish 300 m on.
+    const road = northRoute(1_300, () => 0);
+    const session = startGroupRideSession({
+      choice: { targetSpeed: THIRTY, bots: 5 },
+      profile: road,
+      riderDistance: 1_000,
+      riderSpeed: 0,
+      seed: 7,
+    });
+    if (session === undefined) throw new Error('the group did not start');
+    // Ridden from the press as `GameView` rides it: the session ends at the finish.
+    const simulation = new GameSimulation({
+      profile: road,
+      conditions: rideConditionsFor(riderMassFor(undefined).mass, 'hoods'),
+      soloDraft: { raced: true },
+      startMetres: 1_000,
+    });
+    let grouped: GroupRideSession | undefined = groupRideTimed(session, 0);
+    let fact = groupRideFact(grouped);
+    for (let at = FRAME_MS; at <= 120_000 && grouped !== undefined; at += FRAME_MS) {
+      const { steps } = simulation.advanceTo(at, { power: watts(250), live: true, paired: true });
+      const timed = stepGroupRideSession(grouped, {
+        ticks: steps,
+        rider: { distanceM: simulation.state.ride.distance, speedMps: simulation.state.ride.speed },
+        riderStopped: false,
+      });
+      fact = groupRideFact(timed);
+      grouped = groupRideFinished(timed) ? undefined : timed;
+    }
+    expect(grouped).toBeUndefined();
+    if (fact === undefined) throw new Error('a timed group ride keeps a fact');
+    // The press to the finish; the finish frame's steps may run a little past it.
+    const toFinish = road.totalDistance - 1_000;
+    expect(fact.riddenDistance).toBeGreaterThanOrEqual(toFinish);
+    expect(fact.riddenDistance).toBeLessThan(toFinish + 10);
   });
 
   it('never on a loop, which has no finish', () => {
@@ -496,8 +550,12 @@ describe("the rider's cue and the role strip — #3305", () => {
    * front, then under it once *Pull off now* has been shown, so the line
    * comes round; easing while drifting back; and on the last wheel after.
    */
-  function holdTheWheel(seconds: number, power: number | null): readonly Held[] {
-    let session = started({ bots: 3 });
+  function holdTheWheel(
+    seconds: number,
+    power: number | null,
+    coaching?: { readonly level: CueLevel; readonly fade: boolean },
+  ): readonly Held[] {
+    let session = started({ bots: 3, ...(coaching === undefined ? {} : { coaching }) });
     const gap =
       (session.state.bots[last(session.botIds)]?.distanceM ?? 0) - session.rider.distanceM;
     const held: Held[] = [];
@@ -548,6 +606,10 @@ describe("the rider's cue and the role strip — #3305", () => {
   }
 
   const TURN = ['next-up', 'your-pull', 'pull-off', 'ease', 'last-wheel', 'back-in-line'];
+  /** Long enough for three turns, the fade and the next pull: each case rides one ride (#1688). */
+  const FADE_SECONDS = 480;
+  /** Long enough for three turns and a window past the third. */
+  const STEADY_SECONDS = 420;
 
   it('selects each event of the rider’s turn once, in order, turn after turn, on the group’s own clock', () => {
     const held = holdTheWheel(400, 180);
@@ -565,6 +627,44 @@ describe("the rider's cue and the role strip — #3305", () => {
     // *Your pull* is selected as the rider's role becomes on-front, and not before.
     const pull = firsts.find(({ session }) => session.cue?.kind === 'your-pull');
     expect(pull?.session.role).toBe('on-front');
+  });
+
+  it('fades learn to remind after three clean turns, says so once, and keeps the level and the instant (#3422)', () => {
+    const held = holdTheWheel(FADE_SECONDS, 180, { level: 'learn', fade: true });
+    const kinds = cuesOf(held);
+    // Three turns as before, then the fade, said once.
+    expect(kinds.slice(0, 19)).toStrictEqual([...TURN, ...TURN, ...TURN, 'coaching-fades']);
+    expect(kinds.filter((kind) => kind === 'coaching-fades')).toHaveLength(1);
+    // After it, remind's events only: no next-up, no ease, no back-in-line.
+    const after = kinds.slice(19);
+    expect(after).toContain('your-pull');
+    expect(after.filter((kind) => ['next-up', 'ease', 'back-in-line'].includes(kind))).toEqual([]);
+    const fade = newCues(held).find(({ session }) => session.cue?.kind === 'coaching-fades');
+    const end = last(held).session;
+    expect(end.cues.level).toBe('remind');
+    // What the ride keeps: the level chosen, and when it faded, on the group's clock.
+    const fact = groupRideFact(groupRideTimed(end, end.state.atMs / 1_000));
+    expect(fact?.level).toBe('learn');
+    expect(fact?.fadedAt).toBe(fade?.session.cue?.atSeconds);
+  });
+
+  it('with fading off, the same three clean turns never fade, and the ride keeps no instant (#3422)', () => {
+    const steady = holdTheWheel(STEADY_SECONDS, 180, { level: 'learn', fade: false });
+    const kinds = cuesOf(steady);
+    // Past the third turn's end, where the fade would have been said.
+    expect(kinds.filter((kind) => kind === 'back-in-line').length).toBeGreaterThanOrEqual(3);
+    expect(kinds).not.toContain('coaching-fades');
+    expect(last(steady).session.cues.level).toBe('learn');
+    const kept = groupRideFact(groupRideTimed(last(steady).session, 0));
+    expect(kept?.level).toBe('learn');
+    expect(kept).not.toHaveProperty('fadedAt');
+  });
+
+  it('rides the level chosen into the selector and keeps it: quiet selects no correction (#3422)', () => {
+    const held = holdTheWheel(400, 180, { level: 'quiet', fade: true });
+    expect(last(held).session.cues.level).toBe('quiet');
+    expect(new Set(cuesOf(held))).toStrictEqual(new Set(['your-pull', 'pull-off', 'last-wheel']));
+    expect(groupRideFact(groupRideTimed(last(held).session, 0))?.level).toBe('quiet');
   });
 
   it('selects nothing with no power reading, and for a power that is no reading', () => {
@@ -818,7 +918,9 @@ describe('what the ride keeps of the rider’s presses — #3307', () => {
     // It rides on with the ride, beside the log.
     const after = last(hold(pressed, 5));
     expect(factOf(after).presses).toStrictEqual([{ at, press: 'pull-off' }]);
-    expect(factOf(after).version).toBe(2);
+    // Kept under the rules that had presses: 2, and every version since (#3425's is 3).
+    expect(factOf(after).version).toBe(GROUP_RIDE_CODE_VERSION);
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(2);
   });
 
   it('keeps each sit-in choice with its ride time, in order, and no choice that changed nothing', () => {
@@ -842,6 +944,69 @@ describe('what the ride keeps of the rider’s presses — #3307', () => {
     session = setGroupSitIn(session, !session.sittingIn);
     expect(factOf(session).presses).toHaveLength(GROUP_RIDE_LOG_MOST);
     expect(factOf(session).logCut).toBe(true);
+  });
+});
+
+describe('what the ride keeps of the corrections — #3383, ADR 0101 D-5.6, D-5.8', () => {
+  // A rider who rides the line 3 m off the wheel: over the cue's 2 m, inside the wheel band.
+  const frames = rideLine({ seconds: 150, wheelGapMetres: 3, powerWatts: 180 });
+  const end = last(frames).session;
+
+  it('keeps each correction said and each quiet mark, in order, on the group’s clock', () => {
+    const kept = factOf(end).corrections ?? [];
+    // Said twice in a row, then kept quiet: the selector's own limit.
+    expect(kept.slice(0, CUE_SAME_CORRECTION_MOST + 1)).toStrictEqual([
+      { at: kept[0]?.at, kind: 'close-gap', quiet: false },
+      { at: kept[1]?.at, kind: 'close-gap', quiet: false },
+      { at: kept[2]?.at, kind: 'close-gap', quiet: true },
+    ]);
+    kept.forEach((each, index) => {
+      expect(CUE_CORRECTION_KINDS).toContain(each.kind);
+      expect(each.at).toBeGreaterThan(kept[index - 1]?.at ?? 0);
+      expect(each.at).toBeLessThanOrEqual(end.state.atMs / 1_000);
+    });
+    // Every quiet mark the selector counted, and every correction it had shown.
+    const quiet = kept.filter((each) => each.quiet).length;
+    expect(quiet).toBe(Object.values(end.cues.marks).reduce((sum, count) => sum + count, 0));
+    expect(quiet).toBeGreaterThan(0);
+    const shown = frames
+      .map(({ session }) => session.cue)
+      .filter((cue, index, all) => cue !== undefined && cue !== all[index - 1])
+      .filter((cue) => (CUE_CORRECTION_KINDS as readonly string[]).includes(cue?.kind ?? ''));
+    expect(kept.filter((each) => !each.quiet).map((each) => [each.at, each.kind])).toStrictEqual(
+      shown.map((cue) => [cue?.atSeconds, cue?.kind]),
+    );
+  });
+
+  it('keeps an empty list for a ride in which none was returned', () => {
+    // No power reading, so no cue and no mark at all (ADR 0101 D-6.11).
+    const quiet = last(rideLine({ seconds: 60, wheelGapMetres: 3 })).session;
+    expect(factOf(quiet).corrections).toStrictEqual([]);
+  });
+
+  it('stops at the most it holds, and says a correction was left out', () => {
+    const at = frames.find(({ session }) => session.corrections.length > 0);
+    if (at === undefined) throw new Error('no correction was returned');
+    const index = frames.indexOf(at);
+    const before = frames[index - 1]?.session;
+    if (before === undefined) throw new Error('a correction on the first frame');
+    const full: GroupRideSession = {
+      ...before,
+      corrections: Array.from({ length: GROUP_RIDE_LOG_MOST }, () => ({
+        at: 0,
+        kind: 'surging' as const,
+        quiet: false,
+      })),
+    };
+    const next = stepGroupRideSession(full, {
+      ticks: 1,
+      rider: at.session.rider,
+      riderStopped: false,
+      powerWatts: 180,
+    });
+    expect(next.corrections).toBe(full.corrections);
+    expect(factOf(next).logCut).toBe(true);
+    expect(factOf(before).logCut).toBeUndefined();
   });
 });
 
