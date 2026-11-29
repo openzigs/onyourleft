@@ -111,6 +111,8 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
       '?at=1475&route=out-and-back',
     );
     expect(() => parseConfig('?route=out-back')).toThrow(/route is one of village, out-and-back/);
+    // #3279: the road signs' road.
+    expect(parseConfig('?route=signs').route).toBe('signs');
     expect(() => parseConfig('?route=out-and-back&town=mixed')).toThrow(/route and town/);
   });
 
@@ -1071,6 +1073,27 @@ describe('where the page’s roads are ridden, for the route’s own season — 
       expect(() => parseConfig(`?place=${encodeURIComponent(bad)}`)).toThrow(
         /place is one of south, nordic/,
       );
+    }
+  });
+});
+
+describe('an ordinary ride’s light and weather on the page — #3281', () => {
+  it('draws clear daylight when the URL names no look', () => {
+    expect(parseConfig('').look).toBeUndefined();
+    expect(DEFAULT_CONFIG.look).toBeUndefined();
+  });
+
+  it('reads each look, and writes it back as the same configuration', () => {
+    for (const look of ['overcast', 'rain', 'dusk', 'rain-dusk'] as const) {
+      const config = parseConfig(`?look=${look}&route=village`);
+      expect(config.look).toBe(look);
+      expect(parseConfig(configQuery(config))).toEqual(config);
+    }
+  });
+
+  it('refuses a look it does not know', () => {
+    for (const bad of ['clear', 'Dusk', 'snow']) {
+      expect(() => parseConfig(`?look=${bad}`)).toThrow(/look is one of overcast/);
     }
   });
 });
