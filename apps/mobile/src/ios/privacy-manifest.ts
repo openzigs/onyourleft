@@ -174,19 +174,20 @@ const ENTITIES: Readonly<Record<string, string>> = {
 };
 
 function tokens(xml: string): Token[] {
-  const body = xml
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<\?[\s\S]*?\?>/g, '')
-    .replace(/<!DOCTYPE[^>]*>/g, '');
   const found: Token[] = [];
-  const pattern = /<(\/?)([A-Za-z]+)(?:\s[^>]*?)?(\/?)>|([^<]+)/y;
-  while (pattern.lastIndex < body.length) {
+  // A comment, the XML declaration and the DOCTYPE are read as tokens and
+  // dropped, not cut out of the text first: one pass, so nothing a removal
+  // joins together is left to be read as markup.
+  const pattern =
+    /(<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>)|<(\/?)([A-Za-z]+)(?:\s[^>]*?)?(\/?)>|([^<]+)/y;
+  while (pattern.lastIndex < xml.length) {
     const at = pattern.lastIndex;
-    const match = pattern.exec(body);
+    const match = pattern.exec(xml);
     if (match === null) {
       throw new Error(`plist: unreadable markup at offset ${String(at)}`);
     }
-    const [, closing, name, empty, text] = match;
+    const [, skipped, closing, name, empty, text] = match;
+    if (skipped !== undefined) continue;
     if (text !== undefined) {
       found.push({
         kind: 'text',

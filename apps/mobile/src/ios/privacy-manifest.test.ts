@@ -249,6 +249,10 @@ describe('the property list reader', () => {
         ),
       ),
     ).toEqual({ a: true, b: false, c: ['x & y', ''], d: -4, e: {}, f: [] });
+    // A comment between entries is passed over, as the one before <plist> is.
+    expect(parsePlist(plist('<dict><!-- <key>x</key> --><key>a</key><true/></dict>'))).toEqual({
+      a: true,
+    });
   });
 
   it('throws on what it cannot read, rather than passing over it', () => {
@@ -261,6 +265,7 @@ describe('the property list reader', () => {
       plist('<integer>four</integer>'),
       '<dict/>',
       plist('<dict><key>a</key>loose text</dict>'),
+      plist('<dict/><!-- a comment never closed'),
     ]) {
       expect(() => parsePlist(bad), bad).toThrow(/^plist: /);
     }
