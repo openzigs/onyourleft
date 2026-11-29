@@ -24,15 +24,19 @@ import { paletteColours } from '../../web/src/design/tokens.ts';
 import {
   CONTROL_SIZE,
   EXPECTED,
+  SOURCE_PRIVACY_MANIFEST,
   STILL_RUNNING_AFTER_S,
   XCODE_FLOOR,
   actoolProblems,
   builtAppProblems,
   builtAssetProblems,
   builtConfigProblems,
+  encryptionProblems,
   withoutIconSize,
   launchedPid,
   parseXcodeVersion,
+  privacyManifestProblems,
+  recordedNonExemptEncryption,
   runningPid,
   simulatorFor,
   xcodeProblems,
@@ -90,6 +94,7 @@ const BUILT = Object.freeze({
   NSBluetoothAlwaysUsageDescription:
     'On Your Left connects to your smart trainer and sensors over Bluetooth.',
   NSCameraUsageDescription: 'On Your Left opens the camera only when you turn it on.',
+  ITSAppUsesNonExemptEncryption: false,
   CFBundleSupportedPlatforms: ['iPhoneSimulator'],
   CFBundleIcons: {
     CFBundlePrimaryIcon: { CFBundleIconFiles: ['AppIcon60x60'], CFBundleIconName: 'AppIcon' },
@@ -180,6 +185,139 @@ describe('the built Info.plist', () => {
     ).toHaveLength(2);
     expect(builtAppProblems(null)).toEqual(['the built Info.plist is not a dictionary']);
     expect(builtAppProblems([])).toEqual(['the built Info.plist is not a dictionary']);
+  });
+});
+
+describe('the built privacy manifest — #1775', () => {
+  // As `plutil -convert json` reads it; the committed file's own reading is
+  // privacy-manifest.test.ts's.
+  const SOURCE = Object.freeze({
+    NSPrivacyTracking: false,
+    NSPrivacyTrackingDomains: [],
+    NSPrivacyAccessedAPITypes: [],
+    NSPrivacyCollectedDataTypes: [
+      {
+        NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypeFitness',
+        NSPrivacyCollectedDataTypeLinked: true,
+        NSPrivacyCollectedDataTypeTracking: false,
+        NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+      },
+    ],
+  });
+  const CAPACITOR = [
+    { name: 'Capacitor.framework', hasManifest: true },
+    { name: 'Cordova.framework', hasManifest: true },
+  ];
+
+  it('passes the committed manifest, in any key order, beside frameworks that carry theirs', () => {
+    const reordered = Object.fromEntries(Object.entries(SOURCE).reverse());
+    expect(privacyManifestProblems(reordered, SOURCE, CAPACITOR)).toEqual([]);
+  });
+
+  it('fails an app built without its manifest — one left out of the target', () => {
+    expect(privacyManifestProblems(null, SOURCE, CAPACITOR)).toEqual([
+      'the built app has no PrivacyInfo.xcprivacy: the manifest is not in the App target’s resources',
+    ]);
+  });
+
+  it('fails a built manifest that is not the committed one, and one that tracks', () => {
+    expect(
+      privacyManifestProblems({ ...SOURCE, NSPrivacyCollectedDataTypes: [] }, SOURCE, CAPACITOR),
+    ).toEqual([
+      'the built PrivacyInfo.xcprivacy is not the one committed at apps/mobile/ios/App/App',
+    ]);
+    expect(
+      privacyManifestProblems({ ...SOURCE, NSPrivacyTracking: true }, SOURCE, CAPACITOR),
+    ).toHaveLength(2);
+  });
+
+  it('fails an embedded framework with no manifest of its own', () => {
+    expect(
+      privacyManifestProblems(SOURCE, SOURCE, [
+        ...CAPACITOR,
+        { name: 'Plugin.framework', hasManifest: false },
+      ]),
+    ).toEqual(['Frameworks/Plugin.framework has no PrivacyInfo.xcprivacy']);
+  });
+
+  it('reads the manifest the App target copies', () => {
+    expect(SOURCE_PRIVACY_MANIFEST).toBe(
+      join(ROOT, 'apps', 'mobile', 'ios', 'App', 'App', 'PrivacyInfo.xcprivacy'),
+    );
+    // The App target's Resources phase copies it into the `.app`.
+    const project = read('apps', 'mobile', 'ios', 'App', 'App.xcodeproj', 'project.pbxproj');
+    const resources = /\/\* Resources \*\/ = \{\s*isa = PBXResourcesBuildPhase;[\s\S]*?\};/.exec(
+      project,
+    )?.[0];
+    expect(resources).toContain('PrivacyInfo.xcprivacy in Resources');
+  });
+});
+
+/** The release document as committed: the place the answer is recorded. */
+const RELEASE = read('apps', 'mobile', 'RELEASE.md');
+
+/** A release document whose only record is `answer`. */
+const recording = (/** @type {string} */ answer) =>
+  `## 12. iOS\n\nRecorded value: \`ITSAppUsesNonExemptEncryption\` = \`${answer}\`\n`;
+
+const NO_SINGLE_RECORD =
+  'apps/mobile/RELEASE.md records no single answer: the record is one line ' +
+  '"Recorded value: `ITSAppUsesNonExemptEncryption` = `YES`" or "… = `NO`"';
+
+describe('export compliance — the built value against the recorded answer (#1777)', () => {
+  it('reads exactly one recorded answer from RELEASE.md, and it is NO', () => {
+    expect(recordedNonExemptEncryption(RELEASE)).toBe(false);
+    expect(recordedNonExemptEncryption(recording('YES'))).toBe(true);
+    expect(recordedNonExemptEncryption(recording('NO'))).toBe(false);
+  });
+
+  it('passes the plist this tree builds against the document as committed', () => {
+    expect(encryptionProblems(BUILT, RELEASE)).toEqual([]);
+  });
+
+  it('fails a built value that disagrees with the record, either way round', () => {
+    expect(encryptionProblems(built({ ITSAppUsesNonExemptEncryption: true }), RELEASE)).toEqual([
+      'ITSAppUsesNonExemptEncryption is true, but apps/mobile/RELEASE.md records NO',
+    ]);
+    // The document decides, not this file: a YES record fails a NO build.
+    expect(encryptionProblems(BUILT, recording('YES'))).toEqual([
+      'ITSAppUsesNonExemptEncryption is false, but apps/mobile/RELEASE.md records YES',
+    ]);
+    expect(
+      encryptionProblems(built({ ITSAppUsesNonExemptEncryption: true }), recording('YES')),
+    ).toEqual([]);
+  });
+
+  it('fails a missing key, and one that is not a boolean', () => {
+    // Missing: App Store Connect asks the questionnaire again on every upload.
+    for (const value of [undefined, 'NO', 0, 'false']) {
+      const shown = value === undefined ? 'missing' : JSON.stringify(value);
+      expect(
+        encryptionProblems(built({ ITSAppUsesNonExemptEncryption: value }), RELEASE),
+        shown,
+      ).toEqual([
+        `ITSAppUsesNonExemptEncryption is ${shown}, but apps/mobile/RELEASE.md records NO`,
+      ]);
+    }
+  });
+
+  it('fails a document that records no answer, or more than one', () => {
+    const misspelt = 'Recorded value: `ITSAppUsesNonExemptEncryption` is NO\n';
+    const removed = RELEASE.replace(/^Recorded value: .*$/m, '');
+    expect(removed).not.toBe(RELEASE);
+    // A record quoted inside a sentence is not the record.
+    const quoted =
+      'Were it YES, the line would read Recorded value: `ITSAppUsesNonExemptEncryption` = `YES`\n';
+    const two = `${recording('NO')}\n${recording('YES')}`;
+    for (const document of [misspelt, removed, quoted, two, '']) {
+      expect(recordedNonExemptEncryption(document)).toBeNull();
+      expect(encryptionProblems(BUILT, document)).toEqual([NO_SINGLE_RECORD]);
+    }
+  });
+
+  it('refuses what is not a dictionary', () => {
+    expect(encryptionProblems(null, RELEASE)).toEqual(['the built Info.plist is not a dictionary']);
+    expect(encryptionProblems([], RELEASE)).toEqual(['the built Info.plist is not a dictionary']);
   });
 });
 

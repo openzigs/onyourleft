@@ -18,6 +18,8 @@
  * | `follows-12m` | the same, {@link FOLLOW_FAR_METRES} behind it |
  * | `wanders-15m` | the same, wandering out to {@link WANDER_METRES} behind it and back every {@link WANDER_CYCLE_SECONDS} s |
  * | `climb-stop` | as `absent`, but the stop is {@link CLIMB_STOP_FROM_SECONDS}–{@link CLIMB_STOP_TO_SECONDS}, on the rolling course's first climb (#3405) |
+ * | `sweep-wheel-6m` | as `steady`, but {@link SWEEP_WHEEL_NEAR_METRES} behind every wheel but the sweep's, whose wheel they take: #3466 |
+ * | `sweep-wheel-12m` | the same, {@link SWEEP_WHEEL_FAR_METRES} behind every other wheel |
  * | `screen` | steers by the screen: the wheel drawn ahead of them in their lane, the HUD's pull countdown for the press (#3502) |
  * | `effort-150` … `effort-250` | a steady effort whatever the group does, and never presses: {@link STEADY_EFFORTS} (#3502) |
  * | `presses-holds` | as `steady`, but after the press holds the group's speed and does not ease (#3502, #3500) |
@@ -37,7 +39,9 @@
  * the owner's note, and has no pass mark (`marks.ts`). The three followers
  * are #3444's: a rider who follows past the wheel band, where the remembered
  * pace once followed the line's own speed down to a standstill. `climb-stop`
- * is the eleventh, for #3405.
+ * is the eleventh, for #3405. The two sweep-wheel riders are #3466's:
+ * #3444's followers, but taking the sweep's wheel when it comes back, as
+ * #3444's review rider did.
  *
  * The last seven are #3502's, found by the owner's ride of 2026-11-29: the
  * rules' own wheel is not what a person on a trainer steers by. `screen`
@@ -78,6 +82,8 @@ export const SCRIPTED_RIDERS = [
   'follows-12m',
   'wanders-15m',
   'climb-stop',
+  'sweep-wheel-6m',
+  'sweep-wheel-12m',
   'screen',
   'effort-150',
   'effort-180',
@@ -160,6 +166,16 @@ export const WANDER_METRES = 15;
 
 /** How long one of the `wanders-15m` rider's wanders out and back takes, seconds: #3444's **2 minutes**. */
 export const WANDER_CYCLE_SECONDS = 120;
+
+/**
+ * How far behind every wheel but the sweep's the `sweep-wheel-6m` rider
+ * sits, metres: **6**, past the 5 m wheel band (`NO_DROP_GAPPED_METRES`), so
+ * the sweep comes back to them and they take its wheel (#3466).
+ */
+export const SWEEP_WHEEL_NEAR_METRES = 6;
+
+/** The same for the `sweep-wheel-12m` rider, metres: **12**, well inside the 30 m reach. */
+export const SWEEP_WHEEL_FAR_METRES = 12;
 
 /**
  * The steady efforts of #3502, watts: **150, 180, 200 and 250**. The owner
@@ -259,8 +275,13 @@ function onWheel(moment: RiderMoment, id: string, furtherM: number): number {
   const wheel = group.state.bots[id] as GroupBot;
   // The wheel's own surplus over holding its speed, at the rider's mass: so
   // the rider goes with a wheel that is speeding up, as a bot behind it does.
+  // ⚠️ Not the sweep's (#3466): it rides at the rider's own speed and adds the
+  // rider's own change of speed as its surplus (`step.ts`), so what it shows
+  // is the rider's own effort handed back. Read here, each of the two read
+  // the other's and the pair slowed itself to a crawl. A person on a trainer
+  // sees the sweep's gap and speed, which the correction below still reads.
   const surplus =
-    wheel.powerWatts === null
+    wheel.powerWatts === null || id === group.state.noDrop.sweep
       ? 0
       : ((wheel.powerWatts -
           physics.holdWatts(
@@ -347,12 +368,8 @@ export function driftAt(seconds: number): number {
  *
  * ⚠️ **The sweep is not the wheel they follow.** A rider who follows the
  * group at a distance follows the group: the sweep that drops back to them
- * (#3301) rides at their own speed a wheel gap ahead of them, and a scripted
- * rider on its wheel, as the `gap-opener` would be, rides with a wheel that
- * reads their own surplus as they read its, so the two slow each other with
- * nobody leading. That scores the script, not the rule: the review of
- * 2026-11-28 that found #3444 rode its followers that way, and the pair fell
- * back from the line on every course whatever the rule did.
+ * (#3301) rides at their own speed a wheel gap ahead of them. A rider who
+ * takes its wheel instead is `sweep-wheel-6m` and `sweep-wheel-12m` (#3466).
  */
 function follower(moment: RiderMoment, distanceM: number): Pedalled {
   const { group } = moment;
@@ -481,6 +498,18 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       return { ...riding, ...follower(moment, FOLLOW_FAR_METRES), press: pullIsUp(group) };
     case 'wanders-15m':
       return { ...riding, ...follower(moment, wanderAt(seconds)), press: pullIsUp(group) };
+    case 'sweep-wheel-6m':
+      return {
+        ...riding,
+        ...wheelHolder(moment, 0, SWEEP_WHEEL_NEAR_METRES - BOT_TACTIC_WHEEL_GAP_METRES),
+        press: pullIsUp(group),
+      };
+    case 'sweep-wheel-12m':
+      return {
+        ...riding,
+        ...wheelHolder(moment, 0, SWEEP_WHEEL_FAR_METRES - BOT_TACTIC_WHEEL_GAP_METRES),
+        press: pullIsUp(group),
+      };
     case 'screen':
       return screenSteerer(moment);
     case 'effort-150':
