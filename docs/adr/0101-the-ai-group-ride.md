@@ -697,3 +697,31 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Every figure is a feel parameter for the harness (#3309) and the owner's ride. The rule is
   the bots' alone and changes nothing of the rider's speed (D-4.5); nothing reaches a trainer
   (D-6.1). Built in `packages/domain/src/group-ride/no-drop.ts` and `step.ts`. (#3444)
+- **2026-11-28** — **Proposed, for the owner (#3422). D-5.7's Phase 2: three coaching levels and a
+  fade, and how *Quiet* keeps D-5.3 true.** Built as a selection over the closed cue lists and a
+  scale on the bands, with no new rule: `learn` (every event, corrections on: Phase 1's one level,
+  window for window), `remind` (only `pull-off`, `last-wheel`, `your-pull` and `regroup`, with the
+  gap, surge and latch bands 1.5 times wider) and `quiet` (`remind`'s events, no correction and no
+  mark). In `learn`, after three clean rotations the level becomes `remind` and a new event,
+  `coaching-fades`, is said once; a rotation is clean when it held the rider's own pull and no
+  correction was selected in it. The fade is never undone in the ride and never goes to `quiet`, and
+  a switch (*Fade the coaching*, on by default) turns it off. The ride keeps the level chosen and the
+  instant of any fade; a ride kept before reads as `learn` with no fade. Four questions are put to
+  the owner, each with the answer built:
+  1. **Quiet and D-5.3** (*"a sound is never the only carrier"*): *recommended*, Quiet draws no cue
+     line, and the role strip is the visible carrier: its place field is labelled with the rider's
+     role, or with a short word for the cue while the cue line would have shown it, changing on the
+     frame the cue is offered to the announcer (where #3306 requests its sound). Every cue is still
+     offered to the announcer. So D-5.3 holds as written.
+  2. **When Learn fades**: *recommended*, after 3 clean rotations, to Remind only, said once; on by
+     default, with a switch.
+  3. **The default level**: *recommended*, Learn on a device that has kept no group ride, then the
+     level last chosen.
+  4. **What Remind keeps**: *recommended*, `pull-off`, `last-wheel`, `your-pull` and `regroup`, with
+     bands 1.5 times wider; `past-front` has no band to widen and `shorter-pull` is a share of the
+     rider's threshold, so both are as in Learn.
+
+  Every new sentence and strip word is a draft for the owner's approval (Q16). Nothing here reaches a
+  trainer (D-6.1): `group-ride-cannot-reach-trainer.test.tsx` rides each level and records the same
+  writes. Built in `packages/domain/src/group-ride/cues.ts`, `apps/web/src/game/group-ride/choice.ts`
+  and `apps/web/src/game/hud/group-ride-hud.ts`. (#3422)

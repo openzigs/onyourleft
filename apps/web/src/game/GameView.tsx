@@ -468,6 +468,7 @@ import {
   pacerGap,
   type BeatsPerMinute,
   type BotPacerPlan,
+  type CueLevel,
   type GhostTrack,
   type Kilograms,
   type RouteProfile,
@@ -1772,6 +1773,9 @@ function GameScreen({
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
+      // #3422: the coaching last chosen; learn, fading, on a device that kept none.
+      level: kept.level,
+      fade: kept.fade,
     };
   });
   const groupSetupRef = useRef(groupSetup);
@@ -1780,7 +1784,13 @@ function GameScreen({
   unitsOfGroupRef.current = units;
   /** Change the setup and keep it on the device: a speed that does not read keeps the last that did. */
   const changeGroup = useCallback(
-    (change: { readonly on?: boolean; readonly speed?: string; readonly bots?: number }) => {
+    (change: {
+      readonly on?: boolean;
+      readonly speed?: string;
+      readonly bots?: number;
+      readonly level?: CueLevel;
+      readonly fade?: boolean;
+    }) => {
       const before = groupSetupRef.current;
       const speed = change.speed ?? before.speed;
       const next = {
@@ -1788,8 +1798,16 @@ function GameScreen({
         speed,
         bots: change.bots ?? before.bots,
         targetSpeed: groupSpeedTyped(speed, unitsOfGroupRef.current) ?? before.targetSpeed,
+        level: change.level ?? before.level,
+        fade: change.fade ?? before.fade,
       };
-      if (next.on === before.on && next.speed === before.speed && next.bots === before.bots) {
+      if (
+        next.on === before.on &&
+        next.speed === before.speed &&
+        next.bots === before.bots &&
+        next.level === before.level &&
+        next.fade === before.fade
+      ) {
         return;
       }
       groupSetupRef.current = next;
@@ -1863,6 +1881,19 @@ function GameScreen({
   const chooseGroupBots = useCallback(
     (bots: number) => {
       changeGroup({ bots });
+    },
+    [changeGroup],
+  );
+  // #3422: the coaching level, and whether learn fades.
+  const chooseGroupLevel = useCallback(
+    (level: CueLevel) => {
+      changeGroup({ level });
+    },
+    [changeGroup],
+  );
+  const chooseGroupFade = useCallback(
+    (fade: boolean) => {
+      changeGroup({ fade });
     },
     [changeGroup],
   );
@@ -3118,8 +3149,20 @@ function GameScreen({
   // there. The plan is solved here, once per choice, and never in a press.
   const groupCourse = corridorRoute?.profile;
   const groupAsked = useMemo(
-    () => groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse),
-    [groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse],
+    () =>
+      groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse, {
+        level: groupSetup.level,
+        fade: groupSetup.fade,
+      }),
+    [
+      groupSetup.on,
+      groupSetup.speed,
+      groupSetup.bots,
+      groupSetup.level,
+      groupSetup.fade,
+      units,
+      groupCourse,
+    ],
   );
   // #3423: a speed to suggest from the rider's own solo pace, held to what the
   // group can make on the route chosen. Shown, never put in the box by itself.
@@ -3521,6 +3564,8 @@ function GameScreen({
           ? undefined
           : createJunctionChoice(openRoad.route, () => simulation.state.elapsed);
       junctionSaidRef.current = NO_JUNCTION_ANNOUNCED;
+      // #3422: the last ride's offered cue is not this ride's; the strip reads it.
+      groupCueOfferedRef.current = undefined;
       // #2712, ADR 0072: the AI pacer, on a solo ride with a pacer whose
       // rider switched it on and consented — never in a room, a race or a
       // simulated ride. Every ask is logged with the recording under the ride.
@@ -4909,7 +4954,12 @@ function GameScreen({
       const groupCueNow =
         groupCued === undefined
           ? undefined
-          : groupRideCueShowing(groupCued.cue, groupCued.state.atMs / 1_000);
+          : groupRideCueShowing(
+              groupCued.cue,
+              groupCued.state.atMs / 1_000,
+              // #3422: Quiet draws no cue line; the strip carries it.
+              groupCued.cues.level,
+            );
       if (groupCueNow !== groupCueRef.current) {
         groupCueRef.current = groupCueNow;
         setGroupCue(groupCueNow);
@@ -6127,6 +6177,10 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            coaching: groupSetup.level,
+            onCoaching: chooseGroupLevel,
+            fade: groupSetup.fade,
+            onFade: chooseGroupFade,
             // #3447: a loop's average is each lap's, and the chooser says so.
             loop: groupCourse?.loop === true,
             speedUnit: speedUnit(units),
@@ -6594,7 +6648,12 @@ function GameScreen({
         groupRide={
           groupRideRef.current === undefined
             ? undefined
-            : groupRideStrip(groupRideRef.current, state?.input.live === true)
+            : groupRideStrip(
+                groupRideRef.current,
+                state?.input.live === true,
+                // #3422: in Quiet the strip carries the cue offered this frame, as the announcer is.
+                { cue: groupCueOfferedRef.current },
+              )
         }
         onFollowNext={
           roomRef.current === undefined || (roomFrameRef.current?.remoteRiders.length ?? 0) === 0
