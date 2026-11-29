@@ -27,11 +27,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { decodeRoomMessage, encodeMessage, utf8ByteLength } from './codec';
-import type { Frame, Standings } from './messages';
+import { FLAG_BOT, type Frame, type Standings } from './messages';
 import {
   MAXIMUM_GAP_DECISECONDS,
   MAXIMUM_ITEM_EVENTS,
   MAXIMUM_LAPS,
+  MAXIMUM_LINE_MEMBERS,
   MAXIMUM_MESSAGE_BYTES,
   MAXIMUM_RACE_OFFSET_CENTIMETRES,
   MAXIMUM_RIDERS,
@@ -93,6 +94,31 @@ function lapRaceAtEveryBound(count: number): Frame {
   };
 }
 
+/**
+ * #3433: a ride room's frame with its group line — every rider at its bound,
+ * all but the leader flagged {@link FLAG_BOT} as well, and a line of
+ * {@link MAXIMUM_LINE_MEMBERS} with the longest phase and role in every slot,
+ * a member aside and a leader. Added to `frame` and to a lap race's frame,
+ * which never carries a line but is the decoder's worst case all the same.
+ */
+function withLineAtEveryBound(frame: Frame): Frame {
+  const ids = frame.riders.slice(0, MAXIMUM_LINE_MEMBERS).map((rider) => rider.riderId);
+  const leader = ids[0] ?? 0;
+  return {
+    ...frame,
+    riders: frame.riders.map((rider) =>
+      rider.riderId === leader ? rider : { ...rider, flags: rider.flags | FLAG_BOT },
+    ),
+    line: {
+      phase: 'regrouping',
+      order: ids.map((riderId) => ({ riderId, role: 'drifting-back' })),
+      aside: ids.at(-1) ?? 0,
+      speedCentimetresPerSecond: 10_000,
+      leader,
+    },
+  };
+}
+
 describe('frame size — #768', () => {
   it('is 1 132 bytes for 50 riders mid-race', () => {
     const text = encodeMessage(midRace(50));
@@ -111,6 +137,17 @@ describe('frame size — #768', () => {
     expect(utf8ByteLength(largest)).toBe(14_597);
     expect(utf8ByteLength(largest)).toBeLessThan(MAXIMUM_MESSAGE_BYTES);
     expect(decodeRoomMessage(largest).ok).toBe(true);
+  });
+
+  it('fits the largest legal frame with a group line inside the byte limit — #3433', () => {
+    const ride = encodeMessage(withLineAtEveryBound(atEveryBound(MAXIMUM_RIDERS)));
+    expect(utf8ByteLength(ride)).toBe(4_126);
+    expect(decodeRoomMessage(ride).ok).toBe(true);
+    // A line beside a lap race's slots and events is no real room's, and still fits.
+    const worst = encodeMessage(withLineAtEveryBound(lapRaceAtEveryBound(MAXIMUM_RIDERS)));
+    expect(utf8ByteLength(worst)).toBe(15_041);
+    expect(utf8ByteLength(worst)).toBeLessThan(MAXIMUM_MESSAGE_BYTES);
+    expect(decodeRoomMessage(worst).ok).toBe(true);
   });
 });
 
