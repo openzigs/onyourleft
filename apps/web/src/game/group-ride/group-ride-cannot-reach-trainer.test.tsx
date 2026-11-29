@@ -121,6 +121,7 @@ import type { GameRenderer } from '../port';
 import { northRoute } from '../route-fixtures-testing';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
 
+import { GROUP_WALKTHROUGH_OFFER_TEXT } from './choice';
 import type { GroupRideSession } from './ride-group';
 
 /** What the wrapped simulation kept and was told to replay, for one ride. */
@@ -138,6 +139,8 @@ const seen = vi.hoisted(() => ({
   cued: [] as CueKind[],
   /** Offer the group whatever holds the trainer: the ERG case forces it beside a workout (#3308). */
   forceOffered: false,
+  /** Each step the first-ride walkthrough was on, in order, as the ride's frames left it (#3425). */
+  walkthroughSteps: [] as string[],
 }));
 
 vi.mock('./choice', async (importOriginal) => {
@@ -350,8 +353,12 @@ interface Run {
   readonly distance: number;
 }
 
-/** Ride {@link FRAMES} frames from the real picker and leave; `replay` hands a groupless ride these factors. */
-async function rideWith(group: boolean, replay?: readonly number[]): Promise<Run> {
+/**
+ * Ride {@link FRAMES} frames from the real picker and leave; `replay` hands a
+ * groupless ride these factors. `'walkthrough'` switches the group on and
+ * presses the setup's *Show me how it works* in place of *Ride* (#3425).
+ */
+async function rideWith(group: boolean | 'walkthrough', replay?: readonly number[]): Promise<Run> {
   seen.given = [];
   seen.replay = replay;
   seen.replayed = 0;
@@ -365,7 +372,7 @@ async function rideWith(group: boolean, replay?: readonly number[]): Promise<Run
     />,
   );
   await settle();
-  if (group) {
+  if (group !== false) {
     await clickThrough(
       queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
@@ -374,10 +381,18 @@ async function rideWith(group: boolean, replay?: readonly number[]): Promise<Run
   }
   await clickThrough(
     queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
-      (button.textContent ?? '').startsWith('Ride '),
+      group === 'walkthrough'
+        ? button.textContent === GROUP_WALKTHROUGH_OFFER_TEXT.show
+        : (button.textContent ?? '').startsWith('Ride '),
     ),
   );
-  for (let frame = 0; frame < FRAMES; frame += 1) await oneFrame(frame);
+  seen.walkthroughSteps = [];
+  for (let frame = 0; frame < FRAMES; frame += 1) {
+    await oneFrame(frame);
+    const step = seen.session?.walkthrough?.step;
+    if (step !== undefined && step !== seen.walkthroughSteps.at(-1))
+      seen.walkthroughSteps.push(step);
+  }
   await settle();
   const distance = seen.odometer();
   const given = [...seen.given];
@@ -394,7 +409,9 @@ async function rideWith(group: boolean, replay?: readonly number[]): Promise<Run
  * made cheaper, never given a longer timeout).
  */
 const runs = new Map<string, Promise<Run>>();
-function ridden(name: 'grouped' | 'replayed' | 'alone'): Promise<Run> {
+function ridden(
+  name: 'grouped' | 'replayed' | 'alone' | 'walked' | 'walkedReplayed',
+): Promise<Run> {
   let run = runs.get(name);
   if (run === undefined) {
     run =
@@ -402,7 +419,11 @@ function ridden(name: 'grouped' | 'replayed' | 'alone'): Promise<Run> {
         ? rideWith(true)
         : name === 'alone'
           ? rideWith(false)
-          : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
+          : name === 'walked'
+            ? rideWith('walkthrough')
+            : name === 'walkedReplayed'
+              ? ridden('walked').then((walked) => rideWith(false, walked.given))
+              : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
     runs.set(name, run);
     run.catch(() => runs.delete(name));
   }
@@ -447,6 +468,30 @@ describe('a group ride reaches no trainer write in simulation mode — #3303, AD
     // The release too: leaving a group ride lets the trainer go exactly as leaving any ride does.
     expect(grouped.written.filter((write) => write.kind === 'release').length).toBeGreaterThan(0);
     expect(grouped.written.at(-1)).toStrictEqual({ kind: 'release' });
+  });
+});
+
+describe('the first-ride walkthrough reaches no trainer write — #3425, ADR 0101 D-6.6', () => {
+  it('rides the walkthrough from the setup: three bots, the rider sheltered, its steps followed', async () => {
+    const walked = await ridden('walked');
+    expect(seen.session?.choice.walkthrough).toBe(true);
+    expect(seen.session?.botIds).toHaveLength(3);
+    // The rider WAS drafted, and the walkthrough moved on with the line.
+    expect(walked.given.length).toBeGreaterThan(FRAMES / 2);
+    expect(Math.min(...walked.given)).toBeLessThan(0.7);
+    expect(seen.walkthroughSteps[0]).toBe('hold-wheel');
+    expect(seen.walkthroughSteps.length).toBeGreaterThan(1);
+    expect(grades(walked).length).toBeGreaterThan(15);
+  });
+
+  it('sends the same writes, write for write, as the same ride at the same draft factors without the group', async () => {
+    const walked = await ridden('walked');
+    const replayed = await ridden('walkedReplayed');
+    expect(replayed.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(walked.given.length);
+    expect(replayed.distance).toBe(walked.distance);
+    expect(replayed.written).toStrictEqual(walked.written);
+    expect(walked.written.at(-1)).toStrictEqual({ kind: 'release' });
   });
 });
 

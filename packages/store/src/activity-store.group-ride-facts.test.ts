@@ -117,6 +117,10 @@ const BAD: readonly unknown[] = [
     ...FACT,
     presses: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({ at: 1, press: 'pull-off' })),
   },
+  // #3425: the walkthrough's mark, which the line replays from too.
+  { ...FACT, walkthrough: false },
+  { ...FACT, walkthrough: 'yes' },
+  { ...FACT, walkthrough: 1 },
 ];
 
 /**
@@ -301,6 +305,28 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
   });
 
+  it('keeps that the ride was the first-ride walkthrough, and reads none as no field (#3425)', async () => {
+    const open = await opened();
+    const walked: GroupRideFact = { ...FACT, version: 3, bots: 3, walkthrough: true };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: walked } });
+    const other = rideFor(ATHLETE_A, { rideFacts: { groupRide: FACT } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(other);
+      },
+      async (store) => ({
+        walked: await store.getActivity(ATHLETE_A, ride.id),
+        other: await store.getActivity(ATHLETE_A, other.id),
+        theirs: await store.getActivity(ATHLETE_B, ride.id),
+      }),
+    );
+    expect(read.walked?.rideFacts?.groupRide).toStrictEqual(walked);
+    expect(read.other?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read.other?.rideFacts?.groupRide).not.toHaveProperty('walkthrough');
+    expect(read.theirs).toBeUndefined();
+  });
+
   it('keeps each correction and quiet mark in order, and none as none — #3383', async () => {
     const open = await opened();
     const corrected: GroupRideFact = {
@@ -375,6 +401,25 @@ describe('the group ride kept with its ride — #3303', () => {
     const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
     expect(read?.rideFacts?.groupRide).toStrictEqual(FACT);
     expect(read?.rideFacts?.groupRide).not.toHaveProperty('corrections');
+  });
+
+  it('keeps a walkthrough mark and its corrections together, each read back (#3425, #3383)', async () => {
+    const open = await opened();
+    const both: GroupRideFact = {
+      ...FACT,
+      version: 3,
+      bots: 3,
+      walkthrough: true,
+      corrections: [{ at: 24, kind: 'close-gap', quiet: false }],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: both } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+      },
+      async (store) => store.getActivity(ATHLETE_A, ride.id),
+    );
+    expect(read?.rideFacts?.groupRide).toStrictEqual(both);
   });
 
   it('reads a ride saved before the field existed, with the field absent', async () => {
