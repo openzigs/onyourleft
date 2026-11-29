@@ -116,6 +116,7 @@ import { CRASH_SECONDS } from './delivery/crash-look';
 import { LINE_LIMIT_METRES, lineOffsetAt, racingLine } from './racing-line';
 import { DELIVERY_VILLAGE_DRAW_CALLS, villageDrawCallCeiling } from './realistic-budget';
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from './rider';
+import { modeEndedText } from './ride-fault';
 import { GameSimulation, type RiderInput } from './simulation';
 import { corridorOrigin } from './terrain';
 import { DELIVERY_CHOICE_TEXT } from './StageChooser';
@@ -202,6 +203,14 @@ const steerOutputs = vi.hoisted((): (number | undefined)[] => []);
  * to the odometer), so it is read back off the input the frame was made from.
  */
 const drawnAlongInputs = vi.hoisted((): (number | undefined)[] => []);
+/**
+ * #3278: the `parkedCars` of every input `GameView` built a frame from, in
+ * order. `scene.ts` §`SceneInput.parkedCars` says whether a ride may stand
+ * scenery cars; a Delivery round's parked cars are its own obstacles.
+ */
+const parkedInputs = vi.hoisted((): (boolean | undefined)[] => []);
+/** #3283: the `movingCars` of every input, in order: a round has its own car, never scenery traffic. */
+const movingInputs = vi.hoisted((): (boolean | undefined)[] => []);
 vi.mock('./scene', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./scene')>();
   return {
@@ -211,6 +220,8 @@ vi.mock('./scene', async (importOriginal) => {
       cameraInputs.push(args[0].cameraLateral);
       swayInputs.push(args[0].steeredSway);
       drawnAlongInputs.push(args[0].riderDistance);
+      parkedInputs.push(args[0].parkedCars);
+      movingInputs.push(args[0].movingCars);
       const frame = actual.sceneFrame(...args);
       steerOutputs.push(frame.markers.find((marker) => marker.kind === 'rider')?.steer);
       return frame;
@@ -844,15 +855,32 @@ describe('a Delivery round inside a game ride — #1816', () => {
     await settle();
     await clickThrough(buttonStarting('Ride '));
     for (let index = 1; index < frame; index += 1) await pump();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     roundFaults.on = true;
     try {
-      await expect(pump()).rejects.toThrow('the round faulted');
+      // #3404: the fault is the frame's to contain, and no longer escapes it.
+      await pump();
     } finally {
       roundFaults.on = false;
     }
     await settle();
-    // The fault stopped the loop, but not before this frame's write.
+    // This frame's write went out before the round's step ran.
     expect(writes).toStrictEqual(plain.slice(0, 2));
+    // #3404: the round ended, and the ride went on. Its step is never run
+    // again, the rider is told, and the trainer is sent what the plain ride
+    // sent, write for write, through ten more seconds.
+    const stepsAtTheFault = steppedAlong.length;
+    for (let index = 0; index < 40; index += 1) await pump();
+    await settle();
+    expect(steppedAlong).toHaveLength(stepsAtTheFault);
+    expect(mounted?.container.textContent).toContain(modeEndedText(['delivery']));
+    const sentBy = plain.filter((each) => each.atMs <= nowMs);
+    expect(sentBy.length).toBeGreaterThan(2);
+    expect(writes).toStrictEqual(sentBy);
+    expect(logged.mock.calls.map((call) => String(call[0]))).toContain(
+      "On Your Left: a fault in the ride's frame (RangeError) ended the Delivery round; the ride goes on.",
+    );
+    logged.mockRestore();
   });
 
   it('keeps the week’s counts when the round ends: a fresh reader returns the next day', async () => {
@@ -3199,5 +3227,28 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
       (frame) => frame.eye !== undefined && frame.lateral - frame.eye > 0.5,
     );
     expect(movedOff.length).toBeGreaterThan(0);
+  });
+
+  it('builds every frame of a round saying it may stand no scenery car: its parked cars are its obstacles — #3278', async () => {
+    steeredInputs.length = 0;
+    parkedInputs.length = 0;
+    await rideLevel('normal');
+    // Every frame a round steered: none of them asked for scenery cars.
+    const inRound = steeredInputs.flatMap((lateral, index) =>
+      lateral === undefined ? [] : [parkedInputs[index]],
+    );
+    expect(inRound.length).toBeGreaterThan(20);
+    expect(new Set(inRound)).toEqual(new Set([false]));
+  });
+
+  it('builds every frame of a round saying it may put no moving car on the road — #3283', async () => {
+    steeredInputs.length = 0;
+    movingInputs.length = 0;
+    await rideLevel('normal');
+    const inRound = steeredInputs.flatMap((lateral, index) =>
+      lateral === undefined ? [] : [movingInputs[index]],
+    );
+    expect(inRound.length).toBeGreaterThan(20);
+    expect(new Set(inRound)).toEqual(new Set([false]));
   });
 });

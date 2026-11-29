@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The version of the group ride's rules a ride was ridden under — #3303, epic
+ * #3296, ADR 0101: kept with the ride (`@onyourleft/store`
+ * §`RideFacts.groupRide`) beside its seed, so a ride is replayed under the
+ * rules it was ridden with, as a race with AI bots is (ADR 0071 D-4.4).
+ *
+ * **Raise it with any change to what the line decides or how a bot rides**:
+ * the plan (`plan.ts`), the rotation (`rotation.ts`), no-drop (`no-drop.ts`),
+ * the step (`step.ts`), or the group's make-up where the ride builds it.
+ *
+ * - **1** (#3303): the line as first wired. No ride could press anything.
+ * - **2** (#3307): the rider's pull-off press and sit-in choice are inputs to
+ *   the rotation, and the kept ride lists them (`GroupRideFact.presses`), so
+ *   a replay hands the line the presses it was ridden with.
+ * - **3** (#3425): a line may be set up with a rider's pull of its own
+ *   (`RotationSetup.riderPullMs`), and the first-ride walkthrough is: three
+ *   bots and a 15 s pull, kept as `GroupRideFact.walkthrough`. A line set up
+ *   without one rides exactly as under 2.
+ * - **4** (#3420): the kind of ride (`drop.ts`). A drop ride holds its plan,
+ *   warns a rider beyond the reach once and then has them `dropped`, out of
+ *   the line's order until they are back on its last wheel; the kept ride
+ *   names its kind (`GroupRideFact.kind`, absent for `no-drop`).
+ * - **5** (#3421): a soft drop, the drop rules from a climb's start to its
+ *   crest and the no-drop rules elsewhere; a dropped rider is waited for and
+ *   regrouped for under the no-drop rules, and back in the line inside the
+ *   reach during a regroup.
+ */
+export const GROUP_RIDE_CODE_VERSION = 5;

@@ -69,6 +69,7 @@ import {
   REALISTIC_VEGETATION_KINDS,
 } from '../src/game/realistic-assets';
 import { modelFacts } from '../src/game/realistic-bytes-testing';
+import { readGlb } from '../src/game/model-bytes-testing';
 import { MIXED_TOWN_EDGE_RUNG } from '../src/game/footprint-fixtures-testing';
 import { CLEAR_METRES, SCENERY_CYCLISTS_MAX } from '../src/game/scenery-cyclists';
 import {
@@ -191,6 +192,8 @@ interface GameHarnessResult {
   readonly frameMsNoise: number;
   readonly litDrawCalls: number;
   readonly flatDrawCalls: number;
+  readonly litShadedMaterials: readonly string[];
+  readonly flatShadedMaterials: readonly string[];
   readonly sceneryIndicesModelled: Readonly<Record<string, number>>;
   readonly sceneryIndicesPlain: Readonly<Record<string, number>>;
   readonly sceneryInstances: Readonly<Record<string, number>>;
@@ -204,6 +207,7 @@ interface GameHarnessResult {
   readonly buildingBluePixels: number;
   readonly sceneryCallsByVariants: readonly number[];
   readonly variantIndices: Readonly<Record<string, readonly number[]>>;
+  readonly stylisedFolds: StylisedFoldMeasurement & { readonly control: StylisedFoldMeasurement };
   readonly riderMeanColour: Readonly<Record<string, Pixel>>;
   readonly riderSilhouettePixels: Readonly<Record<string, number>>;
   readonly riderBuriedPixels: number;
@@ -479,6 +483,11 @@ function expectWordmarkRead(logos: LogoMeasurement): void {
   );
   // One draw call for every board in a frame.
   expect(logos.calls).toBe(1);
+  // #976: …measured on a frame that holds two, the start's and the finish's
+  // of a 300 m point-to-point route — until then only jsdom's instance count
+  // said the second board cost no call.
+  expect(logos.bothGatesBoards).toBe(2);
+  expect(logos.bothGatesCalls).toBe(1);
 }
 
 /**
@@ -567,6 +576,37 @@ function expectWordmarkUpright(logos: LogoMeasurement): void {
  * ⚠️ **It was 6 before #367**, one mesh a kind, which is what #244 spent.
  */
 const SCATTER_MESH_CEILING = 4 * 2 + 3 + 1 + 4 * 2 + 4;
+
+/** #3287's measurement of one load of the models — `game-harness.ts` §`foldProbe`. */
+interface StylisedFoldMeasurement {
+  readonly settings: Readonly<
+    Record<'rural' | 'suburban' | 'commercial', { readonly pixels: number; readonly green: number }>
+  >;
+  readonly tint: {
+    readonly lighter: readonly number[];
+    readonly darker: readonly number[];
+    readonly ratio: number;
+  };
+  readonly batchedTint: StylisedFoldMeasurement['tint'];
+  readonly triangles: number;
+  readonly calls: number;
+  readonly drawnAs: readonly { readonly shape: string; readonly model: string }[];
+}
+
+/** A committed stylised model's triangles, read off its bytes — #3287. */
+function stylisedModelTriangles(name: string): number {
+  const { json } = readGlb(
+    fileURLToPath(new URL(`../src/game/models/${name}.glb`, import.meta.url)),
+  );
+  let triangles = 0;
+  for (const mesh of json.meshes ?? []) {
+    for (const primitive of mesh.primitives) {
+      const accessor = primitive.indices ?? primitive.attributes['POSITION'];
+      triangles += (accessor === undefined ? 0 : (json.accessors?.[accessor]?.count ?? 0)) / 3;
+    }
+  }
+  return triangles;
+}
 
 /**
  * One load of the harness page, and every request it made on the way.
@@ -891,6 +931,12 @@ const REALISTIC_LOAD_BUDGET_MS = 275_000;
  * six shapes.** #1289's review took one of each out again, for the draw
  * calls, so a load reads eight fewer files than those runs did; neither
  * budget was raised, and re-measuring both on the 7763 is #1293's.
+ *
+ * ⚠️ **#1293 took that phase out again**, with the scanned broadleaves it
+ * loaded (the owner's ruling of 2026-11-26): this load is the world and the
+ * unmerged control, as it was before #1283. **Not re-measured here, and the
+ * budget is not lowered on arithmetic**: what the load takes without the
+ * phase is for #1293's item 3 to read off nightly runs on `main`.
  */
 const TREES_LOAD_BUDGET_MS = 160_000;
 
@@ -1353,8 +1399,8 @@ function realisticImageCount(): number {
     REALISTIC_BICYCLE_MAP_NAMES.length +
     // #623: the rider's kit, relief and occlusion maps.
     REALISTIC_RIDER_MAP_NAMES.length +
-    // #966: the wordmark.
-    1 +
+    // #966: the wordmark; #3279: the road signs' atlas.
+    2 +
     models.reduce(
       (sum, model) =>
         sum +
@@ -2363,6 +2409,21 @@ test.describe('the world is lit, and can stop being — #286', () => {
     expect(result.litDrawCalls).toBe(result.flatDrawCalls);
   });
 
+  test('mounts every belt’s unlit twin at the floor rung, the gate and its board too — #976', async ({
+    harnessRun,
+  }) => {
+    const result = await harness(harnessRun);
+
+    // Each belt's own swap is tested in jsdom (`three-renderer.test.ts`);
+    // what calls them all is the view's `#applyShading`, which jsdom cannot
+    // build with a context. So, on the whole frame at the start line: lit,
+    // drawn meshes wear lit materials (the control — the read can see one)…
+    expect(result.litShadedMaterials.length).toBeGreaterThan(0);
+    // …and flat, not one does. A belt left out of `#applyShading` keeps its
+    // lit material here: #970's review found the gate's and the board's out.
+    expect(result.flatShadedMaterials).toEqual([]);
+  });
+
   test('carries a real sun on the frame, derived from the route', async ({ harnessRun }) => {
     const result = await harness(harnessRun);
     const { sun } = result.world;
@@ -2675,7 +2736,7 @@ test.describe('the scenery is models, not solids — #341', () => {
     expect(sceneryCalls).toBeLessThanOrEqual(SCATTER_MESH_CEILING);
   });
 
-  test('fetches the committed models and its one atlas, and nothing else', async ({
+  test('fetches the committed models and their two atlases, and nothing else', async ({
     harnessRun,
   }) => {
     // ⚠️ **#240's NFR-5 — *"makes no network request"* — was true until #341
@@ -2710,11 +2771,16 @@ test.describe('the scenery is models, not solids — #341', () => {
     const atlases = new Set(requested.filter((url) => url.includes('colormap')));
 
     // Eleven since #367 — two shapes for each of the four natural kinds and
-    // three buildings. {@link SCATTER_MESH_CEILING} is the same arithmetic from
-    // the renderer's end.
-    expect(models.size).toBe(11);
-    // One atlas, shared by all three buildings, served from this origin.
-    expect(atlases.size).toBe(1);
+    // three buildings; {@link SCATTER_MESH_CEILING} is the same arithmetic from
+    // the renderer's end. And since #3287 the fifteen files folded in beside
+    // them (`scenery-models.ts` §`STYLISED_FOLD_MODELS`): six buildings, and
+    // three each of broadleaf, conifer and stone. Twenty-six requests at
+    // load, for the same eleven meshes.
+    expect(models.size).toBe(11 + 15);
+    // Two atlases since #3287, one a City Kit: the suburban kit's, shared by
+    // six buildings, and the commercial kit's, shared by three. Both are
+    // served from this origin.
+    expect(atlases.size).toBe(2);
     for (const atlas of atlases) {
       expect(atlas.startsWith(HARNESS_ORIGIN)).toBe(true);
     }
@@ -3022,6 +3088,148 @@ test.describe('a kind is drawn as several shapes, and it is measured — #367', 
     // not the log, and the log is the only artefact anybody reads on a green
     // run.
     console.log(`what the variants cost — ${measured}`);
+  });
+});
+
+/**
+ * A building by its setting, more trees, and a tint — #3287, read back off the
+ * drawing buffer, with the models alone as the control
+ * (`three-renderer.ts` §`setStylisedFolds`).
+ *
+ * jsdom holds everything up to the instance attribute
+ * (`stylised-folds.test.ts`). What only a driver can say is that the vertex
+ * rule compiled and folds: without it every instance of a mesh draws ALL its
+ * shapes through each other, and every count there is unmoved.
+ */
+test.describe('the stylised world’s shapes by setting — #3287', () => {
+  paysForTheLoad('', PLAIN_LOAD_BUDGET_MS);
+
+  test('draws a suburban and a commercial lot as shapes of their own, and not the Kenney building through them', async ({
+    harnessRun,
+  }, testInfo) => {
+    const result = await harness(harnessRun);
+    const { settings, control } = result.stylisedFolds;
+    const measured =
+      `a lot drawn alone, pixels/green-leading — rural ${String(settings.rural.pixels)}/${String(settings.rural.green)}, ` +
+      `suburban ${String(settings.suburban.pixels)}/${String(settings.suburban.green)}, ` +
+      `commercial ${String(settings.commercial.pixels)}/${String(settings.commercial.green)}; ` +
+      `with the models alone ${String(control.settings.rural.pixels)}/${String(control.settings.rural.green)}, ` +
+      `${String(control.settings.suburban.pixels)}/${String(control.settings.suburban.green)}, ` +
+      `${String(control.settings.commercial.pixels)}/${String(control.settings.commercial.green)}`;
+    testInfo.annotations.push({ type: 'a building by its setting', description: measured });
+    console.log(`#3287 a building by its setting — ${measured}`);
+
+    // Rural is the building the mesh always had, whose roof is green (#366).
+    expect(settings.rural.green).toBeGreaterThan(200);
+    // Each of the others is drawn, and is a different silhouette.
+    for (const setting of ['suburban', 'commercial'] as const) {
+      expect(settings[setting].pixels, setting).toBeGreaterThan(2_000);
+      expect(settings[setting].pixels, setting).not.toBe(settings.rural.pixels);
+    }
+    expect(settings.suburban.pixels).not.toBe(settings.commercial.pixels);
+    // ⚠️ **And the rural roof is not in the commercial one.** That mesh's
+    // commercial building (`building-e`) is white with one small awning,
+    // where the rural house is under a green roof — so green there is the
+    // rural house drawn through it: a fold that did not fold. (The suburban
+    // house, `building-type-l`, has a green roof of its own, and is told
+    // apart by its silhouette alone.) A fold that folds nothing draws all
+    // three shapes on every lot, and all three counts above are then one.
+    expect(settings.commercial.green).toBeLessThan(settings.rural.green / 4);
+    // The control: with the models alone, a lot of any setting is the Kenney building.
+    expect(control.settings.rural).toEqual(settings.rural);
+    expect(control.settings.suburban).toEqual(settings.rural);
+    expect(control.settings.commercial).toEqual(settings.rural);
+  });
+
+  test('draws two shrubs of one shape in the two tints of where they stand', async ({
+    harnessRun,
+  }, testInfo) => {
+    const result = await harness(harnessRun);
+    const { lighter, darker, ratio } = result.stylisedFolds.tint;
+    const colour = (pixel: readonly number[]): string =>
+      pixel
+        .slice(0, 3)
+        .map((channel) => channel.toFixed(0))
+        .join('/');
+    const measured =
+      `the lighter ${colour(lighter)}, the darker ${colour(darker)}; ` +
+      `the tints leave ${(ratio * 100).toFixed(0)} % of the green, linear`;
+    testInfo.annotations.push({ type: 'a seeded tint', description: measured });
+    console.log(`#3287 a seeded tint — ${measured}`);
+
+    // The pair was picked to be far apart: at least a tenth of the green.
+    expect(ratio).toBeLessThan(0.9);
+    // And it reaches the screen: the darker shrub's green is lower by about
+    // what the tints say, read through the display's curve (a 2.2 power).
+    const drawn = (darker[1] ?? 0) / (lighter[1] ?? 1);
+    expect(drawn).toBeLessThan(0.985);
+    expect(drawn).toBeGreaterThan(Math.pow(ratio, 1 / 2.2) - 0.06);
+    expect(drawn).toBeLessThan(Math.pow(ratio, 1 / 2.2) + 0.06);
+  });
+
+  test('tints a conifer its mesh draws beside other shapes, through the batch’s colours', async ({
+    harnessRun,
+  }, testInfo) => {
+    // A conifer's mesh holds three shapes, so it is a `BatchedMesh`, whose
+    // instances are tinted through its colour table and not the attribute a
+    // shrub's are. Both trees here are `tree_pineTallA`: one shape, two tints.
+    const result = await harness(harnessRun);
+    const { lighter, darker, ratio } = result.stylisedFolds.batchedTint;
+    const colour = (pixel: readonly number[]): string =>
+      pixel
+        .slice(0, 3)
+        .map((channel) => channel.toFixed(0))
+        .join('/');
+    const measured =
+      `the lighter conifer ${colour(lighter)}, the darker ${colour(darker)}; ` +
+      `the tints leave ${(ratio * 100).toFixed(0)} % of the green, linear`;
+    testInfo.annotations.push({ type: 'a seeded tint on a batched kind', description: measured });
+    console.log(`#3287 a seeded tint on a batched kind — ${measured}`);
+
+    expect(lighter[1]).toBeGreaterThan(0);
+    expect(ratio).toBeLessThan(0.9);
+    const drawn = (darker[1] ?? 0) / (lighter[1] ?? 1);
+    expect(drawn).toBeLessThan(0.985);
+    expect(drawn).toBeGreaterThan(Math.pow(ratio, 1 / 2.2) - 0.06);
+    expect(drawn).toBeLessThan(Math.pow(ratio, 1 / 2.2) + 0.06);
+  });
+
+  test('adds no draw call, and submits each item’s own shape and no other', async ({
+    harnessRun,
+  }, testInfo) => {
+    const result = await harness(harnessRun);
+    const { triangles, calls, control, drawnAs } = result.stylisedFolds;
+    // What each item is drawn as, off the committed bytes: with the files
+    // beside the models, and with the models alone.
+    const own = drawnAs.reduce((sum, each) => sum + stylisedModelTriangles(each.shape), 0);
+    const alone = drawnAs.reduce((sum, each) => sum + stylisedModelTriangles(each.model), 0);
+    const measured =
+      `the frame of one item a slot a kind: ${String(control.triangles)} triangles of scenery in ` +
+      `${String(control.calls)} draw calls with the models alone, ${String(triangles)} in ` +
+      `${String(calls)} with #3287's shapes beside them; its ${String(drawnAs.length)} modelled ` +
+      `items are ${String(own)} triangles as the shapes they are, ${String(alone)} as the models`;
+    testInfo.annotations.push({ type: 'what the shapes cost', description: measured });
+    console.log(`#3287 what the shapes cost — ${measured}`);
+
+    // Not one draw call: the belt's whole width, as it was (#367).
+    expect(control.calls).toBe(SCATTER_MESH_CEILING);
+    expect(calls).toBe(control.calls);
+    // The frame holds every kind of shape: a file beside a model, and both
+    // settings' buildings among them.
+    const drawn = new Set(drawnAs.map((each) => each.shape));
+    expect(drawnAs.some((each) => each.shape !== each.model)).toBe(true);
+    for (const kit of [
+      ['building-type-l', 'building-type-p', 'building-type-q'],
+      ['building-e', 'building-g', 'building-h'],
+    ]) {
+      expect(kit.some((building) => drawn.has(building))).toBe(true);
+    }
+    // ⚠️ **Each item submits the ONE shape it is.** The difference from the
+    // models alone is exactly the difference between the files, item by
+    // item — where the fold this replaced submitted every shape a mesh held,
+    // three houses for a house.
+    expect(control.triangles).toBeGreaterThan(0);
+    expect(triangles - control.triangles).toBe(own - alone);
   });
 });
 
@@ -5127,11 +5335,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(measured.foliageOrderChangedPixels).toBe(0);
   });
 
-  test('samples the photographs one mip coarser on the second rung only — #619 lever 2', async ({
+  test('samples the photographs one mip coarser on the realistic floor only — #619 lever 2', async ({
     harnessRun,
   }) => {
     const measured = await realistic(harnessRun);
-    // The second realistic rung carries the bias, and the shaders read it:
+    // The realistic floor carries the bias (rung 4 since #3282, the second rung
+    // before), and the shaders read it:
     // taking it away changes the picture.
     expect(measured.textureBiasReducedShare).toBeGreaterThan(0.01);
     // THE CONTROL: the top rung carries none, so taking it away changes nothing.
@@ -5142,7 +5351,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // draws" holds it, at the material.
     console.log(
       `#619: a mip coarser changes ${(measured.textureBiasReducedShare * 100).toFixed(1)} % of the ` +
-        `second realistic rung's wooded frame; foliage ${String(measured.foliageOrder.cut)} cut draws ` +
+        `realistic floor's wooded frame; foliage ${String(measured.foliageOrder.cut)} cut draws ` +
         `after ${String(measured.foliageOrder.opaque)} opaque, against ` +
         `${String(measured.foliageOrderControl.cutBeforeOpaque)} before an opaque draw unasked`,
     );
@@ -5726,45 +5935,15 @@ test.describe('the trees’ levels of detail in the realistic world — #617', {
     // triangles and 878 at its middle level — and the saving on this frame is
     // 14 234 (129 952 against 115 718, 2026-10-12), where it was 18 078 with
     // the scanned firs. Still over the floor below, which did not move.
-    // #617's own figure is still held on the scans, off the committed files,
-    // by `realistic-budget.test.ts` §"falls by at least 60 000" — and was
-    // measured here on 2026-10-12, on this very frame with the scanned
-    // broadleaves loaded, as 72 017 (253 249 against 181 232), before that
-    // half of the control was dropped for what it cost the load.
+    // #617's own figure was measured here on 2026-10-12, on this very frame
+    // with the scanned broadleaves loaded, as 72 017 (253 249 against
+    // 181 232). ⚠️ Since #1293 those scans are deleted and nothing holds the
+    // 60 000 any more: `realistic-budget.test.ts` §"falls with the trees’
+    // middle level" holds each set that still ships to its own figure, off
+    // the committed files.
     expect(measured.trianglesHardSwap - measured.trianglesSubmitted).toBeGreaterThanOrEqual(
       TRIANGLES_FALL_AT_LEAST,
     );
-  });
-
-  test('draws the wooded view in fewer triangles with the generated trees than with the scans, inside the same calls — #1283', async ({
-    harnessRun,
-  }) => {
-    const measured = await trees(harnessRun);
-    console.log(
-      `#1283, #1294: the wooded view, same route position and camera: ` +
-        `${String(measured.trianglesSubmitted)} triangles in ${String(measured.drawCallsSubmitted)} draw calls ` +
-        `with the generated trees, ${String(measured.scanned.triangles)} in ` +
-        `${String(measured.scanned.calls)} with the scans — ` +
-        `${String(measured.scanned.triangles - measured.trianglesSubmitted)} fewer triangles, ` +
-        `${String(measured.drawCallsSubmitted - measured.scanned.calls)} more calls`,
-    );
-    // Non-vacuity: both are real frames of the realistic world, and different ones.
-    expect(measured.scanned.triangles).toBeGreaterThan(50_000);
-    expect(measured.scanned.calls).toBeGreaterThan(0);
-    expect(measured.scanned.triangles).not.toBe(measured.trianglesSubmitted);
-    // Fewer triangles, by more than one generated tree's worth.
-    expect(measured.scanned.triangles - measured.trianglesSubmitted).toBeGreaterThan(
-      GENERATED_WOODED_TRIANGLES_SAVED,
-    );
-    // More shapes are more calls — a call a level a variant — and both sets
-    // stay inside the one ceiling, which did not move: 29 with the four
-    // generated shapes and 27 with the two scans, 2026-10-12 (32 with the six
-    // shapes #1283 first made). #1294's two generated firs stand where the two
-    // scanned firs stood, so they add none: still 29, and 115 718 triangles
-    // where the frame was 169 482 with the scanned firs.
-    expect(measured.drawCallsSubmitted).toBeLessThanOrEqual(REALISTIC_WOODED_DRAW_CALLS);
-    expect(measured.scanned.calls).toBeLessThanOrEqual(REALISTIC_WOODED_DRAW_CALLS);
-    expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
   test('draws the wooded view in at most 35 calls, into the same picture — #639', async ({
@@ -5973,20 +6152,15 @@ const MERGED_CALLS_SAVED_AT_LEAST = 4;
  * and the floor was not moved to make room.
  *
  * ⚠️ **It was 60 000 until #1283** — #617's own figure, measured on the
- * scans, which `realistic-budget.test.ts` still holds the scans' worst case
- * to. A generated broadleaf is 6 692 triangles at full detail where a scan is
- * 28 000, so the hard swap costs far less than it did.
+ * scans. A generated broadleaf is 6 692 triangles at full detail where a scan
+ * was 28 000, so the hard swap costs far less than it did. ⚠️ **Revisited by
+ * #1293 and not moved**: the scanned broadleaves are deleted, so the 60 000
+ * is held nowhere now — `realistic-budget.test.ts` §"falls with the trees’
+ * middle level" holds each set that still ships to its own worst case — and
+ * this floor was already the generated trees' own, measured on the frame a
+ * ride draws.
  */
 const TRIANGLES_FALL_AT_LEAST = 9_000;
-
-/**
- * The least the generated broadleaves must take off the wooded view against
- * the scans, at the same route position with the same camera — #1283:
- * **6 692**, one generated tree's worth, so that "fewer" is not a rounding
- * error. Measured on 2026-10-12: see `realistic-budget.ts` §"The generated
- * trees, measured".
- */
-const GENERATED_WOODED_TRIANGLES_SAVED = 6_692;
 
 /**
  * The most the picture may change in one frame of a hand-over, as a share of
