@@ -168,6 +168,21 @@ describe('the contact shadow belt — one instanced transparent draw', () => {
     expect(belt.mesh.instanceMatrix.version).toBeGreaterThan(0);
   });
 
+  it('draws its blobs lighter under cloud, by the share it is given, and whole by default — PR #3409', () => {
+    const blobs = new ContactShadowBelt();
+    const material = blobs.mesh.material as unknown as { opacity: number; transparent: boolean };
+    // Three multiplies the opacity into every vertex's alpha: the blob's darkness.
+    expect(material.opacity).toBe(1);
+    expect(blobs.share()).toBe(1);
+    blobs.setShare(0.3);
+    expect(material.opacity).toBe(0.3);
+    expect(blobs.share()).toBe(0.3);
+    expect(material.transparent).toBe(true);
+    blobs.setShare(1);
+    expect(material.opacity).toBe(1);
+    blobs.dispose();
+  });
+
   it('draws nothing, and is not submitted, for a frame with only a ghost', () => {
     const belt = new ContactShadowBelt();
     belt.place([marker('ghost')], sun);
