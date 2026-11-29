@@ -431,7 +431,7 @@ pnpm --filter @onyourleft/store run test
 pnpm --filter @onyourleft/physics run test
 pnpm --filter @onyourleft/web run test
 
-# Re-cut the owner's brand art (#965): every app icon (web and Android), the
+# Re-cut the owner's brand art (#965): every app icon (web, Android, iOS), the
 # favicon, the wordmark and the logo, from apps/web/tools/brand/sources/. NOT a
 # gate and NOT in CI: it needs Python 3.14 with tools/brand/requirements.txt
 # installed (any other version is refused); it fetches nothing. `--check`

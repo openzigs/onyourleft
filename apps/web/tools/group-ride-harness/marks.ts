@@ -10,8 +10,9 @@
  *
  * | Mark | Rider | Courses | Holds |
  * |---|---|---|---|
- * | `finishes-with-group` | `weak`, `absent` | all | no more than the draft's reach behind the nearest member ahead at the finish |
- * | `stays-in-reach` | `weak`, `absent` | all | never beyond the draft's reach for longer than {@link RECOVERY_SECONDS} |
+ * | `finishes-with-group` | `weak`, `absent`, `climb-stop` | all | no more than the draft's reach behind the nearest member ahead at the finish |
+ * | `stays-in-reach` | `weak`, `absent`, `climb-stop` | all | never beyond the draft's reach for longer than {@link RECOVERY_SECONDS} |
+ * | `no-crawl-after-stop` | `climb-stop` | all | the group at a crawl (`score.ts` §`CRAWL_MPS`) for no more than {@link CLIMB_STOP_CRAWL_SECONDS} |
  * | `makes-the-average` | `steady` | hilly | the group's average within 1 % of the one asked |
  * | `takes-a-pull` | `never-presses` | all | at least one turn on the front |
  * | `not-stuck-on-front` | `never-presses` | all | no turn on the front longer than the pull, its grace and the fade's dwell |
@@ -107,6 +108,16 @@ export const CHANGE_MOST_SECONDS = 20;
 export const RECOVERY_SECONDS = 20;
 
 /**
+ * The longest the group may be at a crawl in the `climb-stop` rider's ride,
+ * seconds: **540**, the three minutes of the stop and the recovery time
+ * `@onyourleft/physics` §`group-no-drop.test.ts` states for the paced line
+ * (360 s) after it. A number, for the reason {@link STUCK_ON_FRONT_SECONDS}
+ * is one. Before #3405 the ride scored about 1 790 s: the group set off from
+ * the stop at the pace of the rider's standing start.
+ */
+export const CLIMB_STOP_CRAWL_SECONDS = 540;
+
+/**
  * How far the group's average may be from the one asked with a rider who
  * follows at a steady distance past the wheel band, percent: **5** (#3444).
  * They can hold the plan, so the group should ride it; the harness measured
@@ -126,7 +137,7 @@ export const WANDERER_AVERAGE_PERCENT = 20;
 
 /** The marks. See the file comment's table. */
 export const PASS_MARKS: readonly PassMark[] = [
-  ...(['weak', 'absent'] as const).map((rider): PassMark => ({
+  ...(['weak', 'absent', 'climb-stop'] as const).map((rider): PassMark => ({
     mark: 'finishes-with-group',
     rider,
     courses: ALL_COURSES,
@@ -135,7 +146,7 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) => score.finishBehindM,
     most: DRAFT_REACH_METRES,
   })),
-  ...(['weak', 'absent'] as const).map((rider): PassMark => ({
+  ...(['weak', 'absent', 'climb-stop'] as const).map((rider): PassMark => ({
     mark: 'stays-in-reach',
     rider,
     courses: ALL_COURSES,
@@ -144,6 +155,15 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) => score.longestBeyondReachSeconds,
     most: RECOVERY_SECONDS,
   })),
+  {
+    mark: 'no-crawl-after-stop',
+    rider: 'climb-stop',
+    courses: ALL_COURSES,
+    reason:
+      '#3405, a standing start is not a pace: a rider who stops for three minutes on a climb does not leave the group at a crawl for long after they ride on',
+    scored: (score) => score.crawlSeconds,
+    most: CLIMB_STOP_CRAWL_SECONDS,
+  },
   {
     mark: 'makes-the-average',
     rider: 'steady',
