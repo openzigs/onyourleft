@@ -760,6 +760,14 @@ export interface GroupRideFact {
    * whose last entry is read to the recording's end instead.
    */
   readonly ridden?: number;
+  /**
+   * Metres the rider rode with the group, on the group's own clock: from
+   * where it read nought to {@link ridden} (#3449). The debrief's average
+   * ridden is this over {@link ridden}, so riding on alone past a finish is
+   * not counted in it. Never below nought. Absent from a fact kept before
+   * #3449, whose average is read from the whole ride's totals instead.
+   */
+  readonly riddenDistance?: number;
   /** The average speed the rider chose for the whole ride, metres a second (ADR 0101 D-2.1). */
   readonly targetSpeed: number;
   /** How many bots rode in the line beside the rider. */

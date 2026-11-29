@@ -340,12 +340,15 @@ describe('what the ride keeps of its group', () => {
       startedAt: 0,
       // #3310: where the last entry ends, on the group's own clock.
       ridden: end.state.atMs / 1_000,
+      // #3449: the metres ridden with the group, on the simulation's odometer.
+      riddenDistance: end.rider.distanceM,
       targetSpeed: THIRTY,
       bots: 4,
       log: end.log,
       // #3383: none in a ride with no power reading, and kept as none.
       corrections: [],
     });
+    expect(fact.riddenDistance).toBeGreaterThan(0);
     expect(fact.ridden).toBeGreaterThanOrEqual(fact.log.at(-1)?.at ?? Number.POSITIVE_INFINITY);
     // An entry for each change, in time order, in the rules' own words.
     expect(fact.log.length).toBeGreaterThan(1);
@@ -405,6 +408,44 @@ describe('the group ride ends at the finish — the review of PR #3364', () => {
     expect(ends).toBeGreaterThan(0);
     expect(frames[ends]?.rider.distanceM).toBeGreaterThanOrEqual(short.totalDistance);
     expect(frames[ends - 1]?.rider.distanceM).toBeLessThan(short.totalDistance);
+  });
+
+  it('keeps the metres from the press to the finish, not the road ridden on alone after — #3449', () => {
+    // Pressed 1 km along the road, with the finish 300 m on.
+    const road = northRoute(1_300, () => 0);
+    const session = startGroupRideSession({
+      choice: { targetSpeed: THIRTY, bots: 5 },
+      profile: road,
+      riderDistance: 1_000,
+      riderSpeed: 0,
+      seed: 7,
+    });
+    if (session === undefined) throw new Error('the group did not start');
+    // Ridden from the press as `GameView` rides it: the session ends at the finish.
+    const simulation = new GameSimulation({
+      profile: road,
+      conditions: rideConditionsFor(riderMassFor(undefined).mass, 'hoods'),
+      soloDraft: { raced: true },
+      startMetres: 1_000,
+    });
+    let grouped: GroupRideSession | undefined = groupRideTimed(session, 0);
+    let fact = groupRideFact(grouped);
+    for (let at = FRAME_MS; at <= 120_000 && grouped !== undefined; at += FRAME_MS) {
+      const { steps } = simulation.advanceTo(at, { power: watts(250), live: true, paired: true });
+      const timed = stepGroupRideSession(grouped, {
+        ticks: steps,
+        rider: { distanceM: simulation.state.ride.distance, speedMps: simulation.state.ride.speed },
+        riderStopped: false,
+      });
+      fact = groupRideFact(timed);
+      grouped = groupRideFinished(timed) ? undefined : timed;
+    }
+    expect(grouped).toBeUndefined();
+    if (fact === undefined) throw new Error('a timed group ride keeps a fact');
+    // The press to the finish; the finish frame's steps may run a little past it.
+    const toFinish = road.totalDistance - 1_000;
+    expect(fact.riddenDistance).toBeGreaterThanOrEqual(toFinish);
+    expect(fact.riddenDistance).toBeLessThan(toFinish + 10);
   });
 
   it('never on a loop, which has no finish', () => {
