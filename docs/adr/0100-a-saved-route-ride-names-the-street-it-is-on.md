@@ -203,3 +203,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   directions of a name that holds nothing else but a street type ("North Street" is `NORTH ST`).
   Across the lane, the 5 m capitals, the three lines, the 0.45 m floor, breaking a long word and
   skipping rather than shrinking all stand.
+- **2026-11-28** — **[#3477](https://github.com/openzigs/onyourleft/issues/3477): a letter
+  street kept its quadrant spelled out.** A one-letter name such as N or E was taken as a leading
+  direction, which left nothing but a street type, so the whole name was spelled out with its
+  quadrant ("N Street Northwest" was `N ST NORTHWEST`), and "North Street Northwest" fitted no lane
+  and was not painted. A direction a name starts with is now the name itself when what follows it,
+  up to the directions it ends with, is nothing but a street type, and those trailing directions
+  are still abbreviated: `N ST NW`, `NORTH ST NW` (`street-names.ts` §`roadMarkingText`). Decided
+  with it: a direction before a word that is not a street type stays a direction ("South Park" is
+  `S PARK`), and only a north or south then an east or west run together ("West North" is `W N`).
+  Every rule of the entries above stands.
