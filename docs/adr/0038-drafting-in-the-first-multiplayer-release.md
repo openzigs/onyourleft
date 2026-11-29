@@ -390,3 +390,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   lap race give and take a draft by D-3's model on effort distance, on the owner's R-7 acceptance of
   that patent risk. **Unchanged, by name**: D-1 to D-4, D-5's other bullets, D-6, and D-7, which stays
   a record of what was accepted on 2026-09-28. This entry only points there.
+- **2026-11-28** — **D-5's *"there is no bot pacer in rooms"*, and the same clause of the owner's
+  2026-09-28 acceptance quoted in Context, are no longer true of a room of kind `ride` with a group
+  line**: [ADR 0104](0104-bots-and-a-group-line-in-a-ride-room.md), accepted by the owner on 2026-11-28 on [#3464](https://github.com/openzigs/onyourleft/pull/3464#issuecomment-7248542946) (its Q1), puts bots in that room's line.
+  **D-4 now covers those bots**: the room computes every bot's factor with the same call it makes
+  for every rider. A lone bot pacer is still not offered in any room, and every race room and the
+  lap race stay riders only. **Unchanged, by name**: D-1 to D-3, D-4's rule for riders, D-5's other
+  bullets, D-6, and D-7, which stays a record of what was accepted on 2026-09-28. This entry only
+  points there. (#3432)

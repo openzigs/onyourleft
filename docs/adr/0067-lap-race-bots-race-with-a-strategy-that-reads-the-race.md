@@ -406,3 +406,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   same, and 7 W/kg at its own mass. **D-1.1 and D-1.2 are unchanged**: capacity is fixed at the
   start, and nothing changes it by rank or gap. D-1.3 stands as written for every other race. Read
   ADR 0076 for the rule. This entry only points there; nothing else in this ADR changes. (#2759)
+
+- **2026-11-28** — **D-5.1's *"No bots in rooms"* is superseded in part by [ADR 0104](0104-bots-and-a-group-line-in-a-ride-room.md)**, accepted by the
+  owner on 2026-11-28 on [#3464](https://github.com/openzigs/onyourleft/pull/3464#issuecomment-7248542946) (its Q1): a room of kind `ride` with a group line has bots. **D-5.1
+  stands for every race room and the lap race. D-5.2 is unchanged**, and is what lets the room run
+  the solo group ride's rules rather than a copy (ADR 0104 D-2.1). This entry only points there;
+  nothing else in this ADR changes. (#3432)
