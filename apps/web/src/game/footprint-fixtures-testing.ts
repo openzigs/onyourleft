@@ -1397,6 +1397,25 @@ export const NEIGHBOURHOOD_TO = 2_100;
  *   of `railway` land 30 m wide, with houses' `residential` land either side.
  * - **1 700 m**: a second line at grade, crossing at 60°.
  * - **2 000 m**: a line on a bridge, the control: no level crossing.
+ *
+ * Since #3253, for the track itself (`rail-track.ts`):
+ *
+ * - the crossing at 1 200 m is **tagged** with lights and gates
+ *   (`WorldCorridor.railCrossings`), and the one at 1 700 m is not, so it is
+ *   a crossbuck alone;
+ * - **1 450 m**: a `disused` line square across the road: rusted and grown
+ *   over, and no sign at its crossing;
+ * - **2 250 m to 2 850 m**: a line beside the road, 14 m off its left, that
+ *   never crosses it.
+ *
+ * Since the tablet check on #3270, the two shapes a real map has and the
+ * lines above did not:
+ *
+ * - **600 m**: a bridge mapped short, as a real one is: a line at grade each
+ *   side, cut 7 m off the road's centreline where a bridge 14 m long takes
+ *   over. No level crossing, and no sign under it.
+ * - **800 m**: a double track square across the road at grade, its lines
+ *   4.5 m apart: a crossbuck before the nearest rail each way.
  */
 export function railFixture(latitude = FIXTURE_LATITUDE): {
   readonly profile: RouteProfile;
@@ -1415,6 +1434,7 @@ export function railFixture(latitude = FIXTURE_LATITUDE): {
       [along + lean, 200],
     ]);
   };
+  const tagged = ringBeside(profile, origin, [[1_200, 0]]);
   return {
     profile,
     origin,
@@ -1436,6 +1456,44 @@ export function railFixture(latitude = FIXTURE_LATITUDE): {
         { kindDetail: 'rail', grade: 'ground', line: across(1_200, 0) },
         { kindDetail: 'rail', grade: 'ground', line: across(1_700, 30) },
         { kindDetail: 'rail', grade: 'bridge', line: across(2_000, 0) },
+        { kindDetail: 'disused', grade: 'ground', line: across(1_450, 0) },
+        {
+          kindDetail: 'rail',
+          grade: 'ground',
+          line: ringBeside(profile, origin, [
+            [600, -200],
+            [600, -7],
+          ]),
+        },
+        {
+          kindDetail: 'rail',
+          grade: 'bridge',
+          line: ringBeside(profile, origin, [
+            [600, -7],
+            [600, 7],
+          ]),
+        },
+        {
+          kindDetail: 'rail',
+          grade: 'ground',
+          line: ringBeside(profile, origin, [
+            [600, 7],
+            [600, 200],
+          ]),
+        },
+        { kindDetail: 'rail', grade: 'ground', line: across(800, 0) },
+        { kindDetail: 'rail', grade: 'ground', line: across(804.5, 0) },
+        {
+          kindDetail: 'rail',
+          grade: 'ground',
+          line: ringBeside(profile, origin, [
+            [2_250, -14],
+            [2_850, -14],
+          ]),
+        },
+      ],
+      railCrossings: [
+        { x: tagged[0] as number, z: tagged[1] as number, lights: true, gates: true },
       ],
     },
   };
@@ -1539,6 +1597,56 @@ export function sceneryFixture(latitude = FIXTURE_LATITUDE): {
           kind: 'highway',
         },
       ],
+    },
+  };
+}
+
+/**
+ * #3286's fixture: a rural road between pasture and arable fields, for the
+ * owner's by-eye frames (`?town=pasture`, whose before is
+ * `levers=-field-life`; a `date=` in September or October for the bales).
+ * No real place, no building.
+ *
+ * - **Right, 900–1 500 m**: a meadow from 4 m back to 300 m.
+ * - **Right, 1 500–1 600 m**: a wood, from 4 m back.
+ * - **Right, 1 600–2 200 m**: grassland, the same shape.
+ * - **Left, 900–1 450 m**: farmland from 4 m back, then a wood to 1 550 m,
+ *   then farmland again to 2 200 m — where each field starts past the wood,
+ *   its gate is in the roadside.
+ *
+ * ⚠️ **Every field reaches 4 m from the road's line**, the owner's finding of
+ * 2026-11-28 on #3384: mapped from 8 m back, no field reached the roadside
+ * and the fixture showed no gate. `countryside.test.ts` holds a gate past
+ * each wood, on this fixture.
+ */
+export function pastureFixture(latitude = FIXTURE_LATITUDE): {
+  readonly profile: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly corridor: WorldCorridor;
+} {
+  const profile = northRoute(3_000, () => 10, { latitude });
+  const origin = corridorOrigin(profile);
+  const land = (kind: string, from: number, to: number, near: number, far: number) =>
+    landBeside(profile, origin, 'landuse', kind, from, to, near, far);
+  return {
+    profile,
+    origin,
+    corridor: {
+      routeId: 'pasture',
+      origin,
+      covered: () => true,
+      coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
+      landUse: [
+        land('meadow', 900, 1_500, 4, 300),
+        land('wood', 1_500, 1_600, 4, 300),
+        land('grassland', 1_600, 2_200, 4, 300),
+        land('farmland', 900, 1_450, -300, -4),
+        land('wood', 1_450, 1_550, -300, -4),
+        land('farmland', 1_550, 2_200, -300, -4),
+      ],
+      buildings: [],
+      paths: [],
+      streets: [],
     },
   };
 }
@@ -3217,4 +3325,92 @@ export function nationalForestTownFixture(boundary = 'forest'): {
  */
 export function plinthTriangles(plan: FootprintPlan): number {
   return plan.triangles.plinth.length / (3 * FOOTPRINT_VERTEX_FLOATS);
+}
+
+/**
+ * #3287: the stretches of {@link settingsFixture}, in metres along its road —
+ * whole windows of `urban-class.ts`' 100 m, each long enough to be a run of
+ * its own, and the suburban and the commercial one inside the 900 m to
+ * 2 100 m the realistic page's town rides.
+ */
+export const SETTINGS_STRETCHES = {
+  rural: { from: 100, to: 1_100 },
+  suburban: { from: 1_100, to: 1_600 },
+  commercial: { from: 1_600, to: 2_100 },
+} as const;
+
+/** Land reaches past the urban sweep's ±250 m. */
+const SETTINGS_REACH = 260;
+/** The commercial land, either side: 61 of the sweep's 101 samples. */
+const SETTINGS_COMMERCIAL_REACH = 150;
+/**
+ * A rural stretch's ribbon of built-up land, either side: 9 of the sweep's
+ * 101 samples, under `urban-class.ts` §`RURAL_MAX_BUILT_UP`'s tenth, and wide
+ * enough for a lot at the setback to stand on.
+ */
+const SETTINGS_RIBBON_REACH = 23;
+
+/**
+ * A road through three settings — #3287, and the realistic page's
+ * `town=settings`: a straight level road with NO footprints, so every house
+ * beside it is a lot (`settlements.ts` §`lotsAt`). Beside its first kilometre,
+ * and again past 2 100 m, farmland with a ribbon of houses' land along the
+ * road, too narrow to read as a village: `rural`. From 1 100 m residential
+ * land: `village`, a suburb. From 1 600 m commercial land 150 m either side:
+ * `town`. The class is `urban-class.ts`' own reading of that land.
+ */
+export function settingsFixture(latitude = FIXTURE_LATITUDE): {
+  readonly profile: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly corridor: WorldCorridor;
+} {
+  const profile = northRoute(3_000, () => 10, { latitude });
+  const origin = corridorOrigin(profile);
+  const land = (kind: string, from: number, to: number, near: number, far: number) =>
+    landBeside(profile, origin, 'landuse', kind, from, to, near, far);
+  const { rural, suburban, commercial } = SETTINGS_STRETCHES;
+  const ribbon = (from: number, to: number): LandUseFeature[] => [
+    land('farmland', from, to, SETTINGS_RIBBON_REACH, SETTINGS_REACH),
+    land('farmland', from, to, -SETTINGS_REACH, -SETTINGS_RIBBON_REACH),
+    land('residential', from, to, -SETTINGS_RIBBON_REACH, SETTINGS_RIBBON_REACH),
+  ];
+  return {
+    profile,
+    origin,
+    corridor: {
+      routeId: 'settings-fixture',
+      origin,
+      covered: () => true,
+      coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
+      landUse: [
+        ...ribbon(rural.from, rural.to),
+        land('residential', suburban.from, suburban.to, -SETTINGS_REACH, SETTINGS_REACH),
+        land(
+          'commercial',
+          commercial.from,
+          commercial.to,
+          -SETTINGS_COMMERCIAL_REACH,
+          SETTINGS_COMMERCIAL_REACH,
+        ),
+        land(
+          'residential',
+          commercial.from,
+          commercial.to,
+          SETTINGS_COMMERCIAL_REACH,
+          SETTINGS_REACH,
+        ),
+        land(
+          'residential',
+          commercial.from,
+          commercial.to,
+          -SETTINGS_REACH,
+          -SETTINGS_COMMERCIAL_REACH,
+        ),
+        ...ribbon(commercial.to, 2_900),
+      ],
+      buildings: [],
+      paths: [],
+      streets: [],
+    },
+  };
 }

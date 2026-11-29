@@ -8,6 +8,15 @@ export { GroupRideError } from './errors';
 // The version of these rules a ride was ridden under (#3303), kept with the ride.
 export { GROUP_RIDE_CODE_VERSION } from './version';
 
+// The kind of ride (#3420): no-drop, the default, or a drop ride with one warning.
+export type { GroupRideKind } from './drop';
+export {
+  GROUP_DROP_WARNING_MS,
+  GROUP_RIDE_DEFAULT_KIND,
+  GROUP_RIDE_KINDS,
+  isGroupRideKind,
+} from './drop';
+
 // The line's phases and each member's role (#3299): closed lists, exhaustive switches.
 export type { LinePhase, LineSeats, RiderRole } from './roles';
 export { asideRole, isLineRole, LINE_PHASES, lineRoles, RIDER_ROLES } from './roles';
@@ -51,7 +60,7 @@ export {
 
 // The climb the front is told of (#3348): 0 from a climb's start to its crest,
 // which `courseHillsAhead` alone stops reporting 200 m before the top.
-export { lineClimbAheadM } from './climb-ahead';
+export { LINE_CLIMB_EASED_METRES, LINE_CLIMB_EASING_METRES, lineClimbAheadM } from './climb-ahead';
 
 // The rider's cue (#3302): at most one a window, events said once,
 // corrections out of band for a dwell and rate limited. Kinds, never
@@ -59,9 +68,11 @@ export { lineClimbAheadM } from './climb-ahead';
 export type {
   Cue,
   CueAsk,
+  CueCoaching,
   CueCorrectionKind,
   CueEventKind,
   CueKind,
+  CueLevel,
   CueState,
   CueStep,
   CueView,
@@ -74,14 +85,20 @@ export {
   CUE_CLIMB_AHEAD_METRES,
   CUE_CORRECTION_GAP_MS,
   CUE_CORRECTION_KINDS,
+  CUE_DROP_KINDS,
   CUE_EASED_DWELL_MS,
   CUE_EASED_METRES,
   CUE_EVENT_KINDS,
+  CUE_FADE_CLEAN_ROTATIONS,
   CUE_GAP_DWELL_MS,
   CUE_GAP_METRES,
   CUE_KINDS,
   CUE_LAST_WHEEL_METRES,
+  CUE_LEVEL_KINDS,
+  CUE_LEVELS,
   CUE_PAST_FRONT_DWELL_MS,
+  CUE_REMIND_BAND_SCALE,
+  CUE_REMIND_EVENT_KINDS,
   CUE_SAME_CORRECTION_MOST,
   CUE_SHORTER_PULL_SHARE,
   CUE_SURGE_DWELL_MS,
@@ -112,6 +129,7 @@ export type { NoDropHold, NoDropState, NoDropStep, NoDropView, RiderStanding } f
 export {
   NO_DROP_FULL_EASE_SECONDS,
   NO_DROP_GAPPED_METRES,
+  NO_DROP_PACE_AT_PLAN,
   NO_DROP_PACE_GAP_SECONDS,
   NO_DROP_PACE_MARGIN,
   NO_DROP_PACE_MEMORY_SECONDS,

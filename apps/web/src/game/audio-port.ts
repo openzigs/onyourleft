@@ -41,6 +41,9 @@ export type GroupRideCueName =
   | 'group-back-in-line'
   | 'group-climb'
   | 'group-regroup'
+  | 'group-drop-warning'
+  | 'group-dropped'
+  | 'group-coaching-fades'
   | 'group-correction';
 
 /**

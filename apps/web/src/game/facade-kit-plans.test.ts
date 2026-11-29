@@ -15,7 +15,19 @@ import type { BuildingFeature } from '@onyourleft/map-features';
 import { describe, expect, it } from 'vitest';
 
 import { FOUNDATION_METRES } from './buildings';
-import { KIT_HUNG, KIT_PIECES, KIT_RUN_FLOATS, kitPaletteOf, type KitKind } from './facade-kit';
+import { MAPPED_PALETTE, mappedPaintEntry, type Rgb } from './building-paint';
+import {
+  bayCount,
+  KIT_BRICK_PICTURE,
+  KIT_BRICK_SHADES,
+  KIT_HUNG,
+  KIT_PIECES,
+  KIT_RUN_FLOATS,
+  KIT_STONE_PAINTS,
+  kitPaletteOf,
+  kitPieceIndex,
+  type KitKind,
+} from './facade-kit';
 import { committedKit } from './facade-kit-testing';
 import {
   FOOTPRINT_ROLES,
@@ -31,6 +43,7 @@ import {
   planFingerprint,
   rectangleBeside,
   richmondStreetFixture,
+  terraceStreetFixture,
 } from './footprint-fixtures-testing';
 import { landClassMask, type LandClassMask } from './land-class';
 import { terrainHeightAt } from './landform';
@@ -414,5 +427,259 @@ describe('what a wrap is never drawn on — #3334', () => {
     const gabled = one({ ...buildingBeside(road, origin, [shop], 9), roofShape: 'gabled' });
     expect(gabled?.roof).toBe('gable');
     expect(gabled?.kit).toBeUndefined();
+  });
+
+  it('leaves a footprint round a courtyard its extrusion, whose roof keeps the courtyard open — #3350', () => {
+    /** The area of `triangles` seen from above, m²: `x, ?, z` from each vertex's first floats. */
+    const areaFromAbove = (triangles: Float32Array, stride: number): number => {
+      let area = 0;
+      for (let at = 0; at + 3 * stride <= triangles.length; at += 3 * stride) {
+        const [ax, az] = [triangles[at] as number, triangles[at + 2] as number];
+        const [bx, bz] = [triangles[at + stride] as number, triangles[at + stride + 2] as number];
+        const [cx, cz] = [
+          triangles[at + 2 * stride] as number,
+          triangles[at + 2 * stride + 2] as number,
+        ];
+        area += Math.abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) / 2;
+      }
+      return area;
+    };
+    const one = (building: BuildingFeature): FootprintPlan => {
+      const plan = plansOf('town', {}, corridorOf([building])).plans[0];
+      if (plan === undefined) throw new Error('the footprint was not planned');
+      return plan;
+    };
+    // The review's 16 m square shop, with and without a 6 m courtyard in its middle.
+    const shop = box(1_230, 16, -30, -14);
+    const courtyard = box(1_235, 6, -25, -19);
+    const solid = one(buildingBeside(road, origin, [shop], 9));
+    const holed = one(buildingBeside(road, origin, [shop, courtyard], 9));
+    // The control: the solid shop is wrapped, and its wrap's roof is its extrusion's.
+    expect(solid.kit?.kind).toBe('shop');
+    const solidRoof = areaFromAbove(solid.triangles.roof, FOOTPRINT_VERTEX_FLOATS);
+    expect(solidRoof).toBeCloseTo(256, 0);
+    expect(areaFromAbove(solid.kit?.roof ?? new Float32Array(), 3)).toBeCloseTo(solidRoof, 1);
+    // Its extrusion keeps the courtyard open: 36 m² less roof.
+    const holedRoof = areaFromAbove(holed.triangles.roof, FOOTPRINT_VERTEX_FLOATS);
+    expect(holedRoof).toBeCloseTo(256 - 36, 0);
+    // So it is not wrapped: a wrap's roof is the outer ring's and would roof the courtyard over.
+    expect(holed.kit).toBeUndefined();
+    // And it is the same extrusion as with the lever off: the wrap is all that changed.
+    const off = plansOf(
+      'town',
+      { facadeKit: false },
+      corridorOf([buildingBeside(road, origin, [shop, courtyard], 9)]),
+    );
+    expect(planFingerprint([holed])).toBe(planFingerprint(off.plans.slice(0, 1)));
+  });
+});
+
+describe('a mapped wall colour on a wrap of brick or stone — #3352', () => {
+  /** The entry of `list` nearest `colour`, each entry first taken through `drawn`; the lower on a tie. */
+  const nearestOf = (list: readonly Rgb[], colour: Rgb, drawn: (each: Rgb) => Rgb): number => {
+    let best = 0;
+    let least = Infinity;
+    list.forEach((each, at) => {
+      const [r, g, b] = drawn(each);
+      const distance = (r - colour[0]) ** 2 + (g - colour[1]) ** 2 + (b - colour[2]) ** 2;
+      if (distance < least) {
+        least = distance;
+        best = at;
+      }
+    });
+    return best;
+  };
+  /** A brick shade as it is drawn: times the kit's brick picture. */
+  const asBrick = (shade: Rgb): Rgb => [
+    shade[0] * KIT_BRICK_PICTURE[0],
+    shade[1] * KIT_BRICK_PICTURE[1],
+    shade[2] * KIT_BRICK_PICTURE[2],
+  ];
+  /** The review's shop, its walls tagged `material` and, where `colour` is a palette index, coloured. */
+  const shopOf = (material: string, colour: number | null): FootprintPlan => {
+    const building = {
+      ...buildingBeside(road, origin, [box(1_230, 10, -26, -14)], 9),
+      wallMaterial: material,
+      wallColour: colour,
+    } as BuildingFeature;
+    const plan = plansOf('town', {}, corridorOf([building])).plans[0];
+    if (plan?.kit === undefined) throw new Error('the shop was not wrapped');
+    return plan;
+  };
+  const wallOf = (plan: FootprintPlan): readonly number[] => {
+    const wrap = plan.kit;
+    if (wrap === undefined) throw new Error('the plan is not wrapped');
+    return kitPaletteOf(wrap.style.skin, plan.paint, wrap.wallShade).wall;
+  };
+
+  it('walls a brick shop in the kit’s brick shade nearest its mapped colour, for every colour of the palette', () => {
+    let moved = 0;
+    MAPPED_PALETTE.forEach((colour, index) => {
+      const plan = shopOf('brick', index);
+      const label = String(index);
+      expect(plan.kit?.style.skin, label).toBe('brick');
+      // The extrusion still wears its own nearest paint, of its own list.
+      expect(plan.paint.wall, label).toBe(mappedPaintEntry('brick', false, index));
+      const nearest = nearestOf(KIT_BRICK_SHADES, colour, asBrick);
+      expect(wallOf(plan), label).toEqual(KIT_BRICK_SHADES[nearest]);
+      // Not the shade the extrusion's entry indexes, where that is another.
+      if (nearest !== plan.paint.wall % KIT_BRICK_SHADES.length) moved += 1;
+    });
+    // The review's case: a white brick shop is the palest shade, buff, and its extrusion's
+    // entry would have walled it in the warm orange.
+    const white = shopOf('brick', 0);
+    expect(wallOf(white)).toEqual(KIT_BRICK_SHADES[1]);
+    expect(KIT_BRICK_SHADES[white.paint.wall % KIT_BRICK_SHADES.length]).toEqual(
+      KIT_BRICK_SHADES[3],
+    );
+    expect(moved).toBeGreaterThan(0);
+    // The control: untagged, its wall is the shade its seeded entry indexes.
+    const untagged = shopOf('brick', null);
+    expect(untagged.kit?.wallShade).toBeUndefined();
+    expect(wallOf(untagged)).toEqual(
+      KIT_BRICK_SHADES[untagged.paint.wall % KIT_BRICK_SHADES.length],
+    );
+  });
+
+  it('walls a stone shop (concrete, which the kit wraps in stone) in the stone nearest its mapped colour', () => {
+    MAPPED_PALETTE.forEach((colour, index) => {
+      const plan = shopOf('concrete', index);
+      expect(plan.kit?.style.skin, String(index)).toBe('stone');
+      const nearest = nearestOf(KIT_STONE_PAINTS, colour, (stone) => stone);
+      const wall = wallOf(plan);
+      // Over the neutral grey the pipeline bakes a stone at: the albedo the chart names.
+      const stone = KIT_STONE_PAINTS[nearest] as Rgb;
+      wall.forEach((channel, at) => {
+        expect(channel * 0.8, String(index)).toBeCloseTo(stone[at] as number, 6);
+      });
+    });
+  });
+
+  it('keeps a mapped colour’s wrap apart from its neighbours’ wraps, as `paintTown` keeps their paints', () => {
+    // Seven brick houses in a row, the middle one tagged each colour in turn.
+    const widths = [6, 7, 6, 8, 6, 7, 6];
+    for (let colour = 0; colour < MAPPED_PALETTE.length; colour += 1) {
+      const buildings: BuildingFeature[] = [];
+      let along = 1_100;
+      widths.forEach((width, at) => {
+        buildings.push({
+          ...buildingBeside(road, origin, [box(along, width, 14, 26)], 9),
+          wallMaterial: 'brick',
+          wallColour: at === 3 ? colour : null,
+        });
+        along += width;
+      });
+      const houses = plansOf('town', {}, corridorOf(buildings)).plans.slice(0, widths.length);
+      for (const plan of houses) expect(plan.kit?.style.skin).toBe('brick');
+      expect(houses[3]?.kit?.wallShade).toBeDefined();
+      // Within `paintTown`'s 30 m, no two wraps are walled alike: five shades, and at most
+      // five houses within reach of any.
+      for (let a = 0; a < houses.length; a += 1) {
+        for (let b = a + 1; b < houses.length; b += 1) {
+          const [one, two] = [houses[a], houses[b]] as [FootprintPlan, FootprintPlan];
+          const apart = Math.hypot(
+            one.centroid.x - two.centroid.x,
+            one.centroid.z - two.centroid.z,
+          );
+          if (apart > 30) continue;
+          expect(wallOf(one), `${String(colour)}: ${String(a)} and ${String(b)}`).not.toEqual(
+            wallOf(two),
+          );
+        }
+      }
+      // And the extrusions' paints are what they are with the lever off: only the wraps moved.
+      const off = plansOf('town', { facadeKit: false }, corridorOf(buildings)).plans;
+      expect(houses.map((plan) => plan.paint)).toEqual(
+        off.slice(0, widths.length).map((plan) => plan.paint),
+      );
+    }
+  });
+});
+
+describe('a wrap’s door, where the plan’s front step is — #3351', () => {
+  /**
+   * The door's bay of `plan`'s wrap, read off its runs: where its middle is, the wall's
+   * direction, and how wide it is, metres. `undefined` where no run is its door.
+   */
+  const doorBayOf = (
+    plan: FootprintPlan,
+  ): { x: number; z: number; ax: number; az: number; width: number } | undefined => {
+    const wrap = plan.kit;
+    if (wrap === undefined) return undefined;
+    const door = kitPieceIndex(wrap.door);
+    for (let run = 0; run < wrap.runs.length / KIT_RUN_FLOATS; run += 1) {
+      const at = run * KIT_RUN_FLOATS;
+      if (wrap.runs[at] !== door) continue;
+      // A door is one bay: never a run of more than one.
+      expect(wrap.runs[at + 9]).toBe(1);
+      return {
+        x: wrap.runs[at + 2] as number,
+        z: wrap.runs[at + 4] as number,
+        ax: wrap.runs[at + 5] as number,
+        az: wrap.runs[at + 6] as number,
+        width: (wrap.runs[at + 7] as number) * (KIT_PIECES[door] as { width: number }).width,
+      };
+    }
+    return undefined;
+  };
+
+  /** How far along the wall the front step is from the middle of the door's bay, metres. */
+  const stepFromDoor = (plan: FootprintPlan): { off: number; width: number } => {
+    const step = plan.frontStep;
+    const bay = doorBayOf(plan);
+    if (step === undefined || bay === undefined) throw new Error('no front step or no door');
+    return {
+      off: Math.abs((step.x - bay.x) * bay.ax + (step.z - bay.z) * bay.az),
+      width: bay.width,
+    };
+  };
+
+  it('puts the door’s bay round the front step on a door’s wall of an odd and of an even number of bays', () => {
+    // A terrace of fronts 6 to 12 m wide, which 2 m bays cut into 3, 4, 5, 6, 4, 5 and 6.
+    const widths = [6, 8, 10, 12, 7, 9, 11];
+    expect(new Set(widths.map((width) => bayCount(width) % 2))).toEqual(new Set([0, 1]));
+    const buildings: BuildingFeature[] = [];
+    let along = 1_100;
+    for (const width of widths) {
+      buildings.push(buildingBeside(road, origin, [box(along, width, 14, 26)], 9));
+      along += width;
+    }
+    const { plans } = plansOf('town', {}, corridorOf(buildings));
+    const houses = plans.slice(0, widths.length);
+    houses.forEach((plan, at) => {
+      const label = `${String(widths[at])} m`;
+      expect(plan.kit?.kind, label).toBe('townhouse');
+      const { off, width } = stepFromDoor(plan);
+      // Inside the door's bay; and a doorstep, which is before the extrusion's door, on its
+      // middle. A porch's steps may be off the door (`porch.ts` §`stepsAt`).
+      expect(off, label).toBeLessThanOrEqual(width / 2);
+      if (plan.frontStep?.kind === 'doorstep') expect(off, label).toBeLessThan(0.01);
+    });
+    // Both a doorstep and a porch's steps are among them.
+    expect(new Set(houses.map((plan) => plan.frontStep?.kind))).toEqual(
+      new Set(['doorstep', 'porch-step']),
+    );
+  });
+
+  it('holds on every wrapped plan with a front step, on the terrace and the Richmond streets', () => {
+    let seen = 0;
+    for (const fixture of [terraceStreetFixture(), richmondStreetFixture()]) {
+      const { plans } = footprintPlans(
+        fixture.corridor,
+        landClassMask(fixture.corridor),
+        fixture.profile,
+        fixture.origin,
+        undefined,
+        everywhere('town'),
+      );
+      for (const plan of plans) {
+        if (plan.kit === undefined || plan.frontStep === undefined) continue;
+        if (doorBayOf(plan) === undefined) continue;
+        const { off, width } = stepFromDoor(plan);
+        expect(off).toBeLessThanOrEqual(width / 2);
+        seen += 1;
+      }
+    }
+    expect(seen).toBeGreaterThan(10);
   });
 });

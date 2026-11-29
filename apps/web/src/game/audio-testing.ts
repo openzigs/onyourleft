@@ -339,6 +339,8 @@ export interface PlayedNote {
   readonly at: number;
   /** When it was told to stop, seconds after the sound's first note starts. */
   readonly until: number;
+  /** The highest level its own gain was ramped to (#3306). */
+  readonly peak: number;
 }
 
 /**
@@ -355,10 +357,22 @@ export function notesOf(fake: FakeAudio, output: CueOutput, cue: CueName): reado
     if (note.startedAt === undefined || note.stoppedAt === undefined) {
       throw new Error(`${cue}: a note was made and never started or stopped`);
     }
-    return { hz: note.frequency.value, from: note.startedAt, to: note.stoppedAt };
+    const own = note.outputs.find((each): each is FakeGain => each.kind === 'gain');
+    const peak = Math.max(
+      0,
+      ...(own?.automation ?? []).flatMap((step) =>
+        step.method === 'linearRampToValueAtTime' ? [step.value] : [],
+      ),
+    );
+    return { hz: note.frequency.value, from: note.startedAt, to: note.stoppedAt, peak };
   });
   const first = Math.min(...starts.map((note) => note.from));
   return starts
-    .map((note) => ({ hz: note.hz, at: note.from - first, until: note.to - first }))
+    .map((note) => ({
+      hz: note.hz,
+      at: note.from - first,
+      until: note.to - first,
+      peak: note.peak,
+    }))
     .sort((a, b) => a.at - b.at);
 }

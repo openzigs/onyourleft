@@ -118,6 +118,13 @@ interface Note {
   readonly hz: number;
   readonly at: number;
   readonly seconds: number;
+  /**
+   * Its peak as a share of the level the sound is played at, 1 when absent
+   * (#3306: the coaching fade's one quiet note). Only ever below 1, so a
+   * sound is never louder than the level asked; the bus's gain, the rider's
+   * volume and mute, still applies on top.
+   */
+  readonly share?: number;
 }
 
 const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
@@ -178,6 +185,23 @@ const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
     { hz: 220, at: 0, seconds: 0.07 },
     { hz: 220, at: 0.11, seconds: 0.07 },
   ],
+  // The drop ride's two (#3420) and the coaching fade (#3422), added to the
+  // draft table by #3306. The warning is the most urgent sound the group
+  // makes: four quick notes, high, alternating a fourth apart, faster than
+  // `last-wheel`'s three at one pitch. Being dropped is an octave falling to
+  // a long low note, apart from `pull-off`'s step and `ease`'s one note. The
+  // fade is news and asks nothing: one soft mid note at half the level.
+  'group-drop-warning': [
+    { hz: 987.77, at: 0, seconds: 0.06 },
+    { hz: 739.99, at: 0.08, seconds: 0.06 },
+    { hz: 987.77, at: 0.16, seconds: 0.06 },
+    { hz: 739.99, at: 0.24, seconds: 0.06 },
+  ],
+  'group-dropped': [
+    { hz: 440, at: 0, seconds: 0.12 },
+    { hz: 220, at: 0.16, seconds: 0.36 },
+  ],
+  'group-coaching-fades': [{ hz: 587.33, at: 0, seconds: 0.25, share: 0.5 }],
 };
 
 /** Which bus each short sound plays on: the menus' on effects, the ride's on cues. */
@@ -192,6 +216,9 @@ const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues'>> = {
   'group-back-in-line': 'cues',
   'group-climb': 'cues',
   'group-regroup': 'cues',
+  'group-drop-warning': 'cues',
+  'group-dropped': 'cues',
+  'group-coaching-fades': 'cues',
   'group-correction': 'cues',
   select: 'effects',
   confirm: 'effects',
@@ -475,7 +502,7 @@ export function webAudioOutput(
         oscillator.type = 'sine';
         oscillator.frequency.value = note.hz;
         gain.gain.setValueAtTime(0, from);
-        gain.gain.linearRampToValueAtTime(level, from + NOTE_ATTACK_SECONDS);
+        gain.gain.linearRampToValueAtTime(level * (note.share ?? 1), from + NOTE_ATTACK_SECONDS);
         gain.gain.linearRampToValueAtTime(0, until);
         oscillator.connect(gain);
         gain.connect(bus);

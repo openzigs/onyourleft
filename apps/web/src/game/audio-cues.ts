@@ -68,6 +68,9 @@
  *   on the HUD's cue line for its shown time either way (#3305). A correction
  *   past its limit comes back as a quiet mark, which is no cue, so it has
  *   neither sentence nor sound; and with no power reading no cue is selected.
+ *   A line of the first-ride walkthrough (#3425) is offered the announcer as
+ *   a cue is, and has no sound ({@link groupRideLineSound}). In *Quiet*
+ *   (#3422) there is no cue line, and every cue still offered plays its sound.
  *
  * A rider with the sound off loses nothing.
  *
@@ -84,6 +87,7 @@ import type { CueKind } from '@onyourleft/domain';
 
 import type { CueName, CueOutput, GroupRideCueName } from './audio-port';
 import type { CuePreference } from './cue-preference';
+import type { GroupRideLineShown } from './hud/group-ride-hud';
 
 /** The tone's pitch on target: A4. */
 export const TONE_CENTRE_HZ = 440;
@@ -107,7 +111,8 @@ export const RIDE_CUE_LEVEL = 0.3;
 
 /**
  * The sound each group ride cue kind plays — #3306, ADR 0101 D-5.2: one of
- * its own for every event, and **one shared by all five corrections**, so a
+ * its own for every event (the drop ride's two and the coaching fade's
+ * included), and **one shared by all five corrections**, so a
  * rider hears "you are out of the band" and reads which on the cue line. The
  * record's type makes a kind without a sound a type error, and
  * `group-ride/cue-sounds.test.ts` walks every kind and every sound's notes.
@@ -121,12 +126,25 @@ export const GROUP_RIDE_CUE_SOUND: Readonly<Record<CueKind, GroupRideCueName>> =
   'back-in-line': 'group-back-in-line',
   climb: 'group-climb',
   regroup: 'group-regroup',
+  'drop-warning': 'group-drop-warning',
+  dropped: 'group-dropped',
+  'coaching-fades': 'group-coaching-fades',
   'close-gap': 'group-correction',
   surging: 'group-correction',
   'past-front': 'group-correction',
   'eased-too-much': 'group-correction',
   'shorter-pull': 'group-correction',
 };
+
+/**
+ * The sound for what the cue line has just put up (#3306, #3425): a cue's
+ * kind's, and **none for a line of the first-ride walkthrough**, which is no
+ * cue kind (ADR 0101 D-5.2 gives sounds to kinds) and is read at the rider's
+ * own pace, with no event to hear.
+ */
+export function groupRideLineSound(line: GroupRideLineShown): GroupRideCueName | undefined {
+  return 'kind' in line ? GROUP_RIDE_CUE_SOUND[line.kind] : undefined;
+}
 
 /**
  * The tone's pitch for a power against a target, in whole semitones from

@@ -77,6 +77,7 @@ import type { PacerDoing } from './pacer-doing';
 import { DEFAULT_WIND_FROM_BEARING, windChoice } from './wind-choice';
 import {
   ARRIVING_REALISTIC_QUALITY,
+  capRenderScale,
   INITIAL_QUALITY,
   keepsShadowMap,
   nextWorldQuality,
@@ -85,11 +86,20 @@ import {
   realisticWorldArrived,
   readShadowMapChoice,
   rungFor,
+  startingRenderScaleCap,
   worldRung,
   type QualityLevel,
   type QualitySettings,
   type WorldQualityState,
 } from './quality';
+import {
+  MODE_ENDED_LABEL,
+  modeEndedText,
+  RIDE_STOPPED_LABEL,
+  rideFaultLog,
+  rideStoppedText,
+  type RideMode,
+} from './ride-fault';
 import {
   REALISTIC_WORLD_LEFT_NOTICE,
   realisticWorldNotice,
@@ -102,6 +112,14 @@ import { readSoloDraftChoice } from './solo-draft-preference';
 import { draftedRide, soloDraftPercent, type SoloDraftSources } from './solo-draft';
 import { readRealisticWorldChoice } from './world-preference';
 import { readHolidayDecorations } from './holiday-preference';
+import {
+  readRideSkyChoice,
+  rideLookOf,
+  rideSkySeed,
+  rideWeatherOf,
+  writeRideSkyChoice,
+  type RideSkyChoice,
+} from './ride-sky';
 import { deviceToday, NO_SEASON, seasonOn, type CalendarDay, type Season } from './season';
 import { routeHemisphere, routeLatitudeMagnitude } from './world';
 import { createGradientSession, type GradientSession, type GradientSessionState } from './gradient';
@@ -121,6 +139,8 @@ import { drawnLine } from './drawn-line';
 import {
   dampedHeading,
   dampedLookAhead,
+  easedGroupRideShare,
+  groupRidePose,
   pivotDuringUTurn,
   turnedPose,
   type GroundHeading,
@@ -163,7 +183,7 @@ import { GameSimulation, ghostClock, SIMULATION_STEP_SECONDS, type GameState } f
 import { corridorOrigin } from './terrain';
 import { routeStreetNameLabels } from './route-street-names';
 import type { StreetNameLabel } from './street-names';
-import type { GameRenderer, GameView as RendererView } from './port';
+import type { DeliveryWeatherFrame, GameRenderer, GameView as RendererView } from './port';
 import { NO_SENSORS, type GameSensors } from './sensors';
 import { CaptureRecording } from './capture-recording';
 import {
@@ -188,7 +208,7 @@ import {
   SimulatedRiderSensors,
   type SimulatedRider,
 } from './simulated-rider';
-import { speedUnit, spokenDistanceUnit } from '../units/format';
+import { speedFrom, speedUnit, spokenDistanceUnit } from '../units/format';
 import {
   EASED_SPOKEN_PREFIX,
   isEasedAnnouncement,
@@ -226,7 +246,7 @@ import {
   courseProgressEvent,
 } from './course-laps';
 import type { CueOutput } from './audio-port';
-import { GROUP_RIDE_CUE_SOUND, RideCues } from './audio-cues';
+import { groupRideLineSound, RideCues } from './audio-cues';
 import {
   DEFAULT_CUES,
   readCuePreference,
@@ -287,6 +307,7 @@ import {
 } from './hud/announce-preference';
 import { hudReadings } from './hud/fields';
 import { useUnits } from '../units/context';
+import { platformCapacitor, shellKind } from '../support/capacitor';
 import {
   gameDeliveryFromHash,
   gamePlayFromHash,
@@ -371,17 +392,22 @@ import { DEFAULT_LAP_RACE_CHOICE, type LapRaceChoice } from './lap-race/choice';
 import {
   GROUP_RIDE_UNAVAILABLE_TEXT,
   groupRideAsked,
+  groupRideSuggested,
   groupRideUnavailable,
+  groupWalkthroughChoice,
   groupSpeedText,
   groupSpeedTyped,
   readGroupRideKept,
   writeGroupRideKept,
   type GroupRideChoice,
+  type GroupRideUnavailable,
 } from './group-ride/choice';
+import type { GroupRideSuggestPort } from './group-ride/suggest-port';
 import {
   groupRideDrawing,
   groupRideFact,
   groupRideFinished,
+  groupRideLineOf,
   groupRideTimed,
   groupRideStrip,
   pressGroupPullOff,
@@ -404,7 +430,7 @@ import { lapRaceInView } from './lap-race/in-view';
 import {
   groupRideCueEvent,
   groupRideCueShowing,
-  type GroupRideCueShown,
+  type GroupRideLineShown,
 } from './hud/group-ride-hud';
 import { groupCueNotice } from './hud/GroupRideCue';
 import { lapRaceStandings, riderEntry, type LapRaceHud } from './hud/lap-race-hud';
@@ -447,7 +473,9 @@ import {
   pacerGap,
   type BeatsPerMinute,
   type BotPacerPlan,
+  type CueLevel,
   type GhostTrack,
+  type GroupRideKind,
   type Kilograms,
   type RouteProfile,
   type Seconds,
@@ -572,6 +600,15 @@ export interface GamePort {
    * threshold the rider set, never a default. Read once as the game opens.
    */
   ownThresholdHeartRate?(): Promise<BeatsPerMinute | undefined>;
+  /**
+   * The rider's OWN recent solo pace, for the group ride's suggested speed —
+   * #3423 (`group-ride/suggest-port.ts`): the local athlete's rides on this
+   * device and only theirs. Read once as the game opens; nothing is sent and
+   * nothing is kept. Absent, nothing is suggested. ⚠️ An optional member, so
+   * a `main.tsx` that stopped supplying it is held by `check:wiring`'s
+   * `WIRE001` on `suggest-port.ts`, which only `main.tsx` imports.
+   */
+  groupRideSuggest?: GroupRideSuggestPort;
   /**
    * ONE other rider's consented attempt on a route, as a ghost — #331, ADR
    * 0039. Fetched from the instance by the route's digest
@@ -1116,6 +1153,30 @@ function useOwnThresholdHeartRate(port: GamePort | undefined): BeatsPerMinute | 
 }
 
 /**
+ * The rider's own solo pace, read once as the game opens — #3423, for the
+ * group ride's suggested speed. `undefined` while it is read, when too few
+ * rides count, and when the store cannot be read: each suggests nothing.
+ */
+function useGroupRideSoloPace(port: GamePort | undefined): number | undefined {
+  const [pace, setPace] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    void port?.groupRideSuggest
+      ?.soloPace()
+      .then((found) => {
+        if (live) setPace(found);
+      })
+      .catch(() => {
+        // A store that cannot be read suggests nothing: the default stays.
+      });
+    return () => {
+      live = false;
+    };
+  }, [port]);
+  return pace;
+}
+
+/**
  * The rider's own threshold power, read once as the game opens — #2077.
  * `undefined` while it is read and when none is set: the zone indicator's
  * answer to both is not to be drawn. @see GamePort.ownThresholdPower
@@ -1267,9 +1328,20 @@ function beginWaitingRound(waiting: { current: (() => void) | undefined }): void
  * where the rider shadow map lives. ONE function for the view's first rung,
  * every rung change and the swap once the realistic world has loaded, so the
  * three cannot disagree about which world a ride is in.
+ *
+ * #3358: and with the device's render-scale ceiling applied on every one of
+ * them, so a measurement at 0.83 is 0.83 from the first frame to the last.
+ * `quality.ts` §`RENDER_SCALE_STORAGE_KEY`.
  */
-function rungOf(world: WorldQualityState, shadowMap: boolean): QualitySettings {
-  return world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap);
+function rungOf(
+  world: WorldQualityState,
+  shadowMap: boolean,
+  renderScaleCap: number | undefined,
+): QualitySettings {
+  return capRenderScale(
+    world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap),
+    renderScaleCap,
+  );
 }
 
 /**
@@ -1718,6 +1790,13 @@ function GameScreen({
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
+      // #3420: the kind of ride, no-drop unless the rider chose a drop ride.
+      kind: kept.kind,
+      // #3425: whether the first-ride walkthrough was skipped or ridden to its end here.
+      walkthroughSeen: kept.walkthroughSeen,
+      // #3422: the coaching last chosen; learn, fading, on a device that kept none.
+      level: kept.level,
+      fade: kept.fade,
     };
   });
   const groupSetupRef = useRef(groupSetup);
@@ -1726,7 +1805,15 @@ function GameScreen({
   unitsOfGroupRef.current = units;
   /** Change the setup and keep it on the device: a speed that does not read keeps the last that did. */
   const changeGroup = useCallback(
-    (change: { readonly on?: boolean; readonly speed?: string; readonly bots?: number }) => {
+    (change: {
+      readonly on?: boolean;
+      readonly speed?: string;
+      readonly bots?: number;
+      readonly kind?: GroupRideKind;
+      readonly walkthroughSeen?: true;
+      readonly level?: CueLevel;
+      readonly fade?: boolean;
+    }) => {
       const before = groupSetupRef.current;
       const speed = change.speed ?? before.speed;
       const next = {
@@ -1734,8 +1821,20 @@ function GameScreen({
         speed,
         bots: change.bots ?? before.bots,
         targetSpeed: groupSpeedTyped(speed, unitsOfGroupRef.current) ?? before.targetSpeed,
+        kind: change.kind ?? before.kind,
+        walkthroughSeen: change.walkthroughSeen ?? before.walkthroughSeen,
+        level: change.level ?? before.level,
+        fade: change.fade ?? before.fade,
       };
-      if (next.on === before.on && next.speed === before.speed && next.bots === before.bots) {
+      if (
+        next.on === before.on &&
+        next.speed === before.speed &&
+        next.bots === before.bots &&
+        next.kind === before.kind &&
+        next.walkthroughSeen === before.walkthroughSeen &&
+        next.level === before.level &&
+        next.fade === before.fade
+      ) {
         return;
       }
       groupSetupRef.current = next;
@@ -1744,32 +1843,50 @@ function GameScreen({
     },
     [keptStorage],
   );
+  /** Why the picker last drew the group as not offered, or `undefined` where it was offered. */
+  const groupUnavailableRef = useRef<GroupRideUnavailable | undefined>(undefined);
+  /**
+   * The group switched off by another mode going on — one mode a ride. Where
+   * the group is offered the rider sees it go off, and the device keeps that.
+   * Where it is not (a workout, the draft off), the rider never saw it on: it
+   * goes off on this screen only and **the device keeps the rider's setting**
+   * (#3369), as a course opened for a game leaves it.
+   */
+  const groupOffForAnother = useCallback(() => {
+    if (groupUnavailableRef.current === undefined) {
+      changeGroup({ on: false });
+      return;
+    }
+    const next = { ...groupSetupRef.current, on: false };
+    groupSetupRef.current = next;
+    setGroupSetup(next);
+  }, [changeGroup]);
   const chooseDelivery = useCallback(
     (value: boolean) => {
       setWithDelivery(value);
       if (value) {
         setWithLapRace(false);
-        changeGroup({ on: false });
+        groupOffForAnother();
       }
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const chooseLapRace = useCallback(
     (value: boolean) => {
       setWithLapRace(value);
       if (value) {
         setWithDelivery(false);
-        changeGroup({ on: false });
+        groupOffForAnother();
       }
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const choosePacer = useCallback(
     (value: boolean) => {
       setWithPacer(value);
-      if (value) changeGroup({ on: false });
+      if (value) groupOffForAnother();
     },
-    [changeGroup],
+    [groupOffForAnother],
   );
   const chooseGroup = useCallback(
     (value: boolean) => {
@@ -1794,6 +1911,35 @@ function GameScreen({
     },
     [changeGroup],
   );
+  const chooseGroupKind = useCallback(
+    (kind: GroupRideKind) => {
+      changeGroup({ kind });
+    },
+    [changeGroup],
+  );
+  /**
+   * #3425: the first-ride walkthrough skipped, or ridden to its end, kept on
+   * this device so it is not offered again unprompted. The ride's frame loop
+   * reads it through the ref, as it reads the setup.
+   */
+  const seeGroupWalkthrough = useCallback(() => {
+    changeGroup({ walkthroughSeen: true });
+  }, [changeGroup]);
+  const seeGroupWalkthroughRef = useRef(seeGroupWalkthrough);
+  seeGroupWalkthroughRef.current = seeGroupWalkthrough;
+  // #3422: the coaching level, and whether learn fades.
+  const chooseGroupLevel = useCallback(
+    (level: CueLevel) => {
+      changeGroup({ level });
+    },
+    [changeGroup],
+  );
+  const chooseGroupFade = useCallback(
+    (fade: boolean) => {
+      changeGroup({ fade });
+    },
+    [changeGroup],
+  );
   const [intensity, setIntensity] = useState(
     String(captureScene?.pacer?.wattsPerKilogram ?? DEFAULT_PACER_INTENSITY),
   );
@@ -1812,6 +1958,15 @@ function GameScreen({
   const [withWind, setWithWind] = useState(false);
   const [windSpeed, setWindSpeed] = useState('');
   const [windFrom, setWindFrom] = useState(String(DEFAULT_WIND_FROM_BEARING));
+  /**
+   * #3281: the ride's light and weather, the device's choice — read when the
+   * setup opens and written when the rider changes it, so it survives a restart.
+   */
+  const [rideSky, setRideSky] = useState<RideSkyChoice>(() => readRideSkyChoice(deviceStorage()));
+  const chooseRideSky = useCallback((choice: RideSkyChoice): void => {
+    setRideSky(choice);
+    writeRideSkyChoice(deviceStorage(), choice);
+  }, []);
   const [phase, setPhase] = useState<Phase>('choosing');
   /**
    * The room this device is in — made or joined on the picker's room panel
@@ -1968,6 +2123,12 @@ function GameScreen({
    */
   const seasonRef = useRef<Season>(NO_SEASON);
   /**
+   * #3281: what THIS ride's frames carry for its light and weather, settled
+   * at the press — `undefined` in clear daylight and on a Delivery round,
+   * which rides in its own (`port.ts` §`SceneFrame.weather`).
+   */
+  const rideWeatherRef = useRef<DeliveryWeatherFrame | undefined>(undefined);
+  /**
    * Whether THIS ride asked for the realistic world — read from the device at
    * the start of the ride (`world-preference.ts`), off unless the rider chose
    * it in Settings. The renderer is asked to load it only when this is true,
@@ -1985,6 +2146,19 @@ function GameScreen({
   const [worldNotice, setWorldNotice] = useState<
     { readonly text: string; readonly from: number } | undefined
   >(undefined);
+  /**
+   * #3404: the optional modes a fault in a frame ended, said for
+   * STANDING_NOTICE_SECONDS of ride from when it ended, on the world notice's
+   * rule. @see ride-fault.ts
+   */
+  const [modeEnded, setModeEnded] = useState<
+    { readonly text: string; readonly from: number } | undefined
+  >(undefined);
+  /**
+   * #3404: what the rider is told once the core of the ride failed and the
+   * loop stopped, the trainer let go. Stands until the ride ends. @see ride-fault.ts
+   */
+  const [rideStopped, setRideStopped] = useState<string | undefined>(undefined);
   /**
    * What the HUD says of a Delivery round asked for and not ridden, and the
    * ride time it says it from — #1818, on the world notice's rule: too few
@@ -2131,6 +2305,14 @@ function GameScreen({
    * step down clears it for the rest of the ride. @see rungFor
    */
   const shadowMapRef = useRef(false);
+  /**
+   * The render-scale ceiling this ride draws under, read at the start of each
+   * ride like {@link shadowMapRef}: what THIS device stored for a measurement
+   * (#3358), or 0.67 on an iPhone or iPad (#3401). `undefined`, which is every
+   * Android device and browser that stored nothing, is no ceiling.
+   * @see quality.ts startingRenderScaleCap
+   */
+  const renderScaleCapRef = useRef<number | undefined>(undefined);
   const gradientFaultRef = useRef<string | undefined>(undefined);
   /**
    * The running workout's eased sentence last seen, so one is said once — #585.
@@ -2215,6 +2397,7 @@ function GameScreen({
   const rideTotals = useRideTotals(props.trainer);
   /** @see useOwnThresholdPower */
   const thresholdPower = useOwnThresholdPower(props.port);
+  const groupSoloPace = useGroupRideSoloPace(props.port);
   /** @see useOwnThresholdHeartRate */
   const thresholdHeartRate = useOwnThresholdHeartRate(props.port);
   /** Both thresholds, for the AI pacer's ask in the frame loop (#2760). */
@@ -2532,7 +2715,7 @@ function GameScreen({
    */
   const [groupCue, setGroupCue] = useState<string | undefined>();
   const groupCueRef = useRef<string | undefined>(undefined);
-  const groupCueOfferedRef = useRef<GroupRideCueShown | undefined>(undefined);
+  const groupCueOfferedRef = useRef<GroupRideLineShown | undefined>(undefined);
   /**
    * The lap race this ride runs IN A ROOM, while it runs one — #1911: from
    * the room's first frame of a room whose welcome says it is a lap race, to
@@ -3017,8 +3200,45 @@ function GameScreen({
   // there. The plan is solved here, once per choice, and never in a press.
   const groupCourse = corridorRoute?.profile;
   const groupAsked = useMemo(
-    () => groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse),
-    [groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse],
+    () =>
+      groupRideAsked(
+        groupSetup.on,
+        groupSetup.speed,
+        groupSetup.bots,
+        units,
+        groupCourse,
+        { level: groupSetup.level, fade: groupSetup.fade },
+        groupSetup.kind,
+      ),
+    [
+      groupSetup.on,
+      groupSetup.speed,
+      groupSetup.bots,
+      groupSetup.level,
+      groupSetup.fade,
+      units,
+      groupCourse,
+      groupSetup.kind,
+    ],
+  );
+  // #3423: a speed to suggest from the rider's own solo pace, held to what the
+  // group can make on the route chosen. Shown, never put in the box by itself.
+  const groupSuggested = useMemo(
+    () => groupRideSuggested(groupSoloPace, units, groupCourse),
+    [groupSoloPace, units, groupCourse],
+  );
+  // #3425: the first-ride walkthrough on the same route, solved here once per
+  // route, as the group is. It rides at a share of the speed suggested (#3423),
+  // which is in the rider's units, so it is brought back to metres a second.
+  const groupWalkthrough = useMemo(
+    () =>
+      groupSetup.on && groupCourse !== undefined
+        ? groupWalkthroughChoice(
+            groupCourse,
+            groupSuggested === undefined ? undefined : speedFrom(groupSuggested, units),
+          )
+        : undefined,
+    [groupSetup.on, groupCourse, groupSuggested, units],
   );
   useEffect(() => {
     corridorStateRef.current = undefined;
@@ -3345,7 +3565,15 @@ function GameScreen({
       setQualityLevel(INITIAL_QUALITY.level);
       setRealisticRung(realistic);
       setWorldNotice(undefined);
+      // #3404: a new ride starts with no fault said of the last.
+      setModeEnded(undefined);
+      setRideStopped(undefined);
       shadowMapRef.current = !realistic && readShadowMapChoice(deviceStorage());
+      // #3401: and an iPhone or iPad starts at 0.67 unless it stored its own.
+      renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), {
+        shell: shellKind(platformCapacitor()),
+        devicePixelRatio: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1,
+      });
       slopesRef.current = slopesOf(profile);
       slopeAnnouncedRef.current = undefined;
       // ⚠️ **Read at the start of the ride and held for its length**, which is
@@ -3411,6 +3639,8 @@ function GameScreen({
           ? undefined
           : createJunctionChoice(openRoad.route, () => simulation.state.elapsed);
       junctionSaidRef.current = NO_JUNCTION_ANNOUNCED;
+      // #3422: the last ride's offered cue is not this ride's; the strip reads it.
+      groupCueOfferedRef.current = undefined;
       // #2712, ADR 0072: the AI pacer, on a solo ride with a pacer whose
       // rider switched it on and consented — never in a room, a race or a
       // simulated ride. Every ask is logged with the recording under the ride.
@@ -3671,6 +3901,10 @@ function GameScreen({
       // #3245: and the names of the streets a saved route is on, placed ONCE,
       // here, from the same corridor. None where the world is not drawn from
       // it, and none on a built-in circuit or level, whose line is ours.
+      // ⚠️ `onLevel` names none today without this guard: a level's corridor
+      // is its own file's (`levels.ts` §`levelCorridor`), with no street at
+      // all. It is kept so ADR 0100 D-2.6's "a built-in level has no labels"
+      // does not rest on what a level file happens to hold.
       const routeLabels =
         worldCorridorRef.current === undefined || onCircuit || onLevel
           ? []
@@ -3711,6 +3945,11 @@ function GameScreen({
       // or there were no houses to count (the map still being read, a read
       // that failed, offline, the tiles off), which is never "too few".
       const deliveryAsked = deliveryWanted;
+      // #3281: the ride's light and weather, settled once here and held for
+      // the ride — *Surprise me* seeded by this ride. A round rides in its own.
+      rideWeatherRef.current = deliveryAsked
+        ? undefined
+        : rideWeatherOf(rideLookOf(rideSky, rideSkySeed(route.id, Date.now())));
       deliveryOwedRef.current = NOTHING_OWED;
       throwAskedRef.current = undefined;
       deliveryRef.current = undefined;
@@ -3897,6 +4136,7 @@ function GameScreen({
       inventedSensors,
       level,
       preview,
+      rideSky,
     ],
   );
 
@@ -4019,6 +4259,10 @@ function GameScreen({
     // #3045: and how far ahead it looked, which `camera.ts` §`dampedLookAhead`
     // eases toward the frame's, so a turnaround's exit does not pitch the view.
     let cameraLookAhead: number | undefined;
+    // #3371: how far toward the group ride's camera, further back and higher,
+    // the chase camera is, which `camera.ts` §`easedGroupRideShare` eases
+    // toward one on a group ride and nought on every other.
+    let cameraGroupShare: number | undefined;
     // #3066: how far the point the camera turned about stood from the drawn
     // rider on the frame before, and, from a U-turn pressed in an open-world
     // ride until `camera.ts` §`pivotDuringUTurn` hands that point back, how
@@ -4056,7 +4300,10 @@ function GameScreen({
             return;
           }
           if (viewRef.current === undefined) {
-            const view = renderer.create(canvas, rungOf(qualityRef.current, shadowMapRef.current));
+            const view = renderer.create(
+              canvas,
+              rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+            );
             viewRef.current = view;
             // #623: dressed before its first frame. @see kitColourRef
             view.setRiderKit(kitColourRef.current);
@@ -4080,7 +4327,9 @@ function GameScreen({
                 if (outcome.loaded) {
                   // #2289: the next frames upload the world; they are not counted.
                   qualityRef.current = realisticWorldArrived(qualityRef.current);
-                  view.setQuality(rungOf(qualityRef.current, shadowMapRef.current));
+                  view.setQuality(
+                    rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+                  );
                   // #2663: and the view is PREPARED again before it draws the
                   // world it now holds, as it was for the ride's first frame
                   // (#547). Drawn at once, its programs linked and its
@@ -4173,10 +4422,14 @@ function GameScreen({
       observer?.observe(canvas);
     }
 
-    const tick = (): void => {
+    /**
+     * One animation frame of the ride. Returns whether the loop goes on: it
+     * stops when the ride has gone. A throw is {@link tick}'s to answer.
+     */
+    const rideFrame = (): boolean => {
       const simulation = simulationRef.current;
       if (simulation === undefined) {
-        return;
+        return false;
       }
       const at = clock();
       // ⚠️ **The frame cap decides whether this animation frame is DRAWN — #476
@@ -4777,25 +5030,35 @@ function GameScreen({
       // shown time and to the announcer once, on the frame it was selected
       // (`announce.ts` rank 5d′): behind a higher sentence it is dropped, not
       // queued, and stays on the line. The pull's countdown is never offered.
+      // #3425: the line is the first-ride walkthrough's while it is the newer.
       const groupCued = groupRideRef.current;
+      const groupLine = groupCued === undefined ? undefined : groupRideLineOf(groupCued);
       const groupCueNow =
         groupCued === undefined
           ? undefined
-          : groupRideCueShowing(groupCued.cue, groupCued.state.atMs / 1_000);
+          : groupRideCueShowing(
+              groupLine,
+              groupCued.state.atMs / 1_000,
+              // #3422: Quiet draws no cue line; the strip carries it.
+              groupCued.cues.level,
+            );
       if (groupCueNow !== groupCueRef.current) {
         groupCueRef.current = groupCueNow;
         setGroupCue(groupCueNow);
       }
-      const groupCueOffer = groupRideCueEvent(groupCued?.cue, groupCueOfferedRef.current);
+      const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
       groupCueOfferedRef.current = groupCueOffer.offered;
       if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
       // #3306, ADR 0101 D-5.5: and its sound, once, on the same frame: never
       // held or dropped by the announcer's window, which only the sentence
       // waits for (the rule the interval sound follows). `RideCues` is silent
       // for a rider with sounds off or muted; no power reading selects no cue.
-      if (groupCueOffer.event !== undefined && groupCueOffer.offered !== undefined) {
-        cuesRef.current?.cue(GROUP_RIDE_CUE_SOUND[groupCueOffer.offered.kind]);
-      }
+      // #3425: a walkthrough line has no cue kind, and so no sound.
+      const groupCueSound =
+        groupCueOffer.event === undefined || groupCueOffer.offered === undefined
+          ? undefined
+          : groupRideLineSound(groupCueOffer.offered);
+      if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
       // #2546: no power on its cadence while the rider is held on a race's
       // line, in a room's lobby or a countdown, as on `main` where this clock
       // stood still there: a reading would also close the window "Go." needs.
@@ -4895,7 +5158,8 @@ function GameScreen({
       // when this loop does not run. It READS the ride and writes nothing the
       // trainer is sent (DL5): the gradient above samples the simulation alone, and
       // is sampled BEFORE this, so a fault in the round cannot stop the loop
-      // short of this frame's grade write.
+      // short of this frame's grade write — and since #3404 it does not stop
+      // the loop at all: `tick` ends the round and rides on.
       // #3153: a capture's scripted presses, through the HUD's own ports, so
       // each is taken as a rider's press is.
       const cues = captureCuesRef.current;
@@ -5054,6 +5318,10 @@ function GameScreen({
         // route with one, as the plan does. *Keep riding* rides on alone.
         const finished = groupRideFinished(timed);
         groupRideRef.current = finished ? undefined : timed;
+        // #3425: the first-ride walkthrough ridden to its end is seen on this device.
+        if (grouped.walkthrough?.ended === undefined && timed.walkthrough?.ended === 'completed') {
+          seeGroupWalkthroughRef.current();
+        }
         // D-3.2: the rider's draft from the line, ridden from the next step
         // on as a race's is: a multiplier on the rider's drag in the
         // simulation and nothing else. After the grade above was sampled, so
@@ -5221,6 +5489,17 @@ function GameScreen({
           // streets, on every ride but a Delivery round, whose parked cars are
           // its own obstacles. Scenery only: no simulation or trainer reads one.
           parkedCars: deliveryRef.current === undefined,
+          // #3283: cars driving on the road, on a free ride or a workout only,
+          // as the cyclists above — never in a room, a lap race, a Delivery
+          // round, or beside the pacer or a ghost. Scenery only: no
+          // simulation, event or trainer reads one.
+          movingCars:
+            roomRef.current === undefined &&
+            racing === undefined &&
+            roomRacing === undefined &&
+            deliveryRef.current === undefined &&
+            drawn.botDistance === undefined &&
+            ghostRef.current === undefined,
           // #349: how far the cranks have turned. `port.ts`
           // §`RiderMarker.crankAngle` records that an optional field nobody
           // supplies is a hole this repository's gates cannot see, which is
@@ -5365,6 +5644,14 @@ function GameScreen({
           unturned.camera.targetAheadMetres,
           (at - cameraHeadingAt) / 1000,
         );
+        // #3371: a group ride's camera stands back and up, so the rider sees
+        // the line ahead and the bots coming past; it eases back to the solo
+        // camera when the group is gone. By the same clock.
+        cameraGroupShare = easedGroupRideShare(
+          cameraGroupShare,
+          grouping === undefined ? 0 : 1,
+          (at - cameraHeadingAt) / 1000,
+        );
         cameraHeadingAt = at;
         // #3066: across a pressed U-turn, the camera turns about the drawn
         // rider, who moves smoothly through it, rather than about a point
@@ -5386,7 +5673,12 @@ function GameScreen({
             : { x: carried.x - riderMarker.x, z: carried.z - riderMarker.z };
         const scene = {
           ...unturned,
-          camera: turnedPose(carried, cameraHeading, cameraLookAhead),
+          // #3371: moved back and up last, after the turn, so the heading and
+          // the look-ahead are damped about the point they always were.
+          camera: groupRidePose(
+            turnedPose(carried, cameraHeading, cameraLookAhead),
+            cameraGroupShare,
+          ),
         };
         // #1814, #1815: the round's parcels, markers and obstacles, on the
         // frame's own corridor. A frame carrying them is held to Delivery's
@@ -5399,9 +5691,14 @@ function GameScreen({
         // before a step, and a parcel drawn behind its throw would be worse.
         // Where a parcel lands is the step's either way (`throw.ts`).
         const round = deliveryRef.current;
+        // #3281: an ordinary ride's light and weather, which a clear day does
+        // not carry at all, so its frame is the one it always was.
+        const rideWeather = rideWeatherRef.current;
         const rounded =
           round === undefined
-            ? scene
+            ? rideWeather === undefined
+              ? scene
+              : { ...scene, weather: rideWeather }
             : {
                 ...scene,
                 delivery: deliveryInView({
@@ -5599,6 +5896,84 @@ function GameScreen({
           setWorldNotice({ text: REALISTIC_WORLD_LEFT_NOTICE, from: simulation.state.elapsed });
         }
       }
+      return true;
+    };
+    /**
+     * #3404: a frame that threw. The optional modes it was running end and the
+     * loop goes on; with none running, the core of the ride failed, so the
+     * trainer is let go as *End ride* lets it go, the loop stops and the
+     * rider is told. Returns whether the loop goes on. @see ride-fault.ts
+     */
+    const frameFailed = (error: unknown): boolean => {
+      const ended: RideMode[] = [];
+      if (groupRideRef.current !== undefined) {
+        groupRideRef.current = undefined;
+        ended.push('group-ride');
+      }
+      const racing = lapRaceRef.current;
+      if (racing !== undefined) {
+        lapRaceRef.current = undefined;
+        // #2710's hold on the instance's model, let go as `teardown` lets it go.
+        if (racing.model !== undefined) void tacticsRef.current?.endTacticsRace();
+        ended.push('lap-race');
+      }
+      if (deliveryRef.current !== undefined) {
+        deliveryRef.current = undefined;
+        throwAskedRef.current = undefined;
+        crashRef.current = undefined;
+        crashShownRef.current = undefined;
+        ended.push('delivery');
+      }
+      // ⚠️ The pacer's clean-up writes its log through the trainer port, the
+      // call a fault may have come from, so it can throw a second time. A
+      // throw here must not escape `tick`: the ride would freeze with the
+      // trainer holding its grade. It takes the core answer below instead.
+      let cleanedUp = true;
+      const directed = modelPacerRef.current;
+      if (directed !== undefined) {
+        modelPacerRef.current = undefined;
+        pacerSayRef.current = undefined;
+        pacerDoingRef.current = undefined;
+        try {
+          directed.director.end();
+          ended.push('ai-pacer');
+        } catch {
+          cleanedUp = false;
+        }
+        setPacerSay(undefined);
+      }
+      const simulation = simulationRef.current;
+      if (cleanedUp && ended.length > 0) {
+        // A race's or a group's shelter ends with it: the rider rides alone.
+        if (ended.includes('group-ride') || ended.includes('lap-race')) simulation?.draftWith(1);
+        console.error(rideFaultLog(ended, error));
+        const text = modeEndedText(ended);
+        setModeEnded({ text, from: simulation?.state.elapsed ?? 0 });
+        setAnnouncement(text);
+        return true;
+      }
+      // ⚠️ **First**, for `teardown`'s reason: no load left on the rider.
+      const gradient = gradientRef.current;
+      gradient?.stop();
+      loopRunningRef.current = false;
+      console.error(rideFaultLog([], error));
+      const text = rideStoppedText(gradient !== undefined);
+      setRideStopped(text);
+      setAnnouncement(text);
+      return false;
+    };
+    /**
+     * The loop's one callback, asking for the next frame only at its end.
+     * ⚠️ **#3404: it catches.** Before it did, a throw anywhere in a frame
+     * escaped, the next frame was never asked for, and the ride froze with the
+     * trainer holding the last grade it was sent.
+     */
+    const tick = (): void => {
+      try {
+        if (!rideFrame()) return;
+      } catch (error: unknown) {
+        if (!frameFailed(error)) return;
+      }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -5626,6 +6001,7 @@ function GameScreen({
     const settings = rungOf(
       { realistic: realisticRung, quality: { level: qualityLevel, pressure: 0 } },
       shadowMapRef.current,
+      renderScaleCapRef.current,
     );
     // ⚠️ Both halves of the rung, from one place. The renderer stops submitting
     // the instances and `sceneFrame` stops placing them — #245, and
@@ -5782,6 +6158,16 @@ function GameScreen({
   if (!onTheStage) {
     // One snapshot read for both notices, so they describe the same moment.
     const trainerNow = props.trainer?.readTrainer();
+    // #3303, ADR 0101 D-1: whether a group ride is offered is read here, as
+    // the trainer notice is: a workout started on the Ride screen, or the
+    // draft switched off in Settings, is seen at once. A loop is offered one
+    // (#3369). Kept for the other modes' switches, which leave the device's
+    // setting alone while the group is not offered.
+    const groupUnavailable = groupRideUnavailable(
+      trainerNow?.kind === 'workout',
+      readSoloDraftChoice(deviceStorage()),
+    );
+    groupUnavailableRef.current = groupUnavailable;
     return (
       <>
         {rideEnded === undefined ? null : <RideEndedNotice ended={rideEnded} />}
@@ -5873,6 +6259,8 @@ function GameScreen({
           windUnit={speedUnit(units)}
           position={position}
           onPosition={setPosition}
+          // #3281: the ride's light and weather, kept on the device.
+          sky={{ chosen: rideSky, onChoose: chooseRideSky }}
           // #1818: a Delivery round, with the week this device kept, read
           // here for `worldChosen`'s reason: a round ridden since is seen at once.
           delivery={{
@@ -5888,28 +6276,41 @@ function GameScreen({
             // either world.
             courses,
           }}
-          // #3303, ADR 0101 D-1: a group ride, beside the pacer. Whether it is
-          // offered is read here, as the trainer notice is: a workout started
-          // on the Ride screen, or the draft switched off in Settings, is seen
-          // at once.
-          groupRide={((unavailable) => ({
+          // #3303, ADR 0101 D-1: a group ride, beside the pacer, offered as
+          // `groupUnavailable` above says.
+          groupRide={{
             chosen: groupSetup.on,
             onChoose: chooseGroup,
             speed: groupSetup.speed,
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            kind: groupSetup.kind,
+            onKind: chooseGroupKind,
+            coaching: groupSetup.level,
+            onCoaching: chooseGroupLevel,
+            fade: groupSetup.fade,
+            onFade: chooseGroupFade,
+            // #3447: a loop's average is each lap's, and the chooser says so.
+            loop: groupCourse?.loop === true,
             speedUnit: speedUnit(units),
-            asked: unavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
+            suggested: groupSuggested === undefined ? undefined : String(groupSuggested),
+            asked:
+              groupUnavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
             unavailable:
-              unavailable === undefined ? undefined : GROUP_RIDE_UNAVAILABLE_TEXT[unavailable],
-          }))(
-            groupRideUnavailable(
-              trainerNow?.kind === 'workout',
-              readSoloDraftChoice(deviceStorage()),
-              groupCourse?.loop === true,
-            ),
-          )}
+              groupUnavailable === undefined
+                ? undefined
+                : GROUP_RIDE_UNAVAILABLE_TEXT[groupUnavailable],
+            // #3425: the first-ride walkthrough, offered unprompted until seen.
+            walkthrough:
+              groupWalkthrough === undefined
+                ? undefined
+                : {
+                    choice: groupWalkthrough,
+                    seen: groupSetup.walkthroughSeen,
+                    onSkip: seeGroupWalkthrough,
+                  },
+          }}
           // #1907: a lap race, offered on a loop; the assisted setting read
           // here, as the week is, so one changed in Settings is seen at once.
           lapRace={{
@@ -6366,7 +6767,19 @@ function GameScreen({
         groupRide={
           groupRideRef.current === undefined
             ? undefined
-            : groupRideStrip(groupRideRef.current, state?.input.live === true)
+            : groupRideStrip(
+                groupRideRef.current,
+                state?.input.live === true,
+                // #3422: in Quiet the strip carries the cue offered this frame, as the announcer is.
+                // #3425: a walkthrough line is the cue line's, never the strip's.
+                {
+                  cue:
+                    groupCueOfferedRef.current === undefined ||
+                    'walkthrough' in groupCueOfferedRef.current
+                      ? undefined
+                      : groupCueOfferedRef.current,
+                },
+              )
         }
         onFollowNext={
           roomRef.current === undefined || (roomFrameRef.current?.remoteRiders.length ?? 0) === 0
@@ -6599,6 +7012,14 @@ function GameScreen({
               }
         }
         notices={[
+          // #3404: the core of the ride failed, and the loop has stopped.
+          // First, above the Trainer fault, which says a refused release.
+          // Not `live`: the HUD's one region said it as it happened.
+          rideStopped === undefined ? undefined : (
+            <StatusMessage key="ride-stopped" tone="danger" label={RIDE_STOPPED_LABEL}>
+              {rideStopped}
+            </StatusMessage>
+          ),
           gradient?.fault === undefined ? undefined : (
             // Not `live` since #445, for the road notice's reason above.
             <StatusMessage key="fault" tone="danger" label="Trainer">
@@ -6751,6 +7172,14 @@ function GameScreen({
           (state?.elapsed ?? 0) - worldNotice.from >= STANDING_NOTICE_SECONDS ? undefined : (
             <StatusMessage key="world" tone="info" label="Standard world">
               {worldNotice.text}
+            </StatusMessage>
+          ),
+          // #3404: the modes a fault ended, on the world notice's rule. Not
+          // `live`: the HUD's one region said it as it happened.
+          modeEnded === undefined ||
+          (state?.elapsed ?? 0) - modeEnded.from >= STANDING_NOTICE_SECONDS ? undefined : (
+            <StatusMessage key="mode-ended" tone="warning" label={MODE_ENDED_LABEL}>
+              {modeEnded.text}
             </StatusMessage>
           ),
           // #2710: a solo race's AI bots, in the race notice's word, for

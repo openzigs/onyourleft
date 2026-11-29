@@ -27,15 +27,21 @@ import { describe, expect, it } from 'vitest';
 import {
   CUE_CORRECTION_GAP_MS,
   CUE_CORRECTION_KINDS,
+  CUE_DROP_KINDS,
   CUE_EVENT_KINDS,
   CUE_KINDS,
+  GROUP_DROP_WARNING_MS,
   ROTATION_RIDER_PULL_MS,
   ROTATION_WINDOW_MS,
   startCues,
   stepCues,
+  type CueCoaching,
   type CueKind,
+  type CueLevel,
   type LineMember,
   type MemberView,
+  type RiderRole,
+  type RotationStep,
   type RotationView,
 } from '@onyourleft/domain';
 import {
@@ -44,7 +50,7 @@ import {
   type LineWindow,
 } from '@onyourleft/domain/group-ride-line-testing';
 
-import { GROUP_RIDE_CUE_SOUND, RIDE_CUE_LEVEL, RideCues } from '../audio-cues';
+import { GROUP_RIDE_CUE_SOUND, RIDE_CUE_LEVEL, RideCues, groupRideLineSound } from '../audio-cues';
 import type { CueName, GroupRideCueName } from '../audio-port';
 import {
   EVERY_BUS_ON,
@@ -62,6 +68,7 @@ import {
   groupRideCueEvent,
   groupRideCueSelected,
   type GroupRideCueShown,
+  type GroupRideLineShown,
 } from '../hud/group-ride-hud';
 import { webAudioOutput } from '../web-audio';
 
@@ -105,7 +112,7 @@ describe('a sound for every cue kind, and no two kinds alike — #3306', () => {
     const corrections = new Set(CUE_CORRECTION_KINDS.map((kind) => GROUP_RIDE_CUE_SOUND[kind]));
     expect([...corrections]).toEqual(['group-correction']);
     expect(events).not.toContain('group-correction');
-    // Eight events and the corrections' one: nine sounds.
+    // Eleven events (#3420's two and #3422's fade among them) and the corrections' one: twelve sounds.
     expect(GROUP_SOUNDS).toHaveLength(CUE_EVENT_KINDS.length + 1);
   });
 
@@ -130,6 +137,64 @@ describe('a sound for every cue kind, and no two kinds alike — #3306', () => {
       const notes = notesOf(fake, output, cue);
       expect(Math.max(...notes.map((note) => note.until)), cue).toBeLessThan(0.6);
     }
+  });
+});
+
+/** A group sound's notes, read off a fresh fake context. */
+function notesOfSound(cue: CueName): ReturnType<typeof notesOf> {
+  const fake = fakeAudioContext();
+  const output = webAudioOutput(() => fake.context, EVERY_BUS_ON);
+  output.resume();
+  return notesOf(fake, output, cue);
+}
+
+describe('the drop ride’s two sounds and the coaching fade’s — #3306, #3420, #3422', () => {
+  const others = (cue: GroupRideCueName): GroupRideCueName[] =>
+    GROUP_SOUNDS.filter((each) => each !== cue);
+
+  it('the drop warning is the most urgent: more notes than any other, each under 0.1 s after the last, all high', () => {
+    const warning = notesOfSound('group-drop-warning');
+    for (const other of others('group-drop-warning')) {
+      expect(warning.length, other).toBeGreaterThan(notesOfSound(other).length);
+    }
+    for (let at = 1; at < warning.length; at += 1) {
+      expect(warning[at]!.at - warning[at - 1]!.at).toBeLessThan(0.1);
+    }
+    // Above every other sound of the line's but the one short `next-up` note.
+    const lowest = Math.min(...warning.map((note) => note.hz));
+    const correction = Math.max(...notesOfSound('group-correction').map((note) => note.hz));
+    const lastWheel = Math.max(...notesOfSound('group-last-wheel').map((note) => note.hz));
+    expect(lowest).toBeGreaterThan(Math.max(correction, lastWheel));
+  });
+
+  it('being dropped falls: its last note is its lowest and its longest', () => {
+    const dropped = notesOfSound('group-dropped');
+    const last = dropped.at(-1)!;
+    expect(dropped.length).toBeGreaterThanOrEqual(2);
+    for (const note of dropped.slice(0, -1)) {
+      expect(last.hz).toBeLessThan(note.hz);
+      expect(last.until - last.at).toBeGreaterThan(note.until - note.at);
+    }
+  });
+
+  it('the coaching fade is quiet: one note, at half the level asked, below every other sound', () => {
+    const fade = notesOfSound('group-coaching-fades');
+    expect(fade).toHaveLength(1);
+    // `notesOf` plays at 0.1: the note peaks at half of it.
+    expect(fade[0]!.peak).toBeCloseTo(0.05, 6);
+    for (const other of others('group-coaching-fades')) {
+      for (const note of notesOfSound(other)) expect(note.peak, other).toBeCloseTo(0.1, 6);
+    }
+  });
+});
+
+describe('a walkthrough line sounds nothing — #3306, #3425', () => {
+  it('a cue on the line plays its kind’s sound; a walkthrough line, none', () => {
+    for (const kind of CUE_KINDS) {
+      expect(groupRideLineSound({ kind, atSeconds: 0 })).toBe(GROUP_RIDE_CUE_SOUND[kind]);
+    }
+    const line: GroupRideLineShown = { walkthrough: 'hold-wheel', atSeconds: 0, held: true };
+    expect(groupRideLineSound(line)).toBeUndefined();
   });
 });
 
@@ -226,6 +291,12 @@ interface Ride {
   /** The rider's power each window; 200 W unless said, and `null` is no reading. */
   readonly power?: (atMs: number) => number | null;
   readonly view?: (window: LineWindow) => RotationView;
+  /** The rotation's step as the selector reads it: the script's own unless said. */
+  readonly step?: (window: LineWindow) => RotationStep;
+  /** A drop ride's warning end each window (#3420); absent, none. */
+  readonly warning?: (atMs: number) => number | null;
+  /** The coaching the selector starts at (#3422); absent, `startCues`'s default. */
+  readonly coaching?: CueCoaching;
   /** A higher-ranked sentence due in a window, beside the cue. */
   readonly beside?: (atMs: number) => AnnouncementEvent | undefined;
 }
@@ -243,18 +314,19 @@ function ride(script: Ride): {
   const output = recordingOutput();
   const sounds = new RideCues(output, script.preference ?? ON);
   if (script.begun !== false) sounds.begin();
-  let state = startCues(0);
+  let state = script.coaching === undefined ? startCues(0) : startCues(0, script.coaching);
   let shown: GroupRideCueShown | undefined;
-  let offered: GroupRideCueShown | undefined;
+  let offered: GroupRideLineShown | undefined;
   let announcer = INITIAL_ANNOUNCER;
   const heard: Heard[] = [];
   for (const window of script.windows) {
     const before = output.calls.length;
     const answer = stepCues(state, {
-      rotation: window.step,
+      rotation: script.step?.(window) ?? window.step,
       line: script.view?.(window) ?? window.view,
       powerWatts: script.power === undefined ? 200 : script.power(window.atMs),
       thresholdWatts: null,
+      ...(script.warning === undefined ? {} : { warningEndsAtMs: script.warning(window.atMs) }),
     });
     state = answer.state;
     shown = groupRideCueSelected(shown, answer.cue, window.atMs / 1_000);
@@ -265,7 +337,8 @@ function ride(script: Ride): {
     if (higher !== undefined) events.push(higher);
     if (offer.event !== undefined) {
       events.push(offer.event);
-      if (offer.offered !== undefined) sounds.cue(GROUP_RIDE_CUE_SOUND[offer.offered.kind]);
+      const sound = offer.offered === undefined ? undefined : groupRideLineSound(offer.offered);
+      if (sound !== undefined) sounds.cue(sound);
     }
     const spoken = announce(announcer, {
       now: window.atMs / 1_000,
@@ -308,12 +381,96 @@ function surgingRide(): ReturnType<typeof ride> {
   return ride({ windows, view: surge });
 }
 
+/** The kinds main gained after #3306 was written: a drop ride's two (#3420) and the fade (#3422). */
+const LATER_KINDS: readonly CueKind[] = [...CUE_DROP_KINDS, 'coaching-fades'];
+
+/** The clean rider of the selector's own suite: holds the wheel, presses pull off a window after the ask. */
+const CLEAN = { signalAfterMs: ROTATION_RIDER_PULL_MS + ROTATION_WINDOW_MS };
+
+/** The rider's role is `role` from `fromMs` until `toMs`, as the selector's drop scripts ride it. */
+function roleFrom(role: RiderRole, fromMs: number, toMs: number) {
+  return (window: LineWindow): RotationStep =>
+    window.atMs >= fromMs && window.atMs < toMs
+      ? { ...window.step, roles: { ...window.step.roles, you: role } }
+      : window.step;
+}
+
+/**
+ * A drop ride (#3420) at `level`, on `cues.test.ts`'s own script: off the
+ * back with the warning from 130 s, then dropped from 140 s to 160 s.
+ */
+function dropRide(level: CueLevel = 'learn'): ReturnType<typeof ride> {
+  const windows = rideLine({ line: SIX, seed: 7, seconds: 260, rider: CLEAN }).windows;
+  const endsAtMs = 130_000 + GROUP_DROP_WARNING_MS;
+  return ride({
+    windows,
+    coaching: { level },
+    step: (window) =>
+      roleFrom(
+        'off-the-back',
+        130_000,
+        140_000,
+      )({
+        ...window,
+        step: roleFrom('dropped', 140_000, 160_000)(window),
+      }),
+    warning: (atMs) => (atMs >= 130_000 && atMs < endsAtMs ? endsAtMs : null),
+  });
+}
+
+describe('a drop ride and a fading one sound their new kinds — #3306, #3420, #3422', () => {
+  const soundsAt = (heard: readonly Heard[], kind: CueKind): number[] =>
+    heard.filter((each) => each.selected === kind).map((each) => each.atMs);
+
+  it('the warning and the drop each sound once, in their window, with their own sounds', () => {
+    const { heard } = dropRide();
+    expect(soundsAt(heard, 'drop-warning')).toEqual([130_000]);
+    expect(soundsAt(heard, 'dropped')).toEqual([140_000]);
+    for (const [at, cue] of [
+      [130_000, 'group-drop-warning'],
+      [140_000, 'group-dropped'],
+    ] as const) {
+      expect(heard.find((each) => each.atMs === at)?.calls).toEqual([
+        { kind: 'playCue', cue, gain: RIDE_CUE_LEVEL },
+      ]);
+    }
+  });
+
+  it('in Quiet the drop kinds still sound, and no correction or mark does', () => {
+    const { heard } = dropRide('quiet');
+    const sounds = played(heard);
+    expect(sounds).toContain('group-drop-warning');
+    expect(sounds).toContain('group-dropped');
+    expect(sounds).not.toContain('group-correction');
+    expect(heard.every((each) => each.mark === null)).toBe(true);
+    expect(sounds).toEqual(
+      heard.flatMap((each) =>
+        each.selected === null ? [] : [GROUP_RIDE_CUE_SOUND[each.selected]],
+      ),
+    );
+  });
+
+  it('the coaching fade sounds once, its own quiet sound, in the window that leaves Learn', () => {
+    const windows = rideLine({ line: SIX, seed: 7, seconds: 600, rider: CLEAN }).windows;
+    const { heard } = ride({ windows, coaching: { level: 'learn', fade: true } });
+    const fades = soundsAt(heard, 'coaching-fades');
+    expect(fades).toHaveLength(1);
+    expect(heard.find((each) => each.atMs === fades[0])?.calls).toEqual([
+      { kind: 'playCue', cue: 'group-coaching-fades', gain: RIDE_CUE_LEVEL },
+    ]);
+    expect(played(heard).filter((cue) => cue === 'group-coaching-fades')).toHaveLength(1);
+  });
+});
+
 describe('a scripted rotation sounds each selected cue once, in order — #3306', () => {
   it('makes one call on the port per selected cue, in its window, with its kind’s sound', () => {
     const { heard, output } = ride({ windows: rotation() });
     const selected = heard.flatMap((each) => (each.selected === null ? [] : [each.selected]));
-    // The script selects every event kind.
-    for (const kind of CUE_EVENT_KINDS) expect(selected, kind).toContain(kind);
+    // The script selects every event kind a no-drop ride with no fade can:
+    // the drop ride's two and the fade are ridden below.
+    for (const kind of CUE_EVENT_KINDS.filter((each) => !LATER_KINDS.includes(each))) {
+      expect(selected, kind).toContain(kind);
+    }
     for (const each of heard) {
       expect(each.calls, `${String(each.atMs)} ms`).toEqual(
         each.selected === null

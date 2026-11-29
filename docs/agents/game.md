@@ -93,8 +93,9 @@ an FTMS Reset", is reading an old file. On the owner's trainer an acknowledged `
 (2026-09-21) — while also revoking control. The owner **accepted end-of-ride retention** on the
 condition, measured and met, that the app can take control again. So `TrainerControl.letGo()` in
 `packages/sensors/protocol` sends a **Stop** and keeps control, and every release goes through
-`ride/controller.ts` §`releaseTrainer` — *End ERG*, the end of a workout, stopping a ride, and a game
-ride ending by button or by navigating away. What survives from #442 is structural: one release; it
+`ride/controller.ts` §`releaseTrainer` — *End ERG*, the end of a workout, stopping a ride, a game
+ride ending by button or by navigating away, and (#3404) a game-ride frame that throws with no
+optional mode left to end (`game/ride-fault.ts`; `ride-loop-fault.test.tsx`). What survives from #442 is structural: one release; it
 is **not reported as a loss** (no "Control lost", and a workout ends rather than pausing); nothing
 takes control back after one; and a refused Stop is reported as **Not released**.
 ⚠️ **Since [#2348](https://github.com/openzigs/onyourleft/issues/2348) the end of a workout writes the
@@ -130,6 +131,29 @@ prompt rode the flat race to a 16 s quiet run and to a 73 s one). Compare
 timings only between runs on one machine, and score the bots on the instance PC: a machine that
 answers a seven-bot call past the race's 8 s limit (the development Mac took 10.6 s on 2026-11-18)
 rides the seeded race and fails on late answers.
+
+⚠️ **Before any change to the AI group ride's rules, run the group-ride harness**
+([#3309](https://github.com/openzigs/onyourleft/issues/3309)), and again before the owner's tablet
+ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
+`-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
+rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
+group physics, and `src/game/group-ride/ride-group.ts`. It rides thirteen scripted riders (`steady`,
+`surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
+`fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three minutes on a climb, #3405, and #3466's
+`sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's wheel) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
+the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
+(`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
+scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
+way, and at the game's tick a marked ride ran past a case's 5 s under the nightly coverage run. It prints a score table, numbers only (cohesion, rotations, cues a minute,
+corrections, time beyond the draft reach, the average made, and the four of the owner's note on the
+issue: the slip after a rejoin, cohesion at a crawl, `past-front` a minute, the group's speed swing),
+then each pass mark with its reason beside it, writes the scores, numbers and seeds only, under
+`tools/group-ride-harness/results/` (ignored by git), and **exits 1 below a pass mark**. It needs no
+model and no network, so **two runs write the same bytes**, and unlike the model harness **its marks
+are a CI gate**: `marks.flat.test.ts`, `marks.hilly.test.ts` and `marks.rolling.test.ts` ride every
+marked rider in `pnpm run test`. The marks and their reasons are in `tools/group-ride-harness/marks.ts`; a change that
+moves a mark on purpose moves it there, in the same pull request, with the reason. A stop just
+before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
 
@@ -586,6 +610,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         is solved rather than written down, and the provenance
                         of every other one. Pure, so the renderer stays the
                         only file that names three
+    src/game/ride-sky.ts
+                        an ordinary ride's light and weather (#3281): clear,
+                        overcast, rain, dusk or *Surprise me* (seeded by the
+                        route and the start), chosen in the setup and kept on
+                        the device. The ride puts it on `SceneFrame.weather`
+                        (absent in clear daylight, so the frame is today's);
+                        `weather-look.ts` draws it as a Delivery level's is,
+                        in both worlds, for no call and no triangle but rain's
+                        streaks, the belt's one call (PR #3409, which also
+                        darkened the cloud, softened its shadows and wet the
+                        road). A round's own weather wins. ⚠️ Its rain keeps
+                        the haze: the 40 m reveal is Delivery's alone
     src/game/scatter.ts where the scenery goes, what kind it is and — since
                         #367 — which of that kind's shapes it wears (#243) — a
                         seeded, stateless hash of where you are rather than a
@@ -696,6 +732,46 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `model-bytes-testing.ts` beside it is the INDEPENDENT
                         glTF and PNG reader the gate reproduces that table with
                         — the same argument `identity-verifier.test.ts` makes
+    src/game/stylised-shapes.ts
+                        the stylised world's shapes by setting (#3287) —
+                        `buildingSettingOf`, the urban class read as rural,
+                        suburban or commercial; `stylisedFoldOf`, which of its
+                        mesh's shapes an item is; and `writeStylisedTint`, its
+                        seeded tint. The shapes are Kenney files:
+                        `scenery-models.ts` §`STYLISED_FOLD_MODELS` names the
+                        City Kit (Suburban) houses, City Kit (Commercial)
+                        buildings and Nature Kit trees and stones drawn BESIDE
+                        each mesh's own model. ⚠️ **A shape is
+                        no longer a mesh, and a reviewer who remembers "a
+                        variant is a draw call" is reading the old file**: a
+                        mesh that holds several shapes is a three
+                        `BatchedMesh` (`three-renderer.ts` §`ScatterBelt`),
+                        drawn in ONE call through `WEBGL_multi_draw`, each
+                        instance as the one shape it names. So the mesh count,
+                        `MAXIMUM_SCENERY_VARIANTS` and every draw-call ceiling
+                        are what they were, and an item submits its own
+                        shape's triangles and no other's
+                        (`STYLISED_SHAPE_TRIANGLES`: 2 006 at most for a
+                        building). ⚠️ **Only where the driver has
+                        `WEBGL_multi_draw`**: without it three draws a
+                        `BatchedMesh` one call an instance, so the view builds
+                        a belt that draws each mesh's own model alone, as
+                        before #3287. ⚠️ **A multi-draw is not one of the
+                        context's four draw entry points**: every counter in
+                        `browser/` counts it through
+                        `browser/realistic/draws.ts` §`watchMultiDraws`, and
+                        `game-harness.ts` §`countingTextures` leaves a
+                        batch's instance tables out of #366's count of
+                        pictures. ⚠️ **No shape is built in code**
+                        (they were, until the owner placed the archives on
+                        2026-11-26). ⚠️ **The two City Kits declare one atlas
+                        name for two images**: `sceneryAtlasOf` answers a
+                        commercial building with its own kit's, and a folded
+                        building is turned half a turn to face the road
+                        (`loadSceneryModels`). The setting is written on
+                        a mapped town's lot by `settlements.ts` §`lotsAt`
+                        (`ScatterItem.lotSetting`); a ride with no urban class has
+                        none, and draws the three Kenney buildings as before
     src/game/models/    the committed .glb files — Kenney CC0, upstream bytes,
                         one ASSETS.toml row each (ADR 0022 D-5). ⚠️ **"Kenney
                         CC0, upstream bytes" describes the STYLISED world only
@@ -887,7 +963,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         measured it does NOT remove the grade — nor did the
                         Reset PR #442 tried** (#372, §4h). ⚠️ It sends the **grade and nothing
                         else** — the rider's wind is out of scope and their drag
-                        area would double-count against the game's own physics
+                        area would double-count against the game's own physics.
+                        Past a point-to-point route's end (#3345) it eases the
+                        grade to 0 % over about 100 m, at 1 % a second at most
+                        and only ever toward flat; not on a loop or an
+                        open-world view (`gradient.test.ts`,
+                        `trainer-wiring.test.tsx` §"#3345")
     src/game/trainer-port.ts
                         what the game may ask of a trainer, and the five things
                         it is told when it may not (#362). ⚠️ A `*-port.ts` on
@@ -1034,9 +1115,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         offered on a circuit, a level or the open world, and
                         **unavailable, with the reason as the switch's
                         description**, while a workout holds the trainer,
-                        the draft is switched off, or the route is a loop
-                        (the plan is one pass; laps are #3369). It ends at
-                        a finish: past it, *Keep riding* rides alone. A
+                        or the draft is switched off; another mode switched
+                        on then leaves the device's setting alone. On a
+                        loop it rides lap after lap (#3369: the plan read at
+                        the odometer mod the lap, its time counting laps).
+                        It ends at a finish: past it, *Keep riding* rides
+                        alone. A
                         target the plan refuses
                         on the chosen route blocks *Ride* with the most (or
                         least) the group can average there. Solo only, never
@@ -1073,13 +1157,25 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         only. A drawing only: nothing reads it back
                         (`line-drawing.test.ts`, every step of a scripted
                         rotation from `line-testing.ts`; the browser case
-                        is `lap-race.browser.spec.ts` §"#3304"). What
+                        is `lap-race.browser.spec.ts` §"#3304"). ⚠️ **The
+                        camera stands back and up** on a group ride
+                        (#3371: `camera.ts` §`GROUP_RIDE_CAMERA`, 8.5 m
+                        back and 3.5 m up, eased by `GameView` over 1.5 s
+                        and back at the finish), applied by `groupRidePose`
+                        to the pose's x/z, so every cull that stands the
+                        eye behind x/z sees it; the solo camera is
+                        untouched. What
                         the ride keeps goes through the port's
                         `groupRideStepped` to the controller's
                         `noteGroupRide` and is saved as
                         `RideFacts.groupRide` (seed, average, size, rules'
                         version, `startedAt` on the recording's clock, a
-                        log of phase and role changes); no fact is handed
+                        log of phase and role changes, and since #3310
+                        `ridden`, where the log ends on the group's own
+                        clock, which a HUD pause parts from the
+                        recording's, and since #3383 every correction
+                        said and quiet mark kept, empty when none and
+                        absent only from an older fact); no fact is handed
                         until a recording's elapsed time has been read.
                         `group-ride-wiring.test.tsx` drives the real picker
                         and reads the simulation's own draft factor, the
@@ -1131,6 +1227,35 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `GamepadIntents`, which asks for ONE animation
                         frame at mount: a test that hands out frames one
                         callback at a time loses a ride frame to it
+    src/game/group-ride/walkthrough.ts
+                        the FIRST-RIDE WALKTHROUGH (#3425): one slow
+                        rotation, each step said on the cue line BEFORE the
+                        change it names. Offered on *Your ride* the first
+                        time the group is switched on on a device, with
+                        *Skip* (`StageChooser.tsx`
+                        §`GroupWalkthroughControl`), and from the setup's
+                        own *Show me how it works* at any time after;
+                        `GroupRideKept.walkthroughSeen` keeps a skip or a
+                        ride to the end. Its group is `choice.ts`
+                        §`groupWalkthroughChoice`: three bots, 85 % of a
+                        suggested speed or 22 km/h with none, held inside
+                        the plan's reachable range, and a 15 s rider's pull
+                        through domain `RotationSetup.riderPullMs`
+                        (`GROUP_RIDE_CODE_VERSION` **3**; absent, the line
+                        is `main`'s, which `rotation.test.ts` holds to
+                        `fixtures/rotation-main.ts`). `stepWalkthrough` is a
+                        ratchet that READS the line after the rules decide
+                        and hands nothing back, so no step waits for a
+                        press and no rule waits for a step; the ordinary
+                        cues are not shown while it runs nor for the shown
+                        time of its last sentence. Sitting in ends it with
+                        one sentence. The fact says so
+                        (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
+                        is handed to it yet (#3423), and after it the ride
+                        keeps the walkthrough's speed: changing to the
+                        chosen one waits on #3424's re-plan.
+                        `walkthrough.test.ts` holds each sentence's frame
+                        before its change in the line's own log
     src/game/group-ride/group-ride-cannot-reach-trainer.test.tsx
                         ADR 0101 D-6.6, the owner's ruling 4: **its first
                         case** (#3303). In simulation mode a ride with the
@@ -1143,7 +1268,25 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         pull by a press, toggles sit-in and eases off the
                         back is held, write for write, to the same power on
                         the same frames at the same factors with no group.
-                        #3308 completes it (ERG, the worst case)
+                        **The worst case** (#3308): one ride selects every
+                        cue kind and takes a pull, a press, sit-in, a gap,
+                        off the back, the sweep, a wait to a stop and a
+                        regroup over a climb, held write for write to its
+                        twin at the same factors, the release included;
+                        ridden a part a case. **ERG**: a workout with the
+                        group forced beside it sends the same bytes at the
+                        same frames, and the same release after *End ride*.
+                        **The walkthrough** (#3425): started by the setup's
+                        *Show me how it works*, held write for write to the
+                        same ride at the same factors with no group.
+                        ⚠️ No sound yet: #3306 adds its ride here
+    src/game/group-ride/group-ride-imports-cannot-reach-trainer.test.ts
+                        its static half (#3308): the shared walk and
+                        forbidden set over `game/group-ride/`,
+                        `packages/domain/src/group-ride/`, the physics and
+                        the three HUD modules. `check:wiring`'s WIRE005
+                        refuses a direct import of a seam or game trainer
+                        module from `game/group-ride/` besides
     src/game/lap-race/room-race.ts
                         a lap race in a ROOM (#1911, ADR 0060 D-5.4): from
                         the room's first frame of a room whose welcome says
@@ -1596,13 +1739,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         mute (the header's, menu routes only) is on, and its
                         unmuting press clears the master before `begin()`.
                         #3306: a group ride cue has a sound per kind
-                        (`GROUP_RIDE_CUE_SOUND`: one each for the eight
-                        events, one shared by every correction; synthesised
-                        notes in `web-audio.ts`, no audio file, cue bus).
+                        (`GROUP_RIDE_CUE_SOUND`: one each for the eleven
+                        events, the drop ride's urgent warning and its drop
+                        and the coaching fade's one soft note among them, one
+                        shared by every correction; synthesised notes in
+                        `web-audio.ts`, no audio file, cue bus).
                         `GameView` plays it on the frame it offers the cue's
                         sentence, so a sentence dropped from the window keeps
                         its sound; a quiet mark and a ride with no power
-                        reading select no cue and sound nothing.
+                        reading select no cue and sound nothing; a
+                        walkthrough line (#3425) is no cue kind and sounds
+                        nothing (`groupRideLineSound`); in *Quiet* every cue
+                        offered still sounds.
                         `group-ride/cue-sounds.test.ts` reads every sound's
                         notes back off a fake context (`notesOf`) and rides a
                         scripted rotation; `group-ride-wiring.test.tsx`
@@ -1760,7 +1908,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (domain `./group-ride-line-testing`) through the
                         real selector onto the real HUD and screens every
                         sentence; `browser/lap-race-hud.browser.spec.ts`
-                        §"#3305" holds the layout (`?group=ride`)
+                        §"#3305" holds the layout (`?group=ride`).
+                        **Coaching levels** (#3422, ADR 0101 D-5.7): domain
+                        `CUE_LEVELS` handed to `startCues`, the table
+                        `CUE_LEVEL_KINDS`; learn fades to remind after
+                        `CUE_FADE_CLEAN_ROTATIONS`. In Quiet there is no cue
+                        line: the *In line* field is labelled with the role
+                        (`GROUP_RIDE_ROLE_TEXT`) or the cue's word
+                        (`GROUP_RIDE_QUIET_CUE_TEXT`), carrying the cue
+                        `GameView` offered the announcer that frame
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above
@@ -2085,6 +2241,73 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`GameView`: every ride but a Delivery round); lever
                         `-parked-cars`, pages `town=houses`, `town=commercial`
                         and `town=streets`.
+    src/game/field-life.ts
+                        life in the mapped fields (#3286): SCENERY, never read
+                        by a simulation or the trainer. Small seeded herds of
+                        cows and sheep on a mapped `meadow` or `grassland`,
+                        still (grazing or head up, by hash; no walk cycle),
+                        and round bales on mapped `farmland`. Hashed
+                        from the seed and a fixed cell of the ground, so a
+                        place is the same on every ask. A piece stands inside
+                        its own polygon by `FIELD_LIFE_EDGE_METRES` (4), where
+                        the mask says `farmland`, ≥ 25 m from ANY stretch of
+                        the ridden road and 10 m from every mapped street and
+                        path: never on a road or a verge. ⚠️ **Mapped fields
+                        only**: the procedural world, the owner's village and
+                        wooded holds have none. ⚠️ **The bales are the VIEW's
+                        to show** (`balesInSeason`, from the season it was told
+                        by `GameView.setSeason`): late summer and autumn, from
+                        1 September (the clock's first autumn) until its winter
+                        starts; none in the tropics or with no hemisphere.
+                        `scene.ts` asks about the road 40 m ahead, again per
+                        16 m cell, and stands each on the frame's ground.
+                        Shapes since #3384's ruling: Quaternius's CC0 Farm
+                        Animal Pack cow and sheep and a pipeline-made bale,
+                        one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
+                        nodes in `field-life-shapes.ts`, made by
+                        `tools/realistic/blender/process_field_life.py`);
+                        no shapes loaded, no belt. Shed at rung 2 with the
+                        parked cars (`quality.ts` §`SCENERY_STOPS_AT`). Drawn by
+                        `three-renderer.ts` §`FieldLifeBelt`: ONE merged mesh,
+                        one call, inside `realistic-budget.ts`
+                        §`REALISTIC_FIELD_LIFE_TRIANGLES` (6 120, the caps at
+                        `REALISTIC_TRIANGLES`' `animal` 600, `animal-far` 60
+                        and `bale` 60) and §`REALISTIC_FIELD_LIFE_DRAW_CALLS`
+                        (1). A mapped field's roadside gate stands where the
+                        field starts past another mapped class (`settlements.ts`
+                        §`atFieldMouth`), in the fence's own draw. Lever
+                        `-field-life`.
+    src/game/moving-cars.ts
+                        the moving cars of an ordinary ride (#3283): SCENERY,
+                        never a hazard, no sound and no game event. Oncoming
+                        in the other half (middle 2.05 m out) and crossing a
+                        mapped crossroads whose street runs straight over the
+                        route. ⚠️ **A function of the rider's drawn distance,
+                        never a clock** (the cyclists' rule): a replay at any
+                        frame rate draws the same traffic, and a crossing car
+                        has left the carriageway by `MOVING_CAR_CLEAR_METRES`
+                        when the rider is `JUNCTION_CLEAR_METRES` (40 m) short
+                        at ANY speed; the cost is that a car's speed is a share
+                        of the rider's. Rates by the ridden road's setting
+                        (`trafficSettingAt`, off the mapped way it runs along):
+                        none on a path or cycleway, 0.5 a km on a lane, 2.5 in
+                        a town, 5 on a major road. ⚠️ **One rule for the
+                        oncoming half**: a car is dropped where an oncoming
+                        cyclist or an earlier cell's car would come within the
+                        gap along the road, or where the rider's own line comes
+                        within it at an apex; the cyclists are never moved.
+                        Only on a route ride with map data, at a rung that
+                        draws people, and never in a lap race, a room, a
+                        Delivery round, beside the pacer or a ghost, or on an
+                        open-world ride (#2916). Drawn by §`ParkedCarBelt` in
+                        its one call, ≤ `MOVING_CARS_MAX` (3), each with its
+                        wheels and in a parked car's place, so the belt's worst
+                        frame is #3278's; pose by `deliveryCarPose`, baked on
+                        the CPU, only the moving cars' range re-uploaded a
+                        frame (`realistic-budget.ts`
+                        §`REALISTIC_MOVING_CAR_TRIANGLES`). `SceneFrame.movingCars`,
+                        said by `SceneInput.movingCars` (`GameView`: a free ride
+                        or a workout).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as
@@ -2465,7 +2688,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         trim; `metal`), its window, cornice, shop front,
                         door, an awning or a sign band, pilasters, and a
                         fire escape on some brick fronts. `kitPaletteOf`
-                        colours it from the plan's OWN paints: every vertex
+                        colours it from the plan's OWN paints (#3352: a
+                        mapped wall colour as its skin's nearest shade,
+                        `KitWrap.wallShade`, and `paintTown` keeps
+                        neighbouring wraps' shades apart): every vertex
                         carries a class (wall, trim, accent, fixed) and the
                         atlas is baked neutral where the building colours it.
                         `wrapFootprint` walks the footprint's OWN outline: 2 m
@@ -2499,8 +2725,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         Drawn at the near level only, as a model is
                         (`FootprintPlan.kit`; its extrusion is its far level
                         and the same height); never where a house model fits
-                        (the brick shop stays), on a part, or under a pitched
-                        roof. A city centre's own lots (#1637) ARE wrapped,
+                        (the brick shop stays), on a part, under a pitched
+                        roof, or round a courtyard (#3350: the wrap roofs
+                        its outer ring alone, and the extrusion keeps the
+                        courtyard open). A city centre's own lots (#1637) ARE wrapped,
                         as a mapped shop is. One more draw call for
                         every wrap in view, counted INSIDE
                         `MAPPED_BUILDING_DRAW_CALLS` as the models' is;
@@ -2562,6 +2790,34 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         and wreathe village doors in the belt; a MAPPED door's
                         wreath is the facade's `WREATH_GLSL` (`oylWreath`, 0
                         calls), its gate control the `facade-wreath` lever
+    src/game/roadside-safety.ts
+                        the open road's own safety furniture (#3284), placed by
+                        rule because no map carries it: a steel W-beam guard
+                        rail where the landform falls more than 3 m within
+                        24 m of the edge (`terrainHeightAt`), on the outside of
+                        a bend under 60 m radius over a 1 m fall, and 20 m along
+                        each approach to a stream bridge from its parapet's end
+                        (`waterways.ts` §`bridgeSpans`); a marker post every
+                        50 m each side (25 m on a bend under 200 m) where no
+                        rail runs. Neither across a side road's mouth or a
+                        driveway (the frame's side roads, on their own side of
+                        the centreline only), a field gate, a footway, on
+                        mapped built-up land or along a kerbed pavement
+                        (`SceneFrame.streets`). Sampled on the ODOMETER's 2 m
+                        grid, never the sliding corridor rows, so a run's ends
+                        stay put. ⚠️ **The rail's top is read off the road's own
+                        edge vertices** (`RoadCorridor.vertices`), 0.75 m over
+                        them at every row. ⚠️ **Realistic world only, and no
+                        mesh of its own**: the rail is `SceneFrame.guardRails`,
+                        instances of `BridgeBelt`'s overpass box (≤
+                        `REALISTIC_GUARD_RAIL_BOXES`, its triangle row in the
+                        worst-frame sum); the posts are
+                        `SceneFrame.markerPosts`, `post` scenery items the
+                        renderer hands its belts after the scatter
+                        (`withMarkerPosts`), kept out of `SceneFrame.scatter`
+                        whose arrangement is pinned. The stylised world's
+                        scenery-free frame is held to exactly 11 calls, so it
+                        draws neither
     src/game/footways.ts
                         footways from the corridor's map data (#1551) —
                         `pavementSides`, the side of the drawn road's NORMAL a
@@ -2704,15 +2960,55 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         is broken at its crossroads with dropped kerbs.
                         ⚠️ **Since #2660 a level crossing** wherever a mapped
                         railway (`WorldCorridor.rails`) crosses the route at
-                        grade (§`levelCrossings`): ballast and two rails a
-                        side road's length off each side, the rails carried
-                        across the carriageway, in the same mesh under the
-                        same frame bound — no crossbuck, signal or barrier.
+                        grade (§`levelCrossings`) is FOUND here; since #3253
+                        `rail-track.ts` draws it, and `scene.ts` hands
+                        `sideRoadsAt` none. Since #3270 a line at grade whose
+                        end meets a bridge's or a tunnel's end makes none
+                        there: a real map cuts a short bridge's line within a
+                        junction's reach of the road.
                         ⚠️ **Since #2695 an unpaved way** wherever a mapped
                         `track` or `bridleway` (`WorldCorridor.paths`) leaves
                         the route (§`mappedTracks`): gravel or earth, 3 m or
                         2 m wide, no give-way line, joined as a side road is,
                         in the same mesh under the same frame bound
+    src/game/rail-track.ts
+                        railway track (#3253, ADR 0099 D-1: built in code, no
+                        model and no texture) — every mapped line of
+                        `WorldCorridor.rails` at grade or on a bridge, out to
+                        the fog: a ballast bed with shoulders, sleepers every
+                        0.6 m and two rails at standard gauge; at a level
+                        crossing the road's surface across the bed and a
+                        crossbuck each way before the nearest track (#3270:
+                        of two or three), with lights and a gate ONLY where
+                        `WorldCorridor.railCrossings` tags them (⚠️ no decoder
+                        fills that yet, so a real map's crossings are
+                        crossbucks alone); on a bridge a deck carrying the
+                        same track on a plate girder with its ballast's edge
+                        and a railing, on capped piers, level across its span;
+                        where it crosses the route its track is lifted so its
+                        girder is at least 5.25 m over the ROAD's own height
+                        at the road's highest point under it, at any angle
+                        (6.8 m to the track square to a level road; more
+                        elsewhere under a long skew bridge, whose deck is
+                        straight and does not follow the road); an open span
+                        32 m each side, less where the mapped bridge ends
+                        sooner (where an abutment has room there: #3270, else
+                        on along the track joined to it to where one does)
+                        and more for as far as the road runs under it,
+                        ending in a grass embankment that falls at 1 in 2 —
+                        at a short abutment where one stands clear of the
+                        road, else at a grass end, or open — none of
+                        it on the carriageway; a
+                        `disused` line rusted and grown over, with no sign at
+                        its crossing. ⚠️ **Grounded on
+                        `cross-streets.ts` §`standingBesideRoad`**, the one
+                        formula a side road stands on: never a height of its
+                        own. ⚠️ **Side roads, not a belt of its own**:
+                        `scene.ts` appends the pieces in view to the frame's
+                        `sideRoads`, so `SideRoadBelt` draws them in its ONE
+                        call and the clearances keep the scenery off. At most
+                        `realistic-budget.ts` §`REALISTIC_RAIL_TRACK_TRIANGLES`
+                        a frame, chosen again every 40 m. Page `town=rail`.
     src/game/nearby-streets.ts
                         nearby streets (#2973) — the mapped `ground` streets
                         off the route drawn out to the fog (400 m): a street

@@ -12,6 +12,9 @@
  * store's half (the codec, the owner scope, a ride saved before the field);
  * `ride/controller.test.ts` holds the controller's (`noteGroupRide`). The
  * ride page's debrief is #3310.
+ *
+ * #3383: the corrections a scripted ride's cue selector returned, said and
+ * quiet, are kept with it through the same save and read back in order.
  */
 
 import {
@@ -39,6 +42,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { rideToSave, saveFinishedRide } from '../../recording/finish';
 import { mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { ActivitiesView } from '../../views/ActivitiesView';
+
+import { rideLine } from './line-testing';
+import { groupRideFact, groupRideTimed } from './ride-group';
 
 const RIDE = activityId('ride-in-a-group');
 const STARTED = unixSeconds(Date.UTC(2026, 10, 27, 8) / 1000);
@@ -132,10 +138,37 @@ describe('a group ride is kept with its ride on the device — #3303', () => {
     expect(await historyCard()).toMatch(/· drafted$/);
   });
 
+  it('keeps that the ride was the first-ride walkthrough, read back on a fresh connection — #3425', async () => {
+    const walked: GroupRideFact = { ...FACT, version: 3, bots: 3, walkthrough: true };
+    await save({ groupRide: walked, drafted: true });
+    await harness.discard();
+    const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, RIDE));
+    expect(read?.rideFacts?.groupRide).toStrictEqual(walked);
+    expect(read?.rideFacts?.groupRide?.walkthrough).toBe(true);
+  });
+
   it('keeps no group with a ride that had none', async () => {
     await save({});
     const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, RIDE));
     expect(read?.rideFacts).not.toHaveProperty('groupRide');
     expect(await historyCard()).not.toContain('drafted');
+  });
+});
+
+describe('a group ride keeps its corrections — #3383, ADR 0101 D-5.6', () => {
+  it('keeps each correction and quiet mark of a scripted ride in order, read back on a fresh connection', async () => {
+    // Three metres off the wheel, over the cue's two: told to close the gap twice, then marked.
+    const end = rideLine({ seconds: 150, wheelGapMetres: 3, powerWatts: 180 }).at(-1)?.session;
+    if (end === undefined) throw new Error('the scripted ride rode nothing');
+    const fact = groupRideFact(groupRideTimed(end, 0));
+    if (fact === undefined) throw new Error('a timed group ride keeps a fact');
+    const kept = fact.corrections ?? [];
+    expect(kept.some((each) => each.quiet)).toBe(true);
+    expect(kept.some((each) => !each.quiet)).toBe(true);
+    await save({ groupRide: fact, drafted: true });
+    await harness.discard();
+    const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, RIDE));
+    expect(read?.rideFacts?.groupRide?.corrections).toStrictEqual(kept);
+    expect(read?.rideFacts?.groupRide).toStrictEqual(fact);
   });
 });

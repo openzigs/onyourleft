@@ -51,17 +51,23 @@ import {
   type Viewport,
 } from './ride-stage';
 
+import { AA_LARGE_TEXT_OR_NON_TEXT, AA_TEXT, contrastRatio } from '../src/design/contrast';
 import { HUD_CONTROLS_FADE_MS, MOTION_DURATION_MS } from '../src/design/tokens';
 import { CONTROLS_HIDE_MILLISECONDS } from '../src/game/hud/controls-reveal';
+import { PULL_OFF_BUTTON_LABEL } from '../src/game/hud/GroupRideControls';
 import { STANDINGS_RETURN_MS } from '../src/game/hud/standings-follow';
 
 import { applyInsets, NO_INSETS, PIXEL_TABLET_LANDSCAPE_INSETS, type Insets } from './insets';
 
 import type { Box, LapRaceStageMeasurement } from './lap-race-hud-harness';
 
-import { CUE_KINDS } from '@onyourleft/domain';
+import { CUE_KINDS, CUE_LEVEL_KINDS } from '@onyourleft/domain';
 
-import { GROUP_RIDE_CUE_TEXT } from '../src/game/hud/group-ride-hud';
+import {
+  GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_QUIET_CUE_TEXT,
+  GROUP_RIDE_ROLE_TEXT,
+} from '../src/game/hud/group-ride-hud';
 
 const TABLETS = new Set(['1280×800', '1024×768', '800×1280']);
 const RACE_READINGS = ['Place', 'Item'] as const;
@@ -1077,7 +1083,21 @@ test.describe('#2837 a lap race’s standings take the room the hidden controls 
  * still be 1.5 times a notice and at most three lines.
  */
 const GROUP_READINGS = ['In line', 'Group'] as const;
-const GROUP_STAGES = ['group-wheel', 'group-front', 'group-lost'] as const;
+const GROUP_STAGES = [
+  'group-wheel',
+  'group-front',
+  'group-lost',
+  'group-warned',
+  'group-off-back',
+  'group-dropped',
+] as const;
+/** #3420: dropped, or warned off the back, the strip's first field says so, with the gap to the group in place of a place. */
+const readingsOf = (stage: LapRaceStageMeasurement): readonly string[] =>
+  stage.stage === 'group-dropped'
+    ? ['Dropped', 'Group']
+    : stage.stage === 'group-off-back'
+      ? ['Off the back', 'Group']
+      : GROUP_READINGS;
 const LONGEST_CUE = [...CUE_KINDS]
   .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
   .sort((a, b) => b.length - a.length)[0] as string;
@@ -1097,7 +1117,7 @@ function groupFaults(stage: LapRaceStageMeasurement, viewport: Viewport): string
   const faults = [...stageFaults(stage, viewport)];
   const secondary = stage.secondary;
   if (secondary === undefined) return [...faults, 'no secondary panel'];
-  for (const label of GROUP_READINGS) {
+  for (const label of readingsOf(stage)) {
     const reading = stage.fields.find((each) => each.label === label);
     if (reading === undefined) {
       faults.push(`no ${label} field`);
@@ -1144,6 +1164,12 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(field(stageOf(measured, 'group-front'), 'In line').detail).toBe('Pull 30 s');
     expect(field(stageOf(measured, 'group-lost'), 'In line').detail).toBeUndefined();
     expect(field(stageOf(measured, 'group-wheel'), 'Group').detail).toBe('Target average 38');
+    // #3420: a drop ride's countdown, and the gap to the group once dropped.
+    expect(field(stageOf(measured, 'group-warned'), 'In line').detail).toBe('Dropped in 10 s');
+    expect(field(stageOf(measured, 'group-off-back'), 'Off the back').detail).toBe(
+      'Dropped in 10 s',
+    );
+    expect(field(stageOf(measured, 'group-dropped'), 'Dropped').detail).toBe('behind the group');
     // On a phone the strip adds no row: the wind and the ghost's gap give way to it.
     if (!isTablet(viewport)) {
       const none = stageOf(await open(page, viewport), 'none');
@@ -1153,6 +1179,92 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     }
   });
 }
+
+/**
+ * #3422 — the role strip in Quiet (`lap-race-hud.html?group=quiet`): the
+ * place field labelled with the longest role word, and with the longest cue
+ * word on the front. At every overlay viewport the field is laid out in the
+ * secondary panel with its label whole, on no other reading and no control,
+ * the *Group* field beside it as at every level, and no cue line is drawn;
+ * on a phone the strip adds no row. Photographed at 1280×800 for the owner.
+ */
+const QUIET_STAGES = ['quiet-wheel', 'quiet-front'] as const;
+
+/** What is wrong with a Quiet stage's strip at this viewport; empty when nothing is. */
+function quietFaults(stage: LapRaceStageMeasurement, viewport: Viewport, label: string): string[] {
+  const faults = [...stageFaults(stage, viewport)];
+  const secondary = stage.secondary;
+  if (secondary === undefined) return [...faults, 'no secondary panel'];
+  for (const each of [label, 'Group']) {
+    const reading = stage.fields.find((field) => field.label === each);
+    if (reading === undefined) {
+      faults.push(`no ${each} field`);
+      continue;
+    }
+    if (!laidOut(reading.box)) faults.push(`${each} laid out at no size`);
+    if (!within(reading.box, secondary)) faults.push(`${each} spills out of its panel`);
+    if (reading.valueOverflows) faults.push(`${each}'s value overflows`);
+    if (reading.labelOverflows) faults.push(`${each}'s label is cut off`);
+    for (const other of stage.fields.filter(
+      (field) => field.label !== each && laidOut(field.box),
+    )) {
+      if (overlap(reading.box, other.box)) faults.push(`${each} on ${other.label}`);
+    }
+    for (const control of stage.controls) {
+      if (overlap(reading.box, control.box)) faults.push(`${each} on ${control.label}`);
+    }
+  }
+  if (stage.cue !== undefined) faults.push(`a cue line in Quiet: “${stage.cue.text}”`);
+  return faults;
+}
+
+/** The longest of `words`. */
+const longestOf = (words: readonly string[]): string =>
+  [...words].sort((a, b) => b.length - a.length)[0] ?? '';
+
+/**
+ * The place field's label each Quiet stage draws, as the harness chooses it:
+ * the longest role word on the wheel, the longest Quiet cue word on the front.
+ */
+const quietLabel = (stage: (typeof QUIET_STAGES)[number]): string =>
+  stage === 'quiet-wheel'
+    ? longestOf(Object.values(GROUP_RIDE_ROLE_TEXT))
+    : longestOf(CUE_LEVEL_KINDS.quiet.map((kind) => GROUP_RIDE_QUIET_CUE_TEXT[kind] ?? ''));
+
+for (const viewport of OVERLAY_VIEWPORTS) {
+  test(`#3422 the role strip in Quiet fits beside the HUD's fields, its label whole — ${viewport.name}`, async ({
+    page,
+  }) => {
+    const measured = await open(page, viewport, '?group=quiet');
+    expect(measured.map((each) => each.stage)).toEqual([...QUIET_STAGES]);
+    for (const stage of QUIET_STAGES) {
+      expect(
+        quietFaults(stageOf(measured, stage), viewport, quietLabel(stage)),
+        `${viewport.name}, ${stage}`,
+      ).toEqual([]);
+    }
+    expect(field(stageOf(measured, 'quiet-front'), quietLabel('quiet-front')).detail).toBe(
+      'Pull 30 s',
+    );
+    if (!isTablet(viewport)) {
+      const none = stageOf(await open(page, viewport), 'none');
+      expect(rows(stageOf(measured, 'quiet-wheel')), `${viewport.name}: a row was added`).toBe(
+        rows(none),
+      );
+    }
+  });
+}
+
+test('#3422 the role strip in Quiet at 1280×800 — photographed for the owner', async ({
+  page,
+}, testInfo) => {
+  await open(page, tablet('1280×800'), '?group=quiet');
+  for (const stage of QUIET_STAGES) {
+    const path = testInfo.outputPath(`3422-${stage}-1280x800.png`);
+    await page.locator(`[data-oyl-lap-race-stage="${stage}"]`).screenshot({ path });
+    await testInfo.attach(`3422-${stage}-1280x800`, { path, contentType: 'image/png' });
+  }
+});
 
 for (const text of ['large', 'extra-large'] as const) {
   test(`#3305 the cue line is readable at ${text} text on the 4:3 tablet — 1024×768`, async ({
@@ -1177,6 +1289,20 @@ for (const text of ['large', 'extra-large'] as const) {
   });
 }
 
+test('#3420 a drop ride’s countdown and the gap to the group at 1280×800 — photographed for the owner', async ({
+  page,
+}, testInfo) => {
+  const viewport = tablet('1280×800');
+  const measured = await open(page, viewport, '?group=ride');
+  for (const stage of ['group-warned', 'group-dropped'] as const) {
+    expect(groupFaults(stageOf(measured, stage), viewport), stage).toEqual([]);
+    // Written to the test's output too, so a local run leaves the files.
+    const path = testInfo.outputPath(`3420-${stage}-1280x800.png`);
+    await page.locator(`[data-oyl-lap-race-stage="${stage}"]`).screenshot({ path });
+    await testInfo.attach(`3420-${stage}-1280x800`, { path, contentType: 'image/png' });
+  }
+});
+
 test('#3305 the group ride measurement can fail: with the give-way rule undone, the strip adds a row on a phone', async ({
   page,
 }) => {
@@ -1188,4 +1314,91 @@ test('#3305 the group ride measurement can fail: with the give-way rule undone, 
   const undone = stageOf(await remeasure(page), 'group-wheel');
   const added = rows(undone) > rows(none);
   expect(added || groupFaults(undone, viewport).length > 0).toBe(true);
+});
+
+/** #3371: a computed `rgb(r, g, b)` as the six-digit hex `contrastRatio` reads. */
+function hexOfComputed(rgb: string): string {
+  const channels = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(rgb);
+  if (channels === null) throw new Error(`not an opaque rgb() colour: ${rgb}`);
+  return `#${channels
+    .slice(1)
+    .map((channel) => Number(channel).toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+test.describe('#3371 the pull-off button says whether it can be used', () => {
+  /** The pull-off button on `stage` as the browser drew it. */
+  async function pullOffOn(
+    page: Page,
+    stage: string,
+  ): Promise<{
+    readonly fill: string;
+    readonly ink: string;
+    readonly edge: string;
+    readonly edgeColour: string;
+    readonly ring: string;
+    readonly disabled: string | null;
+    readonly width: number;
+    readonly height: number;
+  }> {
+    return page
+      .locator(`[data-oyl-lap-race-stage="${stage}"]`)
+      .getByRole('button', { name: PULL_OFF_BUTTON_LABEL, exact: true })
+      .evaluate((button) => {
+        const style = getComputedStyle(button);
+        const box = button.getBoundingClientRect();
+        return {
+          fill: style.backgroundColor,
+          ink: style.color,
+          edge: style.borderTopStyle,
+          edgeColour: style.borderTopColor,
+          ring: style.boxShadow,
+          disabled: button.getAttribute('aria-disabled'),
+          width: box.width,
+          height: box.height,
+        };
+      });
+  }
+
+  test('is lit on the front, and muted with a dashed edge off it, at 1280×800 — photographed for the owner', async ({
+    page,
+  }, testInfo) => {
+    await open(page, tablet('1280×800'), '?group=controls');
+    const on = await pullOffOn(page, 'pull-off-on-front');
+    const off = await pullOffOn(page, 'pull-off-off-front');
+    console.log(
+      `#3371 pull off — on the front ${JSON.stringify(on)}, off it ${JSON.stringify(off)}`,
+    );
+    expect(on.disabled).toBeNull();
+    expect(off.disabled).toBe('true');
+    // A different edge: told apart by shape as well as colour. Lit, a ring
+    // inside the border doubles it; unlit, none, and the border dashed.
+    expect(on.edge).toBe('solid');
+    expect(off.edge).toBe('dashed');
+    expect(on.ring).toContain('inset');
+    expect(off.ring).toBe('none');
+    // The lit edge stands out from the unlit one as a non-text difference must (SC 1.4.11).
+    expect(
+      contrastRatio(hexOfComputed(on.edgeColour), hexOfComputed(off.edgeColour)),
+    ).toBeGreaterThanOrEqual(AA_LARGE_TEXT_OR_NON_TEXT);
+    // The panel's own fill either way, and its words AA on it.
+    expect(on.fill).toBe(off.fill);
+    expect(contrastRatio(hexOfComputed(on.ink), hexOfComputed(on.fill))).toBeGreaterThanOrEqual(
+      AA_TEXT,
+    );
+    expect(contrastRatio(hexOfComputed(off.ink), hexOfComputed(off.fill))).toBeGreaterThanOrEqual(
+      AA_TEXT,
+    );
+    // The ride-time target, 48 px at the least each way, in both states.
+    for (const each of [on, off]) {
+      expect(each.width).toBeGreaterThanOrEqual(48);
+      expect(each.height).toBeGreaterThanOrEqual(48);
+    }
+    for (const stage of ['pull-off-on-front', 'pull-off-off-front']) {
+      // Written to the test's output too, so a local run leaves the files.
+      const path = testInfo.outputPath(`3371-${stage}-1280x800.png`);
+      await page.locator(`[data-oyl-lap-race-stage="${stage}"]`).screenshot({ path });
+      await testInfo.attach(`3371-${stage}-1280x800`, { path, contentType: 'image/png' });
+    }
+  });
 });

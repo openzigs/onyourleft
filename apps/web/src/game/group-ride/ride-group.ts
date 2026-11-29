@@ -26,7 +26,8 @@
  * - the line's phase and the rider's role, for the log (below).
  * - **{@link GroupRideSession.cue}**, the rider's cue (#3305): each tick's
  *   rotation and what it read go to `@onyourleft/domain` §`stepCues` with the
- *   rider's power, and the last cue it selected is kept with its instant on
+ *   rider's power, and a drop ride's warning (#3420), and the last cue it
+ *   selected is kept with its instant on
  *   the group's clock. The HUD's cue line and the announcer read it
  *   (`hud/group-ride-hud.ts`); {@link groupRideStrip} is the HUD's role strip.
  *   **With no power reading the selector says nothing** (ADR 0101 D-6.11).
@@ -77,13 +78,17 @@
  *
  * ## What the ride keeps
  *
- * {@link groupRideFact}: the seed, the average chosen, the size, the rules'
- * version, where the group's clock begins on the recording's
+ * {@link groupRideFact}: the seed, the average chosen, the size, the kind of
+ * ride where it is not `no-drop` (#3420), the rules' version, where the group's clock begins on the recording's
  * ({@link groupRideTimed}), and a log with an entry each time the line's
  * phase or the rider's role changed, each with the group's speed then
- * (`@onyourleft/store` §`GroupRideFact`), and what the rider told the
- * group. Numbers and words from closed lists: no place, no coordinate, no
- * text.
+ * (`@onyourleft/store` §`GroupRideFact`), what the rider told the
+ * group, **every correction the cue selector returned** (#3383): each
+ * said as a cue, and each kept as a quiet mark in place of a third in a row
+ * (ADR 0101 D-5.6), with its time on the group's clock, for the debrief to
+ * count (D-5.8), and the coaching level chosen with the instant `learn`
+ * faded, if it did (#3422). Numbers and words from closed lists: no place,
+ * no coordinate, no text.
  *
  * ## What the rider can tell the group (#3307, ADR 0101 D-3.7)
  *
@@ -98,12 +103,30 @@
  * Every press taken and every sit-in choice goes in
  * {@link GroupRideSession.presses} with its ride time, and so in the fact.
  *
+ * ## The first-ride walkthrough (#3425)
+ *
+ * A choice marked `walkthrough` (`choice.ts` §`groupWalkthroughChoice`) is
+ * ridden on a line of its own: three bots, the rider on the last wheel, and
+ * the rider's pull set at the start to `choice.ts`
+ * §`GROUP_WALKTHROUGH_RIDER_PULL_MS` through `RotationSetup.riderPullMs`.
+ * Each tick, after the rules have decided, `walkthrough.ts` §`stepWalkthrough`
+ * reads the line and moves its script on; **nothing it decides is handed back
+ * to the rules**, so the rotation is not slowed for the words. Its step is on
+ * the cue line ({@link groupRideLineOf}), held until the next, and the
+ * ordinary cues are not shown while it runs, nor for the shown time of the
+ * sentence that ends it: from then on the ride carries on with every cue, as
+ * any group ride does. A press taken moves it to *ease* at once, before the
+ * line has the rider aside; sitting in ends it with one sentence. The fact
+ * says the ride was one ({@link groupRideFact}).
+ *
  * ## The group ride ends at the finish
  *
  * The plan is one pass of the route ({@link groupRideFinished}): on a route
  * with a finish, the group ride ends when the rider reaches it, and a rider
- * who answers *Keep riding* rides on alone. A loop is not offered a group
- * (`choice.ts` §`groupRideUnavailable`; laps are #3369's).
+ * who answers *Keep riding* rides on alone. A loop has no finish, and the
+ * group rides it lap after lap (#3369): `@onyourleft/domain` §`planGroupRide`
+ * reads the plan at the odometer wrapped into the lap and counts the laps in
+ * its planned time.
  *
  * ## Nothing here reaches a trainer
  *
@@ -134,6 +157,7 @@ import {
 import { groupRidePhysics } from '@onyourleft/physics';
 import {
   GROUP_RIDE_LOG_MOST,
+  type GroupRideCorrection,
   type GroupRideFact,
   type GroupRideLogEntry,
   type GroupRidePress,
@@ -153,14 +177,29 @@ import {
 import type { LapRaceDrawing } from '../lap-race/ride-race';
 import { botSkinFor, seededRiderBody } from '../rider-body';
 import {
+  GROUP_RIDE_CUE_SHOWN_SECONDS,
   groupRideCueSelected,
   type GroupRideCueShown,
   type GroupRideHud,
+  type GroupRideLineShown,
+  type GroupRideWalkthroughShown,
 } from '../hud/group-ride-hud';
 import type { RaceBotInput } from '../scene';
 import { SIMULATION_STEP_SECONDS } from '../simulation';
 
-import { groupRidePlan, groupRideSized, type GroupRideChoice } from './choice';
+import {
+  GROUP_WALKTHROUGH_RIDER_PULL_MS,
+  groupRidePlan,
+  groupRideSized,
+  type GroupRideChoice,
+} from './choice';
+import {
+  stepWalkthrough,
+  WALKTHROUGH_START,
+  walkthroughPressed,
+  walkthroughSatIn,
+  type Walkthrough,
+} from './walkthrough';
 
 /** The rider's id in the line. */
 export const GROUP_RIDE_RIDER_ID = 'rider';
@@ -280,6 +319,12 @@ export interface GroupRideSession {
    * `undefined` until a recording has been read. @see groupRideTimed
    */
   readonly startedAt: number | undefined;
+  /**
+   * The rider's odometer at the press, metres: where the group's clock read
+   * nought. What the rider has ridden with the group is {@link rider}'s less
+   * this (#3449, `GroupRideFact.riddenDistance`).
+   */
+  readonly riddenFrom: number;
   /** Whether the rider has chosen to sit in. @see setGroupSitIn */
   readonly sittingIn: boolean;
   /** A pull-off press the rotation has not been handed yet: one flag, never a count. */
@@ -292,6 +337,12 @@ export interface GroupRideSession {
   readonly pullOffAsked: boolean;
   /** Every press taken and every sit-in choice so far, oldest first. @see GroupRideFact.presses */
   readonly presses: readonly GroupRidePress[];
+  /** The first-ride walkthrough's script (#3425), or `undefined` on every other ride. */
+  readonly walkthrough: Walkthrough | undefined;
+  /** The walkthrough's line on the cue line, `undefined` on every other ride. @see groupRideLineOf */
+  readonly walkthroughLine: GroupRideWalkthroughShown | undefined;
+  /** Every correction said and every quiet mark so far, oldest first. @see GroupRideFact.corrections */
+  readonly corrections: readonly GroupRideCorrection[];
 }
 
 /** What {@link startGroupRideSession} reads. */
@@ -410,7 +461,15 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
   const seed = input.seed ?? drawGroupSeed();
   const line = groupLine(choice.bots, seed, plan.basePower);
   const rider: MemberView = { distanceM: input.riderDistance, speedMps: input.riderSpeed };
-  const state = startGroupRide({ line, seed, atMs: 0, rider });
+  const walking = choice.walkthrough === true;
+  const state = startGroupRide({
+    line,
+    seed,
+    atMs: 0,
+    rider,
+    // #3425: the walkthrough's short pull, set at the start; every other ride names none.
+    ...(walking ? { riderPullMs: GROUP_WALKTHROUGH_RIDER_PULL_MS } : {}),
+  });
   const botIds = line.filter((member) => member.kind === 'bot').map((member) => member.id);
   const phase = state.rotation.phase;
   const role = state.rotation.roles[GROUP_RIDE_RIDER_ID] ?? 'last-wheel';
@@ -419,7 +478,13 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
   return {
     choice,
     seed,
-    road: { course: profile, plan, physics: groupRidePhysics() },
+    road: {
+      course: profile,
+      plan,
+      physics: groupRidePhysics(),
+      // #3420: a drop ride holds its plan; absent, no-drop.
+      ...(choice.kind === undefined ? {} : { kind: choice.kind }),
+    },
     state,
     botIds,
     rider,
@@ -438,16 +503,53 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     ),
     riderSteer,
     steeredBefore: LINE_LATERAL,
-    cues: startCues(0),
+    // #3422: the coaching chosen; a choice that names none is coached as before levels.
+    cues: startCues(0, { level: choice.level ?? 'learn', fade: choice.fade === true }),
     cue: undefined,
     log: [{ at: 0, phase, role, groupSpeed: groupSpeedMps }],
     logCut: false,
     startedAt: undefined,
+    riddenFrom: input.riderDistance,
     sittingIn: false,
     pullOffPressed: false,
     pullOffAsked: false,
     presses: [],
+    walkthrough: walking ? WALKTHROUGH_START : undefined,
+    walkthroughLine: walking ? walkthroughLineOf(WALKTHROUGH_START, 0) : undefined,
+    corrections: [],
   };
+}
+
+/** The line a walkthrough puts on the cue line at `atSeconds`: its step, held, or the sentence that ends it. */
+function walkthroughLineOf(walk: Walkthrough, atSeconds: number): GroupRideWalkthroughShown {
+  if (walk.ended === 'sat-in') return { walkthrough: 'sat-in', atSeconds, held: false };
+  return { walkthrough: walk.step, atSeconds, held: walk.ended === undefined };
+}
+
+/** `session`'s walkthrough moved to `next`, with a new line only where it moved. */
+function walked(
+  session: Pick<GroupRideSession, 'walkthrough' | 'walkthroughLine' | 'state'>,
+  next: Walkthrough | undefined,
+): Pick<GroupRideSession, 'walkthrough' | 'walkthroughLine'> {
+  if (next === session.walkthrough || next === undefined) {
+    return { walkthrough: session.walkthrough, walkthroughLine: session.walkthroughLine };
+  }
+  return {
+    walkthrough: next,
+    walkthroughLine: walkthroughLineOf(next, session.state.atMs / 1_000),
+  };
+}
+
+/**
+ * What is on the group ride's cue line (#3425): the walkthrough's line while
+ * it is the newer, and otherwise the last cue. Each is the object the session
+ * holds, so a caller tells a new line from one it has seen by identity.
+ */
+export function groupRideLineOf(session: GroupRideSession): GroupRideLineShown | undefined {
+  const walk = session.walkthroughLine;
+  const cue = session.cue;
+  if (walk === undefined) return cue;
+  return cue === undefined || cue.atSeconds < walk.atSeconds ? walk : cue;
 }
 
 /** `session` with `press` kept, at the ride time its last step ended; past the most kept, the cut is said. */
@@ -476,21 +578,33 @@ export function pressGroupPullOff(session: GroupRideSession): GroupRideSession {
     pullOffPressed: true,
     pullOffAsked: true,
     riderSteer: { ...session.riderSteer, lane: GROUP_PULL_OFF_LANE },
+    // #3425: the walkthrough says *ease* from the press, before the line has the rider aside.
+    ...walked(session, session.walkthrough && walkthroughPressed(session.walkthrough)),
   };
 }
 
 /** The session with the rider sitting in, or not (#3307): read by every step from the next on. */
 export function setGroupSitIn(session: GroupRideSession, sittingIn: boolean): GroupRideSession {
-  return session.sittingIn === sittingIn
-    ? session
-    : { ...session, ...pressKept(session, sittingIn ? 'sit-in' : 'sit-out'), sittingIn };
+  if (session.sittingIn === sittingIn) return session;
+  return {
+    ...session,
+    ...pressKept(session, sittingIn ? 'sit-in' : 'sit-out'),
+    sittingIn,
+    // #3425: sitting in ends the walkthrough, with one sentence.
+    ...(sittingIn
+      ? walked(session, session.walkthrough && walkthroughSatIn(session.walkthrough))
+      : {}),
+  };
 }
 
 /**
  * The session with where its clock begins on the recording's — the review of
  * PR #3364: the log's `at` is the group's own seconds from the press, and
- * this ties them to the recording's timeline, pauses included on both, so
- * the debrief (#3310) can line the log up with the samples. Fixed from the
+ * this ties them to the recording's timeline at the start. Only there: the
+ * recording's elapsed time counts every second, and the group's clock only
+ * the simulation steps that ran, so the two part after a HUD pause or a long
+ * stall, and the debrief (#3310) reads its durations on the group's clock
+ * alone, to `GroupRideFact.ridden` ({@link groupRideFact}). Fixed from the
  * first frame a recording's elapsed time is read and never moved after, to
  * within the recording's own tick. Usually about nought, as the recording
  * starts at the press; less than nought for a recording begun part-way
@@ -511,7 +625,7 @@ export function groupRideTimed(
  * Whether the rider has reached the finish of the route the group rides —
  * the review of PR #3364: the plan is one pass of the route, and past its
  * end it would read the last cell for ever, so the group ride ends there.
- * Never on a loop, which has no finish (and is offered no group).
+ * Never on a loop, which has no finish: the plan is ridden lap after lap (#3369).
  */
 export function groupRideFinished(session: GroupRideSession): boolean {
   const { course } = session.road;
@@ -567,8 +681,8 @@ export function stepGroupRideSession(
   const from = session.rider;
   const to = step.rider;
   let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue } = session;
-  let { riderSteer, steeredBefore, pullOffAsked } = session;
-  let log = session.log;
+  let { riderSteer, steeredBefore, pullOffAsked, walkthrough, walkthroughLine } = session;
+  let { log, corrections } = session;
   const powerWatts = cueWatts(step.powerWatts);
   const thresholdWatts = cueWatts(step.thresholdWatts);
   for (let tick = 0; tick < ticks; tick += 1) {
@@ -600,11 +714,54 @@ export function stepGroupRideSession(
       line: ridden.line,
       powerWatts,
       thresholdWatts,
+      // #3420: a drop ride's warning, said once a departure.
+      warningEndsAtMs: ridden.warningEndsAtMs,
     });
     cues = chosen.state;
-    cue = groupRideCueSelected(cue, chosen.cue, ridden.line.atMs / 1_000);
     const phaseNow = ridden.rotation.state.phase;
     const roleNow = ridden.rotation.roles[GROUP_RIDE_RIDER_ID] ?? role;
+    // #3425: the walkthrough reads what the rules decided, and hands nothing back.
+    if (walkthrough !== undefined) {
+      const next = stepWalkthrough(walkthrough, {
+        phase: phaseNow,
+        role: roleNow,
+        place: ridden.rotation.state.order.indexOf(GROUP_RIDE_RIDER_ID),
+        askedToPullOff: ridden.rotation.requests.length > 0,
+      });
+      if (next !== walkthrough) {
+        walkthrough = next;
+        walkthroughLine = walkthroughLineOf(next, ridden.line.atMs / 1_000);
+      }
+    }
+    // The ordinary cues, on every ride but a walkthrough that runs or whose
+    // last sentence is still on the line (#3425). A rider who is off the line
+    // has no step to be told of: the script's steps are for a rider in it, and
+    // the line's own cues (regroup, close the gap) are what they need.
+    const coaching =
+      walkthrough === undefined ||
+      roleNow === 'gapped' ||
+      roleNow === 'off-the-back' ||
+      roleNow === 'off-the-front' ||
+      (walkthrough.ended !== undefined &&
+        walkthroughLine !== undefined &&
+        ridden.line.atMs / 1_000 - walkthroughLine.atSeconds >= GROUP_RIDE_CUE_SHOWN_SECONDS);
+    if (coaching) {
+      cue = groupRideCueSelected(cue, chosen.cue, ridden.line.atMs / 1_000);
+      // #3383: each correction said, and each kept as a quiet mark instead.
+      const corrected =
+        chosen.cue?.family === 'correction'
+          ? { kind: chosen.cue.kind, quiet: false }
+          : chosen.mark === null
+            ? undefined
+            : { kind: chosen.mark, quiet: true };
+      if (corrected !== undefined) {
+        if (corrections.length < GROUP_RIDE_LOG_MOST) {
+          corrections = [...corrections, { at: ridden.line.atMs / 1_000, ...corrected }];
+        } else {
+          logCut = true;
+        }
+      }
+    }
     if (phaseNow !== phase || roleNow !== role) {
       phase = phaseNow;
       role = roleNow;
@@ -651,8 +808,11 @@ export function stepGroupRideSession(
     steeredBefore,
     log,
     logCut,
+    corrections,
     pullOffPressed: false,
     pullOffAsked,
+    walkthrough,
+    walkthroughLine,
   };
 }
 
@@ -665,8 +825,17 @@ export function stepGroupRideSession(
  * A rider aside, drifting back or latching on, is out of the line's order
  * until they are on the last wheel: their place is the back, where they are
  * going, and their wheel the last one.
+ *
+ * In Quiet (#3422) the strip also carries the cue: `carrying.cue` is the one
+ * to carry, none included, and the session's last where `carrying` is absent.
+ * `GameView` names the cue it has offered the announcer, so the strip changes
+ * on the frame the cue is said and its sound requested, not a frame before.
  */
-export function groupRideStrip(session: GroupRideSession, live: boolean): GroupRideHud {
+export function groupRideStrip(
+  session: GroupRideSession,
+  live: boolean,
+  carrying?: { readonly cue: GroupRideCueShown | undefined },
+): GroupRideHud {
   const { rotation, atMs, bots } = session.state;
   const { order, pull } = rotation;
   const at = order.indexOf(GROUP_RIDE_RIDER_ID);
@@ -677,14 +846,46 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     session.role === 'on-front' && pull !== null && pull.by === GROUP_RIDE_RIDER_ID
       ? Math.max(0, Math.ceil((pull.endsAtMs - atMs) / 1_000))
       : undefined;
+  // #3420: a drop ride's countdown, and, dropped, the gap to the group's last wheel.
+  const warningEndsAtMs = session.state.noDrop.warningEndsAtMs;
+  const dropped = session.role === 'dropped' && wheelAt !== undefined;
+  // While warned, the rider's standing on the road, never the seat they are
+  // losing: their place among the group by odometer, and, behind every one of
+  // its riders, how far behind the last of them (combo-1128c).
+  const others = rotation.line
+    .filter((member) => member.id !== GROUP_RIDE_RIDER_ID)
+    .map((member) => bots[member.id]?.distanceM)
+    .filter((distanceM): distanceM is number => distanceM !== undefined);
+  const ahead = others.filter((distanceM) => distanceM > session.rider.distanceM);
+  const warned = warningEndsAtMs !== null && !dropped;
+  const offTheBack = warned && others.length > 0 && ahead.length === others.length;
+  // #3422: in Quiet, with a live reading, the strip names the rider's role,
+  // or the cue for as long as the cue line would have shown it.
+  const shown = carrying === undefined ? session.cue : carrying.cue;
+  const quiet =
+    session.cues.level === 'quiet' && live
+      ? {
+          role: session.role,
+          cue:
+            shown !== undefined && atMs / 1_000 - shown.atSeconds < GROUP_RIDE_CUE_SHOWN_SECONDS
+              ? shown.kind
+              : undefined,
+        }
+      : undefined;
   return {
-    place: at < 0 ? rotation.line.length : at + 1,
+    ...(warningEndsAtMs === null
+      ? {}
+      : { warningLeftSeconds: Math.max(0, Math.ceil((warningEndsAtMs - atMs) / 1_000)) }),
+    ...(dropped ? { droppedMetres: Math.max(0, wheelAt - session.rider.distanceM) } : {}),
+    ...(offTheBack ? { offBackMetres: Math.min(...ahead) - session.rider.distanceM } : {}),
+    place: warned ? ahead.length + 1 : at < 0 ? rotation.line.length : at + 1,
     of: rotation.line.length,
     gapMetres: gap !== undefined && gap > 0 ? gap : undefined,
     pullLeftSeconds: pulling,
     groupSpeed: session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
+    ...(quiet === undefined ? {} : { quiet }),
   };
 }
 
@@ -751,12 +952,29 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
   if (session.startedAt === undefined) return undefined;
   return {
     version: GROUP_RIDE_CODE_VERSION,
+    // #3420: a no-drop ride names no kind, as every ride kept before it.
+    ...(session.choice.kind === undefined || session.choice.kind === 'no-drop'
+      ? {}
+      : { kind: session.choice.kind }),
     seed: session.seed,
     startedAt: session.startedAt,
+    // #3310: where the last log entry ends, on the group's own clock.
+    ridden: session.state.atMs / 1_000,
+    // #3449: the metres ridden with the group to there, so the debrief's
+    // average is the group's and not the recording's, which runs on past a
+    // finish when the rider keeps riding alone.
+    riddenDistance: Math.max(0, session.rider.distanceM - session.riddenFrom),
     targetSpeed: session.choice.targetSpeed,
     bots: session.choice.bots,
     log: session.log,
     ...(session.logCut ? { logCut: true as const } : {}),
     ...(session.presses.length === 0 ? {} : { presses: session.presses }),
+    // #3425: a walkthrough is ridden on a line and a pull of its own.
+    ...(session.choice.walkthrough === true ? { walkthrough: true as const } : {}),
+    // #3422: the level chosen, and when learn faded, on the group's clock as the log is.
+    level: session.choice.level ?? 'learn',
+    ...(session.cues.fadedAtMs === null ? {} : { fadedAt: session.cues.fadedAtMs / 1_000 }),
+    // #3383: kept empty too, so the debrief can tell none from not known.
+    corrections: session.corrections,
   };
 }

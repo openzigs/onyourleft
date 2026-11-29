@@ -534,9 +534,10 @@ the table (§"Coverage out of the required job — #1280"). ⚠️ **Since
 [#1701](https://github.com/openzigs/onyourleft/issues/1701) the three are the `coverage` job, on a
 runner of its own** (§"Coverage in a job of its own — #1701" below); a reviewer who remembers them
 as the last steps of `heavy` is reading the old file. ⚠️ **Since
-[#2285](https://github.com/openzigs/onyourleft/issues/2285) the run is two jobs, `coverage-1` and
-`coverage-2`, and `coverage` merges their results into the one report** (§"Two coverage jobs —
-#2285" below). The reporting steps carry `if: ${{ !cancelled() }}`, from
+[#2285](https://github.com/openzigs/onyourleft/issues/2285) the run is divided between jobs — since
+[#3341](https://github.com/openzigs/onyourleft/issues/3341) five, `coverage-1` to `coverage-5` —
+and `coverage` merges their results into the one report** (§"Two coverage jobs — #2285" and
+§"Five coverage jobs — #3341" below). The reporting steps carry `if: ${{ !cancelled() }}`, from
 when they followed the browser checks, so a red coverage run still publishes what it measured. A test
 that fails under coverage there turns the nightly job red and opens its issue, deliberately: the
 same test passed in the required job, so it is one that passes only without instrumentation.
@@ -622,8 +623,8 @@ mapped blobs, 114 s for the decorations' three, and 143 s and 126 s for #1623's 
 | Script | Job | Spec | Describes | Loads | On 40188796060 |
 |---|---|---|---|--:|--:|
 | `test:browser:nightly:shard-1` | `heavy` | every nightly spec but the page's | (#1675) | — | — |
-| `test:browser:nightly:shard-2` | `browser-2` | `realistic.browser.spec.ts` | #616, #1623 | 6 | 337 s |
-| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts` | #1283, #1294, #1523, #1626 | 7 | 259 s |
+| `test:browser:nightly:shard-2` | `browser-2` | `realistic.browser.spec.ts` | #616, #1623, since #3283 its moving cars | 7 | 337 s |
+| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts`, since #3286 `realistic-field-life.browser.spec.ts` | #1283, #1294, #1523, #1626, #3286 | 7 | 259 s |
 | `test:browser:nightly:shard-4` | `browser-4` | `realistic-town.browser.spec.ts` | #1559, #1624 (#1625, #1626), #1689 | 7 | — |
 | `test:browser:nightly:shard-5` | `browser-5` | `realistic-mapped.browser.spec.ts`, since #1815 `realistic-delivery.browser.spec.ts` | #1657, #1636, #1815, #1971 | 7 | — |
 
@@ -660,6 +661,20 @@ anywhere: a per-case timeout is ruled out (#1688), so its city-centre run is rea
 loads in shard 5, and the wiring in `realistic/config.test.ts`. The next lever's describe in shard 5
 needs `browser-6`, by the procedure above.
 
+⚠️ **#3286's field life is in shard 3, in `realistic-field-life.browser.spec.ts`** (a maintainer
+decision of 2026-11-29, landing #3384). #3283's moving cars and #3286's field life each added one
+load to `realistic.browser.spec.ts`, each passed alone, and together shard 2 held 8 loads (576 s
+against the 504 s cap). Counted lexically on 2026-11-29: shards 2, 3, 4 and 5 held 7, 6, 7 and 7
+without the field life, so shard 3 was the only one with a load to spare, and it was also the
+fastest `browser-*` job in every recent reading: on run
+[46296740807](https://github.com/openzigs/onyourleft/actions/runs/46296740807) (#3384's head
+864128730, before this merge) `browser-2` took 551 s and `browser-3` 204 s, and on run
+[46282541945](https://github.com/openzigs/onyourleft/actions/runs/46282541945) (#3412's head
+fc93198c) 563 s and 318 s, each the job's started-to-completed seconds from the Actions API. The
+field life's describe moved, unchanged, into a file of its own run in shard 3, as the wreath's
+was; no cap, stop or per-case timeout moved. Shard 3 is now at 7 too, so every realistic shard is
+full and the next lever's describe needs `browser-6`, by the procedure above.
+
 #### Coverage in a job of its own — #1701
 
 ⚠️ **`test:coverage` and its two reporting steps are the `coverage` job (`Nightly coverage
@@ -677,8 +692,9 @@ no browser either, and its stop is 30 minutes. `heavy` keeps its own 30 minutes,
 and `nightly-split.test.ts` refuses a coverage run that shares a job with any other suite.
 `nightly-split.test.ts` also holds **every nightly job's slowest measured run at or under 60 % of
 its own stop**. It reads the figures from the table between the two `nightly-measurements`
-markers, one column per job id — ⚠️ since #2285 the table in §"Two coverage jobs — #2285" below;
-the one here is #1701's, kept as it was measured. `report` is left
+markers, one column per job id — ⚠️ since #3341 the table in §"Five coverage jobs — #3341" below
+(#2285's, in §"Two coverage jobs — #2285", before it); the one here is #1701's, kept as it was
+measured. `report` is left
 out because it runs only after a red run. A new job needs a column, and the table needs at least
 three rows. Each figure is the job's own seconds, from its start to its end, as the Actions API
 gives them (`gh api repos/openzigs/onyourleft/actions/runs/<id>/jobs`), not counting the time it
@@ -776,6 +792,9 @@ fewer Vitest workers on the two-core runner — and those are the owner's to cho
 
 #### Two coverage jobs — #2285
 
+⚠️ **Five since [#3341](https://github.com/openzigs/onyourleft/issues/3341)** (§"Five coverage jobs
+— #3341" below): the game half outgrew its stop. This section is the two-job split as #2285 made it.
+
 ⚠️ **The nightly coverage report is three jobs since
 [#2285](https://github.com/openzigs/onyourleft/issues/2285)**, and a reviewer who remembers one
 `coverage` job running `test:coverage` is reading the old file. `coverage-1` (`Nightly tests under
@@ -847,10 +866,10 @@ timeout under coverage, and with two it took 925 and 939 s on the 7763 (runs 423
 not a stop, and putting the third worker back is one line of `nightly.yml`.
 
 **Measured** on this change's own runs, each figure the job's own seconds from the Actions API as
-§"Coverage in a job of its own — #1701" defines them. **This is the table `nightly-split.test.ts`
-reads** (between the `nightly-measurements` markers), one column per job.
+§"Coverage in a job of its own — #1701" defines them. ⚠️ Since #3341 this is **not** the table
+`nightly-split.test.ts` reads: that is §"Five coverage jobs — #3341"'s, which has a column for each
+of the five parts; this one is #2285's, kept as it was measured.
 
-<!-- nightly-measurements:start -->
 | Run | Event | heavy | coverage-1 | coverage-2 | coverage | browser-2 | browser-3 | browser-4 | browser-5 |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|
 | [42312238591](https://github.com/openzigs/onyourleft/actions/runs/42312238591) | `pull_request` | 456 | 454 | 733 | 29 | 337 | 319 | 261 | 195 |
@@ -859,7 +878,6 @@ reads** (between the `nightly-measurements` markers), one column per job.
 | [42318412519](https://github.com/openzigs/onyourleft/actions/runs/42318412519) | `workflow_dispatch` | 406 | 766 | 495 | 34 | 585 | 319 | 273 | 251 |
 | [42318409493](https://github.com/openzigs/onyourleft/actions/runs/42318409493) | `workflow_dispatch` | 421 | 615 | 756 | 28 | 545 | 326 | 323 | 237 |
 | [42318592284](https://github.com/openzigs/onyourleft/actions/runs/42318592284) | `pull_request` | 696 | 669 | 684 | 38 | 488 | 266 | 262 | 200 |
-<!-- nightly-measurements:end -->
 
 The first three are of commit 3ffa4ac5, and in each every job was green but `coverage-2` and
 `coverage`, red on one case alone: this table's own, before it had these columns. **The last three
@@ -889,6 +907,93 @@ halves — a filter in the first half's script and its `--exclude` in the second
 `check:test-split` holds as one partition — or add a third half: a `test:coverage:shard-3` script
 ending in its own blob, a `coverage-3` job copied from `coverage-2`, its download in `coverage` and
 its id in that job's `needs` and in `report`'s, and a column here. Not a longer stop.
+
+#### Five coverage jobs — #3341
+
+⚠️ **The nightly coverage run is five parts and a merge since
+[#3341](https://github.com/openzigs/onyourleft/issues/3341)**, and a reviewer who remembers
+`coverage-1` as the whole of `apps/web/src/game/` is reading the old file. Nothing else about
+§"Two coverage jobs — #2285" changed: each part is a `test:coverage:shard-<n>` script on a runner of
+its own, ending in its own blob; `coverage` downloads every blob and merges them; `report` needs every
+job; no stop, cap or timeout moved, and the parts keep the one job's 30 minutes.
+
+**Why.** The game half outgrew its stop. On 2026-11-27 it took 1 029 to 1 607 s of its 1 800 s
+over the nine finished runs from 46012309174 to 46083357344, `main`'s scheduled run
+[45998119783](https://github.com/openzigs/onyourleft/actions/runs/45998119783) was cancelled at the
+stop, and the other half took 739 to 1 193 s. **What grew is breadth, not one file**: the game had
+225 test files on 2026-11-07 and has 422, 198 of them added since. The new `open-world/` directory
+(44 files from 2026-11-20) is 206 to 305 s of case time on its own, and the slowest files added since
+are `drawn-line.test.ts` (166 s on an EPYC 9V74), `open-world/u-turn-press.test.tsx` (131 s),
+`route-street-names-passes.test.ts` (106 s, made cheaper by #3361), `turnaround-coast.test.ts` (65 s)
+and `lap-race/model-race.test.ts` (52 s). The oldest heavy files are where they were:
+`near-tree-fade.test.ts` 365 s, `landform.test.ts` 173 s, `near-field-street.test.ts` 156 s.
+
+**How the run is divided.** By path, as before, and by measured time rather than by count of files:
+
+| Part | Job | Selects | Workers |
+|---|---|---|--:|
+| `test:coverage:shard-1` | `coverage-1` | game files whose names start with a, i, j, k, n, o, q or u (`near-*`, `open-world/`) | 2 |
+| `test:coverage:shard-2` | `coverage-2` | game files starting with b, d or l (`drawn-line`, `delivery*`, `landform`, `lap-race*`) | 2 |
+| `test:coverage:shard-3` | `coverage-3` | game files starting with any other letter | 2 |
+| `test:coverage:shard-4` | `coverage-4` | every `apps/web` file outside `src/game/` | 3 |
+| `test:coverage:shard-5` | `coverage-5` | `apps/instance`, `apps/mobile` and each package, named one by one | 3 |
+
+A game filter is `src/game/<letter>`: Vitest matches a filter as a substring of the file's path
+inside its project, lower-cased, so `src/game/g` takes `GameView.test.tsx` and `src/game/o` takes
+all of `open-world/`. The letters come from each file's case time plus about 0.9 s per file for its
+import, environment and setup, over the 420 game
+files of run 46078613709's EPYC 9V74 log: about 940, 950 and 975 s of worker time. The fifth part
+names each package because a path filter is read inside a project's own root, and `packages/` alone
+selects nothing; a package added later is in no part, and `check:test-split` (its rule 6) turns red
+until it is named. Two workers in every game part, as `coverage-1` had since #2285.
+
+**Four parts first, and why not.** The first reading divided the game in two by letter (a to m and
+r, then the rest) and kept the rest as two parts. On an EPYC 7763 the first game part took 1 057 s
+(run [46097868936](https://github.com/openzigs/onyourleft/actions/runs/46097868936)), 23 s inside the
+60 % below (1 080 s), while the web and outside-web parts took 339 to 496 s. Its case time was
+1 263 to 1 673 s of worker time against the other game part's 940 to 1 350 s, so the two were not
+as even as the one log they were chosen from said; and even an even pair is about 900 s each on
+the 7763, with the game growing by about ten files a day. Three game parts is what fits.
+
+**Measured** on this change's own runs, each figure the job's own seconds from the Actions API as
+§"Coverage in a job of its own — #1701" defines them. **This is the table `nightly-split.test.ts`
+reads** (between the `nightly-measurements` markers), one column per job.
+
+<!-- nightly-measurements:start -->
+| Run | Event | heavy | coverage-1 | coverage-2 | coverage-3 | coverage-4 | coverage-5 | coverage | browser-2 | browser-3 | browser-4 | browser-5 |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| [46100495188](https://github.com/openzigs/onyourleft/actions/runs/46100495188) | `workflow_dispatch` | 785 | 770 | 692 | 655 | 487 | 500 | 42 | 335 | 156 | 199 | 283 |
+| [46100497329](https://github.com/openzigs/onyourleft/actions/runs/46100497329) | `workflow_dispatch` | 627 | 390 | 700 | 546 | 397 | 496 | 39 | 510 | 186 | 343 | 240 |
+| [46100499027](https://github.com/openzigs/onyourleft/actions/runs/46100499027) | `workflow_dispatch` | 707 | 517 | 539 | 544 | 509 | 369 | 37 | 510 | 157 | 260 | 319 |
+<!-- nightly-measurements:end -->
+
+The three are of commit 20318f61: 65a89af8 (this split) with one experiment-only change, the
+`report` job turned off, so that a measurement run on a branch opens no nightly issue. They ran on
+`experiment/issue-3341-reading-a` to `-c`, three names for one commit, so that three could run at
+once. In each, `coverage-4` was red on this table's own case alone, before it had these columns,
+and `coverage` with it, since the merge replays every part's cases; the merged report still counted
+all 1 503 files (`All files` 92.91 % of statements, against 92.87 % from the two halves of run
+46083357344 the night before). Also red, and not this change's: in 46100495188, `coverage-1` on an
+EPYC 7763 had `near-tree-fade.test.ts`'s cull case run 367 s of its own 300 s and
+`open-world/offered-ways.test.tsx`'s `beforeAll` 10 s of its 10 s; in 46100499027, `browser-5` on
+`realistic-lap-race.browser.spec.ts` with `browser.newContext: Failed to find browser context` (also
+in 46097866602). Those are a case's share of the CPU, the class §"Two coverage jobs — #2285" names,
+and each part's two workers are #2285's.
+
+The stops are 1 800 s for `heavy` and every part, 900 s for `coverage` and 1 200 s for each browser
+shard, so the slowest readings are 44 %, 43 %, 39 %, 36 %, 28 %, 28 %, 5 %, 43 %, 16 %, 29 % and
+27 % of them; the game parts' slowest, 770 and 700 s, were on the EPYC 7763. The CPUs of the five
+parts, in order:
+
+- 46100495188: EPYC 7763, 7763, Xeon Platinum 8370C, EPYC 9V74, 7763.
+- 46100497329: EPYC 9V45, 7763, 9V74, 9V45, 7763.
+- 46100499027: EPYC 9V74 for all five.
+
+⚠️ **When a row brings a part within reach of 60 % of its stop**, move a letter between the game
+parts, or a filter between the parts outside the game, which `check:test-split` holds as one
+partition; or add a part: a `test:coverage:shard-6` script ending in its own blob, a `coverage-6` job
+copied from its neighbour, its download in `coverage` and its id in that job's `needs` and in
+`report`'s, and a column here. Not a longer stop.
 
 #### 23m39s of 25 — #1051
 
@@ -2595,6 +2700,49 @@ fails it too.
 ⚠️ **When a row of this table brings a Vitest shard within five minutes of its stop**, re-read the
 per-file times from that run's log and move files between the parts by path or project, or add a
 fourth part and job (a script, a job in `needs:`, a column here). Not a longer stop.
+
+#### The iOS shard — #1756
+
+`ios` is the one job in `rules.yml` that is not on `ubuntu-latest`: it builds `apps/mobile/ios/`
+unsigned for the iOS Simulator and launches it, which only a macOS runner can do. It is a shard like
+the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required check under that name.
+
+- **Runner: exactly `macos-latest`.** It is a standard hosted runner, free on this public
+  repository. `macos-latest-large`, `macos-latest-xlarge`, `macos-26-xlarge` and every other `-large`
+  or `-xlarge` label are larger runners and are charged (CLAUDE.md §8); `nightly-split.test.ts`
+  ("runs every job on the standard runner") and `apps/mobile/tools/ios-ci.test.mjs` go red on any
+  other label.
+- **This departs from "CI builds no Android"**: that line is about a job that would build a signed
+  or store artefact. This one builds a Debug app for the simulator with `CODE_SIGNING_ALLOWED=NO`,
+  signs nothing, holds no secret and uploads nothing.
+- **Xcode is selected** by `DEVELOPER_DIR`, not taken from the image's default, and
+  `ios-ci.mjs xcode` fails by name when the image no longer carries it.
+- **An asset-compiler warning fails** (#1759). `actool` reports a missing required icon size only as
+  a warning and exits 0, and `xcodebuild` builds on through it, so `ios-ci.mjs catalog` compiles
+  `Assets.xcassets` itself and fails on any warning or error; then compiles a copy with the iPad
+  Pro's 83.5 pt icon taken out and fails unless `actool` names it, so the step cannot go quietly
+  blind. `built-app` reads every icon size and the launch background in each appearance back from
+  the built `Assets.car` through `assetutil`.
+- **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
+  (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
+  (a cell that is not a whole number, or fewer than three rows, fails the test).
+
+**Measured**, the three runs of this pull request ([#3419](https://github.com/openzigs/onyourleft/pull/3419))
+where the `iOS simulator build` job succeeded, each duration the job's `startedAt` to `completedAt`
+on the commit named. The workflow differed between them (the simulator's boot moved relative to the
+build in `efcd04f82` and again in `81378bc27`), so the spread is the job being reworked, not runner
+noise; the figure the stop is held against is the slowest. The runner's CPU was not read.
+
+<!-- ios-measurements:start -->
+| Run | Commit | ios |
+|---|---|--:|
+| [46165807873](https://github.com/openzigs/onyourleft/actions/runs/46165807873) | `8a9f0c6a2` | 771 |
+| [46167777877](https://github.com/openzigs/onyourleft/actions/runs/46167777877) | `efcd04f82` | 405 |
+| [46170107556](https://github.com/openzigs/onyourleft/actions/runs/46170107556) | `81378bc27` | 199 |
+<!-- ios-measurements:end -->
+
+The slowest, 771 s, is 729 s inside the 1 500 s stop. ⚠️ **When a row of this table brings `ios`
+within five minutes of its stop**, find the slow step in that run's log; do not lengthen the stop.
 
 #### Commit identity — #3205
 

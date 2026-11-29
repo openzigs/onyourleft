@@ -104,6 +104,16 @@
  * {@link GroupRoad.noDrop} `false` leaves the rule out: the line never holds,
  * nobody sweeps and every tick is booked, as before #3301.
  *
+ * ## A drop ride (#3420)
+ *
+ * {@link GroupRoad.kind} `drop`: the line rides as with the rule left out,
+ * holding its plan and booking every tick, so the group makes its stated
+ * average; and `no-drop.ts` still measures where the rider stands, with its
+ * one warning and the `dropped` standing (its §6). A dropped rider is out of
+ * the order, so no bot rides on their wheel, and their role is `dropped`.
+ * {@link GroupRideTick.warningEndsAtMs} is the warning's countdown, for the
+ * cue selector and the HUD.
+ *
  * ## Room-portable, seeded, and nothing reaches a trainer
  *
  * Only `+ − × ÷`, comparisons, `Math.min` and `Math.max` (ADR 0067 D-5.2); no
@@ -120,6 +130,7 @@ import {
 import { fullBotEnergy, spendableWatts, stepWbal, type BotEnergy } from '../lap-race/wbal';
 import { gradeAt, type RouteProfile } from '../route/profile';
 import { lineClimbAheadM } from './climb-ahead';
+import { GROUP_RIDE_DEFAULT_KIND, type GroupRideKind } from './drop';
 import { GroupRideError } from './errors';
 import {
   noDropRole,
@@ -129,7 +140,6 @@ import {
   type NoDropState,
 } from './no-drop';
 import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan } from './plan';
-import type { RiderRole } from './roles';
 import {
   ROTATION_EASE_SHARE,
   startRotation,
@@ -176,6 +186,8 @@ export interface GroupRoad {
   readonly physics: GroupPhysics;
   /** Whether the no-drop rule (#3301) is on; on unless `false`. */
   readonly noDrop?: boolean;
+  /** The kind of ride (#3420, `drop.ts`); absent, `no-drop`. A `drop` ride holds its plan. */
+  readonly kind?: GroupRideKind;
 }
 
 /** A group at its start. */
@@ -188,6 +200,8 @@ export interface GroupRideSetup {
   readonly atMs: number;
   /** Where the rider is and how fast: the bots form up around them, at their speed. */
   readonly rider: MemberView;
+  /** The rider's pull's target, ms (#3425): `RotationSetup.riderPullMs`. Absent, the rotation's own. */
+  readonly riderPullMs?: number;
 }
 
 /** One bot of the group, between ticks. */
@@ -275,6 +289,11 @@ export interface GroupRideTick {
    * under the front, or less where the line holds for the rider (#3301).
    */
   readonly groupSpeedMps: number;
+  /**
+   * When a drop ride's warning ends, ms of ride time, while the rider is
+   * beyond the reach and not yet dropped (#3420); `null` otherwise.
+   */
+  readonly warningEndsAtMs: number | null;
 }
 
 /** The rider's id in `line`, refused unless there is exactly one. */
@@ -295,7 +314,12 @@ function riderIdOf(line: readonly LineMember[]): string {
  *   rider, and as `startRotation`.
  */
 export function startGroupRide(setup: GroupRideSetup): GroupRideState {
-  const rotation = startRotation({ line: setup.line, seed: setup.seed, atMs: setup.atMs });
+  const rotation = startRotation({
+    line: setup.line,
+    seed: setup.seed,
+    atMs: setup.atMs,
+    ...(setup.riderPullMs === undefined ? {} : { riderPullMs: setup.riderPullMs }),
+  });
   const riderId = riderIdOf(setup.line);
   const riderSeat = setup.line.findIndex((member) => member.id === riderId);
   const bots: Record<string, GroupBot> = {};
@@ -324,8 +348,9 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
  * The group one tick on. See the file comment for what each bot rides.
  *
  * @throws {GroupRideError} `view-out-of-range` for a tick that does not cover
- *   a finite time above zero, and as `stepRotation` for a rider who is not
- *   somewhere finite.
+ *   a finite time above zero, for a course whose spacing is not a finite
+ *   number of metres, one metre or more (`lineClimbAheadM`), and as `stepRotation`
+ *   for a rider who is not somewhere finite.
  */
 export function stepGroupRide(
   state: GroupRideState,
@@ -356,7 +381,10 @@ export function stepGroupRide(
   const planSpeedMps: number = plan.speedNowAt(frontM);
 
   // No-drop decides first, on the same windows: the rider's seat, the sweep,
-  // and whether the line holds for the rider and how fast.
+  // and whether the line holds for the rider and how fast. On a drop ride it
+  // decides the rider's standing only: the warning, and dropped (#3420).
+  const drop = (road.kind ?? GROUP_RIDE_DEFAULT_KIND) === 'drop';
+  const rules = road.noDrop !== false && !drop;
   let noDrop = state.noDrop;
   let lineBefore = state.rotation;
   if (road.noDrop !== false) {
@@ -365,8 +393,13 @@ export function stepGroupRide(
       rotation: state.rotation,
       members,
       groupSpeedMps: planSpeedMps,
+      // A rider who is nowhere finite is the rule's to refuse, as `view-out-of-range`.
+      riderPlanSpeedMps: Number.isFinite(input.rider.distanceM)
+        ? plan.speedNowAt(input.rider.distanceM)
+        : planSpeedMps,
       course,
       riderStopped: input.riderStopped ?? false,
+      ...(drop ? { drop } : {}),
     });
     noDrop = decided.state;
     lineBefore = decided.rotation;
@@ -393,8 +426,7 @@ export function stepGroupRide(
   const frontId = state.rotation.order[0] as string;
   const underSpeed = at(frontId).speedMps < GROUP_LEDGER_RESUME_SHARE * planSpeedMps;
   const unbooked =
-    road.noDrop !== false &&
-    (easing || (underSpeed && (state.heldFromM !== null || frontId === riderId)));
+    rules && (easing || (underSpeed && (state.heldFromM !== null || frontId === riderId)));
 
   const view: RotationView = {
     atMs: state.atMs,
@@ -407,7 +439,8 @@ export function stepGroupRide(
     riderSittingIn: input.riderSittingIn ?? false,
   };
   const decision = stepRotation(lineBefore, view);
-  const riderRole = decision.roles[riderId] as RiderRole;
+  // A dropped rider is out of the order, so the rotation gives them no role.
+  const riderRole = decision.roles[riderId];
   const standingRole = noDropRole(noDrop.standing, riderRole);
   const rotation: RotationStep =
     standingRole === riderRole
@@ -549,5 +582,6 @@ export function stepGroupRide(
     line: view,
     draft,
     groupSpeedMps,
+    warningEndsAtMs: noDrop.warningEndsAtMs,
   };
 }
