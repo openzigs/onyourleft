@@ -33,6 +33,7 @@ export type {
   ActivitySummary,
   RideFacts,
   DraftSpan,
+  GroupRideCorrection,
   GroupRideFact,
   GroupRideLogEntry,
   GroupRidePress,

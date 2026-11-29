@@ -19,6 +19,9 @@
  * - **The size of the group**: {@link GROUP_RIDE_LEAST_BOTS} to
  *   {@link GROUP_RIDE_MOST_BOTS} bots, {@link GROUP_RIDE_DEFAULT_BOTS} unless
  *   chosen (D-3.4).
+ * - **The coaching** (#3422, ADR 0101 D-5.7): a level from
+ *   `@onyourleft/domain` §`CUE_LEVELS`, `learn` unless chosen, and whether
+ *   `learn` fades, on unless switched off (*Fade the coaching*).
  *
  * ## Remembered on the device
  *
@@ -40,9 +43,11 @@
  */
 
 import {
+  CUE_LEVELS,
   GroupRideError,
   metresPerSecond,
   planGroupRide,
+  type CueLevel,
   type GroupPlan,
   type GroupPlanRefusal,
   type RouteProfile,
@@ -78,12 +83,27 @@ export interface GroupRideChoice {
   readonly targetSpeed: number;
   /** How many bots ride in the line beside the rider. */
   readonly bots: number;
+  /**
+   * The coaching level (#3422, `@onyourleft/domain` §`CUE_LEVELS`). Absent is
+   * `learn`; the chooser always names one.
+   */
+  readonly level?: CueLevel | undefined;
+  /**
+   * Whether `learn` fades to `remind` after clean rotations (#3422). Absent is
+   * off, so a choice that names no coaching is coached as before levels
+   * existed; the chooser always names it, on unless the rider turned it off.
+   */
+  readonly fade?: boolean | undefined;
 }
 
 /** What the device remembers of the setup. */
 export interface GroupRideKept extends GroupRideChoice {
   /** Whether the switch was on. */
   readonly on: boolean;
+  /** The level last chosen: `learn` on a device that has kept none (#3422, owner question 3). */
+  readonly level: CueLevel;
+  /** Whether *Fade the coaching* was on: on by default (#3422). */
+  readonly fade: boolean;
 }
 
 /** The setup on a device that has kept none. */
@@ -91,6 +111,8 @@ export const DEFAULT_GROUP_RIDE: GroupRideKept = {
   on: false,
   targetSpeed: GROUP_RIDE_DEFAULT_SPEED,
   bots: GROUP_RIDE_DEFAULT_BOTS,
+  level: 'learn',
+  fade: true,
 };
 
 /** Whether `bots` is a size a group may have. */
@@ -117,10 +139,12 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
     return DEFAULT_GROUP_RIDE;
   }
   if (typeof raw !== 'object' || raw === null) return DEFAULT_GROUP_RIDE;
-  const { on, targetSpeed, bots } = raw as {
+  const { on, targetSpeed, bots, level, fade } = raw as {
     on?: unknown;
     targetSpeed?: unknown;
     bots?: unknown;
+    level?: unknown;
+    fade?: unknown;
   };
   return {
     on: on === true,
@@ -129,6 +153,9 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
         ? targetSpeed
         : DEFAULT_GROUP_RIDE.targetSpeed,
     bots: groupRideSized(bots) ? bots : DEFAULT_GROUP_RIDE.bots,
+    // #3422: an unknown level, or none, is learn; a fade that is not a yes or a no is on.
+    level: CUE_LEVELS.find((known) => known === level) ?? DEFAULT_GROUP_RIDE.level,
+    fade: typeof fade === 'boolean' ? fade : DEFAULT_GROUP_RIDE.fade,
   };
 }
 
@@ -144,7 +171,13 @@ export function writeGroupRideKept(
   try {
     storage.setItem(
       GROUP_RIDE_STORAGE_KEY,
-      JSON.stringify({ on: kept.on, targetSpeed: kept.targetSpeed, bots: kept.bots }),
+      JSON.stringify({
+        on: kept.on,
+        targetSpeed: kept.targetSpeed,
+        bots: kept.bots,
+        level: kept.level,
+        fade: kept.fade,
+      }),
     );
     return true;
   } catch {
@@ -183,6 +216,20 @@ export const GROUP_RIDE_UNAVAILABLE_TEXT: Readonly<Record<GroupRideUnavailable, 
 };
 
 /**
+ * What the average the rider chooses is — #3447, ADR 0101's *What this
+ * costs*: the group's average over the whole route, or over each lap of a
+ * loop (the amendment of 2026-11-28), held by riding faster than it on the
+ * flat and downhill and slower on climbs. One sentence each, shown with the
+ * speed box and describing it; drafts for the owner's approval (Q16). Plain
+ * words, no place and no number.
+ */
+export const GROUP_RIDE_AVERAGE_TEXT = {
+  route:
+    'This is the group’s average over the whole route: to make it, the group rides faster on the flat and downhill, and slower on climbs.',
+  loop: 'This is the group’s average over each lap: to make it, the group rides faster on the flat and downhill, and slower on climbs.',
+} as const;
+
+/**
  * Why a group ride is not offered, or `undefined` where it is — ADR 0101
  * D-1.5. A workout comes first: it is the one the rider cannot change from
  * this screen; then the draft, changed in Settings. A loop is offered one
@@ -216,6 +263,50 @@ export function groupRidePlan(
   });
 }
 
+/**
+ * The share of the rider's own solo pace a first group ride is suggested at —
+ * #3423: a little below it, so the turns on the front are ones they can hold.
+ * The owner's proposed figure; `suggest-port.ts` reads the pace.
+ */
+export const GROUP_RIDE_SUGGEST_SHARE = 0.9;
+
+/**
+ * The speed to suggest for the group, as a whole number in the rider's units
+ * (ADR 0020, through `units/format.ts`), or `undefined` for none — #3423.
+ *
+ * {@link GROUP_RIDE_SUGGEST_SHARE} of `pace`, rounded **down** to a whole
+ * km/h or mph, and held inside what the group can average on `course`: where
+ * it is more than the most, the most, rounded down; where less than the
+ * least, the least, rounded up — so the figure suggested is always one the
+ * group takes, and pressing it never brings up a refusal.
+ *
+ * @param pace - the rider's own solo pace, metres a second
+ *   (`suggest-port.ts` §`soloPace`), or `undefined` when too few rides count.
+ * @param course - the route chosen, or `undefined` before one is.
+ */
+export function groupRideSuggested(
+  pace: number | undefined,
+  units: UnitSystem,
+  course: RouteProfile | undefined,
+): number | undefined {
+  if (pace === undefined || course === undefined) return undefined;
+  const shown = Math.floor(speedIn(metresPerSecond(pace * GROUP_RIDE_SUGGEST_SHARE), units));
+  // Under one unit is no speed the box takes (`groupSpeedTyped` wants one above nought).
+  if (shown < 1) return undefined;
+  // The plan the box's own refusal is made by, so the two cannot differ.
+  const plan = groupRidePlan(
+    { targetSpeed: speedFrom(shown, units), bots: GROUP_RIDE_DEFAULT_BOTS },
+    course,
+  );
+  if (!('error' in plan)) return shown;
+  const within = plan.error.reachableAverageMetresPerSecond;
+  if (within === undefined) return undefined;
+  const reachableShown = speedIn(metresPerSecond(within), units);
+  return plan.error.code === 'target-too-slow'
+    ? Math.ceil(reachableShown)
+    : Math.floor(reachableShown);
+}
+
 /** What the rider asked for, or what is wrong with it. At most one is defined. */
 export interface GroupRideAsked {
   /** The group to ride with, or `undefined` when there is to be none. */
@@ -244,6 +335,8 @@ function reachable(speed: number, units: UnitSystem, round: (value: number) => n
  * @param bots - the size chosen.
  * @param course - the route chosen, or `undefined` before one is: no group
  *   and no complaint.
+ * @param coaching - the level and the fade chosen (#3422), carried into the
+ *   choice as they are; absent, the choice names none.
  */
 export function groupRideAsked(
   wanted: boolean,
@@ -251,6 +344,7 @@ export function groupRideAsked(
   bots: number,
   units: UnitSystem,
   course: RouteProfile | undefined,
+  coaching?: { readonly level: CueLevel; readonly fade: boolean },
 ): GroupRideAsked {
   if (!wanted || course === undefined) return NO_GROUP;
   const targetSpeed = groupSpeedTyped(speedText, units);
@@ -265,7 +359,10 @@ export function groupRideAsked(
         `${String(GROUP_RIDE_MOST_BOTS)} riders.`,
     };
   }
-  const choice: GroupRideChoice = { targetSpeed, bots };
+  const choice: GroupRideChoice =
+    coaching === undefined
+      ? { targetSpeed, bots }
+      : { targetSpeed, bots, level: coaching.level, fade: coaching.fade };
   let plan: GroupPlan | GroupPlanRefusal;
   try {
     plan = groupRidePlan(choice, course);
