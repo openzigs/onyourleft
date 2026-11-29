@@ -33,6 +33,7 @@ import { BOT_TACTIC_WHEEL_GAP_METRES, watts } from '@onyourleft/domain';
 import type { GroupRideFact } from '@onyourleft/store';
 
 import { chooseOption, mount, queryAll, settle, typeInto, type Mounted } from '../../testing/mount';
+import { endRideAnswer } from '../end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
 import type { PadSnapshot } from '../gamepad-port';
@@ -914,6 +915,29 @@ describe('the group on the HUD: the role strip and the cue line — #3305', () =
     expect(carried).toBe(offered);
     // And the announcer said it.
     expect(region()).toBe(REGROUP);
+  });
+
+  it('a second Quiet ride in the same screen starts with no cue on its strip, not the last ride’s (#3422)', async () => {
+    let paused = false;
+    await ride(
+      { group: true, coaching: 'quiet', port: ridePort({ autoPaused: () => paused }) },
+      20,
+    );
+    paused = true;
+    await frames(8);
+    expect(field('Regrouping')).toBeDefined();
+    paused = false;
+    await clickThrough(
+      queryAll<HTMLButtonElement>(root(), 'button').find((button) =>
+        (button.textContent ?? '').startsWith('End ride'),
+      ),
+    );
+    await clickThrough(endRideAnswer(document, 'End ride'));
+    await settle();
+    await clickThrough(rideButton());
+    await frames(4);
+    expect(field('Regrouping')).toBeUndefined();
+    expect(field('Last wheel')).toMatch(/^6 of 6/);
   });
 
   it('shows the cue with announcements off, and says nothing', async () => {
