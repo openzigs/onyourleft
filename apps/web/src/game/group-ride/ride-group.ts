@@ -101,7 +101,7 @@
  *   and the ledger restarts at the press (`@onyourleft/domain`
  *   §`retargetGroupRide`). The solve is not done in the press: it is carried
  *   on {@link GROUP_RETARGET_CELLS_PER_TICK} cells of the road a simulation
- *   step ({@link GroupRideSession.retargeting}), so a long road does not
+ *   step ({@link GroupRideSession.retargets}), so a long road does not
  *   stall a frame, and the group takes the new plan on the step it is done.
  *   A step the line cannot make on the road left, within what its bots were
  *   sized to hold ({@link GroupRideSession.capacityWatts}), is refused, the
@@ -301,8 +301,21 @@ export type GroupTargetLimit = 'fastest' | 'slowest';
  */
 export const GROUP_RETARGET_CELLS_PER_TICK = 2_000;
 
-/** A *Slower* or *Faster* press whose plan is being solved (#3424). @see GroupRideSession.retargeting */
+/**
+ * How many target presses are solved at once, at most (#3424): **4**. A
+ * press made while others are solved does not stop them, so a quick second
+ * press past the edge of the road's reach, refused, leaves the first one it
+ * stepped from to be taken. Past four, the second oldest is dropped: the
+ * oldest is the one nearest a target the group can make, and the newest are
+ * what the rider is pressing for. Each is carried on by its own slice, so
+ * five quick presses cost a step four slices for the second or two they take.
+ */
+export const GROUP_RETARGET_MOST_SOLVED = 4;
+
+/** A *Slower* or *Faster* press whose plan is being solved (#3424). @see GroupRideSession.retargets */
 export interface GroupRetargeting {
+  /** Which target press of the ride this is, counted from 1. @see GroupRideSession.targetPresses */
+  readonly seq: number;
   readonly press: GroupTargetPress;
   /** The group's clock at the press, seconds: when the press is kept as made. */
   readonly at: number;
@@ -330,8 +343,19 @@ export interface GroupRideSession {
    * line cannot hold is refused rather than ridden short.
    */
   readonly capacityWatts: number;
-  /** A target press whose plan is still being solved, or `undefined` with none. @see GROUP_RETARGET_CELLS_PER_TICK */
-  readonly retargeting: GroupRetargeting | undefined;
+  /**
+   * The target presses whose plans are still being solved, oldest first
+   * (#3424). Each is carried on by its own slice a step, so each is taken,
+   * or refused, on the step its own solve is done whatever else is pressed,
+   * which is the step a replay of it takes it on. One taken drops those
+   * older than it; one refused drops only itself. @see GROUP_RETARGET_CELLS_PER_TICK
+   */
+  readonly retargets: readonly GroupRetargeting[];
+  /**
+   * How many target presses the rider has made, taken, refused or still
+   * being solved: {@link targetLimit} is the newest press's to say.
+   */
+  readonly targetPresses: number;
   /** The line's seed. Kept with the ride ({@link groupRideFact}). */
   readonly seed: number;
   /** The course, its plan and the physics: fixed for the ride. */
@@ -513,7 +537,8 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     targetSpeed: choice.targetSpeed,
     targetLimit: undefined,
     capacityWatts: groupLineCapacity(plan.basePower),
-    retargeting: undefined,
+    retargets: [],
+    targetPresses: 0,
     seed,
     road: { course: profile, plan, physics: groupRidePhysics() },
     state,
@@ -592,10 +617,11 @@ export function pressGroupPullOff(session: GroupRideSession): GroupRideSession {
  * The session with the group's target to be `targetSpeed` for the rest of
  * the ride, by `press` (#3424): the plan's solve begun from the rider's
  * odometer as the last step ended, to be carried on by the steps after
- * ({@link GroupRideSession.retargeting}) and taken by the group on the step
- * it is done, with the ledger restarted at the press. A press while another
- * is being solved takes its place. Past the finish, the same session: the
- * group ride is over.
+ * ({@link GroupRideSession.retargets}) and taken by the group on the step
+ * it is done, with the ledger restarted at the press. A press while others
+ * are being solved is solved beside them: taken, it drops them; refused, the
+ * one it stepped from may still be taken. Past the finish, the same session:
+ * the group ride is over.
  *
  * A target the line cannot make on the road left, within its
  * {@link GroupRideSession.capacityWatts}, is refused once the solve finds the
@@ -617,8 +643,13 @@ export function retargetGroupSession(
   units: UnitSystem = 'metric',
 ): GroupRideSession {
   if (groupRideFinished(session)) return session;
+  const seq = session.targetPresses + 1;
   if (!(targetSpeed > 0)) {
-    return { ...session, targetLimit: press === 'faster' ? 'fastest' : 'slowest' };
+    return {
+      ...session,
+      targetPresses: seq,
+      targetLimit: press === 'faster' ? 'fastest' : 'slowest',
+    };
   }
   const solving = groupRidePlanSolve(
     { ...session.choice, targetSpeed },
@@ -627,15 +658,24 @@ export function retargetGroupSession(
     session.capacityWatts,
     towardReach(press, units),
   );
-  return {
-    ...session,
-    targetLimit: undefined,
-    retargeting: {
+  const retargets = [
+    ...session.retargets,
+    {
+      seq,
       press,
       at: session.state.atMs / 1_000,
       pressed: groupRetargetPoint(session.state, session.rider),
       solving,
     },
+  ];
+  return {
+    ...session,
+    targetLimit: undefined,
+    targetPresses: seq,
+    retargets:
+      retargets.length > GROUP_RETARGET_MOST_SOLVED
+        ? [retargets[0] as GroupRetargeting, ...retargets.slice(2)]
+        : retargets,
   };
 }
 
@@ -665,30 +705,50 @@ function limitOf(code: string): GroupTargetLimit {
 }
 
 /**
- * `session` one simulation step further into its re-solve, if one is being
- * solved, at `rider`, where the step begins: the plan taken once done (the
- * target, the ledger from the press, and the press kept), or the refusal said.
+ * `session` one simulation step further into each re-solve being solved, at
+ * `rider`, where the step begins, oldest first: a plan taken once done (the
+ * target, the ledger from its press, the press kept, and every older press
+ * dropped), or a refusal, which the HUD says only for the newest press.
  */
 function retargetStep(session: GroupRideSession, rider: MemberView): GroupRideSession {
-  const { retargeting } = session;
-  if (retargeting === undefined) return session;
-  const solved = advanceGroupPlanSolve(retargeting.solving, GROUP_RETARGET_CELLS_PER_TICK);
-  if ('setup' in solved) {
-    return { ...session, retargeting: { ...retargeting, solving: solved } };
+  let next = session;
+  let left: GroupRetargeting[] = [];
+  // What a press taken in this step moved the ledger by: the presses after it
+  // count their riding since their own press from where it was.
+  let shift = 0;
+  for (const each of session.retargets) {
+    const retargeting =
+      shift === 0
+        ? each
+        : {
+            ...each,
+            pressed: { ...each.pressed, ridingSeconds: each.pressed.ridingSeconds + shift },
+          };
+    const solved = advanceGroupPlanSolve(retargeting.solving, GROUP_RETARGET_CELLS_PER_TICK);
+    if ('setup' in solved) {
+      left.push({ ...retargeting, solving: solved });
+      continue;
+    }
+    const newest = retargeting.seq === session.targetPresses;
+    if ('error' in solved) {
+      if (newest) next = { ...next, targetLimit: limitOf(solved.error.code) };
+      continue;
+    }
+    const targetSpeed: number = solved.targetSpeed;
+    const state = retargetGroupRide(next.state, rider, solved, retargeting.pressed);
+    shift += state.ledger.ridingSeconds - next.state.ledger.ridingSeconds;
+    next = {
+      ...next,
+      ...pressKept(next, retargeting.press, targetSpeed, retargeting.at),
+      targetSpeed,
+      // An older press taken after a newer one was refused leaves its word.
+      targetLimit: newest ? undefined : next.targetLimit,
+      road: { ...next.road, plan: solved },
+      state,
+    };
+    left = [];
   }
-  if ('error' in solved) {
-    return { ...session, retargeting: undefined, targetLimit: limitOf(solved.error.code) };
-  }
-  const targetSpeed: number = solved.targetSpeed;
-  return {
-    ...session,
-    ...pressKept(session, retargeting.press, targetSpeed, retargeting.at),
-    retargeting: undefined,
-    targetSpeed,
-    targetLimit: undefined,
-    road: { ...session.road, plan: solved },
-    state: retargetGroupRide(session.state, rider, solved, retargeting.pressed),
-  };
+  return { ...next, retargets: left };
 }
 
 /**
@@ -704,7 +764,7 @@ export function pressGroupTarget(
   units: UnitSystem,
 ): GroupRideSession {
   const step: number = speedFrom(1, units);
-  const from: number = session.retargeting?.solving.target ?? session.targetSpeed;
+  const from: number = session.retargets.at(-1)?.solving.target ?? session.targetSpeed;
   return retargetGroupSession(session, press, from + (press === 'faster' ? step : -step), units);
 }
 
@@ -811,7 +871,7 @@ export function stepGroupRideSession(
       distanceM: from.distanceM + (to.distanceM - from.distanceM) * share,
       speedMps: from.speedMps + (to.speedMps - from.speedMps) * share,
     };
-    if (retargeted.retargeting !== undefined) {
+    if (retargeted.retargets.length > 0) {
       retargeted = retargetStep({ ...retargeted, state, logCut }, rider);
       ({ state, logCut } = retargeted);
     }
@@ -923,7 +983,7 @@ export function groupRideStrip(session: GroupRideSession, live: boolean): GroupR
     groupSpeed: session.groupSpeedMps,
     // #3424: the average for the rest of the ride, as the last press set it,
     // from the press: one being solved shows its target while it is.
-    targetSpeed: session.retargeting?.solving.target ?? session.targetSpeed,
+    targetSpeed: session.retargets.at(-1)?.solving.target ?? session.targetSpeed,
     live,
   };
 }

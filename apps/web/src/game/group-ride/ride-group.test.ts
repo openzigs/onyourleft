@@ -36,6 +36,7 @@ import {
   GROUP_BOT_CP_WATTS,
   GROUP_BOT_STRENGTH_SPREAD,
   GROUP_PULL_OFF_LANE,
+  GROUP_RETARGET_MOST_SOLVED,
   GROUP_RIDE_RIDER_ID,
   groupLine,
   groupLineCapacity,
@@ -897,7 +898,7 @@ describe('the Slower and Faster presses — #3424', () => {
     let before = session;
     let now = session;
     let steps = 0;
-    while (now.retargeting !== undefined) {
+    while (now.retargets.length > 0) {
       if (steps > 10_000) throw new Error('the press was never solved');
       before = now;
       now = stepGroupRideSession(now, {
@@ -943,7 +944,7 @@ describe('the Slower and Faster presses — #3424', () => {
     // The ledger restarts at the press: on time on the new plan where the front
     // was then, plus what the group rode while it was solved, plus the step
     // that took it (one step's riding, or nought if the group waited).
-    const point = asked.retargeting?.pressed;
+    const point = asked.retargets[0]?.pressed;
     if (point === undefined) throw new Error('no press point');
     expect(point.ridingSeconds).toBe(before.state.ledger.ridingSeconds);
     const since = last.state.ledger.ridingSeconds - point.ridingSeconds;
@@ -987,17 +988,88 @@ describe('the Slower and Faster presses — #3424', () => {
     expect(factOf(session).version).toBe(GROUP_RIDE_CODE_VERSION);
   });
 
-  it('five quick presses, made before the first is solved, are five steps and one change, kept at the last', () => {
+  it('five quick presses, made before the first is solved, are five steps, the last kept at its press', () => {
     let session = along();
+    const ats: number[] = [];
     for (let press = 0; press < 5; press += 1) {
+      ats.push(session.state.atMs / 1_000);
       session = pressGroupTarget(session, 'faster', 'metric');
     }
-    const at = session.state.atMs / 1_000;
+    // Solved side by side, at most four at once.
+    expect(session.retargets.length).toBeLessThanOrEqual(GROUP_RETARGET_MOST_SOLVED);
     const { after } = solved(session);
     expect(after.targetSpeed).toBeCloseTo(THIRTY + 5 / 3.6, 12);
-    expect(factOf(after).presses).toStrictEqual([
-      { at, press: 'faster', targetSpeed: after.targetSpeed },
-    ]);
+    const kept = factOf(after).presses ?? [];
+    expect(kept.at(-1)).toStrictEqual({
+      at: ats.at(-1),
+      press: 'faster',
+      targetSpeed: after.targetSpeed,
+    });
+    // Whatever was taken on the way, it is kept in the order it was pressed.
+    const keptAts = kept.map((each) => each.at);
+    expect(keptAts).toStrictEqual([...keptAts].sort((a, b) => a - b));
+  });
+
+  /**
+   * The group a step below the edge of what it can make on `FLAT`: the
+   * session on the target below, the edge, and the target past it.
+   */
+  function belowTheEdge(): GroupRideSession {
+    let below = along();
+    let edge = pressed(below, 'faster');
+    for (let press = 0; press < 200; press += 1) {
+      const past = pressed(edge, 'faster');
+      if (past.targetLimit !== undefined) return below;
+      below = edge;
+      edge = past;
+    }
+    throw new Error('the group was never at its fastest');
+  }
+
+  it('two quick presses toward the edge: the second refused leaves the first taken, and says why', () => {
+    const below = belowTheEdge();
+    const twice = pressGroupTarget(pressGroupTarget(below, 'faster', 'metric'), 'faster', 'metric');
+    expect(twice.retargets).toHaveLength(2);
+    const { after } = solved(twice);
+    // The edge, taken, and the press past it refused: the sentence is true.
+    expect(after.targetSpeed).toBeCloseTo(below.targetSpeed + 1 / 3.6, 12);
+    expect(after.targetLimit).toBe('fastest');
+    expect(factOf(after).presses?.at(-1)).toStrictEqual({
+      at: below.state.atMs / 1_000,
+      press: 'faster',
+      targetSpeed: after.targetSpeed,
+    });
+    // The same two presses with the first solved alone take it on the same step.
+    expect(solved(pressGroupTarget(below, 'faster', 'metric')).steps).toBe(solved(twice).steps);
+  });
+
+  it('replays two quick presses toward the edge: the one taken, on the same step, the same log', () => {
+    const below = belowTheEdge();
+    const presses: Record<number, true> = { 0: true, 250: true };
+    const ridden = last(
+      hold(below, 20, (session, atMs) =>
+        presses[atMs] === true ? pressGroupTarget(session, 'faster', 'metric') : session,
+      ),
+    );
+    expect(ridden.targetLimit).toBe('fastest');
+    const already = below.presses.length;
+    const kept = (factOf(ridden).presses ?? []).slice(already);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.targetSpeed).toBeCloseTo(below.targetSpeed + 1 / 3.6, 12);
+    const replayed = last(
+      hold(below, 20, (session) => {
+        let next = session;
+        for (const each of kept) {
+          if (each.targetSpeed !== undefined && each.at === session.state.atMs / 1_000) {
+            next = retargetGroupSession(next, 'faster', each.targetSpeed);
+          }
+        }
+        return next;
+      }),
+    );
+    expect(factOf(replayed).log).toStrictEqual(factOf(ridden).log);
+    expect(factOf(replayed).presses).toStrictEqual(factOf(ridden).presses);
+    expect(replayed.state).toStrictEqual(ridden.state);
   });
 
   it('keeps a press made while one is solved after it, in the order they were made', () => {
@@ -1009,7 +1081,7 @@ describe('the Slower and Faster presses — #3424', () => {
       rider: asked.rider,
       riderStopped: false,
     });
-    expect(stepped.retargeting).toBeDefined();
+    expect(stepped.retargets).toHaveLength(1);
     const sat = setGroupSitIn(stepped, true);
     const { after } = solved(sat);
     expect(factOf(after).presses?.map((each) => [each.at, each.press])).toStrictEqual([
@@ -1211,8 +1283,11 @@ describe('the Slower and Faster presses — #3424', () => {
       }),
     );
     const kept = factOf(ridden);
-    expect(kept.presses?.map((each) => each.at)).toStrictEqual([20.25, 45, 70]);
-    expect(kept.presses?.[0]?.targetSpeed).toBeCloseTo(THIRTY + 2 / 3.6, 12);
+    expect(kept.presses?.map((each) => each.at).filter((at) => at > 20.25)).toStrictEqual([45, 70]);
+    expect(kept.presses?.find((each) => each.at === 20.25)?.targetSpeed).toBeCloseTo(
+      THIRTY + 2 / 3.6,
+      12,
+    );
 
     /** The line from the kept fact alone: its seed, size, first target and presses. */
     const replay = (withPresses: boolean): GroupRideSession =>
