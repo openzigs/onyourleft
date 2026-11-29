@@ -655,7 +655,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Nothing here reaches a trainer (D-6.1). Built in `packages/domain/src/group-ride/plan.ts`;
   the `loop` reason is gone from `apps/web/src/game/group-ride/choice.ts`
   §`groupRideUnavailable`. (#3369)
-- **2026-11-28** — **Proposed, for the owner's acceptance. The 2026-11-27 entry's items 1 to 3
+- **2026-11-28** — **Accepted by the owner on 2026-11-28. The 2026-11-27 entry's items 1 to 3
   are no longer the whole of how the pace is read for a rider who follows at a distance.**
   Built as that entry states it, a rider who follows more than 5 m behind the wheel slowed the
   group to a standstill once the pace was remembered (#3444): off the wheel the pace followed
@@ -675,7 +675,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      (item 1), against the plan's speed where the rider is, and a regroup does not seed it for
      a rider keeping a distance of their own.
 
-  Questions for the owner, each with a recommended answer:
+  Three questions were put to the owner, each with a recommended answer:
   1. **Is 5 m, the wheel band, the line between "on a wheel" and "a distance of their own"?**
      *Recommended: yes*, as `gapped` already draws it there; the harness rode 6 m and 12 m
      followers within 3.3 % of the asked average on all three fixture courses.
@@ -684,6 +684,15 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   3. **Is a rider whose gap wanders out to 15 m and back every two minutes served well enough at
      12.5 % under the asked average on the rolling course?** *Recommended: yes for now*, marked
      at 20 %; before this it stalled there.
+
+  The owner accepted all three recommended answers on 2026-11-28, on pull request #3467:
+
+  > **Owner ruling (2026-11-28):** all three recommended answers are accepted:
+  >
+  > 1. 5 m, the wheel band, separates 'on a wheel' from 'following at a distance of their own'.
+  > 2. A held line leaves the pace alone.
+  > 3. A wanderer out to 15 m at up to 12.5 % under the asked average on rollers is acceptable
+  >    for now.
 
   Every figure is a feel parameter for the harness (#3309) and the owner's ride. The rule is
   the bots' alone and changes nothing of the rider's speed (D-4.5); nothing reaches a trainer
