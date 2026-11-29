@@ -540,6 +540,7 @@ import {
   REALISTIC_RIDER_BODIES,
   REALISTIC_RIDER_CRASH_CLIP,
   REALISTIC_WORDMARK,
+  REALISTIC_SIGN_ATLAS,
   REALISTIC_HOUSE_ATLAS,
   REALISTIC_HOUSE_MODEL_IDS,
   REALISTIC_DOWNTOWN_KIT,
@@ -587,6 +588,23 @@ import {
 import { bannerCells } from './gantry-wording';
 import { bannerPlace, boxPoint, standPoint, type PlacedBox, type PlacedStand } from './gantry';
 import type { Billboard } from './billboards';
+import {
+  METAL_CELL,
+  SIGN_ATLAS_CELLS,
+  SIGN_NUMERAL_ADVANCE_METRES,
+  SIGN_NUMERAL_METRES,
+  SIGN_NUMERAL_ROW,
+  signCells,
+} from './road-sign-atlas';
+import {
+  NO_ROAD_SIGNS,
+  SIGN_PLATE_HEIGHT_METRES,
+  SIGN_PLATE_METRES,
+  SIGN_POST_FOOTING_METRES,
+  SIGN_POST_METRES,
+  SIGNS_PER_FRAME,
+  type RoadSign,
+} from './road-signs';
 import {
   BENCH_SEAT_TOP_METRES,
   FURNITURE_DRAW_METRES,
@@ -742,9 +760,9 @@ import {
   halfToFloat,
   HORIZON_AZIMUTH_BINS,
   PHOTOGRAPHIC_ROAD_GRAIN,
-  REALISTIC_DUSK_EXPOSURE_SHARE,
   REALISTIC_EXPOSURE,
-  REALISTIC_RAIN_SKY_SHARE,
+  realisticExposureShareIn,
+  realisticSkyShareIn,
   duskSkyTexel,
   rainSkyTexel,
   skyRowElevation,
@@ -848,7 +866,17 @@ import {
   type BridgePart,
   type WaterSurface,
 } from './waterways';
-import { roadTintIn, WeatherShading, sunColourIn, weatheredWorld } from './weather-look';
+import {
+  greysTheSky,
+  roadTintIn,
+  shadowShareIn,
+  WeatherShading,
+  sunColourIn,
+  weatheredWorld,
+  WET_ROAD_ROUGHNESS,
+  WET_ROAD_SHADE,
+  wetSheenIn,
+} from './weather-look';
 import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
   bareSurfaceColourIn,
@@ -4485,6 +4513,20 @@ export class ContactShadowBelt {
   }
 
   /**
+   * How dark the blobs are, as a share of {@link CONTACT_SHADOW_DARKNESS} —
+   * PR #3409: lighter under cloud (`weather-look.ts` §`shadowShareIn`). The
+   * material's opacity, which three multiplies into every vertex's alpha.
+   */
+  setShare(share: number): void {
+    this.#material.opacity = share;
+  }
+
+  /** The share last set. For the jsdom suite and the browser gate. */
+  share(): number {
+    return this.#material.opacity;
+  }
+
+  /**
    * Whether the blobs are drawn at all — `'contact'` rungs only. On the
    * `'map'` rung the shadow map draws the real shape instead, and a blob under
    * it would darken the same road twice. @see QualitySettings.riderShadows
@@ -4614,8 +4656,12 @@ export class RiderSilhouetteBelt {
   readonly #mesh: InstancedMesh;
   readonly #throws: InstancedBufferAttribute;
   readonly #throw: SunThrow = { x: 0, z: 0 };
-  /** The `oylDarkness` uniform itself. @see setDarkness */
+  /** The `oylDarkness` uniform itself: {@link #base} times {@link #share}. @see setDarkness */
   readonly #darkness = { value: CONTACT_SHADOW_DARKNESS };
+  /** The darkness asked of a clear day. @see setDarkness */
+  #base = CONTACT_SHADOW_DARKNESS;
+  /** PR #3409: the weather's share of it. @see setShare */
+  #share = 1;
   readonly #position = new Vector3();
   readonly #turn = new Quaternion();
   readonly #matrix = new Matrix4();
@@ -4701,7 +4747,23 @@ export class RiderSilhouetteBelt {
    * browser gate's control asks otherwise. @see riderSilhouetteDarknessOf
    */
   setDarkness(darkness: number): void {
-    this.#darkness.value = darkness;
+    this.#base = darkness;
+    this.#darkness.value = this.#base * this.#share;
+  }
+
+  /**
+   * How dark a silhouette is under this frame's weather, as a share of
+   * {@link setDarkness}' — PR #3409: lighter under cloud
+   * (`weather-look.ts` §`shadowShareIn`). A uniform: no call, no compile.
+   */
+  setShare(share: number): void {
+    this.#share = share;
+    this.#darkness.value = this.#base * this.#share;
+  }
+
+  /** The darkness the next draw uses. For the jsdom suite. */
+  darkness(): number {
+    return this.#darkness.value;
   }
 
   /**
@@ -4877,6 +4939,8 @@ export class GroundBlobBelt {
   readonly #axes = new Float64Array(9);
   readonly #matrix = new Matrix4();
   #shown = true;
+  /** PR #3409: the weather's share of every blob's darkness. @see setShare */
+  #share = 1;
 
   constructor(capacity: number = REALISTIC_GROUND_BLOBS) {
     const geometry = groundBlobGeometry();
@@ -4905,6 +4969,21 @@ export class GroundBlobBelt {
   /** The one mesh. For `three-renderer.test.ts` and the harness. */
   get mesh(): InstancedMesh {
     return this.#mesh;
+  }
+
+  /**
+   * How dark the blobs are under this frame's weather, as a share of their
+   * clear-day darkness — PR #3409: lighter under cloud (`weather-look.ts`
+   * §`shadowShareIn`). Written into each instance's strength by
+   * {@link update}: no call, no compile.
+   */
+  setShare(share: number): void {
+    this.#share = share;
+  }
+
+  /** The share last set. For the browser gate. */
+  share(): number {
+    return this.#share;
   }
 
   /** Whether the blobs are drawn at all: the realistic world's, and the browser gate's control. */
@@ -4978,7 +5057,8 @@ export class GroundBlobBelt {
         second[clip] = planes[3] as number;
         second[clip + 1] = planes[4] as number;
         second[clip + 2] = planes[5] as number;
-        strength[slot] = caster.strength;
+        // PR #3409: lighter under cloud.
+        strength[slot] = caster.strength * this.#share;
         slot += 1;
       }
     }
@@ -6561,6 +6641,82 @@ function setSurfaceDetail(material: Material, on: boolean): void {
   material.needsUpdate = true;
 }
 
+/** The realistic road, wet or dry — PR #3409. @see RealisticDrawing.setWet */
+export function wettened(road: MeshStandardMaterial, wet: boolean): MeshStandardMaterial {
+  road.color.setScalar(wet ? WET_ROAD_SHADE : 1);
+  road.roughness = wet ? WET_ROAD_ROUGHNESS : PHOTOGRAPHIC_ROAD_ROUGHNESS;
+  return road;
+}
+
+/** The stylised road's wet sheen, as two uniforms — PR #3409. @see withWetSheen */
+export interface WetSheen {
+  /** How much sky the road gives back at a grazing look: `weather-look.ts` §`wetSheenIn`. */
+  readonly oylWetSheen: { value: number };
+  /** The sky it gives back: the drawn horizon's colour, linear. */
+  readonly oylWetSky: { value: Color };
+}
+
+/**
+ * The stylised road, wet — PR #3409, the owner's ruling of 2026-11-28 ("a
+ * wet-looking road, darker, with a little sheen"). The road is unlit
+ * (`MeshBasicMaterial`, its colours its own), so a lit material's specular
+ * would cost it a light pass and a normal it does not carry: instead its
+ * fragment mixes toward the sky's colour by `oylWetSheen × (1 − |view.y|)⁴`,
+ * Fresnel's shape, so the road far ahead — seen edge-on — shines with the sky
+ * and the road under the wheel does not. Written over the colour
+ * `opaque_fragment` puts out, as the realistic glow is, and before the fog, so the far road
+ * still goes into the haze. One more uniform read and a few multiplies on a
+ * road fragment, **no texture** (the stylised world's one-texture rule) and
+ * **no call**; nought on a dry road, which is today's colour exactly.
+ */
+function withWetSheen(material: MeshBasicMaterial, sheen: WetSheen): MeshBasicMaterial {
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "PR #3409's wet sheen";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.uniforms['oylWetSheen'] = sheen.oylWetSheen;
+    shader.uniforms['oylWetSky'] = sheen.oylWetSky;
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        '#include <common>\nuniform float oylWetSheen;\nuniform vec3 oylWetSky;',
+        'fragment',
+        spliced,
+      ),
+      '#include <opaque_fragment>',
+      `#include <opaque_fragment>
+if (oylWetSheen > 0.0) {
+  float oylGraze = 1.0 - abs(normalize(cameraPosition - vDetailWorld).y);
+  oylGraze *= oylGraze;
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, oylWetSky, oylWetSheen * oylGraze * oylGraze);
+}`,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-wet-sheen`;
+  return material;
+}
+
+/**
+ * The stylised road's one material — #242's vertex colours, #425's grain
+ * behind the rung's define and PR #3409's wet sheen. Exported for
+ * `wet-road.test.ts`, which compiles its shader.
+ */
+export function stylisedRoadMaterial(sheen: WetSheen): MeshBasicMaterial {
+  return withWetSheen(
+    withSurfaceDetail(
+      new MeshBasicMaterial({ side: DoubleSide, vertexColors: true }),
+      'road',
+      { value: 0 },
+      { value: 1 },
+    ),
+    sheen,
+  );
+}
+
 /**
  * The sky — #425: a vertical gradient from the route's own sky colour
  * overhead to its haze at the horizon, where it used to be one flat colour.
@@ -7761,6 +7917,8 @@ interface RealisticWorld {
   readonly banners?: { readonly atlas: BannerAtlas; readonly texture: DataTexture };
   /** The game's wordmark, KTX2 — #966: on the gates (the finish since #978) and the billboards. */
   readonly wordmark: Texture;
+  /** The road signs' one atlas, KTX2 — #3279. @see RoadSignBelt */
+  readonly signs: Texture;
   /**
    * The house models and their one atlas — #1585. Absent where a loader gave
    * a scene with no mesh in it (a test's), and then every mapped building is
@@ -8298,6 +8456,7 @@ interface RealisticTextureReport {
     | 'bicycle'
     | 'rider'
     | 'wordmark'
+    | 'signs'
     | 'sky';
   readonly format: RealisticTextureFormat;
   /** Whether the GPU holds it in a block format — never true of a fallback. */
@@ -8394,6 +8553,7 @@ export function realisticTextureReport(): readonly RealisticTextureReport[] {
   for (const map of REALISTIC_BICYCLE_MAP_NAMES) add(world.bicycle[map], 'bicycle');
   for (const map of REALISTIC_RIDER_MAP_NAMES) add(world.rider[map], 'rider');
   add(world.wordmark, 'wordmark');
+  add(world.signs, 'signs');
   for (const shapes of world.vegetation.values()) {
     for (const shape of shapes) {
       // #639: every layer of a merged material, not only its own two maps.
@@ -8427,6 +8587,7 @@ export function uploadRealisticTexturesOf(view: GameView, textures?: readonly Te
           ...REALISTIC_BICYCLE_MAP_NAMES.map((map) => world.bicycle[map]),
           ...REALISTIC_RIDER_MAP_NAMES.map((map) => world.rider[map]),
           world.wordmark,
+          world.signs,
           ...[...world.vegetation.values()].flatMap((shapes) =>
             shapes.flatMap((shape) => [
               ...shape.parts.flatMap((part) => texturesOf(part.material)),
@@ -8517,6 +8678,8 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
     const rider = model(() => loaders.model(realisticUrl(REALISTIC_RIDER)));
     // #966: the wordmark, loaded and settled with everything else.
     const wordmark = texture(() => loaders.texture(realisticUrl(REALISTIC_WORDMARK)));
+    // #3279: the road signs' atlas, loaded and settled with everything else.
+    const signAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_SIGN_ATLAS)));
     // #623: the rider's three maps, loaded and settled with everything else.
     const riderMaps = REALISTIC_RIDER_MAP_NAMES.map((map) => ({
       map,
@@ -8621,6 +8784,7 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
       crag.normal,
       rider,
       wordmark,
+      signAtlas,
       ...riderMaps.map((each) => each.texture),
       ...bicycleMaps.map((each) => each.texture),
       ...houseScenes,
@@ -8777,6 +8941,12 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
     wordmarkTexture.minFilter = LinearMipmapLinearFilter;
     wordmarkTexture.wrapS = ClampToEdgeWrapping;
     wordmarkTexture.wrapT = ClampToEdgeWrapping;
+    // #3279: read by cell, never repeated; its colour is sRGB, its alpha the cut-out.
+    const signTexture = await signAtlas;
+    signTexture.colorSpace = SRGBColorSpace;
+    signTexture.minFilter = LinearMipmapLinearFilter;
+    signTexture.wrapS = ClampToEdgeWrapping;
+    signTexture.wrapT = ClampToEdgeWrapping;
     const glyphBytes = await glyphs;
     const banners = bannersOf(glyphBytes);
     if (banners !== undefined) loaded.textures.push(banners.texture);
@@ -8884,6 +9054,7 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
       bicycle,
       ...(banners === undefined ? {} : { banners }),
       wordmark: wordmarkTexture,
+      signs: signTexture,
       ...(houses === undefined ? {} : { houses }),
       ...(roadside === undefined ? {} : { roadside }),
       ...(litter === undefined ? {} : { litter }),
@@ -9117,6 +9288,7 @@ function releaseRealisticWorld(world: RealisticWorld): void {
   releaseWeatheredSkies(world.sky);
   world.banners?.texture.dispose();
   world.wordmark.dispose();
+  world.signs.dispose();
   // #1585: the house models' atlas; their triangles are plain arrays.
   world.houses?.atlas.dispose();
   // #3334: and the downtown kit's, a 2048 px picture the GPU holds as long as the world does.
@@ -9202,9 +9374,12 @@ function skyPixelsOf(texture: DataTexture): SkyPixels {
 /** Each loaded sky's weathers, each graded once, by {@link weatherKey}. @see weatheredSkyOf */
 const WEATHERED_SKIES = new WeakMap<RealisticSky, Map<string, RealisticSky>>();
 
-/** Which grade a weather asks of the sky: `dusk`, `rain` or both. */
+/**
+ * Which grade a weather asks of the sky: `dusk`, `grey` or both. Since #3281
+ * an overcast is graded as rain is, so the two share one graded sky.
+ */
 function weatherKey(weather: DeliveryWeatherFrame): string {
-  return `${weather.dusk ? 'dusk' : ''}|${weather.rain ? 'rain' : ''}`;
+  return `${weather.dusk ? 'dusk' : ''}|${greysTheSky(weather) ? 'grey' : ''}`;
 }
 
 /**
@@ -9223,8 +9398,9 @@ export function weatheredSkyOf(
   sky: RealisticSky,
   weather: DeliveryWeatherFrame | undefined,
 ): RealisticSky {
-  if (weather === undefined || (!weather.dusk && !weather.rain)) return sky;
+  if (weather === undefined || (!weather.dusk && !greysTheSky(weather))) return sky;
   const key = weatherKey(weather);
+  const grey = greysTheSky(weather);
   const made = WEATHERED_SKIES.get(sky)?.get(key);
   if (made !== undefined) return made;
   const source = sky.texture;
@@ -9242,7 +9418,7 @@ export function weatheredSkyOf(
       const at = (row * width + column) * 4;
       let [r, g, b] = [read(at), read(at + 1), read(at + 2)];
       if (weather.dusk) [r, g, b] = duskSkyTexel(r, g, b, elevation, sky.upward);
-      if (weather.rain) [r, g, b] = rainSkyTexel(r, g, b);
+      if (grey) [r, g, b] = rainSkyTexel(r, g, b);
       graded[at] = half ? DataUtils.toHalfFloat(r) : r;
       graded[at + 1] = half ? DataUtils.toHalfFloat(g) : g;
       graded[at + 2] = half ? DataUtils.toHalfFloat(b) : b;
@@ -11814,6 +11990,305 @@ export class LogoBelt {
     this.#mesh.geometry.dispose();
     this.#materials.lit.dispose();
     if (this.#materials.flat !== this.#materials.lit) this.#materials.flat.dispose();
+    this.#mesh.dispose();
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * The road signs — #3279: from the route itself, in the realistic world
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The vertex attribute that says which part of a sign a vertex is — #3279:
+ * {@link SIGN_PART_FACE} the plate's face, {@link SIGN_PART_BACK} its back,
+ * 2 to 4 the three numerals' places left to right, {@link SIGN_PART_POST}
+ * the post. Each part reads its own cell of the atlas. @see RoadSignBelt
+ */
+export const SIGN_PART_ATTRIBUTE = 'oylSignPart';
+const SIGN_PART_FACE = 0;
+const SIGN_PART_BACK = 1;
+const SIGN_PART_NUMERAL = 2;
+const SIGN_PART_POST = 5;
+
+/** The instance attribute naming a sign's face and back cells. @see road-sign-atlas.ts §signCells */
+export const SIGN_PLATE_ATTRIBUTE = 'oylSignPlate';
+
+/** The instance attribute naming its three numerals' cells and how far right they move. */
+export const SIGN_NUMERALS_ATTRIBUTE = 'oylSignNumerals';
+
+/** How far in front of the post's middle a plate's face stands: just clear of the post's front. */
+const SIGN_FACE_DEPTH = SIGN_POST_METRES / 2 + 0.006;
+
+/** A quad's corners, counter-clockwise seen from where it faces. */
+type Corners = readonly (readonly [number, number, number])[];
+
+/**
+ * One sign's geometry — #3279: a square post set into the ground, and a
+ * plate on its front: a face quad, a back quad facing the other way and
+ * three numerals' quads just proud of the face. Every texture coordinate is
+ * in CELLS of the atlas (a plate's run 0 to 2, a numeral's and the post's 0
+ * to 1, `v` down the picture), and the shader adds the instance's cell.
+ * **18 triangles**: four for the plate, six for the numerals, eight for the
+ * post's four sides.
+ */
+export function roadSignGeometry(): BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const parts: number[] = [];
+  const quad = (
+    corners: Corners,
+    normal: readonly [number, number, number],
+    cornerUvs: readonly (readonly [number, number])[],
+    part: number,
+  ): void => {
+    for (const index of [0, 1, 2, 0, 2, 3]) {
+      positions.push(...(corners[index] as readonly [number, number, number]));
+      normals.push(...normal);
+      uvs.push(...(cornerUvs[index] as readonly [number, number]));
+      parts.push(part);
+    }
+  };
+  const half = SIGN_PLATE_METRES / 2;
+  const top = SIGN_PLATE_HEIGHT_METRES + half;
+  const bottom = SIGN_PLATE_HEIGHT_METRES - half;
+  // The face, toward +z: its left edge `u` 0, its top edge `v` 0.
+  quad(
+    [
+      [-half, bottom, SIGN_FACE_DEPTH],
+      [half, bottom, SIGN_FACE_DEPTH],
+      [half, top, SIGN_FACE_DEPTH],
+      [-half, top, SIGN_FACE_DEPTH],
+    ],
+    [0, 0, 1],
+    [
+      [0, 2],
+      [2, 2],
+      [2, 0],
+      [0, 0],
+    ],
+    SIGN_PART_FACE,
+  );
+  // The back, toward −z, a hair behind the face: the plate's outline in grey.
+  const behind = SIGN_FACE_DEPTH - 0.002;
+  quad(
+    [
+      [half, bottom, behind],
+      [-half, bottom, behind],
+      [-half, top, behind],
+      [half, top, behind],
+    ],
+    [0, 0, -1],
+    [
+      [2, 2],
+      [0, 2],
+      [0, 0],
+      [2, 0],
+    ],
+    SIGN_PART_BACK,
+  );
+  // The numerals, a hair proud of the face, centred on the plate's row.
+  const row = top - SIGN_NUMERAL_ROW * SIGN_PLATE_METRES;
+  const glyph = SIGN_NUMERAL_METRES / 2;
+  const proud = SIGN_FACE_DEPTH + 0.002;
+  for (let place = 0; place < 3; place += 1) {
+    const x = (place - 1) * SIGN_NUMERAL_ADVANCE_METRES;
+    quad(
+      [
+        [x - glyph, row - glyph, proud],
+        [x + glyph, row - glyph, proud],
+        [x + glyph, row + glyph, proud],
+        [x - glyph, row + glyph, proud],
+      ],
+      [0, 0, 1],
+      [
+        [0, 1],
+        [1, 1],
+        [1, 0],
+        [0, 0],
+      ],
+      SIGN_PART_NUMERAL + place,
+    );
+  }
+  // The post's four sides, from its footing to under the plate's top.
+  const p = SIGN_POST_METRES / 2;
+  const low = -SIGN_POST_FOOTING_METRES;
+  const high = top - 0.05;
+  const sides: readonly {
+    readonly from: readonly [number, number];
+    readonly to: readonly [number, number];
+    readonly normal: readonly [number, number, number];
+  }[] = [
+    { from: [-p, p], to: [p, p], normal: [0, 0, 1] },
+    { from: [p, p], to: [p, -p], normal: [1, 0, 0] },
+    { from: [p, -p], to: [-p, -p], normal: [0, 0, -1] },
+    { from: [-p, -p], to: [-p, p], normal: [-1, 0, 0] },
+  ];
+  for (const side of sides) {
+    quad(
+      [
+        [side.from[0], low, side.from[1]],
+        [side.to[0], low, side.to[1]],
+        [side.to[0], high, side.to[1]],
+        [side.from[0], high, side.from[1]],
+      ],
+      side.normal,
+      [
+        [0, 1],
+        [1, 1],
+        [1, 0],
+        [0, 0],
+      ],
+      SIGN_PART_POST,
+    );
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(Float32Array.from(positions), 3));
+  geometry.setAttribute('normal', new BufferAttribute(Float32Array.from(normals), 3));
+  geometry.setAttribute('uv', new BufferAttribute(Float32Array.from(uvs), 2));
+  geometry.setAttribute(SIGN_PART_ATTRIBUTE, new BufferAttribute(Float32Array.from(parts), 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * The vertex rule {@link roadSignMaterial} splices after `uv_vertex` —
+ * #3279: each part's cell, from the instance's ({@link SIGN_PLATE_ATTRIBUTE},
+ * {@link SIGN_NUMERALS_ATTRIBUTE}) or the post's grey, turned into the
+ * atlas's coordinates.
+ *
+ * Exported for `road-signs-belt.test.ts`, which holds its program text.
+ */
+export const SIGN_CELL_GLSL = `float oylCell = ${SIGN_PART_ATTRIBUTE} < 0.5 ? ${SIGN_PLATE_ATTRIBUTE}.x
+  : ${SIGN_PART_ATTRIBUTE} < 1.5 ? ${SIGN_PLATE_ATTRIBUTE}.y
+  : ${SIGN_PART_ATTRIBUTE} < 2.5 ? ${SIGN_NUMERALS_ATTRIBUTE}.x
+  : ${SIGN_PART_ATTRIBUTE} < 3.5 ? ${SIGN_NUMERALS_ATTRIBUTE}.y
+  : ${SIGN_PART_ATTRIBUTE} < 4.5 ? ${SIGN_NUMERALS_ATTRIBUTE}.z
+  : ${String(METAL_CELL)}.0;
+vMapUv = (vec2(mod(oylCell, ${String(SIGN_ATLAS_CELLS)}.0), floor((oylCell + 0.5) / ${String(SIGN_ATLAS_CELLS)}.0)) + uv) / ${String(SIGN_ATLAS_CELLS)}.0;`;
+
+/** And the one after `begin_vertex`: the numerals moved right by the instance's shift. */
+export const SIGN_SHIFT_GLSL = `if (${SIGN_PART_ATTRIBUTE} > 1.5 && ${SIGN_PART_ATTRIBUTE} < 4.5) transformed.x += ${SIGN_NUMERALS_ATTRIBUTE}.w * ${SIGN_NUMERAL_ADVANCE_METRES.toFixed(4)};`;
+
+/**
+ * The signs' one material — #3279: lit like the world round it, every part
+ * its own cell of the atlas, cut out by the atlas's alpha (a plate's shape, a
+ * numeral's strokes), and breathing the realistic air. Constructed here
+ * (D-11).
+ */
+function roadSignMaterial(atlas: Texture): MeshStandardMaterial {
+  const material = constructed(
+    new MeshStandardMaterial({
+      color: 0xffffff,
+      map: atlas,
+      alphaTest: 0.5,
+      roughness: 0.55,
+      metalness: 0,
+    }),
+  );
+  const spliced = "#3279's road signs";
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        replacedOrThrown(
+          shader.vertexShader,
+          '#include <common>',
+          `#include <common>\nattribute float ${SIGN_PART_ATTRIBUTE};\nattribute vec2 ${SIGN_PLATE_ATTRIBUTE};\nattribute vec4 ${SIGN_NUMERALS_ATTRIBUTE};`,
+          'vertex',
+          spliced,
+        ),
+        '#include <uv_vertex>',
+        `#include <uv_vertex>\n#ifdef USE_MAP\n${SIGN_CELL_GLSL}\n#endif`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\n${SIGN_SHIFT_GLSL}`,
+      'vertex',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => 'oyl-road-signs';
+  return withAtmosphere(material);
+}
+
+/**
+ * The road signs in view — #3279 (`road-signs.ts`): every sign one instance
+ * of {@link roadSignGeometry}, in **one draw call** however many there are,
+ * and none at all where a frame carries no sign: the mesh is hidden when its
+ * count is nought, which on a level, gently bending road is every frame.
+ *
+ * ⚠️ **The realistic world's alone.** Its plates are the atlas's pictures,
+ * and the stylised world uploads one texture, the wordmark
+ * (`game.browser.spec.ts` §"uploads only the logo texture"); an unlettered
+ * sign would tell a rider nothing, so the stylised world draws none — as it
+ * draws no "to go" board (§`GantryBelt`).
+ *
+ * Each instance's matrix stands the sign on the ground at its post, turned to
+ * face the rider who rides at it; its two instance attributes name its cells
+ * (`road-sign-atlas.ts` §`signCells`). The percent is the sign's own, which
+ * `road-signs.ts` read off the HUD's own function.
+ */
+export class RoadSignBelt {
+  readonly #mesh: InstancedMesh;
+  readonly #plates: InstancedBufferAttribute;
+  readonly #numerals: InstancedBufferAttribute;
+  readonly #matrix = new Matrix4();
+  #shown = true;
+
+  constructor(atlas: Texture) {
+    const geometry = roadSignGeometry();
+    this.#plates = new InstancedBufferAttribute(new Float32Array(SIGNS_PER_FRAME * 2), 2);
+    this.#plates.setUsage(DynamicDrawUsage);
+    this.#numerals = new InstancedBufferAttribute(new Float32Array(SIGNS_PER_FRAME * 4), 4);
+    this.#numerals.setUsage(DynamicDrawUsage);
+    geometry.setAttribute(SIGN_PLATE_ATTRIBUTE, this.#plates);
+    geometry.setAttribute(SIGN_NUMERALS_ATTRIBUTE, this.#numerals);
+    this.#mesh = new InstancedMesh(geometry, roadSignMaterial(atlas), SIGNS_PER_FRAME);
+    this.#mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.#mesh.count = 0;
+    this.#mesh.frustumCulled = false;
+    this.#mesh.visible = false;
+  }
+
+  addTo(scene: Scene): void {
+    scene.add(this.#mesh);
+  }
+
+  /** The mesh. For the jsdom suite and the browser gate's counts. */
+  get mesh(): InstancedMesh {
+    return this.#mesh;
+  }
+
+  setShown(on: boolean): void {
+    this.#shown = on;
+    if (!on) this.#mesh.visible = false;
+  }
+
+  /** This frame's signs, at most {@link SIGNS_PER_FRAME}; none hides the mesh. */
+  update(signs: readonly RoadSign[]): void {
+    let count = 0;
+    if (this.#shown) {
+      for (const sign of signs) {
+        if (count >= SIGNS_PER_FRAME) break;
+        this.#matrix.makeRotationY(sign.rotation).setPosition(sign.x, sign.y, sign.z);
+        this.#mesh.setMatrixAt(count, this.#matrix);
+        const cells = signCells(sign);
+        this.#plates.setXY(count, cells.face, cells.back);
+        this.#numerals.setXYZW(count, ...cells.glyphs, cells.shift);
+        count += 1;
+      }
+    }
+    this.#mesh.count = count;
+    this.#mesh.instanceMatrix.needsUpdate = count > 0;
+    this.#plates.needsUpdate = count > 0;
+    this.#numerals.needsUpdate = count > 0;
+    this.#mesh.visible = count > 0;
+  }
+
+  dispose(): void {
+    this.#mesh.geometry.dispose();
+    (this.#mesh.material as Material).dispose();
     this.#mesh.dispose();
   }
 }
@@ -16080,7 +16555,7 @@ export class DeliveryBelt {
   readonly #poses = new InstancedBufferAttribute(new Float32Array(DELIVERY_PIECE_CAPACITY * 4), 4);
   /** Each obstacle instance's indicators, left and right, lit 1 or not 0 (#2540), and its body (#2847). */
   readonly #lamps = new InstancedBufferAttribute(new Float32Array(DELIVERY_PIECE_CAPACITY * 3), 3);
-  /** #2366: a level's rain, one call, shown only on a frame whose round is in rain. #2508: streaks of width. */
+  /** #2366: a level's rain, one call, shown only on a frame in rain — since PR #3409 an ordinary ride's too. #2508: streaks of width. */
   readonly #rain = new Mesh(
     rainShape(),
     new MeshBasicMaterial({
@@ -16231,15 +16706,18 @@ export class DeliveryBelt {
    * of it. `eye` is the camera's: since #2453 a marker further from it than
    * {@link MARKER_TRUE_SIZE_WITHIN_METRES} is drawn larger
    * ({@link markerScaleAt}). Without one, every marker is its true size.
+   * `rain` is whether the frame is in rain: its round's, or since PR #3409
+   * an ordinary ride's look, which has no round and still rains.
    */
   update(
     view: DeliveryInView | undefined,
     eye?: { readonly x: number; readonly y?: number; readonly z: number },
     seconds = 0,
+    rain = view?.weather?.rain === true,
   ): void {
     // #2366: rain round the eye, falling with the ride's clock, unless the
-    // rider asked for reduced motion; no frame without a round in rain draws it.
-    const raining = view?.weather?.rain === true && !prefersReducedMotion();
+    // rider asked for reduced motion; no frame that is not in rain draws it.
+    const raining = rain && !prefersReducedMotion();
     this.#rain.visible = this.#shown && raining && eye !== undefined;
     if (this.#rain.visible && eye !== undefined) {
       const { high } = RAIN_BOX_METRES;
@@ -18121,6 +18599,9 @@ function shapeIndexOf(each: VegetationSlot, item: ScatterItem): number {
     : (table[variantOf(item.variant, PLAN_SLOTS)] as number);
 }
 
+/** The dry realistic road's roughness: tarmac, all but matte. @see WET_ROAD_ROUGHNESS */
+export const PHOTOGRAPHIC_ROAD_ROUGHNESS = 0.9;
+
 /**
  * The road's photographic material — #425, ADR 0026 D-2 and D-10.
  *
@@ -18183,7 +18664,7 @@ export function photographicRoadMaterial(
       map: colour,
       normalMap: normal,
       normalScale: new Vector2(0.6, 0.6),
-      roughness: 0.9,
+      roughness: PHOTOGRAPHIC_ROAD_ROUGHNESS,
       metalness: 0,
       side: DoubleSide,
     }),
@@ -28184,6 +28665,8 @@ class RealisticDrawing {
   readonly gantries: GantryBelt;
   /** The wordmark's boards, on every gate (the finish's since #978) and the billboards — #966. */
   readonly logos: LogoBelt;
+  /** The road signs placed from the route — #3279. */
+  readonly signs: RoadSignBelt;
   /** The village streets' kerbs and pavements, in ambientCG's paving — #1535. */
   readonly pavements: PavementBelt;
   /** #2972: the corridor's mapped footways and zebras. */
@@ -28206,6 +28689,8 @@ class RealisticDrawing {
   /** The road's and the ground's photographic materials. @see setSurfaces */
   #road: MeshStandardMaterial;
   #ground: MeshStandardMaterial;
+  /** PR #3409: whether the road is drawn wet. @see setWet */
+  #wet = false;
   /** What {@link setSurfaces} builds them from again. */
   readonly #world: RealisticWorld;
   readonly #fields: {
@@ -28297,6 +28782,7 @@ class RealisticDrawing {
     this.grounding = new GroundBlobBelt();
     this.gantries = new GantryBelt(world.banners, 'realistic', world.roadside?.barrier);
     this.logos = new LogoBelt(world.wordmark, 'realistic');
+    this.signs = new RoadSignBelt(world.signs);
     this.pavements = new PavementBelt('realistic', world.structures.get('paving'));
     this.furniture = new FurnitureBelt(
       'realistic',
@@ -28338,6 +28824,19 @@ class RealisticDrawing {
     return this.#road;
   }
 
+  /**
+   * The road wet or dry — PR #3409, the owner's ruling ("a wet-looking road,
+   * darker, with a little sheen"): wet, the photograph's colour
+   * `weather-look.ts` §`WET_ROAD_SHADE` of its own and its roughness
+   * §`WET_ROAD_ROUGHNESS`, so the environment's grey sky glints off it at a
+   * grazing look. Two material properties, kept across {@link setSurfaces}'
+   * rebuild: no texture, no compile and no call.
+   */
+  setWet(wet: boolean): void {
+    this.#wet = wet;
+    wettened(this.#road, wet);
+  }
+
   get ground(): MeshStandardMaterial {
     return this.#ground;
   }
@@ -28353,7 +28852,7 @@ class RealisticDrawing {
     const rebound = surfaces.bounded !== was.bounded;
     if (surfaces.roadWear !== was.roadWear || rebound) {
       this.#road.dispose();
-      this.#road = this.#roadMaterial();
+      this.#road = wettened(this.#roadMaterial(), this.#wet);
     }
     if (surfaces.groundBlend !== was.groundBlend || rebound) {
       this.#ground.dispose();
@@ -28410,6 +28909,7 @@ class RealisticDrawing {
     this.grounding.addTo(scene);
     this.gantries.addTo(scene);
     this.logos.addTo(scene);
+    this.signs.addTo(scene);
     this.pavements.addTo(scene);
     this.footways.addTo(scene);
     this.furniture.addTo(scene);
@@ -28428,6 +28928,7 @@ class RealisticDrawing {
     this.grounding.setShown(on);
     this.gantries.setShown(on);
     this.logos.setShown(on);
+    this.signs.setShown(on);
     this.pavements.setShown(on);
     this.footways.setShown(on);
     this.furniture.setShown(on);
@@ -28680,6 +29181,7 @@ class RealisticDrawing {
     this.grounding.dispose();
     this.gantries.dispose();
     this.logos.dispose();
+    this.signs.dispose();
     this.pavements.dispose();
     this.footways.dispose();
     this.furniture.dispose();
@@ -28791,6 +29293,7 @@ export function evictRealisticWorldFromGpu(): void {
   for (const each of WEATHERED_SKIES.get(world.sky)?.values() ?? []) each.texture.dispose();
   world.banners?.texture.dispose();
   world.wordmark.dispose();
+  world.signs.dispose();
   for (const texture of surfaceMapsOf(world)) texture.dispose();
   for (const shapes of world.vegetation.values()) {
     for (const shape of shapes) {
@@ -28860,8 +29363,10 @@ export function riderSilhouettesOf(view: GameView, on: boolean): void {
  * control draws it at `1`, full black, which the gate must refuse (#872's
  * review: a shadow bounded in shape and not in darkness passed as black).
  *
- * @test-facing called by `game-harness.ts` for that control; a ride draws
- * {@link CONTACT_SHADOW_DARKNESS} and nothing in the render path changes it
+ * @test-facing called by `game-harness.ts` for that control; a clear ride
+ * draws {@link CONTACT_SHADOW_DARKNESS}, and since PR #3409 a ride under
+ * cloud the weather's share of whatever this set (`weather-look.ts`
+ * §`shadowShareIn`)
  */
 export function riderSilhouetteDarknessOf(view: GameView, darkness: number): void {
   if (view instanceof ThreeGameView) view.setRiderSilhouetteDarkness(darkness);
@@ -29480,6 +29985,18 @@ export function decorationBeltOf(view: GameView): DecorationBelt | undefined {
 }
 
 /**
+ * The realistic world's road signs' mesh — #3279 (`road-signs.ts`) — or
+ * `undefined` for a view with no realistic world.
+ *
+ * @test-facing read by `realistic-textures.test.ts` §"the road signs", which
+ * holds what the belt drew for a frame's signs; the view draws the belt itself
+ * in `render`
+ */
+export function roadSignMeshOf(view: GameView): InstancedMesh | undefined {
+  return view instanceof ThreeGameView ? view.roadSignMesh : undefined;
+}
+
+/**
  * The realistic world's footway mesh — #2972 (`footway-surfaces.ts`) — or
  * `undefined` for a view with no realistic world.
  *
@@ -29789,6 +30306,29 @@ export interface DeliveryWeatherReadback {
   readonly rainColour: readonly [number, number, number] | undefined;
   /** The nearest any streak stands to the camera across the ground, metres; absent with no rain drawn. */
   readonly rainClearance: number | undefined;
+  /** #3281: the haze's density the frame was drawn with — the depth an ordinary ride's rain must not shorten. */
+  readonly fogDensity: number;
+  /** #3281: the sky's colour the frame was drawn with, sRGB. */
+  readonly skyColour: number;
+  /** #3281: the stylised road's paint, linear, its material's colour. */
+  readonly roadTint: readonly [number, number, number];
+  /** PR #3409: the stylised road's wet sheen, its uniform. */
+  readonly roadSheen: number;
+  /** PR #3409: the realistic road's colour share and roughness; absent in the stylised world. */
+  readonly realisticRoad: { readonly shade: number; readonly roughness: number } | undefined;
+  /** PR #3409: the shadow map's catcher's opacity, the stylised top rung's rider shadow. */
+  readonly mapShadow: number;
+  /** PR #3409: the riders' blobs' share of their darkness, their material's opacity. */
+  readonly blobShadow: number;
+  /** PR #3409: the realistic riders' silhouettes' darkness; absent in the stylised world. */
+  readonly silhouetteShadow: number | undefined;
+  /** PR #3409: the realistic scenery's ground blobs' share of their darkness; absent in the stylised world. */
+  readonly sceneryShadow: number | undefined;
+  /**
+   * PR #3409: how bright the photographed sky was drawn, as a share of the
+   * environment's light; absent in the stylised world.
+   */
+  readonly skyShare: number | undefined;
 }
 
 /**
@@ -30108,6 +30648,8 @@ class ThreeGameView implements GameView {
    * world is drawn, and the one the surface-detail rung switches.
    */
   readonly #roadMaterial: MeshBasicMaterial;
+  /** PR #3409: the stylised road's wet sheen, written each frame. @see withWetSheen */
+  readonly #wetSheen: WetSheen = { oylWetSheen: { value: 0 }, oylWetSky: { value: new Color() } };
   /**
    * What this view builds to draw the realistic world, on the first realistic
    * rung it is given while one is loaded — ADR 0026. `undefined` in every view
@@ -30116,7 +30658,10 @@ class ThreeGameView implements GameView {
   #realistic: RealisticDrawing | undefined;
   /** Which world the last frame was drawn in. Never `'realistic'` without {@link #realistic}. */
   #drawing: QualitySettings['world'] = 'stylised';
-  /** This frame's Delivery weather, if its round has any — #2508. @see render */
+  /**
+   * This frame's Delivery weather, if its round has any — #2508 — and since
+   * #3281 an ordinary ride's look otherwise. @see render
+   */
   #weather: DeliveryWeatherFrame | undefined;
   /** PR #2522: this frame's shade of the scenery and share of the route's light. @see WeatherShading */
   readonly #weatherShading = new WeatherShading();
@@ -30176,12 +30721,8 @@ class ThreeGameView implements GameView {
     // broken centre line **one mesh and one draw call** (#242). Without it
     // each would need a material of its own, and a material is a draw call.
     // #425: the road's grain, behind the rung's define. Still ONE material.
-    this.#roadMaterial = withSurfaceDetail(
-      new MeshBasicMaterial({ side: DoubleSide, vertexColors: true }),
-      'road',
-      { value: 0 },
-      { value: 1 },
-    );
+    // PR #3409: and its wet sheen in rain, in the same material.
+    this.#roadMaterial = stylisedRoadMaterial(this.#wetSheen);
     this.#road = new Mesh(this.#roadGeometry, this.#roadMaterial);
     // The corridor is rebuilt in world coordinates every time, so three's own
     // frustum culling has nothing useful to test against and would occasionally
@@ -30235,13 +30776,28 @@ class ThreeGameView implements GameView {
     // #2508: a Delivery level's dusk and rain re-light the world the frame is
     // drawn in — the sky, the haze, the sun and the ground — in both worlds,
     // for no draw call. `weather-look.ts` has the colours.
-    this.#weather = given.delivery?.weather;
+    // #3281: and an ordinary ride's look, the rider's choice, the same way —
+    // a round's own weather first. Only a round's rain thickens the haze:
+    // no look shortens how far ahead an ordinary ride sees its road.
+    const round = given.delivery?.weather;
+    this.#weather = round ?? given.weather;
     const frame =
       this.#weather === undefined
         ? given
-        : { ...given, world: weatheredWorld(given.world, this.#weather) };
+        : { ...given, world: weatheredWorld(given.world, this.#weather, round !== undefined) };
     // And the stylised road, whose colours are unlit, painted down with it.
     this.#roadMaterial.color.setRGB(...roadTintIn(this.#weather));
+    // PR #3409: wet in rain — a sheen of the sky on the stylised road (its
+    // colour is the drawn horizon's, written in `#updateWorld`), and a
+    // darker, glossier realistic road.
+    this.#wetSheen.oylWetSheen.value = wetSheenIn(this.#weather);
+    this.#realistic?.setWet(this.#weather?.rain === true);
+    // PR #3409: and under cloud every sun shadow lighter, the riders' and the scenery's.
+    const shadow = shadowShareIn(this.#weather);
+    this.#contactShadows.setShare(shadow);
+    this.#shadowCatcher.material.opacity = CONTACT_SHADOW_DARKNESS * shadow;
+    this.#realistic?.shadows.setShare(shadow);
+    this.#realistic?.grounding.setShare(shadow);
     // PR #2522: the scenery goes down at dusk with the ground it stands on,
     // and what the lamps do not reach — the far impostors and the rain — is
     // lit by the share of the route's light the frame's sun gives.
@@ -30422,6 +30978,8 @@ class ThreeGameView implements GameView {
     // world's draw nothing.
     this.#realistic?.gantries.update(frame.lines);
     this.#realistic?.logos.update(frame.lines, frame.billboards);
+    // #3279: the road signs in view, in the realistic world only; none hides the mesh.
+    this.#realistic?.signs.update(frame.signs ?? NO_ROAD_SIGNS);
     this.#gantries.update(frame.lines);
     this.#logos.update(frame.lines, frame.billboards);
     // #1535: the village streets, in both worlds; the hidden world's draw nothing.
@@ -30522,7 +31080,10 @@ class ThreeGameView implements GameView {
     eye: { readonly x: number; readonly y: number; readonly z: number },
     seconds: number,
   ): void {
-    if (view !== undefined && this.#delivery === undefined) {
+    // PR #3409: an ordinary ride's rain falls too, drawn by the belt's one
+    // rain call, so the belt is built for a frame in rain with no round.
+    const raining = this.#weather?.rain === true;
+    if ((view !== undefined || raining) && this.#delivery === undefined) {
       // #2540: in the realistic world, its parked cars are its own car.
       this.#delivery = new DeliveryBelt(
         this.#drawing,
@@ -30532,11 +31093,13 @@ class ThreeGameView implements GameView {
       this.#delivery.addTo(this.#scene);
     }
     this.#delivery?.setRainShare(this.#weatherShading.share);
-    this.#delivery?.update(view, eye, seconds);
+    this.#delivery?.update(view, eye, seconds, raining);
     // #2366: a level at dusk is drawn dimmer, in the realistic world's exposure: no call.
+    // #3281: and an ordinary ride's dusk alike (this frame's weather, the round's first).
+    // PR #3409: and its rain and overcast, a little dimmer, as under cloud.
     if (this.#renderer !== undefined && this.#drawing === 'realistic') {
       this.#renderer.toneMappingExposure =
-        REALISTIC_EXPOSURE * (view?.weather?.dusk === true ? REALISTIC_DUSK_EXPOSURE_SHARE : 1);
+        REALISTIC_EXPOSURE * realisticExposureShareIn(this.#weather);
     }
   }
 
@@ -30576,6 +31139,22 @@ class ThreeGameView implements GameView {
       rainClearance:
         this.#delivery?.rainShown() === true
           ? this.#delivery.rainClearanceFrom(this.#camera.position)
+          : undefined,
+      fogDensity: this.#fog.density,
+      skyColour: this.#sky.getHex(),
+      roadTint: this.#roadMaterial.color.toArray() as [number, number, number],
+      roadSheen: this.#wetSheen.oylWetSheen.value,
+      realisticRoad:
+        this.#realistic === undefined
+          ? undefined
+          : { shade: this.#realistic.road.color.r, roughness: this.#realistic.road.roughness },
+      mapShadow: this.#shadowCatcher.material.opacity,
+      blobShadow: this.#contactShadows.share(),
+      silhouetteShadow: this.#realistic?.shadows.darkness(),
+      sceneryShadow: this.#realistic?.grounding.share(),
+      skyShare:
+        this.#drawing === 'realistic'
+          ? this.#scene.backgroundIntensity / this.#scene.environmentIntensity
           : undefined,
     };
   }
@@ -31048,6 +31627,11 @@ class ThreeGameView implements GameView {
     this.#pavements.switchPathsOn(on);
   }
 
+  /** @see roadSignMeshOf — the realistic world's, whether or not it is the one drawn. */
+  get roadSignMesh(): InstancedMesh | undefined {
+    return this.#realistic?.signs.mesh;
+  }
+
   /** @see footwayMeshOf — the realistic world's, whether or not it is the one drawn. */
   get footwayMesh(): Mesh | undefined {
     return this.#realistic?.footways.mesh;
@@ -31513,8 +32097,8 @@ class ThreeGameView implements GameView {
       this.#scene.environmentIntensity = intensity;
       // #2508: in a level's dusk or rain the photograph graded to it, and in its rain darker.
       const sky = this.#drawnSky() ?? loaded.sky;
-      const skyIntensity =
-        intensity * (this.#weather?.rain === true ? REALISTIC_RAIN_SKY_SHARE : 1);
+      // PR #3409: darker in rain than under an overcast.
+      const skyIntensity = intensity * realisticSkyShareIn(this.#weather);
       this.#scene.background = sky.texture;
       this.#scene.backgroundIntensity = skyIntensity;
       const turn = skyRotation(loaded.sky.sunU, world.sun.x, world.sun.z);
@@ -31534,6 +32118,8 @@ class ThreeGameView implements GameView {
       this.#lighting.apply(world.sun, 1, sunColourIn(this.#weather));
     }
     this.#fog.color.copy(this.#horizonColour);
+    // PR #3409: a wet road gives back the sky the haze converges on.
+    this.#wetSheen.oylWetSky.value.copy(this.#horizonColour);
   }
 
   /**
