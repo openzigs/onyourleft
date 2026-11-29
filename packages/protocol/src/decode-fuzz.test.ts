@@ -50,7 +50,8 @@ import {
 
 const SEED = 0x0768_2026;
 const CASES = 10_000;
-const PHYSICS = { physicsVersion: 1 };
+// A room riding a line of 1, 2 and 900, so a mutated line order can be accepted (#3433).
+const PHYSICS = { physicsVersion: 1, lineMembers: [1, 2, 900] };
 
 function random(seed: number): { below(limit: number): number } {
   let state = seed >>> 0;
@@ -70,6 +71,43 @@ const SEEDS: readonly string[] = (
     { type: 'report', sequence: 7, atMs: 1_727_600_000_000, powerWatts: 250.5, cadenceRpm: 88 },
     { type: 'item-use', sequence: 8, atMs: 1_727_600_000_100 },
     { type: 'lane', sequence: 9, atMs: 1_727_600_000_200, lane: 2 },
+    // #3433: a group line's inputs, its settings and its state.
+    { type: 'line-press', sequence: 10, atMs: 1_727_600_000_300, press: 'sit-out' },
+    { type: 'line-pace', sequence: 11, atMs: 1_727_600_000_400, step: 'up' },
+    { type: 'line-order', sequence: 12, atMs: 1_727_600_000_500, frontFirst: [900, 2, 1] },
+    {
+      type: 'welcome',
+      riderId: 2,
+      routeRef: { sha256: '0123456789abcdef'.repeat(4) },
+      roomConfig: {
+        kind: 'ride',
+        ridingPosition: 'hoods',
+        reportIntervalMs: 500,
+        frameIntervalMs: 1000,
+        drafting: 'on',
+        groupLine: { rulesVersion: 2, drop: 'drop', leader: 'on' },
+      },
+    },
+    {
+      type: 'frame',
+      tick: 13,
+      riders: [
+        { riderId: 1, decimetres: 1300, centimetresPerSecond: 950, draftPercent: 30, flags: 0 },
+        { riderId: 2, decimetres: 1290, centimetresPerSecond: 960, draftPercent: 25, flags: 0 },
+        { riderId: 900, decimetres: 1310, centimetresPerSecond: 955, draftPercent: 0, flags: 8 },
+      ],
+      line: {
+        phase: 'latching',
+        order: [
+          { riderId: 1, role: 'on-front' },
+          { riderId: 900, role: 'second-wheel' },
+          { riderId: 2, role: 'latching' },
+        ],
+        aside: 2,
+        speedCentimetresPerSecond: 955,
+        leader: 1,
+      },
+    },
     {
       type: 'welcome',
       riderId: 5,

@@ -21,6 +21,7 @@ import {
   type RefusalReason,
 } from './codec';
 import {
+  FLAG_BOT,
   FLAG_COASTING,
   FLAG_PLAUSIBILITY,
   FRAME_INTERVAL_MS,
@@ -57,6 +58,9 @@ const MESSAGES: readonly ProtocolMessage[] = [
   { type: 'item-use', sequence: 17, atMs: 1_727_600_000_250 },
   { type: 'lane', sequence: 18, atMs: 1_727_600_000_300, lane: 0 },
   { type: 'lane', sequence: 19, atMs: 1_727_600_000_400, lane: LANE_COUNT - 1 },
+  { type: 'line-press', sequence: 20, atMs: 1_727_600_000_500, press: 'pull-off' },
+  { type: 'line-pace', sequence: 21, atMs: 1_727_600_000_600, step: 'down' },
+  { type: 'line-order', sequence: 22, atMs: 1_727_600_000_700, frontFirst: [9, 3] },
   {
     type: 'welcome',
     riderId: 3,
@@ -94,6 +98,19 @@ const MESSAGES: readonly ProtocolMessage[] = [
       drafting: 'on',
     },
     voiceInvite: 'https://discord.gg/Ab3-xyz9',
+  },
+  {
+    type: 'welcome',
+    riderId: 6,
+    routeRef: { sha256: SHA },
+    roomConfig: {
+      kind: 'ride',
+      ridingPosition: 'hoods',
+      reportIntervalMs: REPORT_INTERVAL_MS,
+      frameIntervalMs: FRAME_INTERVAL_MS,
+      drafting: 'on',
+      groupLine: { rulesVersion: 2, drop: 'soft-drop', leader: 'on' },
+    },
   },
   { type: 'refuse', reason: 'physics-mismatch' },
   { type: 'voice', voiceInvite: 'https://discord.gg/Ab3-new2' },
@@ -148,6 +165,29 @@ const MESSAGES: readonly ProtocolMessage[] = [
       },
     ],
   },
+  {
+    type: 'frame',
+    tick: 1_201,
+    riders: [
+      { riderId: 3, decimetres: 184_334, centimetresPerSecond: 1_104, draftPercent: 31, flags: 0 },
+      {
+        riderId: 900,
+        decimetres: 184_350,
+        centimetresPerSecond: 1_101,
+        draftPercent: 0,
+        flags: FLAG_BOT | FLAG_PLAUSIBILITY | FLAG_COASTING,
+      },
+    ],
+    line: {
+      phase: 'steady',
+      order: [
+        { riderId: 900, role: 'on-front' },
+        { riderId: 3, role: 'second-wheel' },
+      ],
+      speedCentimetresPerSecond: 1_101,
+      leader: 3,
+    },
+  },
   { type: 'countdown', startsInMs: 10_000 },
   { type: 'name', riderId: 9, displayName: 'Åsa 🚲 Ng' },
   { type: 'standings', tick: 0, riders: [] },
@@ -164,7 +204,8 @@ const MESSAGES: readonly ProtocolMessage[] = [
 ];
 
 function decodeAny(text: string): Decoded<ProtocolMessage> {
-  const asClient = decodeClientMessage(text, PHYSICS);
+  // A room riding a line of 3 and 9, so its line-order is held to one (#3433).
+  const asClient = decodeClientMessage(text, { ...PHYSICS, lineMembers: [3, 9] });
   if (asClient.ok || asClient.refusal.reason !== 'unknown-type') {
     return asClient;
   }
@@ -190,6 +231,9 @@ describe('decode(encode(m)) ≡ m', () => {
         'report',
         'item-use',
         'lane',
+        'line-press',
+        'line-pace',
+        'line-order',
         'welcome',
         'refuse',
         'frame',
@@ -350,8 +394,14 @@ describe('what the decoder refuses — one check, one reason', () => {
   });
 
   it('refuses a version-3 build, which would refuse a welcome carrying a voice link — #875', () => {
-    expect(PROTOCOL_VERSION).toBe(4);
     expect(refusalOf(decodeClientMessage(hello({ protocol: 3 }), PHYSICS))).toBe(
+      'protocol-mismatch',
+    );
+  });
+
+  it('refuses a version-4 build, which would refuse a group line’s welcome and frame — #3433', () => {
+    expect(PROTOCOL_VERSION).toBe(5);
+    expect(refusalOf(decodeClientMessage(hello({ protocol: 4 }), PHYSICS))).toBe(
       'protocol-mismatch',
     );
   });
@@ -700,6 +750,26 @@ describe('the lap race — #1908', () => {
     for (const field of inputs) {
       expect(CLIENT_OUTCOME_FIELDS, field).not.toContain(field);
     }
+  });
+
+  it('counts every field of a group line’s state as an outcome a client may not send — #3433', () => {
+    const line = MESSAGE_FIELDS.frame.line.shape;
+    const names = [
+      'line',
+      ...Object.keys(line.fields),
+      ...line.fields.order.shape.row.slots.map((s) => s.name),
+    ];
+    for (const name of names.filter((name) => name !== 'riderId')) {
+      expect(CLIENT_OUTCOME_FIELDS, name).toContain(name);
+    }
+    expect(
+      refusalOf(
+        decodeClientMessage(
+          JSON.stringify({ type: 'line-pace', sequence: 1, atMs: 1, step: 'up', leader: 3 }),
+          PHYSICS,
+        ),
+      ),
+    ).toBe('outcome-from-client');
   });
 
   it('refuses a rider row that carries part of the lap slots, or a lap slot past its bound', () => {

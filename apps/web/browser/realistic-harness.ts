@@ -194,6 +194,7 @@ import {
   villageRoute,
 } from '../src/demo/synthetic-road';
 import { outAndBackRoute } from '../src/game/route-fixtures-testing';
+import { climbBendRoute } from '../src/game/road-signs-fixtures-testing';
 import { fixtureLevelTown, plannedTown } from './realistic/town';
 import fixtureLevel from '../src/game/delivery/levels/fixtures/fixture-level.json';
 import { frameCensus, type FrameCensus } from './realistic/village';
@@ -699,7 +700,10 @@ async function run(): Promise<void> {
       : // #1996: the turning point the owner's course showed, for its frames.
         config.route === 'out-and-back'
         ? outAndBackRoute()
-        : realisticRoute(config.facing, config.place));
+        : // #3279: a climb, its top and a tight bend, for the road signs' frames.
+          config.route === 'signs'
+          ? climbBendRoute()
+          : realisticRoute(config.facing, config.place));
   const origin = mixed?.origin ?? corridorOrigin(profile);
   publish({ routeDigest: routeDigest(profile) });
   const town = ((): Parameters<typeof rideFrame>[0]['town'] => {
@@ -904,6 +908,8 @@ async function run(): Promise<void> {
       parkDressingOff: config.leversOff.includes('park-dressing'),
       // #3278's pair: no parked car — and none in a Delivery round, whatever the lever.
       parkedCarsOff: config.leversOff.includes('parked-cars') || config.delivery !== undefined,
+      // #3283's pair: no pacer, and the free ride's moving cars in its place.
+      pacerOff: config.leversOff.includes('pacer'),
       // #2973's pair: the mapped streets off the route undrawn.
       nearbyStreetsOff: !nearbyStreetsWithLevers(config.leversOff),
       // #2972's pair: the mapped footways and zebras undrawn.

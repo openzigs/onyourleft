@@ -17,6 +17,7 @@
  * | `follows-6m` | as `steady`, but {@link FOLLOW_NEAR_METRES} behind the line, past the wheel band: #3444 |
  * | `follows-12m` | the same, {@link FOLLOW_FAR_METRES} behind it |
  * | `wanders-15m` | the same, wandering out to {@link WANDER_METRES} behind it and back every {@link WANDER_CYCLE_SECONDS} s |
+ * | `climb-stop` | as `absent`, but the stop is {@link CLIMB_STOP_FROM_SECONDS}–{@link CLIMB_STOP_TO_SECONDS}, on the rolling course's first climb (#3405) |
  * | `sweep-wheel-6m` | as `steady`, but {@link SWEEP_WHEEL_NEAR_METRES} behind every wheel but the sweep's, whose wheel they take: #3466 |
  * | `sweep-wheel-12m` | the same, {@link SWEEP_WHEEL_FAR_METRES} behind every other wheel |
  *
@@ -33,9 +34,10 @@
  * The six of the issue are the first six; `fixed-power` is the seventh, for
  * the owner's note, and has no pass mark (`marks.ts`). The three followers
  * are #3444's: a rider who follows past the wheel band, where the remembered
- * pace once followed the line's own speed down to a standstill. The two
- * sweep-wheel riders are #3466's: #3444's followers, but taking the sweep's
- * wheel when it comes back, as #3444's review rider did.
+ * pace once followed the line's own speed down to a standstill. `climb-stop`
+ * is the eleventh, for #3405. The two sweep-wheel riders are #3466's:
+ * #3444's followers, but taking the sweep's wheel when it comes back, as
+ * #3444's review rider did.
  */
 
 import {
@@ -65,6 +67,7 @@ export const SCRIPTED_RIDERS = [
   'follows-6m',
   'follows-12m',
   'wanders-15m',
+  'climb-stop',
   'sweep-wheel-6m',
   'sweep-wheel-12m',
 ] as const;
@@ -96,18 +99,30 @@ export const WEAK_SHARE = 0.6;
 /**
  * When the `absent` rider stops pedalling, seconds into the ride: about
  * 500 m in, on the level kilometre every course starts with, so the stop
- * scores the wait and not the road.
+ * scores the wait and not the road. A stop on a climb is
+ * {@link CLIMB_STOP_FROM_SECONDS}'s.
  *
- * ⚠️ A stop on a climb is the case to ride next: one at 180 s, on the rolling
- * course's first climb, left the group at a crawl for most of half an hour
- * after the rider started again (#3405), and one just before a crest let the
- * waiting bots roll on down the descent (#3406). Each issue moves this stop,
- * or adds a rider, once it is fixed; until then it would slow the gate or fail it.
+ * ⚠️ A stop just before a crest is the case to ride next: it let the waiting
+ * bots roll on down the descent (#3406). That issue adds its rider once it is
+ * fixed; until then it would fail the gate.
  */
 export const ABSENT_FROM_SECONDS = 60;
 
 /** When the `absent` rider starts again: **three minutes** later. */
 export const ABSENT_TO_SECONDS = 240;
+
+/**
+ * When the `climb-stop` rider stops pedalling, seconds into the ride:
+ * **180**, on the rolling course's first climb, about 1 450 m in (#3405). On
+ * the flat course it is level road, and on the hilly one the foot of its
+ * climb. Before #3405 the group set off again from that stop at a crawl and
+ * stayed at one for most of half an hour: the pace it remembered was seeded
+ * from the rider's standing start.
+ */
+export const CLIMB_STOP_FROM_SECONDS = 180;
+
+/** When the `climb-stop` rider starts again: **three minutes** later, as the `absent` rider does. */
+export const CLIMB_STOP_TO_SECONDS = 360;
 
 /** How far under the group's speed the `never-presses` rider fades once their pull's time is up, km/h. */
 export const FADE_KMH = 3;
@@ -335,6 +350,10 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       };
     case 'absent':
       return seconds >= ABSENT_FROM_SECONDS && seconds < ABSENT_TO_SECONDS
+        ? { wanted: 0, brakes: false, stopped: true, press: false }
+        : { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
+    case 'climb-stop':
+      return seconds >= CLIMB_STOP_FROM_SECONDS && seconds < CLIMB_STOP_TO_SECONDS
         ? { wanted: 0, brakes: false, stopped: true, press: false }
         : { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
     case 'never-presses':
