@@ -756,3 +756,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   trainer (D-6.1): `group-ride-cannot-reach-trainer.test.tsx` rides each level and records the same
   writes. Built in `packages/domain/src/group-ride/cues.ts`, `apps/web/src/game/group-ride/choice.ts`
   and `apps/web/src/game/hud/group-ride-hud.ts`. (#3422)
+- **2026-11-28** — **D-3.7's and Q6's *"one fixed side"* is no longer the whole of the pull-off
+  side, and Q18's echelons are answered.** [ADR 0103](0103-crosswind-and-echelons-no-new-physics-version-now.md),
+  accepted by the owner on 2026-11-28 on
+  [#3463](https://github.com/openzigs/onyourleft/pull/3463#issuecomment-7248504641), decides in its
+  D-7 that the side follows the wind: **to windward at a crosswind component of at least 1 m/s**,
+  chosen once per rotation decision window and held for a whole turn, and the fixed side otherwise.
+  It waits for the bots to ride the ride's air (#3458), and #3431 builds it; until then the fixed
+  side is what a ride does. On Q18, ADR 0103 D-1 answers *not now*: `PHYSICS_VERSION` stays 2, so
+  D-3.3 holds as written for Phase 4 too, #3430 is parked, and ADR 0103 D-2 says what reopens it.
+  The press is unchanged and still cannot reach the trainer (D-6.5). (#3429)
