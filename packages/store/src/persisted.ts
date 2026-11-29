@@ -223,6 +223,8 @@ export interface PersistedRideFacts {
     startedAt: unknown;
     /** #3310. */
     ridden?: unknown;
+    /** #3449. */
+    riddenDistance?: unknown;
     targetSpeed: unknown;
     bots: unknown;
     log: unknown[];
@@ -748,6 +750,7 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       seed: group.seed,
       startedAt: group.startedAt,
       ...(group.ridden === undefined ? {} : { ridden: group.ridden }),
+      ...(group.riddenDistance === undefined ? {} : { riddenDistance: group.riddenDistance }),
       targetSpeed: group.targetSpeed,
       bots: group.bots,
       log: group.log.map(({ at, phase, role, groupSpeed }) => ({ at, phase, role, groupSpeed })),
@@ -895,9 +898,21 @@ export function lapRacesOf(value: unknown): readonly LapRaceModelRecord[] | unde
  */
 export function groupRideOf(value: unknown): GroupRideFact | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { version, seed, startedAt, ridden, targetSpeed, bots, log, logCut, presses } = value as {
+  const {
+    version,
+    seed,
+    startedAt,
+    ridden,
+    riddenDistance,
+    targetSpeed,
+    bots,
+    log,
+    logCut,
+    presses,
+  } = value as {
     presses?: unknown;
     ridden?: unknown;
+    riddenDistance?: unknown;
     version?: unknown;
     seed?: unknown;
     startedAt?: unknown;
@@ -945,6 +960,12 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     (typeof ridden !== 'number' || !Number.isFinite(ridden) || ridden < (read.at(-1)?.at ?? 0))
   )
     return undefined;
+  // #3449: the metres ridden with the group, to `ridden`; never below nought.
+  if (
+    riddenDistance !== undefined &&
+    (typeof riddenDistance !== 'number' || !Number.isFinite(riddenDistance) || riddenDistance < 0)
+  )
+    return undefined;
   const pressed: GroupRidePress[] = [];
   if (presses !== undefined) {
     if (!Array.isArray(presses) || presses.length > GROUP_RIDE_LOG_MOST) return undefined;
@@ -963,6 +984,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     seed,
     startedAt,
     ...(typeof ridden === 'number' ? { ridden } : {}),
+    ...(typeof riddenDistance === 'number' ? { riddenDistance } : {}),
     targetSpeed,
     bots,
     log: read,
