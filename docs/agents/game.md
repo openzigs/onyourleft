@@ -137,9 +137,10 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides eleven scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides thirteen scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
-`fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, and `climb-stop`, three minutes on a climb, #3405) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
+`fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three minutes on a climb, #3405, and #3466's
+`sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's wheel) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
 the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
 (`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
 scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
@@ -2222,6 +2223,42 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`GameView`: every ride but a Delivery round); lever
                         `-parked-cars`, pages `town=houses`, `town=commercial`
                         and `town=streets`.
+    src/game/field-life.ts
+                        life in the mapped fields (#3286): SCENERY, never read
+                        by a simulation or the trainer. Small seeded herds of
+                        cows and sheep on a mapped `meadow` or `grassland`,
+                        still (grazing or head up, by hash; no walk cycle),
+                        and round bales on mapped `farmland`. Hashed
+                        from the seed and a fixed cell of the ground, so a
+                        place is the same on every ask. A piece stands inside
+                        its own polygon by `FIELD_LIFE_EDGE_METRES` (4), where
+                        the mask says `farmland`, ≥ 25 m from ANY stretch of
+                        the ridden road and 10 m from every mapped street and
+                        path: never on a road or a verge. ⚠️ **Mapped fields
+                        only**: the procedural world, the owner's village and
+                        wooded holds have none. ⚠️ **The bales are the VIEW's
+                        to show** (`balesInSeason`, from the season it was told
+                        by `GameView.setSeason`): late summer and autumn, from
+                        1 September (the clock's first autumn) until its winter
+                        starts; none in the tropics or with no hemisphere.
+                        `scene.ts` asks about the road 40 m ahead, again per
+                        16 m cell, and stands each on the frame's ground.
+                        Shapes since #3384's ruling: Quaternius's CC0 Farm
+                        Animal Pack cow and sheep and a pipeline-made bale,
+                        one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
+                        nodes in `field-life-shapes.ts`, made by
+                        `tools/realistic/blender/process_field_life.py`);
+                        no shapes loaded, no belt. Shed at rung 2 with the
+                        parked cars (`quality.ts` §`SCENERY_STOPS_AT`). Drawn by
+                        `three-renderer.ts` §`FieldLifeBelt`: ONE merged mesh,
+                        one call, inside `realistic-budget.ts`
+                        §`REALISTIC_FIELD_LIFE_TRIANGLES` (6 120, the caps at
+                        `REALISTIC_TRIANGLES`' `animal` 600, `animal-far` 60
+                        and `bale` 60) and §`REALISTIC_FIELD_LIFE_DRAW_CALLS`
+                        (1). A mapped field's roadside gate stands where the
+                        field starts past another mapped class (`settlements.ts`
+                        §`atFieldMouth`), in the fence's own draw. Lever
+                        `-field-life`.
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming

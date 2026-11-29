@@ -41,9 +41,12 @@
  * line waits, and comes back. A pull-off and a sat-out turn both change the
  * rider's shelter, so, as above, it is compared with **the same power on the
  * same frames at the same draft factors, with no group and so no press**:
- * every write equal, in order, the release included. The second case of its
- * block shows the presses bit, so the equality is not two rides in which
- * nothing was pressed.
+ * every write equal, in order, the release included. A case of its block
+ * shows the presses bit, so the equality is not two rides in which nothing
+ * was pressed. The pressed ride and its twin are each ridden a part at a
+ * time, a case to a part, as the worst case below is (#3414: the pressed ride
+ * in one case ran to 5 s under coverage on CI; #1688: cheaper, never a longer
+ * timeout).
  *
  * ## The worst case (#3308, ADR 0101 D-6.1 to D-6.6)
  *
@@ -132,7 +135,7 @@ import type { GameRenderer } from '../port';
 import { northRoute } from '../route-fixtures-testing';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
 
-import { GROUP_WALKTHROUGH_OFFER_TEXT } from './choice';
+import { GROUP_RIDE_STORAGE_KEY, GROUP_WALKTHROUGH_OFFER_TEXT } from './choice';
 import type { GroupRideSession } from './ride-group';
 
 /** What the wrapped simulation kept and was told to replay, for one ride. */
@@ -639,6 +642,11 @@ interface PressedRun extends Run {
   readonly pullOffs: number;
   /** How many frames the rider spent on the front of a steady line before the first of those. */
   readonly framesOnFront: number;
+  /**
+   * How many kept factors this file handed a groupless ride: kept with the
+   * run, as the ride's last part is not the case that reads it (#3414).
+   */
+  readonly replayed: number;
 }
 
 /** The power that holds the wheel, from the line as the newest step left it. */
@@ -677,17 +685,40 @@ const TO_THE_FRONT_MOST = 600;
  * cheaper, never given a longer timeout).
  */
 const PRESSED_FRAME_MS = 500;
+/**
+ * How many frames one case rides of the pressed ride and of its twin (#3414:
+ * the pressed ride in one case ran to 5 s under coverage on CI; cheaper,
+ * never a longer timeout). One in the first, which mounts the game, chooses
+ * the group and starts the ride: under coverage that alone is about a third
+ * of the whole pressed ride's time, because the chooser solves the group's
+ * plan over the route at each choice.
+ */
+const PRESSED_FIRST_PART_FRAMES = 1;
+const PRESSED_PART_FRAMES = 60;
+/** How many cases ride each: enough parts for the longest ride the policy allows, and the last says it ended inside them. */
+const PRESSED_PARTS =
+  1 +
+  Math.ceil(
+    (TO_THE_FRONT_MOST + SIT_IN_FRAMES + EASED_FRAMES + BACK_FRAMES - PRESSED_FIRST_PART_FRAMES) /
+      PRESSED_PART_FRAMES,
+  );
 
 /**
  * The pressed ride, or, handed one, **the same power on the same frames at
  * the same draft factors with no group**: no line, no HUD control, no press.
+ *
+ * Ridden a part at a time: it yields how many writes the trainer has been
+ * sent after every {@link PRESSED_PART_FRAMES} frames, so each part of either
+ * ride is a case of its own (#3414). @see rideWorst
  */
-async function ridePressed(replayOf?: PressedRun): Promise<PressedRun> {
+async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, PressedRun> {
   seen.given = [];
   seen.replay = replayOf?.given;
   seen.replayed = 0;
   seen.session = undefined;
   powerNow = 150;
+  // A twin rides with no group, even in the case its ride ended in, whose hooks have not cleared the switch it kept on the device.
+  if (replayOf !== undefined) localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
   // One line every time: the seed `ride-group.ts` draws at the press.
   const seeded = vi
     .spyOn(globalThis.crypto, 'getRandomValues')
@@ -777,6 +808,8 @@ async function ridePressed(replayOf?: PressedRun): Promise<PressedRun> {
       pulledOffAt ??= frame;
     }
     role = now;
+    const ridden = frame + 1 - PRESSED_FIRST_PART_FRAMES;
+    if (ridden >= 0 && ridden % PRESSED_PART_FRAMES === 0) yield written.length;
   }
   await settle();
   const distance = seen.odometer();
@@ -795,24 +828,26 @@ async function ridePressed(replayOf?: PressedRun): Promise<PressedRun> {
     states,
     pullOffs,
     framesOnFront,
+    replayed: seen.replayed,
   };
 }
 
-/** The pressed ride and its groupless twin, each ridden once. @see ridden */
-const pressedRuns = new Map<string, Promise<PressedRun>>();
-function pressedRide(name: 'pressed' | 'twin'): Promise<PressedRun> {
-  let run = pressedRuns.get(name);
-  if (run === undefined) {
-    run = name === 'pressed' ? ridePressed() : pressedRide('pressed').then(ridePressed);
-    pressedRuns.set(name, run);
-    run.catch(() => pressedRuns.delete(name));
-  }
-  return run;
-}
-
 describe('a pull-off press and a sit-in choice reach no trainer write — #3307, ADR 0101 D-6.5', () => {
+  let pressedBefore = 0;
+  for (let part = 1; part <= PRESSED_PARTS; part += 1) {
+    it(`rides part ${String(part)} of ${String(PRESSED_PARTS)} of the pressed ride, the trainer sent the road all the while`, async () => {
+      const ridden = await ridePart('pressed');
+      if (typeof ridden === 'number') {
+        expect(ridden).toBeGreaterThan(pressedBefore);
+        pressedBefore = ridden;
+      }
+      // The ride ends inside its parts: a longer ride is a policy that lost its way.
+      if (part === PRESSED_PARTS) expect(typeof ridden).not.toBe('number');
+    });
+  }
+
   it('presses pull off and toggles sit-in through a ride: a pull ended by a press, turns sat out, a wait', async () => {
-    const pressed = await pressedRide('pressed');
+    const pressed = await wholeRide('pressed');
     const phases = (states: ReadonlySet<string>): Set<string> =>
       new Set([...states].map((state) => state.split('/')[0] as string));
     const roles = (states: ReadonlySet<string>): Set<string> =>
@@ -849,13 +884,25 @@ describe('a pull-off press and a sit-in choice reach no trainer write — #3307,
     expect(Math.min(...sent)).toBeLessThan(-2);
   });
 
+  let twinBefore = 0;
+  for (let part = 1; part <= PRESSED_PARTS; part += 1) {
+    it(`rides part ${String(part)} of ${String(PRESSED_PARTS)} of the same power on the same frames, at the same draft factors, with no group`, async () => {
+      const ridden = await ridePart('pressed-twin');
+      if (typeof ridden === 'number') {
+        expect(ridden).toBeGreaterThan(twinBefore);
+        twinBefore = ridden;
+      }
+      if (part === PRESSED_PARTS) expect(typeof ridden).not.toBe('number');
+    });
+  }
+
   it('sends the same writes, write for write, as the same power at the same draft factors with no group and no press', async () => {
-    const pressed = await pressedRide('pressed');
-    const twin = await pressedRide('twin');
+    const pressed = await wholeRide('pressed');
+    const twin = await wholeRide('pressed-twin');
     // The twin had no line to press on, was handed nothing by the game, and every kept factor by this file.
     expect(twin.states).toStrictEqual(new Set(['none/none']));
     expect(twin.given).toStrictEqual([]);
-    expect(seen.replayed).toBe(pressed.given.length);
+    expect(twin.replayed).toBe(pressed.given.length);
     expect(twin.powers).toStrictEqual(pressed.powers);
     expect(twin.distance).toBe(pressed.distance);
     expect(twin.written.length).toBe(pressed.written.length);
@@ -1199,6 +1246,8 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
   seen.session = undefined;
   seen.cued = [];
   powerNow = 150;
+  // A twin rides with no group, even in the case its ride ended in, whose hooks have not cleared the switch it kept on the device.
+  if (replayOf !== undefined) localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
   // Announcements on, so every cue is said in the live region as well as drawn.
   localStorage.setItem(
     ANNOUNCEMENTS_STORAGE_KEY,
@@ -1441,30 +1490,52 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
  * hooks leave the screen, the clock, the stubs and the device's storage
  * alone, so the next case rides on from the frame this one stopped at.
  */
-let partRide:
-  { readonly name: 'worst' | 'twin'; readonly ride: AsyncGenerator<number, WorstRun> } | undefined;
-const worstDone = new Map<'worst' | 'twin', WorstRun>();
+let partRide: { readonly name: PartRideName; readonly ride: PartRideOf<PartRideName> } | undefined;
+
+/** The rides ridden a part at a time, each with what it is when it is over. */
+interface PartRuns {
+  /** The pressed ride and its groupless twin (#3307, #3414). */
+  readonly pressed: PressedRun;
+  readonly 'pressed-twin': PressedRun;
+  /** The worst case and its twin (#3308). */
+  readonly worst: WorstRun;
+  readonly twin: WorstRun;
+}
+type PartRideName = keyof PartRuns;
+type PartRideOf<Name extends PartRideName> = AsyncGenerator<number, PartRuns[Name]>;
+const partsDone = new Map<PartRideName, PartRuns[PartRideName]>();
+
+/** Start `name`: a twin once the ride it is the twin of has been ridden. */
+async function startPartRide(name: PartRideName): Promise<PartRideOf<PartRideName>> {
+  switch (name) {
+    case 'pressed':
+      return ridePressed();
+    case 'pressed-twin':
+      return ridePressed(await wholeRide('pressed'));
+    case 'worst':
+      return rideWorst();
+    case 'twin':
+      return rideWorst(await wholeRide('worst'));
+  }
+}
 
 /**
- * Ride the next part of `name`: the worst case, or its twin once the worst
- * case has been ridden. Resolves to the writes so far, or the run once it is over.
+ * Ride the next part of `name`, after riding to its end any other ride that
+ * is part of the way through. Resolves to the writes so far, or the run once
+ * it is over.
  */
-async function worstPart(name: 'worst' | 'twin'): Promise<number | WorstRun> {
-  const done = worstDone.get(name);
+async function ridePart<Name extends PartRideName>(name: Name): Promise<number | PartRuns[Name]> {
+  // Each name is only ever kept with its own run, below.
+  const done = partsDone.get(name) as PartRuns[Name] | undefined;
   if (done !== undefined) return done;
-  if (partRide !== undefined && partRide.name !== name) await worstRide(partRide.name);
-  if (partRide === undefined) {
-    partRide = {
-      name,
-      ride: name === 'worst' ? rideWorst() : rideWorst(await worstRide('worst')),
-    };
-  }
+  if (partRide !== undefined && partRide.name !== name) await wholeRide(partRide.name);
+  partRide ??= { name, ride: await startPartRide(name) };
   try {
     const step = await partRide.ride.next();
-    if (!step.done) return step.value;
-    worstDone.set(name, step.value);
+    if (step.done !== true) return step.value;
+    partsDone.set(name, step.value);
     partRide = undefined;
-    return step.value;
+    return step.value as PartRuns[Name];
   } catch (error) {
     partRide = undefined;
     mounted?.unmount();
@@ -1474,9 +1545,9 @@ async function worstPart(name: 'worst' | 'twin'): Promise<number | WorstRun> {
 }
 
 /** The whole of `name`, riding whatever parts are left of it. */
-async function worstRide(name: 'worst' | 'twin'): Promise<WorstRun> {
+async function wholeRide<Name extends PartRideName>(name: Name): Promise<PartRuns[Name]> {
   for (;;) {
-    const part = await worstPart(name);
+    const part = await ridePart(name);
     if (typeof part !== 'number') return part;
   }
 }
@@ -1485,7 +1556,7 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   let writesBefore = 0;
   for (let part = 1; part <= WORST_PARTS; part += 1) {
     it(`rides part ${String(part)} of ${String(WORST_PARTS)} with the group, the trainer sent the road all the while`, async () => {
-      const ridden = await worstPart('worst');
+      const ridden = await ridePart('worst');
       if (typeof ridden === 'number') {
         expect(ridden).toBeGreaterThan(writesBefore);
         writesBefore = ridden;
@@ -1496,7 +1567,7 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   }
 
   it('selects every cue kind, events and corrections, and draws them on the cue line', async () => {
-    const worst = await worstRide('worst');
+    const worst = await wholeRide('worst');
     // Every kind a no-drop ride can select but the fade (#3422), which needs
     // three clean rotations this ride never rides: the coaching levels' own
     // case below holds a level to its writes. A drop ride's two (#3420) are
@@ -1509,7 +1580,7 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   });
 
   it('takes a pull, presses pull off, sits in, is gapped, falls off the back, is swept, waits to a stop and regroups over a climb', async () => {
-    const worst = await worstRide('worst');
+    const worst = await wholeRide('worst');
     expect([...worst.roles]).toStrictEqual(
       expect.arrayContaining([
         'on-front',
@@ -1544,7 +1615,7 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   let twinBefore = 0;
   for (let part = 1; part <= WORST_PARTS; part += 1) {
     it(`rides part ${String(part)} of ${String(WORST_PARTS)} of the same power and reading, at the same draft factors, with no group`, async () => {
-      const ridden = await worstPart('twin');
+      const ridden = await ridePart('twin');
       if (typeof ridden === 'number') {
         expect(ridden).toBeGreaterThan(twinBefore);
         twinBefore = ridden;
@@ -1554,8 +1625,8 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   }
 
   it('sends the same writes, write for write and in order, as the twin, the release included', async () => {
-    const worst = await worstRide('worst');
-    const twin = await worstRide('twin');
+    const worst = await wholeRide('worst');
+    const twin = await wholeRide('twin');
     // The twin had no line, was handed nothing by the game, and every kept factor by this file.
     expect(twin.phases).toStrictEqual(new Set());
     expect(twin.given).toStrictEqual([]);
