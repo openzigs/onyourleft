@@ -589,3 +589,111 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   model's factor and nothing here changes their speed (D-4.5). Accepted by the owner, 2026-11-27,
   on [#3347](https://github.com/openzigs/onyourleft/pull/3347): *"Decision 1 is accepted."* Built
   in `packages/domain/src/group-ride/step.ts`. (#3300)
+- **2026-11-27** — **D-4.1's *"The rest of the line does not ease yet"* and D-4.2's waiting are no
+  longer the whole of no-drop, and D-2.6 covers more than waiting.** Built as D-4 states it, a
+  line released from a wait rode away at the plan's pace and waited again: a scripted rider at a
+  quarter of the group's power spent the ride in a cycle of about a minute and was beyond the
+  draft's reach each time. The owner ruled on
+  [#3359](https://github.com/openzigs/onyourleft/pull/3359#issuecomment-7228951594): *"after the
+  first wait, the group slows to the rider's sustained pace (a memory of what the rider can
+  hold), so the rider stays on a wheel. This replaces the repeating ride-away-and-wait cycle …
+  The wait and regroup still apply to a one-off gap. The group's plan speed recovers if the
+  rider's pace rises."* So:
+  1. **The rider's pace is remembered from the first wait or regroup**: what they can hold, as a
+     share of the plan's speed, seeded with their speed in that wait. A rider who has stopped
+     does not move it.
+  2. **From then on the line is asked a 5 % margin over that pace**, never above the plan's
+     speed, and **gives the speed back as the rider comes off the wheel**, all of it at 2 s of the
+     rider's own speed (and never nearer than 5 m). So after the first wait the line does ease
+     for a rider who is merely off the wheel, which D-4.1 said it did not. Before the first wait
+     D-4.1 holds as written.
+  3. **It recovers for as long as the rider keeps up, at any gap inside the 5 m wheel band.** A
+     rider with the line rides the line's own speed, so their speed says nothing of what they can
+     hold, and a pace fed on it would feed on itself. So the pace reads whether the rider keeps
+     their gap: keeping it, the pace rises by the margin over about 20 s; losing ground, it comes
+     down half as fast again; off the wheel, it follows the rider's own speed. The line rides the
+     plan again once they hold it.
+  4. **A one-off gap still ends in a wait or a regroup** (D-4.2, D-4.3), with no floor in either.
+  5. **D-2.6 reaches the paced line too: the eased pace is the rider's ride.** A tick in which the
+     line is held or paced is not booked as riding time, nor is one after it until the front is
+     back at 98 % of the plan's speed, nor is a rider's own pull under that speed. The ledger is
+     then exactly as late when the group rides the plan again as it was before, so a dropped
+     rider is never chased by the ledger's 5 % band. The ride page still shows the stated average
+     beside the average ridden.
+
+  Every figure is a feel parameter for the harness (#3309) and the owner's ride. The rule is the
+  bots' alone: it hands the rider a standing and nothing else, and nothing here changes their
+  speed (D-4.5); nothing reaches a trainer (D-6.1). Built in
+  `packages/domain/src/group-ride/no-drop.ts` and `step.ts`. (#3301)
+- **2026-11-28** — **Accepted by the owner on 2026-11-28. On a loop, D-2.1's *"average speed
+  over the whole route"* is the average over each lap, and the group rides until the rider ends
+  the ride.** ADR 0101 does not mention loops. As
+  first built, the plan covered one pass of the route and clamped the odometer to it, so from a
+  loop's second lap the group rode the last cell's speed and the D-2.5 ledger stopped. #3364
+  therefore offered no group on a loop. #3369 now has the plan **read at the odometer mod the
+  lap's length**, so on every lap the power and speed follow the road as they do on the first.
+  **Each lap before the current one adds a whole lap's planned time** (`distance ÷ target`). The
+  ledger therefore keeps advancing lap after lap, and D-2.5 and D-2.6 hold as written. A loop's
+  number of laps is open-ended, so the plan is still solved once for one lap (D-2.2): the
+  target is the group's average over every lap, and so over any whole number of laps. A
+  target the group cannot make on one lap is refused just as on a route with a finish. Two
+  questions were put to the owner, each with a recommended answer:
+  1. **Is "the average over each lap" what D-2.1 means on a loop?** *Recommended: yes.* The
+     only other reading is the average over a number of laps that the rider names in advance.
+     That needs a laps control that the group ride does not have, and it ends the group at a
+     lap count that a free ride on a loop does not have either.
+  2. **Should a group on a loop ever end by itself?** *Recommended: no.* It rides until the
+     rider ends the ride, like a free ride on a loop. On a route with a finish it still ends at
+     the finish.
+
+  The owner accepted both recommended answers on 2026-11-28, on pull request #3403:
+
+  > **Owner ruling (2026-11-28):** on a loop, the group holds the target average **over each
+  > lap**, and it **rides until the rider ends the ride**. On a route with a finish it still
+  > ends at the finish.
+
+  Nothing here reaches a trainer (D-6.1). Built in `packages/domain/src/group-ride/plan.ts`;
+  the `loop` reason is gone from `apps/web/src/game/group-ride/choice.ts`
+  §`groupRideUnavailable`. (#3369)
+- **2026-11-28** — **Accepted by the owner on 2026-11-28. The 2026-11-27 entry's items 1 to 3
+  are no longer the whole of how the pace is read for a rider who follows at a distance.**
+  Built as that entry states it, a rider who follows more than 5 m behind the wheel slowed the
+  group to a standstill once the pace was remembered (#3444): off the wheel the pace followed
+  the rider's own speed, which for a rider who keeps their distance is the line's own, and the
+  give for the whole of that gap took the rest. So:
+  1. **A rider whose gap's two-minute mean is past the 5 m wheel band follows at a distance of
+     their own.** Keeping it, the pace moves as it does for a rider on the wheel (item 3):
+     it rises by the margin while the line is eased. Losing ground there with a pace that has
+     the plan's speed, it comes down as on the wheel and no lower than the plan's. Any other
+     gapped rider still has the pace follow their own speed, so a rider who cannot hold the
+     line, whose gap grows, still has the group slow to them (ruling 3).
+  2. **For that rider, with the plan's pace, the give is for how far they are behind their own
+     distance, not for the distance** (item 2), and is never whole nearer than that distance
+     again behind it.
+  3. **While the line holds, the pace is left as it is**: the held line rides under the rider's
+     own speed, so that speed is the line's doing. The first wait or regroup still seeds it
+     (item 1), against the plan's speed where the rider is, and a regroup does not seed it for
+     a rider keeping a distance of their own.
+
+  Three questions were put to the owner, each with a recommended answer:
+  1. **Is 5 m, the wheel band, the line between "on a wheel" and "a distance of their own"?**
+     *Recommended: yes*, as `gapped` already draws it there; the harness rode 6 m and 12 m
+     followers within 3.3 % of the asked average on all three fixture courses.
+  2. **Should a held line leave the pace alone?** *Recommended: yes*; `group-no-drop.test.ts`
+     holds every one of its criteria with it.
+  3. **Is a rider whose gap wanders out to 15 m and back every two minutes served well enough at
+     12.5 % under the asked average on the rolling course?** *Recommended: yes for now*, marked
+     at 20 %; before this it stalled there.
+
+  The owner accepted all three recommended answers on 2026-11-28, on pull request #3467:
+
+  > **Owner ruling (2026-11-28):** all three recommended answers are accepted:
+  >
+  > 1. 5 m, the wheel band, separates 'on a wheel' from 'following at a distance of their own'.
+  > 2. A held line leaves the pace alone.
+  > 3. A wanderer out to 15 m at up to 12.5 % under the asked average on rollers is acceptable
+  >    for now.
+
+  Every figure is a feel parameter for the harness (#3309) and the owner's ride. The rule is
+  the bots' alone and changes nothing of the rider's speed (D-4.5); nothing reaches a trainer
+  (D-6.1). Built in `packages/domain/src/group-ride/no-drop.ts` and `step.ts`. (#3444)

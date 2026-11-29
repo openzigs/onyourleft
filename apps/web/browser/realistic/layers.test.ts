@@ -13,7 +13,9 @@ import {
   RealisticVegetationBelt,
   REALISTIC_PRIMITIVE_SKIP,
   RiderBelt,
+  RoadSignBelt,
   ScatterBelt,
+  loadSceneryModels,
   SkyDome,
   TerrainBelt,
   WaterBelt,
@@ -85,6 +87,7 @@ function viewLikeScene(): {
   stylised: ScatterBelt;
   vegetation: RealisticVegetationBelt;
   primitives: ScatterBelt;
+  signs: RoadSignBelt;
 } {
   const scene = new FakeScene();
   const into = scene as never;
@@ -111,7 +114,11 @@ function viewLikeScene(): {
   new GroundBlobBelt().addTo(into);
   // #2972: the mapped footways and zebras, realistic only.
   new FootwayBelt().addTo(into);
-  return { scene, road, catcher, stylised, vegetation, primitives };
+  // #3279: the road signs, realistic only. A stand-in for their atlas: the belt
+  // only hands it to its material, and this file may not import `three`.
+  const signs = new RoadSignBelt({ isTexture: true } as never);
+  signs.addTo(into);
+  return { scene, road, catcher, stylised, vegetation, primitives, signs };
 }
 
 /** Draws one frame as `WebGLRenderer.render` does: everything shown, then `onBeforeRender`. */
@@ -174,6 +181,40 @@ describe('the realistic page’s layer switch — #616', () => {
     );
   });
 
+  it('places a stylised mesh of several shapes with its kind — #3287', async () => {
+    // Where the driver has multi-draw, a tree's or a house's mesh is a
+    // `BatchedMesh`, which `meshesOf` does not list.
+    const donor = new ScatterBelt();
+    const [rock] = donor.meshesOf('rock');
+    if (rock === undefined) throw new Error('no rock to borrow');
+    await loadSceneryModels(() =>
+      Promise.resolve({
+        updateWorldMatrix: () => undefined,
+        traverse: (visit: (node: unknown) => void) => {
+          visit({ isMesh: true, geometry: rock.geometry.clone(), matrixWorld: rock.matrixWorld });
+        },
+      } as never),
+    );
+    try {
+      const layers = install(['vegetation']);
+      const scene = new FakeScene();
+      const batched = new ScatterBelt(undefined, { batched: true });
+      batched.addTo(scene as never);
+      const trees = [...batched.batchesOf('tree-broadleaf'), ...batched.batchesOf('tree-conifer')];
+      const houses = batched.batchesOf('building');
+      expect(trees).toHaveLength(4);
+      expect(houses).toHaveLength(3);
+      expect(layers.census().unplaced).toEqual([]);
+      frame(scene);
+      for (const batch of trees) expect(batch.visible).toBe(false);
+      for (const batch of houses) expect(batch.visible).toBe(true);
+      batched.dispose();
+    } finally {
+      await loadSceneryModels(() => Promise.reject(new Error('no models')));
+      donor.dispose();
+    }
+  });
+
   it('switches each layer off on its own, leaving the rest drawn', () => {
     for (const layer of LAYERS) {
       const layers = install([layer]);
@@ -189,9 +230,11 @@ describe('the realistic page’s layer switch — #616', () => {
 
   it('switches the structures off in both worlds, and leaves the posts beside the road', () => {
     install(['structures']);
-    const { scene, stylised, primitives } = viewLikeScene();
+    const { scene, stylised, primitives, signs } = viewLikeScene();
     frame(scene);
     for (const mesh of stylised.meshesOf('barn')) expect(mesh.visible).toBe(false);
+    // #3279: the road signs stand with the signposts.
+    expect(signs.mesh.visible).toBe(false);
     for (const mesh of stylised.meshesOf('hedge')) expect(mesh.visible).toBe(false);
     // The posts belong to no layer: every switch leaves them drawn.
     expect(stylised.meshesOf('post').length).toBeGreaterThan(0);
