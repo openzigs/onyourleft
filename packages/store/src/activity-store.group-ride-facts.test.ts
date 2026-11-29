@@ -119,6 +119,36 @@ const BAD: readonly unknown[] = [
   },
 ];
 
+/**
+ * #3383: facts whose corrections do not read. Held through the reader the
+ * store reads with on the way in and out, each one, and the first through the
+ * store both ways: the planted loop above is a store round trip a case.
+ */
+const BAD_CORRECTIONS: readonly unknown[] = [
+  { ...FACT, corrections: 'a correction' },
+  { ...FACT, corrections: [null] },
+  { ...FACT, corrections: [{ at: 20, kind: 'go-harder', quiet: false }] },
+  { ...FACT, corrections: [{ at: -1, kind: 'close-gap', quiet: false }] },
+  { ...FACT, corrections: [{ at: '20', kind: 'close-gap', quiet: false }] },
+  { ...FACT, corrections: [{ at: 20, kind: 'close-gap' }] },
+  { ...FACT, corrections: [{ at: 20, kind: 'close-gap', quiet: 'yes' }] },
+  {
+    ...FACT,
+    corrections: [
+      { at: 40, kind: 'close-gap', quiet: false },
+      { at: 20, kind: 'surging', quiet: false },
+    ],
+  },
+  {
+    ...FACT,
+    corrections: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({
+      at: 1,
+      kind: 'close-gap',
+      quiet: true,
+    })),
+  },
+];
+
 /** What is wrong with `bad`, short enough to read in a failure. */
 const said = (bad: unknown): string => JSON.stringify(bad)?.slice(0, 200) ?? String(bad);
 
@@ -192,6 +222,46 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(groupRideOf(FACT)).toStrictEqual(FACT);
   });
 
+  it('keeps the metres ridden with the group, nought included — #3449', async () => {
+    const open = await opened();
+    const ended: GroupRideFact = { ...FACT, ridden: 180.5, riddenDistance: 1_444.25 };
+    const still: GroupRideFact = { ...FACT, ridden: 96.5, riddenDistance: 0 };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: ended } });
+    const other = rideFor(ATHLETE_A, { rideFacts: { groupRide: still } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(other);
+      },
+      async (store) => ({
+        ended: await store.getActivity(ATHLETE_A, ride.id),
+        still: await store.getActivity(ATHLETE_A, other.id),
+      }),
+    );
+    expect(read.ended?.rideFacts?.groupRide?.riddenDistance).toBe(1_444.25);
+    expect(read.ended?.rideFacts?.groupRide).toStrictEqual(ended);
+    expect(read.still?.rideFacts?.groupRide).toStrictEqual(still);
+  });
+
+  it('leaves out a fact whose metres ridden do not read, and keeps the ride — #3449', async () => {
+    const open = await opened();
+    const ride = rideFor(ATHLETE_A, {
+      rideFacts: { drafted: true, groupRide: { ...FACT, ridden: 180, riddenDistance: -1 } },
+    });
+    await open.write(async (store) => store.putActivity(ride));
+    const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+    expect(read?.id).toBe(ride.id);
+    expect(read?.rideFacts).toStrictEqual({ drafted: true });
+    for (const riddenDistance of [Number.NaN, Number.POSITIVE_INFINITY, '120', -0.5, null]) {
+      expect(
+        groupRideOf({ ...FACT, ridden: 180, riddenDistance }),
+        String(riddenDistance),
+      ).toBeUndefined();
+    }
+    // A fact kept before #3449 has none, and reads with none.
+    expect(groupRideOf({ ...FACT, ridden: 180 })).not.toHaveProperty('riddenDistance');
+  });
+
   it('keeps a log that was cut short, and says so', async () => {
     const open = await opened();
     const cut: GroupRideFact = { ...FACT, logCut: true };
@@ -229,6 +299,82 @@ describe('the group ride kept with its ride — #3303', () => {
     );
     expect(read.pressed?.rideFacts?.groupRide).toStrictEqual(pressed);
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
+  });
+
+  it('keeps each correction and quiet mark in order, and none as none — #3383', async () => {
+    const open = await opened();
+    const corrected: GroupRideFact = {
+      ...FACT,
+      version: 2,
+      corrections: [
+        { at: 24, kind: 'close-gap', quiet: false },
+        { at: 44, kind: 'close-gap', quiet: false },
+        { at: 64, kind: 'close-gap', quiet: true },
+        { at: 84, kind: 'surging', quiet: false },
+        { at: 84, kind: 'close-gap', quiet: false },
+      ],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: corrected } });
+    const none = rideFor(ATHLETE_A, { rideFacts: { groupRide: { ...FACT, corrections: [] } } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(none);
+      },
+      async (store) => ({
+        corrected: await store.getActivity(ATHLETE_A, ride.id),
+        none: await store.getActivity(ATHLETE_A, none.id),
+        theirs: await store.getActivity(ATHLETE_B, ride.id),
+      }),
+    );
+    expect(read.corrected?.rideFacts?.groupRide).toStrictEqual(corrected);
+    // An empty list says there were none, and is kept: unlike presses, absent is not none.
+    expect(read.none?.rideFacts?.groupRide).toStrictEqual({ ...FACT, corrections: [] });
+    expect(read.theirs).toBeUndefined();
+  });
+
+  it('leaves out a fact whose corrections do not read, both ways, and keeps the ride — #3383', async () => {
+    for (const bad of BAD_CORRECTIONS) expect(groupRideOf(bad), said(bad)).toBeUndefined();
+    const open = await opened();
+    const [bad] = BAD_CORRECTIONS;
+    const ride = rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: bad as never } });
+    await open.write(async (store) => store.putActivity(ride));
+    expect(
+      (await open.read((store) => store.getActivity(ATHLETE_A, ride.id)))?.rideFacts,
+    ).toStrictEqual({
+      drafted: true,
+    });
+    const planted = rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: FACT } });
+    await open.write(async (store) => store.putActivity(planted));
+    await open.discard();
+    await behindTheStore(open.databaseName, async (raw) => {
+      const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+      const row = await table.get(planted.id);
+      await table.put({ ...row, rideFacts: { drafted: true, groupRide: BAD_CORRECTIONS.at(-2) } });
+    });
+    const read = await open.read((store) => store.getActivity(ATHLETE_A, planted.id));
+    expect(read?.id).toBe(planted.id);
+    expect(read?.rideFacts).toStrictEqual({ drafted: true });
+  });
+
+  it('reads a fact kept before its corrections were, with them absent and not none — #3383', async () => {
+    const open = await opened();
+    const ride = rideFor(ATHLETE_A, {
+      rideFacts: {
+        groupRide: { ...FACT, corrections: [{ at: 24, kind: 'surging', quiet: false }] },
+      },
+    });
+    await open.write(async (store) => store.putActivity(ride));
+    await open.discard();
+    // The row as a build before #3383 wrote it: the same group ride, with no such key.
+    await behindTheStore(open.databaseName, async (raw) => {
+      const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+      const row = await table.get(ride.id);
+      await table.put({ ...row, rideFacts: { groupRide: FACT } });
+    });
+    const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+    expect(read?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read?.rideFacts?.groupRide).not.toHaveProperty('corrections');
   });
 
   it('reads a ride saved before the field existed, with the field absent', async () => {
@@ -282,10 +428,14 @@ describe('the group ride kept with its ride — #3303', () => {
       ...FACT,
       planted: 'x',
       log: FACT.log.map((entry) => ({ ...entry, planted: 'x' })),
+      corrections: [{ at: 24, kind: 'surging' as const, quiet: true, planted: 'x' }],
     };
     const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: planted } });
     await open.write(async (store) => store.putActivity(ride));
     const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
-    expect(read?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read?.rideFacts?.groupRide).toStrictEqual({
+      ...FACT,
+      corrections: [{ at: 24, kind: 'surging', quiet: true }],
+    });
   });
 });
