@@ -175,6 +175,7 @@ const GROUP_UNAVAILABLE_ID = 'oyl-game-group-unavailable';
 /** The group ride's speed box and size select (#3303), labelled by a `<label for>` as the boxes below are. */
 const GROUP_SPEED_ID = 'oyl-game-group-speed';
 const GROUP_SIZE_ID = 'oyl-game-group-size';
+const GROUP_SUGGEST_ID = 'oyl-game-group-suggest';
 
 /**
  * The three number boxes' ids — #994. Each box is labelled by a `<label for>`
@@ -273,6 +274,14 @@ export interface GroupRideOffer {
   readonly onSpeed: (value: string) => void;
   /** The label the speed box is in, from `units/format.ts`. */
   readonly speedUnit: string;
+  /**
+   * A speed to suggest, in {@link speedUnit}, from the rider's own recent
+   * solo rides on this device — #3423 (`group-ride/choice.ts`
+   * §`groupRideSuggested`). Shown beside the speed box with a press that puts
+   * it there through {@link onSpeed}; it never changes the box by itself.
+   * `undefined` suggests nothing.
+   */
+  readonly suggested?: string | undefined;
   /** How many bots ride in the line. */
   readonly bots: number;
   readonly onBots: (value: number) => void;
@@ -2177,6 +2186,8 @@ const GROUP_RIDE_CHOICE_TEXT = {
   hint: 'A line of riders takes turns on the front and shelters you. Nobody is left behind: the group waits for you.',
   speed: (unit: string): string => `Group average speed, ${unit}`,
   size: 'Riders in the group, besides you',
+  suggested: 'A little below your own pace on your recent solo rides.',
+  use: (speed: string, unit: string): string => `Use ${speed} ${unit}`,
 } as const;
 
 /**
@@ -2203,6 +2214,7 @@ function GroupRideControl(props: {
   const offered = offer.unavailable === undefined;
   const on = offered && offer.chosen;
   const problem = offer.asked.problem;
+  const suggested = offer.suggested;
   const sizes = Array.from(
     { length: GROUP_RIDE_MOST_BOTS - GROUP_RIDE_LEAST_BOTS + 1 },
     (_, index) => GROUP_RIDE_LEAST_BOTS + index,
@@ -2250,6 +2262,24 @@ function GroupRideControl(props: {
               }}
             />
           </Stepper>
+          {suggested === undefined ? null : (
+            <div className="tw:flex tw:flex-col tw:items-start tw:gap-xs">
+              <p id={GROUP_SUGGEST_ID} className="tw:m-0">
+                {GROUP_RIDE_CHOICE_TEXT.suggested}
+              </p>
+              {/* #3423: a press, and the only way the suggestion reaches the box. */}
+              <button
+                type="button"
+                className="oyl-button oyl-button--secondary"
+                aria-describedby={GROUP_SUGGEST_ID}
+                onClick={() => {
+                  offer.onSpeed(suggested);
+                }}
+              >
+                {GROUP_RIDE_CHOICE_TEXT.use(suggested, offer.speedUnit)}
+              </button>
+            </div>
+          )}
           <label htmlFor={GROUP_SIZE_ID}>{GROUP_RIDE_CHOICE_TEXT.size}</label>
           <select
             id={GROUP_SIZE_ID}

@@ -295,6 +295,8 @@ interface Setup {
   readonly read?: () => GameSensors;
   /** The route on the picker; {@link ROUTE} unless said. */
   readonly route?: RidableRoute;
+  /** The rider's own solo pace, metres a second, as the suggest port reports it (#3423). */
+  readonly soloPace?: number;
   /** Props the shell or a test hands the screen, beside the picker. */
   readonly shell?: Pick<Parameters<typeof GameView>[0], 'roomId' | 'delivery' | 'lapRace'>;
 }
@@ -304,6 +306,9 @@ async function open(setup: Setup = {}): Promise<void> {
     listRoutes: () => Promise.resolve([setup.route ?? ROUTE]),
     loadGhost: () => Promise.resolve(undefined),
     readSensors: setup.read ?? (() => sensors()),
+    ...(setup.soloPace === undefined
+      ? {}
+      : { groupRideSuggest: { soloPace: () => Promise.resolve(setup.soloPace) } }),
   };
   mounted = await mount(
     <GameView
@@ -1188,6 +1193,18 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
     expect(facts.at(-1)?.walkthrough).toBe(true);
     // Started is not seen: only Skip and the end are.
     expect(kept().walkthroughSeen).toBe(false);
+  });
+
+  it('rides at 85 % of the speed suggested from the rider’s own pace (#3423), not the fallback', async () => {
+    // 0.9 × 30 km/h = 27 km/h suggested, so the walkthrough rides 0.85 × 27 km/h.
+    await open({ group: true, port: ridePort(), soloPace: 30 / 3.6 });
+    await clickThrough(showMe());
+    await frames(2);
+    expect(seen.session?.choice).toStrictEqual({
+      targetSpeed: 0.85 * (27 / 3.6),
+      bots: 3,
+      walkthrough: true,
+    });
   });
 
   it('ridden to its end keeps it seen: a reload offers it only from the setup’s own entry', async () => {

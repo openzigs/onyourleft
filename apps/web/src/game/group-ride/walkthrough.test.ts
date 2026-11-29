@@ -319,3 +319,29 @@ describe('a rider who sits in during the walkthrough — #3425', () => {
     expect(after).toContain(GROUP_RIDE_CUE_TEXT['your-pull']);
   });
 });
+
+describe('a rider who comes off the line during the walkthrough — #3425', () => {
+  it('has the line’s own cues, not a step that is no longer true', () => {
+    let session = walkthroughStart();
+    const slow = 2.5;
+    const said: string[] = [];
+    let offTheBack = false;
+    for (let at = FRAME_MS; at <= 150_000; at += FRAME_MS) {
+      const frame = FRAME_MS / 1_000;
+      // On the group's pace to 40 s, then slowed to a crawl.
+      const speedMps = at <= 40_000 ? session.groupSpeedMps : slow;
+      session = stepGroupRideSession(session, {
+        ticks: Math.round(frame / SIMULATION_STEP_SECONDS),
+        rider: { distanceM: session.rider.distanceM + speedMps * frame, speedMps },
+        riderStopped: false,
+        powerWatts: 150,
+        thresholdWatts: null,
+      });
+      if (session.role === 'off-the-back') offTheBack = true;
+      const line = lineOn(session);
+      if (offTheBack && line !== undefined && said.at(-1) !== line) said.push(line);
+    }
+    expect(offTheBack).toBe(true);
+    expect(said).toContain(GROUP_RIDE_CUE_TEXT.regroup);
+  });
+});

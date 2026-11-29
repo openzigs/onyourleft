@@ -26,6 +26,7 @@
 
 import type {
   BeatsPerMinute,
+  CueCorrectionKind,
   DegreesBearing,
   EffortVisibility,
   RouteProfile,
@@ -718,6 +719,21 @@ export interface GroupRidePress {
   readonly press: (typeof GROUP_RIDE_PRESSES)[number];
 }
 
+/**
+ * One correction the rider's cue selector returned (#3383, ADR 0101 D-5.6):
+ * said as a cue, or kept as a quiet mark on the role strip in place of a
+ * third of the same in a row. A word from a closed list, a time and a flag,
+ * and no text.
+ */
+export interface GroupRideCorrection {
+  /** Seconds of the group ride ridden when it was returned, from nought, on the log's clock. */
+  readonly at: number;
+  /** Which correction (`@onyourleft/domain` §`CUE_CORRECTION_KINDS`). */
+  readonly kind: CueCorrectionKind;
+  /** `true` for a quiet mark, which was not said; `false` for a cue that was. */
+  readonly quiet: boolean;
+}
+
 /** @see RideFacts.groupRide */
 export interface GroupRideFact {
   /** The rules it was ridden under (`@onyourleft/domain` §`GROUP_RIDE_CODE_VERSION`). */
@@ -755,8 +771,9 @@ export interface GroupRideFact {
    */
   readonly log: readonly GroupRideLogEntry[];
   /**
-   * `true` when the ride had more changes than the log holds, or more presses
-   * than {@link presses} does, and the rest were not kept.
+   * `true` when the ride had more changes than the log holds, more presses
+   * than {@link presses} does, or more corrections than {@link corrections}
+   * does, and the rest were not kept.
    */
   readonly logCut?: true;
   /**
@@ -776,6 +793,14 @@ export interface GroupRideFact {
    * {@link targetSpeed}. Absent for every other ride.
    */
   readonly walkthrough?: true;
+  /**
+   * Every correction said and every quiet mark kept, oldest first (#3383),
+   * so the debrief can count them. At most {@link GROUP_RIDE_LOG_MOST}; past
+   * that, {@link logCut}. Kept, **empty when there was none**, by every ride
+   * since #3383; **absent** only from a fact kept before it, whose
+   * corrections are not known — never read as none.
+   */
+  readonly corrections?: readonly GroupRideCorrection[];
 }
 
 /**
@@ -2164,7 +2189,7 @@ export type WorldCorridorTileState =
  * drain (#2974, proposed); footway lines
  * with `kind` and `kind_detail`; street lines with `kind`, `kind_detail`,
  * whether each is a bridge or a tunnel and, where the glyph atlas can paint
- * it, the street's mapped name (#3245, ADR 0100, proposed); railway lines
+ * it, the street's mapped name (#3245, ADR 0100); railway lines
  * with `kind_detail` and whether each is a bridge or a tunnel (#2660,
  * proposed); place points with
  * `kind`, `kind_detail` and `population_rank` (ADR 0055 D-6.1, #1632); and

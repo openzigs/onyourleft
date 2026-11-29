@@ -11,6 +11,8 @@
 
 import {
   BOT_TACTIC_WHEEL_GAP_METRES,
+  CUE_CORRECTION_KINDS,
+  CUE_SAME_CORRECTION_MOST,
   GROUP_PLAN_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   LINE_PHASES,
@@ -47,6 +49,7 @@ import {
   stepGroupRideSession,
   type GroupRideSession,
 } from './ride-group';
+import { rideLine } from './line-testing';
 import { GROUP_RIDE_PULL_OFF_SIDE } from './rider-input';
 
 const FLAT = northRoute(20_000, () => 0);
@@ -340,6 +343,8 @@ describe('what the ride keeps of its group', () => {
       targetSpeed: THIRTY,
       bots: 4,
       log: end.log,
+      // #3383: none in a ride with no power reading, and kept as none.
+      corrections: [],
     });
     expect(fact.ridden).toBeGreaterThanOrEqual(fact.log.at(-1)?.at ?? Number.POSITIVE_INFINITY);
     // An entry for each change, in time order, in the rules' own words.
@@ -844,6 +849,69 @@ describe('what the ride keeps of the rider’s presses — #3307', () => {
     session = setGroupSitIn(session, !session.sittingIn);
     expect(factOf(session).presses).toHaveLength(GROUP_RIDE_LOG_MOST);
     expect(factOf(session).logCut).toBe(true);
+  });
+});
+
+describe('what the ride keeps of the corrections — #3383, ADR 0101 D-5.6, D-5.8', () => {
+  // A rider who rides the line 3 m off the wheel: over the cue's 2 m, inside the wheel band.
+  const frames = rideLine({ seconds: 150, wheelGapMetres: 3, powerWatts: 180 });
+  const end = last(frames).session;
+
+  it('keeps each correction said and each quiet mark, in order, on the group’s clock', () => {
+    const kept = factOf(end).corrections ?? [];
+    // Said twice in a row, then kept quiet: the selector's own limit.
+    expect(kept.slice(0, CUE_SAME_CORRECTION_MOST + 1)).toStrictEqual([
+      { at: kept[0]?.at, kind: 'close-gap', quiet: false },
+      { at: kept[1]?.at, kind: 'close-gap', quiet: false },
+      { at: kept[2]?.at, kind: 'close-gap', quiet: true },
+    ]);
+    kept.forEach((each, index) => {
+      expect(CUE_CORRECTION_KINDS).toContain(each.kind);
+      expect(each.at).toBeGreaterThan(kept[index - 1]?.at ?? 0);
+      expect(each.at).toBeLessThanOrEqual(end.state.atMs / 1_000);
+    });
+    // Every quiet mark the selector counted, and every correction it had shown.
+    const quiet = kept.filter((each) => each.quiet).length;
+    expect(quiet).toBe(Object.values(end.cues.marks).reduce((sum, count) => sum + count, 0));
+    expect(quiet).toBeGreaterThan(0);
+    const shown = frames
+      .map(({ session }) => session.cue)
+      .filter((cue, index, all) => cue !== undefined && cue !== all[index - 1])
+      .filter((cue) => (CUE_CORRECTION_KINDS as readonly string[]).includes(cue?.kind ?? ''));
+    expect(kept.filter((each) => !each.quiet).map((each) => [each.at, each.kind])).toStrictEqual(
+      shown.map((cue) => [cue?.atSeconds, cue?.kind]),
+    );
+  });
+
+  it('keeps an empty list for a ride in which none was returned', () => {
+    // No power reading, so no cue and no mark at all (ADR 0101 D-6.11).
+    const quiet = last(rideLine({ seconds: 60, wheelGapMetres: 3 })).session;
+    expect(factOf(quiet).corrections).toStrictEqual([]);
+  });
+
+  it('stops at the most it holds, and says a correction was left out', () => {
+    const at = frames.find(({ session }) => session.corrections.length > 0);
+    if (at === undefined) throw new Error('no correction was returned');
+    const index = frames.indexOf(at);
+    const before = frames[index - 1]?.session;
+    if (before === undefined) throw new Error('a correction on the first frame');
+    const full: GroupRideSession = {
+      ...before,
+      corrections: Array.from({ length: GROUP_RIDE_LOG_MOST }, () => ({
+        at: 0,
+        kind: 'surging' as const,
+        quiet: false,
+      })),
+    };
+    const next = stepGroupRideSession(full, {
+      ticks: 1,
+      rider: at.session.rider,
+      riderStopped: false,
+      powerWatts: 180,
+    });
+    expect(next.corrections).toBe(full.corrections);
+    expect(factOf(next).logCut).toBe(true);
+    expect(factOf(before).logCut).toBeUndefined();
   });
 });
 
