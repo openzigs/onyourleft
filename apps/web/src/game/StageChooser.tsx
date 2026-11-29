@@ -95,6 +95,7 @@ import { corridorStateText, type CorridorState } from './world-data/corridor';
 import { BOT_TIER_TEXT } from './hud/lap-race-hud';
 import { LAP_RACE_MOST_BOTS, LAP_RACE_MOST_LAPS, type LapRaceChoice } from './lap-race/choice';
 import {
+  GROUP_RIDE_AVERAGE_TEXT,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
   type GroupRideAsked,
@@ -179,6 +180,10 @@ const GROUP_SPEED_ID = 'oyl-game-group-speed';
 const GROUP_SIZE_ID = 'oyl-game-group-size';
 /** The group ride's kind select (#3420). */
 const GROUP_KIND_ID = 'oyl-game-group-kind';
+const GROUP_SUGGEST_ID = 'oyl-game-group-suggest';
+
+/** What the average is, over the route or each lap (#3447): what the speed box is described by. */
+const GROUP_AVERAGE_ID = 'oyl-game-group-average';
 
 /**
  * The three number boxes' ids — #994. Each box is labelled by a `<label for>`
@@ -277,12 +282,25 @@ export interface GroupRideOffer {
   readonly onSpeed: (value: string) => void;
   /** The label the speed box is in, from `units/format.ts`. */
   readonly speedUnit: string;
+  /**
+   * A speed to suggest, in {@link speedUnit}, from the rider's own recent
+   * solo rides on this device — #3423 (`group-ride/choice.ts`
+   * §`groupRideSuggested`). Shown beside the speed box with a press that puts
+   * it there through {@link onSpeed}; it never changes the box by itself.
+   * `undefined` suggests nothing.
+   */
+  readonly suggested?: string | undefined;
   /** How many bots ride in the line. */
   readonly bots: number;
   readonly onBots: (value: number) => void;
   /** The kind of ride (#3420): no-drop unless the rider chose a drop ride. */
   readonly kind: GroupRideKind;
   readonly onKind: (value: GroupRideKind) => void;
+  /**
+   * Whether the route chosen is a loop, whose average is each lap's rather
+   * than the whole route's (#3447, `GROUP_RIDE_AVERAGE_TEXT`).
+   */
+  readonly loop: boolean;
   /** The group asked for on the chosen route, or why it cannot be made there. */
   readonly asked: GroupRideAsked;
   /**
@@ -2152,6 +2170,8 @@ const GROUP_RIDE_CHOICE_TEXT = {
     'no-drop': 'No drop: the group waits for you',
     drop: 'Drop: the group rides on',
   } satisfies Readonly<Record<GroupRideKind, string>>,
+  suggested: 'A little below your own pace on your recent solo rides.',
+  use: (speed: string, unit: string): string => `Use ${speed} ${unit}`,
 } as const;
 
 /**
@@ -2170,6 +2190,7 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
   const offered = offer.unavailable === undefined;
   const on = offered && offer.chosen;
   const problem = offer.asked.problem;
+  const suggested = offer.suggested;
   const sizes = Array.from(
     { length: GROUP_RIDE_MOST_BOTS - GROUP_RIDE_LEAST_BOTS + 1 },
     (_, index) => GROUP_RIDE_LEAST_BOTS + index,
@@ -2201,6 +2222,9 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
       {on ? (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-xs">
           <label htmlFor={GROUP_SPEED_ID}>{GROUP_RIDE_CHOICE_TEXT.speed(offer.speedUnit)}</label>
+          <p id={GROUP_AVERAGE_ID} className="tw:m-0">
+            {offer.loop ? GROUP_RIDE_AVERAGE_TEXT.loop : GROUP_RIDE_AVERAGE_TEXT.route}
+          </p>
           <Stepper name="group average speed" step={1} min={1}>
             <input
               id={GROUP_SPEED_ID}
@@ -2211,12 +2235,32 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
               step={1}
               value={offer.speed}
               aria-invalid={problem === undefined ? undefined : true}
-              aria-describedby={problem === undefined ? undefined : GROUP_PROBLEM_ID}
+              aria-describedby={
+                problem === undefined ? GROUP_AVERAGE_ID : `${GROUP_AVERAGE_ID} ${GROUP_PROBLEM_ID}`
+              }
               onChange={(event) => {
                 offer.onSpeed(event.target.value);
               }}
             />
           </Stepper>
+          {suggested === undefined ? null : (
+            <div className="tw:flex tw:flex-col tw:items-start tw:gap-xs">
+              <p id={GROUP_SUGGEST_ID} className="tw:m-0">
+                {GROUP_RIDE_CHOICE_TEXT.suggested}
+              </p>
+              {/* #3423: a press, and the only way the suggestion reaches the box. */}
+              <button
+                type="button"
+                className="oyl-button oyl-button--secondary"
+                aria-describedby={GROUP_SUGGEST_ID}
+                onClick={() => {
+                  offer.onSpeed(suggested);
+                }}
+              >
+                {GROUP_RIDE_CHOICE_TEXT.use(suggested, offer.speedUnit)}
+              </button>
+            </div>
+          )}
           <label htmlFor={GROUP_SIZE_ID}>{GROUP_RIDE_CHOICE_TEXT.size}</label>
           <select
             id={GROUP_SIZE_ID}

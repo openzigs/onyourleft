@@ -86,7 +86,9 @@
  *
  * {@link NoDropState.paceShare} is what the rider can hold, as a share of the
  * plan's speed. It is **seeded by the first wait** (or regroup) with the
- * speed of a rider who is riding, and from then on the line is asked
+ * speed of a rider who is riding, against the plan's speed where they are
+ * ({@link NoDropView.riderPlanSpeedMps}), and not by a regroup for a rider
+ * keeping a distance of their own (below). From then on the line is asked
  * `plan's speed × pace × (1 + margin) × (1 − give)`, never above the plan's:
  *
  * - the margin ({@link NO_DROP_PACE_MARGIN}) keeps the line a touch ahead of
@@ -94,7 +96,10 @@
  * - the give grows with how far off the wheel the rider is, whole at
  *   {@link NO_DROP_PACE_GAP_SECONDS} of their own speed (and never nearer
  *   than {@link NO_DROP_GAPPED_METRES}), so the line comes back to a rider
- *   who is slipping off long before the reach;
+ *   who is slipping off long before the reach. For a rider at a distance of
+ *   their own with the plan's pace (below), it grows with how far they are
+ *   behind that distance instead, and is never whole nearer than that
+ *   distance again (#3444);
  * - **while the line holds, there is no give** (#3415): a held line rides §4's
  *   ease, never above `plan's speed × pace × (1 + margin)`. A wait begins
  *   beyond the reach, where the give is always whole, so with it every wait
@@ -111,10 +116,21 @@
  * | with the line, which is eased, and keeping their gap (its mean over {@link NO_DROP_PACE_SECONDS} is no more than {@link NO_DROP_PACE_SLIP_METRES} over its mean over {@link NO_DROP_PACE_MEMORY_SECONDS}) | rises, by the margin over {@link NO_DROP_PACE_SECONDS} |
  * | with the line, which is eased, and losing ground (a sustained loss: more than that) | comes down, {@link NO_DROP_PACE_SLIP_STEP} times as fast |
  * | with the line at the plan's speed | stays |
- * | `gapped` or `off-the-back` | follows their own speed, a running mean over {@link NO_DROP_PACE_SECONDS} |
+ * | `gapped` at a distance of their own (the gap's mean over {@link NO_DROP_PACE_MEMORY_SECONDS} past {@link NO_DROP_GAPPED_METRES}) and keeping it | as with the line: rises while it is eased, and stays at the plan's speed |
+ * | `gapped` at a distance of their own and losing ground, with a pace of at least {@link NO_DROP_PACE_AT_PLAN} | comes down as with the line, and no lower than that |
+ * | any other `gapped` rider | follows their own speed, a running mean over {@link NO_DROP_PACE_SECONDS} |
+ * | the line holds | stays (#3444): it is riding under their own speed for them |
+ *
+ * **A distance of their own (#3444).** Many riders follow well back from a
+ * wheel. One who keeps a steady 6 m or 12 m rides the line's own speed just
+ * as one on the wheel does, and a pace that followed it, with a give for the
+ * whole of that gap, brought the line to a standstill. A rider who is gapped
+ * because they cannot hold the line does not keep a distance: their gap
+ * grows and the line comes back to them, as before, so their two-minute mean
+ * stays inside the wheel band and the old rows hold for them.
  *
  * So **it recovers toward the plan for as long as the rider keeps up**, at any
- * gap inside the wheel band, and rides the plan again once they hold it. It
+ * steady gap inside the reach, and rides the plan again once they hold it. It
  * may pass 1, to {@link NO_DROP_PACE_MOST}: a rider who follows well back,
  * where the line gives speed away, still gets the plan's speed.
  *
@@ -262,6 +278,13 @@ export const NO_DROP_PACE_SLIP_STEP = 1.5;
  */
 export const NO_DROP_PACE_MOST = 2;
 
+/**
+ * The remembered pace at which a paced line rides the plan's speed: **1 ÷ 1.05**,
+ * the plan's speed less the margin ({@link NO_DROP_PACE_MARGIN}). A rider whose
+ * pace is at least this has shown they hold the plan (#3444).
+ */
+export const NO_DROP_PACE_AT_PLAN = 1 / (1 + NO_DROP_PACE_MARGIN);
+
 /** Where the rider stands to the line. */
 export const RIDER_STANDINGS = [
   'with',
@@ -302,13 +325,16 @@ export interface NoDropState {
   readonly behindM: number;
   /**
    * The running mean of how far the rider has been behind the line over
-   * {@link NO_DROP_PACE_SECONDS}, metres; off the wheel, the gap itself.
+   * {@link NO_DROP_PACE_SECONDS}, metres, off the wheel too; while the line
+   * holds for a rider behind it, the gap itself; unmoved while the rider has
+   * no wheel ahead (on the front, or beside the line after a pull).
    */
   readonly shortGapM: number;
   /**
-   * The same over {@link NO_DROP_PACE_MEMORY_SECONDS}, metres; off the wheel,
-   * the gap itself, so a rider back on from a gap settles at their own
-   * distance without that reading as a loss. A rider with the line is losing
+   * The same over {@link NO_DROP_PACE_MEMORY_SECONDS}, metres: so a rider
+   * back from a wait settles at their own distance without that reading as a
+   * loss, and past {@link NO_DROP_GAPPED_METRES} it is a distance of their own
+   * (#3444). A rider is losing
    * ground when {@link shortGapM} is more than
    * {@link NO_DROP_PACE_SLIP_METRES} over it.
    */
@@ -334,6 +360,11 @@ export interface NoDropView {
   readonly members: Readonly<Record<string, MemberView>>;
   /** The speed the plan asks of the line now, m/s: a held line never rides above it. */
   readonly groupSpeedMps: number;
+  /**
+   * The speed the plan asks where the rider is, m/s: what the rider's pace is
+   * seeded against (#3444). The line's front may be on another grade.
+   */
+  readonly riderPlanSpeedMps: number;
   /** The road, for the top of a climb. */
   readonly course: RouteProfile;
   /** Whether the rider has stopped pedalling or has no power reading. The caller's word. */
@@ -549,10 +580,25 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     hold = waits ? 'waiting' : null;
   }
 
-  // The gap's two running means. Off the wheel each is the gap: the rider's
-  // pace is read from their speed there, and coming back on is not losing ground.
-  const shortGapM = behind ? behindM : meanOf(state.shortGapM, behindM, NO_DROP_PACE_SECONDS);
-  const longGapM = behind ? behindM : meanOf(state.longGapM, behindM, NO_DROP_PACE_MEMORY_SECONDS);
+  // The gap's two running means, gapped included (#3444). They move only
+  // while the rider is behind a wheel: on the front, or beside the line after
+  // a pull, there is no gap to read. While the line holds for a rider behind
+  // it, each is the gap, so coming back is not losing ground. Whether the
+  // rider keeps their gap is read before that.
+  const behindAWheel = seatNow > 0 || behindM > 0;
+  const runShortM = behindAWheel
+    ? meanOf(state.shortGapM, behindM, NO_DROP_PACE_SECONDS)
+    : state.shortGapM;
+  const runLongM = behindAWheel
+    ? meanOf(state.longGapM, behindM, NO_DROP_PACE_MEMORY_SECONDS)
+    : state.longGapM;
+  const keeping = runShortM <= runLongM + NO_DROP_PACE_SLIP_METRES;
+  // A rider whose gap's two-minute mean is past the wheel band follows at a
+  // distance of their own (#3444).
+  const ownDistance = runLongM > NO_DROP_GAPPED_METRES;
+  const comingBack = hold !== null && behind;
+  const shortGapM = comingBack ? behindM : runShortM;
+  const longGapM = comingBack ? behindM : runLongM;
 
   // The rider's pace, remembered from the first wait on. A stop is not a pace,
   // and a plan that asks no speed has no share to take. A drop ride remembers none.
@@ -560,27 +606,47 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   let paceShare = state.paceShare;
   if (!drop && !view.riderStopped && planMps > 0) {
     const step = ROTATION_WINDOW_MS / (1_000 * NO_DROP_PACE_SECONDS);
+    const rise = 1 + step * NO_DROP_PACE_MARGIN;
+    const slip = 1 - step * NO_DROP_PACE_SLIP_STEP * NO_DROP_PACE_MARGIN;
     if (paceShare === null) {
-      if (hold !== null && behind) paceShare = Math.min(1, rider.speedMps / planMps);
+      // Seeded against the plan's speed where the rider is: over the top of a
+      // climb the front is on the descent and the rider is not. Not by a
+      // regroup for a rider keeping a distance of their own inside the reach:
+      // their speed is the line's own (#3444).
+      const atOwnDistance = standing === 'gapped' && ownDistance && keeping;
+      if (hold !== null && behind && !atOwnDistance && view.riderPlanSpeedMps > 0) {
+        paceShare = Math.min(1, rider.speedMps / view.riderPlanSpeedMps);
+      }
+    } else if (hold !== null) {
+      // A held line leaves it as it is: its rider is riding back to a line
+      // set under their own speed, so that speed is the line's doing (#3444).
+    } else if (behind && ownDistance && keeping) {
+      // Off the wheel at their own distance and keeping it: their speed is
+      // the line's own, as it is on a wheel, so it rises as it does there.
+      if (state.easedSpeedMps !== null) paceShare = Math.min(NO_DROP_PACE_MOST, paceShare * rise);
+    } else if (behind && ownDistance && paceShare >= NO_DROP_PACE_AT_PLAN) {
+      // Losing ground at their own distance with the plan's pace: it comes
+      // down as on a wheel, and no further than the plan's, which they have
+      // shown they hold. One who cannot hold it reaches the reach and waits.
+      paceShare = Math.max(NO_DROP_PACE_AT_PLAN, paceShare * slip);
     } else if (behind) {
-      // Off the wheel: what they are riding is what they can hold.
+      // Off the wheel and not at a distance of their own: what they are
+      // riding is what they can hold.
       paceShare += (Math.min(1, rider.speedMps / planMps) - paceShare) * step;
     } else if (state.easedSpeedMps !== null) {
       // With the line while it is eased for them. Their speed is the line's
       // own there, so it says nothing of what they can hold: read whether
       // they keep the gap, over more than one window. Keeping it, the pace
       // rises by its margin; losing ground, it comes down by half as much again.
-      const keeping = shortGapM <= longGapM + NO_DROP_PACE_SLIP_METRES;
-      const moved =
-        paceShare * (1 + (keeping ? step : -step * NO_DROP_PACE_SLIP_STEP) * NO_DROP_PACE_MARGIN);
-      paceShare = Math.min(NO_DROP_PACE_MOST, moved);
+      paceShare = Math.min(NO_DROP_PACE_MOST, paceShare * (keeping ? rise : slip));
     }
   }
 
   // How fast the line rides where that is under the plan's speed. Held: under
   // the rider's own speed while they are behind, by a share that grows with
   // their time gap. Paced: a margin over the rider's remembered pace, given
-  // back as they come off the wheel. No floor. Never for a rider off the front.
+  // back as they come off the wheel, or off their own distance. No floor.
+  // Never for a rider off the front.
   let asked = planMps;
   if (standing !== 'off-the-front' && !drop) {
     if (hold !== null) {
@@ -592,9 +658,25 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     // it is ridden as a wait, and so is every window of every hold. A held
     // line gives nothing back, as the hold's ease is already the share of the
     // gap, and only the margin over the pace caps it (#3415).
+    //
+    // A rider at their own distance with the plan's pace is given speed back
+    // for how far they are behind that distance, its two-minute mean, and not
+    // for the distance itself (#3444): given for the distance, a rider who
+    // follows 12 m back could never have the plan's speed, and at a crawl,
+    // where 5 m gives it all, the line stood still for them. Nor is it all
+    // given back nearer than that distance again behind it: a rider whose
+    // gap wanders out to 15 m and back had the line stop at the far end.
     if (state.paceShare !== null) {
-      const off = Math.max(0, behindM - BOT_TACTIC_WHEEL_GAP_METRES);
-      const whole = Math.max(rider.speedMps * NO_DROP_PACE_GAP_SECONDS, NO_DROP_GAPPED_METRES);
+      const own = ownDistance && state.paceShare >= NO_DROP_PACE_AT_PLAN;
+      const kept = own
+        ? Math.max(BOT_TACTIC_WHEEL_GAP_METRES, longGapM)
+        : BOT_TACTIC_WHEEL_GAP_METRES;
+      const off = Math.max(0, behindM - kept);
+      const whole = Math.max(
+        rider.speedMps * NO_DROP_PACE_GAP_SECONDS,
+        NO_DROP_GAPPED_METRES,
+        own ? kept : 0,
+      );
       const give = hold !== null ? 0 : off >= whole ? 1 : off / whole;
       asked = Math.min(asked, planMps * state.paceShare * (1 + NO_DROP_PACE_MARGIN) * (1 - give));
     }

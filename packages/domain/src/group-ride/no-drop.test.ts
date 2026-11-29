@@ -17,6 +17,7 @@ import noDropSource from './no-drop.ts?raw';
 import {
   NO_DROP_FULL_EASE_SECONDS,
   NO_DROP_GAPPED_METRES,
+  NO_DROP_PACE_AT_PLAN,
   NO_DROP_PACE_MEMORY_SECONDS,
   NO_DROP_PACE_SECONDS,
   NO_DROP_REACH_METRES,
@@ -91,6 +92,7 @@ function viewOf(
     rotation: lineOf(),
     members,
     groupSpeedMps: PLAN_MPS,
+    riderPlanSpeedMps: more.groupSpeedMps ?? PLAN_MPS,
     course: FLAT,
     riderStopped: false,
     ...more,
@@ -482,16 +484,22 @@ describe('the rider’s pace, remembered from the first wait (the owner’s ruli
     expect(at(2.52)).toBeCloseTo(0.75 * DOWN, 12);
   });
 
-  it('moves each mean a window’s share of the way to the gap, and off the wheel makes each the gap', () => {
+  it('moves each mean a window’s share of the way to the gap, off the wheel too, and a held line makes each the gap', () => {
     const out = next(paced(2), 1_000, 3, 4).state;
     expect(out.shortGapM).toBeCloseTo(2 + 1 / NO_DROP_PACE_SECONDS, 12);
     expect(out.longGapM).toBeCloseTo(2 + 1 / NO_DROP_PACE_MEMORY_SECONDS, 12);
-    // Gapped, 12 m back: each mean is the gap, so coming back on to 4 m is no loss.
+    // Gapped, 12 m back, and nobody waiting: the means run on, so a rider
+    // who keeps a distance there is read as keeping it (#3444).
     const gapped = next(paced(2), 1_000, 12, 4).state;
-    expect(gapped).toMatchObject({ shortGapM: 12, longGapM: 12 });
-    const back = next({ ...gapped, easedSpeedMps: 1 }, 2_000, 4, 4).state;
+    expect(gapped.standing).toBe('gapped');
+    expect(gapped.shortGapM).toBeCloseTo(2 + 10 / NO_DROP_PACE_SECONDS, 12);
+    expect(gapped.longGapM).toBeCloseTo(2 + 10 / NO_DROP_PACE_MEMORY_SECONDS, 12);
+    // A wait for a rider behind: each mean is the gap, so coming back on to 4 m is no loss.
+    const held = next(paced(2), 1_000, 40, 4).state;
+    expect(held).toMatchObject({ hold: 'waiting', shortGapM: 40, longGapM: 40 });
+    const back = next({ ...held, hold: null, sweep: null, easedSpeedMps: 1 }, 2_000, 4, 4).state;
     expect(back.standing).toBe('with');
-    expect(back.paceShare).toBeCloseTo((gapped.paceShare as number) * UP, 12);
+    expect(back.paceShare).toBeCloseTo((held.paceShare as number) * UP, 12);
   });
 
   it('gives no more than nothing back to a rider nearer than a wheel gap', () => {
@@ -569,6 +577,117 @@ describe('the rider’s pace, remembered from the first wait (the owner’s ruli
   });
 });
 
+describe('a rider who follows at a distance of their own past the wheel band (#3444)', () => {
+  const next = (state: NoDropState, atMs: number, behindM: number, speed: number, more = {}) =>
+    stepNoDrop(
+      state,
+      viewOf(riderBehind(behindM, speed), {
+        atMs,
+        rotation: lineOf(undefined, state.hold ?? 'steady'),
+        ...more,
+      }),
+    );
+  /** A paced line, eased at a pace of `pace`, with the rider's gap kept at `keptM` for minutes. */
+  const following = (keptM: number, pace = 0.75): NoDropState => ({
+    ...startNoDrop(0),
+    nextWindowAtMs: 1_000,
+    standing: 'gapped',
+    easedSpeedMps: 5,
+    paceShare: pace,
+    behindM: keptM,
+    shortGapM: keptM,
+    longGapM: keptM,
+  });
+  const UP = 1 + 0.05 / 20;
+  const DOWN = 1 - (1.5 * 0.05) / 20;
+
+  it('is a distance of their own once the gap’s two-minute mean is past the 5 m band, and not before', () => {
+    expect(NO_DROP_PACE_AT_PLAN).toBeCloseTo(1 / 1.05, 15);
+    // 12 m back at 4 m/s, half the plan's 8: kept there, the pace rises as on a wheel.
+    expect(next(following(12), 1_000, 12, 4).state.paceShare).toBeCloseTo(0.75 * UP, 12);
+    // At 6 m the same; the line's speed is the rider's, and the pace does not follow it down.
+    expect(next(following(6), 1_000, 6, 4).state.paceShare).toBeCloseTo(0.75 * UP, 12);
+    // A rider gapped at 12 m whose gap has been 4.9 m: not their own. What they ride is what they can hold.
+    const slipped = next(following(4.9), 1_000, 12, 4).state;
+    expect(slipped.paceShare).toBeCloseTo(0.75 + (0.5 - 0.75) / 20, 12);
+  });
+
+  it('does not follow the line’s own speed to a standstill: 12 m back at whatever the line asks, it rides the plan again', () => {
+    let state = following(12);
+    let speed = 5;
+    for (let second = 1; second <= 300; second += 1) {
+      const before = state.paceShare as number;
+      state = next(state, second * 1_000, 12, speed).state;
+      expect(state.paceShare as number).toBeGreaterThanOrEqual(before);
+      speed = state.easedSpeedMps ?? PLAN_MPS;
+    }
+    expect(state.easedSpeedMps).toBeNull();
+    expect(state.paceShare as number).toBeGreaterThanOrEqual(NO_DROP_PACE_AT_PLAN);
+  });
+
+  it('comes down as on a wheel while they lose ground there, no lower than the plan’s pace they have shown', () => {
+    // 12 m over 20 s against 10 m over two minutes: a sustained loss.
+    const losing = (pace: number) =>
+      next({ ...following(12, pace), longGapM: 10 }, 1_000, 12, 4).state.paceShare as number;
+    expect(losing(1)).toBeCloseTo(DOWN, 12);
+    expect(losing(NO_DROP_PACE_AT_PLAN + 1e-4)).toBe(NO_DROP_PACE_AT_PLAN);
+    // Under the plan's pace, a rider losing ground still has the pace follow what they ride (ruling 3).
+    expect(losing(0.75)).toBeCloseTo(0.75 + (0.5 - 0.75) / 20, 12);
+  });
+
+  it('gives speed back for how far they are behind their own distance once their pace has the plan’s, not for the distance', () => {
+    // At their 12 m with the plan's pace: nothing given back, the plan's speed.
+    expect(next(following(12, 1), 1_000, 12, 8).state.easedSpeedMps).toBeNull();
+    // 2 m behind it at 8 m/s: 2 m less the mean's step, of the 16 m that 2 s is.
+    const behindOwn = 14 - (12 + 2 / NO_DROP_PACE_MEMORY_SECONDS);
+    expect(next(following(12, 1), 1_000, 14, 8).state.easedSpeedMps).toBeCloseTo(
+      PLAN_MPS * 1.05 * (1 - behindOwn / 16),
+      9,
+    );
+    // Under the plan's pace it is still given for the gap past the wheel, as before #3444.
+    expect(next(following(12, 0.9), 1_000, 12, 8).state.easedSpeedMps).toBeCloseTo(
+      PLAN_MPS * 0.9 * 1.05 * (1 - 11.35 / 16),
+      9,
+    );
+  });
+
+  it('never gives it all back nearer than their own distance again: at a crawl, 8 m past it, the line still rides', () => {
+    // 1 m/s, 20 m back, their distance 12 m: 2 s is 2 m and the band 5 m, but 12 m is the whole.
+    const kept = 12 + 8 / NO_DROP_PACE_MEMORY_SECONDS;
+    const crawl = next(following(12, 1), 1_000, 20, 1).state;
+    expect(crawl.easedSpeedMps).toBeCloseTo(PLAN_MPS * 1.05 * (1 - (20 - kept) / kept), 9);
+    expect(crawl.easedSpeedMps as number).toBeGreaterThan(0);
+  });
+
+  it('leaves the pace as it is while the line holds: the rider rides back to a line set under their speed', () => {
+    const waiting: NoDropState = { ...following(12), hold: 'waiting', standing: 'off-the-back' };
+    for (const speed of [2, 6, 12]) {
+      const held = next(waiting, 1_000, 40, speed).state;
+      expect(held.hold).toBe('waiting');
+      expect(held.paceShare).toBe(0.75);
+    }
+  });
+
+  it('is seeded against the plan’s speed where the rider is, not where the front is', () => {
+    // 6 m/s where the plan asks 6 there and 8 at the front, over the top.
+    const seeded = next(startNoDrop(0), 0, 40, 6, { riderPlanSpeedMps: 6 }).state;
+    expect(seeded).toMatchObject({ hold: 'waiting', paceShare: 1 });
+    expect(next(startNoDrop(0), 0, 40, 6, { riderPlanSpeedMps: 0 }).state.paceShare).toBeNull();
+  });
+
+  it('holds its means still while the rider has no wheel ahead: on the front there is no gap to read', () => {
+    const state: NoDropState = { ...following(12), standing: 'with', shortGapM: 2, longGapM: 3 };
+    const onFront = stepNoDrop(
+      state,
+      viewOf(membersAt({ you: 500, b1: 499.35, b2: 498.7, b3: 498.05 }), {
+        atMs: 1_000,
+        rotation: lineOf(['you', 'b1', 'b2', 'b3']),
+      }),
+    ).state;
+    expect(onFront).toMatchObject({ standing: 'with', behindM: 0, shortGapM: 2, longGapM: 3 });
+  });
+});
+
 describe('regrouping over the top of a climb', () => {
   /** The line with its front at `frontM` on the climb's course and the rider `behindM` behind b3. */
   const at = (state: NoDropState, atMs: number, frontM: number, behindM: number, speed = 4) =>
@@ -609,6 +728,23 @@ describe('regrouping over the top of a climb', () => {
     const settled = at(state, 1_000 + NO_DROP_SETTLE_MS, 1_460, 12);
     expect(settled.state).toMatchObject({ standing: 'gapped', hold: null, insideSinceMs: null });
     expect(settled.rotation.phase).toBe('steady');
+  });
+
+  it('is not seeded by a rider keeping a distance of their own, and is by one who is losing ground (#3444)', () => {
+    // 12 m back for minutes: the regroup holds, and their speed, the line's own, is no pace.
+    const keptThere: NoDropState = { ...START, standing: 'gapped', shortGapM: 12, longGapM: 12 };
+    const kept = at(at(keptThere, 0, 1_390, 12).state, 1_000, 1_410, 12).state;
+    expect(kept).toMatchObject({ hold: 'regrouping', paceShare: null });
+    // On a wheel for a moment while it regroups, their distance is left
+    // alone: the means are the gap only for a rider coming back.
+    const onAWheel = at(kept, 2_000, 1_415, 1).state;
+    expect(onAWheel).toMatchObject({ hold: 'regrouping', standing: 'with' });
+    expect(onAWheel.longGapM).toBeGreaterThan(11.8);
+    // The same gap opened over the last 20 s against 2 m over two minutes: seeded.
+    const opening: NoDropState = { ...keptThere, shortGapM: 10, longGapM: 2 };
+    const opened = at(at(opening, 0, 1_390, 12).state, 1_000, 1_410, 12).state;
+    expect(opened.hold).toBe('regrouping');
+    expect(opened.paceShare).toBe(0.5);
   });
 
   it('with the rider 15 s behind, regroups until they are inside the reach and only then counts the settle time', () => {

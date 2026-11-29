@@ -386,6 +386,10 @@ export function stepGroupRide(
       rotation: state.rotation,
       members,
       groupSpeedMps: planSpeedMps,
+      // A rider who is nowhere finite is the rule's to refuse, as `view-out-of-range`.
+      riderPlanSpeedMps: Number.isFinite(input.rider.distanceM)
+        ? plan.speedNowAt(input.rider.distanceM)
+        : planSpeedMps,
       course,
       riderStopped: input.riderStopped ?? false,
       ...(drop ? { drop } : {}),
