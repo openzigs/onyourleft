@@ -137,6 +137,15 @@
  * A rider who has stopped does not move the pace: a stop is not a pace. A
  * one-off gap still ends in a wait or a regroup, as above.
  *
+ * **Nor is a standing start** (#3405). A hold that the rider stopped in
+ * ({@link NoDropState.restarting}) neither seeds the pace nor moves it until
+ * it ends, with the rider back on a wheel and riding. Seeded from a rider
+ * setting off from rest, the pace began near nought, and as it rises by a
+ * share of itself the line crawled for most of half an hour after a stop on
+ * a climb, with a rider who held the wheel all the while. A rider who then
+ * cannot hold the line's speed comes off it, and the wait that follows seeds
+ * the pace with what they ride.
+ *
  * ## 6. A drop ride: one warning, then `dropped` (#3420)
  *
  * {@link NoDropView.drop} is the caller's word that a drop ride's rules apply
@@ -353,6 +362,12 @@ export interface NoDropState {
    * {@link NO_DROP_PACE_SLIP_METRES} over it.
    */
   readonly longGapM: number;
+  /**
+   * Whether the line's hold has had the rider stopped in it: from the window
+   * they stop in until the hold ends. While it is so they are setting off
+   * from rest, and the pace is not read (#3405). `false` with no hold.
+   */
+  readonly restarting: boolean;
   /** Since when a regrouping line's rider has been inside the reach, or `null`. */
   readonly insideSinceMs: number | null;
   /** Whether the front was over the top of a climb at the last window. */
@@ -406,6 +421,7 @@ export function startNoDrop(atMs: number): NoDropState {
     behindM: 0,
     shortGapM: 0,
     longGapM: 0,
+    restarting: false,
     insideSinceMs: null,
     overTheTop: false,
     warningEndsAtMs: null,
@@ -618,10 +634,12 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   const longGapM = comingBack ? behindM : runLongM;
 
   // The rider's pace, remembered from the first wait on. A stop is not a pace,
-  // and a plan that asks no speed has no share to take. A drop ride remembers none.
+  // nor is setting off from one in the hold it began (#3405), and a plan that
+  // asks no speed has no share to take. A drop ride remembers none.
+  const restarting = hold !== null && (view.riderStopped || state.restarting);
   const planMps = view.groupSpeedMps;
   let paceShare = state.paceShare;
-  if (!drop && !view.riderStopped && planMps > 0) {
+  if (!drop && !view.riderStopped && !restarting && planMps > 0) {
     const step = ROTATION_WINDOW_MS / (1_000 * NO_DROP_PACE_SECONDS);
     const rise = 1 + step * NO_DROP_PACE_MARGIN;
     const slip = 1 - step * NO_DROP_PACE_SLIP_STEP * NO_DROP_PACE_MARGIN;
@@ -727,6 +745,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       behindM,
       shortGapM,
       longGapM,
+      restarting,
       insideSinceMs,
       // Seen only on a window with the no-drop rules, so a soft drop's regroup
       // begins on the first of them over the crest (#3421).

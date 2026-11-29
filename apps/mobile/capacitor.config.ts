@@ -45,6 +45,14 @@ const config = {
     // `capacitor://localhost` by default) is spike S2's question and #1772's
     // decision, and the content mode on iPad is #1768's.
     scheme: 'App',
+    // #1759: the WebView's own background before the page paints, the iOS
+    // counterpart of Android's `oyl_canvas` (#999). Capacitor's default is
+    // `UIColor.systemBackground`, white on a device in light mode, behind a
+    // page that starts dark in either mode (#992). It is one colour, not a
+    // per-appearance one, because the page starts on the dark canvas in both;
+    // the launch screen's `LaunchBackground` colour set names it per
+    // appearance. `src/ios/launch-screen.test.ts` holds both to the palette.
+    backgroundColor: '#101215',
   },
   plugins: {
     // #2050: the launch splash is held until the page has painted, so a rider
