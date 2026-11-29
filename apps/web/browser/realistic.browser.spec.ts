@@ -24,15 +24,16 @@
  * July day and on an autumn or a winter one draws a different picture in the
  * same draw calls and triangles, from the same files.
  *
- * And since #3286, **the field life**: an autumn frame in the pasture fixture
- * draws its animals and its bales, read off the view's own belt
- * (`three-renderer.ts` §`fieldLifeStatsOf`) — one load, which is what the
- * shard has room for.
- *
  * The default URL's road is read back too, by its fingerprint, on the #616
  * load (#1559): the same road every validation 0002 row was taken on. And
  * since #3282 that load's held frame is drawn at every realistic rung in turn,
  * each never costing more than the one above (`realistic-rungs.ts`).
+ *
+ * And since #3283, **the moving cars**: `town=streets` with `levers=-pacer`
+ * puts the free ride's oncoming cars in the frame, so real WebGL draws them in
+ * the parked cars' one belt with their corners rewritten in place. One load:
+ * the shard's last (`nightly-split.test.ts` §"#1698"); the pacer's side, none,
+ * is `realistic/town.test.ts` §"the realistic page's `pacer` lever".
  *
  * ⚠️ **The page's other describes are in two more files since #1698**: the
  * tree levers (#1283, #1294, #1523) in `realistic-trees.browser.spec.ts`, and
@@ -50,8 +51,9 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { MOVING_CARS_MAX } from '../src/game/moving-cars';
 import {
-  REALISTIC_FIELD_LIFE_TRIANGLES,
+  REALISTIC_PARKED_CAR_TRIANGLES,
   REALISTIC_WOODED_DRAW_CALLS,
 } from '../src/game/realistic-budget';
 
@@ -209,25 +211,30 @@ test.describe('the route’s own season, in the realistic world — #1623', { ta
   });
 });
 
-test.describe('the realistic page’s field life, through the view — #3286', { tag: NIGHTLY }, () => {
-  // At 320 × 180: the case reads counts, which the canvas's size does not move.
+test.describe('the realistic page’s moving cars — #3283', { tag: NIGHTLY }, () => {
+  // Counts, not pixels: the canvas's size decides none of them (`SIXTEENTH_PAGE`).
   test.use({ viewport: SIXTEENTH_PAGE });
 
-  test('draws the pasture’s animals and, on a day in October, its bales', async ({ page }) => {
-    test.setTimeout(2 * REALISTIC_LOAD_BUDGET_MS);
-    // Inside the pasture fixture's meadow and farmland, held; the people off.
-    const october = await ride(
-      page,
-      '?ladder=0&panel=0&seconds=1&town=pasture&at=1000&date=2026-10-15&levers=-people',
+  test('draws the free ride’s oncoming cars in the parked cars’ belt with the pacer off', async ({
+    page,
+  }) => {
+    // Held on `neighbourhoodFixture`'s grid where an oncoming car is in reach:
+    // `moving-cars.ts` places one there from 995 m to 1 255 m.
+    const free = await ride(page, '?ladder=0&panel=0&seconds=1&town=streets&at=1030&levers=-pacer');
+    const belt = free.page.parkedCars;
+    console.log(
+      `#3283 town=streets at=1030 levers=-pacer: belt ${JSON.stringify(belt)}, ` +
+        `${String(free.result.lastFrame.calls)} calls`,
     );
-    const fieldLife = october.page.fieldLife;
-    console.log(`#3286 town=pasture at=1000 on 15 October: ${JSON.stringify(fieldLife)}`);
-    // The belt reads the pieces the frame carried and the season the view was
-    // told by `setSeason`: it draws none if either is not handed on, and no
-    // bale if the season is not.
-    expect(fieldLife?.animals ?? 0).toBeGreaterThan(0);
-    expect(fieldLife?.bales ?? 0).toBeGreaterThan(0);
-    expect(fieldLife?.triangles ?? 0).toBeGreaterThan(0);
-    expect(fieldLife?.triangles ?? 0).toBeLessThanOrEqual(REALISTIC_FIELD_LIFE_TRIANGLES);
+    expect(free.result.leversOff).toEqual(['pacer']);
+    // The lever reaches the belt: a moving car drawn with its wheels, inside
+    // the cap and inside the parked cars' ceiling.
+    expect(belt?.moving ?? 0).toBeGreaterThan(0);
+    expect(belt?.moving ?? 0).toBeLessThanOrEqual(MOVING_CARS_MAX);
+    expect(belt?.near ?? 0).toBeGreaterThanOrEqual(belt?.moving ?? 0);
+    expect(belt?.triangles ?? 0).toBeLessThanOrEqual(REALISTIC_PARKED_CAR_TRIANGLES);
+    // Frame after frame their corners were rewritten in place on a real
+    // context (`addUpdateRange`), the street not rebuilt for them.
+    expect(belt?.moves ?? 0).toBeGreaterThan(0);
   });
 });

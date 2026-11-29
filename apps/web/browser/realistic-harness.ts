@@ -922,6 +922,8 @@ async function run(): Promise<void> {
       parkedCarsOff: config.leversOff.includes('parked-cars') || config.delivery !== undefined,
       // #3286's pair: no cow, sheep or bale in the mapped fields.
       fieldLifeOff: config.leversOff.includes('field-life'),
+      // #3283's pair: no pacer, and the free ride's moving cars in its place.
+      pacerOff: config.leversOff.includes('pacer'),
       // #2973's pair: the mapped streets off the route undrawn.
       nearbyStreetsOff: !nearbyStreetsWithLevers(config.leversOff),
       // #2972's pair: the mapped footways and zebras undrawn.

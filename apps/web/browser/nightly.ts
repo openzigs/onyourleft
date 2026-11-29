@@ -150,6 +150,17 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
       '`mapped-building-belt.test.ts` §"#1626" and `winter-lights-wiring.test.tsx`.',
   },
   {
+    spec: 'realistic-field-life.browser.spec.ts',
+    describe: 'the realistic page’s field life, through the view — #3286',
+    seconds: 'one more load of the owner’s page, at 320 × 180',
+    why:
+      'the owner’s page’s `town=pasture` on an October day: that the view hands the frame’s ' +
+      'cows, sheep and bales, and the season it was told, to its field-life belt, read off the ' +
+      'belt’s own counts. An instrument of a page that ships in no build; the belt, the ' +
+      'shapes and the bales’ season are held in the required suite by `field-life.test.ts` ' +
+      'and `field-life-belt.test.ts`.',
+  },
+  {
     spec: 'realistic-town.browser.spec.ts',
     describe: 'the realistic page’s village road — #1559',
     seconds: 'one more load of the owner’s page, about 18 s on a Mac',
@@ -256,14 +267,14 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
   },
   {
     spec: 'realistic.browser.spec.ts',
-    describe: 'the realistic page’s field life, through the view — #3286',
-    seconds: 'one more load of the owner’s page, at 320 × 180',
+    describe: 'the realistic page’s moving cars — #3283',
+    seconds: 'one more load of the owner’s page',
     why:
-      'the owner’s page’s `town=pasture` on an October day: that the view hands the frame’s ' +
-      'cows, sheep and bales, and the season it was told, to its field-life belt, read off the ' +
-      'belt’s own counts. An instrument of a page that ships in no build; the belt, the ' +
-      'shapes and the bales’ season are held in the required suite by `field-life.test.ts` ' +
-      'and `field-life-belt.test.ts`.',
+      'the owner’s page’s `-pacer` lever, for #3283’s by-eye capture: that the free ride’s ' +
+      'oncoming cars are drawn in the parked cars’ belt on a real context, their corners ' +
+      'rewritten in place. An instrument of a page that ships in no build; where the cars go ' +
+      'is held in the required suite by `moving-cars.test.ts` and `moving-cars-scene.test.ts`, ' +
+      'the belt by `parked-car-belt.test.ts`, and the lever by `realistic/town.test.ts`.',
   },
   {
     spec: 'reflow.browser.spec.ts',
