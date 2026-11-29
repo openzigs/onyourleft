@@ -150,7 +150,8 @@ export const FIELD_LIFE_NEAR_METRES = 60;
 
 /**
  * How many animals a frame draws at their near level at most: **6**. The rest
- * of {@link FIELD_ANIMALS_MAX} are the far level, a few boxes each.
+ * of {@link FIELD_ANIMALS_MAX} are the far level, the pack's animal cut to
+ * about 54 triangles (`field-life-shapes.ts`).
  */
 export const FIELD_ANIMALS_NEAR_MAX = 6;
 

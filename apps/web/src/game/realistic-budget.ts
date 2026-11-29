@@ -389,17 +389,16 @@ export const REALISTIC_TRIANGLES: Readonly<
   'chain-link': 180,
   /**
    * One grazing animal at its near level — #3286, ADR 0099 D-4 item 1:
-   * **600**, the issue's proposal. Generated in code from boxes
-   * (`field-life-shapes.ts`): a cow standing is 70 today, a sheep 60. Held by
-   * `field-life-belt.test.ts`, which builds every kind, pose and coat and
-   * counts. Seen from 25 m at the nearest (`field-life.ts`
-   * §`FIELD_LIFE_ROAD_CLEAR_METRES`), so the room is for an individual CC0
-   * model under ADR 0099 D-1's second row if the boxes read as a toy.
+   * **600**, the issue's proposal. Since the owner's ruling of 2026-11-28 on
+   * #3384, Quaternius's CC0 Farm Animal Pack's cow and sheep, cut to 556 by
+   * the pipeline (`field-life-shapes.ts` §`FIELD_LIFE_SHAPE_TRIANGLES`, 560 at
+   * most). Held by `field-life-belt.test.ts`, which reads every committed
+   * shape off `field_life.glb` and counts.
    */
   animal: 600,
-  /** The same animal at its far level, a few boxes — #3286: **60**; 40 today. */
+  /** The same animal at its far level — #3286: **60**; the pack's animal cut to 54 today. */
   'animal-far': 60,
-  /** One round bale, either level — #3286: **60**; an eight-sided prism, 28 today. */
+  /** One round bale, either level — #3286: **60**; the pipeline's 14-sided bale, 52 today. */
   bale: 60,
 };
 
@@ -1354,15 +1353,16 @@ export const REALISTIC_PARKED_CAR_DRAW_CALLS = 1;
  * built — `field-life.ts` §`FIELD_ANIMALS_NEAR_MAX` (6) animals at
  * {@link REALISTIC_TRIANGLES}' `animal` (600), the rest of §`FIELD_ANIMALS_MAX`
  * (24) at `animal-far` (60), and §`FIELD_BALES_MAX` (18) bales at `bale` (60).
- * As built the worst is 6 × 70 + 24 × 40 + 18 × 28 = 1 884
- * (`three-renderer.ts` §`fieldLifeWorstTriangles`), so a cow may grow to its
- * ceiling without this figure or the frame's moving.
+ * As built, since #3384's models, the worst is 6 × 556 + 24 × 54 + 18 × 52 =
+ * 5 568 (`three-renderer.ts` §`fieldLifeWorstTriangles`, on the committed
+ * shapes), inside this figure.
  *
  * ⚠️ **INSIDE {@link REALISTIC_FRAME_TRIANGLES}**, by that constant's own
  * rule: the realistic world's alone. `realistic-budget.test.ts` adds it to the
  * fullest frame the caps allow, a street of parked cars included, and holds
- * the sum; no ceiling was raised to make the room. Generated in code: no
- * file, no texture, no byte of {@link REALISTIC_BUILD_BYTES}.
+ * the sum; no ceiling was raised to make the room. Since #3384 the shapes are
+ * one GLB, `field_life.glb` (about 373 KB of {@link REALISTIC_BUILD_BYTES}),
+ * with no texture.
  *
  * @test-facing held by `realistic-budget.test.ts` and `field-life-belt.test.ts`
  */

@@ -26715,6 +26715,14 @@ export function disposeMappedBuildingMaterials(materials: MappedBuildingMaterial
 }
 
 /**
+ * The name both of {@link mappedBuildingWarmUp}'s meshes carry — #3286, the
+ * owner's finding of 2026-11-28 on #3384: the realistic page's layer switch
+ * (`browser/realistic/layers.ts`) places them by it, since they join the
+ * scene through no belt's `addTo` and draw nothing.
+ */
+export const MAPPED_BUILDING_WARM_UP = 'mapped-building-warm-up';
+
+/**
  * Two meshes that draw nothing, in every one of the mapped buildings'
  * materials: what `prepare` compiles their programs from — #3107, PR #3117's
  * review. @see RealisticDrawing.readyMapped
@@ -26734,14 +26742,6 @@ export function disposeMappedBuildingMaterials(materials: MappedBuildingMaterial
  * Hidden, as a belt with nothing to draw is: `compile` reads hidden objects,
  * and nothing is ever drawn from them.
  */
-/**
- * The name both of {@link mappedBuildingWarmUp}'s meshes carry — #3286, the
- * owner's finding of 2026-11-28 on #3384: the realistic page's layer switch
- * (`browser/realistic/layers.ts`) places them by it, since they join the
- * scene through no belt's `addTo` and draw nothing.
- */
-export const MAPPED_BUILDING_WARM_UP = 'mapped-building-warm-up';
-
 export function mappedBuildingWarmUp(materials: MappedBuildingMaterials): {
   readonly surfaces: Mesh;
   readonly models: Mesh;
