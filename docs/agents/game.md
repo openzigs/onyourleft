@@ -161,7 +161,9 @@ tick runs past a case's 5 s under coverage. The marks and their reasons are in
 pull request, with the reason. ⚠️ **A ride written red is not yet a gate**: `marks.ts`
 §`WRITTEN_RED` lists each ride below its mark on the day #3502 wrote it, with the issue that fixes it;
 the command prints it `AWAITS #n` and the tests hold it red, so **the pull request that fixes it must
-take its entry off**, and from then it is a gate. A stop just
+take its entry off**, and from then it is a gate. `steady-efforts.test.ts` (#3498) rides a steady
+180 W and 200 W for 15 minutes of level road and `breaks-away` once: the front had, no bot past them on
+it, never `off-the-front`, and one re-seat for a real break. A stop just
 before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:

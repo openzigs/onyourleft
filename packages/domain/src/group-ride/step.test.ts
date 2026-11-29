@@ -719,8 +719,18 @@ describe('no-drop (#3301)', () => {
     expect(left.state.ledger).toEqual({ ridingSeconds: 0.5 });
   });
 
+  /**
+   * `state` with the rider clear of the line since 3 s ago, 2.8 m clear then:
+   * on a real break at this tick if they are a metre further clear and riding
+   * away (#3498, `no-drop.ts`).
+   */
+  const breaking = (state: GroupRideState): GroupRideState => ({
+    ...state,
+    noDrop: { ...state.noDrop, clearSinceMs: state.atMs - 3_000, clearFromM: 2.8 },
+  });
+
   it('names a rider off the front, moves them out of the line, and has the bot that was behind them hold a bot’s wheel', () => {
-    const { answer, physics } = tick({ distanceM: 104, speedMps: 11 });
+    const { answer, physics } = tick({ distanceM: 105.5, speedMps: 11 }, breaking(start()));
     expect(answer.rotation.roles.you).toBe('off-the-front');
     expect(answer.state.rotation.order).toEqual(['b1', 'b2', 'b3', 'you']);
     expect(answer.state.rotation.phase).toBe('forming');
@@ -736,7 +746,7 @@ describe('no-drop (#3301)', () => {
 
   it('does not chase a rider beyond the draft’s reach up the road: the front rides the plan’s power to the watt', () => {
     // Half a metre a second under its speed: in the rider's shelter it would be held to that speed.
-    const state = withBot(start(), 'b1', { speedMps: GROUP_MPS + 0.5 });
+    const state = breaking(withBot(start(), 'b1', { speedMps: GROUP_MPS + 0.5 }));
     const beyond = tick({ distanceM: FRONT_M + 30.5, speedMps: 11 }, state);
     expect(beyond.answer.rotation.roles.you).toBe('off-the-front');
     expect(beyond.answer.state.bots.b1?.powerWatts).toBe(150 - FRONT_M / GROUP_MPS);

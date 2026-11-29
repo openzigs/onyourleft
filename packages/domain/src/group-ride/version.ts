@@ -26,5 +26,9 @@
  *   crest and the no-drop rules elsewhere; a dropped rider is waited for and
  *   regrouped for under the no-drop rules, and back in the line inside the
  *   reach during a regroup.
+ * - **6** (#3498): the rider's seat follows the road inside a rotating line, a
+ *   rider is off the front only on a real break (clear of every bot by a bike
+ *   length and the wheel band for 3 s), once per break, and a bot easing off
+ *   a pull latches onto the last bot behind a rider who is up the road of it.
  */
-export const GROUP_RIDE_CODE_VERSION = 5;
+export const GROUP_RIDE_CODE_VERSION = 6;

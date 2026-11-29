@@ -25,7 +25,7 @@
  * | `sweep-wheel-at-pace` | `sweep-wheel-6m` | flat, hilly | the group's average within {@link SWEEP_WHEEL_AVERAGE_PERCENT} % of the one asked |
  * | `no-flicker` | `steady`, `screen`, the four efforts, `presses-holds`, `breaks-away` | all | no role flip (`score.ts` §`FLICKER_SECONDS`) |
  * | `never-ahead` | `steady`, `never-presses`, `screen`, `presses-holds` (all); `effort-150`–`effort-200` (flat) | | no second `off-the-front` |
- * | `turns-in-order` | as `never-ahead` | | every new front the one after the last in the line's order |
+ * | `turns-in-order` | as `never-ahead` | | every bot new to the front on the old front's wheel before it: nobody passed over (#3498) |
  * | `gets-the-front` | `screen` (all); `effort-180`, `effort-200` (flat) | | at least one turn on the front |
  * | `no-pass-through` | as `never-ahead` | | no bot through the rider while they hold their place |
  * | `place-agrees` | `steady`, `never-presses`, `screen` (all); `effort-180` (flat) | | *In line* reads the drawn place in every window |
@@ -85,6 +85,12 @@ export interface PassMark {
 /** #3502's finding on the deeper line: a wheel-holder corrected on the hilly and rolling courses. */
 export const NO_CORRECTION_ISSUE = 3503;
 
+/**
+ * What #3498 left of the marks #3502 wrote red for it: a role that flickers
+ * behind the line, and a bot past a rider who is latching back on or braking.
+ */
+export const BEHIND_FLICKER_ISSUE = 3536;
+
 /** A ride of a mark that is not yet a gate: the issue whose fix it waits for, by rider and course. */
 type Awaiting = Readonly<
   Partial<Record<ScriptedRider, Readonly<Partial<Record<CourseName, number>>>>>
@@ -106,38 +112,22 @@ const on = (
 export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   'no-correction': { steady: on(NO_CORRECTION_ISSUE, 'hilly', 'rolling') },
   // #3466's measured 8.6 % under on the hilly course with five bots at a quarter-second tick;
-  // the deeper line at the game's tick is 22.4 % under. The loss left is #3481's.
-  'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'hilly') },
+  // the deeper line at the game's tick is 22.4 % under. The loss left is #3481's. On the flat
+  // course since #3498, 19.0 % under (8.4 % before): a bot that pulls off latches onto the last
+  // bot of the line and no longer drops back behind a rider on the sweep's wheel, so the sweep
+  // stays with them, and the rider at a distance of their own pulls the paced line down (#3481).
+  'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'flat', 'hilly') },
+  // What #3498 left: flips behind the line, gapped or off the back, never through ahead (#3536).
   'no-flicker': {
-    screen: on(3498, 'hilly', 'rolling'),
-    'effort-150': on(3498, 'flat', 'hilly', 'rolling'),
-    'effort-180': on(3498, 'flat', 'hilly', 'rolling'),
-    'effort-200': on(3498, 'flat', 'hilly', 'rolling'),
-    'effort-250': on(3498, 'flat', 'hilly', 'rolling'),
-    'breaks-away': on(3498, 'flat', 'hilly', 'rolling'),
-    // From #3466's wheel-holder, which no longer reads the sweep's surplus.
-    'presses-holds': on(3498, 'hilly'),
+    screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
+    'effort-150': on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
+    'effort-180': on(BEHIND_FLICKER_ISSUE, 'hilly'),
+    'effort-200': on(BEHIND_FLICKER_ISSUE, 'hilly'),
+    'effort-250': on(BEHIND_FLICKER_ISSUE, 'hilly'),
+    'presses-holds': on(BEHIND_FLICKER_ISSUE, 'hilly'),
   },
-  'never-ahead': {
-    screen: on(3498, 'hilly', 'rolling'),
-    'effort-150': on(3498, 'flat'),
-    'effort-180': on(3498, 'flat'),
-    'effort-200': on(3498, 'flat'),
-  },
-  'turns-in-order': {
-    screen: on(3498, 'hilly'),
-    'effort-150': on(3498, 'flat'),
-    'effort-180': on(3498, 'flat'),
-  },
-  'no-pass-through': {
-    screen: on(3498, 'hilly', 'rolling'),
-    'effort-150': on(3498, 'flat'),
-  },
-  'gets-the-front': {
-    screen: on(3498, 'hilly', 'rolling'),
-    'effort-180': on(3498, 'flat'),
-    'effort-200': on(3498, 'flat'),
-  },
+  // A bot past the screen rider as they latch back on, and past them as they brake hard (#3536).
+  'no-pass-through': { screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling') },
   'place-agrees': {
     steady: on(3501, 'flat', 'hilly', 'rolling'),
     'never-presses': on(3501, 'flat', 'hilly', 'rolling'),
@@ -374,7 +364,7 @@ export const PASS_MARKS: readonly PassMark[] = [
   ...neverAway({
     mark: 'turns-in-order',
     reason:
-      '#3498, ADR 0101: the front comes round in the order the line set off in, the rider in their turn, never passed over',
+      "#3498, ADR 0101: every bot new to the front was on the old front's wheel, so nobody is passed over; a rider who rides up the line has the front when they ride past it (the owner's ruling of 2026-11-29)",
     scored: (score) => score.turnsOutOfOrder,
     most: 0,
   }),

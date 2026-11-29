@@ -766,3 +766,22 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   side is what a ride does. On Q18, ADR 0103 D-1 answers *not now*: `PHYSICS_VERSION` stays 2, so
   D-3.3 holds as written for Phase 4 too, #3430 is parked, and ADR 0103 D-2 says what reopens it.
   The press is unchanged and still cannot reach the trainer (D-6.5). (#3429)
+- **2026-11-29** — **D-3.8's and Q11's *"the rider off the front"* now means a real break, and a
+  rider's seat follows the road.** The owner ruled on
+  [#3498](https://github.com/openzigs/onyourleft/issues/3498#issuecomment-7265656191) after the
+  tablet ride of 2026-11-29. In that ride a rider was never given the front, and was flipped
+  ahead and back dozens of times.
+  1. **The seat follows the road.** A rider in a rotating line who rides past the member ahead
+     takes that seat. Past the front, they have the front and their pull begins, out of the order
+     the line set off in.
+  2. **Off the front is a real break.** The rider must be clear of every bot by a bike length and
+     the wheel band (2.75 m) for 3 s, 1 m further clear than when first clear, and riding 2 km/h
+     faster than the nearest bot. Each break re-seats them at the back once, and they are held
+     there until they are behind the line's last bot.
+  3. **A bot that pulls off latches onto the last bot of the line that holds together.** It never
+     latches onto a rider who is off its back or up the road of it, and never passes them.
+
+  The group still does not chase (Q11 holds). The front bot holds its pace, and every figure is
+  *proposed* for the harness and the owner's ride. Built in `packages/domain/src/group-ride/`
+  `no-drop.ts` and `rotation.ts`, `GROUP_RIDE_CODE_VERSION` 6. The rules' line keeps its odometer
+  spacing, so D-3.2's draft inputs are unchanged; spacing it as drawn is #3537. (#3498)

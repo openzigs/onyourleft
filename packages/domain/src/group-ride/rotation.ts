@@ -17,8 +17,8 @@
  * |---|---|---|
  * | `forming` | `steady` | every gap is inside the wheel band, or {@link ROTATION_FORMING_MOST_MS} has passed |
  * | `steady` | `changing` | a bot's pull timer ends or it is tired; the rider presses pull off; the rider fades on the front |
- * | `changing` | `latching` | the old front rider is behind the last wheel |
- * | `latching` | `steady` | the old front rider's gap to the last wheel is inside the wheel band |
+ * | `changing` | `latching` | the old front rider is behind the wheel they latch onto ({@link latchWheelOf}) |
+ * | `latching` | `steady` | the old front rider's gap to that wheel is inside the wheel band; they are seated behind it |
  * | `waiting`, `regrouping` | — | `no-drop.ts` (#3301) moves the line into and out of them; here they hold |
  *
  * ## A bot's pull
@@ -367,6 +367,38 @@ function distanceOf(view: RotationView, id: string): number {
   return (view.members[id] as MemberView).distanceM;
 }
 
+/**
+ * The wheel a member who has pulled off latches onto (#3498): the last member
+ * of the line that holds together, and never a rider who is not on its last
+ * wheel. From the front back, the line holds together while each member is
+ * within the rider's wheel band ({@link ROTATION_RIDER_WHEEL_BAND_METRES}) of
+ * the one ahead, so a rider off the back, and the bot gone back to sweep for
+ * them, are not its end: the member who pulled off latches onto the last bot
+ * of the line ahead of them and does not drift back to a rider who has lost
+ * the wheel. Nor onto a rider at the back who is more than the wheel band up
+ * the road of the member ahead of them: then it is that member, so a bot
+ * easing off a pull never sprints up to a rider ahead of it, nor through them.
+ * `step.ts` rides the aside bot by the same answer.
+ */
+export function latchWheelOf(
+  order: readonly string[],
+  members: Readonly<Record<string, MemberView>>,
+  riderId: string | null,
+): string {
+  const at = (id: string): number => (members[id] as MemberView).distanceM;
+  let end = 0;
+  while (
+    end + 1 < order.length &&
+    at(order[end] as string) - at(order[end + 1] as string) <= ROTATION_RIDER_WHEEL_BAND_METRES
+  ) {
+    end += 1;
+  }
+  const last = order[end] as string;
+  if (last !== riderId || end === 0) return last;
+  const before = order[end - 1] as string;
+  return at(last) > at(before) + ROTATION_WHEEL_BAND_METRES ? before : last;
+}
+
 /** Whether every gap from one member to the next in `order` is on the wheel. */
 function closedUp(view: RotationView, order: readonly string[]): boolean {
   return order.every(
@@ -553,12 +585,12 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
     }
     case 'changing': {
       const aside = state.aside as string;
-      const last = order[order.length - 1] as string;
+      const last = latchWheelOf(order, view.members, riderId);
       return same(distanceOf(view, aside) < distanceOf(view, last) ? 'latching' : 'changing');
     }
     case 'latching': {
       const aside = state.aside as string;
-      const last = order[order.length - 1] as string;
+      const last = latchWheelOf(order, view.members, riderId);
       const band =
         aside === riderIdOf(state.line)
           ? ROTATION_RIDER_WHEEL_BAND_METRES
@@ -566,7 +598,13 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
       if (distanceOf(view, last) - distanceOf(view, aside) > band) {
         return same('latching');
       }
-      return { ...same('steady'), order: [...order, aside], aside: null };
+      // Behind the wheel it latched onto: in front of a rider up the road, else at the back.
+      const seat = order.indexOf(last) + 1;
+      return {
+        ...same('steady'),
+        order: [...order.slice(0, seat), aside, ...order.slice(seat)],
+        aside: null,
+      };
     }
     // `no-drop.ts` (#3301) moves the line into and out of these; here they hold.
     case 'waiting':

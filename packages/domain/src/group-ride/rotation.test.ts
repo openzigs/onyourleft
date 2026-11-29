@@ -16,6 +16,7 @@ import rolesSource from './roles.ts?raw';
 import { isLineRole, LINE_PHASES, RIDER_ROLES, type LinePhase, type RiderRole } from './roles';
 import rotationSource from './rotation.ts?raw';
 import {
+  latchWheelOf,
   ROTATION_BOT_PULL_MS,
   ROTATION_CATCH_UP_SHARE,
   ROTATION_CLIMB_HOLD_METRES,
@@ -506,6 +507,66 @@ describe('changing → latching → steady', () => {
       members: { ...view.members, b1: { distanceM: lastM - 0.9, speedMps: 8 } },
     };
     expect(stepRotation(latching, near).state.phase).toBe('steady');
+  });
+});
+
+describe('a member who pulls off latches onto the last bot of the line, never through a rider (#3498)', () => {
+  const at = (
+    positions: Readonly<Record<string, number>>,
+  ): Readonly<Record<string, { distanceM: number; speedMps: number }>> =>
+    Object.fromEntries(
+      Object.entries(positions).map(([id, distanceM]) => [id, { distanceM, speedMps: 8 }]),
+    );
+
+  it('is the rider on the last wheel, as it always was', () => {
+    const order = ['b2', 'b3', 'you'];
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 98.7 }), 'you')).toBe('you');
+    // 5 m off the last bot is still their wheel: the rider's own band.
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 94.35 }), 'you')).toBe('you');
+  });
+
+  it('is the bot ahead of a rider up the road of it by more than the wheel band, not the rider', () => {
+    const order = ['b2', 'b3', 'you'];
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 100.35 }), 'you')).toBe('you');
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 100.36 }), 'you')).toBe('b3');
+  });
+
+  it('is the last bot of the line that holds together: not a rider off its back, nor the sweep with them', () => {
+    // b4 has gone back to sweep for a rider 9 m behind the line.
+    const order = ['b2', 'b3', 'b4', 'you'];
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, b4: 92, you: 90.7 }), 'you')).toBe('b3');
+    expect(latchWheelOf(['b2', 'b3', 'you'], at({ b2: 100, b3: 99.35, you: 94 }), 'you')).toBe(
+      'b3',
+    );
+  });
+
+  it('is the last of the order where no rider is in the line', () => {
+    expect(latchWheelOf(['b2', 'b3'], at({ b2: 100, b3: 99.35 }), null)).toBe('b3');
+    expect(latchWheelOf(['b2'], at({ b2: 100 }), 'you')).toBe('b2');
+  });
+
+  it('seats the member who latched behind that wheel: ahead of a rider who is not on it', () => {
+    const line: readonly LineMember[] = [bot('b1'), bot('b2'), bot('b3'), RIDER];
+    const state: RotationState = {
+      ...startRotation({ line, seed: 1, atMs: 0 }),
+      phase: 'latching',
+      order: ['b2', 'b3', 'you'],
+      aside: 'b1',
+      nextWindowAtMs: 0,
+    };
+    // The rider 9 m off the back; b1 drifting back is on b3's wheel.
+    const view = viewOf(state, 0, {
+      members: at({ b2: 100, b3: 99.35, b1: 98.7, you: 90 }),
+    });
+    const step = stepRotation(state, view);
+    expect(step.state.phase).toBe('steady');
+    expect(step.state.order).toEqual(['b2', 'b3', 'b1', 'you']);
+    // On the rider's wheel: behind them, as it always was.
+    const behind = stepRotation(state, {
+      ...view,
+      members: at({ b2: 100, b3: 99.35, you: 98.7, b1: 98.05 }),
+    });
+    expect(behind.state.order).toEqual(['b2', 'b3', 'you', 'b1']);
   });
 });
 

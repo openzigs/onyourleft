@@ -160,6 +160,7 @@ import {
 } from './no-drop';
 import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan } from './plan';
 import {
+  latchWheelOf,
   ROTATION_EASE_SHARE,
   startRotation,
   stepRotation,
@@ -576,7 +577,8 @@ export function stepGroupRide(
       // speed where the line is slower than it is asked: behind a rider on
       // the front who cannot hold the group's speed it still drops back
       // (#3301), and the line is not left waiting for a change to finish.
-      const last = onWheel(order[order.length - 1] as string);
+      // #3498: never onto a rider who is up the road of the last bot.
+      const last = onWheel(latchWheelOf(order, members, riderId));
       const drift = Math.min(asked, at(order[0] as string).speedMps * (1 - ROTATION_EASE_SHARE));
       wanted = rotation.roles[id] === 'latching' ? last : Math.max(last, held(drift));
     }

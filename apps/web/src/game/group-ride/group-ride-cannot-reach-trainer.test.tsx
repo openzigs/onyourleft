@@ -680,6 +680,13 @@ const BACK_FRAMES = 30;
 /** The most frames the rider is given to reach the front and pull off. */
 const TO_THE_FRONT_MOST = 600;
 /**
+ * The most frames after the sit-in stretch the rider is given to be on the
+ * last wheel, where easing off has the line wait for them. Since #3498 their
+ * seat follows the road, so they may be in the line with bots on their wheel
+ * then, and easing there is off a wheel with the line still around them.
+ */
+const TO_THE_BACK_MOST = 200;
+/**
  * The pressed ride's frame: half a second, ten simulation steps, so its three
  * minutes are ridden in half the frames (#1688's ruling: a slow case is made
  * cheaper, never given a longer timeout).
@@ -699,7 +706,12 @@ const PRESSED_PART_FRAMES = 60;
 const PRESSED_PARTS =
   1 +
   Math.ceil(
-    (TO_THE_FRONT_MOST + SIT_IN_FRAMES + EASED_FRAMES + BACK_FRAMES - PRESSED_FIRST_PART_FRAMES) /
+    (TO_THE_FRONT_MOST +
+      SIT_IN_FRAMES +
+      TO_THE_BACK_MOST +
+      EASED_FRAMES +
+      BACK_FRAMES -
+      PRESSED_FIRST_PART_FRAMES) /
       PRESSED_PART_FRAMES,
   );
 
@@ -762,6 +774,8 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
   let framesOnFront = 0;
   /** The frame the rider first drifted back at, or `undefined` before it. */
   let pulledOffAt: number | undefined;
+  /** The frame the rider eased off at, on the last wheel after the sit-in stretch, or `undefined` before it. */
+  let easedAt: number | undefined;
   let role = '';
   // Through a function: the mock writes `seen.session` where the compiler cannot see it.
   const line = (): GroupRideSession | undefined => seen.session;
@@ -769,13 +783,18 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
   for (let frame = 0; ; frame += 1) {
     if (replayOf === undefined) {
       const since = pulledOffAt === undefined ? -1 : frame - pulledOffAt;
-      if (since >= SIT_IN_FRAMES + EASED_FRAMES + BACK_FRAMES) break;
+      if (easedAt !== undefined && frame - easedAt >= EASED_FRAMES + BACK_FRAMES) break;
       if (pulledOffAt === undefined && frame >= TO_THE_FRONT_MOST) {
         throw new Error(`the rider never pulled off: ${stateNow()}`);
       }
-      // Eased right off after the sit-in stretch, so the line waits; a wheel held otherwise.
-      powerNow =
-        since >= SIT_IN_FRAMES && since < SIT_IN_FRAMES + EASED_FRAMES ? 0 : holdingWatts();
+      if (easedAt === undefined && since >= SIT_IN_FRAMES + TO_THE_BACK_MOST) {
+        throw new Error(`the rider was never on the last wheel to ease off: ${stateNow()}`);
+      }
+      if (easedAt === undefined && since >= SIT_IN_FRAMES && line()?.role === 'last-wheel') {
+        easedAt = frame;
+      }
+      // Eased right off on the last wheel after the sit-in stretch, so the line waits; a wheel held otherwise.
+      powerNow = easedAt !== undefined && frame - easedAt < EASED_FRAMES ? 0 : holdingWatts();
       // Pull off, before every frame: the lane key and the HUD's button in turn.
       pressedIn.add(stateNow());
       await act(async () => {

@@ -35,6 +35,7 @@ export type {
   RotationView,
 } from './rotation';
 export {
+  latchWheelOf,
   ROTATION_BEND_RADIUS_METRES,
   ROTATION_BOT_PULL_MS,
   ROTATION_CLIMB_HOLD_METRES,
@@ -127,6 +128,10 @@ export { GROUP_LEDGER_RESUME_SHARE, startGroupRide, stepGroupRide } from './step
 // by `stepGroupRide`; nothing for the rider but a standing.
 export type { NoDropHold, NoDropState, NoDropStep, NoDropView, RiderStanding } from './no-drop';
 export {
+  NO_DROP_BREAK_AWAY_METRES,
+  NO_DROP_BREAK_CLEAR_METRES,
+  NO_DROP_BREAK_DWELL_MS,
+  NO_DROP_BREAK_OPENING_MPS,
   NO_DROP_FULL_EASE_SECONDS,
   NO_DROP_GAPPED_METRES,
   NO_DROP_PACE_AT_PLAN,
@@ -137,6 +142,7 @@ export {
   NO_DROP_PACE_SECONDS,
   NO_DROP_PACE_SLIP_METRES,
   NO_DROP_PACE_SLIP_STEP,
+  NO_DROP_PASS_METRES,
   NO_DROP_REACH_METRES,
   NO_DROP_SETTLE_MS,
   noDropRole,

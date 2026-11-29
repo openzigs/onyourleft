@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { HarnessCourse } from './courses';
 import { main, readCommand, runHarness } from './main';
-import { marksFor, PASS_MARKS, WRITTEN_RED } from './marks';
+import { BEHIND_FLICKER_ISSUE, marksFor, PASS_MARKS, WRITTEN_RED } from './marks';
 import { assertNumbersOnly, resultFileText } from './results';
 import { rideScripted, type RideAsked, type RideRecord } from './ride';
 import { SCRIPTED_RIDERS } from './riders';
@@ -122,21 +122,15 @@ describe('the group-ride harness', () => {
   });
 
   it('exits 1 below a mark that is a gate on that course though written red on another', async () => {
-    // never-ahead is written red for the screen rider on the hilly course: on the flat one it is a gate.
-    expect(WRITTEN_RED['never-ahead']?.screen?.hilly).toBe(3498);
-    expect(WRITTEN_RED['never-ahead']?.screen?.flat).toBeUndefined();
-    const ahead = (asked: RideAsked): RideRecord => {
-      const ridden = shortRide(asked);
-      return {
-        ...ridden,
-        windows: ridden.windows.map((each, at) =>
-          at === 5 ? { ...each, role: 'off-the-front' } : each,
-        ),
-      };
-    };
-    const { code, lines } = await run(['--rider', 'screen', '--course', 'flat'], ahead);
+    // no-pass-through is written red for the screen rider on the hilly course: on the flat one it is a gate.
+    expect(WRITTEN_RED['no-pass-through']?.screen?.hilly).toBe(BEHIND_FLICKER_ISSUE);
+    expect(WRITTEN_RED['no-pass-through']?.screen?.flat).toBeUndefined();
+    const passed = (asked: RideAsked): RideRecord => ({ ...shortRide(asked), passesThrough: 1 });
+    const { code, lines } = await run(['--rider', 'screen', '--course', 'flat'], passed);
     expect(code).toBe(1);
-    expect(lines.find((line) => line.includes(' screen flat never-ahead:'))).toMatch(/^BELOW /u);
+    expect(lines.find((line) => line.includes(' screen flat no-pass-through:'))).toMatch(
+      /^BELOW /u,
+    );
   });
 
   it('exits 2 for a command it cannot read', async () => {

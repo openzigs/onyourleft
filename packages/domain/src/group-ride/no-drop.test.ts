@@ -15,11 +15,16 @@ import { GroupRideError } from './errors';
 import { courseOf, FLAT_COURSE } from './fixtures/courses';
 import noDropSource from './no-drop.ts?raw';
 import {
+  NO_DROP_BREAK_AWAY_METRES,
+  NO_DROP_BREAK_CLEAR_METRES,
+  NO_DROP_BREAK_DWELL_MS,
+  NO_DROP_BREAK_OPENING_MPS,
   NO_DROP_FULL_EASE_SECONDS,
   NO_DROP_GAPPED_METRES,
   NO_DROP_PACE_AT_PLAN,
   NO_DROP_PACE_MEMORY_SECONDS,
   NO_DROP_PACE_SECONDS,
+  NO_DROP_PASS_METRES,
   NO_DROP_REACH_METRES,
   NO_DROP_SETTLE_MS,
   noDropRole,
@@ -121,6 +126,8 @@ describe('where the rider stands', () => {
       insideSinceMs: null,
       overTheTop: false,
       warningEndsAtMs: null,
+      clearSinceMs: null,
+      clearFromM: 0,
     });
     expect(step.state.behindM).toBeCloseTo(0.65, 9);
     expect(step.rotation).toBe(view.rotation);
@@ -213,48 +220,166 @@ describe('the sweep', () => {
   });
 });
 
-describe('a rider off the front', () => {
-  it('gives up a seat in the middle of the line: no bot follows them up the road', () => {
-    const rotation = lineOf(['b1', 'b2', 'you', 'b3']);
-    const members = membersAt({ you: 512, b1: 500, b2: 499.35, b3: 498 }, 11);
-    const step = decide(members, { rotation, riderStopped: true });
-    expect(step.rotation.order).toEqual(['b1', 'b2', 'b3', 'you']);
-    expect(step.rotation.phase).toBe('steady');
-    // Not chased and not waited for, a stopped rider included: the line rides up to them.
-    expect(step.state).toMatchObject({
-      standing: 'off-the-front',
-      sweep: null,
-      hold: null,
-      easedSpeedMps: null,
-    });
+describe('the seat follows the road (#3498, the owner’s ruling of 2026-11-29)', () => {
+  it('gives a rider in the line the seat of each member they ride past, and the front past the front', () => {
+    const rotation = lineOf(['b1', 'b2', 'b3', 'you']);
+    const twoUp = decide(membersAt({ b1: 500, b2: 499.35, you: 499.4, b3: 498.7 }), { rotation });
+    expect(twoUp.rotation.order).toEqual(['b1', 'b2', 'you', 'b3']);
+    expect(twoUp.state.standing).toBe('with');
+    const front = decide(membersAt({ you: 500.1, b1: 500, b2: 499.35, b3: 498.7 }), { rotation });
+    expect(front.rotation.order).toEqual(['you', 'b1', 'b2', 'b3']);
+    expect(front.state.standing).toBe('with');
   });
 
-  it('leaves a rider who only overlaps the front their seat: off the front is more than the wheel band past it', () => {
+  it('leaves a rider level with the member ahead in their seat: past it is more than the draft’s level', () => {
     const rotation = lineOf(['b1', 'you', 'b2', 'b3']);
-    // Second wheel, a centimetre past the front, then a metre past it: still in their seat.
-    for (const riderM of [500.01, 501]) {
-      const step = decide(membersAt({ you: riderM, b1: 500, b2: 498.7, b3: 498.05 }), { rotation });
-      expect(step.state.standing).toBe('with');
-      expect(step.rotation).toBe(rotation);
-    }
-    // More than the 1 m band past it, the seat goes.
-    const gone = decide(membersAt({ you: 501.01, b1: 500, b2: 499.35, b3: 498.7 }), { rotation });
-    expect(gone.state.standing).toBe('off-the-front');
-    expect(gone.rotation.order).toEqual(['b1', 'b2', 'b3', 'you']);
+    expect(NO_DROP_PASS_METRES).toBe(0.05);
+    const level = decide(membersAt({ you: 500.05, b1: 500, b2: 499.35, b3: 498.7 }), { rotation });
+    expect(level.rotation).toBe(rotation);
+    const past = decide(membersAt({ you: 500.06, b1: 500, b2: 499.35, b3: 498.7 }), { rotation });
+    expect(past.rotation.order).toEqual(['you', 'b1', 'b2', 'b3']);
   });
 
-  it('keeps the order where the rider is already at the back of it', () => {
-    const rotation = lineOf();
-    const members = membersAt({ you: 512, b1: 500, b2: 499.35, b3: 498.7 }, 11);
-    const step = decide(members, { rotation });
+  it('gives no seat to a rider the line holds for, nor to one off the wheel at the last window', () => {
+    const members = membersAt({ b1: 500, b2: 499.35, you: 499.4, b3: 498.7 });
+    const held = lineOf(['b1', 'b2', 'b3', 'you'], 'waiting');
+    const waited = stepNoDrop({ ...START, hold: 'waiting' }, viewOf(members, { rotation: held }));
+    expect(waited.rotation.order).toEqual(['b1', 'b2', 'b3', 'you']);
+    const rotation = lineOf(['b1', 'b2', 'b3', 'you']);
+    const offTheWheel = stepNoDrop({ ...START, behindM: 1.01 }, viewOf(members, { rotation }));
+    expect(offTheWheel.rotation).toBe(rotation);
+  });
+});
+
+describe('a rider off the front: a real break, once (#3498)', () => {
+  /** The rider `leadM` clear of b1 at the front, the line a wheel gap apart, riding `speedMps` to the bots’ 8. */
+  const clearBy = (leadM: number, speedMps: number) =>
+    membersAt({ you: 500 + leadM, b1: 500, b2: 499.35, b3: 498.7 }, speedMps);
+  /** `state` stepped on a window a second, the rider gaining `gainM` a window from `fromM` clear. */
+  function ride(
+    state: NoDropState,
+    rotation: RotationState,
+    windows: number,
+    fromM: number,
+    gainM: number,
+    speedMps: number,
+  ) {
+    let step = { state, rotation };
+    const seen: { standing: string; order: readonly string[] }[] = [];
+    for (let at = 0; at < windows; at += 1) {
+      step = stepNoDrop(
+        step.state,
+        viewOf(clearBy(fromM + gainM * at, speedMps), {
+          atMs: at * 1_000,
+          rotation: step.rotation,
+        }),
+      );
+      seen.push({ standing: step.state.standing, order: step.rotation.order });
+    }
+    return { step, seen };
+  }
+
+  it('is clear only past a bike length and the wheel band, and a break only after the dwell, further clear and riding away', () => {
+    expect(NO_DROP_BREAK_CLEAR_METRES).toBe(2.75);
+    expect(NO_DROP_BREAK_DWELL_MS).toBe(3_000);
+    expect(NO_DROP_BREAK_AWAY_METRES).toBe(1);
+    expect(NO_DROP_BREAK_OPENING_MPS).toBeCloseTo(2 / 3.6, 12);
+    // In the middle of the line, 2.8 m clear of the front and riding away from it at 11 m/s.
+    const rotation = lineOf(['b1', 'you', 'b2', 'b3']);
+    const { seen } = ride(START, rotation, 5, 2.8, 3, 11);
+    // Clear from the first window and not yet a break: their seat, and with the line.
+    expect(seen.slice(0, 3).map((each) => each.standing)).toEqual(['with', 'with', 'with']);
+    expect(seen[0]?.order).toEqual(['b1', 'you', 'b2', 'b3']);
+    // 3 s on, further clear and riding away: off the front, and to the back of the order.
+    expect(seen[3]).toEqual({ standing: 'off-the-front', order: ['b1', 'b2', 'b3', 'you'] });
+    expect(seen[4]).toEqual({ standing: 'off-the-front', order: ['b1', 'b2', 'b3', 'you'] });
+  });
+
+  it('is not off the front at 2.75 m, however long', () => {
+    const rotation = lineOf(['b1', 'you', 'b2', 'b3']);
+    const { seen } = ride(START, rotation, 6, 2.75, 0, 11);
+    expect(seen.every((each) => each.standing === 'with')).toBe(true);
+  });
+
+  it('is not a break for a rider who rolled through to the front and is not riding away from the wheel behind them', () => {
+    // On the front 3.3 m clear of the bot on their wheel, as the 180 W rider of the harness is,
+    // and under 2 km/h faster than it: a bot closing on a rider’s wheel is not a break.
+    const rotation = lineOf(['you', 'b1', 'b2', 'b3']);
+    const slow = ride(START, rotation, 6, 2.8, 0.15, PLAN_MPS + 0.5);
+    expect(slow.seen.every((each) => each.standing === 'with')).toBe(true);
+    expect(slow.step.rotation.order).toEqual(['you', 'b1', 'b2', 'b3']);
+    // Riding away, but not 1 m further clear in the 3 s: not yet.
+    const near = ride(START, rotation, 4, 2.8, 0.3, 11);
+    expect(near.seen.every((each) => each.standing === 'with')).toBe(true);
+  });
+
+  it('gives the front to a rider who is clear for the dwell and not riding away: they are the front, not ahead of it', () => {
+    const rotation = lineOf(['b1', 'b2', 'b3', 'you']);
+    const { seen } = ride(START, rotation, 4, 3, 0, PLAN_MPS);
+    expect(seen[2]?.order).toEqual(['b1', 'b2', 'b3', 'you']);
+    expect(seen[3]).toEqual({ standing: 'with', order: ['you', 'b1', 'b2', 'b3'] });
+  });
+
+  it('stays off the front, and takes no seat, until they are behind the line’s last bot, then is in their seat at its back', () => {
+    const rotation = lineOf(['b1', 'b2', 'b3', 'you']);
+    const away: NoDropState = { ...START, standing: 'off-the-front' };
+    // Level with b1, and just ahead of b3: still away, and the order is untouched.
+    for (const riderM of [500, 498.71]) {
+      const step = decide(membersAt({ you: riderM, b1: 500, b2: 499.35, b3: 498.7 }), {
+        rotation,
+      });
+      const held = stepNoDrop(away, viewOf(members(riderM), { rotation }));
+      expect(held.state.standing).toBe('off-the-front');
+      expect(held.rotation).toBe(rotation);
+      expect(step.state.standing).toBe('with');
+    }
+    const back = stepNoDrop(away, viewOf(members(498.05), { rotation }));
+    expect(back.state.standing).toBe('with');
+    expect(back.rotation).toBe(rotation);
+    function members(riderM: number) {
+      return membersAt({ you: riderM, b1: 500, b2: 499.35, b3: 498.7 });
+    }
+  });
+
+  it('is re-seated once a break: a rider who stays away is never moved again', () => {
+    const rotation = lineOf(['b1', 'you', 'b2', 'b3']);
+    const { seen } = ride(START, rotation, 10, 2.8, 3, 11);
+    const spells = seen.filter(
+      (each, at) => each.standing === 'off-the-front' && seen[at - 1]?.standing !== 'off-the-front',
+    );
+    expect(spells).toHaveLength(1);
+    expect(seen.slice(3).every((each) => each.order.at(-1) === 'you')).toBe(true);
+  });
+
+  it('takes a rider aside after a pull who rides away out of the place aside, to the back of the line', () => {
+    const rotation = lineOf(['b1', 'b2', 'b3'], 'changing', 'you');
+    const { step } = ride(START, rotation, 4, 2.8, 3, 11);
     expect(step.state.standing).toBe('off-the-front');
-    expect(step.rotation).toBe(rotation);
+    expect(step.rotation).toMatchObject({
+      order: ['b1', 'b2', 'b3', 'you'],
+      aside: null,
+      phase: 'steady',
+    });
   });
 
   it('is not a rider who has just pulled off and is still ahead of the new front', () => {
     const rotation = lineOf(['b1', 'b2', 'b3'], 'changing', 'you');
     const members = membersAt({ you: 500.65, b1: 500, b2: 499.35, b3: 498.7 });
     expect(decide(members, { rotation }).state.standing).toBe('with');
+  });
+
+  it('is never chased nor waited for off the front, a stopped rider included', () => {
+    const rotation = lineOf(['b1', 'b2', 'b3', 'you']);
+    const away: NoDropState = { ...START, standing: 'off-the-front' };
+    const members = membersAt({ you: 512, b1: 500, b2: 499.35, b3: 498.7 }, 11);
+    const step = stepNoDrop(away, viewOf(members, { rotation, riderStopped: true }));
+    expect(step.rotation.phase).toBe('steady');
+    expect(step.state).toMatchObject({
+      standing: 'off-the-front',
+      sweep: null,
+      hold: null,
+      easedSpeedMps: null,
+    });
   });
 });
 
@@ -467,6 +592,27 @@ describe('the rider’s pace, remembered from the first wait (the owner’s ruli
     expect(next(moved, 1_500, 4, 4).state).toBe(moved);
   });
 
+  it('does not move while the rider has no wheel ahead: on the front of a paced line, or aside (#3498)', () => {
+    // On the front the line follows them, so they keep a gap trivially: that is not a pace.
+    const onFront = stepNoDrop(
+      paced(2),
+      viewOf(membersAt({ you: 501, b1: 500.35, b2: 499.7, b3: 499.05 }, 6), {
+        atMs: 1_000,
+        rotation: lineOf(['you', 'b1', 'b2', 'b3']),
+      }),
+    );
+    expect(onFront.state.standing).toBe('with');
+    expect(onFront.state.paceShare).toBe(0.75);
+    const aside = stepNoDrop(
+      paced(2),
+      viewOf(membersAt({ you: 500.5, b1: 500, b2: 499.35, b3: 498.7 }, 6), {
+        atMs: 1_000,
+        rotation: lineOf(['b1', 'b2', 'b3'], 'changing', 'you'),
+      }),
+    );
+    expect(aside.state.paceShare).toBe(0.75);
+  });
+
   it('comes down half as fast again while the rider loses ground inside the wheel band', () => {
     // 2.6 m over the last 20 s, where it was 2 m over the last two minutes: a sustained loss.
     const slipping = next({ ...paced(2.6), longGapM: 2 }, 1_000, 2.6, 8).state;
@@ -607,18 +753,26 @@ describe('the rider’s pace, remembered from the first wait (the owner’s ruli
 
   it('never slows the line for a rider who is off the front', () => {
     const ahead = stepNoDrop(
-      released,
+      { ...released, standing: 'off-the-front' },
       viewOf(membersAt({ you: 512, b1: 500, b2: 499.35, b3: 498.7 }, 6), { atMs: 1_000 }),
     );
     expect(ahead.state).toMatchObject({ standing: 'off-the-front', easedSpeedMps: null });
   });
 
-  it('with the line bunched at a crawl, is off the front only past every bot, not past the front alone', () => {
-    // b2 has rolled a metre past b1, the front; the rider is between them.
-    const bunched = membersAt({ b2: 501, you: 500.5, b1: 500, b3: 499 }, 1);
-    expect(decide(bunched).state.standing).toBe('with');
-    const past = membersAt({ you: 502.5, b2: 501, b1: 500, b3: 499 }, 1);
-    expect(decide(past).state.standing).toBe('off-the-front');
+  it('with the line bunched at a crawl, is clear only of every bot, not of the front alone', () => {
+    // b2 has rolled a metre past b1, the front: 2.8 m past b1 is not clear of b2.
+    const crawl = (riderM: number) =>
+      Object.fromEntries(
+        Object.entries({ b2: 501, b1: 500, b3: 499, you: riderM }).map(([id, distanceM]) => [
+          id,
+          { distanceM, speedMps: id === 'you' ? 2 : 1 },
+        ]),
+      );
+    const primed: NoDropState = { ...START, clearSinceMs: -3_000, clearFromM: 2.76 };
+    const rotation = lineOf(['b1', 'b2', 'you', 'b3']);
+    expect(stepNoDrop(primed, viewOf(crawl(502.8), { rotation })).state.standing).toBe('with');
+    const past = stepNoDrop(primed, viewOf(crawl(504.8), { rotation }));
+    expect(past.state.standing).toBe('off-the-front');
   });
 });
 
@@ -840,7 +994,7 @@ describe('regrouping over the top of a climb', () => {
     const over = at(climbing(12), 1_000, 1_410, 12).state;
     // 6 m ahead of b1, at 4 m/s where the plan asks 8.
     const past = stepNoDrop(
-      over,
+      { ...over, standing: 'off-the-front' },
       viewOf(membersAt({ you: 1_426, b1: 1_420, b2: 1_419.35, b3: 1_418.7 }, 4), {
         atMs: 2_000,
         course: CLIMB,

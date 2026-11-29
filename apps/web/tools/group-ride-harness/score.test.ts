@@ -62,6 +62,7 @@ function window(seconds: number, over: Partial<WindowSample> = {}): WindowSample
     phase: 'steady',
     role: 'in-line',
     front: 'bot-1',
+    second: 'bot-2',
     widestGapM: 0.6,
     behindM: 0.6,
     groupSpeedMps: 30 / 3.6,
@@ -384,13 +385,23 @@ describe("#3502's scores", () => {
     expect(score.offFrontSpells).toBe(2);
   });
 
-  it('a turn out of order is a new front who is not the one after the last in the line as it set off', () => {
-    const fronts = (...ids: readonly string[]) =>
-      scoreRide(record(ids.map((front, at) => window(at + 1, { front })))).turnsOutOfOrder;
-    expect(fronts('bot-1', 'bot-2', GROUP_RIDE_RIDER_ID, 'bot-1')).toBe(0);
-    // The rider passed over, the owner's ride: bot-2 to bot-1.
-    expect(fronts('bot-1', 'bot-2', 'bot-1')).toBe(1);
-    expect(fronts('bot-1', GROUP_RIDE_RIDER_ID)).toBe(1);
+  it("a turn out of order is a bot new to the front that was not on the old front's wheel at the window before", () => {
+    /** Windows with these fronts, each with the next one named on its wheel unless `wheels` names another. */
+    const fronts = (ids: readonly string[], wheels: readonly (string | null)[] = []) =>
+      scoreRide(
+        record(
+          ids.map((front, at) =>
+            window(at + 1, { front, second: wheels[at] ?? ids[at + 1] ?? null }),
+          ),
+        ),
+      ).turnsOutOfOrder;
+    expect(fronts(['bot-1', 'bot-2', GROUP_RIDE_RIDER_ID, 'bot-1'])).toBe(0);
+    // The rider passed over, the owner's ride: on bot-2's wheel, and bot-1 had the front.
+    expect(fronts(['bot-1', 'bot-2', 'bot-1'], ['bot-2', GROUP_RIDE_RIDER_ID])).toBe(1);
+    expect(fronts(['bot-1', 'bot-3'], ['bot-2'])).toBe(1);
+    // #3498: a rider who rides up the line has the front when they ride past it, from any
+    // seat, out of the order the line set off in, and nobody is passed over.
+    expect(fronts(['bot-3', GROUP_RIDE_RIDER_ID, 'bot-3'], ['bot-5'])).toBe(0);
   });
 
   it('the place agrees in the windows where In line reads the place drawn', () => {

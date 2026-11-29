@@ -94,6 +94,8 @@ export interface WindowSample {
   readonly role: RiderRole;
   /** Who is on the front. */
   readonly front: string;
+  /** Who is on the front's wheel, the second of the line's order, or `null` with nobody there. */
+  readonly second: string | null;
   /** The largest gap between two neighbours of the line, front first, the rider included where they are in it; metres. */
   readonly widestGapM: number;
   /** How far the rider is behind the group, the sweep not counted, metres; 0 with nobody ahead. */
@@ -123,7 +125,7 @@ export interface RideRecord {
   /** How many bots rode with the rider. */
   readonly bots: number;
   readonly courseMetres: number;
-  /** The line's order at the start, front first: the order its turns come round in. */
+  /** The line's order at the start, front first. */
   readonly lineOrder: readonly string[];
   readonly windows: readonly WindowSample[];
   /** The rider's role at the start, then every change of it, tick by tick. */
@@ -448,6 +450,7 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
         phase: session.phase,
         role: session.role,
         front: order[0] as string,
+        second: order[1] ?? null,
         widestGapM: widestGapOf(now, rider),
         behindM: behindOf(now, rider),
         groupSpeedMps: session.groupSpeedMps,

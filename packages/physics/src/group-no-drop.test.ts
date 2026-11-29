@@ -624,8 +624,17 @@ describe('over the crest with the rider 15 s behind, the line regroups and settl
 });
 
 describe('a rider who rides off the front is not chased (criterion 6)', () => {
+  // They start 4.7 m up the road of the front bot, clear of the line, and ride
+  // away from it. Since #3498 a rider in the line who rides past the front has
+  // the front (their seat follows the road), and the line follows its front:
+  // whether it follows a rider who surges there is #3499's, not this rule's.
   const ride = ridden(() =>
-    rideGroup({ course: FLAT, targetKmh: TARGET_KMH, seconds: 60, rider: { watts: 420 } }),
+    rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      seconds: 60,
+      rider: { watts: 420, start: { distanceM: 6, speedMps: TARGET_KMH / 3.6 } },
+    }),
   );
   const offFront = (): readonly { readonly frame: Frame; readonly index: number }[] =>
     ride()
