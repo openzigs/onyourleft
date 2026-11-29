@@ -2687,6 +2687,43 @@ fails it too.
 per-file times from that run's log and move files between the parts by path or project, or add a
 fourth part and job (a script, a job in `needs:`, a column here). Not a longer stop.
 
+#### The iOS shard — #1756
+
+`ios` is the one job in `rules.yml` that is not on `ubuntu-latest`: it builds `apps/mobile/ios/`
+unsigned for the iOS Simulator and launches it, which only a macOS runner can do. It is a shard like
+the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required check under that name.
+
+- **Runner: exactly `macos-latest`.** It is a standard hosted runner, free on this public
+  repository. `macos-latest-large`, `macos-latest-xlarge`, `macos-26-xlarge` and every other `-large`
+  or `-xlarge` label are larger runners and are charged (CLAUDE.md §8); `nightly-split.test.ts`
+  ("runs every job on the standard runner") and `apps/mobile/tools/ios-ci.test.mjs` go red on any
+  other label.
+- **This departs from "CI builds no Android"**: that line is about a job that would build a signed
+  or store artefact. This one builds a Debug app for the simulator with `CODE_SIGNING_ALLOWED=NO`,
+  signs nothing, holds no secret and uploads nothing.
+- **Xcode is selected** by `DEVELOPER_DIR`, not taken from the image's default, and
+  `ios-ci.mjs xcode` fails by name when the image no longer carries it.
+- **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
+  (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
+  (a cell that is not a whole number, or fewer than three rows, fails the test).
+
+**Measured**, the three runs of this pull request ([#3419](https://github.com/openzigs/onyourleft/pull/3419))
+where the `iOS simulator build` job succeeded, each duration the job's `startedAt` to `completedAt`
+on the commit named. The workflow differed between them (the simulator's boot moved relative to the
+build in `efcd04f82` and again in `81378bc27`), so the spread is the job being reworked, not runner
+noise; the figure the stop is held against is the slowest. The runner's CPU was not read.
+
+<!-- ios-measurements:start -->
+| Run | Commit | ios |
+|---|---|--:|
+| [46165807873](https://github.com/openzigs/onyourleft/actions/runs/46165807873) | `8a9f0c6a2` | 771 |
+| [46167777877](https://github.com/openzigs/onyourleft/actions/runs/46167777877) | `efcd04f82` | 405 |
+| [46170107556](https://github.com/openzigs/onyourleft/actions/runs/46170107556) | `81378bc27` | 199 |
+<!-- ios-measurements:end -->
+
+The slowest, 771 s, is 729 s inside the 1 500 s stop. ⚠️ **When a row of this table brings `ios`
+within five minutes of its stop**, find the slow step in that run's log; do not lengthen the stop.
+
 #### Commit identity — #3205
 
 Every other gate reads the **tree**. A commit's author, committer and trailers are not in it, and a
