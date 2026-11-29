@@ -1309,3 +1309,12 @@ Until 2026-10-07 this section was §"Owner questions left open".
   Ollama already has that fits before it. Point 8 stands everywhere else: the app's Operate panel
   names and recommends no model, and no setting defaults to one. This entry only points there. The
   body above is not edited. (#2869)
+- **2026-11-29** — **Once [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md)
+  is Accepted, the 2026-10-09 entry (Share mode withdrawn) and point 5's *"Share mode stays
+  withdrawn"* of the 2026-11-14 entry are superseded on the project's hosted instance only.** The
+  owner ruled on 2026-11-29 that hosted AI on that instance runs on a model key the project pays
+  for, with a quota per rider and a monthly spend ceiling with an alarm (its D-6). D-9's Q10
+  consent rule is kept whole there: a hosted job runs only for an athlete whose own consent names
+  the endpoint, and a change of endpoint withdraws it. On every other instance both entries stand
+  as written, and point 8 of the 2026-11-14 entry (the repository names no model) stands
+  everywhere. This entry only points there. The body above is not edited.
