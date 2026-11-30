@@ -28,10 +28,12 @@ export const MAXIMUM_MESSAGE_BYTES = 16_384;
 
 /**
  * The deepest a message nests, checked **before** it is parsed. A frame is
- * the deepest: an object, holding the riders array, holding one rider's
- * array — three. Anything deeper is not a message.
+ * the deepest: since version 5 (#3433), an object, holding its group line,
+ * holding the line's order, holding one member's array — four. Three before
+ * it, when the deepest was a rider's array in the riders list. Anything deeper
+ * is not a message.
  */
-export const MAXIMUM_NESTING_DEPTH = 3;
+export const MAXIMUM_NESTING_DEPTH = 4;
 
 /** ADR 0037 D-7: a room is 50 riders, up to 100. */
 export const MAXIMUM_RIDERS = 100;
@@ -171,7 +173,53 @@ export const MAXIMUM_LAPS = 100;
  */
 export const MAXIMUM_ITEM_EVENTS = 2 * MAXIMUM_RIDERS;
 
+/**
+ * The fewest and the most members a group line has —
+ * `@onyourleft/domain` §`ROTATION_LINE_LEAST` and §`ROTATION_LINE_MOST`
+ * (#3433), restated because this package has no production dependency;
+ * `group-line-agreement.test.ts` holds them equal.
+ */
+export const MINIMUM_LINE_MEMBERS = 2;
+export const MAXIMUM_LINE_MEMBERS = 8;
+
+/** A group line's phases — `@onyourleft/domain` §`LINE_PHASES`, restated likewise. */
+export const LINE_PHASES = [
+  'forming',
+  'steady',
+  'changing',
+  'latching',
+  'waiting',
+  'regrouping',
+] as const;
+
+/** A group line member's roles — `@onyourleft/domain` §`RIDER_ROLES`, restated likewise. */
+export const LINE_ROLES = [
+  'on-front',
+  'second-wheel',
+  'in-line',
+  'last-wheel',
+  'drifting-back',
+  'latching',
+  'gapped',
+  'off-the-back',
+  'off-the-front',
+  'sitting-in',
+  // #3420: a drop ride's rider out of the line's order, beyond its reach.
+  'dropped',
+] as const;
+
+/** A group line's drop rules (ADR 0104 D-4.4): `no-drop` is the default. */
+export const DROP_RULES = ['no-drop', 'drop', 'soft-drop'] as const;
+
+/** The presses a group line takes from a rider (ADR 0104 D-2.7). */
+export const LINE_PRESSES = ['pull-off', 'sit-in', 'sit-out'] as const;
+
+/** A ride leader's pace steps (ADR 0104 D-3.7): one down or one up, and nothing else. */
+export const PACE_STEPS = ['down', 'up'] as const;
+
 const LANE = { kind: 'integer', minimum: 0, maximum: LANE_COUNT - 1 } as const;
+/** A rider's speed and the line's: whole centimetres a second, 360 km/h at most. */
+const SPEED = { kind: 'integer', minimum: 0, maximum: 10_000 } as const;
 const ITEM_KEY = { kind: 'enum', values: ITEM_KEYS } as const;
 
 /** Everything a message carries beside its `type`, keyed by that type. */
@@ -198,6 +246,30 @@ export const MESSAGE_FIELDS = {
     atMs: { shape: COUNT },
     lane: { shape: LANE },
   },
+  // #3433, ADR 0104 D-2.7 and D-3.7: a group line's inputs, never its outcomes.
+  'line-press': {
+    sequence: { shape: COUNT },
+    atMs: { shape: COUNT },
+    press: { shape: { kind: 'enum', values: LINE_PRESSES } },
+  },
+  'line-pace': {
+    sequence: { shape: COUNT },
+    atMs: { shape: COUNT },
+    step: { shape: { kind: 'enum', values: PACE_STEPS } },
+  },
+  'line-order': {
+    sequence: { shape: COUNT },
+    atMs: { shape: COUNT },
+    // Every member of the line once; `codec.ts` checks the line it names.
+    frontFirst: {
+      shape: {
+        kind: 'array',
+        items: RIDER_ID,
+        maximumLength: MAXIMUM_LINE_MEMBERS,
+        distinct: true,
+      },
+    },
+  },
   welcome: {
     riderId: { shape: RIDER_ID },
     routeRef: {
@@ -223,6 +295,18 @@ export const MESSAGE_FIELDS = {
               fields: {
                 laps: { shape: { kind: 'integer', minimum: 1, maximum: MAXIMUM_LAPS } },
                 items: { shape: { kind: 'enum', values: ['on', 'off'] } },
+              },
+            },
+            optional: true,
+          },
+          // #3433: in a room of kind `ride` with a group line only. No seed (ADR 0104 D-2.4).
+          groupLine: {
+            shape: {
+              kind: 'object',
+              fields: {
+                rulesVersion: { shape: VERSION },
+                drop: { shape: { kind: 'enum', values: DROP_RULES } },
+                leader: { shape: { kind: 'enum', values: ['on', 'off'] } },
               },
             },
             optional: true,
@@ -262,12 +346,10 @@ export const MESSAGE_FIELDS = {
           slots: [
             { name: 'riderId', shape: RIDER_ID },
             { name: 'decimetres', shape: { kind: 'integer', minimum: 0, maximum: 1_000_000_000 } },
-            {
-              name: 'centimetresPerSecond',
-              shape: { kind: 'integer', minimum: 0, maximum: 10_000 },
-            },
+            { name: 'centimetresPerSecond', shape: SPEED },
             { name: 'draftPercent', shape: { kind: 'integer', minimum: 0, maximum: 100 } },
-            { name: 'flags', shape: { kind: 'integer', minimum: 0, maximum: 3 } },
+            // FLAG_PLAUSIBILITY | FLAG_COASTING | FLAG_BOT; `codec.ts` refuses FLAG_FINISHED in it.
+            { name: 'flags', shape: { kind: 'integer', minimum: 0, maximum: 11 } },
           ],
           // A lap race's four, all or none (#1908).
           tail: [
@@ -297,6 +379,32 @@ export const MESSAGE_FIELDS = {
             { name: 'event', shape: { kind: 'enum', values: ['pick-up', 'use', 'hit'] } },
             { name: 'item', shape: ITEM_KEY },
           ],
+        },
+      },
+      optional: true,
+    },
+    // #3433, ADR 0104 D-2.4: the group line's state on this tick, and nothing per rider.
+    line: {
+      shape: {
+        kind: 'object',
+        fields: {
+          phase: { shape: { kind: 'enum', values: LINE_PHASES } },
+          order: {
+            shape: {
+              kind: 'rows',
+              maximumLength: MAXIMUM_LINE_MEMBERS,
+              row: {
+                kind: 'tuple',
+                slots: [
+                  { name: 'riderId', shape: RIDER_ID },
+                  { name: 'role', shape: { kind: 'enum', values: LINE_ROLES } },
+                ],
+              },
+            },
+          },
+          aside: { shape: RIDER_ID, optional: true },
+          speedCentimetresPerSecond: { shape: SPEED },
+          leader: { shape: RIDER_ID, optional: true },
         },
       },
       optional: true,
@@ -359,6 +467,9 @@ export const CLIENT_MESSAGE_TYPES: readonly ClientMessage['type'][] = [
   'report',
   'item-use',
   'lane',
+  'line-press',
+  'line-pace',
+  'line-order',
 ];
 
 /**
@@ -391,6 +502,14 @@ export const CLIENT_OUTCOME_FIELDS: readonly string[] = [
   'laps',
   'order',
   'itemEvents',
+  // #3433: a group line's state is the room's (ADR 0104 D-2.7).
+  'line',
+  'phase',
+  'role',
+  'roles',
+  'aside',
+  'leader',
+  'speedCentimetresPerSecond',
 ];
 
 /** The types a client may receive. */
