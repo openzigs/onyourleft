@@ -586,3 +586,35 @@ Nothing mechanical checks D-0 to D-8 today. The tests owed are named in *Constra
 pin and the minimum-version refusal, the quota and ceiling refusals before a key is read, the
 worst-case reservation under concurrent jobs, the alarm breach, the link page that never redeems a
 token on a GET, and the billing token that reaches nothing but billing.
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-11-29** — **The owner answered Q10 and Q2 on 2026-11-29, both as recommended**, given in
+  conversation and recorded here in the author's words. The Status line's *"not built until Q10
+  and Q2 are answered: until Q10 is, a mail carries the typed code alone"*, the Supersedes list's
+  *"once Q10 accepts the link"* and *"once Q2 accepts it"*, and the two entries in *What the owner
+  has not decided* no longer hold:
+  - **Q10 (mail links, D-2.3): accepted.** On the hosted instance a sign-in or recovery mail may
+    carry an `https:` link, verified for the app as an Android App Link and an iOS Universal Link,
+    on every one of D-2.3's conditions unchanged: TLS ends on the project's own box, and links stop
+    if it is ever put behind an edge that terminates TLS; the link is on the hosted instance's own
+    origin and a custom URL scheme stays refused; a browser never redeems a recovery or
+    confirmation token, the one exception being the separate single-use, billing-only token of the
+    web account page, which only a POST redeems and never the GET that opens the link; the token
+    travels in the fragment; and **every mail still carries the typed code**. ADR 0047 D-8's
+    *"no link of any kind"* is therefore superseded for the hosted instance only, as the
+    Supersedes list says, and stands everywhere else.
+  - **Q2 (the hosted instance's card compiled into the signed app, D-2.5): accepted**, on D-2.5's
+    terms, including the minimum-version refusal: after a compromised rotation of the hosted
+    instance's identity key, the instance refuses every sealed request from a build below the first
+    build carrying the new card. ADR 0047 D-6's three sources are therefore extended by the signed
+    app build, for the hosted instance only.
+  - **D-2.3 and D-2.5 now take effect without a hold**, and their build issues may build them:
+    [#3509](https://github.com/openzigs/onyourleft/issues/3509) (username and email sign-in, with
+    the link) and [#3510](https://github.com/openzigs/onyourleft/issues/3510) (the hosted card in
+    the app; its named choice still waits on Q8). The tests *Constraints* names for both stand.
+  - **Still open**: Q1 (model provider and EU routing), Q3 (Share mode for self-hosters), Q4(b)
+    (the history index on a CPU), the rest of Q5 (ride and room limits, the re-plan quota, and a
+    paying rider's storage), Q8 (the named choice in the app) and Q9 (keeping ADR 0002 A true).
