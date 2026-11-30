@@ -24,6 +24,7 @@ import { paletteColours } from '../../web/src/design/tokens.ts';
 import {
   CONTROL_SIZE,
   EXPECTED,
+  RELEASE_ENTITLEMENTS,
   SOURCE_PRIVACY_MANIFEST,
   STILL_RUNNING_AFTER_S,
   XCODE_FLOOR,
@@ -38,6 +39,8 @@ import {
   privacyManifestProblems,
   recordedNonExemptEncryption,
   runningPid,
+  signedAppProblems,
+  signingAuthority,
   simulatorFor,
   xcodeProblems,
 } from './ios-ci.mjs';
@@ -841,5 +844,121 @@ describe('the `ios` job of rules.yml — #1756', () => {
     expect(iosJobProblems(other)).toEqual([
       'xcodebuild builds the scheme Other, not capacitor.config.ts’s App',
     ]);
+  });
+});
+
+describe('the signed product, read back by the iOS release workflow — #1778', () => {
+  const TEAM = 'FAKETEAM42';
+  const PACKAGE_VERSION = JSON.parse(read('apps', 'mobile', 'package.json')).version;
+
+  /** What a distribution-signed release reads as: the shape every case alters. */
+  const release = () => ({
+    /** @type {string | null} */
+    authority: 'Apple Distribution',
+    /** @type {Record<string, unknown> | null} */
+    entitlements: {
+      'application-identifier': `${TEAM}.${EXPECTED.bundleId}`,
+      'beta-reports-active': true,
+      'com.apple.developer.team-identifier': TEAM,
+      'get-task-allow': false,
+      'keychain-access-groups': [`${TEAM}.*`],
+    },
+    /** @type {Record<string, unknown>} */
+    info: {
+      CFBundleIdentifier: EXPECTED.bundleId,
+      CFBundleShortVersionString: PACKAGE_VERSION,
+      CFBundleVersion: '1',
+    },
+    packageVersion: PACKAGE_VERSION,
+  });
+
+  it('passes a release signed for the App Store', () => {
+    expect(signedAppProblems(release())).toEqual([]);
+  });
+
+  it('allows no HealthKit entitlement (D-6)', () => {
+    expect(RELEASE_ENTITLEMENTS.filter((key) => /healthkit/i.test(key))).toEqual([]);
+  });
+
+  it('goes red on a HealthKit entitlement, or any other key the allow-list does not name', () => {
+    for (const key of [
+      'com.apple.developer.healthkit',
+      'com.apple.developer.healthkit.access',
+      'aps-environment',
+    ]) {
+      const signed = release();
+      signed.entitlements = { ...signed.entitlements, [key]: true };
+      expect(signedAppProblems(signed), key).toEqual([
+        `the entitlement ${key} is not in the allow-list RELEASE_ENTITLEMENTS`,
+      ]);
+    }
+  });
+
+  it('goes red on a bundle ID other than D-12’s', () => {
+    const signed = release();
+    signed.info = { ...signed.info, CFBundleIdentifier: 'dev.openzigs.other' };
+    expect(signedAppProblems(signed)).toEqual([
+      `the bundle ID is "dev.openzigs.other", not ${EXPECTED.bundleId}`,
+    ]);
+  });
+
+  it('goes red on a signature whose application-identifier names another app or team', () => {
+    const other = release();
+    other.entitlements = {
+      ...other.entitlements,
+      'application-identifier': `${TEAM}.dev.openzigs.other`,
+    };
+    expect(signedAppProblems(other)).toEqual([
+      `the signed application-identifier "${TEAM}.dev.openzigs.other" is not <team>.${EXPECTED.bundleId}`,
+    ]);
+    const team = release();
+    team.entitlements = {
+      ...team.entitlements,
+      'application-identifier': `OTHERTEAM1.${EXPECTED.bundleId}`,
+    };
+    expect(signedAppProblems(team)).toEqual([
+      'the signed application-identifier is not under the signing team',
+    ]);
+  });
+
+  it('goes red on a version other than the package’s', () => {
+    const signed = release();
+    signed.info = { ...signed.info, CFBundleShortVersionString: '1.0' };
+    expect(signedAppProblems(signed)).toEqual([
+      `the version is "1.0", not apps/mobile/package.json's ${PACKAGE_VERSION}`,
+    ]);
+  });
+
+  it('goes red on a debuggable, development-signed, ad hoc or unsigned app', () => {
+    const debuggable = release();
+    debuggable.entitlements = { ...debuggable.entitlements, 'get-task-allow': true };
+    expect(signedAppProblems(debuggable)).toEqual([
+      'get-task-allow is true: a debuggable development signature, not a release',
+    ]);
+    const development = release();
+    development.authority = 'Apple Development';
+    expect(signedAppProblems(development)).toEqual([
+      'the app is signed by Apple Development, not Apple Distribution',
+    ]);
+    const unsigned = release();
+    unsigned.authority = null;
+    unsigned.entitlements = null;
+    expect(signedAppProblems(unsigned)).toEqual([
+      'the app has no signing authority: it is unsigned or ad hoc signed',
+      'the signature carries no entitlements dictionary',
+    ]);
+  });
+
+  it('reads the certificate kind from the leaf authority codesign prints', () => {
+    const described = [
+      'Executable=/tmp/Payload/App.app/App',
+      'Identifier=dev.openzigs.onyourleft',
+      'Authority=Apple Distribution: Example Org (FAKETEAM42)',
+      'Authority=Apple Worldwide Developer Relations Certification Authority',
+      'Authority=Apple Root CA',
+    ].join('\n');
+    expect(signingAuthority(described)).toBe('Apple Distribution');
+    expect(signingAuthority('Executable=/tmp/App\nSignature=adhoc\n')).toBeNull();
+    expect(signingAuthority('code object is not signed at all\n')).toBeNull();
   });
 });
