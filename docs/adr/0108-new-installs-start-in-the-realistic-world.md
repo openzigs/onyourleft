@@ -1,4 +1,4 @@
-# ADR 0107: New installs start in the realistic world — superseding ADR 0026 D-3's stylised default
+# ADR 0108: New installs start in the realistic world — superseding ADR 0026 D-3's stylised default
 
 - **Status**: **Accepted, 2026-11-29**, on the owner's ruling of that day, recorded at the top of
   [#3523](https://github.com/openzigs/onyourleft/issues/3523): *"New installs start in the realistic
@@ -10,9 +10,9 @@
 - **Deciders**: **the owner**, in the ruling on #3523. The author wrote it up in the pull request
   that builds it
 - **Issue**: [#3523](https://github.com/openzigs/onyourleft/issues/3523)
-- **Number**: **0107**. On 2026-11-29 `docs/adr/` holds no file numbered 0107, and
-  `docs/agents/conventions.md` §7 gives 0107 as the next free number; no open pull request or issue
-  names it
+- **Number**: **0108**. On 2026-11-29 `docs/adr/` holds no file numbered 0108, and no open
+  pull request or issue names it. 0107 is claimed by the open pull request
+  [#3527](https://github.com/openzigs/onyourleft/pull/3527) (#3475), which this ADR skips.
 - **Supersedes**: [ADR 0026](0026-realistic-game-world.md) D-3's last bullet, **only**: *"The
   default is the stylised world on every device, until a measurement taken with #457's procedure
   shows a device class holding the realistic top rung for twenty minutes with the headroom #457

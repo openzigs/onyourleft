@@ -11,7 +11,7 @@
  * lands on the stylised world's TOP and says so.
  *
  * ⚠️ **Since #3523 a device that stored nothing rides the realistic world**
- * ([ADR 0107](../../../../docs/adr/0107-new-installs-start-in-the-realistic-world.md)),
+ * ([ADR 0108](../../../../docs/adr/0108-new-installs-start-in-the-realistic-world.md)),
  * so a case about the stylised world stores the Settings switch's "off" first,
  * as a rider who turned it off has. §"a device that stored nothing" holds the
  * default itself, read through this jsdom's own `localStorage`.

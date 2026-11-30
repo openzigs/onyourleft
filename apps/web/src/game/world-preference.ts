@@ -3,13 +3,13 @@
 /**
  * Whether this device rides in the realistic world — #475, #3523,
  * [ADR 0026](../../../../docs/adr/0026-realistic-game-world.md) D-3 and D-12,
- * and [ADR 0107](../../../../docs/adr/0107-new-installs-start-in-the-realistic-world.md).
+ * and [ADR 0108](../../../../docs/adr/0108-new-installs-start-in-the-realistic-world.md).
  *
  * ## On by default, and a stored "off" is the rider's own choice
  *
  * Until #3523 nothing stored meant the stylised world (ADR 0026 D-3). The
  * owner's ruling of 2026-11-29 made the realistic world the default, and ADR
- * 0107 records it: **only a stored `'off'` is "no"**. That value has only ever
+ * 0108 records it: **only a stored `'off'` is "no"**. That value has only ever
  * been written by the Settings switch turned off, so it is always a choice a
  * rider made and is kept; nothing stored — a new install, or an existing one
  * whose rider never touched the switch — is the new default. There is no

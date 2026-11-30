@@ -1641,7 +1641,7 @@ function MusicPanel({
 /**
  * Which world the trainer game draws — #475, ADR 0026 D-3 and D-12: the
  * realistic world, offered to a rider now that its four layers have landed,
- * and **on by default since #3523** (ADR 0107, the owner's ruling of
+ * and **on by default since #3523** (ADR 0108, the owner's ruling of
  * 2026-11-29), so turning this off is how a rider chooses the standard world.
  *
  * ⚠️ **A device choice, not an athlete one** (`world-preference.ts`), and a

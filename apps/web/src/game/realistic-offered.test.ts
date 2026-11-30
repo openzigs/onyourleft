@@ -16,7 +16,7 @@
  * What it guards now is the SHAPE of the offer, which D-3 fixes: *"chosen by
  * the rider … and never entered by the thermal logic on its own"*. Its default
  * was the stylised world on every device until #3523, and is the realistic
- * world since ([ADR 0107](../../../../docs/adr/0107-new-installs-start-in-the-realistic-world.md)).
+ * world since ([ADR 0108](../../../../docs/adr/0108-new-installs-start-in-the-realistic-world.md)).
  * So:
  *
  * - **One caller.** Outside the modules that DEFINE the realistic path, only
