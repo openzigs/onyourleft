@@ -43,6 +43,7 @@ import { ANNOUNCEMENTS_STORAGE_KEY, DEFAULT_ANNOUNCEMENTS } from '../hud/announc
 import { CONTROLS_HIDE_MILLISECONDS, HIDES_ATTRIBUTE } from '../hud/controls-reveal';
 import { JUNCTION_PROMPT_TITLE } from '../hud/junction-text';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
+import { writeRealisticWorldChoice } from '../world-preference';
 import { fixtureStart, START_COLUMN, START_ROW } from './fixture-testing';
 import { OPEN_WORLD_ROUTE_ID, type OpenWorldSessions } from './ride';
 import { OpenWorldRoad } from './road';
@@ -85,6 +86,9 @@ beforeEach(() => {
     ANNOUNCEMENTS_STORAGE_KEY,
     JSON.stringify({ ...DEFAULT_ANNOUNCEMENTS, enabled: true }),
   );
+  // #3523: these rides are in the stylised world, which is a stored choice
+  // since the realistic one became the default.
+  writeRealisticWorldChoice(localStorage, false);
 });
 
 afterEach(() => {

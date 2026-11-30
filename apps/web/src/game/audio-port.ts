@@ -36,6 +36,7 @@ export type GroupRideCueName =
   | 'group-next-up'
   | 'group-your-pull'
   | 'group-pull-off'
+  | 'group-coming-through'
   | 'group-ease'
   | 'group-last-wheel'
   | 'group-back-in-line'

@@ -13,6 +13,7 @@ import type { BotCapacity } from '../lap-race/wbal';
 import cuesSource from './cues.ts?raw';
 import {
   CUE_ASK,
+  CUE_EASE_REPEAT_MS,
   CUE_ASKS,
   CUE_CEILING_PER_MINUTE,
   CUE_CORRECTION_GAP_MS,
@@ -31,6 +32,7 @@ import {
   stepCues,
   type Cue,
   type CueCoaching,
+  type CueEventKind,
   type CueCorrectionKind,
   type CueKind,
   type CueLevel,
@@ -42,7 +44,9 @@ import { CUES_ON_MAIN, type MainSelection } from './fixtures/cues-main';
 import type { LinePhase, RiderRole } from './roles';
 import { rideLine, SCRIPT_GROUP_SPEED_MPS, type LineScript, type LineWindow } from './line-testing';
 import {
+  ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
+  ROTATION_RIDER_THROUGH_MS,
   ROTATION_WINDOW_MS,
   type LineMember,
   type MemberView,
@@ -225,7 +229,8 @@ describe('a correction only out of band for its dwell (bandwidth)', () => {
 describe('the same correction at most twice in a row, then a quiet mark', () => {
   it('a rider who surges on the front for 60 s hears surging twice, then a mark and no third cue', () => {
     const line = [RIDER, bot('b1'), bot('b2'), bot('b3')];
-    const windows = rideLine({ line, seed: 1, seconds: 90 }).windows;
+    // Under 55 s: from #3499 the next rider comes through then.
+    const windows = rideLine({ line, seed: 1, seconds: 54 }).windows;
     expect(windows.every((window) => window.step.roles['you'] === 'on-front')).toBe(true);
     const surge = (window: LineWindow): RotationView =>
       window.atMs < 60_000
@@ -356,6 +361,12 @@ function scenario(
     case 'last-wheel':
     case 'back-in-line':
       return { windows: clean, alter: {} };
+    case 'coming-through':
+      // #3499: a rider on the front from the start who never presses and holds the group's speed.
+      return {
+        windows: rideLine({ line: [RIDER, bot('b1'), bot('b2')], seed: 1, seconds: 70 }).windows,
+        alter: {},
+      };
     case 'climb':
       return {
         windows: ride({
@@ -440,6 +451,156 @@ function scenario(
       throw new Error('a kind with no scenario');
   }
 }
+
+describe('#3501: a queued event whose moment has passed is dropped, not said late', () => {
+  /** The clean ride's cues to `at`, then a window with `pending` queued and the role there. */
+  const queuedAt = (role: RiderRole, pending: CueEventKind) => {
+    const windows = ride({ rider: CLEAN, seconds: 300 });
+    const at = windows.findIndex((window, index) => index > 5 && window.step.roles['you'] === role);
+    const before = cuesOver(windows.slice(0, at)).state;
+    const window = windows[at] as LineWindow;
+    return stepCues(
+      { ...before, pending: [{ kind: pending, atMs: window.atMs - ROTATION_WINDOW_MS }] },
+      { rotation: window.step, line: window.view, powerWatts: 200, thresholdWatts: null },
+    );
+  };
+
+  it('next-up queued, and the rider already on the front: dropped, and nothing said of it', () => {
+    const step = queuedAt('on-front', 'next-up');
+    expect(step.cue?.kind).not.toBe('next-up');
+    expect(step.state.pending.map((each) => each.kind)).not.toContain('next-up');
+  });
+
+  it('ease queued, and the rider already back on a wheel: dropped', () => {
+    const step = queuedAt('in-line', 'ease');
+    expect(step.cue?.kind).not.toBe('ease');
+    expect(step.state.pending.map((each) => each.kind)).not.toContain('ease');
+  });
+
+  /**
+   * One window with `pending` queued and the rider already `role` in `phase` the window
+   * before, so nothing is detected afresh and what is said can only be the queued event.
+   */
+  const queuedIn = (role: RiderRole, phase: LinePhase, pending: CueEventKind) => {
+    const windows = ride({ rider: CLEAN, seconds: 300 });
+    const window = windows[100] as LineWindow;
+    const before = cuesOver(windows.slice(0, 100)).state;
+    return stepCues(
+      {
+        ...before,
+        role,
+        phase,
+        lastWheelSaid: true,
+        pending: [{ kind: pending, atMs: window.atMs - ROTATION_WINDOW_MS }],
+      },
+      {
+        rotation: {
+          ...window.step,
+          roles: { ...window.step.roles, you: role },
+          state: { ...window.step.state, phase },
+        },
+        line: window.view,
+        powerWatts: 200,
+        thresholdWatts: null,
+      },
+    );
+  };
+
+  it('one still true is said a window late, as before', () => {
+    expect(queuedIn('on-front', 'steady', 'your-pull').cue?.kind).toBe('your-pull');
+    expect(queuedAt('in-line', 'climb').cue?.kind).toBe('climb');
+    expect(queuedAt('in-line', 'drop-warning').cue?.kind).toBe('drop-warning');
+  });
+
+  it.each<[CueEventKind, RiderRole, LinePhase, RiderRole, LinePhase]>([
+    ['your-pull', 'on-front', 'steady', 'in-line', 'steady'],
+    ['pull-off', 'on-front', 'steady', 'in-line', 'steady'],
+    ['back-in-line', 'second-wheel', 'steady', 'drifting-back', 'steady'],
+    ['regroup', 'in-line', 'regrouping', 'in-line', 'steady'],
+    ['last-wheel', 'drifting-back', 'steady', 'in-line', 'steady'],
+    ['dropped', 'dropped', 'steady', 'in-line', 'steady'],
+    ['next-up', 'second-wheel', 'steady', 'on-front', 'steady'],
+    ['ease', 'drifting-back', 'steady', 'in-line', 'steady'],
+    ['coming-through', 'second-wheel', 'steady', 'in-line', 'steady'],
+  ])('%s: said while it is still so, dropped once it is not', (kind, role, phase, gone, held) => {
+    expect(queuedIn(role, phase, kind).cue?.kind).toBe(kind);
+    const dropped = queuedIn(gone, held, kind);
+    expect(dropped.cue?.kind).not.toBe(kind);
+    expect(dropped.state.pending.map((each) => each.kind)).not.toContain(kind);
+  });
+
+  it('last-wheel queued, and the rider latching on behind it: still said', () => {
+    expect(queuedAt('latching', 'last-wheel').cue?.kind).toBe('last-wheel');
+  });
+});
+
+describe('#3499: the next rider coming through', () => {
+  it('is said in the window the rotation hands the front over, and is not a pull-off ask', () => {
+    const windows = rideLine({ line: [RIDER, bot('b1'), bot('b2')], seed: 1, seconds: 70 }).windows;
+    const { said } = cuesOver(windows);
+    const at = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    expect(
+      said.filter((each) => each.cue !== null).map((each) => [each.atMs, each.cue?.kind]),
+    ).toEqual([
+      [0, 'your-pull'],
+      [ROTATION_RIDER_PULL_MS, 'pull-off'],
+      [ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS, 'pull-off'],
+      [at, 'coming-through'],
+    ]);
+    expect(CUE_ASK['coming-through']).toBe('position');
+  });
+});
+
+describe('#3500: ease, again while the rider is still drifting back', () => {
+  /** The ride's first drifting-back window, held for `count` windows: a rider aside who has not eased. */
+  const heldAside = (count: number): readonly LineWindow[] => {
+    const clean = ride({ rider: CLEAN, seconds: 120 });
+    const at = clean.findIndex((window) => window.step.roles['you'] === 'drifting-back');
+    const aside = clean[at] as LineWindow;
+    const held = Array.from({ length: count }, (_, n): LineWindow => {
+      const atMs = aside.atMs + n * ROTATION_WINDOW_MS;
+      return { ...aside, atMs, view: { ...aside.view, atMs } };
+    });
+    return [...clean.slice(0, at), ...held];
+  };
+
+  it('is said every 6 s until the rider is back in the line, and no more often', () => {
+    expect(CUE_EASE_REPEAT_MS).toBe(6_000);
+    const windows = heldAside(20);
+    const from = (
+      windows.find((window) => window.step.roles['you'] === 'drifting-back') as LineWindow
+    ).atMs;
+    const { said } = cuesOver(windows);
+    const eases = said.filter((each) => each.cue?.kind === 'ease').map((each) => each.atMs - from);
+    expect(eases).toEqual([0, 6_000, 12_000, 18_000]);
+  });
+
+  it('a rider who drifts back as asked hears it once', () => {
+    const { said } = cuesOver(ride({ rider: CLEAN, seconds: 120 }));
+    expect(said.filter((each) => each.cue?.kind === 'ease')).toHaveLength(1);
+  });
+
+  it('is said only at the levels that say it: Remind and Quiet never say ease', () => {
+    for (const level of ['remind', 'quiet'] as const) {
+      const { said } = cuesOver(heldAside(20), { coaching: { level, fade: false } });
+      expect(
+        said.filter((each) => each.cue?.kind === 'ease'),
+        level,
+      ).toEqual([]);
+    }
+  });
+
+  it('with no reading it is not said, and is said in the first window that has one', () => {
+    const windows = heldAside(4);
+    const from = (
+      windows.find((window) => window.step.roles['you'] === 'drifting-back') as LineWindow
+    ).atMs;
+    const { said } = cuesOver(windows, { power: (atMs) => (atMs < from + 2_000 ? null : 200) });
+    expect(
+      said.filter((each) => each.cue?.kind === 'ease').map((each) => each.atMs - from),
+    ).toEqual([2_000]);
+  });
+});
 
 describe('with no power reading, no cue at all', () => {
   it.each(CUE_KINDS)('%s: said with power, silent without it', (kind) => {
@@ -754,16 +915,25 @@ function selectedAt(said: readonly Said[], kind: CueKind): number[] {
 }
 
 describe('coaching levels: which kinds each level can select — #3422', () => {
-  it('the table: learn every kind; remind the six events and every correction; quiet the six events', () => {
+  it('the table: learn every kind; remind the seven events and every correction; quiet the seven events', () => {
     expect([...CUE_LEVELS]).toEqual(['learn', 'remind', 'quiet']);
     expect(CUE_LEVEL_KINDS.learn).toEqual(CUE_KINDS);
     // #3420: a drop ride's two kinds are said at every level.
     expect([...CUE_REMIND_EVENT_KINDS].sort()).toEqual(
-      ['last-wheel', 'pull-off', 'regroup', 'your-pull', 'drop-warning', 'dropped'].sort(),
+      [
+        'coming-through',
+        'last-wheel',
+        'pull-off',
+        'regroup',
+        'your-pull',
+        'drop-warning',
+        'dropped',
+      ].sort(),
     );
     expect(CUE_LEVEL_KINDS.remind).toEqual([
       'your-pull',
       'pull-off',
+      'coming-through',
       'last-wheel',
       'regroup',
       'drop-warning',
@@ -773,6 +943,7 @@ describe('coaching levels: which kinds each level can select — #3422', () => {
     expect(CUE_LEVEL_KINDS.quiet).toEqual([
       'your-pull',
       'pull-off',
+      'coming-through',
       'last-wheel',
       'regroup',
       'drop-warning',

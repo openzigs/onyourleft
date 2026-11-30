@@ -121,6 +121,7 @@ export const GROUP_RIDE_CUE_SOUND: Readonly<Record<CueKind, GroupRideCueName>> =
   'next-up': 'group-next-up',
   'your-pull': 'group-your-pull',
   'pull-off': 'group-pull-off',
+  'coming-through': 'group-coming-through',
   ease: 'group-ease',
   'last-wheel': 'group-last-wheel',
   'back-in-line': 'group-back-in-line',

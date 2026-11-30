@@ -161,6 +161,15 @@ const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
     { hz: 523.25, at: 0, seconds: 0.12 },
     { hz: 392, at: 0.15, seconds: 0.18 },
   ],
+  // #3499's hand-over, added by #3306: the overstaying rider is asked to drop
+  // in behind the rider coming through, which is a pull-off they did not
+  // make. So it is `pull-off`'s own falling step (C5 to G4) with one quick
+  // high note in front: the same family, heard as more pressing.
+  'group-coming-through': [
+    { hz: 659.25, at: 0, seconds: 0.06 },
+    { hz: 523.25, at: 0.08, seconds: 0.12 },
+    { hz: 392, at: 0.23, seconds: 0.18 },
+  ],
   'group-ease': [{ hz: 196, at: 0, seconds: 0.5 }],
   'group-last-wheel': [
     { hz: 659.25, at: 0, seconds: 0.06 },
@@ -211,6 +220,7 @@ const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues'>> = {
   'group-next-up': 'cues',
   'group-your-pull': 'cues',
   'group-pull-off': 'cues',
+  'group-coming-through': 'cues',
   'group-ease': 'cues',
   'group-last-wheel': 'cues',
   'group-back-in-line': 'cues',

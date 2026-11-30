@@ -37,6 +37,7 @@ import {
   type QualitySettings,
 } from './quality';
 import { endRideAnswer } from './end-ride-testing';
+import { writeRealisticWorldChoice } from './world-preference';
 
 function flatRoute(): RidableRoute {
   const points: RoutePoint[] = [];
@@ -74,7 +75,7 @@ let rendered = 0;
 let preparing: () => Promise<void> = () => Promise.resolve();
 
 const RENDERER: GameRenderer = {
-  // #475: never asked — no ride in this file chose the realistic world.
+  // #475: never asked — every ride in this file chose the stylised world (#3523).
   loadRealisticWorld: () => Promise.reject(new Error('no realistic world was chosen')),
   create: (_canvas, settings) => {
     told.push(settings);
@@ -105,6 +106,10 @@ beforeEach(() => {
   preparing = () => Promise.resolve();
   clock = 0;
   localStorage.clear();
+  // #3523: the shadow map is the STYLISED world's default, and the realistic
+  // world is every device's default since then, so these rides chose the
+  // stylised one, as Settings stores it.
+  writeRealisticWorldChoice(localStorage, false);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     pending.push(callback);
     return pending.length;

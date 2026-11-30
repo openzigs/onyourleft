@@ -112,7 +112,8 @@ describe('a sound for every cue kind, and no two kinds alike — #3306', () => {
     const corrections = new Set(CUE_CORRECTION_KINDS.map((kind) => GROUP_RIDE_CUE_SOUND[kind]));
     expect([...corrections]).toEqual(['group-correction']);
     expect(events).not.toContain('group-correction');
-    // Eleven events (#3420's two and #3422's fade among them) and the corrections' one: twelve sounds.
+    // Twelve events (#3420's two, #3422's fade and #3499's coming-through among them) and the
+    // corrections' one: thirteen sounds.
     expect(GROUP_SOUNDS).toHaveLength(CUE_EVENT_KINDS.length + 1);
   });
 
@@ -381,8 +382,11 @@ function surgingRide(): ReturnType<typeof ride> {
   return ride({ windows, view: surge });
 }
 
-/** The kinds main gained after #3306 was written: a drop ride's two (#3420) and the fade (#3422). */
-const LATER_KINDS: readonly CueKind[] = [...CUE_DROP_KINDS, 'coaching-fades'];
+/**
+ * The kinds main gained after #3306 was written: a drop ride's two (#3420),
+ * the fade (#3422) and the next rider coming through an overstaying rider (#3499).
+ */
+const LATER_KINDS: readonly CueKind[] = [...CUE_DROP_KINDS, 'coaching-fades', 'coming-through'];
 
 /** The clean rider of the selector's own suite: holds the wheel, presses pull off a window after the ask. */
 const CLEAN = { signalAfterMs: ROTATION_RIDER_PULL_MS + ROTATION_WINDOW_MS };
@@ -459,6 +463,51 @@ describe('a drop ride and a fading one sound their new kinds — #3306, #3420, #
       { kind: 'playCue', cue: 'group-coaching-fades', gain: RIDE_CUE_LEVEL },
     ]);
     expect(played(heard).filter((cue) => cue === 'group-coaching-fades')).toHaveLength(1);
+  });
+});
+
+describe('the next rider coming through, and ease said again — #3306, #3499, #3500', () => {
+  const soundsAt = (heard: readonly Heard[], kind: CueKind): number[] =>
+    heard.filter((each) => each.selected === kind).map((each) => each.atMs);
+
+  it('coming through is pull-off’s falling step with one quick higher note in front', () => {
+    const through = notesOfSound('group-coming-through');
+    const pullOff = notesOfSound('group-pull-off');
+    expect(through.map((note) => note.hz).slice(1)).toEqual(pullOff.map((note) => note.hz));
+    expect(through[0]!.hz).toBeGreaterThan(through[1]!.hz);
+    expect(through[0]!.until - through[0]!.at).toBeLessThan(0.1);
+  });
+
+  it('an overstaying rider hears it once, in its window, with its own sound', () => {
+    // #3499's script (`cues.test.ts`): on the front of three from the start, never pressing.
+    const windows = rideLine({ line: [RIDER, bot('b1'), bot('b2')], seed: 1, seconds: 70 }).windows;
+    const { heard } = ride({ windows });
+    const through = soundsAt(heard, 'coming-through');
+    expect(through).toHaveLength(1);
+    expect(heard.find((each) => each.atMs === through[0])?.calls).toEqual([
+      { kind: 'playCue', cue: 'group-coming-through', gain: RIDE_CUE_LEVEL },
+    ]);
+    expect(played(heard).filter((cue) => cue === 'group-coming-through')).toHaveLength(1);
+    // It is not a pull-off ask: the two asks before it keep their own sound.
+    expect(played(heard).filter((cue) => cue === 'group-pull-off')).toHaveLength(2);
+  });
+
+  it('a rider held aside hears the ease sound again with each repeat, every 6 s and no more often', () => {
+    const clean = rideLine({ line: SIX, seed: 7, seconds: 120, rider: CLEAN }).windows;
+    const at = clean.findIndex((window) => window.step.roles['you'] === 'drifting-back');
+    const aside = clean[at]!;
+    const held = Array.from({ length: 20 }, (_, n): LineWindow => {
+      const atMs = aside.atMs + n * ROTATION_WINDOW_MS;
+      return { ...aside, atMs, view: { ...aside.view, atMs } };
+    });
+    const { heard } = ride({ windows: [...clean.slice(0, at), ...held] });
+    const eases = heard
+      .filter((each) =>
+        each.calls.some((call) => call.kind === 'playCue' && call.cue === 'group-ease'),
+      )
+      .map((each) => each.atMs - aside.atMs);
+    expect(eases).toEqual([0, 6_000, 12_000, 18_000]);
+    expect(soundsAt(heard, 'ease').map((atMs) => atMs - aside.atMs)).toEqual(eases);
   });
 });
 
