@@ -123,7 +123,7 @@ import { DELIVERY_CHOICE_TEXT } from './StageChooser';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from './trainer-port';
 import { urbanClassMap } from './urban-class';
 import type { CorridorState, WorldCorridor } from './world-data/corridor';
-import { writeRealisticWorldChoice } from './world-preference';
+import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from './world-preference';
 import { endRideAnswer } from './end-ride-testing';
 
 /**
@@ -2173,6 +2173,8 @@ describe('offered in the chooser, with the short round and the no-round fallback
   }
 
   it('offers the round only with the realistic world chosen, the week’s progress beside it', async () => {
+    // #3523: the stylised world is a stored choice since the realistic one became the default.
+    writeRealisticWorldChoice(localStorage, false);
     mounted = await mount(
       <GameView port={port()} renderer={() => Promise.resolve(capturingRenderer([]))} />,
     );
@@ -2187,6 +2189,14 @@ describe('offered in the chooser, with the short round and the no-round fallback
     expect(deliverySwitch()?.checked).toBe(false);
     // The week the device kept, read through the real reader.
     expect(mounted.container.textContent).toContain('Day 2 of 7 · up to 3 houses on the round');
+    // #3523: and a device that stored no world at all is offered it too.
+    mounted.unmount();
+    localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
+    mounted = await mount(
+      <GameView port={port()} renderer={() => Promise.resolve(capturingRenderer([]))} />,
+    );
+    await settle();
+    expect(deliverySwitch()?.checked).toBe(false);
   });
 
   it('starts a ride with the round on once it is chosen: its houses on the HUD', async () => {

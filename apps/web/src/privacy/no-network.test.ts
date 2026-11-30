@@ -1338,7 +1338,7 @@ describe('the default basemap is disclosed — #534', () => {
     const policy = readFileSync(join(REPOSITORY_ROOT, 'docs', 'privacy-policy.md'), 'utf8');
     const leaving = normalised(policySection(policy, 'What leaves the device'));
     expect(leaving, 'the policy does not describe the realistic world’s tile read').toContain(
-      'if you choose the realistic world in settings, then when you choose a route for a game ride, or save a route, your device requests the map tiles along that route',
+      "unless you choose the standard world in settings — the realistic world is the game's default — when you choose a route for a game ride, or save a route, your device requests the map tiles along that route",
     );
     expect(leaving).toContain('from the same file on the same host, once for that route');
     expect(leaving).toContain('it never requests a tile near one of your privacy zones');

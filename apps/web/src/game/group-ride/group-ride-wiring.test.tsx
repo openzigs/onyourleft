@@ -46,6 +46,7 @@ import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import type { SceneInput } from '../scene';
 import type { GameSensors } from '../sensors';
 import type { GameSimulation } from '../simulation';
+import { RIDER_DRAFT_STORAGE_KEY } from '../rider-draft-preference';
 import { SOLO_DRAFT_STORAGE_KEY } from '../solo-draft-preference';
 import type { SoloDraftState } from '../solo-draft';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
@@ -423,6 +424,16 @@ describe('a group ride started from Your ride puts the group in the ride — #33
     const draft = drafts.at(-1);
     expect(draft?.inDraft).toBe(true);
     expect(draft?.inDraftMetres ?? 0).toBeGreaterThan(0.1 * (draft?.riddenMetres ?? Infinity));
+  });
+
+  it('shelters a rider who chose no draft in Your ride not at all, and says so — #2967', async () => {
+    localStorage.setItem(RIDER_DRAFT_STORAGE_KEY, 'off');
+    const factors = await ride({ group: true, port: ridePort() }, 80);
+    expect(factors).toHaveLength(80);
+    // The line still rides, drawn beside the rider, and is not a draft.
+    expect(lastFrame()?.raceBots).toHaveLength(5);
+    expect(new Set(factors)).toStrictEqual(new Set([1]));
+    expect(field('Draft')).toBe('Off Your choice');
   });
 
   it('rides the same press without the switch alone: no draft, no bots, no group kept', async () => {

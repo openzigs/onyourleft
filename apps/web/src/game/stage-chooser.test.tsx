@@ -608,7 +608,7 @@ describe('#2294 — what each route card says it holds for a Delivery round', ()
       ],
       [
         { kind: 'unread', state: { kind: 'off', why: 'stylised-world' } },
-        'the stylised world is chosen',
+        'the standard world is chosen in Settings',
       ],
       [
         { kind: 'unread', state: { kind: 'off', why: 'no-archive' } },

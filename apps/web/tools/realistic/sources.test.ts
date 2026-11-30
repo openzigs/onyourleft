@@ -1391,7 +1391,11 @@ describe('the field life: Quaternius’s Farm Animal Pack — #3286, the owner�
     expect(licenceVerdict(source, '<div>License QAL</div>')).toMatchObject({ kept: false });
     const record = Object.fromEntries(assetRecord(REALISTIC_FIELD_LIFE, lock, 'digest'));
     expect(record.licence).toBe('CC0-1.0');
-    // #3384's review: says who downloaded it, which was not the owner.
+    // #3384's review: says who downloaded it, which was not the owner. The
+    // field holds only the who, and the record adds "downloaded by" (#3475).
+    expect(source.origin.from === 'placed' && source.origin.downloadedBy).toBe(
+      'an agent of this repository under the owner’s ruling of 2026-11-28 on #3384',
+    );
     expect(record.source).toMatch(
       /^itch\.io \(downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384, #3286\), /,
     );
