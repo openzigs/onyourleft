@@ -781,7 +781,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   3. **A bot that pulls off latches onto the last bot of the line that holds together.** It never
      latches onto a rider who is off its back or up the road of it, and never passes them.
 
-  The group still does not chase (Q11 holds). The front bot holds its pace, and every figure is
-  *proposed* for the harness and the owner's ride. Built in `packages/domain/src/group-ride/`
+  **Q11 is regressed here until #3499 lands.** A rider who attacks from inside the line becomes the
+  front by the road, and the bot on their wheel follows them by the wheel rule, so the line chases
+  (b1 at 37 to 47 km/h behind a 320 to 600 W rider, against 30 km/h before). A rider who starts
+  clear of the line is still not chased. #3499 owns the cure; a test written red against it pins the
+  gap in `group-no-drop.test.ts`. Every figure is *proposed* for the harness and the owner's ride. Built in `packages/domain/src/group-ride/`
   `no-drop.ts` and `rotation.ts`, `GROUP_RIDE_CODE_VERSION` 6. The rules' line keeps its odometer
   spacing, so D-3.2's draft inputs are unchanged; spacing it as drawn is #3537. (#3498)

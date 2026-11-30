@@ -695,6 +695,25 @@ describe('a rider who rides off the front is not chased (criterion 6)', () => {
   });
 });
 
+describe('a rider who attacks from inside the line is not chased (Q11, written red against #3499)', () => {
+  // The default start is 1.7 m up the road, inside the line. Since #3498 their
+  // seat follows the road, so the bot on their wheel follows the wheel rule and
+  // the line chases (b1 at 37 to 47 km/h behind a 320 to 600 W rider). #3499
+  // owns the cure. `it.fails` passes while this is red and goes red when #3499
+  // cures it, which is the cue to turn it into a plain `it`.
+  const attack = ridden(() =>
+    rideGroup({ course: FLAT, targetKmh: TARGET_KMH, seconds: 60, rider: { watts: 420 } }),
+  );
+
+  it.fails('keeps every bot within half a metre per second of the group’s speed', () => {
+    for (const frame of attack().frames) {
+      for (const id of frame.order.filter((member) => member !== YOU)) {
+        expect(at(frame, id).speedMps).toBeLessThan(frame.groupSpeedMps + 0.5);
+      }
+    }
+  });
+});
+
 describe('the rider’s simulated speed is unchanged by the rule (criterion 7)', () => {
   const WATTS = 150;
   const script = {
