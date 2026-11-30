@@ -3,11 +3,11 @@
 /**
  * **The ride page's group ride debrief** — #3310, ADR 0101 D-5.8: pulls
  * taken, time on the front, in the draft and with the group, gaps opened and
- * closed, the target average beside the average ridden: the group's own, or
- * for a ride saved before #3449 the whole ride's, said in words; and since
- * #3383 the corrections counted, quiet marks included. A ride whose fact
- * predates the corrections has no such line, rather than a nought it does
- * not know.
+ * closed, on a drop ride the times the rider was dropped (#3420), the target
+ * average beside the average ridden: the group's own, or for a ride saved
+ * before #3449 the whole ride's, said in words; and since #3383 the
+ * corrections counted, quiet marks included. A ride whose fact predates the
+ * corrections has no such line, rather than a nought it does not know.
  *
  * Counts and durations only (`group-ride-debrief.ts` says what each counts):
  * no judgement of the rider's body, no medical wording (ADR 0030), no
@@ -44,6 +44,7 @@ export const GROUP_RIDE_DEBRIEF_WORDS = {
   withGroup: 'Time with the group',
   gapsOpened: 'Gaps opened',
   gapsClosed: 'Gaps closed',
+  drops: 'Times dropped',
   target: 'Target average',
   ridden: 'Average ridden',
   riddenNote: 'Time the group waited is not made up.',
@@ -125,6 +126,15 @@ export function GroupRideDebriefSection({
             <Reading value={String(debrief.gapsClosed)} />
           </dd>
         </div>
+        {/* A drop ride and a soft drop (#3421) can drop the rider; a no-drop ride cannot. */}
+        {debrief.kind !== 'no-drop' ? (
+          <div>
+            <dt>{WORDS.drops}</dt>
+            <dd>
+              <Reading value={String(debrief.drops)} />
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt>{WORDS.target}</dt>
           <dd>
@@ -153,10 +163,16 @@ export function GroupRideDebriefSection({
           <div>
             <dt>{WORDS.ridden}</dt>
             <dd>
-              <Reading value={ridden.value} unit={ridden.unit} />{' '}
-              <span className="oyl-ride-summary__note oyl-muted">
-                {debrief.riddenOver === 'group' ? WORDS.riddenNote : WORDS.riddenWholeNote}
-              </span>
+              <Reading value={ridden.value} unit={ridden.unit} />
+              {/* A drop ride's group never waits (#3420): there is no waiting to make up. */}
+              {debrief.riddenOver === 'group' && debrief.kind === 'drop' ? null : (
+                <>
+                  {' '}
+                  <span className="oyl-ride-summary__note oyl-muted">
+                    {debrief.riddenOver === 'group' ? WORDS.riddenNote : WORDS.riddenWholeNote}
+                  </span>
+                </>
+              )}
             </dd>
           </div>
         )}

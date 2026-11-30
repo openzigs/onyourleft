@@ -391,6 +391,12 @@ describe('the chooser’s line', () => {
         { kind: 'off', why: 'map-tiles-off' },
         'Towns from map data: off, because map tiles are off in Settings',
       ],
+      // #3523: the realistic world is the default, so "off" here is the
+      // rider's own choice in Settings, and the line says where it was made.
+      [
+        { kind: 'off', why: 'stylised-world' },
+        'Towns from map data: off, because the standard world is chosen in Settings',
+      ],
     ];
     for (const [state, text] of states) expect(corridorStateText(state)).toBe(text);
   });

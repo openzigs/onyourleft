@@ -99,6 +99,7 @@ import {
   REALISTIC_TREE_LEVELS,
   REALISTIC_TRIANGLES,
 } from './realistic-budget';
+import * as budget from './realistic-budget';
 import { GROUND_BLOB_TRIANGLES } from './ground-blob';
 import { PERSON_ANIMATION_MAX_BYTES } from './people-body';
 import { readGlb } from './model-bytes-testing';
@@ -1046,6 +1047,83 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
     expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
+  });
+
+  it('holds the fullest frame with EVERY term inside the frame at once, and classes every triangle figure — #3494', () => {
+    // Each case above adds its own term to the fullest frame before it, so
+    // the signs' case left out the rails and the field life, and the field
+    // life's case left out the signs: no case held the frame with every term
+    // at once. This one sums them all, and the figure list below is DERIVED
+    // from `realistic-budget.ts`' exports, so a new triangle figure that is
+    // neither added here nor said to be outside is a red test.
+    const inside = [
+      'REALISTIC_REMOTE_TRIANGLES',
+      'REALISTIC_PARK_DRESSING_TRIANGLES',
+      'REALISTIC_PARK_FIELD_TRIANGLES',
+      'REALISTIC_DECORATION_TRIANGLES',
+      'REALISTIC_PARKED_CAR_TRIANGLES',
+      'REALISTIC_GUARD_RAIL_TRIANGLES',
+      'REALISTIC_FIELD_LIFE_TRIANGLES',
+      'REALISTIC_ROAD_SIGN_TRIANGLES',
+    ] as const;
+    // Every other figure, and why it is not a term of its own in the sum.
+    const notATerm: Readonly<Record<string, string>> = {
+      REALISTIC_FRAME_TRIANGLES: 'the ceiling the sum is held to',
+      DELIVERY_VILLAGE_FRAME_TRIANGLES: 'a Delivery round’s own frame, held in its own case',
+      DELIVERY_CAR_TRIANGLES: 'a Delivery round’s obstacles, never on this frame',
+      REALISTIC_BICYCLE_TRIANGLES: 'a model’s ceiling: the riders’ term reads the bicycle as built',
+      REALISTIC_BUILDING_MODEL_TRIANGLES: 'a model’s ceiling, inside the structures’ term',
+      REALISTIC_KIT_WRAP_TRIANGLES: 'a wrap’s ceiling, inside the structures’ term',
+      MAPPED_BUILDING_TRIANGLES: 'the structures’ term itself, in the base',
+      MAPPED_KIT_TRIANGLES: 'the wraps’ share, inside the structures’ term',
+      REALISTIC_GANTRY_TRIANGLES: 'the gantries’ ceiling: the base reads them as built',
+      REALISTIC_WINTER_LIGHTS_TRIANGLES: 'a share of the decorations’ term',
+      REALISTIC_MOVING_CAR_TRIANGLES: 'inside the parked cars’ term, in their places',
+      REALISTIC_STREET_TRIANGLES: 'outside, but its lamps and litter, which the base carries',
+      REALISTIC_PEOPLE_TRIANGLES: 'outside, by the owner’s ruling of 2026-10-24',
+      REALISTIC_SCENERY_CYCLIST_TRIANGLES: 'outside, as the people are',
+      REALISTIC_RAIL_TRACK_TRIANGLES: 'outside: side roads, which the frame counts none of',
+      RAIL_TRACK_NEAR_PIECE_TRIANGLES: 'a piece of the railway’s figure',
+      RAIL_TRACK_FAR_PIECE_TRIANGLES: 'a piece of the railway’s figure',
+      RAIL_CROSSING_FURNITURE_TRIANGLES: 'a piece of the railway’s figure',
+    };
+    const figures = Object.entries(budget)
+      .filter(([name, value]) => name.endsWith('_TRIANGLES') && typeof value === 'number')
+      .map(([name]) => name)
+      .sort();
+    expect(figures).toEqual([...inside, ...Object.keys(notATerm)].sort());
+    const figure = (name: string): number => {
+      const value: unknown = (budget as Readonly<Record<string, unknown>>)[name];
+      if (typeof value !== 'number') throw new Error(`realistic-budget.ts has no ${name}`);
+      return value;
+    };
+    const terms = inside.reduce((sum, name) => sum + figure(name), 0);
+    // The park belt's two terms are the renderer's own, exactly, so the sum
+    // prices what is built.
+    expect(PARK_DRESSING_TRIANGLES).toBe(REALISTIC_PARK_DRESSING_TRIANGLES);
+    expect(PARK_FIELD_TRIANGLES).toBe(REALISTIC_PARK_FIELD_TRIANGLES);
+    const frame = worstFrame();
+    const fullest =
+      frame.vegetation +
+      frame.riders +
+      frame.structureItems * REALISTIC_TRIANGLES.structure +
+      frame.blobs +
+      frame.gantries +
+      frame.lamps +
+      terms;
+    console.log(
+      `#3494: the fullest frame with every term ${String(fullest)} triangles, of ` +
+        `${String(REALISTIC_FRAME_TRIANGLES)}`,
+    );
+    expect(fullest).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
+    // Non-vacuity: the sum is tighter than any case above's — less is left
+    // than the field life and the signs together, the two that no earlier
+    // case held side by side.
+    expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(
+      REALISTIC_FIELD_LIFE_TRIANGLES + REALISTIC_ROAD_SIGN_TRIANGLES + 5_000,
+    );
+    // No ceiling was raised to make the room.
+    expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 
   it('holds it with a covered town at MAPPED_BUILDING_MAX, the structure term unchanged — #1549', () => {

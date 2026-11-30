@@ -1465,6 +1465,14 @@ export const REALISTIC_FIELD_LIFE_TRIANGLES = 6_120;
  * frame ({@link REALISTIC_VILLAGE_DRAW_CALLS}). On mapped countryside the call
  * is one more than the same frame with the realistic page's `-field-life`
  * lever, and a field has none of a town's parked cars or a park's pieces.
+ * ⚠️ **It may have moving cars, though** (#3283): a free ride or a workout on
+ * a mapped route carries them, out of town too, and they draw in the parked
+ * cars' belt and its one call ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}), so a
+ * countryside frame with a car in view and a piece in reach makes that call
+ * as well: two over the same frame with neither. The views
+ * {@link REALISTIC_WOODED_DRAW_CALLS} is held at are procedural, with no map
+ * data and so no moving car, and do not move; no ceiling holds mapped
+ * countryside, and nothing has measured that frame.
  *
  * @test-facing held by `field-life-belt.test.ts`, which counts the meshes the
  * belt adds to a scene; nothing in the product applies a draw-call ceiling at

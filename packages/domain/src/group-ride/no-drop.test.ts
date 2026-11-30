@@ -120,6 +120,7 @@ describe('where the rider stands', () => {
       restarting: false,
       insideSinceMs: null,
       overTheTop: false,
+      warningEndsAtMs: null,
     });
     expect(step.state.behindM).toBeCloseTo(0.65, 9);
     expect(step.rotation).toBe(view.rotation);
@@ -929,8 +930,8 @@ describe('the rider’s role with their standing', () => {
   });
 
   it('refuses a standing it does not name', () => {
-    expect(RIDER_STANDINGS).toEqual(['with', 'gapped', 'off-the-back', 'off-the-front']);
-    expect(() => noDropRole('dropped' as never, 'in-line')).toThrowError(GroupRideError);
+    expect(RIDER_STANDINGS).toEqual(['with', 'gapped', 'off-the-back', 'off-the-front', 'dropped']);
+    expect(() => noDropRole('abandoned' as never, 'in-line')).toThrowError(GroupRideError);
   });
 });
 

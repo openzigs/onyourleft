@@ -11,7 +11,7 @@
 import { type JSX } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { mount, queryAll, settle, type Mounted } from '../../testing/mount';
+import { chooseOption, mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { DEFAULT_LAP_RACE_CHOICE } from '../lap-race/choice';
 import { OPEN_WORLD_ROUTE_ID } from '../open-world/route-id';
 import { pacerChoice } from '../pacer-choice';
@@ -19,6 +19,8 @@ import { DEFAULT_RIDING_POSITION } from '../rider';
 import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import { RoutePicker, type GroupRideOffer, type RidableRoute } from '../StageChooser';
 import { windChoice } from '../wind-choice';
+
+import type { GroupRideKind } from '@onyourleft/domain';
 
 import { GROUP_RIDE_AVERAGE_TEXT, type GroupRideAsked } from './choice';
 
@@ -39,7 +41,14 @@ const CIRCUIT: RidableRoute = {
 
 const ASKED: GroupRideAsked = { ride: { targetSpeed: 8, bots: 4 }, problem: undefined };
 
-function offer(asked: GroupRideAsked = ASKED, loop = false): GroupRideOffer {
+/** The kinds `onKind` was handed, by the newest chooser (#3420). */
+let kindsChosen: GroupRideKind[] = [];
+
+function offer(
+  asked: GroupRideAsked = ASKED,
+  kind: GroupRideKind = 'no-drop',
+  loop = false,
+): GroupRideOffer {
   return {
     chosen: true,
     onChoose: () => undefined,
@@ -48,6 +57,10 @@ function offer(asked: GroupRideAsked = ASKED, loop = false): GroupRideOffer {
     speedUnit: 'km/h',
     bots: 4,
     onBots: () => undefined,
+    kind,
+    onKind: (chosen) => {
+      kindsChosen.push(chosen);
+    },
     coaching: 'learn',
     onCoaching: () => undefined,
     fade: true,
@@ -63,6 +76,7 @@ type Started = Parameters<Parameters<typeof RoutePicker>[0]['onStart']>;
 function Chooser(props: {
   readonly picked: string;
   readonly asked?: GroupRideAsked;
+  readonly kind?: GroupRideKind;
   readonly loop?: boolean;
   readonly onStart: (...started: Started) => void;
 }): JSX.Element {
@@ -106,7 +120,7 @@ function Chooser(props: {
           onChoice: () => undefined,
           assisted: false,
         }}
-        groupRide={offer(props.asked, props.loop)}
+        groupRide={offer(props.asked, props.kind, props.loop)}
         onStart={(...started) => {
           props.onStart(...started);
           return Promise.resolve();
@@ -126,9 +140,11 @@ afterEach(() => {
 async function chooser(
   picked: string,
   asked?: GroupRideAsked,
+  kind?: GroupRideKind,
   loop?: boolean,
 ): Promise<{ readonly started: Started[]; readonly root: ParentNode }> {
   const started: Started[] = [];
+  kindsChosen = [];
   const onStart = vi.fn((...each: Started) => {
     started.push(each);
   });
@@ -137,6 +153,7 @@ async function chooser(
       picked={picked}
       onStart={onStart}
       {...(asked === undefined ? {} : { asked })}
+      {...(kind === undefined ? {} : { kind })}
       {...(loop === undefined ? {} : { loop })}
     />,
   );
@@ -204,6 +221,41 @@ describe('where the chooser offers a group ride — #3303', () => {
   }
 });
 
+describe('the kind of group ride — #3420', () => {
+  const kindSelect = (root: ParentNode): HTMLSelectElement | undefined => {
+    const label = queryAll<HTMLLabelElement>(root, 'label').find(
+      (each) => each.textContent === 'Kind of group ride',
+    );
+    return (document.getElementById(label?.htmlFor ?? '') as HTMLSelectElement | null) ?? undefined;
+  };
+
+  it('offers no-drop and drop, beside the speed and the size, and hands the one chosen on', async () => {
+    const { root } = await chooser(OWN.id);
+    const select = kindSelect(root);
+    expect(select?.value).toBe('no-drop');
+    expect(queryAll<HTMLOptionElement>(select ?? root, 'option').map((each) => each.value)).toEqual(
+      ['no-drop', 'drop', 'soft-drop'],
+    );
+    await chooseOption(select as HTMLSelectElement, 'drop');
+    expect(kindsChosen).toEqual(['drop']);
+  });
+
+  it('describes the switch by the kind chosen: the group waits, or it rides on', async () => {
+    const noDrop = await chooser(OWN.id);
+    expect(noDrop.root.textContent).toContain('Nobody is left behind');
+    mounted?.unmount();
+    const drop = await chooser(OWN.id, ASKED, 'drop');
+    expect(kindSelect(drop.root)?.value).toBe('drop');
+    expect(drop.root.textContent).not.toContain('Nobody is left behind');
+    expect(drop.root.textContent).toContain('rides on without you');
+    mounted?.unmount();
+    // #3421: a soft drop waits on the flat and over the top, and not up a climb.
+    const soft = await chooser(OWN.id, ASKED, 'soft-drop');
+    expect(kindSelect(soft.root)?.value).toBe('soft-drop');
+    expect(soft.root.textContent).toContain('rides its own pace up a climb');
+  });
+});
+
 describe('what the chooser says the average is — #3447, ADR 0101’s What this costs', () => {
   /** The speed box, and what its `aria-describedby` reads out. */
   function speedBox(root: ParentNode): {
@@ -232,7 +284,7 @@ describe('what the chooser says the average is — #3447, ADR 0101’s What this
   });
 
   it('says on a loop that it is each lap’s average (the amendment of 2026-11-28)', async () => {
-    const { root } = await chooser(OWN.id, undefined, true);
+    const { root } = await chooser(OWN.id, undefined, undefined, true);
     expect(root.textContent).toContain(GROUP_RIDE_AVERAGE_TEXT.loop);
     expect(root.textContent).not.toContain(GROUP_RIDE_AVERAGE_TEXT.route);
     expect(speedBox(root).described).toBe(GROUP_RIDE_AVERAGE_TEXT.loop);

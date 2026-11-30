@@ -579,9 +579,13 @@ describe('an unknown phase or role is a compile error, and refused at run time',
   });
 
   it('a role from outside the list throws, never defaults', () => {
-    expect(codeOf(() => isLineRole('dropped' as RiderRole))).toBe('unknown-value');
-    // @ts-expect-error -- 'dropped' arrives with Phase 2; it is not a role yet.
-    expect(codeOf(() => isLineRole('dropped'))).toBe('unknown-value');
+    expect(codeOf(() => isLineRole('abandoned' as RiderRole))).toBe('unknown-value');
+    // @ts-expect-error -- 'abandoned' is no role.
+    expect(codeOf(() => isLineRole('abandoned'))).toBe('unknown-value');
+  });
+
+  it('a dropped rider (#3420) is out of the line', () => {
+    expect(isLineRole('dropped')).toBe(false);
   });
 
   it('every listed role and phase is handled', () => {

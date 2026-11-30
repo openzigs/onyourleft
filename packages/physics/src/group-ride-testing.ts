@@ -20,7 +20,9 @@
  *   wheel gap: a rider who follows at a human distance. Behind the sweep,
  *   which comes back to sit a wheel gap ahead of them, they take the wheel.
  * - `watts`: a fixed power, whatever the group does.
- * - `share` (#3301): that share of the plan's power on the road under them.
+ * - `share` (#3301): that share of the plan's power on the road under them;
+ *   or, a function of the ride's seconds (#3420), that share while it gives
+ *   one and holding the wheel while it gives `undefined`.
  * - `stop` (#3301): for a while they pedal nothing, and the group is told
  *   they have stopped. They roll to rest through the physics, as a rider on
  *   a trainer does: nothing here stops them short.
@@ -46,6 +48,7 @@ import {
   type BotCapacity,
   type GroupBot,
   type GroupPlan,
+  type GroupRideKind,
   type GroupRideState,
   type GroupRideTick,
   type LineMember,
@@ -96,8 +99,11 @@ export interface RiderScript {
   readonly gapM?: number | ((seconds: number) => number);
   /** A fixed power, watts, in place of holding the wheel. */
   readonly watts?: number;
-  /** A share of the plan's power on the road under them, in place of holding the wheel. */
-  readonly share?: number;
+  /**
+   * A share of the plan's power on the road under them, in place of holding
+   * the wheel; a function of the ride's seconds holds the wheel where it gives `undefined`.
+   */
+  readonly share?: number | ((seconds: number) => number | undefined);
   /** From `fromSeconds` to `toSeconds` they pedal nothing and the group is told they have stopped. */
   readonly stop?: { readonly fromSeconds: number; readonly toSeconds: number };
   /** How long into their own pull they press pull off, seconds; 20 unless named. */
@@ -130,6 +136,8 @@ export interface GroupScript {
   readonly fromM?: number;
   /** Whether the no-drop rule (#3301) is on; on unless `false`. */
   readonly noDrop?: boolean;
+  /** The kind of ride (#3420); absent, no-drop. */
+  readonly kind?: GroupRideKind;
 }
 
 /** One tick of a scripted ride: the line as the tick began, and what the tick decided on it. */
@@ -184,6 +192,7 @@ export function rideGroup(script: GroupScript): GroupRide {
     plan,
     physics,
     ...(script.noDrop === undefined ? {} : { noDrop: script.noDrop }),
+    ...(script.kind === undefined ? {} : { kind: script.kind }),
   };
   const line = script.line ?? SIX;
   const riding = script.rider ?? {};
@@ -273,14 +282,15 @@ export function rideGroup(script: GroupScript): GroupRide {
     };
     const seat = order.indexOf(YOU);
     const slow = riding.slow;
+    const share = typeof riding.share === 'function' ? riding.share(seconds) : riding.share;
     let wanted: number;
     let brakes = true;
     if (stopped) {
       wanted = 0;
     } else if (riding.watts !== undefined) {
       wanted = riding.watts;
-    } else if (riding.share !== undefined) {
-      wanted = riding.share * plan.powerAt(rider.distanceM, GROUP_LEDGER_START);
+    } else if (share !== undefined) {
+      wanted = share * plan.powerAt(rider.distanceM, GROUP_LEDGER_START);
     } else if (slow !== undefined && seconds >= slow.fromSeconds && seconds < slow.toSeconds) {
       slowTo ??= rider.speedMps - slow.kmh / 3.6;
       wanted = held(slowTo);

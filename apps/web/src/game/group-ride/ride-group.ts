@@ -26,7 +26,8 @@
  * - the line's phase and the rider's role, for the log (below).
  * - **{@link GroupRideSession.cue}**, the rider's cue (#3305): each tick's
  *   rotation and what it read go to `@onyourleft/domain` §`stepCues` with the
- *   rider's power, and the last cue it selected is kept with its instant on
+ *   rider's power, and a drop ride's warning (#3420), and the last cue it
+ *   selected is kept with its instant on
  *   the group's clock. The HUD's cue line and the announcer read it
  *   (`hud/group-ride-hud.ts`); {@link groupRideStrip} is the HUD's role strip.
  *   **With no power reading the selector says nothing** (ADR 0101 D-6.11).
@@ -77,8 +78,8 @@
  *
  * ## What the ride keeps
  *
- * {@link groupRideFact}: the seed, the average chosen, the size, the rules'
- * version, where the group's clock begins on the recording's
+ * {@link groupRideFact}: the seed, the average chosen, the size, the kind of
+ * ride where it is not `no-drop` (#3420), the rules' version, where the group's clock begins on the recording's
  * ({@link groupRideTimed}), and a log with an entry each time the line's
  * phase or the rider's role changed, each with the group's speed then
  * (`@onyourleft/store` §`GroupRideFact`), what the rider told the
@@ -477,7 +478,13 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
   return {
     choice,
     seed,
-    road: { course: profile, plan, physics: groupRidePhysics() },
+    road: {
+      course: profile,
+      plan,
+      physics: groupRidePhysics(),
+      // #3420: a drop ride holds its plan; absent, no-drop.
+      ...(choice.kind === undefined ? {} : { kind: choice.kind }),
+    },
     state,
     botIds,
     rider,
@@ -707,6 +714,8 @@ export function stepGroupRideSession(
       line: ridden.line,
       powerWatts,
       thresholdWatts,
+      // #3420: a drop ride's warning, said once a departure.
+      warningEndsAtMs: ridden.warningEndsAtMs,
     });
     cues = chosen.state;
     const phaseNow = ridden.rotation.state.phase;
@@ -859,6 +868,19 @@ export function groupRideStrip(
     session.role === 'on-front' && pull !== null && pull.by === GROUP_RIDE_RIDER_ID
       ? Math.max(0, Math.ceil((pull.endsAtMs - atMs) / 1_000))
       : undefined;
+  // #3420: a drop ride's countdown, and, dropped, the gap to the group's last wheel.
+  const warningEndsAtMs = session.state.noDrop.warningEndsAtMs;
+  const dropped = session.role === 'dropped' && wheelAt !== undefined;
+  // While warned, the rider's standing on the road, never the seat they are
+  // losing: their place among the group by odometer, and, behind every one of
+  // its riders, how far behind the last of them (combo-1128c).
+  const others = rotation.line
+    .filter((member) => member.id !== GROUP_RIDE_RIDER_ID)
+    .map((member) => bots[member.id]?.distanceM)
+    .filter((distanceM): distanceM is number => distanceM !== undefined);
+  const ahead = others.filter((distanceM) => distanceM > session.rider.distanceM);
+  const warned = warningEndsAtMs !== null && !dropped;
+  const offTheBack = warned && others.length > 0 && ahead.length === others.length;
   // #3422: in Quiet, with a live reading, the strip names the rider's role,
   // or the cue for as long as the cue line would have shown it.
   const shown = carrying === undefined ? session.cue : carrying.cue;
@@ -880,13 +902,22 @@ export function groupRideStrip(
         ? undefined
         : bots[front]?.speedMps;
   return {
-    place: drawnPlace(session),
+    ...(warningEndsAtMs === null
+      ? {}
+      : { warningLeftSeconds: Math.max(0, Math.ceil((warningEndsAtMs - atMs) / 1_000)) }),
+    ...(dropped ? { droppedMetres: Math.max(0, wheelAt - session.rider.distanceM) } : {}),
+    ...(offTheBack ? { offBackMetres: Math.min(...ahead) - session.rider.distanceM } : {}),
+    // Warned (#3420), the rider's standing among the group by odometer;
+    // otherwise the place as it is drawn (#3501).
+    place: warned ? ahead.length + 1 : drawnPlace(session),
     of: rotation.line.length,
     gapMetres: gap !== undefined && gap > 0 ? gap : undefined,
     pullLeftSeconds: pulling,
     groupSpeed: lineSpeed ?? session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
+    // #3421: the line held for the rider; the strip says so in place of its speed.
+    ...(session.phase === 'waiting' || session.phase === 'regrouping' ? { waiting: true } : {}),
     ...(quiet === undefined ? {} : { quiet }),
   };
 }
@@ -954,6 +985,10 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
   if (session.startedAt === undefined) return undefined;
   return {
     version: GROUP_RIDE_CODE_VERSION,
+    // #3420: a no-drop ride names no kind, as every ride kept before it.
+    ...(session.choice.kind === undefined || session.choice.kind === 'no-drop'
+      ? {}
+      : { kind: session.choice.kind }),
     seed: session.seed,
     startedAt: session.startedAt,
     // #3310: where the last log entry ends, on the group's own clock.
