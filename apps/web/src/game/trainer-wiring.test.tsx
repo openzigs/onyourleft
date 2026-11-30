@@ -128,6 +128,7 @@ import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
 import type { LandUseFeature } from '@onyourleft/map-features';
 import { corridorOrigin } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
+import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from './world-preference';
 
 /**
  * Two kilometres that climb at 4 % and then fall at 4 %.
@@ -260,6 +261,9 @@ let mounted: Mounted | undefined;
 beforeEach(() => {
   pending = [];
   nowMs = 1_000_000;
+  // #3523: these rides are in the stylised world, which is a stored choice
+  // since the realistic one became the default.
+  writeRealisticWorldChoice(localStorage, false);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     pending.push(callback);
     return pending.length;
@@ -274,6 +278,7 @@ afterEach(() => {
   // #2072's case runs on fake timers; every other case here on real ones.
   vi.useRealTimers();
   localStorage.removeItem(ANNOUNCEMENTS_STORAGE_KEY);
+  localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
 });
 
 /** The rider has turned spoken announcements on — off is the default. */

@@ -313,7 +313,7 @@ export function corridorStateText(state: CorridorState): string {
         case 'map-tiles-off':
           return 'Towns from map data: off, because map tiles are off in Settings';
         case 'stylised-world':
-          return 'Towns from map data: off, because the stylised world is chosen';
+          return 'Towns from map data: off, because the standard world is chosen in Settings';
         case 'no-archive':
           return 'Towns from map data: off, because this build has no map archive';
         case 'wrong-schema':

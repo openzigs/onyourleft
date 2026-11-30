@@ -6,9 +6,11 @@
  * The capture's browser profile is fresh, so a device setting nobody wrote
  * reads as its default. Three defaults are not the video the owner asked for:
  *
- * - **The realistic world** is off by default on every device (ADR 0026 D-3),
+ * - **The realistic world** was off by default on every device (ADR 0026 D-3),
  *   so every scene but a built-in level rode the stylised world. The owner,
- *   2026-11-25: *"Ensure it only has the realistic world"*.
+ *   2026-11-25: *"Ensure it only has the realistic world"*. It is the default
+ *   since #3523 (ADR 0108), and it is still written here, so a capture rides
+ *   it whatever the default is.
  * - **The ride controls** fade after five seconds with no input
  *   (`controls-reveal.ts`), and **a Delivery round** draws its game strip,
  *   power and the round alone (`hud-layout-preference.ts` §`deliveryGame`).

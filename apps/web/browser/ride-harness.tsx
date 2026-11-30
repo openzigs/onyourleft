@@ -115,10 +115,7 @@ import {
   writeHudLayout,
 } from '../src/game/hud/hud-layout-preference';
 import { COLLAPSIBLE_PANELS, writeRideChrome } from '../src/game/hud/ride-chrome-preference';
-import {
-  REALISTIC_WORLD_STORAGE_KEY,
-  writeRealisticWorldChoice,
-} from '../src/game/world-preference';
+import { writeRealisticWorldChoice } from '../src/game/world-preference';
 import { longestReplanSentence } from './replan-longest';
 import { RELEASE_INCOMPLETE } from '../src/workout/session';
 import type { WorkoutGraphInput } from '../src/workout/workout-graph';
@@ -1754,10 +1751,9 @@ async function run(): Promise<void> {
     collapsed: COLLAPSIBLE_PANELS.filter((panel) => COLLAPSED_ASKED.includes(panel)),
   });
   // #940's review: the realistic world's notice, only when the tallest stack was asked for.
-  localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
-  if (ALL_NOTICES) {
-    writeRealisticWorldChoice(localStorage, true);
-  }
+  // #3523: and the standard world STORED otherwise, as the Settings switch
+  // stores it, because nothing stored is the realistic world since then.
+  writeRealisticWorldChoice(localStorage, ALL_NOTICES);
 
   // #674: the view groups first, so every view renders on the render that asks.
   await viewGroupsLoaded();
