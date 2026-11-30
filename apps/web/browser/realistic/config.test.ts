@@ -24,10 +24,12 @@ import {
   inferredOutbuildingsWithLevers,
   mappedPaintWithLevers,
   landmarkChurchesWithLevers,
+  houseStylesWithLevers,
   landmarkCivicWithLevers,
   mappedRoofShapeWithLevers,
   roofVariantsWithLevers,
   shopApronsWithLevers,
+  facadeKitWithLevers,
   LAYERS,
   LEVERS,
   parseConfig,
@@ -109,6 +111,8 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
       '?at=1475&route=out-and-back',
     );
     expect(() => parseConfig('?route=out-back')).toThrow(/route is one of village, out-and-back/);
+    // #3279: the road signs' road.
+    expect(parseConfig('?route=signs').route).toBe('signs');
     expect(() => parseConfig('?route=out-and-back&town=mixed')).toThrow(/route and town/);
   });
 
@@ -250,10 +254,10 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     // #1274's, the steep bank's rock face against the scree it wore before.
     expect(LEVERS).toContain('crag');
     expect(parseConfig('?levers=-crag,-air').leversOff).toEqual(['air', 'crag']);
-    // #1283's, the generated trees against the scans they replaced.
-    expect(LEVERS).toContain('generated-trees');
-    expect(parseConfig('?levers=-texture-bias,-generated-trees').leversOff).toEqual([
-      'generated-trees',
+    // #1294's, the generated firs against the scans they replaced.
+    expect(LEVERS).toContain('generated-conifers');
+    expect(parseConfig('?levers=-texture-bias,-generated-conifers').leversOff).toEqual([
+      'generated-conifers',
       'texture-bias',
     ]);
     // #1534's, the villages' ground left wooded.
@@ -581,6 +585,16 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(harness).toMatch(/config\.town === 'pois'\s*\?\s*poiStreetFixture\(latitude\)/);
   });
 
+  it('rides the road of three settings through #3287’s fixture, which is where it is wired', () => {
+    expect(parseConfig('?town=settings&world=stylised&at=1300').town).toBe('settings');
+    expect(configQuery(parseConfig('?town=settings'))).toBe('?town=settings');
+    const harness = readFileSync(
+      fileURLToPath(new URL('../realistic-harness.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(harness).toMatch(/config\.town === 'settings'\s*\?\s*settingsFixture\(latitude\)/);
+  });
+
   it('rides the untagged street through #2023’s fixture, which is where it is wired', () => {
     expect(parseConfig('?town=untagged').town).toBe('untagged');
     const harness = readFileSync(
@@ -668,6 +682,28 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     );
     expect(configQuery(parseConfig('?town=churches&levers=-landmark-churches'))).toBe(
       `?levers=${encodeURIComponent('-landmark-churches')}&town=churches`,
+    );
+  });
+
+  it('chooses each footprint’s house model by its setting, as the product does, unless #3251’s lever takes it out', () => {
+    expect(LEVERS).toContain('house-styles');
+    expect(houseStylesWithLevers([])).toBe(true);
+    // No OTHER lever touches it.
+    expect(houseStylesWithLevers(LEVERS.filter((lever) => lever !== 'house-styles'))).toBe(true);
+    expect(houseStylesWithLevers(parseConfig('?levers=-house-styles').leversOff)).toBe(false);
+    expect(configQuery(parseConfig('?town=richmond&levers=-house-styles'))).toBe(
+      `?levers=${encodeURIComponent('-house-styles')}&town=richmond`,
+    );
+  });
+
+  it('wraps a town’s shops, offices and terraces in the downtown kit, as the product does, unless #3334’s lever takes it out', () => {
+    expect(LEVERS).toContain('facade-kit');
+    expect(facadeKitWithLevers([])).toBe(true);
+    // No OTHER lever touches it.
+    expect(facadeKitWithLevers(LEVERS.filter((lever) => lever !== 'facade-kit'))).toBe(true);
+    expect(facadeKitWithLevers(parseConfig('?levers=-facade-kit').leversOff)).toBe(false);
+    expect(configQuery(parseConfig('?town=terrace&levers=-facade-kit'))).toBe(
+      `?levers=${encodeURIComponent('-facade-kit')}&town=terrace`,
     );
   });
 
@@ -781,7 +817,7 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     // No lever is the product, and no OTHER lever touches the fade.
     expect(nearTreeFadeWithLevers([])).toBe('fade');
     expect(
-      nearTreeFadeWithLevers(parseConfig('?levers=-fir-prepass,-generated-trees').leversOff),
+      nearTreeFadeWithLevers(parseConfig('?levers=-fir-prepass,-generated-conifers').leversOff),
     ).toBe('fade');
     expect(nearTreeFadeWithLevers(parseConfig('?levers=-near-tree-fade').leversOff)).toBe('off');
     // The gate's pop control is never a URL's to ask for.
@@ -833,19 +869,22 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(harness).toMatch(/townWithChainLink\(mappedTown\(/);
   });
 
-  it('loads the trees the product loads unless the generated ones are switched off — #1283', () => {
+  it('loads the trees the product loads with no tree lever off, and has no lever for a scanned broadleaf — #1283, #1293', () => {
     // No lever is the product: the page must not draw a set a ride does not.
     expect(treesWithLevers([])).toBe(REALISTIC_TREES_DEFAULT);
     expect(treesWithLevers(parseConfig('?levers=-air,-crag').leversOff)).toBe(
       REALISTIC_TREES_DEFAULT,
     );
-    // Off is the OTHER set, whichever the product's is, and not the same one.
-    const off = treesWithLevers(parseConfig('?levers=-generated-trees').leversOff);
-    expect(off).toBe('scanned');
-    expect(off).not.toBe(REALISTIC_TREES_DEFAULT);
-    expect(REALISTIC_TREE_SETS).toContain(off);
-    // And the URL round-trips, so a soak's row names the set it measured.
-    expect(configQuery(parseConfig('?levers=-generated-trees'))).toBe('?levers=-generated-trees');
+    // #1293: #1283's lever went with the scanned broadleaves it loaded. A URL
+    // that still names it is REFUSED — never read as the product's trees
+    // under the name of a set that no longer exists.
+    expect(LEVERS).not.toContain('generated-trees');
+    expect(() => parseConfig('?levers=-generated-trees')).toThrow(
+      /levers is a comma-separated list/,
+    );
+    expect(() => parseConfig('?levers=-generated-conifers,-generated-trees')).toThrow(
+      /levers is a comma-separated list/,
+    );
   });
 
   it('loads the scanned firs beside the generated broadleaves with the fir’s own lever off — #1294', () => {
@@ -854,15 +893,6 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(firs).toBe('scanned-conifers');
     expect(firs).not.toBe(REALISTIC_TREES_DEFAULT);
     expect(REALISTIC_TREE_SETS).toContain(firs);
-    // Every tree's scan with the trees' lever off, whether or not the fir's is
-    // off too: scanned broadleaves beside generated firs is no set at all.
-    for (const query of [
-      '?levers=-generated-trees',
-      '?levers=-generated-trees,-generated-conifers',
-      '?levers=-generated-conifers,-generated-trees',
-    ]) {
-      expect(treesWithLevers(parseConfig(query).leversOff), query).toBe('scanned');
-    }
     // Another lever beside it changes nothing about the trees.
     expect(treesWithLevers(parseConfig('?levers=-air,-generated-conifers').leversOff)).toBe(
       'scanned-conifers',
@@ -872,7 +902,7 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     );
     // Every set the renderer can load has a URL that loads it.
     expect(
-      ['', '?levers=-generated-conifers', '?levers=-generated-trees'].map((query) =>
+      ['', '?levers=-generated-conifers'].map((query) =>
         treesWithLevers(parseConfig(query).leversOff),
       ),
     ).toEqual([...REALISTIC_TREE_SETS]);
@@ -908,7 +938,7 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
 
   it('refuses a value it does not know', () => {
     expect(() => parseConfig('?world=photoreal')).toThrow(/world is one of realistic, stylised/);
-    expect(() => parseConfig('?rung=2')).toThrow(/rung is one of 0, 1/);
+    expect(() => parseConfig('?rung=5')).toThrow(/rung is one of 0, 1, 2, 3, 4/);
     expect(() => parseConfig('?ladder=yes')).toThrow(/ladder/);
     expect(() => parseConfig('?seconds=0')).toThrow(/seconds is a number of at least 1/);
     expect(() => parseConfig('?at=-5')).toThrow(/at is a number of at least 0/);
@@ -1043,6 +1073,27 @@ describe('where the page’s roads are ridden, for the route’s own season — 
       expect(() => parseConfig(`?place=${encodeURIComponent(bad)}`)).toThrow(
         /place is one of south, nordic/,
       );
+    }
+  });
+});
+
+describe('an ordinary ride’s light and weather on the page — #3281', () => {
+  it('draws clear daylight when the URL names no look', () => {
+    expect(parseConfig('').look).toBeUndefined();
+    expect(DEFAULT_CONFIG.look).toBeUndefined();
+  });
+
+  it('reads each look, and writes it back as the same configuration', () => {
+    for (const look of ['overcast', 'rain', 'dusk', 'rain-dusk'] as const) {
+      const config = parseConfig(`?look=${look}&route=village`);
+      expect(config.look).toBe(look);
+      expect(parseConfig(configQuery(config))).toEqual(config);
+    }
+  });
+
+  it('refuses a look it does not know', () => {
+    for (const bad of ['clear', 'Dusk', 'snow']) {
+      expect(() => parseConfig(`?look=${bad}`)).toThrow(/look is one of overcast/);
     }
   });
 });
