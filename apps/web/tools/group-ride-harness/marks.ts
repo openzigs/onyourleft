@@ -130,12 +130,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   },
   // A bot past the screen rider as they latch back on, and past them as they brake hard (#3536).
   'no-pass-through': { screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling') },
-  'place-agrees': {
-    steady: on(3501, 'flat', 'hilly', 'rolling'),
-    'never-presses': on(3501, 'flat', 'hilly', 'rolling'),
-    screen: on(3501, 'flat', 'hilly', 'rolling'),
-    'effort-180': on(3501, 'flat'),
-  },
 };
 
 /**
