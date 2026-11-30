@@ -437,9 +437,51 @@ describe('#3501: a queued event whose moment has passed is dropped, not said lat
     expect(step.state.pending.map((each) => each.kind)).not.toContain('ease');
   });
 
+  /**
+   * One window with `pending` queued and the rider already `role` in `phase` the window
+   * before, so nothing is detected afresh and what is said can only be the queued event.
+   */
+  const queuedIn = (role: RiderRole, phase: LinePhase, pending: CueEventKind) => {
+    const windows = ride({ rider: CLEAN, seconds: 300 });
+    const window = windows[100] as LineWindow;
+    const before = cuesOver(windows.slice(0, 100)).state;
+    return stepCues(
+      {
+        ...before,
+        role,
+        phase,
+        lastWheelSaid: true,
+        pending: [{ kind: pending, atMs: window.atMs - ROTATION_WINDOW_MS }],
+      },
+      {
+        rotation: {
+          ...window.step,
+          roles: { ...window.step.roles, you: role },
+          state: { ...window.step.state, phase },
+        },
+        line: window.view,
+        powerWatts: 200,
+        thresholdWatts: null,
+      },
+    );
+  };
+
   it('one still true is said a window late, as before', () => {
-    expect(queuedAt('on-front', 'your-pull').cue?.kind).toBe('your-pull');
+    expect(queuedIn('on-front', 'steady', 'your-pull').cue?.kind).toBe('your-pull');
     expect(queuedAt('in-line', 'climb').cue?.kind).toBe('climb');
+  });
+
+  it.each<[CueEventKind, RiderRole, LinePhase, RiderRole, LinePhase]>([
+    ['your-pull', 'on-front', 'steady', 'in-line', 'steady'],
+    ['pull-off', 'on-front', 'steady', 'in-line', 'steady'],
+    ['back-in-line', 'second-wheel', 'steady', 'drifting-back', 'steady'],
+    ['regroup', 'in-line', 'regrouping', 'in-line', 'steady'],
+    ['last-wheel', 'drifting-back', 'steady', 'in-line', 'steady'],
+  ])('%s: said while it is still so, dropped once it is not', (kind, role, phase, gone, held) => {
+    expect(queuedIn(role, phase, kind).cue?.kind).toBe(kind);
+    const dropped = queuedIn(gone, held, kind);
+    expect(dropped.cue?.kind).not.toBe(kind);
+    expect(dropped.state.pending.map((each) => each.kind)).not.toContain(kind);
   });
 
   it('last-wheel queued, and the rider latching on behind it: still said', () => {
