@@ -26,5 +26,10 @@
  *   crest and the no-drop rules elsewhere; a dropped rider is waited for and
  *   regrouped for under the no-drop rules, and back in the line inside the
  *   reach during a regroup.
+ * - **6** (#3500): after the rider presses pull off, the new front comes past
+ *   them at the catch-up margin whatever they ride, rather than held in their
+ *   shelter; a rider above that margin is seated last
+ *   `ROTATION_RIDER_CHANGE_MOST_MS` into the change, so it completes in a
+ *   bounded time at any power.
  */
-export const GROUP_RIDE_CODE_VERSION = 5;
+export const GROUP_RIDE_CODE_VERSION = 6;

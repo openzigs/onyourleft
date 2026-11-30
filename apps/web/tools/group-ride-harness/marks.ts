@@ -115,8 +115,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
     'effort-200': on(3498, 'flat', 'hilly', 'rolling'),
     'effort-250': on(3498, 'flat', 'hilly', 'rolling'),
     'breaks-away': on(3498, 'flat', 'hilly', 'rolling'),
-    // From #3466's wheel-holder, which no longer reads the sweep's surplus.
-    'presses-holds': on(3498, 'hilly'),
   },
   'never-ahead': {
     screen: on(3498, 'hilly', 'rolling'),
@@ -132,6 +130,11 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   'no-pass-through': {
     screen: on(3498, 'hilly', 'rolling'),
     'effort-150': on(3498, 'flat'),
+    // The change now completes (#3500): a rider who keeps the group's speed
+    // up a climb is counted off at its bound, still ahead, and the line passes
+    // them, then the bot that pulled off latches onto them. That is #3498's
+    // passing rule, no longer hidden by the stall.
+    'presses-holds': on(3498, 'hilly'),
   },
   'gets-the-front': {
     screen: on(3498, 'hilly', 'rolling'),
@@ -144,7 +147,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
     screen: on(3501, 'flat', 'hilly', 'rolling'),
     'effort-180': on(3501, 'flat'),
   },
-  'change-bounded': { 'presses-holds': on(3500, 'flat', 'rolling') },
 };
 
 /**

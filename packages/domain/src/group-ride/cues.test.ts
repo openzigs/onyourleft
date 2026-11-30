@@ -13,6 +13,7 @@ import type { BotCapacity } from '../lap-race/wbal';
 import cuesSource from './cues.ts?raw';
 import {
   CUE_ASK,
+  CUE_EASE_REPEAT_MS,
   CUE_ASKS,
   CUE_CEILING_PER_MINUTE,
   CUE_CORRECTION_GAP_MS,
@@ -440,6 +441,57 @@ function scenario(
       throw new Error('a kind with no scenario');
   }
 }
+
+describe('#3500: ease, again while the rider is still drifting back', () => {
+  /** The ride's first drifting-back window, held for `count` windows: a rider aside who has not eased. */
+  const heldAside = (count: number): readonly LineWindow[] => {
+    const clean = ride({ rider: CLEAN, seconds: 120 });
+    const at = clean.findIndex((window) => window.step.roles['you'] === 'drifting-back');
+    const aside = clean[at] as LineWindow;
+    const held = Array.from({ length: count }, (_, n): LineWindow => {
+      const atMs = aside.atMs + n * ROTATION_WINDOW_MS;
+      return { ...aside, atMs, view: { ...aside.view, atMs } };
+    });
+    return [...clean.slice(0, at), ...held];
+  };
+
+  it('is said every 6 s until the rider is back in the line, and no more often', () => {
+    expect(CUE_EASE_REPEAT_MS).toBe(6_000);
+    const windows = heldAside(20);
+    const from = (
+      windows.find((window) => window.step.roles['you'] === 'drifting-back') as LineWindow
+    ).atMs;
+    const { said } = cuesOver(windows);
+    const eases = said.filter((each) => each.cue?.kind === 'ease').map((each) => each.atMs - from);
+    expect(eases).toEqual([0, 6_000, 12_000, 18_000]);
+  });
+
+  it('a rider who drifts back as asked hears it once', () => {
+    const { said } = cuesOver(ride({ rider: CLEAN, seconds: 120 }));
+    expect(said.filter((each) => each.cue?.kind === 'ease')).toHaveLength(1);
+  });
+
+  it('is said only at the levels that say it: Remind and Quiet never say ease', () => {
+    for (const level of ['remind', 'quiet'] as const) {
+      const { said } = cuesOver(heldAside(20), { coaching: { level, fade: false } });
+      expect(
+        said.filter((each) => each.cue?.kind === 'ease'),
+        level,
+      ).toEqual([]);
+    }
+  });
+
+  it('with no reading it is not said, and is said in the first window that has one', () => {
+    const windows = heldAside(4);
+    const from = (
+      windows.find((window) => window.step.roles['you'] === 'drifting-back') as LineWindow
+    ).atMs;
+    const { said } = cuesOver(windows, { power: (atMs) => (atMs < from + 2_000 ? null : 200) });
+    expect(
+      said.filter((each) => each.cue?.kind === 'ease').map((each) => each.atMs - from),
+    ).toEqual([2_000]);
+  });
+});
 
 describe('with no power reading, no cue at all', () => {
   it.each(CUE_KINDS)('%s: said with power, silent without it', (kind) => {

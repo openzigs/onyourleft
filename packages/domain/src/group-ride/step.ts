@@ -160,7 +160,9 @@ import {
 } from './no-drop';
 import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan } from './plan';
 import {
+  ROTATION_CATCH_UP_SHARE,
   ROTATION_EASE_SHARE,
+  ROTATION_RIDER_GRACE_MS,
   startRotation,
   stepRotation,
   type LineMember,
@@ -561,11 +563,30 @@ export function stepGroupRide(
         // A held or paced line rides the eased speed, and sits up when it is over it.
         wanted = Math.min(planned, held(asked));
       } else {
+        // #3500: the rider who pulled off is still aside and ahead of the
+        // last wheel {@link ROTATION_RIDER_GRACE_MS} into the change. The line
+        // comes past them at the catch-up margin, its front leading it,
+        // rather than being held in the shelter of a rider it is meant to
+        // pass. A rider above that margin cannot be passed: the rotation
+        // seats them last after ROTATION_RIDER_CHANGE_MOST_MS. One who eases
+        // as asked is behind a line of six in about 3 s, long before, and the
+        // line holds its speed.
+        const { pull } = rotation.state;
+        const last = order[order.length - 1] as string;
+        const comingPast =
+          rotation.state.aside === riderId &&
+          pull !== null &&
+          state.atMs - pull.fromMs >= ROTATION_RIDER_GRACE_MS &&
+          at(riderId).distanceM > at(last).distanceM;
         const sheltered = ids.some((other) => {
           const ahead = at(other).distanceM - own.distanceM;
           return ahead > 0 && ahead <= NO_DROP_REACH_METRES;
         });
-        wanted = sheltered ? Math.min(planned, Math.max(0, held(asked))) : planned;
+        wanted = comingPast
+          ? Math.max(0, held(asked * (1 + ROTATION_CATCH_UP_SHARE)))
+          : sheltered
+            ? Math.min(planned, Math.max(0, held(asked)))
+            : planned;
       }
     } else if (seat > 0) {
       wanted = onWheel(order[seat - 1] as string);
