@@ -30,17 +30,17 @@
  * And with every panel a rider may turn off turned off (`?hide=`), the same
  * invariants, the panels gone and the notices' cell still the HUD's.
  *
- * ⚠️ **Two files since #3544, and a reviewer who remembers one is reading the
- * old file.** This one took 384 to 615 s in its one worker, most of
+ * ⚠️ **Three files since #3544, and a reviewer who remembers one is reading
+ * the old file.** This one took 384 to 615 s in its one worker, most of
  * `browser-4`'s 720 s stop on its own, and that shard reached the stop on
  * 2026-11-30 with a case not run. So it was divided by section with nothing
  * changed inside a case, as #2376 divided `ride.browser.spec.ts`: #2079 (the
  * text sizes and the hidden panels) and #2383 (the focus readout) stay here;
- * #2387 and #2417 (the totals strip), #2434 (Calories), #2593 (the climb
- * callout and the road ahead) and #3495 (a group ride) are
- * `ride-hud-panels.browser.spec.ts`. What both read is `ride-hud-faults.ts`.
- * This half is in `browser-5` and the other stays in `browser-4`
- * (docs/agents/ci.md §"Browser shard 4's headroom — #3544" says why).
+ * #2387 and #2417 (the totals strip), #2434 (Calories) and #2593 (the climb
+ * callout and the road ahead) are `ride-hud-panels.browser.spec.ts`; and #3495
+ * (a group ride) is `ride-hud-group.browser.spec.ts`. What the three read is
+ * `ride-hud-faults.ts`. docs/agents/ci.md §"Browser shard 4's headroom —
+ * #3544" says which shard holds which, and why.
  */
 
 import { expect, test } from '@playwright/test';

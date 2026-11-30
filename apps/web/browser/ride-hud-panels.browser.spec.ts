@@ -2,24 +2,21 @@
 
 /**
  * The ride HUD's later panels at every overlay viewport, both ways (#1120) —
- * the second of the two HUD layout specs, divided from
+ * the second of the three HUD layout specs, divided from
  * `ride-hud-layout.browser.spec.ts` by section in #3544 with nothing changed
  * inside a case. That file took 384 to 615 s in its one worker, most of
- * `browser-4`'s 720 s stop on its own. This half stays in `browser-4` and
- * the other is in `browser-5`: these sections' cases (#2593's and #3495's
- * most) take up to twice as long beside other ride-harness specs, and
- * `browser-4` is where they had the least of that company
- * (docs/agents/ci.md §"Browser shard 4's headroom — #3544").
+ * `browser-4`'s 720 s stop on its own; its #3495 cases are
+ * `ride-hud-group.browser.spec.ts` (docs/agents/ci.md §"Browser shard 4's
+ * headroom — #3544" says which shard holds which and why).
  *
  * The sections, in the order they were in:
  *
  * - #2387, #2417 and #2418 — the totals strip;
  * - #2434 — *Calories* in the ride so far;
- * - #2593 — the climb callout and the road ahead's title;
- * - #3495 — a group ride in the focus arrangement and with the strip.
+ * - #2593 — the climb callout and the road ahead's title.
  *
  * `ride-hud-layout.browser.spec.ts`'s header has the invariants every section
- * holds, and what both read is `ride-hud-faults.ts`.
+ * holds, and what the three read is `ride-hud-faults.ts`.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -29,8 +26,14 @@ import {
   FOCUS_LABELS,
   MODES,
   PRIMARY_PIXELS,
+  STRIP_DRAWN,
+  STRIP_LABELS,
+  STRIP_UPRIGHT,
   hasOwnMode,
   sizeFaults,
+  stripCellFaults,
+  stripPanel,
+  stripPlaceFaults,
 } from './ride-hud-faults';
 import {
   HUD_SURFACE,
@@ -82,115 +85,8 @@ test.afterEach(async () => {
  *   read through `GameView`, not built beside it;
  * - and the focus readout and the full tiers what they are without it.
  */
-const STRIP_LABELS = ['Route', 'To go', 'Avg speed', 'Energy', 'Climbed'];
-
 /** `RIDE_TOTALS` and `MOVING_SECONDS` in `ride-harness.tsx`, as the strip shows them. */
 const STRIP_FIGURES = { 'Avg speed': '20.0 km/h', Energy: '15300 kJ', Climbed: '4850 m' };
-
-/**
- * Where the stage has room for the strip: the two landscape tablets, and the
- * owner's tablet upright (`theme.css` §"THE TOTALS STRIP ON A TABLET HELD
- * UPRIGHT": under 51 rem wide and 68 rem tall or more). Not a phone, either
- * way.
- */
-const STRIP_DRAWN = new Set(
-  OVERLAY_VIEWPORTS.filter(
-    (each) =>
-      (each.width >= 960 && each.height >= 768) ||
-      (each.width >= 736 && each.width < 816 && each.height >= 1088),
-  ).map((each) => each.name),
-);
-
-/** The upright tablets the strip is drawn on, which place it on the actions panel. */
-const STRIP_UPRIGHT = new Set(
-  OVERLAY_VIEWPORTS.filter((each) => STRIP_DRAWN.has(each.name) && each.height > each.width).map(
-    (each) => each.name,
-  ),
-);
-
-/**
- * Where the strip is on the stage, beside the panels it is placed by:
- * landscape, along the bottom between the route panel and the actions panel;
- * upright, on the actions panel and in its column, beside the route panel.
- */
-function stripPlaceFaults(seen: StageMeasurement, viewport: Viewport): string[] {
-  const strip = stripPanel(seen);
-  if (strip === undefined) return ['no strip'];
-  const route = seen.panels.find((each) => each.name.includes('oyl-hud__route'));
-  const actions = seen.panels.find((each) => each.name.includes('oyl-hud__actions'));
-  if (actions === undefined) return ['no actions panel'];
-  const faults: string[] = [];
-  if (route !== undefined && route.box.width > 1 && strip.box.left <= route.box.right) {
-    faults.push(
-      `strip ${String(strip.box.left)} not right of the route panel ${String(route.box.right)}`,
-    );
-  }
-  if (STRIP_UPRIGHT.has(viewport.name)) {
-    // On the actions panel, in the bottom row beside the route panel, and no
-    // wider than the actions panel's column. With the route turned off what is
-    // left of its panel is 82 px tall and the strip stands above it.
-    if (strip.box.bottom > actions.box.top) faults.push('strip not above the actions panel');
-    if (route !== undefined && route.box.width > 1 && route.box.height > 100) {
-      if (strip.box.top < route.box.top) faults.push('strip above the route panel’s top');
-    }
-    if (strip.box.right > actions.box.right + 1) faults.push('strip past the actions panel');
-    // #2418: its left edge is the actions panel's, not its column's.
-    if (Math.abs(strip.box.left - actions.box.left) > 1) {
-      faults.push(
-        `strip's left edge ${String(Math.round(strip.box.left))} not the actions panel's ${String(Math.round(actions.box.left))}`,
-      );
-    }
-  } else {
-    if (viewport.height - strip.box.bottom > 16) faults.push('strip not along the bottom');
-    if (strip.box.right >= actions.box.left) faults.push('strip not left of the actions panel');
-  }
-  return faults;
-}
-
-/** The strip's panel, where it is drawn. */
-function stripPanel(seen: StageMeasurement): StageMeasurement['panels'][number] | undefined {
-  return seen.panels.find((each) => each.name.includes('oyl-hud__totals'));
-}
-
-/**
- * Each of the strip's cells holds its own words, and no two cells overlap —
- * PR #2413's review. `layoutFaults` holds each panel and each item against the
- * stage, not a value against its own cell: a value with `white-space: nowrap`
- * in a cell narrower than it prints over the next one and no fault says so.
- * So the words' own box (a `Range` over the cell) against the cell's, here.
- * None where no strip is drawn.
- */
-async function stripCellFaults(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const strip = document.querySelector('.oyl-hud__totals');
-    if (strip === null || window.getComputedStyle(strip).display === 'none') return [];
-    const cells = [...strip.children].map((cell) => {
-      const range = document.createRange();
-      range.selectNodeContents(cell);
-      return {
-        name: cell.querySelector('dt')?.textContent ?? '?',
-        cell: cell.getBoundingClientRect(),
-        words: range.getBoundingClientRect(),
-      };
-    });
-    const faults: string[] = [];
-    for (const { name, cell, words } of cells) {
-      if (words.left < cell.left - 1 || words.right > cell.right + 1) {
-        faults.push(
-          `${name}: words ${String(Math.round(words.width))} px in a cell ${String(Math.round(cell.width))} px wide`,
-        );
-      }
-    }
-    cells.forEach((a, index) => {
-      for (const b of cells.slice(index + 1)) {
-        const across = Math.min(a.cell.right, b.cell.right) - Math.max(a.cell.left, b.cell.left);
-        const down = Math.min(a.cell.bottom, b.cell.bottom) - Math.max(a.cell.top, b.cell.top);
-        if (across > 1 && down > 1) faults.push(`${a.name} overlaps ${b.name}`);
-      }
-    });
-    return faults;
-  });
-}
 
 /** The least space between a value and the label under it, upright — #2418. */
 const STRIP_ROW_GAP_PIXELS = 12;
@@ -840,165 +736,3 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(found?.background).toBe(HUD_SURFACE);
   });
 }
-
-/**
- * #3495 — AN AI GROUP RIDE KEEPS THE RIDER'S ARRANGEMENT, the owner's ruling
- * of 2026-11-29, on a real group ride started from the picker
- * (`ride-harness.tsx` §`?group=ride`: seven bots and the rider, the ghost and
- * the wind, the cue line at Learn). With focus and the totals strip chosen —
- * the set-up the owner rides with — at every overlay viewport, both ways
- * (#1120), at the default text size and, on a tablet, at large (a phone draws
- * the default at every size):
- *
- * - the readout holds #2383's seven readings, then the group's row — *In
- *   line*, *Group* and the draft — in that order, and on this harness, which
- *   records with a live power reading, no dash; neither tier is drawn;
- * - *In line* and *Group* drawn whole, never clipped; the draft drawn on a
- *   tablet and given way elsewhere, as in the full HUD (`theme.css` §"A SOLO
- *   RIDE'S DRAFT, ON A TABLET ONLY");
- * - the totals strip where #2387 draws it and in its place, on the landscape
- *   tablets, and given way everywhere else — upright too on a group ride
- *   (`theme.css` §"THE TOTALS STRIP ON A TABLET HELD UPRIGHT");
- * - on a tablet, #2383's invariants whole (everything on the stage,
- *   uncovered; no panel over another or over the leaning rider; a large value
- *   visibly larger than a small one), with *Pull off left* and *Sit in* drawn
- *   and never clipped;
- * - ⚠️ on a phone, no fault the FULL arrangement does not have on the same
- *   group ride, and the readout itself never over the rider. A group ride's
- *   actions panel, with *Pull off left* and *Sit in* under *Pause*, is too
- *   tall for a phone in either arrangement — on its side it runs below the
- *   stage, upright it is over the leaning rider — which is not this
- *   arrangement's and is filed on its own, #3496.
- *
- * And with nothing chosen, the full arrangement as it was: the strip's two
- * fields in the tiers, no readout and no strip.
- */
-const GROUP_FOCUS_LABELS = [...FOCUS_LABELS, 'In line', 'Group', 'Draft'];
-
-/** The group's two readings, drawn whole at every viewport. */
-const GROUP_READINGS_DRAWN = ['reading: In line', 'reading: Group'];
-
-/** The group's two controls, drawn whole on a tablet. */
-const GROUP_CONTROLS_DRAWN = ['control: Pull off left', 'control: Sit in'];
-
-/**
- * A fault without its boxes and without saying whether a lost item is off the
- * stage or covered, so the same fault in two arrangements compares equal.
- */
-function faultKind(fault: string): string {
-  return fault.replace(/ \[[^\]]*\]/g, '').replace(/ COVERED$/, '');
-}
-
-for (const viewport of OVERLAY_VIEWPORTS) {
-  const tablet = TABLET_VIEWPORTS.includes(viewport);
-  for (const size of tablet ? (['normal', 'large'] as const) : (['normal'] as const)) {
-    test(`#3495 a group ride keeps the focus readout and the totals strip — ${size} text — ${viewport.name}`, async ({
-      browser,
-    }) => {
-      const text = size === 'normal' ? '' : `&text=${size}`;
-      // A phone's control: the same group ride in the full arrangement,
-      // measured first, as a worker holds one shared page at a time.
-      const full = tablet
-        ? undefined
-        : new Set(
-            sizeFaults(
-              await measure(await sharedRide(browser, viewport, '?group=ride')),
-              viewport,
-            ).faults.map(faultKind),
-          );
-      const page = await sharedRide(
-        browser,
-        viewport,
-        `?group=ride&arrangement=focus&totals=strip${text}`,
-      );
-      for (const [how, seen] of await bothWays(page)) {
-        const { faults, clipped } = sizeFaults(seen, viewport);
-        console.log(
-          `#3495 ${size} ${viewport.name} ${how}: full ${[...(full ?? [])].join('; ')}; faults ${faults.join('; ')}; given way ${seen.givenWay.join(', ')}; clipped ${clipped.join(', ')}`,
-        );
-        if (full === undefined) {
-          expect(faults, how).toEqual([]);
-        } else {
-          expect(
-            faults.filter((fault) => !full.has(faultKind(fault))),
-            `${how}: faults the full arrangement does not have`,
-          ).toEqual([]);
-          expect(
-            faults.filter((fault) => fault.includes('oyl-hud__focus')),
-            how,
-          ).toEqual([]);
-        }
-        expect(seen.focus, how).toEqual(GROUP_FOCUS_LABELS);
-        expect(
-          seen.focusValues.filter((value) => value.startsWith('—')),
-          how,
-        ).toEqual([]);
-        expect(seen.primary, how).toEqual([]);
-        expect(seen.secondary, how).toEqual([]);
-        const names = seen.items.map((each) => each.name);
-        for (const name of [...ALWAYS_DRAWN, ...GROUP_READINGS_DRAWN, ...GROUP_CONTROLS_DRAWN]) {
-          expect(names, how).toContain(name);
-        }
-        for (const name of [...GROUP_READINGS_DRAWN, ...(tablet ? GROUP_CONTROLS_DRAWN : [])]) {
-          expect(clipped, how).not.toContain(name);
-          expect(
-            faults.filter((fault) => fault.startsWith(`lost: ${name} [`)),
-            how,
-          ).toEqual([]);
-        }
-        if (tablet) {
-          expect(names, how).toContain('reading: Draft');
-          expect(clipped, how).not.toContain('reading: Draft');
-        } else {
-          expect(seen.givenWay, how).toContain('reading: Draft');
-        }
-        if (STRIP_DRAWN.has(viewport.name) && !STRIP_UPRIGHT.has(viewport.name)) {
-          expect(seen.totals, how).toEqual(STRIP_LABELS);
-          expect(seen.givenWay, how).not.toContain('the totals strip');
-          expect(stripPlaceFaults(seen, viewport), how).toEqual([]);
-          expect(await stripCellFaults(page), how).toEqual([]);
-        } else {
-          expect(seen.givenWay, how).toContain('the totals strip');
-        }
-      }
-    });
-  }
-}
-
-/**
- * #3495 (review): on a tablet held upright a group ride never draws the
- * totals strip, with the readout's panel collapsed to its tab (the focus arrangement has
- * no other): the rule keys on the
- * group ride itself, not on a group field, which leaves the DOM with the
- * panel holding it.
- */
-for (const viewport of OVERLAY_VIEWPORTS.filter((each) => STRIP_UPRIGHT.has(each.name))) {
-  for (const collapsed of ['primary']) {
-    test(`#3495 a group ride with the ${collapsed} panel collapsed still gives the totals strip way — ${viewport.name}`, async ({
-      browser,
-    }) => {
-      const page = await sharedRide(
-        browser,
-        viewport,
-        `?group=ride&arrangement=focus&totals=strip&collapsed=${collapsed}`,
-      );
-      for (const [how, seen] of await bothWays(page)) {
-        expect(seen.givenWay, how).toContain('the totals strip');
-      }
-    });
-  }
-}
-
-test('#3495 a group ride with nothing chosen keeps the full arrangement as it was', async ({
-  browser,
-}) => {
-  const viewport = OVERLAY_VIEWPORTS.find((each) => each.width === 1024 && each.height === 768);
-  if (viewport === undefined) throw new Error('no 1024×768 viewport');
-  const page = await sharedRide(browser, viewport, '?group=ride');
-  const seen = await measure(page);
-  expect(sizeFaults(seen, viewport).faults).toEqual([]);
-  expect(seen.focus).toEqual([]);
-  expect(seen.totals).toEqual([]);
-  expect(seen.primary).toContain('Power (3 s)');
-  expect(seen.secondary).toEqual(expect.arrayContaining(['In line', 'Group']));
-});
