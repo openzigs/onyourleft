@@ -393,6 +393,10 @@ describe('#3500: after a press, the new front comes past even if the rider has n
     expect(back).toBeGreaterThan(from);
     const took = ((frames[back] as Frame).atMs - (frames[from] as Frame).atMs) / 1_000;
     expect(took).toBeLessThanOrEqual(30);
+    // The line passing the rider ends the change in about 20 s. The count-off
+    // at 30 s would also pass the bound above, so this is what only the
+    // come-past rule can meet.
+    expect(took).toBeLessThan(25);
     expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
   });
 
