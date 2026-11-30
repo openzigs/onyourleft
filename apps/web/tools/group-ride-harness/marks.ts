@@ -30,6 +30,8 @@
  * | `no-pass-through` | as `never-ahead` | | no bot through the rider while they hold their place |
  * | `place-agrees` | `steady`, `never-presses`, `screen` (all); `effort-180` (flat) | | *In line* reads the drawn place in every window |
  * | `change-bounded` | `steady`, `presses-holds` | all | no change after a press longer than {@link CHANGE_MOST_SECONDS} |
+ * | `brought-round` | `effort-150`, `effort-180`, `effort-200` | all | no turn on the front longer than {@link OVERSTAY_MOST_SECONDS} (#3499) |
+ * | `holds-the-plan` | `surger` | flat, hilly | the line no more than {@link FRONT_DRAG_MOST_KMH} over the group's speed behind them on the front (#3499) |
  *
  * ⚠️ **A mark that `awaits` an issue is not yet a gate** (#3502). The seven
  * after `wanders-at-pace` were written red: the owner's ride of 2026-11-29
@@ -220,6 +222,23 @@ export const SWEEP_WHEEL_AVERAGE_PERCENT = 10;
  * under the 8 minutes the owner's line stalled for.
  */
 export const CHANGE_MOST_SECONDS = 30;
+
+/**
+ * The longest a rider who never presses and never fades may be on the front,
+ * seconds: **56**, the pull (30 s), its grace (10 s), the 15 s after the
+ * second ask before the next rider comes through
+ * (`ROTATION_RIDER_THROUGH_MS`, #3499) and the window that decides it. A
+ * number, for the reason {@link STUCK_ON_FRONT_SECONDS} is one.
+ */
+export const OVERSTAY_MOST_SECONDS = 56;
+
+/**
+ * The most the line may ride over the group's speed behind a rider surging on
+ * the front, km/h: **2.5**, the 2 km/h the bot on their wheel still follows
+ * (`ROTATION_FRONT_FOLLOW_MPS`) and a little for the dwell before it stops
+ * (#3499). The `surger` rides 4 km/h over.
+ */
+export const FRONT_DRAG_MOST_KMH = 2.5;
 
 /** The riders who never break away, on every course (#3502). */
 const NEVER_AWAY: readonly ScriptedRider[] = ['steady', 'never-presses', 'screen', 'presses-holds'];
@@ -428,6 +447,27 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) => score.longestChangeSeconds,
     most: CHANGE_MOST_SECONDS,
   })),
+  ...(['effort-150', 'effort-180', 'effort-200'] as const).map((rider): PassMark => ({
+    mark: 'brought-round',
+    rider,
+    courses: ALL_COURSES,
+    reason:
+      '#3499: a rider who stays on the front and never presses is asked twice, and about 15 s later the next rider comes through',
+    scored: (score) => score.riderLongestPullSeconds,
+    most: OVERSTAY_MOST_SECONDS,
+  })),
+  {
+    mark: 'holds-the-plan',
+    rider: 'surger',
+    // Not the rolling course: there the line rides over the plan's speed down
+    // every roller whoever is on the front (2.4 km/h behind `steady`), as
+    // `surging-said` is not asked there either.
+    courses: ['flat', 'hilly'],
+    reason:
+      "#3499: a rider who surges on the front does not drag the line with them: it holds the plan's speed and the rider gaps off the front",
+    scored: (score) => score.frontDragKmh,
+    most: FRONT_DRAG_MOST_KMH,
+  },
   {
     mark: 'cue-ceiling',
     rider: 'steady',

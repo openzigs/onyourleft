@@ -43,7 +43,9 @@ import { CUES_ON_MAIN, type MainSelection } from './fixtures/cues-main';
 import type { LinePhase, RiderRole } from './roles';
 import { rideLine, SCRIPT_GROUP_SPEED_MPS, type LineScript, type LineWindow } from './line-testing';
 import {
+  ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
+  ROTATION_RIDER_THROUGH_MS,
   ROTATION_WINDOW_MS,
   type LineMember,
   type MemberView,
@@ -226,7 +228,8 @@ describe('a correction only out of band for its dwell (bandwidth)', () => {
 describe('the same correction at most twice in a row, then a quiet mark', () => {
   it('a rider who surges on the front for 60 s hears surging twice, then a mark and no third cue', () => {
     const line = [RIDER, bot('b1'), bot('b2'), bot('b3')];
-    const windows = rideLine({ line, seed: 1, seconds: 90 }).windows;
+    // Under 55 s: from #3499 the next rider comes through then.
+    const windows = rideLine({ line, seed: 1, seconds: 54 }).windows;
     expect(windows.every((window) => window.step.roles['you'] === 'on-front')).toBe(true);
     const surge = (window: LineWindow): RotationView =>
       window.atMs < 60_000
@@ -357,6 +360,12 @@ function scenario(
     case 'last-wheel':
     case 'back-in-line':
       return { windows: clean, alter: {} };
+    case 'coming-through':
+      // #3499: a rider on the front from the start who never presses and holds the group's speed.
+      return {
+        windows: rideLine({ line: [RIDER, bot('b1'), bot('b2')], seed: 1, seconds: 70 }).windows,
+        alter: {},
+      };
     case 'climb':
       return {
         windows: ride({
@@ -441,6 +450,23 @@ function scenario(
       throw new Error('a kind with no scenario');
   }
 }
+
+describe('#3499: the next rider coming through', () => {
+  it('is said in the window the rotation hands the front over, and is not a pull-off ask', () => {
+    const windows = rideLine({ line: [RIDER, bot('b1'), bot('b2')], seed: 1, seconds: 70 }).windows;
+    const { said } = cuesOver(windows);
+    const at = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    expect(
+      said.filter((each) => each.cue !== null).map((each) => [each.atMs, each.cue?.kind]),
+    ).toEqual([
+      [0, 'your-pull'],
+      [ROTATION_RIDER_PULL_MS, 'pull-off'],
+      [ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS, 'pull-off'],
+      [at, 'coming-through'],
+    ]);
+    expect(CUE_ASK['coming-through']).toBe('position');
+  });
+});
 
 describe('#3500: ease, again while the rider is still drifting back', () => {
   /** The ride's first drifting-back window, held for `count` windows: a rider aside who has not eased. */
@@ -806,16 +832,25 @@ function selectedAt(said: readonly Said[], kind: CueKind): number[] {
 }
 
 describe('coaching levels: which kinds each level can select — #3422', () => {
-  it('the table: learn every kind; remind the six events and every correction; quiet the six events', () => {
+  it('the table: learn every kind; remind the seven events and every correction; quiet the seven events', () => {
     expect([...CUE_LEVELS]).toEqual(['learn', 'remind', 'quiet']);
     expect(CUE_LEVEL_KINDS.learn).toEqual(CUE_KINDS);
     // #3420: a drop ride's two kinds are said at every level.
     expect([...CUE_REMIND_EVENT_KINDS].sort()).toEqual(
-      ['last-wheel', 'pull-off', 'regroup', 'your-pull', 'drop-warning', 'dropped'].sort(),
+      [
+        'coming-through',
+        'last-wheel',
+        'pull-off',
+        'regroup',
+        'your-pull',
+        'drop-warning',
+        'dropped',
+      ].sort(),
     );
     expect(CUE_LEVEL_KINDS.remind).toEqual([
       'your-pull',
       'pull-off',
+      'coming-through',
       'last-wheel',
       'regroup',
       'drop-warning',
@@ -825,6 +860,7 @@ describe('coaching levels: which kinds each level can select — #3422', () => {
     expect(CUE_LEVEL_KINDS.quiet).toEqual([
       'your-pull',
       'pull-off',
+      'coming-through',
       'last-wheel',
       'regroup',
       'drop-warning',

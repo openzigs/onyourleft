@@ -17,6 +17,7 @@
  * | `next-up` | the rider's role becomes `second-wheel` |
  * | `your-pull` | the rider's role becomes `on-front` |
  * | `pull-off` | the rotation asks for it (`pull-off-due`, and its one `pull-off-repeat`) |
+ * | `coming-through` | the rider overstayed, and the member on their wheel takes the front past them (#3499) |
  * | `ease` | the rider's role becomes `drifting-back`, and again every {@link CUE_EASE_REPEAT_MS} while it still is (#3500) |
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching`, or from `dropped` (#3420), to a wheel |
@@ -130,6 +131,7 @@ export const CUE_EVENT_KINDS = [
   'next-up',
   'your-pull',
   'pull-off',
+  'coming-through',
   'ease',
   'last-wheel',
   'back-in-line',
@@ -178,6 +180,7 @@ export const CUE_ASK: Readonly<Record<CueKind, CueAsk>> = {
   'next-up': 'inform',
   'your-pull': 'hold',
   'pull-off': 'position',
+  'coming-through': 'position',
   ease: 'ease',
   'last-wheel': 'position',
   'back-in-line': 'ease',
@@ -216,11 +219,14 @@ export type CueLevel = (typeof CUE_LEVELS)[number];
 
 /**
  * The events `remind` and `quiet` keep, *proposed*: {@link CUE_TIME_CRITICAL},
- * the rider's pull, and the line easing for them; and a drop ride's
- * {@link CUE_DROP_KINDS}, which every level says (#3420).
+ * the rider's pull, the next rider coming through (#3499), and the line
+ * easing for them; and a drop ride's {@link CUE_DROP_KINDS}, which every
+ * level says (#3420).
  */
 export const CUE_REMIND_EVENT_KINDS: readonly CueEventKind[] = [
   ...CUE_TIME_CRITICAL,
+  // #3499: a bot coming past the rider is said at every level, as the ask it follows is.
+  'coming-through',
   'your-pull',
   'regroup',
   // A drop ride's two kinds are said at every level (#3420): the rider needs to know.
@@ -514,11 +520,16 @@ function eventsNow(
   const order = rotation.state.order;
   const last = order[order.length - 1] as string;
   const levelM = member(line, rider).distanceM - member(line, last).distanceM;
+  const through = rotation.requests.some((each) => each.kind === 'coming-through');
   const warning = view.warningEndsAtMs ?? null;
   const happened: Record<CueEventKind, boolean> = {
-    'next-up': role === 'second-wheel' && was !== 'second-wheel',
+    // Not as the next rider comes through them: that cue says where they go (#3499).
+    'next-up': role === 'second-wheel' && was !== 'second-wheel' && !through,
     'your-pull': role === 'on-front' && was !== 'on-front',
-    'pull-off': rotation.requests.length > 0,
+    'pull-off': rotation.requests.some(
+      (each) => each.kind === 'pull-off-due' || each.kind === 'pull-off-repeat',
+    ),
+    'coming-through': through,
     // #3500: and again while the rider is still aside, until they are back in the line.
     ease:
       role === 'drifting-back' &&
