@@ -16,7 +16,7 @@
  *   beside the group ride, so the split between the two is held in one place).
  *
  * ⚠️ jsdom lays nothing out: whether the row fits is measured in the pinned
- * Chromium, `browser/ride-hud-layout.browser.spec.ts` §"#3495".
+ * Chromium, `browser/ride-hud-panels.browser.spec.ts` §"#3495".
  */
 
 import { afterEach, describe, expect, it } from 'vitest';

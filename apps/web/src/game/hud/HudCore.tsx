@@ -309,7 +309,7 @@ function isModeReading(reading: HudReading): boolean {
  * ⚠️ **Not a group ride's** — #3495, the owner's ruling of 2026-11-29: *a
  * group ride keeps the rider's chosen arrangement*. It adds two fields and no
  * panel, and the focus readout draws them in a row of its own
- * (`focus-readout.ts` §"A group ride's row"); `ride-hud-layout.browser.spec.ts`
+ * (`focus-readout.ts` §"A group ride's row"); `ride-hud-panels.browser.spec.ts`
  * §"#3495" lays a group ride out in both arrangements, with the totals strip.
  */
 function holdsTheFullArrangement(reading: HudReading): boolean {
