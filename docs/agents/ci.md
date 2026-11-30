@@ -13,8 +13,8 @@ It has the same authority as the root file. Where the text below says "this file
 ### 4c. What CI runs, and what it deliberately does not
 
 ⚠️ **Since [#1285](https://github.com/openzigs/onyourleft/issues/1285) `Repository rules` is
-shards side by side — `checks`, `lint` (since #3019, §"Three Vitest shards — #3019"), the Vitest suite in three parts, `tests-1` to `tests-3` (§"Three Vitest
-shards — #3019"; two since #2154, one `tests` shard until then), and, since [#1362](https://github.com/openzigs/onyourleft/issues/1362),
+shards side by side — `checks`, `lint` (since #3019, §"Three Vitest shards — #3019"), the Vitest suite in four parts, `tests-1` to `tests-4` (§"Four Vitest
+shards — #3548"; three since #3019, two since #2154, one `tests` shard until then), and, since [#1362](https://github.com/openzigs/onyourleft/issues/1362),
 the browser gate in five parts, `browser-1` to `browser-5` (§"Five browser shards — #2376"; three since #1720) — and one
 more job that carries the required name and fails unless every shard succeeded.** A reviewer who remembers one job of
 twenty-odd minutes is reading the old file, and so is every "in this same job", "the job's stop"
