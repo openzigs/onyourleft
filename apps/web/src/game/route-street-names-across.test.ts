@@ -342,6 +342,43 @@ describe('a route ride’s street name reads across the lane, as a road marking 
     expect(labelsOf(names).map((label) => label.text)).toStrictEqual(expect.arrayContaining(names));
   });
 
+  it('reads a lone direction before a street type as the street’s own name, and still shortens its quadrant — #3477', () => {
+    // Invented letter streets: the letter of a compass point is the street's name, not a direction.
+    expect(roadMarkingText('N Terrace Northwest')).toBe('N TER NW');
+    expect(roadMarkingText('E Court Southeast')).toBe('E CT SE');
+    expect(roadMarkingText('W Place North East')).toBe('W PL NE');
+    expect(roadMarkingText('S Lane SW')).toBe('S LN SW');
+    // And a spelled-out direction that is the name, beside nothing but a type.
+    expect(roadMarkingText('North Court Northwest')).toBe('NORTH CT NW');
+    // A leading quadrant before a letter street is still shortened; the letter is kept.
+    expect(roadMarkingText('Southwest E Court')).toBe('SW E CT');
+    // With no quadrant, as before.
+    expect(roadMarkingText('N Terrace')).toBe('N TER');
+    expect(roadMarkingText('North Court')).toBe('NORTH CT');
+    // Decided on #3477: a direction before a word that is not a street type is
+    // a direction, as "North Testa Avenue" is, so "South Park" is "S PARK".
+    expect(roadMarkingText('South Park')).toBe('S PARK');
+    // Decided on #3477: only a north or south then an east or west run together,
+    // as a quadrant is named; "West North" names none and is two directions.
+    expect(roadMarkingText('Testa Street West North')).toBe('TESTA ST W N');
+
+    // Spelled out, "NORTH CT NORTHWEST" fits no three lines and had no label.
+    expect(layoutOf('North Court Northwest').lines).toStrictEqual(['NORTH', 'CT NW']);
+    expect(layoutOf('E Court Southeast').lines).toStrictEqual(['E CT', 'SE']);
+    // And it is what the scene draws: the letters the renderer is handed, in order.
+    const names = ['N Terrace Northwest', 'North Court Northwest'];
+    const labels = labelsOf(names);
+    for (const name of names) {
+      const label = labels.find((each) => each.text === name) as StreetNameLabel;
+      expect(label, name).toBeDefined();
+      const painted = Array.from(layoutOf(name).lines.join(''), (letter) => glyphCell(letter));
+      expect(lettersOf(viewOf(labels, label), label).map(({ cell }) => cell)).toStrictEqual(
+        painted,
+      );
+      expect(layoutOf(name).lines.join(' ')).toBe(roadMarkingText(name));
+    }
+  });
+
   it('stacks a long name onto up to three lines along the road, the first nearest the rider, each read left to right', () => {
     expect(ROUTE_STREET_NAME_MAX_LINES).toBe(3);
     expect(layoutOf(STACKS).lines).toStrictEqual(['OAK', '3RD', 'ST.']);
