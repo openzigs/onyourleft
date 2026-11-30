@@ -2344,13 +2344,15 @@ the SHA**: a Dependabot bump changes only the pin, which leaves the comment nami
 commit than the one running.
 
 [`.github/workflows/ios-release.yml`](../../.github/workflows/ios-release.yml) — **`iOS release`**
-([#1778](https://github.com/openzigs/onyourleft/issues/1778)) — on `workflow_dispatch` only, on
-`macos-latest`, with `contents: read`: archives the iOS app unsigned, signs it in
+([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779)) — on `workflow_dispatch` only, on
+`macos-latest`, with `contents: read`: archives the iOS app unsigned with a build number of the run
+number × 100 + the attempt, signs it in
 `xcodebuild -exportArchive` with the App Store Connect API key in secrets (`ASC_API_KEY_P8`,
 `ASC_KEY_ID`, `ASC_ISSUER_ID`, `APPLE_TEAM_ID`), deletes the key in an `if: always()` step, reads the
 signed app back (`apps/mobile/tools/ios-ci.mjs signed-ipa`: Apple Distribution, an entitlement
-allow-list with no HealthKit, the bundle ID, the version) and keeps the `.ipa` as the `ios-ipa`
-artefact. It publishes nothing. Not a required check: `apps/mobile/src/ios/release-pipeline.test.ts`
+allow-list with no HealthKit, the bundle ID, the version, the build number), keeps the `.ipa` as the
+`ios-ipa` artefact, and uploads that `.ipa` to App Store Connect with `xcrun altool`, the key written
+for that step alone and deleted in another `if: always()` step. The upload is all it publishes. Not a required check: `apps/mobile/src/ios/release-pipeline.test.ts`
 reads it and runs its scripts on every pull request. [`apps/mobile/RELEASE.md`](../../apps/mobile/RELEASE.md)
 §14 is how to run it and what it has proved.
 

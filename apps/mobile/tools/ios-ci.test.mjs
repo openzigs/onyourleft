@@ -867,9 +867,10 @@ describe('the signed product, read back by the iOS release workflow — #1778', 
     info: {
       CFBundleIdentifier: EXPECTED.bundleId,
       CFBundleShortVersionString: PACKAGE_VERSION,
-      CFBundleVersion: '1',
+      CFBundleVersion: '301',
     },
     packageVersion: PACKAGE_VERSION,
+    buildNumber: '301',
   });
 
   it('passes a release signed for the App Store', () => {
@@ -927,6 +928,16 @@ describe('the signed product, read back by the iOS release workflow — #1778', 
     expect(signedAppProblems(signed)).toEqual([
       `the version is "1.0", not apps/mobile/package.json's ${PACKAGE_VERSION}`,
     ]);
+  });
+
+  it('goes red on a build number other than the run’s, the project’s own 1 included (#1779)', () => {
+    for (const built of ['1', '302', 301, undefined]) {
+      const signed = release();
+      signed.info = { ...signed.info, CFBundleVersion: built };
+      expect(signedAppProblems(signed), String(built)).toEqual([
+        `the build number is ${JSON.stringify(built)}, not the run's 301`,
+      ]);
+    }
   });
 
   it('goes red on a debuggable, development-signed, ad hoc or unsigned app', () => {

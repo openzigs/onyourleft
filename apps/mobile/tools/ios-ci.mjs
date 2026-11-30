@@ -33,12 +33,13 @@
  *       the app installed in a booted iPad simulator, launched, and the same
  *       process still running {@link STILL_RUNNING_AFTER_S} seconds later — a
  *       crash at start-up from a missing key or plugin ends it sooner
- *   node apps/mobile/tools/ios-ci.mjs signed-ipa <App.ipa>
+ *   node apps/mobile/tools/ios-ci.mjs signed-ipa <App.ipa> <build-number>
  *       `.github/workflows/ios-release.yml`'s read-back (#1778): the app inside
  *       the SIGNED `.ipa`, its signature verified and Apple Distribution, its
  *       entitlements read with `codesign` and every one in the committed
- *       allow-list {@link RELEASE_ENTITLEMENTS}, not debuggable, and its
- *       bundle ID and version the release's
+ *       allow-list {@link RELEASE_ENTITLEMENTS}, not debuggable, its bundle ID
+ *       and version the release's, and its build number the one the workflow
+ *       derived for the run (#1779)
  *
  * ⚠️ macOS only, like the job: `plutil` and `xcrun simctl` are Apple's. The
  * decisions — what a version string, a plist, a device list or a `launchctl`
@@ -710,9 +711,11 @@ export function signingAuthority(text) {
  *   entitlements: unknown,
  *   info: unknown,
  *   packageVersion: string,
+ *   buildNumber: string,
  * }} signed `authority` from {@link signingAuthority}; `entitlements` and
  *   `info` as `plutil -convert json` reads the signature's entitlements and
- *   the app's Info.plist; `packageVersion` from apps/mobile/package.json
+ *   the app's Info.plist; `packageVersion` from apps/mobile/package.json;
+ *   `buildNumber` the one the release workflow derived for its run (#1779)
  * @param {readonly string[]} [allowed]
  * @param {string} [bundleId]
  * @returns {string[]}
@@ -743,6 +746,14 @@ export function signedAppProblems(
       problems.push(
         `the version is ${JSON.stringify(plist['CFBundleShortVersionString'])}, ` +
           `not apps/mobile/package.json's ${signed.packageVersion}`,
+      );
+    }
+    // App Store Connect refuses a build number it already has for the
+    // version, and it reads this one, not the workflow's (#1779).
+    if (plist['CFBundleVersion'] !== signed.buildNumber) {
+      problems.push(
+        `the build number is ${JSON.stringify(plist['CFBundleVersion'])}, ` +
+          `not the run's ${signed.buildNumber}`,
       );
     }
   }
@@ -1053,8 +1064,9 @@ async function checkLaunch(app) {
  * wrote and read the app inside it, as the device that installs it will.
  *
  * @param {string} ipa
+ * @param {string} buildNumber the build number the workflow derived
  */
-function checkSignedIpa(ipa) {
+function checkSignedIpa(ipa, buildNumber) {
   const out = mkdtempSync(join(tmpdir(), 'ios-ci-ipa-'));
   try {
     run('ditto', ['-x', '-k', ipa, out]);
@@ -1101,7 +1113,13 @@ function checkSignedIpa(ipa) {
       readFileSync(join(ROOT, 'apps', 'mobile', 'package.json'), 'utf8'),
     );
     problems.push(
-      ...signedAppProblems({ authority, entitlements, info, packageVersion: String(version) }),
+      ...signedAppProblems({
+        authority,
+        entitlements,
+        info,
+        packageVersion: String(version),
+        buildNumber,
+      }),
     );
     return verdict(problems, ipa);
   } finally {
@@ -1110,16 +1128,18 @@ function checkSignedIpa(ipa) {
 }
 
 async function main() {
-  const [command, app] = process.argv.slice(2);
+  const [command, app, buildNumber] = process.argv.slice(2);
   if (command === 'xcode') return checkXcode();
-  if (command === 'signed-ipa' && app !== undefined) return checkSignedIpa(app);
+  if (command === 'signed-ipa' && app !== undefined && buildNumber !== undefined) {
+    return checkSignedIpa(app, buildNumber);
+  }
   if (command === 'boot') return checkBoot();
   if (command === 'catalog' && app !== undefined) return checkCatalog(app);
   if ((command === 'built-app' || command === 'launch') && app !== undefined) {
     return command === 'built-app' ? checkBuiltApp(app) : checkLaunch(app);
   }
   console.error(
-    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | built-app <App.app> | launch <App.app> | signed-ipa <App.ipa>',
+    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | built-app <App.app> | launch <App.app> | signed-ipa <App.ipa> <build-number>',
   );
   return 2;
 }
