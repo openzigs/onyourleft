@@ -57,6 +57,32 @@ export const PIXEL_TABLET_LANDSCAPE_INSETS: Insets = { top: 36, right: 0, bottom
  */
 export const PIXEL_TABLET_PORTRAIT_INSETS_ASSUMED: Insets = PIXEL_TABLET_LANDSCAPE_INSETS;
 
+/**
+ * ⚠️ **NOT read off a device.** An upright iPhone with a Dynamic Island: Apple's
+ * published safe area for that layout is 59 pt at the top and 34 pt at the
+ * bottom, and a WKWebView with `viewport-fit=cover` reports points as CSS
+ * pixels. #3545 is the layout it stands for: a top inset tall enough that the
+ * skip link's old `translateY(-200%)` no longer took it off the screen.
+ */
+export const IPHONE_ISLAND_PORTRAIT_INSETS_ASSUMED: Insets = {
+  top: 59,
+  right: 0,
+  bottom: 34,
+  left: 0,
+};
+
+/**
+ * ⚠️ **NOT read off a device.** An upright iPhone with a notch: Apple's
+ * published safe area for that layout is 47 pt at the top and 34 pt at the
+ * bottom. The smallest phone inset #3545's old rule still drew the link under.
+ */
+export const IPHONE_NOTCH_PORTRAIT_INSETS_ASSUMED: Insets = {
+  top: 47,
+  right: 0,
+  bottom: 34,
+  left: 0,
+};
+
 /** Tell the engine the display has these insets, before anything is laid out. */
 export async function applyInsets(page: Page, insets: Insets): Promise<void> {
   const session = await page.context().newCDPSession(page);

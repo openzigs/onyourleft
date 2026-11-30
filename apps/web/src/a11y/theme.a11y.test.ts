@@ -316,7 +316,11 @@ describe('the stylesheet keeps the promises the checks depend on', () => {
     const skipLinkRule = /\.oyl-skip-link\s*\{([^}]*)\}/.exec(themeCss)?.[1] ?? '';
     expect(skipLinkRule).not.toContain('display: none');
     expect(skipLinkRule).not.toContain('visibility: hidden');
-    expect(skipLinkRule).toContain('transform: translateY(-200%)');
+    // Hidden by moving it, by its own height and by its inset-bearing `top`
+    // (#3545); `shell.browser.spec.ts` §"#3545" measures where that leaves it.
+    expect(skipLinkRule).toContain(
+      'transform: translateY(calc(-100% - var(--oyl-safe-top) - 2 * var(--oyl-space-sm)))',
+    );
   });
 
   it('honours a reduced-motion preference', () => {

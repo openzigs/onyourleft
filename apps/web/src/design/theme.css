@@ -535,7 +535,15 @@ h3:first-child {
   color: var(--oyl-color-accent-text);
   border: 2px solid var(--oyl-color-accent-text);
   border-radius: var(--oyl-radius);
-  transform: translateY(-200%);
+  /*
+   * Up by its own height AND by its `top`, so its bottom edge ends a space
+   * above the viewport whatever the inset (#3545). It was `translateY(-200%)`,
+   * twice its own height (about 90 px), which knows nothing of the inset `top`
+   * now adds: with the tablet's 36 px it hid the link by 1 px, and on an
+   * upright iPhone (47–59 px) it left the link's bottom 10–22 px on screen at
+   * launch, over the status bar. `shell.browser.spec.ts` §"#3545" measures it.
+   */
+  transform: translateY(calc(-100% - var(--oyl-safe-top) - 2 * var(--oyl-space-sm)));
 }
 
 .oyl-skip-link:focus-visible {
