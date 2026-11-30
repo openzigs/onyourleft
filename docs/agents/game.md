@@ -2984,11 +2984,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         straight and does not follow the road); an open span
                         32 m each side, less where the mapped bridge ends
                         sooner (where an abutment has room there: #3270, else
-                        on along the track joined to it to where one does)
+                        on along the track joined to it to where one first
+                        does, found to a quarter metre, so a square bridge's
+                        two sides end as far out: #3454)
                         and more for as far as the road runs under it,
                         ending in a grass embankment that falls at 1 in 2 —
                         at a short abutment where one stands clear of the
-                        road, else at a grass end, or open — none of
+                        road (on a short bridge at a skew of about 14 to 40
+                        degrees none is on its seat within the span, and its
+                        face goes down to the ground: #3525), else at a
+                        grass end, or open — none of
                         it on the carriageway; a
                         `disused` line rusted and grown over, with no sign at
                         its crossing. ⚠️ **Grounded on

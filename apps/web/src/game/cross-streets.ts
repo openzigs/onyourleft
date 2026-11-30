@@ -813,7 +813,12 @@ const UNCAPPED = { start: false, end: false } as const;
  * wherever an on point is followed by an off one, either way along it.
  * `capped` names an end where the line goes on as another off the ground —
  * #3270: the run of on points that reaches it is no junction, because the
- * line crosses the road on a bridge or under it from there.
+ * line crosses the road on a bridge or under it from there. What that gives
+ * up (#3454): a line at grade that starts at such an end within
+ * `JUNCTION_TOLERANCE_METRES` of the road and crosses the road at grade
+ * without leaving that band — a bridge ending at the road's edge with the
+ * track crossing the road straight after it — loses its crossing. No real
+ * railway is built that way that this repository knows of.
  * @see the header
  */
 function armsLeaving(
