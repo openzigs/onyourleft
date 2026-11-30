@@ -33,6 +33,12 @@
  *       the app installed in a booted iPad simulator, launched, and the same
  *       process still running {@link STILL_RUNNING_AFTER_S} seconds later — a
  *       crash at start-up from a missing key or plugin ends it sooner
+ *   node apps/mobile/tools/ios-ci.mjs signed-ipa <App.ipa>
+ *       `.github/workflows/ios-release.yml`'s read-back (#1778): the app inside
+ *       the SIGNED `.ipa`, its signature verified and Apple Distribution, its
+ *       entitlements read with `codesign` and every one in the committed
+ *       allow-list {@link RELEASE_ENTITLEMENTS}, not debuggable, and its
+ *       bundle ID and version the release's
  *
  * ⚠️ macOS only, like the job: `plutil` and `xcrun simctl` are Apple's. The
  * decisions — what a version string, a plist, a device list or a `launchctl`
@@ -641,6 +647,132 @@ export function runningPid(text, bundleId) {
   return null;
 }
 
+// --- The signed product (#1778) ------------------------------------------------
+
+/**
+ * The committed allow-list: every entitlement the App Store-signed app may
+ * carry. The export takes them from the distribution profile Xcode makes for
+ * the App ID, so a capability switched on for the App ID in Apple's portal
+ * reaches the signed app with no change in this repository; this list is
+ * where that becomes a red run instead.
+ *
+ * - `application-identifier`, `com.apple.developer.team-identifier`: every
+ *   signed iOS app's, the team and the bundle ID.
+ * - `get-task-allow`: present on every iOS signature and `false` on a
+ *   distribution one; {@link signedAppProblems} refuses `true`, a debuggable
+ *   development signature.
+ * - `beta-reports-active`: the App Store distribution profile's TestFlight
+ *   flag.
+ * - `keychain-access-groups`: the team's default group, which the profile
+ *   grants every app.
+ *
+ * ⚠️ **No HealthKit entitlement** (`com.apple.developer.healthkit` and its
+ * `.access` and `.background-delivery` companions): the owner's ruling D-6 on
+ * #15 is that release 1 does not ask for HealthKit. Adding a key here is a
+ * decision to review, never a fix for a red run.
+ */
+export const RELEASE_ENTITLEMENTS = Object.freeze([
+  'application-identifier',
+  'beta-reports-active',
+  'com.apple.developer.team-identifier',
+  'get-task-allow',
+  'keychain-access-groups',
+]);
+
+/**
+ * The signing certificate kinds an App Store build may carry: the current
+ * name and the one Apple used before Xcode 11.
+ */
+const DISTRIBUTION_AUTHORITIES = Object.freeze(['Apple Distribution', 'iPhone Distribution']);
+
+/**
+ * The kind of certificate that signed an app — `Apple Distribution` — from
+ * what `codesign -dvv` prints: the leaf is its first `Authority=` line, and
+ * the kind is that line up to the colon before the team's name. `null` when
+ * there is no authority at all, which is an ad hoc or a missing signature.
+ *
+ * @param {string} text what `codesign -dvv` printed (it prints to stderr)
+ * @returns {string | null}
+ */
+export function signingAuthority(text) {
+  const leaf = /^Authority=(.+)$/m.exec(text)?.[1]?.trim();
+  if (leaf === undefined || leaf === '') return null;
+  const colon = leaf.indexOf(':');
+  return colon === -1 ? leaf : leaf.slice(0, colon);
+}
+
+/**
+ * Every way the app inside the signed `.ipa` is not the one a release may
+ * ship. Each input is read from the SIGNED app, never from the project.
+ *
+ * @param {{
+ *   authority: string | null,
+ *   entitlements: unknown,
+ *   info: unknown,
+ *   packageVersion: string,
+ * }} signed `authority` from {@link signingAuthority}; `entitlements` and
+ *   `info` as `plutil -convert json` reads the signature's entitlements and
+ *   the app's Info.plist; `packageVersion` from apps/mobile/package.json
+ * @param {readonly string[]} [allowed]
+ * @param {string} [bundleId]
+ * @returns {string[]}
+ */
+export function signedAppProblems(
+  signed,
+  allowed = RELEASE_ENTITLEMENTS,
+  bundleId = EXPECTED.bundleId,
+) {
+  const problems = [];
+  if (signed.authority === null) {
+    problems.push('the app has no signing authority: it is unsigned or ad hoc signed');
+  } else if (!DISTRIBUTION_AUTHORITIES.includes(signed.authority)) {
+    problems.push(`the app is signed by ${signed.authority}, not Apple Distribution`);
+  }
+
+  const info = signed.info;
+  if (info === null || typeof info !== 'object' || Array.isArray(info)) {
+    problems.push('the signed app’s Info.plist is not a dictionary');
+  } else {
+    const plist = /** @type {Record<string, unknown>} */ (info);
+    if (plist['CFBundleIdentifier'] !== bundleId) {
+      problems.push(
+        `the bundle ID is ${JSON.stringify(plist['CFBundleIdentifier'])}, not ${bundleId}`,
+      );
+    }
+    if (plist['CFBundleShortVersionString'] !== signed.packageVersion) {
+      problems.push(
+        `the version is ${JSON.stringify(plist['CFBundleShortVersionString'])}, ` +
+          `not apps/mobile/package.json's ${signed.packageVersion}`,
+      );
+    }
+  }
+
+  const entitlements = signed.entitlements;
+  if (entitlements === null || typeof entitlements !== 'object' || Array.isArray(entitlements)) {
+    problems.push('the signature carries no entitlements dictionary');
+    return problems;
+  }
+  const granted = /** @type {Record<string, unknown>} */ (entitlements);
+  for (const key of Object.keys(granted).sort()) {
+    if (!allowed.includes(key)) {
+      problems.push(`the entitlement ${key} is not in the allow-list RELEASE_ENTITLEMENTS`);
+    }
+  }
+  if (granted['get-task-allow'] === true) {
+    problems.push('get-task-allow is true: a debuggable development signature, not a release');
+  }
+  const applicationId = granted['application-identifier'];
+  const team = granted['com.apple.developer.team-identifier'];
+  if (typeof applicationId !== 'string' || !applicationId.endsWith(`.${bundleId}`)) {
+    problems.push(
+      `the signed application-identifier ${JSON.stringify(applicationId)} is not <team>.${bundleId}`,
+    );
+  } else if (typeof team === 'string' && applicationId !== `${team}.${bundleId}`) {
+    problems.push('the signed application-identifier is not under the signing team');
+  }
+  return problems;
+}
+
 // --- What runs on the runner -------------------------------------------------
 
 /**
@@ -916,16 +1048,78 @@ async function checkLaunch(app) {
   return verdict(problems, `launch, ${String(STILL_RUNNING_AFTER_S)} s`);
 }
 
+/**
+ * The release workflow's read-back (#1778): unpack the `.ipa` the export
+ * wrote and read the app inside it, as the device that installs it will.
+ *
+ * @param {string} ipa
+ */
+function checkSignedIpa(ipa) {
+  const out = mkdtempSync(join(tmpdir(), 'ios-ci-ipa-'));
+  try {
+    run('ditto', ['-x', '-k', ipa, out]);
+    const payload = join(out, 'Payload');
+    const apps = existsSync(payload)
+      ? readdirSync(payload).filter((name) => name.endsWith('.app'))
+      : [];
+    if (apps.length !== 1) {
+      return verdict([`the .ipa holds ${String(apps.length)} apps under Payload/, not one`], ipa);
+    }
+    const app = join(payload, String(apps[0]));
+
+    const problems = [];
+    const verify = spawnSync('codesign', ['--verify', '--deep', '--strict', app], {
+      encoding: 'utf8',
+    });
+    if (verify.status !== 0) {
+      problems.push(`codesign --verify refuses the signature: ${String(verify.stderr).trim()}`);
+    }
+    // `codesign -d` prints its description to stderr and exits 0.
+    const described = spawnSync('codesign', ['-dvv', app], { encoding: 'utf8' });
+    const authority = signingAuthority(`${described.stdout}${described.stderr}`);
+    console.log(`signing authority: ${String(authority)}`);
+
+    // An unsigned app makes `codesign -d` exit non-zero: that is no
+    // entitlements, which the verdict names, rather than a stack trace.
+    const entitlementsFile = join(out, 'entitlements.plist');
+    const shown = spawnSync('codesign', ['-d', '--entitlements', '-', '--xml', app], {
+      encoding: 'utf8',
+    });
+    writeFileSync(entitlementsFile, shown.status === 0 ? shown.stdout : '');
+    /** @param {string} path */
+    const plistJson = (path) => JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', path]));
+    const entitlements =
+      readFileSync(entitlementsFile, 'utf8').trim() === '' ? null : plistJson(entitlementsFile);
+    console.log(
+      `entitlements: ${JSON.stringify(entitlements === null ? null : Object.keys(entitlements).sort())}`,
+    );
+    const info = plistJson(join(app, 'Info.plist'));
+    for (const key of ['CFBundleIdentifier', 'CFBundleShortVersionString', 'CFBundleVersion']) {
+      console.log(`${key} = ${JSON.stringify(info[key])}`);
+    }
+    const { version } = JSON.parse(
+      readFileSync(join(ROOT, 'apps', 'mobile', 'package.json'), 'utf8'),
+    );
+    problems.push(
+      ...signedAppProblems({ authority, entitlements, info, packageVersion: String(version) }),
+    );
+    return verdict(problems, ipa);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const [command, app] = process.argv.slice(2);
   if (command === 'xcode') return checkXcode();
+  if (command === 'signed-ipa' && app !== undefined) return checkSignedIpa(app);
   if (command === 'boot') return checkBoot();
   if (command === 'catalog' && app !== undefined) return checkCatalog(app);
   if ((command === 'built-app' || command === 'launch') && app !== undefined) {
     return command === 'built-app' ? checkBuiltApp(app) : checkLaunch(app);
   }
   console.error(
-    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | built-app <App.app> | launch <App.app>',
+    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | built-app <App.app> | launch <App.app> | signed-ipa <App.ipa>',
   );
   return 2;
 }
