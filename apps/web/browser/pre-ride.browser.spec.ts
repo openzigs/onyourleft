@@ -1428,59 +1428,81 @@ const LEVEL_WEATHER_VIEWPORTS: readonly ChooserViewport[] = [
 /** #667's floor on a radio row, which a chip is (`theme.css` §"CHIPS"). */
 const CHIP_TARGET_PIXELS = 44;
 
+/**
+ * Every shipped level and the first chip its file's weather and light make
+ * (`levels/data/*.json`, `StageChooser.tsx` §`LEVEL_WEATHER_TEXT`). Evening
+ * Round's file says rain at dusk, the longest of them (#2578's re-review).
+ */
+const LEVEL_WEATHER_LEVELS: readonly { readonly id: string; readonly own: string }[] = [
+  { id: 'morning-round', own: 'Level’s own: clear' },
+  { id: 'busy-round', own: 'Level’s own: clear' },
+  { id: 'corner-round', own: 'Level’s own: clear' },
+  { id: 'mailbox-round', own: 'Level’s own: clear' },
+  { id: 'rainy-round', own: 'Level’s own: rain' },
+  { id: 'evening-round', own: 'Level’s own: rain at dusk' },
+];
+
 test.describe('#2578 — a level’s four weather chips are one row on the tablet', () => {
   for (const viewport of LEVEL_WEATHER_VIEWPORTS) {
-    test(`Level’s own, Clear, Rain and Dusk on one row — ${viewport.name}`, async ({ page }) => {
-      if (viewport.insets) {
-        await applyInsets(page, PIXEL_TABLET_LANDSCAPE_INSETS);
-      }
-      await page.setViewportSize({ width: viewport.width, height: viewport.height });
-      await page.goto(`${PRODUCT_ORIGIN}/#/game?route=level%3Amorning-round&play=delivery`);
-      const chips = page.locator('.oyl-game__weather .oyl-chips__options > label');
-      await expect(chips).toHaveCount(4);
-      const read = await page.evaluate(() => {
-        const options = document.querySelector('.oyl-game__weather .oyl-chips__options');
-        const box = (element: Element) => {
-          const { left, top, right, bottom, height } = element.getBoundingClientRect();
-          return { left, top, right, bottom, height };
-        };
-        return {
-          options: options === null ? undefined : box(options),
-          chips: [
-            ...document.querySelectorAll('.oyl-game__weather .oyl-chips__options > label'),
-          ].map((each) => ({ text: (each.textContent ?? '').trim(), ...box(each) })),
-        };
+    for (const level of LEVEL_WEATHER_LEVELS) {
+      test(`Level’s own, Clear, Rain and Dusk on one row — ${level.id}, ${viewport.name}`, async ({
+        page,
+      }) => {
+        // Every level but the first is locked until the one before is finished.
+        await page.addInitScript(
+          (finished) =>
+            window.localStorage.setItem(
+              'oyl.game.delivery.levels.v1',
+              JSON.stringify({ version: 1, finished }),
+            ),
+          LEVEL_WEATHER_LEVELS.map((each) => each.id),
+        );
+        if (viewport.insets) {
+          await applyInsets(page, PIXEL_TABLET_LANDSCAPE_INSETS);
+        }
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await page.goto(`${PRODUCT_ORIGIN}/#/game?route=level%3A${level.id}&play=delivery`);
+        const chips = page.locator('.oyl-game__weather .oyl-chips__options > label');
+        await expect(chips).toHaveCount(4);
+        const read = await page.evaluate(() => {
+          const options = document.querySelector('.oyl-game__weather .oyl-chips__options');
+          const box = (element: Element) => {
+            const { left, top, right, bottom, height } = element.getBoundingClientRect();
+            return { left, top, right, bottom, height };
+          };
+          return {
+            options: options === null ? undefined : box(options),
+            chips: [
+              ...document.querySelectorAll('.oyl-game__weather .oyl-chips__options > label'),
+            ].map((each) => ({ text: (each.textContent ?? '').trim(), ...box(each) })),
+          };
+        });
+        console.log(
+          `#2578 weather chips — ${viewport.name} options ${read.options?.left}-${read.options?.right}: ${read.chips
+            .map(
+              (each) =>
+                `${each.text} ${(each.right - each.left).toFixed(0)}×${each.height.toFixed(0)} at ${each.top.toFixed(0)}`,
+            )
+            .join(', ')}`,
+        );
+        expect(read.chips.map((each) => each.text)).toEqual([level.own, 'Clear', 'Rain', 'Dusk']);
+        const first = read.chips[0];
+        if (first === undefined || read.options === undefined) throw new Error('no weather chips');
+        for (const chip of read.chips) {
+          // One row: every chip's top is the first's.
+          expect(
+            Math.abs(chip.top - first.top),
+            `${chip.text} is on the first row`,
+          ).toBeLessThanOrEqual(SUBPIXEL_TOLERANCE);
+          expect(chip.height, `${chip.text} keeps the 44 px floor`).toBeGreaterThanOrEqual(
+            CHIP_TARGET_PIXELS,
+          );
+          expect(chip.right, `${chip.text} is whole inside the choice`).toBeLessThanOrEqual(
+            read.options.right + SUBPIXEL_TOLERANCE,
+          );
+          expect(chip.right, `${chip.text} is on the screen`).toBeLessThanOrEqual(viewport.width);
+        }
       });
-      console.log(
-        `#2578 weather chips — ${viewport.name}: ${read.chips
-          .map(
-            (each) =>
-              `${each.text} ${(each.right - each.left).toFixed(0)}×${each.height.toFixed(0)} at ${each.top.toFixed(0)}`,
-          )
-          .join(', ')}`,
-      );
-      expect(read.chips.map((each) => each.text)).toEqual([
-        'Level’s own: clear',
-        'Clear',
-        'Rain',
-        'Dusk',
-      ]);
-      const first = read.chips[0];
-      if (first === undefined || read.options === undefined) throw new Error('no weather chips');
-      for (const chip of read.chips) {
-        // One row: every chip's top is the first's.
-        expect(
-          Math.abs(chip.top - first.top),
-          `${chip.text} is on the first row`,
-        ).toBeLessThanOrEqual(SUBPIXEL_TOLERANCE);
-        expect(chip.height, `${chip.text} keeps the 44 px floor`).toBeGreaterThanOrEqual(
-          CHIP_TARGET_PIXELS,
-        );
-        expect(chip.right, `${chip.text} is whole inside the choice`).toBeLessThanOrEqual(
-          read.options.right + SUBPIXEL_TOLERANCE,
-        );
-        expect(chip.right, `${chip.text} is on the screen`).toBeLessThanOrEqual(viewport.width);
-      }
-    });
+    }
   }
 });
