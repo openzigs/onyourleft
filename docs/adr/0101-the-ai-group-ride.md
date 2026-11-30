@@ -805,8 +805,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      the wheel band (2.75 m) for 3 s, 1 m further clear than when first clear, and riding 2 km/h
      faster than the nearest bot. Each break re-seats them at the back once, and they are held
      there until they are behind the line's last bot.
-  3. **A bot that pulls off latches onto the last bot of the line that holds together.** It never
-     latches onto a rider who is off its back or up the road of it, and never passes them.
+  3. **A bot that pulls off latches onto the last bot of the line that holds together, or onto
+     the rider when the rider is that line's last wheel.** It never latches onto a rider who is
+     off its back or up the road of it, and never passes them.
   4. **A hand-over completes.** The member who comes through a rider who overstays (#3499) is
      marked as coming past them until it is up the road of them, and their seat does not follow
      the road past it until then. A rider who takes the front by the road while a change finishes

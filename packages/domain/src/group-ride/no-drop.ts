@@ -779,8 +779,11 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     rider.speedMps >= at(tail).speedMps * (1 - NO_DROP_SWEEP_TOW_SHARE);
   // Never while the line holds for them: it is coming back to them already.
   const towing = onTheWheel && state.hold === null && (state.towing || offered);
+  // The rest follows only a tow the rider dropped out of: off the sweep's
+  // wheel with a sweep still to tow them. Not one that brought them back to
+  // the line (no sweep), nor one a hold ended while they were on the wheel.
   const towRestUntilMs =
-    state.towing && !towing && sweep !== null
+    state.towing && !towing && sweep !== null && !onTheWheel
       ? view.atMs + NO_DROP_SWEEP_TOW_REST_MS
       : resting
         ? state.towRestUntilMs

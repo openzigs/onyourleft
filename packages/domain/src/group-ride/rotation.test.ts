@@ -1188,6 +1188,25 @@ describe('#3498: a surge is a jump in power, and a steady effort is followed (th
     expect(unread.riderPowerMeanWatts).toBeUndefined();
     expect(surgingAt(unread)).toBe(true);
   });
+
+  // The rider's power is a public input of this package, read from a sensor:
+  // one bad reading taken into the mean would hold it there for the ride.
+  it.each([
+    ['not a number', Number.NaN],
+    ['infinite', Number.POSITIVE_INFINITY],
+    ['negative', -5],
+  ])(
+    'takes a reading that is %s as no reading: the mean is unchanged and a later jump is a surge',
+    (_, bad) => {
+      const speed = (window: number): number => (window < 13 ? SCRIPT_GROUP_SPEED_MPS : OVER_MPS);
+      const power = (window: number): number => (window < 10 ? 150 : window < 13 ? bad : 300);
+      const after = front(13, speed, power);
+      expect(after.riderPowerMeanWatts).toBe(150);
+      const jumped = front(19, speed, power);
+      expect(jumped.pull?.surgingSinceMs).toBe(13 * ROTATION_WINDOW_MS);
+      expect(surgingAt(jumped)).toBe(true);
+    },
+  );
 });
 
 describe('#3498: a rider who takes the front in a change has their pull from then', () => {

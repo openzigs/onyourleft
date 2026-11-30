@@ -493,6 +493,22 @@ describe('the sweep’s tow (#3498, the owner’s ruling of 2026-11-30)', () => 
       towRestUntilMs: null,
     });
   });
+
+  it('rests only after a tow the rider dropped out of: not one that brought them back, nor one a hold ended', () => {
+    const towing: NoDropState = { ...sweeping, towing: true };
+    // Towed back to the line: on b2's wheel through b3, so there is no sweep and no rest.
+    const rejoined = stepNoDrop(
+      towing,
+      viewOf(membersAt({ b1: 500, b2: 499.35, b3: 498.7, you: 498.05 }, 7.8)),
+    ).state;
+    expect(rejoined).toMatchObject({ standing: 'with', sweep: null, towing: false });
+    expect(rejoined.towRestUntilMs).toBeNull();
+    // The line begins to hold while they are still on the sweep's wheel: the tow
+    // gives way to the hold, and they did not leave the wheel, so no rest.
+    const held = stepNoDrop({ ...towing, hold: 'waiting' }, sweepAt(0.65, 7.8)).state;
+    expect(held).toMatchObject({ sweep: 'b3', towing: false });
+    expect(held.towRestUntilMs).toBeNull();
+  });
 });
 
 describe('waiting', () => {
