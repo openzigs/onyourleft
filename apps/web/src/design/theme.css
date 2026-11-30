@@ -8812,7 +8812,7 @@ html:has(.oyl-open-world__go) {
  * rider and of every panel, with an ink rule at its start edge so it is told
  * from a status notice by shape. Its phrase is set at the large step, bold, in
  * tabular figures, so the countdown does not jitter as it moves; it wraps
- * where the cell is narrow. `ride-hud-layout.browser.spec.ts` §"#2593"
+ * where the cell is narrow. `ride-hud-panels.browser.spec.ts` §"#2593"
  * measures it at every overlay viewport.
  */
 .oyl-hud__climb-callout {
@@ -14684,7 +14684,7 @@ html:has(.oyl-open-world__go) {
  * third row at the small row's sizes (`focus-readout.ts` §"A group ride's
  * row"), as many tracks as it has fields. The draft gives way away from a
  * tablet as it does in the full HUD (§"A SOLO RIDE'S DRAFT, ON A TABLET
- * ONLY"). `ride-hud-layout.browser.spec.ts` §"#3495" lays it out at every
+ * ONLY"). `ride-hud-group.browser.spec.ts` §"#3495" lays it out at every
  * overlay viewport, both ways, at each text size and with the totals strip.
  * ========================================================================== */
 .oyl-hud__focus {
@@ -14754,7 +14754,7 @@ html:has(.oyl-open-world__go) {
      rather than a strip of sky above the route panel; and under 24 rem, where
      the small row is two by two, the rows close up to the extra-small space.
      Without both, at 360×752 the route panel was over the leaning rider by
-     2 px (`ride-hud-layout.browser.spec.ts` §"#3495", measured). */
+     2 px (`ride-hud-group.browser.spec.ts` §"#3495", measured). */
   .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) {
     grid-row: primary-start / secondary-end;
   }
@@ -14769,7 +14769,7 @@ html:has(.oyl-open-world__go) {
 
 /* #3495: a phone on its side has no height for a third row — under the large
    row it put the readout over the leaning rider and the bottom row below the
-   stage (`ride-hud-layout.browser.spec.ts` §"#3495", measured). So the group's
+   stage (`ride-hud-group.browser.spec.ts` §"#3495", measured). So the group's
    row stands beside the large row, and the readout takes the top row's width
    for it: the small row under both, as on every other ride. */
 @media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem) {
@@ -14835,7 +14835,7 @@ html:has(.oyl-open-world__go) {
  * absolute` against the bottom row (`route actions` in every corners
  * layout), so it takes no track and moves no panel, as the map credit is
  * placed (§`.oyl-hud__attribution`). Measured, not chosen
- * (`ride-hud-layout.browser.spec.ts` §"#2387"): the rider's feet are 80 % of
+ * (`ride-hud-panels.browser.spec.ts` §"#2387"): the rider's feet are 80 % of
  * the way down a landscape frame (`camera.ts` §`riderFrameBox`), so the strip
  * needs the width between the two bottom panels and a fifth of the height
  * under the rider:
@@ -14941,7 +14941,7 @@ html:has(.oyl-open-world__go) {
  * SIZE") — and only where a strip is drawn (`:has`), so every other ride's
  * grid is what it was.
  *
- * Measured (`ride-hud-layout.browser.spec.ts` §"#2387", §"#2418"): at
+ * Measured (`ride-hud-panels.browser.spec.ts` §"#2387", §"#2418"): at
  * 800×1280 three cells over two (a route ride) or three over three (a loop),
  * the actions panel's own 320 px wide and its left edge, 116 px tall with
  * 16 px between a value and the label under it, from 1004 px down (1020 in a
@@ -14969,7 +14969,7 @@ html:has(.oyl-open-world__go) {
  * to have recorded. A group ride's actions panel holds *Pull off left* and
  * *Sit in* under *Pause*, 263 px tall at 800×1280 where a solo ride's is 123,
  * and the strip on it stood over the leaning rider's box, 886 to
- * 1001 px down (`ride-hud-layout.browser.spec.ts` §"#3495", measured). The landscape
+ * 1001 px down (`ride-hud-group.browser.spec.ts` §"#3495", measured). The landscape
  * tablets draw it on a group ride as on any other. A trade for the owner's
  * approval, in #3495's pull request.
  * ========================================================================== */
