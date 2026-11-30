@@ -2654,17 +2654,15 @@ other thirty-two commands. Nothing else moved and no stop moved.
 [45048678852](https://github.com/openzigs/onyourleft/actions/runs/45048678852), attempts 1 to 3, the
 `tests-3` shard red on the one case that reads this table, before it had its `lint` and `tests-3`
 columns; every other case passed but one (below), and each duration is the whole part's. Columns as
-in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts` reads**: a row added
-here moves every bound, a cell that is not a whole number fails the test, and a shard with no column
-fails it too.
+in §"Three browser shards — #1720". This was the table `nightly-split.test.ts` reads until #3548
+added a fourth Vitest shard: the table it reads is §"Four Vitest shards — #3548"'s now, in the same
+shape with a `tests-4` column, and this one is the record.
 
-<!-- shard-measurements:start -->
 | Run | Wall | `checks` on | checks | `lint` on | lint | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
 |---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
 | 45048678852 attempt 1 | 599 | EPYC 9V74 | 239 | EPYC 9V74 | 206 | Xeon 6975P-C | 395 | EPYC 9V74 | 416 | Xeon 6975P-C | 274 | EPYC 9V74 | 407 | **EPYC 7763** | 492 | **EPYC 7763** | 456 | EPYC 9V74 | 518 | Xeon 6975P-C | 269 | 26 | 381 | 464 | 428 | 494 | 239 |
 | attempt 2 | 552 | Xeon 8573C | 257 | Xeon 6975P-C | 203 | EPYC 9V74 | 447 | **EPYC 7763** | 521 | EPYC 9V45 | 293 | EPYC 9V74 | 403 | **EPYC 7763** | 536 | Xeon 6975P-C | 325 | EPYC 9V45 | 439 | **EPYC 7763** | 425 | 28 | 379 | 507 | 304 | 411 | 392 |
 | attempt 3 | 602 | EPYC 9V45 | 230 | **EPYC 7763** | 257 | **EPYC 7763** | 586 | EPYC 9V45 | 344 | **EPYC 7763** | 411 | **EPYC 7763** | 509 | EPYC 9V74 | 406 | **EPYC 7763** | 461 | **EPYC 7763** | 547 | EPYC 9V74 | 310 | 25 | 483 | 380 | 432 | 519 | 285 |
-<!-- shard-measurements:end -->
 
 - **The slowest Vitest job took 586 s, 374 s inside its 960 s stop** (`tests-1` on the EPYC 7763,
   attempt 3). `tests-1` took 395 to 586 s, `tests-2` 344 to 521 s and `tests-3` 274 to 411 s; the
@@ -2700,6 +2698,96 @@ fails it too.
 ⚠️ **When a row of this table brings a Vitest shard within five minutes of its stop**, re-read the
 per-file times from that run's log and move files between the parts by path or project, or add a
 fourth part and job (a script, a job in `needs:`, a column here). Not a longer stop.
+
+#### Four Vitest shards — #3548
+
+⚠️ **The Vitest suite is four jobs since [#3548](https://github.com/openzigs/onyourleft/issues/3548),
+`tests-1` to `tests-4`, and a reviewer who remembers three is reading the old file.** On 2026-11-30
+`tests-1`, every `web` file under `src/game/`, was cancelled at its 16-minute stop on three runs: `main`
+push run [46399728562](https://github.com/openzigs/onyourleft/actions/runs/46399728562) and
+merge-queue runs [46455150668](https://github.com/openzigs/onyourleft/actions/runs/46455150668) and
+[46466413814](https://github.com/openzigs/onyourleft/actions/runs/46466413814), each of which took a
+pull request out of the queue. **Not a hang.** All three logs were retrievable afterwards (the
+`BlobNotFound` #3548 met was a log not yet stored): the first two had printed all 459 of the part's
+files passing, the last within a second of the cancel and before Vitest's summary, and the third had
+printed 423 and was still finishing files in the last second (`simulation-follow.test.ts` at
+17:06:35, the cancel at 17:06:36). **What changed is the part's size**: `src/game/` held 340 files at
+#3019 and 459 now. Over the 36 runs of `rules.yml` between 05:54 and 17:10 UTC that day, `tests-1` took 442
+to 958 s where it finished (709 s the median) against 341 to 602 s for `tests-2` and 314 to 568 s
+for `tests-3`, and its slowest, `main` push run
+[46366514256](https://github.com/openzigs/onyourleft/actions/runs/46366514256) on the EPYC 7763,
+printed `Duration 935.71s (transform 33.31s, setup 21.24s, import 439.09s, tests 2159.37s, environment
+95.61s)`. **No stop moved**: each job keeps `timeout-minutes: 16`, and no case timeout changed.
+
+**How `src/game/` was divided: by file name.** From merge-queue run
+[46455361862](https://github.com/openzigs/onyourleft/actions/runs/46455361862)'s log (`tests-1` 956 s on
+the EPYC 7763, 2 155 s of summed case time), the files directly in `src/game/` named `l` to `z` held
+1 200 s of case time in 206 files, among them the slowest (`near-tree-fade.test.ts` 235 s,
+`rail-track.test.ts` 106 s, `route-street-names-passes.test.ts` 104 s), and the rest — its seven
+subdirectories (152 files, 567 s) and the top-level files `a` to `k` and `GameView.test.tsx` — 955 s
+in 253. Each file's import is about a second on top of its case time on that runner (445 s over
+459 files), which is why the part with fewer seconds of cases has more files:
+
+| Script | Job | What it adds to `test:required` | Files |
+|---|---|---|--:|
+| `test:required:shard-1` | `tests-1` | `--project web src/game/ --exclude 'src/game/[l-z]*.test.*'` | 253 |
+| `test:required:shard-2` | `tests-2`, after the `Accessibility` step | `--project '!web'` | 532 |
+| `test:required:shard-3` | `tests-3` | `--project web --exclude 'src/game/**'` | 575 |
+| `test:required:shard-4` | `tests-4` | `--project web src/game/ --exclude 'src/game/*/**' --exclude 'src/game/[!l-z]*.test.*'` | 206 |
+
+⚠️ **Each name glob ends in `.test.*` on purpose.** `src/game/[l-z]*` would also name the
+directories `open-world` and `world-data`, and a matcher that prunes a directory it excludes would
+drop both from `tests-1` while `tests-4`'s `src/game/*/**` drops them too: two subdirectories in no
+part. `check:test-split` would say so, but the globs do not lean on it. A NEW file directly in
+`src/game/` is in `tests-4` if its name starts with `l` to `z` and in `tests-1` otherwise (an
+upper-case first letter, as `GameView.test.tsx`, is not in `[l-z]`), and a new subdirectory is in
+`tests-1`; none needs an edit. `check:test-split` printed `the required run's 1566 are 253 in
+test:required:shard-1, 532 in test:required:shard-2, 575 in test:required:shard-3, 206 in
+test:required:shard-4`, and its rule 5 needed no change: these are path filters and `--exclude`
+pairs, the shape it already accepts.
+
+**Measured** on this change's own pull request, run
+[46474480276](https://github.com/openzigs/onyourleft/actions/runs/46474480276), attempts 1 to 3, the
+`tests-3` shard red on the one case that reads this table, before it had its `tests-4` column
+(`the table has a "tests-4" column`); every other case passed and each duration is the whole part's.
+Columns as in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts` reads**: a
+row added here moves every bound, a cell that is not a whole number fails the test, and a shard with
+no column fails it too.
+
+<!-- shard-measurements:start -->
+| Run | Wall | `checks` on | checks | `lint` on | lint | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
+|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
+| 46474480276 attempt 2 | 626 | **EPYC 7763** | 314 | EPYC 9V74 | 376 | **EPYC 7763** | 478 | EPYC 9V74 | 439 | **EPYC 7763** | 569 | EPYC 9V45 | 314 | EPYC 9V74 | 458 | EPYC 9V45 | 371 | EPYC 9V45 | 317 | EPYC 9V45 | 535 | EPYC 9V74 | 334 | 19 | 436 | 350 | 299 | 516 | 315 |
+| attempt 3 | 838 | EPYC 9V45 | 217 | **EPYC 7763** | 307 | EPYC 9V74 | 344 | **EPYC 7763** | 564 | EPYC 9V74 | 444 | EPYC 9V45 | 319 | **EPYC 7763** | 531 | **EPYC 7763** | 535 | **EPYC 7763** | 514 | EPYC 9V74 | 580 | EPYC 9V45 | 281 | 23 | 508 | 510 | 461 | 556 | 260 |
+| attempt 4 | 781 | EPYC 9V45 | 203 | **EPYC 7763** | 328 | **EPYC 7763** | 472 | EPYC 9V74 | 433 | Xeon 8573C | 482 | **EPYC 7763** | 535 | EPYC 9V74 | 449 | EPYC 9V74 | 441 | Xeon 8370C | 478 | Xeon 8573C | 702 | **EPYC 7763** | 439 | 23 | 430 | 422 | 456 | 678 | 412 |
+<!-- shard-measurements:end -->
+
+- **The slowest Vitest job took 569 s, 391 s inside its 960 s stop** (`tests-3` on the EPYC 7763,
+  attempt 2). The two parts of `src/game/` took 344 to 478 s (`tests-1`) and 314 to 535 s
+  (`tests-4`), 472 to 478 s and 535 s on the EPYC 7763, where the one part took up to 958 s the same
+  day; in attempt 4 both ran on the 7763, 472 and 535 s. `tests-2` took 433 to 564 s and `tests-3`
+  444 to 569 s, so **`tests-3` is the column to watch now**, not `tests-1`. Each part's own run
+  reported 253, 532, 575 and 206 test files.
+- ⚠️ **Attempt 1 is left out**: its `ios` job was never given a macOS runner (no runner name, no
+  step) and was cancelled after 912 s, so its `Wall`, 924 s, is a wait for a runner, and it is left
+  out as #2154 left out its queued attempts. Its Vitest parts ran whole and agree with the rows
+  above: `tests-1` 454 s on a Xeon 8370C, `tests-4` 508 s on the EPYC 7763, `tests-2` 407 s and
+  `tests-3` 321 s.
+- `browser-4` took 702 s in attempt 4 on a Xeon 8573C (its `Browser gate` step 678 s of the 825 s
+  its wrapper allows), the most of any browser part here and 798 s inside its 1 500 s stop. No
+  browser spec moved in this change.
+- **One more runner per required run**: eleven shard jobs (twelve with `ios`) and `rules`, each
+  Linux job a standard `ubuntu-latest` runner, free on this public repository (CLAUDE.md §8). The
+  `web` project's game files now import and set up on two runners rather than one: `tests-1` and
+  `tests-4` spent 241 + 216 s of summed import time in attempt 4 against the one part's 439 s on
+  run 46366514256, so the division buys wall time, not runner time.
+- **No stop moved and nothing left the required check**: every test file still runs in exactly one
+  of `tests-1` to `tests-4` and the Accessibility step, and `Repository rules` needs every shard
+  under the same name.
+
+⚠️ **When a row of this table brings a Vitest shard within five minutes of its stop**, re-read the
+per-file times from that run's log and move files between the parts by path, name or project, or add
+a fifth part and job (a script, a job in `needs:`, a column here). Not a longer stop.
 
 #### The iOS shard — #1756
 
