@@ -68,6 +68,16 @@
  * of it to be the line. The rest of the line does not ease for a `gapped`
  * rider.
  *
+ * **The sweep tows a rider on its wheel** (#3498, the owner's ruling of
+ * 2026-11-30). A rider inside the wheel band behind it, no slower than it,
+ * and within {@link NO_DROP_SWEEP_TOW_SHARE} of the line's speed is taken
+ * back up to the line, that share over their own speed and never past the
+ * wheel of the bot ahead of it. Sitting at the rider's speed while the rider
+ * sat on its wheel, the two held each other's speed, went down together,
+ * and the line rode away to the reach. Not while the line holds for them,
+ * which is coming back to them already. One who drops out of the band ends
+ * the tow, and is offered no other for {@link NO_DROP_SWEEP_TOW_REST_MS}.
+ *
  * ## 3. Whether the line holds for the rider ({@link NoDropHold})
  *
  * | Hold | Begins | Ends |
@@ -282,6 +292,26 @@ export const NO_DROP_SETTLE_MS = 10_000;
  */
 export const NO_DROP_PACE_SECONDS = 20;
 
+/**
+ * How much faster than the rider the sweep tows a rider on its wheel back up
+ * to the line, as a share of their speed: **5 %**, the paced line's own
+ * margin ({@link NO_DROP_PACE_MARGIN}) (#3498, the owner's ruling of
+ * 2026-11-30). It is offered only to a rider within this share of the line's
+ * own speed: the last of the way back, not a pace they cannot hold. A rider
+ * who follows is brought up to the line; one who cannot falls back out of
+ * the wheel band, and the sweep sits for them at their speed again.
+ */
+export const NO_DROP_SWEEP_TOW_SHARE = 0.05;
+
+/**
+ * How long after a tow they did not hold the sweep sits for the rider before
+ * it offers another, ms: **60 s** (#3498). Each tow a rider cannot hold takes
+ * the sweep's shelter from them for a few seconds; one a minute leaves them
+ * on its wheel nearly all the time, and a rider who has recovered is offered
+ * the next.
+ */
+export const NO_DROP_SWEEP_TOW_REST_MS = 60_000;
+
 /** A paced line rides this share above the rider's remembered pace: **5 %**. */
 export const NO_DROP_PACE_MARGIN = 0.05;
 
@@ -403,6 +433,10 @@ export interface NoDropState {
   readonly standing: RiderStanding;
   /** The bot that is back with the rider, or `null`. */
   readonly sweep: string | null;
+  /** Whether the sweep is towing the rider back up to the line (#3498, §2). */
+  readonly towing: boolean;
+  /** Until when the sweep offers no tow after one the rider did not hold, or `null` (#3498). */
+  readonly towRestUntilMs: number | null;
   /**
    * The speed the line is asked to ride where that is not the plan's, m/s:
    * a held line's, or a line paced to the rider. `null` at the plan's speed.
@@ -491,6 +525,8 @@ export function startNoDrop(atMs: number): NoDropState {
     hold: null,
     standing: 'with',
     sweep: null,
+    towing: false,
+    towRestUntilMs: null,
     easedSpeedMps: null,
     paceShare: null,
     behindM: 0,
@@ -573,7 +609,20 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     .map((each) => each.id)
     .reduce((near, id) => (at(id).distanceM > at(near).distanceM ? id : near));
   const leadM = rider.distanceM - at(nearestId).distanceM;
-  const clear = (seat >= 0 || rotation.aside === riderId) && leadM > NO_DROP_BREAK_CLEAR_METRES;
+  // A rider who lifts on their own pull, whom the line holds the plan behind
+  // and does not follow (#3499), gaps off the front on that pull: it is not
+  // a break, and their turn ends as any pull of theirs does (#3500). One who
+  // reached the front already surging, in the first window of their pull,
+  // rode there on an attack, and a break is timed as for anyone.
+  const pull = rotation.pull;
+  const ownSurge =
+    seat === 0 &&
+    pull !== null &&
+    pull.by === riderId &&
+    pull.surgingSinceMs !== null &&
+    pull.surgingSinceMs > pull.fromMs + ROTATION_WINDOW_MS;
+  const clear =
+    !ownSurge && (seat >= 0 || rotation.aside === riderId) && leadM > NO_DROP_BREAK_CLEAR_METRES;
   const clearSinceMs = clear ? (state.clearSinceMs ?? view.atMs) : null;
   const clearFromM = clear ? (state.clearSinceMs === null ? leadM : state.clearFromM) : 0;
   const dwelt = clearSinceMs !== null && view.atMs - clearSinceMs >= NO_DROP_BREAK_DWELL_MS;
@@ -631,8 +680,13 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     // the line waits or regroups for, who is behind it and coming back.
     let moved = seat;
     const seats = [...order];
+    // A member that came through them (#3499) and is still coming past keeps
+    // the front: the hand-over completes, and the rider is not put back on
+    // the front a window after it began (the rotation's `comingPast`).
+    const throughId = rotation.pull?.comingPast === riderId ? rotation.pull.by : null;
     while (
       moved > 0 &&
+      seats[moved - 1] !== throughId &&
       rider.distanceM > at(seats[moved - 1] as string).distanceM + NO_DROP_PASS_METRES
     ) {
       seats[moved] = seats[moved - 1] as string;
@@ -708,6 +762,29 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
 
   const behind = standing === 'gapped' || standing === 'off-the-back' || standing === 'dropped';
   const sweep = behind && !drop ? sweeper : null;
+
+  // The sweep's tow (§2, #3498): offered to a rider on its wheel, inside the
+  // wheel band, no slower than it, and within the tow's share of the line's
+  // own speed, unless one they did not hold was under the rest; held while
+  // they stay on that wheel and the line rides on; one they drop out of rests.
+  const towGap = sweep === null ? null : at(sweep).distanceM - rider.distanceM;
+  const onTheWheel = towGap !== null && towGap > 0 && towGap <= ROTATION_WHEEL_BAND_METRES;
+  const resting = state.towRestUntilMs !== null && view.atMs < state.towRestUntilMs;
+  const tail = ahead[ahead.length - 2];
+  const offered =
+    sweep !== null &&
+    tail !== undefined &&
+    !resting &&
+    rider.speedMps >= at(sweep).speedMps &&
+    rider.speedMps >= at(tail).speedMps * (1 - NO_DROP_SWEEP_TOW_SHARE);
+  // Never while the line holds for them: it is coming back to them already.
+  const towing = onTheWheel && state.hold === null && (state.towing || offered);
+  const towRestUntilMs =
+    state.towing && !towing && sweep !== null
+      ? view.atMs + NO_DROP_SWEEP_TOW_REST_MS
+      : resting
+        ? state.towRestUntilMs
+        : null;
 
   // Whether the line holds for the rider: never on a drop ride.
   const overTheTop = pacerTerrainAt(view.course, frontM) === 'over-the-top';
@@ -862,6 +939,8 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       hold,
       standing,
       sweep,
+      towing,
+      towRestUntilMs,
       easedSpeedMps,
       paceShare,
       behindM,

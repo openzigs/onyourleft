@@ -25,7 +25,7 @@ import { routeProfile } from '../route/profile';
 import { lineClimbAheadM } from './climb-ahead';
 import { GroupRideError } from './errors';
 import { courseOf, FLAT_COURSE } from './fixtures/courses';
-import { startNoDrop, type NoDropState } from './no-drop';
+import { NO_DROP_SWEEP_TOW_SHARE, startNoDrop, type NoDropState } from './no-drop';
 import type { GroupLedger, GroupPlan } from './plan';
 import { ROTATION_CATCH_UP_SHARE, type LineMember, type MemberView } from './rotation';
 import stepSource from './step.ts?raw';
@@ -538,19 +538,25 @@ describe('no-drop (#3301)', () => {
   });
 
   it('rides the sweep to a wheel gap ahead of the rider at the rider’s speed, not on the wheel ahead of it', () => {
-    // The rider 9.3 m off b1 with b2, their sweep, half a metre ahead of them at their 7 m/s.
+    // The rider 9.3 m off b1 with b2, their sweep, half a metre ahead of them,
+    // b2 at 7.01 m/s to their 7: inside the wheel band but not keeping up with
+    // it, so not towed (#3498).
     const sweeping: NoDropState = { ...startNoDrop(0), standing: 'gapped', sweep: 'b2' };
-    const state = withBot({ ...start(), noDrop: sweeping }, 'b2', { distanceM: 92.5, speedMps: 7 });
+    const state = withBot({ ...start(), noDrop: sweeping }, 'b2', {
+      distanceM: 92.5,
+      speedMps: 7.01,
+    });
     const { answer, physics } = tick({ distanceM: 92, speedMps: 7 }, state);
     expect(answer.state.noDrop).toMatchObject({ standing: 'gapped', sweep: 'b2', hold: null });
     expect(answer.rotation.roles.you).toBe('gapped');
     // The wheel rule on a place two wheel gaps up the road from the rider: 0.8 m ahead of b2.
     const expected = botWheelWatts({
       gapMetres: 92 + 2 * BOT_TACTIC_WHEEL_GAP_METRES - 92.5,
-      closingMetresPerSecond: 0,
+      closingMetresPerSecond: 0.01,
       holdWatts: physics.holdWatts(7, 0, 0.6),
       cpWatts: CP,
     });
+    expect(expected).toBeGreaterThan(0);
     expect(answer.state.bots.b2?.powerWatts).toBeCloseTo(expected, 9);
     // On b1's wheel, 8.8 m and 1 m/s up the road, it would ride the rule's whole surge.
     expect(expected).toBeLessThan(physics.holdWatts(GROUP_MPS, 0, 0.6));
@@ -561,21 +567,57 @@ describe('no-drop (#3301)', () => {
   });
 
   it('reads the sweep the rider’s change of speed, as any bot on their wheel does', () => {
+    // b2 at 7.01 m/s to the rider's 7: not keeping up with it, so not towed (#3498).
     const sweeping: NoDropState = { ...startNoDrop(0), standing: 'gapped', sweep: 'b2' };
     const state = withBot(
       { ...start(), noDrop: sweeping, riderWas: { speedMps: 6.9, elapsedSeconds: 0.5 } },
       'b2',
-      { distanceM: 92.5, speedMps: 7 },
+      { distanceM: 92.5, speedMps: 7.01 },
     );
     const { answer, physics } = tick({ distanceM: 92, speedMps: 7 }, state);
     const expected = botWheelWatts({
       gapMetres: 0.8,
-      closingMetresPerSecond: 0,
+      closingMetresPerSecond: 0.01,
       // 0.1 m/s gained in half a second, at a bot's mass and their 7 m/s.
       holdWatts: physics.holdWatts(7, 0, 0.6) + MASS * 0.2 * 7,
       cpWatts: CP,
     });
     expect(answer.state.bots.b2?.powerWatts).toBeCloseTo(expected, 9);
+  });
+
+  it('#3498: tows a rider who keeps up on its wheel back to the line, over their speed by the tow share, never past the wheel ahead', () => {
+    // The rider half a metre behind b2, their sweep, at its 7.8 m/s: on its
+    // wheel, keeping up, and within the tow's share of the line's 8 m/s.
+    const v = 7.8;
+    const sweeping: NoDropState = { ...startNoDrop(0), standing: 'gapped', sweep: 'b2' };
+    const state = withBot({ ...start(), noDrop: sweeping }, 'b2', { distanceM: 92.5, speedMps: v });
+    const towed = tick({ distanceM: 92, speedMps: v }, state);
+    expect(towed.answer.state.noDrop).toMatchObject({ sweep: 'b2', towing: true });
+    const { physics } = towed;
+    const towMps = v * (1 + NO_DROP_SWEEP_TOW_SHARE);
+    const tow = botWheelWatts({
+      gapMetres: BOT_TACTIC_WHEEL_GAP_METRES,
+      closingMetresPerSecond: v - towMps,
+      holdWatts: physics.holdWatts(towMps, 0, 0.6),
+      cpWatts: CP,
+    });
+    const sitting = botWheelWatts({
+      gapMetres: 92 + 2 * BOT_TACTIC_WHEEL_GAP_METRES - 92.5,
+      closingMetresPerSecond: 0,
+      holdWatts: physics.holdWatts(v, 0, 0.6),
+      cpWatts: CP,
+    });
+    // Over what sits at their speed, and under the tow: the wheel rule toward
+    // b1, 8.8 m up the road, caps it, as it never takes them past that wheel.
+    const ridden = towed.answer.state.bots.b2?.powerWatts as number;
+    expect(ridden).toBeGreaterThan(sitting + 25);
+    expect(ridden).toBeLessThan(tow - 1);
+    // Behind the band, a metre and a half back, it sits for them at their speed as before.
+    const behind = tick({ distanceM: 91, speedMps: v }, state).answer;
+    expect(behind.state.noDrop.towing).toBe(false);
+    // Slower than the line by more than the tow's share: no tow is offered.
+    const slow = withBot(state, 'b2', { speedMps: 7 });
+    expect(tick({ distanceM: 92, speedMps: 7 }, slow).answer.state.noDrop.towing).toBe(false);
   });
 
   it('holds the line for a rider off the back: the eased speed is the group’s speed now, and what the bots are asked', () => {
@@ -773,8 +815,10 @@ describe('no-drop (#3301)', () => {
       hold(group * (1 + ROTATION_CATCH_UP_SHARE)),
       9,
     );
-    // Off the front yet inside the draft's reach: the line holds its pace and does not chase.
-    const off = tick({ distanceM: frontM + 20, speedMps: group }, state);
+    // Off the front yet inside the draft's reach: the line holds its pace and
+    // does not chase. Since #3498 off the front is a real break: clear of the
+    // line for the dwell and still riding away from it.
+    const off = tick({ distanceM: frontM + 20, speedMps: group + 1 }, breaking(state));
     expect(off.answer.rotation.roles.you).toBe('off-the-front');
     expect(off.answer.state.bots.b1?.powerWatts).toBeCloseTo(hold(group), 9);
   });

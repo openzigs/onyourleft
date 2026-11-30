@@ -27,6 +27,8 @@ import {
   NO_DROP_PASS_METRES,
   NO_DROP_REACH_METRES,
   NO_DROP_SETTLE_MS,
+  NO_DROP_SWEEP_TOW_REST_MS,
+  NO_DROP_SWEEP_TOW_SHARE,
   noDropRole,
   RIDER_STANDINGS,
   startNoDrop,
@@ -35,7 +37,13 @@ import {
   type NoDropView,
 } from './no-drop';
 import { RIDER_ROLES, type LinePhase } from './roles';
-import { startRotation, type LineMember, type MemberView, type RotationState } from './rotation';
+import {
+  startRotation,
+  type LineMember,
+  type MemberView,
+  type RotationPull,
+  type RotationState,
+} from './rotation';
 
 const PLAN_MPS = 8;
 const FLAT = courseOf(FLAT_COURSE);
@@ -128,6 +136,8 @@ describe('where the rider stands', () => {
       warningEndsAtMs: null,
       clearSinceMs: null,
       clearFromM: 0,
+      towing: false,
+      towRestUntilMs: null,
     });
     expect(step.state.behindM).toBeCloseTo(0.65, 9);
     expect(step.rotation).toBe(view.rotation);
@@ -379,6 +389,108 @@ describe('a rider off the front: a real break, once (#3498)', () => {
       sweep: null,
       hold: null,
       easedSpeedMps: null,
+    });
+  });
+});
+
+describe('the hand-over and the rider’s own surge (#3498, with #3499)', () => {
+  /** b1's pull as the rotation starts it, by `by`, from `fromMs`. */
+  const pullOf = (by: string, more: Partial<RotationPull> = {}): RotationPull => ({
+    by,
+    fromMs: 0,
+    endsAtMs: 30_000,
+    asked: 0,
+    fadingSinceMs: null,
+    surgingSinceMs: null,
+    ...more,
+  });
+
+  it('does not give the rider back the front a member coming through is still coming past', () => {
+    // b1 came through (#3499) and is still 0.3 m behind the rider on the seat behind it.
+    const members = membersAt({ you: 500.3, b1: 500, b2: 499.35, b3: 498.7 });
+    const coming = {
+      ...lineOf(['b1', 'you', 'b2', 'b3']),
+      pull: pullOf('b1', { comingPast: 'you' }),
+    };
+    expect(decide(members, { rotation: coming }).rotation.order).toEqual(['b1', 'you', 'b2', 'b3']);
+    // The same pull with no member coming past: the seat follows the road.
+    const plain = { ...coming, pull: pullOf('b1') };
+    expect(decide(members, { rotation: plain }).rotation.order).toEqual(['you', 'b1', 'b2', 'b3']);
+  });
+
+  /** The rider 5 m clear of b1, riding away, on the front of their own pull, clear since 3 s ago. */
+  function surging(surgingSinceMs: number) {
+    const rotation = {
+      ...lineOf(['you', 'b1', 'b2', 'b3']),
+      pull: pullOf('you', { fromMs: 0, surgingSinceMs }),
+    };
+    const primed: NoDropState = { ...START, clearSinceMs: 2_000, clearFromM: 2.8 };
+    return stepNoDrop(
+      primed,
+      viewOf(membersAt({ you: 505, b1: 500, b2: 499.35, b3: 498.7 }, 11), {
+        atMs: 5_000,
+        rotation,
+      }),
+    );
+  }
+
+  it('is no break for a rider who lifts on their own pull: they gap off the front on it', () => {
+    const lifted = surging(2_000);
+    expect(lifted.state.standing).toBe('with');
+    expect(lifted.state.clearSinceMs).toBeNull();
+    expect(lifted.rotation.order[0]).toBe('you');
+  });
+
+  it('is a break for a rider who reached the front already surging, in the first window of their pull', () => {
+    const attacked = surging(1_000);
+    expect(attacked.state.standing).toBe('off-the-front');
+    expect(attacked.rotation.order).toEqual(['b1', 'b2', 'b3', 'you']);
+  });
+});
+
+describe('the sweep’s tow (#3498, the owner’s ruling of 2026-11-30)', () => {
+  /** b3, the sweep, `gapM` ahead of the rider 12 m behind b2, the rider at `riderMps`, b3 at `sweepMps`. */
+  function sweepAt(gapM: number, riderMps: number, sweepMps = riderMps) {
+    const members = {
+      ...membersAt({ b1: 500, b2: 499.35, b3: 487.35 + gapM, you: 487.35 }, riderMps),
+      b3: { distanceM: 487.35 + gapM, speedMps: sweepMps },
+    };
+    return viewOf(members);
+  }
+  const sweeping: NoDropState = { ...START, standing: 'gapped', sweep: 'b3' };
+
+  it('is offered to a rider on its wheel, keeping up, and within the tow’s share of the line’s speed', () => {
+    expect(NO_DROP_SWEEP_TOW_SHARE).toBe(0.05);
+    expect(stepNoDrop(sweeping, sweepAt(0.65, 7.8)).state).toMatchObject({
+      sweep: 'b3',
+      towing: true,
+    });
+    // Outside the wheel band, slower than the sweep, or more than the share under the line's 8 m/s.
+    expect(stepNoDrop(sweeping, sweepAt(1.1, 7.8)).state.towing).toBe(false);
+    expect(stepNoDrop(sweeping, sweepAt(0.65, 7.8, 7.81)).state.towing).toBe(false);
+    expect(stepNoDrop(sweeping, sweepAt(0.65, 7.5)).state.towing).toBe(false);
+    // Nor while the line holds for them.
+    expect(stepNoDrop({ ...sweeping, hold: 'waiting' }, sweepAt(0.65, 7.8)).state.towing).toBe(
+      false,
+    );
+  });
+
+  it('holds the tow while they stay on its wheel, and offers none for the rest after one they drop out of', () => {
+    const towing: NoDropState = { ...sweeping, towing: true };
+    // Slower than the sweep now, but on its wheel: the tow holds.
+    expect(stepNoDrop(towing, sweepAt(0.9, 7.8, 8.2)).state.towing).toBe(true);
+    // Out of the band: it ends, and rests.
+    const dropped = stepNoDrop(towing, sweepAt(1.2, 7.8, 8.2)).state;
+    expect(dropped).toMatchObject({ towing: false, towRestUntilMs: NO_DROP_SWEEP_TOW_REST_MS });
+    expect(NO_DROP_SWEEP_TOW_REST_MS).toBe(60_000);
+    // Back on its wheel inside the rest: no tow; after it, one again.
+    const back = sweepAt(0.65, 7.8);
+    const inside = { ...back, atMs: NO_DROP_SWEEP_TOW_REST_MS - 1_000 };
+    expect(stepNoDrop({ ...dropped, nextWindowAtMs: 0 }, inside).state.towing).toBe(false);
+    const after = { ...back, atMs: NO_DROP_SWEEP_TOW_REST_MS };
+    expect(stepNoDrop({ ...dropped, nextWindowAtMs: 0 }, after).state).toMatchObject({
+      towing: true,
+      towRestUntilMs: null,
     });
   });
 });

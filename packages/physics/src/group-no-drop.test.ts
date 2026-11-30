@@ -28,7 +28,7 @@ import {
 } from '@onyourleft/domain';
 import { courseOf, FLAT_COURSE, HILLY_COURSE } from '@onyourleft/domain/group-ride-testing';
 
-import { DRAFT_REACH_METRES, fieldDraftFactors } from './draft';
+import { DRAFT_REACH_METRES, fieldDraftFactors, LEVEL_METRES } from './draft';
 import { groupRidePhysics } from './group-ride';
 import {
   bot,
@@ -475,7 +475,11 @@ describe('a gapped rider is given a wheel, and the rest of the line rides on (cr
     for (const frame of settled) {
       const gap = at(frame, 'b5').distanceM - at(frame, YOU).distanceM;
       expect(gap).toBeGreaterThanOrEqual(BOT_TACTIC_WHEEL_NEAREST_METRES);
-      expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES);
+      // Since #3498 (the owner's ruling of 2026-11-30) the sweep offers a
+      // rider on its wheel a tow, and sits again once they do not keep up:
+      // the gap opens to the band's edge, and over it by no more than the
+      // draft's level in a tick.
+      expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES + LEVEL_METRES);
     }
     // It dropped back to them: before that it was on b4's wheel, more than the gap away.
     expect(

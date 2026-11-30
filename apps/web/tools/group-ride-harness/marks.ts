@@ -115,18 +115,14 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   'no-correction': { steady: on(NO_CORRECTION_ISSUE, 'hilly', 'rolling') },
   // #3466's measured 8.6 % under on the hilly course with five bots at a quarter-second tick;
   // the deeper line at the game's tick is 22.4 % under. The loss left is #3481's. On the flat
-  // course since #3498, 19.0 % under (8.4 % before): a bot that pulls off latches onto the last
-  // bot of the line and no longer drops back behind a rider on the sweep's wheel, so the sweep
-  // stays with them, and the rider at a distance of their own pulls the paced line down (#3481).
-  'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'flat', 'hilly') },
+  // course the sweep's tow (#3498, the owner's ruling of 2026-11-30) brings the rider back.
+  'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'hilly') },
   // What #3498 left: flips behind the line, gapped or off the back, never through ahead (#3536).
   'no-flicker': {
     screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
     'effort-150': on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
-    'effort-180': on(BEHIND_FLICKER_ISSUE, 'hilly'),
     'effort-200': on(BEHIND_FLICKER_ISSUE, 'hilly'),
     'effort-250': on(BEHIND_FLICKER_ISSUE, 'hilly'),
-    'presses-holds': on(BEHIND_FLICKER_ISSUE, 'hilly'),
   },
   // A bot past the screen rider as they latch back on, and past them as they brake hard (#3536).
   'no-pass-through': { screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling') },

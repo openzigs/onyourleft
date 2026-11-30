@@ -20,6 +20,7 @@ import { describe, expect, it } from 'vitest';
 import { GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
 
 import {
+  BEHIND_FLICKER_ISSUE,
   belowGate,
   CHANGE_MOST_SECONDS,
   FRONT_DRAG_MOST_KMH,
@@ -475,16 +476,16 @@ describe("#3502's scores", () => {
   });
 
   it('a ride written red awaits its issue and is not below the gate; the same mark elsewhere is a gate', () => {
-    const ahead = scoreRide(
-      record(seconds(60, (at) => ({ role: at < 5 ? 'off-the-front' : 'last-wheel' }))),
-    );
-    const never = (course: 'flat' | 'hilly') =>
-      markRide('screen', course, ahead).find((each) => each.mark === 'never-ahead') as MarkResult;
-    expect(WRITTEN_RED['never-ahead']?.screen?.hilly).toBe(3498);
-    expect(never('hilly')).toMatchObject({ passed: false, awaits: 3498 });
-    expect(belowGate(never('hilly'))).toBe(false);
-    expect(never('flat')).toMatchObject({ passed: false, awaits: null });
-    expect(belowGate(never('flat'))).toBe(true);
+    const passed = scoreRide(record(seconds(60), { passesThrough: 1 }));
+    const through = (course: 'flat' | 'rolling') =>
+      markRide('screen', course, passed).find(
+        (each) => each.mark === 'no-pass-through',
+      ) as MarkResult;
+    expect(WRITTEN_RED['no-pass-through']?.screen?.rolling).toBe(BEHIND_FLICKER_ISSUE);
+    expect(through('rolling')).toMatchObject({ passed: false, awaits: BEHIND_FLICKER_ISSUE });
+    expect(belowGate(through('rolling'))).toBe(false);
+    expect(through('flat')).toMatchObject({ passed: false, awaits: null });
+    expect(belowGate(through('flat'))).toBe(true);
     // #3500 took change-bounded off WRITTEN_RED: it is a gate for every rider and course now.
     expect(WRITTEN_RED['change-bounded']).toBeUndefined();
     const slow = scoreRide(record(seconds(60), { changeSeconds: [CHANGE_MOST_SECONDS + 1] }));

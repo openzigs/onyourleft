@@ -42,5 +42,9 @@
  *   rider is off the front only on a real break (clear of every bot by a bike
  *   length and the wheel band for 3 s), once per break, and a bot easing off
  *   a pull latches onto the last bot behind a rider who is up the road of it.
+ *   A member coming through keeps the front until it is past the rider; a
+ *   surge is a jump in the rider's power, so a steady effort is followed; and
+ *   the sweep tows a rider on its wheel back up to the line (the owner's
+ *   rulings of 2026-11-30).
  */
 export const GROUP_RIDE_CODE_VERSION = 9;

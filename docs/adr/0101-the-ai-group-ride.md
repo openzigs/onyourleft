@@ -807,6 +807,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      there until they are behind the line's last bot.
   3. **A bot that pulls off latches onto the last bot of the line that holds together.** It never
      latches onto a rider who is off its back or up the road of it, and never passes them.
+  4. **A hand-over completes.** The member who comes through a rider who overstays (#3499) is
+     marked as coming past them until it is up the road of them, and their seat does not follow
+     the road past it until then. A rider who takes the front by the road while a change finishes
+     has their pull timed from that window.
 
   **Q11 holds again once #3499's dwell is past.** A rider who attacks from inside the line becomes
   the front by the road, and the bot on their wheel follows them by the wheel rule until they have
@@ -815,5 +819,25 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   60 s; without #3499's hold it is up to 3.43 m/s over (42.4 km/h) until 33.5 s. A rider who starts
   clear of the line is still not chased. `group-no-drop.test.ts` holds the line from 20 s on, and
   keeps the chase inside the dwell written red. Every figure is *proposed* for the harness and the owner's ride. Built in `packages/domain/src/group-ride/`
-  `no-drop.ts` and `rotation.ts`, `GROUP_RIDE_CODE_VERSION` 8. The rules' line keeps its odometer
+  `no-drop.ts`, `rotation.ts` and `step.ts`, `GROUP_RIDE_CODE_VERSION` 9. The rules' line keeps its odometer
   spacing, so D-3.2's draft inputs are unchanged; spacing it as drawn is #3537. (#3498)
+
+  **Two further owner rulings of 2026-11-30**, recorded on
+  [#3538](https://github.com/openzigs/onyourleft/pull/3538):
+  - **A steady effort over the group's speed is followed; only a real jump in power is a
+    surge.** #3499's no-chase hold now begins only when the rider is over the group's speed by
+    the 2 km/h band *and* their power is a fifth or more over their own 30 s average, held for
+    #3499's 5 s dwell; past the dwell it holds while they stay over the band. A rider at a steady
+    200 W above the group's speed on the flat has the line with them. With no power reading the
+    surge is read on speed alone, as #3499 had it. The power is read only for this; the rider's
+    physics is not touched (D-4.5) and nothing reaches a trainer (D-6.1). A rider who lifts on
+    their own pull, behind whom the line holds the plan, gaps off the front on it and is not on a
+    break; one who reached the front already surging rode there on an attack, and a break is timed
+    for them as for anyone.
+  - **The sweep tows a rider on its wheel back up to the line.** This redefines #3301's sweep
+    (D-4.2), which sat at the rider's speed: a rider who sat on its wheel held its speed, the two
+    went down together, and the line rode away to the reach. A rider inside the wheel band behind
+    the sweep, no slower than it, and within 5 % of the line's speed is taken up to the line 5 %
+    over their own speed, never past the wheel of the bot ahead of it, and never while the line
+    holds for them. One who drops out of the band ends the tow, and is offered no other for 60 s.
+
