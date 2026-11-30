@@ -40,6 +40,40 @@
  * past the *Item* field's value box at every corners layout (PR #1957's first
  * run), where on a Mac it fitted by a pixel. The `held-…` stages hold all five.
  *
+ * ## `?group=ride` — an AI group ride's role strip and cue line (#3305)
+ *
+ * The same stage with a group ride on it in place of a race, through the
+ * **real** `game/hud/group-ride-hud.ts` and `GroupRideCue.tsx`: the strip's
+ * two fields take a race's two places, and the cue line is the longest
+ * sentence a cue has, on the notices cell. Seven stages, each the widest of
+ * its kind: `group-wheel` (eighth of eight, a two-digit gap), `group-front`
+ * (the pull's countdown at its longest), `group-lost` (no power reading:
+ * dashes), and a drop ride's two (#3420): `group-warned` (the countdown to
+ * being dropped at its longest), `group-off-back` (warned and behind the
+ * last wheel: *Off the back*, a four-digit gap and the countdown) and
+ * `group-dropped` (*Dropped*, a four-digit gap to the group); and
+ * `group-waiting` (#3421: the line held for the rider, *Waiting for you* in
+ * place of the group's speed). `?text=` sets the HUD's text size, as it does for
+ * `?corner=race`.
+ *
+ * ## `?group=controls` — the pull-off button lit and unlit (#3371)
+ *
+ * The `group-front` and `group-wheel` stages again, each with the group
+ * ride's controls (`game/hud/GroupRideControls.tsx`) on the actions panel:
+ * `pull-off-on-front` with the rider on the front, where *Pull off left* can
+ * be used, and `pull-off-off-front` on a wheel, where it cannot. The spec
+ * reads the button's drawn colours and edge off each, and photographs both
+ * for the owner.
+ *
+ * ## `?group=quiet` — the role strip in Quiet (#3422)
+ *
+ * A group ride coached at Quiet, which draws no cue line: the strip's place
+ * field is labelled with the rider's role or the cue's word
+ * (`group-ride-hud.ts` §`GROUP_RIDE_ROLE_TEXT`, §`GROUP_RIDE_QUIET_CUE_TEXT`).
+ * `quiet-wheel` holds the longest role word on the widest wheel stage, and
+ * `quiet-front` the longest cue word with the pull's countdown at its
+ * longest. The spec measures both and photographs them for the owner.
+ *
  * ⚠️ **What it does not prove**: the stage is not `GameView`'s. No lap race
  * runs inside a game ride until #1906, and the notices a real ride can put
  * on the HUD (the road notice, a lap's notice) are not here. The rider's box
@@ -54,6 +88,9 @@ import { flushSync } from 'react-dom';
 
 import {
   BOT_PACING_STYLES,
+  CUE_KINDS,
+  CUE_LEVEL_KINDS,
+  RIDER_ROLES,
   MAXIMUM_WIND_SPEED_METRES_PER_SECOND,
   altitudeMetres,
   beatsPerMinute,
@@ -71,8 +108,10 @@ import {
   stepRace,
   unixSeconds,
   watts,
+  type CueKind,
   type ItemKind,
   type ItemRaceState,
+  type RiderRole,
   type RoutePoint,
   type RouteProfile,
 } from '@onyourleft/domain';
@@ -84,6 +123,13 @@ import {
   HUD_TEXT_SIZES,
   type HudLayoutPreference,
 } from '../src/game/hud/hud-layout-preference';
+import {
+  GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_QUIET_CUE_TEXT,
+  GROUP_RIDE_ROLE_TEXT,
+  type GroupRideHud,
+} from '../src/game/hud/group-ride-hud';
+import { GROUP_RIDE_CUE_CLASS, groupCueNotice } from '../src/game/hud/GroupRideCue';
 import { botName, lapRaceStandings, type LapRaceHud } from '../src/game/hud/lap-race-hud';
 import { LAP_RACE_MOST_BOTS, LAP_RACE_MOST_LAPS } from '../src/game/lap-race/choice';
 import { AI_BOTS_RACE_TEXT } from '../src/game/lap-race/ride-race';
@@ -118,6 +164,8 @@ export interface LapRaceStageMeasurement {
     readonly label: string;
     readonly box: Box;
     readonly valueOverflows: boolean;
+    /** Whether the label is wider than its box: clipped or cut off (#3422). */
+    readonly labelOverflows: boolean;
     readonly outlineStyle: string;
     readonly outlineWidth: number;
     /** The phrase under the value (`HudReading.detail`), or `undefined` with none. */
@@ -162,6 +210,22 @@ export interface LapRaceStageMeasurement {
     | undefined;
   /** *Show laps*, where the standings carry it (#2080). */
   readonly swap: Box | undefined;
+  /** #3305: the group ride's cue line, where the stage draws one. */
+  readonly cue: CueLineMeasurement | undefined;
+}
+
+/** The cue line as it is drawn: where, how large, on how many lines, and whether anything clips it. */
+export interface CueLineMeasurement {
+  readonly text: string;
+  readonly box: Box;
+  readonly fontSize: number;
+  /** A notice's own size, px: what the line is 1.5 times. */
+  readonly noticeSize: number;
+  readonly lines: number;
+  /** The line or its cell, where its content runs past its box. */
+  readonly overflows: readonly string[];
+  /** Whether the line is what a press on each of its corners lands on. */
+  readonly onTop: boolean;
 }
 
 /** One stage's standings and actions panel in the first frame drawn. */
@@ -474,8 +538,200 @@ function Corner(): JSX.Element {
   );
 }
 
+/** The longest sentence a cue has: what the cue line must hold. */
+export const LONGEST_CUE = [...CUE_KINDS]
+  .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
+  .sort((a, b) => b.length - a.length)[0] as string;
+
+const GROUP = SEARCH.get('group') === 'ride';
+/** #3371: `?group=controls`. @see the file header */
+const GROUP_CONTROLS = SEARCH.get('group') === 'controls';
+/** #3422: `?group=quiet`. @see the file header */
+const GROUP_QUIET = SEARCH.get('group') === 'quiet';
+
+/** A group of eight at 42 km/h on a ride chosen at 38: the widest the chooser starts. */
+const GROUP_ON_A_WHEEL: GroupRideHud = {
+  place: 8,
+  of: 8,
+  gapMetres: 12.4,
+  pullLeftSeconds: undefined,
+  groupSpeed: 42 / 3.6,
+  targetSpeed: 38 / 3.6,
+  live: true,
+};
+
+const GROUP_STAGES: readonly { readonly stage: string; readonly group: GroupRideHud }[] = [
+  { stage: 'group-wheel', group: GROUP_ON_A_WHEEL },
+  {
+    stage: 'group-front',
+    group: { ...GROUP_ON_A_WHEEL, place: 1, gapMetres: undefined, pullLeftSeconds: 30 },
+  },
+  { stage: 'group-lost', group: { ...GROUP_ON_A_WHEEL, live: false } },
+  // #3420: a drop ride's countdown, and the gap to the group once dropped.
+  { stage: 'group-warned', group: { ...GROUP_ON_A_WHEEL, warningLeftSeconds: 10 } },
+  {
+    stage: 'group-off-back',
+    group: { ...GROUP_ON_A_WHEEL, warningLeftSeconds: 10, offBackMetres: 1_234 },
+  },
+  { stage: 'group-dropped', group: { ...GROUP_ON_A_WHEEL, droppedMetres: 1_234 } },
+  { stage: 'group-waiting', group: { ...GROUP_ON_A_WHEEL, waiting: true } },
+];
+
+/** `?group=ride`: a group ride's strip and cue line on the widest ride's stage. @see the file header */
+function Group(): JSX.Element {
+  return (
+    <div>
+      {GROUP_STAGES.map(({ stage, group }) => (
+        <section
+          key={stage}
+          className="oyl-game oyl-game--riding"
+          style={STAGE_IN_FLOW}
+          data-oyl-lap-race-stage={stage}
+        >
+          <HudPanel
+            profile={PROFILE}
+            shownPower={SHOWN_POWER}
+            state={STATE}
+            cadence={{ value: 92, live: true }}
+            heartRate={{ value: 168, live: true }}
+            movingSeconds={MOVING_SECONDS}
+            elapsedSeconds={MOVING_SECONDS}
+            // A group ride has no pacer; the ghost's gap is still chased.
+            chases={CHASES.filter((chase) => chase.to === 'ghost')}
+            paused={false}
+            onPause={() => undefined}
+            onEnd={() => undefined}
+            announcement=""
+            trainer={{ gradePercent: -12.5, writes: 1_234 }}
+            layout={CORNER_LAYOUT}
+            groupRide={group}
+            notices={[groupCueNotice(LONGEST_CUE)]}
+          />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** #3371, `?group=controls`: the pull-off button on the front and off it. @see the file header */
+function GroupControls(): JSX.Element {
+  const stages = [
+    { stage: 'pull-off-on-front', onFront: true, group: GROUP_STAGES[1]?.group },
+    { stage: 'pull-off-off-front', onFront: false, group: GROUP_STAGES[0]?.group },
+  ];
+  return (
+    <div>
+      {stages.map(({ stage, onFront, group }) => (
+        <section
+          key={stage}
+          className="oyl-game oyl-game--riding"
+          style={STAGE_IN_FLOW}
+          data-oyl-lap-race-stage={stage}
+        >
+          <HudPanel
+            profile={PROFILE}
+            shownPower={SHOWN_POWER}
+            state={STATE}
+            cadence={{ value: 92, live: true }}
+            heartRate={{ value: 168, live: true }}
+            movingSeconds={MOVING_SECONDS}
+            elapsedSeconds={MOVING_SECONDS}
+            chases={CHASES.filter((chase) => chase.to === 'ghost')}
+            paused={false}
+            onPause={() => undefined}
+            onEnd={() => undefined}
+            announcement=""
+            trainer={{ gradePercent: -12.5, writes: 1_234 }}
+            layout={CORNER_LAYOUT}
+            {...(group === undefined ? {} : { groupRide: group })}
+            groupRideInput={{
+              onFront,
+              sittingIn: false,
+              pullOff: () => undefined,
+              sitIn: () => undefined,
+            }}
+          />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** The longest of `words`. */
+const longest = (words: readonly string[]): string =>
+  [...words].sort((a, b) => b.length - a.length)[0] ?? '';
+
+/** The role whose Quiet word is the longest, and the Quiet cue whose word is. */
+const LONGEST_ROLE = RIDER_ROLES.find(
+  (role) => GROUP_RIDE_ROLE_TEXT[role] === longest(Object.values(GROUP_RIDE_ROLE_TEXT)),
+) as RiderRole;
+const LONGEST_QUIET_CUE = CUE_LEVEL_KINDS.quiet.find(
+  (kind) =>
+    GROUP_RIDE_QUIET_CUE_TEXT[kind] ===
+    longest(CUE_LEVEL_KINDS.quiet.map((each) => GROUP_RIDE_QUIET_CUE_TEXT[each] ?? '')),
+) as CueKind;
+
+/** #3422, `?group=quiet`: the role strip in Quiet, its longest words. @see the file header */
+const GROUP_QUIET_STAGES: readonly {
+  readonly stage: string;
+  readonly group: GroupRideHud;
+}[] = [
+  {
+    stage: 'quiet-wheel',
+    group: { ...GROUP_ON_A_WHEEL, quiet: { role: LONGEST_ROLE, cue: undefined } },
+  },
+  {
+    stage: 'quiet-front',
+    group: {
+      ...GROUP_ON_A_WHEEL,
+      place: 1,
+      gapMetres: undefined,
+      pullLeftSeconds: 30,
+      quiet: { role: 'on-front', cue: LONGEST_QUIET_CUE },
+    },
+  },
+];
+
+function GroupQuiet(): JSX.Element {
+  return (
+    <div>
+      {GROUP_QUIET_STAGES.map(({ stage, group }) => (
+        <section
+          key={stage}
+          className="oyl-game oyl-game--riding"
+          style={STAGE_IN_FLOW}
+          data-oyl-lap-race-stage={stage}
+        >
+          <HudPanel
+            profile={PROFILE}
+            shownPower={SHOWN_POWER}
+            state={STATE}
+            cadence={{ value: 92, live: true }}
+            heartRate={{ value: 168, live: true }}
+            movingSeconds={MOVING_SECONDS}
+            elapsedSeconds={MOVING_SECONDS}
+            chases={CHASES.filter((chase) => chase.to === 'ghost')}
+            paused={false}
+            onPause={() => undefined}
+            onEnd={() => undefined}
+            announcement=""
+            trainer={{ gradePercent: -12.5, writes: 1_234 }}
+            layout={CORNER_LAYOUT}
+            groupRide={group}
+            // Quiet draws no cue line.
+            notices={[]}
+          />
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function Harness(): JSX.Element {
   if (CORNER) return <Corner />;
+  if (GROUP) return <Group />;
+  if (GROUP_CONTROLS) return <GroupControls />;
+  if (GROUP_QUIET) return <GroupQuiet />;
   return (
     <div>
       {STAGES.map(({ stage, race, speed }) => (
@@ -545,11 +801,13 @@ function measure(): readonly LapRaceStageMeasurement[] {
       fields: [...stage.querySelectorAll('.oyl-hud__field')].map((field) => {
         const value = field.querySelector('.oyl-hud__value');
         const detail = field.querySelector('.oyl-hud__detail');
+        const named = field.querySelector('.oyl-hud__label');
         const style = window.getComputedStyle(field);
         return {
-          label: textOf(field.querySelector('.oyl-hud__label') ?? field),
+          label: textOf(named ?? field),
           box: boxIn(field, origin),
           valueOverflows: value === null ? true : value.scrollWidth > value.clientWidth,
+          labelOverflows: named === null ? false : named.scrollWidth > named.clientWidth,
           outlineStyle: style.outlineStyle,
           outlineWidth: Number.parseFloat(style.outlineWidth) || 0,
           detail: detail === null ? undefined : textOf(detail),
@@ -594,8 +852,50 @@ function measure(): readonly LapRaceStageMeasurement[] {
               more: list.getAttribute('data-oyl-more'),
             },
       swap: swap === null ? undefined : boxIn(swap, origin),
+      cue: cueLine(stage),
     };
   });
+}
+
+/** #3305: the stage's cue line, measured as `ride-notices.browser.spec.ts` measures the pacer's. */
+function cueLine(stage: Element): CueLineMeasurement | undefined {
+  const notice = stage.querySelector<HTMLElement>(`.oyl-hud__notices .${GROUP_RIDE_CUE_CLASS}`);
+  if (notice === null) return undefined;
+  // `topmost` scrolls the line into view, so it is asked first and the stage's
+  // origin is read after it.
+  const onTop = topmost(notice);
+  const origin = stage.getBoundingClientRect();
+  const style = getComputedStyle(notice);
+  const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const token = getComputedStyle(document.documentElement).getPropertyValue('--oyl-font-size-sm');
+  // Its lines: the sentence's text, a line box at a time.
+  const sentence = notice.querySelector<HTMLElement>(':scope > span:not(.oyl-status__glyph)');
+  const range = document.createRange();
+  if (sentence !== null) range.selectNodeContents(sentence);
+  const lineHeight = parseFloat(style.lineHeight);
+  const tops: number[] = [];
+  for (const rect of range.getClientRects()) {
+    if (rect.width < 1) continue;
+    if (!tops.some((top) => Math.abs(top - rect.top) < lineHeight / 2)) tops.push(rect.top);
+  }
+  const overflows: string[] = [];
+  for (const each of [notice, notice.closest<HTMLElement>('.oyl-hud__notices')]) {
+    if (each === null) continue;
+    if (each.scrollHeight > each.clientHeight + 1 || each.scrollWidth > each.clientWidth + 1) {
+      overflows.push(
+        `${each.className.split(' ')[0] ?? ''} ${String(each.scrollWidth)}×${String(each.scrollHeight)} in ${String(each.clientWidth)}×${String(each.clientHeight)}`,
+      );
+    }
+  }
+  return {
+    text: textOf(notice),
+    box: boxIn(notice, origin),
+    fontSize: parseFloat(style.fontSize),
+    noticeSize: parseFloat(token) * (token.trim().endsWith('rem') ? root : 1),
+    lines: tops.length,
+    overflows,
+    onTop,
+  };
 }
 
 function firstFrame(): readonly FirstFrame[] {
@@ -672,7 +972,8 @@ async function run(): Promise<void> {
   // frame is the layout a rider meets when a race opens, not one drawn in a
   // fallback face (on the CI runner's, the large text then had no room for a
   // line until the fonts arrived). The other stages keep the page as it was.
-  if (CORNER) await Promise.all([...document.fonts].map((face) => face.load()));
+  if (CORNER || GROUP || GROUP_CONTROLS || GROUP_QUIET)
+    await Promise.all([...document.fonts].map((face) => face.load()));
   // #2600: the ride controls drawn and every panel open, as this page
   // measures them; `ride-chrome.browser.spec.ts` measures them hidden — and
   // #2837's `&controls=hide`, the corner's standings as they hide.

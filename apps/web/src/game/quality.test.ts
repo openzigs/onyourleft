@@ -19,29 +19,37 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  ALL_SCENERY,
   ARRIVING_REALISTIC_QUALITY,
   DISPLAY_RATE,
   FRAME_MS_REDUCE_ABOVE,
+  HIGH_DEVICE_PIXEL_RATIO,
+  HIGH_DPR_WEBKIT_RENDER_SCALE,
   INITIAL_QUALITY,
   INITIAL_REALISTIC_QUALITY,
   QUALITY_LADDER,
+  REALISTIC_FLOOR,
   REALISTIC_LADDER,
   REALISTIC_ARRIVAL_LIMIT_MS,
   REALISTIC_SETTLING_SAMPLES,
+  RENDER_SCALE_STORAGE_KEY,
   RIDER_SHADOW_MAP_RUNG,
   RIDER_SHADOW_MAP_STORAGE_KEY,
   SHADOW_MAP_OFF,
   SUSTAINED_SAMPLES,
   TARGET_FRAMES_PER_SECOND,
+  capRenderScale,
   frameTimeHot,
   keepsShadowMap,
   nextQuality,
   nextWorldQuality,
   qualitySettings,
+  readRenderScaleCap,
   readShadowMapChoice,
   realisticArrivalLapsed,
   realisticWorldArrived,
   rungFor,
+  startingRenderScaleCap,
   worldRung,
   type QualityLevel,
   type QualitySample,
@@ -65,6 +73,10 @@ function sustain(state: QualityState, sample: QualitySample, count: number): Qua
 }
 
 const HOT: QualitySample = { frameMs: FRAME_MS_REDUCE_ABOVE + 5 };
+/** The realistic floor's level: how many sustained runs from the top reach it — #3282. */
+const LAST_REALISTIC = REALISTIC_LADDER.length - 1;
+/** How many sustained runs of hot frames take a ride from the realistic top out of realism. */
+const LEAVES_REALISM = REALISTIC_LADDER.length;
 const COOL: QualitySample = { frameMs: 20 };
 // Between the restore and reduce thresholds: argues for nothing.
 const STEADY: QualitySample = { frameMs: 33 };
@@ -608,9 +620,10 @@ describe('the realistic world is a ladder above the stylised one — ADR 0026 D-
     });
   });
 
-  it('samples its photographs one mip coarser on its second rung only, and no stylised rung is biased — #619', () => {
-    // Lever 2: a hot tablet sheds texture bandwidth before it sheds the world.
-    expect(REALISTIC_LADDER.map((rung) => rung.textureLodBias)).toEqual([0, 1]);
+  it('samples its photographs one mip coarser on its floor rung only, and no stylised rung is biased — #619', () => {
+    // Lever 2: a hot tablet sheds texture bandwidth before it sheds the world —
+    // on the floor since #3282, its second rung before.
+    expect(REALISTIC_LADDER.map((rung) => rung.textureLodBias)).toEqual([0, 0, 0, 0, 1]);
     // No stylised rung carries a bias, so none can move a stylised pixel
     // through it — the browser gate also renders one with the bias forced on.
     for (const rung of [...QUALITY_LADDER, RIDER_SHADOW_MAP_RUNG]) {
@@ -638,13 +651,14 @@ describe('the realistic world is a ladder above the stylised one — ADR 0026 D-
     for (const rung of REALISTIC_LADDER) {
       expect(rung.frameCap, rung.label).toBe(QUALITY_LADDER[0]?.frameCap);
     }
-    // Cheaper than the realistic target by the stylised ladder's first step.
-    expect(REALISTIC_LADDER[1]?.renderScale).toBeLessThan(REALISTIC_LADDER[0]?.renderScale ?? 0);
-    expect(REALISTIC_LADDER[1]?.scatterItems).toBeLessThan(REALISTIC_LADDER[0]?.scatterItems ?? 0);
+    // The floor is cheaper than the realistic target by the stylised ladder's first step.
+    expect(REALISTIC_FLOOR.renderScale).toBeLessThan(REALISTIC_LADDER[0]?.renderScale ?? 0);
+    expect(REALISTIC_FLOOR.scatterItems).toBeLessThan(REALISTIC_LADDER[0]?.scatterItems ?? 0);
   });
 
   it('steps from its floor to the TOP of the stylised ladder — every kind at once', () => {
-    const floor = sustainWorld(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES);
+    const floor = sustainWorld(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES * LAST_REALISTIC);
+    expect(worldRung(floor)).toBe(REALISTIC_FLOOR);
     const left = sustainWorld(floor, HOT, SUSTAINED_SAMPLES);
     expect(left).toEqual({ realistic: false, quality: INITIAL_QUALITY });
     expect(worldRung(left)).toBe(QUALITY_LADDER[0]);
@@ -652,7 +666,7 @@ describe('the realistic world is a ladder above the stylised one — ADR 0026 D-
   });
 
   it('never re-enters realism once it has left it, however cool the device gets — the latch', () => {
-    const left = sustainWorld(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES * 2);
+    const left = sustainWorld(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES * LEAVES_REALISM);
     expect(left.realistic).toBe(false);
     const cooled = sustainWorld(left, COOL, SUSTAINED_SAMPLES * 10);
     expect(cooled.realistic).toBe(false);
@@ -713,7 +727,12 @@ describe('a Delivery round holds the realistic world — #2513', () => {
   });
 
   it('leaves for the stylised top on the same frames without the hold — the control', () => {
-    const left = sustainHeld(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES * 2, false);
+    const left = sustainHeld(
+      INITIAL_REALISTIC_QUALITY,
+      HOT,
+      SUSTAINED_SAMPLES * LEAVES_REALISM,
+      false,
+    );
     expect(left).toEqual({ realistic: false, quality: INITIAL_QUALITY });
   });
 
@@ -760,7 +779,7 @@ describe('the realistic ladder waits for its world — #2289', () => {
       HOT,
       REALISTIC_SETTLING_SAMPLES,
     );
-    const left = sustainWorld(settled, HOT, SUSTAINED_SAMPLES * 2);
+    const left = sustainWorld(settled, HOT, SUSTAINED_SAMPLES * LEAVES_REALISM);
     expect(left).toEqual({ realistic: false, quality: INITIAL_QUALITY });
     expect(REALISTIC_SETTLING_SAMPLES).toBe(SUSTAINED_SAMPLES);
     expect(FRAME_MS_REDUCE_ABOVE).toBe(45);
@@ -826,7 +845,7 @@ describe('the realistic ladder waits for its world — #2289', () => {
     const once = sustainWorld(settled, slow, SUSTAINED_SAMPLES);
     expect(once.realistic).toBe(true);
     expect(once.quality.level).toBe(1);
-    expect(sustainWorld(once, slow, SUSTAINED_SAMPLES)).toEqual({
+    expect(sustainWorld(once, slow, SUSTAINED_SAMPLES * LAST_REALISTIC)).toEqual({
       realistic: false,
       quality: INITIAL_QUALITY,
     });
@@ -893,19 +912,38 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
     }
   });
 
-  it('keeps D-3: the realistic rungs are stylised 0 and 1 with the world swapped, and realism goes two steps before any frame rate', () => {
-    REALISTIC_LADDER.forEach((rung, level) => {
-      // The structures apart — #506 — the texture bias — #619 — and the
-      // people — #1541 — each asserted on its own.
-      expect(
-        { ...rung, world: 'stylised', label: '', structureItems: 0, textureLodBias: 0, people: 0 },
-        rung.label,
-      ).toEqual({
-        ...QUALITY_LADDER[level],
-        label: '',
-        structureItems: 0,
-        textureLodBias: 0,
-      });
+  it('keeps D-3: the realistic ladder runs from stylised 0 to stylised 1 with the world swapped, and realism goes two steps before any frame rate', () => {
+    // #3282: the top and the floor are the stylised rungs 0 and 1 with the
+    // world swapped. The structures apart — #506 — the texture bias — #619 —
+    // the people — #1541 — and what rungs 1 to 3 shed — #3282 — each asserted
+    // on its own (`quality-rungs.test.ts`).
+    const asStylised = (rung: QualitySettings): QualitySettings => ({
+      ...rung,
+      world: 'stylised',
+      label: '',
+      structureItems: 0,
+      textureLodBias: 0,
+      people: 0,
+      scenery: ALL_SCENERY,
+      nearestTrees: 'full',
+      mappedBuildingReach: 0,
+    });
+    const stylisedAs = (rung: QualitySettings | undefined): QualitySettings => ({
+      ...(rung as QualitySettings),
+      label: '',
+      structureItems: 0,
+      textureLodBias: 0,
+      people: 0,
+      mappedBuildingReach: 0,
+    });
+    expect(asStylised(REALISTIC_LADDER[0] as QualitySettings)).toEqual(
+      stylisedAs(QUALITY_LADDER[0]),
+    );
+    expect(asStylised(REALISTIC_FLOOR)).toEqual({
+      ...stylisedAs(QUALITY_LADDER[1]),
+      // #3282: capture and presence go at rung 1, which the floor carries down.
+      capture: false,
+      presence: false,
     });
     let state: WorldQualityState = INITIAL_REALISTIC_QUALITY;
     const walk = [worldRung(state)];
@@ -917,6 +955,9 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
       if (rung !== walk[walk.length - 1]) walk.push(rung);
     }
     expect(walk.map((rung) => `${rung.world}:${String(rung.frameCap)}`)).toEqual([
+      'realistic:Infinity',
+      'realistic:Infinity',
+      'realistic:Infinity',
       'realistic:Infinity',
       'realistic:Infinity',
       'stylised:Infinity',
@@ -1014,7 +1055,123 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
     expect(QUALITY_LADDER.slice(firstWithout).every((rung) => !rung.presence)).toBe(true);
     expect(QUALITY_LADDER[0]?.presence).toBe(true);
     expect(RIDER_SHADOW_MAP_RUNG.presence).toBe(true);
-    // The realistic ladder inherits it from the two stylised rungs it is built on.
-    expect(REALISTIC_LADDER.map((rung) => rung.presence)).toStrictEqual([true, false]);
+    // The realistic ladder withdraws it on its first step down, with the first
+    // belt it sheds (#3282), and never gives it back inside realism.
+    expect(REALISTIC_LADDER.map((rung) => rung.presence)).toStrictEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+});
+
+describe('a render-scale ceiling a device stores for a measurement — #3358', () => {
+  const storing = (value: string | null) => ({ getItem: () => value });
+
+  it('reads a number in (0, 1] off this device, and anything else is no ceiling', () => {
+    expect(RENDER_SCALE_STORAGE_KEY).toBe('oyl.game.renderScale');
+    expect(readRenderScaleCap(storing('0.83'))).toBe(0.83);
+    expect(readRenderScaleCap(storing('0.67'))).toBe(0.67);
+    expect(readRenderScaleCap(storing(' 0.5 '))).toBe(0.5);
+    expect(readRenderScaleCap(storing('1'))).toBe(1);
+    // A stray value must neither blur the world nor ask it for more pixels.
+    for (const stray of [null, '', '  ', 'off', '0', '-0.5', '1.5', 'NaN', 'Infinity']) {
+      expect(readRenderScaleCap(storing(stray))).toBeUndefined();
+    }
+    expect(readRenderScaleCap(undefined)).toBeUndefined();
+    expect(
+      readRenderScaleCap({
+        getItem: () => {
+          throw new Error('blocked');
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('holds a rung to the ceiling, and leaves a rung at or under it as the ladder says', () => {
+    const full = qualitySettings(0);
+    const capped = capRenderScale(full, 0.67);
+    expect(capped.renderScale).toBe(0.67);
+    // Only the render scale: every other figure on the rung is the ladder's.
+    expect({ ...capped, renderScale: full.renderScale }).toEqual(full);
+    // A ceiling, not a multiplier: level 1 (0.83) under a 0.83 ceiling is 0.83,
+    // and the floor rung (0.5) under a 0.67 ceiling is still 0.5.
+    expect(capRenderScale(qualitySettings(1), 0.83)).toBe(qualitySettings(1));
+    expect(capRenderScale(qualitySettings(1), 0.67).renderScale).toBe(0.67);
+    expect(capRenderScale(qualitySettings(4), 0.67)).toBe(qualitySettings(4));
+    // No ceiling is the rung itself, the same object.
+    expect(capRenderScale(full, undefined)).toBe(full);
+    expect(capRenderScale(REALISTIC_LADDER[0] as QualitySettings, 0.83).renderScale).toBe(0.83);
+  });
+});
+
+describe('an iPhone or iPad starts at render scale 0.67 — the owner’s ruling, #3401', () => {
+  const storing = (value: string | null) => ({ getItem: () => value });
+  const nothing = storing(null);
+  const ipad = { shell: 'ios', devicePixelRatio: 2 } as const;
+
+  it('is 0.67 from a pixel ratio of 2, in the iOS app and nowhere else', () => {
+    expect(HIGH_DPR_WEBKIT_RENDER_SCALE).toBe(0.67);
+    expect(HIGH_DEVICE_PIXEL_RATIO).toBe(2);
+    expect(startingRenderScaleCap(nothing, ipad)).toBe(0.67);
+    expect(startingRenderScaleCap(nothing, { shell: 'ios', devicePixelRatio: 3 })).toBe(0.67);
+    expect(startingRenderScaleCap(undefined, ipad)).toBe(0.67);
+    // Not high-DPR: drawn as the ladder says.
+    expect(
+      startingRenderScaleCap(nothing, { shell: 'ios', devicePixelRatio: 1.5 }),
+    ).toBeUndefined();
+    // The Android tablet holds 59 fps at 1 (#3358): no ceiling, at any ratio.
+    expect(
+      startingRenderScaleCap(nothing, { shell: 'android', devicePixelRatio: 2 }),
+    ).toBeUndefined();
+    expect(
+      startingRenderScaleCap(nothing, { shell: 'android', devicePixelRatio: 3 }),
+    ).toBeUndefined();
+    // A browser, a Mac's Safari included, is not what was measured.
+    expect(
+      startingRenderScaleCap(nothing, { shell: undefined, devicePixelRatio: 2 }),
+    ).toBeUndefined();
+  });
+
+  it('gives way to a ceiling this device stored, "1" included, and not to a stray value', () => {
+    expect(startingRenderScaleCap(storing('0.83'), ipad)).toBe(0.83);
+    // The owner’s comparison ride: the ladder’s own rungs on the iPad again.
+    expect(startingRenderScaleCap(storing('1'), ipad)).toBe(1);
+    expect(capRenderScale(qualitySettings(0), startingRenderScaleCap(storing('1'), ipad))).toBe(
+      qualitySettings(0),
+    );
+    for (const stray of ['', 'off', '0', '1.5']) {
+      expect(startingRenderScaleCap(storing(stray), ipad)).toBe(0.67);
+    }
+    // The #3358 measuring key still works on every other device.
+    expect(startingRenderScaleCap(storing('0.83'), { shell: 'android', devicePixelRatio: 2 })).toBe(
+      0.83,
+    );
+  });
+
+  it('is a ceiling the ladder walks under, not a rung it climbs out of', () => {
+    const cap = startingRenderScaleCap(nothing, ipad);
+    // Level 0 keeps everything but its pixels …
+    const top = capRenderScale(qualitySettings(0), cap);
+    expect(top.renderScale).toBe(0.67);
+    expect({ ...top, renderScale: 1 }).toEqual(qualitySettings(0));
+    // … the steps down shed what they shed, under it …
+    expect(QUALITY_LADDER.map((rung) => capRenderScale(rung, cap).renderScale)).toEqual([
+      0.67, 0.67, 0.67, 0.67, 0.5,
+    ]);
+    expect(capRenderScale(REALISTIC_LADDER[0] as QualitySettings, cap).renderScale).toBe(0.67);
+    // … and a cool 17 ms frame climbing the ladder back to level 0 is still 0.67.
+    let state = nextQuality(INITIAL_QUALITY, { frameMs: FRAME_MS_REDUCE_ABOVE + 10 });
+    for (let sample = 0; sample < SUSTAINED_SAMPLES; sample += 1) {
+      state = nextQuality(state, { frameMs: FRAME_MS_REDUCE_ABOVE + 10 });
+    }
+    expect(state.level).toBe(1);
+    for (let sample = 0; sample < SUSTAINED_SAMPLES; sample += 1) {
+      state = nextQuality(state, { frameMs: 17 });
+    }
+    expect(state.level).toBe(0);
+    expect(capRenderScale(qualitySettings(state.level), cap).renderScale).toBe(0.67);
   });
 });

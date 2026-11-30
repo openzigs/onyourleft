@@ -1412,6 +1412,25 @@ printf '<?xml version="1.0" encoding="utf-8"?>\n<!-- SPDX-License-Identifier: AG
   > "${fixture_root}/apps/mobile/res/probe.xml"
 assert_clean "an .xml header on line 2, after the XML declaration, is accepted"
 
+# --- LIC001/LIC002 reach Swift (#1756) ---------------------------------------
+#
+# The first `apps/mobile/ios/` tree. Until #1756 a `.swift` file was in no
+# scanned extension, so a Swift file this repository wrote passed with no
+# header at all. One case per direction, and the comment form Swift uses.
+new_fixture
+write_good_app mobile
+mkdir -p "${fixture_root}/apps/mobile/ios/App/App"
+printf 'import UIKit\n' > "${fixture_root}/apps/mobile/ios/App/App/Probe.swift"
+assert_violation "a .swift file without a header is rejected" LIC002 \
+  "apps/mobile/ios/App/App/Probe.swift: no SPDX-License-Identifier"
+
+new_fixture
+write_good_app mobile
+mkdir -p "${fixture_root}/apps/mobile/ios/App/App"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nimport UIKit\n' \
+  > "${fixture_root}/apps/mobile/ios/App/App/Probe.swift"
+assert_clean "a .swift file carrying the AGPL header passes"
+
 # --- LIC001/LIC002 reach Python (#430, ADR 0026 D-5) -------------------------
 #
 # The asset pipeline's Blender scripts are the first Python in the tree, and
@@ -1573,6 +1592,37 @@ printf '<?xml version="1.0"?>\n<widget />\n' \
   > "${fixture_root}/apps/mobile/android/app/src/main/res/xml/config.xml"
 assert_clean "the generated res/xml/config.xml is not scanned"
 
+# #1756: the iOS counterparts, which `cap sync ios` writes and Capacitor's
+# `apps/mobile/ios/.gitignore` keeps out of the repository.
+new_fixture
+write_good_app mobile
+mkdir -p "${fixture_root}/apps/mobile/ios/App/App/public/assets"
+printf 'console.log(1);\n' \
+  > "${fixture_root}/apps/mobile/ios/App/App/public/assets/index-abc123.js"
+assert_clean "the copied web build under ios/App/App/public is not scanned"
+
+new_fixture
+write_good_app mobile
+mkdir -p "${fixture_root}/apps/mobile/ios/App/App"
+printf '<?xml version="1.0"?>\n<widget />\n' \
+  > "${fixture_root}/apps/mobile/ios/App/App/config.xml"
+assert_clean "the generated ios/App/App/config.xml is not scanned"
+
+new_fixture
+write_good_app mobile
+mkdir -p "${fixture_root}/apps/mobile/ios/capacitor-cordova-ios-plugins/sources"
+printf 'import UIKit\n' \
+  > "${fixture_root}/apps/mobile/ios/capacitor-cordova-ios-plugins/sources/Probe.swift"
+assert_clean "the generated Cordova plugin tree for iOS is not scanned"
+
+new_fixture
+write_good_app mobile
+mkdir -p "${fixture_root}/apps/mobile/ios/App/Other"
+printf '<?xml version="1.0"?>\n<widget />\n' \
+  > "${fixture_root}/apps/mobile/ios/App/Other/config.xml"
+assert_violation "a config.xml one directory across from the pruned one is scanned" LIC002 \
+  "apps/mobile/ios/App/Other/config.xml: no SPDX-License-Identifier"
+
 # --- REL001: signing key material must never be committed (#95) --------------
 #
 # The one rule here whose violation cannot be undone by fixing it: a pushed
@@ -1598,6 +1648,32 @@ new_fixture
 mkdir -p "${fixture_root}/apps/mobile"
 printf 'binary\n' > "${fixture_root}/apps/mobile/service-account.p12"
 assert_violation "a committed .p12 is rejected" REL001 "service-account.p12"
+
+# iOS signing material (#1761). A provisioning profile and the distribution
+# certificate are both binary DER with no banner, so only the name half can see
+# them; #1778 keeps both in repository secrets.
+new_fixture
+mkdir -p "${fixture_root}/apps/mobile/ios/App"
+printf 'binary\n' > "${fixture_root}/apps/mobile/ios/App/OnYourLeft_AppStore.mobileprovision"
+assert_violation "a committed .mobileprovision is rejected" REL001 \
+  "apps/mobile/ios/App/OnYourLeft_AppStore.mobileprovision"
+
+new_fixture
+mkdir -p "${fixture_root}/apps/mobile/ios"
+printf 'binary\n' > "${fixture_root}/apps/mobile/ios/distribution.cer"
+assert_violation "a committed .cer is rejected" REL001 "apps/mobile/ios/distribution.cer"
+
+# An App Store Connect key is a `.p8`, which the name half deliberately does not
+# list: it is a PKCS#8 PEM, and its banner names no algorithm, so it is the
+# content half's `[A-Z ]*` matching nothing that catches it. The banner is
+# assembled at run time from two pieces, so this file gains no PRIVATE KEY block
+# of its own for the content half's self-exemption to have to cover.
+new_fixture
+mkdir -p "${fixture_root}/apps/mobile/ios"
+printf -- '-----BEGIN %s-----\nAAAA\n-----END %s-----\n' 'PRIVATE KEY' 'PRIVATE KEY' \
+  > "${fixture_root}/apps/mobile/ios/AuthKey_TESTKEY000.p8"
+assert_violation "a committed App Store Connect .p8 key is caught by its content" REL001 \
+  "apps/mobile/ios/AuthKey_TESTKEY000.p8: contains a PRIVATE KEY block"
 
 # The case a name rule cannot catch: a private key pasted into a file whose name
 # says nothing. This is why REL001 has a content half as well as a name half.
@@ -1657,6 +1733,34 @@ printf 'binary\n' > "${fixture_root}/coverage/tmp/release.jks"
 printf -- '-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n' \
   > "${fixture_root}/coverage/tmp/report.json"
 assert_clean "key material inside generated coverage output is pruned"
+
+# --- .gitignore keeps the same names out of `git add` (#1761) ----------------
+#
+# REL001 reports a key that is already in the tree; the ignore rule is what stops
+# `git add -A` staging one in the first place. It is read back through git
+# itself, against this repository's real `.gitignore`, because git is the
+# consumer: a pattern that looks right and that git reads differently is the
+# defect. `--no-index` so a path is judged by the ignore rules alone. The names
+# are REL001's name half, one per alternative.
+repo_root="$(cd "${SCRIPT_DIR}/.." && pwd)"
+for ignored in \
+  apps/mobile/android/app/release.jks \
+  apps/mobile/android/upload.keystore \
+  apps/mobile/android/service-account.p12 \
+  apps/mobile/android/signing.pfx \
+  apps/mobile/android/signing.key \
+  apps/mobile/android/keystore.properties \
+  apps/mobile/android/release-key.jks.base64 \
+  apps/mobile/ios/App/OnYourLeft_AppStore.mobileprovision \
+  apps/mobile/ios/distribution.cer; do
+  if git -C "${repo_root}" check-ignore -q --no-index -- "${ignored}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' ".gitignore ignores ${ignored}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n     git check-ignore does not ignore it\n' ".gitignore ignores ${ignored}"
+  fi
+done
 
 # --- REL002: the Android build targets a current API level (#95) -------------
 #

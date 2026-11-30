@@ -101,6 +101,7 @@ import { drawMark, encodePng } from '../icons/generate-icons';
 import { committedWordmark, encodeRgbaPng, rgbaDigest } from '../brand/game-wordmark';
 
 import { drawBicycleMap, pixelDigest } from './draw-bicycle-maps';
+import { drawSignAtlas, signAtlasDigest } from './draw-sign-atlas';
 import { encodeKtx2, pinnedImageEncoder, requirePinnedKtx, withKtx2Images } from './encode-ktx2';
 import { loadEzTree, stageGeneratedLevel, type EzTreeModule } from './ez-tree';
 import { LOCK, RAW } from './fetch-assets';
@@ -117,6 +118,8 @@ import {
 import {
   alsoWritten,
   assetRecord,
+  DOWNTOWN_KIT_SCRIPT,
+  FIELD_LIFE_SCRIPT,
   formatRecord,
   GENERATED_TREE_SCRIPT,
   generatedTreeMaps,
@@ -164,14 +167,16 @@ function blender(script: string, args: readonly string[]): string {
   return output;
 }
 
-/** The input a script reads: a Poly Haven glTF, MakeHuman's directory, a texture's (#475), or the car pack's (#2847). */
+/** The input a script reads: a Poly Haven glTF, MakeHuman's directory, a texture's (#475), the car pack's (#2847), the downtown kit's (#3334), or the farm animal pack's (#3286). */
 function inputFor(output: OutputSpec): string {
   if (output.from.startsWith('makehuman')) return join(RAW, output.from);
   if (
     output.recipe.how === 'blender' &&
     (output.recipe.script === TEXTURE_SCRIPT ||
       output.recipe.script === HOUSE_SCRIPT ||
-      output.recipe.script === VEHICLE_SCRIPT)
+      output.recipe.script === VEHICLE_SCRIPT ||
+      output.recipe.script === DOWNTOWN_KIT_SCRIPT ||
+      output.recipe.script === FIELD_LIFE_SCRIPT)
   ) {
     return join(RAW, output.from);
   }
@@ -242,6 +247,14 @@ function make(
     writeFileSync(picture, encodePng(drawn.size, drawn.pixels));
     encodeKtx2(recipe.ktx2, picture, join(into, output.file));
     return { pixels: pixelDigest(drawn) };
+  }
+  if (recipe.how === 'signs') {
+    // #3279: the road signs' atlas, the drawn maps' shape, in RGBA.
+    const atlas = drawSignAtlas();
+    const picture = join(stage, `${output.file}.png`);
+    writeFileSync(picture, encodeRgbaPng(atlas));
+    encodeKtx2(recipe.ktx2, picture, join(into, output.file));
+    return { pixels: signAtlasDigest(atlas) };
   }
   if (recipe.how === 'wordmark') {
     // #966: keyed from the committed artwork, written as a PNG into the
