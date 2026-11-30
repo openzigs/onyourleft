@@ -72,6 +72,11 @@ import { createRideController } from '../ride/controller';
 import { createSteeringController, STEERING_CONTROLLER_BUTTONS } from '../ride/steering-controller';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import type { GameEffectName } from './audio-port';
+import { recordingOutput, type RecordingOutput } from './audio-testing';
+import { writeMasterMuted } from './audio-mix';
+import { DEFAULT_CUES, writeCuePreference } from './cue-preference';
+import { GAME_EFFECT_LEVEL } from './game-effects';
 
 import { DELIVERY_ASSIST_STORAGE_KEY, type DeliveryAssist } from './delivery/assist-preference';
 import type { ControllerPort } from './delivery/controller-port';
@@ -611,6 +616,8 @@ async function rideTheTrace(options: {
   readonly controller?: ControllerPort | undefined;
   /** Filled with the distance each frame's input drew the rider at, by frame index (#3021). */
   readonly drawnAlong?: Map<number, number | undefined> | undefined;
+  /** The audio output the ride plays through (#3012); the app's own, silent in jsdom, unless given. */
+  readonly sounds?: RecordingOutput | undefined;
 }): Promise<void> {
   stubSeed(script.seed);
   mounted = await mount(
@@ -618,6 +625,7 @@ async function rideTheTrace(options: {
       port={port()}
       {...(options.trainer === undefined ? {} : { trainer: options.trainer })}
       {...(options.controller === undefined ? {} : { controller: options.controller })}
+      {...(options.sounds === undefined ? {} : { sounds: options.sounds })}
       renderer={() => Promise.resolve(capturingRenderer(options.drawn ?? []))}
       now={() => nowMs}
       delivery={options.delivery}
@@ -740,6 +748,106 @@ const without = (): Promise<RideResult> => (withoutRide ??= rideOnce(false));
  * every other such case 1 450 ms or less with `--coverage`. They carried a 16 s per-case limit; the
  * removal changes nothing they run. A filtered run of one case rides both.
  */
+
+describe('the round’s game sounds — #3012, on by default (the owner’s ruling of 2026-11-29)', () => {
+  /** The game sounds the ride asked the port for, in order. */
+  const effectsOf = (calls: RecordingOutput['calls']): readonly GameEffectName[] =>
+    calls.flatMap((call) =>
+      call.kind === 'playCue' && GAME_EFFECTS.includes(call.cue as GameEffectName)
+        ? [call.cue as GameEffectName]
+        : [],
+    );
+  const GAME_EFFECTS: readonly string[] = [
+    'delivery-throw',
+    'delivery-delivered',
+    'delivery-missed',
+    'delivery-crash',
+    'hazard-dog',
+    'hazard-car',
+    'hazard-rider',
+    'car-engine',
+  ];
+
+  it('plays a throw, a delivery, a miss and a crash by default, with Menu sounds and the ride’s cues off', async () => {
+    // Nothing stored: Settings' *Menu sounds* and the ride's own sounds are both off.
+    const sounds = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds });
+    const played = effectsOf(sounds.calls);
+    for (const name of [
+      'delivery-throw',
+      'delivery-delivered',
+      'delivery-missed',
+      'delivery-crash',
+    ] as const) {
+      expect(played, name).toContain(name);
+    }
+    // At one level, times the ride's Sound volume, which is at its default.
+    for (const call of sounds.calls) {
+      if (call.kind === 'playCue' && GAME_EFFECTS.includes(call.cue)) {
+        expect(call.gain).toBeCloseTo(GAME_EFFECT_LEVEL * DEFAULT_CUES.volume, 10);
+      }
+    }
+  });
+
+  it('is muted mid-ride by the ride’s Mute sounds, with the ride’s sounds on', async () => {
+    writeCuePreference(localStorage, { ...DEFAULT_CUES, enabled: true });
+    const sounds = recordingOutput();
+    let mutedAt: number | undefined;
+    let heardBefore = 0;
+    await rideTheTrace({
+      delivery: true,
+      sounds,
+      onFrame: async () => {
+        if (mutedAt !== undefined) return;
+        heardBefore = effectsOf(sounds.calls).length;
+        if (heardBefore === 0) return;
+        const mute = buttonStarting('Mute');
+        expect(mute?.getAttribute('aria-pressed')).toBe('false');
+        await clickThrough(mute);
+        mutedAt = sounds.calls.length;
+      },
+    });
+    expect(mutedAt).toBeDefined();
+    expect(heardBefore).toBeGreaterThan(0);
+    expect(buttonStarting('Mute')?.getAttribute('aria-pressed')).toBe('true');
+    expect(effectsOf(sounds.calls.slice(mutedAt))).toEqual([]);
+  });
+
+  it('plays none of them where Mute sounds was left pressed', async () => {
+    writeCuePreference(localStorage, { ...DEFAULT_CUES, muted: true });
+    const muted = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds: muted });
+    expect(effectsOf(muted.calls)).toEqual([]);
+    expect(muted.count('resume')).toBe(0);
+  });
+
+  it('plays none of them under the header’s Mute all sound', async () => {
+    writeMasterMuted(localStorage, true);
+    const muted = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds: muted });
+    expect(effectsOf(muted.calls)).toEqual([]);
+  });
+
+  it('wakes the audio for them at the press, and lets it go at End ride (#447’s reason)', async () => {
+    const sounds = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds, frames: 20 });
+    // The ride's own cues are off by default: the one resume is the game sounds'.
+    expect(sounds.count('resume')).toBe(1);
+    expect(sounds.calls[0]?.kind).toBe('resume');
+    expect(sounds.count('suspend')).toBe(0);
+    await clickThrough(buttonStarting('End ride'));
+    await clickThrough(endRideAnswer(document, 'End ride'));
+    expect(sounds.count('suspend')).toBe(1);
+  });
+
+  it('plays none of them, and wakes no audio for them, on a ride with no round', async () => {
+    const plain = recordingOutput();
+    await rideTheTrace({ delivery: false, sounds: plain, frames: 60 });
+    expect(effectsOf(plain.calls)).toEqual([]);
+    // And wakes no audio for them: the ride's own cues are off by default too.
+    expect(plain.count('resume')).toBe(0);
+  });
+});
 
 describe('a Delivery round inside a game ride — #1816', () => {
   it('runs the round the script predicts: every house settled, a delivery, a miss and a crash', async () => {
