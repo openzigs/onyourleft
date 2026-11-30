@@ -1677,26 +1677,47 @@ test.describe('#2578 — a level’s weather chips on a wide font, a phone and i
     }
   }
 
-  test('forced colours keep the row and its chips — evening-round, 1280×800', async ({ page }) => {
-    const viewport = LEVEL_WEATHER_VIEWPORTS[0];
-    if (viewport === undefined) throw new Error('no viewport');
-    await openEveningRound(page, viewport, undefined);
-    const plain = await readWeatherRow(page);
-    await page.emulateMedia({ forcedColors: 'active' });
-    const forced = await readWeatherRow(page);
-    await expect(page.getByLabel('Level’s own: rain at dusk')).toBeChecked();
-    logWeatherRow('plain', plain);
-    logWeatherRow('forced colours', forced);
-    expectOneRow(forced, viewport.width);
-    for (const [index, chip] of forced.chips.entries()) {
-      const before = plain.chips[index];
-      if (before === undefined) throw new Error('a chip went missing');
-      expect(Math.abs(chip.width - before.width), `${chip.text} is as wide`).toBeLessThanOrEqual(
-        SUBPIXEL_TOLERANCE,
-      );
-      expect(Math.abs(chip.height - before.height), `${chip.text} is as tall`).toBeLessThanOrEqual(
-        SUBPIXEL_TOLERANCE,
-      );
-    }
-  });
+  /*
+   * On CI's font the first chip is two lines (the wide-loadout narrowing), and
+   * forced colours change the row in two ways that are not the chip's width: the
+   * loadout's 1 px border makes the row 2 px narrower, and the chosen chip's
+   * doubled edge makes a two-line chip 4 px taller, which `align-items: stretch`
+   * gives to every chip. A one-line chip (the platform's font on a Mac) has
+   * neither, so it is held to the sub-pixel tolerance; a wrapped row is allowed
+   * exactly those two amounts and no more (the padding the forced rule keeps is
+   * 20 px a chip).
+   */
+  const FORCED_BORDER_PIXELS = 2;
+  const FORCED_DOUBLED_EDGE_PIXELS = 4;
+  for (const font of [undefined, WIDE_FONT]) {
+    test(`forced colours keep the row and its chips — evening-round, 1280×800, ${font === undefined ? 'the platform’s font' : 'a wide font'}`, async ({
+      page,
+    }) => {
+      const viewport = LEVEL_WEATHER_VIEWPORTS[0];
+      if (viewport === undefined) throw new Error('no viewport');
+      await openEveningRound(page, viewport, font);
+      const plain = await readWeatherRow(page);
+      await page.emulateMedia({ forcedColors: 'active' });
+      const forced = await readWeatherRow(page);
+      await expect(page.getByLabel('Level’s own: rain at dusk')).toBeChecked();
+      logWeatherRow('plain', plain);
+      logWeatherRow('forced colours', forced);
+      expectOneRow(forced, viewport.width);
+      // A wrapped row is read from the row, not from the font: CI's own font is wide too.
+      const wide = plain.oneLineWidth > plain.optionsWidth;
+      const widthAllowance = SUBPIXEL_TOLERANCE + (wide ? FORCED_BORDER_PIXELS : 0);
+      const heightAllowance = SUBPIXEL_TOLERANCE + (wide ? FORCED_DOUBLED_EDGE_PIXELS : 0);
+      for (const [index, chip] of forced.chips.entries()) {
+        const before = plain.chips[index];
+        if (before === undefined) throw new Error('a chip went missing');
+        expect(Math.abs(chip.width - before.width), `${chip.text} is as wide`).toBeLessThanOrEqual(
+          widthAllowance,
+        );
+        expect(
+          Math.abs(chip.height - before.height),
+          `${chip.text} is as tall`,
+        ).toBeLessThanOrEqual(heightAllowance);
+      }
+    });
+  }
 });
