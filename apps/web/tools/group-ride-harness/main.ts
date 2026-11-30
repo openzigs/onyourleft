@@ -94,6 +94,7 @@ const COLUMNS: readonly (readonly [string, (score: RideScore) => number | boolea
   ['place-agrees', (s) => s.placeAgreement],
   ['change-s', (s) => s.longestChangeSeconds],
   ['passes-through', (s) => s.passesThrough],
+  ['front-drag-kmh', (s) => s.frontDragKmh],
 ];
 
 const cell = (value: number | boolean | null): string =>

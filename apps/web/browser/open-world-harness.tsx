@@ -219,6 +219,9 @@ async function main(): Promise<void> {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     const outcome = await loadRealisticWorld();
     if (!outcome.loaded) throw new Error(`the realistic world did not load: ${outcome.detail}`);
+  } else {
+    // #3523: nothing stored is the realistic world, so the standard one is stored.
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
   }
   const source = countingSource(
     await openWorldFixtureArchive(

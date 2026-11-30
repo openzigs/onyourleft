@@ -26,9 +26,18 @@
  *   crest and the no-drop rules elsewhere; a dropped rider is waited for and
  *   regrouped for under the no-drop rules, and back in the line inside the
  *   reach during a regroup.
- * - **6** (#3498): the rider's seat follows the road inside a rotating line, a
+ * - **6** (#3500): after the rider presses pull off, the new front comes past
+ *   them at the catch-up margin whatever they ride, rather than held in their
+ *   shelter; a rider above that margin is seated last
+ *   `ROTATION_RIDER_CHANGE_MOST_MS` into the change, so it completes in a
+ *   bounded time at any power.
+ * - **7** (#3499): a rider who overstays the front is passed by the member
+ *   on their wheel 15 s (`ROTATION_RIDER_THROUGH_MS`) after the second ask, and
+ *   drops in behind it; the bot on the wheel of a rider on their pull follows
+ *   them no faster than the group's speed.
+ * - **8** (#3498): the rider's seat follows the road inside a rotating line, a
  *   rider is off the front only on a real break (clear of every bot by a bike
  *   length and the wheel band for 3 s), once per break, and a bot easing off
  *   a pull latches onto the last bot behind a rider who is up the road of it.
  */
-export const GROUP_RIDE_CODE_VERSION = 6;
+export const GROUP_RIDE_CODE_VERSION = 8;

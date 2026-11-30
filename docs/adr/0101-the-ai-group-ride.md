@@ -766,6 +766,33 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   side is what a ride does. On Q18, ADR 0103 D-1 answers *not now*: `PHYSICS_VERSION` stays 2, so
   D-3.3 holds as written for Phase 4 too, #3430 is parked, and ADR 0103 D-2 says what reopens it.
   The press is unchanged and still cannot reach the trainer (D-6.5). (#3429)
+- **2026-11-29** — **D-3.5's *"a bot arriving on the front does not lift"* no longer holds the new
+  front in the shelter of a rider who has pulled off and not eased.** Owner ruling of 2026-11-29 on
+  [#3500](https://github.com/openzigs/onyourleft/issues/3500): *the new front comes past anyway*.
+  The rider presses, then keeps their power. If they are still aside and ahead of the last wheel
+  10 s into the change (`ROTATION_RIDER_GRACE_MS`), the new front rides the rotation's catch-up
+  margin (`ROTATION_CATCH_UP_SHARE`, 12 %) and leads the line past them. A rider who rides more than
+  that margin above the line's speed cannot be passed, so the change is bounded in time instead:
+  30 s after it began (`ROTATION_RIDER_CHANGE_MOST_MS`) a rider still aside is counted off the front
+  and takes the last seat, the new front stays on it, and the line is steady again, at any power
+  the rider rides. A rider who eases as asked is behind the line long before that, so the line holds its speed for them as
+  D-3.5 says. The `ease` cue is said again every 6 s (`CUE_EASE_REPEAT_MS`) while the rider is
+  still drifting back, at the one level that says it (Learn). The rider's physics is never touched
+  (D-4.5), and nothing reaches a trainer (D-6.1). (#3500)
+- **2026-11-29** — **D-3.7's *"A rider who does not press and fades is passed by the line anyway"*
+  is no longer the only way round for a rider who stays on the front.** Owner ruling of 2026-11-29 on
+  [#3499](https://github.com/openzigs/onyourleft/issues/3499): *the next rider comes through*. About
+  15 s (`ROTATION_RIDER_THROUGH_MS`) after the second ask, a rider still on the front who has
+  neither pressed nor faded is passed by the member on their wheel. That member takes the front and
+  a pull of its own, and the rider drops in on the seat behind it, where the road has them, not at
+  the back. A bend or a climb holds this, as it holds every change. The new event cue
+  `coming-through` is said at every coaching level, and its sentence, *"The next rider is coming
+  through. Drop in behind them."* (Quiet: *"Coming through"*), was approved by the owner on
+  2026-11-29 (Q16). Beside it, **D-3.8's *"the group does not chase"* covers a rider who surges on
+  their own pull**: after 5 s more than 2 km/h over the group's speed
+  (`ROTATION_FRONT_FOLLOW_MPS`), the bot on their wheel holds the group's speed, so the line holds
+  the plan and the rider gaps off the front. The rider's physics is never touched (D-4.5), the draft
+  model is unchanged (D-3.2, D-3.3), and nothing reaches a trainer (D-6.1). (#3499)
 - **2026-11-29** — **D-3.8's and Q11's *"the rider off the front"* now means a real break, and a
   rider's seat follows the road.** The owner ruled on
   [#3498](https://github.com/openzigs/onyourleft/issues/3498#issuecomment-7265656191) after the
@@ -781,10 +808,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   3. **A bot that pulls off latches onto the last bot of the line that holds together.** It never
      latches onto a rider who is off its back or up the road of it, and never passes them.
 
-  **Q11 is regressed here until #3499 lands.** A rider who attacks from inside the line becomes the
-  front by the road, and the bot on their wheel follows them by the wheel rule, so the line chases
-  (b1 at 37 to 47 km/h behind a 320 to 600 W rider, against 30 km/h before). A rider who starts
-  clear of the line is still not chased. #3499 owns the cure; a test written red against it pins the
-  gap in `group-no-drop.test.ts`. Every figure is *proposed* for the harness and the owner's ride. Built in `packages/domain/src/group-ride/`
-  `no-drop.ts` and `rotation.ts`, `GROUP_RIDE_CODE_VERSION` 6. The rules' line keeps its odometer
+  **Q11 holds again once #3499's dwell is past.** A rider who attacks from inside the line becomes
+  the front by the road, and the bot on their wheel follows them by the wheel rule until they have
+  surged for #3499's 5 s dwell; then it holds the group's speed. At 420 W, the fastest bot is up to 1.96 m/s over
+  the group's speed (37.1 km/h) and back within 0.5 m/s of it by 14.5 s, the rider 158 m clear at
+  60 s; without #3499's hold it is up to 3.43 m/s over (42.4 km/h) until 33.5 s. A rider who starts
+  clear of the line is still not chased. `group-no-drop.test.ts` holds the line from 20 s on, and
+  keeps the chase inside the dwell written red. Every figure is *proposed* for the harness and the owner's ride. Built in `packages/domain/src/group-ride/`
+  `no-drop.ts` and `rotation.ts`, `GROUP_RIDE_CODE_VERSION` 8. The rules' line keeps its odometer
   spacing, so D-3.2's draft inputs are unchanged; spacing it as drawn is #3537. (#3498)

@@ -1769,9 +1769,15 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
     // Every kind a no-drop ride can select but the fade (#3422), which needs
     // three clean rotations this ride never rides: the coaching levels' own
     // case below holds a level to its writes. A drop ride's two (#3420) are
-    // the drop case's.
+    // the drop case's. And the next rider coming through (#3499), which needs
+    // a rider who overstays 55 s on the front, and this one presses or fades.
+    // It writes nothing: a cue is a kind for the HUD and the announcer, as
+    // `pull-off` is (`@onyourleft/domain` §`cues.ts`).
     const noDropKinds = CUE_KINDS.filter(
-      (kind) => kind !== 'coaching-fades' && !(CUE_DROP_KINDS as CueKind[]).includes(kind),
+      (kind) =>
+        kind !== 'coaching-fades' &&
+        kind !== 'coming-through' &&
+        !(CUE_DROP_KINDS as CueKind[]).includes(kind),
     );
     expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));
     expect(worst.cueLineFrames).toBeGreaterThan(noDropKinds.length);

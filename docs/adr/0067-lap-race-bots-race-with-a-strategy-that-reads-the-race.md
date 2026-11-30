@@ -406,3 +406,15 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   same, and 7 W/kg at its own mass. **D-1.1 and D-1.2 are unchanged**: capacity is fixed at the
   start, and nothing changes it by rank or gap. D-1.3 stands as written for every other race. Read
   ADR 0076 for the rule. This entry only points there; nothing else in this ADR changes. (#2759)
+
+- **2026-11-29** — **A per-ride, rider-only Draft choice is added beside D-3.4's switch, which is
+  unchanged** (owner ruling of 2026-11-29 on #3266). *Your ride* has a *Draft* switch, on by default
+  and kept on the device under its own key. Off, the rider alone takes no draft for that ride: in a
+  lap race the rider's `k` is held at 1 and **the bots still draft each other**, and on a solo ride
+  the rider is handed no draft from the pacer or their own ghost, and in a group ride ([ADR
+  0101](0101-the-ai-group-ride.md)) the line still rides and shelters the rider not at all. The
+  trainer is written exactly what an undrafted ride writes, and the HUD's Draft field reads *Off*
+  with "Your choice" under it. **D-3.4 stands as written**: ADR 0066 D-6's Settings switch is still
+  the off for every racer, and with it off no racer drafts, the rider included, whatever this choice
+  says. D-3's "every racer drafts" now reads "every racer drafts, except a rider who chose no draft
+  for this ride". Nothing else in this ADR changes. (#2967)

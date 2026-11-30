@@ -771,6 +771,21 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     }
   });
 
+  it('runs on a pull request that edits any spec with a nightly describe — #3494', () => {
+    // The `pull_request` trigger's `paths:`, as written: one path a line,
+    // between the key and the next key at the trigger's indent.
+    const trigger = /^ {2}pull_request:\n((?: {4}.*\n)+)/m.exec(uncommented(nightly))?.[1] ?? '';
+    const paths = /^ {4}paths:\n((?: {6}- .*\n)+)/m.exec(trigger)?.[1] ?? '';
+    const listed = [...paths.matchAll(/^ {6}- (.+)$/gm)].map((match) => String(match[1]).trim());
+    // Non-vacuity: the list was read, the workflow's own file first.
+    expect(listed[0]).toBe('.github/workflows/nightly.yml');
+    // A spec missing here runs its nightly case on no pull request that edits
+    // only it, and is first seen the morning after the merge.
+    for (const spec of new Set(NIGHTLY_CHECKS.map((check) => check.spec))) {
+      expect(listed, spec).toContain(`apps/web/browser/${spec}`);
+    }
+  });
+
   it('holds each nightly shard’s loads of the realistic page inside 60 % of its stop, at the slowest load measured — #1698', () => {
     const bodies = [...taggedBodies()];
     const loadsIn = (spec: string): number =>

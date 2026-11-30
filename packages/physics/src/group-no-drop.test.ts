@@ -695,16 +695,30 @@ describe('a rider who rides off the front is not chased (criterion 6)', () => {
   });
 });
 
-describe('a rider who attacks from inside the line is not chased (Q11, written red against #3499)', () => {
+describe('a rider who attacks from inside the line is not chased (Q11, since #3499 after its dwell)', () => {
   // The default start is 1.7 m up the road, inside the line. Since #3498 their
-  // seat follows the road, so the bot on their wheel follows the wheel rule and
-  // the line chases (b1 at 37 to 47 km/h behind a 320 to 600 W rider). #3499
-  // owns the cure. `it.fails` passes while this is red and goes red when #3499
-  // cures it, which is the cue to turn it into a plain `it`.
+  // seat follows the road, so the bot on their wheel follows the wheel rule.
+  // Since #3499 it holds the group's speed once the rider has surged for the
+  // dwell (`ROTATION_FADE_DWELL_MS`, 5 s), so the chase ends: measured at the
+  // 420 W here, the fastest bot up to 1.96 m/s over the group's speed (37.1 km/h) and back
+  // within half a metre per second of it by 14.5 s; without #3499's hold, up
+  // to 3.43 m/s over (42.4 km/h) until 33.5 s.
   const attack = ridden(() =>
     rideGroup({ course: FLAT, targetKmh: TARGET_KMH, seconds: 60, rider: { watts: 420 } }),
   );
 
+  it('keeps every bot within half a metre per second of the group’s speed from 20 s on', () => {
+    const late = attack().frames.filter((frame) => frame.atMs >= 20_000);
+    expect(late.length).toBeGreaterThan(100);
+    for (const frame of late) {
+      for (const id of frame.order.filter((member) => member !== YOU)) {
+        expect(at(frame, id).speedMps).toBeLessThan(frame.groupSpeedMps + 0.5);
+      }
+    }
+  });
+
+  // Still red: inside the dwell the bot on the rider's wheel follows them,
+  // as #3499's ruling has it. `it.fails` passes while that holds.
   it.fails('keeps every bot within half a metre per second of the group’s speed', () => {
     for (const frame of attack().frames) {
       for (const id of frame.order.filter((member) => member !== YOU)) {

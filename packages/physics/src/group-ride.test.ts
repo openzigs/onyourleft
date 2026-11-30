@@ -19,6 +19,7 @@ import {
   gradeAt,
   metres,
   metresPerSecond,
+  ROTATION_RIDER_CHANGE_MOST_MS,
   startGroupRide,
   stepGroupRide,
   type MemberView,
@@ -366,6 +367,132 @@ describe('a full rotation does not yo-yo the line (criterion 5)', () => {
       expect((frame.at.b1 as MemberView).speedMps).toBeLessThanOrEqual(
         frame.groupSpeedMps + 0.5 * KMH,
       );
+    }
+  });
+});
+
+describe('#3499: a rider who overstays the front is brought round by the next rider', () => {
+  // On the front from the start at what holds the group's speed in the open
+  // air, whatever happens: never presses, never fades, never eases.
+  const holding = groupRidePhysics(RIDER_MASS_KILOGRAMS).holdWatts(TARGET_KMH * KMH, 0, 1);
+  const overstay = (): GroupRide =>
+    rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: [RIDER, bot('b1'), bot('b2')],
+      seconds: 90,
+      rider: { watts: holding, pressAfterSeconds: 1_000 },
+    });
+  const comingThrough = (frames: readonly Frame[]): number =>
+    frames.findIndex((frame) =>
+      frame.tick.rotation.requests.some((request) => request.kind === 'coming-through'),
+    );
+
+  it('the next rider comes past within 15 s of taking the front, and the rider drops in behind it', () => {
+    const { frames } = overstay();
+    const at = comingThrough(frames);
+    expect(at).toBeGreaterThan(0);
+    const through = frames[at] as Frame;
+    expect(through.atMs).toBe(55_000);
+    expect(through.order.slice(0, 2)).toEqual(['b1', YOU]);
+    // Taking the front, b1 was behind the rider on the road.
+    expect((through.at.b1 as MemberView).distanceM).toBeLessThan(
+      (through.at[YOU] as MemberView).distanceM,
+    );
+    const past = frames
+      .slice(at)
+      .find(
+        (frame) => (frame.at.b1 as MemberView).distanceM > (frame.at[YOU] as MemberView).distanceM,
+      ) as Frame;
+    expect(past).toBeDefined();
+    expect(past.atMs - through.atMs).toBeLessThanOrEqual(15_000);
+    // And the rider was not sent to the back for it: on the seat behind b1 while it came past.
+    for (const frame of frames.slice(at, frames.indexOf(past) + 1)) {
+      expect(frame.order.indexOf(YOU)).toBe(1);
+    }
+  });
+
+  it('the bot on the wheel of a rider surging on their pull holds the group speed: the rider gaps off the front', () => {
+    const surge = rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: [RIDER, bot('b1'), bot('b2')],
+      seconds: 25,
+      rider: { watts: holding * 1.6, pressAfterSeconds: 1_000 },
+    });
+    const last = surge.frames.at(-1) as Frame;
+    // Past the follow band's dwell, b1 rides the group's speed and no faster.
+    expect((last.at.b1 as MemberView).speedMps).toBeLessThanOrEqual(last.groupSpeedMps + 0.1 * KMH);
+    expect(
+      (last.at[YOU] as MemberView).distanceM - (last.at.b1 as MemberView).distanceM,
+    ).toBeGreaterThan(5);
+  });
+});
+
+describe('#3500: after a press, the new front comes past even if the rider has not eased', () => {
+  // A rider who presses at 20 s and keeps the power that holds 30 km/h in the
+  // open air: aside, they never ease. Before #3500 the line stayed in
+  // `changing` for the rest of the ride, the new front held in their shelter.
+  const holding = groupRidePhysics(RIDER_MASS_KILOGRAMS).holdWatts(TARGET_KMH * KMH, 0, 1);
+  const pressed = (): GroupRide =>
+    rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: [RIDER, bot('b1'), bot('b2'), bot('b3'), bot('b4'), bot('b5')],
+      seconds: 120,
+      rider: { watts: holding, pressAfterSeconds: 20 },
+    });
+
+  it('the change is steady again within 30 s of the press, with the rider on the last wheel', () => {
+    const { frames } = pressed();
+    const from = frames.findIndex((frame) => frame.tick.state.rotation.aside === YOU);
+    expect(from).toBeGreaterThan(0);
+    const back = frames.findIndex(
+      (frame, index) => index > from && frame.tick.state.rotation.aside === null,
+    );
+    expect(back).toBeGreaterThan(from);
+    const took = ((frames[back] as Frame).atMs - (frames[from] as Frame).atMs) / 1_000;
+    expect(took).toBeLessThanOrEqual(30);
+    // The line passing the rider ends the change in about 20 s. The count-off
+    // at 30 s would also pass the bound above, so this is what only the
+    // come-past rule can meet.
+    expect(took).toBeLessThan(25);
+    expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
+  });
+
+  it.each([1.2, 1.5])(
+    'a rider at x%s the open-air power, above the catch-up margin, is counted off within the bound',
+    (multiple) => {
+      const { frames } = rideGroup({
+        course: FLAT,
+        targetKmh: TARGET_KMH,
+        line: [RIDER, bot('b1'), bot('b2'), bot('b3'), bot('b4'), bot('b5')],
+        seconds: 120,
+        rider: { watts: holding * multiple, pressAfterSeconds: 20 },
+      });
+      const from = frames.findIndex((frame) => frame.tick.state.rotation.aside === YOU);
+      expect(from).toBeGreaterThan(0);
+      const back = frames.findIndex(
+        (frame, index) => index > from && frame.tick.state.rotation.aside === null,
+      );
+      expect(back).toBeGreaterThan(from);
+      const took = ((frames[back] as Frame).atMs - (frames[from] as Frame).atMs) / 1_000;
+      expect(took).toBeLessThanOrEqual(ROTATION_RIDER_CHANGE_MOST_MS / 1_000 + 1);
+      expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
+    },
+  );
+
+  it('a rider who eases as asked is passed at the line’s speed: no bot rides over it for them', () => {
+    // The default rider eases aside; the line holds within 0.5 km/h (criterion 5 above).
+    const eased = rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      line: [RIDER, bot('b1'), bot('b2'), bot('b3'), bot('b4'), bot('b5')],
+      seconds: 60,
+    });
+    for (const frame of eased.frames) {
+      const front = (frame.at[frame.order[0] as string] as MemberView).speedMps;
+      expect(front).toBeLessThanOrEqual(frame.groupSpeedMps + 0.5 * KMH);
     }
   });
 });

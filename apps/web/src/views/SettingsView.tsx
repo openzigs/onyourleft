@@ -1641,13 +1641,13 @@ function MusicPanel({
 /**
  * Which world the trainer game draws — #475, ADR 0026 D-3 and D-12: the
  * realistic world, offered to a rider now that its four layers have landed,
- * **off by default on every device**.
+ * and **on by default since #3523** (ADR 0108, the owner's ruling of
+ * 2026-11-29), so turning this off is how a rider chooses the standard world.
  *
  * ⚠️ **A device choice, not an athlete one** (`world-preference.ts`), and a
- * checkbox rather than a pair of radios: there is one thing to opt in to, and
- * "off" is the product as it has always been. ADR 0026 D-3 says the default
- * changes only on a measurement of a device CLASS, and validation 0002 Part Z
- * is one tablet — so this is the only way in.
+ * checkbox rather than a pair of radios: there are two worlds and one of them
+ * is the default, so the switch reads as that default, on, and a rider turns
+ * it off to keep the standard world on this device.
  *
  * ⚠️ **What happens offline is said HERE as well as on the ride**, because it
  * is a property of the choice: in a browser the realistic set is not in the
@@ -1683,13 +1683,13 @@ function GameWorldPanel({
         help={
           <>
             <p className="oyl-muted">
-              The trainer game draws a standard world unless you choose the realistic one:
-              photographic road, ground and sky, photoscanned trees and a modelled rider.
+              The trainer game draws the realistic world — photographic road, ground and sky,
+              photoscanned trees and a modelled rider — unless you turn it off here for the standard
+              one.
             </p>
             <p className="oyl-muted">
               It asks much more of the device. If the device gets too hot during a ride, the rest of
-              that ride is in the standard world and the ride screen says so. It has been measured
-              on one tablet, not on phones.
+              that ride is in the standard world and the ride screen says so.
             </p>
             <p className="oyl-muted">
               In a browser the realistic world is downloaded when a ride starts —{' '}
@@ -2067,6 +2067,8 @@ const HUD_PANEL_LABELS: Readonly<Record<HudPanelId, string>> = {
   route: 'The route panel',
   graph: 'The last ten minutes of power and heart rate',
   standings: 'A race’s standings',
+  // #2263. ⚠️ New rider-facing words, for the owner's approval.
+  laps: 'Lap splits on a loop: this lap, the last and the best',
 };
 
 /** #2383: what each arrangement is called here. */

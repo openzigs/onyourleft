@@ -106,6 +106,8 @@ export interface WindowSample {
   readonly shownPlace: number;
   /** The rider's place on the screen: one more than the bots drawn ahead of them along the road. */
   readonly drawnPlace: number;
+  /** How fast the line's bots ride: the first bot in its order, m/s (#3499). */
+  readonly lineSpeedMps: number;
 }
 
 /** A change of the rider's role, at the tick it happened. */
@@ -330,7 +332,8 @@ const PASSED_ROLES: readonly RiderRole[] = ['drifting-back', 'latching', 'gapped
  * is one riding through their place (the owner's "as soon as I got to the
  * front, others were passing me"), or the bot that pulled off latching onto
  * them (#3498, ADR 0101 Q11). Aside, off the line behind, or once their
- * pull's time is up, the line is meant to come past.
+ * pull's time is up, the line is meant to come past, and so is the front
+ * that comes through a rider who overstayed (#3499): `rideOn` leaves it out.
  */
 function holdsTheirPlace(session: GroupRideSession): boolean {
   if (PASSED_ROLES.includes(session.role)) return false;
@@ -349,9 +352,11 @@ function passed(
   now: ReadonlyMap<string, number>,
   riderBefore: number,
   riderNow: number,
+  through: string | null,
 ): number {
   let count = 0;
   for (const [id, at] of now) {
+    if (id === through) continue;
     const was = before.get(id);
     if (was !== undefined && was <= riderBefore && at > riderNow) count += 1;
   }
@@ -432,9 +437,18 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
     // A bot through the rider in their place: on the road the rules ride, or on the screen.
     if (holding && holdsTheirPlace(session)) {
       const alongNow = alongOf(session);
+      // The front coming through a rider on the seat behind it is the rotation's (#3499), not a pass.
+      const { order } = session.state.rotation;
+      const through = order[1] === GROUP_RIDE_RIDER_ID ? (order[0] as string) : null;
       ride.passesThrough += Math.max(
-        passed(alongBefore.road, alongNow.road, riderBefore.distanceM, rider.distanceM),
-        passed(alongBefore.screen, alongNow.screen, riderBefore.distanceM, rider.distanceM),
+        passed(alongBefore.road, alongNow.road, riderBefore.distanceM, rider.distanceM, through),
+        passed(
+          alongBefore.screen,
+          alongNow.screen,
+          riderBefore.distanceM,
+          rider.distanceM,
+          through,
+        ),
       );
     }
     if (ride.changeFrom !== null && session.phase === 'steady' && session.role !== 'on-front') {
@@ -456,6 +470,9 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
         groupSpeedMps: session.groupSpeedMps,
         shownPlace: now.strip.place,
         drawnPlace: drawnPlaceOf(now, rider),
+        lineSpeedMps:
+          session.state.bots[order.find((id) => id !== GROUP_RIDE_RIDER_ID) ?? '']?.speedMps ??
+          session.groupSpeedMps,
       });
     }
     if (ride.groupFinishSeconds === null && Math.max(...membersOf(now, rider).values()) >= total) {

@@ -45,6 +45,9 @@
  * - **the longest change after a press**, until the line is steady again;
  * - **passes through**: a bot from behind the rider to ahead of them while
  *   the rider holds their place (`ride.ts` §`holdsTheirPlace`).
+ *
+ * And #3499's: **the front's drag**, the most the line's bots ride over the
+ * group's speed through one of the rider's turns on the front, on the mean.
  */
 
 import {
@@ -131,6 +134,12 @@ export interface RideScore {
   readonly longestChangeSeconds: number;
   /** Bots through the rider while they held their place. */
   readonly passesThrough: number;
+  /**
+   * The most the line's bots rode over the group's speed through one of the
+   * rider's turns on the front, on the mean, km/h; 0 with no turn there
+   * (#3499): how far a rider on the front drags the plan. @see frontDragOf
+   */
+  readonly frontDragKmh: number;
 }
 
 const rounded = (value: number): number => {
@@ -179,6 +188,31 @@ export function flipsOf(roles: readonly RoleChange[]): number {
     if (after.role === before.role && after.seconds - held.seconds < FLICKER_SECONDS) flips += 1;
   }
   return flips;
+}
+
+/**
+ * The most the line rode over the group's speed through one of the rider's
+ * turns on the front, km/h: for each run of windows `on-front`, the line's
+ * mean speed less the group's mean speed; 0 with no turn there (#3499).
+ */
+export function frontDragOf(windows: readonly WindowSample[]): number {
+  let most = 0;
+  let line = 0;
+  let group = 0;
+  let count = 0;
+  for (const each of [...windows, undefined]) {
+    if (each?.role === 'on-front') {
+      line += each.lineSpeedMps;
+      group += each.groupSpeedMps;
+      count += 1;
+    } else if (count > 0) {
+      most = Math.max(most, ((line - group) / count) * 3.6);
+      line = 0;
+      group = 0;
+      count = 0;
+    }
+  }
+  return most;
 }
 
 /** `record` scored. */
@@ -269,5 +303,6 @@ export function scoreRide(record: RideRecord): RideScore {
     ),
     longestChangeSeconds: rounded(Math.max(0, ...record.changeSeconds)),
     passesThrough: record.passesThrough,
+    frontDragKmh: rounded(frontDragOf(windows)),
   };
 }

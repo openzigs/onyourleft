@@ -1818,8 +1818,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         a loop's lap splits (#2080): the lap in progress, the
                         last lap and the best, from the laps `courseLine`
                         returned and the recorder's lap time only, so they are
-                        the saved ride's rows; on a loop only, in a race's
-                        standings' place and swapped with them
+                        the saved ride's rows; the lap in progress's power is
+                        the recorder's own average over it (#2263,
+                        `RideSnapshot.courseLapAveragePower`); on a loop only,
+                        in a race's standings' place and swapped with them, and
+                        turned off in Settings as its own panel (`laps`)
     src/game/hud/look-ahead.ts
                         the next 2 km of road on the HUD (#2075, #2291): the
                         road a line at a FIXED scale (200 m of height across the
@@ -2995,11 +2998,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         straight and does not follow the road); an open span
                         32 m each side, less where the mapped bridge ends
                         sooner (where an abutment has room there: #3270, else
-                        on along the track joined to it to where one does)
+                        on along the track joined to it to where one first
+                        does, found to a quarter metre, so a square bridge's
+                        two sides end as far out: #3454)
                         and more for as far as the road runs under it,
                         ending in a grass embankment that falls at 1 in 2 —
                         at a short abutment where one stands clear of the
-                        road, else at a grass end, or open — none of
+                        road (on a short bridge at a skew of about 14 to 40
+                        degrees none is on its seat within the span, and its
+                        face goes down to the ground: #3525), else at a
+                        grass end, or open — none of
                         it on the carriageway; a
                         `disused` line rusted and grown over, with no sign at
                         its crossing. ⚠️ **Grounded on
