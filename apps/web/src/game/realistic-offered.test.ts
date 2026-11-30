@@ -14,8 +14,10 @@
  * offer's tests beside it (`realistic-choice.test.tsx`).
  *
  * What it guards now is the SHAPE of the offer, which D-3 fixes: *"chosen by
- * the rider … and never entered by the thermal logic on its own"*, and the
- * default the stylised world on every device. So:
+ * the rider … and never entered by the thermal logic on its own"*. Its default
+ * was the stylised world on every device until #3523, and is the realistic
+ * world since ([ADR 0107](../../../../docs/adr/0107-new-installs-start-in-the-realistic-world.md)).
+ * So:
  *
  * - **One caller.** Outside the modules that DEFINE the realistic path, only
  *   `GameView.tsx` may name a way in, and it does so behind
@@ -23,8 +25,10 @@
  *   behaviourally: no choice, no load, no realistic rung. A second caller —
  *   a screen that loaded the world on a first visit, say, which D-7 forbids —
  *   is a red build here rather than a review note.
- * - **Off by default.** Nothing stored, a store that throws, and any value but
- *   the one `world-preference.ts` writes all read as "no".
+ * - **On by default, and "off" kept** (#3523). Nothing stored, a store that
+ *   throws, and any value `world-preference.ts` did not write all read as
+ *   "yes"; the stylised world is the one stored value the Settings switch
+ *   writes for it, `'off'`, and nothing else.
  *
  * ⚠️ **What it deliberately allows**: the harness pages and the tools, which
  * are not in the product build; tests; and the defining modules themselves.
@@ -169,15 +173,14 @@ describe('the realistic world is offered only through the rider’s choice — A
     }
   });
 
-  it('is off unless the device holds exactly the choice the setting writes', () => {
+  it('is on unless the device holds exactly the stylised choice the setting writes — #3523', () => {
     const holding = (value: string | null) => ({
       getItem: (key: string) => (key === REALISTIC_WORLD_STORAGE_KEY ? value : null),
       setItem: () => undefined,
     });
-    expect(readRealisticWorldChoice(undefined)).toBe(false);
-    expect(readRealisticWorldChoice(holding(null))).toBe(false);
-    expect(readRealisticWorldChoice(holding('off'))).toBe(false);
-    expect(readRealisticWorldChoice(holding('true'))).toBe(false);
+    expect(readRealisticWorldChoice(undefined)).toBe(true);
+    expect(readRealisticWorldChoice(holding(null))).toBe(true);
+    expect(readRealisticWorldChoice(holding('true'))).toBe(true);
     expect(
       readRealisticWorldChoice({
         getItem: () => {
@@ -185,8 +188,9 @@ describe('the realistic world is offered only through the rider’s choice — A
         },
         setItem: () => undefined,
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(readRealisticWorldChoice(holding('on'))).toBe(true);
+    expect(readRealisticWorldChoice(holding('off'))).toBe(false);
   });
 
   it('would notice the rider being offered it', () => {

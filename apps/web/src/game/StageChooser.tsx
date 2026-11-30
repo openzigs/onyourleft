@@ -1853,7 +1853,7 @@ function unreadReason(state: Exclude<CorridorState, { kind: 'ready' }>): string 
         case 'map-tiles-off':
           return 'map tiles are off in Settings';
         case 'stylised-world':
-          return 'the stylised world is chosen';
+          return 'the standard world is chosen in Settings';
         case 'no-archive':
           return 'this build has no map archive';
         case 'wrong-schema':

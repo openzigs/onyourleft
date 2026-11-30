@@ -604,3 +604,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     from 46 MiB to 47 (`realistic-budget.ts` §`REALISTIC_BUILD_BYTES`) — a rise the owner has not
     ruled on either, and is asked to with this entry.
   Nothing else in this ADR's decisions changes. ADR 0049 carries the matching entry.
+- **2026-11-29** — **D-3's stylised default is superseded: new installs start in the realistic
+  world.** This is a decision, not an amendment, and is made by
+  [ADR 0107](0107-new-installs-start-in-the-realistic-world.md), on the owner's ruling on
+  [#3523](https://github.com/openzigs/onyourleft/issues/3523). It supersedes D-3's last bullet (the
+  stylised default, the measurement it waited for, and the floor device never defaulted to realism)
+  and no other part of D-3 or of this ADR.

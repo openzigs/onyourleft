@@ -12,6 +12,12 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0107 is [ADR 0107](../adr/0107-new-installs-start-in-the-realistic-world.md)**, taken by
+  [#3523](https://github.com/openzigs/onyourleft/issues/3523) on 2026-11-29 for new installs
+  starting in the realistic world, **Accepted** the same day on the owner's ruling on that issue. It
+  supersedes ADR 0026 D-3's stylised default only, and ADR 0026 gained a dated `## Amendments`
+  pointer. 0098 and 0104 are still claimed by open pull requests. The next free number is
+  **0108**.
   ⚠️ **0105 is [ADR 0105](../adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)
   and 0106 is [ADR 0106](../adr/0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md)**,
   taken together on 2026-11-29 in one pull request for the hosted-service epic
