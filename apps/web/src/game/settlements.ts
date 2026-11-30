@@ -132,6 +132,7 @@ import type { ChainLinkPiece } from './chain-link';
 import { sceneryGrid, wrappedCell, type SceneryGrid } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
 import { leastSquaredNearRoad, nearestOnDrawnRoad, squaredToSegment } from './road-grid';
+import { buildingSettingOf } from './stylised-shapes';
 import { drawnRoadFrame, type CorridorOrigin } from './terrain';
 import type { UrbanClassMap } from './urban-class';
 import { inWater, waterways } from './waterways';
@@ -1314,7 +1315,11 @@ export interface MappedTown extends MappedFootprintIndex {
    * The chain-link fence beside the corridor's industrial, school and sports
    * grounds — #1274, `chain-link.ts` §`chainLinkPieces` — for a route, built
    * on its first ask and kept. Absent is none: a ride with no corridor, and
-   * the owner's page's `-chain-link` before.
+   * the owner's page's `-chain-link` before. Since #3252 the same list
+   * carries the timber fences beside allotments and gardens and the
+   * highways' noise barriers (`chain-link.ts` §`timberFencePieces`,
+   * §`noiseBarrierPieces`): fences of the same piece, placed and budgeted
+   * alike.
    */
   readonly chainLinkAt?: (
     profile: RouteProfile,
@@ -1392,6 +1397,10 @@ export function lotSpacing(profile: RouteProfile): SceneryGrid & { readonly plot
  *    ({@link MappedTown.urban}): there a lot is a terraced block, planned at
  *    the press as a footprint is (`footprint-buildings.ts` §`terracePlans`),
  *    and drawn with the mapped buildings. Every other class is today's.
+ * 8. Since #3287 a house carries **the setting its stretch is**
+ *    (`ScatterItem.lotSetting`, `stylised-shapes.ts` §`buildingSettingOf`), by
+ *    which the stylised world chooses its shape. It moves no lot and builds
+ *    none: a ride with no urban class has no setting on anything.
  *
  * **Along the route's own road only**: the game draws one road, and a lot
  * beside a mapped side street the game does not draw would face nothing.
@@ -1413,6 +1422,8 @@ export function lotsAt(
   if (mask.bytes === 0) return;
   const grid = lotSpacing(profile);
   const { plots, span, shift } = grid;
+  // #3287: the class along THIS profile, an open-world ride's included (#3131).
+  const urban = urbanOfTown(mapped, profile);
   const lotTurn = Math.floor(
     uniformFrom(slotHash(seed, 0, LOT_KEY + 3), STREAM_TURN_VARIANT) * SCATTER_VARIANT_SLOTS,
   );
@@ -1488,10 +1499,16 @@ export function lotsAt(
             LOT_PORCH_VARIANT &&
           footprintClearance(profile, origin, item, LOT_PORCH_FOOTPRINT) >= ROAD_CLEARANCE_METRES &&
           lotStands(mask, mapped, placeLot(lotScratch, x, z, LOT_PORCH_FOOTPRINT, rotation));
+        // #3287: the setting the stylised world draws a house by.
+        const lotSetting =
+          kind === 'building' && urban !== undefined
+            ? buildingSettingOf(urban.classAt(distanceOnRoute(profile, along)))
+            : 'rural';
         found.push({
           ...item,
           // #1588: a house is clad, a shop never.
           paint: lotPaint(seed, wrappedPlot, side === 1 ? 1 : -1, kind === 'building', porch),
+          ...(lotSetting === 'rural' ? {} : { lotSetting }),
         });
       }
     }
@@ -1890,7 +1907,10 @@ function fieldEdgesAt(
           }
           // The owner's ruling of 2026-10-24: low and broken, not a solid
           // head-high hedge. Admitted on `along`, as every piece is.
-          const chosen = roadsidePiece(seed, wrappedField, side, index, pieces, piece, gate);
+          // #3286: and the field's gate where its boundary meets the road.
+          const chosen = atFieldMouth(profile, origin, land, along, piece, side)
+            ? FIELD_GATE_PIECE
+            : roadsidePiece(seed, wrappedField, side, index, pieces, piece, gate);
           if (chosen === undefined) continue;
           const placed =
             chosen.shift === 0
@@ -2034,6 +2054,40 @@ export const LOW_HEDGE_SCALE = [0.6, 0.8] as const;
 export const FIELD_GATE_SCALE = 0.75;
 
 const ROADSIDE_KEY = 0x9_0000;
+
+/** A field's gate: the fence's own shape at {@link FIELD_GATE_SCALE}, on the piece's centre. */
+const FIELD_GATE_PIECE: RoadsidePiece = Object.freeze({
+  kind: 'fence',
+  scale: FIELD_GATE_SCALE,
+  shift: 0,
+});
+
+/**
+ * Whether the roadside piece of mapped farmland at `along`, on `side`, is where
+ * its field's boundary meets the road — #3286: the piece one `piece` back
+ * along the road, at the same lateral, is mapped land that is not farmland,
+ * so {@link landEdgesAt} runs the field's boundary out from the road there.
+ * Its piece is the field's gate, whatever its stretch would have been, so
+ * every mapped field has its way in at the road where it starts. The map's
+ * end (`unknown`) is not a field's end, as {@link farmlandEdge} says.
+ */
+function atFieldMouth(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  land: LandClassMask,
+  along: number,
+  piece: number,
+  side: 1 | -1,
+): boolean {
+  const before = frameAt(profile, origin, distanceOnRoute(profile, along - piece));
+  if (before === undefined) return false;
+  const lateral = FIELD_EDGE_LATERAL_METRES * side;
+  const there = land.classAt(
+    before.x + before.normalX * lateral,
+    before.z + before.normalZ * lateral,
+  );
+  return there !== 'farmland' && there !== 'unknown';
+}
 
 /** What stands on one roadside piece of a mapped field. @see roadsidePiece */
 export interface RoadsidePiece {
