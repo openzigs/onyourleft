@@ -283,18 +283,37 @@ const LANE_TARGET_METRES = (LANE_INNER_METRES + (LANE_OFFSETS_METRES[2] as numbe
  *   {@link ROUTE_STREET_NAME_DIRECTIONS} ("North Testa Avenue" is "N TESTA
  *   AVE", "… Road North West" "… RD NW"). A direction in the middle is part
  *   of the name, and so are the directions of a name with nothing else but a
- *   street type ("North Street" is "NORTH ST").
+ *   street type ("North Street" is "NORTH ST");
+ * - #3477: so is a lone direction before nothing but a type, whatever
+ *   quadrant follows it, which is still shortened: a letter street ("N
+ *   Street Northwest" is "N ST NW", not "N ST NORTHWEST") or a spelled one
+ *   ("North Street Northwest" is "NORTH ST NW", which spelled out fitted no
+ *   lane and was not painted).
+ *
+ * Decided on #3477: a direction before a word that is not a street type is a
+ * direction ("South Park" is "S PARK"), and only a north or south then an
+ * east or west run together, as a quadrant is named ("West North" is "W N").
  */
 export function roadMarkingText(name: string): string {
   const words = name.toUpperCase().trim().split(/\s+/u);
-  let first = 0;
-  while (first < words.length && directionOf(words[first] as string) !== undefined) first += 1;
-  let end = words.length;
-  while (end > first && directionOf(words[end - 1] as string) !== undefined) end -= 1;
-  const core = words.slice(first, end);
-  const named =
+  const isNamed = (core: readonly string[]): boolean =>
     core.length > 1 ||
     (core.length === 1 && ROUTE_STREET_NAME_ABBREVIATIONS[core[0] as string] === undefined);
+  let end = words.length;
+  while (end > 0 && directionOf(words[end - 1] as string) !== undefined) end -= 1;
+  // #3477: a leading direction is the name itself when what follows it is
+  // nothing but a type ("N Street", "North Street"), so the quadrant after
+  // it is still shortened.
+  let first = 0;
+  while (
+    first < end &&
+    directionOf(words[first] as string) !== undefined &&
+    isNamed(words.slice(first + 1, end))
+  ) {
+    first += 1;
+  }
+  const core = words.slice(first, end);
+  const named = isNamed(core);
   const own = named ? core : words;
   const spelled = own.map((word, index) =>
     index === 0 ? word : (ROUTE_STREET_NAME_ABBREVIATIONS[word] ?? word),

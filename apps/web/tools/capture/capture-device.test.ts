@@ -32,8 +32,11 @@ describe('the capture’s device settings — #3175', () => {
     const settings = captureDeviceSettings();
     expect(settings.map((each) => each.name)).toContain(REALISTIC_WORLD_STORAGE_KEY);
     expect(readRealisticWorldChoice(storageOf(settings))).toBe(true);
-    // The control: a fresh profile, which is what the capture had before.
-    expect(readRealisticWorldChoice(storageOf([]))).toBe(false);
+    // The control: a profile that chose the stylised world. A fresh profile
+    // reads the realistic world too since #3523, so it is no control.
+    expect(
+      readRealisticWorldChoice(storageOf([{ name: REALISTIC_WORLD_STORAGE_KEY, value: 'off' }])),
+    ).toBe(false);
   });
 
   it('keeps the ride controls drawn, collapses no panel, and draws every reading on a round', () => {

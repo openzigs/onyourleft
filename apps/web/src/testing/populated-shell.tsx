@@ -256,12 +256,11 @@ export const POPULATED: Record<RouteId, PopulatedExpectation> = {
     marker: '.oyl-main .oyl-games__card a[href="#/games/lap-race"]',
     reason: 'two cards, each the same in both walks: no loop, and a fresh Delivery week',
   },
-  // #2292: this harness chooses no realistic world, so the page says Delivery
-  // needs it in both walks; the lap race's page draws the same list.
-  'delivery-courses': {
-    kind: 'none',
-    reason: 'the standard world is chosen here, so it says a round needs the realistic one',
-  },
+  // #2292: the page draws the saved routes, as the lap race's does. #3523:
+  // this harness stores no world, which is the realistic one since then, so
+  // the Delivery page lists the courses too, where it used to say a round
+  // needs the realistic world in both walks.
+  'delivery-courses': { kind: 'fixture', marker: '.oyl-main .oyl-game-courses__course' },
   'lap-race-courses': { kind: 'fixture', marker: '.oyl-main .oyl-game-courses__course' },
   'not-found': { kind: 'none', reason: 'static: a heading and the route list' },
 };
@@ -331,10 +330,9 @@ export const EMPTY_STATES: Record<RouteId, EmptyStateExpectation> = {
   },
   more: { kind: 'none', reason: 'a list of pages, never empty (#1429)' },
   games: { kind: 'none', reason: 'a card for each game, never empty (#2292)' },
-  'delivery-courses': {
-    kind: 'none',
-    reason: 'the standard world is chosen here, so it says a round needs the realistic one',
-  },
+  // #3523: the realistic world is the default, so with no routes the Delivery
+  // page says what the lap race's does.
+  'delivery-courses': { kind: 'empty-state', sentence: 'You have no saved routes yet.' },
   'lap-race-courses': { kind: 'empty-state', sentence: 'You have no saved routes yet.' },
   'not-found': { kind: 'none', reason: 'a heading and the route list' },
 };

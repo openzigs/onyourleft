@@ -61,6 +61,8 @@ describe('#943 — every empty state renders through design/EmptyState.tsx', () 
       [
         'activities',
         'analysis',
+        // #3523: Delivery's, likewise, now that the realistic world is the default.
+        'delivery-courses',
         'devices',
         'game',
         // #2292: the lap race's course picker, with no saved route to race on.

@@ -10,9 +10,9 @@ Google Play and App Store listings, and those links point at this file
 
 There is no account unless you connect the app to an instance, and the app contains no analytics.
 **Your rides stay on your device.** To draw a
-map, the app asks our tile server for the map around where you rode. If you choose the realistic
-world, it also asks once for the map along a route you choose or save, so the game can place towns
-where the map has them. It sends no ride data.
+map, the app asks our tile server for the map around where you rode. In the realistic world, which
+the trainer game draws unless you choose the standard one, it also asks once for the map along a
+route you choose or save, so the game can place towns where the map has them. It sends no ride data.
 **Cloudflare, which runs the tile server for us, keeps a record of each map request — your IP
 address, the time, and your device or browser type, not which part of the map — that our Cloudflare
 account can see for up to 7 days**, as part of the standard traffic analytics it keeps for every
@@ -43,7 +43,7 @@ That is not a promise about our intentions. It is a property of the software: th
 writes contains exactly **four** network calls, and each can do only the one thing described below —
 a picture to a computer of your own; a direct link between your tablet and a second phone you
 paired with it; talking to an instance you chose to connect to — signing in, a private room, what you sync, an analysis or a re-plan you ask it for, and
-the side camera's pictures if you switch that on; and, if you choose the realistic world, reading the map along a route you choose or
+the side camera's pictures if you switch that on; and, unless you choose the standard world, reading the map along a route you choose or
 save. The whole thing is [open source](https://github.com/openzigs/onyourleft), so you can
 check that rather than take our word for it.
 
@@ -108,7 +108,7 @@ ride with a GPS track is shown on a map, the map library the app uses requests m
 `tiles.openzigs.com`, which is where this project keeps its basemap. That is a request the map
 library makes, not this app's code, and it is **on by default** — it carries no account, cookie or
 identifier of ours, but the host sees your IP address and roughly which area you are looking at
-while it answers. And **if you choose the realistic world**, choosing or saving a route makes this
+while it answers. And **in the realistic world, which is the game's default**, choosing or saving a route makes this
 app's own code request that route's map tiles from the same host, once for that route, to place
 towns in the game. **Drawing a route** in the route planner, or redrawing part of one, requests the
 heights of the ground along the line from the same host, so the route has its climbs, and, when no
@@ -254,8 +254,8 @@ own computer, which travels unencrypted when your computer's address starts with
   as our service provider, under its own privacy policy. With map tiles off, the app requests nothing
   from `tiles.openzigs.com` and draws your route on a plain background, with the OpenStreetMap
   credit beneath it.
-  **The realistic world's towns.** If you choose the realistic world in Settings, then when you
-  choose a route for a game ride, or save a route, your device requests the map tiles along that
+  **The realistic world's towns.** Unless you choose the standard world in Settings — the realistic
+  world is the game's default — when you choose a route for a game ride, or save a route, your device requests the map tiles along that
   route — up to about 250 m either side of it — from the same file on the same host, once for that
   route, and keeps what it read on this device, so riding the route again requests nothing. That
   outlines where the route goes more closely than a map view does, because the tiles are the most
