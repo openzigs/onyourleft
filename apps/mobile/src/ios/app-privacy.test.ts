@@ -311,6 +311,20 @@ describe('the privacy policy, on an iPhone or iPad', () => {
     expect(section).toContain("Apple's label has no place for data shared with someone else");
   });
 
+  it('does not take sealing or the remembered sensors away from iOS', () => {
+    // The owner ruled (2026-11-26, ADR 0047 amendment) that sealing is offered in both native apps.
+    expect(POLICY).toContain('The app seals only in the Android and iOS apps, or in a copy');
+    expect(POLICY).not.toContain('seals only in the Android app,');
+    expect(POLICY).toContain(
+      '| In the Android and iOS apps, the sensors, trainer and steering controller you paired',
+    );
+    // The iOS section lists the sentences that are Android only, and does not call every one so.
+    expect(section).not.toContain(
+      'Where a sentence above says *in the Android app*, it is about the Android app only',
+    );
+    expect(section).toContain('Only these are about Android alone');
+  });
+
   it('is the policy the header says covers the iOS app', () => {
     expect(POLICY).toContain('the iOS app for iPhone and iPad');
   });

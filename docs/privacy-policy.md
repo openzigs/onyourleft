@@ -136,7 +136,7 @@ your own action:
 | Pictures from the camera — only the ones you chose to keep | the camera, if you turn it on and then turn on "keep the pictures from this ride" for that ride; or a side camera's picture you saved by pressing *Save snapshot*, kept with the ride it was taken in. Otherwise a picture is thrown away as soon as it has been looked at |
 | The address and model name of your own computer, if you set one up | typed by you on the Camera page, and kept in this device's browser storage |
 | The last power target each trainer you rode on confirmed, when it confirmed it, and which trainer that was — on Android, the trainer's Bluetooth address; at most eight trainers | kept in this device's browser storage when a trainer confirms a target, so that reloading the app mid-ride does not refuse a first block far under the trainer's minimum. Trusted for 30 minutes after it was confirmed; kept until a later target overwrites it or *Erase everything* removes it. It never leaves the device and is never put in an export |
-| In the Android app, the sensors, trainer and steering controller you paired — for each, which device it is (its Bluetooth address), the name it gave itself, and what you paired it as (trainer, heart rate, power, speed and cadence, or steering controller); at most eight | kept in this device's browser storage when a device pairs, so that the app can reconnect to it by itself when it opens or when a link drops, with no list to choose from again. Nothing the device measured is kept with it. *Forget* on the Devices screen removes that device, and *Erase everything* removes them all. It never leaves the device: it is never sent to an instance and never put in an export |
+| In the Android and iOS apps, the sensors, trainer and steering controller you paired — for each, which device it is (its Bluetooth address), the name it gave itself, and what you paired it as (trainer, heart rate, power, speed and cadence, or steering controller); at most eight | kept in this device's browser storage when a device pairs, so that the app can reconnect to it by itself when it opens or when a link drops, with no list to choose from again. Nothing the device measured is kept with it. *Forget* on the Devices screen removes that device, and *Erase everything* removes them all. It never leaves the device: it is never sent to an instance and never put in an export |
 | Where you were in the side camera's picture — a handful of positions, not a picture — from your last session whose check found the camera where it was the time before (or your first session), and whether that check passed | worked out on the tablet from the side-camera phone's pictures, so the next session can check the camera is in the same place |
 | What the side camera's report said about a ride — a few sentences, such as "your upper body was possibly lower late in the session than early in it", with no picture, no positions and no numbers | written on the tablet when a side-camera session ends, from the positions it kept in memory, and saved with the ride that session filmed so you can read it on that ride's page |
 | How much your position changed between the start and the end of a side-camera session — for each of your upper body, knee, elbow, head and where you sat on the saddle, how far it moved between the first and last third of the session (a difference only, never where it was), how many pictures found you, found nobody or could not be read, and whether your tablet or your own computer worked the positions out. No picture, no positions, and nothing tied to a moment in the ride. Kept only when the session was long enough to compare, and only from positions that could be a person on a bicycle | worked out on the tablet when a side-camera session ends, from the same numbers as that ride's report, and saved with the report on the ride that session filmed. It goes with the ride when you delete it, is in the account export, and *Erase everything* removes it |
@@ -340,7 +340,7 @@ it sends: encrypt it, on this device, for that instance alone, inside the encryp
 Cloudflare, which carries the project's instance's traffic, carries it without being able to read
 it. Everything you sync is sealed, and so are your recovery codes, the list of your devices, adding
 and removing a device, and recovering your account; none of those is offered without the card. The
-app seals only in the Android app, or in a copy of the web app loaded from your own computer,
+app seals only in the Android and iOS apps, or in a copy of the web app loaded from your own computer,
 because a web page served from anywhere else could be changed on the way to take the seal off. What
 Cloudflare still sees, even then: that you are talking to the instance, from which internet
 address, when, how often and roughly how much; the token that tells the instance which device is
@@ -854,8 +854,9 @@ with it:
 
 The iOS app, for iPhone and iPad, is built from the same web client as the Android app, and
 everything this policy describes applies to it in the same way: what it keeps on the device, what
-leaves it, when, and to whom. Where a sentence above says *in the Android app*, it is about the
-Android app only. What is different on an iPhone or iPad:
+leaves it, when, and to whom. Only these are about Android alone: the sentences about Android's
+backup, about blocking screenshots and the app-switcher preview, and about the app sending the
+side camera's picture itself, in the Android app. What is different on an iPhone or iPad:
 
 - **It does not ask for your location.** iOS does not need a location permission for a Bluetooth
   scan, so the iOS app asks only for Bluetooth and, when you turn the camera on, the camera. It
