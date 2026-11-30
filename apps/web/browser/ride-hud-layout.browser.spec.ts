@@ -28,6 +28,7 @@
  * aside and named in the log, and power, *Pause* and *End ride* never are.
  *
  * And with every panel a rider may turn off turned off (`?hide=`), the same
+ * invariants, the panels gone and the notices' cell still the HUD's.
  *
  * ⚠️ **Two files since #3544, and a reviewer who remembers one is reading the
  * old file.** This one took 384 to 615 s in its one worker, most of
