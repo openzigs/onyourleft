@@ -575,7 +575,8 @@ export interface AssetSource {
         /**
          * Who downloaded it, where it was not the owner — #3384's review: the
          * Farm Animal Pack was downloaded by the agent working the pull
-         * request, under the owner's ruling. Absent: the owner.
+         * request, under the owner's ruling. Only the who: its record reads
+         * *"downloaded by"* and this (#3475). Absent: the owner.
          */
         readonly downloadedBy?: string;
         /** The archive's file name, under `build/raw/<id>/`. */
@@ -2101,8 +2102,7 @@ export const SOURCES: readonly AssetSource[] = [
       from: 'placed',
       host: 'itch.io',
       issue: 3286,
-      downloadedBy:
-        'downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384',
+      downloadedBy: 'an agent of this repository under the owner’s ruling of 2026-11-28 on #3384',
       archive: FIELD_LIFE_SOURCE.archive,
       page: FIELD_LIFE_SOURCE.page,
       members: Object.values(FIELD_LIFE_SOURCE.models).map((path) => ({ path })),
@@ -3566,7 +3566,7 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
       : from?.from === 'ambientcg'
         ? 'ambientCG'
         : placedFrom !== undefined
-          ? `${placedFrom.host} (${placedFrom.downloadedBy ?? 'the owner’s download'}, #${String(placedFrom.issue)})`
+          ? `${placedFrom.host} (${placedFrom.downloadedBy === undefined ? 'the owner’s download' : `downloaded by ${placedFrom.downloadedBy}`}, #${String(placedFrom.issue)})`
           : 'Poly Haven';
   const by =
     source.technique === undefined
