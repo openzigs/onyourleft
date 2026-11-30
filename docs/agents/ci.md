@@ -2343,6 +2343,17 @@ and is also why its action pins drifted behind `rules.yml`'s without anything no
 the SHA**: a Dependabot bump changes only the pin, which leaves the comment naming a different
 commit than the one running.
 
+[`.github/workflows/ios-release.yml`](../../.github/workflows/ios-release.yml) — **`iOS release`**
+([#1778](https://github.com/openzigs/onyourleft/issues/1778)) — on `workflow_dispatch` only, on
+`macos-latest`, with `contents: read`: archives the iOS app unsigned, signs it in
+`xcodebuild -exportArchive` with the App Store Connect API key in secrets (`ASC_API_KEY_P8`,
+`ASC_KEY_ID`, `ASC_ISSUER_ID`, `APPLE_TEAM_ID`), deletes the key in an `if: always()` step, reads the
+signed app back (`apps/mobile/tools/ios-ci.mjs signed-ipa`: Apple Distribution, an entitlement
+allow-list with no HealthKit, the bundle ID, the version) and keeps the `.ipa` as the `ios-ipa`
+artefact. It publishes nothing. Not a required check: `apps/mobile/src/ios/release-pipeline.test.ts`
+reads it and runs its scripts on every pull request. [`apps/mobile/RELEASE.md`](../../apps/mobile/RELEASE.md)
+§14 is how to run it and what it has proved.
+
 Repository-level security scanning — CodeQL default setup, secret scanning with push protection, and
 Dependabot alerts and security updates — is **already enabled on the repository** and needs no
 workflow step. Adding one would duplicate it.

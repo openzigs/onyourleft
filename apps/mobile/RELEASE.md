@@ -2,8 +2,8 @@
 
 [#95](https://github.com/openzigs/onyourleft/issues/95). Read [§1](#1-what-has-and-has-not-been-done) before trusting anything else here.
 
-§1 to §11 are Android. **§12 to §14 are iOS** (export compliance, #1777; the App Privacy label,
-#1776; the App Store submission, #1780) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
+§1 to §11 are Android. **§12 to §15 are iOS** (export compliance, #1777; the App Privacy label,
+#1776; building and signing in CI, #1778; the App Store submission, #1780) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
 
 ## 1. What has and has **not** been done
 
@@ -828,7 +828,88 @@ rather than under-declared; each row records the date and where it was given. **
 in App Store Connect yet**: enter the label as the rows give it (#1780). Nothing tracks, and every
 collected type is *Linked to You* for *App Functionality*.
 
-## 14. iOS: the App Store submission ([#1780](https://github.com/openzigs/onyourleft/issues/1780))
+## 14. iOS: building and signing in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778))
+
+[`.github/workflows/ios-release.yml`](../../.github/workflows/ios-release.yml), **iOS release**,
+run by hand (`workflow_dispatch`) on `macos-latest` and nowhere else. It builds the app, signs it for
+the App Store with an App Store Connect API key, reads the signed product back, and keeps the `.ipa`
+as the run's `ios-ipa` artefact. **It publishes nothing**: the upload to App Store Connect is
+[#1779](https://github.com/openzigs/onyourleft/issues/1779). The owner's ruling D-8 on #15: the key in
+repository secrets plus `xcodebuild`, with no fastlane and no `match` repository.
+
+### Running it
+
+Actions → **iOS release** → *Run workflow*, from `main` (or from a `v*` tag, which must then name the
+app's version), choosing the **channel**: `testflight` (the default) or `app-store`. The app's About
+page names the channel it was built for (`apps/web/src/support/release-channel.ts`, #3239). One
+binary goes to TestFlight and, once submitted, to the App Store, so the build cannot tell which: pick
+`app-store` for the build you mean to submit for review.
+
+### The secrets it reads, by name
+
+| Secret | What it holds |
+| --- | --- |
+| `ASC_API_KEY_P8` | the App Store Connect API key's `.p8` file, its whole contents |
+| `ASC_KEY_ID` | that key's ID |
+| `ASC_ISSUER_ID` | the issuer ID of the team's API keys |
+| `APPLE_TEAM_ID` | the Apple Developer team's ten-character ID |
+
+The first three were set on 2026-11-29. ⚠️ **`APPLE_TEAM_ID` is not set yet**, and the workflow
+refuses to run without it: the archive is built unsigned and records no team, so the export must be
+told one (`teamID` in its export options), and `apps/mobile/CLAUDE.md` keeps everything that names
+the team out of the repository. It is a secret rather than a variable so that the export's log does
+not print it.
+
+### What it does
+
+1. **The version.** Every `MARKETING_VERSION` in `ios/App/App.xcodeproj/project.pbxproj`, `version`
+   in `apps/mobile/package.json` and, on a tag, the tag must name one number, or the run stops
+   before anything is installed. The project said `1.0` until #1778 set it to the package's `0.9.0`;
+   `src/ios/release-pipeline.test.ts` holds the two together on every pull request.
+2. **Xcode** is selected by `DEVELOPER_DIR`, the same one as `rules.yml`'s `ios` shard, and checked
+   against Apple's upload floor before the build.
+3. **The archive is built unsigned** (`CODE_SIGNING_ALLOWED=NO`). Automatic signing at archive time
+   needs a development profile, and a team with no registered device cannot have one: that is what
+   the first local TestFlight upload found (comment on #1778, 2026-11-29).
+4. **The export signs it**: `xcodebuild -exportArchive` with `method` `app-store-connect`,
+   `destination` `export`, `signingStyle` `automatic`, `-allowProvisioningUpdates` and the three
+   authentication-key flags, `-authenticationKeyPath`, `-authenticationKeyID` and
+   `-authenticationKeyIssuerID` (flag names read from `xcodebuild -help`, Xcode 27.2). Xcode makes
+   the distribution profile and the cloud-managed distribution certificate itself.
+   `manageAppVersionAndBuildNumber` is off, so the version is the one step 1 compared.
+5. **The key is on disk for that one step**: written to the runner's temporary directory, readable
+   by the runner's user alone, immediately before it, and deleted by a step that runs even when the
+   export fails.
+6. **The signed product is read back** (`tools/ios-ci.mjs signed-ipa`): the `.ipa` is unpacked and
+   the app inside it must verify with `codesign`, be signed by an **Apple Distribution**
+   certificate, not be debuggable (`get-task-allow`), have the bundle ID `dev.openzigs.onyourleft`
+   (D-12) and the package's version, and carry **no entitlement outside the committed allow-list**,
+   `RELEASE_ENTITLEMENTS` in `tools/ios-ci.mjs`. Release 1's list has no HealthKit entitlement
+   (D-6). The entitlements come from the profile Xcode makes for the App ID, so a capability switched
+   on in Apple's portal reaches the app with no change here; this step is where it turns a run red.
+   Adding a key to the list is a decision for review, never a fix for a red run.
+
+### What has and has not been proved
+
+| Piece | State |
+| --- | --- |
+| The workflow's shape and its scripts | **Tested on every pull request** by `src/ios/release-pipeline.test.ts`: the trigger, the runner, the pins, the permissions, no secret printed, the key's removal, nothing published; the version, key, export, removal and web-build steps executed against stub tools |
+| The read-back's decisions | **Tested** in `tools/ios-ci.test.mjs`; the `codesign` read itself was run on a Mac against an ad hoc signed app carrying a HealthKit entitlement, which it refused |
+| A signed `.ipa` from CI | ⚠️ **Not yet.** A workflow can be dispatched only once it is on `main`, and it needs `APPLE_TEAM_ID` |
+| The allow-list against a real distribution signature | ⚠️ **Not yet.** It lists the keys an App Store signature is expected to carry; the first run prints the keys it found |
+
+⚠️ **The key's role.** The key set on 2026-11-29 has the **App Manager** role. Developers report that
+cloud-managed distribution signing with an API key needs the **Admin** role and fails otherwise with
+"Cloud signing permission error" ([Apple Developer Forums thread
+698117](https://developer.apple.com/forums/thread/698117); no Apple answer there). The export step
+turns that line into an annotation. If the first run shows it, the fix is an Admin key in the same
+three secrets.
+
+⚠️ **The build number.** `CURRENT_PROJECT_VERSION` is `1`, and build 1 of 0.9.0 was uploaded from a
+Mac on 2026-11-29, so App Store Connect refuses another build 1 of 0.9.0. This workflow keeps
+artefacts only, so it does not change the number; raising it before an upload is #1779's.
+
+## 15. iOS: the App Store submission ([#1780](https://github.com/openzigs/onyourleft/issues/1780))
 
 The listing and the review notes are [`APP_STORE.md`](APP_STORE.md), one block per App Store
 Connect field, and `src/ios/app-store-listing.test.ts` holds them to Apple's limits and naming

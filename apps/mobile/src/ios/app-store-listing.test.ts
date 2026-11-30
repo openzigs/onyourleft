@@ -261,3 +261,25 @@ describe('APP_STORE.md, the review notes', () => {
     expect(NOTES).toMatch(/^TRAINER CONTROL RUNS ONLY IN THE FOREGROUND$/m);
   });
 });
+
+describe('RELEASE.md, where the listing is cited from', () => {
+  const RELEASE = read('apps/mobile/RELEASE.md');
+  const numbers = [...RELEASE.matchAll(/^## (\d+)\. /gm)].map((m) => Number(m[1]));
+  const submission = /^## (\d+)\. iOS: the App Store submission/m.exec(RELEASE);
+
+  it('numbers its sections once each, in order', () => {
+    expect(numbers).toEqual(numbers.map((_, i) => i + 1));
+  });
+
+  it('keeps §14 for building and signing in CI, which other files cite', () => {
+    expect(RELEASE).toMatch(/^## 14\. iOS: building and signing in CI/m);
+  });
+
+  it('puts the App Store submission after it, and APP_STORE.md and the intro follow that number', () => {
+    expect(submission?.[1]).toBe('15');
+    expect(read('apps/mobile/APP_STORE.md')).toContain(
+      `[\`RELEASE.md\`](RELEASE.md) §${submission?.[1]} is`,
+    );
+    expect(RELEASE).toMatch(new RegExp(`§12 to §${numbers.at(-1)} are iOS[^]*?#1778[^]*?#1780`));
+  });
+});

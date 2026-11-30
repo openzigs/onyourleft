@@ -1,7 +1,7 @@
 # The App Store listing and the review notes
 
 [#1780](https://github.com/openzigs/onyourleft/issues/1780). What the owner pastes into App Store
-Connect for the first iOS submission, word for word. [`RELEASE.md`](RELEASE.md) §14 is the rest of
+Connect for the first iOS submission, word for word. [`RELEASE.md`](RELEASE.md) §15 is the rest of
 the submission: what is entered where, the screenshots, the questionnaires and what each rests on.
 
 ⚠️ **Paste from this file, never type a field by hand.** `src/ios/app-store-listing.test.ts` reads
