@@ -217,10 +217,11 @@ async function open(
 
 /**
  * The page that is opened with the realistic world chosen — #2335. In the
- * standard world, which the harness chooses, the Delivery picker lists no
- * course (DL6) and says so, so there would be no sections to measure. The
- * choice is stored as the Settings switch stores it, and taken away again once
- * the page has read it as it opened, so no other route sees it.
+ * standard world, which the harness chose by storing nothing until #3523, the
+ * Delivery picker lists no course (DL6) and says so, so there would be no
+ * sections to measure. Since #3523 nothing stored is the realistic world, and
+ * the choice is still stored, as the Settings switch stores it, so that this
+ * page is measured in it whatever the default is.
  */
 const REALISTIC_WORLD_FOR = hrefFor(DELIVERY_COURSES_ROUTE);
 
