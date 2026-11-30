@@ -876,12 +876,15 @@ submitting, on that build.
       (D-1). The SKU is any string of the owner's; it is never shown.
 - [ ] **Devices**: iPhone and iPad (D-3, the ruling of 2026-11-29). The built app already says both
       (`ios-ci.mjs` §`deviceFamily`).
-- [ ] **Apple silicon Mac and Apple Vision Pro availability: an open owner question** (#1780's
-      revision block). An iPad app is offered on both by default. *Recommended*: turn both off
-      under *Pricing and Availability* until the app has been run on each, because nothing has been
-      checked there and Bluetooth and the 3D world are the parts most likely to differ.
-- [ ] **Category**: an owner choice. *Recommended*: primary **Health & Fitness**, secondary
-      **Sports**.
+- [ ] **Apple silicon Mac availability: on**, by the owner's decision of 2026-11-30 (#1780's
+      revision block), after the owner ran the app as *Designed for iPad* on an Apple silicon Mac:
+      the trainer paired and a ride worked. An iPad app is offered there by default; leave it on
+      under *Pricing and Availability*.
+- [ ] **Apple Vision Pro availability: off**, by the same decision, because the app has not been
+      run there and Bluetooth and the 3D world are the parts most likely to differ. An iPad app is
+      offered there by default, so turn it off under *Pricing and Availability*.
+- [ ] **Category**: primary **Health & Fitness**, secondary **Sports** (the owner's ruling of
+      2026-11-30).
 - [ ] **Price**: free, no in-app purchases.
 - [ ] **Storefronts**: the EU storefronts follow #1750 (the trader declaration is Active). France
       is open (§12, "France — open"): leave France out or take the ruling first. **No alternative
@@ -940,7 +943,8 @@ is a recommendation with its reason; the owner answers the form.
 | Gambling, simulated gambling, loot boxes | No / None | None |
 | Contests | **Infrequent** | Lap races, leaderboards and Delivery scores are *"sport or fitness contests"*; *Frequent* would make the app 13+, and is the answer if the owner reads races as central |
 
-On those answers the rating is **9+**, from *Health or wellness topics*.
+On those answers the rating is **9+**, from *Health or wellness topics*. The owner ruled on
+2026-11-30 that *Contests* is answered **Infrequent**, so the rating is 9+.
 
 ### Review times, and a rejection
 
