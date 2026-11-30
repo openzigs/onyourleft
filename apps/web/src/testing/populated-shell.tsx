@@ -912,7 +912,8 @@ function gamePort(populated: boolean): GamePort {
  * Bluetooth that answers "available" to measure that state's fold too. And
  * since #1133 `gameTrainer`: the fixture hands the game no trainer, so the
  * chooser's *Not released* notice is in no walk unless a caller supplies one
- * whose last release was refused.
+ * whose last release was refused. And since #3238 `shellKind`, for the walk of
+ * every route as the iOS app (`shell/ios-no-back.test.tsx`).
  */
 export type PopulatedShellExtras = Pick<
   AppShellProps,
@@ -921,7 +922,7 @@ export type PopulatedShellExtras = Pick<
   Partial<
     Pick<
       AppShellProps,
-      'capabilities' | 'routeUpdates' | 'gameTrainer' | 'nativeShell' | 'openWorld'
+      'capabilities' | 'routeUpdates' | 'gameTrainer' | 'nativeShell' | 'shellKind' | 'openWorld'
     >
   >;
 
