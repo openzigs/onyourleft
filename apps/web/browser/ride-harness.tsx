@@ -131,6 +131,7 @@ import {
   writeGroupRideKept,
 } from '../src/game/group-ride/choice';
 import { writeDeliveryProgress } from '../src/game/delivery/delivery-progress';
+import { RIDER_DRAFT_STORAGE_KEY, writeRiderDraftChoice } from '../src/game/rider-draft-preference';
 import { deliveryTown } from '../src/game/delivery/delivery-town-testing';
 import type { CapabilityProbe } from '../src/support/bluetooth-support';
 import { AI_PACER_LINE } from './ai-pacer-line';
@@ -879,6 +880,13 @@ const NO_CALORIES = new URLSearchParams(window.location.search).get('calories') 
 const NO_GHOST = new URLSearchParams(window.location.search).get('ghost') === 'none';
 
 /**
+ * `ride.html?draft=off` — #2967: the ride with the rider's own *Draft* in
+ * *Your ride* turned off, written where the picker keeps it, so the HUD's
+ * Draft field reads *Off* with "Your choice" under it.
+ */
+const RIDER_DRAFT_OFF = new URLSearchParams(window.location.search).get('draft') === 'off';
+
+/**
  * `ride.html?dropped=on` — #2755: a ride whose pacer and ghost the rider drops
  * behind the chase camera at once, so the markers at the world's edge
  * (`game/off-screen-marker.ts`) are laid over the real HUD. The ghost rides
@@ -1232,6 +1240,8 @@ const TRAINER: GameTrainerPort = {
   // #1312. @see LAP_ENDED
   courseLine: (event) => (LAP_ENDED && event.kind === 'lap' ? HARNESS_LAPS : undefined),
   rideLapSeconds: () => (LAP === 'ended' || LAP === 'riding' ? 59 * 60 + 59 : undefined),
+  // #2263: the lap in progress's average power, as wide as the laps' own.
+  rideLapAveragePower: () => (LAP === 'ended' || LAP === 'riding' ? watts(342) : undefined),
   runningWorkout: () => GRAPH,
   // #1244: a re-plan waiting, which is what puts *Keep the plan* on the HUD.
   workoutPlanChange: () => (GRAPH_REPLAN ? { waiting: REPLAN_WAITING, quiet: false } : undefined),
@@ -1712,6 +1722,11 @@ async function run(): Promise<void> {
   // #3495: a shared page's origin keeps the group's setup between queries,
   // and the group writes it as it rides, so absent means off here too.
   localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
+  // #2967: and the rider's own Draft, on unless `?draft=off` asks.
+  localStorage.removeItem(RIDER_DRAFT_STORAGE_KEY);
+  if (RIDER_DRAFT_OFF) {
+    writeRiderDraftChoice(localStorage, false);
+  }
   if (GROUP_RIDE) {
     writeGroupRideKept(localStorage, {
       ...DEFAULT_GROUP_RIDE,
