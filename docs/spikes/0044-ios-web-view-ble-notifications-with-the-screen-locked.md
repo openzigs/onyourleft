@@ -19,10 +19,12 @@
 - **Read against**: `main` at `6aec5e416`. Module names below are that commit's
 - **The measurement build**: the branch
   [`spike/issue-1753-s1-probe`](https://github.com/openzigs/onyourleft/tree/spike/issue-1753-s1-probe)
-  at commit `72d0de23f8505f5572a695f8eb01a6515951ff05`, which is `6aec5e416` plus the probe of §3.2.
-  **It is never merged** (the issue's Component line)
-- **Status of this document**: a **spike write-up**. It records a protocol now and measurements
-  later, and it decides nothing (`docs/agents/conventions.md` §7). Every decision is the owner's, on
+  at commit `72d0de23f8505f5572a695f8eb01a6515951ff05`, which is `6aec5e416` plus the probe of §3.2,
+  as pre-registered. **The 2-hour V1 run of 2026-11-30 used `df968f403`**, which is `72d0de23f`
+  plus one fix to the read-back (§5). **It is never merged** (the issue's Component line)
+- **Status of this document**: a **spike write-up**. It records the protocol pre-registered on
+  2026-11-29, the measurement of 2026-11-30 (§5) and the recommendation §6's mapping gives for it
+  (§6.1), and it decides nothing (`docs/agents/conventions.md` §7). Every decision is the owner's, on
   #15
 
 > ## ⚠️ What this spike found, in one paragraph
@@ -223,8 +225,10 @@ ride is recorded, for that reason.
 
 ## 5. Results
 
-**One run was made: run 2 below, V1 with Low Power Mode off, on 2026-11-30**, read back by the
-maintainer with the owner present and posted on #3530 the same day. The owner then ruled that it is
+**One run was made: the 2-hour V1 run of 2026-11-30 (§5 row 2), with Low Power Mode off**, read
+back by the maintainer with the owner present and posted on #3530 the same day, with a correction
+to the read-back the same day. The owner's ruling and the comments on #3530 call it **"run 1"**;
+this file calls it *the 2-hour V1 run of 2026-11-30 (§5 row 2)* throughout. The owner then ruled that it is
 enough to close S1 (§5.3). Every other row says why it holds no number. A row reading *"seemed to
 work"* is not filled.
 
@@ -233,7 +237,7 @@ work"* is not filled.
 from `apps/mobile/package.json` at `6aec5e416`), the iPadOS major version, and how the build was
 signed (a free or a paid account).
 
-**Versions, as run (run 2)**: the build was `spike/issue-1753-s1-probe` at **`df968f403`**, a Debug
+**Versions, as run (the 2-hour V1 run of 2026-11-30, §5 row 2)**: the build was `spike/issue-1753-s1-probe` at **`df968f403`**, a Debug
 build. That is `72d0de23f` plus one fix to the read-back (it scans gaps to the window's end), which
 changes no probe row and nothing on the recording path. Capacitor `@capacitor/ios` 8.5.3 and
 `@capacitor/core` 8.5.3, `@capacitor-community/bluetooth-le` 8.3.0, the same in
@@ -243,17 +247,17 @@ changes no probe row and nothing on the recording path. Capacitor `@capacitor/io
 | Run | Variant | Low Power Mode | Length | N_ios | N_ref | N_ios / N_ref | Longest iPad-only missing run | `boot` in window | WebContent kill or iOS 26.x suspend/freeze seen | Gap pattern (`perTenMinutes`, `notifyGaps`, `tickGaps`) | T1 / T2 / T3 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | V1 | off | pre-run, 20 min | **not made as a separate run**: the session went straight to the locked run, after the probe logged 60 of 60 heart-rate notifications in the minute before the lock | | | | | | | |
-| 2 | V1 | off | 2 h: **7,296 s locked**, in two windows (5,339 s, a 5 s unlock, 1,957 s) | **7,288 heart-rate notifications** in the locked windows (5,333 + 1,955). Present slots for the whole ride: 6,811 of 8,303 | **no reference** (deviation below); nominal 1 Hz over wall-clock time = 7,296 | **99.9 %** by notifications | **2.2 s** longest heart-rate notification gap (locked 1); 1.6 s in locked 2. No missing slot run over 1 s while the strap was worn | **none**: one `boot` in the whole log, at start-up | **none** | No gap over 3 s in heart rate, trainer (2AD2) notifications or ticks across the run. Ticks throttled to about 0.5 Hz while hidden (2,670 in locked 1, 979 in locked 2); BLE callbacks were not throttled. Table below | **T1 pass** on notification count; T1 by slots not measurable as defined (below). **T2 pass. T3 pass** |
+| 2 | V1 | off | 2 h: **7,296 s locked**, in two windows (5,339 s, a 5 s unlock, 1,957 s) | **7,288 heart-rate notifications** in the locked windows (5,333 + 1,955). **Present slots in the locked windows: 6,659 of 7,294 (91.3 %)**. Whole ride: 6,811 of 8,303 | **no reference** (deviation below); nominal 1 Hz over wall-clock time = 7,296 | **99.9 %** by notifications | **2.2 s** longest heart-rate notification gap (locked 1); 1.6 s in locked 2. Missing slots while locked: 633 runs of 1 s and one of 2 s, none longer | **none**: one `boot` in the whole log, at start-up | **none** | No gap over 3 s in heart rate, trainer (2AD2) notifications or ticks across the run. Ticks throttled to about 0.5 Hz while hidden (2,670 in locked 1, 979 in locked 2); BLE callbacks were not throttled. Table below | **T1 pass** on notification count, a sound stand-in here (below); T1 by slots not measurable as defined. **T2 pass. T3 pass** |
 | 3 | V1 | on | pre-run, 20 min | **not measured — skipped by owner decision 2026-11-30** | | | | | | | |
 | 4 | V1 | on | 2 h | **not measured — skipped by owner decision 2026-11-30** | | | | | | | |
-| 5 | V1, case (a), another app full screen | off | 30 min | **not measured**: the owner ruled run 2 enough to close S1 (§5.3) | | | | | | | |
-| 6 | V1, case (b), Split View or Slide Over | off | 30 min | **not measured**: the owner ruled run 2 enough to close S1 (§5.3) | | | | | | | |
+| 5 | V1, case (a), another app full screen | off | 30 min | **not measured**: the owner ruled the 2-hour V1 run of 2026-11-30 enough to close S1 (§5.3) | | | | | | | |
+| 6 | V1, case (b), Split View or Slide Over | off | 30 min | **not measured**: the owner ruled the 2-hour V1 run of 2026-11-30 enough to close S1 (§5.3) | | | | | | | |
 | — | Android reference (§3.1) | — | — | **not measured — skipped by owner decision 2026-11-30** | | | | | | | |
 | — | V2 | — | — | not built (§4) | | | | | | | |
 | — | V3 | — | — | **not measured**: not runnable on this device (§4) | | | | | | | |
 | — | V4 | off, on | — | not built and not run: built only if V1 fails (§2.3), and V1 did not fail | | | | | | | |
 
-#### Run 2: setup and deviation
+#### The 2-hour V1 run of 2026-11-30: setup and deviation
 
 A chest heart-rate strap and the smart trainer were both connected. Low Power Mode was off. The
 owner unplugged and locked the iPad after the probe was confirmed logging (60 of 60 heart-rate
@@ -262,7 +266,7 @@ notifications in the minute before the lock).
 **Deviation, recorded before the run: there was no Android reference recording.** N_ref is the
 strap's nominal 1 Hz over wall-clock time, not §3.1's simultaneous foreground recording.
 
-#### Run 2: the probe log, per window
+#### The 2-hour V1 run of 2026-11-30: the probe log, per window
 
 The windows come from the probe's `visibility` rows.
 
@@ -279,39 +283,55 @@ The windows come from the probe's `visibility` rows.
 - **Reloads**: one `boot` row, so the page never reloaded.
 - **JS timers** were throttled to about 0.5 Hz while hidden. BLE notification callbacks were not.
 
-#### Run 2: the recorded read-back
+#### The 2-hour V1 run of 2026-11-30: the recorded read-back
 
-`__s1.recorded`, through `ActivityStore.getStreamSet`, on the activity saved from the run:
+`__s1.recorded`, through `ActivityStore.getStreamSet`, on the activity saved from the run, over the
+whole ride:
 
 - **Slots and present**: 8,303 slots, 6,811 present.
-- **Missing runs**: only two, both **after the strap was taken off**: one at 7,434 s for 19 s, one at
-  7,468 s for 835 s. The probe's last heart-rate notification was at 7,428 s.
-- The remaining roughly 620 missing slots are **single seconds**. They match the probe's own
-  second-resolution count (6,775 slots from 7,427 notifications): a strap at about 1 Hz sometimes
-  lands two notifications in one wall-clock second and none in the next, and §2.1's stamping at
-  second resolution puts both in one slot.
+- **Missing runs**: two, both **after the strap was taken off**: one at 7,434 s for 19 s, one at
+  7,468 s for 835 s. The probe's last heart-rate notification was at 7,428 s. **`missingRuns` lists
+  runs of 3 s or more only**, so it says nothing about shorter holes.
 
-#### Run 2 against §2.2
+**N_ios, over the locked windows that §2.1 defines it over.** The saved ride's heart-rate `present`
+bitmask, decoded on the iPad (it agrees with the read-back: 6,811 present in total), counted per
+locked window in ride seconds:
+
+| Locked window (ride seconds) | Slots | Present | Missing runs by length |
+|---|---|---|---|
+| 1: 74–5412 | 5,338 | 4,871 | 465 × 1 s, 1 × 2 s |
+| 2: 5418–7374 | 1,956 | 1,788 | 168 × 1 s |
+| **Both** | **7,294** | **6,659 (91.3 %)** | **633 × 1 s, 1 × 2 s; none longer** |
+
+**N_ios = 6,659 of 7,294 locked slots.** The longest missing run while locked is 2 s, which matches
+the probe's longest notification gap of 2.2 s. Over the whole ride, 8,303 − 6,811 − 19 − 835 =
+**638** missing slots lie outside the two listed runs, all of them 1 s or 2 s holes. They are
+consistent with notifications at about 1 Hz binned by wall-clock second: a strap at about 1 Hz
+sometimes lands two notifications in one second and none in the next, and §2.1's stamping at
+second resolution puts both in one slot. The probe's own second-resolution count agrees (6,775
+slots from 7,427 notifications).
+
+#### The 2-hour V1 run of 2026-11-30 against §2.2
 
 | Criterion | Result |
 |---|---|
-| **T1** (N_ios ≥ 0.98 × N_ref) | **Pass on notification count**: 7,288 of a nominal 7,296, 99.9 % |
-| **T2** (no run of more than 10 missing slots) | **Pass** while the strap was worn: no missing run over 1 s before the strap came off |
+| **T1** (N_ios ≥ 0.98 × N_ref) | **Pass on notification count**: 7,288 of a nominal 7,296, 99.9 %. A sound stand-in here: no notification gap exceeded 2.2 s and the JS ticks were continuous at about 0.5 Hz while locked, so JS ran throughout and **no queued burst was delivered on resume**, which is the loss §2.1's slot count exists to expose |
+| **T2** (no run of more than 10 missing slots) | **Pass** while the strap was worn: the longest missing run in the locked windows is 2 s |
 | **T3** (no `boot` in the window) | **Pass** |
 
-**T1 by present slots, as §2.1 defines it, was not measurable.** The present-slot count is 91.6 % of
-the nominal, and the shortfall is the second-binning artefact above: single empty seconds beside
-seconds that received two notifications. The Android reference would show the same artefact, which
-is why §2.2 judges N_ios against a recording and not against a nominal rate. With no reference, the
-slot ratio cannot be judged against the line. **The owner accepted the notification-count evidence
-in its place** (§5.3). The 0.97–0.99 repeat rule of §2.2 does not arise: the ratio that was judged
-is 0.999.
+**T1 by present slots, as §2.1 defines it, was not measurable.** N_ios is 6,659 of 7,294 locked
+slots (91.3 % of the nominal), and the shortfall is the second-binning artefact above: 1–2 s holes
+beside seconds that received two notifications. The Android reference would show the same
+artefact, which is why §2.2 judges N_ios against a recording and not against a nominal rate. With
+no reference, the slot ratio cannot be judged against the line. **The owner accepted the
+notification-count evidence in its place** (§5.3). The 0.97–0.99 repeat rule of §2.2 does not
+arise: the ratio that was judged is 0.999.
 
 ### 5.1 The research's §8 items
 
 - **Item 1** (whether JS in WKWebView receives notifications for 2 hours with the screen locked,
   under any variant): **answered, yes, under V1 with Low Power Mode off, on an iPad on iPadOS 18.**
-  Run 2 held 7,296 locked seconds with 99.9 % of the strap's nominal heart-rate notifications
+  The 2-hour V1 run of 2026-11-30 held 7,296 locked seconds with 99.9 % of the strap's nominal heart-rate notifications
   reaching JavaScript, no heart-rate gap over 2.2 s, trainer data complete and no page reload. JS
   timers were throttled to about 0.5 Hz while locked, and BLE callbacks were not. Not answered:
   Low Power Mode on, and an iPhone.
@@ -335,8 +355,8 @@ is 0.999.
 
 ### 5.3 The owner's ruling, 2026-11-30
 
-Posted on #3530: run 1 of 2026-11-30 (run 2 in the table above: V1 with Low Power Mode off, 7,296 s
-locked, 99.9 % of heart-rate notifications, longest gap 2.2 s, no reload, trainer data complete) is
+Posted on #3530: "run 1" of 2026-11-30 (the 2-hour V1 run of 2026-11-30, §5 row 2: Low Power Mode
+off, 7,296 s locked, 99.9 % of heart-rate notifications, longest gap 2.2 s, no reload, trainer data complete) is
 **enough to close S1 for the App Store**. The Android reference run and the Low Power Mode **on**
 run are **skipped, not deferred**, and this write-up records both as not measured by owner
 decision. If a rider later reports data lost with Low Power Mode on, that is a new issue (the fix
@@ -346,6 +366,9 @@ being to tell the rider, or to keep the screen awake during a ride).
 
 **Not written until §5 is filled.** What it will say is fixed by §2.3 now, so that it cannot be
 chosen after the numbers:
+
+*Note, 2026-11-30: §5 is now filled with the 2-hour V1 run of 2026-11-30, and §6.1 below applies
+this mapping to it. The sentence above and the table below are kept as pre-registered.*
 
 | §5 shows | D-7 | D-9 |
 |---|---|---|
