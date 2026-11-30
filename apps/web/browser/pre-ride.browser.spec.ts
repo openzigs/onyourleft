@@ -1506,3 +1506,197 @@ test.describe('#2578 — a level’s four weather chips are one row on the table
     }
   }
 });
+
+/*
+ * #2578, the cycle-3 review of #3318 — THE ROW ON ANY FONT, ON A PHONE, AND IN
+ * FORCED COLOURS.
+ *
+ * The body font is the platform's (`--oyl-font-family-body` is `system-ui`),
+ * so the describe above proves the row only on the machine's own font: on a
+ * Mac it held without the wide layout's narrowing chips, on CI's Linux font
+ * *Dusk* wrapped (run 46339794108). Here the font is forced to a wide one on
+ * every platform, Verdana or, where there is none, DejaVu Sans; a check first
+ * says the four one-line chips really are wider than the row, so a narrow
+ * fallback reads as a failed premise rather than a pass.
+ *
+ * The narrowing is the wide layout's alone: with a 0 basis the row never wraps,
+ * so on a phone the chips narrowed and grew tall instead (103 px at 412×915).
+ * On a phone a chip is 44 to 60 px tall, two rows of whole chips, and nothing
+ * scrolls sideways. In forced colours the chosen chip's doubled edge has its
+ * own padding (`theme.css` §"forced-colors"), so there each chip must keep the
+ * size it has out of them, on one row.
+ */
+const WIDE_FONT = "Verdana, 'DejaVu Sans', sans-serif";
+
+/** At most a chip's one line and a little: two lines would be about 70 px. */
+const PHONE_CHIP_MAX_PIXELS = 60;
+
+const PHONE_WEATHER_VIEWPORTS: readonly ChooserViewport[] = [
+  { name: 'a phone — 412×915', width: 412, height: 915, insets: false },
+  { name: 'a phone — 360×800', width: 360, height: 800, insets: false },
+];
+
+interface WeatherChipRead {
+  readonly text: string;
+  readonly top: number;
+  readonly right: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+interface WeatherRowRead {
+  readonly optionsWidth: number;
+  readonly optionsRight: number;
+  /** The four chips' one-line widths and the three gaps, as if never narrowed. */
+  readonly oneLineWidth: number;
+  readonly scrollWidth: number;
+  readonly chips: readonly WeatherChipRead[];
+}
+
+async function openEveningRound(
+  page: Page,
+  viewport: ChooserViewport,
+  font: string | undefined,
+): Promise<void> {
+  await page.addInitScript(
+    (finished) =>
+      window.localStorage.setItem(
+        'oyl.game.delivery.levels.v1',
+        JSON.stringify({ version: 1, finished }),
+      ),
+    LEVEL_WEATHER_LEVELS.map((each) => each.id),
+  );
+  if (viewport.insets) {
+    await applyInsets(page, PIXEL_TABLET_LANDSCAPE_INSETS);
+  }
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await page.goto(`${PRODUCT_ORIGIN}/#/game?route=level%3Aevening-round&play=delivery`);
+  if (font !== undefined) {
+    await page.addStyleTag({ content: `:root { --oyl-font-family-body: ${font}; }` });
+  }
+  await expect(page.locator('.oyl-game__weather .oyl-chips__options > label')).toHaveCount(4);
+}
+
+async function readWeatherRow(page: Page): Promise<WeatherRowRead> {
+  return page.evaluate(() => {
+    const options = document.querySelector('.oyl-game__weather .oyl-chips__options');
+    if (options === null) throw new Error('no weather chips');
+    const labels = [...options.querySelectorAll(':scope > label')];
+    const oneLine = labels.map((label) => {
+      const probe = label.cloneNode(true) as HTMLElement;
+      probe.removeAttribute('for');
+      // Off the radio group before it joins the page: a checked clone with the
+      // group's name would uncheck the rider's choice.
+      for (const input of probe.querySelectorAll('input')) {
+        input.removeAttribute('id');
+        input.removeAttribute('name');
+      }
+      probe.style.cssText =
+        'position:absolute;visibility:hidden;flex:none;inline-size:max-content;max-inline-size:none;white-space:nowrap';
+      options.append(probe);
+      const width = probe.getBoundingClientRect().width;
+      probe.remove();
+      return width;
+    });
+    const gap = Number.parseFloat(window.getComputedStyle(options).columnGap) || 0;
+    const box = options.getBoundingClientRect();
+    return {
+      optionsWidth: box.width,
+      optionsRight: box.right,
+      oneLineWidth: oneLine.reduce((sum, each) => sum + each, 0) + gap * (labels.length - 1),
+      scrollWidth: document.documentElement.scrollWidth,
+      chips: labels.map((label) => {
+        const { top, right, width, height } = label.getBoundingClientRect();
+        return { text: (label.textContent ?? '').trim(), top, right, width, height };
+      }),
+    };
+  });
+}
+
+function logWeatherRow(what: string, read: WeatherRowRead): void {
+  console.log(
+    `#2578 ${what}: row ${read.optionsWidth.toFixed(0)} px, one line ${read.oneLineWidth.toFixed(0)} px; ${read.chips
+      .map(
+        (each) =>
+          `${each.text} ${each.width.toFixed(0)}×${each.height.toFixed(0)} at ${each.top.toFixed(0)}`,
+      )
+      .join(', ')}`,
+  );
+}
+
+function expectOneRow(read: WeatherRowRead, width: number): void {
+  const first = read.chips[0];
+  if (first === undefined) throw new Error('no weather chips');
+  for (const chip of read.chips) {
+    expect(Math.abs(chip.top - first.top), `${chip.text} is on the first row`).toBeLessThanOrEqual(
+      SUBPIXEL_TOLERANCE,
+    );
+    expect(chip.height, `${chip.text} keeps the 44 px floor`).toBeGreaterThanOrEqual(
+      CHIP_TARGET_PIXELS,
+    );
+    expect(chip.right, `${chip.text} is whole inside the choice`).toBeLessThanOrEqual(
+      read.optionsRight + SUBPIXEL_TOLERANCE,
+    );
+    expect(chip.right, `${chip.text} is on the screen`).toBeLessThanOrEqual(width);
+  }
+}
+
+test.describe('#2578 — a level’s weather chips on a wide font, a phone and in forced colours', () => {
+  for (const viewport of LEVEL_WEATHER_VIEWPORTS) {
+    test(`one row on a wide font — evening-round, ${viewport.name}`, async ({ page }) => {
+      await openEveningRound(page, viewport, WIDE_FONT);
+      const read = await readWeatherRow(page);
+      logWeatherRow(`wide font, ${viewport.name}`, read);
+      // The premise: on this font the four one-line chips do not fit the row.
+      expect(read.oneLineWidth, 'the wide font is wider than the row').toBeGreaterThan(
+        read.optionsWidth,
+      );
+      expectOneRow(read, viewport.width);
+    });
+  }
+
+  for (const viewport of PHONE_WEATHER_VIEWPORTS) {
+    for (const font of [undefined, WIDE_FONT]) {
+      test(`whole chips that wrap the row — ${viewport.name}, ${font === undefined ? 'the platform’s font' : 'a wide font'}`, async ({
+        page,
+      }) => {
+        await openEveningRound(page, viewport, font);
+        const read = await readWeatherRow(page);
+        logWeatherRow(`${viewport.name}, ${font ?? 'system-ui'}`, read);
+        for (const chip of read.chips) {
+          expect(chip.height, `${chip.text} keeps the 44 px floor`).toBeGreaterThanOrEqual(
+            CHIP_TARGET_PIXELS,
+          );
+          expect(chip.height, `${chip.text} is one line, not narrowed`).toBeLessThanOrEqual(
+            PHONE_CHIP_MAX_PIXELS,
+          );
+          expect(chip.right, `${chip.text} is on the screen`).toBeLessThanOrEqual(viewport.width);
+        }
+        expect(read.scrollWidth, 'nothing scrolls sideways').toBeLessThanOrEqual(viewport.width);
+      });
+    }
+  }
+
+  test('forced colours keep the row and its chips — evening-round, 1280×800', async ({ page }) => {
+    const viewport = LEVEL_WEATHER_VIEWPORTS[0];
+    if (viewport === undefined) throw new Error('no viewport');
+    await openEveningRound(page, viewport, undefined);
+    const plain = await readWeatherRow(page);
+    await page.emulateMedia({ forcedColors: 'active' });
+    const forced = await readWeatherRow(page);
+    await expect(page.getByLabel('Level’s own: rain at dusk')).toBeChecked();
+    logWeatherRow('plain', plain);
+    logWeatherRow('forced colours', forced);
+    expectOneRow(forced, viewport.width);
+    for (const [index, chip] of forced.chips.entries()) {
+      const before = plain.chips[index];
+      if (before === undefined) throw new Error('a chip went missing');
+      expect(Math.abs(chip.width - before.width), `${chip.text} is as wide`).toBeLessThanOrEqual(
+        SUBPIXEL_TOLERANCE,
+      );
+      expect(Math.abs(chip.height - before.height), `${chip.text} is as tall`).toBeLessThanOrEqual(
+        SUBPIXEL_TOLERANCE,
+      );
+    }
+  });
+});
