@@ -499,6 +499,7 @@ describe('#3501: a queued event whose moment has passed is dropped, not said lat
   it('one still true is said a window late, as before', () => {
     expect(queuedIn('on-front', 'steady', 'your-pull').cue?.kind).toBe('your-pull');
     expect(queuedAt('in-line', 'climb').cue?.kind).toBe('climb');
+    expect(queuedAt('in-line', 'drop-warning').cue?.kind).toBe('drop-warning');
   });
 
   it.each<[CueEventKind, RiderRole, LinePhase, RiderRole, LinePhase]>([
@@ -508,6 +509,8 @@ describe('#3501: a queued event whose moment has passed is dropped, not said lat
     ['regroup', 'in-line', 'regrouping', 'in-line', 'steady'],
     ['last-wheel', 'drifting-back', 'steady', 'in-line', 'steady'],
     ['dropped', 'dropped', 'steady', 'in-line', 'steady'],
+    ['next-up', 'second-wheel', 'steady', 'on-front', 'steady'],
+    ['ease', 'drifting-back', 'steady', 'in-line', 'steady'],
   ])('%s: said while it is still so, dropped once it is not', (kind, role, phase, gone, held) => {
     expect(queuedIn(role, phase, kind).cue?.kind).toBe(kind);
     const dropped = queuedIn(gone, held, kind);
