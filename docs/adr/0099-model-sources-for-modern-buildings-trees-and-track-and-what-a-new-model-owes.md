@@ -374,3 +374,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   `bale` ceilings, none raised. The round bale beside them is not the pack's: no admitted source
   read that day publishes one, and the pipeline makes it. Recorded by the agent working #3384, at
   the maintainer session's request.
+- **2026-11-29** — **D-1's first row is superseded in part by
+  [ADR 0108](0108-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md), which adds the
+  animals in the mapped fields to its *For* column.** ADR 0108 was accepted by the owner on
+  2026-11-29 on pull request [#3527](https://github.com/openzigs/onyourleft/pull/3527) (#3475). The
+  row's licence, its other uses and its rules are unchanged, and the amendment of 2026-11-28 above
+  is read with ADR 0108.

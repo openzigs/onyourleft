@@ -1,22 +1,24 @@
-# ADR 0107: Quaternius CC0 kits are admitted for the animals in the fields
+# ADR 0108: Quaternius CC0 kits are admitted for the animals in the fields
 
-- **Status**: **Proposed, 2026-11-29**. It writes down a ruling the owner has already made (quoted
-  in Context), and the owner's acceptance of this wording is still owed. D-4 lists the questions,
-  each with a recommendation, and D-5 lists what acceptance changes. **No model is added by this
-  ADR**: the cow and the sheep it covers are already in the repository, from pull request
+- **Status**: **Accepted, 2026-11-29**, by the owner
+  ([comment](https://github.com/openzigs/onyourleft/pull/3527#issuecomment-7266368070)), as written,
+  with D-4's questions answered as recommended: Q1, D-1's *For* column is a scope; Q2, the new use
+  is the animals in the mapped fields only; Q3, accept. It writes down a ruling the owner made on
+  #3384 (quoted in Context). **No model is added by this ADR**: the cow and the sheep it covers are
+  already in the repository, from pull request
   [#3384](https://github.com/openzigs/onyourleft/pull/3384) (#3286, merged 2026-11-29)
 - **Date**: 2026-11-29
 - **Deciders**: **the owner**, who made the ruling on #3384 and answers D-4. **The author** wrote
   the wording and marks each point the ruling did not state as *the author's proposal*
 - **Issue**: [#3475](https://github.com/openzigs/onyourleft/issues/3475), a follow-up of #3384's
   review. Refs [#3286](https://github.com/openzigs/onyourleft/issues/3286)
-- **Number**: **0107**. On 2026-11-29 `main` (`6aec5e416`) holds no `docs/adr/` file numbered
-  above 0106, and `docs/agents/conventions.md` §7, `docs/agents/adr-numbering.md` and
-  `docs/architecture.md` each give 0107 as the next free number. Checked before writing: no open
-  pull request adds an ADR file numbered above 0106 (the open pull request
-  [#3464](https://github.com/openzigs/onyourleft/pull/3464) adds 0104, and 0098 is still claimed by
-  [#2966](https://github.com/openzigs/onyourleft/pull/2966)), and no open issue names an ADR 0107.
-  The next free number is then **0108**
+- **Number**: **0108**. Written as 0107 on 2026-11-29, when `main` (`6aec5e416`) held no
+  `docs/adr/` file numbered above 0106 and the three numbering records gave 0107 as the next free
+  number. The pull request [#3528](https://github.com/openzigs/onyourleft/pull/3528) (#3523, new
+  installs start in the realistic world) took 0107 the same day, and the owner ruled on acceptance
+  that it keeps 0107 and this ADR is renumbered to 0108. 0098 is still claimed by
+  [#2966](https://github.com/openzigs/onyourleft/pull/2966) and 0104 by
+  [#3464](https://github.com/openzigs/onyourleft/pull/3464). The next free number is then **0109**
 - **Supersedes, in part**: [ADR 0099](0099-model-sources-for-modern-buildings-trees-and-track-and-what-a-new-model-owes.md)
   **D-1**, the *For* cell of its first row (*"Quaternius, a kit whose own page states CC0"*), and
   nothing else in it. D-1 below adds one use to that cell
@@ -67,7 +69,7 @@ acceptance:
 
 | Source | Licence | Decided by | For |
 |---|---|---|---|
-| **Quaternius, a kit whose own page states CC0** | `CC0-1.0` | ADR 0099 D-1, ADR 0107 D-1 | urban building pieces (#3251), railway track pieces (#3253) **and the animals in the mapped fields (#3286)**, per kit, each kit named in the pull request that takes it |
+| **Quaternius, a kit whose own page states CC0** | `CC0-1.0` | ADR 0099 D-1, ADR 0108 D-1 | urban building pieces (#3251), railway track pieces (#3253) **and the animals in the mapped fields (#3286)**, per kit, each kit named in the pull request that takes it |
 
 - **The first kit taken for it is the Farm Animal Pack**, named in #3384, with its page read on
   2026-11-28. A later kit is named in the pull request that takes it, and its own page is read on
@@ -113,9 +115,9 @@ Nothing in the row's rules changes for an animal:
 
 1. The Status line reads **Accepted**, with the date and the comment that accepted it.
 2. ADR 0099 gains one dated `## Amendments` entry: *"D-1's first row is superseded in part by ADR
-   0107, which adds the animals in the mapped fields to its For column."*
+   0108, which adds the animals in the mapped fields to its For column."*
 3. `docs/agents/adr-numbering.md`, `docs/agents/conventions.md` and `docs/architecture.md` change
-   *Proposed* to *Accepted* for 0107.
+   *Proposed* to *Accepted* for 0108.
 
 ## Consequences
 
