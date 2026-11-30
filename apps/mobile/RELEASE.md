@@ -821,7 +821,9 @@ two stop pairing, when Play re-answers a row that its Apple row was not re-read 
 Apple row says "not collected" where Play says "collected" without a written reason; and
 `src/ios/privacy-manifest.test.ts` holds `PrivacyInfo.xcprivacy` to the same rows.
 
-⚠️ **Nothing is entered in App Store Connect yet, and every row is the owner's to confirm.** Each
-carries the question and a recommended answer until the owner answers, and the answer is then
-recorded on the row with its date. Enter the label (#1780) only once every row is confirmed:
-nothing tracks, and every collected type is *Linked to You* for *App Functionality*.
+⚠️ **Every row is the owner's answer, confirmed on 2026-11-29**
+([#3531](https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110)), as
+recommended, with the uncertain rows (Coarse Location, Health, Photos or Videos) declared collected
+rather than under-declared; each row records the date and where it was given. **Nothing is entered
+in App Store Connect yet**: enter the label as the rows give it (#1780). Nothing tracks, and every
+collected type is *Linked to You* for *App Functionality*.

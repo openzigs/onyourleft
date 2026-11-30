@@ -28,14 +28,16 @@
  * and `docs/privacy-policy.md` §"On an iPhone or iPad" names the types they
  * collect; `app-privacy.test.ts` reads both.
  *
- * ⚠️ **Nothing here is filed yet, and every row is the owner's to confirm.**
- * The research's mapping (iOS research of 2026-10-27, §2.5) is not a filing:
- * as #958's Data Safety answers did, each row needs the owner's answer, and
- * {@link OwnerAnswer} records it with its date. Until then each row carries
- * the question and a recommendation. Two rows are questions the research could
- * not settle: Coarse Location (an IP address Cloudflare keeps for 7 days, which
- * Apple counts by how the developer USES it) and Health (whether a hosted
- * model the rider chose is a *third-party partner*, research §8 item 13).
+ * ⚠️ **Every row is the owner's answer, confirmed on 2026-11-29** on #3531,
+ * as recommended: the research's mapping (iOS research of 2026-10-27, §2.5)
+ * was put to the owner row by row, as #958's Data Safety answers were, and
+ * {@link OwnerAnswer} records the answer with its date and where it was given.
+ * Two rows were questions the research could not settle, and their `why`
+ * keeps the question and the ruling: Coarse Location (an IP address Cloudflare
+ * keeps for 7 days, which Apple counts by how the developer USES it) and
+ * Health (whether a hosted model the rider chose is a *third-party partner*,
+ * research §8 item 13). The owner ruled to declare the uncertain rows rather
+ * than under-declare. Nothing is entered in App Store Connect yet (#1780).
  *
  * Rulings this rests on, both the owner's on #15, 2026-10-27: **D-6**, no
  * HealthKit in release 1, so no row reads from or writes to HealthKit; and
@@ -153,15 +155,16 @@ export interface AppPrivacyRow {
   readonly why: string;
 }
 
-/** The question put to the owner on a row the research settled. */
-const confirmAsWritten = (answer: string): OwnerAnswer => ({
-  status: 'to confirm',
-  question: `Is this row's answer the one to file in App Store Connect: ${answer}?`,
-  recommendation: `${answer}, as written: it is Play's answer read against Apple's definition of "collect"`,
-});
-
-const LINKED_FOR_FUNCTIONALITY = 'collected, Linked to You, App Functionality';
-const NOT_COLLECTED = 'not collected';
+/**
+ * The owner's answer on every row: all 13 approved as recommended, the
+ * uncertain rows declared collected rather than under-declared, and nothing
+ * tracks (owner approval of 2026-11-29 on #3531).
+ */
+const OWNER_CONFIRMED: OwnerAnswer = {
+  status: 'confirmed',
+  date: '2026-11-29',
+  where: 'https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110',
+};
 
 /**
  * The App Privacy label, one row per Play row, in Play's order.
@@ -187,14 +190,8 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: {
-      status: 'to confirm',
-      question:
-        'The research could not settle this row. Cloudflare keeps the IP address of each map and instance request in analytics this project’s account can see for 7 days; this project does not use that record. Apple says to declare an IP address “based on how you use” it, “such as precise location, coarse location, device ID, or diagnostics”, and that one “sent on a server call and not retained” need not be disclosed. Is it (A) collected, Linked to You, App Functionality — Play’s answer, and what PrivacyInfo.xcprivacy declares — or (B) not collected, with that reason written on this row and Coarse Location taken out of the manifest?',
-      recommendation:
-        '(A). The record is retained, for 7 days, where this project can read it, which is Apple’s definition of collected whatever use is made of it; over-declaring costs one line of the label, and the privacy policy already says the record exists. Linked, because Apple counts personal data under privacy law as linked, and an IP address is that under the GDPR',
-    },
-    why: 'the map’s tile requests, the realistic world’s and an open-world ride’s tiles, a drawn route’s heights and roads, and every request to an instance send the device’s IP address, and Cloudflare, which serves the tile host and carries the project’s instance’s traffic, keeps it with the time and the device or browser type for up to 7 days where this project’s Cloudflare account can see it (#558, #777). The app reads no device location (D-10; Info.plist asks for no location permission). This project does not use the record and does not link it to a ride or an account, but Apple treats an IP address as personal data, hence Linked',
+    owner: OWNER_CONFIRMED,
+    why: 'the map’s tile requests, the realistic world’s and an open-world ride’s tiles, a drawn route’s heights and roads, and every request to an instance send the device’s IP address, and Cloudflare, which serves the tile host and carries the project’s instance’s traffic, keeps it with the time and the device or browser type for up to 7 days where this project’s Cloudflare account can see it (#558, #777). The app reads no device location (D-10; Info.plist asks for no location permission). This project does not use the record and does not link it to a ride or an account, but Apple treats an IP address as personal data, hence Linked. The research could not settle this row: Apple says to declare an IP address “based on how you use” it, and one “sent on a server call and not retained” need not be disclosed. The owner ruled (A), collected, Linked to You, App Functionality, as Play answers and PrivacyInfo.xcprivacy declares, over (B), not collected: the record is retained, for 7 days, where this project can read it, which is Apple’s definition of collected whatever use is made of it',
   },
   {
     appleType: 'Precise Location',
@@ -209,7 +206,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: confirmAsWritten(LINKED_FOR_FUNCTIONALITY),
+    owner: OWNER_CONFIRMED,
     why: 'D-10: what sync and rooms already send, and nothing from the device’s own location. A synced ride’s FIT file carries its positions to the instance the rider connected, which keeps it with the rider’s account (#1195); a private room’s route goes to the instance and is kept until the room is over (#784); the privacy zones go, sealed, to the rider’s instance for masking (#1251). The project’s own instance is ours, so this is kept where we can read it, past serving the request',
   },
   {
@@ -225,14 +222,8 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: {
-      status: 'to confirm',
-      question:
-        'The research could not settle this row’s second half (§8 item 13). A hosted model service the rider stored their own key for and agreed to on their instance is sent a ride’s heart rate, masked, by that instance (#1251). Apple defines third-party partners as “analytics tools, advertising networks, third-party SDKs, or other external vendors whose code you’ve added to your app”: the service’s code is in neither the app nor the instance. The label’s answer does not turn on it — Health is collected anyway, because the instance keeps a synced ride’s heart rate with the rider’s account, and Apple’s label has no column for sharing. What it decides is what the App Review notes say under guideline 5.1.3 (#1780). Is the label answer collected, Linked to You, App Functionality, and is the service, for the review notes, a third party the rider chose rather than a partner of ours?',
-      recommendation:
-        'Collected, Linked to You, App Functionality, as written. For the review notes, name the service as a third party the rider chooses and consents to on their own instance with their own key, not a partner of this project, and say what it is sent — the conservative reading, which says more than the label can',
-    },
-    why: 'heart rate from a Bluetooth strap; D-6, so nothing is read from or written to HealthKit. A synced ride carries it to the rider’s instance, which keeps it with their account (#1195); a write-up request sends a ride’s numbers to the instance (#1102), and a re-plan’s block summaries are kept by the instance for 7 days (#1245). Play’s shared answer is the hosted service on the rider’s own key (#1251), which the label has no column for; see the question',
+    owner: OWNER_CONFIRMED,
+    why: 'heart rate from a Bluetooth strap; D-6, so nothing is read from or written to HealthKit. A synced ride carries it to the rider’s instance, which keeps it with their account (#1195); a write-up request sends a ride’s numbers to the instance (#1102), and a re-plan’s block summaries are kept by the instance for 7 days (#1245). Play’s shared answer is the hosted service on the rider’s own key (#1251), which the label has no column for. The research could not settle the second half (§8 item 13): whether that service is a *third-party partner*, which Apple defines as *“external vendors whose code you’ve added to your app”*, when its code is in neither the app nor the instance. The label’s answer does not turn on it. The owner ruled collected, Linked to You, App Functionality, and that the App Review notes under guideline 5.1.3 (#1780) name the service as a third party the rider chooses and consents to on their own instance with their own key, not a partner of this project, and say what it is sent',
   },
   {
     appleType: 'Fitness',
@@ -247,7 +238,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: confirmAsWritten(LINKED_FOR_FUNCTIONALITY),
+    owner: OWNER_CONFIRMED,
     why: 'power, cadence, speed, distance and the declared weight: synced rides, a room’s live numbers and a race’s result, which the instance keeps with the rider’s account (#784, #785, #1195), and the numbers a write-up and a re-plan send it (#1102, #1245). Play’s shared answer is the hosted service on the rider’s own key (#1251), as on the Health row',
   },
   {
@@ -263,7 +254,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: confirmAsWritten(LINKED_FOR_FUNCTIONALITY),
+    owner: OWNER_CONFIRMED,
     why: 'the display name a rider types when they connect to an instance, which keeps it, and each earlier name, with the rider’s account (#777, #906). Apple has no Account management purpose; its App Functionality includes *“to authenticate the user”*',
   },
   {
@@ -279,7 +270,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: confirmAsWritten(LINKED_FOR_FUNCTIONALITY),
+    owner: OWNER_CONFIRMED,
     why: 'the account an instance creates for the rider and the device’s sign-in session to it, and a linked Discord id where the instance offers voice chat (#777, #794)',
   },
   {
@@ -287,7 +278,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     play: { dataType: 'Personal info — Email address', collected: false, shared: false },
     collected: false,
     tracking: false,
-    owner: confirmAsWritten(NOT_COLLECTED),
+    owner: OWNER_CONFIRMED,
     why: 'the app has no email field and sends no email address to an instance (#773, #777)',
   },
   {
@@ -303,7 +294,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: confirmAsWritten(LINKED_FOR_FUNCTIONALITY),
+    owner: OWNER_CONFIRMED,
     why: 'Apple has no files type: a ride’s file and the documents a rider adds for the analysis (#836) are their content, as a note is. A sync sends them to the rider’s instance, which keeps them with the account (#1195). Shared on Play for the hosted service (#1104), which the label has no column for',
   },
   {
@@ -311,7 +302,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     play: { dataType: 'App activity', collected: false, shared: false },
     collected: false,
     tracking: false,
-    owner: confirmAsWritten(NOT_COLLECTED),
+    owner: OWNER_CONFIRMED,
     why: 'no analytics, crash reporter or telemetry is linked into the app, and none is built into the iOS shell. What the rider writes is the Other User Content row',
   },
   {
@@ -327,7 +318,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: confirmAsWritten(LINKED_FOR_FUNCTIONALITY),
+    owner: OWNER_CONFIRMED,
     why: 'goals, ride notes, saved workouts, workout goals, write-ups, side-camera reports and re-plan records: a sync sends them to the rider’s instance, which keeps them with the account and a searchable copy (#1195, #1100, #1237, #1315). Shared on Play for the hosted service (#1251), which the label has no column for',
   },
   {
@@ -343,14 +334,8 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: {
-      status: 'to confirm',
-      question:
-        'Under Apple’s definition most picture paths are not collection: a picture sent to the rider’s own computer (#387, #553) is not one this project or a partner can read; the side camera’s link is end-to-end encrypted between the rider’s own devices (#530); and the instance keeps none of the pictures sent to it (#1106), only serving the request. What is left is the hosted service a second switch sends pictures on to, which keeps them under its own terms — so the answer turns on the Health row’s question, whether that service is a third-party partner. Collected, Linked to You, App Functionality — Play’s answer, and what PrivacyInfo.xcprivacy declares — or not collected, with that reason written here and Photos or Videos taken out of the manifest?',
-      recommendation:
-        'Collected, Linked to You, App Functionality, until the partner question is ruled: over-declaring costs one line of the label, and the narrower answer rests on a reading of “partner” nobody has confirmed',
-    },
-    why: 'pictures leave the device by four paths, each off by default: the rider’s own computer, the paired side camera, the rider’s instance and, from it, a hosted service on the rider’s own key (#387, #530, #553, #1106). Only the last is kept by anyone but the rider; see the question',
+    owner: OWNER_CONFIRMED,
+    why: 'pictures leave the device by four paths, each off by default: the rider’s own computer, the paired side camera, the rider’s instance and, from it, a hosted service on the rider’s own key (#387, #530, #553, #1106). Only the last is kept by anyone but the rider. Under Apple’s definition the first three are not collection, so the answer turned on the Health row’s partner question; the owner ruled collected, Linked to You, App Functionality, as Play answers and PrivacyInfo.xcprivacy declares, rather than rest the narrower answer on a reading of “partner” nobody has confirmed',
   },
   {
     appleType: 'Device ID',
@@ -365,7 +350,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: confirmAsWritten(LINKED_FOR_FUNCTIONALITY),
+    owner: OWNER_CONFIRMED,
     why: 'the public half of the device’s signing key, which an instance keeps as one of the rider’s devices when they connect (#61, #777). Not an advertising identifier: the app reads none',
   },
   {
@@ -373,7 +358,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     play: { dataType: 'Audio — Voice or sound recordings', collected: false, shared: false },
     collected: false,
     tracking: false,
-    owner: confirmAsWritten(NOT_COLLECTED),
+    owner: OWNER_CONFIRMED,
     why: 'the app records no audio and sends none; voice chat in a room happens in Discord’s own app (#794), and Info.plist asks for no microphone',
   },
 ];

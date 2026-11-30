@@ -216,21 +216,25 @@ describe('the owner’s answers', () => {
     ).toEqual([`${name} is to confirm with no question or no recommendation`]);
   });
 
-  it('are still to come on these rows, and the two the research could not settle say so', () => {
-    // Confirming a row moves it out of this list: the PR that records the
-    // owner's answer edits it, so the change is visible in review.
-    const pending = APP_PRIVACY_LABEL.filter((row) => row.owner.status === 'to confirm');
-    expect(pending.map((row) => row.play.dataType)).toEqual(
-      DATA_SAFETY_DECLARATION.map((row) => row.dataType),
-    );
+  it('are confirmed on every row, on 2026-11-29 on #3531, and the two the research could not settle say how', () => {
+    // A row the owner has not answered is listed here, so a PR that adds or
+    // re-opens one changes this list where a reviewer sees it.
+    const pending = APP_PRIVACY_LABEL.filter((row) => row.owner.status !== 'confirmed');
+    expect(pending.map((row) => row.play.dataType)).toEqual([]);
+    for (const { owner } of APP_PRIVACY_LABEL) {
+      expect(owner).toEqual({
+        status: 'confirmed',
+        date: '2026-11-29',
+        where: 'https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110',
+      });
+    }
     for (const dataType of [
       'Location — approximate location',
       'Health and fitness — health info',
     ]) {
-      const { owner } = appleRowFor(dataType);
-      expect(owner.status === 'to confirm' && owner.question).toContain(
-        'The research could not settle',
-      );
+      const { why } = appleRowFor(dataType);
+      expect(why).toContain('The research could not settle');
+      expect(why).toContain('The owner ruled');
     }
   });
 });
