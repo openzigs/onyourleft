@@ -39,6 +39,8 @@
  * #2387 and #2417 (the totals strip), #2434 (Calories), #2593 (the climb
  * callout and the road ahead) and #3495 (a group ride) are
  * `ride-hud-panels.browser.spec.ts`. What both read is `ride-hud-faults.ts`.
+ * This half is in `browser-5` and the other stays in `browser-4`
+ * (docs/agents/ci.md §"Browser shard 4's headroom — #3544" says why).
  */
 
 import { expect, test } from '@playwright/test';
