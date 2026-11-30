@@ -13,7 +13,8 @@
  *
  * `waiting` and `regrouping`, and the roles `gapped`, `off-the-back` and
  * `off-the-front`, are declared here so the lists are whole; what moves a line
- * into and out of them is `no-drop.ts` (#3301).
+ * into and out of them is `no-drop.ts` (#3301). So is `dropped` (#3420), which
+ * only a drop ride's rules can give.
  */
 
 import { GroupRideError } from './errors';
@@ -56,6 +57,8 @@ export const RIDER_ROLES = [
   'off-the-front',
   /** The rider who chose to sit in: the bot behind pulls through in their place. */
   'sitting-in',
+  /** Left behind on a drop ride after the warning (#3420): out of the line until back on its last wheel. */
+  'dropped',
 ] as const;
 
 /** One of {@link RIDER_ROLES}. */
@@ -89,6 +92,7 @@ export function isLineRole(role: RiderRole): boolean {
     case 'gapped':
     case 'off-the-back':
     case 'off-the-front':
+    case 'dropped':
       return false;
     default:
       return unknownValue(role);

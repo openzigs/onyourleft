@@ -18,5 +18,13 @@
  *   (`RotationSetup.riderPullMs`), and the first-ride walkthrough is: three
  *   bots and a 15 s pull, kept as `GroupRideFact.walkthrough`. A line set up
  *   without one rides exactly as under 2.
+ * - **4** (#3420): the kind of ride (`drop.ts`). A drop ride holds its plan,
+ *   warns a rider beyond the reach once and then has them `dropped`, out of
+ *   the line's order until they are back on its last wheel; the kept ride
+ *   names its kind (`GroupRideFact.kind`, absent for `no-drop`).
+ * - **5** (#3421): a soft drop, the drop rules from a climb's start to its
+ *   crest and the no-drop rules elsewhere; a dropped rider is waited for and
+ *   regrouped for under the no-drop rules, and back in the line inside the
+ *   reach during a regroup.
  */
-export const GROUP_RIDE_CODE_VERSION = 3;
+export const GROUP_RIDE_CODE_VERSION = 5;

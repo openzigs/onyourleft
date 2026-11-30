@@ -42,6 +42,7 @@ import {
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   readLapRaceModelRecord,
   readPacerDecisionRecord,
+  isGroupRideKind,
   CUE_CORRECTION_KINDS,
   CUE_LEVELS,
   LINE_PHASES,
@@ -222,6 +223,8 @@ export interface PersistedRideFacts {
   /** @see RideFacts.groupRide — #3303. Re-read whole on the way in and out: @see groupRideOf */
   groupRide?: {
     version: unknown;
+    /** #3420. */
+    kind?: unknown;
     seed: unknown;
     startedAt: unknown;
     /** #3310. */
@@ -757,6 +760,7 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
   if (group !== undefined) {
     row.groupRide = {
       version: group.version,
+      ...(group.kind === undefined ? {} : { kind: group.kind }),
       seed: group.seed,
       startedAt: group.startedAt,
       ...(group.ridden === undefined ? {} : { ridden: group.ridden }),
@@ -921,6 +925,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const {
     version,
+    kind,
     seed,
     startedAt,
     ridden,
@@ -935,6 +940,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     corrections,
     walkthrough,
   } = value as {
+    kind?: unknown;
     walkthrough?: unknown;
     level?: unknown;
     fadedAt?: unknown;
@@ -952,6 +958,8 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
   };
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)
     return undefined;
+  // #3420: absent is a no-drop ride; a kind from outside the list does not read.
+  if (kind !== undefined && !isGroupRideKind(kind)) return undefined;
   // #3425: the walkthrough is ridden on a line of its own, so a mark that does
   // not read is a ride that would not replay: dropped whole, as a bad press is.
   if (walkthrough !== undefined && walkthrough !== true) return undefined;
@@ -1039,6 +1047,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
   }
   return {
     version,
+    ...(kind === undefined ? {} : { kind }),
     seed,
     startedAt,
     ...(typeof ridden === 'number' ? { ridden } : {}),

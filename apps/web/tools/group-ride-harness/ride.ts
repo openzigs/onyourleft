@@ -38,6 +38,7 @@ import {
   gradeAt,
   type CueCorrectionKind,
   type CueKind,
+  type GroupRideKind,
   type LinePhase,
   type MemberView,
   type RiderRole,
@@ -236,6 +237,8 @@ export interface RideAsked {
   readonly targetKmh?: number;
   /** How many bots; absent, {@link HARNESS_BOTS}. */
   readonly bots?: number;
+  /** The kind of group ride (`drop.ts`); absent, the default, as the game's chooser starts it. */
+  readonly kind?: GroupRideKind;
 }
 
 /** A ride under way: what {@link rideOn} carries from one part of it to the next. */
@@ -278,7 +281,12 @@ export function startRide(asked: RideAsked): RideInProgress {
   const total: number = profile.totalDistance;
   const targetSpeed = targetKmh / 3.6;
   const session = startGroupRideSession({
-    choice: { targetSpeed, bots },
+    choice: {
+      targetSpeed,
+      bots,
+      // #3420: the kind asked, as the game's chooser names it; absent, no-drop.
+      ...(asked.kind === undefined ? {} : { kind: asked.kind }),
+    },
     profile,
     riderDistance: 0,
     riderSpeed: targetSpeed,
