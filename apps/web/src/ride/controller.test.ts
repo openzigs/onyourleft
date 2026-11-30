@@ -10381,16 +10381,24 @@ describe('#567 — a hand-set ERG target gets the workout’s stall rescue', () 
 
 /** What a directed game ride hands beside each record — #2712's review. */
 const PACER_RIDE: PacerRideFacts = {
+  gameRide: 1,
   pacerWPerKg: 2.9,
   routeId: 'route-rolling',
   position: 'hoods',
 };
 const WINDY_RIDE: PacerRideFacts = {
+  gameRide: 2,
   pacerWPerKg: 3.4,
   routeId: 'route-hilly',
   position: 'drops',
   wind: wind(4.5, 270),
 };
+
+/** A ride's facts as its saved log carries them: all but which game ride it was (#2727). */
+function savedFacts(ride: PacerRideFacts): Omit<PacerRideFacts, 'gameRide'> {
+  const { pacerWPerKg, routeId, position, wind } = ride;
+  return { pacerWPerKg, routeId, position, ...(wind === undefined ? {} : { wind }) };
+}
 
 describe('#1042 — the saved ride the result card states, and the game’s outcome it carries', () => {
   it('states the activity the save WROTE, and nothing for a save that failed', async () => {
@@ -10824,6 +10832,68 @@ describe('#1042 — the saved ride the result card states, and the game’s outc
     rig.controller.dispose();
   });
 
+  it('saves the group ride with the ride, and that it was drafted, read back from the store — #3303, ADR 0101', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await rig.controller.pair('trainer');
+    const first = { at: 0, phase: 'forming', role: 'last-wheel', groupSpeed: 0 } as const;
+    const fact = {
+      version: 1,
+      seed: 99,
+      startedAt: 0,
+      targetSpeed: 30 / 3.6,
+      bots: 5,
+      log: [first],
+    };
+    // A group stepped before the recording began is not kept.
+    rig.controller.noteGroupRide({ ...fact, seed: 1 });
+    await rig.controller.start();
+    await ride(rig, 2);
+    rig.controller.noteGroupRide(fact);
+    rig.controller.noteSoloDraft({ inDraft: true, inDraftMetres: 0, riddenMetres: 0 });
+    await ride(rig, 2);
+    // The newest replaces the last: the log as the ride left it.
+    const grown = {
+      ...fact,
+      log: [first, { at: 2, phase: 'steady', role: 'in-line', groupSpeed: 8.3 } as const],
+    };
+    rig.controller.noteGroupRide(grown);
+    rig.controller.noteSoloDraft({ inDraft: true, inDraftMetres: 30, riddenMetres: 30 });
+    rig.controller.noteGameRideEnded(undefined);
+    await ride(rig, 1);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const saved = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(saved).toBeDefined();
+    const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, saved!));
+    expect(read?.rideFacts?.groupRide).toStrictEqual(grown);
+    // ADR 0101 Q14: a group ride ridden in the line's draft is marked as any drafted ride is.
+    expect(read?.rideFacts?.drafted).toBe(true);
+
+    // The next ride had no group, and must not inherit the last one's.
+    expect(await rig.controller.startNewRide()).toBe(true);
+    await rig.controller.start();
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const next = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(next).not.toBe(saved);
+    const after = await harness.read(async (store) => store.getActivity(ATHLETE_A, next!));
+    expect(after?.rideFacts?.groupRide).toBeUndefined();
+
+    // A group stepped with nothing recording is not kept for the ride that follows.
+    expect(await rig.controller.startNewRide()).toBe(true);
+    rig.controller.noteGroupRide(fact);
+    await rig.controller.start();
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const third = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(third).not.toBe(next);
+    const idle = await harness.read(async (store) => store.getActivity(ATHLETE_A, third!));
+    expect(idle?.rideFacts?.groupRide).toBeUndefined();
+    rig.controller.dispose();
+  });
+
   it('saves the AI pacer’s decision log with the ride, read back from the store — #2712, ADR 0072 D-5', async () => {
     const rig = benchWith({ rideSave: storeSavePort() });
     await rig.controller.pair('trainer');
@@ -10851,7 +10921,7 @@ describe('#1042 — the saved ride the result card states, and the game’s outc
     expect(read?.rideFacts?.pacerModel).toStrictEqual({
       version: MODEL_PACER_CODE_VERSION,
       decisions: [applied, { askedAtS: 10, arrivedAtS: 16, outcome: 'late' }],
-      ...PACER_RIDE,
+      ...savedFacts(PACER_RIDE),
       startedAt: read!.startedAt + 2 - 6.5,
     });
 
@@ -10875,7 +10945,7 @@ describe('#1042 — the saved ride the result card states, and the game’s outc
     expect(after?.rideFacts?.pacerModel).toStrictEqual({
       version: MODEL_PACER_CODE_VERSION,
       decisions: [{ askedAtS: 0, arrivedAtS: 1, outcome: 'refused' }],
-      ...WINDY_RIDE,
+      ...savedFacts(WINDY_RIDE),
       startedAt: after!.startedAt + 1 - 1,
     });
 
@@ -10888,6 +10958,41 @@ describe('#1042 — the saved ride the result card states, and the game’s outc
     const plain = rig.controller.getSnapshot().savedRide?.activityId;
     const none = await harness.read(async (store) => store.getActivity(ATHLETE_A, plain!));
     expect(none?.rideFacts?.pacerModel).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('keeps the last directed ride’s log alone when its first ask is at the last ride’s last — #2727', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 1);
+    rig.controller.notePacerDecision({ askedAtS: 0, arrivedAtS: 1, outcome: 'failed' }, PACER_RIDE);
+    rig.controller.notePacerDecision(
+      { askedAtS: 30, arrivedAtS: 31, outcome: 'invalid' },
+      PACER_RIDE,
+    );
+    await ride(rig, 4);
+    // A second directed game ride in the same recording, four seconds on,
+    // whose first ask is at exactly the first ride's last: no clock going
+    // backwards says it is another ride; only the number it hands does.
+    const second = { askedAtS: 30, arrivedAtS: 32, outcome: 'refused' } as const;
+    const later = { askedAtS: 60, arrivedAtS: 61, outcome: 'late' } as const;
+    rig.controller.notePacerDecision(second, WINDY_RIDE);
+    rig.controller.notePacerDecision(later, WINDY_RIDE);
+    await ride(rig, 1);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const saved = rig.controller.getSnapshot().savedRide?.activityId;
+    const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, saved!));
+    // The second ride's records, route, position and wind alone, placed at
+    // ITS start: five seconds into the recording, less the 32 s ridden its
+    // first record arrived at, and never the first ride's start.
+    expect(read?.rideFacts?.pacerModel).toStrictEqual({
+      version: MODEL_PACER_CODE_VERSION,
+      decisions: [second, later],
+      ...savedFacts(WINDY_RIDE),
+      startedAt: read!.startedAt + 5 - 32,
+    });
     rig.controller.dispose();
   });
 
@@ -10905,7 +11010,7 @@ describe('#1042 — the saved ride the result card states, and the game’s outc
     expect(first?.rideFacts?.pacerModel).toStrictEqual({
       version: MODEL_PACER_CODE_VERSION,
       decisions: [{ askedAtS: 0, arrivedAtS: 1, outcome: 'failed' }],
-      ...PACER_RIDE,
+      ...savedFacts(PACER_RIDE),
       startedAt: first!.startedAt + 3 - 1,
     });
 

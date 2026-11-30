@@ -19,7 +19,12 @@ import {
   RAIN_SKY_GREYING,
   rainSkyTexel,
   REALISTIC_DUSK_EXPOSURE_SHARE,
+  REALISTIC_OVERCAST_EXPOSURE_SHARE,
+  REALISTIC_OVERCAST_SKY_SHARE,
+  REALISTIC_RAIN_EXPOSURE_SHARE,
   REALISTIC_RAIN_SKY_SHARE,
+  realisticExposureShareIn,
+  realisticSkyShareIn,
   environmentIntensity,
   flattenedTable,
   halfToFloat,
@@ -468,9 +473,13 @@ describe('the photographed sky at a Delivery level’s dusk — #2508', () => {
 
   it('pins the dusk’s exposure, its rain sky and its grade, for the owner’s approval', () => {
     expect(REALISTIC_DUSK_EXPOSURE_SHARE).toBe(0.85);
-    expect(REALISTIC_RAIN_SKY_SHARE).toBe(0.7);
+    // PR #3409's ruling: a darker, greyer sky under rain and an overcast.
+    expect(REALISTIC_RAIN_SKY_SHARE).toBe(0.5);
+    expect(REALISTIC_OVERCAST_SKY_SHARE).toBe(0.7);
+    expect(REALISTIC_RAIN_EXPOSURE_SHARE).toBe(0.62);
+    expect(REALISTIC_OVERCAST_EXPOSURE_SHARE).toBe(0.75);
     expect(DUSK_SKY_HORIZON).toEqual([2.6, 1.15, 0.62]);
-    expect(RAIN_SKY_GREYING).toBe(0.8);
+    expect(RAIN_SKY_GREYING).toBe(0.92);
     expect(RAIN_SKY_GREY_TINT).toEqual([0.95, 1, 1.08]);
     expect(DUSK_SKY_ZENITH).toEqual([0.1, 0.15, 0.42]);
     expect(DUSK_SKY_FIELD).toEqual([0.42, 0.33, 0.27]);
@@ -541,6 +550,36 @@ describe('the photographed sky in a Delivery level’s rain — #2508', () => {
     expect(light(grey)).toBeCloseTo(light(blue), 1);
     // Still a little cool: blue above red.
     expect(grey[2]).toBeGreaterThan(grey[0]);
+  });
+
+  it('draws the frame and its sky darker under cloud, rain most, and a dusk under cloud no darker than the darker of the two — PR #3409', () => {
+    expect(realisticExposureShareIn()).toBe(1);
+    expect(realisticExposureShareIn({ rain: false, dusk: false })).toBe(1);
+    expect(realisticExposureShareIn({ rain: false, dusk: true })).toBe(
+      REALISTIC_DUSK_EXPOSURE_SHARE,
+    );
+    expect(realisticExposureShareIn({ rain: false, dusk: false, overcast: true })).toBe(
+      REALISTIC_OVERCAST_EXPOSURE_SHARE,
+    );
+    expect(realisticExposureShareIn({ rain: true, dusk: false })).toBe(
+      REALISTIC_RAIN_EXPOSURE_SHARE,
+    );
+    // #2508 found 0.45 too dark to ride: a rain dusk is the darker share, not the product.
+    expect(realisticExposureShareIn({ rain: true, dusk: true })).toBe(
+      Math.min(REALISTIC_DUSK_EXPOSURE_SHARE, REALISTIC_RAIN_EXPOSURE_SHARE),
+    );
+    expect(realisticExposureShareIn({ rain: true, dusk: true })).toBeGreaterThan(0.45);
+    expect(REALISTIC_RAIN_EXPOSURE_SHARE).toBeLessThan(REALISTIC_OVERCAST_EXPOSURE_SHARE);
+    expect(REALISTIC_OVERCAST_EXPOSURE_SHARE).toBeLessThan(1);
+    expect(realisticSkyShareIn()).toBe(1);
+    expect(realisticSkyShareIn({ rain: false, dusk: true })).toBe(1);
+    expect(realisticSkyShareIn({ rain: false, dusk: false, overcast: true })).toBe(
+      REALISTIC_OVERCAST_SKY_SHARE,
+    );
+    expect(realisticSkyShareIn({ rain: true, dusk: false, overcast: true })).toBe(
+      REALISTIC_RAIN_SKY_SHARE,
+    );
+    expect(REALISTIC_RAIN_SKY_SHARE).toBeLessThan(REALISTIC_OVERCAST_SKY_SHARE);
   });
 
   it('leaves a grey texel grey, at its own brightness', () => {

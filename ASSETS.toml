@@ -307,6 +307,186 @@ creator = "Kenney"
 url = "https://kenney.nl/assets/nature-kit"
 modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
 
+# ---------------------------------------------------------------------------
+# #3287: the Kenney files the stylised world folds in beside the models above
+# (apps/web/src/game/scenery-models.ts §STYLISED_FOLD_MODELS) — City Kit
+# (Suburban)'s three modern houses, three City Kit (Commercial) buildings and
+# that kit's own colour atlas, and Nature Kit trees and stones. kenney.nl
+# serves its archives only through a link its own page signs, so the owner
+# downloaded the three archives from the pages below on 2026-11-26; each page
+# reads "Creative Commons CC0" and each archive's own License.txt reads
+# "License: (Creative Commons Zero, CC0)". Each row pins the archive it came
+# out of by SHA-256, read off the file the owner placed (ADR 0049 D-11); no
+# archive is committed. Every file is the archive's own bytes. Each carries
+# a `modified` sentence it shares with others, so the Credits screen says each
+# once and its Kenney card stays short enough for the two-column layout
+# (apps/web/browser/sections.browser.spec.ts, #2067): the Suburban and Nature
+# files the sentence of the models above, word for word, and the four
+# Commercial files one of their own. What they leave out is that a building
+# drawn beside another is turned half a turn at load, to face the road, and
+# that the second atlas is committed under a name of its own.
+# ---------------------------------------------------------------------------
+
+[[asset]]
+path = "apps/web/src/game/models/building-type-l.glb"
+source = "Kenney *City Kit (Suburban)*, CC0-1.0 — https://kenney.nl/assets/city-kit-suburban, from the archive kenney_city-kit-suburban_20.zip the owner placed on 2026-11-26 (SHA-256 5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39, ADR 0049 D-11), extracted verbatim from `Models/GLB format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "5f03bf2e65a3a795afc18f7e56a5da891908d59d937e660be8478b66905d2cee"
+creator = "Kenney"
+url = "https://kenney.nl/assets/city-kit-suburban"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/building-type-p.glb"
+source = "Kenney *City Kit (Suburban)*, CC0-1.0 — https://kenney.nl/assets/city-kit-suburban, from the archive kenney_city-kit-suburban_20.zip the owner placed on 2026-11-26 (SHA-256 5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39, ADR 0049 D-11), extracted verbatim from `Models/GLB format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "561b2eff15bd2bfe2799a8a049cafc70a1c7bfb6e35f3b2a4d95c8f4f376458c"
+creator = "Kenney"
+url = "https://kenney.nl/assets/city-kit-suburban"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/building-type-q.glb"
+source = "Kenney *City Kit (Suburban)*, CC0-1.0 — https://kenney.nl/assets/city-kit-suburban, from the archive kenney_city-kit-suburban_20.zip the owner placed on 2026-11-26 (SHA-256 5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39, ADR 0049 D-11), extracted verbatim from `Models/GLB format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "9b56037cab0de804e308766cc5e69b95b3576ffb444084c9016a0748cbcaca04"
+creator = "Kenney"
+url = "https://kenney.nl/assets/city-kit-suburban"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/building-h.glb"
+source = "Kenney *City Kit (Commercial)*, CC0-1.0 — https://kenney.nl/assets/city-kit-commercial, from the archive kenney_city-kit-commercial_2.1.zip the owner placed on 2026-11-26 (SHA-256 f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b, ADR 0049 D-11), extracted verbatim from `Models/GLB format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "6881613ce218bb33a0f56137d4d33b00d307c47e518fbb21ccba1083efbea896"
+creator = "Kenney"
+url = "https://kenney.nl/assets/city-kit-commercial"
+modified = "Each file is committed byte for byte. A model's instances are scaled between 0.7 and 1.4 and its vertices carry the kit's own colours, toned down where a channel would clip under the scene's peak irradiance; the colour atlas is sampled once at load and never uploaded to the GPU (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/building-g.glb"
+source = "Kenney *City Kit (Commercial)*, CC0-1.0 — https://kenney.nl/assets/city-kit-commercial, from the archive kenney_city-kit-commercial_2.1.zip the owner placed on 2026-11-26 (SHA-256 f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b, ADR 0049 D-11), extracted verbatim from `Models/GLB format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "9a28fa2fdfac07492ee95589882213cfd6eb32d6752cb3b2f5404604c676d27a"
+creator = "Kenney"
+url = "https://kenney.nl/assets/city-kit-commercial"
+modified = "Each file is committed byte for byte. A model's instances are scaled between 0.7 and 1.4 and its vertices carry the kit's own colours, toned down where a channel would clip under the scene's peak irradiance; the colour atlas is sampled once at load and never uploaded to the GPU (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/building-e.glb"
+source = "Kenney *City Kit (Commercial)*, CC0-1.0 — https://kenney.nl/assets/city-kit-commercial, from the archive kenney_city-kit-commercial_2.1.zip the owner placed on 2026-11-26 (SHA-256 f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b, ADR 0049 D-11), extracted verbatim from `Models/GLB format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "edbe5b49858a3c83e72d3cf496129c06082ef3a3d6005769f8883138e275b456"
+creator = "Kenney"
+url = "https://kenney.nl/assets/city-kit-commercial"
+modified = "Each file is committed byte for byte. A model's instances are scaled between 0.7 and 1.4 and its vertices carry the kit's own colours, toned down where a channel would clip under the scene's peak irradiance; the colour atlas is sampled once at load and never uploaded to the GPU (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/colormap-city-kit-commercial.png"
+source = "Kenney *City Kit (Commercial)*, CC0-1.0 — https://kenney.nl/assets/city-kit-commercial, from the archive kenney_city-kit-commercial_2.1.zip the owner placed on 2026-11-26 (SHA-256 f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b, ADR 0049 D-11), extracted verbatim from `Models/GLB format/Textures/colormap.png` and committed under this name because City Kit (Suburban)'s atlas, a different image, is already committed as colormap.png. The shared colour atlas every building in that kit declares as an external resource"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "191bec3889aaaca5018380038fecc129ebb5c2182879a099b7b538b3fa050b5d"
+creator = "Kenney"
+url = "https://kenney.nl/assets/city-kit-commercial"
+modified = "Each file is committed byte for byte. A model's instances are scaled between 0.7 and 1.4 and its vertices carry the kit's own colours, toned down where a channel would clip under the scene's peak irradiance; the colour atlas is sampled once at load and never uploaded to the GPU (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/tree_fat.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "84b262c5dda3a91ac6c95f9d8b23a0ebbb1951d678c0e1375d3e32623cc43ee2"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/tree_simple.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "93891ea740447634930de19c31a7c1c9f4add94122e6db03aca9f75aea32f9d6"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/tree_tall.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "3515a8826044d91e84e011186c86878f62024a487a079b4e32c9ac2e71994411"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/tree_pineSmallC.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "c334c78379b2968b0c198a92b4e429e433c89e1685792b5c6ed730216c8512e3"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/tree_pineSmallB.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "59392aa6604adb9dccd4fb76df5ed12ae8ac7d7391eb7e04bc84fffe9f9b36c8"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/tree_pineSmallD.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "5128c47e7dc954b539245968d05fa518c9afa677d740fb11db0813aafadf17ef"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/stone_largeB.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "2b6b96b701b42d96efaa92ad4aba0cc8d23417f1bc07f0e996ee1a5acd52b4b8"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/stone_largeD.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "db945df5cc1fb3113777dc208bac3f46d3fb970aaf39f2c517612f99fbf3532b"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
+[[asset]]
+path = "apps/web/src/game/models/stone_largeF.glb"
+source = "Kenney *Nature Kit*, CC0-1.0 — https://kenney.nl/assets/nature-kit, from the archive kenney_nature-kit.zip the owner placed on 2026-11-26 (SHA-256 fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d, ADR 0049 D-11), extracted verbatim from `Models/GLTF format/`, unconverted (ADR 0022 D-1)"
+licence = "CC0-1.0"
+read = "2026-11-26"
+sha256 = "6fd7761da24e492b9e763cfc8ebb5f3c2bb33aa68fb0f320a8769ab71fcc6c9e"
+creator = "Kenney"
+url = "https://kenney.nl/assets/nature-kit"
+modified = "The file is committed byte for byte; when drawn, each instance is scaled between 0.7 and 1.4, and since #366 each vertex carries the colour the file's own material gives it, toned down uniformly where a channel would clip under the scene's peak irradiance (apps/web/src/game/scenery-palette.ts)"
+
 [[asset]]
 path = "packages/fit/fixtures/corpus/antimeridian-crossing.fit"
 source = "This repository, #107 — written by `pnpm --filter @onyourleft/fit run fixtures:generate` from packages/fit/tools/fixture-corpus, deterministically"
@@ -465,78 +645,6 @@ script = "apps/web/tools/realistic/encode-ktx2.ts"
 tool = "KTX-Software v4.4.2"
 
 [[asset]]
-path = "apps/web/public/realistic/island_tree_02.glb"
-source = "Poly Haven, island_tree_02 by Rob Tuytel (scanning, processing); Rico Cilliers (cleanup, processing); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
-read = "2026-09-22"
-sha256 = "be1736af0ab3421246201cd54d8c78737ff4b1fd066111416128f74accec3cce"
-modified = "one object of the pack (island_tree_02); foliage thinned by whole cards and each survivor grown, wood collapse-decimated, textures downsized to 512 px and roughness maps dropped, ambient occlusion baked into a vertex colour; an eight-view impostor strip rendered from the full scan before any of that; then its embedded maps encoded as KTX2 (KHR_texture_basisu) by KTX-Software v4.4.2 — colour maps as Basis Universal ETC1S, with alpha where the map has it, and normal maps as UASTC with Zstandard, each with its full mipmap chain; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
-input = "https://polyhaven.com/a/island_tree_02"
-inputsha256 = "2ed204e29ceb0eb63be4c656c9d2c2f93c9a785adabbce56a1ae9a55b49535a1"
-script = "apps/web/tools/realistic/blender/process_tree.py"
-tool = "Blender 4.4.3, then KTX-Software v4.4.2"
-
-[[asset]]
-path = "apps/web/public/realistic/island_tree_02-impostor.ktx2"
-source = "Poly Haven, island_tree_02 by Rob Tuytel (scanning, processing); Rico Cilliers (cleanup, processing); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
-read = "2026-09-22"
-sha256 = "a27ec535d3ad0d9b6f03a1404d3de976da175df53583e3db4cf8192018522a39"
-modified = "an eight-view impostor strip of one object of the pack, rendered from the full scan; then encoded as KTX2 (Basis Universal ETC1S with alpha, sRGB, with its full mipmap chain, its rows reversed so that it samples as the upright picture did) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
-input = "https://polyhaven.com/a/island_tree_02"
-inputsha256 = "2ed204e29ceb0eb63be4c656c9d2c2f93c9a785adabbce56a1ae9a55b49535a1"
-script = "apps/web/tools/realistic/blender/process_tree.py"
-tool = "Blender 4.4.3, then KTX-Software v4.4.2"
-
-[[asset]]
-path = "apps/web/public/realistic/island_tree_02-impostor-normals.ktx2"
-source = "Poly Haven, island_tree_02 by Rob Tuytel (scanning, processing); Rico Cilliers (cleanup, processing); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
-read = "2026-09-22"
-sha256 = "1432d5cb1783b28eb155867ccaad2c929196fa2f6021b5fa3764c98aa96dbbed"
-modified = "the eight views of the full scan the impostor strip is rendered from, as NORMALS: Cycles' normal pass on one thread, in the plant's own frame in three's axes (x across, y up, z the model's front), encoded n * 0.5 + 0.5 with the background the zero vector; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain, its rows reversed so that it samples as the upright picture did) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
-input = "https://polyhaven.com/a/island_tree_02"
-inputsha256 = "2ed204e29ceb0eb63be4c656c9d2c2f93c9a785adabbce56a1ae9a55b49535a1"
-script = "apps/web/tools/realistic/blender/process_tree.py"
-tool = "Blender 4.4.3, then KTX-Software v4.4.2"
-
-[[asset]]
-path = "apps/web/public/realistic/tree_small_02.glb"
-source = "Poly Haven, tree_small_02 by Rico Cilliers (All); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
-read = "2026-09-22"
-sha256 = "4ad16e210ad7a72a26d07d957b2e4873e8678e32393370dcc858f2d3f954c38b"
-modified = "one object of the pack (tree_small_02); foliage thinned by whole cards and each survivor grown, wood collapse-decimated, textures downsized to 512 px and roughness maps dropped, ambient occlusion baked into a vertex colour; an eight-view impostor strip rendered from the full scan before any of that; then its embedded maps encoded as KTX2 (KHR_texture_basisu) by KTX-Software v4.4.2 — colour maps as Basis Universal ETC1S, with alpha where the map has it, and normal maps as UASTC with Zstandard, each with its full mipmap chain; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
-input = "https://polyhaven.com/a/tree_small_02"
-inputsha256 = "8a3d11cb7afb06eb0ce7245204efe3b89d4c1fa39206e1585f2edf7fdca2e48c"
-script = "apps/web/tools/realistic/blender/process_tree.py"
-tool = "Blender 4.4.3, then KTX-Software v4.4.2"
-
-[[asset]]
-path = "apps/web/public/realistic/tree_small_02-impostor.ktx2"
-source = "Poly Haven, tree_small_02 by Rico Cilliers (All); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
-read = "2026-09-22"
-sha256 = "aa4634ed9f77ec3eae3106fd26820fd1a505e264ade0a2b03fdfdeddf146a360"
-modified = "an eight-view impostor strip of one object of the pack, rendered from the full scan; then encoded as KTX2 (Basis Universal ETC1S with alpha, sRGB, with its full mipmap chain, its rows reversed so that it samples as the upright picture did) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
-input = "https://polyhaven.com/a/tree_small_02"
-inputsha256 = "8a3d11cb7afb06eb0ce7245204efe3b89d4c1fa39206e1585f2edf7fdca2e48c"
-script = "apps/web/tools/realistic/blender/process_tree.py"
-tool = "Blender 4.4.3, then KTX-Software v4.4.2"
-
-[[asset]]
-path = "apps/web/public/realistic/tree_small_02-impostor-normals.ktx2"
-source = "Poly Haven, tree_small_02 by Rico Cilliers (All); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
-read = "2026-09-22"
-sha256 = "89d4beeb373ec8d12ea8ad4cf764f61ec9b776f4c711681dc850c58639e9ba64"
-modified = "the eight views of the full scan the impostor strip is rendered from, as NORMALS: Cycles' normal pass on one thread, in the plant's own frame in three's axes (x across, y up, z the model's front), encoded n * 0.5 + 0.5 with the background the zero vector; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain, its rows reversed so that it samples as the upright picture did) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
-input = "https://polyhaven.com/a/tree_small_02"
-inputsha256 = "8a3d11cb7afb06eb0ce7245204efe3b89d4c1fa39206e1585f2edf7fdca2e48c"
-script = "apps/web/tools/realistic/blender/process_tree.py"
-tool = "Blender 4.4.3, then KTX-Software v4.4.2"
-
-[[asset]]
 path = "apps/web/public/realistic/fir_sapling_medium_a.glb"
 source = "Poly Haven, fir_sapling_medium by Rob Tuytel (photography); Rico Cilliers (modeling); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
 licence = "CC0-1.0"
@@ -607,30 +715,6 @@ input = "https://polyhaven.com/a/fir_sapling_medium"
 inputsha256 = "1f989c2eac759273e9d847a4df26a92e46448483cf0633485dcbce6e4a47010b"
 script = "apps/web/tools/realistic/blender/process_tree.py"
 tool = "Blender 4.4.3, then KTX-Software v4.4.2"
-
-[[asset]]
-path = "apps/web/public/realistic/island_tree_02-middle.glb"
-source = "Poly Haven, island_tree_02 by Rob Tuytel (scanning, processing); Rico Cilliers (cleanup, processing); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
-read = "2026-09-22"
-sha256 = "258fa4dd6b52cebd74906f485b3a40098a704d5f06bec6229b11b0d9185f09b8"
-modified = "one object of the pack (island_tree_02), as the tree's middle level of detail: foliage thinned by whole cards and each survivor grown, wood collapse-decimated or, where that stalls, thinned by whole pieces with the largest kept, to at most 6000 triangles in all; ambient occlusion baked into a vertex colour, and every image dropped — it wears the near file's maps"
-input = "https://polyhaven.com/a/island_tree_02"
-inputsha256 = "2ed204e29ceb0eb63be4c656c9d2c2f93c9a785adabbce56a1ae9a55b49535a1"
-script = "apps/web/tools/realistic/blender/process_tree.py"
-tool = "Blender 4.4.3"
-
-[[asset]]
-path = "apps/web/public/realistic/tree_small_02-middle.glb"
-source = "Poly Haven, tree_small_02 by Rico Cilliers (All); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
-read = "2026-09-22"
-sha256 = "425df14671c5d1ecc6ec16deae77cfcc1c0dd93c123c783e66c6fff44a0d3a43"
-modified = "one object of the pack (tree_small_02), as the tree's middle level of detail: foliage thinned by whole cards and each survivor grown, wood collapse-decimated or, where that stalls, thinned by whole pieces with the largest kept, to at most 6000 triangles in all; ambient occlusion baked into a vertex colour, and every image dropped — it wears the near file's maps"
-input = "https://polyhaven.com/a/tree_small_02"
-inputsha256 = "8a3d11cb7afb06eb0ce7245204efe3b89d4c1fa39206e1585f2edf7fdca2e48c"
-script = "apps/web/tools/realistic/blender/process_tree.py"
-tool = "Blender 4.4.3"
 
 [[asset]]
 path = "apps/web/public/realistic/fir_sapling_medium_a-middle.glb"
@@ -2068,6 +2152,188 @@ inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
 script = "apps/web/tools/brand/derive_brand.py"
 tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
 
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-40.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "d789d338f40e920cd9e160eb55b04b4685810d356948b5d525b4920b78e2d7a9"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-58.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "0853e4714a207e6811b3e765eef5fa47baf28f14063898a2d031011f7164cd1a"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-60.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "58790c16e1493e3a5a3cf6e55860d0938c24df4d732d28fd022aec54ee7db3a4"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-80.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "42451deba84145611784c9eea9526af83d384f17245c567b156409fb440d8939"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-87.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "eb325b06719cdb6e31205c8e7fe31d32b8586e47e6e339dda26f0f4a42abb86f"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-120.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "20ebbac033cb8794e228c1f9d7461f728099deea2f7d7011c12e73e8fe39a4cc"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-152.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "7561c7ce04ca3435fb3b9158c2b5b0f90a55d213c445f21638c140689a29b9eb"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-167.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "f1e0843ad325765a4ba8ac4f8113153511c27ca8433c83cc57a534e3debc8a44"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-180.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "e4007a8b480ac63cdc313c2152450ab91b70a57b5f68ded69b241a5c3f6c4f4d"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "ebf010c570b559dc8669521e28de0f6ae2b38b5498f0afd329c820a77df00257"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/Splash.imageset/splash-mark-288.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "a99168159c814f52051051772baf270bd0f8165705dab0a12c506204a65282b5"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/Splash.imageset/splash-mark-576.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "0eb7fb2e45bddc614b06b1cc0f095da56671d1958e98297684534b5a8e07e1b9"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
+[[asset]]
+path = "apps/mobile/ios/App/App/Assets.xcassets/Splash.imageset/splash-mark-864.png"
+source = "The owner's brand art (#965), generated with Google Gemini; made from apps/web/tools/brand/sources/gemini-assets-v3.jpeg by apps/web/tools/brand/derive_brand.py"
+licence = "CC-BY-4.0"
+read = "2026-10-01"
+sha256 = "d87071e2102dda5135945f3d2597fc308b2c654dd31fda43792de95e62e6ec6d"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the icon mark (the shield with the rider and the arrow) cut out of the sheet's blue panel, its baked rounded corners and light background replaced by the panel's own flat blue so that a launcher's mask is the only rounding, and set on that flat blue at a size, or on a transparent layer inside a safe zone, then resized"
+input = "apps/web/tools/brand/sources/gemini-assets-v3.jpeg"
+inputsha256 = "2906e8f7840494b28c989cc4e31c24ecceec653c4e8cbf60d3ad1da717464d03"
+script = "apps/web/tools/brand/derive_brand.py"
+tool = "Python 3.14 with Pillow 12.3.0 (and the libwebp 1.6.0 its wheel bundles), NumPy 2.5.3 and SciPy 1.18.1"
+
 # ---------------------------------------------------------------------------
 # #1167: the lossless WebP reader's own fixtures. Pictures drawn from arithmetic
 # (nothing read or downloaded) and written by Pillow 12.3.0 with the libwebp
@@ -2163,6 +2429,18 @@ input = "apps/web/tools/brand/sources/gemini-assets-v2.jpeg"
 inputsha256 = "bbaa0b5e46b67fa81873ba91034bea3c3022d162e29f62183e2d163b18c398d6"
 script = "apps/web/tools/brand/game-wordmark.ts"
 tool = "Node.js 24 (.nvmrc), no other tool"
+
+[[asset]]
+path = "apps/web/public/realistic/road_signs_atlas.ktx2"
+source = "This repository, #3279 — drawn from arithmetic by apps/web/tools/realistic/draw-sign-atlas.ts for the road signs, to the layout src/game/road-signs.ts states. Nothing was downloaded, traced, generated by a model or derived from another product's appearance, and no national sign design was copied (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-11-27"
+sha256 = "4e84742ab7c488f56a04474f0a644088f6a33f75b0be7a1bba106e83602145bd"
+modified = "the road signs’ one atlas, drawn from arithmetic: a climb’s and a descent’s triangle (a red border, a white field, a black wedge rising or falling), a chevron board pointing each way (a white chevron on black), a summit board (two white peaks on green), a blank yellow diamond and a blank white round plate with a red ring, each plate’s back in galvanised grey, the numerals 0 to 9 and a percent sign in black, and a cell of the post’s grey, each in its cell of an eight by eight grid of 64 px cells, every texel the coverage of sixteen samples; no national sign design copied, no words and no number that names a place; then encoded as KTX2 (Basis Universal ETC1S with alpha, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-sign-atlas.ts"
+inputsha256 = "1c9aa7dc277d5d0a9e369d1330c631de0df59ca53771af52d4df000a706246b8"
+script = "apps/web/tools/realistic/draw-sign-atlas.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
 
 [[asset]]
 path = "apps/web/public/realistic/game-wordmark.ktx2"
@@ -2564,6 +2842,57 @@ input = "https://ggbot.itch.io/psx-style-cars"
 inputsha256 = "25a31cfa53976cbdae38d8c1b6e8216d5191f2e6f5769e6af82a98b1cbb91e97"
 script = "apps/web/tools/realistic/blender/process_vehicle.py"
 tool = "Blender 4.4.3, then KTX-Software v4.4.2"
+
+# #3334: the facade pieces a mapped footprint in a town is wrapped in, pieces of Quaternius's CC0 Downtown City MegaKit, and their atlas (ADR 0099 D-1).
+# The kit's own page (`input`) read "License CC0" on 2026-11-27 (UTC), and so does the archive's own License_Standard.txt ("CC0 1.0 Universal (CC0 1.0)").
+# The archive is the owner's own download through the kit's itch.io page (`url`), placed by hand and never committed (ADR 0049 D-11):
+# "Downtown City MegaKit[Standard].zip", 234 753 092 bytes, SHA-256 5b1a945576d54cdbb4ccc9c3d52711e6d530da74c74c586407ecc28b165335da, pinned in inputs.lock.json.
+[[asset]]
+path = "apps/web/public/realistic/downtown_kit.glb"
+source = "itch.io (the owner’s download, #3334), quaternius-downtown-city-megakit by Quaternius; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC0-1.0"
+read = "2026-11-27"
+sha256 = "f55c5d8030ddd5594bf5270242c32d5bde7ef45104917d0eee174d8bbe0b8f71"
+creator = "Quaternius"
+url = "https://quaternius.itch.io/downtown-city-megakit"
+modified = "39 facade pieces from 29 of the kit's models (each named in inputs.lock.json; their names are too long to break on a narrow Credits screen), each read from its glTF: the faces nobody outside a building sees dropped (the kit's MI_InteriorWall, MI_FakeInterior, MI_InteriorFloor and MI_InteriorRoof), the roof piece stood upright, a door frame's opening closed with the kit's own door leaf or a pane of glass, its texture coordinates replaced by a projection straight onto the wall's plane into its cell of the pieces' atlas, a second set added that carries each face's colour class (wall, trim, accent or fixed), faces of no area dissolved and every face shaded flat, and its materials, pictures and vertex colours dropped; 8 of the pieces are another's mesh in a second cell of the atlas (the brick pieces walled in the kit's concrete) and have no mesh of their own; four are not the kit's: an awning, a sign band and a ladder made by this repository's script of a few boxes and quads, and a slab it lays under the kit's own railing; one mesh a piece named by its id, geometry and texture coordinates only, the picture in the atlas"
+input = "https://quaternius.com/packs/downtowncitymegakit.html"
+inputsha256 = "505cd49d795d386a3803342cca96cd8848ec708e6d60937cf180a67446f4ad9c"
+script = "apps/web/tools/realistic/blender/process_downtown_kit.py"
+tool = "Blender 4.4.3"
+
+[[asset]]
+path = "apps/web/public/realistic/downtown_kit_atlas_2048.ktx2"
+source = "itch.io (the owner’s download, #3334), quaternius-downtown-city-megakit by Quaternius; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC0-1.0"
+read = "2026-11-27"
+sha256 = "63f4f82757a73de685b5ac654c9f2a33bcf0d5f9bbe01618dcfb01c866d7fa18"
+creator = "Quaternius"
+url = "https://quaternius.itch.io/downtown-city-megakit"
+modified = "the facade pieces' one atlas, made in the same run as the pieces: each piece's colour baked by Cycles on one thread, as an emission, looking straight at the piece, into the piece's own cell of one 2048 px square at 96 px a metre with a margin of 8 px: its brick, metal and asphalt the kit's own colour pictures through the kit's own texture coordinates; its trim, its painted shop fronts and the walls of its render and stone pieces (the kit's trim and concrete pictures) baked as a neutral grey that keeps the picture's grain, for the renderer to colour a building at a time; its dark trim the trim's picture darkened; its glass one of the kit's own interior pictures laid across the piece's glass, dimmed under a flat sky colour; the awning, sign band, ladder and landing this repository's script makes in flat greys; the kit's wear masks (its vertex colours) and its normal and roughness pictures not used; then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "https://quaternius.com/packs/downtowncitymegakit.html"
+inputsha256 = "505cd49d795d386a3803342cca96cd8848ec708e6d60937cf180a67446f4ad9c"
+script = "apps/web/tools/realistic/blender/process_downtown_kit.py"
+tool = "Blender 4.4.3, then KTX-Software v4.4.2"
+
+# #3286: the cows and sheep in the mapped fields, Quaternius's CC0 Farm Animal Pack, and a round bale made by the pipeline (ADR 0099 D-1).
+# The pack's own page (`input`) read "License CC0" on 2026-11-28, and its itch.io page (`url`) reads "CC0 License". The archive carries no licence file.
+# The archive was downloaded through that itch.io page's own free download by the agent working #3384, under the owner's ruling (the pack's Drive folder answered "Quota exceeded"),
+# placed by hand and never committed (ADR 0049 D-11): "Farm Animals Animated  by Quaternius.zip", 6 963 285 bytes,
+# SHA-256 b4bc5f209368cafc21962934e7d676cf1cfb1f746a363086cd9f45c4385db70e, pinned in inputs.lock.json. Only its two FBX files are read.
+[[asset]]
+path = "apps/web/public/realistic/field_life.glb"
+source = "itch.io (downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384, #3286), quaternius-farm-animal-pack by Quaternius; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC0-1.0"
+read = "2026-11-28"
+sha256 = "d31632a5cfce7cf712a174e7d313f2d42e595bfdefb7635e324ea9ae9fd2934c"
+creator = "Quaternius"
+url = "https://quaternius.itch.io/lowpoly-animated-animals"
+modified = "the pack's cow and sheep, held still head up or grazing, two cow coats and a fleece, cut to 560 triangles, one colour a corner; the round bale is this repository's own"
+input = "https://quaternius.com/packs/farmanimal.html"
+inputsha256 = "614a098bc6e112e8963ef8d1dbfbc5ec558ea1fff7239248ec788b472a106b00"
+script = "apps/web/tools/realistic/blender/process_field_life.py"
+tool = "Blender 4.4.3"
 
 [[asset]]
 path = "apps/web/public/realistic/people.glb"

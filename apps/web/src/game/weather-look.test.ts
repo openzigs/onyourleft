@@ -7,11 +7,12 @@
  * §"#2508" reads a real frame back, clear against dusk and rain.
  */
 
-import { getHeapStatistics, GCProfiler } from 'node:v8';
+import { getHeapSpaceStatistics, GCProfiler } from 'node:v8';
 
 import { describe, expect, it } from 'vitest';
 
 import {
+  CLOUD_SUN_ELEVATION_DEGREES,
   DAY_SUN_COLOUR,
   DUSK_AMBIENT_SHARE,
   DUSK_DIRECT_SHARE,
@@ -21,6 +22,11 @@ import {
   DUSK_SKY_COLOUR,
   DUSK_SUN_COLOUR,
   DUSK_SUN_ELEVATION_DEGREES,
+  greysTheSky,
+  OVERCAST_AMBIENT_SHARE,
+  OVERCAST_DIRECT_SHARE,
+  OVERCAST_GREY_SHARE,
+  OVERCAST_SHADOW_SHARE,
   RAIN_AMBIENT_SHARE,
   RAIN_DIRECT_SHARE,
   DUSK_LIT_ROOM_SHARE,
@@ -28,14 +34,20 @@ import {
   RAIN_DUSK_FOG_SHARE,
   RAIN_FOG_SHARE,
   RAIN_GREY_SHARE,
+  RAIN_ROAD_SHEEN,
   RAIN_ROAD_TINT,
+  RAIN_SHADOW_SHARE,
   RAIN_SKY_GREY,
   roadTintIn,
+  shadowShareIn,
   sunShareIn,
   sceneryShadeIn,
   sunColourIn,
   weatheredWorld,
   WeatherShading,
+  WET_ROAD_ROUGHNESS,
+  WET_ROAD_SHADE,
+  wetSheenIn,
   windowGlowIn,
 } from './weather-look';
 import { LOW_LIGHT_REVEAL_METRES } from './delivery/in-view';
@@ -87,11 +99,17 @@ describe('a Delivery level’s dusk and rain, as the world a frame is drawn in �
     expect(RAIN_DUSK_FOG_SHARE).toBe(1.2);
     expect(DUSK_WINDOW_GLOW).toEqual([0.95, 0.62, 0.28]);
     expect(RAIN_SKY_GREY).toBe(0x6b737c);
-    expect(RAIN_GREY_SHARE).toBe(0.55);
-    expect(RAIN_DIRECT_SHARE).toBe(0.5);
-    expect(RAIN_AMBIENT_SHARE).toBe(0.8);
+    // PR #3409's ruling: a darker, greyer rain, and a wetter road.
+    expect(RAIN_GREY_SHARE).toBe(0.85);
+    expect(RAIN_DIRECT_SHARE).toBe(0.2);
+    expect(RAIN_AMBIENT_SHARE).toBe(0.7);
     expect(DUSK_ROAD_TINT).toEqual([0.46, 0.41, 0.36]);
-    expect(RAIN_ROAD_TINT).toEqual([0.7, 0.7, 0.72]);
+    expect(RAIN_ROAD_TINT).toEqual([0.5, 0.52, 0.56]);
+    expect(RAIN_ROAD_SHEEN).toBe(0.45);
+    expect(WET_ROAD_SHADE).toBe(0.6);
+    expect(WET_ROAD_ROUGHNESS).toBe(0.35);
+    expect(CLOUD_SUN_ELEVATION_DEGREES).toBe(80);
+    expect(RAIN_SHADOW_SHARE).toBe(0.3);
   });
 
   it('paints the unlit stylised road down at dusk and in rain, and leaves it its own colours by day', () => {
@@ -157,8 +175,7 @@ describe('a Delivery level’s dusk and rain, as the world a frame is drawn in �
     expect(rain.fogDensity).toBeCloseTo(DAY.fogDensity * RAIN_FOG_SHARE, 12);
     expect(rain.sun.direct).toBeCloseTo(DAY.sun.direct * RAIN_DIRECT_SHARE, 12);
     expect(rain.sun.ambient).toBeCloseTo(DAY.sun.ambient * RAIN_AMBIENT_SHARE, 12);
-    expect([rain.sun.x, rain.sun.y, rain.sun.z]).toEqual([DAY.sun.x, DAY.sun.y, DAY.sun.z]);
-    // Each channel 55 % of the way to the grey.
+    // Each channel 85 % of the way to the grey.
     const toward = (from: number): number[] =>
       channels(from).map((value, at) =>
         Math.round(value + ((channels(RAIN_SKY_GREY)[at] as number) - value) * RAIN_GREY_SHARE),
@@ -166,6 +183,47 @@ describe('a Delivery level’s dusk and rain, as the world a frame is drawn in �
     expect(channels(rain.skyColour)).toEqual(toward(DAY.skyColour));
     expect(channels(rain.horizonColour)).toEqual(toward(DAY.horizonColour));
     expect(rain.groundColour).toBe(DAY.groundColour);
+  });
+
+  it('lights rain and an overcast from high overhead, on the day’s bearing, so every shadow falls short — PR #3409', () => {
+    for (const weather of [
+      { rain: true, dusk: false },
+      { rain: false, dusk: false, overcast: true },
+      { rain: true, dusk: true },
+    ]) {
+      const { sun } = weatheredWorld(DAY, weather);
+      expect(Math.asin(sun.y) * (180 / Math.PI)).toBeCloseTo(CLOUD_SUN_ELEVATION_DEGREES, 9);
+      expect(Math.hypot(sun.x, sun.y, sun.z)).toBeCloseTo(1, 12);
+      expect(Math.atan2(sun.x, sun.z)).toBeCloseTo(Math.atan2(DAY.sun.x, DAY.sun.z), 12);
+      // A shadow's throw, `1 / tan(elevation)` a metre up: under a fifth of the day's.
+      const throwOf = (y: number): number => Math.sqrt(1 - y * y) / y;
+      expect(throwOf(sun.y)).toBeLessThan(throwOf(DAY.sun.y) / 5);
+    }
+    // Clear daylight and the dusk keep their own sun, the dusk approved as it is.
+    expect(weatheredWorld(DAY, { rain: false, dusk: false }).sun).toBe(DAY.sun);
+    expect(Math.asin(weatheredWorld(DAY, { rain: false, dusk: true }).sun.y)).toBeCloseTo(
+      (DUSK_SUN_ELEVATION_DEGREES * Math.PI) / 180,
+      12,
+    );
+  });
+
+  it('lightens every sun shadow under cloud, rain most, and leaves clear daylight and the dusk theirs — PR #3409', () => {
+    expect(shadowShareIn()).toBe(1);
+    expect(shadowShareIn({ rain: false, dusk: false })).toBe(1);
+    expect(shadowShareIn({ rain: false, dusk: true })).toBe(1);
+    expect(shadowShareIn({ rain: false, dusk: false, overcast: true })).toBe(OVERCAST_SHADOW_SHARE);
+    expect(shadowShareIn({ rain: true, dusk: false })).toBe(RAIN_SHADOW_SHARE);
+    expect(shadowShareIn({ rain: true, dusk: true, overcast: true })).toBe(RAIN_SHADOW_SHARE);
+    expect(RAIN_SHADOW_SHARE).toBeLessThan(OVERCAST_SHADOW_SHARE);
+    expect(OVERCAST_SHADOW_SHARE).toBeLessThan(1);
+  });
+
+  it('gives the stylised road a sheen of the sky in rain and none dry — PR #3409', () => {
+    expect(wetSheenIn()).toBe(0);
+    expect(wetSheenIn({ rain: false, dusk: true })).toBe(0);
+    expect(wetSheenIn({ rain: false, dusk: false, overcast: true })).toBe(0);
+    expect(wetSheenIn({ rain: true, dusk: false })).toBe(RAIN_ROAD_SHEEN);
+    expect(wetSheenIn({ rain: true, dusk: true })).toBe(RAIN_ROAD_SHEEN);
   });
 
   it('draws rain at dusk as the dusk, then the rain', () => {
@@ -270,9 +328,13 @@ describe('what the lamps do not reach is lit by the frame’s share of the route
     expect(luma(rain)).toBeLessThan(0.8);
     // Grey in rain: every channel alike.
     expect(rain[0]).toBeCloseTo(rain[2], 9);
-    expect(luma(dusk)).toBeLessThan(luma(rain));
+    // #2968 lifted the dusk and PR #3409 darkened the day's rain, both on the
+    // owner's rulings, so the two now stand about level: the dusk is held
+    // well under the day instead, and dusk in rain under both.
+    expect(luma(dusk)).toBeLessThan(0.5);
     expect(dusk[0]).toBeGreaterThan(dusk[2] * 1.2);
     expect(luma(both)).toBeLessThan(luma(dusk));
+    expect(luma(both)).toBeLessThan(luma(rain));
   });
 
   it('gives all of it for a route with no light to share', () => {
@@ -297,6 +359,21 @@ describe('a frame’s shade and share are held, not worked out again — PR #252
   const WINDOWS = 8;
   /** Windows tried before a weather fails, so that a collection may spoil some. */
   const MAX_ATTEMPTS = 16;
+  /**
+   * The young generation, where what a frame makes is put: a small object or
+   * array the frame drops goes to `new_space`, a large one to
+   * `new_large_object_space`.
+   */
+  const YOUNG_SPACES = new Set(['new_space', 'new_large_object_space']);
+
+  /** The bytes in use in the young generation. */
+  function youngBytes(): number {
+    let bytes = 0;
+    for (const space of getHeapSpaceStatistics()) {
+      if (YOUNG_SPACES.has(space.space_name)) bytes += space.space_used_size;
+    }
+    return bytes;
+  }
 
   it('allocates nothing on a frame, in every weather', () => {
     for (const weather of WEATHERS) {
@@ -306,32 +383,42 @@ describe('a frame’s shade and share are held, not worked out again — PR #252
       const frames = (count: number): void => {
         for (let i = 0; i < count; i += 1) light.update(DAY, weather);
       };
-      /** Heap growth across `count` frames, and the collections that ran meanwhile. */
+      /** Young-generation growth across `count` frames, and the collections that ran meanwhile. */
       const measure = (count: number): { grew: number; collected: number } => {
         const profiler = new GCProfiler();
         profiler.start();
-        const before = getHeapStatistics().used_heap_size;
+        const before = youngBytes();
         frames(count);
-        const after = getHeapStatistics().used_heap_size;
+        const after = youngBytes();
         return { grew: after - before, collected: profiler.stop().statistics.length };
       };
       // Warm up, so the measured windows run optimised code as a ride does.
       frames(300_000);
       // The first measurement of anything costs the harness its own first use.
       measure(0);
-      // #2637: one window was one sample, and on a busy runner it carried
-      // 107 232 bytes the frames did not make (a compiler installing code
-      // late, the harness's own bookkeeping). So the frames are measured over
-      // several windows and the bound is held by the lot of them: what they
-      // left behind together, under the windows' bounds together, which is
-      // the same 64 KiB for 100 000 frames. A one-off is shared with the
-      // windows that carry none. An allocation on every frame is in every
-      // window, or forces a collection that spoils it; growth that comes in
-      // steps (an array whose store is copied as it doubles) is in some
-      // windows only, and is in the sum. Each window is less an empty window
-      // taken just before it, so what the measuring itself costs is taken
-      // off. A window in which the heap shrank (a compiler dropping code)
-      // counts as none, so that it cannot hide what another left behind.
+      // #3370: the whole heap's growth over eight windows, summed, failed on
+      // CI at 744 584, 0, 0, 6 072, 0, 0, 0, 0 B, and passed on a rerun. One
+      // window carried three quarters of a megabyte that no frame made, and
+      // the sum let that one window fail the lot. Two things make the
+      // measure the frames' own:
+      //
+      // - **The young generation only.** A frame's garbage is made there, by
+      //   the thread running the frames. The old spaces also take what a
+      //   compiler thread may allocate while the frames run, and the code it
+      //   installs, which is neither the frames' nor in step with them.
+      // - **The median window, not the sum.** An allocation on every frame is
+      //   in every window, or forces a collection that spoils it and the
+      //   weather runs out of attempts; either fails. A one-off lands in one
+      //   window and leaves the median where it was.
+      //
+      // What this cannot see is what a frame keeps rather than drops: growth
+      // that comes in steps in fewer than half the windows (an array whose
+      // store is copied as it doubles), or objects kept long enough to be
+      // allocated old. `WeatherShading` keeps nothing but two fixed tuples,
+      // and the test below holds it to handing out the same two every frame.
+      //
+      // Each window is less an empty window taken just before it, so what
+      // the measuring itself costs is taken off.
       const attempts: string[] = [];
       const leftBehind: number[] = [];
       for (let attempt = 0; attempt < MAX_ATTEMPTS && leftBehind.length < WINDOWS; attempt += 1) {
@@ -343,12 +430,13 @@ describe('a frame’s shade and share are held, not worked out again — PR #252
           continue;
         }
         attempts.push(`${run.grew - empty.grew} B`);
-        leftBehind.push(Math.max(0, run.grew - empty.grew));
+        leftBehind.push(run.grew - empty.grew);
       }
       const said = `${JSON.stringify(weather)}: ${attempts.join(', ')}`;
       expect(leftBehind.length, said).toBe(WINDOWS);
-      const total = leftBehind.reduce((sum, bytes) => sum + bytes, 0);
-      expect(total, said).toBeLessThan(WINDOWS * WINDOW_BYTES);
+      // The upper median: more than half the windows are at or under it.
+      const median = [...leftBehind].sort((a, b) => a - b)[WINDOWS / 2] as number;
+      expect(median, said).toBeLessThan(WINDOW_BYTES);
       // Non-vacuity: the frames worked out this weather's shade and share.
       expect(light.shade).toEqual(sceneryShadeIn(DAY, weather));
       expect(light.share).toEqual(sunShareIn(DAY.sun, weatheredWorld(DAY, weather).sun, weather));
@@ -481,5 +569,70 @@ describe('the Evening Round, lighter, less hazy, its houses lit — #2968', () =
     const [r, g, b] = DUSK_WINDOW_GLOW;
     expect(r).toBeGreaterThan(g);
     expect(g).toBeGreaterThan(b);
+  });
+});
+
+describe('an ordinary ride’s looks, drawn through the same world — #3281', () => {
+  it('pins the overcast’s numbers, for the owner’s approval', () => {
+    // PR #3409's ruling: darker and greyer than #3281's 0.4, 0.65 and 0.9.
+    expect(OVERCAST_GREY_SHARE).toBe(0.7);
+    expect(OVERCAST_DIRECT_SHARE).toBe(0.35);
+    expect(OVERCAST_AMBIENT_SHARE).toBe(0.85);
+    expect(OVERCAST_SHADOW_SHARE).toBe(0.5);
+  });
+
+  it('draws an overcast greyer and duller than the day, lighter than rain, with the haze and the road as they are', () => {
+    const overcast = { rain: false, dusk: false, overcast: true };
+    const drawn = weatheredWorld(DAY, overcast);
+    const rain = weatheredWorld(DAY, { rain: true, dusk: false }, false);
+    expect(greysTheSky(overcast)).toBe(true);
+    // Greyer: the sky's channels closer together than the day's, and not as close as rain's.
+    const spread = (colour: number): number =>
+      Math.max(...channels(colour)) - Math.min(...channels(colour));
+    expect(spread(drawn.skyColour)).toBeLessThan(spread(DAY.skyColour));
+    expect(spread(drawn.skyColour)).toBeGreaterThan(spread(rain.skyColour));
+    expect(drawn.sun.direct).toBeCloseTo(DAY.sun.direct * OVERCAST_DIRECT_SHARE, 12);
+    expect(drawn.sun.ambient).toBeCloseTo(DAY.sun.ambient * OVERCAST_AMBIENT_SHARE, 12);
+    expect(drawn.sun.direct).toBeGreaterThan(rain.sun.direct);
+    // Dry, and the distance as clear as the day's.
+    expect(drawn.fogDensity).toBe(DAY.fogDensity);
+    expect(drawn.groundColour).toBe(DAY.groundColour);
+    expect(roadTintIn(overcast)).toEqual([1, 1, 1]);
+    expect(sceneryShadeIn(DAY, overcast)).toEqual([1, 1, 1]);
+    // Rain already greys the sky more, so rain with an overcast is rain.
+    expect(weatheredWorld(DAY, { rain: true, dusk: false, overcast: true })).toEqual(
+      weatheredWorld(DAY, { rain: true, dusk: false }),
+    );
+  });
+
+  it('keeps the haze in an ordinary ride’s rain, where a Delivery round’s thickens it', () => {
+    for (const dusk of [false, true]) {
+      const weather = { rain: true, dusk };
+      const ordinary = weatheredWorld(DAY, weather, false);
+      const round = weatheredWorld(DAY, weather);
+      expect(ordinary.fogDensity).toBe(DAY.fogDensity);
+      // #2968: thinner at dusk, where the dusk already dims the distance.
+      expect(round.fogDensity).toBeCloseTo(
+        DAY.fogDensity * (dusk ? RAIN_DUSK_FOG_SHARE : RAIN_FOG_SHARE),
+        12,
+      );
+      // Everything else the rain re-lights is the same in both.
+      expect({ ...ordinary, fogDensity: 0 }).toEqual({ ...round, fogDensity: 0 });
+    }
+  });
+
+  it('hands a ride with no look the world itself', () => {
+    expect(weatheredWorld(DAY, undefined, false)).toBe(DAY);
+    expect(weatheredWorld(DAY, { rain: false, dusk: false }, false)).toBe(DAY);
+  });
+
+  it('works the shading out again when only the overcast changes', () => {
+    const light = new WeatherShading();
+    light.update(DAY, { rain: false, dusk: false });
+    expect(light.share).toEqual([1, 1, 1]);
+    const overcast = { rain: false, dusk: false, overcast: true };
+    light.update(DAY, overcast);
+    expect(light.share).toEqual(sunShareIn(DAY.sun, weatheredWorld(DAY, overcast).sun, overcast));
+    expect(light.share[0]).toBeLessThan(1);
   });
 });

@@ -329,3 +329,22 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   that **writes** a write-up is still the rider's computer or a hosted service they chose"* — the
   endpoint is the instance's, an Ollama on the operator's box or a hosted service on a key the
   instance holds. The body above, and that entry, are not edited.
+
+- **2026-11-26** — **D-7's last sentence, *"No issue may take a paid service as a prerequisite"*,
+  does not reach a store fee the publisher pays.**
+  [ADR 0057](0057-store-fees-the-publisher-pays-are-outside-adr-0036-d-7.md) (#1748), on the
+  owner's D-2 ruling of 2026-10-27 on #15, says that Apple's annual Developer Program membership
+  and Google Play's one-off registration, paid by the publisher's organisation account, are outside
+  D-7. It also says that no rider-facing, recording or self-hosting path may take a paid service as
+  a prerequisite, and it lists what that carve-out does not permit. D-7 is not edited, and
+  everything else it says stands. (#1748)
+
+- **2026-11-29** — **Once [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md)
+  is Accepted, D-7's *"A paid box … the owner's call when it comes"* is that call, made, for one
+  instance**: the owner ruled on 2026-11-29 that the project runs a public hosted instance of
+  `apps/instance` for riders who do not run their own, on a host the project pays for, and that it
+  stays optional. D-1.4 (no passwords, Q12) and D-3's four invariants are unchanged, and ADR 0105
+  D-1 restates them for that instance. D-7's *"No issue may take a paid service as a prerequisite"*
+  still binds every rider-facing, recording and self-hosting path (ADR 0057 D-2); only work whose
+  subject is the hosted instance itself may take its bill as a prerequisite (ADR 0105 D-1.5). This
+  entry only points there. The body above is not edited.
