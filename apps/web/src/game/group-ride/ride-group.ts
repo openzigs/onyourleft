@@ -816,15 +816,37 @@ export function stepGroupRideSession(
   };
 }
 
+/** One more than the bots drawn ahead of the rider at the newest tick: the place the screen shows (#3501). */
+function drawnPlace(session: GroupRideSession): number {
+  let ahead = 0;
+  for (const id of session.botIds) {
+    const bot = session.state.bots[id];
+    if (bot === undefined) continue;
+    const drawnAt = bot.distanceM + (session.pack.get(id)?.shift ?? 0);
+    if (drawnAt > session.rider.distanceM) ahead += 1;
+  }
+  return ahead + 1;
+}
+
 /**
  * The group as the HUD's role strip reads it (#3305, `hud/group-ride-hud.ts`):
  * the rider's place in the line, the gap to the wheel ahead, the pull's
- * seconds left **only while the rider is on the front**, the group's speed
- * now and the average chosen. `live` is whether the rider's power reading is.
+ * seconds left **only while the rider is on the front**, the speed the line
+ * is riding now and the average chosen. `live` is whether the rider's power
+ * reading is.
  *
- * A rider aside, drifting back or latching on, is out of the line's order
- * until they are on the last wheel: their place is the back, where they are
- * going, and their wheel the last one.
+ * **The place is the road's, as it is drawn** (#3501, owner ruling of
+ * 2026-11-29): one more than the bots drawn ahead of the rider along the
+ * road ({@link groupRideDrawing}'s places at the newest tick), so *In line*
+ * reads what the screen shows at every moment, a change included. Until
+ * #3501 it was the rider's seat in the rotation's order, and read one place
+ * too high through every change, the bot that pulled off still drawn ahead.
+ *
+ * **The speed is the line's own** (#3501): the speed of whoever is on its
+ * front, not the plan's, which the line may be over or under.
+ *
+ * The wheel for the gap is the order's: the seat ahead of the rider's, and
+ * for a rider aside the last one.
  *
  * In Quiet (#3422) the strip also carries the cue: `carrying.cue` is the one
  * to carry, none included, and the session's last where `carrying` is absent.
@@ -872,17 +894,26 @@ export function groupRideStrip(
               : undefined,
         }
       : undefined;
+  const front = order[0];
+  const lineSpeed =
+    front === GROUP_RIDE_RIDER_ID
+      ? session.rider.speedMps
+      : front === undefined
+        ? undefined
+        : bots[front]?.speedMps;
   return {
     ...(warningEndsAtMs === null
       ? {}
       : { warningLeftSeconds: Math.max(0, Math.ceil((warningEndsAtMs - atMs) / 1_000)) }),
     ...(dropped ? { droppedMetres: Math.max(0, wheelAt - session.rider.distanceM) } : {}),
     ...(offTheBack ? { offBackMetres: Math.min(...ahead) - session.rider.distanceM } : {}),
-    place: warned ? ahead.length + 1 : at < 0 ? rotation.line.length : at + 1,
+    // Warned (#3420), the rider's standing among the group by odometer;
+    // otherwise the place as it is drawn (#3501).
+    place: warned ? ahead.length + 1 : drawnPlace(session),
     of: rotation.line.length,
     gapMetres: gap !== undefined && gap > 0 ? gap : undefined,
     pullLeftSeconds: pulling,
-    groupSpeed: session.groupSpeedMps,
+    groupSpeed: lineSpeed ?? session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
     // #3421: the line held for the rider; the strip says so in place of its speed.

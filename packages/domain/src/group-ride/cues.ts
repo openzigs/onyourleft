@@ -28,7 +28,9 @@
  * | `coaching-fades` | in `learn` with fading on, after {@link CUE_FADE_CLEAN_ROTATIONS} clean rotations (#3422) |
  *
  * Events are never held by the correction limit. Two due in one window are
- * said a window apart, in the order of the table.
+ * said a window apart, in the order of the table; one whose role or phase
+ * has passed by the window it would be said in is dropped, never said late
+ * (#3501).
  *
  * ## A dropped rider (#3420)
  *
@@ -506,6 +508,44 @@ function member(view: RotationView, id: string): MemberView {
   return view.members[id] as MemberView;
 }
 
+/**
+ * Whether a queued event still says what is so (#3501): its role or phase is
+ * still the rider's, so it is said a window late and true, or dropped.
+ * `climb`, the fade and a drop warning name no role, and stay.
+ */
+function stillSo(kind: CueEventKind, role: RiderRole, phase: LinePhase): boolean {
+  switch (kind) {
+    case 'next-up':
+      return role === 'second-wheel';
+    // #3499's hand-over says drop in behind the rider coming through: so while
+    // the rider is on the seat behind them, and past once they are anywhere else.
+    case 'coming-through':
+      return role === 'second-wheel';
+    case 'your-pull':
+    case 'pull-off':
+      return role === 'on-front';
+    case 'ease':
+      return role === 'drifting-back';
+    case 'last-wheel':
+      // Slotting in behind the last wheel is still what a rider latching on does.
+      return role === 'drifting-back' || role === 'latching';
+    case 'back-in-line':
+      return onWheel(role);
+    case 'regroup':
+      return regrouping(phase);
+    // A drop ride's `dropped` (#3420) is past once the rider is back on a wheel.
+    case 'dropped':
+      return role === 'dropped';
+    // Its warning stays: a dropped rider is already told nothing else (`stepCues`).
+    case 'drop-warning':
+    case 'climb':
+    case 'coaching-fades':
+      return true;
+    default:
+      return unknownValue(kind);
+  }
+}
+
 /** The events that happened in this window, in {@link CUE_EVENT_KINDS} order. */
 function eventsNow(
   state: CueState,
@@ -651,7 +691,8 @@ export function stepCues(state: CueState, view: CueView): CueStep {
   const hard = climbing && state.climbing;
   const detected = eventsNow(state, view, rider, role, climbing);
   const fresh = [
-    ...state.pending,
+    // #3501: a queued event whose moment has passed is dropped, not said late.
+    ...state.pending.filter((each) => stillSo(each.kind, role, phase)),
     ...detected.map((kind) => ({ kind, atMs: view.line.atMs })),
   ].filter(
     (each) =>

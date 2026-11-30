@@ -35,5 +35,8 @@
  *   on their wheel 15 s (`ROTATION_RIDER_THROUGH_MS`) after the second ask, and
  *   drops in behind it; the bot on the wheel of a rider on their pull follows
  *   them no faster than the group's speed.
+ * - **8** (#3501): a queued event whose moment has passed is dropped, not
+ *   said late (`cues.ts` §`stillSo`), so a replay says the cues it was ridden
+ *   with.
  */
-export const GROUP_RIDE_CODE_VERSION = 7;
+export const GROUP_RIDE_CODE_VERSION = 8;

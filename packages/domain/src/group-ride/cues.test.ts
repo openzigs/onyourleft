@@ -32,6 +32,7 @@ import {
   stepCues,
   type Cue,
   type CueCoaching,
+  type CueEventKind,
   type CueCorrectionKind,
   type CueKind,
   type CueLevel,
@@ -450,6 +451,88 @@ function scenario(
       throw new Error('a kind with no scenario');
   }
 }
+
+describe('#3501: a queued event whose moment has passed is dropped, not said late', () => {
+  /** The clean ride's cues to `at`, then a window with `pending` queued and the role there. */
+  const queuedAt = (role: RiderRole, pending: CueEventKind) => {
+    const windows = ride({ rider: CLEAN, seconds: 300 });
+    const at = windows.findIndex((window, index) => index > 5 && window.step.roles['you'] === role);
+    const before = cuesOver(windows.slice(0, at)).state;
+    const window = windows[at] as LineWindow;
+    return stepCues(
+      { ...before, pending: [{ kind: pending, atMs: window.atMs - ROTATION_WINDOW_MS }] },
+      { rotation: window.step, line: window.view, powerWatts: 200, thresholdWatts: null },
+    );
+  };
+
+  it('next-up queued, and the rider already on the front: dropped, and nothing said of it', () => {
+    const step = queuedAt('on-front', 'next-up');
+    expect(step.cue?.kind).not.toBe('next-up');
+    expect(step.state.pending.map((each) => each.kind)).not.toContain('next-up');
+  });
+
+  it('ease queued, and the rider already back on a wheel: dropped', () => {
+    const step = queuedAt('in-line', 'ease');
+    expect(step.cue?.kind).not.toBe('ease');
+    expect(step.state.pending.map((each) => each.kind)).not.toContain('ease');
+  });
+
+  /**
+   * One window with `pending` queued and the rider already `role` in `phase` the window
+   * before, so nothing is detected afresh and what is said can only be the queued event.
+   */
+  const queuedIn = (role: RiderRole, phase: LinePhase, pending: CueEventKind) => {
+    const windows = ride({ rider: CLEAN, seconds: 300 });
+    const window = windows[100] as LineWindow;
+    const before = cuesOver(windows.slice(0, 100)).state;
+    return stepCues(
+      {
+        ...before,
+        role,
+        phase,
+        lastWheelSaid: true,
+        pending: [{ kind: pending, atMs: window.atMs - ROTATION_WINDOW_MS }],
+      },
+      {
+        rotation: {
+          ...window.step,
+          roles: { ...window.step.roles, you: role },
+          state: { ...window.step.state, phase },
+        },
+        line: window.view,
+        powerWatts: 200,
+        thresholdWatts: null,
+      },
+    );
+  };
+
+  it('one still true is said a window late, as before', () => {
+    expect(queuedIn('on-front', 'steady', 'your-pull').cue?.kind).toBe('your-pull');
+    expect(queuedAt('in-line', 'climb').cue?.kind).toBe('climb');
+    expect(queuedAt('in-line', 'drop-warning').cue?.kind).toBe('drop-warning');
+  });
+
+  it.each<[CueEventKind, RiderRole, LinePhase, RiderRole, LinePhase]>([
+    ['your-pull', 'on-front', 'steady', 'in-line', 'steady'],
+    ['pull-off', 'on-front', 'steady', 'in-line', 'steady'],
+    ['back-in-line', 'second-wheel', 'steady', 'drifting-back', 'steady'],
+    ['regroup', 'in-line', 'regrouping', 'in-line', 'steady'],
+    ['last-wheel', 'drifting-back', 'steady', 'in-line', 'steady'],
+    ['dropped', 'dropped', 'steady', 'in-line', 'steady'],
+    ['next-up', 'second-wheel', 'steady', 'on-front', 'steady'],
+    ['ease', 'drifting-back', 'steady', 'in-line', 'steady'],
+    ['coming-through', 'second-wheel', 'steady', 'in-line', 'steady'],
+  ])('%s: said while it is still so, dropped once it is not', (kind, role, phase, gone, held) => {
+    expect(queuedIn(role, phase, kind).cue?.kind).toBe(kind);
+    const dropped = queuedIn(gone, held, kind);
+    expect(dropped.cue?.kind).not.toBe(kind);
+    expect(dropped.state.pending.map((each) => each.kind)).not.toContain(kind);
+  });
+
+  it('last-wheel queued, and the rider latching on behind it: still said', () => {
+    expect(queuedAt('latching', 'last-wheel').cue?.kind).toBe('last-wheel');
+  });
+});
 
 describe('#3499: the next rider coming through', () => {
   it('is said in the window the rotation hands the front over, and is not a pull-off ask', () => {
