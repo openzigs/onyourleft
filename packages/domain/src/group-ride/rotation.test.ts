@@ -21,12 +21,14 @@ import {
   ROTATION_CLIMB_HOLD_METRES,
   ROTATION_EASE_SHARE,
   ROTATION_FADE_DWELL_MS,
+  ROTATION_FRONT_FOLLOW_MPS,
   ROTATION_FORMING_MOST_MS,
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
   ROTATION_RIDER_THROUGH_MS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
+  riderSurging,
   startRotation,
   stepRotation,
   type LineMember,
@@ -939,5 +941,61 @@ describe("a rider's pull of the line's own — #3425", () => {
         startRotation({ line: LINE_OF_FOUR, seed: 1, atMs: 0, riderPullMs: ROTATION_WINDOW_MS }),
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('#3499: the surge read, for a rider on the front of a change still finishing', () => {
+  const LINE: readonly LineMember[] = [bot('b1'), RIDER, bot('b2')];
+  const SURGE_MPS = SCRIPT_GROUP_SPEED_MPS + ROTATION_FRONT_FOLLOW_MPS + 0.1;
+
+  /** The rider on the front with `b1` aside in `phase`, the last wheel (b2) far ahead of `b1`. */
+  function riderFrontOf(phase: 'changing' | 'latching'): RotationState {
+    const first = stepRotation(
+      startRotation({ line: LINE, seed: 1, atMs: 0 }),
+      viewOf(startRotation({ line: LINE, seed: 1, atMs: 0 }), 0),
+    ).state;
+    return {
+      ...first,
+      phase,
+      order: ['you', 'b2'],
+      aside: 'b1',
+      pull: {
+        ...(first.pull as NonNullable<RotationState['pull']>),
+        by: 'you',
+        surgingSinceMs: null,
+      },
+    };
+  }
+
+  /** `state` stepped at its next window, the rider over the group's speed and `b1` still 20 m back. */
+  function surgingStep(state: RotationState): RotationState {
+    const view = viewOf(state, state.nextWindowAtMs);
+    return stepRotation(state, {
+      ...view,
+      members: {
+        you: { distanceM: 0, speedMps: SURGE_MPS },
+        b2: { distanceM: -0.5, speedMps: SCRIPT_GROUP_SPEED_MPS },
+        b1: { distanceM: -20, speedMps: SCRIPT_GROUP_SPEED_MPS },
+      },
+    }).state;
+  }
+
+  it('the rider is a surge only once over the group for the dwell, not on the first window', () => {
+    let state = surgingStep(riderFrontOf('changing'));
+    const since = state.pull?.surgingSinceMs as number;
+    expect(since).toBe(state.decidedAtMs);
+    expect(riderSurging(state, since)).toBe(false);
+    expect(riderSurging(state, since + ROTATION_FADE_DWELL_MS - 1)).toBe(false);
+    expect(riderSurging(state, since + ROTATION_FADE_DWELL_MS)).toBe(true);
+    state = { ...state, pull: null };
+    expect(riderSurging(state, since + ROTATION_FADE_DWELL_MS)).toBe(false);
+  });
+
+  it('a window in `latching` reads the rider’s surge as one in `changing` does', () => {
+    const changing = surgingStep(riderFrontOf('changing'));
+    const latching = surgingStep(riderFrontOf('latching'));
+    expect(latching.phase).toBe('latching');
+    expect(latching.pull?.surgingSinceMs).toBe(latching.decidedAtMs);
+    expect(changing.pull?.surgingSinceMs).toBe(changing.decidedAtMs);
   });
 });
