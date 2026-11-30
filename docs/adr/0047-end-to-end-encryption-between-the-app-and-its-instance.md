@@ -1612,3 +1612,26 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   the app. The claim is a sealed, sessionless request signed by the claiming device's key (D-8). The
   six-digit comparison code in ADR 0080 D-5 is not a fingerprint and pins nothing. This entry only
   points there. The body above is not edited. (#2780)
+- **2026-11-26** — **D-11's "only in the Android app" reads "only in the native apps", the iOS
+  and iPadOS app included** (the owner's ruling of 2026-11-26 on #1755). Sealed features are offered
+  in the iOS app as in the Android one, and for D-11's reason: its code ships inside the signed app
+  rather than from an edge that could serve other code. A web build is unchanged: offered from a
+  loopback address or an installed file, and from no website. `apps/web/src/instance/instance-pin.ts`
+  §`loadedFromShell` reads "native" as any Capacitor shell, and the platform split that keeps
+  Android's own plugins out of the iOS app (`support/capacitor.ts` §`shellKind`) does not apply to
+  it. The body above is not edited. (#1755)
+- **2026-11-29** — **Once [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md)
+  is Accepted, two rules change for the project's hosted instance only.** (1) D-8's *"a typed code,
+  and no link of any kind"*: once ADR 0105's Q10 accepts it, a mail from that instance may also
+  carry an `https:` link on its own origin, verified for the app, on the conditions of ADR 0105
+  D-2.3: TLS ends on the box with no edge in front of it; no custom scheme; the token travels in
+  the URL fragment; a browser that opens a link never redeems a recovery or confirmation token,
+  which only the app redeems in a sealed request; the one thing a browser signs into is the
+  hosted instance's web account page, by a separate single-use token scoped to billing, which
+  cannot add a device key and is redeemed only by a POST from that page, never by the GET that
+  opens the link; and every mail still carries the typed code. (2) Once ADR 0105's Q2 accepts it,
+  D-6's three places a card reaches a device gain a fourth for that instance: its card compiled
+  into the signed app build (ADR 0105 D-2.5). D-10 is applied
+  as written (the project, as operator, can read what is synced to it), and D-11's web-build rule
+  is unchanged. Every other instance keeps D-6 and D-8 as written. This entry only points there.
+  The body above is not edited.

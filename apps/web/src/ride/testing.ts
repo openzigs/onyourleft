@@ -315,6 +315,7 @@ export function stubRideController(
     },
     noteSoloDraft: () => undefined,
     notePacerDecision: () => undefined,
+    notePosition: () => undefined,
     noteGameRideEnded: (outcome) => {
       calls.noteGameRideEnded.push(outcome);
     },
@@ -324,6 +325,7 @@ export function stubRideController(
     },
     // #3088: not counted, so the call record a snapshot holds does not move.
     noteOpenWorld: () => undefined,
+    noteGroupRide: () => undefined,
     noteLapRace: (race) => {
       calls.noteLapRace.push(race);
     },

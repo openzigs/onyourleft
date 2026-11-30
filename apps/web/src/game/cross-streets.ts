@@ -34,7 +34,9 @@
  * - **Level crossings** ({@link levelCrossings}, #2660): where a mapped
  *   railway (`WorldCorridor.rails`) crosses the route at grade, found by the
  *   same rules, each arm a stretch of track. Kept apart from the mapped
- *   junctions, so a street's consumers never read a track as a street.
+ *   junctions, so a street's consumers never read a track as a street. Since
+ *   #3253 `rail-track.ts` draws the railway, and reads these for where a
+ *   crossing is.
  * - **Unpaved ways** ({@link mappedTracks}, #2695): where a mapped `track` or
  *   `bridleway` (`WorldCorridor.paths`, `kind_detail`) leaves the route, found
  *   by the same rules, each arm a gravel or earth way. Kept apart from the
@@ -74,8 +76,10 @@
  * gauge, each its upright face, carried on across the carriageway to the
  * route's centreline at {@link RAIL_ON_ROAD_METRES}, and no
  * give-way line. Its `across` is nought, so #628's wheel tracks and dust are
- * never on it. ⚠️ **No crossbuck, signal or barrier, and no track that runs
- * beside the route without crossing it**: those need meshes of their own.
+ * never on it. ⚠️ **Since #3253 no ride draws this arm**: `rail-track.ts`
+ * draws the track along the whole line, sleepers and all, the crossing's
+ * surface and its crossbucks, in this same mesh, and `scene.ts` hands
+ * {@link sideRoadsAt} no level crossing.
  *
  * An unpaved way's arm (#2695) is drawn the same way in the same mesh, at its
  * own narrower width, in {@link GRAVEL} or {@link EARTH} rather than the
@@ -801,9 +805,15 @@ function carriedOnto(
   return carried;
 }
 
+/** Neither end of a line goes on off the ground. */
+const UNCAPPED = { start: false, end: false } as const;
+
 /**
  * Every arm leaving the route along one resampled line, into `candidates`:
  * wherever an on point is followed by an off one, either way along it.
+ * `capped` names an end where the line goes on as another off the ground —
+ * #3270: the run of on points that reaches it is no junction, because the
+ * line crosses the road on a bridge or under it from there.
  * @see the header
  */
 function armsLeaving(
@@ -815,6 +825,7 @@ function armsLeaving(
   seed: number,
   land: LandClassMask,
   candidates: Candidate[],
+  capped: { readonly start: boolean; readonly end: boolean } = UNCAPPED,
 ): void {
   const count = points.length / 2;
   if (count < 2) return;
@@ -828,11 +839,18 @@ function armsLeaving(
         ? 1
         : 0;
   }
+  // The runs of on points from each end: every point before `head`, and every point after `tail`.
+  let head = 0;
+  while (head < count && on[head] === 1) head += 1;
+  let tail = count - 1;
+  while (tail >= 0 && on[tail] === 1) tail -= 1;
   for (let index = 0; index < count; index += 1) {
     if (on[index] !== 1) continue;
     for (const direction of [1, -1] as const) {
       const next = index + direction;
       if (next < 0 || next >= count || on[next] === 1) continue;
+      if (direction === 1 && capped.start && index < head) continue;
+      if (direction === -1 && capped.end && index > tail) continue;
       const arm = armFrom(
         points,
         index * 2,
@@ -857,6 +875,14 @@ function armsLeaving(
  */
 export const RAIL_MAX_METRES = 100_000;
 
+/**
+ * How close two railway lines' ends must be to be one track, in metres:
+ * **2** — `rail-track.ts` joins a bridge to the line it carries by it, and
+ * {@link levelCrossings} reads by it where a line at grade goes on off the
+ * ground (#3270).
+ */
+export const RAIL_ENDS_MEET_METRES = 2;
+
 /** One corridor's level crossings, kept with the profile they were found against. */
 const crossingsFound = new WeakMap<
   WorldCorridor,
@@ -874,9 +900,13 @@ const crossingsFound = new WeakMap<
  * street's junction beside it and a street's consumers — a pavement's mouth,
  * the footways' breaks — never read a track as a street.
  *
- * Drawn by {@link sideRoadsAt} with the side roads, in their one mesh and
- * under their frame bound ({@link SIDE_ROADS_PER_FRAME}): ballast, two rails
- * on it, and the rails carried across the carriageway ({@link armMesh}).
+ * ⚠️ **Since #3253 a frame's railway is `rail-track.ts`'**: the track along
+ * every mapped line in view, the crossing's surface and its signs with it,
+ * still in the side roads' one mesh. `scene.ts` no longer hands these
+ * junctions to {@link sideRoadsAt}; `rail-track.ts` reads them for where a
+ * crossing is and which way its track runs. {@link sideRoadsAt} still draws
+ * one it IS handed as #2660 did — ballast, two rails on it, and the rails
+ * carried across the carriageway ({@link armMesh}) — which no ride now does.
  * Built once per corridor, the same array after.
  */
 export function levelCrossings(
@@ -890,18 +920,55 @@ export function levelCrossings(
   if (cached?.profile === profile && cached.land === land) return cached.junctions;
   const candidates: Candidate[] = [];
   const budget = { metres: RAIL_MAX_METRES };
+  // #3270: the ends of every line on a bridge or in a tunnel, in cells of RAIL_ENDS_MEET_METRES.
+  // A real map cuts a line where its tags change, so a bridge a little longer than the road is
+  // wide leaves a line at grade ending within a junction's reach of the road: no crossing.
+  const offGround = new Map<string, [number, number][]>();
+  const cell = (x: number, z: number): string =>
+    `${String(Math.floor(x / RAIL_ENDS_MEET_METRES))},${String(Math.floor(z / RAIL_ENDS_MEET_METRES))}`;
+  for (const rail of corridor.rails ?? []) {
+    if (rail.grade === 'ground' || rail.line.length < 4) continue;
+    for (const at of [0, rail.line.length - 2]) {
+      const x = rail.line[at] as number;
+      const z = rail.line[at + 1] as number;
+      if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+      const key = cell(x, z);
+      const here = offGround.get(key);
+      if (here === undefined) offGround.set(key, [[x, z]]);
+      else here.push([x, z]);
+    }
+  }
+  const goesOffGround = (x: number, z: number): boolean => {
+    if (offGround.size === 0 || !Number.isFinite(x) || !Number.isFinite(z)) return false;
+    const cx = Math.floor(x / RAIL_ENDS_MEET_METRES);
+    const cz = Math.floor(z / RAIL_ENDS_MEET_METRES);
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const ends = offGround.get(`${String(cx + dx)},${String(cz + dz)}`);
+        if (ends?.some(([ex, ez]) => Math.hypot(ex - x, ez - z) <= RAIL_ENDS_MEET_METRES)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
   for (const rail of corridor.rails ?? []) {
     if (rail.grade !== 'ground') continue;
-    armsLeaving(
-      resampled(rail.line, budget),
-      'rail',
-      corridor,
-      profile,
-      origin,
-      seed,
-      land,
-      candidates,
-    );
+    const points = resampled(rail.line, budget);
+    const last = rail.line.length - 2;
+    const ex = rail.line[last] as number;
+    const ez = rail.line[last + 1] as number;
+    // The end is the line's own only where the resampling reached it.
+    const reached =
+      points.length >= 4 &&
+      Math.hypot(
+        (points[points.length - 2] as number) - ex,
+        (points[points.length - 1] as number) - ez,
+      ) < 0.01;
+    armsLeaving(points, 'rail', corridor, profile, origin, seed, land, candidates, {
+      start: goesOffGround(rail.line[0] as number, rail.line[1] as number),
+      end: reached && goesOffGround(ex, ez),
+    });
   }
   const junctions = grouped(candidates, 'rail');
   crossingsFound.set(corridor, { profile, land, junctions });
@@ -1208,6 +1275,38 @@ function smooth(share: number): number {
   return s * s * (3 - 2 * s);
 }
 
+/** What {@link standingBesideRoad} answers. */
+export interface StandingBesideRoad {
+  /** The road's height on the carriageway, the ground's past the ramp, blended between. No lift. */
+  readonly standing: number;
+  /** The drawn ground's own height there (`landform.ts` §`terrainHeightAt`). */
+  readonly ground: number;
+  /** How far through the ramp: `0` on the carriageway, `1` from {@link SIDE_ROAD_RAMP_METRES} off its edge. */
+  readonly share: number;
+}
+
+/**
+ * The height a thing that meets the main road stands at, beside the point of
+ * the drawn road `near` is: the road's own height on the carriageway,
+ * blending to the drawn ground's across {@link SIDE_ROAD_RAMP_METRES} out
+ * from the road's edge, then the ground's. What a side road's vertex stands
+ * on ({@link heightAt}) and, since #3253, what a railway's track does
+ * (`rail-track.ts`): ONE formula, so a track is on the heights the road and
+ * its side roads are on, never floating over them or sunk under them.
+ */
+export function standingBesideRoad(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  near: NearestOnRoad,
+  land: LandClassMask,
+): StandingBesideRoad {
+  const ground = terrainHeightAt(profile, origin, seed, near.along, near.lateral, land);
+  const road = elevationAt(profile, distanceOnRoute(profile, near.along)) - origin.elevation;
+  const share = smooth((Math.abs(near.lateral) - ROAD_HALF_WIDTH_METRES) / SIDE_ROAD_RAMP_METRES);
+  return { standing: road + (ground - road) * share, ground, share };
+}
+
 /**
  * The height a side road's vertex stands at, the lift above: the main road's
  * height blending to the ground's across {@link SIDE_ROAD_RAMP_METRES} out
@@ -1233,10 +1332,8 @@ function heightAt(
 ): { readonly y: number; readonly ground: number } {
   const near = nearestOnDrawnRoad(profile, origin, x, z, SIDE_ROAD_METRES + 40);
   if (near === undefined) return { y: SIDE_ROAD_LIFT_METRES, ground: 0 };
-  const ground = terrainHeightAt(profile, origin, seed, near.along, near.lateral, land);
-  const road = elevationAt(profile, distanceOnRoute(profile, near.along)) - origin.elevation;
-  const ramp = smooth((Math.abs(near.lateral) - ROAD_HALF_WIDTH_METRES) / SIDE_ROAD_RAMP_METRES);
-  const standing = road + (ground - road) * ramp + SIDE_ROAD_LIFT_METRES;
+  const { standing: blended, ground } = standingBesideRoad(profile, origin, seed, near, land);
+  const standing = blended + SIDE_ROAD_LIFT_METRES;
   const sunk = ground - SIDE_ROAD_SINK_METRES;
   const y = standing + (sunk - standing) * smooth(fadingAt(out));
   return { y, ground };

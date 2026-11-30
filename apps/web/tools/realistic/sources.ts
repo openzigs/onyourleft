@@ -85,6 +85,9 @@ import {
   REALISTIC_CHAIN_LINK,
   REALISTIC_DELIVERY_CAR,
   REALISTIC_DELIVERY_CAR_ATLAS,
+  REALISTIC_DOWNTOWN_KIT,
+  REALISTIC_FIELD_LIFE,
+  REALISTIC_SIGN_ATLAS,
   houseModelFile,
   type HouseModelId,
   type RealisticBicycleMap,
@@ -102,6 +105,22 @@ import {
   WORDMARK_URL,
 } from '../brand/game-wordmark';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
+import {
+  KIT_ATLAS_PIXELS,
+  KIT_CELLS,
+  KIT_GUTTER_PIXELS,
+  KIT_PIECES,
+  KIT_PIXELS_PER_METRE,
+  type KitCell,
+  type KitPiece,
+} from '../../src/game/facade-kit';
+import {
+  BALE_SIZE,
+  FIELD_LIFE_LENGTH_METRES,
+  FIELD_LIFE_NODES,
+  FIELD_LIFE_SHAPE_TRIANGLES,
+  type FieldLifeNode,
+} from '../../src/game/field-life-shapes';
 
 import {
   GENERATED_SPECIES,
@@ -120,11 +139,12 @@ import {
   drawBicycleMap,
   pixelDigest,
 } from './draw-bicycle-maps';
+import { drawSignAtlas, SIGN_ATLAS_WORDS, signAtlasDigest } from './draw-sign-atlas';
 
 /** The licences a realistic asset may carry: the two ADR 0026 D-4 admits under `apps/`. */
 export type KeptLicence = 'CC0-1.0' | 'CC-BY-4.0';
 
-/** One row of ADR 0049 D-10's **In** table, or of a superseding ADR's addition to it (ADR 0085). */
+/** One row of ADR 0049 D-10's **In** table, or of a superseding ADR's addition to it (ADR 0085, ADR 0099). */
 export interface AdmittedSource {
   /** The source, as the ADR's table names it. */
   readonly name: string;
@@ -150,6 +170,36 @@ export interface AdmittedSource {
    */
   readonly prefixes: readonly string[];
 }
+
+/**
+ * The Quaternius kit pages the pipeline may read — #3251, ADR 0099 D-1: the
+ * building and railway kits it names for #3251 and #3253, each page read on
+ * 2026-11-26 with *"License CC0"* in its details panel and a link to the CC0
+ * 1.0 deed. Each is a page's whole address: {@link admission} matches an
+ * address ending `.html` exactly, never as a prefix, so an archive beside a
+ * page, a page with a query, and a kit not listed here are all refused.
+ *
+ * ⚠️ **A page here is admitted to be READ, not adopted.** No file of any of
+ * these kits is in the repository. Each kit's download is a folder on another
+ * host, which this list does not admit, and which answered an anonymous
+ * request *"Quota exceeded"* on 2026-11-26: a kit is taken as an archive the
+ * owner places, pinned by its digest, as the house models' and the cars' are.
+ * Adding a kit is reading its page on the day and adding its address here.
+ *
+ * #3286: and the Farm Animal Pack's, read on 2026-11-28 with the same
+ * *"License CC0"* line, for the cows and sheep in the fields (the owner's
+ * ruling of 2026-11-28 on #3384). Its archive is the one this list's note
+ * describes: taken through the pack's itch.io page, pinned by its digest.
+ */
+export const QUATERNIUS_KIT_PAGES: readonly string[] = [
+  'https://quaternius.com/packs/buildings.html',
+  'https://quaternius.com/packs/downtowncitymegakit.html',
+  'https://quaternius.com/packs/farmanimal.html',
+  'https://quaternius.com/packs/farmbuildings.html',
+  'https://quaternius.com/packs/modulartrain.html',
+  'https://quaternius.com/packs/simplebuildings.html',
+  'https://quaternius.com/packs/ultimatetexturedbuildings.html',
+];
 
 /**
  * Every source a realistic asset may come from — ADR 0049 D-10's **In** table,
@@ -263,6 +313,42 @@ export const ADMITTED_SOURCES: readonly AdmittedSource[] = [
     kind: 'files',
     // The author's own itch.io pages: the pack's page states its licence.
     prefixes: ['https://ggbot.itch.io/'],
+  },
+  {
+    // #3250: ADR 0099 D-1 adds this row and the next. Per kit: the kit's OWN
+    // page has to read CC0, never QAL.
+    //
+    // #3251: its address is each kit page that was READ, by its whole
+    // address, and nothing else under `/packs/` (`QUATERNIUS_KIT_PAGES`).
+    // The row was first written as that directory, which also admitted an
+    // archive placed in it and every kit nobody had read. D-1 admits *"a kit
+    // whose own page was read on the day and states CC0"* and says *"no
+    // archive address is admitted"*: an adoption adds the one it downloaded
+    // from, or pins an archive the owner placed (ADR 0049 D-11).
+    //
+    // #3334: and the author's own itch.io pages, as the cars' row has
+    // GGBotNet's: the Downtown City MegaKit's page there, which its kit page
+    // links (*"View on itch.io"*), is where its archive is offered, and the
+    // owner's download came through it. An address of an admitted source, a
+    // fact ADR 0049 D-11 lets an adoption add. It is the page the placed
+    // archive's records cite; the licence is still read on the kit's page
+    // under `/packs/`. No archive address is admitted, and no script fetches
+    // the archive (`DOWNTOWN_KIT_SOURCE`).
+    name: 'Quaternius, a kit whose own page states CC0',
+    licence: 'CC0-1.0',
+    decidedBy: 'ADR 0099 D-1',
+    kind: 'files',
+    prefixes: [...QUATERNIUS_KIT_PAGES, 'https://quaternius.itch.io/'],
+  },
+  {
+    // Verified per asset, as the CC-BY-4.0 row is. No address yet: Sketchfab's
+    // record and page addresses are that row's, and the pull request that
+    // adopts a CC0 model adds the page it read (ADR 0049 D-11).
+    name: 'An individual model under CC0-1.0',
+    licence: 'CC0-1.0',
+    decidedBy: 'ADR 0099 D-1',
+    kind: 'files',
+    prefixes: [],
   },
 ];
 
@@ -486,6 +572,12 @@ export interface AssetSource {
         readonly host: string;
         /** The issue the owner placed it for, which its records cite. */
         readonly issue: number;
+        /**
+         * Who downloaded it, where it was not the owner — #3384's review: the
+         * Farm Animal Pack was downloaded by the agent working the pull
+         * request, under the owner's ruling. Absent: the owner.
+         */
+        readonly downloadedBy?: string;
         /** The archive's file name, under `build/raw/<id>/`. */
         readonly archive: string;
         /** The model's own page: the link its credit gives. */
@@ -1571,6 +1663,161 @@ export const DELIVERY_CAR_SOURCE = {
 export const DELIVERY_CAR_ATLAS_MADE = 'cars_atlas.png';
 
 /**
+ * The facade pieces a mapped footprint in a town is wrapped in — #3334, the
+ * owner's direction of 2026-11-26 on it (*"build this with Quaternius's
+ * Downtown City MegaKit"*), under ADR 0099 D-1: pieces out of the
+ * kit's free **Standard** archive, 153 models, which its own page and the
+ * archive's `License_Standard.txt` both state as CC0.
+ *
+ * - `licencePage` is the kit's OWN page, whose details panel reads
+ *   *"License CC0"* with a link to the CC0 1.0 deed (ADR 0099 D-1: *"a kit
+ *   whose own page was read on the day and states CC0"*). `realistic:fetch`
+ *   reads it and refuses the kit unless it still says so.
+ * - `page` is the kit's itch.io page, which the kit page links and where the
+ *   archive is offered. Read on 2026-11-27 (UTC) it states *"Asset license:
+ *   Creative Commons Zero v1.0 Universal"* and *"No generative AI was used"*
+ *   (ADR 0049 D-2). itch.io serves a download only through its own flow,
+ *   which a script is not handed, so the owner had the archive downloaded
+ *   through that page and placed under `build/raw/<id>/` (`archive`),
+ *   unrenamed, as the cars' was; its digest is in the lock.
+ * - `licenceFile` is the archive's own statement, and the lock holds it to
+ *   `licenceFilePhrase`.
+ *
+ * ⚠️ **The Standard archive, never the Source one**: the kit's paid Source
+ * version adds engine projects and shaders, and nothing here reads it.
+ *
+ * {@link DOWNTOWN_KIT_SCRIPT} reads each piece's glTF out of `export`, with
+ * the pictures they name (`pictures`: the importer reads every one,
+ * so all are inputs, and only the colour pictures are baked).
+ */
+export const DOWNTOWN_KIT_SOURCE = {
+  id: 'quaternius-downtown-city-megakit',
+  licencePage: 'https://quaternius.com/packs/downtowncitymegakit.html',
+  licencePhrase:
+    'License<div class="text-right"><a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" >CC0</a>',
+  page: 'https://quaternius.itch.io/downtown-city-megakit',
+  archive: 'Downtown City MegaKit[Standard].zip',
+  licenceFile: 'License_Standard.txt',
+  licenceFilePhrase: 'CC0 1.0 Universal (CC0 1.0)',
+  export: 'Exports/glTF (Godot)',
+  pictures: [
+    'T_Concrete_Asphalt_BaseColor.png',
+    'T_Concrete_BaseColor.png',
+    'T_dark_interior.png',
+    'T_lit_interior_1.png',
+    'T_lit_interior_2.png',
+    'T_Concrete_Normal.png',
+    'T_Concrete_ORM.png',
+    'T_MetalConcrete_BaseColor.png',
+    'T_MetalConcrete_Normal.png',
+    'T_MetalConcrete_ORM.png',
+    'T_RedBrick_BaseColor.png',
+    'T_RedBrick_Normal.png',
+    'T_RedBrick_ORM.png',
+    'T_Trim_BaseColor.png',
+    'T_Trim_Normal.png',
+    'T_Trim_ORM.png',
+  ],
+} as const;
+
+/**
+ * The cows and sheep in the fields — #3286, the owner's ruling of 2026-11-28
+ * on pull request #3384 (*"Replace the blocky cows, sheep and plain 8-sided
+ * bales with real CC0 low-poly models"*), under ADR 0099 D-1: the cow and the
+ * sheep of Quaternius's **Farm Animal Pack** (June 2018, seven animals).
+ *
+ * - `licencePage` is the pack's OWN page, whose details panel reads
+ *   *"License CC0"* with a link to the CC0 1.0 deed, read on 2026-11-28.
+ *   `realistic:fetch` reads it and refuses the pack unless it still says so.
+ * - `page` is the pack's itch.io page, *"LowPoly Animated Animals"*, whose
+ *   description reads *"6 Animated Animals … in FBX , OBJ and Blend format.
+ *   CC0 License https://creativecommons.org/publicdomain/zero/1.0/"* and whose
+ *   one download is `archive`. ⚠️ The names differ and the archive is the
+ *   pack: its `Blends/`, `FBX/` and `OBJ/` hold the seven animals the pack's
+ *   own page names (Cow, Horse, Llama, Pig, Pug, Sheep, Zebra), dated
+ *   2018-06-08. The archive carries no licence file; the two pages state the
+ *   grant. Quaternius's FAQ: *"none of the assets have any AI usage at all"*
+ *   (ADR 0049 D-2, read for ADR 0099).
+ * - The pack's own download, a shared Drive folder, answered *"Quota
+ *   exceeded"* on 2026-11-28, as #3334 found for the kits. The archive was
+ *   taken through itch.io's own free download, and is placed under
+ *   `build/raw/<id>/`, unrenamed; its digest is in the lock.
+ *
+ * {@link FIELD_LIFE_SCRIPT} reads the two FBX files, never the pack's `.blend`
+ * files, which can carry a script.
+ *
+ * ⚠️ **The bale is not the pack's.** No CC0 source ADR 0099 admits publishes
+ * a round bale, of those read on 2026-11-28: this pack, the Ultimate
+ * Animated Animal Pack, the Farm Buildings and Ultimate Crops packs, the
+ * Medieval Village MegaKit and the Fantasy Props MegaKit (Quaternius), and
+ * Poly Haven's models. The Medieval Village Pack has a `Hay.blend`, behind the
+ * same exhausted Drive quota, and it is a `.blend`. So the script makes the
+ * bale, and it is this repository's own work.
+ */
+export const FIELD_LIFE_SOURCE = {
+  id: 'quaternius-farm-animal-pack',
+  licencePage: 'https://quaternius.com/packs/farmanimal.html',
+  licencePhrase:
+    'License<div class="text-right"><a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" >CC0</a>',
+  page: 'https://quaternius.itch.io/lowpoly-animated-animals',
+  archive: 'Farm Animals Animated  by Quaternius.zip',
+  models: { cow: 'FBX/Cow.fbx', sheep: 'FBX/Sheep.fbx' },
+} as const;
+
+/** One shape as {@link FIELD_LIFE_SCRIPT} is told it: `process_field_life.py`'s `<shape>`. */
+export function fieldLifeShapeArgument(node: FieldLifeNode): string {
+  if (node.kind === 'bale') {
+    return `${node.name}|made|lying|-|${String(BALE_SIZE.diameter)}|${String(FIELD_LIFE_SHAPE_TRIANGLES.bale)}`;
+  }
+  return [
+    node.name,
+    FIELD_LIFE_SOURCE.models[node.kind],
+    node.pose,
+    node.coat,
+    String(FIELD_LIFE_LENGTH_METRES[node.kind]),
+    String(FIELD_LIFE_SHAPE_TRIANGLES[node.level]),
+  ].join('|');
+}
+
+/** The picture {@link DOWNTOWN_KIT_SCRIPT} writes beside the kit's GLB, before `encode-ktx2.ts` — #3334. */
+export const DOWNTOWN_KIT_ATLAS_MADE = 'downtown_kit_atlas.png';
+
+/** One piece as {@link DOWNTOWN_KIT_SCRIPT} is told it: `process_downtown_kit.py`'s `<piece>`, its options last. */
+export function downtownKitPieceArgument(piece: KitPiece, cell: KitCell): string {
+  const options = [
+    piece.lies === true ? 'lies=1' : undefined,
+    piece.mesh === undefined ? undefined : `mesh=${piece.mesh}`,
+    piece.skin === undefined ? undefined : `skin=${piece.skin}`,
+    piece.wall === undefined ? undefined : `wall=${piece.wall.join(',')}`,
+    piece.accent === undefined ? undefined : `accent=${piece.accent.join(',')}`,
+    piece.fixed === undefined ? undefined : `fixed=${piece.fixed.join(',')}`,
+    piece.glass === undefined ? undefined : `glass=${piece.glass}`,
+    piece.leaf === undefined ? undefined : `leaf=${piece.leaf}`,
+    piece.made === undefined ? undefined : `made=${piece.made}`,
+  ].filter((option) => option !== undefined);
+  return [
+    piece.id,
+    piece.source,
+    String(piece.width),
+    String(piece.height),
+    String(cell.x),
+    String(cell.y),
+    String(cell.width),
+    String(cell.height),
+    options.join(';'),
+  ].join('|');
+}
+
+/** The kit's files the pieces are read from — #3334: each piece's own and its door leaf's, once each. */
+export function downtownKitFiles(pieces: readonly KitPiece[] = KIT_PIECES): readonly string[] {
+  return [
+    ...new Set(
+      pieces.flatMap((piece) => [piece.source, piece.leaf ?? '']).filter((name) => name !== ''),
+    ),
+  ];
+}
+
+/**
  * What the people on the pavements wear — the owner's request of 2026-11-18,
  * under ADR 0026's amendment of the same date: garments, shoes and hair out
  * of MakeHuman's own CC0 system assets pack, the archive the rider's skin and
@@ -1627,7 +1874,10 @@ export const PEOPLE_ATLAS_MADE = 'people_atlas.png';
  *   colour + normal only: #457's device run put 2K surfaces at 128 MiB of the
  *   355 MiB all-on estimate against 32 MiB for 1K, and the roughness map is a
  *   third of that for a term the chase camera barely sees.
- * - `island_tree_02`, `tree_small_02` — two broadleaf species, as #457 used.
+ * - ⚠️ `island_tree_02`, `tree_small_02` — the two broadleaf scans #457 used
+ *   are NOT here since #1293: the owner ruled on 2026-11-26 that they go, the
+ *   generated broadleaves (#1283) being what every ride draws. Their recipe
+ *   and their pinned inputs are this file's and `inputs.lock.json`'s history.
  * - `fir_sapling_medium` — the conifer. #457's `fir_sapling` was a 1.3 m
  *   sapling scaled to a tree and read as bare twigs (spike 0005 §"What the
  *   pictures already say"); this pack's saplings are about 9 m.
@@ -1657,8 +1907,6 @@ export const SOURCES: readonly AssetSource[] = [
     resolution: '1k',
     maps: ['Diffuse', 'nor_gl'],
   }),
-  polyHaven('island_tree_02', { type: 'model', resolution: '1k' }),
-  polyHaven('tree_small_02', { type: 'model', resolution: '1k' }),
   polyHaven('fir_sapling_medium', { type: 'model', resolution: '1k' }),
   polyHaven('shrub_02', { type: 'model', resolution: '1k' }),
   polyHaven('boulder_01', { type: 'model', resolution: '1k' }),
@@ -1811,6 +2059,53 @@ export const SOURCES: readonly AssetSource[] = [
         { path: body.model },
         ...body.paints.map((path) => ({ path })),
       ]),
+    },
+  },
+  // #3334: the downtown kit's facade pieces, placed by the owner (ADR 0099 D-1).
+  {
+    id: DOWNTOWN_KIT_SOURCE.id,
+    licencePage: DOWNTOWN_KIT_SOURCE.licencePage,
+    licencePhrase: DOWNTOWN_KIT_SOURCE.licencePhrase,
+    licence: 'CC0-1.0',
+    author: 'Quaternius',
+    origin: {
+      from: 'placed',
+      host: 'itch.io',
+      issue: 3334,
+      archive: DOWNTOWN_KIT_SOURCE.archive,
+      page: DOWNTOWN_KIT_SOURCE.page,
+      members: [
+        // The archive's own statement of its licence, held to its words.
+        {
+          path: DOWNTOWN_KIT_SOURCE.licenceFile,
+          mustContain: DOWNTOWN_KIT_SOURCE.licenceFilePhrase,
+        },
+        ...downtownKitFiles().flatMap((file) => [
+          { path: `${DOWNTOWN_KIT_SOURCE.export}/${file}.gltf` },
+          { path: `${DOWNTOWN_KIT_SOURCE.export}/${file}.bin` },
+        ]),
+        ...DOWNTOWN_KIT_SOURCE.pictures.map((picture) => ({
+          path: `${DOWNTOWN_KIT_SOURCE.export}/${picture}`,
+        })),
+      ],
+    },
+  },
+  // #3286: the cows and sheep in the fields (ADR 0099 D-1), taken through itch.io.
+  {
+    id: FIELD_LIFE_SOURCE.id,
+    licencePage: FIELD_LIFE_SOURCE.licencePage,
+    licencePhrase: FIELD_LIFE_SOURCE.licencePhrase,
+    licence: 'CC0-1.0',
+    author: 'Quaternius',
+    origin: {
+      from: 'placed',
+      host: 'itch.io',
+      issue: 3286,
+      downloadedBy:
+        'downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384',
+      archive: FIELD_LIFE_SOURCE.archive,
+      page: FIELD_LIFE_SOURCE.page,
+      members: Object.values(FIELD_LIFE_SOURCE.models).map((path) => ({ path })),
     },
   },
 ];
@@ -2036,6 +2331,13 @@ export type OutputRecipe =
    * and the picture the encoder reads is its row's `inputsha256`.
    */
   | { readonly how: 'wordmark'; readonly ktx2: Ktx2Step }
+  /**
+   * The road signs' atlas — #3279: {@link SIGN_ATLAS_SCRIPT} draws its RGBA
+   * pixels from arithmetic and {@link KTX2_SCRIPT} encodes them, as a drawn
+   * map is made. No upstream input; the pixels' digest is the row's
+   * `inputsha256`.
+   */
+  | { readonly how: 'signs'; readonly ktx2: Ktx2Step }
   /** Made by a Blender script: {@link inputDigest} of the source's locked files is its input. */
   | {
       readonly how: 'blender';
@@ -2193,6 +2495,20 @@ export const DRAWN_TOOL = `Node.js 24 (.nvmrc), then ${PINNED_KTX}`;
 /** The date #624's maps were drawn and dedicated — a drawn row's `read`. */
 export const DRAWN_ON = '2026-09-27';
 
+/** Where the road signs' atlas is drawn — #3279. @see OutputRecipe */
+export const SIGN_ATLAS_SCRIPT = 'draw-sign-atlas.ts';
+
+/** The date #3279's atlas was drawn and dedicated — its row's `read`. */
+export const SIGNS_DRAWN_ON = '2026-11-27';
+
+/**
+ * How the road signs' atlas is encoded — #3279: ETC1S with its alpha,
+ * because each plate and numeral is a cut-out; and NOT flipped, because the
+ * sign belt's shader reads the atlas's cells by row from the top, as the
+ * script draws them, and a KTX2 is never flipped on load.
+ */
+export const SIGN_ATLAS_KTX2: Ktx2Step = { encoding: 'colour-alpha', origin: 'top-left' };
+
 /** What a wordmark output's {@link OutputSpec.from} names — #966: the owner's committed artwork. */
 export const WORDMARK_FROM = 'the owner';
 
@@ -2218,16 +2534,17 @@ export const RIDER_EYE_TRIANGLES = 168;
  * What `realistic:process --check` requires of a run's REPORT, as well as of
  * its bytes — #900 item 2, by output file.
  *
- * `island_tree_02`'s scan repeats one triangle, and #696 made the importer
- * drop the same copy every run (`blender/gltf_import.py`). Only about one run
- * in fifty kept the other copy before that, so comparing the files alone
- * passed about 98 % of the time with #696's fix removed. The report says how
- * many repeated triangles were dropped, and a count that is not the one the
- * committed files were made with is a run that did not reproduce them.
+ * ⚠️ **The first entries here were `island_tree_02`'s two files, and #1293
+ * deleted them with the scan.** That scan repeats one triangle, and #696 made
+ * the importer drop the same copy every run (`blender/gltf_import.py`). Only
+ * about one run in fifty kept the other copy before that, so comparing the
+ * files alone passed about 98 % of the time with #696's fix removed; the
+ * report said how many repeated triangles were dropped, and a count that was
+ * not the one the committed files were made with was a run that did not
+ * reproduce them. No tree that is still shipped repeats a triangle, so no
+ * tree is listed; the importer still drops one and still reports the count.
  */
 export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-  'island_tree_02.glb': { repeatedTrianglesDropped: 1 },
-  'island_tree_02-middle.glb': { repeatedTrianglesDropped: 1 },
   // #2485: the pack's rider, and the texture's shape: one column a vertex of
   // the GLB, the ones the crank moves, and a row a phase. A run that cut the
   // body or found the moving vertices differently is not this one.
@@ -2248,6 +2565,18 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
   [REALISTIC_PEOPLE.model]: { underSkirtFacesDropped: 179, fingerVerticesCurled: 9036 },
   // #2847: the cars. A run that split a wheel off differently, read another
   // texel as paint, or took another body, is not this one.
+  // #3334: the downtown kit's pieces. A run that kept an inside face, lost a
+  // piece, or dissolved a different face, is not this one.
+  [REALISTIC_DOWNTOWN_KIT.model]: {
+    pieces: KIT_PIECES.length,
+    meshes: KIT_PIECES.filter((piece: KitPiece) => piece.mesh === undefined).length,
+    triangles: KIT_PIECES.reduce((sum, piece) => sum + piece.triangles, 0),
+    sourceTriangles: 9567,
+    repeatedTrianglesDropped: 0,
+  },
+  // #3286: the field life's shapes. A run that lost a shape, or cut one
+  // differently, is not this one.
+  [REALISTIC_FIELD_LIFE]: { shapes: FIELD_LIFE_NODES.length, triangles: 3712 },
   [REALISTIC_DELIVERY_CAR]: {
     triangles: 1222,
     sourceTriangles: 1198,
@@ -2315,6 +2644,15 @@ export const CHAIN_LINK_SCRIPT = 'blender/process_chain_link.py';
 /** The script that makes the realistic world's cars — #2540, and since #2847 the three PSX cars and their atlas. */
 export const VEHICLE_SCRIPT = 'blender/process_vehicle.py';
 
+/** The script that makes the downtown kit's facade pieces and their atlas — #3334. */
+export const DOWNTOWN_KIT_SCRIPT = 'blender/process_downtown_kit.py';
+
+/** The script that makes the field life's shapes — #3286. */
+export const FIELD_LIFE_SCRIPT = 'blender/process_field_life.py';
+
+/** The downtown kit's atlas encoding: ETC1S colour, rows as Blender wrote them. */
+const DOWNTOWN_KIT_ATLAS_KTX2: Ktx2Step = { encoding: 'colour', origin: 'top-left' };
+
 /** What the house models' atlas run writes, before the KTX2 step. */
 export const HOUSE_ATLAS_MADE = 'house_models_atlas.png';
 
@@ -2351,13 +2689,11 @@ export const OUTPUTS: readonly OutputSpec[] = [
       };
     }),
   ),
-  tree('island_tree_02', 'island_tree_02', 'island_tree_02', '28000'),
-  tree('tree_small_02', 'tree_small_02', 'tree_small_02', '28000'),
+  // #1293: the two scanned broadleaves stood here, at 28000, and their middle
+  // levels below at 6000; the owner's ruling of 2026-11-26 deleted them.
   tree('fir_sapling_medium_a', 'fir_sapling_medium', 'fir_sapling_medium_a', '24000'),
   tree('fir_sapling_medium_b', 'fir_sapling_medium', 'fir_sapling_medium_b', '24000'),
   // #617: each tree's middle level of detail, from the same pinned input.
-  middle('island_tree_02', 'island_tree_02', 'island_tree_02', '6000'),
-  middle('tree_small_02', 'tree_small_02', 'tree_small_02', '6000'),
   middle('fir_sapling_medium_a', 'fir_sapling_medium', 'fir_sapling_medium_a', '6000'),
   middle('fir_sapling_medium_b', 'fir_sapling_medium', 'fir_sapling_medium_b', '6000'),
   // #1283: the generated trees, each a full level with its strips and a middle level.
@@ -2526,6 +2862,13 @@ export const OUTPUTS: readonly OutputSpec[] = [
       modified: `${BICYCLE_MAP_WORDS[map]}; then ${encodingWords(ktx2)}${KTX2_STEP_WORDS}${KTX2_SCRIPT_PATH}`,
     };
   }),
+  // #3279: the road signs' atlas, drawn here.
+  {
+    file: REALISTIC_SIGN_ATLAS,
+    from: DRAWN_FROM,
+    recipe: { how: 'signs', ktx2: SIGN_ATLAS_KTX2 },
+    modified: `${SIGN_ATLAS_WORDS}; then ${encodingWords(SIGN_ATLAS_KTX2)}${KTX2_STEP_WORDS}${KTX2_SCRIPT_PATH}`,
+  },
   // #966: the game's wordmark, made from the owner's committed artwork.
   {
     file: REALISTIC_WORDMARK,
@@ -2585,6 +2928,46 @@ export const OUTPUTS: readonly OutputSpec[] = [
     },
     modified: `three of the pack's cars, the saloon (Car 02), the hatchback (Car 03) and the station wagon (Car 01), each read from its OBJ: kept whole, its four wheels split off as their own parts at their hubs, scaled evenly to ${DELIVERY_CAR_SOURCE.bodies.map((body) => `${String(body.lengthMetres)} m`).join(', ')} long and stood on the origin, its texture coordinates moved into its cell of the cars' atlas; an amber indicator added at each corner; every corner coloured white (the indicators amber), the pack's own normals kept, and its material and picture dropped; geometry, colour a corner and texture coordinates only, the picture in the atlas`,
     credit: { creator: 'GGBotNet', url: DELIVERY_CAR_SOURCE.page },
+  },
+  // #3334: the downtown kit's facade pieces and their one atlas (ADR 0099 D-1).
+  {
+    file: REALISTIC_DOWNTOWN_KIT.model,
+    from: DOWNTOWN_KIT_SOURCE.id,
+    recipe: {
+      how: 'blender',
+      script: DOWNTOWN_KIT_SCRIPT,
+      args: [
+        DOWNTOWN_KIT_ATLAS_MADE,
+        String(KIT_ATLAS_PIXELS),
+        String(KIT_GUTTER_PIXELS),
+        ...KIT_PIECES.map((piece, index) =>
+          downtownKitPieceArgument(piece, KIT_CELLS[index] as KitCell),
+        ),
+      ],
+      alsoWrites: [
+        {
+          file: REALISTIC_DOWNTOWN_KIT.atlas,
+          made: DOWNTOWN_KIT_ATLAS_MADE,
+          ktx2: DOWNTOWN_KIT_ATLAS_KTX2,
+          modified: `the facade pieces' one atlas, made in the same run as the pieces: each piece's colour baked by Cycles on one thread, as an emission, looking straight at the piece, into the piece's own cell of one ${String(KIT_ATLAS_PIXELS)} px square at ${String(KIT_PIXELS_PER_METRE)} px a metre with a margin of ${String(KIT_GUTTER_PIXELS)} px: its brick, metal and asphalt the kit's own colour pictures through the kit's own texture coordinates; its trim, its painted shop fronts and the walls of its render and stone pieces (the kit's trim and concrete pictures) baked as a neutral grey that keeps the picture's grain, for the renderer to colour a building at a time; its dark trim the trim's picture darkened; its glass one of the kit's own interior pictures laid across the piece's glass, dimmed under a flat sky colour; the awning, sign band, ladder and landing this repository's script makes in flat greys; the kit's wear masks (its vertex colours) and its normal and roughness pictures not used`,
+        },
+      ],
+    },
+    modified: `${String(KIT_PIECES.length)} facade pieces from ${String(downtownKitFiles().length)} of the kit's models (each named in inputs.lock.json; their names are too long to break on a narrow Credits screen), each read from its glTF: the faces nobody outside a building sees dropped (the kit's MI_InteriorWall, MI_FakeInterior, MI_InteriorFloor and MI_InteriorRoof), the roof piece stood upright, a door frame's opening closed with the kit's own door leaf or a pane of glass, its texture coordinates replaced by a projection straight onto the wall's plane into its cell of the pieces' atlas, a second set added that carries each face's colour class (wall, trim, accent or fixed), faces of no area dissolved and every face shaded flat, and its materials, pictures and vertex colours dropped; ${String(KIT_PIECES.filter((piece: KitPiece) => piece.mesh !== undefined).length)} of the pieces are another's mesh in a second cell of the atlas (the brick pieces walled in the kit's concrete) and have no mesh of their own; four are not the kit's: an awning, a sign band and a ladder made by this repository's script of a few boxes and quads, and a slab it lays under the kit's own railing; one mesh a piece named by its id, geometry and texture coordinates only, the picture in the atlas`,
+    credit: { creator: 'Quaternius', url: DOWNTOWN_KIT_SOURCE.page },
+  },
+  // #3286: the cows, the sheep and the bale in the fields (ADR 0099 D-1).
+  {
+    file: REALISTIC_FIELD_LIFE,
+    from: FIELD_LIFE_SOURCE.id,
+    recipe: {
+      how: 'blender',
+      script: FIELD_LIFE_SCRIPT,
+      args: FIELD_LIFE_NODES.map(fieldLifeShapeArgument),
+    },
+    // Kept short: the Credits screen lays it in a column (#2067's height case).
+    modified: `the pack's cow and sheep, held still head up or grazing, two cow coats and a fleece, cut to ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles, one colour a corner; the round bale is this repository's own`,
+    credit: { creator: 'Quaternius', url: FIELD_LIFE_SOURCE.page },
   },
 ];
 
@@ -3138,6 +3521,23 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
       ['tool', DRAWN_TOOL],
     ];
   }
+  if (output.recipe.how === 'signs') {
+    return [
+      ['path', `${OUTPUT_DIRECTORY}/${file}`],
+      [
+        'source',
+        `This repository, #3279 — drawn from arithmetic by ${PIPELINE_DIRECTORY}${SIGN_ATLAS_SCRIPT} for the road signs, to the layout src/game/road-signs.ts states. Nothing was downloaded, traced, generated by a model or derived from another product's appearance, and no national sign design was copied (ADR 0009, ADR 0026 D-4)`,
+      ],
+      ['licence', 'CC0-1.0'],
+      ['read', SIGNS_DRAWN_ON],
+      ['sha256', sha256],
+      ['modified', output.modified ?? ''],
+      ['input', `${PIPELINE_DIRECTORY}${SIGN_ATLAS_SCRIPT}`],
+      ['inputsha256', signAtlasDigest(drawSignAtlas())],
+      ['script', `${PIPELINE_DIRECTORY}${SIGN_ATLAS_SCRIPT}`],
+      ['tool', DRAWN_TOOL],
+    ];
+  }
   if (output.recipe.how === 'wordmark') {
     return [
       ['path', `${OUTPUT_DIRECTORY}/${file}`],
@@ -3166,7 +3566,7 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
       : from?.from === 'ambientcg'
         ? 'ambientCG'
         : placedFrom !== undefined
-          ? `${placedFrom.host} (the owner’s download, #${String(placedFrom.issue)})`
+          ? `${placedFrom.host} (${placedFrom.downloadedBy ?? 'the owner’s download'}, #${String(placedFrom.issue)})`
           : 'Poly Haven';
   const by =
     source.technique === undefined

@@ -79,6 +79,7 @@ import {
   type LapRaceModelRecord,
   type ReplanRecord,
   type Seconds,
+  type GeographicPosition,
   type ThresholdTest,
   type TimeInZones,
   type UnixSeconds,
@@ -113,6 +114,7 @@ import type {
   ActivityId,
   AthleteId,
   LapId,
+  GroupRideFact,
   PacerModelFact,
   RecordedCourseLap,
   RecordingSessionId,
@@ -1345,9 +1347,9 @@ export interface RideController {
   /**
    * The AI pacer logged one ask — #2712, ADR 0072 D-5: kept for the
    * recording in progress, so the saved ride carries the pacer's decision
-   * log (`RideFacts.pacerModel`). A record asked earlier than the last one
-   * kept begins a new game ride's log, which replaces it: a recording keeps
-   * its LAST directed game ride's log. Ignored unless a ride is recording or
+   * log (`RideFacts.pacerModel`). A record whose `ride.gameRide` is not the
+   * last one kept begins a new game ride's log, which replaces it (#2727): a
+   * recording keeps its LAST directed game ride's log. Ignored unless a ride is recording or
    * paused. A closed-list record and no text. Decides no write to the trainer.
    *
    * `ride` (#2712's review) is what the log replays with beside it: the
@@ -1357,6 +1359,18 @@ export interface RideController {
    * frame's, so the recording's clock less those is the ride's start.
    */
   notePacerDecision(record: PacerDecisionRecord, ride: PacerRideFacts): void;
+  /**
+   * Where the rider is on an open-world ride's street — #3059, the owner's
+   * ruling of 2026-11-22 that an open-world ride saves its track. Recorded as
+   * the `latitude` and `longitude` channels on every frame, the recording
+   * keeping the last in each of its slots, and only while a ride is
+   * recording: the saved ride
+   * then has a position like any recorded track, private by default
+   * (`putActivity`, ADR 0004) and trimmed by the rider's zones wherever it is
+   * shared (`detail/load.ts` §`loadSharedTrack`). Paused, idle or stopped, it
+   * is ignored. Decides no write to the trainer.
+   */
+  notePosition(position: GeographicPosition): void;
   /**
    * A game ride in a room is starting — #785, the owner's ruling of
    * 2026-10-14: *"a ride in a room always records"*. Makes sure a recording
@@ -1392,6 +1406,13 @@ export interface RideController {
    * unless a ride is recording or paused. Decides no write to the trainer.
    */
   noteOpenWorld(): void;
+  /**
+   * The game stepped a group ride, and this is what the ride keeps of it —
+   * #3303, ADR 0101: the newest replaces the last, and the saved ride carries
+   * it as `RideFacts.groupRide`. Ignored unless a ride is recording or paused.
+   * Decides no write to the trainer.
+   */
+  noteGroupRide(fact: GroupRideFact): void;
   /**
    * A game ride on a course left the line, crossed it, or ended part-way
    * round — #1312. The laps of a course belong to the RECORDING: each is
@@ -1700,6 +1721,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   let gameOutcomeDrafted = false;
   /** The draft of the ride being recorded — #2451. @see RideController.noteSoloDraft */
   let soloDraft = NO_SOLO_DRAFT;
+  /** The group ride of the ride being recorded — #3303. @see RideController.noteGroupRide */
+  let groupRide: GroupRideFact | undefined;
   /** The AI pacer's log of the ride being recorded — #2712. @see RideController.notePacerDecision */
   let pacerDecisions: PacerDecisionRecord[] = [];
   /**
@@ -3478,6 +3501,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     rider: CalorieRider,
     draft?: Pick<RideFacts, 'drafted' | 'draftSpans'>,
     pacerModel?: PacerModelFact,
+    group?: GroupRideFact,
   ): FinishedRide | undefined => {
     const series = current.session.series();
     return rideToSave({
@@ -3517,6 +3541,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       ...(draft === undefined ? {} : { draft }),
       // #2712: and of its AI pacer. A recovered ride passes none.
       ...(pacerModel === undefined ? {} : { pacerModel }),
+      // #3303: and of its group ride. A recovered ride passes none.
+      ...(group === undefined ? {} : { groupRide: group }),
       // #3088: the recorder's own, so a recovered ride keeps it by this path.
       ...(current.openWorld ? { openWorld: true } : {}),
     });
@@ -3609,6 +3635,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       await savedRider(port, current),
       soloDraftFacts(soloDraft, current.session.timeline),
       pacerModelToSave(pacerDecisions, pacerRide),
+      groupRide,
     );
     const outcome = await saveFinishedRide(port.store, finished);
 
@@ -4583,8 +4610,10 @@ export function createRideController(options: RideControllerOptions): RideContro
 
     notePacerDecision(record: PacerDecisionRecord, ride: PacerRideFacts): void {
       if (phase !== 'recording' && phase !== 'paused') return;
-      const last = pacerDecisions.at(-1);
-      if (last !== undefined && record.askedAtS < last.askedAtS) {
+      // #2727: a new directed game ride is told apart by the number it hands,
+      // never by its ask clock — a second ride whose first ask is at the
+      // first's last would otherwise be appended to it.
+      if (pacerRide !== undefined && ride.gameRide !== pacerRide.gameRide) {
         pacerDecisions = [];
         pacerRide = undefined;
       }
@@ -4600,6 +4629,18 @@ export function createRideController(options: RideControllerOptions): RideContro
           ? undefined
           : unixSeconds(Math.max(0, clock - record.arrivedAtS)));
       pacerRide = { ...ride, startedAt };
+    },
+
+    notePosition(position: GeographicPosition): void {
+      // Idle, paused or stopped, the recording engine refuses the reading itself.
+      if (recorder === undefined) return;
+      const at = now();
+      // Every frame goes in: the session keeps the last reading in each slot.
+      // A once-a-second throttle keyed on the wall-clock second left slots
+      // empty, because a slot starts at the ride's own fractional start, and
+      // an empty slot splits the track (#3059).
+      recorder.observeReading({ channel: 'latitude', value: position.latitude, at });
+      recorder.observeReading({ channel: 'longitude', value: position.longitude, at });
     },
 
     async recordForRoom(): Promise<boolean> {
@@ -4631,6 +4672,13 @@ export function createRideController(options: RideControllerOptions): RideContro
       // is no recorder.
       if (phase !== 'recording' && phase !== 'paused') return;
       recorder?.noteOpenWorld();
+    },
+
+    noteGroupRide(fact: GroupRideFact): void {
+      // #3303. A phase check, as `noteOpenWorld` has: a stopped ride is saved
+      // or being saved, and idle there is no ride for it to be kept with.
+      if (phase !== 'recording' && phase !== 'paused') return;
+      groupRide = fact;
     },
 
     noteCourseLine(event: CourseLineEvent): readonly LapFigures[] | undefined {
@@ -4958,6 +5006,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       workoutFinishedInRide = false;
       // #2451: and the draft ridden on that ride.
       soloDraft = NO_SOLO_DRAFT;
+      // #3303: and the group ride of that ride.
+      groupRide = undefined;
       // #2712: and the AI pacer's log of that ride.
       pacerDecisions = [];
       pacerRide = undefined;
@@ -5624,7 +5674,14 @@ export function createRideController(options: RideControllerOptions): RideContro
  * review: what its log replays with (`@onyourleft/store` §`PacerModelFact`)
  * but the start, which the controller works out on the recording's clock.
  */
-export type PacerRideFacts = Omit<PacerModelFact, 'version' | 'decisions' | 'startedAt'>;
+export type PacerRideFacts = Omit<PacerModelFact, 'version' | 'decisions' | 'startedAt'> & {
+  /**
+   * Which directed game ride this is — #2727: a number no other directed
+   * game ride in the page has had, the same on every record of one. A record
+   * with another begins a new ride's log. Never saved: the log is one ride's.
+   */
+  readonly gameRide: number;
+};
 
 /**
  * The pacer's log as it is saved, or `undefined`: none for a ride with no

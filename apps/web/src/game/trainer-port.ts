@@ -79,13 +79,14 @@
  */
 
 import type {
+  GeographicPosition,
   LapRaceModelRecord,
   PacerDecisionRecord,
   TimeInZones,
   Watts,
   WorkoutRescue,
 } from '@onyourleft/domain';
-import type { RoomRaceFact } from '@onyourleft/store';
+import type { GroupRideFact, RoomRaceFact } from '@onyourleft/store';
 import type { TrainerControl } from '@onyourleft/sensors/protocol';
 
 import type { CourseLineEvent, LapFigures } from '../recording/laps';
@@ -391,6 +392,18 @@ export interface GameTrainerPort {
    */
   pacerDecided?(record: PacerDecisionRecord, ride: PacerRideFacts): void;
   /**
+   * Where the rider is on an open-world ride's street, on every frame —
+   * #3059, the owner's ruling of 2026-11-22: kept by the ride controller
+   * (`notePosition`) as the recording's position, so the saved ride shows
+   * the streets actually ridden in History's map and its exports, private by
+   * default and trimmed by zones where shared (ADR 0004, ADR 0090 R-4). ⚠️ Not
+   * about the trainer, which no position reaches: on this port for
+   * {@link gameRideEnded}'s reason, and named so nothing else in production
+   * calls a method of that name. Optional, as {@link soloDraftStepped} is;
+   * `gameTrainerPortOver` always supplies it.
+   */
+  rodeAt?(position: GeographicPosition): void;
+  /**
    * A ride in a room is starting: make sure it is recorded — #785, the
    * owner's ruling of 2026-10-14, *"a ride in a room always records"* (the
    * ride controller's `recordForRoom`). Answers whether a recording is
@@ -445,6 +458,19 @@ export interface GameTrainerPort {
    * a trainer command, and this port writes it to no trainer.
    */
   lapRaceEnded?(race: LapRaceModelRecord): void;
+  /**
+   * A group ride stepped, and this is what the ride keeps of it — #3303, ADR
+   * 0101: the line's seed, the average chosen, the size, the rules' version
+   * and the line's log so far, told on every frame the group stepped so a
+   * recording begun part-way through has it, and kept by the ride controller
+   * (`noteGroupRide`) for the saved ride (`RideFacts.groupRide`), on this
+   * device only. ⚠️ Not about the trainer, which a group ride never writes to
+   * (ADR 0101 D-6.1): data only, on this port for {@link gameRideEnded}'s
+   * reason, and named so nothing else in production calls a method of that
+   * name. Optional, as {@link soloDraftStepped} is; `gameTrainerPortOver`
+   * always supplies it.
+   */
+  groupRideStepped?(fact: GroupRideFact): void;
   /**
    * This frame was ridden in the open world — #3088, the owner's ruling of
    * 2026-11-25: told on every frame of an open-world ride, so the recording
@@ -710,6 +736,8 @@ interface GameTrainerSource {
   noteSoloDraft?(reading: SoloDraftState): void;
   /** #2712. @see GameTrainerPort.pacerDecided. Optional for a source with no recording. */
   notePacerDecision?(record: PacerDecisionRecord, ride: PacerRideFacts): void;
+  /** #3059. @see GameTrainerPort.rodeAt. Optional for a source with no recording. */
+  notePosition?(position: GeographicPosition): void;
   /**
    * #785. @see GameTrainerPort.recordRoomRide, GameTrainerPort.roomRaceEnded.
    * Optional only so a double with no recording need not say; the ride
@@ -721,6 +749,8 @@ interface GameTrainerSource {
   noteLapRace?(race: LapRaceModelRecord): void;
   /** #3088. @see GameTrainerPort.rodeOpenWorld. Optional for a source with no recording. */
   noteOpenWorld?(): void;
+  /** #3303. @see GameTrainerPort.groupRideStepped. Optional for a source with no recording. */
+  noteGroupRide?(fact: GroupRideFact): void;
   /**
    * #2656. @see GameTrainerPort.pauseRecording, GameTrainerPort.resumeRecording.
    * Optional for {@link recordForRoom}'s reason; the ride controller has both.
@@ -886,6 +916,9 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
     pacerDecided: (record, ride) => {
       controller?.notePacerDecision?.(record, ride);
     },
+    rodeAt: (position) => {
+      controller?.notePosition?.(position);
+    },
     recordRoomRide: async () => (await controller?.recordForRoom?.()) ?? false,
     // #1221, #2381: present only where something can record. @see GameTrainerPort.recordGameRide
     ...(recordFor === undefined ? {} : { recordGameRide: () => recordFor() }),
@@ -899,6 +932,9 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
     },
     rodeOpenWorld: () => {
       controller?.noteOpenWorld?.();
+    },
+    groupRideStepped: (fact) => {
+      controller?.noteGroupRide?.(fact);
     },
     lapRaceEnded: (race) => {
       controller?.noteLapRace?.(race);
