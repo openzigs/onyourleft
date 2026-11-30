@@ -105,11 +105,23 @@ describe('the group-ride harness', () => {
 
   it('prints a ride written red as awaiting its issue, and does not exit 1 for it (#3502)', async () => {
     // The screen rider's ride with a bot through them: no-pass-through is written red for it on the rolling course.
-    const passed = (asked: RideAsked): RideRecord => ({ ...shortRide(asked), passesThrough: 1 });
+    // One ride, scored twice: a ride is deterministic (see 'two runs give
+    // byte-identical scores'), and a second would double this case's cost.
+    const asks: RideAsked[] = [];
+    let rode: RideRecord | undefined;
+    const once = (asked: RideAsked): RideRecord => {
+      asks.push(asked);
+      rode ??= shortRide(asked);
+      return rode;
+    };
+    const passed = (asked: RideAsked): RideRecord => ({ ...once(asked), passesThrough: 1 });
     const { code, lines } = await run(['--rider', 'screen', '--course', 'rolling'], passed);
     expect(WRITTEN_RED['no-pass-through']?.screen?.rolling).toBe(BEHIND_FLICKER_ISSUE);
     // The same exit code and the same count below the gates as the ride without the bot through them.
-    const plain = await run(['--rider', 'screen', '--course', 'rolling']);
+    const plain = await run(['--rider', 'screen', '--course', 'rolling'], once);
+    // The one ride stands for both only if both asked for the same one ride.
+    expect(asks).toHaveLength(2);
+    expect(asks[1]).toEqual(asks[0]);
     expect(code).toBe(plain.code);
     const summary = (each: readonly string[]) => each.find((line) => /gated marks/u.test(line));
     expect(summary(lines)).toBe(summary(plain.lines));
