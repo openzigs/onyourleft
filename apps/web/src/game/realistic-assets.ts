@@ -777,6 +777,17 @@ export const REALISTIC_BICYCLE_MAP_NAMES: readonly RealisticBicycleMap[] = [
 export const REALISTIC_WORDMARK = 'game-wordmark.ktx2';
 
 /**
+ * The road signs' one atlas — #3279: every plate of the sign kit, each
+ * plate's back and the numerals a gradient is written in, drawn from
+ * arithmetic by `tools/realistic/draw-sign-atlas.ts` to the layout
+ * `road-signs.ts` states, dedicated `CC0-1.0`, and encoded as KTX2 (ETC1S
+ * with alpha). The realistic world's alone: the stylised world uploads one
+ * texture, the wordmark (`game.browser.spec.ts` §"uploads only the logo
+ * texture"), so it draws no road signs.
+ */
+export const REALISTIC_SIGN_ATLAS = 'road_signs_atlas.ktx2';
+
+/**
  * The house models a mapped footprint may be drawn as — #1585: GildedAge's
  * RVA set and Orzechu's brick building with shop, CC-BY-4.0, each a GLB of
  * geometry alone (`<id>.glb`), every one mapped into the one colour atlas,
@@ -904,6 +915,16 @@ export const REALISTIC_DELIVERY_CAR_ATLAS = 'cars_atlas_256.ktx2';
 export const REALISTIC_DELIVERY_CAR_BODIES = ['saloon', 'hatchback', 'wagon'] as const;
 
 /**
+ * The cows, the sheep and the bale in the mapped fields — #3286, since the
+ * owner's ruling of 2026-11-28 on #3384 the cow and the sheep of Quaternius's
+ * CC0 Farm Animal Pack (ADR 0099 D-1) and a bale the pipeline makes:
+ * `field-life-shapes.ts` §`FIELD_LIFE_NODES` names its nodes, each one
+ * primitive of positions, normals and a colour a corner, and no material.
+ * `three-renderer.ts` §`FieldLifeBelt` bakes a frame's pieces into one mesh.
+ */
+export const REALISTIC_FIELD_LIFE = 'field_life.glb';
+
+/**
  * The people on the pavements — the owner's request of 2026-11-18 ("can we
  * use a real model for the pedestrian"): MakeHuman's CC0 base mesh in three
  * builds, each dressed in MakeHuman's own CC0 clothes, shoes and hair by
@@ -970,6 +991,7 @@ export function realisticFiles(): readonly string[] {
     REALISTIC_RIDER_PACK.vat,
     ...REALISTIC_BICYCLE_MAP_NAMES.map((map) => REALISTIC_BICYCLE_MAPS[map]),
     REALISTIC_WORDMARK,
+    REALISTIC_SIGN_ATLAS,
     ...REALISTIC_HOUSE_MODEL_IDS.map(houseModelFile),
     REALISTIC_HOUSE_ATLAS,
     REALISTIC_DOWNTOWN_KIT.model,
@@ -981,6 +1003,7 @@ export function realisticFiles(): readonly string[] {
     REALISTIC_DELIVERY_CAR_ATLAS,
     REALISTIC_PEOPLE.model,
     REALISTIC_PEOPLE.atlas,
+    REALISTIC_FIELD_LIFE,
   ];
 }
 

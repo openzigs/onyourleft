@@ -294,7 +294,15 @@ export const REALISTIC_TEXTURE_PIXELS = {
  */
 export const REALISTIC_TRIANGLES: Readonly<
   Record<
-    RealisticVegetationKind | 'tree-middle' | 'rider' | 'structure' | 'roadside' | 'chain-link',
+    | RealisticVegetationKind
+    | 'tree-middle'
+    | 'rider'
+    | 'structure'
+    | 'roadside'
+    | 'chain-link'
+    | 'animal'
+    | 'animal-far'
+    | 'bale',
     number
   >
 > = {
@@ -379,6 +387,19 @@ export const REALISTIC_TRIANGLES: Readonly<
    * §`builtFenceGeometry`, {@link REALISTIC_STRUCTURE_MESHES}.
    */
   'chain-link': 180,
+  /**
+   * One grazing animal at its near level — #3286, ADR 0099 D-4 item 1:
+   * **600**, the issue's proposal. Since the owner's ruling of 2026-11-28 on
+   * #3384, Quaternius's CC0 Farm Animal Pack's cow and sheep, cut to 556 by
+   * the pipeline (`field-life-shapes.ts` §`FIELD_LIFE_SHAPE_TRIANGLES`, 560 at
+   * most). Held by `field-life-belt.test.ts`, which reads every committed
+   * shape off `field_life.glb` and counts.
+   */
+  animal: 600,
+  /** The same animal at its far level — #3286: **60**; the pack's animal cut to 54 today. */
+  'animal-far': 60,
+  /** One round bale, either level — #3286: **60**; the pipeline's 14-sided bale, 52 today. */
+  bale: 60,
 };
 
 /**
@@ -1265,6 +1286,90 @@ export const REALISTIC_PARK_DRESSING_TRIANGLES = 5_120;
 export const REALISTIC_PARK_FIELD_TRIANGLES = 800;
 
 /**
+ * The most pieces of railway track a frame draws — #3253 (`rail-track.ts`):
+ * **27**, nearest the rider first, each at most 40 m of one mapped line, so
+ * 1 080 m of track in view. It was 32 until a bridge's girder, railing and
+ * capped piers were drawn (the owner's ruling of 2026-11-26 on #3270): the
+ * heaviest piece grew, and the pieces a frame draws fell so that
+ * {@link REALISTIC_RAIL_TRACK_TRIANGLES} did not rise.
+ */
+export const RAIL_TRACK_PIECES_PER_FRAME = 27;
+
+/**
+ * How many of those may carry their sleepers and their rails' three faces:
+ * the nearest **8**, and only within `rail-track.ts` §`RAIL_TRACK_NEAR_METRES`
+ * of the rider. The rest draw a sleeper-toned strip and each rail's one
+ * upright face.
+ */
+export const RAIL_TRACK_NEAR_PIECES = 8;
+
+/**
+ * The most triangles a piece with its sleepers is: **420**, a bridge's open
+ * span. Ten steps of crown (2), of a fascia each side — the ballast's edge,
+ * the girder's web, its flange, the railing and a stiffener, five quads a
+ * side (20) — and of two rails of one face (4) are 260; 40 m holds at most 67
+ * sleepers of one quad (134); and at most three piers of a shaft and a cap
+ * (8 each: 24): 418. A piece that holds a span's end has a step fewer of
+ * fascia and an abutment of a face, two wings, the bank's front and its two
+ * corners (12), and is under that. A piece on the ground is at most 350: ten steps of bed
+ * (6) and of two rails of three faces (12), the sleepers, and a level
+ * crossing's two cuts at the carriageway's edges (`rail-track.ts`
+ * §`CROSSING_CUTS_PER_PIECE`: 36).
+ */
+export const RAIL_TRACK_NEAR_PIECE_TRIANGLES = 420;
+
+/**
+ * The most a piece without is: **152**, a bridge's open span. Ten steps of
+ * crown (2) and of a fascia of three quads a side (12), and three piers of a
+ * shaft alone (4 each); a span's end is an abutment's one face and the
+ * bank's front (4) in place of a step's fascia. A piece on the ground is at most 144: ten steps of
+ * bed (6), a strip (2) and two rails of one face (4), and the same two cuts
+ * (24).
+ */
+export const RAIL_TRACK_FAR_PIECE_TRIANGLES = 152;
+
+/** The most level crossings a frame stands signs at: the nearest **4**. */
+export const RAIL_CROSSINGS_PER_FRAME = 4;
+
+/**
+ * The most triangles one level crossing's signs are: **120**. Each of its two
+ * is a post (4), a crossbuck's two boards (4), a pair of lights (12) and a
+ * gate (12) where the map tags them: 64 at the most, both ways.
+ */
+export const RAIL_CROSSING_FURNITURE_TRIANGLES = 120;
+
+/**
+ * The most triangles a frame's railway may add — #3253: **6 728**, the pieces
+ * above at their heaviest and every crossing's signs. A class of its own, as
+ * [ADR 0099](../../../../docs/adr/0099-model-sources-for-modern-buildings-trees-and-track-and-what-a-new-model-owes.md)
+ * D-4.1 asks of a thing no existing class fits: the track is built in code
+ * (`rail-track.ts`) and is no model, so none of {@link REALISTIC_TRIANGLES}'
+ * per-model ceilings is its.
+ *
+ * ⚠️ **No ceiling above is raised, and no mesh, material or texture is
+ * added.** The track is side roads: `three-renderer.ts` §`SideRoadBelt` draws
+ * it in the road's material in its ONE call. ⚠️ That mesh is hidden on a
+ * frame with no side road in view, so a frame whose only side road is track
+ * makes that one call where it made none: measured in the pinned Chromium on
+ * `town=rail`, 33 to 34 calls beside the bridge, and 40 and 40 at a crossing,
+ * where #2660's arm already drew. Like every side road, #2660's level
+ * crossings and #2973's nearby streets (8 192 a frame), it is **outside
+ * {@link REALISTIC_FRAME_TRIANGLES}' worst frame**, which counts none of the
+ * road's mesh; unlike a village side road it is drawn only where a corridor
+ * maps a railway, so only in the realistic world. So this number bounds the
+ * track and is NOT evidence that a frame with track in it holds its rate: the
+ * tablet's reading on a ride past a mapped line is the owner's, owed before
+ * #3253 merges, and nothing here has measured it.
+ *
+ * @test-facing held by `rail-track.test.ts`, which builds the heaviest pieces
+ * and a frame of more railway than fits, and counts the belt's own mesh
+ */
+export const REALISTIC_RAIL_TRACK_TRIANGLES =
+  RAIL_TRACK_NEAR_PIECES * RAIL_TRACK_NEAR_PIECE_TRIANGLES +
+  (RAIL_TRACK_PIECES_PER_FRAME - RAIL_TRACK_NEAR_PIECES) * RAIL_TRACK_FAR_PIECE_TRIANGLES +
+  RAIL_CROSSINGS_PER_FRAME * RAIL_CROSSING_FURNITURE_TRIANGLES;
+
+/**
  * The most triangles a frame's parked cars may add — #3278: **13 440**, in
  * ONE draw call of their own ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}).
  *
@@ -1325,6 +1430,97 @@ export const REALISTIC_PARKED_CAR_TRIANGLES = 13_440;
  * run time
  */
 export const REALISTIC_PARKED_CAR_DRAW_CALLS = 1;
+
+/**
+ * The most triangles a frame's field life may add — #3286 (`field-life.ts`):
+ * **6 120**, every slot priced at its class's CEILING and not at what is
+ * built — `field-life.ts` §`FIELD_ANIMALS_NEAR_MAX` (6) animals at
+ * {@link REALISTIC_TRIANGLES}' `animal` (600), the rest of §`FIELD_ANIMALS_MAX`
+ * (24) at `animal-far` (60), and §`FIELD_BALES_MAX` (18) bales at `bale` (60).
+ * As built, since #3384's models, the worst is 6 × 556 + 24 × 54 + 18 × 52 =
+ * 5 568 (`three-renderer.ts` §`fieldLifeWorstTriangles`, on the committed
+ * shapes), inside this figure.
+ *
+ * ⚠️ **INSIDE {@link REALISTIC_FRAME_TRIANGLES}**, by that constant's own
+ * rule: the realistic world's alone. `realistic-budget.test.ts` adds it to the
+ * fullest frame the caps allow, a street of parked cars included, and holds
+ * the sum; no ceiling was raised to make the room. Since #3384 the shapes are
+ * one GLB, `field_life.glb` (about 373 KB of {@link REALISTIC_BUILD_BYTES}),
+ * with no texture.
+ *
+ * @test-facing held by `realistic-budget.test.ts` and `field-life-belt.test.ts`
+ */
+export const REALISTIC_FIELD_LIFE_TRIANGLES = 6_120;
+
+/**
+ * The draw calls a frame's field life may add — #3286: **1**, one merged mesh
+ * of every cow, sheep and bale (`three-renderer.ts` §`FieldLifeBelt`), and
+ * none on a frame that carries no piece.
+ *
+ * ⚠️ **Accounted against {@link REALISTIC_WOODED_DRAW_CALLS} (35), which is
+ * not raised.** A piece stands only on a MAPPED meadow, grassland or farmland,
+ * so neither of the views that ceiling is held at — the gate's wooded valley
+ * and the owner's page at `at=2550`, both procedural, no corridor — builds
+ * the belt, and each makes the calls it made; nor does the frozen village
+ * frame ({@link REALISTIC_VILLAGE_DRAW_CALLS}). On mapped countryside the call
+ * is one more than the same frame with the realistic page's `-field-life`
+ * lever, and a field has none of a town's parked cars or a park's pieces.
+ *
+ * @test-facing held by `field-life-belt.test.ts`, which counts the meshes the
+ * belt adds to a scene; nothing in the product applies a draw-call ceiling at
+ * run time
+ */
+export const REALISTIC_FIELD_LIFE_DRAW_CALLS = 1;
+
+/**
+ * The most triangles a frame's moving cars may submit — #3283: **1 344**,
+ * `moving-cars.ts` §`MOVING_CARS_MAX` (3) cars, each the heaviest body with
+ * its four wheels (the hatchback's 336 and 4 × 28 = 448).
+ *
+ * ⚠️ **INSIDE {@link REALISTIC_PARKED_CAR_TRIANGLES}, not beside it.** The
+ * parked cars' belt draws the moving cars in its own mesh and its one call
+ * ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}), and each moving car takes one of
+ * `parked-cars.ts` §`PARKED_CARS_NEAR_MAX`'s places with its wheels and one
+ * of §`PARKED_CARS_MAX`'s: the nearest parked cars give theirs up. So the
+ * belt's worst frame is the one #3278 priced, `realistic-budget.test.ts`'s
+ * worst-frame sum holds it unchanged, and no ceiling above was raised. No
+ * file: the bodies are the committed `realistic-assets.ts`
+ * §`REALISTIC_DELIVERY_CAR`, so the set's bytes do not change. The tablet's
+ * reading on a town street is the owner's (#733).
+ *
+ * @test-facing held by `parked-car-belt.test.ts` (the belt as built, priced
+ * off the committed file) and `realistic-budget.test.ts` (inside the parked
+ * cars' term)
+ */
+export const REALISTIC_MOVING_CAR_TRIANGLES = 1_344;
+
+/**
+ * The most triangles a frame's road signs may submit — #3279: **576**, the
+ * belt's room (`road-signs.ts` §`SIGNS_PER_FRAME`, 32) at one sign's
+ * triangles as `three-renderer.ts` §`roadSignGeometry` builds it, 18: a
+ * post's four sides, a plate's face and back, and three numerals.
+ *
+ * A sign is in the roadside class — a lamp post, a barrier, a sign — and is
+ * held to its {@link REALISTIC_TRIANGLES} `roadside` figure of 240 a model,
+ * which at 18 it is far inside. It carries no model file: its picture is one
+ * 512 px atlas (`realistic-assets.ts` §`REALISTIC_SIGN_ATLAS`, 19 885 bytes
+ * committed).
+ *
+ * ⚠️ **Not a raise of any ceiling.** The frame's
+ * {@link REALISTIC_FRAME_TRIANGLES} is unchanged, and
+ * `realistic-budget.test.ts` adds this term to the fullest frame the caps
+ * allow, parked cars and all (279 260 of 300 000 before it). The belt is ONE
+ * draw call, hidden on a frame with no sign in reach: the frozen village
+ * frame and the Delivery and lap-race villages ride a level road whose bends
+ * are hundreds of metres round (`demo/synthetic-road.ts` §`villageRoute`),
+ * so they carry none and {@link REALISTIC_VILLAGE_DRAW_CALLS} does not move;
+ * the wooded frame's road has none in reach either.
+ *
+ * @test-facing held by `realistic-budget.test.ts`, which prices the belt's
+ * room at the geometry the renderer builds; the product builds the belt and
+ * does not read this number
+ */
+export const REALISTIC_ROAD_SIGN_TRIANGLES = 576;
 
 /**
  * The most triangles a frame's village streets may add — #1535's pavements,

@@ -42,13 +42,16 @@ import type { KitColour, RiderBody } from '@onyourleft/store';
 import type { FootwayPiece } from './footway-surfaces';
 import type { HorizonRelief, TerrainMesh } from './landform';
 import type { ParkDressingInView } from './park-dressing';
+import type { MovingCar } from './moving-car-frame';
 import type { ParkedCarsInView } from './parked-cars';
+import type { FieldLifeInView } from './field-life';
 import type { MappedBuildingsInView } from './mapped-buildings';
 import type { Embankment } from './overpasses';
 import type { PeopleInView } from './people';
 import type { SceneryCyclist } from './scenery-cyclists';
 import type { QualitySettings } from './quality';
 import type { RealisticWorldOutcome } from './realistic-assets';
+import type { RoadSign } from './road-signs';
 import type { ScatterItem } from './scatter';
 import type { Season } from './season';
 import type { SideRoad } from './cross-streets';
@@ -498,6 +501,14 @@ export interface SceneFrame {
    */
   readonly billboards: readonly Billboard[];
   /**
+   * The road signs in reach — #3279 (`road-signs.ts`): a climb's, a
+   * descent's, a bend's chevrons and a summit's board, placed from the route
+   * and kept off the road, the side roads, the driveways and the pavements.
+   * Drawn by the realistic world alone (`three-renderer.ts` §`RoadSignBelt`).
+   * Absent, or empty, where none is in reach.
+   */
+  readonly signs?: readonly RoadSign[] | undefined;
+  /**
    * The village streets in view — #1535 (`streets.ts`): each village's kerbed
    * pavements, the same objects every frame while the same villages are in
    * view, drawn in both worlds by one mesh (`three-renderer.ts`
@@ -628,6 +639,21 @@ export interface SceneFrame {
    */
   readonly parkedCars?: ParkedCarsInView | undefined;
   /**
+   * The cars driving on the road — #3283 (`moving-cars.ts`): oncoming in the
+   * other lane and crossing ahead at a mapped crossroads, at most
+   * `moving-cars.ts` §`MOVING_CARS_MAX`, nearest first, each a place, a
+   * heading, a look and how far its wheels have rolled and steer. Drawn by
+   * the parked cars' belt, in its one call and inside its caps
+   * (`three-renderer.ts` §`ParkedCarBelt`). Scenery: no simulation, event,
+   * score or trainer reads one. Realistic world only. **Absent on every frame
+   * with none**, and on every frame `scene.ts` §`SceneInput.movingCars` rules out.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `moving-cars-scene.test.ts` reads it back off `sceneFrame`, and
+   * `parked-car-belt.test.ts` off the belt it fills.
+   */
+  readonly movingCars?: readonly MovingCar[] | undefined;
+  /**
    * The guard rails beside the road in view — #3284 (`roadside-safety.ts`
    * §`guardRailParts`): boxes drawn as instances of the overpass box
    * (`three-renderer.ts` §`BridgeBelt`), so no mesh of their own. Realistic
@@ -646,6 +672,22 @@ export interface SceneFrame {
    * world only. Optional, as {@link guardRails} is, and read back the same way.
    */
   readonly markerPosts?: readonly ScatterItem[] | undefined;
+  /**
+   * The cows and sheep grazing on the mapped meadows and grassland in reach,
+   * and the round bales on its mapped farmland — #3286 (`field-life.ts`),
+   * each a place, a heading, a pose and a level of detail, drawn in ONE call
+   * of their own (`three-renderer.ts` §`FieldLifeBelt`), the bales only in
+   * the late summer and autumn the view was told of ({@link GameView.setSeason}).
+   * Scenery: no simulation, score or trainer reads one. Realistic world only.
+   * **Absent on every ride with no corridor**, and on the realistic page with
+   * its `-field-life` lever off (`scene.ts` §`SceneInput.fieldLifeOff`);
+   * `field-life.ts` §`NO_FIELD_LIFE` (empty) where no field is in reach.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `field-life-scene.test.ts` reads it back off `sceneFrame`, and
+   * `field-life-belt.test.ts` off the belt it fills.
+   */
+  readonly fieldLife?: FieldLifeInView | undefined;
 }
 
 /**

@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { BotCapacity } from '../lap-race/wbal';
 import { GroupRideError } from './errors';
+import { ROTATION_MAIN_LOGS, type MainLogEntry } from './fixtures/rotation-main';
 import { frontSpells, rideLine, SCRIPT_GROUP_SPEED_MPS, type LineWindow } from './line-testing';
 import rolesSource from './roles.ts?raw';
 import { isLineRole, LINE_PHASES, RIDER_ROLES, type LinePhase, type RiderRole } from './roles';
@@ -578,9 +579,13 @@ describe('an unknown phase or role is a compile error, and refused at run time',
   });
 
   it('a role from outside the list throws, never defaults', () => {
-    expect(codeOf(() => isLineRole('dropped' as RiderRole))).toBe('unknown-value');
-    // @ts-expect-error -- 'dropped' arrives with Phase 2; it is not a role yet.
-    expect(codeOf(() => isLineRole('dropped'))).toBe('unknown-value');
+    expect(codeOf(() => isLineRole('abandoned' as RiderRole))).toBe('unknown-value');
+    // @ts-expect-error -- 'abandoned' is no role.
+    expect(codeOf(() => isLineRole('abandoned'))).toBe('unknown-value');
+  });
+
+  it('a dropped rider (#3420) is out of the line', () => {
+    expect(isLineRole('dropped')).toBe(false);
   });
 
   it('every listed role and phase is handled', () => {
@@ -771,5 +776,98 @@ describe('platform-free, and only + − × ÷ min max sqrt (ADR 0067 D-5.2)', ()
     }
     const maths = [...code.matchAll(/Math\.(\w+)/g)].map((match) => match[1]);
     expect(maths.every((name) => name === 'min' || name === 'max' || name === 'sqrt')).toBe(true);
+  });
+});
+
+describe("a rider's pull of the line's own — #3425", () => {
+  /** The walkthrough's line: three bots and the rider on the last wheel, as `fixtures/rotation-main.ts` rode it. */
+  const LINE_OF_FOUR: readonly LineMember[] = [
+    bot('b1', 240),
+    bot('b2', 260),
+    bot('b3', 250),
+    RIDER,
+  ];
+  /** The three scripts `fixtures/rotation-main.ts` was generated with, on `main`. */
+  const SCRIPTS = {
+    pressed: { line: LINE_OF_FOUR, seed: 3425, seconds: 400, rider: { signalAfterMs: 30_000 } },
+    faded: {
+      line: LINE_OF_FOUR,
+      seed: 77,
+      seconds: 400,
+      rider: { fade: { afterMs: 32_000, underMps: 1 } },
+    },
+    sitting: { line: LINE_OF_FOUR, seed: 5, seconds: 300, rider: { sittingInFromMs: 120_000 } },
+  } as const;
+
+  /** A ride's windows as the fixture logs them: an entry each time anything but the instant changed. */
+  function logOf(windows: readonly LineWindow[]): readonly MainLogEntry[] {
+    const log: MainLogEntry[] = [];
+    let last = '';
+    for (const window of windows) {
+      const pull = window.step.state.pull;
+      const requests = window.requests.map((request) => request.kind);
+      const key = JSON.stringify({
+        phase: window.phase,
+        order: window.order,
+        roles: window.roles,
+        requests,
+        pull,
+      });
+      if (key !== last) {
+        log.push([
+          window.atMs,
+          window.phase,
+          window.order.join('/'),
+          window.roles.you as string,
+          requests.join(','),
+          pull === null ? null : `${pull.by}@${String(pull.fromMs)}-${String(pull.endsAtMs)}`,
+        ]);
+      }
+      last = key;
+    }
+    return log;
+  }
+
+  it.each(Object.keys(SCRIPTS) as (keyof typeof SCRIPTS)[])(
+    'absent, the %s ride is main’s, window for window',
+    (name) => {
+      const { windows } = rideLine(SCRIPTS[name]);
+      expect(logOf(windows)).toStrictEqual(ROTATION_MAIN_LOGS[name]);
+    },
+  );
+
+  it('absent, the line holds no field for it at all', () => {
+    expect('riderPullMs' in startRotation({ line: LINE_OF_FOUR, seed: 1, atMs: 0 })).toBe(false);
+  });
+
+  it('a 15 s pull asks the rider to pull off 15 s after they reach the front, and changes no bot’s pull', () => {
+    const short = rideLine({ ...SCRIPTS.faded, riderPullMs: 15_000 }).windows;
+    const asked = short.filter((window) =>
+      window.requests.some((request) => request.kind === 'pull-off-due'),
+    );
+    const reached = short.find((window) => window.roles.you === 'on-front');
+    expect(reached).toBeDefined();
+    expect(asked[0]?.atMs).toBe((reached?.atMs ?? Number.NaN) + 15_000);
+    expect(reached?.step.state.pull?.endsAtMs).toBe((reached?.atMs ?? Number.NaN) + 15_000);
+    // Up to the rider's first pull the two lines are one: only the rider's pull differs.
+    const before = (windows: readonly LineWindow[]): readonly MainLogEntry[] =>
+      logOf(windows.filter((window) => window.atMs < (reached?.atMs ?? 0)));
+    expect(before(short)).toStrictEqual(before(rideLine(SCRIPTS.faded).windows));
+  });
+
+  it.each([
+    ['not a number', Number.NaN],
+    ['nought', 0],
+    ['under a window', ROTATION_WINDOW_MS - 1],
+    ['for ever', Number.POSITIVE_INFINITY],
+  ])('refuses a pull that is %s', (_, riderPullMs) => {
+    expect(codeOf(() => startRotation({ line: LINE_OF_FOUR, seed: 1, atMs: 0, riderPullMs }))).toBe(
+      'view-out-of-range',
+    );
+    expect(
+      codeOf(() =>
+        startRotation({ line: LINE_OF_FOUR, seed: 1, atMs: 0, riderPullMs: ROTATION_WINDOW_MS }),
+      ),
+    ).toBeUndefined();
   });
 });

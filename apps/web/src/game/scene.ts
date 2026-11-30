@@ -114,6 +114,7 @@ import {
   lineOffsetAt,
   lineSlopeAt,
   racingLine,
+  ROAD_SIDE,
   type RacingLine,
 } from './racing-line';
 import { ghostClock, type GameState } from './simulation';
@@ -156,7 +157,6 @@ import {
 import {
   boardsClearOfSideRoads,
   clearOfSideRoads,
-  levelCrossings,
   mappedJunctions,
   mappedTracks,
   onSideRoad,
@@ -179,6 +179,7 @@ import {
   type NearbyStreets,
   type NearbyStreetScan,
 } from './nearby-streets';
+import { railTrack, railTrackAt } from './rail-track';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
@@ -206,8 +207,16 @@ import {
   parkedCarsSeenFrom,
   type ParkedCarsInView,
 } from './parked-cars';
+import {
+  FIELD_LIFE_AHEAD_METRES,
+  FIELD_LIFE_CELL_METRES,
+  NO_FIELD_LIFE,
+  fieldLifeAt,
+  type FieldLifeInView,
+} from './field-life';
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
+import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
 import { roadsideInView } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
@@ -246,6 +255,17 @@ import {
   type SceneryCyclist,
 } from './scenery-cyclists';
 import { NO_URBAN_CLASS, type UrbanClassMap } from './urban-class';
+import {
+  crossingCarsInReach,
+  movingCarsClearOf,
+  MOVING_CAR_LANE_METRES,
+  MOVING_CARS_MAX,
+  oncomingCarsInReach,
+  trafficSettingAt,
+  type TrafficSettingAt,
+} from './moving-cars';
+import type { MovingCar } from './moving-car-frame';
+import type { TownAt } from './scenery-cyclists';
 import { positionAt, type GeographicPosition, type RouteProfile } from '@onyourleft/domain';
 
 /** One junction of an open-world ride. @see SceneInput.junctionsSeen */
@@ -604,6 +624,12 @@ export interface SceneInput {
    */
   readonly parkDressingOff?: boolean | undefined;
   /**
+   * #3286's cows, sheep and bales left out of the fields (`field-life.ts`) —
+   * the realistic page's `-field-life` lever, and nothing else. Optional the
+   * safe way round, for {@link centreline}'s reason.
+   */
+  readonly fieldLifeOff?: boolean | undefined;
+  /**
    * Whether this ride may stand parked cars on its mapped driveways, aprons
    * and side streets — #3278 (`parked-cars.ts`): `GameView` says so on every
    * ride but a Delivery round, whose parked cars are obstacles it places by
@@ -616,6 +642,23 @@ export interface SceneInput {
    * §"#3278" reads it back off what `GameView` asked `sceneFrame` for.
    */
   readonly parkedCars?: boolean | undefined;
+  /**
+   * Whether this ride may put moving cars on the road — #3283
+   * (`moving-cars.ts`): oncoming in the other lane and crossing ahead at a
+   * mapped crossroads. `GameView` says so on a free ride or a workout, as it
+   * says {@link sceneryCyclists}, and on nothing else: never in a lap race, a
+   * room, a Delivery round, or beside the pacer or a ghost. They are placed
+   * only on a route ride with map data ({@link worldCorridor}, and never an
+   * open-world view, which #2916 decides for), at a rung that draws
+   * {@link people}, and never where any of {@link botDistance}, {@link ghost},
+   * {@link remoteRiders}, {@link raceBots} or {@link steeredLateral} is given,
+   * whatever this says. Scenery only: no simulation, event or trainer reads a car.
+   *
+   * ⚠️ **Optional the UNSAFE way round**, which `check-wiring.mjs` §Limits
+   * names: a ride that forgot it has no traffic. `realistic-choice.test.tsx`
+   * §"#3283" reads it back off what `GameView` asked `sceneFrame` for.
+   */
+  readonly movingCars?: boolean | undefined;
   /**
    * #2973's nearby streets left undrawn: only the route, its junctions'
    * stubs and its overpasses' roads (`nearby-streets.ts`) — the realistic
@@ -899,21 +942,12 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     (corridor.centre[0] as CorridorPoint).along,
     (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
     riderDistance,
-    // #2660: and a level crossing wherever a mapped railway crosses at grade,
-    // drawn with them and kept clear of the scenery as they are.
     input.worldCorridor === undefined
       ? []
       : joinedJunctions(
-          joinedJunctions(
-            junctions ?? [],
-            levelCrossings(
-              input.worldCorridor,
-              input.profile,
-              input.origin,
-              seed,
-              input.landClass ?? NO_LAND_CLASS,
-            ),
-          ),
+          // #3253: a level crossing is no longer an arm of these. The railway
+          // is drawn along its whole line, the crossing with it (`railway` below).
+          junctions ?? [],
           // #2695: and a mapped track or bridleway, drawn unpaved.
           mappedTracks(
             input.worldCorridor,
@@ -977,14 +1011,33 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           riderDistance,
           input.landClass ?? NO_LAND_CLASS,
         );
+  // #3253: and the mapped railway in view — ballast, sleepers and rails along
+  // every line, the road's surface and the signs at a level crossing, a deck
+  // on a bridge. Side roads too: the same mesh draws them, in the same call,
+  // and the scenery keeps off the track as off a street.
+  const railway =
+    input.worldCorridor === undefined
+      ? NO_SIDE_ROADS
+      : railTrackAt(
+          railTrack(input.worldCorridor, input.profile, input.origin),
+          input.profile,
+          input.origin,
+          seed,
+          riderDistance,
+          input.landClass ?? NO_LAND_CLASS,
+        );
   const streetRoads =
-    crossings.roads.length === 0 && nearby.length === 0 && surfaces.length === 0
+    crossings.roads.length === 0 &&
+    nearby.length === 0 &&
+    surfaces.length === 0 &&
+    railway.length === 0
       ? crossSideRoads
       : [
           ...crossSideRoads,
           ...crossings.roads,
           ...nearby,
           ...surfaces.map((surface) => surface.road),
+          ...railway,
         ];
   // #3106: and every way out of an open-world junction, wherever none of the
   // above draws it — a fork, a street mapped on a bridge — so no way the
@@ -1064,6 +1117,11 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     seed,
     input.landClass ?? NO_LAND_CLASS,
   );
+  // #3278: read once, because #3283's moving cars are kept clear of them.
+  const parked =
+    input.worldCorridor === undefined || input.parkedCars !== true
+      ? undefined
+      : parkedCars(input, input.worldCorridor, nearbyFound, seed, riderDistance);
   // #679: what stands at the lines, in the rider's units, near the rider.
   // #3336: at the ROUTE's lines, on a route drawn past its end too.
   const lines = linesNear(
@@ -1128,11 +1186,17 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       : { parkDressing: parkDressing(input, input.worldCorridor, seed, camera, ground) }),
     // #3278: the cars parked on the mapped driveways, aprons and side streets
     // about the road ahead of the rider — scenery, and none in a Delivery round.
-    ...(input.worldCorridor === undefined || input.parkedCars !== true
+    ...(parked === undefined ? {} : { parkedCars: parked }),
+    // #3283: and the cars driving on the road, clear of the rider, the other
+    // cyclists and every parked car this frame draws.
+    ...movingCarsOf(
+      movingCarsClearOf(placedMovingCars(input, corridor, riders), parked?.cars ?? []),
+    ),
+    // #3286: the cows and sheep on the mapped meadows and the bales on the
+    // mapped farmland about the road ahead — scenery, stood on this frame's ground.
+    ...(input.worldCorridor === undefined || input.fieldLifeOff === true
       ? {}
-      : {
-          parkedCars: parkedCars(input, input.worldCorridor, nearbyFound, seed, riderDistance),
-        }),
+      : { fieldLife: fieldLife(input, input.worldCorridor, seed, riderDistance, ground) }),
     // #2099: and only where this frame's ground is drawn. The scenery is
     // placed from the route and the ground's reach is the frame's, which a
     // sharp bend tapers in before and after it. @see standingOnGround
@@ -1140,6 +1204,25 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     scatter: standingOnGround(items, ground, groundedFootprintOf),
     // #966: the billboards in view, out of the structures' budget.
     billboards,
+    // #3279: the road signs placed from the route along this frame's road,
+    // off its side roads, its driveways and its village pavements.
+    signs: nearestSigns(
+      signsClearOf(
+        roadSignsAt(
+          input.profile,
+          input.origin,
+          seed,
+          (corridor.centre[0] as CorridorPoint).along,
+          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+          input.landClass ?? NO_LAND_CLASS,
+        ),
+        sideRoads,
+        SCENERY_CLEARANCE,
+        streets,
+        input.mappedBuildings,
+      ),
+      riderDistance,
+    ),
     sideRoads,
     streets,
     // #3052: an open-world ride's street names, on their streets' surfaces.
@@ -1182,7 +1265,13 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       seed,
       nearby.length === 0
         ? sideRoads
-        : [...crossSideRoads, ...crossings.roads, ...withinPeopleReach(nearby, camera)],
+        : [
+            ...crossSideRoads,
+            ...crossings.roads,
+            // #1619, #3253: the track keeps people off it with a street in view too.
+            ...railway,
+            ...withinPeopleReach(nearby, camera),
+          ],
       ground,
       lines,
     ),
@@ -1482,6 +1571,75 @@ function parkedCars(
   return view;
 }
 
+/** The last answer {@link fieldLife} gave, and everything it was asked with. */
+let lastFieldLife:
+  | {
+      readonly profile: RouteProfile;
+      readonly corridor: WorldCorridor;
+      readonly land: LandClassMask;
+      readonly seed: number;
+      readonly cellX: number;
+      readonly cellZ: number;
+      readonly view: FieldLifeInView;
+    }
+  | undefined;
+
+/**
+ * The cows, sheep and bales in reach — #3286 (`field-life.ts`), chosen about
+ * the road {@link FIELD_LIFE_AHEAD_METRES} ahead of the rider, its animals'
+ * levels from the rider's own place on the road, and each stood on the
+ * frame's drawn ground (none where it has none). Asked again only when that
+ * place enters another {@link FIELD_LIFE_CELL_METRES} cell, or the road, the
+ * corridor or the land mask are not the ones it was last asked with; every
+ * frame between hands the view the same answer, so its belt rebuilds nothing.
+ * @see SceneFrame.fieldLife
+ */
+function fieldLife(
+  input: SceneInput,
+  corridor: WorldCorridor,
+  seed: number,
+  riderDistance: number,
+  ground: TerrainMesh,
+): FieldLifeInView {
+  const { profile, origin } = input;
+  const land = input.landClass ?? NO_LAND_CLASS;
+  const about = drawnRoadPosition(profile, origin, riderDistance + FIELD_LIFE_AHEAD_METRES);
+  const cellX = Math.floor(about.x / FIELD_LIFE_CELL_METRES);
+  const cellZ = Math.floor(about.z / FIELD_LIFE_CELL_METRES);
+  const last = lastFieldLife;
+  if (
+    last !== undefined &&
+    last.profile === profile &&
+    last.corridor === corridor &&
+    last.land === land &&
+    last.seed === seed &&
+    last.cellX === cellX &&
+    last.cellZ === cellZ
+  ) {
+    return last.view;
+  }
+  const rider = drawnRoadPosition(profile, origin, riderDistance);
+  const planned = fieldLifeAt(
+    {
+      seed,
+      landUse: corridor.landUse,
+      land,
+      streets: corridor.streets,
+      paths: corridor.paths,
+      road: (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach),
+    },
+    about.x,
+    about.z,
+    rider.x,
+    rider.z,
+  );
+  const stood =
+    planned.pieces.length === 0 ? planned.pieces : standingOnGround(planned.pieces, ground);
+  const view = stood.length === 0 ? NO_FIELD_LIFE : { pieces: stood };
+  lastFieldLife = { profile, corridor, land, seed, cellX, cellZ, view };
+  return view;
+}
+
 /** The golf courses and cemeteries in reach — #2685. @see SceneFrame.parkDressing */
 function parkDressing(
   input: SceneInput,
@@ -1636,6 +1794,182 @@ function cyclistOn(
     along: each.along,
     look: cyclistLook(encounter.key),
   };
+}
+
+/** The frame's moving cars, where there are any: a frame with none carries no key for them. */
+function movingCarsOf(cars: readonly MovingCar[]): { movingCars?: readonly MovingCar[] } {
+  return cars.length === 0 ? {} : { movingCars: cars };
+}
+
+/**
+ * Whether a frame may carry moving cars — #3283: the ride says so, it is a
+ * route ride with map data and not an open-world view, its rung draws people,
+ * and nothing on the road means something. @see SceneInput.movingCars
+ */
+function movingCarsAllowed(
+  input: SceneInput,
+): input is SceneInput & { readonly worldCorridor: WorldCorridor } {
+  return (
+    input.movingCars === true &&
+    input.worldCorridor !== undefined &&
+    sceneryAnchor(input.profile) === undefined &&
+    (input.people ?? 0) > 0 &&
+    input.botDistance === undefined &&
+    input.ghost === undefined &&
+    input.remoteRiders === undefined &&
+    input.raceBots === undefined &&
+    input.steeredLateral === undefined
+  );
+}
+
+/** The last ride's traffic settings, and everything they were read from. @see trafficOf */
+let lastTraffic:
+  | {
+      readonly profile: RouteProfile;
+      readonly corridor: WorldCorridor;
+      readonly seed: number;
+      readonly urban: UrbanClassMap;
+      readonly setting: TrafficSettingAt;
+      readonly town: TownAt;
+    }
+  | undefined;
+
+/**
+ * A ride's traffic settings and towns — #3283: one reading for the ride,
+ * kept while the road, the corridor, the seed and the urban class are the
+ * ones it was read from, so a stretch of road is read off the map once.
+ */
+function trafficOf(
+  input: SceneInput,
+  corridor: WorldCorridor,
+  seed: number,
+): { readonly setting: TrafficSettingAt; readonly town: TownAt } {
+  const urban = input.mappedTown?.urban ?? NO_URBAN_CLASS;
+  const last = lastTraffic;
+  if (
+    last !== undefined &&
+    last.profile === input.profile &&
+    last.corridor === corridor &&
+    last.seed === seed &&
+    last.urban === urban
+  ) {
+    return last;
+  }
+  const town = townAt(input.profile, seed, urban);
+  const setting = trafficSettingAt(input.profile, input.origin, corridor, town);
+  lastTraffic = { profile: input.profile, corridor, seed, urban, setting, town };
+  return lastTraffic;
+}
+
+/** How far apart a car's axles are taken to be when its pitch is read off the road, metres: **2.6**. */
+const MOVING_PITCH_SPAN_METRES = 2.6;
+
+/**
+ * The moving cars a frame draws — #3283 (`moving-cars.ts`): each kept
+ * oncoming car in reach of the rider's DRAWN place and on the corridor this
+ * frame built, stood in the other half of the road and facing against it,
+ * and each kept crossing car on its cross street, stood on the drawn ground;
+ * the `moving-cars.ts` §`MOVING_CARS_MAX` nearest. Only after the riders are
+ * placed, and read from the rider's own line (`riders`, {@link placedRiders}'
+ * on the same corridor): a car never moves the rider.
+ *
+ * Its own export for {@link placedCyclists}' reason: a test sweeping
+ * thousands of rider positions places them without building the scenery.
+ * `moving-cars-scene.test.ts` checks that it and `sceneFrame` agree.
+ */
+export function placedMovingCars(
+  input: SceneInput,
+  corridor: RoadCorridor,
+  riders: readonly PlacedRider[],
+): readonly MovingCar[] {
+  if (!movingCarsAllowed(input)) return [];
+  const first = corridor.centre[0];
+  const last = corridor.centre[corridor.centre.length - 1];
+  if (first === undefined || last === undefined || riders[0] === undefined) return [];
+  const { profile, origin } = input;
+  const rider = drawnRider(input).distance;
+  const seed = scatterSeed(profile);
+  const { setting, town } = trafficOf(input, input.worldCorridor, seed);
+  // The rider's own line, which is where they are drawn: nobody else is on the road.
+  const line = input.centreline === true ? undefined : (easingLine(input) ?? racingLine(profile));
+  const lateralAt = (at: number): number => (line === undefined ? 0 : lineOffsetAt(line, at));
+  const speed = input.state.ride.speed as number;
+  const placed: { readonly car: MovingCar; readonly distance: number }[] = [];
+  for (const each of oncomingCarsInReach(profile, origin, seed, setting, town, lateralAt, rider)) {
+    if (each.along < first.along || each.along > last.along) continue;
+    const at = (along: number): RiderMarker =>
+      markerAt(
+        corridor,
+        along,
+        'bot',
+        { metres: -ROAD_SIDE * MOVING_CAR_LANE_METRES, rate: 0 },
+        { bicycle: 0, body: 0 },
+        undefined,
+        { pedalling: 0, rideSeconds: 0 },
+      );
+    const middle = at(each.along);
+    // Its nose is back along the route, the way it drives.
+    const nose = at(each.along - MOVING_PITCH_SPAN_METRES / 2);
+    const tail = at(each.along + MOVING_PITCH_SPAN_METRES / 2);
+    placed.push({
+      distance: Math.abs(each.along - rider),
+      car: {
+        kind: 'oncoming',
+        x: middle.x,
+        y: middle.y,
+        z: middle.z,
+        heading: Math.atan2(-middle.headingX, -middle.headingZ),
+        pitch: Math.atan2(nose.y - tail.y, MOVING_PITCH_SPAN_METRES),
+        look: each.car.key,
+        travelled: each.travelled,
+        speed: each.car.pace * speed,
+        curvature: each.curvature,
+      },
+    });
+  }
+  const junctions = mappedJunctions(
+    input.worldCorridor,
+    profile,
+    origin,
+    seed,
+    input.landClass ?? NO_LAND_CLASS,
+  );
+  const crossing = crossingCarsInReach({ profile, origin }, seed, setting, town, junctions, rider);
+  if (crossing.length > 0) {
+    const ground = routeGround(profile, origin, seed, input.landClass ?? NO_LAND_CLASS);
+    const half = MOVING_PITCH_SPAN_METRES / 2;
+    for (const each of crossing) {
+      const about = ground.about(each.x, each.z);
+      const noseX = each.x + each.ux * half;
+      const noseZ = each.z + each.uz * half;
+      const tailX = each.x - each.ux * half;
+      const tailZ = each.z - each.uz * half;
+      // None over water or off the drawn ground, at its middle or either end.
+      if (about === undefined) continue;
+      if (ground.about(noseX, noseZ) === undefined || ground.about(tailX, tailZ) === undefined) {
+        continue;
+      }
+      const noseY = about(noseX, noseZ);
+      const tailY = about(tailX, tailZ);
+      placed.push({
+        distance: each.distance,
+        car: {
+          kind: 'crossing',
+          x: each.x,
+          y: (noseY + tailY) / 2,
+          z: each.z,
+          heading: Math.atan2(each.ux, each.uz),
+          pitch: Math.atan2(noseY - tailY, MOVING_PITCH_SPAN_METRES),
+          look: each.car.key,
+          travelled: each.travelled,
+          speed: each.car.pace * speed,
+          curvature: each.curvature,
+        },
+      });
+    }
+  }
+  placed.sort((a, b) => a.distance - b.distance);
+  return placed.slice(0, MOVING_CARS_MAX).map((each) => each.car);
 }
 
 /**

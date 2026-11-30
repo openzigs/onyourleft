@@ -10,8 +10,9 @@
  *
  * | Mark | Rider | Courses | Holds |
  * |---|---|---|---|
- * | `finishes-with-group` | `weak`, `absent` | all | no more than the draft's reach behind the nearest member ahead at the finish |
- * | `stays-in-reach` | `weak`, `absent` | all | never beyond the draft's reach for longer than {@link RECOVERY_SECONDS} |
+ * | `finishes-with-group` | `weak`, `absent`, `climb-stop` | all | no more than the draft's reach behind the nearest member ahead at the finish |
+ * | `stays-in-reach` | `weak`, `absent`, `climb-stop` | all | never beyond the draft's reach for longer than {@link RECOVERY_SECONDS} |
+ * | `no-crawl-after-stop` | `climb-stop` | all | the group at a crawl (`score.ts` §`CRAWL_MPS`) for no more than {@link CLIMB_STOP_CRAWL_SECONDS} |
  * | `makes-the-average` | `steady` | hilly | the group's average within 1 % of the one asked |
  * | `takes-a-pull` | `never-presses` | all | at least one turn on the front |
  * | `not-stuck-on-front` | `never-presses` | all | no turn on the front longer than the pull, its grace and the fade's dwell |
@@ -19,12 +20,20 @@
  * | `no-correction` | `steady` | all | no correction said or marked |
  * | `cue-ceiling` | `steady` | all | cues a minute at or below #3302's ceiling |
  * | `pulls-on-time` | `steady` | all | no turn on the front longer than the pull and the window its press waits for |
+ * | `follows-at-plan` | `follows-6m`, `follows-12m` | all | the group's average within {@link FOLLOWER_AVERAGE_PERCENT} % of the one asked |
+ * | `wanders-at-pace` | `wanders-15m` | all | the group's average within {@link WANDERER_AVERAGE_PERCENT} % of the one asked |
+ * | `sweep-wheel-at-pace` | `sweep-wheel-6m` | flat, hilly | the group's average within {@link SWEEP_WHEEL_AVERAGE_PERCENT} % of the one asked |
  *
  * `surging-said` is not asked of the rolling course: there the rider's turns
  * are cut short by the rotation's fade rule at a crest, where the group's
  * speed steps up faster than anyone on the front can follow it, so a surge
  * seldom has its dwell. The scores show it (`presses` is 0 for the steady
  * rider there); it is a finding for the rotation (#3410), not a mark.
+ *
+ * `sweep-wheel-at-pace` is asked of neither the rolling course nor the
+ * `sweep-wheel-12m` rider: there the group still ends far under the speed
+ * asked, or the ride never finishes, for a cause past the sweep's wheel
+ * (#3481). The scores show them.
  */
 
 import { CUE_CEILING_PER_MINUTE } from '@onyourleft/domain';
@@ -81,9 +90,46 @@ export const ON_TIME_PULL_SECONDS = 31;
  */
 export const RECOVERY_SECONDS = 20;
 
+/**
+ * The longest the group may be at a crawl in the `climb-stop` rider's ride,
+ * seconds: **540**, the three minutes of the stop and the recovery time
+ * `@onyourleft/physics` §`group-no-drop.test.ts` states for the paced line
+ * (360 s) after it. A number, for the reason {@link STUCK_ON_FRONT_SECONDS}
+ * is one. Before #3405 the ride scored about 1 790 s: the group set off from
+ * the stop at the pace of the rider's standing start.
+ */
+export const CLIMB_STOP_CRAWL_SECONDS = 540;
+
+/**
+ * How far the group's average may be from the one asked with a rider who
+ * follows at a steady distance past the wheel band, percent: **5** (#3444).
+ * They can hold the plan, so the group should ride it; the harness measured
+ * them within 3.3 % on every course. A number, for the reason
+ * {@link STUCK_ON_FRONT_SECONDS} is one.
+ */
+export const FOLLOWER_AVERAGE_PERCENT = 5;
+
+/**
+ * The same for a rider whose gap wanders out to 15 m and back, percent:
+ * **20** (#3444). Losing 15 m in a minute reads as losing ground, so the line
+ * eases for it; the harness measured 12.5 % under on the rolling course and
+ * within 1.1 % on the other two. Before #3444 that ride stalled on the rolling
+ * course and never finished.
+ */
+export const WANDERER_AVERAGE_PERCENT = 20;
+
+/**
+ * The same for a rider who takes the sweep's wheel and follows 6 m back from
+ * every other, percent: **10** (#3466). With the sweep's surplus read back
+ * to it (`riders.ts` §`onWheel`), the pair slowed each other: 15.6 % under on
+ * the flat course and 81.1 % under on the hilly one. Without it the harness
+ * measured 5.8 % and 8.6 % under.
+ */
+export const SWEEP_WHEEL_AVERAGE_PERCENT = 10;
+
 /** The marks. See the file comment's table. */
 export const PASS_MARKS: readonly PassMark[] = [
-  ...(['weak', 'absent'] as const).map((rider): PassMark => ({
+  ...(['weak', 'absent', 'climb-stop'] as const).map((rider): PassMark => ({
     mark: 'finishes-with-group',
     rider,
     courses: ALL_COURSES,
@@ -92,7 +138,7 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) => score.finishBehindM,
     most: DRAFT_REACH_METRES,
   })),
-  ...(['weak', 'absent'] as const).map((rider): PassMark => ({
+  ...(['weak', 'absent', 'climb-stop'] as const).map((rider): PassMark => ({
     mark: 'stays-in-reach',
     rider,
     courses: ALL_COURSES,
@@ -101,6 +147,15 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) => score.longestBeyondReachSeconds,
     most: RECOVERY_SECONDS,
   })),
+  {
+    mark: 'no-crawl-after-stop',
+    rider: 'climb-stop',
+    courses: ALL_COURSES,
+    reason:
+      '#3405, a standing start is not a pace: a rider who stops for three minutes on a climb does not leave the group at a crawl for long after they ride on',
+    scored: (score) => score.crawlSeconds,
+    most: CLIMB_STOP_CRAWL_SECONDS,
+  },
   {
     mark: 'makes-the-average',
     rider: 'steady',
@@ -144,6 +199,36 @@ export const PASS_MARKS: readonly PassMark[] = [
       "ADR 0101 D-3.7, the rider's press: a rider who presses pull off when the pull's time is up is off the front within a window of it",
     scored: (score) => score.riderLongestPullSeconds,
     most: ON_TIME_PULL_SECONDS,
+  },
+  ...(['follows-6m', 'follows-12m'] as const).map((rider): PassMark => ({
+    mark: 'follows-at-plan',
+    rider,
+    courses: ALL_COURSES,
+    reason:
+      "#3444: a rider who follows at a steady distance past the wheel band, and can hold the plan, has the group at the plan's speed: the remembered pace does not follow the line's own speed down",
+    scored: (score) =>
+      score.averageOffPercent === null ? null : Math.abs(score.averageOffPercent),
+    most: FOLLOWER_AVERAGE_PERCENT,
+  })),
+  {
+    mark: 'wanders-at-pace',
+    rider: 'wanders-15m',
+    courses: ALL_COURSES,
+    reason:
+      '#3444: a rider whose gap wanders out to 15 m and back every 2 minutes finishes with a group near the speed asked, not one at a standstill',
+    scored: (score) =>
+      score.averageOffPercent === null ? null : Math.abs(score.averageOffPercent),
+    most: WANDERER_AVERAGE_PERCENT,
+  },
+  {
+    mark: 'sweep-wheel-at-pace',
+    rider: 'sweep-wheel-6m',
+    courses: ['flat', 'hilly'],
+    reason:
+      "#3466: a rider who takes the sweep's wheel when it comes back does not slow the group with it: the two do not read each other's effort",
+    scored: (score) =>
+      score.averageOffPercent === null ? null : Math.abs(score.averageOffPercent),
+    most: SWEEP_WHEEL_AVERAGE_PERCENT,
   },
   {
     mark: 'no-correction',

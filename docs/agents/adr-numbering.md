@@ -12,6 +12,37 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0105 is [ADR 0105](../adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)
+  and 0106 is [ADR 0106](../adr/0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md)**,
+  taken together on 2026-11-29 in one pull request for the hosted-service epic
+  [#3504](https://github.com/openzigs/onyourleft/issues/3504): a project-run hosted instance as an
+  optional service, and paying for it with a fee that buys service, never code. Both **Accepted
+  (2026-11-29)** by the owner, on the owner's rulings and answers of that day. ADR 0105 supersedes ADR 0046's 2026-10-09 Share-mode
+  withdrawal and ADR 0047 D-8's no-link rule for the hosted instance only, and ADR 0036, 0046 and
+  0047 each gained a dated `## Amendments` pointer; ADR 0106 supersedes nothing. They skipped
+  **0104**, which the open pull request [#3464](https://github.com/openzigs/onyourleft/pull/3464)
+  claims for #3432; the 0103 entry below said 0104 was free, and that was stale. 0098 is still
+  claimed by the open pull request #2966. The next free number is **0107**.
+  ⚠️ **0103 is [ADR 0103](../adr/0103-crosswind-and-echelons-no-new-physics-version-now.md)**,
+  taken by [#3429](https://github.com/openzigs/onyourleft/issues/3429) on 2026-11-28 for crosswind
+  and echelons in the AI group ride (epic [#3296](https://github.com/openzigs/onyourleft/issues/3296)),
+  on [spike 0043](../spikes/0043-crosswind-and-lateral-position-in-the-draft-model.md). **Accepted**
+  by the owner on 2026-11-28 on its pull request #3463, with its eight questions answered as
+  recommended: no new `PHYSICS_VERSION` now and a pull-off side that follows the wind. It
+  supersedes nothing; ADR 0101 gained a dated `## Amendments` pointer for its D-7. It took
+  0103 because **0102 was claimed** by the pull request
+  [#3459](https://github.com/openzigs/onyourleft/pull/3459), which added ADR 0102 below for
+  #3436; the 0101 entry below said 0102 was free, and that was stale. 0098 is still claimed by the
+  open pull request #2966. The next free number is **0104**.
+  ⚠️ **0102 is [ADR 0102](../adr/0102-optional-model-touches-in-the-ai-group-ride.md)**, taken by
+  [#3436](https://github.com/openzigs/onyourleft/issues/3436) on 2026-11-28 for the AI group ride's
+  optional model touches (Phase 6 of the epic #3296): one screened, model-written line between
+  rotations and six counts sent in the write-up job's input. **Accepted** by the owner on
+  2026-11-28 on its pull request #3459, with its nine questions answered as recommended. It
+  supersedes ADR 0101 D-1.2 in part; ADR 0101's `## Amendments` pointer waits for #3438, which
+  builds the line (its D-8). No open
+  pull request or issue claimed 0102; 0098 is still claimed by the open pull request #2966. The
+  next free number was then **0103**, which ADR 0103 above took.
   ⚠️ **0101 is [ADR 0101](../adr/0101-the-ai-group-ride.md)**, taken by
   [#3297](https://github.com/openzigs/onyourleft/issues/3297) on 2026-11-26 for the AI group ride
   (epic [#3296](https://github.com/openzigs/onyourleft/issues/3296)): a solo ride in a paceline of
@@ -23,15 +54,15 @@ It has the same authority as the root file. Where the text below says "this file
   gained a pointer. It took 0101 because **0100 is claimed** by the open pull request
   [#3261](https://github.com/openzigs/onyourleft/pull/3261), which adds an ADR numbered 0100 for
   #3245's street names on a saved-route ride; the 0099 paragraph below said 0100 was free, and
-  that was stale. 0098 is still claimed by the open pull request #2966. The next free number is
-  **0102**.
+  that was stale. 0098 is still claimed by the open pull request #2966. The next free number was
+  then **0102**, which ADR 0102 above took.
   ⚠️ **0057 is [ADR 0057](../adr/0057-store-fees-the-publisher-pays-are-outside-adr-0036-d-7.md)**,
   taken by [#1748](https://github.com/openzigs/onyourleft/issues/1748) on 2026-11-26. It says that
   store fees the publisher pays are outside ADR 0036 D-7. It was **Proposed**, and the owner
   **accepted** it as written the same day on #3330, its D-3 list and the `CLAUDE.md` §1 qualifier. It took the number reserved for
   it on #15 on 2026-10-27, which every entry below kept as claimed. **0058 stays claimed** by
   [#1752](https://github.com/openzigs/onyourleft/issues/1752). ADR 0036 gained one dated
-  `## Amendments` pointer. The next free number is still the one the 0101 entry above states.
+  `## Amendments` pointer. The next free number is still the one the 0102 entry above states.
   ⚠️ **0058 is [ADR 0058](../adr/0058-on-ios-the-camera-screens-detect-screen-capture-and-blank-the-picture.md)**,
   taken by [#1752](https://github.com/openzigs/onyourleft/issues/1752) on 2026-11-26 for the iOS
   counterpart of ADR 0044 D-12: the camera screens detect screen capture and blank the picture. It
@@ -39,7 +70,7 @@ It has the same authority as the root file. Where the text below says "this file
   every recommendation (the app-switcher cover included). It took the number
   reserved for it on #15 on 2026-10-27, which every entry below kept as claimed. 0057 is ADR 0057
   ([#1748](https://github.com/openzigs/onyourleft/issues/1748), the entry above). ADR 0044 gained one
-  dated `## Amendments` pointer. The next free number is still the one the 0101 entry above states.
+  dated `## Amendments` pointer. The next free number is still the one the 0102 entry above states.
   ⚠️ **0099 is [ADR 0099](../adr/0099-model-sources-for-modern-buildings-trees-and-track-and-what-a-new-model-owes.md)**,
   taken by [#3250](https://github.com/openzigs/onyourleft/issues/3250) on 2026-11-26 for the model
   sources #3251 to #3253 may use, the two licences, the credit and the budget a new model holds.
@@ -57,7 +88,7 @@ It has the same authority as the root file. Where the text below says "this file
   only; ADR 0054 and ADR 0096 each gained one dated `## Amendments` pointer, and a second, for
   #3344, recording that it was accepted. ADR 0100 gained its own `## Amendments` for #3344. 0098 is claimed by the
   open pull request #2966, and 0099 is ADR 0099 (#3250). 0101 is ADR 0101, above, so the next
-  free number is **0102**.
+  free number was then **0102**.
   ⚠️ **0097 is [ADR 0097](../adr/0097-in-browser-valhalla-is-a-routing-tier-when-there-is-no-instance.md)**,
   taken by [#2734](https://github.com/openzigs/onyourleft/issues/2734) on 2026-11-24 for in-browser
   Valhalla as a routing tier when no instance routes a leg, **Accepted** the same day on the owner's

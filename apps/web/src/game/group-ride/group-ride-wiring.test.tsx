@@ -33,6 +33,7 @@ import { BOT_TACTIC_WHEEL_GAP_METRES, watts } from '@onyourleft/domain';
 import type { GroupRideFact } from '@onyourleft/store';
 
 import { chooseOption, mount, queryAll, settle, typeInto, type Mounted } from '../../testing/mount';
+import { endRideAnswer } from '../end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
 import type { PadSnapshot } from '../gamepad-port';
@@ -50,7 +51,14 @@ import type { SoloDraftState } from '../solo-draft';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 import { REALISTIC_WORLD_STORAGE_KEY } from '../world-preference';
 
-import { GROUP_RIDE_STORAGE_KEY, GROUP_RIDE_UNAVAILABLE_TEXT } from './choice';
+import { GROUP_RIDE_WALKTHROUGH_TEXT } from '../hud/group-ride-hud';
+
+import {
+  GROUP_RIDE_STORAGE_KEY,
+  GROUP_RIDE_UNAVAILABLE_TEXT,
+  GROUP_WALKTHROUGH_FALLBACK_SPEED,
+  GROUP_WALKTHROUGH_OFFER_TEXT,
+} from './choice';
 import type { GroupRideSession } from './ride-group';
 
 /** What the wrapped seams saw, for one case. Reset before each. */
@@ -63,7 +71,34 @@ const seen = vi.hoisted(() => ({
   session: undefined as GroupRideSession | undefined,
   /** Every frame the renderer was handed, in order (#3371): its camera and its riders. */
   drawn: [] as Pick<SceneFrame, 'camera' | 'markers'>[],
+  /** #3425: end the first-ride walkthrough at its next step, as a whole rotation ridden would. */
+  completeWalkthrough: false,
+  /** Every cue sentence offered the announcer, in order (#3422): where #3306 requests its sound. */
+  offered: [] as string[],
 }));
+
+vi.mock('./walkthrough', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./walkthrough')>();
+  return {
+    ...actual,
+    stepWalkthrough: (...args: Parameters<typeof actual.stepWalkthrough>) =>
+      seen.completeWalkthrough
+        ? { step: 'done' as const, ended: 'completed' as const }
+        : actual.stepWalkthrough(...args),
+  };
+});
+
+vi.mock('../hud/group-ride-hud', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../hud/group-ride-hud')>();
+  return {
+    ...actual,
+    groupRideCueEvent: (...args: Parameters<typeof actual.groupRideCueEvent>) => {
+      const offer = actual.groupRideCueEvent(...args);
+      if (offer.event !== undefined) seen.offered.push(offer.event.text);
+      return offer;
+    },
+  };
+});
 
 vi.mock('./ride-group', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./ride-group')>();
@@ -193,6 +228,7 @@ beforeEach(() => {
   seen.frames.length = 0;
   seen.session = undefined;
   seen.drawn.length = 0;
+  seen.completeWalkthrough = false;
   pending = [];
   nowMs = 1_000_000;
   facts = [];
@@ -252,6 +288,8 @@ const labelled = <T extends HTMLElement>(text: string): T | undefined => {
 
 const speedBox = (): HTMLInputElement | undefined => labelled('Group average speed');
 const sizeSelect = (): HTMLSelectElement | undefined => labelled('Riders in the group');
+const coachingSelect = (): HTMLSelectElement | undefined => labelled('Coaching');
+const fadeSwitch = (): HTMLInputElement | undefined => toggle('Fade the coaching');
 
 const rideButton = (): HTMLButtonElement | undefined =>
   queryAll<HTMLButtonElement>(root(), 'button').find((button) =>
@@ -269,11 +307,17 @@ interface Setup {
   readonly group?: boolean;
   readonly speed?: string;
   readonly size?: string;
+  /** The coaching level to choose (#3422); as the device kept it unless said. */
+  readonly coaching?: 'learn' | 'remind' | 'quiet';
+  /** Turn *Fade the coaching* to this (#3422); as the device kept it unless said. */
+  readonly fade?: boolean;
   readonly port?: GameTrainerPort | undefined;
   /** The rider's readings on each frame; live at {@link RIDER_WATTS} unless said. */
   readonly read?: () => GameSensors;
   /** The route on the picker; {@link ROUTE} unless said. */
   readonly route?: RidableRoute;
+  /** The rider's own solo pace, metres a second, as the suggest port reports it (#3423). */
+  readonly soloPace?: number;
   /** Props the shell or a test hands the screen, beside the picker. */
   readonly shell?: Pick<Parameters<typeof GameView>[0], 'roomId' | 'delivery' | 'lapRace'>;
 }
@@ -283,6 +327,9 @@ async function open(setup: Setup = {}): Promise<void> {
     listRoutes: () => Promise.resolve([setup.route ?? ROUTE]),
     loadGhost: () => Promise.resolve(undefined),
     readSensors: setup.read ?? (() => sensors()),
+    ...(setup.soloPace === undefined
+      ? {}
+      : { groupRideSuggest: { soloPace: () => Promise.resolve(setup.soloPace) } }),
   };
   mounted = await mount(
     <GameView
@@ -301,6 +348,13 @@ async function open(setup: Setup = {}): Promise<void> {
   }
   if (setup.size !== undefined) {
     await chooseOption(sizeSelect() as HTMLSelectElement, setup.size);
+    await settle();
+  }
+  if (setup.fade !== undefined && fadeSwitch()?.checked !== setup.fade) {
+    await clickThrough(fadeSwitch());
+  }
+  if (setup.coaching !== undefined) {
+    await chooseOption(coachingSelect() as HTMLSelectElement, setup.coaching);
     await settle();
   }
 }
@@ -458,6 +512,35 @@ describe('the setup is remembered on the device — #3303', () => {
     await open();
     expect(groupSwitch()?.checked).toBe(false);
     expect(speedBox()).toBeUndefined();
+  });
+
+  it('reads back the coaching level after a reload, and rides it: the ride keeps the level chosen (#3422)', async () => {
+    await open({ group: true, coaching: 'quiet' });
+    // Fading is learn's alone: offered for learn only.
+    expect(fadeSwitch()).toBeUndefined();
+    mounted?.unmount();
+    mounted = undefined;
+    await open({ port: ridePort() });
+    expect(coachingSelect()?.value).toBe('quiet');
+    await clickThrough(rideButton());
+    await frames(8);
+    expect(facts.at(-1)?.level).toBe('quiet');
+    expect(facts.at(-1)).not.toHaveProperty('fadedAt');
+  });
+
+  it('starts on learn with fading on, and remembers fading turned off (#3422)', async () => {
+    await open({ group: true });
+    expect(coachingSelect()?.value).toBe('learn');
+    expect(fadeSwitch()?.checked).toBe(true);
+    await clickThrough(fadeSwitch());
+    mounted?.unmount();
+    mounted = undefined;
+    await open({ port: ridePort() });
+    expect(coachingSelect()?.value).toBe('learn');
+    expect(fadeSwitch()?.checked).toBe(false);
+    await clickThrough(rideButton());
+    await frames(8);
+    expect(facts.at(-1)?.level).toBe('learn');
   });
 
   it('touches nothing on the device until the rider changes the setup', async () => {
@@ -775,7 +858,7 @@ describe('the group on the HUD: the role strip and the cue line — #3305', () =
   const region = (): string =>
     (queryAll(root(), '[data-oyl-announcer="hud"]')[0]?.textContent ?? '').trim();
 
-  const REGROUP = 'The group is easing until you are back.';
+  const REGROUP = 'The group is waiting for you.';
   const announcementsOn = (): void => {
     localStorage.setItem(
       ANNOUNCEMENTS_STORAGE_KEY,
@@ -829,6 +912,58 @@ describe('the group on the HUD: the role strip and the cue line — #3305', () =
     }
     expect(emptied).toBe(true);
     expect([...heard].every((sentence) => !/\d/.test(sentence))).toBe(true);
+  });
+
+  it('in Quiet: no cue line; the strip names the role, carries the cue on the frame it is said, and the announcer says it (#3422)', async () => {
+    announcementsOn();
+    let paused = false;
+    await ride(
+      { group: true, coaching: 'quiet', port: ridePort({ autoPaused: () => paused }) },
+      20,
+    );
+    // The strip's place field is labelled with the rider's role: the last wheel, at the press.
+    expect(field('In line')).toBeUndefined();
+    expect(field('Last wheel')).toMatch(/^6 of 6/);
+    seen.offered = [];
+    paused = true;
+    let carried: number | undefined;
+    let offered: number | undefined;
+    for (let frame = 0; frame < 8; frame += 1) {
+      await frames(1);
+      // Never a cue line in Quiet.
+      expect(cueLine()).toBeUndefined();
+      if (carried === undefined && field('Regrouping') !== undefined) carried = frame;
+      if (offered === undefined && seen.offered.includes(REGROUP)) offered = frame;
+    }
+    // The strip carries the cue from the frame it is offered the announcer,
+    // where #3306 requests its sound: never a frame after, nor before.
+    expect(offered).toBeDefined();
+    expect(carried).toBe(offered);
+    // And the announcer said it.
+    expect(region()).toBe(REGROUP);
+  });
+
+  it('a second Quiet ride in the same screen starts with no cue on its strip, not the last ride’s (#3422)', async () => {
+    let paused = false;
+    await ride(
+      { group: true, coaching: 'quiet', port: ridePort({ autoPaused: () => paused }) },
+      20,
+    );
+    paused = true;
+    await frames(8);
+    expect(field('Regrouping')).toBeDefined();
+    paused = false;
+    await clickThrough(
+      queryAll<HTMLButtonElement>(root(), 'button').find((button) =>
+        (button.textContent ?? '').startsWith('End ride'),
+      ),
+    );
+    await clickThrough(endRideAnswer(document, 'End ride'));
+    await settle();
+    await clickThrough(rideButton());
+    await frames(4);
+    expect(field('Regrouping')).toBeUndefined();
+    expect(field('Last wheel')).toMatch(/^6 of 6/);
   });
 
   it('shows the cue with announcements off, and says nothing', async () => {
@@ -1099,5 +1234,107 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     expect(hudButton('End ride')).toBeDefined();
     expect(hudButton(PULL_OFF_BUTTON_LABEL)).toBeUndefined();
     expect(hudButton(SIT_IN_BUTTON_LABEL)).toBeUndefined();
+  });
+});
+
+describe('the first-ride walkthrough, offered on Your ride and kept as seen — #3425', () => {
+  const button = (text: string): HTMLButtonElement | undefined =>
+    queryAll<HTMLButtonElement>(root(), 'button').find((each) => each.textContent === text);
+  const showMe = (): HTMLButtonElement | undefined => button(GROUP_WALKTHROUGH_OFFER_TEXT.show);
+  const skip = (): HTMLButtonElement | undefined => button(GROUP_WALKTHROUGH_OFFER_TEXT.skip);
+  /** What the device kept of the setup, as it was written. */
+  const kept = (): { readonly walkthroughSeen?: unknown; readonly on?: unknown } =>
+    JSON.parse(localStorage.getItem(GROUP_RIDE_STORAGE_KEY) ?? '{}') as {
+      walkthroughSeen?: unknown;
+    };
+  /** Leave the screen and open it again, as a reload does: the device's setup read afresh. */
+  async function reload(): Promise<void> {
+    mounted?.unmount();
+    mounted = undefined;
+    await open({ port: ridePort() });
+  }
+
+  it('is offered with Skip the first time the group is switched on, and not before', async () => {
+    await open({ port: ridePort() });
+    expect(showMe()).toBeUndefined();
+    await clickThrough(groupSwitch());
+    expect(showMe()).toBeDefined();
+    expect(skip()).toBeDefined();
+    expect(root().textContent).toContain(GROUP_WALKTHROUGH_OFFER_TEXT.prompt);
+  });
+
+  it('Skip keeps it seen: a reload offers it only from the setup’s own entry', async () => {
+    await open({ group: true, port: ridePort() });
+    await clickThrough(skip());
+    expect(skip()).toBeUndefined();
+    expect(showMe()).toBeDefined();
+    expect(kept().walkthroughSeen).toBe(true);
+    // A speed changed after keeps the answer: the setup is written whole.
+    await typeInto(speedBox() as HTMLInputElement, '28');
+    await settle();
+    expect(kept().walkthroughSeen).toBe(true);
+    await reload();
+    expect(groupSwitch()?.checked).toBe(true);
+    expect(skip()).toBeUndefined();
+    expect(root().textContent).not.toContain(GROUP_WALKTHROUGH_OFFER_TEXT.prompt);
+    expect(showMe()).toBeDefined();
+  });
+
+  it('is never forced: Ride rides the group chosen, with no walkthrough, and leaves it offered', async () => {
+    await ride({ group: true, port: ridePort() }, 8);
+    // #3422: the chooser names the coaching, so the choice carries it.
+    expect(seen.session?.choice).toStrictEqual({
+      targetSpeed: 30 / 3.6,
+      bots: 5,
+      level: 'learn',
+      fade: true,
+    });
+    expect(seen.session?.walkthrough).toBeUndefined();
+    expect(facts.at(-1)).not.toHaveProperty('walkthrough');
+    expect(kept().walkthroughSeen).toBe(false);
+  });
+
+  it('Show me rides it: three bots at its speed, its first step on the cue line, kept as one with the ride', async () => {
+    await open({ group: true, port: ridePort() });
+    await clickThrough(showMe());
+    await frames(8);
+    expect(seen.session?.choice).toStrictEqual({
+      targetSpeed: GROUP_WALKTHROUGH_FALLBACK_SPEED,
+      bots: 3,
+      walkthrough: true,
+    });
+    expect(seen.session?.botIds).toHaveLength(3);
+    expect(root().textContent).toContain(GROUP_RIDE_WALKTHROUGH_TEXT['hold-wheel']);
+    expect(facts.at(-1)?.walkthrough).toBe(true);
+    // Started is not seen: only Skip and the end are.
+    expect(kept().walkthroughSeen).toBe(false);
+  });
+
+  it('rides at 85 % of the speed suggested from the rider’s own pace (#3423), not the fallback', async () => {
+    // 0.9 × 30 km/h = 27 km/h suggested, so the walkthrough rides 0.85 × 27 km/h.
+    await open({ group: true, port: ridePort(), soloPace: 30 / 3.6 });
+    await clickThrough(showMe());
+    await frames(2);
+    expect(seen.session?.choice).toStrictEqual({
+      targetSpeed: 0.85 * (27 / 3.6),
+      bots: 3,
+      walkthrough: true,
+    });
+  });
+
+  it('ridden to its end keeps it seen: a reload offers it only from the setup’s own entry', async () => {
+    await open({ group: true, port: ridePort() });
+    await clickThrough(showMe());
+    await frames(2);
+    expect(kept().walkthroughSeen).toBe(false);
+    seen.completeWalkthrough = true;
+    await frames(4);
+    expect(seen.session?.walkthrough?.ended).toBe('completed');
+    expect(root().textContent).toContain(GROUP_RIDE_WALKTHROUGH_TEXT.done);
+    expect(kept().walkthroughSeen).toBe(true);
+    seen.completeWalkthrough = false;
+    await reload();
+    expect(skip()).toBeUndefined();
+    expect(showMe()).toBeDefined();
   });
 });

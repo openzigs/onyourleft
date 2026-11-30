@@ -623,8 +623,8 @@ mapped blobs, 114 s for the decorations' three, and 143 s and 126 s for #1623's 
 | Script | Job | Spec | Describes | Loads | On 40188796060 |
 |---|---|---|---|--:|--:|
 | `test:browser:nightly:shard-1` | `heavy` | every nightly spec but the page's | (#1675) | — | — |
-| `test:browser:nightly:shard-2` | `browser-2` | `realistic.browser.spec.ts` | #616, #1623 | 6 | 337 s |
-| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts` | #1283, #1294, #1523, #1626 | 7 | 259 s |
+| `test:browser:nightly:shard-2` | `browser-2` | `realistic.browser.spec.ts` | #616, #1623, since #3283 its moving cars | 7 | 337 s |
+| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts`, since #3286 `realistic-field-life.browser.spec.ts` | #1283, #1294, #1523, #1626, #3286 | 7 | 259 s |
 | `test:browser:nightly:shard-4` | `browser-4` | `realistic-town.browser.spec.ts` | #1559, #1624 (#1625, #1626), #1689 | 7 | — |
 | `test:browser:nightly:shard-5` | `browser-5` | `realistic-mapped.browser.spec.ts`, since #1815 `realistic-delivery.browser.spec.ts` | #1657, #1636, #1815, #1971 | 7 | — |
 
@@ -660,6 +660,20 @@ and #1971's race 2.** #1638's `cityfar` candidate has no nightly load for that r
 anywhere: a per-case timeout is ruled out (#1688), so its city-centre run is read on #1636's two
 loads in shard 5, and the wiring in `realistic/config.test.ts`. The next lever's describe in shard 5
 needs `browser-6`, by the procedure above.
+
+⚠️ **#3286's field life is in shard 3, in `realistic-field-life.browser.spec.ts`** (a maintainer
+decision of 2026-11-29, landing #3384). #3283's moving cars and #3286's field life each added one
+load to `realistic.browser.spec.ts`, each passed alone, and together shard 2 held 8 loads (576 s
+against the 504 s cap). Counted lexically on 2026-11-29: shards 2, 3, 4 and 5 held 7, 6, 7 and 7
+without the field life, so shard 3 was the only one with a load to spare, and it was also the
+fastest `browser-*` job in every recent reading: on run
+[46296740807](https://github.com/openzigs/onyourleft/actions/runs/46296740807) (#3384's head
+864128730, before this merge) `browser-2` took 551 s and `browser-3` 204 s, and on run
+[46282541945](https://github.com/openzigs/onyourleft/actions/runs/46282541945) (#3412's head
+fc93198c) 563 s and 318 s, each the job's started-to-completed seconds from the Actions API. The
+field life's describe moved, unchanged, into a file of its own run in shard 3, as the wreath's
+was; no cap, stop or per-case timeout moved. Shard 3 is now at 7 too, so every realistic shard is
+full and the next lever's describe needs `browser-6`, by the procedure above.
 
 #### Coverage in a job of its own — #1701
 
@@ -2703,6 +2717,12 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   signs nothing, holds no secret and uploads nothing.
 - **Xcode is selected** by `DEVELOPER_DIR`, not taken from the image's default, and
   `ios-ci.mjs xcode` fails by name when the image no longer carries it.
+- **An asset-compiler warning fails** (#1759). `actool` reports a missing required icon size only as
+  a warning and exits 0, and `xcodebuild` builds on through it, so `ios-ci.mjs catalog` compiles
+  `Assets.xcassets` itself and fails on any warning or error; then compiles a copy with the iPad
+  Pro's 83.5 pt icon taken out and fails unless `actool` names it, so the step cannot go quietly
+  blind. `built-app` reads every icon size and the launch background in each appearance back from
+  the built `Assets.car` through `assetutil`.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).

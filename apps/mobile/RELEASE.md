@@ -2,6 +2,9 @@
 
 [#95](https://github.com/openzigs/onyourleft/issues/95). Read [§1](#1-what-has-and-has-not-been-done) before trusting anything else here.
 
+§1 to §11 are Android. **§12 is iOS** (export compliance, #1777) and stands on its own: nothing in
+§1 to §11 applies to it, and it changes nothing in them.
+
 ## 1. What has and has **not** been done
 
 ⚠️ **This table used to open "nothing in this document has been executed", and a
@@ -715,3 +718,97 @@ to its wording is held for the owner's approval.
 Not in scope here: uploading to Play from CI (a Play service-account
 credential, a separate decision), iOS, and a public release.
 
+## 12. iOS: export compliance in App Store Connect ([#1777](https://github.com/openzigs/onyourleft/issues/1777))
+
+**Answered 2026-11-29**, drafted for the organisation, which answers the questionnaire (D-1, owner
+ruling on [#15](https://github.com/openzigs/onyourleft/issues/15), 2026-10-27). ⚠️ **Nobody has
+entered these answers in App Store Connect yet.** The owner confirms them when the first build is
+uploaded (#1779), and counsel ([#1750](https://github.com/openzigs/onyourleft/issues/1750), D-5)
+reads them if the owner wants it confirmed. A different answer from either is a change to the
+record below, and CI then fails until `Info.plist` follows it.
+
+### What the app encrypts, and what executes it
+
+Read from the tree on 2026-11-29. **Every algorithm is executed by the operating system**: by
+WebKit, which runs the web view, or by an Apple framework. The app ships no cryptography of its own
+and no third-party cryptography library: no `@noble/*`, `hpke-js`, `tweetnacl`, `libsodium`,
+`node-forge`, `crypto-js`, `jose` or `@peculiar/*` in any `package.json` under `apps/` or
+`packages/`.
+
+| Use | Algorithm and standard | Executed by |
+| --- | --- | --- |
+| HTTPS to the rider's instance and to the tile host | TLS (RFC 8446) | WebKit's networking, in the web view |
+| End-to-end messages to the instance (ADR 0047) | HPKE (RFC 9180): DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM | `crypto.subtle` in the web view: X25519 `deriveBits`, HMAC-SHA-256 `sign`, AES-GCM `encrypt` and `decrypt` (`packages/store/src/hpke-web-crypto.ts`) |
+| The device identity's signatures (ADR 0019, ADR 0047) | Ed25519 (RFC 8032) | `crypto.subtle` in the web view (`packages/store/src/web-crypto.ts`) |
+| Content hashes | SHA-256 (FIPS 180-4) | `crypto.subtle` `digest`; Capacitor's own `CommonCrypto` call (`AppUUID.swift`) |
+| The side-camera link (ADR 0033) | WebRTC's DTLS-SRTP | WebKit's WebRTC |
+| Bluetooth to the trainer and sensors | the link layer's pairing, when a device asks for it | CoreBluetooth |
+
+One thing is the app's own code: `packages/domain/src/hpke/` arranges the `crypto.subtle` calls in
+the order RFC 9180's key schedule gives, and builds HKDF's two steps from HMAC as RFC 5869 §2.2 and
+§2.3 define them. It computes no cipher, no curve and no hash itself; each of those is one call
+into WebKit. Answer 2 below rests on that reading, and the alternative is written out with it.
+
+### The questions, the answers, and why
+
+The question wording is as Apple's help pages and developers' reports give it; nobody has seen the
+form for this app yet, so the owner checks each against the screen.
+
+1. **Does your app use encryption?** **Yes.** HTTPS and WebCrypto are encryption, and Apple's
+   [overview of export compliance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
+   lists "crypto functionality within Apple's operating system" among the uses that need a
+   determination. Answering No would be false.
+2. **What type of encryption algorithms does your app implement?** **None of the algorithms
+   mentioned above**: neither proprietary algorithms nor standard ones used "instead of, or in
+   addition to" the operating system's. The table above is the reason: every algorithm is the
+   operating system's. Apple's
+   [documentation table](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)
+   gives "your app uses encryption limited to that within the Apple operating system" as **no
+   documentation required in App Store Connect**.
+   - *The alternative reading*: that arranging the WebCrypto calls into HPKE is "implementing" a
+     standard algorithm not provided by the operating system. Then the answer is **Standard
+     encryption algorithms instead of, or in addition to, using or accessing the encryption within
+     Apple's operating system**, the form asks about France, and Apple's table asks for the French
+     encryption declaration if the app is distributed there. If that reading is taken, the record
+     below becomes whatever the form then says, and `Info.plist` follows it. What the form says
+     on that path for a store with France excluded was not confirmed.
+3. **Proprietary or non-standard cryptography?** **No.** Every algorithm in the table is published
+   by the IETF or NIST. Without it, no CCATS is needed, the case Apple's table gives for
+   "proprietary encryption algorithms not accepted by international standard bodies".
+4. **The US year-end self-classification report.** Apple's
+   [developer documentation](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)
+   still says an app with exempt encryption "might alternatively be required" to file one. The iOS
+   research's position (§2.9, for the owner or counsel to confirm) is that the BIS rule of
+   2021-03-29 removed that report for mass-market items of this kind. **Not confirmed here**: it is
+   a question for #1750 if the owner wants it answered.
+
+The value that follows from answers 1 to 3 is NO: Apple says to set the key to `NO` when the app
+"only uses forms of encryption that are exempt from export compliance documentation requirements".
+With it in `Info.plist`, App Store Connect stops asking the questions on every upload.
+
+Recorded value: `ITSAppUsesNonExemptEncryption` = `NO`
+
+`node apps/mobile/tools/ios-ci.mjs built-app` reads that line and the **built** app's
+`Info.plist` (through `plutil`) in the `ios` shard of `rules.yml`, and fails if they disagree, if
+the key is missing, or if this document holds no record or more than one. Change the record and
+`ios/App/App/Info.plist` in the same pull request.
+
+### France — open
+
+**Open, owned by the owner** for the organisation, with counsel (#1750) if the owner wants it.
+France controls the import and supply of encryption products itself, through ANSSI, and Apple says
+so; "secure communications" is one of the categories it names. **Not researched**: whether an app
+whose only encryption is the operating system's owes ANSSI a declaration of its own, apart from
+anything App Store Connect asks for. On answer 2 Apple asks for no French document. Until the owner
+rules, the choice at #1780 is to leave France out of the App Store's availability or to take the
+ruling first. TestFlight testing (#1779) is not an App Store release in France and does not wait
+on it.
+
+### When to answer again
+
+Any of these changes answer 2, and so the record:
+
+- a cryptography library in any `package.json` the app's build reaches, or a WebAssembly one;
+- a fallback that computes X25519, Ed25519 or AES in JavaScript for a WebKit that lacks them;
+- native code of ours, or a new plugin, that calls a cipher of its own rather than Apple's;
+- any algorithm no standards body publishes.

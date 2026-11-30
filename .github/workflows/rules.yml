@@ -1182,12 +1182,15 @@ jobs:
   # the Xcode every macOS runner image carries.
   #
   # What it proves, each from the BUILT product rather than from a source file:
-  # the selected Xcode is at least Apple's upload floor; the `.app`'s own
-  # Info.plist holds the bundle ID, both device families, the deployment target,
-  # the Bluetooth and camera strings and exactly the background modes the
-  # shipped features use; and the app installed in a booted iPad simulator is
-  # still running thirty seconds after launch. apps/mobile/tools/ios-ci.mjs is
-  # all three, and its suite (ios-ci.test.mjs) runs in `tests-2`.
+  # the selected Xcode is at least Apple's upload floor; the asset catalog
+  # compiles with no warning (#1759); the `.app`'s own Info.plist holds the
+  # bundle ID, both device families, the deployment target, the Bluetooth and
+  # camera strings, exactly the background modes the shipped features use, and
+  # the icon and launch screen, and its Assets.car every icon size and the
+  # launch background in each appearance (#1759); and the app installed in a
+  # booted iPad simulator is still running thirty seconds after launch.
+  # apps/mobile/tools/ios-ci.mjs is all of them, and its suite
+  # (ios-ci.test.mjs) runs in `tests-2`.
   ios:
     name: iOS simulator build
     # ⚠️ The ONE job in this file that is not `ubuntu-latest`, and exactly
@@ -1232,6 +1235,16 @@ jobs:
       # the install: the tool imports nothing but Node's own modules.
       - name: Selected Xcode
         run: node apps/mobile/tools/ios-ci.mjs xcode
+
+      # #1759: the asset catalog through Apple's asset compiler, `actool`, as
+      # the build compiles it. A missing required icon size is only a WARNING
+      # to `actool`, which exits 0, and `xcodebuild` builds on through it, so
+      # here a warning or an error fails. The check then compiles a copy with
+      # the iPad Pro's 83.5 pt icon taken out and fails unless `actool` names
+      # it: the control that this step can see a missing size at all. Before
+      # the install, like the step above: it imports only Node's own modules.
+      - name: Asset catalog
+        run: node apps/mobile/tools/ios-ci.mjs catalog apps/mobile/ios/App/App/Assets.xcassets
 
       - name: Enable pnpm through corepack
         env:

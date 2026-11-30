@@ -41,9 +41,12 @@
  * line waits, and comes back. A pull-off and a sat-out turn both change the
  * rider's shelter, so, as above, it is compared with **the same power on the
  * same frames at the same draft factors, with no group and so no press**:
- * every write equal, in order, the release included. The second case of its
- * block shows the presses bit, so the equality is not two rides in which
- * nothing was pressed.
+ * every write equal, in order, the release included. A case of its block
+ * shows the presses bit, so the equality is not two rides in which nothing
+ * was pressed. The pressed ride and its twin are each ridden a part at a
+ * time, a case to a part, as the worst case below is (#3414: the pressed ride
+ * in one case ran to 5 s under coverage on CI; #1688: cheaper, never a longer
+ * timeout).
  *
  * ## The worst case (#3308, ADR 0101 D-6.1 to D-6.6)
  *
@@ -80,6 +83,16 @@
  * wire the same at the same frame, and the release after *End ride* the same
  * bytes. The release when a ride is left is the worst case's.
  *
+ * ## A drop ride (#3420)
+ *
+ * A fifth ride, chosen as a **drop ride** on the chooser's kind select: the
+ * rider holds the last wheel, eases off it until the group warns them and
+ * drops them, and then holds the wheel again, which rides them back up to the
+ * group's last wheel. Its twin is the same power on the same frames at the
+ * same draft factors with no group, and every write is equal, in order, the
+ * release included. The worst case selects every cue kind a no-drop ride can;
+ * a drop ride's two kinds are this ride's.
+ *
  * The static half, that no module of the mode imports the trainer, is
  * `group-ride-imports-cannot-reach-trainer.test.ts` beside this file, and
  * `check:wiring`'s WIRE005.
@@ -95,12 +108,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BOT_TACTIC_WHEEL_GAP_METRES,
+  CUE_DROP_KINDS,
   CUE_KINDS,
+  CUE_LEVEL_KINDS,
   seconds,
   thresholdShare,
   unixSeconds,
   watts,
   type CueKind,
+  type CueLevel,
 } from '@onyourleft/domain';
 import type { SimulationParameters } from '@onyourleft/sensors/protocol';
 import { createSimulator, ftmsTrainer } from '@onyourleft/sensors/simulator';
@@ -119,6 +135,7 @@ import type { GameRenderer } from '../port';
 import { northRoute } from '../route-fixtures-testing';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
 
+import { GROUP_RIDE_STORAGE_KEY, GROUP_WALKTHROUGH_OFFER_TEXT } from './choice';
 import type { GroupRideSession } from './ride-group';
 
 /** What the wrapped simulation kept and was told to replay, for one ride. */
@@ -136,6 +153,8 @@ const seen = vi.hoisted(() => ({
   cued: [] as CueKind[],
   /** Offer the group whatever holds the trainer: the ERG case forces it beside a workout (#3308). */
   forceOffered: false,
+  /** Each step the first-ride walkthrough was on, in order, as the ride's frames left it (#3425). */
+  walkthroughSteps: [] as string[],
 }));
 
 vi.mock('./choice', async (importOriginal) => {
@@ -348,8 +367,12 @@ interface Run {
   readonly distance: number;
 }
 
-/** Ride {@link FRAMES} frames from the real picker and leave; `replay` hands a groupless ride these factors. */
-async function rideWith(group: boolean, replay?: readonly number[]): Promise<Run> {
+/**
+ * Ride {@link FRAMES} frames from the real picker and leave; `replay` hands a
+ * groupless ride these factors. `'walkthrough'` switches the group on and
+ * presses the setup's *Show me how it works* in place of *Ride* (#3425).
+ */
+async function rideWith(group: boolean | 'walkthrough', replay?: readonly number[]): Promise<Run> {
   seen.given = [];
   seen.replay = replay;
   seen.replayed = 0;
@@ -363,7 +386,7 @@ async function rideWith(group: boolean, replay?: readonly number[]): Promise<Run
     />,
   );
   await settle();
-  if (group) {
+  if (group !== false) {
     await clickThrough(
       queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
@@ -372,10 +395,18 @@ async function rideWith(group: boolean, replay?: readonly number[]): Promise<Run
   }
   await clickThrough(
     queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
-      (button.textContent ?? '').startsWith('Ride '),
+      group === 'walkthrough'
+        ? button.textContent === GROUP_WALKTHROUGH_OFFER_TEXT.show
+        : (button.textContent ?? '').startsWith('Ride '),
     ),
   );
-  for (let frame = 0; frame < FRAMES; frame += 1) await oneFrame(frame);
+  seen.walkthroughSteps = [];
+  for (let frame = 0; frame < FRAMES; frame += 1) {
+    await oneFrame(frame);
+    const step = seen.session?.walkthrough?.step;
+    if (step !== undefined && step !== seen.walkthroughSteps.at(-1))
+      seen.walkthroughSteps.push(step);
+  }
   await settle();
   const distance = seen.odometer();
   const given = [...seen.given];
@@ -392,7 +423,9 @@ async function rideWith(group: boolean, replay?: readonly number[]): Promise<Run
  * made cheaper, never given a longer timeout).
  */
 const runs = new Map<string, Promise<Run>>();
-function ridden(name: 'grouped' | 'replayed' | 'alone'): Promise<Run> {
+function ridden(
+  name: 'grouped' | 'replayed' | 'alone' | 'walked' | 'walkedReplayed',
+): Promise<Run> {
   let run = runs.get(name);
   if (run === undefined) {
     run =
@@ -400,7 +433,11 @@ function ridden(name: 'grouped' | 'replayed' | 'alone'): Promise<Run> {
         ? rideWith(true)
         : name === 'alone'
           ? rideWith(false)
-          : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
+          : name === 'walked'
+            ? rideWith('walkthrough')
+            : name === 'walkedReplayed'
+              ? ridden('walked').then((walked) => rideWith(false, walked.given))
+              : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
     runs.set(name, run);
     run.catch(() => runs.delete(name));
   }
@@ -448,6 +485,149 @@ describe('a group ride reaches no trainer write in simulation mode — #3303, AD
   });
 });
 
+describe('the first-ride walkthrough reaches no trainer write — #3425, ADR 0101 D-6.6', () => {
+  it('rides the walkthrough from the setup: three bots, the rider sheltered, its steps followed', async () => {
+    const walked = await ridden('walked');
+    expect(seen.session?.choice.walkthrough).toBe(true);
+    expect(seen.session?.botIds).toHaveLength(3);
+    // The rider WAS drafted, and the walkthrough moved on with the line.
+    expect(walked.given.length).toBeGreaterThan(FRAMES / 2);
+    expect(Math.min(...walked.given)).toBeLessThan(0.7);
+    expect(seen.walkthroughSteps[0]).toBe('hold-wheel');
+    expect(seen.walkthroughSteps.length).toBeGreaterThan(1);
+    expect(grades(walked).length).toBeGreaterThan(15);
+  });
+
+  it('sends the same writes, write for write, as the same ride at the same draft factors without the group', async () => {
+    const walked = await ridden('walked');
+    const replayed = await ridden('walkedReplayed');
+    expect(replayed.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(walked.given.length);
+    expect(replayed.distance).toBe(walked.distance);
+    expect(replayed.written).toStrictEqual(walked.written);
+    expect(walked.written.at(-1)).toStrictEqual({ kind: 'release' });
+  });
+});
+
+/** A level's ride: what it wrote, and what it coached. */
+interface LevelRun extends Run {
+  /** The level the session was coached at as the ride was left. */
+  readonly level: CueLevel | undefined;
+  /** Every kind the selector chose, in order. */
+  readonly cued: readonly CueKind[];
+}
+
+/**
+ * The grouped ride of the first case at `level`, chosen on the real picker,
+ * on one line every time (the seed the press draws, pinned), so the three
+ * levels ride the same line at the same power on the same frames.
+ */
+async function rideLevel(level: CueLevel): Promise<LevelRun> {
+  const seeded = vi
+    .spyOn(globalThis.crypto, 'getRandomValues')
+    .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
+      (array as unknown as Uint32Array)[0] = 7;
+      return array;
+    });
+  seen.given = [];
+  seen.replay = undefined;
+  seen.replayed = 0;
+  seen.session = undefined;
+  seen.cued = [];
+  const written: Write[] = [];
+  try {
+    mounted = await mount(
+      <GameView
+        port={port}
+        renderer={() => Promise.resolve(renderer)}
+        trainer={writingTrainer(written)}
+        now={() => nowMs}
+      />,
+    );
+    await settle();
+    await clickThrough(
+      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+        (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
+      ),
+    );
+    const coaching = queryAll<HTMLLabelElement>(mounted.container, 'label').find((label) =>
+      (label.textContent ?? '').startsWith('Coaching'),
+    );
+    await chooseOption(
+      document.getElementById(coaching?.htmlFor ?? '') as HTMLSelectElement,
+      level,
+    );
+    await settle();
+    await clickThrough(
+      queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+        (button.textContent ?? '').startsWith('Ride '),
+      ),
+    );
+    for (let frame = 0; frame < FRAMES; frame += 1) await oneFrame(frame);
+    await settle();
+    // Through a function: the mock writes `seen.session` where the compiler cannot see it.
+    const line = (): GroupRideSession | undefined => seen.session;
+    const run = {
+      distance: seen.odometer(),
+      given: [...seen.given],
+      level: line()?.cues.level,
+      cued: [...seen.cued],
+    };
+    mounted.unmount();
+    mounted = undefined;
+    await settle();
+    return { ...run, written: [...written] };
+  } finally {
+    seeded.mockRestore();
+  }
+}
+
+/** Each level's ride, ridden once by the first case that asks for it (#1688). */
+const levelRuns = new Map<CueLevel | 'replayed', Promise<LevelRun | Run>>();
+function riddenAt(level: CueLevel): Promise<LevelRun> {
+  let run = levelRuns.get(level) as Promise<LevelRun> | undefined;
+  if (run === undefined) {
+    run = rideLevel(level);
+    levelRuns.set(level, run);
+    run.catch(() => levelRuns.delete(level));
+  }
+  return run;
+}
+
+describe('a coaching level reaches no trainer write — #3422, ADR 0101 D-6.1', () => {
+  it.each(['learn', 'remind', 'quiet'] as const)(
+    'rides the group at %s, chosen on the picker',
+    async (level) => {
+      const run = await riddenAt(level);
+      expect(run.level).toBe(level);
+      expect(run.given.length).toBeGreaterThan(FRAMES / 2);
+      for (const kind of run.cued) expect(CUE_LEVEL_KINDS[level], kind).toContain(kind);
+    },
+  );
+
+  it('sends the same writes, write for write, at every level, as the learn ride at the same draft factors without the group', async () => {
+    const learn = await riddenAt('learn');
+    const remind = await riddenAt('remind');
+    const quiet = await riddenAt('quiet');
+    // The level chose the cues and nothing else: the same line, the same shelter, the same road sent.
+    expect(remind.given).toStrictEqual(learn.given);
+    expect(quiet.given).toStrictEqual(learn.given);
+    expect(remind.written).toStrictEqual(learn.written);
+    expect(quiet.written).toStrictEqual(learn.written);
+    expect(learn.written.filter((write) => write.kind === 'simulation').length).toBeGreaterThan(15);
+    // And the learn ride's writes are a groupless ride's at those factors, the release included.
+    let replayed = levelRuns.get('replayed');
+    if (replayed === undefined) {
+      replayed = rideWith(false, learn.given);
+      levelRuns.set('replayed', replayed);
+    }
+    const alone = await replayed;
+    expect(alone.given).toStrictEqual([]);
+    expect(alone.written).toStrictEqual(learn.written);
+    expect(learn.written.at(-1)).toStrictEqual({ kind: 'release' });
+  });
+});
+
 /** What the pressed ride did, beside what it wrote. */
 interface PressedRun extends Run {
   /** The power the rider held on each frame, in order. */
@@ -462,6 +642,11 @@ interface PressedRun extends Run {
   readonly pullOffs: number;
   /** How many frames the rider spent on the front of a steady line before the first of those. */
   readonly framesOnFront: number;
+  /**
+   * How many kept factors this file handed a groupless ride: kept with the
+   * run, as the ride's last part is not the case that reads it (#3414).
+   */
+  readonly replayed: number;
 }
 
 /** The power that holds the wheel, from the line as the newest step left it. */
@@ -500,17 +685,40 @@ const TO_THE_FRONT_MOST = 600;
  * cheaper, never given a longer timeout).
  */
 const PRESSED_FRAME_MS = 500;
+/**
+ * How many frames one case rides of the pressed ride and of its twin (#3414:
+ * the pressed ride in one case ran to 5 s under coverage on CI; cheaper,
+ * never a longer timeout). One in the first, which mounts the game, chooses
+ * the group and starts the ride: under coverage that alone is about a third
+ * of the whole pressed ride's time, because the chooser solves the group's
+ * plan over the route at each choice.
+ */
+const PRESSED_FIRST_PART_FRAMES = 1;
+const PRESSED_PART_FRAMES = 60;
+/** How many cases ride each: enough parts for the longest ride the policy allows, and the last says it ended inside them. */
+const PRESSED_PARTS =
+  1 +
+  Math.ceil(
+    (TO_THE_FRONT_MOST + SIT_IN_FRAMES + EASED_FRAMES + BACK_FRAMES - PRESSED_FIRST_PART_FRAMES) /
+      PRESSED_PART_FRAMES,
+  );
 
 /**
  * The pressed ride, or, handed one, **the same power on the same frames at
  * the same draft factors with no group**: no line, no HUD control, no press.
+ *
+ * Ridden a part at a time: it yields how many writes the trainer has been
+ * sent after every {@link PRESSED_PART_FRAMES} frames, so each part of either
+ * ride is a case of its own (#3414). @see rideWorst
  */
-async function ridePressed(replayOf?: PressedRun): Promise<PressedRun> {
+async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, PressedRun> {
   seen.given = [];
   seen.replay = replayOf?.given;
   seen.replayed = 0;
   seen.session = undefined;
   powerNow = 150;
+  // A twin rides with no group, even in the case its ride ended in, whose hooks have not cleared the switch it kept on the device.
+  if (replayOf !== undefined) localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
   // One line every time: the seed `ride-group.ts` draws at the press.
   const seeded = vi
     .spyOn(globalThis.crypto, 'getRandomValues')
@@ -600,6 +808,8 @@ async function ridePressed(replayOf?: PressedRun): Promise<PressedRun> {
       pulledOffAt ??= frame;
     }
     role = now;
+    const ridden = frame + 1 - PRESSED_FIRST_PART_FRAMES;
+    if (ridden >= 0 && ridden % PRESSED_PART_FRAMES === 0) yield written.length;
   }
   await settle();
   const distance = seen.odometer();
@@ -618,24 +828,26 @@ async function ridePressed(replayOf?: PressedRun): Promise<PressedRun> {
     states,
     pullOffs,
     framesOnFront,
+    replayed: seen.replayed,
   };
 }
 
-/** The pressed ride and its groupless twin, each ridden once. @see ridden */
-const pressedRuns = new Map<string, Promise<PressedRun>>();
-function pressedRide(name: 'pressed' | 'twin'): Promise<PressedRun> {
-  let run = pressedRuns.get(name);
-  if (run === undefined) {
-    run = name === 'pressed' ? ridePressed() : pressedRide('pressed').then(ridePressed);
-    pressedRuns.set(name, run);
-    run.catch(() => pressedRuns.delete(name));
-  }
-  return run;
-}
-
 describe('a pull-off press and a sit-in choice reach no trainer write — #3307, ADR 0101 D-6.5', () => {
+  let pressedBefore = 0;
+  for (let part = 1; part <= PRESSED_PARTS; part += 1) {
+    it(`rides part ${String(part)} of ${String(PRESSED_PARTS)} of the pressed ride, the trainer sent the road all the while`, async () => {
+      const ridden = await ridePart('pressed');
+      if (typeof ridden === 'number') {
+        expect(ridden).toBeGreaterThan(pressedBefore);
+        pressedBefore = ridden;
+      }
+      // The ride ends inside its parts: a longer ride is a policy that lost its way.
+      if (part === PRESSED_PARTS) expect(typeof ridden).not.toBe('number');
+    });
+  }
+
   it('presses pull off and toggles sit-in through a ride: a pull ended by a press, turns sat out, a wait', async () => {
-    const pressed = await pressedRide('pressed');
+    const pressed = await wholeRide('pressed');
     const phases = (states: ReadonlySet<string>): Set<string> =>
       new Set([...states].map((state) => state.split('/')[0] as string));
     const roles = (states: ReadonlySet<string>): Set<string> =>
@@ -672,13 +884,25 @@ describe('a pull-off press and a sit-in choice reach no trainer write — #3307,
     expect(Math.min(...sent)).toBeLessThan(-2);
   });
 
+  let twinBefore = 0;
+  for (let part = 1; part <= PRESSED_PARTS; part += 1) {
+    it(`rides part ${String(part)} of ${String(PRESSED_PARTS)} of the same power on the same frames, at the same draft factors, with no group`, async () => {
+      const ridden = await ridePart('pressed-twin');
+      if (typeof ridden === 'number') {
+        expect(ridden).toBeGreaterThan(twinBefore);
+        twinBefore = ridden;
+      }
+      if (part === PRESSED_PARTS) expect(typeof ridden).not.toBe('number');
+    });
+  }
+
   it('sends the same writes, write for write, as the same power at the same draft factors with no group and no press', async () => {
-    const pressed = await pressedRide('pressed');
-    const twin = await pressedRide('twin');
+    const pressed = await wholeRide('pressed');
+    const twin = await wholeRide('pressed-twin');
     // The twin had no line to press on, was handed nothing by the game, and every kept factor by this file.
     expect(twin.states).toStrictEqual(new Set(['none/none']));
     expect(twin.given).toStrictEqual([]);
-    expect(seen.replayed).toBe(pressed.given.length);
+    expect(twin.replayed).toBe(pressed.given.length);
     expect(twin.powers).toStrictEqual(pressed.powers);
     expect(twin.distance).toBe(pressed.distance);
     expect(twin.written.length).toBe(pressed.written.length);
@@ -687,6 +911,349 @@ describe('a pull-off press and a sit-in choice reach no trainer write — #3307,
     });
     expect(pressed.written.at(-1)).toStrictEqual({ kind: 'release' });
     expect(pressed.written.filter((write) => write.kind === 'release')).toHaveLength(
+      twin.written.filter((write) => write.kind === 'release').length,
+    );
+  });
+});
+
+/** What the drop ride did, beside what it wrote (#3420). */
+interface DropRun extends Run {
+  /** The power the rider held on each frame, in order. */
+  readonly powers: readonly number[];
+  /** Every role the rider held, in the order they first held it. */
+  readonly roles: readonly string[];
+  /** Every phase the line was in. */
+  readonly phases: ReadonlySet<string>;
+  /** Every cue kind selected, in order. */
+  readonly cued: readonly CueKind[];
+}
+
+/** The drop ride's frame: half a second, as the pressed ride's (#1688: cheaper, never a longer timeout). */
+const DROP_FRAME_MS = 500;
+/** Frames on the wheel before the rider eases off it, and after they are back on it. */
+const DROP_ON_THE_WHEEL = 20;
+/** The power the rider eases to, watts: well under the group's, and still pedalling. */
+const DROP_EASED_WATTS = 60;
+/** The most frames the drop ride is given: a stage that never ends throws, naming it. */
+const DROP_FRAMES_MOST = 400;
+
+/**
+ * A drop ride (#3420), or, handed one, **the same power on the same frames at
+ * the same draft factors with no group**. Chosen on the real chooser's kind
+ * select. The rider holds the last wheel, eases off it until the group drops
+ * them, holds the wheel again, which rides them back up to the group's last
+ * wheel, and rides on it a while.
+ */
+async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
+  seen.given = [];
+  seen.replay = replayOf?.given;
+  seen.replayed = 0;
+  seen.session = undefined;
+  seen.cued = [];
+  powerNow = 150;
+  const seeded = vi
+    .spyOn(globalThis.crypto, 'getRandomValues')
+    .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
+      (array as unknown as Uint32Array)[0] = 7;
+      return array;
+    });
+  const written: Write[] = [];
+  mounted = await mount(
+    <GameView
+      port={port}
+      renderer={() => Promise.resolve(renderer)}
+      trainer={writingTrainer(written)}
+      now={() => nowMs}
+    />,
+  );
+  await settle();
+  if (replayOf === undefined) {
+    await clickThrough(
+      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+        (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
+      ),
+    );
+    const kind = queryAll<HTMLLabelElement>(mounted.container, 'label').find(
+      (label) => label.textContent === 'Kind of group ride',
+    );
+    await chooseOption(document.getElementById(kind?.htmlFor ?? '') as HTMLSelectElement, 'drop');
+    await settle();
+  }
+  await clickThrough(
+    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      (button.textContent ?? '').startsWith('Ride '),
+    ),
+  );
+  const powers: number[] = [];
+  const roles: string[] = [];
+  const phases = new Set<string>();
+  const line = (): GroupRideSession | undefined => seen.session;
+  let stage: 'on' | 'eased' | 'back' | 'after' = 'on';
+  let since = 0;
+  for (let frame = 0; ; frame += 1) {
+    if (replayOf === undefined) {
+      const role = line()?.role;
+      if (stage === 'on' && since >= DROP_ON_THE_WHEEL) [stage, since] = ['eased', 0];
+      if (stage === 'eased' && role === 'dropped') [stage, since] = ['back', 0];
+      if (stage === 'back' && role !== undefined && role !== 'dropped')
+        [stage, since] = ['after', 0];
+      if (stage === 'after' && since >= DROP_ON_THE_WHEEL) break;
+      if (frame >= DROP_FRAMES_MOST) {
+        throw new Error(`the drop ride stuck ${stage}: ${role ?? 'none'}`);
+      }
+      // Holding the wheel rides a dropped rider back up to the last one: theirs is the last bot.
+      powerNow = stage === 'eased' ? DROP_EASED_WATTS : holdingWatts();
+      since += 1;
+    } else {
+      if (frame >= replayOf.powers.length) break;
+      powerNow = replayOf.powers[frame] as number;
+    }
+    powers.push(powerNow);
+    await oneFrame(frame, DROP_FRAME_MS);
+    const now = line();
+    if (now !== undefined) {
+      if (roles.at(-1) !== now.role) roles.push(now.role);
+      phases.add(now.phase);
+    }
+  }
+  await settle();
+  const distance = seen.odometer();
+  const given = [...seen.given];
+  const cued = [...seen.cued];
+  mounted.unmount();
+  mounted = undefined;
+  await settle();
+  seeded.mockRestore();
+  return { written: [...written], given, distance, powers, roles, phases, cued };
+}
+
+/** The drop ride and its groupless twin, each ridden once. @see ridden */
+const dropRuns = new Map<string, Promise<DropRun>>();
+function dropRide(name: 'drop' | 'twin'): Promise<DropRun> {
+  let run = dropRuns.get(name);
+  if (run === undefined) {
+    run = name === 'drop' ? rideDrop() : dropRide('drop').then(rideDrop);
+    dropRuns.set(name, run);
+    run.catch(() => dropRuns.delete(name));
+  }
+  return run;
+}
+
+describe('a drop ride, the rider dropped and re-joining, reaches no trainer write — #3420', () => {
+  it('drops the rider after the warning, and has them back on the last wheel, with the line never waiting', async () => {
+    const drop = await dropRide('drop');
+    const dropped = drop.roles.indexOf('dropped');
+    expect(drop.roles.indexOf('off-the-back')).toBeGreaterThan(-1);
+    expect(dropped).toBeGreaterThan(drop.roles.indexOf('off-the-back'));
+    expect(drop.roles[dropped + 1]).toBe('last-wheel');
+    expect([...drop.phases]).not.toContain('waiting');
+    expect([...drop.phases]).not.toContain('regrouping');
+    // Said: the warning, dropped, and the re-join, in that order.
+    const from = drop.cued.indexOf('drop-warning');
+    expect(from).toBeGreaterThan(-1);
+    expect(drop.cued.slice(from, from + 3)).toStrictEqual([
+      'drop-warning',
+      'dropped',
+      'back-in-line',
+    ]);
+    // The rider was sheltered and then not: the draft took effect both ways.
+    expect(Math.min(...drop.given)).toBeLessThan(0.7);
+    expect(drop.given).toContain(1);
+  });
+
+  it('sends the same writes, write for write, as the same power at the same draft factors with no group', async () => {
+    const drop = await dropRide('drop');
+    const twin = await dropRide('twin');
+    expect(twin.roles).toStrictEqual([]);
+    expect(twin.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(drop.given.length);
+    expect(twin.powers).toStrictEqual(drop.powers);
+    expect(twin.distance).toBe(drop.distance);
+    expect(twin.written.length).toBe(drop.written.length);
+    drop.written.forEach((write, index) => {
+      expect(twin.written[index], `write ${String(index)}`).toStrictEqual(write);
+    });
+    expect(drop.written.at(-1)).toStrictEqual({ kind: 'release' });
+    expect(drop.written.filter((write) => write.kind === 'release')).toHaveLength(
+      twin.written.filter((write) => write.kind === 'release').length,
+    );
+  });
+});
+
+/** Where the soft drop's climb starts and ends (#3421): 400 m at 6 %, after a flat start. */
+const SOFT_CLIMB_FROM = 400;
+const SOFT_CLIMB_TO = SOFT_CLIMB_FROM + 400;
+/** The power the soft drop's rider eases to on the climb, watts: dropped, and still moving. */
+const SOFT_EASED_WATTS = 100;
+/** The most frames the soft drop is given: a stage that never ends throws, naming it. */
+const SOFT_FRAMES_MOST = 600;
+
+/** Where the line's front is, metres: its furthest bot, from the newest step. */
+function lineFrontAt(session: GroupRideSession | undefined): number {
+  return Math.max(...Object.values(session?.state.bots ?? {}).map((bot) => bot.distanceM));
+}
+
+/** The soft drop's road: flat, a climb, and flat over its top. */
+const SOFT_ROUTE: RidableRoute = {
+  id: 'route-soft-climb',
+  name: 'Flat with a climb',
+  profile: northRoute(
+    SOFT_CLIMB_TO + 1_000,
+    (along) => 0.06 * (Math.min(Math.max(along, SOFT_CLIMB_FROM), SOFT_CLIMB_TO) - SOFT_CLIMB_FROM),
+  ),
+  attempts: 0,
+};
+
+/** What the soft drop did, beside what it wrote (#3421). */
+interface SoftRun extends DropRun {
+  /** Every phase the line was in while the rider was on the climb. */
+  readonly climbingPhases: ReadonlySet<string>;
+}
+
+/**
+ * A soft drop on a climb (#3421), or, handed one, **the same power on the same
+ * frames at the same draft factors with no group**. The rider holds the wheel
+ * to the climb, eases on it until the group drops them and its front is over
+ * the top, then holds the wheel again: the line regroups for them, and they
+ * are back in it.
+ */
+async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
+  seen.given = [];
+  seen.replay = replayOf?.given;
+  seen.replayed = 0;
+  seen.session = undefined;
+  seen.cued = [];
+  powerNow = 150;
+  const seeded = vi
+    .spyOn(globalThis.crypto, 'getRandomValues')
+    .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
+      (array as unknown as Uint32Array)[0] = 7;
+      return array;
+    });
+  const written: Write[] = [];
+  mounted = await mount(
+    <GameView
+      port={{ ...port, listRoutes: () => Promise.resolve([SOFT_ROUTE]) }}
+      renderer={() => Promise.resolve(renderer)}
+      trainer={writingTrainer(written)}
+      now={() => nowMs}
+    />,
+  );
+  await settle();
+  if (replayOf === undefined) {
+    await clickThrough(
+      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+        (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
+      ),
+    );
+    const kind = queryAll<HTMLLabelElement>(mounted.container, 'label').find(
+      (label) => label.textContent === 'Kind of group ride',
+    );
+    await chooseOption(
+      document.getElementById(kind?.htmlFor ?? '') as HTMLSelectElement,
+      'soft-drop',
+    );
+    await settle();
+  }
+  await clickThrough(
+    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      (button.textContent ?? '').startsWith('Ride '),
+    ),
+  );
+  const powers: number[] = [];
+  const roles: string[] = [];
+  const phases = new Set<string>();
+  const climbingPhases = new Set<string>();
+  const line = (): GroupRideSession | undefined => seen.session;
+  let stage: 'to-the-climb' | 'eased' | 'back' | 'after' = 'to-the-climb';
+  let since = 0;
+  for (let frame = 0; ; frame += 1) {
+    if (replayOf === undefined) {
+      const role = line()?.role;
+      if (stage === 'to-the-climb' && seen.odometer() >= SOFT_CLIMB_FROM + 20) {
+        [stage, since] = ['eased', 0];
+      }
+      if (stage === 'eased' && role === 'dropped' && lineFrontAt(line()) > SOFT_CLIMB_TO + 20) {
+        [stage, since] = ['back', 0];
+      }
+      if (stage === 'back' && role !== undefined && role !== 'dropped' && role !== 'gapped') {
+        [stage, since] = ['after', 0];
+      }
+      if (stage === 'after' && since >= DROP_ON_THE_WHEEL) break;
+      if (frame >= SOFT_FRAMES_MOST) {
+        throw new Error(`the soft drop stuck ${stage}: ${role ?? 'none'}, ${roles.join(' ')}`);
+      }
+      powerNow = stage === 'eased' ? SOFT_EASED_WATTS : holdingWatts();
+      since += 1;
+    } else {
+      if (frame >= replayOf.powers.length) break;
+      powerNow = replayOf.powers[frame] as number;
+    }
+    powers.push(powerNow);
+    await oneFrame(frame, DROP_FRAME_MS);
+    const now = line();
+    if (now !== undefined) {
+      if (roles.at(-1) !== now.role) roles.push(now.role);
+      phases.add(now.phase);
+      const odometer = seen.odometer();
+      if (odometer >= SOFT_CLIMB_FROM && odometer < SOFT_CLIMB_TO) climbingPhases.add(now.phase);
+    }
+  }
+  await settle();
+  const distance = seen.odometer();
+  const given = [...seen.given];
+  const cued = [...seen.cued];
+  mounted.unmount();
+  mounted = undefined;
+  await settle();
+  seeded.mockRestore();
+  return { written: [...written], given, distance, powers, roles, phases, cued, climbingPhases };
+}
+
+/** The soft drop and its groupless twin, each ridden once. @see ridden */
+const softRuns = new Map<string, Promise<SoftRun>>();
+function softRide(name: 'soft' | 'twin'): Promise<SoftRun> {
+  let run = softRuns.get(name);
+  if (run === undefined) {
+    run = name === 'soft' ? rideSoft() : softRide('soft').then(rideSoft);
+    softRuns.set(name, run);
+    run.catch(() => softRuns.delete(name));
+  }
+  return run;
+}
+
+describe('a soft drop on a climb, the rider dropped and regrouped for, reaches no trainer write — #3421', () => {
+  it('drops the rider on the climb with no wait there, regroups over its top, and has them back in the line', async () => {
+    const soft = await softRide('soft');
+    expect(soft.roles).toContain('dropped');
+    expect([...soft.climbingPhases]).not.toContain('waiting');
+    expect([...soft.phases]).toContain('regrouping');
+    const dropped = soft.roles.indexOf('dropped');
+    expect(soft.roles.slice(dropped + 1).some((role) => role === 'last-wheel')).toBe(true);
+    const from = soft.cued.indexOf('drop-warning');
+    expect(from).toBeGreaterThan(-1);
+    expect(soft.cued.slice(from)).toStrictEqual(
+      expect.arrayContaining(['drop-warning', 'dropped', 'regroup']),
+    );
+    // The trainer was sent the climb.
+    expect(Math.max(...grades(soft))).toBeGreaterThan(5);
+    expect(Math.min(...soft.given)).toBeLessThan(0.7);
+  });
+
+  it('sends the same writes, write for write, as the same power at the same draft factors with no group', async () => {
+    const soft = await softRide('soft');
+    const twin = await softRide('twin');
+    expect(twin.roles).toStrictEqual([]);
+    expect(twin.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(soft.given.length);
+    expect(twin.powers).toStrictEqual(soft.powers);
+    expect(twin.distance).toBe(soft.distance);
+    expect(twin.written.length).toBe(soft.written.length);
+    soft.written.forEach((write, index) => {
+      expect(twin.written[index], `write ${String(index)}`).toStrictEqual(write);
+    });
+    expect(soft.written.at(-1)).toStrictEqual({ kind: 'release' });
+    expect(soft.written.filter((write) => write.kind === 'release')).toHaveLength(
       twin.written.filter((write) => write.kind === 'release').length,
     );
   });
@@ -858,6 +1425,8 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
   seen.session = undefined;
   seen.cued = [];
   powerNow = 150;
+  // A twin rides with no group, even in the case its ride ended in, whose hooks have not cleared the switch it kept on the device.
+  if (replayOf !== undefined) localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
   // Announcements on, so every cue is said in the live region as well as drawn.
   localStorage.setItem(
     ANNOUNCEMENTS_STORAGE_KEY,
@@ -1100,30 +1669,52 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
  * hooks leave the screen, the clock, the stubs and the device's storage
  * alone, so the next case rides on from the frame this one stopped at.
  */
-let partRide:
-  { readonly name: 'worst' | 'twin'; readonly ride: AsyncGenerator<number, WorstRun> } | undefined;
-const worstDone = new Map<'worst' | 'twin', WorstRun>();
+let partRide: { readonly name: PartRideName; readonly ride: PartRideOf<PartRideName> } | undefined;
+
+/** The rides ridden a part at a time, each with what it is when it is over. */
+interface PartRuns {
+  /** The pressed ride and its groupless twin (#3307, #3414). */
+  readonly pressed: PressedRun;
+  readonly 'pressed-twin': PressedRun;
+  /** The worst case and its twin (#3308). */
+  readonly worst: WorstRun;
+  readonly twin: WorstRun;
+}
+type PartRideName = keyof PartRuns;
+type PartRideOf<Name extends PartRideName> = AsyncGenerator<number, PartRuns[Name]>;
+const partsDone = new Map<PartRideName, PartRuns[PartRideName]>();
+
+/** Start `name`: a twin once the ride it is the twin of has been ridden. */
+async function startPartRide(name: PartRideName): Promise<PartRideOf<PartRideName>> {
+  switch (name) {
+    case 'pressed':
+      return ridePressed();
+    case 'pressed-twin':
+      return ridePressed(await wholeRide('pressed'));
+    case 'worst':
+      return rideWorst();
+    case 'twin':
+      return rideWorst(await wholeRide('worst'));
+  }
+}
 
 /**
- * Ride the next part of `name`: the worst case, or its twin once the worst
- * case has been ridden. Resolves to the writes so far, or the run once it is over.
+ * Ride the next part of `name`, after riding to its end any other ride that
+ * is part of the way through. Resolves to the writes so far, or the run once
+ * it is over.
  */
-async function worstPart(name: 'worst' | 'twin'): Promise<number | WorstRun> {
-  const done = worstDone.get(name);
+async function ridePart<Name extends PartRideName>(name: Name): Promise<number | PartRuns[Name]> {
+  // Each name is only ever kept with its own run, below.
+  const done = partsDone.get(name) as PartRuns[Name] | undefined;
   if (done !== undefined) return done;
-  if (partRide !== undefined && partRide.name !== name) await worstRide(partRide.name);
-  if (partRide === undefined) {
-    partRide = {
-      name,
-      ride: name === 'worst' ? rideWorst() : rideWorst(await worstRide('worst')),
-    };
-  }
+  if (partRide !== undefined && partRide.name !== name) await wholeRide(partRide.name);
+  partRide ??= { name, ride: await startPartRide(name) };
   try {
     const step = await partRide.ride.next();
-    if (!step.done) return step.value;
-    worstDone.set(name, step.value);
+    if (step.done !== true) return step.value;
+    partsDone.set(name, step.value);
     partRide = undefined;
-    return step.value;
+    return step.value as PartRuns[Name];
   } catch (error) {
     partRide = undefined;
     mounted?.unmount();
@@ -1133,9 +1724,9 @@ async function worstPart(name: 'worst' | 'twin'): Promise<number | WorstRun> {
 }
 
 /** The whole of `name`, riding whatever parts are left of it. */
-async function worstRide(name: 'worst' | 'twin'): Promise<WorstRun> {
+async function wholeRide<Name extends PartRideName>(name: Name): Promise<PartRuns[Name]> {
   for (;;) {
-    const part = await worstPart(name);
+    const part = await ridePart(name);
     if (typeof part !== 'number') return part;
   }
 }
@@ -1144,7 +1735,7 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   let writesBefore = 0;
   for (let part = 1; part <= WORST_PARTS; part += 1) {
     it(`rides part ${String(part)} of ${String(WORST_PARTS)} with the group, the trainer sent the road all the while`, async () => {
-      const ridden = await worstPart('worst');
+      const ridden = await ridePart('worst');
       if (typeof ridden === 'number') {
         expect(ridden).toBeGreaterThan(writesBefore);
         writesBefore = ridden;
@@ -1155,13 +1746,20 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   }
 
   it('selects every cue kind, events and corrections, and draws them on the cue line', async () => {
-    const worst = await worstRide('worst');
-    expect(new Set(worst.cued)).toStrictEqual(new Set(CUE_KINDS));
-    expect(worst.cueLineFrames).toBeGreaterThan(CUE_KINDS.length);
+    const worst = await wholeRide('worst');
+    // Every kind a no-drop ride can select but the fade (#3422), which needs
+    // three clean rotations this ride never rides: the coaching levels' own
+    // case below holds a level to its writes. A drop ride's two (#3420) are
+    // the drop case's.
+    const noDropKinds = CUE_KINDS.filter(
+      (kind) => kind !== 'coaching-fades' && !(CUE_DROP_KINDS as CueKind[]).includes(kind),
+    );
+    expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));
+    expect(worst.cueLineFrames).toBeGreaterThan(noDropKinds.length);
   });
 
   it('takes a pull, presses pull off, sits in, is gapped, falls off the back, is swept, waits to a stop and regroups over a climb', async () => {
-    const worst = await worstRide('worst');
+    const worst = await wholeRide('worst');
     expect([...worst.roles]).toStrictEqual(
       expect.arrayContaining([
         'on-front',
@@ -1196,7 +1794,7 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   let twinBefore = 0;
   for (let part = 1; part <= WORST_PARTS; part += 1) {
     it(`rides part ${String(part)} of ${String(WORST_PARTS)} of the same power and reading, at the same draft factors, with no group`, async () => {
-      const ridden = await worstPart('twin');
+      const ridden = await ridePart('twin');
       if (typeof ridden === 'number') {
         expect(ridden).toBeGreaterThan(twinBefore);
         twinBefore = ridden;
@@ -1206,8 +1804,8 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
   }
 
   it('sends the same writes, write for write and in order, as the twin, the release included', async () => {
-    const worst = await worstRide('worst');
-    const twin = await worstRide('twin');
+    const worst = await wholeRide('worst');
+    const twin = await wholeRide('twin');
     // The twin had no line, was handed nothing by the game, and every kept factor by this file.
     expect(twin.phases).toStrictEqual(new Set());
     expect(twin.given).toStrictEqual([]);
