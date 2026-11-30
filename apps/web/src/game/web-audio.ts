@@ -31,7 +31,7 @@
  * - **distance**: one short low note — a mark passed.
  * - **select**, **confirm** and **back** (#946): the menus' sounds — one
  *   short high note; two rising; two falling. Each is over in 130 ms.
- * - Delivery's sounds (#3012), on the effects bus: **delivery-throw**, a
+ * - Delivery's sounds (#3012), on the game bus: **delivery-throw**, a
  *   quick rising flick; **delivery-delivered**, three rising bright notes;
  *   **delivery-missed**, two falling soft ones; **delivery-crash**, a low
  *   buzzing thud; **hazard-dog**, two short high yaps; **hazard-car**, a
@@ -51,6 +51,7 @@
  * music bus → duck → master → destination
  * effects bus ────────┘
  * cue bus ────────────┘
+ * game bus ───────────┘
  * ```
  *
  * The menus' sounds go to the effects bus and the ride's cues and tone to the
@@ -59,6 +60,13 @@
  * HERE, at the bus, and nowhere else**: `audio-cues.ts` and
  * `shell/menu-sounds.ts` play at their full level, and a second multiplication
  * there would square the rider's volume.
+ *
+ * ⚠️ **The game bus is the one exception** (the owner's ruling of 2026-11-29
+ * on #3012's pull request): Delivery's sounds are on by default during a
+ * round, tied neither to *Menu sounds* (the effects bus, off by default) nor
+ * to the ride's cues being turned on. So the game bus stands at 1 and only the
+ * master mutes it here; `game-effects.ts` applies the ride's *Mute sounds* and
+ * *Sound volume*, once, as it schedules each sound.
  *
  * The bus gains are set from the rider's mix (`audio-mix.ts`), read again at
  * every press that resumes the context and before every sound is scheduled, so
@@ -95,7 +103,7 @@
 
 import { effectsBus, readMenuSoundPreference } from '../shell/menu-sound-preference';
 
-import { readAudioMix, readEffectsAndMaster, type AudioMix, type BusSetting } from './audio-mix';
+import { readAudioMix, type AudioMix, type BusSetting } from './audio-mix';
 import type { CueName, CueOutput } from './audio-port';
 import { cueBus, readCuePreference } from './cue-preference';
 import { deviceStorage, type PreferenceStorage } from './hud/announce-preference';
@@ -180,22 +188,22 @@ const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
   ],
 };
 
-/** Which bus each short sound plays on: the menus' and the games' on effects, the ride's on cues. */
-const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues'>> = {
+/** Which bus each short sound plays on: the menus' on effects, the ride's on cues, the games' on game. */
+const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues' | 'game'>> = {
   interval: 'cues',
   distance: 'cues',
   select: 'effects',
   confirm: 'effects',
   back: 'effects',
-  // #3012: the games' sounds, at the rider's effects volume and mute.
-  'delivery-throw': 'effects',
-  'delivery-delivered': 'effects',
-  'delivery-missed': 'effects',
-  'delivery-crash': 'effects',
-  'hazard-dog': 'effects',
-  'hazard-car': 'effects',
-  'hazard-rider': 'effects',
-  'car-engine': 'effects',
+  // #3012: the games' sounds, on by default in a round (the owner's ruling of 2026-11-29).
+  'delivery-throw': 'game',
+  'delivery-delivered': 'game',
+  'delivery-missed': 'game',
+  'delivery-crash': 'game',
+  'hazard-dog': 'game',
+  'hazard-car': 'game',
+  'hazard-rider': 'game',
+  'car-engine': 'game',
 };
 
 /**
@@ -245,6 +253,8 @@ interface Graph {
   readonly duck: GainNode;
   readonly effects: GainNode;
   readonly cues: GainNode;
+  /** #3012: the games' sounds, at 1 always; the master alone mutes it. @see the module note */
+  readonly game: GainNode;
 }
 
 /** The gains the rider's mix sets, and the level each is heading to. */
@@ -347,6 +357,7 @@ export function webAudioOutput(
         music: gain(duck, levels.music),
         effects: gain(master, levels.effects),
         cues: gain(master, levels.cues),
+        game: gain(master, 1),
       };
     } else {
       for (const bus of ['master', 'music', 'effects', 'cues'] as const) {
@@ -505,21 +516,6 @@ export function deviceAudioMix(storage: () => PreferenceStorage | undefined): ()
       effects: effectsBus(readMenuSoundPreference(store)),
       cues: cueBus(readCuePreference(store)),
     }));
-  };
-}
-
-/**
- * The effects bus and the master mute as this device holds them, read and
- * never kept — #3012: what `game-effects.ts` asks at the *Ride* press, with
- * the effects bus taken from its old key (`oyl.menuSounds.v1`) where the mix
- * has none yet, as {@link deviceAudioMix} takes it.
- */
-export function deviceEffectsAndMaster(
-  storage: () => PreferenceStorage | undefined,
-): () => Pick<AudioMix, 'effects' | 'masterMuted'> {
-  return () => {
-    const store = storage();
-    return readEffectsAndMaster(store, () => effectsBus(readMenuSoundPreference(store)));
   };
 }
 

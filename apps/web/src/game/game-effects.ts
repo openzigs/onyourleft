@@ -3,36 +3,48 @@
 /**
  * The games' sounds through the port — #3012: Delivery's throw, delivery,
  * miss, crash, hazard warnings and a car's engine
- * (`delivery/delivery-sounds.ts` decides which), each on the **effects** bus
- * (`web-audio.ts` §`BUS_OF`), so the rider's effects volume and mute are
- * theirs (#2055, #2056) and the ride's cues and the music are not touched.
+ * (`delivery/delivery-sounds.ts` decides which), each on the **game** bus
+ * (`web-audio.ts` §`BUS_OF`), so the ride's cues, the menus' sounds and the
+ * music are not touched.
  *
- * ⚠️ **Played at one level, and the bus applies the volume**, as
- * `audio-cues.ts` and `shell/menu-sounds.ts` do: a second multiplication here
- * would square the rider's choice.
+ * ## On by default in a round, and *Mute sounds* mutes them
+ *
+ * The owner's ruling of 2026-11-29 on #3012's pull request: Delivery's sounds
+ * play **on by default during a round**, not tied to Settings' *Menu sounds*
+ * (the effects bus, off by default), and the ride's *Mute sounds* mutes them
+ * too. So they follow the ride's own sound choice (`cue-preference.ts`) for
+ * its mute and its volume only, never for whether the ride's cues are turned
+ * on: a rider who has never opened Settings hears them, and the ride's screen
+ * offers *Mute sounds* during a round for that reason (`GameView.tsx`). The
+ * header's *Mute all sound*, the master, silences them as it silences
+ * everything (`web-audio.ts`).
+ *
+ * ⚠️ **The volume is applied here, once**: the game bus stands at 1
+ * (`web-audio.ts` §"The graph"), so each sound is scheduled at
+ * {@link GAME_EFFECT_LEVEL} times the ride's *Sound volume*, and nothing else
+ * multiplies it.
  *
  * ## The press, and the battery
  *
  * The context is made and resumed only inside a press (`web-audio.ts`
  * §"Where the context is created"), so {@link GameEffects.begin} is called
- * from the *Ride* press of a ride that runs a round, and reads the mix there
- * without keeping it (`web-audio.ts` §`deviceEffectsAndMaster`), so a press
- * writes nothing to the device. It resumes nothing where
- * the effects bus or the master is muted then: a rider who hears none of
- * these is not made to pay for a running audio thread (#447's reason), and a
- * sound asked for afterwards is dropped rather than scheduled on a suspended
- * context. {@link GameEffects.release} lets the platform stop the audio when
- * the ride ends, exactly as `RideCues.release` does, and only for effects that
- * began.
+ * from the *Ride* press of a ride that runs a round, and from each press on
+ * the ride's sound controls. It resumes nothing where the ride's sounds or the
+ * master are muted then: a rider who hears none of these is not made to pay
+ * for a running audio thread (#447's reason), and a sound asked for meanwhile
+ * is dropped rather than scheduled on a suspended context. The press that
+ * unmutes begins them. {@link GameEffects.release} lets the platform stop the
+ * audio when the ride ends, exactly as `RideCues.release` does, and only for
+ * effects that began.
  */
 
-import type { AudioMix } from './audio-mix';
 import type { CueOutput, GameEffectName } from './audio-port';
 import { RIDE_CUE_LEVEL } from './audio-cues';
+import type { CuePreference } from './cue-preference';
 
 /**
- * The level the games' sounds are scheduled at, before the effects bus's
- * volume: the ride's cues' own (`audio-cues.ts` §`RIDE_CUE_LEVEL`), so a game
+ * The level the games' sounds are scheduled at, before the ride's *Sound
+ * volume*: the ride's cues' own (`audio-cues.ts` §`RIDE_CUE_LEVEL`), so a game
  * sound is never louder than a cue a rider needs mid-ride.
  */
 export const GAME_EFFECT_LEVEL = RIDE_CUE_LEVEL;
@@ -40,26 +52,40 @@ export const GAME_EFFECT_LEVEL = RIDE_CUE_LEVEL;
 /** One ride's game sounds. */
 export class GameEffects {
   readonly #output: CueOutput;
-  readonly #mix: () => Pick<AudioMix, 'effects' | 'masterMuted'>;
+  readonly #masterMuted: () => boolean;
+  #preference: Pick<CuePreference, 'muted' | 'volume'>;
   #begun = false;
 
-  constructor(output: CueOutput, mix: () => Pick<AudioMix, 'effects' | 'masterMuted'>) {
+  /**
+   * `preference` is the ride's sound choice (only its mute and volume are
+   * read); `masterMuted` reads the header's *Mute all sound* as it is stored.
+   */
+  constructor(
+    output: CueOutput,
+    preference: Pick<CuePreference, 'muted' | 'volume'>,
+    masterMuted: () => boolean,
+  ) {
     this.#output = output;
-    this.#mix = mix;
+    this.#preference = preference;
+    this.#masterMuted = masterMuted;
   }
 
-  /** Inside the *Ride* press, and only there. @see the module note */
+  /** Inside a press, and only there. @see the module note */
   begin(): void {
-    const mix = this.#mix();
-    if (mix.masterMuted || mix.effects.muted) return;
+    if (this.#preference.muted || this.#masterMuted()) return;
     this.#begun = true;
     this.#output.resume();
   }
 
-  /** One game sound, on the effects bus. Nothing before {@link begin}, or after {@link release}. */
+  /** The rider changed the ride's sounds on its own screen: *Mute sounds* or *Sound volume*. */
+  set(preference: Pick<CuePreference, 'muted' | 'volume'>): void {
+    this.#preference = preference;
+  }
+
+  /** One game sound, on the game bus. Nothing before {@link begin}, after {@link release}, or muted. */
   play(name: GameEffectName): void {
-    if (!this.#begun) return;
-    this.#output.playCue(name, GAME_EFFECT_LEVEL);
+    if (!this.#begun || this.#preference.muted) return;
+    this.#output.playCue(name, GAME_EFFECT_LEVEL * this.#preference.volume);
   }
 
   /**

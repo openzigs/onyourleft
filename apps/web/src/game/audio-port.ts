@@ -38,7 +38,7 @@ export type MenuCueName = 'select' | 'confirm' | 'back';
 /**
  * The games' short sounds — #3012: Delivery's throw, delivery, miss and
  * crash, each moving hazard's warning, and a car's engine as it pulls out
- * (#2992). Played by `game-effects.ts` on the **effects** bus, during a
+ * (#2992). Played by `game-effects.ts` on the **game** bus, during a
  * round only; their shapes are `web-audio.ts`'s, and this project's own.
  */
 export type GameEffectName =

@@ -50,13 +50,14 @@
  *
  * ## It says which sounds it mutes — #3012
  *
- * Since #3012 a Delivery round plays game sounds on the EFFECTS bus, which
- * this button does not mute: it is the cue bus's (the ride's cues and tone),
- * and the master's clear. So the button is described by
- * {@link SOUND_CONTROLS_MUTES_TEXT}, which says so and where the game sounds
- * are set. Read by a screen reader with the button's name and state; on the
- * HUD's narrowest layouts there is no room for a visible line, which is the
- * owner's call (#3012's pull request).
+ * Since #3012 a Delivery round plays game sounds, on by default (the owner's
+ * ruling of 2026-11-29 on its pull request), and this button mutes them as it
+ * mutes the ride's cues and tone; the volume beside it is theirs too
+ * (`game-effects.ts`). So the ride's screen offers these controls during a
+ * round even to a rider who never turned the ride's sounds on, and the button
+ * is described by {@link SOUND_CONTROLS_MUTES_TEXT}, which says what it mutes.
+ * Read by a screen reader with the button's name and state; on the HUD's
+ * narrowest layouts there is no room for a visible line.
  */
 
 import { useId, useState, type JSX } from 'react';
@@ -69,12 +70,11 @@ import { deviceStorage, type PreferenceStorage } from './hud/announce-preference
 import { HIDES_ATTRIBUTE } from './hud/controls-reveal';
 
 /**
- * What *Mute sounds* mutes, and what it does not — #3012, for the owner's
- * approval: the project's own words. "Menu sounds" is Settings' panel for the
- * effects bus (`views/SettingsView.tsx`).
+ * What *Mute sounds* mutes — #3012, the project's own words, for the owner's
+ * approval: the ride's cues and tone, and the game sounds of a Delivery round.
  */
 export const SOUND_CONTROLS_MUTES_TEXT =
-  'Mutes the ride’s cues and tone. Game sounds, such as Delivery’s, follow Menu sounds in Settings.';
+  'Mutes the ride’s cues and tone, and the game sounds of a Delivery round.';
 
 export interface SoundControlsProps {
   readonly preference: CuePreference;

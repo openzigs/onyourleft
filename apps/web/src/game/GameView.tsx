@@ -223,6 +223,7 @@ import {
   courseLineEvent,
   courseProgressEvent,
 } from './course-laps';
+import { readMusicAndMaster } from './audio-mix';
 import type { CueOutput } from './audio-port';
 import { RideCues } from './audio-cues';
 import { GameEffects } from './game-effects';
@@ -239,7 +240,7 @@ import {
   type RecordingOffer,
   type RidableRoute,
 } from './StageChooser';
-import { deviceEffectsAndMaster, sharedCueOutput } from './web-audio';
+import { sharedCueOutput } from './web-audio';
 import { deliverySounds } from './delivery/delivery-sounds';
 import type { CorridorState, WorldCorridor } from './world-data/corridor';
 import {
@@ -2120,7 +2121,7 @@ function GameScreen({
    * find the context awake.
    */
   const cuesRef = useRef<RideCues | undefined>(undefined);
-  /** #3012: this ride's game sounds, on the effects bus; begun only on a ride that runs a round. */
+  /** #3012: this ride's game sounds, on the game bus; made only for a ride that runs a round. */
   const effectsRef = useRef<GameEffects | undefined>(undefined);
   /** What the rider chose for sound, read at the start of each ride. */
   const [sound, setSound] = useState<CuePreference>(DEFAULT_CUES);
@@ -3002,7 +3003,8 @@ function GameScreen({
       cuesRef.current = new RideCues(soundsOut ?? sharedCueOutput(), soundChoice);
       cuesRef.current.begin();
       // #3012: and, in the same press, the game sounds of a ride that asks
-      // for a round, on the effects bus at the rider's effects volume and mute.
+      // for a round: on by default, muted by the ride's *Mute sounds* and the
+      // master (the owner's ruling of 2026-11-29), never by *Menu sounds*.
       // Whether it asks is decided here, as the round below reads it: a level
       // always, never a circuit or the open world (#2293), else the switch.
       const deliveryWanted =
@@ -3011,11 +3013,14 @@ function GameScreen({
           !onOpenWorld &&
           (props.delivery ?? (delivery || gameDeliveryFromHash(globalThis.location.hash))));
       effectsRef.current?.end();
-      effectsRef.current = new GameEffects(
-        soundsOut ?? sharedCueOutput(),
-        deviceEffectsAndMaster(deviceStorage),
-      );
-      if (deliveryWanted) effectsRef.current.begin();
+      effectsRef.current = deliveryWanted
+        ? new GameEffects(
+            soundsOut ?? sharedCueOutput(),
+            soundChoice,
+            () => readMusicAndMaster(deviceStorage()).masterMuted,
+          )
+        : undefined;
+      effectsRef.current?.begin();
       ghostRiderRef.current = undefined;
       if (captureScene !== undefined) {
         // #3153: a capture races a bundled synthetic best, or nobody — never
@@ -6070,20 +6075,25 @@ function GameScreen({
             : undefined
         }
         // #400: the mute and the volume, on the ride's own screen — SC 1.4.2.
-        // Only for a rider who turned sounds on: there is nothing to mute
-        // otherwise, and a control that does nothing is noise on a HUD.
+        // Only for a rider who turned sounds on, or on a ride running a
+        // Delivery round, whose game sounds are on by default (#3012): there
+        // is nothing to mute otherwise, and a control that does nothing is
+        // noise on a HUD.
         sound={
-          sound.enabled ? (
+          sound.enabled || deliveryRef.current !== undefined ? (
             <SoundControls
               preference={sound}
               onChange={(next) => {
                 setSound(next);
                 writeCuePreference(deviceStorage(), next);
                 cuesRef.current?.set(next);
+                // #3012: Mute sounds and the volume are the game sounds' too.
+                effectsRef.current?.set(next);
                 // Inside the press, so a context the platform suspended is
                 // resumed here — `web-audio.ts` §"What happens when it is
                 // suspended".
                 cuesRef.current?.begin();
+                effectsRef.current?.begin();
               }}
             />
           ) : undefined

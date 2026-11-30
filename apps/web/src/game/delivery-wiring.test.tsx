@@ -71,10 +71,11 @@ import { ManualClock, ScriptedRoom } from '../net/testing';
 import { createRideController } from '../ride/controller';
 import { createSteeringController, STEERING_CONTROLLER_BUTTONS } from '../ride/steering-controller';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
-import { writeMenuSoundPreference } from '../shell/menu-sound-preference';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import type { GameEffectName } from './audio-port';
 import { recordingOutput, type RecordingOutput } from './audio-testing';
+import { writeMasterMuted } from './audio-mix';
+import { DEFAULT_CUES, writeCuePreference } from './cue-preference';
 import { GAME_EFFECT_LEVEL } from './game-effects';
 
 import { DELIVERY_ASSIST_STORAGE_KEY, type DeliveryAssist } from './delivery/assist-preference';
@@ -737,10 +738,10 @@ const without = (): Promise<RideResult> => (withoutRide ??= rideOnce(false));
  * removal changes nothing they run. A filtered run of one case rides both.
  */
 
-describe('the round’s game sounds — #3012', () => {
+describe('the round’s game sounds — #3012, on by default (the owner’s ruling of 2026-11-29)', () => {
   /** The game sounds the ride asked the port for, in order. */
-  const effectsOf = (output: RecordingOutput): readonly GameEffectName[] =>
-    output.calls.flatMap((call) =>
+  const effectsOf = (calls: RecordingOutput['calls']): readonly GameEffectName[] =>
+    calls.flatMap((call) =>
       call.kind === 'playCue' && GAME_EFFECTS.includes(call.cue as GameEffectName)
         ? [call.cue as GameEffectName]
         : [],
@@ -756,12 +757,11 @@ describe('the round’s game sounds — #3012', () => {
     'car-engine',
   ];
 
-  it('plays a throw, a delivery, a miss and a crash through the ride’s output, at one level', async () => {
-    // The effects bus on: Settings' *Menu sounds* switch.
-    writeMenuSoundPreference(localStorage, { enabled: true, volume: 0.5 });
+  it('plays a throw, a delivery, a miss and a crash by default, with Menu sounds and the ride’s cues off', async () => {
+    // Nothing stored: Settings' *Menu sounds* and the ride's own sounds are both off.
     const sounds = recordingOutput();
     await rideTheTrace({ delivery: true, sounds });
-    const played = effectsOf(sounds);
+    const played = effectsOf(sounds.calls);
     for (const name of [
       'delivery-throw',
       'delivery-delivered',
@@ -770,17 +770,53 @@ describe('the round’s game sounds — #3012', () => {
     ] as const) {
       expect(played, name).toContain(name);
     }
-    // As many throws as the script pressed and the round took.
-    expect(played.filter((name) => name === 'delivery-throw').length).toBeGreaterThan(0);
+    // At one level, times the ride's Sound volume, which is at its default.
     for (const call of sounds.calls) {
       if (call.kind === 'playCue' && GAME_EFFECTS.includes(call.cue)) {
-        expect(call.gain).toBe(GAME_EFFECT_LEVEL);
+        expect(call.gain).toBeCloseTo(GAME_EFFECT_LEVEL * DEFAULT_CUES.volume, 10);
       }
     }
   });
 
+  it('offers Mute sounds on the round’s HUD, and pressing it mid-ride mutes them', async () => {
+    const sounds = recordingOutput();
+    let mutedAt: number | undefined;
+    let heardBefore = 0;
+    await rideTheTrace({
+      delivery: true,
+      sounds,
+      onFrame: async () => {
+        if (mutedAt !== undefined) return;
+        heardBefore = effectsOf(sounds.calls).length;
+        if (heardBefore === 0) return;
+        const mute = buttonStarting('Mute');
+        expect(mute?.getAttribute('aria-pressed')).toBe('false');
+        await clickThrough(mute);
+        mutedAt = sounds.calls.length;
+      },
+    });
+    expect(mutedAt).toBeDefined();
+    expect(heardBefore).toBeGreaterThan(0);
+    expect(buttonStarting('Mute')?.getAttribute('aria-pressed')).toBe('true');
+    expect(effectsOf(sounds.calls.slice(mutedAt))).toEqual([]);
+  });
+
+  it('plays none of them where Mute sounds was left pressed', async () => {
+    writeCuePreference(localStorage, { ...DEFAULT_CUES, muted: true });
+    const muted = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds: muted });
+    expect(effectsOf(muted.calls)).toEqual([]);
+    expect(muted.count('resume')).toBe(0);
+  });
+
+  it('plays none of them under the header’s Mute all sound', async () => {
+    writeMasterMuted(localStorage, true);
+    const muted = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds: muted });
+    expect(effectsOf(muted.calls)).toEqual([]);
+  });
+
   it('wakes the audio for them at the press, and lets it go at End ride (#447’s reason)', async () => {
-    writeMenuSoundPreference(localStorage, { enabled: true, volume: 0.5 });
     const sounds = recordingOutput();
     await rideTheTrace({ delivery: true, sounds, frames: 20 });
     // The ride's own cues are off by default: the one resume is the game sounds'.
@@ -792,19 +828,13 @@ describe('the round’s game sounds — #3012', () => {
     expect(sounds.count('suspend')).toBe(1);
   });
 
-  it('plays none of them with the effects bus muted, the default', async () => {
-    const muted = recordingOutput();
-    await rideTheTrace({ delivery: true, sounds: muted });
-    expect(effectsOf(muted)).toEqual([]);
-  });
-
-  it('plays none of them, and wakes no audio for them, on a ride with no round, the effects bus on', async () => {
-    writeMenuSoundPreference(localStorage, { enabled: true, volume: 0.5 });
+  it('plays none of them, wakes no audio and offers no Mute sounds, on a ride with no round', async () => {
     const plain = recordingOutput();
     await rideTheTrace({ delivery: false, sounds: plain, frames: 60 });
-    expect(effectsOf(plain)).toEqual([]);
+    expect(effectsOf(plain.calls)).toEqual([]);
     // And wakes no audio for them: the ride's own cues are off by default too.
     expect(plain.count('resume')).toBe(0);
+    expect(buttonStarting('Mute')).toBeUndefined();
   });
 });
 
