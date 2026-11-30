@@ -2,8 +2,8 @@
 
 [#95](https://github.com/openzigs/onyourleft/issues/95). Read [§1](#1-what-has-and-has-not-been-done) before trusting anything else here.
 
-§1 to §11 are Android. **§12 and §13 are iOS** (export compliance, #1777; the App Privacy label,
-#1776) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
+§1 to §11 are Android. **§12 to §14 are iOS** (export compliance, #1777; the App Privacy label,
+#1776; the App Store submission, #1780) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
 
 ## 1. What has and has **not** been done
 
@@ -827,3 +827,130 @@ recommended, with the uncertain rows (Coarse Location, Health, Photos or Videos)
 rather than under-declared; each row records the date and where it was given. **Nothing is entered
 in App Store Connect yet**: enter the label as the rows give it (#1780). Nothing tracks, and every
 collected type is *Linked to You* for *App Functionality*.
+
+## 14. iOS: the App Store submission ([#1780](https://github.com/openzigs/onyourleft/issues/1780))
+
+The listing and the review notes are [`APP_STORE.md`](APP_STORE.md), one block per App Store
+Connect field, and `src/ios/app-store-listing.test.ts` holds them to Apple's limits and naming
+rules, to §4's word lists, to the source link ADR 0025 D-7 requires, to `Info.plist`'s background
+modes and to the controls the notes quote. Everything else here is entered by the owner in App Store
+Connect, and **nothing is entered yet** (2026-11-30).
+
+### What has and has not been done
+
+| Piece | State |
+| --- | --- |
+| Listing text and review notes | **Written and tested**, `APP_STORE.md`. Not entered |
+| Screenshots | **Candidates taken 2026-11-30, not uploaded and not committed** (#1780's pull request says where): Home from the iOS Simulator at both sizes, and a *Preview without a trainer* ride from the same web build in Chromium at both sizes. The final set is the owner's, from the iOS Simulator (the ruling of 2026-11-29 on #1780) |
+| App Privacy label | **Answered** (§13). Not entered |
+| Export compliance | **Answered** (§12), and `ITSAppUsesNonExemptEncryption` is in `Info.plist` |
+| DSA trader status | **Declared** by the organisation in App Store Connect on 2026-11-29, Active for the EU storefronts ([#1750](https://github.com/openzigs/onyourleft/issues/1750)) |
+| Counsel on ADR 0025's permission | **Answered** 2026-11-29: fine as written, external TestFlight included (#1750, D-5) |
+| Age rating | **Drafted** below, for the owner. Not entered |
+| A build in TestFlight | **Not done.** [#1779](https://github.com/openzigs/onyourleft/issues/1779) |
+| The submission | **Not made** |
+
+### What must be true before it is submitted
+
+⚠️ **The review notes describe the app as it must be at submission, not as `main` is on
+2026-11-30.** Two of their statements rest on issues still open when they were written, and
+submitting before those land submits a false statement to App Review:
+
+- *"The app sets a trainer's resistance or target power only while it is on screen"* (D-15) is
+  [#1764](https://github.com/openzigs/onyourleft/issues/1764).
+- *"While a ride the rider started is recording, the app keeps receiving … readings … when the
+  screen locks"*, and that it does not use Bluetooth in the background otherwise, are
+  [#1753](https://github.com/openzigs/onyourleft/issues/1753) (spike S1),
+  [#1763](https://github.com/openzigs/onyourleft/issues/1763) and
+  [#1767](https://github.com/openzigs/onyourleft/issues/1767) (the 2-hour locked-screen validation).
+
+The rest of #1780's blocked-by list is the app working on iOS at all (#1762, #1766, #1768, #1770 to
+#1774) and the build being complete (#1757, #1758). Read each one closed before submitting, and
+read the review notes again on the TestFlight build: every path they give is pressed by the person
+submitting, on that build.
+
+### What the owner enters in App Store Connect (no pull request)
+
+- [ ] **The app record**: name and the rest of the listing from `APP_STORE.md`, primary language
+      English (U.S.), bundle ID `dev.openzigs.onyourleft` (D-12), the seller the organisation
+      (D-1). The SKU is any string of the owner's; it is never shown.
+- [ ] **Devices**: iPhone and iPad (D-3, the ruling of 2026-11-29). The built app already says both
+      (`ios-ci.mjs` §`deviceFamily`).
+- [ ] **Apple silicon Mac and Apple Vision Pro availability: an open owner question** (#1780's
+      revision block). An iPad app is offered on both by default. *Recommended*: turn both off
+      under *Pricing and Availability* until the app has been run on each, because nothing has been
+      checked there and Bluetooth and the 3D world are the parts most likely to differ.
+- [ ] **Category**: an owner choice. *Recommended*: primary **Health & Fitness**, secondary
+      **Sports**.
+- [ ] **Price**: free, no in-app purchases.
+- [ ] **Storefronts**: the EU storefronts follow #1750 (the trader declaration is Active). France
+      is open (§12, "France — open"): leave France out or take the ruling first. **No alternative
+      distribution and no web distribution** in the EU (D-13).
+- [ ] **App Privacy**: enter §13's rows one for one. The owner checks the entered label against
+      `src/ios/app-privacy.ts` and records the check on #1780.
+- [ ] **Age rating**: the questionnaire, answered from the draft below.
+- [ ] **Screenshots**: the sets below.
+- [ ] **App Review Information**: *Sign-in required* off (nothing in the app needs one); the
+      notes from `APP_STORE.md`; the contact name, phone and email are the owner's and are entered
+      there only, never committed.
+- [ ] **The build**: the one TestFlight tested (#1779). Before submitting, on that build: create
+      an account on an instance from the app, delete it with *Delete my account on this instance*,
+      and sign in with it again — the sign-in must fail (#906, 5.1.1(v)). Record it on #1780.
+- [ ] **Version release**: *manually release this version*, so an approval does not publish a
+      build nobody has looked at since.
+
+### The screenshots
+
+Read on 2026-11-30 from Apple's *Screenshot specifications*; **read it again on the day of
+submission**, and name what it said in the pull request or comment that records the submission.
+
+- **iPhone, required**: *"At least one screenshot for iPhone with Dynamic Island (medium
+  display)"*: **1206 × 2622** or 1179 × 2556 portrait. The simulator that gives 1206 × 2622 is
+  the iPhone 17 Pro or iPhone 17. Apple scales these for the other iPhone sizes when no set is
+  given for them.
+- **iPad, required for an app that runs on iPad**: *"At least one screenshot for iPad 13-inch
+  display"*: **2064 × 2752** or 2048 × 2732 portrait (landscape is accepted too). The simulator is
+  the iPad Pro 13-inch.
+- One to ten per set, PNG or JPEG, **no alpha channel**. `xcrun simctl io <device> screenshot
+  <file>.png` writes the device's full resolution.
+- Every screenshot is held to §4's checklist (its last item), shows the app in use, and shows **no
+  real street name or place a rider could be found by** (a ride on a drawn route through a
+  built-in world, or a built-in circuit).
+- ⚠️ **Since 2026-11-30 Apple lists an *iPhone Duo* set**, required from April 2027 for an app
+  built with the iOS 27.1 SDK or later. Not needed for this submission; it is for the next one
+  built on that SDK.
+
+### The age rating — drafted, for the owner
+
+Apple's questionnaire as *Age ratings values and definitions* gives it on 2026-11-30. Each answer
+is a recommendation with its reason; the owner answers the form.
+
+| Question | Recommended | Why |
+| --- | --- | --- |
+| Parental controls, age assurance | No | The app has neither |
+| Unrestricted web access | No | Links open outside the app; there is no browser in it |
+| User-generated content | **Yes** | On an instance, riders' names and shared routes are seen by other riders, and `docs/moderation.md` exists for them |
+| Social media | No | No feed, likes or amplification |
+| Messaging and chat | No | Riders in a room cannot write to each other |
+| Shared location | No | Riders in a room see a position along a route ridden indoors, never the device's location (D-10: the app reads none) |
+| Advertising | No | None |
+| Mature themes, sexuality, violence | None, in every row | Delivery throws parcels at doorsteps, which is no harm to anyone |
+| Medical or treatment information | None | ADR 0048 D-12 and ADR 0030: the app says nothing medical |
+| Health or wellness topics | **Yes** | Workouts, heart rate and a training load are exercise recommendations in Apple's sense (9+) |
+| Gambling, simulated gambling, loot boxes | No / None | None |
+| Contests | **Infrequent** | Lap races, leaderboards and Delivery scores are *"sport or fitness contests"*; *Frequent* would make the app 13+, and is the answer if the owner reads races as central |
+
+On those answers the rating is **9+**, from *Health or wellness topics*.
+
+### Review times, and a rejection
+
+Apple's two pages disagree (90% in under 24 hours, or 50% in 24 and 90% in 48): plan on the
+**48-hour** figure, and on more for a first submission (forum reports from October 2026 say 10 to
+14 days). Plan on at least one rejection round. The guidelines most likely to be raised are 4.2
+(more than a repackaged website: native Bluetooth, background recording and the trainer game are
+the answer), 2.5.4 (the background mode, answered by the review notes), 5.1.1(v) (account deletion,
+#906) and a reviewer with no trainer (the notes' *Preview without a trainer* path).
+
+**Every rejection reason** is recorded on #1780, word for word as App Review gave it, and gets its
+own follow-up issue under #15 (`area: mobile-app`, linked as a sub-issue). The resubmission's
+notes, and the comment recording it on #1780, cite those issues.
