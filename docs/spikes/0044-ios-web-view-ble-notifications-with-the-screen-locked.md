@@ -1,7 +1,9 @@
 # Spike 0044: does JavaScript in the iOS web view keep receiving BLE notifications for two hours with the screen locked?
 
 - **Date written**: **2026-11-29.** §2 (the tolerance and the kill criterion) and §3 (the protocol)
-  were written that day, **before any 2-hour run**. §5 holds no result yet
+  were written that day, **before any 2-hour run**, and recorded in commit
+  `e0c933d4127d3b83a94484dbe878eea2f00905a8` (#1753's second criterion). §5 holds no result yet.
+  A change to §2 after a run has been made is a second write-up, not an edit
 - **Issue**: [#1753](https://github.com/openzigs/onyourleft/issues/1753), spike S1 of the iOS epic
   [#15](https://github.com/openzigs/onyourleft/issues/15). The owner rules on D-7 and D-9 on #15;
   [#1754](https://github.com/openzigs/onyourleft/issues/1754) records the measurement
