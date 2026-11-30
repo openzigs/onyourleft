@@ -53,9 +53,8 @@
  * Since #3012 a Delivery round plays game sounds, on by default (the owner's
  * ruling of 2026-11-29 on its pull request), and this button mutes them as it
  * mutes the ride's cues and tone; the volume beside it is theirs too
- * (`game-effects.ts`). So the ride's screen offers these controls during a
- * round even to a rider who never turned the ride's sounds on, and the button
- * is described by {@link SOUND_CONTROLS_MUTES_TEXT}, which says what it mutes.
+ * (`game-effects.ts`). The button is described by
+ * {@link SOUND_CONTROLS_MUTES_TEXT}, which says what it mutes.
  * Read by a screen reader with the button's name and state; on the HUD's
  * narrowest layouts there is no room for a visible line.
  */

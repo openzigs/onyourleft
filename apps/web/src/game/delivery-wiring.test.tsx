@@ -789,7 +789,8 @@ describe('the round’s game sounds — #3012, on by default (the owner’s ruli
     }
   });
 
-  it('offers Mute sounds on the round’s HUD, and pressing it mid-ride mutes them', async () => {
+  it('is muted mid-ride by the ride’s Mute sounds, with the ride’s sounds on', async () => {
+    writeCuePreference(localStorage, { ...DEFAULT_CUES, enabled: true });
     const sounds = recordingOutput();
     let mutedAt: number | undefined;
     let heardBefore = 0;
@@ -839,13 +840,12 @@ describe('the round’s game sounds — #3012, on by default (the owner’s ruli
     expect(sounds.count('suspend')).toBe(1);
   });
 
-  it('plays none of them, wakes no audio and offers no Mute sounds, on a ride with no round', async () => {
+  it('plays none of them, and wakes no audio for them, on a ride with no round', async () => {
     const plain = recordingOutput();
     await rideTheTrace({ delivery: false, sounds: plain, frames: 60 });
     expect(effectsOf(plain.calls)).toEqual([]);
     // And wakes no audio for them: the ride's own cues are off by default too.
     expect(plain.count('resume')).toBe(0);
-    expect(buttonStarting('Mute')).toBeUndefined();
   });
 });
 

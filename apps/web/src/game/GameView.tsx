@@ -6850,12 +6850,15 @@ function GameScreen({
             : undefined
         }
         // #400: the mute and the volume, on the ride's own screen — SC 1.4.2.
-        // Only for a rider who turned sounds on, or on a ride running a
-        // Delivery round, whose game sounds are on by default (#3012): there
-        // is nothing to mute otherwise, and a control that does nothing is
-        // noise on a HUD.
+        // Only for a rider who turned sounds on: there is nothing to mute
+        // otherwise, and a control that does nothing is noise on a HUD. #3012:
+        // its mute and volume are a Delivery round's game sounds' too. Shown
+        // in a round with the ride's sounds off it does not fit the phone
+        // layouts beside the throw control (`ride-delivery.browser.spec.ts`),
+        // so that is left to the owner; the header's *Mute all sound* mutes
+        // the game sounds there.
         sound={
-          sound.enabled || deliveryRef.current !== undefined ? (
+          sound.enabled ? (
             <SoundControls
               preference={sound}
               onChange={(next) => {

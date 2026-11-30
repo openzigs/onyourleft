@@ -14,10 +14,10 @@
  * (the effects bus, off by default), and the ride's *Mute sounds* mutes them
  * too. So they follow the ride's own sound choice (`cue-preference.ts`) for
  * its mute and its volume only, never for whether the ride's cues are turned
- * on: a rider who has never opened Settings hears them, and the ride's screen
- * offers *Mute sounds* during a round for that reason (`GameView.tsx`). The
- * header's *Mute all sound*, the master, silences them as it silences
- * everything (`web-audio.ts`).
+ * on: a rider who has never opened Settings hears them. The header's *Mute
+ * all sound*, the master, silences them as it silences everything
+ * (`web-audio.ts`), and is their mute for a rider whose ride sounds are off,
+ * whose ride screen shows no *Mute sounds* (`GameView.tsx` §`sound`).
  *
  * ⚠️ **The volume is applied here, once**: the game bus stands at 1
  * (`web-audio.ts` §"The graph"), so each sound is scheduled at
