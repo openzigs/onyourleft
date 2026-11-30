@@ -286,6 +286,26 @@ describe('inputs, never outcomes — #1909', () => {
     expect(riderIn(frameTo(second(room, 5), 1), 0).lane).toBe(2);
   });
 
+  it('takes a group line’s inputs and changes nothing, not even the lap inputs’ sequence — #3433', () => {
+    // No room rides a group line before #3434. A press, a pace step or an
+    // order sent with the sequence a lane is then sent with must leave the
+    // lane taken, as though they had never been sent.
+    const lineInputs = (t: number): string[] => [
+      encodeMessage({ type: 'line-press', sequence: t + 1, atMs: 0, press: 'pull-off' }),
+      encodeMessage({ type: 'line-pace', sequence: t + 1, atMs: 0, step: 'up' }),
+      encodeMessage({ type: 'line-order', sequence: t + 1, atMs: 0, frontFirst: [1, 0] }),
+    ];
+    const lanes = (t: number): Second => ({ inputs: { 1: [laneText(t + 1, 0, t % 3)] } });
+    const plain = ride(lapRace(), 0, 6, lanes);
+    const pressed = ride(lapRace(), 0, 6, (t) => ({
+      inputs: { 1: [...lineInputs(t), laneText(t + 1, 0, t % 3)], 2: lineInputs(t) },
+    }));
+    expect(pressed.map((frame) => riderIn(frame, 0).lane)).toEqual(
+      plain.map((frame) => riderIn(frame, 0).lane),
+    );
+    expect(JSON.stringify(pressed)).toBe(JSON.stringify(plain));
+  });
+
   it('ignores a use in a race with items off: no pick-ups, no events, no offset', () => {
     const room = lapRace({ items: false });
     const frames = ride(room, 0, 60, (t) => ({ inputs: { 1: [useText(t + 1, 0)] } }));

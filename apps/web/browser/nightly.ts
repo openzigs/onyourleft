@@ -110,13 +110,13 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
     spec: 'game.browser.spec.ts',
     describe: 'the trees’ levels of detail in the realistic world — #617',
     seconds:
-      '82 s to 105 s: the `?realistic&trees` load, and since #1283 about 8 s to 13 s more for the scans’ frame',
+      '82 s to 105 s: the `?realistic&trees` load (#1283 added 8 s to 13 s for the scans’ frame, and #1293 took that out again)',
     why:
       'triangle and draw-call budgets and a hand-over with no pop, in the realistic world; ' +
       'since #870, #630’s far-band light and foliage breeze, which are appearance. Since #1283 ' +
       'the trees it measures are the GENERATED ones a ride draws — since #1294 the firs with ' +
-      'the broadleaves — and the same wooded frame is counted again with every tree a scan ' +
-      'as the control.',
+      'the broadleaves. Until #1293 the same wooded frame was counted again with every tree ' +
+      'a scan; the scanned broadleaves are deleted, and so is that control.',
   },
   {
     spec: 'realistic.browser.spec.ts',
@@ -129,11 +129,11 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
   {
     spec: 'realistic-trees.browser.spec.ts',
     describe: 'the realistic page’s tree levers — #1283, #1294',
-    seconds: 'about 54 s: three more loads of the owner’s page',
+    seconds: 'two more loads of the owner’s page (three, about 54 s, until #1293)',
     why:
-      'the owner’s page’s levers for the generated trees (#1283, #1294): that ' +
-      '`-generated-trees` fetches every tree’s scan instead, `-generated-conifers` the ' +
-      'scanned firs alone, and never both makings of a tree, with each frame’s triangles ' +
+      'the owner’s page’s lever for the generated firs (#1294; #1283’s own lever went ' +
+      'with the scanned broadleaves in #1293): that `-generated-conifers` fetches the ' +
+      'scanned firs instead, and never both makings of a tree, with each frame’s triangles ' +
       'and draw calls. An instrument of a page that ships in no build; which files the ' +
       'PRODUCT asks for is held in the required suite by `realistic-renderer.test.ts` ' +
       '§"asks for the generated broadleaves".',
@@ -148,6 +148,17 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
       'so the wreath costs no call. Cost, in a world a rider chooses; what the wreath draws, ' +
       'and that it follows the ride’s holiday, is held in the required suite by ' +
       '`mapped-building-belt.test.ts` §"#1626" and `winter-lights-wiring.test.tsx`.',
+  },
+  {
+    spec: 'realistic-field-life.browser.spec.ts',
+    describe: 'the realistic page’s field life, through the view — #3286',
+    seconds: 'one more load of the owner’s page, at 320 × 180',
+    why:
+      'the owner’s page’s `town=pasture` on an October day: that the view hands the frame’s ' +
+      'cows, sheep and bales, and the season it was told, to its field-life belt, read off the ' +
+      'belt’s own counts. An instrument of a page that ships in no build; the belt, the ' +
+      'shapes and the bales’ season are held in the required suite by `field-life.test.ts` ' +
+      'and `field-life-belt.test.ts`.',
   },
   {
     spec: 'realistic-town.browser.spec.ts',
@@ -253,6 +264,17 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
       '`seasonal-nature.test.ts`, `world.test.ts` §"#1623", ' +
       '`mapped-building-belt.test.ts` §"#1623", and the view’s own staging of it by ' +
       '`realistic-textures.test.ts` §"#1623".',
+  },
+  {
+    spec: 'realistic.browser.spec.ts',
+    describe: 'the realistic page’s moving cars — #3283',
+    seconds: 'one more load of the owner’s page',
+    why:
+      'the owner’s page’s `-pacer` lever, for #3283’s by-eye capture: that the free ride’s ' +
+      'oncoming cars are drawn in the parked cars’ belt on a real context, their corners ' +
+      'rewritten in place. An instrument of a page that ships in no build; where the cars go ' +
+      'is held in the required suite by `moving-cars.test.ts` and `moving-cars-scene.test.ts`, ' +
+      'the belt by `parked-car-belt.test.ts`, and the lever by `realistic/town.test.ts`.',
   },
   {
     spec: 'reflow.browser.spec.ts',

@@ -42,18 +42,23 @@ import type { KitColour, RiderBody } from '@onyourleft/store';
 import type { FootwayPiece } from './footway-surfaces';
 import type { HorizonRelief, TerrainMesh } from './landform';
 import type { ParkDressingInView } from './park-dressing';
+import type { MovingCar } from './moving-car-frame';
+import type { ParkedCarsInView } from './parked-cars';
+import type { FieldLifeInView } from './field-life';
 import type { MappedBuildingsInView } from './mapped-buildings';
 import type { Embankment } from './overpasses';
 import type { PeopleInView } from './people';
 import type { SceneryCyclist } from './scenery-cyclists';
 import type { QualitySettings } from './quality';
 import type { RealisticWorldOutcome } from './realistic-assets';
+import type { RoadSign } from './road-signs';
 import type { ScatterItem } from './scatter';
 import type { Season } from './season';
 import type { SideRoad } from './cross-streets';
 import type { StreetNamesInView } from './street-names';
 import type { VillageStreet } from './streets';
 import type { RoadCorridor } from './terrain';
+import type { GuardRailPart } from './roadside-safety';
 import type { BridgePart, WaterSurface } from './waterways';
 import type { WorldStyle } from './world';
 
@@ -496,6 +501,14 @@ export interface SceneFrame {
    */
   readonly billboards: readonly Billboard[];
   /**
+   * The road signs in reach — #3279 (`road-signs.ts`): a climb's, a
+   * descent's, a bend's chevrons and a summit's board, placed from the route
+   * and kept off the road, the side roads, the driveways and the pavements.
+   * Drawn by the realistic world alone (`three-renderer.ts` §`RoadSignBelt`).
+   * Absent, or empty, where none is in reach.
+   */
+  readonly signs?: readonly RoadSign[] | undefined;
+  /**
    * The village streets in view — #1535 (`streets.ts`): each village's kerbed
    * pavements, the same objects every frame while the same villages are in
    * view, drawn in both worlds by one mesh (`three-renderer.ts`
@@ -573,6 +586,18 @@ export interface SceneFrame {
    */
   readonly delivery?: DeliveryInView | undefined;
   /**
+   * An ordinary ride's light and weather — #3281, the rider's choice before
+   * the ride (`ride-sky.ts`): overcast, rain or dusk, drawn as a Delivery
+   * level's are (`weather-look.ts`), in both worlds — a re-lighting for no
+   * draw call, but for rain's falling streaks, its one call (PR #3409).
+   * **Absent in clear daylight**, so a ride nobody chose a look for hands the
+   * view the frame it always has. A frame carrying {@link delivery} draws the
+   * round's own weather and never this one. ⚠️ Rain here keeps the haze
+   * (`weather-look.ts` §`weatheredWorld`): no look shortens how far the
+   * rider sees the road, and the 40 m reveal is Delivery's alone.
+   */
+  readonly weather?: DeliveryWeatherFrame | undefined;
+  /**
    * A lap race's pick-up points and the puddles on the road — #1902
    * (`lap-race/in-view.ts` §`lapRaceInView`). Drawn with every marker's
    * {@link RiderMarker.hit} in at most three instanced calls
@@ -596,6 +621,73 @@ export interface SceneFrame {
    * test off the belt it fills.
    */
   readonly parkDressing?: ParkDressingInView | undefined;
+  /**
+   * The parked cars about the road ahead of the rider — #3278
+   * (`parked-cars.ts`): on mapped houses' driveways, on shops' aprons and at
+   * the kerbs of mapped side streets, each a place, a heading, a look and a
+   * level of detail, drawn in
+   * ONE call of their own (`three-renderer.ts` §`ParkedCarBelt`). Scenery:
+   * no simulation, score or trainer reads one. Realistic world only.
+   * **Absent on every ride with no corridor, and on every frame of a
+   * Delivery round**, whose parked cars are its own obstacles
+   * (`scene.ts` §`SceneInput.parkedCars`); `parked-cars.ts`
+   * §`NO_PARKED_CARS` (empty) where none is in reach.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `parked-cars-scene.test.ts` reads it back off `sceneFrame`, and
+   * `parked-car-belt.test.ts` off the belt it fills.
+   */
+  readonly parkedCars?: ParkedCarsInView | undefined;
+  /**
+   * The cars driving on the road — #3283 (`moving-cars.ts`): oncoming in the
+   * other lane and crossing ahead at a mapped crossroads, at most
+   * `moving-cars.ts` §`MOVING_CARS_MAX`, nearest first, each a place, a
+   * heading, a look and how far its wheels have rolled and steer. Drawn by
+   * the parked cars' belt, in its one call and inside its caps
+   * (`three-renderer.ts` §`ParkedCarBelt`). Scenery: no simulation, event,
+   * score or trainer reads one. Realistic world only. **Absent on every frame
+   * with none**, and on every frame `scene.ts` §`SceneInput.movingCars` rules out.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `moving-cars-scene.test.ts` reads it back off `sceneFrame`, and
+   * `parked-car-belt.test.ts` off the belt it fills.
+   */
+  readonly movingCars?: readonly MovingCar[] | undefined;
+  /**
+   * The guard rails beside the road in view — #3284 (`roadside-safety.ts`
+   * §`guardRailParts`): boxes drawn as instances of the overpass box
+   * (`three-renderer.ts` §`BridgeBelt`), so no mesh of their own. Realistic
+   * world only. Scenery only.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `roadside-safety.test.ts` reads it back off `sceneFrame`, and off the
+   * belt it fills.
+   */
+  readonly guardRails?: readonly GuardRailPart[] | undefined;
+  /**
+   * The marker posts along the open road in view — #3284
+   * (`roadside-safety.ts` §`markerPostItems`): `post` scenery items, drawn
+   * after {@link scatter} in that kind's mesh. ⚠️ **Not in {@link scatter}**,
+   * whose arrangement is pinned (`arrangement-unchanged.test.ts`). Realistic
+   * world only. Optional, as {@link guardRails} is, and read back the same way.
+   */
+  readonly markerPosts?: readonly ScatterItem[] | undefined;
+  /**
+   * The cows and sheep grazing on the mapped meadows and grassland in reach,
+   * and the round bales on its mapped farmland — #3286 (`field-life.ts`),
+   * each a place, a heading, a pose and a level of detail, drawn in ONE call
+   * of their own (`three-renderer.ts` §`FieldLifeBelt`), the bales only in
+   * the late summer and autumn the view was told of ({@link GameView.setSeason}).
+   * Scenery: no simulation, score or trainer reads one. Realistic world only.
+   * **Absent on every ride with no corridor**, and on the realistic page with
+   * its `-field-life` lever off (`scene.ts` §`SceneInput.fieldLifeOff`);
+   * `field-life.ts` §`NO_FIELD_LIFE` (empty) where no field is in reach.
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `field-life-scene.test.ts` reads it back off `sceneFrame`, and
+   * `field-life-belt.test.ts` off the belt it fills.
+   */
+  readonly fieldLife?: FieldLifeInView | undefined;
 }
 
 /**
@@ -668,6 +760,14 @@ export interface DeliveryObstaclePiece extends DeliveryPiece {
    * every parked car, nothing on it moves. Read for a car only.
    */
   readonly car?: DeliveryCarMotion;
+  /**
+   * How far a dog has run since it was set going, in metres — #3288: what the
+   * realistic world's dog trots through (`three-renderer.ts`
+   * §`deliveryDogPose`). It stops growing when the dog stops. Absent, as for
+   * every other kind, nothing on it moves. Read for a dog only, and by the
+   * drawing alone: nothing collides with it or scores by it.
+   */
+  readonly ranMetres?: number;
 }
 
 /**
@@ -715,6 +815,11 @@ export interface DeliveryInView {
 export interface DeliveryWeatherFrame {
   readonly rain: boolean;
   readonly dusk: boolean;
+  /**
+   * #3281: a grey sky and a duller sun with no rain — an ordinary ride's
+   * look (`ride-sky.ts`); no level file states it. Absent, not overcast.
+   */
+  readonly overcast?: boolean;
 }
 
 /**
