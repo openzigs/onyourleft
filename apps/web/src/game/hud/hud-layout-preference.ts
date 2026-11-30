@@ -39,7 +39,9 @@
  * (`focus-readout.ts`). The route panel, the controls and the notices are the
  * same in both. A ride with a mode of its own — a room, a Delivery round or a
  * lap race — keeps the full arrangement whatever is chosen, because its
- * layout is fitted around the two tiers (`HudCore` `isModeReading`).
+ * layout is fitted around the two tiers (`HudCore` `holdsTheFullArrangement`).
+ * A group ride keeps the rider's choice (#3495): the readout adds a row for
+ * its role strip and its draft (`focus-readout.ts` §"A group ride's row").
  *
  * ## The totals strip — #2387
  *

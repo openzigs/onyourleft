@@ -52,7 +52,9 @@ import {
   DISPLAY_RATE,
   INITIAL_QUALITY,
   nextWorldQuality,
+  REALISTIC_LADDER,
   worldRung,
+  type QualityLevel,
   type WorldQualityState,
 } from '../src/game/quality';
 import { realisticWorldNotice, type RealisticWorldOutcome } from '../src/game/realistic-assets';
@@ -84,6 +86,8 @@ import {
   neighbourhoodFixture,
   railFixture,
   fieldsFixture,
+  sceneryFixture,
+  pastureFixture,
   tracksFixture,
   yardsFixture,
   // #2972's suburb of sidewalks, a cycleway and a zebra, and its park's paths and steps.
@@ -91,12 +95,14 @@ import {
   waterFixture,
   // #2975's street of shops, cafés and fuel stations the map's POIs mark, which `town=pois` rides.
   poiStreetFixture,
+  settingsFixture,
 } from '../src/game/footprint-fixtures-testing';
 import { HOLIDAY_DECORATIONS, VILLAGE_TREE } from '../src/game/decorations';
 import { mappedBuildingsOf } from '../src/game/mapped-buildings';
 import { cityCentreFixture } from '../src/game/testing/urban-fixtures';
 import { stylisedSceneDrawCallCeiling, villageDrawCallCeiling } from '../src/game/realistic-budget';
 import type { GameView, SceneFrame } from '../src/game/port';
+import { RIDE_LOOKS, rideWeatherOf, type RideLook } from '../src/game/ride-sky';
 import { corridorOrigin } from '../src/game/terrain';
 import { deviceToday } from '../src/game/season';
 import { routeHemisphere, routeLatitudeMagnitude } from '../src/game/world';
@@ -128,6 +134,8 @@ import {
   setRealisticChainLink,
   setRealisticTrees,
   threeGameRenderer,
+  fieldLifeStatsOf,
+  parkedCarStatsOf,
   villageHouseStatsOf,
   villageModelsShownOf,
   weatheringOf,
@@ -135,6 +143,8 @@ import {
   windowRoomsOf,
   lotRealismOf,
   type MappedBuildingStats,
+  type FieldLifeStats,
+  type ParkedCarStats,
   type VillageHouseStats,
 } from '../src/game/three-renderer';
 import {
@@ -187,6 +197,7 @@ import {
   villageRoute,
 } from '../src/demo/synthetic-road';
 import { outAndBackRoute } from '../src/game/route-fixtures-testing';
+import { climbBendRoute } from '../src/game/road-signs-fixtures-testing';
 import { fixtureLevelTown, plannedTown } from './realistic/town';
 import fixtureLevel from '../src/game/delivery/levels/fixtures/fixture-level.json';
 import { frameCensus, type FrameCensus } from './realistic/village';
@@ -211,6 +222,23 @@ const LOOP_METRES = 3_500;
 /** #1581's `town=mixed`: from 100 m short of the town to its far end, and round again. */
 const TOWN_FROM_METRES = 900;
 const TOWN_METRES = 1_200;
+
+/** The canvas a gate's rung walk draws at — #3282: the page's 16:9 at 320 × 180. */
+const RUNG_WALK_SIZE = { width: 320, height: 180 } as const;
+
+/** What one rung's held frame submitted — #3282. @see Window.__oylRealisticRungs */
+export interface RungCost {
+  /** The rung's own label. */
+  readonly rung: string;
+  /** Which world the view drew it in: `'stylised'` means the world never loaded. */
+  readonly world: string;
+  /** Draw calls, counted at the WebGL entry points. */
+  readonly calls: number;
+  /** Triangles, counted there too. */
+  readonly triangles: number;
+  /** The rung's last frame as a PNG data URL, when asked for. */
+  readonly photo?: string;
+}
 
 /** One window's numbers. */
 export interface RealisticSample {
@@ -331,6 +359,35 @@ declare global {
      * Only on `town=level`, the fixture level, with its own round's houses.
      * @see realistic/round.ts
      */
+    /**
+     * #3281: the page's last frame, its round and race taken off, drawn
+     * again as an ordinary ride in each look the setup offers: its calls and
+     * triangles and what it was drawn with. Absent until the first frame.
+     */
+    __oylRealisticLooks?: () => Readonly<
+      Record<
+        RideLook,
+        {
+          readonly calls: number;
+          readonly triangles: number;
+          readonly weather: ReturnType<typeof deliveryWeatherOf>;
+        }
+      >
+    >;
+    /**
+     * #3282: the page's held frame drawn at every rung of the realistic
+     * ladder in turn, top first, each `frames` times so the trees' hand-over
+     * and the mapped buildings' refill have settled, and what its last draw
+     * submitted, counted at the WebGL entry points — with `photograph`, and a
+     * PNG of each at the page's size, for the owner's look at every rung from
+     * one load. Without it the walk draws at a 320 × 180 canvas, the page's
+     * own 16:9 shape, which decides the calls and triangles as the size does
+     * not, so a gate's walk is cheap. The page's own rung and size are put
+     * back after. Only on a plain held load: `?at=`, no
+     * lever, layer, race or round, whose frames this does not rebuild.
+     * @see RungCost
+     */
+    __oylRealisticRungs?: (frames: number, photograph?: boolean) => readonly RungCost[];
     __oylRealisticRound?: (leads: readonly number[]) => {
       /** The houses on the round: the fixture level's own `round.houses`. */
       readonly houses: number;
@@ -397,6 +454,19 @@ declare global {
        */
       readonly villageHouses?: VillageHouseStats;
       /**
+       * #3278: the parked cars the view's belt drew on the last frame before
+       * the result was published — how many, how many with their wheels, and
+       * their triangles (`three-renderer.ts` §`parkedCarStatsOf`). Absent
+       * until a realistic frame carried a car.
+       */
+      readonly parkedCars?: ParkedCarStats;
+      /**
+       * #3286: the cows, sheep and bales the view's belt drew on the last
+       * frame before the result was published (`three-renderer.ts`
+       * §`fieldLifeStatsOf`). Absent until a realistic frame carried a piece.
+       */
+      readonly fieldLife?: FieldLifeStats;
+      /**
        * #1815: what the view's Delivery belt drew on the last frame before the
        * result was published, read back off its instances
        * (`three-renderer.ts` §`deliveryDrawnOf`). Absent unless `?delivery=`
@@ -413,8 +483,10 @@ declare global {
       readonly villageCeiling?: number;
       /**
        * #2366: a level's weather as the view drew the last frame — the rain
-       * drawn or not, and the exposure (dimmer at dusk). Absent unless
-       * `?weather=` asked for one (`three-renderer.ts` §`deliveryWeatherOf`).
+       * drawn or not, and the exposure (dimmer at dusk). Absent on a round
+       * with no `?weather=`; since #3281 on every load with no round too, for
+       * an ordinary ride's `?look=` and its clear control
+       * (`three-renderer.ts` §`deliveryWeatherOf`).
        */
       readonly weather?: ReturnType<typeof deliveryWeatherOf>;
       /**
@@ -622,7 +694,16 @@ async function run(): Promise<void> {
                                                       : // #2688: pitches and a playground.
                                                         config.town === 'fields'
                                                         ? fieldsFixture(latitude)
-                                                        : undefined;
+                                                        : // #3287: lots in three settings.
+                                                          config.town === 'settings'
+                                                          ? settingsFixture(latitude)
+                                                          : // #3252: every scenery setting, and the fences.
+                                                            config.town === 'scenery'
+                                                            ? sceneryFixture(latitude)
+                                                            : // #3286: pasture and arable fields.
+                                                              config.town === 'pasture'
+                                                              ? pastureFixture(latitude)
+                                                              : undefined;
   // #1559: or the level road through two villages, for validation 0002 AE2.
   const profile =
     mixed?.profile ??
@@ -631,7 +712,10 @@ async function run(): Promise<void> {
       : // #1996: the turning point the owner's course showed, for its frames.
         config.route === 'out-and-back'
         ? outAndBackRoute()
-        : realisticRoute(config.facing, config.place));
+        : // #3279: a climb, its top and a tight bend, for the road signs' frames.
+          config.route === 'signs'
+          ? climbBendRoute()
+          : realisticRoute(config.facing, config.place));
   const origin = mixed?.origin ?? corridorOrigin(profile);
   publish({ routeDigest: routeDigest(profile) });
   const town = ((): Parameters<typeof rideFrame>[0]['town'] => {
@@ -834,6 +918,12 @@ async function run(): Promise<void> {
       countrysideOff: countrysideWithLevers(config.leversOff),
       // #2685's pair: the golf courses and cemeteries as their planting alone.
       parkDressingOff: config.leversOff.includes('park-dressing'),
+      // #3278's pair: no parked car — and none in a Delivery round, whatever the lever.
+      parkedCarsOff: config.leversOff.includes('parked-cars') || config.delivery !== undefined,
+      // #3286's pair: no cow, sheep or bale in the mapped fields.
+      fieldLifeOff: config.leversOff.includes('field-life'),
+      // #3283's pair: no pacer, and the free ride's moving cars in its place.
+      pacerOff: config.leversOff.includes('pacer'),
       // #2973's pair: the mapped streets off the route undrawn.
       nearbyStreetsOff: !nearbyStreetsWithLevers(config.leversOff),
       // #2972's pair: the mapped footways and zebras undrawn.
@@ -854,6 +944,17 @@ async function run(): Promise<void> {
           ? undefined
           : { rain: config.weather !== 'dusk', dusk: config.weather !== 'rain' };
       drawn = { ...drawn, delivery: weather === undefined ? ahead : { ...ahead, weather } };
+    }
+    // #3281: an ordinary ride's light and weather, as the rider chose it.
+    if (config.look !== undefined) {
+      drawn = {
+        ...drawn,
+        weather: {
+          rain: config.look === 'rain' || config.look === 'rain-dusk',
+          dusk: config.look === 'dusk' || config.look === 'rain-dusk',
+          ...(config.look === 'overcast' ? { overcast: true } : {}),
+        },
+      };
     }
     // #1972: a lap race's pieces on the road ahead, or no race at all.
     if (config.race !== undefined) drawn = lapRaceAhead(drawn, distance);
@@ -896,6 +997,8 @@ async function run(): Promise<void> {
               treeTriangles: VILLAGE_TREE_TRIANGLES,
             };
       const villageHouses = villageHouseStatsOf(view);
+      const parkedCars = parkedCarStatsOf(view);
+      const fieldLife = fieldLifeStatsOf(view);
       const mapped = mappedBuildingStatsOf(view)?.stats;
       const delivery =
         config.delivery === undefined
@@ -913,9 +1016,17 @@ async function run(): Promise<void> {
         census,
         decorations,
         ...(villageHouses === undefined ? {} : { villageHouses }),
+        ...(parkedCars === undefined ? {} : { parkedCars }),
+        ...(fieldLife === undefined ? {} : { fieldLife }),
         ...(mapped === undefined ? {} : { mapped }),
         ...(delivery === undefined ? {} : { delivery }),
-        ...(config.weather === undefined ? {} : { weather: deliveryWeatherOf(view) }),
+        // #3281: and an ordinary ride's look, read back the same way — always,
+        // so a clear load is the control a look's load is compared with.
+        ...(config.weather === undefined &&
+        config.look === undefined &&
+        config.delivery !== undefined
+          ? {}
+          : { weather: deliveryWeatherOf(view) }),
         // A stylised race is the scenery-free frame's; the village's ceiling is
         // no part of it. #1971: a realistic race's frame is the village's.
         ...(drawn === undefined || (config.race !== undefined && config.world !== 'realistic')
@@ -982,6 +1093,57 @@ async function run(): Promise<void> {
       });
     }
   };
+  // #3282: the held frame at every realistic rung in turn, each drawn
+  // `frames` times, and what the last draw of each submitted. The levers that
+  // live on the realistic belts are applied again after each rung, as the
+  // loop applies them after the ladder moves.
+  window.__oylRealisticRungs = (frames, photograph = false) => {
+    const along = config.at;
+    if (along === undefined) throw new Error('the rungs are measured on the held frame of ?at=');
+    if (
+      config.leversOff.length > 0 ||
+      config.layersOff.length > 0 ||
+      config.race !== undefined ||
+      config.delivery !== undefined
+    ) {
+      throw new Error('the rungs are measured on a plain load: no lever, layer, race or round');
+    }
+    const applyRung = (at: WorldQualityState): void => {
+      view.setQuality(drawnRung(at));
+      foliageOrderedOf(view, foliageOrdered);
+      firDepthPrepassOf(view, firPrepass);
+      nearTreeFadeOf(view, nearTreeFade);
+      groundBlendOf(view, 1, 1, 1, crag);
+    };
+    // Small unless the owner wants pictures. @see Window.__oylRealisticRungs
+    if (!photograph) view.resize(RUNG_WALK_SIZE.width, RUNG_WALK_SIZE.height);
+    const costs = REALISTIC_LADDER.map((rung, level): RungCost => {
+      applyRung({ realistic: true, quality: { level: level as QualityLevel, pressure: 0 } });
+      let calls = 0;
+      let triangles = 0;
+      for (let frame = 0; frame < frames; frame += 1) {
+        // The loop's frame at this rung's budget, as `GameView` builds it.
+        view.render(
+          rideFrame({
+            profile,
+            origin,
+            distance: along,
+            elapsed: 0,
+            rung,
+            ...(town === undefined ? {} : { town }),
+          }),
+        );
+        calls = counter.takeCalls();
+        triangles = counter.takeTriangles();
+      }
+      const cost = { rung: rung.label, world: drawnWorldOf(view), calls, triangles };
+      // Before the next rung draws over it.
+      return photograph ? { ...cost, photo: canvas.toDataURL('image/png') } : cost;
+    });
+    applyRung(state);
+    resize();
+    return costs;
+  };
   // #2453: the last frame drawn again, without one piece and with it, read
   // back between the two renders of this one call, so no other frame comes
   // between them. The frame's own round or race is taken off both.
@@ -1007,6 +1169,39 @@ async function run(): Promise<void> {
     const seen = changedPixels(without, read(), width, height);
     // The frame with the piece, as a PNG, before the next frame draws over it.
     return photograph ? { ...seen, photo: canvas.toDataURL('image/png') } : seen;
+  };
+  /**
+   * #3281: frames drawn before the looks are read — the realistic rung's
+   * `handOverFrames` (10) and a refused swap's patience (20) over.
+   */
+  const LOOKS_SETTLE_FRAMES = 30;
+  // #3281: the last frame as an ordinary ride, in each look. Each is drawn
+  // twice and the second counted: a look's first frame grades its sky.
+  window.__oylRealisticLooks = () => {
+    if (drawn === undefined) throw new Error('no frame has been drawn yet');
+    const bare: SceneFrame = { ...drawn, delivery: undefined, lapRace: undefined };
+    // Settled first: a tree moves between its levels a step a frame
+    // (`tree-levels.ts` §`TreeHandOver`), so a frame drawn after others at
+    // another place is not yet the one this place settles to.
+    for (let settle = 0; settle < LOOKS_SETTLE_FRAMES; settle += 1) view.render(bare);
+    const read = (look: RideLook) => {
+      const frame: SceneFrame = { ...bare, weather: rideWeatherOf(look) };
+      view.render(frame);
+      counter.takeCalls();
+      counter.takeTriangles();
+      view.render(frame);
+      const calls = counter.takeCalls();
+      const triangles = counter.takeTriangles();
+      return {
+        calls,
+        triangles,
+        weather: deliveryWeatherOf(view),
+      };
+    };
+    return Object.fromEntries(RIDE_LOOKS.map((look) => [look, read(look)])) as Record<
+      RideLook,
+      ReturnType<typeof read>
+    >;
   };
   // #2513: a real round on the page's town — the product's own pick, markers
   // and HUD words — its rider held before each house in turn, in route order,

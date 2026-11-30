@@ -2584,7 +2584,9 @@ describe('the shapes the models bring — #341', () => {
     return loadSceneryModels(loaderFrom(donor, 'tree-conifer')).then(() => {
       const belt = new ScatterBelt();
 
-      // Every kind with a model in the table now draws the loaded shape…
+      // Every kind with a model in the table now draws the loaded shape. (The
+      // files #3287 draws beside it are a batched belt's:
+      // `stylised-folds.test.ts`.)
       for (const kind of Object.keys(SCENERY_MODELS) as SceneryKind[]) {
         expect(meshFor(belt, kind)?.geometry.getAttribute('position').count).toBe(modelVertices);
       }
@@ -4452,6 +4454,9 @@ describe('what the realistic structures cost in meshes — #482', () => {
     for (const [kind, parts] of Object.entries(REALISTIC_BOUNDARY_PARTS)) {
       for (const surface of parts) pairs.add(`${surface}:${kind}`);
     }
+    // #3252: and the fence's second shape, the built fences' one mesh — the
+    // timber fence and the noise barrier, in the planks the fence wears.
+    pairs.add('planks:fence:built');
     expect(built).toBe(pairs.size);
     expect(built).toBe(REALISTIC_STRUCTURE_MESHES);
     belts.dispose();
