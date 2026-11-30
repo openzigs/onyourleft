@@ -125,6 +125,14 @@ export const ROTATION_RIDER_PULL_MS = 30_000;
 /** After the target, the pull-off is asked for once more this much later, ms: **10 s**. */
 export const ROTATION_RIDER_GRACE_MS = 10_000;
 
+/**
+ * A pull change with the rider aside is over this long after it began, ms:
+ * **30 s** (#3500). A rider who has not come back behind the last wheel by
+ * then, at any power, is counted off the front and takes the last seat; the
+ * new front stays on it. One who eases as asked is back in about 3 s.
+ */
+export const ROTATION_RIDER_CHANGE_MOST_MS = 30_000;
+
 /** A rider on the front this far under the group's speed is fading, m/s: **1.5 km/h**. */
 export const ROTATION_FADE_MARGIN_MPS = 1.5 / 3.6;
 
@@ -554,7 +562,16 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
     case 'changing': {
       const aside = state.aside as string;
       const last = order[order.length - 1] as string;
-      return same(distanceOf(view, aside) < distanceOf(view, last) ? 'latching' : 'changing');
+      if (distanceOf(view, aside) < distanceOf(view, last)) return same('latching');
+      // The rider aside who has not come back by the bound is seated last.
+      if (
+        aside === riderIdOf(state.line) &&
+        state.pull !== null &&
+        view.atMs - state.pull.fromMs >= ROTATION_RIDER_CHANGE_MOST_MS
+      ) {
+        return { ...same('steady'), order: [...order, aside], aside: null };
+      }
+      return same('changing');
     }
     case 'latching': {
       const aside = state.aside as string;

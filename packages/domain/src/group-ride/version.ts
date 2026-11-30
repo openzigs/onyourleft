@@ -20,6 +20,8 @@
  *   without one rides exactly as under 2.
  * - **4** (#3500): after the rider presses pull off, the new front comes past
  *   them at the catch-up margin whatever they ride, rather than held in their
- *   shelter, so the change completes in a bounded time.
+ *   shelter; a rider above that margin is seated last
+ *   `ROTATION_RIDER_CHANGE_MOST_MS` into the change, so it completes in a
+ *   bounded time at any power.
  */
 export const GROUP_RIDE_CODE_VERSION = 4;

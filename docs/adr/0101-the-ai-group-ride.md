@@ -771,8 +771,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   [#3500](https://github.com/openzigs/onyourleft/issues/3500): *the new front comes past anyway*.
   The rider presses, then keeps their power. If they are still aside and ahead of the last wheel
   10 s into the change (`ROTATION_RIDER_GRACE_MS`), the new front rides the rotation's catch-up
-  margin (`ROTATION_CATCH_UP_SHARE`, 12 %) and leads the line past them, whatever they ride. A rider
-  who eases as asked is behind the line long before that, so the line holds its speed for them as
+  margin (`ROTATION_CATCH_UP_SHARE`, 12 %) and leads the line past them. A rider who rides more than
+  that margin above the line's speed cannot be passed, so the change is bounded in time instead:
+  30 s after it began (`ROTATION_RIDER_CHANGE_MOST_MS`) a rider still aside is counted off the front
+  and takes the last seat, the new front stays on it, and the line is steady again, at any power
+  the rider rides. A rider who eases as asked is behind the line long before that, so the line holds its speed for them as
   D-3.5 says. The `ease` cue is said again every 6 s (`CUE_EASE_REPEAT_MS`) while the rider is
   still drifting back, at the one level that says it (Learn). The rider's physics is never touched
   (D-4.5), and nothing reaches a trainer (D-6.1). (#3500)

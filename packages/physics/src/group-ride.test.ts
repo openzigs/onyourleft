@@ -19,6 +19,7 @@ import {
   gradeAt,
   metres,
   metresPerSecond,
+  ROTATION_RIDER_CHANGE_MOST_MS,
   startGroupRide,
   stepGroupRide,
   type MemberView,
@@ -394,6 +395,28 @@ describe('#3500: after a press, the new front comes past even if the rider has n
     expect(took).toBeLessThanOrEqual(30);
     expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
   });
+
+  it.each([1.2, 1.5])(
+    'a rider at x%s the open-air power, above the catch-up margin, is counted off within the bound',
+    (multiple) => {
+      const { frames } = rideGroup({
+        course: FLAT,
+        targetKmh: TARGET_KMH,
+        line: [RIDER, bot('b1'), bot('b2'), bot('b3'), bot('b4'), bot('b5')],
+        seconds: 120,
+        rider: { watts: holding * multiple, pressAfterSeconds: 20 },
+      });
+      const from = frames.findIndex((frame) => frame.tick.state.rotation.aside === YOU);
+      expect(from).toBeGreaterThan(0);
+      const back = frames.findIndex(
+        (frame, index) => index > from && frame.tick.state.rotation.aside === null,
+      );
+      expect(back).toBeGreaterThan(from);
+      const took = ((frames[back] as Frame).atMs - (frames[from] as Frame).atMs) / 1_000;
+      expect(took).toBeLessThanOrEqual(ROTATION_RIDER_CHANGE_MOST_MS / 1_000 + 1);
+      expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
+    },
+  );
 
   it('a rider who eases as asked is passed at the line’s speed: no bot rides over it for them', () => {
     // The default rider eases aside; the line holds within 0.5 km/h (criterion 5 above).

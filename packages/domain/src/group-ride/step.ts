@@ -508,9 +508,11 @@ export function stepGroupRide(
         // #3500: the rider who pulled off is still aside and ahead of the
         // last wheel {@link ROTATION_RIDER_GRACE_MS} into the change. The line
         // comes past them at the catch-up margin, its front leading it,
-        // whatever they ride, rather than being held in the shelter of a
-        // rider it is meant to pass. One who eases as asked is behind a line
-        // of six in about 3 s, long before, and the line holds its speed.
+        // rather than being held in the shelter of a rider it is meant to
+        // pass. A rider above that margin cannot be passed: the rotation
+        // seats them last after ROTATION_RIDER_CHANGE_MOST_MS. One who eases
+        // as asked is behind a line of six in about 3 s, long before, and the
+        // line holds its speed.
         const { pull } = rotation.state;
         const last = order[order.length - 1] as string;
         const comingPast =
