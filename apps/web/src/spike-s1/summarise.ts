@@ -76,8 +76,7 @@ export function summarise(
     inWindow.filter((event) => event.kind === kind).map((event) => event.ms);
   const notifies = at('notify');
   const ticks = at('tick');
-  const end = Math.min(toMs, Math.max(fromMs, ...inWindow.map((event) => event.ms)));
-  const buckets = new Array<number>(Math.max(1, Math.ceil((end - fromMs) / TEN_MINUTES_MS))).fill(
+  const buckets = new Array<number>(Math.max(1, Math.ceil((toMs - fromMs) / TEN_MINUTES_MS))).fill(
     0,
   );
   for (const instant of notifies) {
@@ -90,8 +89,8 @@ export function summarise(
     notifies: notifies.length,
     ticks: ticks.length,
     boots: at('boot'),
-    notifyGaps: gaps(notifies, fromMs, end),
-    tickGaps: gaps(ticks, fromMs, end),
+    notifyGaps: gaps(notifies, fromMs, toMs),
+    tickGaps: gaps(ticks, fromMs, toMs),
     perTenMinutes: buckets,
     lifecycle: inWindow
       .filter((event) => event.kind !== 'notify' && event.kind !== 'tick')

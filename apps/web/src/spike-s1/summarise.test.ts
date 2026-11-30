@@ -30,7 +30,10 @@ describe('summarise', () => {
   it('reports a gap longer than three seconds, the window edges included', () => {
     const events = [row('notify', 0), row('notify', 1000), row('notify', 6000), row('tick', 7000)];
     const summary = summarise(events, 0, 10_000);
-    expect(summary.notifyGaps).toEqual([{ fromMs: 1000, toMs: 6000, lengthMs: 5000 }]);
+    expect(summary.notifyGaps).toEqual([
+      { fromMs: 1000, toMs: 6000, lengthMs: 5000 },
+      { fromMs: 6000, toMs: 10_000, lengthMs: 4000 },
+    ]);
     // The tick log starts at 7 s: JS was not ticking before it.
     expect(summary.tickGaps).toEqual([{ fromMs: 0, toMs: 7000, lengthMs: 7000 }]);
   });
@@ -51,7 +54,21 @@ describe('summarise', () => {
       row('notify', 600_000),
       row('tick', 1_200_000),
     ];
-    expect(summarise(events, 0, 2_000_000).perTenMinutes).toEqual([2, 1]);
+    expect(summarise(events, 0, 2_000_000).perTenMinutes).toEqual([2, 1, 0, 0]);
+  });
+
+  it('reports silence that lasts until the end of the window', () => {
+    const hour = 3_600_000;
+    const events = [row('notify', 0), row('notify', 1000), row('tick', 1000), row('tick', 300_000)];
+    const summary = summarise(events, 0, 2 * hour);
+    expect(summary.notifyGaps).toEqual([
+      { fromMs: 1000, toMs: 2 * hour, lengthMs: 2 * hour - 1000 },
+    ]);
+    expect(summary.tickGaps).toEqual([
+      { fromMs: 1000, toMs: 300_000, lengthMs: 299_000 },
+      { fromMs: 300_000, toMs: 2 * hour, lengthMs: 2 * hour - 300_000 },
+    ]);
+    expect(summary.perTenMinutes).toHaveLength(12);
   });
 
   it('lists a boot inside the window, which is a reload', () => {

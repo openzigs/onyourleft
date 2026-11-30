@@ -127,7 +127,7 @@ export function installS1Probe(host: ProbeHost): void {
   };
   hooks.__s1 = {
     summary: async (fromMs?: number, toMs?: number) =>
-      summarise(await readAll(), fromMs ?? 0, toMs ?? Number.MAX_SAFE_INTEGER),
+      summarise(await readAll(), fromMs ?? 0, toMs ?? Date.now()),
     events: readAll,
     recorded: async (fromMs?: number, toMs?: number) => getRecordedSeries(host.store, fromMs, toMs),
   };
