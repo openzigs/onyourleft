@@ -84,21 +84,27 @@ on:
   pull_request:
     # What decides what runs here, as well as this file (#878's review): a
     # pull request that retags a describe or edits a moved check sees it run
-    # before merge. Still not required.
+    # before merge. Still not required. Every spec with a nightly describe
+    # is listed, and `nightly-split.test.ts` fails on one that is not (#3494).
     paths:
       - .github/workflows/nightly.yml
       - apps/web/browser/nightly.ts
       - apps/web/browser/game.browser.spec.ts
+      - apps/web/browser/list-detail.browser.spec.ts
+      - apps/web/browser/motion.browser.spec.ts
       - apps/web/browser/not-run-reporter.ts
       - apps/web/browser/open-world.browser.spec.ts
       - apps/web/browser/realistic.browser.spec.ts
       - apps/web/browser/realistic-delivery.browser.spec.ts
+      - apps/web/browser/realistic-field-life.browser.spec.ts
       - apps/web/browser/realistic-lap-race.browser.spec.ts
       - apps/web/browser/realistic-ride.ts
       - apps/web/browser/realistic-mapped.browser.spec.ts
       - apps/web/browser/realistic-town.browser.spec.ts
       - apps/web/browser/realistic-trees.browser.spec.ts
+      - apps/web/browser/realistic-wreath.browser.spec.ts
       - apps/web/browser/reflow.browser.spec.ts
+      - apps/web/browser/sections.browser.spec.ts
       - apps/web/playwright.config.ts
       - apps/web/package.json
       - apps/web/src/game/near-field.test.ts

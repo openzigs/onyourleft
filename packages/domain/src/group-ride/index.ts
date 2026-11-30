@@ -8,6 +8,15 @@ export { GroupRideError } from './errors';
 // The version of these rules a ride was ridden under (#3303), kept with the ride.
 export { GROUP_RIDE_CODE_VERSION } from './version';
 
+// The kind of ride (#3420): no-drop, the default, or a drop ride with one warning.
+export type { GroupRideKind } from './drop';
+export {
+  GROUP_DROP_WARNING_MS,
+  GROUP_RIDE_DEFAULT_KIND,
+  GROUP_RIDE_KINDS,
+  isGroupRideKind,
+} from './drop';
+
 // The line's phases and each member's role (#3299): closed lists, exhaustive switches.
 export type { LinePhase, LineSeats, RiderRole } from './roles';
 export { asideRole, isLineRole, LINE_PHASES, lineRoles, RIDER_ROLES } from './roles';
@@ -77,6 +86,7 @@ export {
   CUE_CLIMB_AHEAD_METRES,
   CUE_CORRECTION_GAP_MS,
   CUE_CORRECTION_KINDS,
+  CUE_DROP_KINDS,
   CUE_EASE_REPEAT_MS,
   CUE_EASED_DWELL_MS,
   CUE_EASED_METRES,

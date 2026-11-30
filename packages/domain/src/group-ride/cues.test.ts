@@ -18,6 +18,7 @@ import {
   CUE_CEILING_PER_MINUTE,
   CUE_CORRECTION_GAP_MS,
   CUE_CORRECTION_KINDS,
+  CUE_DROP_KINDS,
   CUE_EVENT_KINDS,
   CUE_FADE_CLEAN_ROTATIONS,
   CUE_GAP_METRES,
@@ -36,6 +37,7 @@ import {
   type CueLevel,
   type CueState,
 } from './cues';
+import { GROUP_DROP_WARNING_MS } from './drop';
 import { GroupRideError } from './errors';
 import { CUES_ON_MAIN, type MainSelection } from './fixtures/cues-main';
 import type { LinePhase, RiderRole } from './roles';
@@ -82,6 +84,8 @@ interface Alter {
   readonly view?: (window: LineWindow) => RotationView;
   readonly power?: (atMs: number) => number | null;
   readonly threshold?: number | null;
+  /** A drop ride's warning end at each window (#3420); absent, none. */
+  readonly warning?: (atMs: number) => number | null;
   /** The coaching the selector starts at (#3422); absent, `startCues`'s own default. */
   readonly coaching?: CueCoaching;
 }
@@ -100,6 +104,7 @@ function cuesOver(
       line: alter.view?.(window) ?? window.view,
       powerWatts: alter.power === undefined ? 200 : alter.power(window.atMs),
       thresholdWatts: alter.threshold ?? null,
+      ...(alter.warning === undefined ? {} : { warningEndsAtMs: alter.warning(window.atMs) }),
     });
     state = step.state;
     said.push({ atMs: window.atMs, cue: step.cue, mark: step.mark });
@@ -312,6 +317,24 @@ describe('at most one correction every 20 s; events are never held', () => {
   });
 });
 
+/** The rider's role made `role` from `fromMs` until `toMs`, as `stepGroupRide` names a standing (#3420). */
+function roleFrom(
+  role: RiderRole,
+  fromMs: number,
+  toMs: number,
+): (window: LineWindow) => RotationStep {
+  return (window) =>
+    window.atMs >= fromMs && window.atMs < toMs
+      ? { ...window.step, roles: { ...window.step.roles, you: role } }
+      : window.step;
+}
+
+/** A drop warning from `fromMs`, its countdown `GROUP_DROP_WARNING_MS` long, then none. */
+function warningFrom(fromMs: number): (atMs: number) => number | null {
+  const endsAtMs = fromMs + GROUP_DROP_WARNING_MS;
+  return (atMs) => (atMs >= fromMs && atMs < endsAtMs ? endsAtMs : null);
+}
+
 /**
  * A ride, and how to change it, that makes each kind be said with power: the
  * table the silence test runs. `widen` scales how far out of band a
@@ -405,6 +428,13 @@ function scenario(
     }
     case 'shorter-pull':
       return { windows: clean, alter: { threshold: 180, power: () => 200 } };
+    case 'drop-warning':
+      return {
+        windows: clean,
+        alter: { step: roleFrom('off-the-back', 130_000, 140_000), warning: warningFrom(130_000) },
+      };
+    case 'dropped':
+      return { windows: clean, alter: { step: roleFrom('dropped', 130_000, 160_000) } };
     case 'coaching-fades':
       return { windows: ride({ rider: CLEAN, seconds: 600 }), alter: { coaching: FADING } };
     default:
@@ -691,7 +721,10 @@ describe('a view the selector refuses', () => {
   });
 
   it('a role or a phase from outside the lists: refused, never defaulted', () => {
-    const oddRole = { ...first.step, roles: { ...first.step.roles, you: 'dropped' as RiderRole } };
+    const oddRole = {
+      ...first.step,
+      roles: { ...first.step.roles, you: 'abandoned' as RiderRole },
+    };
     expect(
       codeOf(() =>
         stepCues(startCues(0), {
@@ -704,7 +737,7 @@ describe('a view the selector refuses', () => {
     ).toBe('unknown-value');
     const oddPhase = {
       ...first.step,
-      state: { ...first.step.state, phase: 'dropped' as LinePhase },
+      state: { ...first.step.state, phase: 'abandoned' as LinePhase },
     };
     expect(
       codeOf(() =>
@@ -773,20 +806,30 @@ function selectedAt(said: readonly Said[], kind: CueKind): number[] {
 }
 
 describe('coaching levels: which kinds each level can select — #3422', () => {
-  it('the table: learn every kind; remind the four events and every correction; quiet the four events', () => {
+  it('the table: learn every kind; remind the six events and every correction; quiet the six events', () => {
     expect([...CUE_LEVELS]).toEqual(['learn', 'remind', 'quiet']);
     expect(CUE_LEVEL_KINDS.learn).toEqual(CUE_KINDS);
+    // #3420: a drop ride's two kinds are said at every level.
     expect([...CUE_REMIND_EVENT_KINDS].sort()).toEqual(
-      ['last-wheel', 'pull-off', 'regroup', 'your-pull'].sort(),
+      ['last-wheel', 'pull-off', 'regroup', 'your-pull', 'drop-warning', 'dropped'].sort(),
     );
     expect(CUE_LEVEL_KINDS.remind).toEqual([
       'your-pull',
       'pull-off',
       'last-wheel',
       'regroup',
+      'drop-warning',
+      'dropped',
       ...CUE_CORRECTION_KINDS,
     ]);
-    expect(CUE_LEVEL_KINDS.quiet).toEqual(['your-pull', 'pull-off', 'last-wheel', 'regroup']);
+    expect(CUE_LEVEL_KINDS.quiet).toEqual([
+      'your-pull',
+      'pull-off',
+      'last-wheel',
+      'regroup',
+      'drop-warning',
+      'dropped',
+    ]);
   });
 
   // Every kind's ride under every level, its corrections ridden far enough out
@@ -1005,5 +1048,185 @@ describe('platform-free, and only + − × ÷ min max sqrt (ADR 0067 D-5.2)', ()
     }
     const maths = [...code.matchAll(/Math\.(\w+)/g)].map((match) => match[1]);
     expect(maths.every((name) => name === 'min' || name === 'max' || name === 'sqrt')).toBe(true);
+  });
+});
+
+describe('a drop ride’s cues — #3420', () => {
+  const windows = ride({ rider: CLEAN, seconds: 260 });
+  const count = (said: readonly Said[], kind: CueKind): number =>
+    kinds(said).filter((each) => each === kind).length;
+
+  it('says the warning once a departure, however long its countdown runs, and once more for a second departure', () => {
+    // Two departures: 130 s to 140 s, and 170 s to 175 s, cancelled before its end.
+    const first = warningFrom(130_000);
+    const warning = (atMs: number): number | null =>
+      first(atMs) ?? (atMs >= 170_000 && atMs < 175_000 ? 180_000 : null);
+    const step = (window: LineWindow): RotationStep =>
+      roleFrom(
+        'off-the-back',
+        130_000,
+        140_000,
+      )({
+        ...window,
+        step: roleFrom('off-the-back', 170_000, 175_000)(window),
+      });
+    const { said } = cuesOver(windows, { step, warning });
+    const at = said.filter((each) => each.cue?.kind === 'drop-warning').map((each) => each.atMs);
+    expect(at).toEqual([130_000, 170_000]);
+  });
+
+  it('says nothing for a countdown that stays the same: the warning is one event, not a repeat', () => {
+    const { said } = cuesOver(windows, { warning: () => 500_000 });
+    expect(count(said, 'drop-warning')).toBe(1);
+  });
+
+  it('says dropped once, then nothing until the re-join, which is back-in-line', () => {
+    // Dropped from 130 s; a climb's approach begins and ends while they are
+    // (its cue is let go); last wheel from 160 s, after it.
+    const climbing = ride({
+      rider: CLEAN,
+      seconds: 260,
+      climbAheadM: (frontM) => (frontM < 1_300 ? 1_400 - frontM : null),
+    });
+    const dropped = roleFrom('dropped', 130_000, 160_000);
+    const step = (window: LineWindow): RotationStep =>
+      window.atMs >= 160_000 && window.atMs < 170_000
+        ? { ...window.step, roles: { ...window.step.roles, you: 'last-wheel' } }
+        : dropped(window);
+    const { said } = cuesOver(climbing, { step });
+    const during = said.filter((each) => each.atMs >= 130_000 && each.atMs < 160_000);
+    expect(kinds(during)).toEqual(['dropped']);
+    expect(during.every((each) => each.mark === null)).toBe(true);
+    // The climb began while they were dropped: they were never told of it.
+    const climbAt = climbing.find(
+      (window) => window.view.climbAheadM !== null && window.view.climbAheadM <= 300,
+    )?.atMs as number;
+    expect(climbAt).toBeGreaterThan(130_000);
+    expect(climbAt).toBeLessThan(160_000);
+    expect(climbing.find((window) => window.atMs === 160_000)?.view.climbAheadM).toBeNull();
+    expect(said.find((each) => each.atMs === 160_000)?.cue).toEqual({
+      family: 'event',
+      kind: 'back-in-line',
+    });
+    expect(count(said, 'dropped')).toBe(1);
+  });
+
+  it('says both drop kinds during a hard effort, where every other event but the line’s safety is held', () => {
+    const climbing = ride({ rider: CLEAN, seconds: 260, climbAheadM: () => 0 });
+    const step = (window: LineWindow): RotationStep =>
+      roleFrom(
+        'off-the-back',
+        130_000,
+        140_000,
+      )({
+        ...window,
+        step: roleFrom('dropped', 140_000, 150_000)(window),
+      });
+    const { said } = cuesOver(climbing, { step, warning: warningFrom(130_000) });
+    expect(said.find((each) => each.atMs === 130_000)?.cue?.kind).toBe('drop-warning');
+    expect(said.find((each) => each.atMs === 140_000)?.cue?.kind).toBe('dropped');
+    expect([...CUE_DROP_KINDS]).toEqual(['drop-warning', 'dropped']);
+  });
+
+  it('never says a drop kind on a ride with no warning and no dropped role', () => {
+    const { said } = cuesOver(windows);
+    for (const kind of CUE_DROP_KINDS) expect(kinds(said)).not.toContain(kind);
+  });
+
+  it('tells a dropped rider that a soft drop’s line regroups for them over the crest (#3421)', () => {
+    // Dropped from 130 s; the line regroups from 140 s.
+    const dropped = roleFrom('dropped', 130_000, 200_000);
+    const step = (window: LineWindow): RotationStep => {
+      const ridden = dropped(window);
+      return window.atMs >= 140_000
+        ? { ...ridden, state: { ...ridden.state, phase: 'regrouping' } }
+        : ridden;
+    };
+    const { said } = cuesOver(windows, { step });
+    expect(
+      said
+        .filter((each) => each.atMs >= 130_000 && each.atMs < 200_000 && each.cue !== null)
+        .map((each) => each.cue?.kind),
+    ).toEqual(['dropped', 'regroup']);
+  });
+});
+
+describe('a drop ride’s cues at every coaching level, and the fade — #3420 with #3422', () => {
+  it('remind and quiet say both drop kinds, during a hard effort too', () => {
+    const climbing = ride({ rider: CLEAN, seconds: 260, climbAheadM: () => 0 });
+    const step = (window: LineWindow): RotationStep =>
+      roleFrom(
+        'off-the-back',
+        130_000,
+        140_000,
+      )({
+        ...window,
+        step: roleFrom('dropped', 140_000, 150_000)(window),
+      });
+    for (const level of CUE_LEVELS) {
+      const { said } = cuesOver(climbing, {
+        step,
+        warning: warningFrom(130_000),
+        coaching: { level },
+      });
+      expect(said.find((each) => each.atMs === 130_000)?.cue?.kind, level).toBe('drop-warning');
+      expect(said.find((each) => each.atMs === 140_000)?.cue?.kind, level).toBe('dropped');
+    }
+  });
+
+  it('at quiet a dropped rider still hears only dropped, and the regroup for them, and nothing is marked', () => {
+    const windows = ride({ rider: CLEAN, seconds: 260 });
+    // While the rider is dropped the line asks for a pull-off (which Quiet
+    // says to a rider in the line) and then regroups (#3421): the dropped
+    // rider's filter holds the first and lets the second through.
+    const asked = (step: RotationStep, atMs: number): RotationStep =>
+      atMs >= 140_000 && atMs < 145_000
+        ? { ...step, requests: [{ kind: 'pull-off-due' }] }
+        : atMs >= 150_000 && atMs < 155_000
+          ? { ...step, state: { ...step.state, phase: 'regrouping' } }
+          : step;
+    const dropped = roleFrom('dropped', 130_000, 160_000);
+    const step = (window: LineWindow): RotationStep => asked(dropped(window), window.atMs);
+    const { said } = cuesOver(windows, { step, coaching: { level: 'quiet' } });
+    const during = said.filter((each) => each.atMs >= 130_000 && each.atMs < 160_000);
+    expect(kinds(during)).toEqual(['dropped', 'regroup']);
+    expect(said.every((each) => each.mark === null)).toBe(true);
+    // The same ask, on a wheel, is said at Quiet: the alteration bites.
+    const onWheel = (window: LineWindow): RotationStep => asked(window.step, window.atMs);
+    const heard = cuesOver(windows, { step: onWheel, coaching: { level: 'quiet' } }).said;
+    expect(kinds(heard.filter((each) => each.atMs >= 140_000 && each.atMs < 160_000))).toContain(
+      'pull-off',
+    );
+  });
+
+  it('being dropped spoils the rotation, and the re-join from dropped does not end it', () => {
+    const windows = ride({ rider: CLEAN, seconds: 900 });
+    const clean = cuesOver(windows, { coaching: FADING });
+    const backs = selectedAt(clean.said, 'back-in-line');
+    const first = backs[0] as number;
+    const second = backs[1] as number;
+    const fromMs = first + 5_000;
+    const toMs = first + 15_000;
+    // Dropped on the way up the line, before the rotation's pull; back on a wheel after.
+    expect(toMs).toBeLessThan(second);
+    const atRejoin = windows.find((window) => window.atMs === toMs);
+    expect(['in-line', 'last-wheel', 'second-wheel']).toContain(atRejoin?.step.roles['you']);
+    const dropped = cuesOver(windows, {
+      coaching: FADING,
+      step: roleFrom('dropped', fromMs, toMs),
+    });
+    const index = (atMs: number) => dropped.said.findIndex((each) => each.atMs === atMs);
+    // The re-join is said as back-in-line, and it does not end the rotation.
+    expect(dropped.said[index(toMs)]?.cue).toEqual({ family: 'event', kind: 'back-in-line' });
+    expect(dropped.states[index(toMs)]?.rotationClean).toBe(false);
+    expect(dropped.states[index(toMs)]?.cleanRotations).toBe(1);
+    // The rotation under way, with its pull, ends unclean at the next way back in.
+    expect(dropped.states[index(second)]?.cleanRotations).toBe(1);
+    expect(clean.states[index(second)]?.cleanRotations).toBe(2);
+    // So the fade is a rotation later.
+    const droppedBacks = selectedAt(dropped.said, 'back-in-line').filter((atMs) => atMs !== toMs);
+    expect(selectedAt(dropped.said, 'coaching-fades')).toEqual([
+      (droppedBacks[CUE_FADE_CLEAN_ROTATIONS] as number) + ROTATION_WINDOW_MS,
+    ]);
   });
 });
