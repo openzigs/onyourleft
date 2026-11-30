@@ -10810,9 +10810,18 @@ html:has(.oyl-open-world__go) {
    runner's rendering that put the notices under the tier into the route
    panel at 1280×800 (`ride-notices.browser.spec.ts` §"#2381"), measured in
    the Playwright 1.63 Linux image. The gauge still draws the scale, its end
-   mark the 59 %, and a screen reader still reads the line. */
+   mark the 59 %, and a screen reader still reads the line.
+   ⚠️ **Only on a field with its gauge.** A draft the rider turned off in *Your
+   ride* (#2967) reads *Off* with "Your choice" under it and has no gauge and
+   no unit, and measured it is the drafted field's height with the line
+   drawn, so the tier does not grow. Clipped, that line was a 1×1 px box on the owner's 1280×800 tablet
+   (owner ruling of 2026-11-29), so it is drawn: `ride.browser.spec.ts`
+   §"#2967" measures its box and the HUD laid out with it. */
 @media (min-width: 50rem) and (min-height: 50rem) {
-  .oyl-game--riding .oyl-hud__fields--secondary > .oyl-hud__field--solo-draft .oyl-hud__detail {
+  .oyl-game--riding
+    .oyl-hud__fields--secondary
+    > .oyl-hud__field--solo-draft:has(.oyl-hud__gauge)
+    .oyl-hud__detail {
     position: absolute;
     width: 1px;
     height: 1px;

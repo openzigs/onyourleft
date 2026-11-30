@@ -5346,8 +5346,10 @@ function GameScreen({
         // D-3.2: the rider's draft from the line, ridden from the next step
         // on as a race's is: a multiplier on the rider's drag in the
         // simulation and nothing else. After the grade above was sampled, so
-        // this frame's write never sees it. `1` once the group ride ended.
-        simulation.draftWith(finished ? 1 : timed.riderDraft);
+        // this frame's write never sees it. `1` once the group ride ended,
+        // and #2967: `1` for a rider who chose no draft in *Your ride*, whose
+        // HUD reads *Off*: the line still rides, and shelters nobody.
+        simulation.draftWith(finished || draftDeclinedRef.current ? 1 : timed.riderDraft);
         // What the ride keeps of its group, to the recording under it: every
         // frame, so a recording begun part-way through the ride has it too,
         // the frame it ended at the finish included.
