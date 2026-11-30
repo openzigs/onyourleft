@@ -15,6 +15,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { applyInsets, PIXEL_TABLET_LANDSCAPE_INSETS } from './insets';
 import { SUBPIXEL_TOLERANCE, openRide } from './ride-stage';
+import { PRODUCT_ORIGIN } from '../playwright.config';
 
 import { AA_LARGE_TEXT_OR_NON_TEXT, AA_TEXT, contrastRatio } from '../src/design/contrast';
 
@@ -1405,6 +1406,81 @@ test.describe('#2723 — the AI pacer’s controls on the chooser', () => {
       // The control: one column of the two, as it shipped.
       expect(control.right - control.left).toBeLessThan(width / 2);
       expect(control.consentLines).toBeGreaterThan(shipped.consentLines);
+    });
+  }
+});
+
+/*
+ * #2578 — A LEVEL'S WEATHER, FOUR CHIPS ON ONE ROW ON THE TABLET.
+ *
+ * The owner's ruling of 2026-11-29, from a 1280×800 screenshot: the fourth
+ * chip, *Dusk*, wrapped to a second row under *Level's own*, *Clear* and
+ * *Rain*. On the product build (a level's round is the product's own, not the
+ * ride harness's), Morning Round's setup with its round on, at 1280×800 and
+ * inside the Android shell's insets: the four chips share one row, each is
+ * whole inside the choice, and each keeps #667's 44 px floor.
+ */
+const LEVEL_WEATHER_VIEWPORTS: readonly ChooserViewport[] = [
+  { name: 'a landscape tablet — 1280×800', width: 1280, height: 800, insets: false },
+  TABLET_IN_THE_SHELL_CHOOSER,
+];
+
+/** #667's floor on a radio row, which a chip is (`theme.css` §"CHIPS"). */
+const CHIP_TARGET_PIXELS = 44;
+
+test.describe('#2578 — a level’s four weather chips are one row on the tablet', () => {
+  for (const viewport of LEVEL_WEATHER_VIEWPORTS) {
+    test(`Level’s own, Clear, Rain and Dusk on one row — ${viewport.name}`, async ({ page }) => {
+      if (viewport.insets) {
+        await applyInsets(page, PIXEL_TABLET_LANDSCAPE_INSETS);
+      }
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.goto(`${PRODUCT_ORIGIN}/#/game?route=level%3Amorning-round&play=delivery`);
+      const chips = page.locator('.oyl-game__weather .oyl-chips__options > label');
+      await expect(chips).toHaveCount(4);
+      const read = await page.evaluate(() => {
+        const options = document.querySelector('.oyl-game__weather .oyl-chips__options');
+        const box = (element: Element) => {
+          const { left, top, right, bottom, height } = element.getBoundingClientRect();
+          return { left, top, right, bottom, height };
+        };
+        return {
+          options: options === null ? undefined : box(options),
+          chips: [
+            ...document.querySelectorAll('.oyl-game__weather .oyl-chips__options > label'),
+          ].map((each) => ({ text: (each.textContent ?? '').trim(), ...box(each) })),
+        };
+      });
+      console.log(
+        `#2578 weather chips — ${viewport.name}: ${read.chips
+          .map(
+            (each) =>
+              `${each.text} ${(each.right - each.left).toFixed(0)}×${each.height.toFixed(0)} at ${each.top.toFixed(0)}`,
+          )
+          .join(', ')}`,
+      );
+      expect(read.chips.map((each) => each.text)).toEqual([
+        'Level’s own: clear',
+        'Clear',
+        'Rain',
+        'Dusk',
+      ]);
+      const first = read.chips[0];
+      if (first === undefined || read.options === undefined) throw new Error('no weather chips');
+      for (const chip of read.chips) {
+        // One row: every chip's top is the first's.
+        expect(
+          Math.abs(chip.top - first.top),
+          `${chip.text} is on the first row`,
+        ).toBeLessThanOrEqual(SUBPIXEL_TOLERANCE);
+        expect(chip.height, `${chip.text} keeps the 44 px floor`).toBeGreaterThanOrEqual(
+          CHIP_TARGET_PIXELS,
+        );
+        expect(chip.right, `${chip.text} is whole inside the choice`).toBeLessThanOrEqual(
+          read.options.right + SUBPIXEL_TOLERANCE,
+        );
+        expect(chip.right, `${chip.text} is on the screen`).toBeLessThanOrEqual(viewport.width);
+      }
     });
   }
 });
