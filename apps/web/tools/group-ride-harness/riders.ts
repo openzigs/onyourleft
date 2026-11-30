@@ -20,6 +20,10 @@
  * | `climb-stop` | as `absent`, but the stop is {@link CLIMB_STOP_FROM_SECONDS}–{@link CLIMB_STOP_TO_SECONDS}, on the rolling course's first climb (#3405) |
  * | `sweep-wheel-6m` | as `steady`, but {@link SWEEP_WHEEL_NEAR_METRES} behind every wheel but the sweep's, whose wheel they take: #3466 |
  * | `sweep-wheel-12m` | the same, {@link SWEEP_WHEEL_FAR_METRES} behind every other wheel |
+ * | `screen` | steers by the screen: the wheel drawn ahead of them in their lane, the HUD's pull countdown for the press (#3502) |
+ * | `effort-150` … `effort-250` | a steady effort whatever the group does, and never presses: {@link STEADY_EFFORTS} (#3502) |
+ * | `presses-holds` | as `steady`, but after the press holds the group's speed and does not ease (#3502, #3500) |
+ * | `breaks-away` | as `steady`, but rides {@link BREAK_WATTS} for {@link BREAK_FROM_SECONDS}–{@link BREAK_TO_SECONDS}: a real break off the front (#3502) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -38,6 +42,13 @@
  * is the eleventh, for #3405. The two sweep-wheel riders are #3466's:
  * #3444's followers, but taking the sweep's wheel when it comes back, as
  * #3444's review rider did.
+ *
+ * The last seven are #3502's, found by the owner's ride of 2026-11-29: the
+ * rules' own wheel is not what a person on a trainer steers by. `screen`
+ * reads only what is drawn and what the HUD shows; the four steady efforts
+ * are what a rider who sets a power and leaves it does, the owner's 180 W
+ * among them; `presses-holds` presses and keeps the front's speed;
+ * `breaks-away` really goes up the road once.
  */
 
 import {
@@ -53,7 +64,10 @@ import {
 } from '@onyourleft/domain';
 import type { GroupRidePhysics } from '@onyourleft/physics';
 
-import { GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
+import { GROUP_LINE_LANE, GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
+import type { GroupRideHud } from '../../src/game/hud/group-ride-hud';
+import { LANE_OFFSETS_METRES } from '../../src/game/lanes';
+import { BIKE_LENGTH_METRES } from '../../src/game/lap-race/pack-layout';
 
 /** The scripted riders, in the score table's order. */
 export const SCRIPTED_RIDERS = [
@@ -70,6 +84,13 @@ export const SCRIPTED_RIDERS = [
   'climb-stop',
   'sweep-wheel-6m',
   'sweep-wheel-12m',
+  'screen',
+  'effort-150',
+  'effort-180',
+  'effort-200',
+  'effort-250',
+  'presses-holds',
+  'breaks-away',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -157,6 +178,44 @@ export const SWEEP_WHEEL_NEAR_METRES = 6;
 export const SWEEP_WHEEL_FAR_METRES = 12;
 
 /**
+ * The steady efforts of #3502, watts: **150, 180, 200 and 250**. The owner
+ * rode about 180 W through their ride of 2026-11-29; the others bracket it,
+ * from under what the front of the line needs at the harness's 30 km/h to
+ * well over it.
+ */
+export const STEADY_EFFORTS = {
+  'effort-150': 150,
+  'effort-180': 180,
+  'effort-200': 200,
+  'effort-250': 250,
+} as const;
+
+/** What the `breaks-away` rider rides for their break, watts: far past what holds the line. */
+export const BREAK_WATTS = 450;
+
+/** When the `breaks-away` rider goes, seconds into the ride: on the level start of every course. */
+export const BREAK_FROM_SECONDS = 30;
+
+/** When the `breaks-away` rider sits up: **20 s** later, long enough to be well clear. */
+export const BREAK_TO_SECONDS = 50;
+
+/** Two members nearer than this across the road are drawn in one lane, metres: half a lane. */
+const SAME_LANE_METRES = 0.875;
+
+/** Where the line's lane is across the road, metres (`ride-group.ts` §`GROUP_LINE_LANE`). */
+const LINE_LATERAL_M = LANE_OFFSETS_METRES[GROUP_LINE_LANE] as number;
+
+/** Where a bot is drawn, as a frame draws the newest tick. */
+export interface DrawnMember {
+  /** Along the road, metres: its odometer and the pack layout's shift. */
+  readonly alongM: number;
+  /** Across the road, metres. */
+  readonly lateralM: number;
+  /** Its speed, m/s. */
+  readonly speedMps: number;
+}
+
+/**
  * The group as the last tick left it: what `ride-group.ts` keeps of each tick
  * (`GroupRideSession`'s `state`, `road`, `role`, `riderDraft` and
  * `groupSpeedMps`), and all a scripted rider reads of it.
@@ -170,6 +229,12 @@ export interface GroupNow {
   readonly riderDraft: number;
   /** The group's speed now, m/s. */
   readonly groupSpeedMps: number;
+  /** Where each bot is drawn (#3502): what a rider who steers by the screen sees. */
+  readonly drawn: ReadonlyMap<string, DrawnMember>;
+  /** Where the rider is drawn across the road, metres. */
+  readonly riderLateralM: number;
+  /** The HUD's role strip as it reads now (`groupRideStrip`). */
+  readonly strip: GroupRideHud;
 }
 
 /** What a scripted rider reads as a tick begins. */
@@ -331,6 +396,73 @@ export function wanderAt(seconds: number): number {
   return Math.max(BOT_TACTIC_WHEEL_GAP_METRES, out * WANDER_METRES);
 }
 
+/** Whether `each` is drawn in the line's lane. */
+const inLine = (each: DrawnMember): boolean =>
+  Math.abs(each.lateralM - LINE_LATERAL_M) < SAME_LANE_METRES;
+
+/**
+ * The bot drawn nearest ahead of the rider in the line's lane, or `undefined`
+ * with none: the wheel a rider who steers by the screen follows.
+ */
+function drawnWheel(group: GroupNow, riderM: number): DrawnMember | undefined {
+  let nearest: DrawnMember | undefined;
+  for (const each of group.drawn.values()) {
+    if (!inLine(each) || each.alongM <= riderM) continue;
+    if (nearest === undefined || each.alongM < nearest.alongM) nearest = each;
+  }
+  return nearest;
+}
+
+/** Whether a bot of the line's lane is still drawn behind the rider: the line not yet past them. */
+function lineDrawnBehind(group: GroupNow, riderM: number): boolean {
+  return [...group.drawn.values()].some((each) => inLine(each) && each.alongM < riderM);
+}
+
+/**
+ * A rider who steers by the screen (#3502): the wheel rule on the bot drawn
+ * nearest ahead in their lane, a bike length and the wheel gap behind it as
+ * the drawing spaces a line; with none drawn ahead, the *Group* speed the HUD
+ * shows; pull off pressed when the HUD's pull countdown reads nought. Drawn
+ * out in the pull-off lane, they ease while the line is still drawn beside
+ * and ahead of them, as a rider who watches it go past does.
+ */
+function screenSteerer(moment: RiderMoment): RiderAction {
+  const { group, rider, grade, own } = moment;
+  const riding = { stopped: false, press: group.strip.pullLeftSeconds === 0 };
+  const out = Math.abs(group.riderLateralM - LINE_LATERAL_M) >= SAME_LANE_METRES;
+  if (out && lineDrawnBehind(group, rider.distanceM)) {
+    return {
+      ...riding,
+      wanted: heldAt(moment, group.strip.groupSpeed * (1 - ROTATION_EASE_SHARE)),
+      brakes: true,
+    };
+  }
+  const wheel = drawnWheel(group, rider.distanceM);
+  if (wheel === undefined) {
+    return { ...riding, wanted: heldAt(moment, group.strip.groupSpeed), brakes: false };
+  }
+  return {
+    ...riding,
+    wanted: botWheelWatts({
+      gapMetres: wheel.alongM - rider.distanceM - BIKE_LENGTH_METRES,
+      closingMetresPerSecond: rider.speedMps - wheel.speedMps,
+      holdWatts: own.holdWatts(wheel.speedMps, grade, group.riderDraft),
+      cpWatts: RIDER_CP_WATTS,
+    }),
+    brakes: true,
+  };
+}
+
+/** A wheel-holder who presses on time and then holds the group's speed aside, not easing (#3500). */
+function pressesAndHolds(moment: RiderMoment): RiderAction {
+  const { group } = moment;
+  const aside = group.state.rotation.order.indexOf(GROUP_RIDE_RIDER_ID) < 0;
+  const held = aside
+    ? { wanted: heldAt(moment, group.groupSpeedMps), brakes: false }
+    : wheelHolder(moment, 0, 0);
+  return { stopped: false, press: pullIsUp(group), ...held };
+}
+
 /** What `who` does in the tick that `moment` begins. */
 export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderAction {
   const { group, seconds } = moment;
@@ -378,6 +510,19 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
         ...wheelHolder(moment, 0, SWEEP_WHEEL_FAR_METRES - BOT_TACTIC_WHEEL_GAP_METRES),
         press: pullIsUp(group),
       };
+    case 'screen':
+      return screenSteerer(moment);
+    case 'effort-150':
+    case 'effort-180':
+    case 'effort-200':
+    case 'effort-250':
+      return { ...riding, brakes: false, wanted: STEADY_EFFORTS[who] };
+    case 'presses-holds':
+      return pressesAndHolds(moment);
+    case 'breaks-away':
+      return seconds >= BREAK_FROM_SECONDS && seconds < BREAK_TO_SECONDS
+        ? { ...riding, brakes: false, wanted: BREAK_WATTS }
+        : { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
     default:
       return who satisfies never;
   }

@@ -10829,9 +10829,18 @@ html:has(.oyl-open-world__go) {
    runner's rendering that put the notices under the tier into the route
    panel at 1280×800 (`ride-notices.browser.spec.ts` §"#2381"), measured in
    the Playwright 1.63 Linux image. The gauge still draws the scale, its end
-   mark the 59 %, and a screen reader still reads the line. */
+   mark the 59 %, and a screen reader still reads the line.
+   ⚠️ **Only on a field with its gauge.** A draft the rider turned off in *Your
+   ride* (#2967) reads *Off* with "Your choice" under it and has no gauge and
+   no unit, and measured it is the drafted field's height with the line
+   drawn, so the tier does not grow. Clipped, that line was a 1×1 px box on the owner's 1280×800 tablet
+   (owner ruling of 2026-11-29), so it is drawn: `ride.browser.spec.ts`
+   §"#2967" measures its box and the HUD laid out with it. */
 @media (min-width: 50rem) and (min-height: 50rem) {
-  .oyl-game--riding .oyl-hud__fields--secondary > .oyl-hud__field--solo-draft .oyl-hud__detail {
+  .oyl-game--riding
+    .oyl-hud__fields--secondary
+    > .oyl-hud__field--solo-draft:has(.oyl-hud__gauge)
+    .oyl-hud__detail {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -15094,6 +15103,24 @@ html:has(.oyl-open-world__go) {
   line-height: 1.1;
   pointer-events: none;
   white-space: nowrap;
+}
+
+/* #2416: ON THE ROUTE OUTLINE THE LABEL TAKES THE HALF THE MARK IS NOT IN.
+   On the street map the rider's mark is always in the middle and the label
+   is clear of it; on the outline (a ride with no street map, `PlanTrace`)
+   the mark is wherever the rider is on the route, and under the label it
+   was hidden: the label covers 86 × 26 px of a 96 × 80 tile upright on a
+   phone. `PlanTrace` says which half of its box the mark is in, and with the
+   mark in the top half the label stands in the bottom start corner instead.
+   It moves when the mark crosses the middle, not once a frame. The street
+   map says no half, so its label stays at the top.
+   `street-map.browser.spec.ts` §"#2416" puts the mark under the label's
+   corner and on either side of the middle at every viewport it lays out. */
+.oyl-hud__tile:has(> .oyl-hud__plan[data-oyl-mark-half='top']) > .oyl-hud__tile-grade {
+  top: auto;
+  bottom: 0;
+  border-bottom-right-radius: 0;
+  border-top-right-radius: var(--oyl-radius);
 }
 
 .oyl-hud__tile-unit {

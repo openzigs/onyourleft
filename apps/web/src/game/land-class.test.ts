@@ -479,6 +479,18 @@ describe('today’s world where nothing is covered', () => {
 });
 
 describe('queries are allocation-free — #240 NFR-3', () => {
+  /** Queries in a measured window. */
+  const QUERIES = 100_000;
+  /**
+   * What a window of {@link QUERIES} may leave on the heap: ten bytes a query
+   * would be a megabyte, and an optimised window leaves about 200 B once the
+   * harness's own cost is taken off (192 B alone and in the file, -152 B under
+   * coverage, #3534).
+   */
+  const HEAP_BOUND_BYTES = 64 * 1024;
+  /** Windows tried before giving up; each is about 2 ms. */
+  const WINDOWS = 12;
+
   it('calls classAt 10^5 times with no heap growth and no collection', () => {
     const box = tileBox(FIXTURE_FRAME, FIXTURE_TILE);
     const mask = landClassMask(
@@ -496,30 +508,50 @@ describe('queries are allocation-free — #240 NFR-3', () => {
         if (mask.protectedArea(x, z)) sink += 1;
       }
     };
-    // Warm up, so the measured window runs optimised code as a ride does.
-    sweep(300_000);
-    const attempts: string[] = [];
-    let measured = false;
-    for (let attempt = 0; attempt < 8 && !measured; attempt += 1) {
+    /** Heap growth across `count` queries, the collections meanwhile, and the time taken. */
+    const measure = (count: number): { grew: number; collected: number; elapsed: number } => {
       const profiler = new GCProfiler();
       profiler.start();
       const before = getHeapStatistics().used_heap_size;
       const started = performance.now();
-      sweep(100_000);
+      sweep(count);
       const elapsed = performance.now() - started;
       const after = getHeapStatistics().used_heap_size;
-      const { statistics } = profiler.stop();
+      return { grew: after - before, collected: profiler.stop().statistics.length, elapsed };
+    };
+    // Warm up, so the measured window runs optimised code as a ride does.
+    sweep(300_000);
+    // #3534: the first measurement of anything costs the harness about 21 KB
+    // (6.6 KB under coverage), so a window of no queries is taken first, and
+    // again before each window: what the measuring itself leaves is taken off,
+    // and only the queries are held to the bound — `ground-blob-belt.test.ts`'s
+    // rule (#1674, #1839).
+    measure(0);
+    const attempts: string[] = [];
+    let measured = false;
+    for (let attempt = 0; attempt < WINDOWS && !measured; attempt += 1) {
+      const empty = measure(0);
+      const run = measure(QUERIES);
       // A collection inside the window would hide an allocation: measure again.
-      if (statistics.length > 0) {
-        attempts.push('collected');
+      if (run.collected > 0 || empty.collected > 0) {
+        attempts.push(`collected ${run.collected + empty.collected}×`);
         continue;
       }
+      const leftBehind = run.grew - empty.grew;
+      attempts.push(`${leftBehind} B`);
+      // #3534: a window over the bound is followed by another, and so is one in
+      // which the heap shrank by more than it (a compiler dropping the code it
+      // replaced could hide a leak up to its own size). A compiler's one-off is
+      // not repeated by the next window: 8 KB, and once 3.2 MB with no
+      // collection (32 B a query, unoptimised code boxing its numbers), both
+      // seen locally; `main` failed twice on 73 and 77 KB, the harness's cost
+      // and about 52 to 56 KB more. One allocation a query is over the bound in
+      // every window, and that is what fails.
+      if (Math.abs(leftBehind) >= HEAP_BOUND_BYTES) continue;
       measured = true;
-      // Ten bytes a query would be a megabyte; the window's own bookkeeping is far below this.
-      expect(after - before).toBeLessThan(64 * 1024);
       // #1546 states 50 ns a query on CI; this bound is ten times that, so a
       // slow runner is not a red build and a lookup that allocates or scans is.
-      expect((elapsed * 1e6) / 100_000).toBeLessThan(500);
+      expect((run.elapsed * 1e6) / QUERIES).toBeLessThan(500);
     }
     expect(measured, attempts.join(', ')).toBe(true);
     expect(sink).toBeGreaterThan(0);

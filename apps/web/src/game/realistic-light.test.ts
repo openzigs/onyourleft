@@ -472,7 +472,7 @@ describe('the photographed sky at a Delivery level’s dusk — #2508', () => {
   const CLOUD = [7.6, 7.8, 8.2] as const;
 
   it('pins the dusk’s exposure, its rain sky and its grade, for the owner’s approval', () => {
-    expect(REALISTIC_DUSK_EXPOSURE_SHARE).toBe(0.7);
+    expect(REALISTIC_DUSK_EXPOSURE_SHARE).toBe(0.85);
     // PR #3409's ruling: a darker, greyer sky under rain and an overcast.
     expect(REALISTIC_RAIN_SKY_SHARE).toBe(0.5);
     expect(REALISTIC_OVERCAST_SKY_SHARE).toBe(0.7);

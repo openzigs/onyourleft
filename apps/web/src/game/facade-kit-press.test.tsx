@@ -141,7 +141,9 @@ async function wrapsRidden(kind: UrbanStretchKind): Promise<number> {
 const text = (): string => mounted?.container.textContent ?? '';
 
 describe('the downtown kit’s wraps, planned at GameView’s press only for the realistic world (#3334)', () => {
-  it('plans no wrap for a ride that did not ask for the realistic world', async () => {
+  it('plans no wrap for a ride whose device chose the stylised world', async () => {
+    // #3523: the realistic world is the default, so the stylised one is stored.
+    window.localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
     expect(await wrapsRidden('city-commerce')).toBe(0);
     expect(planned.map((options) => options?.facadeKit)).toEqual([false]);
   });

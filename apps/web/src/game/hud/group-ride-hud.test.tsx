@@ -325,10 +325,17 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
     }
     // Every event kind a no-drop ride selects was selected by the script, and
     // so was on the HUD: all but a drop ride's two (#3420), which are the drop
-    // case's below, and the fade (#3422), selected only with fading on.
+    // case's below, the fade (#3422), selected only with fading on, and the
+    // next rider coming through (#3499), only for a rider who overstays: the
+    // case after this one.
     for (const kind of CUE_EVENT_KINDS) {
-      if (kind !== 'coaching-fades' && !CUE_DROP_KINDS.includes(kind))
+      if (
+        kind !== 'coaching-fades' &&
+        kind !== 'coming-through' &&
+        !CUE_DROP_KINDS.includes(kind)
+      ) {
         expect(selected, kind).toContain(kind);
+      }
     }
     // The rider's first turn, in order.
     expect(selected.slice(0, 6)).toEqual([
@@ -342,6 +349,43 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
     // And the line was seen empty again after a cue that nothing followed.
     for (const kind of ['next-up', 'your-pull', 'back-in-line', 'climb'] as const) {
       expect(cleared, `${kind} was never seen cleared`).toContain(kind);
+    }
+  });
+
+  it('#3499: shows the coming-through sentence when the next rider comes past a rider who overstays, and Quiet names it on the strip', async () => {
+    // A rider on the front from the first change who holds the group's speed and never presses.
+    for (const level of ['learn', 'quiet'] as const) {
+      const frames = rideSession({
+        bots: 3,
+        seconds: 300,
+        pullSeconds: 600,
+        powerWatts: 180,
+        coaching: { level, fade: false },
+      });
+      const through = frames.find((frame) => frame.session.cue?.kind === 'coming-through');
+      expect(through, level).toBeDefined();
+      const { session } = through as LineFrame;
+      const now = session.state.atMs / 1_000;
+      expect(session.role).toBe('second-wheel');
+      mounted = await mount(
+        panel(
+          groupRideStrip(session, true, { cue: session.cue }),
+          groupRideCueShowing(session.cue, now, level),
+        ),
+      );
+      if (level === 'learn') {
+        expect(cueLine()).toBe(GROUP_RIDE_CUE_TEXT['coming-through']);
+      } else {
+        expect(cueLine()).toBeUndefined();
+        const label = text(document.querySelector('.oyl-hud__field--group-ride dt') ?? undefined);
+        expect(label).toBe(GROUP_RIDE_QUIET_CUE_TEXT['coming-through']);
+      }
+      expect(groupRideCueEvent(session.cue, undefined).event).toStrictEqual({
+        kind: 'group-ride-cue',
+        text: GROUP_RIDE_CUE_TEXT['coming-through'],
+      });
+      mounted.unmount();
+      mounted = undefined;
     }
   });
 
@@ -735,7 +779,8 @@ describe('Quiet never makes sound the only carrier — #3422', () => {
   it('for each kind Quiet selects, the strip changes on the frame the cue is offered, and the announcer is offered the sentence', async () => {
     const frames = rideSession({
       seconds: 300,
-      pullSeconds: 45,
+      // Fading from 35 s, so the line comes round before the next rider would come through (#3499).
+      pullSeconds: 35,
       powerWatts: 180,
       coaching: { level: 'quiet', fade: true },
       stopped: (at) => at >= 270 && at < 280,
@@ -784,10 +829,15 @@ describe('Quiet never makes sound the only carrier — #3422', () => {
       carried.add(kind);
     }
     // Every kind Quiet selects but a drop ride's two (#3420): this ride is no-drop, and the
-    // drop case's strip is held in `group-ride/ride-group.test.ts`.
+    // drop case's strip is held in `group-ride/ride-group.test.ts`. And but the next rider
+    // coming through (#3499): this rider fades, and is never passed for overstaying. The case
+    // for it is the one above.
     expect([...carried].sort()).toStrictEqual(
       CUE_LEVEL_KINDS.quiet
-        .filter((kind) => !(CUE_DROP_KINDS as readonly CueKind[]).includes(kind))
+        .filter(
+          (kind) =>
+            kind !== 'coming-through' && !(CUE_DROP_KINDS as readonly CueKind[]).includes(kind),
+        )
         .sort(),
     );
     // Between cues the strip names the role.

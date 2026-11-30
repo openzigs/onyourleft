@@ -23,7 +23,8 @@
  *   results, numbers and seeds only (`results.ts`), under the tool's
  *   `results/`, or under `--results <directory>`.
  * - It **exits 1 below a pass mark**, 0 at or above every one, and 2 for a
- *   command it cannot read.
+ *   command it cannot read. A ride written red (`marks.ts` §`WRITTEN_RED`)
+ *   is printed `AWAITS #n` and does not set the exit code (#3502).
  *
  * It needs no model and no network, so it is deterministic: two runs write
  * the same bytes. The marks are held in `pnpm run test` too, by
@@ -38,7 +39,7 @@ import { fileURLToPath } from 'node:url';
 import { GROUP_RIDE_CODE_VERSION } from '@onyourleft/domain';
 
 import { HARNESS_COURSES, type HarnessCourse } from './courses';
-import { markRide, PASS_MARKS, type MarkResult } from './marks';
+import { belowGate, markRide, PASS_MARKS, type MarkResult } from './marks';
 import { resultFileName, resultFileText, type HarnessResult, type RideResult } from './results';
 import {
   HARNESS_SEED,
@@ -86,6 +87,14 @@ const COLUMNS: readonly (readonly [string, (score: RideScore) => number | boolea
   ['crawl-cohesion', (s) => s.crawlCohesion],
   ['speed-least-kmh', (s) => s.groupSpeedLeastKmh],
   ['speed-most-kmh', (s) => s.groupSpeedMostKmh],
+  ['flips-min', (s) => s.roleFlipsPerMinute],
+  ['ahead-s', (s) => s.offFrontSeconds],
+  ['ahead-spells', (s) => s.offFrontSpells],
+  ['out-of-order', (s) => s.turnsOutOfOrder],
+  ['place-agrees', (s) => s.placeAgreement],
+  ['change-s', (s) => s.longestChangeSeconds],
+  ['passes-through', (s) => s.passesThrough],
+  ['front-drag-kmh', (s) => s.frontDragKmh],
 ];
 
 const cell = (value: number | boolean | null): string =>
@@ -118,7 +127,12 @@ export function markLine(result: MarkResult): string {
   ]
     .filter((each) => each !== null)
     .join(', ');
-  return `${result.passed ? 'pass ' : 'BELOW'} ${result.rider} ${result.course} ${result.mark}: ${cell(result.scored)} (${bound}) -- ${reason ?? ''}`;
+  const held = result.passed
+    ? 'pass '
+    : result.awaits === null
+      ? 'BELOW'
+      : `AWAITS #${String(result.awaits)}`;
+  return `${held} ${result.rider} ${result.course} ${result.mark}: ${cell(result.scored)} (${bound}) -- ${reason ?? ''}`;
 }
 
 /** The names in `value`, a comma-separated list, if every one is in `known`. */
@@ -180,7 +194,7 @@ export function runHarness(
         rider,
         course: course.name,
         seed: record.seed,
-        passed: marks.every((each) => each.passed),
+        passed: !marks.some(belowGate),
         score,
         marks,
       });
@@ -215,12 +229,16 @@ export async function main(args: readonly string[], options: HarnessOptions = {}
   print('');
   const marks = result.rides.flatMap((each) => each.marks);
   for (const each of marks) print(markLine(each));
-  const below = marks.filter((each) => !each.passed).length;
+  const gates = marks.filter((each) => each.awaits === null).length;
+  const below = marks.filter(belowGate).length;
+  const awaiting = marks.filter((each) => !each.passed && each.awaits !== null).length;
   print(
     below === 0
-      ? `pass: ${String(marks.length)} of ${String(marks.length)} marks held`
-      : `BELOW THE PASS MARK: ${String(below)} of ${String(marks.length)} marks`,
+      ? `pass: ${String(gates)} of ${String(gates)} gated marks held`
+      : `BELOW THE PASS MARK: ${String(below)} of ${String(gates)} gated marks`,
   );
+  // #3502: the rides written red, which wait for a fix and do not set the exit code.
+  if (awaiting > 0) print(`awaiting a fix: ${String(awaiting)} marks written red`);
   const text = resultFileText(result);
   const file = join(command.results, resultFileName(result));
   const write =

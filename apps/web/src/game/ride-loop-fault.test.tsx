@@ -119,11 +119,16 @@ vi.mock('./simulation', async (importOriginal) => {
   return { ...actual, GameSimulation: FaultySimulation };
 });
 
-/** A rolling road: 3 m up and down every 300 m, so the grade the trainer is sent keeps changing. */
+/**
+ * A rolling road: 3 m up and down every 300 m, so the grade the trainer is sent
+ * keeps changing. **1 km, and no longer** (#3533): the group ride's plan is
+ * solved over the whole road, on the picker and again at *Ride*, and under
+ * coverage that took about 1 s of a case on 4 km. No case here rides 500 m of it.
+ */
 const ROUTE: RidableRoute = {
   id: 'route-rolling',
   name: 'Rolling',
-  profile: northRoute(4_000, (along) => 3 * Math.sin((along / 300) * Math.PI * 2)),
+  profile: northRoute(1_000, (along) => 3 * Math.sin((along / 300) * Math.PI * 2)),
   attempts: 0,
 };
 
@@ -320,8 +325,10 @@ describe('a throw inside a frame of the ride — #3404', () => {
     faults.groupStep = true;
     await oneFrame();
     const stepsAtTheThrow = faults.groupSteps;
-    // Two minutes more: the loop asked for every one of them.
-    for (let frame = 0; frame < 480; frame += 1) {
+    // Thirty seconds more, as the lap race's case rides: the loop asked for
+    // every one of them. (Two minutes until #3533, which put this case past
+    // Vitest's 5 s under coverage and proved nothing thirty seconds does not.)
+    for (let frame = 0; frame < 120; frame += 1) {
       expect(rideAsks(), `the ride stopped asking for frames at ${String(frame)}`).toBe(true);
       await oneFrame();
     }

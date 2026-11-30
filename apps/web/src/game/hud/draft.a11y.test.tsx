@@ -59,7 +59,7 @@ async function hud(
         readonly inDraft?: boolean;
       }
     | undefined,
-  solo?: { readonly soloDraft: number; readonly soloInDraft: boolean },
+  solo?: { readonly soloDraft: number | 'off'; readonly soloInDraft: boolean },
 ): Promise<void> {
   const profile = route();
   mounted = await mount(
@@ -211,6 +211,32 @@ function drawnState(): { readonly mark: boolean; readonly line: string; readonly
     read: definition == null ? '' : accessibleName(definition),
   };
 }
+
+describe('a solo draft the rider turned off — #2967, "Your choice" under Off', () => {
+  it('reads the line as part of the reading, draws no gauge, and audits clean', async () => {
+    await hud(undefined, { soloDraft: 'off', soloInDraft: false });
+    // As a screen reader hears it: one definition, the line inside it.
+    expect(field('Draft')).toBe('Draft Off Your choice');
+    const box = draftBox();
+    expect(box?.querySelector('dd .oyl-hud__detail')).not.toBeNull();
+    // No gauge, which is what keeps its line drawn on a tablet (below).
+    expect(box?.querySelector('.oyl-hud__gauge')).toBeNull();
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('is not clipped on a tablet: the rule that hides the drafted field’s line names a field with a gauge — owner ruling 2026-11-29', () => {
+    // The tablet rule that clips `.oyl-hud__detail` in the solo Draft field.
+    // Unscoped, it clipped "Your choice" to a 1×1 px box at 1280×800, which
+    // `ride.browser.spec.ts` §"#2967" measures in a real browser.
+    const clipped = [
+      ...themeCss.matchAll(
+        /([^{}]*\.oyl-hud__field--solo-draft[^{}]*\.oyl-hud__detail)\s*\{([^}]*)\}/g,
+      ),
+    ].filter((match) => /clip-path:\s*inset\(50%\)/.test(match[2] ?? ''));
+    expect(clipped.length, 'the tablet rule that clips the drafted field’s line').toBe(1);
+    expect(clipped[0]?.[1]).toMatch(/\.oyl-hud__field--solo-draft:has\(\.oyl-hud__gauge\)/);
+  });
+});
 
 describe('the rider in the draft — #2426, the shelter mark and the words', () => {
   it('draws the shelter mark and says "In the draft" while in it, and the scale is still read', async () => {
