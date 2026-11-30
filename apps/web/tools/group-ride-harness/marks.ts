@@ -124,6 +124,10 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
     'effort-200': on(BEHIND_FLICKER_ISSUE, 'hilly'),
     'effort-250': on(BEHIND_FLICKER_ISSUE, 'hilly'),
   },
+  // `main`'s entry for the screen rider's hilly ride, written red against #3498, now with the
+  // issue that owns it (#3543): on the front, the HUD's *Group* is their own speed (#3501), so
+  // they carry it onto the climb at a real jump in power, and the line rightly does not chase.
+  'never-ahead': { screen: on(3543, 'hilly') },
   // A bot past the screen rider as they latch back on, and past them as they brake hard (#3536).
   'no-pass-through': { screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling') },
 };
