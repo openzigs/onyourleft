@@ -507,6 +507,7 @@ describe('#3501: a queued event whose moment has passed is dropped, not said lat
     ['back-in-line', 'second-wheel', 'steady', 'drifting-back', 'steady'],
     ['regroup', 'in-line', 'regrouping', 'in-line', 'steady'],
     ['last-wheel', 'drifting-back', 'steady', 'in-line', 'steady'],
+    ['dropped', 'dropped', 'steady', 'in-line', 'steady'],
   ])('%s: said while it is still so, dropped once it is not', (kind, role, phase, gone, held) => {
     expect(queuedIn(role, phase, kind).cue?.kind).toBe(kind);
     const dropped = queuedIn(gone, held, kind);

@@ -26,8 +26,8 @@
  *   crest and the no-drop rules elsewhere; a dropped rider is waited for and
  *   regrouped for under the no-drop rules, and back in the line inside the
  *   reach during a regroup.
- * - **8** (#3501): a queued event whose moment has passed is dropped, not
+ * - **9** (#3501): a queued event whose moment has passed is dropped, not
  *   said late (`cues.ts` §`stillSo`), so a replay says the cues it was ridden
- *   with. (6 is #3500's and 7 is #3499's, which merge first.)
+ *   with. (6 is #3500's, 7 #3499's and 8 #3498's, which merge first.)
  */
-export const GROUP_RIDE_CODE_VERSION = 8;
+export const GROUP_RIDE_CODE_VERSION = 9;

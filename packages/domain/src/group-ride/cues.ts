@@ -491,7 +491,7 @@ function member(view: RotationView, id: string): MemberView {
 /**
  * Whether a queued event still says what is so (#3501): its role or phase is
  * still the rider's, so it is said a window late and true, or dropped.
- * `climb` and the fade name no role, and stay.
+ * `climb`, the fade and a drop warning name no role, and stay.
  */
 function stillSo(kind: CueEventKind, role: RiderRole, phase: LinePhase): boolean {
   switch (kind) {
@@ -509,6 +509,11 @@ function stillSo(kind: CueEventKind, role: RiderRole, phase: LinePhase): boolean
       return onWheel(role);
     case 'regroup':
       return regrouping(phase);
+    // A drop ride's `dropped` (#3420) is past once the rider is back on a wheel.
+    case 'dropped':
+      return role === 'dropped';
+    // Its warning stays: a dropped rider is already told nothing else (`stepCues`).
+    case 'drop-warning':
     case 'climb':
     case 'coaching-fades':
       return true;
