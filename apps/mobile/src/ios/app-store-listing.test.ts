@@ -67,6 +67,14 @@ describe('the rules, against text written to break them', () => {
     expect(namesAppleMark('Left for iphone')).toBe(true);
   });
 
+  it('finds a mark only as a whole word, plural or possessive included', () => {
+    expect(namesAppleMark('a machine-made world')).toBe(false);
+    expect(namesAppleMark('ride the macadam')).toBe(false);
+    expect(namesAppleMark('on Macs')).toBe(true);
+    expect(namesAppleMark("the iPad's screen")).toBe(true);
+    expect(namesAppleMark('the iPad’s screen')).toBe(true);
+  });
+
   it('finds another mobile platform or marketplace', () => {
     expect(otherPlatformIn('Also on Android')).toBe('Android');
     expect(otherPlatformIn('the Google Play copy')).toBe('Google Play');
@@ -223,7 +231,9 @@ const LABEL_SOURCES: Readonly<Record<string, string>> = {
   Stop: 'apps/web/src/views/RideView.tsx',
   'Save ride': 'apps/web/src/ride/EndRideQuestion.tsx',
   'Discard ride': 'apps/web/src/ride/EndRideQuestion.tsx',
-  'End ride': 'apps/web/src/ride/EndRideQuestion.tsx',
+  // The trainer game HUD's button, which the notes send the reviewer to; not
+  // EndRideQuestion's, which also says it.
+  'End ride': 'apps/web/src/game/hud/HudPanel.tsx',
 };
 
 describe('APP_STORE.md, the review notes', () => {

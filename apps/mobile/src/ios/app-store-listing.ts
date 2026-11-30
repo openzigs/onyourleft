@@ -175,9 +175,13 @@ export function appleMarkFaults(text: string): string[] {
   return faults;
 }
 
-/** Whether `text` names any of Apple's marks at all, in any spelling. */
+/**
+ * Whether `text` names any of Apple's marks at all, in any spelling. Bounded
+ * at both ends as {@link appleMarkFaults} is, so `machine` does not name *Mac*
+ * while `Macs` and `iPad's` still name theirs.
+ */
 export function namesAppleMark(text: string): boolean {
-  return APPLE_MARKS.some((mark) => new RegExp(`\\b${escape(mark)}`, 'i').test(text));
+  return APPLE_MARKS.some((mark) => new RegExp(`\\b${escape(mark)}(s|['’]s)?\\b`, 'i').test(text));
 }
 
 /**

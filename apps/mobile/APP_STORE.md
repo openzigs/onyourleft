@@ -33,7 +33,7 @@ Open-source indoor cycling
 ### Promotional Text
 
 ```text
-Ride the routes you know on your smart trainer, in a 3D world drawn from the map. Your rides stay on your device, and the source code is open.
+Ride the routes you know on your smart trainer, in a 3D world drawn from the map. Your rides are kept on your device, and the source code is open.
 ```
 
 ### Description
