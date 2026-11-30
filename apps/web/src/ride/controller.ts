@@ -4554,6 +4554,9 @@ export function createRideController(options: RideControllerOptions): RideContro
         sessionId: newSessionId(),
         sampleInterval: seconds(1),
         presence,
+        // Spike S1 (#1753), THROWAWAY: a heart-rate-only ride does not move, and
+        // auto-pause would leave the locked hours empty (the 2026-11-29 attempt).
+        autoPause: null,
       });
       phase = 'recording';
       clock = now();

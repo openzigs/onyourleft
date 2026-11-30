@@ -724,6 +724,12 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
             // so every measurement fanned out of one composite frame carries
             // the same `at` — which `MeasurementEnvelope` requires.
             const at = now();
+            // Spike S1 (#1753), THROWAWAY: the probe's arrival log, before any decoding.
+            (
+              globalThis as unknown as {
+                __oylS1Notify?: (characteristic: string, value: DataView) => void;
+              }
+            ).__oylS1Notify?.(profile.characteristic, value);
             for (const one of sinks) {
               try {
                 profile.decode(value, one, at);
