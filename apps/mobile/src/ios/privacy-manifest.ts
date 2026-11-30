@@ -22,12 +22,11 @@
  * 2. **Tracking.** `NSPrivacyTracking` is `false` and there are no tracking
  *    domains: the app has no analytics and no advertising.
  * 3. **Collected data.** `NSPrivacyCollectedDataTypes` must agree with the
- *    answers filed for the store. Until #1776 holds the App Privacy label's
- *    answers as Apple rows (`app-privacy.ts`), the rows are the Play Data
- *    Safety answers in `../android/data-safety.ts`, each collected one mapped
- *    to the Apple data type it is ({@link APPLE_DATA_TYPE_FOR_PLAY_ROW}). A
- *    type in the manifest with no collected row, or a collected row whose type
- *    the manifest lacks, is a fault ({@link collectedDataFaults}).
+ *    answers filed for the store: the App Privacy label's rows in
+ *    `app-privacy.ts` (#1776), each of which names the Play Data Safety row it
+ *    answers for. A type in the manifest with no collected row, a collected
+ *    row whose type the manifest lacks, or a linkage or purposes the label
+ *    does not give, is a fault ({@link collectedDataFaults}).
  *
  * ⚠️ **A text scan, deliberately wide** — as `swift-network.ts` is. It names
  * the API in code with its comments removed; it does not decide whether a use
@@ -44,7 +43,7 @@
  * here.
  */
 
-import type { DataSafetyAnswer } from '../android/data-safety';
+import { APPLE_DATA_TYPE_KEY, APPLE_PURPOSE_KEY, type AppPrivacyRow } from './app-privacy';
 
 import { swiftCode } from './swift-network';
 
@@ -374,103 +373,33 @@ export function accessedApiFaults(
 }
 
 /** Apple's data types for `NSPrivacyCollectedDataType` (its "Describing data use"). */
-export const APPLE_DATA_TYPES: readonly string[] = [
-  'Name',
-  'EmailAddress',
-  'PhoneNumber',
-  'PhysicalAddress',
-  'OtherUserContactInfo',
-  'Health',
-  'Fitness',
-  'PaymentInfo',
-  'CreditInfo',
-  'OtherFinancialInfo',
-  'PreciseLocation',
-  'CoarseLocation',
-  'SensitiveInfo',
-  'Contacts',
-  'EmailsOrTextMessages',
-  'PhotosorVideos',
-  'AudioData',
-  'GameplayContent',
-  'CustomerSupport',
-  'OtherUserContent',
-  'BrowsingHistory',
-  'SearchHistory',
-  'UserID',
-  'DeviceID',
-  'PurchaseHistory',
-  'ProductInteraction',
-  'AdvertisingData',
-  'OtherUsageData',
-  'CrashData',
-  'PerformanceData',
-  'OtherDiagnosticData',
-  'EnvironmentScanning',
-  'Hands',
-  'Head',
-  'OtherDataTypes',
-].map((name) => `NSPrivacyCollectedDataType${name}`);
+export const APPLE_DATA_TYPES: readonly string[] = Object.values(APPLE_DATA_TYPE_KEY);
 
 /** Apple's purposes for `NSPrivacyCollectedDataTypePurposes`. */
-export const APPLE_PURPOSES: readonly string[] = [
-  'ThirdPartyAdvertising',
-  'DeveloperAdvertising',
-  'Analytics',
-  'ProductPersonalization',
-  'AppFunctionality',
-  'Other',
-].map((name) => `NSPrivacyCollectedDataTypePurpose${name}`);
+export const APPLE_PURPOSES: readonly string[] = Object.values(APPLE_PURPOSE_KEY);
 
 /**
- * The Apple data type each COLLECTED Play Data Safety row is, by Play's
- * `dataType`. Two Play rows can be one Apple type: Apple has no "Files and
- * docs", and a ride file the rider syncs is user content as a written note
- * is. A row Play answers "not collected" needs no entry; if its answer
- * changes, the test asks for one.
- *
- * ⚠️ #1776 holds the App Privacy label's answers, each Apple row naming its
- * Play counterpart, and records the owner's answer per row. When it lands, the
- * manifest test reads its rows instead of this map, and this map goes.
- */
-export const APPLE_DATA_TYPE_FOR_PLAY_ROW: Readonly<Record<string, string>> = {
-  'Location — approximate location': 'NSPrivacyCollectedDataTypeCoarseLocation',
-  'Location — precise location': 'NSPrivacyCollectedDataTypePreciseLocation',
-  'Health and fitness — health info': 'NSPrivacyCollectedDataTypeHealth',
-  'Health and fitness — fitness info': 'NSPrivacyCollectedDataTypeFitness',
-  'Personal info — Name': 'NSPrivacyCollectedDataTypeName',
-  'Personal info — User IDs': 'NSPrivacyCollectedDataTypeUserID',
-  'Files and docs': 'NSPrivacyCollectedDataTypeOtherUserContent',
-  'App activity — Other user-generated content': 'NSPrivacyCollectedDataTypeOtherUserContent',
-  'Photos and videos': 'NSPrivacyCollectedDataTypePhotosorVideos',
-  'Device or other IDs': 'NSPrivacyCollectedDataTypeDeviceID',
-};
-
-/**
- * Every way a manifest's `NSPrivacyCollectedDataTypes` disagrees with the
- * collected rows: a type in one but not the other, a collected row with no
- * Apple type, a map entry naming no row, an unknown type or purpose, a type
- * listed twice, a type used to track, or a linkage that is not a yes or no.
+ * Every way a manifest's `NSPrivacyCollectedDataTypes` disagrees with the App
+ * Privacy label's collected rows (`app-privacy.ts`): a type in one but not the
+ * other, a linkage or purposes the label does not give, an unknown type or
+ * purpose, a type listed twice, or a type used to track. A type is linked if
+ * any row of it is, as the label shows it once.
  */
 export function collectedDataFaults(
   manifest: PlistValue,
-  rows: readonly Pick<DataSafetyAnswer, 'dataType' | 'collected'>[],
-  map: Readonly<Record<string, string>> = APPLE_DATA_TYPE_FOR_PLAY_ROW,
+  label: readonly Pick<AppPrivacyRow, 'appleType' | 'collected' | 'linked' | 'purposes'>[],
 ): string[] {
   if (!isDict(manifest)) return ['the manifest is not a dictionary'];
   const faults: string[] = [];
 
-  const expected = new Set<string>();
-  for (const row of rows) {
+  const expected = new Map<string, { linked: boolean; purposes: Set<string> }>();
+  for (const row of label) {
     if (!row.collected) continue;
-    const type = map[row.dataType];
-    if (type === undefined) faults.push(`the collected row "${row.dataType}" has no Apple type`);
-    else expected.add(type);
-  }
-  for (const dataType of Object.keys(map)) {
-    if (!rows.some((row) => row.dataType === dataType)) {
-      faults.push(`the map names "${dataType}", which is no Data Safety row`);
-    }
+    const type = APPLE_DATA_TYPE_KEY[row.appleType];
+    const answer = expected.get(type) ?? { linked: false, purposes: new Set<string>() };
+    answer.linked ||= row.linked === true;
+    for (const purpose of row.purposes ?? []) answer.purposes.add(APPLE_PURPOSE_KEY[purpose]);
+    expected.set(type, answer);
   }
 
   const entries = asArray(manifest['NSPrivacyCollectedDataTypes']);
@@ -484,8 +413,14 @@ export function collectedDataFaults(
     }
     if (declared.has(type)) faults.push(`${type} is declared twice`);
     declared.add(type);
-    if (typeof entry['NSPrivacyCollectedDataTypeLinked'] !== 'boolean') {
+    const answer = expected.get(type);
+    const linked = entry['NSPrivacyCollectedDataTypeLinked'];
+    if (typeof linked !== 'boolean') {
       faults.push(`${type} does not say whether it is linked to the rider`);
+    } else if (answer !== undefined && linked !== answer.linked) {
+      faults.push(
+        `${type} is declared linked ${String(linked)}, and the label answers ${String(answer.linked)}`,
+      );
     }
     if (entry['NSPrivacyCollectedDataTypeTracking'] !== false) {
       faults.push(`${type} is not declared NSPrivacyCollectedDataTypeTracking false`);
@@ -497,8 +432,17 @@ export function collectedDataFaults(
         faults.push(`${type} gives ${JSON.stringify(purpose)}, not one of Apple's purposes`);
       }
     }
+    if (answer !== undefined) {
+      const given = [...new Set(purposes.filter((p) => typeof p === 'string'))].sort();
+      const wanted = [...answer.purposes].sort();
+      if (given.join() !== wanted.join()) {
+        faults.push(
+          `${type} gives purposes ${given.join(', ')}, and the label answers ${wanted.join(', ')}`,
+        );
+      }
+    }
   }
-  for (const type of expected) {
+  for (const type of expected.keys()) {
     if (!declared.has(type)) faults.push(`${type} is collected but not in the manifest`);
   }
   for (const type of declared) {

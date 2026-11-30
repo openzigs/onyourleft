@@ -67,8 +67,9 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         since #1775 the privacy manifest's rules
                         (`privacy-manifest.ts`): a required-reason API scan of
                         every shipped native source, plugins and Capacitor's
-                        included, and the collected types held to the Data
-                        Safety rows
+                        included, and the collected types held to the App
+                        Privacy label's rows (`app-privacy.ts`, #1776), each
+                        tied to its Data Safety row by a test
     src/index.ts        what the shell offers the client that runs inside it —
                         the reason this package is no longer an island (§4h)
     src/ble/            the Capacitor transport against #39's interface,

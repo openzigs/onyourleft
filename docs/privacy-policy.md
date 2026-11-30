@@ -1,8 +1,9 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-11-18.** This is the policy for the On Your Left Android app
-(`dev.openzigs.onyourleft`) and for the web client it is built from. It is the policy linked from the
-app's About page and from the Google Play listing, and those two links point at this file
+**Last updated: 2026-11-29.** This is the policy for the On Your Left Android app
+(`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
+web client they are built from. It is the policy linked from the app's About page and from its
+Google Play and App Store listings, and those links point at this file
 ([#95](https://github.com/openzigs/onyourleft/issues/95)).
 
 ## The short version
@@ -848,6 +849,33 @@ with it:
   *Erase everything* removes it. When you sync, it goes with the ride to your instance, sealed for
   that instance alone, which keeps it with your account and shows it to no other rider, and a sync
   brings it to your other devices. Delete the ride here and sync, and the instance deletes it too.
+
+## On an iPhone or iPad
+
+The iOS app, for iPhone and iPad, is built from the same web client as the Android app, and
+everything this policy describes applies to it in the same way: what it keeps on the device, what
+leaves it, when, and to whom. Where a sentence above says *in the Android app*, it is about the
+Android app only. What is different on an iPhone or iPad:
+
+- **It does not ask for your location.** iOS does not need a location permission for a Bluetooth
+  scan, so the iOS app asks only for Bluetooth and, when you turn the camera on, the camera. It
+  cannot read where your iPhone or iPad is. The positions a ride carries are the ones described
+  under **Location** above.
+- **Backups.** The iOS app does not ask iOS to leave what it keeps out of your device's backups, so
+  an iCloud or computer backup of your iPhone or iPad may include it. To move your rides to a new
+  device, use **Files → Take everything with you**, as above.
+- **The App Store's privacy label.** Apple's label lists what an app collects in Apple's sense:
+  data that leaves the device and is kept for longer than it takes to answer the request. It lists,
+  as **Data Linked to You** and for **App Functionality**: Coarse Location, Precise Location,
+  Health, Fitness, Name, User ID, Device ID, Photos or Videos, and Other User Content. Each leaves
+  your device only as this policy describes: your internet address with a map request or a request
+  to an instance, and the rest only when you connect to an instance and use what sends it. Coarse
+  Location is that internet address. Apple counts an internet address as linked to you, because
+  privacy law treats it as personal data, although we do not link Cloudflare's record of it to your
+  rides or to any account. **No data is used to track you.** Apple's label has no place for data
+  shared with someone else, so it does not show what Google Play's does: that your instance sends
+  some of it on to a service you agreed to, as described under **Questions your instance sends to
+  a service you agreed to** and **Side-camera pictures sent to your instance** above.
 
 ## What the app does not do
 

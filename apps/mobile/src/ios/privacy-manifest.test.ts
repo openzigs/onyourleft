@@ -8,8 +8,8 @@
  *   Swift under `apps/mobile/ios/`, every plugin `CapApp-SPM/Package.swift`
  *   names, and `@capacitor/ios` at the version the Swift package pins;
  * - `NSPrivacyTracking` false;
- * - the collected rows of the Data Safety answers (`../android/data-safety.ts`),
- *   until #1776's App Privacy rows replace them.
+ * - the collected rows of the App Privacy label (`app-privacy.ts`, #1776), which
+ *   `app-privacy.test.ts` ties to the Data Safety answers.
  *
  * ⚠️ What this cannot say: that the BUILT app carries the manifest. The `ios`
  * job of `rules.yml` reads it from the built `.app` (`tools/ios-ci.mjs
@@ -22,10 +22,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { DATA_SAFETY_DECLARATION } from '../android/data-safety';
-
+import { APP_PRIVACY_LABEL, type AppPrivacyRow } from './app-privacy';
 import {
-  APPLE_DATA_TYPE_FOR_PLAY_ROW,
   REQUIRED_REASON_CATEGORIES,
   accessedApiFaults,
   collectedDataFaults,
@@ -149,31 +147,33 @@ describe('the privacy manifest — tracking and collected data', () => {
     expect((manifest as Record<string, PlistValue>)['NSPrivacyTracking']).toBe(false);
   });
 
-  it('declares exactly the Apple types of the Data Safety rows that are collected', () => {
-    expect(collectedDataFaults(manifest, DATA_SAFETY_DECLARATION)).toEqual([]);
+  it('declares exactly the types, linkage and purposes of the App Privacy rows that are collected', () => {
+    expect(collectedDataFaults(manifest, APP_PRIVACY_LABEL)).toEqual([]);
   });
 
   it('goes red when a collected row and the manifest part', () => {
-    // A Play row that becomes collected, with no Apple type.
-    const rows = DATA_SAFETY_DECLARATION.map((row) =>
-      row.dataType === 'Personal info — Email address' ? { ...row, collected: true } : row,
+    // A row that becomes collected: the manifest lacks its type.
+    const more = APP_PRIVACY_LABEL.map((row) =>
+      row.appleType === 'Email Address'
+        ? { ...row, collected: true, linked: true, purposes: ['App Functionality' as const] }
+        : row,
     );
-    expect(collectedDataFaults(manifest, rows)).toEqual([
-      'the collected row "Personal info — Email address" has no Apple type',
+    expect(collectedDataFaults(manifest, more)).toEqual([
+      'NSPrivacyCollectedDataTypeEmailAddress is collected but not in the manifest',
     ]);
-    // The same, mapped: now the manifest lacks the type.
-    expect(
-      collectedDataFaults(manifest, rows, {
-        ...APPLE_DATA_TYPE_FOR_PLAY_ROW,
-        'Personal info — Email address': 'NSPrivacyCollectedDataTypeEmailAddress',
-      }),
-    ).toEqual(['NSPrivacyCollectedDataTypeEmailAddress is collected but not in the manifest']);
     // A row that stops being collected leaves a type the manifest still declares.
-    const fewer = DATA_SAFETY_DECLARATION.map((row) =>
-      row.dataType === 'Photos and videos' ? { ...row, collected: false } : row,
+    const fewer = APP_PRIVACY_LABEL.map((row) =>
+      row.appleType === 'Photos or Videos' ? { ...row, collected: false } : row,
     );
     expect(collectedDataFaults(manifest, fewer)).toEqual([
       'NSPrivacyCollectedDataTypePhotosorVideos is in the manifest but no collected row is it',
+    ]);
+    // A row the label answers Not Linked, which the manifest declares linked.
+    const unlinked = APP_PRIVACY_LABEL.map((row) =>
+      row.appleType === 'Coarse Location' ? { ...row, linked: false } : row,
+    );
+    expect(collectedDataFaults(manifest, unlinked)).toEqual([
+      'NSPrivacyCollectedDataTypeCoarseLocation is declared linked true, and the label answers false',
     ]);
   });
 });
@@ -349,58 +349,81 @@ describe('the tracking check', () => {
 
 describe('the collected-data check', () => {
   const FITNESS = 'NSPrivacyCollectedDataTypeFitness';
-  const rows = [{ dataType: 'Fitness', collected: true }];
-  const map = { Fitness: FITNESS };
+  const APP_FUNCTIONALITY = 'NSPrivacyCollectedDataTypePurposeAppFunctionality';
+  type Row = Pick<AppPrivacyRow, 'appleType' | 'collected' | 'linked' | 'purposes'>;
+  const row = (change: Partial<Row> = {}): Row => ({
+    appleType: 'Fitness',
+    collected: true,
+    linked: true,
+    purposes: ['App Functionality'],
+    ...change,
+  });
+  const rows = [row()];
   const entry = (change: Record<string, unknown> = {}) => ({
     NSPrivacyCollectedDataType: FITNESS,
     NSPrivacyCollectedDataTypeLinked: true,
     NSPrivacyCollectedDataTypeTracking: false,
-    NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+    NSPrivacyCollectedDataTypePurposes: [APP_FUNCTIONALITY],
     ...change,
   });
   const collecting = (...entries: unknown[]): PlistValue =>
     ({ NSPrivacyCollectedDataTypes: entries }) as unknown as PlistValue;
 
   it('passes a collected row and its type', () => {
-    expect(collectedDataFaults(collecting(entry()), rows, map)).toEqual([]);
+    expect(collectedDataFaults(collecting(entry()), rows)).toEqual([]);
   });
 
   it('fails a type in one but not the other', () => {
-    expect(collectedDataFaults(collecting(), rows, map)).toEqual([
+    expect(collectedDataFaults(collecting(), rows)).toEqual([
       `${FITNESS} is collected but not in the manifest`,
     ]);
-    expect(
-      collectedDataFaults(collecting(entry()), [{ dataType: 'Fitness', collected: false }], map),
-    ).toEqual([`${FITNESS} is in the manifest but no collected row is it`]);
+    expect(collectedDataFaults(collecting(entry()), [row({ collected: false })])).toEqual([
+      `${FITNESS} is in the manifest but no collected row is it`,
+    ]);
   });
 
-  it('fails a map entry for no row, tracking, no purpose, a foreign purpose, and no linkage', () => {
-    expect(collectedDataFaults(collecting(entry()), rows, { ...map, Gone: FITNESS })).toEqual([
-      'the map names "Gone", which is no Data Safety row',
+  it('fails a linkage the label does not give, and takes a type as linked if any row of it is', () => {
+    expect(collectedDataFaults(collecting(entry()), [row({ linked: false })])).toEqual([
+      `${FITNESS} is declared linked true, and the label answers false`,
+    ]);
+    expect(
+      collectedDataFaults(collecting(entry({ NSPrivacyCollectedDataTypeLinked: false })), rows),
+    ).toEqual([`${FITNESS} is declared linked false, and the label answers true`]);
+    expect(collectedDataFaults(collecting(entry()), [row({ linked: false }), row()])).toEqual([]);
+  });
+
+  it('fails purposes the label does not give, and takes the purposes of every row of a type', () => {
+    expect(collectedDataFaults(collecting(entry()), [row({ purposes: ['Analytics'] })])).toEqual([
+      `${FITNESS} gives purposes ${APP_FUNCTIONALITY}, and the label answers NSPrivacyCollectedDataTypePurposeAnalytics`,
+    ]);
+    expect(
+      collectedDataFaults(collecting(entry()), [row(), row({ purposes: ['Analytics'] })]),
+    ).toHaveLength(1);
+  });
+
+  it('fails tracking, no purpose, a foreign purpose, and no linkage', () => {
+    expect(
+      collectedDataFaults(collecting(entry({ NSPrivacyCollectedDataTypeTracking: true })), rows),
+    ).toEqual([`${FITNESS} is not declared NSPrivacyCollectedDataTypeTracking false`]);
+    expect(
+      collectedDataFaults(collecting(entry({ NSPrivacyCollectedDataTypePurposes: [] })), rows),
+    ).toEqual([
+      `${FITNESS} gives no purpose`,
+      `${FITNESS} gives purposes , and the label answers ${APP_FUNCTIONALITY}`,
     ]);
     expect(
       collectedDataFaults(
-        collecting(entry({ NSPrivacyCollectedDataTypeTracking: true })),
+        collecting(
+          entry({ NSPrivacyCollectedDataTypePurposes: [APP_FUNCTIONALITY, 'Account management'] }),
+        ),
         rows,
-        map,
       ),
-    ).toEqual([`${FITNESS} is not declared NSPrivacyCollectedDataTypeTracking false`]);
+    ).toEqual([
+      `${FITNESS} gives "Account management", not one of Apple's purposes`,
+      `${FITNESS} gives purposes Account management, ${APP_FUNCTIONALITY}, and the label answers ${APP_FUNCTIONALITY}`,
+    ]);
     expect(
-      collectedDataFaults(collecting(entry({ NSPrivacyCollectedDataTypePurposes: [] })), rows, map),
-    ).toEqual([`${FITNESS} gives no purpose`]);
-    expect(
-      collectedDataFaults(
-        collecting(entry({ NSPrivacyCollectedDataTypePurposes: ['Account management'] })),
-        rows,
-        map,
-      ),
-    ).toHaveLength(1);
-    expect(
-      collectedDataFaults(
-        collecting(entry({ NSPrivacyCollectedDataTypeLinked: undefined })),
-        rows,
-        map,
-      ),
+      collectedDataFaults(collecting(entry({ NSPrivacyCollectedDataTypeLinked: undefined })), rows),
     ).toEqual([`${FITNESS} does not say whether it is linked to the rider`]);
   });
 
@@ -409,7 +432,6 @@ describe('the collected-data check', () => {
       collectedDataFaults(
         collecting(entry(), entry(), entry({ NSPrivacyCollectedDataType: 'Fitness' })),
         rows,
-        map,
       ),
     ).toEqual([
       `${FITNESS} is declared twice`,
