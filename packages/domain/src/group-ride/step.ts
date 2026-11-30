@@ -162,6 +162,7 @@ import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan }
 import {
   ROTATION_CATCH_UP_SHARE,
   ROTATION_EASE_SHARE,
+  ROTATION_RIDER_GRACE_MS,
   riderSurging,
   startRotation,
   stepRotation,
@@ -563,6 +564,21 @@ export function stepGroupRide(
         // A held or paced line rides the eased speed, and sits up when it is over it.
         wanted = Math.min(planned, held(asked));
       } else {
+        // #3500: the rider who pulled off is still aside and ahead of the
+        // last wheel {@link ROTATION_RIDER_GRACE_MS} into the change. The line
+        // comes past them at the catch-up margin, its front leading it,
+        // rather than being held in the shelter of a rider it is meant to
+        // pass. A rider above that margin cannot be passed: the rotation
+        // seats them last after ROTATION_RIDER_CHANGE_MOST_MS. One who eases
+        // as asked is behind a line of six in about 3 s, long before, and the
+        // line holds its speed.
+        const { pull } = rotation.state;
+        const last = order[order.length - 1] as string;
+        const comingPast =
+          rotation.state.aside === riderId &&
+          pull !== null &&
+          state.atMs - pull.fromMs >= ROTATION_RIDER_GRACE_MS &&
+          at(riderId).distanceM > at(last).distanceM;
         const ahead = ids.filter((other) => {
           const by = at(other).distanceM - own.distanceM;
           return by > 0 && by <= NO_DROP_REACH_METRES;
@@ -570,13 +586,15 @@ export function stepGroupRide(
         // #3499: the one ahead of it is the rider on the seat behind it, whom
         // it has come through: it comes past at the catch-up margin, and is
         // not held back in the shelter of the one it is passing. Never for a
-        // rider off the front, whom the line does not chase (Q11).
+        // rider off the front, whom the line does not chase (Q11). The rider
+        // is seated here, not aside, so this and #3500's case never meet.
         const through =
           noDrop.standing !== 'off-the-front' &&
           ahead.length > 0 &&
           ahead.every((other) => other === riderId && order.indexOf(other) === 1);
-        wanted =
-          ahead.length === 0
+        wanted = comingPast
+          ? Math.max(0, held(asked * (1 + ROTATION_CATCH_UP_SHARE)))
+          : ahead.length === 0
             ? planned
             : Math.min(
                 planned,

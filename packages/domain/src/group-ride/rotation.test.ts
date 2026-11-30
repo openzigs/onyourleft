@@ -23,6 +23,7 @@ import {
   ROTATION_FADE_DWELL_MS,
   ROTATION_FRONT_FOLLOW_MPS,
   ROTATION_FORMING_MOST_MS,
+  ROTATION_RIDER_CHANGE_MOST_MS,
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
   ROTATION_RIDER_THROUGH_MS,
@@ -32,7 +33,9 @@ import {
   startRotation,
   stepRotation,
   type LineMember,
+  type RotationPull,
   type RotationState,
+  type RotationStep,
   type RotationView,
 } from './rotation';
 
@@ -678,6 +681,38 @@ describe('an unknown phase or role is a compile error, and refused at run time',
       'waiting',
       'regrouping',
     ]);
+  });
+});
+
+describe('a rider aside who does not come back is seated last (#3500)', () => {
+  const line = [RIDER, bot('b1'), bot('b2')];
+  const changing = (): RotationStep => {
+    const start = startRotation({ line, seed: 1, atMs: 0 });
+    const first = stepRotation(start, viewOf(start, 0));
+    const held = stepRotation(first.state, viewOf(first.state, 400, { riderSignal: true }));
+    return stepRotation(held.state, viewOf(held.state, ROTATION_WINDOW_MS));
+  };
+
+  it('stays changing just inside the bound and is steady, the rider last, at it', () => {
+    const began = changing();
+    expect(began.state.phase).toBe('changing');
+    expect(began.state.aside).toBe('you');
+    const from = (began.state.pull as RotationPull).fromMs;
+    // The rider is ahead of the last wheel throughout (the view's default).
+    const inside = stepRotation(
+      began.state,
+      viewOf(began.state, from + ROTATION_RIDER_CHANGE_MOST_MS - 1_000),
+    );
+    expect(inside.state.phase).toBe('changing');
+    expect(inside.state.aside).toBe('you');
+    const at = stepRotation(
+      inside.state,
+      viewOf(inside.state, from + ROTATION_RIDER_CHANGE_MOST_MS),
+    );
+    expect(at.state.phase).toBe('steady');
+    expect(at.state.aside).toBeNull();
+    expect(at.state.order).toEqual(['b1', 'b2', 'you']);
+    expect(at.roles['you']).toBe('last-wheel');
   });
 });
 
