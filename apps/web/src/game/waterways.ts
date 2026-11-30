@@ -109,7 +109,7 @@ import { distanceOnRoute, elevationAt, gradeAt, type RouteProfile } from '@onyou
 import { BRIDGED_WATER_LINE_KINDS, type WaterLineFeature } from '@onyourleft/map-features';
 
 import type { LandClassMask } from './land-class';
-import { sceneryAnchor } from './scenery-anchor';
+import { extendedRoute, sceneryAnchor } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
 import {
   ROAD_WIDTH_METRES,
@@ -555,6 +555,10 @@ const computed = new WeakMap<LandClassMask, WeakMap<RouteProfile, Waterways>>();
  * world with no corridor, and gives exactly the waterways of before #2658.
  */
 export function waterways(profile: RouteProfile, seed: number, land: LandClassMask): Waterways {
+  // #3336: a route drawn past its end has the route's waterways, at the same
+  // distances, and none of its own past the end, whose road is level.
+  const route = extendedRoute(profile);
+  if (route !== undefined) return waterways(route, seed, land);
   let byProfile = computed.get(land);
   if (byProfile === undefined) {
     byProfile = new WeakMap();
@@ -2202,6 +2206,36 @@ export function bridgeParts(
     }
   }
   return parts;
+}
+
+/**
+ * Where along the road the bridges in view of this frame's corridor carry
+ * their parapets, as odometer readings — #3284: {@link bridgeParts}' decks,
+ * each crossing's middle less and plus its half-span, once a crossing for
+ * `bridgeParts`' reason. What `roadside-safety.ts` meets a guard rail to.
+ */
+export function bridgeSpans(
+  profile: RouteProfile,
+  corridor: RoadCorridor,
+  ways: Waterways,
+): readonly { readonly from: number; readonly to: number }[] {
+  const first = corridor.centre[0] as CorridorPoint;
+  const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
+  const spans: { from: number; to: number }[] = [];
+  for (const crossing of ways.crossings) {
+    const widen = crossingWiden(crossing);
+    const halfSpan = BRIDGE_HALF_SPAN_METRES + widen;
+    for (const centre of occurrences(
+      profile,
+      crossing.distance,
+      first.along,
+      last.along,
+      widen,
+    ).slice(0, 1)) {
+      spans.push({ from: centre - halfSpan, to: centre + halfSpan });
+    }
+  }
+  return spans;
 }
 
 /**

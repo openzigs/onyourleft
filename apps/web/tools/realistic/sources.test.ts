@@ -10,6 +10,8 @@ import {
   alsoWritten,
   assetRecord,
   DELIVERY_CAR_SOURCE,
+  FIELD_LIFE_SCRIPT,
+  FIELD_LIFE_SOURCE,
   sketchfabVerdict,
   AMBIENTCG_GROUND_TEXTURES,
   AMBIENTCG_PHRASE,
@@ -69,13 +71,16 @@ import {
   REALISTIC_RIDER,
   REALISTIC_RIDER_FEMALE,
   REALISTIC_DELIVERY_CAR,
+  REALISTIC_FIELD_LIFE,
   REALISTIC_DELIVERY_CAR_ATLAS,
+  REALISTIC_DOWNTOWN_KIT,
   REALISTIC_DELIVERY_CAR_BODIES,
   REALISTIC_RIDER_PACK,
   REALISTIC_STRUCTURE_SURFACES,
   TOWN_STRUCTURE_SURFACES,
 } from '../../src/game/realistic-assets';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
+import { FIELD_LIFE_NODES } from '../../src/game/field-life-shapes';
 
 const polyHaven = SOURCES.find((source) => source.id === 'farm_field') as AssetSource;
 const makeHuman = SOURCES.find((source) => source.id === 'makehuman') as AssetSource;
@@ -136,9 +141,11 @@ describe('what the pipeline keeps — #430, ADR 0026 D-4', () => {
     // Kenney from the start. ⚠️ Since #2847 the cars are GGBotNet's PSX Style
     // Cars, whose page is on its author's itch.io host, and that IS a new
     // source: ADR 0085 D-1 admits it, superseding ADR 0049 D-10 in part.
+    // ⚠️ Since #3334 one Quaternius kit is read, on its own kit page: ADR 0099
+    // D-1 admits a kit whose own page states CC0, and that page is the host.
     for (const source of SOURCES) {
       expect(new URL(source.licencePage).hostname, source.id).toMatch(
-        /^(?:polyhaven\.com|ambientcg\.com|raw\.githubusercontent\.com|static\.makehumancommunity\.org|api\.sketchfab\.com|ggbot\.itch\.io)$/,
+        /^(?:polyhaven\.com|ambientcg\.com|raw\.githubusercontent\.com|static\.makehumancommunity\.org|api\.sketchfab\.com|ggbot\.itch\.io|quaternius\.com)$/,
       );
     }
     // Every ambientCG asset is read through ambientCG's OWN origin, whose page
@@ -350,6 +357,11 @@ describe('the pipeline’s own table', () => {
         expect(output.from, output.file).toBe(DRAWN_FROM);
         continue;
       }
+      // #3279: the road signs' atlas is drawn here too.
+      if (output.recipe.how === 'signs') {
+        expect(output.from, output.file).toBe(DRAWN_FROM);
+        continue;
+      }
       // #966: the wordmark is made from the owner's artwork, committed here.
       if (output.recipe.how === 'wordmark') {
         expect(output.from, output.file).toBe(WORDMARK_FROM);
@@ -375,6 +387,7 @@ describe('the pipeline’s own table', () => {
     // Non-vacuity: the four bicycle maps, and only they, are drawn.
     expect(OUTPUTS.filter((output) => output.recipe.how === 'drawn')).toHaveLength(4);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'wordmark')).toHaveLength(1);
+    expect(OUTPUTS.filter((output) => output.recipe.how === 'signs')).toHaveLength(1);
   });
 
   it('downloads nothing it does not use', () => {
@@ -550,6 +563,8 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
       // #624: a drawn map is drawn the way its coordinates read it, row 0 at
       // v = 0, and never went through TextureLoader — so it is not flipped.
       if (recipe.how === 'drawn') expect(recipe.ktx2.origin, output.file).toBe('top-left');
+      // #3279: and so is the signs' atlas, whose cells the shader reads by row from the top.
+      if (recipe.how === 'signs') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       if (recipe.how === 'blender') {
         // #1585: the house models' atlas is read at their GLBs' own texture
         // coordinates, which `GLTFLoader` never flips, and Blender writes it
@@ -563,11 +578,13 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
         // coordinates, which `GLTFLoader` never flips, and `process_rider.py`
         // writes them top row first as those coordinates read them.
         // The people's atlas likewise, at their GLB's own coordinates, and
-        // since #2847 the cars' atlas, at the cars' GLB's.
+        // since #2847 the cars' atlas, at the cars' GLB's; since #3334 the
+        // downtown kit's, at its pieces' GLB's.
         const glTF =
           output.file === REALISTIC_RIDER ||
           output.file === REALISTIC_PEOPLE.model ||
-          output.file === REALISTIC_DELIVERY_CAR;
+          output.file === REALISTIC_DELIVERY_CAR ||
+          output.file === REALISTIC_DOWNTOWN_KIT.model;
         for (const also of recipe.alsoWrites ?? []) {
           // #2485: the pack's vertex-animation texture is no picture, and no encoder touches it.
           if (also.ktx2 === undefined) {
@@ -604,7 +621,8 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
       // #966: the wordmark is a cut-out over its board, so it keeps its alpha.
       // #1274: the chain-link's wire opacity is data too, a number a texel.
       expect(step.encoding, output.file).toBe(
-        recipe.how === 'wordmark'
+        // #3279: the signs' atlas is cut out by its alpha.
+        recipe.how === 'wordmark' || recipe.how === 'signs'
           ? 'colour-alpha'
           : output.file.includes('_nor_gl_')
             ? 'normal'
@@ -735,13 +753,14 @@ describe('what --check requires of a run’s report — #900 item 2', () => {
     // and the rider, whose eyes' cost is; and #2540's car, and since #2847
     // the three cars that replaced it; and the people (PR #2844), whose skirt
     // and hands a run must have found; #2839: and the female rider, held to
-    // the rider's own figures.
+    // the rider's own figures; #3334: and the downtown kit, whose pieces and
+    // their triangles a run must have made; #3286: and the field life's shapes.
     expect(files.sort()).toEqual(
       [
         REALISTIC_DELIVERY_CAR,
+        REALISTIC_FIELD_LIFE,
+        REALISTIC_DOWNTOWN_KIT.model,
         REALISTIC_PEOPLE.model,
-        'island_tree_02-middle.glb',
-        'island_tree_02.glb',
         REALISTIC_RIDER,
         REALISTIC_RIDER_FEMALE,
         REALISTIC_RIDER_PACK.lod,
@@ -755,23 +774,35 @@ describe('what --check requires of a run’s report — #900 item 2', () => {
       for (const field of Object.keys(EXPECTED_REPORTS[file] ?? {})) {
         expect(script, `${file}: ${field}`).toContain(`"${field}": `);
       }
-      if (file.startsWith('island_tree_02')) {
-        expect(script, file).toContain('"repeatedTrianglesDropped": repeated_triangles');
-      }
     }
+    // #1293: `island_tree_02`'s two files were the first entries (#696's
+    // repeated triangle), and went with the scan. No deleted file is required
+    // of a run that can no longer make it.
+    expect(files.filter((file) => /^(island_tree_02|tree_small_02)/.test(file))).toEqual([]);
   });
 
-  it('passes a report with #696’s count, and names a run that dropped none, or the wrong one', () => {
-    expect(reportFaults('island_tree_02.glb', { repeatedTrianglesDropped: 1, x: 2 })).toEqual([]);
-    expect(reportFaults('island_tree_02.glb', { repeatedTrianglesDropped: 0 })).toEqual([
-      'island_tree_02.glb: its report says repeatedTrianglesDropped 0, not 1',
+  it('passes a report with the counts required, and names a run that said another, or nothing', () => {
+    // ⚠️ Until #1293 this was read on `island_tree_02.glb` and #696's
+    // repeated triangle; that scan is deleted, so it is read on the pack's
+    // rider, whose report is held the same way.
+    const file = REALISTIC_RIDER_PACK.lod;
+    const required = EXPECTED_REPORTS[file] ?? {};
+    expect(Object.keys(required)).toContain('triangles');
+    expect(reportFaults(file, { ...required, x: 2 })).toEqual([]);
+    expect(reportFaults(file, { ...required, triangles: 0 })).toEqual([
+      `${file}: its report says triangles 0, not ${String(required['triangles'])}`,
     ]);
-    expect(reportFaults('island_tree_02-middle.glb', {})).toEqual([
-      'island_tree_02-middle.glb: its report says repeatedTrianglesDropped nothing, not 1',
+    const silent = Object.fromEntries(
+      Object.entries(required).filter(([field]) => field !== 'triangles'),
+    );
+    expect(reportFaults(file, silent)).toEqual([
+      `${file}: its report says triangles nothing, not ${String(required['triangles'])}`,
     ]);
-    expect(reportFaults('island_tree_02.glb', undefined)).toHaveLength(1);
-    // A file nothing is required of passes whatever its report says.
-    expect(reportFaults('tree_small_02.glb', undefined)).toEqual([]);
+    expect(reportFaults(file, undefined)).toHaveLength(Object.keys(required).length);
+    // A file nothing is required of passes whatever its report says — and a
+    // deleted scan's is such a file now.
+    expect(reportFaults('fir_sapling_medium_a.glb', undefined)).toEqual([]);
+    expect(reportFaults('island_tree_02.glb', { repeatedTrianglesDropped: 0 })).toEqual([]);
   });
 });
 
@@ -1325,5 +1356,47 @@ describe('the PSX cars: a placed archive with no Sketchfab record — #2847, ADR
       );
     }
     expect(DELIVERY_CAR_SOURCE.widthMetres).toBe(2 * OBSTACLE_KINDS['parked-car'].halfWidth);
+  });
+});
+
+describe('the field life: Quaternius’s Farm Animal Pack — #3286, the owner’s ruling of 2026-11-28 on #3384', () => {
+  const source = SOURCES.find((each) => each.id === FIELD_LIFE_SOURCE.id) as AssetSource;
+  const lock = JSON.parse(
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'inputs.lock.json'), 'utf8'),
+  ) as InputLock;
+
+  it('asks its run for every shape the view reads, by name, and reads only the two FBX files', () => {
+    const output = OUTPUTS.find((each) => each.file === REALISTIC_FIELD_LIFE);
+    expect(output?.recipe.how).toBe('blender');
+    if (output?.recipe.how !== 'blender') return;
+    expect(output.recipe.script).toBe(FIELD_LIFE_SCRIPT);
+    expect(output.recipe.args.map((each) => each.split('|')[0])).toEqual(
+      FIELD_LIFE_NODES.map((node) => node.name),
+    );
+    // The FBX files, never the pack's `.blend`, which can carry a script.
+    for (const arg of output.recipe.args) expect(arg).not.toMatch(/\.blend/);
+    expect(source.origin.from).toBe('placed');
+    if (source.origin.from !== 'placed') return;
+    expect(source.origin.members.map((member) => member.path).sort()).toEqual([
+      'FBX/Cow.fbx',
+      'FBX/Sheep.fbx',
+    ]);
+  });
+
+  it('is held to its own page’s CC0 line, and records whom it credits', () => {
+    expect(licenceVerdict(source, `<div>${FIELD_LIFE_SOURCE.licencePhrase}</div>`)).toMatchObject({
+      kept: true,
+      licence: 'CC0-1.0',
+    });
+    expect(licenceVerdict(source, '<div>License QAL</div>')).toMatchObject({ kept: false });
+    const record = Object.fromEntries(assetRecord(REALISTIC_FIELD_LIFE, lock, 'digest'));
+    expect(record.licence).toBe('CC0-1.0');
+    // #3384's review: says who downloaded it, which was not the owner.
+    expect(record.source).toMatch(
+      /^itch\.io \(downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384, #3286\), /,
+    );
+    expect(record.creator).toBe('Quaternius');
+    expect(record.input).toBe(FIELD_LIFE_SOURCE.licencePage);
+    expect(record.script).toBe('apps/web/tools/realistic/blender/process_field_life.py');
   });
 });
