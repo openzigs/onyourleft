@@ -69,7 +69,10 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         every shipped native source, plugins and Capacitor's
                         included, and the collected types held to the App
                         Privacy label's rows (`app-privacy.ts`, #1776), each
-                        tied to its Data Safety row by a test
+                        tied to its Data Safety row by a test; since #1780
+                        `app-store-listing.ts`, which reads `APP_STORE.md`, the
+                        listing and review notes pasted into App Store Connect,
+                        and holds them to Apple's limits and naming rules
     src/index.ts        what the shell offers the client that runs inside it —
                         the reason this package is no longer an island (§4h)
     src/ble/            the Capacitor transport against #39's interface,
