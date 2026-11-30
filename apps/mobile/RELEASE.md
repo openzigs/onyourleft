@@ -2,8 +2,8 @@
 
 [#95](https://github.com/openzigs/onyourleft/issues/95). Read [§1](#1-what-has-and-has-not-been-done) before trusting anything else here.
 
-§1 to §11 are Android. **§12 is iOS** (export compliance, #1777) and stands on its own: nothing in
-§1 to §11 applies to it, and it changes nothing in them.
+§1 to §11 are Android. **§12 and §13 are iOS** (export compliance, #1777; the App Privacy label,
+#1776) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
 
 ## 1. What has and has **not** been done
 
@@ -812,3 +812,18 @@ Any of these changes answer 2, and so the record:
 - a fallback that computes X25519, Ed25519 or AES in JavaScript for a WebKit that lacks them;
 - native code of ours, or a new plugin, that calls a cipher of its own rather than Apple's;
 - any algorithm no standards body publishes.
+
+## 13. iOS: the App Privacy label in App Store Connect ([#1776](https://github.com/openzigs/onyourleft/issues/1776))
+
+The answers are data, in [`src/ios/app-privacy.ts`](src/ios/app-privacy.ts): one row for every
+Play Data Safety row, each naming its Play counterpart. `src/ios/app-privacy.test.ts` fails when the
+two stop pairing, when Play re-answers a row that its Apple row was not re-read against, or when an
+Apple row says "not collected" where Play says "collected" without a written reason; and
+`src/ios/privacy-manifest.test.ts` holds `PrivacyInfo.xcprivacy` to the same rows.
+
+⚠️ **Every row is the owner's answer, confirmed on 2026-11-29**
+([#3531](https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110)), as
+recommended, with the uncertain rows (Coarse Location, Health, Photos or Videos) declared collected
+rather than under-declared; each row records the date and where it was given. **Nothing is entered
+in App Store Connect yet**: enter the label as the rows give it (#1780). Nothing tracks, and every
+collected type is *Linked to You* for *App Functionality*.
