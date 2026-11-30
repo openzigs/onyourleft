@@ -32,6 +32,7 @@ import type {
   RouteProfile,
   ElevationSource,
   GradePercent,
+  GroupRideKind,
   Kilocalories,
   Kilograms,
   CueLevel,
@@ -695,7 +696,7 @@ export interface GroupRideLogEntry {
   readonly at: number;
   /** The line's phase (`@onyourleft/domain` §`LINE_PHASES`). */
   readonly phase: LinePhase;
-  /** The rider's role in the line (`@onyourleft/domain` §`RIDER_ROLES`). */
+  /** The rider's role in the line (`@onyourleft/domain` §`RIDER_ROLES`), `dropped` (#3420) included. */
   readonly role: RiderRole;
   /**
    * The group's speed then, metres a second: the plan's on the road under the
@@ -739,6 +740,14 @@ export interface GroupRideCorrection {
 export interface GroupRideFact {
   /** The rules it was ridden under (`@onyourleft/domain` §`GROUP_RIDE_CODE_VERSION`). */
   readonly version: number;
+  /**
+   * The kind of ride (#3420, `@onyourleft/domain` §`GROUP_RIDE_KINDS`).
+   * **Absent, the ride was `no-drop`**: every ride kept before #3420 was, and
+   * a no-drop ride is kept without it, so every saved ride reads as it did. A
+   * kind that is not one of the list does not read, and the fact is dropped
+   * whole, as any other part that does not read.
+   */
+  readonly kind?: GroupRideKind;
   /** The line's seed: every draw the line made came from it. */
   readonly seed: number;
   /**

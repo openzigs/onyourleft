@@ -475,6 +475,7 @@ import {
   type BotPacerPlan,
   type CueLevel,
   type GhostTrack,
+  type GroupRideKind,
   type Kilograms,
   type RouteProfile,
   type Seconds,
@@ -1789,6 +1790,8 @@ function GameScreen({
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
+      // #3420: the kind of ride, no-drop unless the rider chose a drop ride.
+      kind: kept.kind,
       // #3425: whether the first-ride walkthrough was skipped or ridden to its end here.
       walkthroughSeen: kept.walkthroughSeen,
       // #3422: the coaching last chosen; learn, fading, on a device that kept none.
@@ -1806,6 +1809,7 @@ function GameScreen({
       readonly on?: boolean;
       readonly speed?: string;
       readonly bots?: number;
+      readonly kind?: GroupRideKind;
       readonly walkthroughSeen?: true;
       readonly level?: CueLevel;
       readonly fade?: boolean;
@@ -1817,6 +1821,7 @@ function GameScreen({
         speed,
         bots: change.bots ?? before.bots,
         targetSpeed: groupSpeedTyped(speed, unitsOfGroupRef.current) ?? before.targetSpeed,
+        kind: change.kind ?? before.kind,
         walkthroughSeen: change.walkthroughSeen ?? before.walkthroughSeen,
         level: change.level ?? before.level,
         fade: change.fade ?? before.fade,
@@ -1825,6 +1830,7 @@ function GameScreen({
         next.on === before.on &&
         next.speed === before.speed &&
         next.bots === before.bots &&
+        next.kind === before.kind &&
         next.walkthroughSeen === before.walkthroughSeen &&
         next.level === before.level &&
         next.fade === before.fade
@@ -1902,6 +1908,12 @@ function GameScreen({
   const chooseGroupBots = useCallback(
     (bots: number) => {
       changeGroup({ bots });
+    },
+    [changeGroup],
+  );
+  const chooseGroupKind = useCallback(
+    (kind: GroupRideKind) => {
+      changeGroup({ kind });
     },
     [changeGroup],
   );
@@ -3189,10 +3201,15 @@ function GameScreen({
   const groupCourse = corridorRoute?.profile;
   const groupAsked = useMemo(
     () =>
-      groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse, {
-        level: groupSetup.level,
-        fade: groupSetup.fade,
-      }),
+      groupRideAsked(
+        groupSetup.on,
+        groupSetup.speed,
+        groupSetup.bots,
+        units,
+        groupCourse,
+        { level: groupSetup.level, fade: groupSetup.fade },
+        groupSetup.kind,
+      ),
     [
       groupSetup.on,
       groupSetup.speed,
@@ -3201,6 +3218,7 @@ function GameScreen({
       groupSetup.fade,
       units,
       groupCourse,
+      groupSetup.kind,
     ],
   );
   // #3423: a speed to suggest from the rider's own solo pace, held to what the
@@ -6257,6 +6275,8 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            kind: groupSetup.kind,
+            onKind: chooseGroupKind,
             coaching: groupSetup.level,
             onCoaching: chooseGroupLevel,
             fade: groupSetup.fade,

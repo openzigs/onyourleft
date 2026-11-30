@@ -10748,7 +10748,8 @@ html:has(.oyl-open-world__go) {
  * by `ride.browser.spec.ts` and `ride-laps.browser.spec.ts`.
  */
 @media not all and (min-width: 50rem) and (min-height: 47rem) {
-  .oyl-game--riding .oyl-hud__fields--secondary > .oyl-hud__field--solo-draft {
+  .oyl-game--riding .oyl-hud__fields--secondary > .oyl-hud__field--solo-draft,
+  .oyl-game--riding .oyl-hud__focus-group > .oyl-hud__field--solo-draft {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -14657,9 +14658,17 @@ html:has(.oyl-open-world__go) {
  * bottom corners, and the leaning rider starts half-way down the frame
  * (`camera.ts` §`riderFrameBox`). A ride with a mode of its own — a room, a
  * Delivery round, a lap race — keeps the full arrangement (`HudCore.tsx`
- * §`isModeReading` says why), so nothing else shares the top row with it.
- * `ride-hud-layout.browser.spec.ts` §"#2383" lays it out at every overlay
- * viewport, on a plain ride and in a workout, both ways (#1120).
+ * §`holdsTheFullArrangement` says why), so nothing else shares the top row
+ * with it. `ride-hud-layout.browser.spec.ts` §"#2383" lays it out at every
+ * overlay viewport, on a plain ride and in a workout, both ways (#1120).
+ *
+ * A GROUP RIDE'S ROW — #3495, the owner's ruling of 2026-11-29: a group ride
+ * keeps the rider's arrangement, and its *In line*, *Group* and draft are a
+ * third row at the small row's sizes (`focus-readout.ts` §"A group ride's
+ * row"), as many tracks as it has fields. The draft gives way away from a
+ * tablet as it does in the full HUD (§"A SOLO RIDE'S DRAFT, ON A TABLET
+ * ONLY"). `ride-hud-layout.browser.spec.ts` §"#3495" lays it out at every
+ * overlay viewport, both ways, at each text size and with the totals strip.
  * ========================================================================== */
 .oyl-hud__focus {
   display: grid;
@@ -14679,11 +14688,18 @@ html:has(.oyl-open-world__go) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.oyl-hud__focus-more .oyl-hud__value {
+.oyl-hud__focus-group {
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+
+.oyl-hud__focus-more .oyl-hud__value,
+.oyl-hud__focus-group .oyl-hud__value {
   font-size: 1.5rem;
 }
 
-.oyl-hud__focus-more .oyl-hud__unit {
+.oyl-hud__focus-more .oyl-hud__unit,
+.oyl-hud__focus-group .oyl-hud__unit {
   font-size: var(--oyl-font-size-sm);
 }
 
@@ -14715,6 +14731,50 @@ html:has(.oyl-open-world__go) {
   .oyl-game--riding .oyl-hud__focus {
     grid-area: primary;
   }
+
+  /* #3495: a group ride's third row, upright. The readout takes the empty
+     secondary track as well, so that track's gap is the readout's own height
+     rather than a strip of sky above the route panel; and under 24 rem, where
+     the small row is two by two, the rows close up to the extra-small space.
+     Without both, at 360×752 the route panel was over the leaning rider by
+     2 px (`ride-hud-layout.browser.spec.ts` §"#3495", measured). */
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) {
+    grid-row: primary-start / secondary-end;
+  }
+}
+
+@media (min-width: 22.5rem) and (max-width: 24rem) and (min-height: 47rem) {
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group),
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) > .oyl-hud__fields {
+    gap: var(--oyl-space-xs);
+  }
+}
+
+/* #3495: a phone on its side has no height for a third row — under the large
+   row it put the readout over the leaning rider and the bottom row below the
+   stage (`ride-hud-layout.browser.spec.ts` §"#3495", measured). So the group's
+   row stands beside the large row, and the readout takes the top row's width
+   for it: the small row under both, as on every other ride. */
+@media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem) {
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    width: min(100%, 46rem);
+  }
+
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) > .oyl-hud__focus-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) > .oyl-hud__focus-group {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) > .oyl-hud__focus-more {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 
 /* A tablet: the tiers' tablet sizes (§"#2130"), and room for them. */
@@ -14723,7 +14783,8 @@ html:has(.oyl-open-world__go) {
     font-size: 3.815rem;
   }
 
-  .oyl-game--riding .oyl-hud__focus-more .oyl-hud__value {
+  .oyl-game--riding .oyl-hud__focus-more .oyl-hud__value,
+  .oyl-game--riding .oyl-hud__focus-group .oyl-hud__value {
     font-size: 2.45rem;
   }
 
@@ -14886,17 +14947,27 @@ html:has(.oyl-open-world__go) {
  * the strip is 104 px tall in its narrowest shape at 1.25 rem. Only the
  * 412×915 phone has room, 15 px of it, and an Android gesture or button
  * bar's bottom inset (24 to 48 px) lifts the actions panel by more than that.
+ *
+ * ⚠️ #3495: **on an AI group ride it is not drawn here either**, as #419 asks
+ * to have recorded. A group ride's actions panel holds *Pull off left* and
+ * *Sit in* under *Pause*, 263 px tall at 800×1280 where a solo ride's is 123,
+ * and the strip on it stood over the leaning rider's box, 886 to
+ * 1001 px down (`ride-hud-layout.browser.spec.ts` §"#3495", measured). The landscape
+ * tablets draw it on a group ride as on any other. A trade for the owner's
+ * approval, in #3495's pull request.
  * ========================================================================== */
 @media (min-width: 46rem) and (width < 51rem) and (min-height: 68rem) {
-  .oyl-game--riding .oyl-hud:has(> .oyl-hud__totals) > .oyl-hud__route {
+  .oyl-game--riding .oyl-hud:has(> .oyl-hud__totals):not([data-oyl-group-ride]) > .oyl-hud__route {
     grid-row: route-start / span 2;
   }
 
-  .oyl-game--riding .oyl-hud:has(> .oyl-hud__totals) > .oyl-hud__actions {
+  .oyl-game--riding
+    .oyl-hud:has(> .oyl-hud__totals):not([data-oyl-group-ride])
+    > .oyl-hud__actions {
     grid-row: actions-end / span 1;
   }
 
-  .oyl-game--riding .oyl-hud__totals {
+  .oyl-game--riding .oyl-hud:not([data-oyl-group-ride]) > .oyl-hud__totals {
     display: grid;
     grid-area: actions;
     align-self: end;

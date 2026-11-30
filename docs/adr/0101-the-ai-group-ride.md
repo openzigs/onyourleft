@@ -773,8 +773,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   neither pressed nor faded is passed by the member on their wheel. That member takes the front and
   a pull of its own, and the rider drops in on the seat behind it, where the road has them, not at
   the back. A bend or a climb holds this, as it holds every change. The new event cue
-  `coming-through` is said at every coaching level, and its sentence is a draft for the owner's
-  approval (Q16). Beside it, **D-3.8's *"the group does not chase"* covers a rider who surges on
+  `coming-through` is said at every coaching level, and its sentence, *"The next rider is coming
+  through. Drop in behind them."* (Quiet: *"Coming through"*), was approved by the owner on
+  2026-11-29 (Q16). Beside it, **D-3.8's *"the group does not chase"* covers a rider who surges on
   their own pull**: after 5 s more than 2 km/h over the group's speed
   (`ROTATION_FRONT_FOLLOW_MPS`), the bot on their wheel holds the group's speed, so the line holds
   the plan and the rider gaps off the front. The rider's physics is never touched (D-4.5), the draft

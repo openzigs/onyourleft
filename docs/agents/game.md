@@ -1900,6 +1900,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         real selector onto the real HUD and screens every
                         sentence; `browser/lap-race-hud.browser.spec.ts`
                         §"#3305" holds the layout (`?group=ride`).
+                        **A group ride keeps the rider's arrangement**
+                        (#3495): with focus chosen the readout adds a row,
+                        *In line*, *Group* and the draft
+                        (`focus-readout.ts` §"A group ride's row"), and the
+                        totals strip is drawn where chosen (not upright);
+                        only a room, a round and a lap race hold the full
+                        one (`HudCore.tsx` §`holdsTheFullArrangement`).
+                        `ride.html?group=ride` starts a real one, measured
+                        by `ride-hud-layout.browser.spec.ts` §"#3495".
                         **Coaching levels** (#3422, ADR 0101 D-5.7): domain
                         `CUE_LEVELS` handed to `startCues`, the table
                         `CUE_LEVEL_KINDS`; learn fades to remind after
@@ -2984,11 +2993,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         straight and does not follow the road); an open span
                         32 m each side, less where the mapped bridge ends
                         sooner (where an abutment has room there: #3270, else
-                        on along the track joined to it to where one does)
+                        on along the track joined to it to where one first
+                        does, found to a quarter metre, so a square bridge's
+                        two sides end as far out: #3454)
                         and more for as far as the road runs under it,
                         ending in a grass embankment that falls at 1 in 2 —
                         at a short abutment where one stands clear of the
-                        road, else at a grass end, or open — none of
+                        road (on a short bridge at a skew of about 14 to 40
+                        degrees none is on its seat within the span, and its
+                        face goes down to the ground: #3525), else at a
+                        grass end, or open — none of
                         it on the carriageway; a
                         `disused` line rusted and grown over, with no sign at
                         its crossing. ⚠️ **Grounded on

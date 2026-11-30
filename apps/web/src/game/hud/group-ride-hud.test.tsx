@@ -18,6 +18,7 @@ import type { JSX } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  CUE_DROP_KINDS,
   CUE_EVENT_KINDS,
   CUE_KINDS,
   CUE_LEVEL_KINDS,
@@ -322,12 +323,17 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
         cleared.add(last.kind);
       }
     }
-    // Every event kind was selected by the script, and so was on the HUD: all
-    // but the fade (#3422), which is selected only with fading on, and the
+    // Every event kind a no-drop ride selects was selected by the script, and
+    // so was on the HUD: all but a drop ride's two (#3420), which are the drop
+    // case's below, the fade (#3422), selected only with fading on, and the
     // next rider coming through (#3499), only for a rider who overstays: the
     // case after this one.
     for (const kind of CUE_EVENT_KINDS) {
-      if (kind !== 'coaching-fades' && kind !== 'coming-through') {
+      if (
+        kind !== 'coaching-fades' &&
+        kind !== 'coming-through' &&
+        !CUE_DROP_KINDS.includes(kind)
+      ) {
         expect(selected, kind).toContain(kind);
       }
     }
@@ -478,6 +484,109 @@ describe('the role strip on the real HUD — #3305', () => {
     expect(group.replace('Target average 30', '')).not.toMatch(/\d/);
     expect(line).not.toContain('Pull');
     expect(group).toContain('Target average 30');
+  });
+
+  it('shows a drop ride’s countdown under the place while the warning runs (#3420)', async () => {
+    mounted = await mount(panel({ ...IN_LINE, place: 6, warningLeftSeconds: 7 }, undefined));
+    expect(field('In line')).toBe('In line 6 of 6 Dropped in 7 s');
+    // The pull's countdown, on the front, comes first: a rider on the front is never off the back.
+    const [line] = groupRideReadings(
+      { ...IN_LINE, pullLeftSeconds: 12, warningLeftSeconds: 7 },
+      'metric',
+    );
+    expect(line?.detail).toBe('Pull 12 s');
+  });
+
+  it('shows how far off the back a warned rider is, never the seat they are losing (#3420, combo-1128c)', async () => {
+    const warned: GroupRideHud = {
+      ...IN_LINE,
+      place: 5,
+      warningLeftSeconds: 5,
+      offBackMetres: 31.2,
+    };
+    mounted = await mount(panel(warned, undefined));
+    expect(field('In line')).toBeUndefined();
+    expect(field('Off the back')).toBe('Off the back 31 m Dropped in 5 s');
+    const [imperial] = groupRideReadings(warned, 'imperial');
+    expect(`${imperial?.value ?? ''} ${imperial?.unit ?? ''}`).toBe('102 ft');
+    // No reading: a dash and no countdown.
+    const [lost] = groupRideReadings({ ...warned, live: false }, 'metric');
+    expect(lost?.value).toBe(NO_READING);
+    expect(lost?.detail).toBeUndefined();
+  });
+
+  it('says the group is waiting for the rider in place of its speed while the line is held (#3421)', async () => {
+    const held: GroupRideHud = { ...IN_LINE, groupSpeed: 0, waiting: true };
+    mounted = await mount(panel(held, undefined));
+    expect(field('Group')).toBe('Group Waiting for you');
+    const [, group] = groupRideReadings(held, 'imperial');
+    expect(group?.word).toBe(true);
+    expect(group?.unit).toBe('');
+    // Riding again, the speed and the average chosen are back.
+    const [, riding] = groupRideReadings({ ...held, waiting: undefined }, 'metric');
+    expect(`${riding?.value ?? ''} ${riding?.unit ?? ''} ${riding?.detail ?? ''}`).toBe(
+      '0 km/h Target average 30',
+    );
+    // No reading: a dash, never a word about a line the ride cannot place the rider on.
+    const [, lost] = groupRideReadings({ ...held, live: false }, 'metric');
+    expect(lost?.value).toBe(NO_READING);
+  });
+
+  it('says "waiting" in the regroup cue, never "easing" (#3421)', () => {
+    expect(GROUP_RIDE_CUE_TEXT.regroup).toBe('The group is waiting for you.');
+    expect(GROUP_RIDE_CUE_TEXT.regroup).not.toMatch(/eas/i);
+  });
+
+  it('shows the gap to the group in place of a place in the line once the rider is dropped (#3420)', async () => {
+    const dropped: GroupRideHud = { ...IN_LINE, place: 6, droppedMetres: 84.4 };
+    mounted = await mount(panel(dropped, undefined));
+    expect(field('In line')).toBeUndefined();
+    expect(field('Dropped')).toBe('Dropped 84 m behind the group');
+    expect(field('Group')).toBe('Group 31 km/h Target average 30');
+    const [imperial] = groupRideReadings(dropped, 'imperial');
+    expect(`${imperial?.value ?? ''} ${imperial?.unit ?? ''}`).toBe('277 ft');
+    // No reading: a dash, never a figure about a rider the ride cannot read.
+    const [lost] = groupRideReadings({ ...dropped, live: false }, 'metric');
+    expect(lost?.value).toBe(NO_READING);
+  });
+
+  it('in Quiet, a drop ride’s two kinds are Close up and Dropped on the strip (#3420 with #3422)', () => {
+    const label = (hud: GroupRideHud): string | undefined =>
+      groupRideReadings(hud, 'metric')[0]?.label;
+    expect(GROUP_RIDE_QUIET_CUE_TEXT['drop-warning']).toBe('Close up');
+    expect(GROUP_RIDE_QUIET_CUE_TEXT.dropped).toBe('Dropped');
+    expect(GROUP_RIDE_ROLE_TEXT.dropped).toBe('Dropped');
+    // Warned but not behind every rider: the cue's word labels the place.
+    expect(
+      label({ ...IN_LINE, warningLeftSeconds: 7, quiet: { role: 'in-line', cue: 'drop-warning' } }),
+    ).toBe('Close up');
+    // The dropped cue's shown time, before the strip has the gap to the group.
+    expect(label({ ...IN_LINE, quiet: { role: 'dropped', cue: 'dropped' } })).toBe('Dropped');
+    // And once the cue's time is over, the role's word.
+    expect(label({ ...IN_LINE, quiet: { role: 'dropped', cue: undefined } })).toBe('Dropped');
+  });
+
+  it('in Quiet, Off the back and Dropped win over the role’s and the cue’s label (#3420 with #3422)', async () => {
+    const offBack: GroupRideHud = {
+      ...IN_LINE,
+      place: 5,
+      warningLeftSeconds: 5,
+      offBackMetres: 31.2,
+      quiet: { role: 'off-the-back', cue: 'drop-warning' },
+    };
+    mounted = await mount(panel(offBack, undefined));
+    expect(field('Close up')).toBeUndefined();
+    expect(field(GROUP_RIDE_ROLE_TEXT['off-the-back'])).toBeUndefined();
+    expect(field('Off the back')).toBe('Off the back 31 m Dropped in 5 s');
+    const dropped: GroupRideHud = {
+      ...IN_LINE,
+      place: 6,
+      droppedMetres: 84.4,
+      quiet: { role: 'dropped', cue: 'regroup' },
+    };
+    await mounted.rerender(panel(dropped, undefined));
+    expect(field(GROUP_RIDE_QUIET_CUE_TEXT.regroup ?? '')).toBeUndefined();
+    expect(field('Dropped')).toBe('Dropped 84 m behind the group');
   });
 
   it('puts nothing on an ordinary ride’s HUD', async () => {
@@ -719,10 +828,17 @@ describe('Quiet never makes sound the only carrier — #3422', () => {
       });
       carried.add(kind);
     }
-    // All but the next rider coming through (#3499): this rider fades, and is
-    // never passed for overstaying. The case for it is the one above.
+    // Every kind Quiet selects but a drop ride's two (#3420): this ride is no-drop, and the
+    // drop case's strip is held in `group-ride/ride-group.test.ts`. And but the next rider
+    // coming through (#3499): this rider fades, and is never passed for overstaying. The case
+    // for it is the one above.
     expect([...carried].sort()).toStrictEqual(
-      CUE_LEVEL_KINDS.quiet.filter((kind) => kind !== 'coming-through').sort(),
+      CUE_LEVEL_KINDS.quiet
+        .filter(
+          (kind) =>
+            kind !== 'coming-through' && !(CUE_DROP_KINDS as readonly CueKind[]).includes(kind),
+        )
+        .sort(),
     );
     // Between cues the strip names the role.
     const last = (frames.at(-1) as LineFrame).session;
@@ -780,6 +896,10 @@ describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, AD
     GROUP_RIDE_TEXT.pull(30),
     GROUP_RIDE_TEXT.gap('1.2 m'),
     GROUP_RIDE_TEXT.target('30'),
+    // #3420: a drop ride's.
+    GROUP_RIDE_TEXT.warning(7),
+    GROUP_RIDE_TEXT.dropped,
+    GROUP_RIDE_TEXT.behind,
     // #3425: the first-ride walkthrough's lines, and its words on the setup.
     ...Object.values(GROUP_RIDE_WALKTHROUGH_TEXT),
     ...Object.values(GROUP_WALKTHROUGH_OFFER_TEXT),

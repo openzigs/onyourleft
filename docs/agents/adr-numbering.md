@@ -12,6 +12,23 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0108 is [ADR 0108](../adr/0108-new-installs-start-in-the-realistic-world.md)**, taken by
+  [#3523](https://github.com/openzigs/onyourleft/issues/3523) on 2026-11-29 for new installs
+  starting in the realistic world, **Accepted** the same day on the owner's ruling on that issue. It
+  supersedes ADR 0026 D-3's stylised default only, and ADR 0026 gained a dated `## Amendments`
+  pointer. 0098, 0104 and 0107 are still claimed by open pull requests (0107 by
+  [#3527](https://github.com/openzigs/onyourleft/pull/3527)). The next free number is **0109**.
+  ⚠️ **0105 is [ADR 0105](../adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)
+  and 0106 is [ADR 0106](../adr/0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md)**,
+  taken together on 2026-11-29 in one pull request for the hosted-service epic
+  [#3504](https://github.com/openzigs/onyourleft/issues/3504): a project-run hosted instance as an
+  optional service, and paying for it with a fee that buys service, never code. Both **Accepted
+  (2026-11-29)** by the owner, on the owner's rulings and answers of that day. ADR 0105 supersedes ADR 0046's 2026-10-09 Share-mode
+  withdrawal and ADR 0047 D-8's no-link rule for the hosted instance only, and ADR 0036, 0046 and
+  0047 each gained a dated `## Amendments` pointer; ADR 0106 supersedes nothing. They skipped
+  **0104**, which the open pull request [#3464](https://github.com/openzigs/onyourleft/pull/3464)
+  claims for #3432; the 0103 entry below said 0104 was free, and that was stale. 0098 is still
+  claimed by the open pull request #2966. The next free number is **0107**.
   ⚠️ **0103 is [ADR 0103](../adr/0103-crosswind-and-echelons-no-new-physics-version-now.md)**,
   taken by [#3429](https://github.com/openzigs/onyourleft/issues/3429) on 2026-11-28 for crosswind
   and echelons in the AI group ride (epic [#3296](https://github.com/openzigs/onyourleft/issues/3296)),

@@ -33,6 +33,21 @@ export const HILLY_COURSE: readonly Stretch[] = [
 ];
 
 /**
+ * #3421, a soft drop's climb: 5 % from the start, as the tablet's ride had it
+ * (combo-1128c), easing to +1 % for 100 m half way up and climbing again to
+ * its crest, then level. The easing is short of a crest (the pacer's terrain
+ * reads `before-climb` on it, never `over-the-top`), so a soft drop rides the
+ * drop rules through it. Not in {@link HARNESS_COURSES}: no pass mark is set
+ * on it, and `soft-drop.climb.test.ts` rides it.
+ */
+export const CLIMB_COURSE: readonly Stretch[] = [
+  [600, 5],
+  [100, 1],
+  [600, 5],
+  [3_000, 0],
+];
+
+/**
  * Short rollers: four times 500 m at +4 % and 500 m at −4 %, between level
  * kilometres. Where the owner's note on #3309 saw the group's speed swing
  * (14 to 24 mph against 19 mph) on a rolling route.
@@ -52,7 +67,7 @@ export const ROLLING_COURSE: readonly Stretch[] = [
 
 /** A fixture course, by its name in the score table. */
 export interface HarnessCourse {
-  readonly name: 'flat' | 'hilly' | 'rolling';
+  readonly name: 'flat' | 'hilly' | 'rolling' | 'climb';
   readonly profile: RouteProfile;
 }
 

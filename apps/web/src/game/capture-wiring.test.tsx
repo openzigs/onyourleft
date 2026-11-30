@@ -43,6 +43,7 @@ import type { QualitySettings } from './quality';
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from './rider';
 import { NO_SENSORS } from './sensors';
 import { GameSimulation } from './simulation';
+import { writeRealisticWorldChoice } from './world-preference';
 
 /** Three kilometres north from 0° 0°, climbing 1 %. */
 function straightRoute(): RidableRoute {
@@ -390,7 +391,10 @@ describe('capture mode rides the realistic world the capture’s device chose �
     expect(published()?.world).toBe('realistic');
   });
 
-  it('asks for no realistic world on a fresh device — the control', async () => {
+  it('asks for no realistic world on a device that chose the stylised one — the control', async () => {
+    // #3523: a fresh device rides the realistic world, so the control is the
+    // Settings switch's "off", as a rider who turned it off has stored it.
+    writeRealisticWorldChoice(localStorage, false);
     const world = realisticRenderer();
     await startCapture('#/game?capture=route-hud', world.drawing);
     for (let frame = 1; frame <= 5; frame += 1) await step();
