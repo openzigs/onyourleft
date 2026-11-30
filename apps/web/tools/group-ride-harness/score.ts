@@ -27,6 +27,21 @@
  *    still inside the band;
  * 3. how often `past-front` is said or marked, a minute;
  * 4. the least and the most the group's speed is while it rotates.
+ *
+ * And the six of the owner's ride of 2026-11-29 (#3502):
+ *
+ * - **role flips a minute**: a role held for less than {@link FLICKER_SECONDS}
+ *   between two spells of the same other role (last wheel, *ahead*, last
+ *   wheel), which is what the owner saw dozens of times;
+ * - **time `off-the-front`**, and how many spells of it;
+ * - **turns out of order**: a new front who is not the one after the last
+ *   front in the line's order as it set off, so a rider passed over for the
+ *   front is a turn out of order;
+ * - **the place agreeing**: the share of windows where *In line* reads the
+ *   place the rider is drawn in;
+ * - **the longest change after a press**, until the line is steady again;
+ * - **passes through**: a bot from behind the rider to ahead of them while
+ *   the rider holds their place (`ride.ts` §`holdsTheirPlace`).
  */
 
 import {
@@ -41,7 +56,7 @@ import { DRAFT_REACH_METRES } from '@onyourleft/physics';
 
 import { GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
 
-import type { RideRecord, WindowSample } from './ride';
+import type { RideRecord, RoleChange, WindowSample } from './ride';
 
 /** The band every gap of a cohesive line is inside, metres: the rider's wheel band, **5 m**. */
 export const COHESION_BAND_METRES = ROTATION_RIDER_WHEEL_BAND_METRES;
@@ -51,6 +66,12 @@ export const REJOIN_WATCH_SECONDS = NO_DROP_PACE_MEMORY_SECONDS;
 
 /** A group under this speed is at a crawl, m/s: the owner's note (2), **2.5 m/s**. */
 export const CRAWL_MPS = 2.5;
+
+/**
+ * A role held for less than this between two spells of one other role is a
+ * flip, seconds: **5**, the owner's "within 1–5 s" (#3498).
+ */
+export const FLICKER_SECONDS = 5;
 
 /** Decimal places a score keeps. */
 export const SCORE_DECIMALS = 3;
@@ -93,6 +114,20 @@ export interface RideScore {
   /** The least and most the group's speed was while it rotated (not forming, waiting or regrouping), km/h. */
   readonly groupSpeedLeastKmh: number;
   readonly groupSpeedMostKmh: number;
+  /** Role flips a minute (#3502). @see FLICKER_SECONDS */
+  readonly roleFlipsPerMinute: number;
+  /** Windows the rider was `off-the-front`, seconds. */
+  readonly offFrontSeconds: number;
+  /** How many spells of `off-the-front` the rider had. */
+  readonly offFrontSpells: number;
+  /** Changes of the front to anyone but the one after the last front in the line's starting order. */
+  readonly turnsOutOfOrder: number;
+  /** The share of windows where *In line* reads the place the rider is drawn in. */
+  readonly placeAgreement: number;
+  /** The longest a change took after a press, seconds; 0 with no press. */
+  readonly longestChangeSeconds: number;
+  /** Bots through the rider while they held their place. */
+  readonly passesThrough: number;
 }
 
 const rounded = (value: number): number => {
@@ -131,6 +166,18 @@ export function rejoinsOf(windows: readonly WindowSample[]): readonly number[] {
   return at;
 }
 
+/** How many flips `roles` has: a role held under {@link FLICKER_SECONDS} between spells of one other. */
+export function flipsOf(roles: readonly RoleChange[]): number {
+  let flips = 0;
+  for (let index = 1; index + 1 < roles.length; index += 1) {
+    const before = roles[index - 1] as RoleChange;
+    const held = roles[index] as RoleChange;
+    const after = roles[index + 1] as RoleChange;
+    if (after.role === before.role && after.seconds - held.seconds < FLICKER_SECONDS) flips += 1;
+  }
+  return flips;
+}
+
 /** `record` scored. */
 export function scoreRide(record: RideRecord): RideScore {
   const { windows } = record;
@@ -142,12 +189,16 @@ export function scoreRide(record: RideRecord): RideScore {
 
   let rotations = 0;
   let riderPulls = 0;
+  // A turn out of order is a new front who is not the one after the last in the line as it set off.
+  let turnsOutOfOrder = 0;
   for (let index = 1; index < windows.length; index += 1) {
     const before = windows[index - 1] as WindowSample;
     const now = windows[index] as WindowSample;
     if (now.front !== before.front) {
       rotations += 1;
       if (now.front === GROUP_RIDE_RIDER_ID) riderPulls += 1;
+      const after = record.lineOrder.indexOf(before.front) + 1;
+      if (now.front !== record.lineOrder[after % record.lineOrder.length]) turnsOutOfOrder += 1;
     }
   }
   if (windows[0]?.front === GROUP_RIDE_RIDER_ID) riderPulls += 1;
@@ -206,5 +257,14 @@ export function scoreRide(record: RideRecord): RideScore {
     pastFrontPerMinute: rounded(perMinute(corrections['past-front'])),
     groupSpeedLeastKmh: speeds.length === 0 ? 0 : rounded(Math.min(...speeds)),
     groupSpeedMostKmh: speeds.length === 0 ? 0 : rounded(Math.max(...speeds)),
+    roleFlipsPerMinute: rounded(perMinute(flipsOf(record.roles))),
+    offFrontSeconds: windows.filter((each) => each.role === 'off-the-front').length,
+    offFrontSpells: record.roles.filter((each) => each.role === 'off-the-front').length,
+    turnsOutOfOrder,
+    placeAgreement: rounded(
+      windows.filter((each) => each.shownPlace === each.drawnPlace).length / count,
+    ),
+    longestChangeSeconds: rounded(Math.max(0, ...record.changeSeconds)),
+    passesThrough: record.passesThrough,
   };
 }
