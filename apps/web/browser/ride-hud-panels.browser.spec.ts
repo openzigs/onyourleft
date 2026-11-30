@@ -5,7 +5,9 @@
  * the second of the two HUD layout specs, divided from
  * `ride-hud-layout.browser.spec.ts` by section in #3544 with nothing changed
  * inside a case. That file took 384 to 615 s in its one worker, most of
- * `browser-4`'s 720 s stop on its own; this half is in `browser-5`.
+ * `browser-4`'s 720 s stop on its own. Both halves are still in `browser-4`,
+ * where each now has a worker of its own (docs/agents/ci.md §"Browser shard
+ * 4's headroom — #3544" says why not `browser-5`).
  *
  * The sections, in the order they were in:
  *

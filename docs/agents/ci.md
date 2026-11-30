@@ -2795,39 +2795,51 @@ author or committer name or email, any trailer, or its message.
 #### Browser shard 4's headroom — #3544
 
 ⚠️ **`ride-hud-layout.browser.spec.ts` is two files since
-[#3544](https://github.com/openzigs/onyourleft/issues/3544), the second in `browser-5`, and a
-reviewer who remembers one file in `browser-4` is reading the old lists.** On 2026-11-30 `browser-4`'s `chromium` part took 450 to 720 s over the 31 jobs read, and
-reached its 720 s stop three times with one #3495 case not run (runs
-[46374795678](https://github.com/openzigs/onyourleft/actions/runs/46374795678) on a Xeon 8370C,
-[46427840334](https://github.com/openzigs/onyourleft/actions/runs/46427840334) and
+[#3544](https://github.com/openzigs/onyourleft/issues/3544), both in `browser-4`, and
+`ride-workout.browser.spec.ts` is in `browser-5`; a reviewer who remembers one file and the lists in
+§"Five browser shards — #2376" is reading the old ones.** On 2026-11-30 `browser-4`'s `chromium`
+part took 450 to 720 s over the 31 jobs read, and reached its 720 s stop three times with one #3495
+case not run (runs [46374795678](https://github.com/openzigs/onyourleft/actions/runs/46374795678) on
+a Xeon 8370C, [46427840334](https://github.com/openzigs/onyourleft/actions/runs/46427840334) and
 [46478605014](https://github.com/openzigs/onyourleft/actions/runs/46478605014) on an EPYC 9V74). The
-cause was one file: `ride-hud-layout.browser.spec.ts`, 293 cases in one worker, took **384 to 615 s**
-once #3495 had added its group-ride cases (about 140 s of case time at the slowest). No list of
+cause was one file: `ride-hud-layout.browser.spec.ts`, 293 cases in one worker, took **384 to 615
+s** once #3495 had added its group-ride cases (about 140 s of case time at the slowest). No list of
 whole files can hold a 615 s file inside 80 % of 720 s (576 s).
 
 **What changed.** The file is divided by section with nothing changed inside a case, as #2376
-divided `ride.browser.spec.ts`: #2079 and #2383 stay (142 cases, about 255 + 40 s at the slowest),
-and #2387, #2417, #2434, #2593 and #3495 are `ride-hud-panels.browser.spec.ts` (151 cases, about
-320 s). What both read is `browser/ride-hud-faults.ts`. `playwright test --list --project chromium`
-gives the same 2 913 titles before and after, compared sorted as `file › title` with the new file's
-name read as the old one's. The new file is in `browser-5`, the lightest part (252 to 426 s that
-day), and no other file moved; the cases per part are 565 / 611 / 278 / 624 / 831. **No stop
-moved**, and nothing left the gate or was retried.
+divided `ride.browser.spec.ts`: #2079 and #2383 stay (142 cases, about 300 s on an EPYC 7763), and
+#2387, #2417, #2434, #2593 and #3495 are `ride-hud-panels.browser.spec.ts` (151 cases, about 300 s
+in the same company). What both read is `browser/ride-hud-faults.ts`. `playwright test --list
+--project chromium` gives the same 2 913 titles before and after, compared sorted as `file › title`
+with the new file's name read as the old one's. The two halves stay in `browser-4`, each in a worker
+of its own, and `ride-workout.browser.spec.ts` (76 cases, 266 s on the 7763) moves to `browser-5`,
+which had the most room of the parts that may open the ride harness. **No stop moved**, and nothing
+left the gate or was retried.
 
-**How the list was chosen.** From the 164 browser-gate job logs of that day: each file's time in
+**How the lists were chosen.** From the 164 browser-gate job logs of that day: each file's time in
 its worker (the first case's start to the last case's end) and `ride-hud-layout`'s per-section case
 time. The queue simulated as in §"Five browser shards — #2376" (files in path order, each to the
-first of three workers free) came within about 2 % of every job's own `passed (…)` figure.
+first of three workers free) came within about 2 % of every job's own `passed (…)` figure, and
+within 3 % of this change's own runs below.
 
-⚠️ **A file's time is not its own: it depends on what runs beside it.** The first list tried also
-moved `rideview.browser.spec.ts` from `browser-5` to `browser-3`, which the simulation gave the
-most room. On its first run (run
-[46489914273](https://github.com/openzigs/onyourleft/actions/runs/46489914273)) `browser-4` took
-312 s on an EPYC 9V45, but `ride-hud-panels` took 460 s in `browser-5` on a Xeon 8573C beside
-`ride-laps` and `ride`, about 1.5 times its sections' time in `browser-4` on the same CPU the day
-before (#2593's 59 s became 122 s), and `rideview` took 320 s beside the demo, `browser-3`'s part
-522 s (72 %) on an EPYC 9V74. So `rideview` stayed in `browser-5`, whose other two workers it fills
-while `ride-hud-panels` holds the third, and `browser-3` kept its list. ⚠️ `browser-2` is the part
-nearest its stop that day: 582 s on a Xeon 8370C in run
+⚠️ **A file's time is not its own: it depends on what runs beside it**, and two lists were measured
+and dropped for it, both on this change's pull request:
+
+- **`ride-hud-panels` in `browser-5` and `rideview.browser.spec.ts` in `browser-3`** (run
+  [46489914273](https://github.com/openzigs/onyourleft/actions/runs/46489914273)): `browser-4` took
+  312 s on an EPYC 9V45, but beside `ride-laps` and `ride` `ride-hud-panels` took 460 s on a Xeon
+  8573C, about 1.5 times its sections' time in `browser-4` on the same CPU (#2593's 59 s became
+  122 s), and beside the demo `rideview` took 320 s, `browser-3`'s part 522 s (72 %) on an EPYC
+  9V74.
+- **`ride-hud-panels` in `browser-5`, `rideview` kept there** (run
+  [46499084121](https://github.com/openzigs/onyourleft/actions/runs/46499084121)): `browser-4` took
+  300 s on an EPYC 9V45 and 456 and 462 s on the EPYC 7763 (attempts 1 to 3), but `browser-5` took
+  **564 s on the 7763** (attempt 4, 78 %), `ride-hud-panels` 538 s of it in one worker, its #3495
+  cases 232 s against 139 s in `browser-4`. The problem had moved a shard.
+
+With those runs' times on the 7763 (each file in the company it would keep), the search over which
+of the larger files of `browser-4` and `browser-5` sit where gave this list, one move and the split:
+`browser-4` 457 s and `browser-5` 462 s simulated. ⚠️ `browser-2` is the part nearest its stop that
+day: 582 s on a Xeon 8370C in run
 [46423369868](https://github.com/openzigs/onyourleft/actions/runs/46423369868), 81 %, and it is the
 next list to draw again.
