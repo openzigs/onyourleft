@@ -17,7 +17,9 @@
  * are read through their own accessors.
  */
 
-import { ShaderLib } from 'three';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
@@ -352,8 +354,27 @@ describe('the clipped hedge drawn in the field hedge’s ONE mesh — #3320', ()
   });
 
   // three's own program for the material, with every include the layers before the hedge's splice at.
-  const programOf = (type: string): { vertexShader: string; fragmentShader: string } =>
-    type === 'MeshBasicMaterial' ? ShaderLib.basic : ShaderLib.standard;
+  // Read as text from three's source, as `lot-realism.test.ts` does: the seam admits one importer of three.
+  const stage = (program: 'meshphysical' | 'meshbasic', which: 'vertex' | 'fragment'): string => {
+    const source = readFileSync(
+      fileURLToPath(
+        new URL(
+          `../../node_modules/three/src/renderers/shaders/ShaderLib/${program}.glsl.js`,
+          import.meta.url,
+        ),
+      ),
+      'utf8',
+    );
+    const found = new RegExp(`export const ${which} = /\\* glsl \\*/\`([\\s\\S]*?)\`;`).exec(
+      source,
+    );
+    if (found?.[1] === undefined) throw new Error(`three's ${program} has no ${which} stage`);
+    return found[1];
+  };
+  const programOf = (type: string): { vertexShader: string; fragmentShader: string } => {
+    const program = type === 'MeshBasicMaterial' ? 'meshbasic' : 'meshphysical';
+    return { vertexShader: stage(program, 'vertex'), fragmentShader: stage(program, 'fragment') };
+  };
 
   it('splices both attributes and the fold into the program of both materials', () => {
     const belts = new RealisticStructureBelts(new Map());
