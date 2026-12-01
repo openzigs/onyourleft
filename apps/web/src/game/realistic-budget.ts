@@ -1982,17 +1982,17 @@ export const MAPPED_KIT_NEAR_MAX = 6;
  * ({@link MAPPED_CHUNK_METRES}, 100 m), and six wraps are some 22 m of street
  * a side, so chosen once a chunk they were behind the rider for most of it.
  * The question is cheap (one pass over the plans, and the selection where the
- * six candidates are other plans); the belt is refilled only where the wraps
- * it would draw are other plans, and never asked where the last refill drew
- * none (`three-renderer.ts` §`MappedBuildingBelt.needsRefill`,
+ * six candidates are other plans, or where the last refill drew fewer than
+ * six, #3356); the belt is refilled only where the wraps it would draw are
+ * other plans (`three-renderer.ts` §`MappedBuildingBelt.needsRefill`,
  * §`wrapsWouldChange`). Measured a metre a frame: 38 refills between chunks
- * in 700 m of the terrace fixture, 41 in 1 200 m of the city streetscape, 2 in
+ * in 700 m of the terrace fixture, 41 in 1 200 m of the city streetscape, 6 in
  * 700 m of the street of house models.
  *
  * ⚠️ **So on a street of wraps the belt refills every 18 to 29 m on average,
- * and at the most every 10 m, where it refilled every 100 m.** A refill writes every mapped building in the frame.
- * What that costs a tablet's frame is not measured: it is part of the frame
- * check owed on #3334.
+ * and at the most every 10 m, where it refilled every 100 m.** A refill
+ * writes every mapped building in the frame. What that costs a tablet's frame
+ * is not measured: it is part of the frame check owed on #3334.
  */
 export const MAPPED_KIT_STRIDE_METRES = 10;
 
@@ -2021,12 +2021,12 @@ export const MAPPED_KIT_FOCUS_AHEAD_METRES = 14;
  * the frame has every building, and every procedural structure, it has with
  * no wrap. What the wraps do take is the field boundaries': on the terrace
  * fixture at 1 250 m a refill is 2 842 mapped triangles without the kit and
- * 19 334 with it (six wraps, 16 822, and their paved aprons), and leaves walls, hedges and fences 5
- * structures where it left 31; with 8 billboards and 6 procedural structures
- * in the frame, four wraps (11 160) and all 36 buildings and 6 structures
- * still. `mapped-kit-belt.test.ts` holds the arithmetic, the selection and
- * each of those figures. What it does to a tablet's frame is not measured: the
- * frame check is owed (#3334).
+ * 19 334 with it (six wraps, 16 822, and their paved aprons), and leaves
+ * walls, hedges and fences 5 structures where it left 31; with 8 billboards
+ * and 6 procedural structures in the frame, four wraps (11 160) and all 36
+ * buildings and 6 structures still. `mapped-kit-belt.test.ts` holds the
+ * arithmetic, the selection and each of those figures. What it does to a
+ * tablet's frame is not measured: the frame check is owed (#3334).
  *
  * @test-facing the wraps' share of the worst frame, stated: it is the product of
  * the two constants the product does read, and `mapped-kit-belt.test.ts` holds

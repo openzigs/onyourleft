@@ -860,13 +860,11 @@ describe('the wraps in a moving ride — #3334, PR #3343’s review', () => {
       let chunks = 0;
       let last = -1;
       let between = 0;
-      let none = 0;
       // A metre a frame, as a ride asks.
       for (let along = 900; along < to; along += 1) {
         const chunk = mappedChunk(along);
         const before = ride.belt.refills;
         const wraps = wrapsOf(ride.belt, ride.plans);
-        const kitted = ride.belt.stats.kitted;
         refillMappedBuildings(ride.belt, ride.viewAt(along), [], 0, REALISTIC_STRUCTURE_ITEMS);
         if (chunk !== last) {
           chunks += 1;
@@ -875,12 +873,11 @@ describe('the wraps in a moving ride — #3334, PR #3343’s review', () => {
         }
         if (ride.belt.refills === before) continue;
         between += 1;
-        // Never where no wrap was drawn (PR #3343's review: 13 of 15 on this street of models).
-        if (kitted === 0) none += 1;
-        // And the plans drawn as wraps are other plans, whatever order they are named in.
+        // Only where the plans drawn as wraps are other plans, whatever order they are named
+        // in; since #3356 that may be from none drawn (PR #3343's review counted 13 of 15 rewrites
+        // for nothing from none, before `wrapsWouldChange`).
         expect(wrapsOf(ride.belt, ride.plans), String(along)).not.toBe(wraps);
       }
-      expect(none).toBe(0);
       expect(ride.belt.refills).toBe(chunks + between);
       console.log(
         `#3334: ${String(to - 900)} m: ${String(chunks)} refills at a chunk, ${String(between)} between`,
@@ -888,7 +885,55 @@ describe('the wraps in a moving ride — #3334, PR #3343’s review', () => {
     },
   );
 
-  it('does not ask between chunks where the last refill drew no wrap, though the kit is loaded', () => {
+  it('draws as many wraps on a street of house models with billboards as a fresh refill would — #3356', () => {
+    // PR #3343's final review: with the belt not asked between chunks where its last refill
+    // drew no wrap, the city centre's 16 billboards gave a ride 0.29 wraps a frame where a
+    // refill at each frame drew 0.51, and up to 67 m with none where a fresh refill drew one.
+    const report: string[] = [];
+    let fresh = 0;
+    for (const urban of ['town', 'city-centre'] as const) {
+      for (const billboards of [8, 16]) {
+        const ride = streetOf(richmondStreetFixture(), urban);
+        const budget = (REALISTIC_STRUCTURE_ITEMS - billboards) * REALISTIC_TRIANGLES.structure;
+        const probe = new MappedSelection();
+        let drawn = 0;
+        let wanted = 0;
+        let frames = 0;
+        // A metre a frame, as a ride asks.
+        for (let along = 900; along < 1_600; along += 1) {
+          const view = ride.viewAt(along);
+          refillMappedBuildings(ride.belt, view, [], billboards, REALISTIC_STRUCTURE_ITEMS);
+          drawn += ride.belt.stats.kitted;
+          // What a refill here, with no history, would draw.
+          selectMappedBuildings(
+            ride.buildings,
+            view.x,
+            view.z,
+            budget,
+            probe,
+            MAPPED_BUILDING_DRAW_CALLS,
+            undefined,
+            withKit.triangles,
+            view.ahead,
+            true,
+          );
+          wanted += probe.kitCount;
+          frames += 1;
+        }
+        const label = `${urban}, ${String(billboards)} billboards`;
+        report.push(
+          `${label}: ${(drawn / frames).toFixed(2)} wraps a frame against ${(wanted / frames).toFixed(2)}`,
+        );
+        expect(Math.abs(drawn - wanted) / frames, label).toBeLessThanOrEqual(0.05);
+        fresh += wanted;
+      }
+    }
+    console.log(`#3356: ${report.join('; ')}`);
+    // Control: these are rides where a fresh refill does draw wraps.
+    expect(fresh).toBeGreaterThan(0);
+  });
+
+  it('asks between chunks with the kit loaded, though the last refill drew no wrap — #3356', () => {
     // The street of house models: they spend the pool, and the guard draws no wrap among them.
     const ride = streetOf(richmondStreetFixture(), 'town');
     const here = ride.viewAt(1_250, 7);
@@ -900,7 +945,8 @@ describe('the wraps in a moving ride — #3334, PR #3343’s review', () => {
     const after = [...nearWraps(ride.buildings, there.x, there.z, there.ahead)];
     expect(before.length).toBeGreaterThan(0);
     expect([...after].sort().join()).not.toBe([...before].sort().join());
-    expect(ride.belt.needsRefill(7, there)).toBe(false);
+    // Asked: `wrapsWouldChange` decides whether the belt is rewritten, not whether one was drawn.
+    expect(ride.belt.needsRefill(7, there)).toBe(true);
     expect(ride.belt.needsRefill(8, there)).toBe(true);
   });
 

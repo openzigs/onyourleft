@@ -2715,10 +2715,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         wraps, a side of the street in turn (by which way
                         each door faces), nearest the point 14 m up the road
                         from the RIDER (`nearWraps`; never the road's
-                        ranking), asked again every `MAPPED_KIT_STRIDE_METRES`
-                        (10 m) and the belt refilled when the answer changes,
-                        so wraps keep beside the rider through a 100 m chunk
-                        (⚠️ a refill up to every 10 m on a street of wraps);
+                        ranking), so wraps keep beside the rider through a
+                        100 m chunk. Two refill rules (`three-renderer.ts`
+                        §`MappedBuildingBelt.needsRefill`): with the kit
+                        loaded the belt asks every `MAPPED_KIT_STRIDE_METRES`
+                        (10 m), and runs the selection into scratch where the
+                        six candidates, AS A SET, are other plans than the
+                        last refill's, or where the last refill drew fewer
+                        than six (#3356: there the guard's answer moves while
+                        the candidates do not); and it is REWRITTEN only where
+                        the wraps that selection would draw are other plans
+                        (`wrapsWouldChange`). ⚠️ A refill every 18 to 29 m on
+                        a street of wraps, 10 m at the most, where a chunk
+                        is 100 m;
                         `MAPPED_KIT_TRIANGLES` (18 000),
                         out of the pooled 23 040 which is NOT raised, and one
                         wrap fewer wherever a wrap would cost the frame a
