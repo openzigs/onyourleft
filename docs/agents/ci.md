@@ -2840,6 +2840,13 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   seconds: it is saved only by a job that succeeded, and a pull request's entry is visible to that
   pull request alone. `ios-ci.test.mjs` fails a build that could fetch, a cache keyed without
   `Package.resolved` or with a partial key, and three steps that name different directories.
+  **Proved both ways** on [#3573](https://github.com/openzigs/onyourleft/pull/3573)'s first run,
+  [46548281281](https://github.com/openzigs/onyourleft/actions/runs/46548281281), a cache miss:
+  attempt 1 got the same `badResponseStatusCode(618)` for both frameworks, attempt 2 resolved them
+  30 s later, and the job passed. The throwaway [#3574](https://github.com/openzigs/onyourleft/pull/3574)
+  (closed unmerged) pinned `capacitor-swift-pm` to revision `000…0`, and run
+  [46548329654](https://github.com/openzigs/onyourleft/actions/runs/46548329654) failed at
+  `Resolve the Swift packages` after three attempts.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).
