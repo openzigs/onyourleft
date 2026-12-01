@@ -21,8 +21,13 @@ not claims.
 ### Name
 
 ```text
-On Your Left
+On Your Left — Cycling
 ```
+
+The app record in App Store Connect was created under this name, and App Store Connect has used it since the first
+TestFlight upload (0.9.0 (301), 2026-12-01). The owner chose on 2026-12-01 to keep it rather than claim the bare
+*On Your Left* from Apple. The name under the icon on the device is the app's own `CFBundleDisplayName`, and this
+field does not change it.
 
 ### Subtitle
 
