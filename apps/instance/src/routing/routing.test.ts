@@ -10,12 +10,12 @@
  * client in `valhalla.ts` parses its answers. No fixture names a real place.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IdentityInstance } from '../auth/identity-testing.ts';
 import { syncWorld } from '../sync/sync-testing.ts';
 import { ROUTING_HEIGHTS_PATH, ROUTING_ROUTE_PATH } from './routes.ts';
-import { ELEVATION_DATASET } from './valhalla.ts';
+import { ELEVATION_DATASET, type LatLon } from './valhalla.ts';
 import {
   FAKE_VERTICES,
   fakeValhalla,
@@ -26,6 +26,7 @@ import {
 
 let world: IdentityInstance | undefined;
 afterEach(async () => {
+  vi.useRealTimers();
   await world?.close();
   world = undefined;
 });
@@ -62,6 +63,44 @@ function codeOf(answer: { body: unknown }): string | undefined {
 
 /** Every number in `text` written with three or more decimal places: how a coordinate reads. */
 const COORDINATE_LIKE = /\d+\.\d{3,}/;
+
+/**
+ * The waypoints of the privacy case: nine decimal places each, so that no
+ * timestamp, counter, id or key the instance writes can spell one by chance
+ * (#3399). `NOWHERE`'s own numbers are two and three digits long, and a
+ * millisecond stamp such as `…:50.015Z` spells `0.015` — which failed the case
+ * at random, with no waypoint kept.
+ */
+const PRIVATE_WAYPOINTS: readonly LatLon[] = [
+  [0.012345678, 0.019876543],
+  [0.023456789, 0.017654321],
+  [0.031234567, 0.014567891],
+];
+const PRIVATE_BODY = {
+  waypoints: PRIVATE_WAYPOINTS.map(([latitude, longitude]) => ({ latitude, longitude })),
+  preferences: PREFERENCES,
+};
+
+/**
+ * Every way a coordinate can sit in a database file read as latin1: its
+ * decimal text, and its IEEE-754 double in both byte orders (SQLite writes a
+ * REAL big-endian; the little-endian one is the cheap guard against a blob a
+ * future store packs natively).
+ */
+function spellings(value: number): readonly string[] {
+  const bytes = Buffer.alloc(8);
+  bytes.writeDoubleBE(value);
+  const bigEndian = bytes.toString('latin1');
+  bytes.writeDoubleLE(value);
+  return [String(value), bigEndian, bytes.toString('latin1')];
+}
+
+/** The coordinates of {@link PRIVATE_WAYPOINTS} that `haystack` holds, in any spelling. */
+function keptCoordinates(haystack: string): number[] {
+  return PRIVATE_WAYPOINTS.flat().filter((value) =>
+    spellings(value).some((spelling) => haystack.includes(spelling)),
+  );
+}
 
 describe('roads between waypoints, from the instance’s routing engine (#2008)', () => {
   it('answers one snapped leg per pair, with its length and surface, asked of the engine by bicycle', async () => {
@@ -102,31 +141,46 @@ describe('roads between waypoints, from the instance’s routing engine (#2008)'
   it('keeps no waypoint: not in the database, and not in a log line, even when the engine quotes one', async () => {
     const valhalla = fakeValhalla();
     const { world, token } = await routingWorld({ engine: valhalla });
-    const body = { waypoints: NOWHERE_POINTS, preferences: PREFERENCES };
+    const body = PRIVATE_BODY;
     expect((await world.call('POST', ROUTING_ROUTE_PATH, { token, body })).status).toBe(200);
     // An engine error whose own text quotes a coordinate, as Valhalla's can.
+    const [quoted] = PRIVATE_WAYPOINTS[0]!;
     valhalla.failNext('route', 400, {
       error_code: 442,
-      error: `No path could be found for input near ${String(NOWHERE[0]![0])},${String(NOWHERE[0]![1])}`,
+      error: `No path could be found for input near ${String(quoted)},${String(PRIVATE_WAYPOINTS[0]![1])}`,
       status_code: 400,
     });
     const refused = await world.call('POST', ROUTING_ROUTE_PATH, { token, body });
     expect(codeOf(refused)).toBe('no_route');
     expect(JSON.stringify(refused.body)).not.toMatch(COORDINATE_LIKE);
-    expect(JSON.stringify(refused.body)).not.toContain(String(NOWHERE[0]![0]));
+    expect(keptCoordinates(JSON.stringify(refused.body))).toEqual([]);
 
     const lines = world.instance.lines.join('\n');
     // The control: a routing call IS logged, and says how it ended.
     expect(lines).toContain('"event":"routing-call"');
     expect(lines).toContain('"state":"routed"');
     expect(lines).toContain('"state":"no-route"');
-    for (const [lat, lon] of NOWHERE) {
-      expect(lines).not.toContain(String(lat));
-      expect(lines).not.toContain(String(lon));
-    }
+    expect(keptCoordinates(lines)).toEqual([]);
     expect(lines).not.toMatch(COORDINATE_LIKE);
+    // Every coordinate, in every spelling, against every byte of the database
+    // file and its journal: a probe nothing unrelated can spell (#3399).
+    expect(keptCoordinates(await world.databaseBytes())).toEqual([]);
+  });
+
+  it('does not take a millisecond stamp for a kept waypoint (#3399)', async () => {
+    // Kysely stamps each migration it applies with the wall clock, to the
+    // millisecond: pin that clock to a stamp that spells `0.015`, the five
+    // characters the case once looked for, and the file holds them.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T10:21:50.015Z') });
+    const made = await routingWorld().finally(() => vi.useRealTimers());
+    const { world, token } = made;
+    expect(
+      (await world.call('POST', ROUTING_ROUTE_PATH, { token, body: PRIVATE_BODY })).status,
+    ).toBe(200);
     const disk = await world.databaseBytes();
-    expect(disk).not.toContain(String(NOWHERE[1]![1]));
+    expect(disk, 'the control: the migration ledger carries the stamp').toContain('10:21:50.015Z');
+    expect(disk, 'the control: and so the old probe would have matched').toContain('0.015');
+    expect(keptCoordinates(disk)).toEqual([]);
   });
 
   it('is refused in plaintext before anything is read, and the engine is never asked', async () => {
@@ -286,5 +340,33 @@ describe('heights along a line, from the instance’s terrain data (#2008)', () 
     });
     expect(codeOf(answer)).toBe('validation_failed');
     expect(valhalla!.requests).toHaveLength(0);
+  });
+});
+
+describe('the probe for a kept waypoint (#3399)', () => {
+  const [latitude] = PRIVATE_WAYPOINTS[0]!;
+  const BIG = Buffer.alloc(8);
+  BIG.writeDoubleBE(latitude);
+  const LITTLE = Buffer.alloc(8);
+  LITTLE.writeDoubleLE(latitude);
+
+  it.each([
+    ['decimal text', `{"at":${String(latitude)}}`],
+    ['a big-endian double, as SQLite stores a REAL', `\u0001${BIG.toString('latin1')}\u0002`],
+    ['a little-endian double', `\u0001${LITTLE.toString('latin1')}\u0002`],
+  ])('finds a coordinate kept as %s', (_, haystack) => {
+    expect(keptCoordinates(haystack)).toEqual([latitude]);
+  });
+
+  it('finds nothing in the stamps, counts and ids a database is full of', () => {
+    const unrelated = [
+      '2026-12-01T10:21:50.015Z',
+      '2026-12-01T10:21:50.010Z',
+      '2026-12-01T10:20:30.012Z',
+      '0.01 0.02 0.03 0.015 0.0123 0.012345',
+      '1790000000000',
+      '0a1b2c3d4e5f60718293a4b5c6d7e8f9',
+    ].join('\n');
+    expect(keptCoordinates(unrelated)).toEqual([]);
   });
 });
