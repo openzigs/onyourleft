@@ -82,17 +82,34 @@ const PRIVATE_BODY = {
 };
 
 /**
+ * The decimal places a coordinate rounded for keeping is looked for at: 8
+ * (about a millimetre) down to 5 (about a metre), still where a rider is.
+ * Nothing coarser is checked: at 4 places (about 11 m) a waypoint of this
+ * fixture is a short number such as `0.0123`, which unrelated numbers in the
+ * file can spell, and at 3 it is `0.012`, which a millisecond stamp such as
+ * `…:50.012Z` spells (the collision of #3399). Five places and more are safe: a
+ * stamp has three digits after its point and then `Z`, and an id is hex.
+ */
+const ROUNDED_PLACES = [5, 6, 7, 8] as const;
+
+/**
  * Every way a coordinate can sit in a database file read as latin1: its
- * decimal text, and its IEEE-754 double in both byte orders (SQLite writes a
- * REAL big-endian; the little-endian one is the cheap guard against a blob a
- * future store packs natively).
+ * decimal text, rounded to each of {@link ROUNDED_PLACES} too, and its
+ * IEEE-754 double in both byte orders (SQLite writes a REAL big-endian; the
+ * little-endian one is the cheap guard against a blob a future store packs
+ * natively).
  */
 function spellings(value: number): readonly string[] {
   const bytes = Buffer.alloc(8);
   bytes.writeDoubleBE(value);
   const bigEndian = bytes.toString('latin1');
   bytes.writeDoubleLE(value);
-  return [String(value), bigEndian, bytes.toString('latin1')];
+  return [
+    String(value),
+    ...ROUNDED_PLACES.map((places) => value.toFixed(places)),
+    bigEndian,
+    bytes.toString('latin1'),
+  ];
 }
 
 /** The coordinates of {@link PRIVATE_WAYPOINTS} that `haystack` holds, in any spelling. */
@@ -350,8 +367,15 @@ describe('the probe for a kept waypoint (#3399)', () => {
   const LITTLE = Buffer.alloc(8);
   LITTLE.writeDoubleLE(latitude);
 
-  it.each([
+  it.each<[string, string]>([
     ['decimal text', `{"at":${String(latitude)}}`],
+    ...ROUNDED_PLACES.map(
+      (places) =>
+        [
+          `decimal text rounded to ${String(places)} places`,
+          `{"at":${latitude.toFixed(places)}}`,
+        ] satisfies [string, string],
+    ),
     ['a big-endian double, as SQLite stores a REAL', `\u0001${BIG.toString('latin1')}\u0002`],
     ['a little-endian double', `\u0001${LITTLE.toString('latin1')}\u0002`],
   ])('finds a coordinate kept as %s', (_, haystack) => {
