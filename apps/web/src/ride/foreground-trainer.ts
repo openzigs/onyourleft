@@ -26,7 +26,8 @@
  *
  * ⚠️ **A release is never held**, as `held-back.ts` says of every hold:
  * `letGo`, `stop`, `start`, `reset`, `requestControl` and the rest pass
- * through. A Stop sent from the background lets resistance go; holding it
+ * through, and so does a target at or below the trainer's power floor: that is
+ * a workout's #2348 step-down, written before the Stop. A Stop sent from the background lets resistance go; holding it
  * would keep the rider on the last target.
  *
  * ⚠️ **What the trainer does meanwhile is hold its last target**, and that is
@@ -71,6 +72,7 @@ export function foregroundOnlyTrainer(open: OpenTrainer, inForeground: () => boo
       return attachment;
     }
     const control = connection.control;
+    const floor = connection.powerRange.minimum;
     const held = (): Promise<never> =>
       Promise.reject(new TargetHeldBack('in-background', HELD_IN_BACKGROUND));
     return {
@@ -81,8 +83,11 @@ export function foregroundOnlyTrainer(open: OpenTrainer, inForeground: () => boo
           // A closure-built client (`createTrainerControl` returns an object
           // literal), so its methods are its own and spread intact.
           ...control,
+          // A write at or below the trainer's floor is a workout's step-down
+          // (#2348): it eases the trainer off before the Stop, so it is a
+          // release and goes through from the background too.
           setTargetPower: async (target) =>
-            inForeground() ? control.setTargetPower(target) : held(),
+            inForeground() || target <= floor ? control.setTargetPower(target) : held(),
           setSimulationParameters: async (parameters) =>
             inForeground() ? control.setSimulationParameters(parameters) : held(),
           setTargetResistance: async (level) =>

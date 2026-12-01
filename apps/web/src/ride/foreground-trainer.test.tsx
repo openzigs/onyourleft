@@ -300,8 +300,10 @@ describe('#1764 — the iOS app sends no trainer command from the background', (
     app.controller.endWorkout();
     await settle();
 
-    // `0x08` Stop: the workout's release reached the machine.
-    expect(controlPointOpcodes(app.plugin, before)).toContain(0x08);
+    // The #2348 step-down to the floor (0 W here), then `0x08` Stop.
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([0x05, 0x08]);
+    expect(targetsWritten(app.plugin, before)).toEqual([0]);
+    expect(app.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
     app.controller.dispose();
   });
 });
