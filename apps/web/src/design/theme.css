@@ -11010,7 +11010,15 @@ html:has(.oyl-open-world__go) {
 
 @media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem),
   (min-width: 22.5rem) and (width < 46rem) and (min-height: 47rem) {
-  .oyl-game--riding .oyl-hud__actions:has(.oyl-hud__throws) > .oyl-hud__trainer {
+  /* #3496: and on a group ride, beside its *Pull off left* (§"#3496" below) —
+     **only while the controls are shown**. Hidden (the auto-hide's default
+     off the front), #2600 cuts the panel to the height of this line, so a
+     line hidden here would leave an empty 17 px strip; the line is the
+     rider's evidence the road reaches the trainer (#362), and it stays. */
+  .oyl-game--riding
+    .oyl-hud:not([data-oyl-controls='hidden'])
+    .oyl-hud__actions:has(.oyl-hud__throws, .oyl-hud__pull-off)
+    > .oyl-hud__trainer {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -11048,6 +11056,38 @@ html:has(.oyl-open-world__go) {
     .oyl-hud__actions
     > .oyl-hud__item {
     margin-block-start: 0;
+  }
+
+  /*
+   * #3496: an AI GROUP RIDE on a phone — ***Sit in* stands beside *Pull off
+   * left*, in one row**, not under it, **and the trainer line is not
+   * shown**, as on a Delivery round (the rule above, and its reason: the line
+   * is visually hidden by clip, so a screen reader still reads it). Recorded
+   * as #419 asks. With the two stacked under *Pause* and *End ride* (#3307),
+   * the actions panel was 260 px tall: it ran 50 px below an 844×390 stage
+   * and 66 px below 736×360, carrying the route panel and the plan view with
+   * it and losing *Pull off left* at 736×360; on a phone upright it stood
+   * over the leaning rider (`ride-hud-group.browser.spec.ts` §"#3496",
+   * measured in the pinned Chromium). The row alone left the panel 14 px
+   * below 736×360 and 0.2 px clear of the rider at 360×752, so the line
+   * gives way too. Both controls keep #94's floor, and the touch lock's
+   * sentence, when it is shown, goes on a line of its own under the pair. On
+   * a tablet nothing changes: the two stay stacked, as the owner saw them in
+   * #3371, under the trainer line.
+   */
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--oyl-space-sm);
+  }
+
+  .oyl-game--riding
+    .oyl-hud[data-oyl-group-ride]
+    .oyl-hud__item:has(> .oyl-hud__pull-off)
+    > .oyl-hud__item-note {
+    flex-basis: 100%;
+    order: 1;
   }
 }
 

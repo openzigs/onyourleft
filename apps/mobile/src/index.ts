@@ -97,4 +97,10 @@ export type {
   NotificationPermissionState,
   RecordingServicePlugin,
 } from './recording/recording-service';
+export {
+  capacitorRideKeepAlivePlugin,
+  IOS_KEEP_ALIVE_BACKGROUND_MODES,
+  rideKeepAlive,
+} from './recording/ride-keep-alive';
+export type { RideKeepAlivePlugin } from './recording/ride-keep-alive';
 export type { PermissionAction, PermissionNotice } from './permission/notice';

@@ -918,6 +918,8 @@ export function groupRideStrip(
     live,
     // #3421: the line held for the rider; the strip says so in place of its speed.
     ...(session.phase === 'waiting' || session.phase === 'regrouping' ? { waiting: true } : {}),
+    // #3493: off the front, the seat given up; the strip says *Ahead*.
+    ...(session.role === 'off-the-front' ? { ahead: true } : {}),
     ...(quiet === undefined ? {} : { quiet }),
   };
 }

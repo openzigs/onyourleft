@@ -94,9 +94,18 @@ node apps/mobile/tools/ios-ci.mjs built-app /tmp/oyl-ios/Build/Products/Debug-ip
 node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphonesimulator/App.app
 ```
 
-- **Exempt, as template output**: the four Swift files `AppDelegate.swift`, `SceneDelegate.swift`,
+- **Exempt, as template output**: the three Swift files `AppDelegate.swift`,
   `CapApp-SPM/Package.swift` and `CapApp-SPM/Sources/CapApp-SPM/CapApp-SPM.swift`, named one at a
-  time in `.spdx-exempt` since `LIC002` scans `.swift`. The template's icon and white splash
+  time in `.spdx-exempt` since `LIC002` scans `.swift`. `SceneDelegate.swift` left the list in
+  [#1765](https://github.com/openzigs/onyourleft/issues/1765), which edited it to show
+  `OnYourLeftBridgeViewController`, and carries the AGPL header.
+- **The ride keep-alive (#1765)**: `RideKeepAlivePlugin.swift`, registered by
+  `OnYourLeftBridgeViewController.swift`, is the iOS side of `apps/web/src/ride/keep-alive-port.ts`.
+  The mechanism is spike S1's V1, the `bluetooth-central` background mode alone, so `start` starts
+  nothing: it answers with the build's own `UIBackgroundModes`, and `src/recording/ride-keep-alive.ts`
+  refuses a keep-alive the build cannot give, which the ride shows as "keep the screen on". The
+  simulator build compiles it; that it keeps a locked ride recording in the shipped app is #1767's
+  2-hour run on a device. The template's icon and white splash
   pictures are gone (#1759).
 - **The icon and the launch screen (#1759)**: every picture in `Assets.xcassets` is an output of the
   brand pipeline (`apps/web/tools/brand/brand.json`), from the same source, family and kind as the
@@ -131,6 +140,21 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   Capacitor sources the framework is built from turns it on, which `src/ios/swipe-back.test.ts`
   holds. A screen is left by its own controls: `apps/web/src/shell/ios-no-back.test.tsx` walks every
   route for the way to Home. That every screen can be left on a device is not proved here.
+- **The Simulator cannot ride the realistic world for long (#3588)**: WebKit's GPU process crashes
+  there within minutes, on the iPad and the iPhone simulator alike. Every crash report has the same
+  stack: `RemoteGraphicsContextGL::compressedTexSubImage2D` into ANGLE's Metal backend, where
+  `UploadTextureContents` copies through a staging buffer and `memmove` reads past the end of the
+  texture data. ANGLE sends a block-compressed upload that way only when the Metal texture is not
+  CPU-accessible, which in ANGLE's own source is the Simulator's case and not a device's; the copy
+  counts pixel rows where a compressed level has block rows, so it reads four times the level's
+  bytes for 4×4 blocks; it faults only when that overrun crosses into an unmapped page, so the ride
+  lasts minutes, not seconds. A crash loses the WebGL context, three restores it and uploads the
+  textures again, and the next crash can follow within a second. A third GPU-process crash within
+  30 s makes WebKit end the page's process (`WebProcessPool.cpp`,
+  `maximumGPUProcessRelaunchAttemptsBeforeKillingWebProcesses`), and Capacitor's
+  `webViewWebContentProcessDidTerminate` reloads it. The cause is in WebKit, not this repository:
+  ride the realistic world on a device. A recorded ride is offered back after the reload
+  (`apps/web/src/recording/recovery.ts`).
 - `cap sync ios` also writes `App/App/public` (the copied web build), `App/App/config.xml`,
   `App/App/capacitor.config.json` and `capacitor-cordova-ios-plugins/`, all ignored by Capacitor's
   `ios/.gitignore`, pruned by `scripts/check-repo-rules.sh` and named in `.prettierignore`.
