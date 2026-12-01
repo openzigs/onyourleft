@@ -11010,8 +11010,13 @@ html:has(.oyl-open-world__go) {
 
 @media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem),
   (min-width: 22.5rem) and (width < 46rem) and (min-height: 47rem) {
-  /* #3496: and on a group ride, beside its *Pull off left* (§"#3496" below). */
+  /* #3496: and on a group ride, beside its *Pull off left* (§"#3496" below) —
+     **only while the controls are shown**. Hidden (the auto-hide's default
+     off the front), #2600 cuts the panel to the height of this line, so a
+     line hidden here would leave an empty 17 px strip; the line is the
+     rider's evidence the road reaches the trainer (#362), and it stays. */
   .oyl-game--riding
+    .oyl-hud:not([data-oyl-controls='hidden'])
     .oyl-hud__actions:has(.oyl-hud__throws, .oyl-hud__pull-off)
     > .oyl-hud__trainer {
     position: absolute;

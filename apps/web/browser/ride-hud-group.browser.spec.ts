@@ -29,6 +29,7 @@ import {
   TABLET_VIEWPORTS,
   bothWays,
   measure,
+  openRide,
   sharedRide,
   type Viewport,
 } from './ride-stage';
@@ -194,6 +195,40 @@ for (const viewport of OVERLAY_VIEWPORTS) {
       // The trainer line gives way on a phone, clipped and still read; on a tablet it is drawn.
       expect(sizeFaults(seen, viewport).clipped.includes('the trainer line'), how).toBe(!tablet);
     }
+  });
+}
+
+/**
+ * #3496 (review): with the auto-hide's controls hidden (its default off the
+ * front), #2600 cuts the actions panel to the trainer line, so on a phone the
+ * line stays drawn: hiding it would leave an empty strip of panel border.
+ */
+for (const viewport of OVERLAY_VIEWPORTS.filter((each) => !TABLET_VIEWPORTS.includes(each))) {
+  test(`#3496 a group ride with the controls hidden still shows the trainer line — ${viewport.name}`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await openRide(page, viewport, '?group=ride&controls=hide');
+    // The harness's rider is on the front now and then, which holds the controls drawn
+    // (`HudCore.tsx` §`controlsHeld`), so this waits for the moment they are hidden and
+    // reads the line in that same turn: its height (1 px when clipped) and its clip.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const hud = document.querySelector('.oyl-hud');
+            const line = document.querySelector('.oyl-hud__actions > .oyl-hud__trainer');
+            if (hud?.getAttribute('data-oyl-controls') !== 'hidden' || line === null) return null;
+            return {
+              drawn: line.getBoundingClientRect().height > 8,
+              clip: getComputedStyle(line).clipPath,
+            };
+          }),
+        { timeout: 15_000 },
+      )
+      .toEqual({ drawn: true, clip: 'none' });
+    await context.close();
   });
 }
 
