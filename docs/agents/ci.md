@@ -2344,13 +2344,15 @@ the SHA**: a Dependabot bump changes only the pin, which leaves the comment nami
 commit than the one running.
 
 [`.github/workflows/ios-release.yml`](../../.github/workflows/ios-release.yml) — **`iOS release`**
-([#1778](https://github.com/openzigs/onyourleft/issues/1778)) — on `workflow_dispatch` only, on
-`macos-latest`, with `contents: read`: archives the iOS app unsigned, signs it in
+([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779)) — on `workflow_dispatch` only, on
+`macos-latest`, with `contents: read`: archives the iOS app unsigned with a build number of the run
+number × 100 + the attempt, signs it in
 `xcodebuild -exportArchive` with the App Store Connect API key in secrets (`ASC_API_KEY_P8`,
 `ASC_KEY_ID`, `ASC_ISSUER_ID`, `APPLE_TEAM_ID`), deletes the key in an `if: always()` step, reads the
 signed app back (`apps/mobile/tools/ios-ci.mjs signed-ipa`: Apple Distribution, an entitlement
-allow-list with no HealthKit, the bundle ID, the version) and keeps the `.ipa` as the `ios-ipa`
-artefact. It publishes nothing. Not a required check: `apps/mobile/src/ios/release-pipeline.test.ts`
+allow-list with no HealthKit, the bundle ID, the version, the build number), keeps the `.ipa` as the
+`ios-ipa` artefact, and uploads that `.ipa` to App Store Connect with `xcrun altool`, the key written
+for that step alone and deleted in another `if: always()` step. The upload is all it publishes. Not a required check: `apps/mobile/src/ios/release-pipeline.test.ts`
 reads it and runs its scripts on every pull request. [`apps/mobile/RELEASE.md`](../../apps/mobile/RELEASE.md)
 §14 is how to run it and what it has proved.
 
@@ -2822,6 +2824,29 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   Pro's 83.5 pt icon taken out and fails unless `actool` names it, so the step cannot go quietly
   blind. `built-app` reads every icon size and the launch background in each appearance back from
   the built `Assets.car` through `assetutil`.
+- **The Swift packages are cached and their resolution retried**
+  ([#3565](https://github.com/openzigs/onyourleft/issues/3565)). Resolving them downloads
+  `Capacitor.xcframework.zip` and `Cordova.xcframework.zip` from `capacitor-swift-pm`'s GitHub
+  release. On 2026-11-30 that host refused both with HTTP 618 (the status
+  `release-assets.githubusercontent.com` gives when it refuses the signed redirect's token, which
+  lives 300 s) in two merge-queue runs in a row, while another runner fetched them in the same
+  minute and GitHub's status page showed no incident. So `actions/cache` restores
+  `$RUNNER_TEMP/ios-packages`, keyed on `Package.resolved`, CapApp-SPM's `Package.swift` and the
+  selected Xcode, with no `restore-keys`; `ios-ci.mjs resolve` resolves into it, up to three
+  attempts 30 s apart; and the build passes `-disableAutomaticPackageResolution` beside
+  `-onlyUsePackageVersionsFromResolvedFile`, so it fetches nothing itself. A pin that does not exist
+  fails all three attempts. This is the one dependency cache in `rules.yml`, against §"no dependency
+  cache" above, because it is there for a download the job cannot otherwise survive, not for
+  seconds: it is saved only by a job that succeeded, and a pull request's entry is visible to that
+  pull request alone. `ios-ci.test.mjs` fails a build that could fetch, a cache keyed without
+  `Package.resolved` or with a partial key, and three steps that name different directories.
+  **Proved both ways** on [#3573](https://github.com/openzigs/onyourleft/pull/3573)'s first run,
+  [46548281281](https://github.com/openzigs/onyourleft/actions/runs/46548281281), a cache miss:
+  attempt 1 got the same `badResponseStatusCode(618)` for both frameworks, attempt 2 resolved them
+  30 s later, and the job passed. The throwaway [#3574](https://github.com/openzigs/onyourleft/pull/3574)
+  (closed unmerged) pinned `capacitor-swift-pm` to revision `000…0`, and run
+  [46548329654](https://github.com/openzigs/onyourleft/actions/runs/46548329654) failed at
+  `Resolve the Swift packages` after three attempts.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).
