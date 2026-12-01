@@ -73,8 +73,27 @@ export interface ShellRestoration {
   readonly remembered: RememberedSensors;
 }
 
-/** The two options a shell adds to its ride controller, and only a shell. */
-export type ShellKeepAlive = Pick<RideControllerOptions, 'keepAlive' | 'notificationPermission'>;
+/**
+ * The two options a shell adds to its ride controller, and only a shell, and
+ * on iOS the release of a restoration hold no ride is keeping — #1763.
+ */
+export type ShellKeepAlive = Pick<RideControllerOptions, 'keepAlive' | 'notificationPermission'> & {
+  /**
+   * #1763: let go of the sensors held for state restoration, unless a ride is
+   * being kept alive. `createShellRideController` calls it where the ride
+   * controller has no ride to keep alive and so never calls `letRideSleep`:
+   * once as the app opens with no ride it could continue, and after a
+   * recovered ride is saved or discarded rather than continued.
+   *
+   * ⚠️ This is the relaunch case. iOS relaunches the app for a held sensor
+   * after ending it mid-ride (`RideRestorationCentral.swift` keeps the hold
+   * on that launch), and the ride comes back as a recovered one, not a ride
+   * in progress. Without this a rider who saves or discards it leaves the
+   * strap and the trainer claimed, and every later relaunch for them keeps
+   * the hold again. Continuing it needs nothing: `keepRideAlive` holds again.
+   */
+  readonly releaseHold?: () => void;
+};
 
 /**
  * The ride controller inside a native shell: `options` plus the shell's
@@ -97,8 +116,36 @@ export function createShellRideController(
     readonly remembered: RememberedSensors;
   },
 ): ShellRideController {
-  const controller = createRideController({ ...options, ...keepAlive });
-  return Object.assign(controller, { restored: controller.restoreRemembered() });
+  const { releaseHold, ...ports } = keepAlive ?? {};
+  const controller = createRideController({ ...options, ...ports });
+  const restored = controller.restoreRemembered();
+  if (releaseHold === undefined) {
+    return Object.assign(controller, { restored, holdChecked: Promise.resolve() });
+  }
+  // #1763: the recovered-ride exits, which leave the ride controller's phase
+  // `idle` and so never reach `letRideSleep`. A refused save or discard is
+  // one asked mid-ride, and the hold's own guard keeps that ride's hold.
+  const saveRecovered = controller.saveRecovered.bind(controller);
+  const discardRecovered = controller.discardRecovered.bind(controller);
+  controller.saveRecovered = async (id) => {
+    const saved = await saveRecovered(id);
+    releaseHold();
+    return saved;
+  };
+  controller.discardRecovered = async (id) => {
+    const gone = await discardRecovered(id);
+    releaseHold();
+    return gone;
+  };
+  // And as the app opens with no ride the rider could continue: nothing will
+  // ever be kept alive, so nothing will ever let the hold go. A store that
+  // will not read offers nothing, so it releases too.
+  const holdChecked = controller.refreshRecoverable().then(() => {
+    if (!controller.getSnapshot().recoverable.some((ride) => ride.canContinue)) {
+      releaseHold();
+    }
+  });
+  return Object.assign(controller, { restored, holdChecked });
 }
 
 /**
@@ -138,7 +185,7 @@ export function shellKeepAlive(
         return { keepAlive };
       }
       const restore = mobile.rideRestoration(mobile.capacitorRideRestorationPlugin());
-      return { keepAlive: holdingSensors(keepAlive, restore, restoration.remembered) };
+      return holdingSensors(keepAlive, restore, restoration.remembered);
     }
     case undefined:
       return undefined;
@@ -165,10 +212,19 @@ function holdingSensors(
   keepAlive: RideKeepAlivePort,
   restore: Mobile.RideRestoration,
   remembered: RememberedSensors,
-): RideKeepAlivePort {
+): Required<Pick<ShellKeepAlive, 'keepAlive' | 'releaseHold'>> {
   const sensors = transportSeed(remembered);
-  return {
+  const release = (): void => {
+    void Promise.resolve()
+      .then(async () => restore.release())
+      .catch(() => undefined);
+  };
+  // Whether the ride controller is keeping a ride alive, so `releaseHold`
+  // never lets go of a ride in progress.
+  let riding = false;
+  const port: RideKeepAlivePort = {
     keepRideAlive: async () => {
+      riding = true;
       const kept = keepAlive.keepRideAlive();
       // After the keep-alive, and nothing it does can reach the ride: a throw
       // reading the list is caught with a refused hold.
@@ -183,11 +239,16 @@ function holdingSensors(
       return kept;
     },
     letRideSleep: async () => {
+      riding = false;
       const slept = keepAlive.letRideSleep();
-      void Promise.resolve()
-        .then(async () => restore.release())
-        .catch(() => undefined);
+      release();
       return slept;
+    },
+  };
+  return {
+    keepAlive: port,
+    releaseHold: () => {
+      if (!riding) release();
     },
   };
 }
@@ -198,4 +259,12 @@ function holdingSensors(
  * and inside what they leave of the budget (`shell-steering-controller.ts`).
  * `restoreRemembered` never rejects, so neither does this.
  */
-export type ShellRideController = RideController & { readonly restored: Promise<void> };
+export type ShellRideController = RideController & {
+  readonly restored: Promise<void>;
+  /**
+   * #1763: settled once the app's opening has decided whether to let go of a
+   * restoration hold left from a ride iOS ended (see `releaseHold`). Never
+   * rejects; resolved at once where nothing is held.
+   */
+  readonly holdChecked: Promise<void>;
+};
