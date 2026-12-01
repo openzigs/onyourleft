@@ -38,5 +38,8 @@
  * - **8** (#3501): a queued event whose moment has passed is dropped, not
  *   said late (`cues.ts` §`stillSo`), so a replay says the cues it was ridden
  *   with.
+ * - **9** (#3442): a rider aside after a pull who rides away up the road of
+ *   the whole line past the grace is `off-the-front` (`no-drop.ts` §1), and
+ *   the line is not paced to them while they are.
  */
-export const GROUP_RIDE_CODE_VERSION = 8;
+export const GROUP_RIDE_CODE_VERSION = 9;
