@@ -676,7 +676,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   finish, or a descent to it), goes to the edge of that range instead of being refused, so the
   rider is never left with both buttons refused. Each press the group takes is kept with the
   ride, with the target it set and the time it was pressed, so a replay solves the plan again at
-  the same point and takes it on the same step, and `GROUP_RIDE_CODE_VERSION` is 3. A plan
+  the same point and takes it on the same step, and `GROUP_RIDE_CODE_VERSION` is 9. A plan
   solved at the start is unchanged, to the bit. Three questions were put to the owner, each with
   a recommended answer:
   1. **After a change, what does the average mean?** *Recommended:* the new number is the
@@ -702,3 +702,141 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   `startGroupPlanSolve`, `advanceGroupPlanSolve`, `reachable`) and `step.ts`
   (`retargetGroupRide`), and in `apps/web/src/game/group-ride/ride-group.ts`
   (`pressGroupTarget`). (#3424)
+- **2026-11-28** — **Proposed, for the owner: D-3's line is not the only line a group ride
+  rides, nor D-3.7's pull the only pull.** #3425 adds a **first-ride walkthrough**: one slow
+  rotation, each step said on the cue line *before* the change it names, offered on the setup the
+  first time the group ride is switched on on a device, with *Skip*, and from the setup at any
+  time after; never forced. Its line is **three bots** with the rider on the last wheel, at
+  **85 % of the speed suggested from the rider's own rides** (#3423), or **22 km/h** with none,
+  held inside the speeds the plan can make on the route (D-2.2's refusal is never shown for it:
+  the speed is brought 1 % inside the most or the least instead). The rider's pull is **15 s**,
+  set at the start through `RotationSetup.riderPullMs`, so the rotation's rules are unchanged and
+  a line set up without one is exactly the line before (`GROUP_RIDE_CODE_VERSION` is 3). The
+  script reads the line after the rules decide and hands nothing back: no step waits for a press,
+  and a rider who never presses is brought round by the fade rule and the steps follow. Its seven
+  sentences and the one that ends it when the rider sits in are drafts under Q16, in
+  `apps/web/src/game/hud/group-ride-hud.ts` §`GROUP_RIDE_WALKTHROUGH_TEXT`; the ordinary cues
+  are not shown while it runs, and after it the ride has every cue (#3422's *Learn*). The
+  questions, each with a recommendation:
+  1. **When is it offered?** *Recommended:* on a device's first group ride, with *Skip*, and from
+     the setup at any time; never forced. Skipping or riding it to its end is kept as seen.
+  2. **How slow, and how long a pull?** *Recommended:* 85 % of the suggested speed (22 km/h with
+     none), three bots, a 15 s pull.
+  3. **The seven sentences**, drafts listed in #3425's pull request. *Recommended:* as drafted.
+  4. **Does sitting in mark it seen?** *Recommended: no.* Only *Skip* and its end do, so a rider
+     who stopped part-way is offered it again next time, with *Skip*.
+  5. **The 15 s pull for the rest of the ride.** *Recommended:* keep it for the ride, because it
+     is set once at the start; changing it mid-ride would be a rule the line itself changes.
+  6. **The speed after it.** *Recommended:* the chosen speed, as the issue asks, once #3424's
+     re-plan for the road left is on `main`; until then the ride keeps the walkthrough's speed.
+
+  Nothing here reaches a trainer (D-6.1); `group-ride-cannot-reach-trainer.test.tsx` rides it.
+  Built in `packages/domain/src/group-ride/rotation.ts` and
+  `apps/web/src/game/group-ride/walkthrough.ts`. (#3425)
+- **2026-11-28** — **Accepted by the owner on 2026-11-28. The 2026-11-27 entry's items 1 to 3
+  are no longer the whole of how the pace is read for a rider who follows at a distance.**
+  Built as that entry states it, a rider who follows more than 5 m behind the wheel slowed the
+  group to a standstill once the pace was remembered (#3444): off the wheel the pace followed
+  the rider's own speed, which for a rider who keeps their distance is the line's own, and the
+  give for the whole of that gap took the rest. So:
+  1. **A rider whose gap's two-minute mean is past the 5 m wheel band follows at a distance of
+     their own.** Keeping it, the pace moves as it does for a rider on the wheel (item 3):
+     it rises by the margin while the line is eased. Losing ground there with a pace that has
+     the plan's speed, it comes down as on the wheel and no lower than the plan's. Any other
+     gapped rider still has the pace follow their own speed, so a rider who cannot hold the
+     line, whose gap grows, still has the group slow to them (ruling 3).
+  2. **For that rider, with the plan's pace, the give is for how far they are behind their own
+     distance, not for the distance** (item 2), and is never whole nearer than that distance
+     again behind it.
+  3. **While the line holds, the pace is left as it is**: the held line rides under the rider's
+     own speed, so that speed is the line's doing. The first wait or regroup still seeds it
+     (item 1), against the plan's speed where the rider is, and a regroup does not seed it for
+     a rider keeping a distance of their own.
+
+  Three questions were put to the owner, each with a recommended answer:
+  1. **Is 5 m, the wheel band, the line between "on a wheel" and "a distance of their own"?**
+     *Recommended: yes*, as `gapped` already draws it there; the harness rode 6 m and 12 m
+     followers within 3.3 % of the asked average on all three fixture courses.
+  2. **Should a held line leave the pace alone?** *Recommended: yes*; `group-no-drop.test.ts`
+     holds every one of its criteria with it.
+  3. **Is a rider whose gap wanders out to 15 m and back every two minutes served well enough at
+     12.5 % under the asked average on the rolling course?** *Recommended: yes for now*, marked
+     at 20 %; before this it stalled there.
+
+  The owner accepted all three recommended answers on 2026-11-28, on pull request #3467:
+
+  > **Owner ruling (2026-11-28):** all three recommended answers are accepted:
+  >
+  > 1. 5 m, the wheel band, separates 'on a wheel' from 'following at a distance of their own'.
+  > 2. A held line leaves the pace alone.
+  > 3. A wanderer out to 15 m at up to 12.5 % under the asked average on rollers is acceptable
+  >    for now.
+
+  Every figure is a feel parameter for the harness (#3309) and the owner's ride. The rule is
+  the bots' alone and changes nothing of the rider's speed (D-4.5); nothing reaches a trainer
+  (D-6.1). Built in `packages/domain/src/group-ride/no-drop.ts` and `step.ts`. (#3444)
+- **2026-11-28** — **Proposed, for the owner (#3422). D-5.7's Phase 2: three coaching levels and a
+  fade, and how *Quiet* keeps D-5.3 true.** Built as a selection over the closed cue lists and a
+  scale on the bands, with no new rule: `learn` (every event, corrections on: Phase 1's one level,
+  window for window), `remind` (only `pull-off`, `last-wheel`, `your-pull` and `regroup`, with the
+  gap, surge and latch bands 1.5 times wider) and `quiet` (`remind`'s events, no correction and no
+  mark). In `learn`, after three clean rotations the level becomes `remind` and a new event,
+  `coaching-fades`, is said once; a rotation is clean when it held the rider's own pull and no
+  correction was selected in it. The fade is never undone in the ride and never goes to `quiet`, and
+  a switch (*Fade the coaching*, on by default) turns it off. The ride keeps the level chosen and the
+  instant of any fade; a ride kept before reads as `learn` with no fade. Four questions are put to
+  the owner, each with the answer built:
+  1. **Quiet and D-5.3** (*"a sound is never the only carrier"*): *recommended*, Quiet draws no cue
+     line, and the role strip is the visible carrier: its place field is labelled with the rider's
+     role, or with a short word for the cue while the cue line would have shown it, changing on the
+     frame the cue is offered to the announcer (where #3306 requests its sound). Every cue is still
+     offered to the announcer. So D-5.3 holds as written.
+  2. **When Learn fades**: *recommended*, after 3 clean rotations, to Remind only, said once; on by
+     default, with a switch.
+  3. **The default level**: *recommended*, Learn on a device that has kept no group ride, then the
+     level last chosen.
+  4. **What Remind keeps**: *recommended*, `pull-off`, `last-wheel`, `your-pull` and `regroup`, with
+     bands 1.5 times wider; `past-front` has no band to widen and `shorter-pull` is a share of the
+     rider's threshold, so both are as in Learn.
+
+  Every new sentence and strip word is a draft for the owner's approval (Q16). Nothing here reaches a
+  trainer (D-6.1): `group-ride-cannot-reach-trainer.test.tsx` rides each level and records the same
+  writes. Built in `packages/domain/src/group-ride/cues.ts`, `apps/web/src/game/group-ride/choice.ts`
+  and `apps/web/src/game/hud/group-ride-hud.ts`. (#3422)
+- **2026-11-28** — **D-3.7's and Q6's *"one fixed side"* is no longer the whole of the pull-off
+  side, and Q18's echelons are answered.** [ADR 0103](0103-crosswind-and-echelons-no-new-physics-version-now.md),
+  accepted by the owner on 2026-11-28 on
+  [#3463](https://github.com/openzigs/onyourleft/pull/3463#issuecomment-7248504641), decides in its
+  D-7 that the side follows the wind: **to windward at a crosswind component of at least 1 m/s**,
+  chosen once per rotation decision window and held for a whole turn, and the fixed side otherwise.
+  It waits for the bots to ride the ride's air (#3458), and #3431 builds it; until then the fixed
+  side is what a ride does. On Q18, ADR 0103 D-1 answers *not now*: `PHYSICS_VERSION` stays 2, so
+  D-3.3 holds as written for Phase 4 too, #3430 is parked, and ADR 0103 D-2 says what reopens it.
+  The press is unchanged and still cannot reach the trainer (D-6.5). (#3429)
+- **2026-11-29** — **D-3.5's *"a bot arriving on the front does not lift"* no longer holds the new
+  front in the shelter of a rider who has pulled off and not eased.** Owner ruling of 2026-11-29 on
+  [#3500](https://github.com/openzigs/onyourleft/issues/3500): *the new front comes past anyway*.
+  The rider presses, then keeps their power. If they are still aside and ahead of the last wheel
+  10 s into the change (`ROTATION_RIDER_GRACE_MS`), the new front rides the rotation's catch-up
+  margin (`ROTATION_CATCH_UP_SHARE`, 12 %) and leads the line past them. A rider who rides more than
+  that margin above the line's speed cannot be passed, so the change is bounded in time instead:
+  30 s after it began (`ROTATION_RIDER_CHANGE_MOST_MS`) a rider still aside is counted off the front
+  and takes the last seat, the new front stays on it, and the line is steady again, at any power
+  the rider rides. A rider who eases as asked is behind the line long before that, so the line holds its speed for them as
+  D-3.5 says. The `ease` cue is said again every 6 s (`CUE_EASE_REPEAT_MS`) while the rider is
+  still drifting back, at the one level that says it (Learn). The rider's physics is never touched
+  (D-4.5), and nothing reaches a trainer (D-6.1). (#3500)
+- **2026-11-29** — **D-3.7's *"A rider who does not press and fades is passed by the line anyway"*
+  is no longer the only way round for a rider who stays on the front.** Owner ruling of 2026-11-29 on
+  [#3499](https://github.com/openzigs/onyourleft/issues/3499): *the next rider comes through*. About
+  15 s (`ROTATION_RIDER_THROUGH_MS`) after the second ask, a rider still on the front who has
+  neither pressed nor faded is passed by the member on their wheel. That member takes the front and
+  a pull of its own, and the rider drops in on the seat behind it, where the road has them, not at
+  the back. A bend or a climb holds this, as it holds every change. The new event cue
+  `coming-through` is said at every coaching level, and its sentence, *"The next rider is coming
+  through. Drop in behind them."* (Quiet: *"Coming through"*), was approved by the owner on
+  2026-11-29 (Q16). Beside it, **D-3.8's *"the group does not chase"* covers a rider who surges on
+  their own pull**: after 5 s more than 2 km/h over the group's speed
+  (`ROTATION_FRONT_FOLLOW_MPS`), the bot on their wheel holds the group's speed, so the line holds
+  the plan and the rider gaps off the front. The rider's physics is never touched (D-4.5), the draft
+  model is unchanged (D-3.2, D-3.3), and nothing reaches a trainer (D-6.1). (#3499)

@@ -115,10 +115,7 @@ import {
   writeHudLayout,
 } from '../src/game/hud/hud-layout-preference';
 import { COLLAPSIBLE_PANELS, writeRideChrome } from '../src/game/hud/ride-chrome-preference';
-import {
-  REALISTIC_WORLD_STORAGE_KEY,
-  writeRealisticWorldChoice,
-} from '../src/game/world-preference';
+import { writeRealisticWorldChoice } from '../src/game/world-preference';
 import { longestReplanSentence } from './replan-longest';
 import { RELEASE_INCOMPLETE } from '../src/workout/session';
 import type { WorkoutGraphInput } from '../src/workout/workout-graph';
@@ -127,7 +124,14 @@ import { AppShell } from '../src/shell/AppShell';
 import { viewGroupsLoaded } from './views-loaded';
 import { corridorRide, corridorRideKind } from './ride-corridor';
 import { writeDeliveryAssist } from '../src/game/delivery/assist-preference';
+import {
+  DEFAULT_GROUP_RIDE,
+  GROUP_RIDE_MOST_BOTS,
+  GROUP_RIDE_STORAGE_KEY,
+  writeGroupRideKept,
+} from '../src/game/group-ride/choice';
 import { writeDeliveryProgress } from '../src/game/delivery/delivery-progress';
+import { RIDER_DRAFT_STORAGE_KEY, writeRiderDraftChoice } from '../src/game/rider-draft-preference';
 import { deliveryTown } from '../src/game/delivery/delivery-town-testing';
 import type { CapabilityProbe } from '../src/support/bluetooth-support';
 import { AI_PACER_LINE } from './ai-pacer-line';
@@ -604,6 +608,19 @@ const CORRIDOR =
  */
 const DELIVERY = new URLSearchParams(window.location.search).get('delivery') === 'round';
 
+/**
+ * `ride.html?group=ride` — #3495: the widest ride the picker starts with an
+ * AI group ride on in place of the pacer, which a group switches off (one
+ * mode a ride, `GameView.tsx` §`groupSetup`): the ghost, the wind and the
+ * largest line there is, seven bots and the rider (`group-ride/choice.ts`
+ * §`GROUP_RIDE_MOST_BOTS`), so *In line* reads "of 8". The setup is written
+ * where the picker keeps it, with the first-ride walkthrough already seen so
+ * *Ride* starts the group itself, and the group's own switch is then pressed
+ * on the picker, as a rider would. Learn, the default level, so the cue line
+ * is drawn. The page is ready with the group's strip on the HUD.
+ */
+const GROUP_RIDE = new URLSearchParams(window.location.search).get('group') === 'ride';
+
 /** #2079: `?text=large` or `?text=extra-large`, the HUD's text size. */
 const HUD_TEXT_ASKED = new URLSearchParams(window.location.search).get('text');
 const HUD_TEXT = HUD_TEXT_SIZES.find((size) => size === HUD_TEXT_ASKED);
@@ -861,6 +878,13 @@ const NO_CALORIES = new URLSearchParams(window.location.search).get('calories') 
  * it"), so this is the ride that pins that scope.
  */
 const NO_GHOST = new URLSearchParams(window.location.search).get('ghost') === 'none';
+
+/**
+ * `ride.html?draft=off` — #2967: the ride with the rider's own *Draft* in
+ * *Your ride* turned off, written where the picker keeps it, so the HUD's
+ * Draft field reads *Off* with "Your choice" under it.
+ */
+const RIDER_DRAFT_OFF = new URLSearchParams(window.location.search).get('draft') === 'off';
 
 /**
  * `ride.html?dropped=on` — #2755: a ride whose pacer and ghost the rider drops
@@ -1216,6 +1240,8 @@ const TRAINER: GameTrainerPort = {
   // #1312. @see LAP_ENDED
   courseLine: (event) => (LAP_ENDED && event.kind === 'lap' ? HARNESS_LAPS : undefined),
   rideLapSeconds: () => (LAP === 'ended' || LAP === 'riding' ? 59 * 60 + 59 : undefined),
+  // #2263: the lap in progress's average power, as wide as the laps' own.
+  rideLapAveragePower: () => (LAP === 'ended' || LAP === 'riding' ? watts(342) : undefined),
   runningWorkout: () => GRAPH,
   // #1244: a re-plan waiting, which is what puts *Keep the plan* on the HUD.
   workoutPlanChange: () => (GRAPH_REPLAN ? { waiting: REPLAN_WAITING, quiet: false } : undefined),
@@ -1414,6 +1440,11 @@ function measure(): StageMeasurement {
       givenWay.push(`control: ${textOf(control)}`);
       continue;
     }
+    items.push(item(`control: ${textOf(control)}`, control));
+  }
+  // #3495: a group ride's *Sit in*, the design system's toggle beside *Pull
+  // off left* (`GroupRideControls.tsx`), held as the touch lock is.
+  for (const control of document.querySelectorAll('.oyl-hud__pull-off ~ button')) {
     items.push(item(`control: ${textOf(control)}`, control));
   }
   // #2349: the end-of-ride question's answers, while it stands where Pause did.
@@ -1688,6 +1719,21 @@ async function run(): Promise<void> {
   }
   // #400: a fresh origin every run, so absent means off.
   localStorage.removeItem(CUES_STORAGE_KEY);
+  // #3495: a shared page's origin keeps the group's setup between queries,
+  // and the group writes it as it rides, so absent means off here too.
+  localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
+  // #2967: and the rider's own Draft, on unless `?draft=off` asks.
+  localStorage.removeItem(RIDER_DRAFT_STORAGE_KEY);
+  if (RIDER_DRAFT_OFF) {
+    writeRiderDraftChoice(localStorage, false);
+  }
+  if (GROUP_RIDE) {
+    writeGroupRideKept(localStorage, {
+      ...DEFAULT_GROUP_RIDE,
+      bots: GROUP_RIDE_MOST_BOTS,
+      walkthroughSeen: true,
+    });
+  }
   if (WITH_SOUNDS) {
     writeCuePreference(localStorage, { ...DEFAULT_CUES, enabled: true });
   }
@@ -1720,10 +1766,9 @@ async function run(): Promise<void> {
     collapsed: COLLAPSIBLE_PANELS.filter((panel) => COLLAPSED_ASKED.includes(panel)),
   });
   // #940's review: the realistic world's notice, only when the tallest stack was asked for.
-  localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
-  if (ALL_NOTICES) {
-    writeRealisticWorldChoice(localStorage, true);
-  }
+  // #3523: and the standard world STORED otherwise, as the Settings switch
+  // stores it, because nothing stored is the realistic world since then.
+  writeRealisticWorldChoice(localStorage, ALL_NOTICES);
 
   // #674: the view groups first, so every view renders on the render that asks.
   await viewGroupsLoaded();
@@ -1770,7 +1815,19 @@ async function run(): Promise<void> {
   }
   // #2472: `?ghost=none` rides with the pacer and the wind but no ghost, the
   // solo ride whose wind does NOT give way to its draft on a tablet.
-  const ticked = NO_GHOST ? ['pacer', 'Ride in a wind'] : ['pacer', 'Race your', 'Ride in a wind'];
+  // #3495: a group ride in the pacer's place, its switch pressed on the picker.
+  const ticked = GROUP_RIDE
+    ? ['Race your', 'Ride in a wind']
+    : NO_GHOST
+      ? ['pacer', 'Ride in a wind']
+      : ['pacer', 'Race your', 'Ride in a wind'];
+  if (GROUP_RIDE) {
+    const group = await until('the group ride switch', () =>
+      labelled<HTMLInputElement>('input[role="switch"]', 'Ride with a group'),
+    );
+    if (group.disabled) throw new Error('ride harness: the picker offers no group ride');
+    group.click();
+  }
   for (const text of ticked) {
     const box = labelled<HTMLInputElement>('input[type="checkbox"]', text);
     if (box === undefined || box.disabled) {
@@ -1835,6 +1892,18 @@ async function run(): Promise<void> {
   ride.click();
 
   await until('the ride to take the stage', () => document.querySelector(`.${STAGE_CLASS}`));
+  // #3495: the group's strip on the HUD, its place in a line of eight.
+  if (GROUP_RIDE) {
+    await until('the group ride on the HUD', () =>
+      COLLAPSED_ASKED.length > 0
+        ? // A panel collapsed takes its group fields out of the DOM; the
+          // group's own controls are what is left to wait on.
+          document.querySelector('.oyl-hud__pull-off')
+        : [...document.querySelectorAll('.oyl-hud__field--group-ride')].find((field) =>
+            (field.querySelector('dd')?.textContent ?? '').includes('of 8'),
+          ),
+    );
+  }
   // #1816: the round, at its start — twelve houses left on day 7.
   if (DELIVERY) {
     await until('the Delivery round at its start', () =>

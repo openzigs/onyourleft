@@ -17,14 +17,62 @@
  * | `next-up` | the rider's role becomes `second-wheel` |
  * | `your-pull` | the rider's role becomes `on-front` |
  * | `pull-off` | the rotation asks for it (`pull-off-due`, and its one `pull-off-repeat`) |
- * | `ease` | the rider's role becomes `drifting-back` |
+ * | `coming-through` | the rider overstayed, and the member on their wheel takes the front past them (#3499) |
+ * | `ease` | the rider's role becomes `drifting-back`, and again every {@link CUE_EASE_REPEAT_MS} while it still is (#3500) |
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
- * | `back-in-line` | the rider's role goes from `latching` to a wheel |
+ * | `back-in-line` | the rider's role goes from `latching`, or from `dropped` (#3420), to a wheel |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
  * | `regroup` | the line's `waiting` or `regrouping` begins (#3301) |
+ * | `drop-warning` | a drop ride's warning begins (#3420): the rider has left the draft's reach. Once a departure |
+ * | `dropped` | the rider's role becomes `dropped` (#3420) |
+ * | `coaching-fades` | in `learn` with fading on, after {@link CUE_FADE_CLEAN_ROTATIONS} clean rotations (#3422) |
  *
  * Events are never held by the correction limit. Two due in one window are
- * said a window apart, in the order of the table.
+ * said a window apart, in the order of the table; one whose role or phase
+ * has passed by the window it would be said in is dropped, never said late
+ * (#3501).
+ *
+ * ## A dropped rider (#3420)
+ *
+ * While the rider's role is `dropped` nothing is said but `dropped` itself,
+ * and `regroup` where a soft drop's line regroups for them over a crest (#3421):
+ * an event that was waiting is let go, and no correction applies to a rider
+ * out of the line. The re-join is `back-in-line`, in the window they are on
+ * the last wheel again. The two drop kinds ({@link CUE_DROP_KINDS}) are said
+ * on a climb too, where a drop ride's rider is most often left: the rider
+ * needs to know.
+ * ## Coaching levels (#3422, ADR 0101 D-5.7, Q17)
+ *
+ * {@link CUE_LEVELS}, chosen at setup and handed to {@link startCues}. A level
+ * is a selection over the closed lists above and a scale on the bands, never a
+ * rule of its own ({@link CUE_LEVEL_KINDS} is the table):
+ *
+ * - **`learn`**: every event, and corrections at the bands below. This is
+ *   what the selector did before levels existed, window for window.
+ * - **`remind`**: only {@link CUE_REMIND_EVENT_KINDS}, and corrections at
+ *   bands {@link CUE_REMIND_BAND_SCALE} times wider: the gap, the surge and
+ *   the latch. `past-front` has no band to widen, and `shorter-pull` is a
+ *   share of the rider's threshold, not a band, so both are as in `learn`.
+ *   The rate limits are as in `learn`.
+ * - **`quiet`**: the events of `remind`, and no correction and no mark. What
+ *   is drawn for it is the HUD's (`hud/group-ride-hud.ts`).
+ *
+ * **The fade.** In `learn` with fading on, a **rotation** is the rider's way
+ * round the line: from the ride's start, or their last `back-in-line`, to
+ * their next. It is **clean** when it held the rider's own pull (`your-pull`)
+ * and no correction was selected in it, said or marked: so a `close-gap` on
+ * the wheel before the pull spoils it as surely as a `surging` on the front.
+ * (A `shorter-pull` is said once the rider is back on a wheel, so it spoils
+ * the rotation after the pull it is about.) After {@link CUE_FADE_CLEAN_ROTATIONS}
+ * of them the fade is due; it is made in the first window after with no
+ * event waiting and no hard effort under way, in which `coaching-fades` is
+ * the cue and the level becomes `remind`. So it is said exactly once, and
+ * with no power reading it waits for one, rather than fading unsaid. It is
+ * never undone in the ride and never goes to `quiet`.
+ *
+ * Being `dropped` (#3420) spoils the rotation under way, and the re-join from
+ * `dropped` is a `back-in-line` that does not end it: it ends at the rider's
+ * next way back in, from `latching`, unclean.
  *
  * ## Corrections: only out of band, for a dwell
  *
@@ -85,11 +133,15 @@ export const CUE_EVENT_KINDS = [
   'next-up',
   'your-pull',
   'pull-off',
+  'coming-through',
   'ease',
   'last-wheel',
   'back-in-line',
   'climb',
   'regroup',
+  'drop-warning',
+  'dropped',
+  'coaching-fades',
 ] as const;
 
 /** One of {@link CUE_EVENT_KINDS}. */
@@ -130,11 +182,15 @@ export const CUE_ASK: Readonly<Record<CueKind, CueAsk>> = {
   'next-up': 'inform',
   'your-pull': 'hold',
   'pull-off': 'position',
+  'coming-through': 'position',
   ease: 'ease',
   'last-wheel': 'position',
   'back-in-line': 'ease',
   climb: 'inform',
   regroup: 'inform',
+  'drop-warning': 'position',
+  dropped: 'inform',
+  'coaching-fades': 'inform',
   'close-gap': 'position',
   surging: 'ease',
   'past-front': 'ease',
@@ -149,6 +205,77 @@ export type Cue =
 
 /** The events the line's safety needs: said even during a hard effort. */
 export const CUE_TIME_CRITICAL: readonly CueEventKind[] = ['pull-off', 'last-wheel'];
+
+/**
+ * The events only a drop ride selects (#3420): said even during a hard
+ * effort, since a climb is where a rider is dropped. A no-drop ride never
+ * selects them.
+ */
+export const CUE_DROP_KINDS: readonly CueEventKind[] = ['drop-warning', 'dropped'];
+
+/** The coaching levels, a closed list (#3422, ADR 0101 D-5.7, Q17). @see the module note */
+export const CUE_LEVELS = ['learn', 'remind', 'quiet'] as const;
+
+/** One of {@link CUE_LEVELS}. */
+export type CueLevel = (typeof CUE_LEVELS)[number];
+
+/**
+ * The events `remind` and `quiet` keep, *proposed*: {@link CUE_TIME_CRITICAL},
+ * the rider's pull, the next rider coming through (#3499), and the line
+ * easing for them; and a drop ride's {@link CUE_DROP_KINDS}, which every
+ * level says (#3420).
+ */
+export const CUE_REMIND_EVENT_KINDS: readonly CueEventKind[] = [
+  ...CUE_TIME_CRITICAL,
+  // #3499: a bot coming past the rider is said at every level, as the ask it follows is.
+  'coming-through',
+  'your-pull',
+  'regroup',
+  // A drop ride's two kinds are said at every level (#3420): the rider needs to know.
+  ...CUE_DROP_KINDS,
+];
+
+/** `remind`'s correction bands are this many times `learn`'s, *proposed*: **1.5**. */
+export const CUE_REMIND_BAND_SCALE = 1.5;
+
+/** `learn` fades to `remind` after this many clean rotations, *proposed*: **3**. */
+export const CUE_FADE_CLEAN_ROTATIONS = 3;
+
+/**
+ * Every kind a selector started at each level can select, in
+ * {@link CUE_KINDS} order. `coaching-fades` is `learn`'s alone, and only with
+ * fading on: it is the cue of the window that leaves `learn`.
+ */
+export const CUE_LEVEL_KINDS: Readonly<Record<CueLevel, readonly CueKind[]>> = {
+  learn: CUE_KINDS,
+  remind: CUE_KINDS.filter(
+    (kind) =>
+      (CUE_REMIND_EVENT_KINDS as readonly CueKind[]).includes(kind) ||
+      (CUE_CORRECTION_KINDS as readonly CueKind[]).includes(kind),
+  ),
+  quiet: CUE_KINDS.filter((kind) => (CUE_REMIND_EVENT_KINDS as readonly CueKind[]).includes(kind)),
+};
+
+/** Whether a selector at `level` says the event `kind` when it happens. */
+function levelSays(level: CueLevel, kind: CueEventKind): boolean {
+  switch (level) {
+    case 'learn':
+      return true;
+    case 'remind':
+    case 'quiet':
+      return CUE_REMIND_EVENT_KINDS.includes(kind);
+    default:
+      return unknownValue(level);
+  }
+}
+
+/**
+ * How often `ease` is said again while the rider is still drifting back, ms:
+ * **6 s** (#3500, "at most every few seconds"). A rider who eases is behind
+ * a line of six in about 3 s and hears it once; one who keeps the front's
+ * power hears it until the line has come past them.
+ */
+export const CUE_EASE_REPEAT_MS = 6_000;
 
 /** One bike length, odometer metres: drifting back this close to level with the last wheel, `last-wheel`. **1.8**. */
 export const CUE_LAST_WHEEL_METRES = 1.8;
@@ -202,6 +329,11 @@ export interface CueView {
   readonly powerWatts: number | null;
   /** The rider's own threshold power, watts, or `null` where they set none (`GamePort.ownThresholdPower`). */
   readonly thresholdWatts: number | null;
+  /**
+   * When a drop ride's warning ends, ms, while one runs (`step.ts`
+   * §`GroupRideTick.warningEndsAtMs`, #3420); absent or `null`, none.
+   */
+  readonly warningEndsAtMs?: number | null;
 }
 
 /** An event waiting for its window. */
@@ -232,10 +364,39 @@ export interface CueState {
   readonly climbing: boolean;
   /** Whether `last-wheel` has been said in this drift back. */
   readonly lastWheelSaid: boolean;
+  /**
+   * When `ease` was last said or queued in this drift back, or `null` before
+   * it is and once the rider is no longer drifting back (#3500).
+   */
+  readonly easeAtMs: number | null;
   /** The rider's power on the front this pull: a sum and a count of windows. */
   readonly pullWatts: { readonly sum: number; readonly windows: number };
   /** Whether a `shorter-pull` waits for the rider to be back on a wheel. */
   readonly shorterPullDue: boolean;
+  /** The end of the drop warning running at the last window, or `null` (#3420). */
+  readonly warningEndsAtMs: number | null;
+  /** The coaching level now: the one chosen, or `remind` once `learn` has faded (#3422). */
+  readonly level: CueLevel;
+  /** Whether `learn` fades. */
+  readonly fade: boolean;
+  /** The rider's clean rotations so far. */
+  readonly cleanRotations: number;
+  /** Whether no correction has been selected in the rider's rotation under way. */
+  readonly rotationClean: boolean;
+  /** Whether the rider's rotation under way has held their own pull. */
+  readonly rotationPulled: boolean;
+  /** Whether the fade waits for a window to be said and made in. */
+  readonly fadeDue: boolean;
+  /** When `learn` faded to `remind`, the view's ms, or `null` while it has not. */
+  readonly fadedAtMs: number | null;
+}
+
+/** What {@link startCues} is told of the rider's coaching (#3422). */
+export interface CueCoaching {
+  /** The level chosen; `learn` unless named. */
+  readonly level?: CueLevel;
+  /** Whether `learn` fades to `remind`; off unless named, as before levels existed. */
+  readonly fade?: boolean;
 }
 
 /** One window's answer. */
@@ -263,15 +424,31 @@ const noMarks: Readonly<Record<CueCorrectionKind, number>> = {
   'shorter-pull': 0,
 };
 
-/** The selector before the ride's first window. */
-export function startCues(atMs: number): CueState {
+/**
+ * The selector before the ride's first window, at the coaching chosen.
+ *
+ * @throws {GroupRideError} `view-out-of-range` for a start that is not finite;
+ *   `unknown-value` for a level that is not one of {@link CUE_LEVELS}.
+ */
+export function startCues(atMs: number, coaching: CueCoaching = {}): CueState {
   if (!Number.isFinite(atMs)) {
     throw new GroupRideError(
       'view-out-of-range',
       'a cue start must be a finite number of milliseconds',
     );
   }
+  const level = coaching.level ?? 'learn';
+  if (!CUE_LEVELS.includes(level)) {
+    throw new GroupRideError('unknown-value', 'a coaching level must be one this module names');
+  }
   return {
+    level,
+    fade: coaching.fade === true,
+    cleanRotations: 0,
+    rotationClean: true,
+    rotationPulled: false,
+    fadeDue: false,
+    fadedAtMs: null,
     nextWindowAtMs: atMs,
     decidedAtMs: null,
     role: null,
@@ -283,8 +460,10 @@ export function startCues(atMs: number): CueState {
     marks: noMarks,
     climbing: false,
     lastWheelSaid: false,
+    easeAtMs: null,
     pullWatts: { sum: 0, windows: 0 },
     shorterPullDue: false,
+    warningEndsAtMs: null,
   };
 }
 
@@ -302,6 +481,7 @@ function onWheel(role: RiderRole): boolean {
     case 'gapped':
     case 'off-the-back':
     case 'off-the-front':
+    case 'dropped':
       return false;
     default:
       return unknownValue(role);
@@ -328,6 +508,44 @@ function member(view: RotationView, id: string): MemberView {
   return view.members[id] as MemberView;
 }
 
+/**
+ * Whether a queued event still says what is so (#3501): its role or phase is
+ * still the rider's, so it is said a window late and true, or dropped.
+ * `climb`, the fade and a drop warning name no role, and stay.
+ */
+function stillSo(kind: CueEventKind, role: RiderRole, phase: LinePhase): boolean {
+  switch (kind) {
+    case 'next-up':
+      return role === 'second-wheel';
+    // #3499's hand-over says drop in behind the rider coming through: so while
+    // the rider is on the seat behind them, and past once they are anywhere else.
+    case 'coming-through':
+      return role === 'second-wheel';
+    case 'your-pull':
+    case 'pull-off':
+      return role === 'on-front';
+    case 'ease':
+      return role === 'drifting-back';
+    case 'last-wheel':
+      // Slotting in behind the last wheel is still what a rider latching on does.
+      return role === 'drifting-back' || role === 'latching';
+    case 'back-in-line':
+      return onWheel(role);
+    case 'regroup':
+      return regrouping(phase);
+    // A drop ride's `dropped` (#3420) is past once the rider is back on a wheel.
+    case 'dropped':
+      return role === 'dropped';
+    // Its warning stays: a dropped rider is already told nothing else (`stepCues`).
+    case 'drop-warning':
+    case 'climb':
+    case 'coaching-fades':
+      return true;
+    default:
+      return unknownValue(kind);
+  }
+}
+
 /** The events that happened in this window, in {@link CUE_EVENT_KINDS} order. */
 function eventsNow(
   state: CueState,
@@ -342,26 +560,43 @@ function eventsNow(
   const order = rotation.state.order;
   const last = order[order.length - 1] as string;
   const levelM = member(line, rider).distanceM - member(line, last).distanceM;
+  const through = rotation.requests.some((each) => each.kind === 'coming-through');
+  const warning = view.warningEndsAtMs ?? null;
   const happened: Record<CueEventKind, boolean> = {
-    'next-up': role === 'second-wheel' && was !== 'second-wheel',
+    // Not as the next rider comes through them: that cue says where they go (#3499).
+    'next-up': role === 'second-wheel' && was !== 'second-wheel' && !through,
     'your-pull': role === 'on-front' && was !== 'on-front',
-    'pull-off': rotation.requests.length > 0,
-    ease: role === 'drifting-back' && was !== 'drifting-back',
+    'pull-off': rotation.requests.some(
+      (each) => each.kind === 'pull-off-due' || each.kind === 'pull-off-repeat',
+    ),
+    'coming-through': through,
+    // #3500: and again while the rider is still aside, until they are back in the line.
+    ease:
+      role === 'drifting-back' &&
+      (was !== 'drifting-back' ||
+        state.easeAtMs === null ||
+        line.atMs - state.easeAtMs >= CUE_EASE_REPEAT_MS),
     'last-wheel':
       role === 'drifting-back' && !state.lastWheelSaid && levelM <= CUE_LAST_WHEEL_METRES,
-    'back-in-line': was === 'latching' && onWheel(role),
+    'back-in-line': (was === 'latching' || was === 'dropped') && onWheel(role),
     climb: climbing && !state.climbing,
     regroup: regrouping(phase) && (state.phase === null || !regrouping(state.phase)),
+    // A new countdown is a new departure: once each.
+    'drop-warning': warning !== null && warning !== state.warningEndsAtMs,
+    dropped: role === 'dropped' && was !== 'dropped',
+    // Never read off the line: the fade's own window says it (`stepCues`).
+    'coaching-fades': false,
   };
   return CUE_EVENT_KINDS.filter((kind) => happened[kind]);
 }
 
-/** Which corrections' bands are broken now. */
+/** Which corrections' bands are broken now, at `scale` times the stated bands. */
 function outOfBand(
   view: CueView,
   rider: string,
   role: RiderRole,
   shorterPullDue: boolean,
+  scale: number,
 ): Record<CueCorrectionKind, boolean> {
   const { rotation, line } = view;
   const order = rotation.state.order;
@@ -373,9 +608,11 @@ function outOfBand(
   return {
     // `off-the-front` is that same fact as no-drop (#3301) names it.
     'past-front': role === 'off-the-front' || (onWheel(role) && me.distanceM > front.distanceM),
-    surging: role === 'on-front' && me.speedMps > line.groupSpeedMps + CUE_SURGE_MPS,
-    'eased-too-much': role === 'latching' && last.distanceM - me.distanceM > CUE_EASED_METRES,
-    'close-gap': onWheel(role) && ahead !== null && ahead.distanceM - me.distanceM > CUE_GAP_METRES,
+    surging: role === 'on-front' && me.speedMps > line.groupSpeedMps + CUE_SURGE_MPS * scale,
+    'eased-too-much':
+      role === 'latching' && last.distanceM - me.distanceM > CUE_EASED_METRES * scale,
+    'close-gap':
+      onWheel(role) && ahead !== null && ahead.distanceM - me.distanceM > CUE_GAP_METRES * scale,
     'shorter-pull': shorterPullDue && onWheel(role),
   };
 }
@@ -454,14 +691,40 @@ export function stepCues(state: CueState, view: CueView): CueStep {
   const hard = climbing && state.climbing;
   const detected = eventsNow(state, view, rider, role, climbing);
   const fresh = [
-    ...state.pending,
+    // #3501: a queued event whose moment has passed is dropped, not said late.
+    ...state.pending.filter((each) => stillSo(each.kind, role, phase)),
     ...detected.map((kind) => ({ kind, atMs: view.line.atMs })),
   ].filter(
-    // Nothing during a hard effort beyond the cue that started it.
-    (each) => !hard || CUE_TIME_CRITICAL.includes(each.kind) || each.kind === 'climb',
+    (each) =>
+      // Only what the level says (#3422); the drop kinds it always says (#3420).
+      levelSays(state.level, each.kind) &&
+      // A dropped rider hears that they are dropped, and nothing else (#3420)
+      // but that the line regroups for them, on a soft drop (#3421).
+      (role !== 'dropped' || each.kind === 'dropped' || each.kind === 'regroup') &&
+      // Nothing during a hard effort beyond the cue that started it.
+      (!hard ||
+        CUE_TIME_CRITICAL.includes(each.kind) ||
+        CUE_DROP_KINDS.includes(each.kind) ||
+        each.kind === 'climb'),
   );
 
-  const broken = outOfBand(view, rider, role, shorterPullDue);
+  // #3422: the rider's rotations, back in the line to back in the line, toward the fade.
+  let { rotationClean, rotationPulled, cleanRotations } = state;
+  if (detected.includes('your-pull')) rotationPulled = true;
+  // #3420: being dropped spoils the rotation, and the re-join from `dropped`
+  // does not end it: the rotation runs on to the rider's next way back in.
+  if (role === 'dropped') rotationClean = false;
+  if (detected.includes('back-in-line') && state.role !== 'dropped') {
+    if (rotationPulled && rotationClean) cleanRotations += 1;
+    rotationClean = true;
+    rotationPulled = false;
+  }
+  const fadeDue =
+    state.fadeDue ||
+    (state.level === 'learn' && state.fade && cleanRotations >= CUE_FADE_CLEAN_ROTATIONS);
+
+  const scale = state.level === 'remind' ? CUE_REMIND_BAND_SCALE : 1;
+  const broken = outOfBand(view, rider, role, shorterPullDue, scale);
   const outSinceMs: Record<CueCorrectionKind, number | null> = { ...noneOut };
   for (const kind of CUE_CORRECTION_KINDS) {
     outSinceMs[kind] =
@@ -481,12 +744,25 @@ export function stepCues(state: CueState, view: CueView): CueStep {
       role === 'drifting-back'
         ? state.lastWheelSaid || (view.powerWatts !== null && detected.includes('last-wheel'))
         : false,
+    // Said or queued with a reading; without one, it stays due for the next window that has one.
+    easeAtMs:
+      role === 'drifting-back'
+        ? view.powerWatts !== null && detected.includes('ease')
+          ? view.line.atMs
+          : state.easeAtMs
+        : null,
     pullWatts,
     shorterPullDue,
     outSinceMs,
+    warningEndsAtMs: view.warningEndsAtMs ?? null,
+    rotationClean,
+    rotationPulled,
+    cleanRotations,
+    fadeDue,
   };
 
-  // No power reading: no cue at all, and nothing waits to be said when it returns.
+  // No power reading: no cue at all, and nothing waits to be said when it
+  // returns. A due fade is not said, and so not made: it waits for a reading.
   if (view.powerWatts === null) return { state: { ...base, pending: [] }, ...silent };
 
   const [first, ...rest] = fresh;
@@ -497,6 +773,19 @@ export function stepCues(state: CueState, view: CueView): CueStep {
       mark: null,
     };
   }
+
+  // #3422: the fade, said once and made in the same window, after any event
+  // and never during a hard effort.
+  if (fadeDue && !hard) {
+    return {
+      state: { ...base, pending: [], level: 'remind', fadeDue: false, fadedAtMs: view.line.atMs },
+      cue: { family: 'event', kind: 'coaching-fades' },
+      mark: null,
+    };
+  }
+
+  // Quiet selects no correction, said or marked.
+  if (state.level === 'quiet') return { state: { ...base, pending: [] }, ...silent };
 
   const limitOpen =
     state.correctionAtMs === null || view.line.atMs - state.correctionAtMs >= CUE_CORRECTION_GAP_MS;
@@ -515,6 +804,8 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     run: { kind: due, times },
     marks: quiet ? { ...state.marks, [due]: state.marks[due] + 1 } : state.marks,
     shorterPullDue: due === 'shorter-pull' ? false : shorterPullDue,
+    // A correction selected, said or marked, inside the rider's rotation spoils it.
+    rotationClean: false,
   };
   return quiet
     ? { state: after, cue: null, mark: due }

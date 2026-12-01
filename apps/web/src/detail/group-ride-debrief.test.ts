@@ -25,11 +25,75 @@ describe('the group ride debrief — #3310', () => {
       withGroupSeconds: 540,
       gapsOpened: 1,
       gapsClosed: 1,
+      kind: 'no-drop',
+      drops: 0,
       targetSpeed: 30 / 3.6,
       targets: [],
       riddenSpeed: 7.5,
+      riddenOver: 'group',
       logCut: false,
+      corrections: { count: 4, quiet: 1 },
     });
+  });
+
+  it('counts a drop ride’s drops, and leaves the time dropped out of the time with the group (#3420)', () => {
+    const fact: GroupRideFact = {
+      ...WAITED,
+      version: 3,
+      kind: 'drop',
+      ridden: 300,
+      log: [
+        { at: 0, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+        { at: 60, phase: 'steady', role: 'off-the-back', groupSpeed: 8.3 },
+        { at: 70, phase: 'steady', role: 'dropped', groupSpeed: 8.3 },
+        { at: 70, phase: 'changing', role: 'dropped', groupSpeed: 8.3 },
+        { at: 130, phase: 'steady', role: 'last-wheel', groupSpeed: 8.3 },
+        { at: 200, phase: 'steady', role: 'gapped', groupSpeed: 8.3 },
+        { at: 210, phase: 'steady', role: 'off-the-back', groupSpeed: 8.3 },
+        { at: 220, phase: 'steady', role: 'dropped', groupSpeed: 8.3 },
+      ],
+    };
+    const debrief = groupRideDebrief(fact, WAITED_RIDE);
+    expect(debrief.kind).toBe('drop');
+    // Twice, the second logged under two phases counted once.
+    expect(debrief.drops).toBe(2);
+    // With the group: 0–60 s and 130–200 s; dropped for 60 s and 80 s, and none of it is.
+    expect(debrief.withGroupSeconds).toBe(130);
+    // Two gaps opened, one closed: by riding back on from dropped.
+    expect(debrief.gapsOpened).toBe(2);
+    expect(debrief.gapsClosed).toBe(1);
+  });
+
+  it('treats a fact with no kind, kept before #3420, as a no-drop ride with no drops', () => {
+    expect(WAITED).not.toHaveProperty('kind');
+    const debrief = groupRideDebrief(WAITED, WAITED_RIDE);
+    expect(debrief.kind).toBe('no-drop');
+    expect(debrief.drops).toBe(0);
+  });
+
+  it('counts every correction, quiet marks included, and none as none — #3383', () => {
+    const said: GroupRideFact = {
+      ...WAITED,
+      corrections: [{ at: 70, kind: 'close-gap', quiet: false }],
+    };
+    expect(groupRideDebrief(said, WAITED_RIDE).corrections).toStrictEqual({ count: 1, quiet: 0 });
+    const quiet: GroupRideFact = {
+      ...WAITED,
+      corrections: [
+        { at: 110, kind: 'close-gap', quiet: true },
+        { at: 130, kind: 'close-gap', quiet: true },
+      ],
+    };
+    expect(groupRideDebrief(quiet, WAITED_RIDE).corrections).toStrictEqual({ count: 2, quiet: 2 });
+    expect(groupRideDebrief({ ...WAITED, corrections: [] }, WAITED_RIDE).corrections).toStrictEqual(
+      { count: 0, quiet: 0 },
+    );
+  });
+
+  it('counts no corrections for a fact kept before they were, rather than a nought — #3383', () => {
+    const { corrections, ...before } = WAITED;
+    void corrections;
+    expect(groupRideDebrief(before, WAITED_RIDE).corrections).toBeUndefined();
   });
 
   it('counts one pull for a turn on the front logged twice, as the phase changed under it', () => {
@@ -82,16 +146,55 @@ describe('the group ride debrief — #3310', () => {
   it('has no average pull with no pull, and no average ridden with no distance', () => {
     const fact: GroupRideFact = {
       ...WAITED,
+      riddenDistance: 0,
       log: [{ at: 0, phase: 'steady', role: 'in-line', groupSpeed: 8 }],
     };
-    const debrief = groupRideDebrief(fact, {
-      ...WAITED_RIDE,
-      distance: metres(0),
-    });
+    const debrief = groupRideDebrief(fact, WAITED_RIDE);
     expect(debrief.pulls).toBe(0);
     expect(debrief.averagePullSeconds).toBeUndefined();
     expect(debrief.riddenSpeed).toBeUndefined();
     expect(debrief.draftSeconds).toBe(600);
+    // Nor with no time on the group's clock.
+    const still = { ...fact, ridden: 0 };
+    expect(groupRideDebrief(still, WAITED_RIDE).riddenSpeed).toBeUndefined();
+    // A fact kept before #3449, on a ride with no distance.
+    const { riddenDistance, ...before } = fact;
+    void riddenDistance;
+    const none = groupRideDebrief(before, { ...WAITED_RIDE, distance: metres(0) });
+    expect(none.riddenSpeed).toBeUndefined();
+  });
+
+  it('averages the group’s own metres over its own clock, not the solo riding after its finish — #3449', () => {
+    // The group's 4,500 m in 600 s ended at the finish; the rider kept
+    // riding, alone, 6,000 m more in 600 s more, so the recording's whole
+    // average is 10,500 m in 1,200 s: 31.5 km/h, not the group's 27.
+    const onAlone = {
+      distance: metres(10_500),
+      movingTime: seconds(1_200),
+      elapsedTime: seconds(1_200),
+    };
+    const debrief = groupRideDebrief(WAITED, onAlone);
+    expect(debrief.riddenSpeed).toBe(7.5);
+    expect(debrief.riddenOver).toBe('group');
+    // The group's clock, not the moving time: a group that waited counts its wait.
+    const waitedLonger = groupRideDebrief({ ...WAITED, ridden: 750 }, onAlone);
+    expect(waitedLonger.riddenSpeed).toBe(6);
+  });
+
+  it('reads a fact kept before #3449 from the whole ride, and says so', () => {
+    const { riddenDistance, ...before } = WAITED;
+    void riddenDistance;
+    const onAlone = { ...WAITED_RIDE, distance: metres(10_500), movingTime: seconds(1_200) };
+    const debrief = groupRideDebrief(before, onAlone);
+    expect(debrief.riddenSpeed).toBe(8.75);
+    expect(debrief.riddenOver).toBe('ride');
+    // And a fact from before #3310, with no clock of its own either.
+    const { ridden, ...older } = before;
+    void ridden;
+    expect(groupRideDebrief(older, onAlone)).toMatchObject({
+      riddenSpeed: 8.75,
+      riddenOver: 'ride',
+    });
   });
 });
 

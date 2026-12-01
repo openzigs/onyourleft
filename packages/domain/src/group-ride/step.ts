@@ -104,6 +104,34 @@
  * {@link GroupRoad.noDrop} `false` leaves the rule out: the line never holds,
  * nobody sweeps and every tick is booked, as before #3301.
  *
+ * ## A drop ride (#3420)
+ *
+ * {@link GroupRoad.kind} `drop`: the line rides as with the rule left out,
+ * holding its plan and booking every tick, so the group makes its stated
+ * average; and `no-drop.ts` still measures where the rider stands, with its
+ * one warning and the `dropped` standing (its §6). A dropped rider is out of
+ * the order, so no bot rides on their wheel, and their role is `dropped`.
+ * {@link GroupRideTick.warningEndsAtMs} is the warning's countdown, for the
+ * cue selector and the HUD.
+ *
+ * ## A soft drop (#3421)
+ *
+ * {@link GroupRoad.kind} `soft-drop`: the drop rules for the windows the
+ * front is on a climb, from its start to its crest (`lineClimbAheadM` is 0),
+ * and the no-drop rules for every other, so on the flat it is a no-drop ride
+ * tick for tick. Its ticks are booked as a no-drop ride's.
+ *
+ * A climb's crest is where the pacer's terrain reads `over-the-top`. An
+ * easing inside a climb, where the road levels for a stretch and climbs
+ * again, reads `before-climb`, and `lineClimbAheadM` is not 0 there; so a
+ * rider already warned or dropped on the climb **keeps the drop rules through
+ * it** to the crest, if the window before rode them: the road before the next
+ * climb reads the same, and a wait for a rider dropped on an earlier climb goes
+ * on over it. Without that the no-drop rules took the easing: the line
+ * stopped and waited for the dropped rider half way up, and the gap closed
+ * while they were still dropped (the tablet, combo-1128c; the harness's
+ * `soft-drop.climb.test.ts`).
+ *
  * ## Room-portable, seeded, and nothing reaches a trainer
  *
  * Only `+ − × ÷`, comparisons, `Math.min` and `Math.max` (ADR 0067 D-5.2); no
@@ -119,7 +147,9 @@ import {
 } from '../lap-race/tactics';
 import { fullBotEnergy, spendableWatts, stepWbal, type BotEnergy } from '../lap-race/wbal';
 import { gradeAt, type RouteProfile } from '../route/profile';
+import { pacerTerrainAt } from '../pacer/terrain-rule';
 import { lineClimbAheadM } from './climb-ahead';
+import { GROUP_RIDE_DEFAULT_KIND, type GroupRideKind } from './drop';
 import { GroupRideError } from './errors';
 import {
   noDropRole,
@@ -129,9 +159,11 @@ import {
   type NoDropState,
 } from './no-drop';
 import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan } from './plan';
-import type { RiderRole } from './roles';
 import {
+  ROTATION_CATCH_UP_SHARE,
   ROTATION_EASE_SHARE,
+  ROTATION_RIDER_GRACE_MS,
+  riderSurging,
   startRotation,
   stepRotation,
   type LineMember,
@@ -176,6 +208,8 @@ export interface GroupRoad {
   readonly physics: GroupPhysics;
   /** Whether the no-drop rule (#3301) is on; on unless `false`. */
   readonly noDrop?: boolean;
+  /** The kind of ride (#3420, `drop.ts`); absent, `no-drop`. A `drop` ride holds its plan. */
+  readonly kind?: GroupRideKind;
 }
 
 /** A group at its start. */
@@ -188,6 +222,8 @@ export interface GroupRideSetup {
   readonly atMs: number;
   /** Where the rider is and how fast: the bots form up around them, at their speed. */
   readonly rider: MemberView;
+  /** The rider's pull's target, ms (#3425): `RotationSetup.riderPullMs`. Absent, the rotation's own. */
+  readonly riderPullMs?: number;
 }
 
 /** One bot of the group, between ticks. */
@@ -219,6 +255,12 @@ export interface GroupRideState {
    * after a tick that was ridden.
    */
   readonly heldFromM: number | null;
+  /**
+   * Whether the last tick rode the drop rules (a drop ride, or a soft drop on
+   * a climb), so a soft drop's easing inside a climb is told from the road
+   * before the next one (#3421).
+   */
+  readonly onDropRules: boolean;
   /** Every bot, by id. Never the rider. */
   readonly bots: Readonly<Record<string, GroupBot>>;
   /**
@@ -275,6 +317,11 @@ export interface GroupRideTick {
    * under the front, or less where the line holds for the rider (#3301).
    */
   readonly groupSpeedMps: number;
+  /**
+   * When a drop ride's warning ends, ms of ride time, while the rider is
+   * beyond the reach and not yet dropped (#3420); `null` otherwise.
+   */
+  readonly warningEndsAtMs: number | null;
 }
 
 /** The rider's id in `line`, refused unless there is exactly one. */
@@ -295,7 +342,12 @@ function riderIdOf(line: readonly LineMember[]): string {
  *   rider, and as `startRotation`.
  */
 export function startGroupRide(setup: GroupRideSetup): GroupRideState {
-  const rotation = startRotation({ line: setup.line, seed: setup.seed, atMs: setup.atMs });
+  const rotation = startRotation({
+    line: setup.line,
+    seed: setup.seed,
+    atMs: setup.atMs,
+    ...(setup.riderPullMs === undefined ? {} : { riderPullMs: setup.riderPullMs }),
+  });
   const riderId = riderIdOf(setup.line);
   const riderSeat = setup.line.findIndex((member) => member.id === riderId);
   const bots: Record<string, GroupBot> = {};
@@ -315,6 +367,7 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
     ledger: GROUP_LEDGER_START,
     noDrop: startNoDrop(setup.atMs),
     heldFromM: null,
+    onDropRules: false,
     bots,
     riderWas: null,
   };
@@ -417,7 +470,21 @@ export function stepGroupRide(
   const planSpeedMps: number = plan.speedNowAt(frontM);
 
   // No-drop decides first, on the same windows: the rider's seat, the sweep,
-  // and whether the line holds for the rider and how fast.
+  // and whether the line holds for the rider and how fast. On a drop ride it
+  // decides the rider's standing only: the warning, and dropped (#3420).
+  const kind = road.kind ?? GROUP_RIDE_DEFAULT_KIND;
+  // A soft drop rides the drop rules from a climb's start to its crest (#3421).
+  const climbAheadM = lineClimbAheadM(course, frontM);
+  // A rider warned or dropped on it keeps them through an easing to its crest,
+  // but only while the last window rode them: a wait or regroup for a rider
+  // dropped on an earlier climb runs on over the road before the next one.
+  const droppedOnTheClimb =
+    state.onDropRules &&
+    (state.noDrop.standing === 'dropped' || state.noDrop.warningEndsAtMs !== null) &&
+    pacerTerrainAt(course, frontM) === 'before-climb';
+  const drop =
+    kind === 'drop' || (kind === 'soft-drop' && (climbAheadM === 0 || droppedOnTheClimb));
+  const rules = road.noDrop !== false && kind !== 'drop';
   let noDrop = state.noDrop;
   let lineBefore = state.rotation;
   if (road.noDrop !== false) {
@@ -426,8 +493,13 @@ export function stepGroupRide(
       rotation: state.rotation,
       members,
       groupSpeedMps: planSpeedMps,
+      // A rider who is nowhere finite is the rule's to refuse, as `view-out-of-range`.
+      riderPlanSpeedMps: Number.isFinite(input.rider.distanceM)
+        ? plan.speedNowAt(input.rider.distanceM)
+        : planSpeedMps,
       course,
       riderStopped: input.riderStopped ?? false,
+      ...(drop ? { drop } : {}),
     });
     noDrop = decided.state;
     lineBefore = decided.rotation;
@@ -454,21 +526,21 @@ export function stepGroupRide(
   const frontId = state.rotation.order[0] as string;
   const underSpeed = at(frontId).speedMps < GROUP_LEDGER_RESUME_SHARE * planSpeedMps;
   const unbooked =
-    road.noDrop !== false &&
-    (easing || (underSpeed && (state.heldFromM !== null || frontId === riderId)));
+    rules && (easing || (underSpeed && (state.heldFromM !== null || frontId === riderId)));
 
   const view: RotationView = {
     atMs: state.atMs,
     groupSpeedMps,
     members,
     energy,
-    climbAheadM: lineClimbAheadM(course, frontM),
+    climbAheadM,
     bendRadiusM: input.bendRadiusM ?? null,
     riderSignal: input.riderSignal ?? false,
     riderSittingIn: input.riderSittingIn ?? false,
   };
   const decision = stepRotation(lineBefore, view);
-  const riderRole = decision.roles[riderId] as RiderRole;
+  // A dropped rider is out of the order, so the rotation gives them no role.
+  const riderRole = decision.roles[riderId];
   const standingRole = noDropRole(noDrop.standing, riderRole);
   const rotation: RotationStep =
     standingRole === riderRole
@@ -552,14 +624,51 @@ export function stepGroupRide(
         // A held or paced line rides the eased speed, and sits up when it is over it.
         wanted = Math.min(planned, held(asked));
       } else {
-        const sheltered = ids.some((other) => {
-          const ahead = at(other).distanceM - own.distanceM;
-          return ahead > 0 && ahead <= NO_DROP_REACH_METRES;
+        // #3500: the rider who pulled off is still aside and ahead of the
+        // last wheel {@link ROTATION_RIDER_GRACE_MS} into the change. The line
+        // comes past them at the catch-up margin, its front leading it,
+        // rather than being held in the shelter of a rider it is meant to
+        // pass. A rider above that margin cannot be passed: the rotation
+        // seats them last after ROTATION_RIDER_CHANGE_MOST_MS. One who eases
+        // as asked is behind a line of six in about 3 s, long before, and the
+        // line holds its speed.
+        const { pull } = rotation.state;
+        const last = order[order.length - 1] as string;
+        const comingPast =
+          rotation.state.aside === riderId &&
+          pull !== null &&
+          state.atMs - pull.fromMs >= ROTATION_RIDER_GRACE_MS &&
+          at(riderId).distanceM > at(last).distanceM;
+        const ahead = ids.filter((other) => {
+          const by = at(other).distanceM - own.distanceM;
+          return by > 0 && by <= NO_DROP_REACH_METRES;
         });
-        wanted = sheltered ? Math.min(planned, Math.max(0, held(asked))) : planned;
+        // #3499: the one ahead of it is the rider on the seat behind it, whom
+        // it has come through: it comes past at the catch-up margin, and is
+        // not held back in the shelter of the one it is passing. Never for a
+        // rider off the front, whom the line does not chase (Q11). The rider
+        // is seated here, not aside, so this and #3500's case never meet.
+        const through =
+          noDrop.standing !== 'off-the-front' &&
+          ahead.length > 0 &&
+          ahead.every((other) => other === riderId && order.indexOf(other) === 1);
+        wanted = comingPast
+          ? Math.max(0, held(asked * (1 + ROTATION_CATCH_UP_SHARE)))
+          : ahead.length === 0
+            ? planned
+            : Math.min(
+                planned,
+                Math.max(0, held(through ? asked * (1 + ROTATION_CATCH_UP_SHARE) : asked)),
+              );
       }
     } else if (seat > 0) {
       wanted = onWheel(order[seat - 1] as string);
+      // #3499: on the wheel of a rider surging on their pull, it holds the
+      // group's speed, no faster. The rider gaps off the front; the line
+      // holds the plan and does not chase (Q11).
+      if (seat === 1 && order[0] === riderId && riderSurging(rotation.state, state.atMs)) {
+        wanted = Math.min(wanted, held(asked));
+      }
     } else {
       // Aside: toward the last wheel from the moment it pulls off, so it
       // arrives behind it at the line's speed. Drifting back, it eases no
@@ -603,6 +712,7 @@ export function stepGroupRide(
       ledger: stepGroupLedger(ledger, elapsed, unbooked),
       noDrop,
       heldFromM: unbooked ? frontM : null,
+      onDropRules: drop,
       bots,
       riderWas: { speedMps: input.rider.speedMps, elapsedSeconds: elapsed },
     },
@@ -610,5 +720,6 @@ export function stepGroupRide(
     line: view,
     draft,
     groupSpeedMps,
+    warningEndsAtMs: noDrop.warningEndsAtMs,
   };
 }

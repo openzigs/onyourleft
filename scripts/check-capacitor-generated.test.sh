@@ -26,6 +26,16 @@
 # There is no test-only flag for it, so nothing here can be true of the fixture
 # and false of the repository.
 #
+# Since #1757 the checker has an iOS leg as well, `cap update ios` against
+# ios/App/CapApp-SPM/Package.swift. Every fixture commits an agreeing
+# Package.swift and every fake generator answers `update ios` by writing it, so
+# the Android cases above the "iOS leg" heading are unchanged: each still
+# exercises its Android drift with an iOS leg that agrees. The iOS cases read
+# their Package.swift files from check-capacitor-generated.fixtures/ios/, where
+# `Package.swift` is what the generator writes and each `*.Package.swift` is one
+# committed drift: the Capacitor version, a missing plugin, and pnpm's store
+# path carrying a stale peer version (the §4k trap, in Swift).
+#
 # Unlike the four bare-clone checkers this one needs Node and pnpm, so it is NOT
 # part of `pnpm run check:repo`.
 #
@@ -50,6 +60,8 @@ trap cleanup EXIT
 
 SETTINGS='apps/mobile/android/capacitor.settings.gradle'
 BUILD='apps/mobile/android/app/capacitor.build.gradle'
+PACKAGE='apps/mobile/ios/App/CapApp-SPM/Package.swift'
+IOS_FIXTURES="${SCRIPT_DIR}/check-capacitor-generated.fixtures/ios"
 
 # The committed file as it is on `main` today, trimmed to the two includes.
 settings_at() {
@@ -81,15 +93,33 @@ new_fixture() {
   mkdir -p "${tmp}/apps/mobile/android/app" "${tmp}/apps/mobile/node_modules/.bin"
   settings_at "${1:-8.5.2_@capacitor+core@8.5.2}" "${2:-8.5.2}" > "${tmp}/${SETTINGS}"
   build_with capacitor-community-bluetooth-le > "${tmp}/${BUILD}"
+  mkdir -p "$(dirname "${tmp}/${PACKAGE}")" "${tmp}/apps/mobile/ios/App/App"
+  cp "${IOS_FIXTURES}/${3:-Package.swift}" "${tmp}/${PACKAGE}"
 }
 
-# fake_cap -- the generator's body on stdin. It runs with cwd = apps/mobile.
+# fake_cap -- the generator's body on stdin, for `cap update android`. It runs
+# with cwd = apps/mobile. `cap update ios` runs `cap.ios` when a case has
+# written one with fake_cap_ios, and otherwise writes the agreeing
+# Package.swift, which is what keeps every Android case's iOS leg green.
 fake_cap() {
   {
     printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+    printf 'if [ "${2:-}" = ios ]; then\n'
+    printf '  if [ -x "$0.ios" ]; then exec "$0.ios"; fi\n'
+    printf "  cp '%s/Package.swift' ios/App/CapApp-SPM/Package.swift\n" "${IOS_FIXTURES}"
+    printf '  exit 0\nfi\n'
     cat
   } > "${tmp}/apps/mobile/node_modules/.bin/cap"
   chmod +x "${tmp}/apps/mobile/node_modules/.bin/cap"
+}
+
+# fake_cap_ios -- the body `cap update ios` runs instead, on stdin.
+fake_cap_ios() {
+  {
+    printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+    cat
+  } > "${tmp}/apps/mobile/node_modules/.bin/cap.ios"
+  chmod +x "${tmp}/apps/mobile/node_modules/.bin/cap.ios"
 }
 
 # generator_writing -- the common case: a generator that writes the two files at
@@ -409,6 +439,142 @@ assert_silent_about 'and regenerates nothing on top of it' 'CAP004'
 # fixture being broken some other way.
 run_check
 assert_green 'the same tree passes once the install is taken as given'
+
+# ============================ The iOS leg (#1757) ============================
+
+# --- The agreeing case names the iOS file too --------------------------------
+new_fixture
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+run_check
+assert_green 'an agreeing Package.swift passes'
+assert_says 'and is named among the files compared' "${PACKAGE}"
+
+# --- Fixture 1: the Capacitor version drifts from @capacitor/ios -------------
+# The generator pins capacitor-swift-pm `exact:` the installed @capacitor/ios,
+# so a bump of @capacitor/ios without a regenerate leaves the old pin behind.
+new_fixture '' '' capacitor-version-drift.Package.swift
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+run_check
+assert_red 'a Package.swift pinning another Capacitor version fails'
+assert_says 'and names the rule and the file' "CAP004 ${PACKAGE}"
+assert_says 'and names the generator that disagrees' '`cap update ios`'
+assert_says 'and quotes the stale pin' 'exact: "8.5.2"'
+assert_says 'and quotes the installed one' 'exact: "8.5.3"'
+assert_says 'and says which line' 'line 14:'
+assert_says 'and says how to repair it' 'exec cap sync ios'
+assert_silent_about 'and does not accuse the Android files, which agree' 'CAP004 apps/mobile/android'
+assert_file_is 'a red iOS run restores the committed bytes' "${PACKAGE}" \
+  < "${IOS_FIXTURES}/capacitor-version-drift.Package.swift"
+
+# --- Fixture 2: a plugin in package.json is missing from Package.swift -------
+# The generator writes one `.package` and one `.product` per installed plugin;
+# the committed file was generated before the splash-screen plugin arrived.
+new_fixture '' '' plugin-missing.Package.swift
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+run_check
+assert_red 'a Package.swift missing an installed plugin fails'
+assert_says 'and names the rule and the file' "CAP004 ${PACKAGE}"
+assert_says 'and quotes the plugin it lacks' '.package(name: "CapacitorSplashScreen"'
+
+# --- Fixture 3: pnpm's store path carries a stale peer version ---------------
+# ⚠️ The §4k trap in Swift. Every plugin is a `path:` into node_modules/.pnpm,
+# whose directory name carries the PEER @capacitor/core version: a core bump
+# moves the directory and leaves the committed path pointing at nothing.
+new_fixture '' '' store-path-drift.Package.swift
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+run_check
+assert_red 'a Package.swift naming a stale pnpm store path fails'
+assert_says 'and names the rule and the file' "CAP004 ${PACKAGE}"
+assert_says 'and quotes the path that is no longer there' '@capacitor-community+bluetooth-le@8.3.0_@capacitor+core@8.5.2'
+assert_says 'and quotes the path that is' '@capacitor-community+bluetooth-le@8.3.0_@capacitor+core@8.5.3'
+assert_says 'and reports it at line 15' 'line 15:'
+assert_silent_about 'and does not report the plugin line that agrees' 'line 16:'
+
+# --- Both legs drift, and one run reports both -------------------------------
+new_fixture '8.5.1_@capacitor+core@8.5.1' '8.5.1' store-path-drift.Package.swift
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+run_check
+assert_red 'Android and iOS drifting together fails'
+assert_says 'and the Android file is reported' 'CAP004 apps/mobile/android/capacitor.settings.gradle'
+assert_says 'and so is the iOS one, in the same run' "CAP004 ${PACKAGE}"
+
+# --- CAP003: `cap update ios` exits 0 and writes nothing ---------------------
+new_fixture
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+fake_cap_ios <<'SH'
+exit 0
+SH
+run_check
+assert_red 'an iOS generator that writes nothing is reported, not read as agreement'
+assert_says 'and names the rule and the file' "CAP003 ${PACKAGE}"
+assert_says 'and names the generator' '`cap update ios` exited 0 without writing this file'
+assert_silent_about 'and does not accuse Android' 'CAP003 apps/mobile/android'
+assert_file_is 'and the marker is removed again' "${PACKAGE}" < "${IOS_FIXTURES}/Package.swift"
+
+# --- CAP003: `cap update ios` fails ------------------------------------------
+new_fixture
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+fake_cap_ios <<'SH'
+echo 'Could not find the web assets directory' >&2
+exit 1
+SH
+run_check
+assert_red 'an iOS generator that exits non-zero fails the check'
+assert_says 'and names the platform that failed' '`cap update ios` failed'
+assert_says 'and quotes what it said' 'Could not find the web assets directory'
+
+# --- CAP002: Package.swift is not committed ----------------------------------
+# ⚠️ Not a skipped leg: a tree without the iOS file is red, so deleting ios/
+# does not switch the iOS half of this gate off.
+new_fixture
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+rm "${tmp}/${PACKAGE}"
+run_check
+assert_red 'a missing Package.swift fails'
+assert_says 'and names it' "CAP002 ${PACKAGE}"
+assert_says 'and the iOS repair' 'cap sync ios'
+
+# --- The scaffold `cap update ios` needs is made, and unmade -----------------
+# ⚠️ Measured with @capacitor/cli 8.5.2: without App/App/public, `update ios`
+# falls back to a full `copy` that needs the web build (exit 1); without
+# App/App/capacitor.config.json it prints `[fatal] … ENOENT` and EXITS 0. Both
+# are gitignored and absent from a clean clone. This generator fails unless
+# both are there, the file holding a JSON object, as the real one reads it.
+new_fixture
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+fake_cap_ios <<SH
+test -d ios/App/App/public
+grep -qx '{}' ios/App/App/capacitor.config.json
+echo '{ "packageClassList": [] }' > ios/App/App/capacitor.config.json
+cp '${IOS_FIXTURES}/Package.swift' ios/App/CapApp-SPM/Package.swift
+SH
+run_check
+assert_green 'an iOS generator needing the gitignored scaffold works on a fresh checkout'
+if [ -e "${tmp}/apps/mobile/ios/App/App/public" ] || [ -e "${tmp}/apps/mobile/ios/App/App/capacitor.config.json" ]; then
+  fail=$((fail + 1))
+  printf 'FAIL: the iOS scaffold the check created was not removed again\n\n'
+else
+  pass=$((pass + 1))
+fi
+
+# --- ...and a scaffold that was already there is left alone ------------------
+new_fixture
+generator_writing '8.5.2_@capacitor+core@8.5.2' '8.5.2'
+mkdir -p "${tmp}/apps/mobile/ios/App/App/public"
+echo 'kept' > "${tmp}/apps/mobile/ios/App/App/public/index.html"
+echo '{ "appId": "kept" }' > "${tmp}/apps/mobile/ios/App/App/capacitor.config.json"
+fake_cap_ios <<SH
+cp '${IOS_FIXTURES}/Package.swift' ios/App/CapApp-SPM/Package.swift
+SH
+run_check
+assert_green 'a checkout that already has the iOS scaffold passes too'
+if [ "$(cat "${tmp}/apps/mobile/ios/App/App/public/index.html" 2>/dev/null)" = 'kept' ] &&
+  [ "$(cat "${tmp}/apps/mobile/ios/App/App/capacitor.config.json" 2>/dev/null)" = '{ "appId": "kept" }' ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  printf 'FAIL: an iOS scaffold the check did not create was removed or rewritten\n\n'
+fi
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

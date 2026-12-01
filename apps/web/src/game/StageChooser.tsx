@@ -62,10 +62,16 @@ import { useId, useState, type JSX } from 'react';
 import {
   BOT_TIER_WATTS_PER_KILOGRAM,
   BOT_TIERS,
+  GROUP_RIDE_KINDS,
+  isGroupRideKind,
+  CUE_FADE_CLEAN_ROTATIONS,
+  CUE_LEVELS,
   MAXIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   type BotPacerPlan,
   type BotTier,
+  type GroupRideKind,
+  type CueLevel,
   type Metres,
   type RouteProfile,
   type Wind,
@@ -92,8 +98,10 @@ import { corridorStateText, type CorridorState } from './world-data/corridor';
 import { BOT_TIER_TEXT } from './hud/lap-race-hud';
 import { LAP_RACE_MOST_BOTS, LAP_RACE_MOST_LAPS, type LapRaceChoice } from './lap-race/choice';
 import {
+  GROUP_RIDE_AVERAGE_TEXT,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
+  GROUP_WALKTHROUGH_OFFER_TEXT,
   type GroupRideAsked,
   type GroupRideChoice,
 } from './group-ride/choice';
@@ -174,6 +182,16 @@ const GROUP_UNAVAILABLE_ID = 'oyl-game-group-unavailable';
 /** The group ride's speed box and size select (#3303), labelled by a `<label for>` as the boxes below are. */
 const GROUP_SPEED_ID = 'oyl-game-group-speed';
 const GROUP_SIZE_ID = 'oyl-game-group-size';
+/** The group ride's kind select (#3420). */
+const GROUP_KIND_ID = 'oyl-game-group-kind';
+/** The coaching level select (#3422), labelled the same way. */
+const GROUP_COACHING_ID = 'oyl-game-group-coaching';
+/** What *Fade the coaching* is described by (#3422). */
+const GROUP_FADE_HINT_ID = 'oyl-game-group-fade-hint';
+const GROUP_SUGGEST_ID = 'oyl-game-group-suggest';
+
+/** What the average is, over the route or each lap (#3447): what the speed box is described by. */
+const GROUP_AVERAGE_ID = 'oyl-game-group-average';
 
 /**
  * The three number boxes' ids — #994. Each box is labelled by a `<label for>`
@@ -272,9 +290,31 @@ export interface GroupRideOffer {
   readonly onSpeed: (value: string) => void;
   /** The label the speed box is in, from `units/format.ts`. */
   readonly speedUnit: string;
+  /**
+   * A speed to suggest, in {@link speedUnit}, from the rider's own recent
+   * solo rides on this device — #3423 (`group-ride/choice.ts`
+   * §`groupRideSuggested`). Shown beside the speed box with a press that puts
+   * it there through {@link onSpeed}; it never changes the box by itself.
+   * `undefined` suggests nothing.
+   */
+  readonly suggested?: string | undefined;
   /** How many bots ride in the line. */
   readonly bots: number;
   readonly onBots: (value: number) => void;
+  /** The kind of ride (#3420): no-drop unless the rider chose a drop ride. */
+  readonly kind: GroupRideKind;
+  readonly onKind: (value: GroupRideKind) => void;
+  /** The coaching level chosen (#3422). */
+  readonly coaching: CueLevel;
+  readonly onCoaching: (value: CueLevel) => void;
+  /** Whether *Fade the coaching* is on (#3422): offered for `learn` only, the one level that fades. */
+  readonly fade: boolean;
+  readonly onFade: (value: boolean) => void;
+  /**
+   * Whether the route chosen is a loop, whose average is each lap's rather
+   * than the whole route's (#3447, `GROUP_RIDE_AVERAGE_TEXT`).
+   */
+  readonly loop: boolean;
   /** The group asked for on the chosen route, or why it cannot be made there. */
   readonly asked: GroupRideAsked;
   /**
@@ -284,6 +324,27 @@ export interface GroupRideOffer {
    * described by it.
    */
   readonly unavailable: string | undefined;
+  /**
+   * The first-ride walkthrough on the chosen route (#3425), or `undefined`
+   * where the group can ride none there. @see GroupWalkthroughOffer
+   */
+  readonly walkthrough?: GroupWalkthroughOffer | undefined;
+}
+
+/**
+ * The first-ride walkthrough, as the group ride's setup offers it — #3425:
+ * one slow rotation, each step explained before it happens. Offered with
+ * *Skip* until it is skipped or ridden to its end on this device, and from
+ * the setup's own entry at any time. Never forced: *Ride* rides the group
+ * chosen, as it always has.
+ */
+export interface GroupWalkthroughOffer {
+  /** The walkthrough's group: three bots at its slow speed (`group-ride/choice.ts` §`groupWalkthroughChoice`). */
+  readonly choice: GroupRideChoice;
+  /** Whether it was skipped or ridden to its end on this device: then it is not offered unprompted. */
+  readonly seen: boolean;
+  /** The rider pressed *Skip*. */
+  readonly onSkip: () => void;
 }
 
 /**
@@ -530,6 +591,11 @@ interface RoutePickerProps {
    * instance can be sealed to. Absent, never drawn.
    */
   readonly aiPacer?: AiPacerControl | undefined;
+  /**
+   * Whether the rider takes a draft on this ride — #2967. Absent, never
+   * drawn. @see DraftControl
+   */
+  readonly draft?: DraftOffer | undefined;
   readonly withWind: boolean;
   readonly onWind: (value: boolean) => void;
   readonly windSpeed: string;
@@ -797,6 +863,30 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // #1818: offered with the realistic world only (DL6), so asked for only
   // then, or on a built-in level, which rides in it for that ride (#2362).
   const deliveryOffer = props.worldChosen || onLevel ? props.delivery : undefined;
+  /**
+   * A ride on a route that is not a built-in circuit, with `group`: *Ride*'s
+   * own press, and the first-ride walkthrough's (#3425), which is the same
+   * ride with the walkthrough's group.
+   */
+  const startOwn = (group: GroupRideChoice | undefined): void => {
+    // #331: another rider's ghost REPLACES the rider's own — one
+    // ghost at a time (ADR 0021 D-4.1) — so the two are never both
+    // sent as true.
+    const riderGhost = props.riderGhostOffered === true && props.withRiderGhost === true;
+    void props.onStart(
+      chosen,
+      !riderGhost && props.withGhost && chosen.attempts > 0,
+      props.choice.plan,
+      props.air.wind,
+      props.position,
+      riderGhost,
+      deliveryOffer?.chosen === true,
+      // #1907: the race switched on. The press decides on the
+      // route: one that is not a loop rides no race (`GameView`).
+      props.lapRace?.chosen === true ? props.lapRace.choice : undefined,
+      group,
+    );
+  };
   // #2294: every card says what its route holds for a round, once one is chosen.
   const courses =
     deliveryOffer?.chosen === true && deliveryOffer.courses !== undefined
@@ -950,24 +1040,8 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
                 );
                 return;
               }
-              // #331: another rider's ghost REPLACES the rider's own — one
-              // ghost at a time (ADR 0021 D-4.1) — so the two are never both
-              // sent as true.
-              const riderGhost = props.riderGhostOffered === true && props.withRiderGhost === true;
-              void props.onStart(
-                chosen,
-                !riderGhost && props.withGhost && chosen.attempts > 0,
-                props.choice.plan,
-                props.air.wind,
-                props.position,
-                riderGhost,
-                deliveryOffer?.chosen === true,
-                // #1907: the race switched on. The press decides on the
-                // route: one that is not a loop rides no race (`GameView`).
-                props.lapRace?.chosen === true ? props.lapRace.choice : undefined,
-                // #3303: the group asked for, as the setup made it.
-                groupRide?.asked.ride,
-              );
+              // #3303: the group asked for, as the setup made it.
+              startOwn(groupRide?.asked.ride);
             }}
           >
             {/*
@@ -1068,7 +1142,18 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
             aiPacer={props.aiPacer}
           />
         )}
-        {groupRide === undefined ? null : <GroupRideControl offer={groupRide} />}
+        {props.draft === undefined || onOpenWorld ? null : <DraftControl offer={props.draft} />}
+        {groupRide === undefined ? null : (
+          <GroupRideControl
+            offer={groupRide}
+            starting={refused || props.asking}
+            describedBy={describedBy}
+            onWalkthrough={(choice) => {
+              // #3425: the walkthrough is a ride of the group, started as *Ride* starts one.
+              if (!refused) startOwn(choice);
+            }}
+          />
+        )}
         <PositionControl position={props.position} onPosition={props.onPosition} />
         <WindControls
           withWind={props.withWind}
@@ -1774,7 +1859,7 @@ function unreadReason(state: Exclude<CorridorState, { kind: 'ready' }>): string 
         case 'map-tiles-off':
           return 'map tiles are off in Settings';
         case 'stylised-world':
-          return 'the stylised world is chosen';
+          return 'the standard world is chosen in Settings';
         case 'no-archive':
           return 'this build has no map archive';
         case 'wrong-schema':
@@ -2128,12 +2213,39 @@ function LapRaceControl(props: {
   );
 }
 
+/** The id of the walkthrough's offer, which names its group of buttons (#3425). */
+const GROUP_WALKTHROUGH_ID = 'oyl-game-group-walkthrough';
+
 /** The group ride's words on the chooser — #3303; drafts for the owner's approval (ADR 0101 Q16). */
 const GROUP_RIDE_CHOICE_TEXT = {
   label: 'Ride with a group',
-  hint: 'A line of riders takes turns on the front and shelters you. Nobody is left behind: the group waits for you.',
+  /** The switch's description, by the kind of ride chosen (#3420). */
+  hint: {
+    'no-drop':
+      'A line of riders takes turns on the front and shelters you. Nobody is left behind: the group waits for you.',
+    drop: 'A line of riders takes turns on the front and shelters you. The group holds its pace: leave the draft and, after one warning, it rides on without you.',
+    'soft-drop':
+      'A line of riders takes turns on the front and shelters you. The group waits for you on the flat, rides its own pace up a climb, and waits for you over the top.',
+  } satisfies Readonly<Record<GroupRideKind, string>>,
   speed: (unit: string): string => `Group average speed, ${unit}`,
   size: 'Riders in the group, besides you',
+  kind: 'Kind of group ride',
+  kinds: {
+    'no-drop': 'No drop: the group waits for you',
+    drop: 'Drop: the group rides on',
+    'soft-drop': 'Soft drop: the group waits at the top of a climb',
+  } satisfies Readonly<Record<GroupRideKind, string>>,
+  // #3422: the coaching levels and the fade.
+  coaching: 'Coaching',
+  levels: {
+    learn: 'Learn: every cue, with corrections',
+    remind: 'Remind: only the cues that matter most',
+    quiet: 'Quiet: no cue line, the strip shows your role',
+  } satisfies Readonly<Record<CueLevel, string>>,
+  fade: 'Fade the coaching',
+  fadeHint: `After ${String(CUE_FADE_CLEAN_ROTATIONS)} clean turns in the line, Learn becomes Remind.`,
+  suggested: 'A little below your own pace on your recent solo rides.',
+  use: (speed: string, unit: string): string => `Use ${speed} ${unit}`,
 } as const;
 
 /**
@@ -2147,11 +2259,20 @@ const GROUP_RIDE_CHOICE_TEXT = {
  * The refusal is the pacer's shape: `role="alert"`, and the speed box is
  * `aria-invalid` and described by it.
  */
-function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Element {
+function GroupRideControl(props: {
+  readonly offer: GroupRideOffer;
+  /** Whether *Ride* is unavailable now: a box refuses, or the trainer is being asked. */
+  readonly starting: boolean;
+  /** What *Ride* is described by, which the walkthrough's start is described by too. */
+  readonly describedBy: string | undefined;
+  /** Start the first-ride walkthrough (#3425). */
+  readonly onWalkthrough: (choice: GroupRideChoice) => void;
+}): JSX.Element {
   const { offer } = props;
   const offered = offer.unavailable === undefined;
   const on = offered && offer.chosen;
   const problem = offer.asked.problem;
+  const suggested = offer.suggested;
   const sizes = Array.from(
     { length: GROUP_RIDE_MOST_BOTS - GROUP_RIDE_LEAST_BOTS + 1 },
     (_, index) => GROUP_RIDE_LEAST_BOTS + index,
@@ -2173,7 +2294,7 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
       </label>
       {offered ? (
         <p id={`${GROUP_UNAVAILABLE_ID}-hint`} className="tw:m-0">
-          {GROUP_RIDE_CHOICE_TEXT.hint}
+          {GROUP_RIDE_CHOICE_TEXT.hint[offer.kind]}
         </p>
       ) : (
         <p id={GROUP_UNAVAILABLE_ID} className="tw:m-0">
@@ -2183,6 +2304,9 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
       {on ? (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-xs">
           <label htmlFor={GROUP_SPEED_ID}>{GROUP_RIDE_CHOICE_TEXT.speed(offer.speedUnit)}</label>
+          <p id={GROUP_AVERAGE_ID} className="tw:m-0">
+            {offer.loop ? GROUP_RIDE_AVERAGE_TEXT.loop : GROUP_RIDE_AVERAGE_TEXT.route}
+          </p>
           <Stepper name="group average speed" step={1} min={1}>
             <input
               id={GROUP_SPEED_ID}
@@ -2193,12 +2317,32 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
               step={1}
               value={offer.speed}
               aria-invalid={problem === undefined ? undefined : true}
-              aria-describedby={problem === undefined ? undefined : GROUP_PROBLEM_ID}
+              aria-describedby={
+                problem === undefined ? GROUP_AVERAGE_ID : `${GROUP_AVERAGE_ID} ${GROUP_PROBLEM_ID}`
+              }
               onChange={(event) => {
                 offer.onSpeed(event.target.value);
               }}
             />
           </Stepper>
+          {suggested === undefined ? null : (
+            <div className="tw:flex tw:flex-col tw:items-start tw:gap-xs">
+              <p id={GROUP_SUGGEST_ID} className="tw:m-0">
+                {GROUP_RIDE_CHOICE_TEXT.suggested}
+              </p>
+              {/* #3423: a press, and the only way the suggestion reaches the box. */}
+              <button
+                type="button"
+                className="oyl-button oyl-button--secondary"
+                aria-describedby={GROUP_SUGGEST_ID}
+                onClick={() => {
+                  offer.onSpeed(suggested);
+                }}
+              >
+                {GROUP_RIDE_CHOICE_TEXT.use(suggested, offer.speedUnit)}
+              </button>
+            </div>
+          )}
           <label htmlFor={GROUP_SIZE_ID}>{GROUP_RIDE_CHOICE_TEXT.size}</label>
           <select
             id={GROUP_SIZE_ID}
@@ -2214,13 +2358,119 @@ function GroupRideControl(props: { readonly offer: GroupRideOffer }): JSX.Elemen
               </option>
             ))}
           </select>
+          <label htmlFor={GROUP_KIND_ID}>{GROUP_RIDE_CHOICE_TEXT.kind}</label>
+          <select
+            id={GROUP_KIND_ID}
+            className="oyl-input"
+            value={offer.kind}
+            onChange={(event) => {
+              const kind = event.target.value;
+              if (isGroupRideKind(kind)) offer.onKind(kind);
+            }}
+          >
+            {GROUP_RIDE_KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {GROUP_RIDE_CHOICE_TEXT.kinds[kind]}
+              </option>
+            ))}
+          </select>
+          <label htmlFor={GROUP_COACHING_ID}>{GROUP_RIDE_CHOICE_TEXT.coaching}</label>
+          <select
+            id={GROUP_COACHING_ID}
+            className="oyl-input"
+            value={offer.coaching}
+            onChange={(event) => {
+              const chosen = CUE_LEVELS.find((level) => level === event.target.value);
+              if (chosen !== undefined) offer.onCoaching(chosen);
+            }}
+          >
+            {CUE_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {GROUP_RIDE_CHOICE_TEXT.levels[level]}
+              </option>
+            ))}
+          </select>
+          {offer.coaching === 'learn' ? (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={offer.fade}
+                  aria-describedby={GROUP_FADE_HINT_ID}
+                  onChange={(event) => {
+                    offer.onFade(event.target.checked);
+                  }}
+                />
+                {GROUP_RIDE_CHOICE_TEXT.fade}
+              </label>
+              <p id={GROUP_FADE_HINT_ID} className="tw:m-0">
+                {GROUP_RIDE_CHOICE_TEXT.fadeHint}
+              </p>
+            </>
+          ) : null}
         </div>
+      ) : null}
+      {on && offer.walkthrough !== undefined ? (
+        <GroupWalkthroughControl
+          offer={offer.walkthrough}
+          starting={props.starting}
+          describedBy={props.describedBy}
+          onWalkthrough={props.onWalkthrough}
+        />
       ) : null}
       {problem === undefined ? null : (
         <p className="oyl-game__problem tw:m-0" id={GROUP_PROBLEM_ID} role="alert">
           {problem}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * The first-ride walkthrough on the group ride's setup — #3425. Until it is
+ * seen on this device: a sentence and two buttons, *Show me how it works* and
+ * *Skip*, a named group. After: the one button, the setup's own entry, at any
+ * time. Never forced: nothing here is in *Ride*'s way. The start is *Ride*'s,
+ * unavailable when *Ride* is and described by what *Ride* is (#255's rule),
+ * and *Skip* keeps the answer on the device.
+ */
+function GroupWalkthroughControl(props: {
+  readonly offer: GroupWalkthroughOffer;
+  readonly starting: boolean;
+  readonly describedBy: string | undefined;
+  readonly onWalkthrough: (choice: GroupRideChoice) => void;
+}): JSX.Element {
+  const { offer } = props;
+  const show = (
+    <Button
+      variant="secondary"
+      unavailable={props.starting}
+      describedBy={props.describedBy}
+      onClick={() => {
+        if (!props.starting) props.onWalkthrough(offer.choice);
+      }}
+    >
+      {GROUP_WALKTHROUGH_OFFER_TEXT.show}
+    </Button>
+  );
+  if (offer.seen) return <div className="tw:flex tw:flex-wrap tw:gap-xs">{show}</div>;
+  return (
+    <div
+      role="group"
+      aria-labelledby={GROUP_WALKTHROUGH_ID}
+      className="tw:flex tw:flex-col tw:items-start tw:gap-xs"
+    >
+      <p id={GROUP_WALKTHROUGH_ID} className="tw:m-0">
+        {GROUP_WALKTHROUGH_OFFER_TEXT.prompt}
+      </p>
+      <div className="tw:flex tw:flex-wrap tw:gap-xs">
+        {show}
+        <Button variant="tertiary" onClick={offer.onSkip}>
+          {GROUP_WALKTHROUGH_OFFER_TEXT.skip}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -2318,6 +2568,67 @@ function PacerControls(props: {
     </div>
   );
 }
+
+/** What the chooser draws the rider's *Draft* from — #2967. @see DraftControl */
+interface DraftOffer {
+  /** Whether the rider takes a draft: `rider-draft-preference.ts`, as this device last kept it. */
+  readonly on: boolean;
+  readonly onChange: (value: boolean) => void;
+  /**
+   * Whether this device drafts at all: ADR 0066 D-6's switch in Settings
+   * (`solo-draft-preference.ts`). Off, there is no draft to decline, and the
+   * chooser says so in place of the switch.
+   */
+  readonly onDevice: boolean;
+}
+
+/**
+ * Whether the rider takes a draft on this ride — #2967, the owner's request
+ * after the AI pacer ride of 2026-11-20. Beside *Ride against a pacer*, for
+ * the pacer, the rider's own ghost and a lap race's bots alike, and kept on
+ * this device for the next ride.
+ *
+ * Off, the rider is ridden at `k = 1` and the effort shown and felt is their
+ * own; a lap race's bots still draft each other. The line under the switch
+ * says both, and that the trainer is never sent a draft (ADR 0066 D-7). With
+ * the Settings switch off there is no draft at all, so the switch is not
+ * offered and one line says where the draft was turned off.
+ */
+function DraftControl(props: { readonly offer: DraftOffer }): JSX.Element {
+  const { offer } = props;
+  if (!offer.onDevice) {
+    return (
+      <div className="oyl-game__draft tw:mb-sm">
+        <p className="tw:m-0">{DRAFT_TEXT.offOnDevice}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="oyl-game__draft tw:flex tw:flex-col tw:items-start tw:gap-xs tw:mb-sm">
+      <label>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={offer.on}
+          onChange={(event) => {
+            offer.onChange(event.target.checked);
+          }}
+        />
+        {DRAFT_TEXT.switch}
+      </label>
+      {offer.on ? null : <p className="tw:m-0">{DRAFT_TEXT.off}</p>}
+    </div>
+  );
+}
+
+/** The *Draft* choice's words on the chooser — #2967. ⚠️ Draft wording for the owner. */
+const DRAFT_TEXT = {
+  switch: 'Draft behind the pacer, your best and the bots',
+  off:
+    'No draft for you on this ride: your speed is your own effort. Bots in a lap race still ' +
+    'draft each other. Your trainer is never sent a draft.',
+  offOnDevice: 'The draft is off on this device, in Settings, so you ride with none.',
+} as const;
 
 /** What the chooser draws the AI pacer from — #2712. @see AiPacerControls */
 interface AiPacerControl {

@@ -145,6 +145,7 @@ import {
   rideTotalsDrawn,
   soloDraftDrawn,
   windGivesWayToTheDraft,
+  layoutFaults,
 } from './ride-stage';
 import { attachSharedPageOnFailure, releaseSharedPage } from './shared-load';
 
@@ -1577,6 +1578,79 @@ for (const viewport of OVERLAY_VIEWPORTS.filter(soloDraftDrawn)) {
       expect(each.unitMiddle).toBeGreaterThan(each.numberTop);
       expect(each.unitMiddle).toBeLessThan(each.numberBottom);
     }
+  });
+}
+
+/*
+ * #2967: a solo ride whose rider turned *Draft* off in *Your ride*. The HUD's
+ * Draft field reads *Off*, and the line under it, "Your choice", says why. On
+ * a tablet from 50 rem tall the drafted field's own line gives way by clip
+ * (`theme.css` §"the field's line gives way too"), and before the owner's
+ * ruling of 2026-11-29 that rule clipped this one too: in the document, and a
+ * 1×1 px box on the screen. Read on every viewport that draws the field: the
+ * line has a real box, under the *Off*, inside the field and the viewport,
+ * the HUD laid out with it overlaps nothing, and the tier is no taller than
+ * the drafted ride's.
+ */
+for (const viewport of OVERLAY_VIEWPORTS.filter(soloDraftDrawn)) {
+  test(`#2967 the declined Draft field draws "Your choice" under Off — ${viewport.name}`, async ({
+    browser,
+  }) => {
+    const page = await sharedRide(browser, viewport, '?draft=off');
+    const read = await page.evaluate(() => {
+      const field = document.querySelector<HTMLElement>(
+        '.oyl-hud__fields--secondary > .oyl-hud__field--solo-draft',
+      );
+      const value = field?.querySelector('dd');
+      const detail = field?.querySelector('.oyl-hud__detail');
+      const panel = document.querySelector<HTMLElement>('.oyl-hud__fields--secondary');
+      if (field == null || value == null || detail == null || panel == null) return undefined;
+      const box = (element: Element) => {
+        const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
+        return { left, top, right, bottom, width, height };
+      };
+      const range = document.createRange();
+      const first = value.firstChild;
+      if (first === null) return undefined;
+      range.selectNodeContents(first);
+      const { top, bottom } = range.getBoundingClientRect();
+      return {
+        value: first.textContent,
+        detail: detail.textContent.trim(),
+        field: box(field),
+        panel: box(panel),
+        line: box(detail),
+        offBottom: bottom,
+        offTop: top,
+      };
+    });
+    expect(read, 'the solo Draft field and its line are in the document').toBeDefined();
+    if (read === undefined) throw new Error('no solo Draft field');
+    expect(read.value).toBe('Off');
+    expect(read.detail).toBe('Your choice');
+    console.log(
+      `#2967 "Your choice" — ${viewport.name}: ${read.line.width.toFixed(1)}×${read.line.height.toFixed(1)} px; the field ${read.field.height.toFixed(1)} px, the tier ${read.panel.height.toFixed(1)} px`,
+    );
+    // A real box, not the clip's pixel: wide enough for its words, a line tall.
+    expect(read.line.width, 'the line is drawn, not clipped to a pixel').toBeGreaterThan(20);
+    expect(read.line.height, 'the line is drawn, not clipped to a pixel').toBeGreaterThan(8);
+    // Under the Off, and inside the field and the viewport.
+    expect(read.line.top).toBeGreaterThanOrEqual(read.offBottom - SUBPIXEL_TOLERANCE);
+    expect(read.line.left).toBeGreaterThanOrEqual(read.field.left - SUBPIXEL_TOLERANCE);
+    expect(read.line.right).toBeLessThanOrEqual(read.field.right + SUBPIXEL_TOLERANCE);
+    expect(read.line.bottom).toBeLessThanOrEqual(read.field.bottom + SUBPIXEL_TOLERANCE);
+    expect(inside(read.line, viewport)).toBe(true);
+    const seen = await measure(page);
+    expect(layoutFaults(seen, viewport)).toEqual([]);
+    // And the line costs the tier no height: no taller than the drafted
+    // ride's, whose own line gives way by clip.
+    const drafted = await sharedRide(browser, viewport);
+    const draftedTier = await drafted.evaluate(
+      () =>
+        document.querySelector('.oyl-hud__fields--secondary')?.getBoundingClientRect().height ?? 0,
+    );
+    expect(draftedTier, 'the drafted ride has its tier').toBeGreaterThan(0);
+    expect(read.panel.height).toBeLessThanOrEqual(draftedTier + SUBPIXEL_TOLERANCE);
   });
 }
 

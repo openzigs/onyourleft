@@ -38,9 +38,20 @@ import { paletteColours, THEMES } from '../../design/tokens';
 import { mount, type Mounted } from '../../testing/mount';
 import { atStartLine } from '../simulation';
 
-import { GROUP_RIDE_CUE_TEXT, type GroupRideHud } from './group-ride-hud';
+import {
+  GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_WALKTHROUGH_TEXT,
+  type GroupRideHud,
+  type WalkthroughLine,
+} from './group-ride-hud';
 import { GROUP_RIDE_CUE_CLASS, groupCueNotice } from './GroupRideCue';
-import { DEFAULT_HUD_LAYOUT, HUD_TEXT_SIZES, type HudTextSize } from './hud-layout-preference';
+import { FOCUS_NAMES } from './HudCore';
+import {
+  DEFAULT_HUD_LAYOUT,
+  HUD_TEXT_SIZES,
+  type HudArrangement,
+  type HudTextSize,
+} from './hud-layout-preference';
 import { HudPanel } from './HudPanel';
 
 const themeCss = readFileSync(
@@ -108,6 +119,7 @@ function panel(
   cue: string | undefined,
   textSize: HudTextSize = 'normal',
   announcement = '',
+  arrangement: HudArrangement = 'full',
 ): JSX.Element {
   return (
     <main>
@@ -121,7 +133,7 @@ function panel(
         onEnd={() => undefined}
         paused={false}
         announcement={announcement}
-        layout={{ ...DEFAULT_HUD_LAYOUT, textSize }}
+        layout={{ ...DEFAULT_HUD_LAYOUT, textSize, arrangement }}
         groupRide={strip}
         notices={[groupCueNotice(cue)]}
       />
@@ -208,6 +220,24 @@ describe('the cue line, as a screen reader reads it — #3305', () => {
   });
 });
 
+describe('the first-ride walkthrough on the cue line, as a screen reader reads it — #3425', () => {
+  it.each(Object.keys(GROUP_RIDE_WALKTHROUGH_TEXT) as WalkthroughLine[])(
+    '%s: the same labelled notice a cue is, not live, and the HUD audits clean, at the largest text too',
+    async (line) => {
+      const sentence = GROUP_RIDE_WALKTHROUGH_TEXT[line];
+      for (const size of ['normal', HUD_TEXT_SIZES.at(-1) ?? 'normal'] as const) {
+        mounted?.unmount();
+        mounted = await mount(panel(ON_A_WHEEL, sentence, size));
+        const notice = document.querySelector(`.${GROUP_RIDE_CUE_CLASS}`);
+        expect(text(notice)).toContain(`Group ride: ${sentence}`);
+        expect(notice?.closest('[role="status"], [aria-live]')).toBeNull();
+        expect(document.querySelectorAll('[role="status"], [aria-live]')).toHaveLength(1);
+        expect(formatViolations(auditAccessibility(document))).toBe('');
+      }
+    },
+  );
+});
+
 describe('at each HUD text size, the tablet’s large sizes included — #3305', () => {
   it.each(HUD_TEXT_SIZES)(
     '%s text: the same roles, names and words, and a clean audit',
@@ -226,6 +256,47 @@ describe('at each HUD text size, the tablet’s large sizes included — #3305',
       expect(formatViolations(auditAccessibility(document))).toBe('');
     },
   );
+});
+
+/**
+ * #3495: with the focus arrangement chosen, a group ride keeps it, and the
+ * strip's two fields are a list of their own inside the readout, named as
+ * the readout's other two are — read the same way, at every text size.
+ */
+describe('the role strip inside the focus readout — #3495', () => {
+  const states = [
+    ['on a wheel', ON_A_WHEEL, 'In line 3 of 6 Gap 1.2 m', 'Group 31 km/h Target average 30'],
+    ['on the front', ON_THE_FRONT, 'In line 1 of 6 Pull 24 s', 'Group 31 km/h Target average 30'],
+    [
+      'with no power reading',
+      NO_POWER,
+      'In line — of 6 Sensor lost',
+      'Group — km/h Target average 30 Sensor lost',
+    ],
+  ] as const;
+  for (const size of HUD_TEXT_SIZES) {
+    it.each(states)(
+      `%s, ${size} text: two readings in the readout's named list, and a clean audit`,
+      async (_state, strip, line, group) => {
+        mounted = await mount(panel(strip, GROUP_RIDE_CUE_TEXT['pull-off'], size, '', 'focus'));
+        const list = document.querySelector('.oyl-hud__focus dl.oyl-hud__focus-group');
+        expect(list?.getAttribute('aria-label')).toBe(FOCUS_NAMES.group);
+        for (const label of ['In line', 'Group']) {
+          const found = reading(label);
+          expect(found?.closest('dl'), label).toBe(list);
+          expect(found?.querySelectorAll('dt'), label).toHaveLength(1);
+          expect(found?.querySelectorAll('dd'), label).toHaveLength(1);
+          expect(found?.closest('[role="status"], [aria-live]'), label).toBeNull();
+        }
+        expect(heard('In line')).toBe(line);
+        expect(heard('Group')).toBe(group);
+        // Neither tier is drawn: the readout is the arrangement.
+        expect(document.querySelector('.oyl-hud__fields--secondary')).toBeNull();
+        expect(document.querySelectorAll('[role="status"], [aria-live]')).toHaveLength(1);
+        expect(formatViolations(auditAccessibility(document))).toBe('');
+      },
+    );
+  }
 });
 
 describe('the colours are the tokens’ declared pairs — #3305', () => {

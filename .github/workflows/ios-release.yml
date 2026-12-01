@@ -1,0 +1,372 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# iOS release (#1778, #1779): build, sign and archive the iOS app, keep the
+# signed `.ipa` as a workflow artefact, and upload that same `.ipa` to App
+# Store Connect, where it becomes a TestFlight build. The iOS counterpart of
+# release.yml.
+#
+# ⚠️ By hand only (`workflow_dispatch`). ONE step publishes: the upload to App
+# Store Connect (#1779), of the `.ipa` the read-back step checked, and only
+# after it passed. No GitHub Release. Which testers get the build is decided
+# in App Store Connect, not here: apps/mobile/RELEASE.md section 14.
+#
+# The owner's ruling D-8 on #15: an App Store Connect API key held in
+# repository secrets, plus `xcodebuild`. No fastlane, no `match` repository,
+# and only the standard `macos-latest` runner, which is free on this public
+# repository. Every `-large` / `-xlarge` label is a larger runner and is
+# BILLED even here (CLAUDE.md section 8).
+#
+# The route is the one the first local TestFlight upload found works
+# (comment on #1778, 2026-11-29): the archive is built UNSIGNED, and the
+# export signs it for the App Store. Automatic signing at archive time needs a
+# development profile, and a team with no registered device cannot have one.
+# `xcodebuild -help` on the export's `signingStyle`: "If your archive is
+# manually signed and you choose to automatically sign when distributing, then
+# Xcode will create provisioning profiles and managed cloud signing
+# certificates as necessary".
+#
+# ⚠️ The key is on disk for TWO steps, the export and the upload, each time
+# written to the runner's temporary directory just before the step and deleted
+# by a step that always runs just after it, so it is not on disk while the
+# read-back or the artefact upload runs. Its secrets reach each script as
+# environment variables, never pasted into one, and no step prints them.
+#
+# ⚠️ Not a required check and cannot block a merge, which is why
+# apps/mobile/src/ios/release-pipeline.test.ts reads this file on every pull
+# request and executes its scripts: a workflow run by hand is otherwise read by
+# nobody until the day it is needed. apps/mobile/RELEASE.md section 14 is how
+# to run it and what it has and has not proved.
+name: iOS release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        # The About page names the channel (apps/web/src/support/release-channel.ts,
+        # #3239). One binary goes to TestFlight and, if it is submitted, on to
+        # the App Store, so the build cannot know which: the person running
+        # this says which the build is meant for.
+        description: Which channel this build is for, as the app's About page names it
+        type: choice
+        options:
+          - testflight
+          - app-store
+        default: testflight
+        required: true
+
+# Read-only. Nothing here writes to the repository or publishes anything.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, sign and archive the iOS app
+    # ⚠️ Exactly `macos-latest`, the standard label. The test goes red on any other.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      # Xcode is SELECTED, not taken from the image's default, which moves
+      # without a commit here. The same Xcode as rules.yml's `ios` shard: the
+      # test holds the two lines to one value, so the app a pull request built
+      # is the app this signs.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      # Pinned to a full commit SHA, never a tag (CLAUDE.md section 8):
+      #   gh api repos/actions/checkout/commits/v7.0.1 --jq .sha
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      #   gh api repos/actions/setup-node/commits/v7.1.0 --jq .sha
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+
+      # ⚠️ The first thing that can refuse a release (the revision on #1778).
+      # App Store Connect files a build under its marketing version, so the
+      # project's MARKETING_VERSION, apps/mobile/package.json and, on a tag,
+      # the tag must name one number. Every MARKETING_VERSION in the project
+      # is read (one per build configuration), and two different values are a
+      # refusal. Executed by apps/mobile/src/ios/release-pipeline.test.ts.
+      - name: Check the release tag names the app's version
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          marketing="$(sed -n 's/^[[:space:]]*MARKETING_VERSION = \([^;]*\);.*/\1/p' \
+            apps/mobile/ios/App/App.xcodeproj/project.pbxproj | sort -u)"
+          package="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' \
+            apps/mobile/package.json | head -1)"
+          if [ -z "${marketing}" ] || [ -z "${package}" ]; then
+            echo "::error::Could not read MARKETING_VERSION (got '${marketing}') and the package version (got '${package}')."
+            exit 1
+          fi
+          case "${marketing}" in
+            *$'\n'*)
+              echo "::error::The iOS project's build configurations disagree on MARKETING_VERSION: $(echo ${marketing})."
+              exit 1
+              ;;
+          esac
+          if [ "${marketing}" != "${package}" ]; then
+            echo "::error::MARKETING_VERSION ${marketing} in project.pbxproj disagrees with version ${package} in apps/mobile/package.json."
+            exit 1
+          fi
+          case "${REF}" in
+            refs/tags/*)
+              if [ "${REF_NAME}" != "v${marketing}" ]; then
+                echo "::error::The tag ${REF_NAME} does not name the app's version; expected v${marketing}."
+                exit 1
+              fi
+              ;;
+          esac
+          echo "Version ${marketing}."
+
+      # ⚠️ The build number, CFBundleVersion (#1779). App Store Connect refuses
+      # a second build with the number of one it already has for the version,
+      # so every run must make a new one: the run number, which GitHub raises
+      # by one for every run of this workflow, times 100, plus the attempt,
+      # which a re-run of the same run raises. Two runs, or two attempts of one
+      # run, cannot share a number, and every number is above 100, so above
+      # build 1 of 0.9.0, which was uploaded from a Mac on 2026-11-29. An
+      # attempt past 99 would reach the next run's numbers and is refused.
+      # Executed by apps/mobile/src/ios/release-pipeline.test.ts.
+      - name: Derive the build number
+        id: build
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          case "${RUN_NUMBER}" in
+            '' | 0* | *[!0-9]*)
+              echo "::error::The run number '${RUN_NUMBER}' is not a whole number above 0."
+              exit 1
+              ;;
+          esac
+          case "${RUN_ATTEMPT}" in
+            [1-9] | [1-9][0-9]) ;;
+            *)
+              echo "::error::The run attempt '${RUN_ATTEMPT}' is not 1 to 99; run the workflow again rather than re-running this run."
+              exit 1
+              ;;
+          esac
+          number="$((RUN_NUMBER * 100 + RUN_ATTEMPT))"
+          echo "number=${number}" >> "${GITHUB_OUTPUT}"
+          echo "Build number ${number}: run ${RUN_NUMBER}, attempt ${RUN_ATTEMPT}."
+
+      # Apple refuses an upload built with an Xcode older than its floor; the
+      # same check as rules.yml's `ios` shard, before any build.
+      - name: Selected Xcode
+        run: node apps/mobile/tools/ios-ci.mjs xcode
+
+      # Node 26 ships no corepack (#1597): rules.yml's setup says why it is
+      # installed from npm, at this pinned version.
+      - name: Enable pnpm through corepack
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          npm install --global --ignore-scripts corepack@0.36.0
+          corepack enable pnpm
+          pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `vite build` alone, as in rules.yml's `ios` shard: the package's
+      # `build` script typechecks first, which ran out of heap on this runner.
+      # The channel is checked against the two iOS names before it is used, so
+      # a value the choice input did not offer fails here rather than building
+      # an app whose About page claims nothing.
+      - name: Build the web client
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          case "${CHANNEL}" in
+            testflight | app-store) ;;
+            *)
+              echo "::error::The channel '${CHANNEL}' is neither testflight nor app-store."
+              exit 1
+              ;;
+          esac
+          VITE_OYL_RELEASE_CHANNEL="${CHANNEL}" pnpm --filter @onyourleft/web exec vite build
+
+      - name: Sync the iOS project
+        run: pnpm --filter @onyourleft/mobile exec cap sync ios
+
+      # UNSIGNED, as the local upload found it must be: no team, no profile,
+      # no key. `-onlyUsePackageVersionsFromResolvedFile` holds the Swift
+      # packages to the committed Package.resolved. CURRENT_PROJECT_VERSION is
+      # the build number derived above: Info.plist's CFBundleVersion is
+      # `$(CURRENT_PROJECT_VERSION)`, and the project's own value stays 1.
+      - name: Archive, unsigned
+        env:
+          BUILD_NUMBER: ${{ steps.build.outputs.number }}
+        run: |
+          xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "${RUNNER_TEMP}/App.xcarchive" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" -quiet archive
+
+      # ⚠️ The key is written here and nowhere else, to the runner's temporary
+      # directory, outside the workspace, so nothing can commit it (REL001).
+      # Every input is refused when empty rather than left for `xcodebuild` to
+      # fail on obscurely. The team ID is a secret too: the archive is
+      # unsigned and records no team, so the export must be told one, and
+      # apps/mobile/CLAUDE.md keeps everything that identifies the team out
+      # of the repository.
+      - name: Write the App Store Connect key
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          for name in ASC_API_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::The ${name} secret is not set; see apps/mobile/RELEASE.md section 14."
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s\n' "${ASC_API_KEY_P8}" > "${RUNNER_TEMP}/AuthKey.p8"
+          if ! grep -q 'PRIVATE KEY' "${RUNNER_TEMP}/AuthKey.p8"; then
+            echo "::error::ASC_API_KEY_P8 does not hold the .p8 file's contents; see apps/mobile/RELEASE.md section 14."
+            exit 1
+          fi
+
+      # Signs for the App Store, with Apple's documented authentication-key
+      # flags (`xcodebuild -help`): `-allowProvisioningUpdates` lets it create
+      # the profile and the cloud-managed distribution certificate, and the
+      # three `-authenticationKey*` flags are the credential. `destination:
+      # export` writes an `.ipa`; `upload` would send an `.ipa` nobody read
+      # back, so the upload is its own step below. `manageAppVersionAndBuildNumber:
+      # false` keeps the version the check above compared and the build number
+      # derived above, both of which the read-back below asserts.
+      #
+      # ⚠️ An API key without the Admin role is reported (Apple Developer
+      # Forums thread 698117) to fail here with "Cloud signing permission
+      # error"; that log line is turned into an annotation naming the fix.
+      - name: Export the signed .ipa
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          case "${APPLE_TEAM_ID}" in
+            [A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]) ;;
+            *)
+              echo "::error::APPLE_TEAM_ID is not a ten-character Apple team ID."
+              exit 1
+              ;;
+          esac
+          cat > "${RUNNER_TEMP}/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>export</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+          </dict>
+          </plist>
+          PLIST
+          if ! xcodebuild -exportArchive \
+            -archivePath "${RUNNER_TEMP}/App.xcarchive" \
+            -exportPath "${RUNNER_TEMP}/export" \
+            -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${RUNNER_TEMP}/AuthKey.p8" \
+            -authenticationKeyID "${ASC_KEY_ID}" \
+            -authenticationKeyIssuerID "${ASC_ISSUER_ID}" \
+            > "${RUNNER_TEMP}/export.log" 2>&1; then
+            cat "${RUNNER_TEMP}/export.log"
+            if grep -q 'Cloud signing permission error' "${RUNNER_TEMP}/export.log"; then
+              echo "::error::The App Store Connect key may not use cloud-managed distribution certificates; it needs the Admin role. See apps/mobile/RELEASE.md section 14."
+            fi
+            echo "::error::xcodebuild -exportArchive failed."
+            exit 1
+          fi
+          cat "${RUNNER_TEMP}/export.log"
+
+      # ⚠️ Always, whatever failed above, and straight after the one step that
+      # reads the key.
+      - name: Remove the App Store Connect key
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/AuthKey.p8" "${RUNNER_TEMP}/ExportOptions.plist"
+
+      # ⚠️ The step that reads the SIGNED PRODUCT rather than the build's word
+      # for it. An export that exits 0 has not shown what it signed: this
+      # unpacks the `.ipa` and reads the app inside it with `codesign` and
+      # `plutil`. It fails unless the signature verifies and is Apple
+      # Distribution, every entitlement is in the committed allow-list
+      # (`RELEASE_ENTITLEMENTS` in apps/mobile/tools/ios-ci.mjs, with no
+      # HealthKit entitlement, D-6), the app is not debuggable, the bundle ID
+      # is dev.openzigs.onyourleft (D-12), the version is the package's and
+      # the build number is the one derived above (#1779).
+      - name: Signed product
+        env:
+          BUILD_NUMBER: ${{ steps.build.outputs.number }}
+        run: node apps/mobile/tools/ios-ci.mjs signed-ipa "${RUNNER_TEMP}/export/App.ipa" "${BUILD_NUMBER}"
+
+      # Kept on the run's page before the upload, so a failed upload still
+      # leaves the `.ipa` to download.
+      #   gh api repos/actions/upload-artifact/commits/v7.0.2 --jq .sha
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ios-ipa
+          path: ${{ runner.temp }}/export/App.ipa
+          if-no-files-found: error
+
+      # ⚠️ The key again, for the upload alone, and again in the runner's
+      # temporary directory. `altool` reads a key only by its ID, as
+      # `AuthKey_<ID>.p8` in a directory it searches, and `API_PRIVATE_KEYS_DIR`
+      # names that directory (`xcrun altool --help`). The key ID becomes part
+      # of a path, so it is held to Apple's ten capitals and digits first.
+      - name: Write the App Store Connect key for the upload
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          set -euo pipefail
+          case "${ASC_KEY_ID}" in
+            [A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]) ;;
+            *)
+              echo "::error::ASC_KEY_ID is not a ten-character App Store Connect key ID."
+              exit 1
+              ;;
+          esac
+          umask 077
+          mkdir -p "${RUNNER_TEMP}/private_keys"
+          printf '%s\n' "${ASC_API_KEY_P8}" > "${RUNNER_TEMP}/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+
+      # ⚠️ THE step that publishes (#1779): the `.ipa` the read-back passed,
+      # uploaded to App Store Connect, which files it under the app's bundle ID
+      # and version as a TestFlight build. The API key from secrets (D-8), with
+      # no Apple ID or password. `altool` exits 1 on a failed upload
+      # (`xcrun altool --help`, EXIT CODES), which fails the run.
+      - name: Upload to App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          API_PRIVATE_KEYS_DIR="${RUNNER_TEMP}/private_keys" xcrun altool --upload-app \
+            -f "${RUNNER_TEMP}/export/App.ipa" -t ios \
+            --apiKey "${ASC_KEY_ID}" --apiIssuer "${ASC_ISSUER_ID}"
+
+      # ⚠️ Always, whatever failed above, and straight after the upload.
+      - name: Remove the App Store Connect key after the upload
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/private_keys"

@@ -535,7 +535,15 @@ h3:first-child {
   color: var(--oyl-color-accent-text);
   border: 2px solid var(--oyl-color-accent-text);
   border-radius: var(--oyl-radius);
-  transform: translateY(-200%);
+  /*
+   * Up by its own height AND by its `top`, so its bottom edge ends a space
+   * above the viewport whatever the inset (#3545). It was `translateY(-200%)`,
+   * twice its own height (about 90 px), which knows nothing of the inset `top`
+   * now adds: with the tablet's 36 px it hid the link by 1 px, and on an
+   * upright iPhone (47–59 px) it left the link's bottom 10–22 px on screen at
+   * launch, over the status bar. `shell.browser.spec.ts` §"#3545" measures it.
+   */
+  transform: translateY(calc(-100% - var(--oyl-safe-top) - 2 * var(--oyl-space-sm)));
 }
 
 .oyl-skip-link:focus-visible {
@@ -1749,6 +1757,50 @@ ul.oyl-sections.oyl-game-courses__list {
 
   .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) > * {
     margin-block: 0;
+  }
+
+  /*
+   * #3360: a long section's own lists (Credits' works and its packages) lie
+   * across its width too, row by row in the order they are read, with no
+   * `dense` packing. Spanning every column alone left each list one item
+   * wide, so the page in columns was only as much shorter than on the measure
+   * as its wider paragraphs made it (108 px on CI with #3329's models), and a
+   * list of works in one column cost more height per work than the measure
+   * did. In tracks of at least 18rem, which a landscape tablet's `main` holds
+   * three of and an upright one two, a work costs a fraction of its height.
+   */
+  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) > .oyl-sections__long > ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+    gap: var(--oyl-space-sm) var(--oyl-space-xl);
+    align-items: start;
+  }
+
+  /*
+   * A work that took many files (a kit of models, a font's weights) would be
+   * the tallest item of its row by its file list alone — 2102 px in an 18rem
+   * track for a kit of 25 — so it takes the whole row and its files flow
+   * into the same tracks as the works.
+   */
+  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair)
+    > .oyl-sections__long
+    > ul
+    > li:has(> ul > li:nth-child(6)) {
+    grid-column: 1 / -1;
+  }
+
+  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair)
+    > .oyl-sections__long
+    > ul
+    > li:has(> ul > li:nth-child(6))
+    > ul {
+    columns: 18rem;
+    column-gap: var(--oyl-space-xl);
+  }
+
+  /* Its prose keeps the measure, as the paragraphs straight under `main` do. */
+  .oyl-sections > .oyl-sections__long > p {
+    max-width: var(--oyl-measure);
   }
 }
 
@@ -8760,7 +8812,7 @@ html:has(.oyl-open-world__go) {
  * rider and of every panel, with an ink rule at its start edge so it is told
  * from a status notice by shape. Its phrase is set at the large step, bold, in
  * tabular figures, so the countdown does not jitter as it moves; it wraps
- * where the cell is narrow. `ride-hud-layout.browser.spec.ts` §"#2593"
+ * where the cell is narrow. `ride-hud-panels.browser.spec.ts` §"#2593"
  * measures it at every overlay viewport.
  */
 .oyl-hud__climb-callout {
@@ -10704,7 +10756,8 @@ html:has(.oyl-open-world__go) {
  * by `ride.browser.spec.ts` and `ride-laps.browser.spec.ts`.
  */
 @media not all and (min-width: 50rem) and (min-height: 47rem) {
-  .oyl-game--riding .oyl-hud__fields--secondary > .oyl-hud__field--solo-draft {
+  .oyl-game--riding .oyl-hud__fields--secondary > .oyl-hud__field--solo-draft,
+  .oyl-game--riding .oyl-hud__focus-group > .oyl-hud__field--solo-draft {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -10765,9 +10818,18 @@ html:has(.oyl-open-world__go) {
    runner's rendering that put the notices under the tier into the route
    panel at 1280×800 (`ride-notices.browser.spec.ts` §"#2381"), measured in
    the Playwright 1.63 Linux image. The gauge still draws the scale, its end
-   mark the 59 %, and a screen reader still reads the line. */
+   mark the 59 %, and a screen reader still reads the line.
+   ⚠️ **Only on a field with its gauge.** A draft the rider turned off in *Your
+   ride* (#2967) reads *Off* with "Your choice" under it and has no gauge and
+   no unit, and measured it is the drafted field's height with the line
+   drawn, so the tier does not grow. Clipped, that line was a 1×1 px box on the owner's 1280×800 tablet
+   (owner ruling of 2026-11-29), so it is drawn: `ride.browser.spec.ts`
+   §"#2967" measures its box and the HUD laid out with it. */
 @media (min-width: 50rem) and (min-height: 50rem) {
-  .oyl-game--riding .oyl-hud__fields--secondary > .oyl-hud__field--solo-draft .oyl-hud__detail {
+  .oyl-game--riding
+    .oyl-hud__fields--secondary
+    > .oyl-hud__field--solo-draft:has(.oyl-hud__gauge)
+    .oyl-hud__detail {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -10948,7 +11010,15 @@ html:has(.oyl-open-world__go) {
 
 @media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem),
   (min-width: 22.5rem) and (width < 46rem) and (min-height: 47rem) {
-  .oyl-game--riding .oyl-hud__actions:has(.oyl-hud__throws) > .oyl-hud__trainer {
+  /* #3496: and on a group ride, beside its *Pull off left* (§"#3496" below) —
+     **only while the controls are shown**. Hidden (the auto-hide's default
+     off the front), #2600 cuts the panel to the height of this line, so a
+     line hidden here would leave an empty 17 px strip; the line is the
+     rider's evidence the road reaches the trainer (#362), and it stays. */
+  .oyl-game--riding
+    .oyl-hud:not([data-oyl-controls='hidden'])
+    .oyl-hud__actions:has(.oyl-hud__throws, .oyl-hud__pull-off)
+    > .oyl-hud__trainer {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -10986,6 +11056,38 @@ html:has(.oyl-open-world__go) {
     .oyl-hud__actions
     > .oyl-hud__item {
     margin-block-start: 0;
+  }
+
+  /*
+   * #3496: an AI GROUP RIDE on a phone — ***Sit in* stands beside *Pull off
+   * left*, in one row**, not under it, **and the trainer line is not
+   * shown**, as on a Delivery round (the rule above, and its reason: the line
+   * is visually hidden by clip, so a screen reader still reads it). Recorded
+   * as #419 asks. With the two stacked under *Pause* and *End ride* (#3307),
+   * the actions panel was 260 px tall: it ran 50 px below an 844×390 stage
+   * and 66 px below 736×360, carrying the route panel and the plan view with
+   * it and losing *Pull off left* at 736×360; on a phone upright it stood
+   * over the leaning rider (`ride-hud-group.browser.spec.ts` §"#3496",
+   * measured in the pinned Chromium). The row alone left the panel 14 px
+   * below 736×360 and 0.2 px clear of the rider at 360×752, so the line
+   * gives way too. Both controls keep #94's floor, and the touch lock's
+   * sentence, when it is shown, goes on a line of its own under the pair. On
+   * a tablet nothing changes: the two stay stacked, as the owner saw them in
+   * #3371, under the trainer line.
+   */
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--oyl-space-sm);
+  }
+
+  .oyl-game--riding
+    .oyl-hud[data-oyl-group-ride]
+    .oyl-hud__item:has(> .oyl-hud__pull-off)
+    > .oyl-hud__item-note {
+    flex-basis: 100%;
+    order: 1;
   }
 }
 
@@ -14613,9 +14715,17 @@ html:has(.oyl-open-world__go) {
  * bottom corners, and the leaning rider starts half-way down the frame
  * (`camera.ts` §`riderFrameBox`). A ride with a mode of its own — a room, a
  * Delivery round, a lap race — keeps the full arrangement (`HudCore.tsx`
- * §`isModeReading` says why), so nothing else shares the top row with it.
- * `ride-hud-layout.browser.spec.ts` §"#2383" lays it out at every overlay
- * viewport, on a plain ride and in a workout, both ways (#1120).
+ * §`holdsTheFullArrangement` says why), so nothing else shares the top row
+ * with it. `ride-hud-layout.browser.spec.ts` §"#2383" lays it out at every
+ * overlay viewport, on a plain ride and in a workout, both ways (#1120).
+ *
+ * A GROUP RIDE'S ROW — #3495, the owner's ruling of 2026-11-29: a group ride
+ * keeps the rider's arrangement, and its *In line*, *Group* and draft are a
+ * third row at the small row's sizes (`focus-readout.ts` §"A group ride's
+ * row"), as many tracks as it has fields. The draft gives way away from a
+ * tablet as it does in the full HUD (§"A SOLO RIDE'S DRAFT, ON A TABLET
+ * ONLY"). `ride-hud-group.browser.spec.ts` §"#3495" lays it out at every
+ * overlay viewport, both ways, at each text size and with the totals strip.
  * ========================================================================== */
 .oyl-hud__focus {
   display: grid;
@@ -14635,11 +14745,18 @@ html:has(.oyl-open-world__go) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.oyl-hud__focus-more .oyl-hud__value {
+.oyl-hud__focus-group {
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+
+.oyl-hud__focus-more .oyl-hud__value,
+.oyl-hud__focus-group .oyl-hud__value {
   font-size: 1.5rem;
 }
 
-.oyl-hud__focus-more .oyl-hud__unit {
+.oyl-hud__focus-more .oyl-hud__unit,
+.oyl-hud__focus-group .oyl-hud__unit {
   font-size: var(--oyl-font-size-sm);
 }
 
@@ -14671,6 +14788,50 @@ html:has(.oyl-open-world__go) {
   .oyl-game--riding .oyl-hud__focus {
     grid-area: primary;
   }
+
+  /* #3495: a group ride's third row, upright. The readout takes the empty
+     secondary track as well, so that track's gap is the readout's own height
+     rather than a strip of sky above the route panel; and under 24 rem, where
+     the small row is two by two, the rows close up to the extra-small space.
+     Without both, at 360×752 the route panel was over the leaning rider by
+     2 px (`ride-hud-group.browser.spec.ts` §"#3495", measured). */
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) {
+    grid-row: primary-start / secondary-end;
+  }
+}
+
+@media (min-width: 22.5rem) and (max-width: 24rem) and (min-height: 47rem) {
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group),
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) > .oyl-hud__fields {
+    gap: var(--oyl-space-xs);
+  }
+}
+
+/* #3495: a phone on its side has no height for a third row — under the large
+   row it put the readout over the leaning rider and the bottom row below the
+   stage (`ride-hud-group.browser.spec.ts` §"#3495", measured). So the group's
+   row stands beside the large row, and the readout takes the top row's width
+   for it: the small row under both, as on every other ride. */
+@media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem) {
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    width: min(100%, 46rem);
+  }
+
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) > .oyl-hud__focus-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) > .oyl-hud__focus-group {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .oyl-game--riding .oyl-hud__focus:has(> .oyl-hud__focus-group) > .oyl-hud__focus-more {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 
 /* A tablet: the tiers' tablet sizes (§"#2130"), and room for them. */
@@ -14679,7 +14840,8 @@ html:has(.oyl-open-world__go) {
     font-size: 3.815rem;
   }
 
-  .oyl-game--riding .oyl-hud__focus-more .oyl-hud__value {
+  .oyl-game--riding .oyl-hud__focus-more .oyl-hud__value,
+  .oyl-game--riding .oyl-hud__focus-group .oyl-hud__value {
     font-size: 2.45rem;
   }
 
@@ -14713,7 +14875,7 @@ html:has(.oyl-open-world__go) {
  * absolute` against the bottom row (`route actions` in every corners
  * layout), so it takes no track and moves no panel, as the map credit is
  * placed (§`.oyl-hud__attribution`). Measured, not chosen
- * (`ride-hud-layout.browser.spec.ts` §"#2387"): the rider's feet are 80 % of
+ * (`ride-hud-panels.browser.spec.ts` §"#2387"): the rider's feet are 80 % of
  * the way down a landscape frame (`camera.ts` §`riderFrameBox`), so the strip
  * needs the width between the two bottom panels and a fifth of the height
  * under the rider:
@@ -14819,7 +14981,7 @@ html:has(.oyl-open-world__go) {
  * SIZE") — and only where a strip is drawn (`:has`), so every other ride's
  * grid is what it was.
  *
- * Measured (`ride-hud-layout.browser.spec.ts` §"#2387", §"#2418"): at
+ * Measured (`ride-hud-panels.browser.spec.ts` §"#2387", §"#2418"): at
  * 800×1280 three cells over two (a route ride) or three over three (a loop),
  * the actions panel's own 320 px wide and its left edge, 116 px tall with
  * 16 px between a value and the label under it, from 1004 px down (1020 in a
@@ -14842,17 +15004,27 @@ html:has(.oyl-open-world__go) {
  * the strip is 104 px tall in its narrowest shape at 1.25 rem. Only the
  * 412×915 phone has room, 15 px of it, and an Android gesture or button
  * bar's bottom inset (24 to 48 px) lifts the actions panel by more than that.
+ *
+ * ⚠️ #3495: **on an AI group ride it is not drawn here either**, as #419 asks
+ * to have recorded. A group ride's actions panel holds *Pull off left* and
+ * *Sit in* under *Pause*, 263 px tall at 800×1280 where a solo ride's is 123,
+ * and the strip on it stood over the leaning rider's box, 886 to
+ * 1001 px down (`ride-hud-group.browser.spec.ts` §"#3495", measured). The landscape
+ * tablets draw it on a group ride as on any other. A trade for the owner's
+ * approval, in #3495's pull request.
  * ========================================================================== */
 @media (min-width: 46rem) and (width < 51rem) and (min-height: 68rem) {
-  .oyl-game--riding .oyl-hud:has(> .oyl-hud__totals) > .oyl-hud__route {
+  .oyl-game--riding .oyl-hud:has(> .oyl-hud__totals):not([data-oyl-group-ride]) > .oyl-hud__route {
     grid-row: route-start / span 2;
   }
 
-  .oyl-game--riding .oyl-hud:has(> .oyl-hud__totals) > .oyl-hud__actions {
+  .oyl-game--riding
+    .oyl-hud:has(> .oyl-hud__totals):not([data-oyl-group-ride])
+    > .oyl-hud__actions {
     grid-row: actions-end / span 1;
   }
 
-  .oyl-game--riding .oyl-hud__totals {
+  .oyl-game--riding .oyl-hud:not([data-oyl-group-ride]) > .oyl-hud__totals {
     display: grid;
     grid-area: actions;
     align-self: end;
@@ -14960,6 +15132,24 @@ html:has(.oyl-open-world__go) {
   line-height: 1.1;
   pointer-events: none;
   white-space: nowrap;
+}
+
+/* #2416: ON THE ROUTE OUTLINE THE LABEL TAKES THE HALF THE MARK IS NOT IN.
+   On the street map the rider's mark is always in the middle and the label
+   is clear of it; on the outline (a ride with no street map, `PlanTrace`)
+   the mark is wherever the rider is on the route, and under the label it
+   was hidden: the label covers 86 × 26 px of a 96 × 80 tile upright on a
+   phone. `PlanTrace` says which half of its box the mark is in, and with the
+   mark in the top half the label stands in the bottom start corner instead.
+   It moves when the mark crosses the middle, not once a frame. The street
+   map says no half, so its label stays at the top.
+   `street-map.browser.spec.ts` §"#2416" puts the mark under the label's
+   corner and on either side of the middle at every viewport it lays out. */
+.oyl-hud__tile:has(> .oyl-hud__plan[data-oyl-mark-half='top']) > .oyl-hud__tile-grade {
+  top: auto;
+  bottom: 0;
+  border-bottom-right-radius: 0;
+  border-top-right-radius: var(--oyl-radius);
 }
 
 .oyl-hud__tile-unit {

@@ -1,17 +1,18 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-11-18.** This is the policy for the On Your Left Android app
-(`dev.openzigs.onyourleft`) and for the web client it is built from. It is the policy linked from the
-app's About page and from the Google Play listing, and those two links point at this file
+**Last updated: 2026-11-29.** This is the policy for the On Your Left Android app
+(`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
+web client they are built from. It is the policy linked from the app's About page and from its
+Google Play and App Store listings, and those links point at this file
 ([#95](https://github.com/openzigs/onyourleft/issues/95)).
 
 ## The short version
 
 There is no account unless you connect the app to an instance, and the app contains no analytics.
 **Your rides stay on your device.** To draw a
-map, the app asks our tile server for the map around where you rode. If you choose the realistic
-world, it also asks once for the map along a route you choose or save, so the game can place towns
-where the map has them. It sends no ride data.
+map, the app asks our tile server for the map around where you rode. In the realistic world, which
+the trainer game draws unless you choose the standard one, it also asks once for the map along a
+route you choose or save, so the game can place towns where the map has them. It sends no ride data.
 **Cloudflare, which runs the tile server for us, keeps a record of each map request — your IP
 address, the time, and your device or browser type, not which part of the map — that our Cloudflare
 account can see for up to 7 days**, as part of the standard traffic analytics it keeps for every
@@ -42,7 +43,7 @@ That is not a promise about our intentions. It is a property of the software: th
 writes contains exactly **four** network calls, and each can do only the one thing described below —
 a picture to a computer of your own; a direct link between your tablet and a second phone you
 paired with it; talking to an instance you chose to connect to — signing in, a private room, what you sync, an analysis or a re-plan you ask it for, and
-the side camera's pictures if you switch that on; and, if you choose the realistic world, reading the map along a route you choose or
+the side camera's pictures if you switch that on; and, unless you choose the standard world, reading the map along a route you choose or
 save. The whole thing is [open source](https://github.com/openzigs/onyourleft), so you can
 check that rather than take our word for it.
 
@@ -107,7 +108,7 @@ ride with a GPS track is shown on a map, the map library the app uses requests m
 `tiles.openzigs.com`, which is where this project keeps its basemap. That is a request the map
 library makes, not this app's code, and it is **on by default** — it carries no account, cookie or
 identifier of ours, but the host sees your IP address and roughly which area you are looking at
-while it answers. And **if you choose the realistic world**, choosing or saving a route makes this
+while it answers. And **in the realistic world, which is the game's default**, choosing or saving a route makes this
 app's own code request that route's map tiles from the same host, once for that route, to place
 towns in the game. **Drawing a route** in the route planner, or redrawing part of one, requests the
 heights of the ground along the line from the same host, so the route has its climbs, and, when no
@@ -135,7 +136,7 @@ your own action:
 | Pictures from the camera — only the ones you chose to keep | the camera, if you turn it on and then turn on "keep the pictures from this ride" for that ride; or a side camera's picture you saved by pressing *Save snapshot*, kept with the ride it was taken in. Otherwise a picture is thrown away as soon as it has been looked at |
 | The address and model name of your own computer, if you set one up | typed by you on the Camera page, and kept in this device's browser storage |
 | The last power target each trainer you rode on confirmed, when it confirmed it, and which trainer that was — on Android, the trainer's Bluetooth address; at most eight trainers | kept in this device's browser storage when a trainer confirms a target, so that reloading the app mid-ride does not refuse a first block far under the trainer's minimum. Trusted for 30 minutes after it was confirmed; kept until a later target overwrites it or *Erase everything* removes it. It never leaves the device and is never put in an export |
-| In the Android app, the sensors, trainer and steering controller you paired — for each, which device it is (its Bluetooth address), the name it gave itself, and what you paired it as (trainer, heart rate, power, speed and cadence, or steering controller); at most eight | kept in this device's browser storage when a device pairs, so that the app can reconnect to it by itself when it opens or when a link drops, with no list to choose from again. Nothing the device measured is kept with it. *Forget* on the Devices screen removes that device, and *Erase everything* removes them all. It never leaves the device: it is never sent to an instance and never put in an export |
+| In the Android and iOS apps, the sensors, trainer and steering controller you paired — for each, which device it is (its Bluetooth address), the name it gave itself, and what you paired it as (trainer, heart rate, power, speed and cadence, or steering controller); at most eight | kept in this device's browser storage when a device pairs, so that the app can reconnect to it by itself when it opens or when a link drops, with no list to choose from again. Nothing the device measured is kept with it. *Forget* on the Devices screen removes that device, and *Erase everything* removes them all. It never leaves the device: it is never sent to an instance and never put in an export |
 | Where you were in the side camera's picture — a handful of positions, not a picture — from your last session whose check found the camera where it was the time before (or your first session), and whether that check passed | worked out on the tablet from the side-camera phone's pictures, so the next session can check the camera is in the same place |
 | What the side camera's report said about a ride — a few sentences, such as "your upper body was possibly lower late in the session than early in it", with no picture, no positions and no numbers | written on the tablet when a side-camera session ends, from the positions it kept in memory, and saved with the ride that session filmed so you can read it on that ride's page |
 | How much your position changed between the start and the end of a side-camera session — for each of your upper body, knee, elbow, head and where you sat on the saddle, how far it moved between the first and last third of the session (a difference only, never where it was), how many pictures found you, found nobody or could not be read, and whether your tablet or your own computer worked the positions out. No picture, no positions, and nothing tied to a moment in the ride. Kept only when the session was long enough to compare, and only from positions that could be a person on a bicycle | worked out on the tablet when a side-camera session ends, from the same numbers as that ride's report, and saved with the report on the ride that session filmed. It goes with the ride when you delete it, is in the account export, and *Erase everything* removes it |
@@ -253,8 +254,8 @@ own computer, which travels unencrypted when your computer's address starts with
   as our service provider, under its own privacy policy. With map tiles off, the app requests nothing
   from `tiles.openzigs.com` and draws your route on a plain background, with the OpenStreetMap
   credit beneath it.
-  **The realistic world's towns.** If you choose the realistic world in Settings, then when you
-  choose a route for a game ride, or save a route, your device requests the map tiles along that
+  **The realistic world's towns.** Unless you choose the standard world in Settings — the realistic
+  world is the game's default — when you choose a route for a game ride, or save a route, your device requests the map tiles along that
   route — up to about 250 m either side of it — from the same file on the same host, once for that
   route, and keeps what it read on this device, so riding the route again requests nothing. That
   outlines where the route goes more closely than a map view does, because the tiles are the most
@@ -339,7 +340,7 @@ it sends: encrypt it, on this device, for that instance alone, inside the encryp
 Cloudflare, which carries the project's instance's traffic, carries it without being able to read
 it. Everything you sync is sealed, and so are your recovery codes, the list of your devices, adding
 and removing a device, and recovering your account; none of those is offered without the card. The
-app seals only in the Android app, or in a copy of the web app loaded from your own computer,
+app seals only in the Android and iOS apps, or in a copy of the web app loaded from your own computer,
 because a web page served from anywhere else could be changed on the way to take the seal off. What
 Cloudflare still sees, even then: that you are talking to the instance, from which internet
 address, when, how often and roughly how much; the token that tells the instance which device is
@@ -848,6 +849,34 @@ with it:
   *Erase everything* removes it. When you sync, it goes with the ride to your instance, sealed for
   that instance alone, which keeps it with your account and shows it to no other rider, and a sync
   brings it to your other devices. Delete the ride here and sync, and the instance deletes it too.
+
+## On an iPhone or iPad
+
+The iOS app, for iPhone and iPad, is built from the same web client as the Android app, and
+everything this policy describes applies to it in the same way: what it keeps on the device, what
+leaves it, when, and to whom. Only these are about Android alone: the sentences about Android's
+backup, about blocking screenshots and the app-switcher preview, and about the app sending the
+side camera's picture itself, in the Android app. What is different on an iPhone or iPad:
+
+- **It does not ask for your location.** iOS does not need a location permission for a Bluetooth
+  scan, so the iOS app asks only for Bluetooth and, when you turn the camera on, the camera. It
+  cannot read where your iPhone or iPad is. The positions a ride carries are the ones described
+  under **Location** above.
+- **Backups.** The iOS app does not ask iOS to leave what it keeps out of your device's backups, so
+  an iCloud or computer backup of your iPhone or iPad may include it. To move your rides to a new
+  device, use **Files → Take everything with you**, as above.
+- **The App Store's privacy label.** Apple's label lists what an app collects in Apple's sense:
+  data that leaves the device and is kept for longer than it takes to answer the request. It lists,
+  as **Data Linked to You** and for **App Functionality**: Coarse Location, Precise Location,
+  Health, Fitness, Name, User ID, Device ID, Photos or Videos, and Other User Content. Each leaves
+  your device only as this policy describes: your internet address with a map request or a request
+  to an instance, and the rest only when you connect to an instance and use what sends it. Coarse
+  Location is that internet address. Apple counts an internet address as linked to you, because
+  privacy law treats it as personal data, although we do not link Cloudflare's record of it to your
+  rides or to any account. **No data is used to track you.** Apple's label has no place for data
+  shared with someone else, so it does not show what Google Play's does: that your instance sends
+  some of it on to a service you agreed to, as described under **Questions your instance sends to
+  a service you agreed to** and **Side-camera pictures sent to your instance** above.
 
 ## What the app does not do
 
