@@ -70,9 +70,14 @@
  * the rotation ends at once inside 5 m, so it is reached only as the line's
  * first hold ends and it rides away unpaced: after any wait or regroup the
  * line is paced to the rider (ADR 0101's Amendments) and never pulls away
- * again. So the wait comes first and the climb last. No sound plays: #3306's
- * sounds are not built, and its own criterion adds a ride with every sound
- * fired to this gate when they are.
+ * again. So the wait comes first and the climb last.
+ *
+ * **Every sound fires** (#3306, ADR 0101 D-5.2): the device's sounds are on
+ * and a recording double stands for the platform's audio (`audio-testing.ts`),
+ * so the group ride's sound for each cue kind it selects reaches the port,
+ * and the twin's reaches it none. A sound is a call on the audio port, which
+ * has no trainer method, and the write-for-write equality below holds with
+ * them playing.
  *
  * ## ERG (#3308, ADR 0101 D-6.3)
  *
@@ -128,6 +133,9 @@ import { createRideController, type RideController } from '../../ride/controller
 import { simulatedOpenTrainer } from '../../ride/simulated-trainer-testing';
 import { chooseOption, mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { endRideAnswer } from '../end-ride-testing';
+import { GROUP_RIDE_CUE_SOUND } from '../audio-cues';
+import { recordingOutput } from '../audio-testing';
+import { CUES_STORAGE_KEY } from '../cue-preference';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
 import { PULL_OFF_BUTTON_LABEL, SIT_IN_BUTTON_LABEL } from '../hud/GroupRideControls';
@@ -1414,6 +1422,8 @@ interface WorstRun extends Run {
   readonly replayed: number;
   /** Every cue kind the selector chose, in order. */
   readonly cued: readonly CueKind[];
+  /** Every group ride sound the audio port was asked to play, in order (#3306). */
+  readonly sounded: readonly string[];
   /** Every phase and every role the line passed through. */
   readonly phases: ReadonlySet<string>;
   readonly roles: ReadonlySet<string>;
@@ -1464,6 +1474,13 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
       climbLeadMetres: 'never',
     }),
   );
+  // And the sounds on, at the platform's audio as a recording double (#3306),
+  // for the twin as well: the same device, the same settings, no group.
+  localStorage.setItem(
+    CUES_STORAGE_KEY,
+    JSON.stringify({ enabled: true, volume: 0.5, muted: false }),
+  );
+  const sounds = recordingOutput();
   const seeded = vi
     .spyOn(globalThis.crypto, 'getRandomValues')
     .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
@@ -1476,6 +1493,7 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
       port={worstPort}
       renderer={() => Promise.resolve(renderer)}
       trainer={writingTrainer(written)}
+      sounds={sounds}
       now={() => nowMs}
     />,
   );
@@ -1680,6 +1698,9 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
     lives,
     replayed: seen.replayed,
     cued: [...seen.cued],
+    sounded: sounds.calls.flatMap((call) =>
+      call.kind === 'playCue' && call.cue.startsWith('group-') ? [call.cue] : [],
+    ),
     phases,
     roles,
     stages,
@@ -1788,6 +1809,17 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
     );
     expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));
     expect(worst.cueLineFrames).toBeGreaterThan(noDropKinds.length);
+  });
+
+  it('plays the sound of every cue kind it selects, and the twin plays none (#3306)', async () => {
+    const worst = await wholeRide('worst');
+    const twin = await wholeRide('twin');
+    const expected = new Set(worst.cued.map((kind) => GROUP_RIDE_CUE_SOUND[kind]));
+    // Each sound reached the audio port: the ride's cues were not only drawn and said.
+    expect(new Set(worst.sounded)).toStrictEqual(expected);
+    expect(expected.size).toBeGreaterThan(5);
+    // The same ride, ridden alone with the same device settings, is silent.
+    expect(twin.sounded).toStrictEqual([]);
   });
 
   it('takes a pull, presses pull off, sits in, is gapped, falls off the back, is swept, waits to a stop and regroups over a climb', async () => {
