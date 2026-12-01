@@ -548,7 +548,10 @@ export const BUILT_NOTICES = join('public', 'licences', 'third-party.txt');
 
 /** A text as the notices generator writes it: no BOM, LF, no trailing space. */
 const noticeText = (/** @type {string} */ text) =>
-  text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+  text
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\s+$/, '');
 
 /**
  * Every way the built `.app` and the reviewed iOS closure (#1758) disagree:
