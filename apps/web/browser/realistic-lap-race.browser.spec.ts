@@ -139,7 +139,7 @@ test.describe('the realistic page’s village frame, racing — #1971', { tag: N
     if (census === undefined) throw new Error('the page published no census');
     expect(census.structures.church.inView).toBeGreaterThanOrEqual(1);
     expect(raced.page.race).toEqual({ racers: 8, pickUps: 9, hazards: 10, hits: 5 });
-    // The ceiling the page chose is the race's village one: not 50, not Delivery's, not 14.
+    // The ceiling the page chose is the race's village one: not 46, not Delivery's, not 14.
     expect(raced.page.villageCeiling).toBe(LAP_RACE_VILLAGE_DRAW_CALLS);
     expect(raced.page.raceCeiling).toBeUndefined();
     expect(raced.result.lastFrame.calls).toBeLessThanOrEqual(LAP_RACE_VILLAGE_DRAW_CALLS);

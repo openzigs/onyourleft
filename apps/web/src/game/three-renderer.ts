@@ -16589,7 +16589,7 @@ const DELIVERY_SCALE = new Vector3();
  * ⚠️ **Built by the view only on the first frame that carries a Delivery
  * round** (`SceneFrame.delivery`), so an ordinary ride has no mesh, no
  * program and no buffer of it, and `realistic-town.browser.spec.ts` reads
- * the village frame's 50 calls unchanged.
+ * the village frame's 46 calls unchanged.
  *
  * What it adds to a frame: no shadow caster (`castShadow` is three's default
  * `false`), no shadow lookup, nothing transparent, no new pass. It wears the
