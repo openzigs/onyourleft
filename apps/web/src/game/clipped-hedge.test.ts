@@ -17,6 +17,7 @@
  * are read through their own accessors.
  */
 
+import { ShaderLib } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
@@ -347,6 +348,35 @@ describe('the clipped hedge drawn in the field hedge’s ONE mesh — #3320', ()
     // CONTROL: the planks' fence material is not taught it.
     const fence = belts.beltOf('planks')?.meshesOf('fence')[0];
     expect(drawsClippedHedge(fence?.material as never)).toBe(false);
+    belts.dispose();
+  });
+
+  // three's own program for the material, with every include the layers before the hedge's splice at.
+  const programOf = (type: string): { vertexShader: string; fragmentShader: string } =>
+    type === 'MeshBasicMaterial' ? ShaderLib.basic : ShaderLib.standard;
+
+  it('splices both attributes and the fold into the program of both materials', () => {
+    const belts = new RealisticStructureBelts(new Map());
+    const belt = belts.beltOf('hedge');
+    if (belt === undefined) throw new Error('a realistic hedge');
+    for (const shading of ['lit', 'flat'] as const) {
+      belt.setShading(shading);
+      const material = belt.meshesOf('hedge')[0]?.material as unknown as {
+        onBeforeCompile(shader: unknown, renderer: unknown): void;
+      };
+      const type = (material as unknown as { type: string }).type;
+      const program = programOf(type);
+      const shader = {
+        uniforms: {},
+        vertexShader: program.vertexShader,
+        fragmentShader: program.fragmentShader,
+      };
+      material.onBeforeCompile(shader, undefined);
+      expect(shader.vertexShader).toContain(
+        `#include <common>\nattribute float ${HEDGE_PART_ATTRIBUTE};\nattribute float ${HEDGE_SHAPE_ATTRIBUTE};`,
+      );
+      expect(shader.vertexShader).toContain(`#include <begin_vertex>\n${HEDGE_FOLD_GLSL}`);
+    }
     belts.dispose();
   });
 
