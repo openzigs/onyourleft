@@ -49,5 +49,13 @@
  *   surge is a jump in the rider's power, so a steady effort is followed; and
  *   the sweep tows a rider on its wheel back up to the line (the owner's
  *   rulings of 2026-11-30).
+ * - **11** (#3593, the owner's rulings of 2026-12-01): the line waits at once
+ *   past 15 m and, inside it, only eases (by 8 % at most) for a gap that has
+ *   kept opening for 5 s; its pace is a cruise share cut in steps on level
+ *   road and never by a climb's regroup, with no speed given back for the
+ *   gap; the speed asked moves by at most 3 % a second down and 2 % up; time
+ *   spent waiting for a rider who is riding is booked, and a late group
+ *   makes it up on level road by up to 18 % of its base power; and a rider
+ *   off the front is back once they have been behind the front bot for 5 s.
  */
-export const GROUP_RIDE_CODE_VERSION = 10;
+export const GROUP_RIDE_CODE_VERSION = 11;

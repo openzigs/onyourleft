@@ -13,7 +13,7 @@ import {
   BOT_TACTIC_WHEEL_GAP_METRES,
   CUE_CORRECTION_KINDS,
   CUE_SAME_CORRECTION_MOST,
-  GROUP_PLAN_FACTOR_CEILING,
+  GROUP_MAKEUP_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   LINE_PHASES,
   RIDER_ROLES,
@@ -37,6 +37,7 @@ import { GameSimulation, SIMULATION_STEP_SECONDS } from '../simulation';
 
 import { groupRidePlan } from './choice';
 import {
+  GROUP_BOT_CP_MARGIN,
   GROUP_BOT_CP_WATTS,
   GROUP_BOT_STRENGTH_SPREAD,
   GROUP_PULL_OFF_LANE,
@@ -180,8 +181,8 @@ describe('the line at the press', () => {
     for (const cp of strengths) {
       expect(cp).toBeGreaterThanOrEqual(GROUP_BOT_CP_WATTS * (1 - GROUP_BOT_STRENGTH_SPREAD));
       expect(cp).toBeLessThanOrEqual(GROUP_BOT_CP_WATTS * (1 + GROUP_BOT_STRENGTH_SPREAD));
-      // Over the most the plan asks of the front, so all ride the same speed.
-      expect(cp).toBeGreaterThan(GROUP_PLAN_FACTOR_CEILING * plan.basePower);
+      // Over the most the plan asks of the front, the make-up included (#3593), so all ride the same speed.
+      expect(cp).toBeGreaterThan(GROUP_MAKEUP_FACTOR_CEILING * plan.basePower);
     }
     // A spread, and the same one for the same seed, another for another.
     expect(new Set(strengths).size).toBe(7);
@@ -191,7 +192,11 @@ describe('the line at the press', () => {
     const hard = groupLine(3, 11, 500);
     for (const member of hard) {
       if (member.kind === 'bot') {
-        expect(member.capacity.cpWatts).toBeGreaterThan(GROUP_PLAN_FACTOR_CEILING * 500);
+        // 1.2 × 1.18 × 500 W before its strength, 15 % either side: the weakest is over 600 W.
+        expect(member.capacity.cpWatts).toBeGreaterThan(GROUP_MAKEUP_FACTOR_CEILING * 500);
+        expect(member.capacity.cpWatts).toBeGreaterThanOrEqual(
+          GROUP_BOT_CP_MARGIN * GROUP_MAKEUP_FACTOR_CEILING * 500 * (1 - GROUP_BOT_STRENGTH_SPREAD),
+        );
       }
     }
   });
@@ -255,8 +260,9 @@ describe('the group stepped beside the rider', () => {
 
   it('waits for a rider who has stopped, and rides on for one who has not', () => {
     // On the wheel and riding: no wait. The same ride with the caller's word: the line holds.
-    const riding = last(ride(started(), 20, 120).frames);
-    const stopped = last(ride(started(), 20, 120, { stopped: (second) => second > 10 }).frames);
+    // 150 W holds the wheel; at 120 W the gap opens, and since #3593 a line eases for that.
+    const riding = last(ride(started(), 20, 150).frames);
+    const stopped = last(ride(started(), 20, 150, { stopped: (second) => second > 10 }).frames);
     expect(riding.phase).not.toBe('waiting');
     expect(stopped.phase).toBe('waiting');
     expect(stopped.log.some((entry) => entry.phase === 'waiting' && entry.at > 10)).toBe(true);
@@ -265,7 +271,7 @@ describe('the group stepped beside the rider', () => {
 
   it('carries the group’s speed now: the plan’s on the road, and the eased speed while the line holds', () => {
     const plan = started().road.plan;
-    const riding = last(ride(started(), 20, 120).frames);
+    const riding = last(ride(started(), 20, 150).frames);
     expect(riding.groupSpeedMps).toBeCloseTo(plan.speedNowAt(0), 6);
     // A rider who stops pedalling for good: the line holds at their speed, under the plan's.
     const { frames } = ride(started(), 60, 0, { stopped: () => true });

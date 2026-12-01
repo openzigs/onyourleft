@@ -850,3 +850,75 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     over their own speed, never past the wheel of the bot ahead of it, and never while the line
     holds for them. One who drops out of the band ends the tow, and is offered no other for 60 s.
 
+- **2026-12-01** — **D-2.6's and Q1's *"time the group spends waiting or regrouping for the rider
+  is not chased back"* now holds only for a rider who has stopped, and D-4's waiting has a
+  threshold.** The owner ruled on [#3593](https://github.com/openzigs/onyourleft/issues/3593)
+  after the tablet ride of 2026-12-01, in which a group set to 20 mph rode 12 to 16 mph on level
+  road at a steady effort and its speed swung by 8 mph within seconds: *"the group speed swings
+  too much on flats; they do not seem to be doing the average, or over the average to keep the
+  average."* The diagnosis on that issue reproduced it in the harness (#3309) and names four
+  causes; this entry records what replaced each.
+  1. **The line waits past 15 m, and inside it only eases for a gap that keeps opening.** The
+     2026-11-27 entry's item 2 (*"a line paced to the rider gives speed back as the rider comes
+     off the wheel"*) is withdrawn: it took a quarter of the line's speed at 5 m off the wheel
+     and all of it at 16 m. Now the line waits at once when the rider is more than 15 m (about
+     50 ft) behind the wheel. Inside 15 m a steady gap, or one that is closing, is left alone;
+     only a gap that has kept opening for 5 s eases the line, and by at most 8 % (a *soft wait*).
+     A wait ends once the rider has been back inside the 5 m wheel band for 3 s. D-4.4 is
+     unchanged: a rider who stops has a stopped group.
+  2. **The pace is a cruise share, cut in steps, and a climb never sets it.** The 2026-11-27
+     entry's item 1 (*"the first wait seeds the rider's pace with their speed over the plan's"*)
+     is withdrawn for level road: read on a climb it was the rider's power to weight (0.70 in the
+     diagnosis's ride), and the line was then asked 15 mph on level road where the same rider
+     holds 21 mph in the draft. The cruise share is cut by 4 % at a real loss on level road and
+     comes back by 1 % a minute with the line at its pace; a hold that has regrouped over a
+     crest cuts nothing. On road steeper than 1.5 % a separate climbing share is still read from
+     the rider's own speed, where the draft is worth little.
+  3. **The speed asked of the line changes slowly**: by at most 3 % of the plan's speed a second
+     down and 2 % a second up, so no hold beginning or ending is a step in the group's speed.
+     Not for a rider who stops.
+  4. **A wait is made up on level road, within a bound. This reverses D-2.6 and Q1's answer for a
+     rider who is riding.** Time the line spends waiting or regrouping for a rider who is riding
+     is booked as riding time, so the group is late by it. A late group lifts its front by up to
+     18 % of the base power (about +5.5 % of speed: 20.35 to 21.5 mph at a 20 mph target, which
+     the weakest rider of the diagnosis, 150 W, held in the draft), whole at 60 s late and in
+     proportion under it, **only on road flatter than 1 %, and only while the rider is on a
+     wheel at the plan's pace**: it comes on over 20 s and goes within 5 s. **A full stop is
+     never made up**, nor is time ridden at a pace cut for the rider. D-2.3's climbing cap
+     (+5 %) and D-2.4's floor are unchanged, so climbs ride as before, and nothing brakes a bot
+     on a descent (#3406 stands). D-5.8's ride page still shows both averages.
+  5. **The rider on the front: nothing changes.** The diagnosis proposed a tighter fade (0.3 m/s
+     under the group's speed for 2 s, where it is 1.5 km/h for 5 s) and a bot that holds 98 % of
+     the speed asked behind a fading rider. **Neither is built.** A bot cannot hold a speed
+     behind a slower rider without riding through them, and with the tighter fade the harness
+     had a bot through the steady 150 W rider on level road: both against the 2026-12-01 entry
+     above (#3498, *"no bot rides through a rider who holds their place"*), which stands where
+     the two meet. So the line still rides the speed of a rider on the front for the 5 s of
+     their fade.
+  6. **Off the front ends when the line has the rider back**: behind its front bot for 5 s, and
+     not only behind its last bot. The seat then follows the road, as the entry above has it.
+
+  **Choices the maintainer made inside those rulings**, each a feel parameter for the owner's
+  ride. A gap is *opening* when it grows by more than 0.1 m/s. A soft wait also ends once the
+  gap has not opened for 10 s, and any other wait once a rider inside 15 m has not closed on
+  the line for 5 s, so a rider who keeps a distance of their own (#3444) is not slowed to a
+  standstill. A *real loss* is a wait past 15 m for a rider who had been in a seat behind a
+  wheel for 10 s, or one that begins within 30 s of the last loss's end; a soft wait is one
+  only where it repeats a loss so and has run 10 s, and then cuts no lower than 92 %. So a
+  rider who eases for a few seconds once a minute cuts nothing, and a line that has just come past a
+  rider, or regrouped for them, cuts nothing. A further two: the rise of the speed asked does
+  not bind while the line holds for a rider coming back to it, nor its fall over a crest, where
+  a regrouping line stops pedalling at once as it always has (#3421); and the climbing share
+  comes back only for a rider within 2 m of the wheel. The bots are sized over the lifted front
+  (1.2 × 1.18 of the base power), which also leaves *Faster* room above the starting target.
+
+  **Measured** on the diagnosis's ride (seven bots, a soft drop, 20 mph, one 700 m climb at 4 %
+  and its descent, then 14 km level, a rider of 83 kg with their bicycle at a steady 150 W): on
+  the level road after the climb the front averaged 20.5 mph where it had averaged 19.4, was
+  under 19 mph for 1.5 % of it where it had been for 23 %, and changed by at most 1.7 mph in any
+  10 s where it had changed by 4.3; the whole ride averaged 19.4 mph where it had averaged
+  18.7, short of the 19.5 the diagnosis aimed at, which it reached only with item 5's fade. `apps/web/tools/group-ride-harness/holds-target.flat.test.ts` holds those numbers.
+  Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's physics is not
+  touched (D-4.5). Every figure is *proposed* for the harness and the owner's ride. Built in
+  `packages/domain/src/group-ride/` `no-drop.ts`, `plan.ts`, `rotation.ts` and `step.ts`,
+  `GROUP_RIDE_CODE_VERSION` 11. (#3593)

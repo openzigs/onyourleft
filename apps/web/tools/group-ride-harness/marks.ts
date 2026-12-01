@@ -34,6 +34,10 @@
  * | `holds-the-plan` | `surger` | flat, hilly | the line no more than {@link FRONT_DRAG_MOST_KMH} over the group's speed behind them on the front (#3499) |
  * | `pulls-when-told` | `presses-when-told` | all, and `told.climb.test.ts`'s long climb | no turn on the front longer than {@link TOLD_PULL_SECONDS} (#3443) |
  *
+ * **What the group's speed does on level road at a steady effort** (#3593,
+ * the owner's ride of 2026-12-01) is not a mark here: it is held by
+ * `holds-target.flat.test.ts`, on a longer road of its own (`holds-target.ts`).
+ *
  * ⚠️ **A mark that `awaits` an issue is not yet a gate** (#3502). The seven
  * after `wanders-at-pace` were written red: the owner's ride of 2026-11-29
  * found what they score, and the harness as it stood scored none of it. A
@@ -94,6 +98,13 @@ export const NO_CORRECTION_ISSUE = 3503;
  */
 export const BEHIND_FLICKER_ISSUE = 3536;
 
+/**
+ * The issue for a rider who overstays the front and is not brought round
+ * while a climb holds the come-through and they are inside the fade's margin
+ * (#3610, found by #3593).
+ */
+export const HELD_COME_THROUGH_ISSUE = 3610;
+
 /** A ride of a mark that is not yet a gate: the issue whose fix it waits for, by rider and course. */
 type Awaiting = Readonly<
   Partial<Record<ScriptedRider, Readonly<Partial<Record<CourseName, number>>>>>
@@ -119,18 +130,28 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // course the sweep's tow (#3498, the owner's ruling of 2026-11-30) brings the rider back.
   'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'hilly') },
   // What #3498 left: flips behind the line, gapped or off the back, never through ahead (#3536).
+  // The four steady efforts' rides came off with #3593: a line that waits only past 15 m, and
+  // changes speed slowly, no longer flips a rider between gapped and off the back.
   'no-flicker': {
     screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
-    'effort-150': on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
-    'effort-200': on(BEHIND_FLICKER_ISSUE, 'hilly'),
-    'effort-250': on(BEHIND_FLICKER_ISSUE, 'hilly'),
   },
   // `main`'s entry for the screen rider's hilly ride, written red against #3498, now with the
   // issue that owns it (#3543): on the front, the HUD's *Group* is their own speed (#3501), so
   // they carry it onto the climb at a real jump in power, and the line rightly does not chase.
   'never-ahead': { screen: on(3543, 'hilly') },
   // A bot past the screen rider as they latch back on, and past them as they brake hard (#3536).
-  'no-pass-through': { screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling') },
+  // And, since #3593 moved when the changes fall on the hilly course, one past the rider who
+  // presses and holds the group's speed aside: down the 8 % descent, where no bot can brake and
+  // the rotation seats them last 30 s into a change they have not dropped out of (#3500), a bot
+  // level with them goes by in the tick they are seated. The same latch-on as the screen rider's.
+  'no-pass-through': {
+    screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
+    'presses-holds': on(BEHIND_FLICKER_ISSUE, 'hilly'),
+  },
+  // #3593 moved when this rider reaches the front: 30 s before a climb, which then holds the
+  // come-through (#3443) while they ride it under the speed asked by less than the fade's
+  // margin. 125 s on the front. Both rules are older than #3593 (#3610).
+  'brought-round': { 'effort-200': on(HELD_COME_THROUGH_ISSUE, 'rolling') },
 };
 
 /**

@@ -30,6 +30,10 @@ import type { GroupLedger, GroupPlan } from './plan';
 import { ROTATION_CATCH_UP_SHARE, type LineMember, type MemberView } from './rotation';
 import stepSource from './step.ts?raw';
 import {
+  GROUP_EASE_DOWN_PER_SECOND,
+  GROUP_EASE_UP_PER_SECOND,
+  GROUP_MAKEUP_OFF_SECONDS,
+  GROUP_MAKEUP_ON_SECONDS,
   startGroupRide,
   stepGroupRide,
   type GroupPhysics,
@@ -622,8 +626,12 @@ describe('no-drop (#3301)', () => {
 
   it('holds the line for a rider off the back: the eased speed is the group’s speed now, and what the bots are asked', () => {
     // 30.65 m behind b2 at 8 m/s: 3.83 s of the 10 s at which the ease is whole.
-    const { answer } = tick({ distanceM: 70, speedMps: GROUP_MPS });
+    // The line already eased down to it (#3593): how it gets there is below.
     const eased = GROUP_MPS * (1 - 30.65 / 80);
+    const { answer } = tick(
+      { distanceM: 70, speedMps: GROUP_MPS },
+      { ...start(), easeShare: 1 - 30.65 / 80 },
+    );
     expect(answer.state.rotation.phase).toBe('waiting');
     expect(answer.rotation.roles.you).toBe('off-the-back');
     expect(answer.groupSpeedMps).toBeCloseTo(eased, 9);
@@ -637,7 +645,10 @@ describe('no-drop (#3301)', () => {
     const eased = GROUP_MPS * (1 - 30.65 / 80);
     const rider = { distanceM: 70, speedMps: GROUP_MPS };
     // At the eased speed already: the feed-forward and no correction.
-    const { answer, physics } = tick(rider, withBot(start(), 'b1', { speedMps: eased }));
+    const { answer, physics } = tick(
+      rider,
+      withBot({ ...start(), easeShare: 1 - 30.65 / 80 }, 'b1', { speedMps: eased }),
+    );
     const held = physics.holdWatts(eased, 0, 1);
     expect(held).toBeLessThan(150 - FRONT_M / GROUP_MPS);
     expect(answer.state.bots.b1?.powerWatts).toBeCloseTo(held, 9);
@@ -660,43 +671,66 @@ describe('no-drop (#3301)', () => {
     expect(stopped.answer.rotation.roles.you).toBe('in-line');
   });
 
-  it('books a held tick as paused, and the road covered in it at the plan’s own time', () => {
+  it('books a tick held for a stopped rider as paused, and the road covered in it at the plan’s own time', () => {
     const off = { distanceM: 70, speedMps: GROUP_MPS };
-    const first = tick(off).answer;
+    const first = tick(off, start(), { riderStopped: true }).answer;
     expect(first.state.ledger).toEqual({ ridingSeconds: 0 });
     expect(first.state.heldFromM).toBe(FRONT_M);
     // Half a second on, inside the window: still held. The first tick's road is booked now.
     const frontNow = first.state.bots.b1?.distanceM as number;
-    const second = tick(off, first.state).answer;
+    const second = tick(off, first.state, { riderStopped: true }).answer;
     expect(second.state.ledger.ridingSeconds).toBeCloseTo((frontNow - FRONT_M) / GROUP_MPS, 12);
     expect(second.state.ledger.ridingSeconds).toBeLessThan(0.5);
     expect(second.state.heldFromM).toBe(frontNow);
   });
 
-  it('rides the plan’s un-chased power after a wait: the group is as late as it was before it', () => {
+  it('books a tick the line waits for a riding rider as riding time: the group is late by the wait (#3593)', () => {
+    // A minute of waiting for a rider who is riding, and still 10 s and more behind.
+    const off = { distanceM: 0, speedMps: GROUP_MPS };
+    let state = start();
+    for (let at = 0; at < 120; at += 1) {
+      const { answer } = tick(off, state);
+      expect(answer.state.noDrop.hold).toBe('waiting');
+      expect(answer.state.heldFromM).toBeNull();
+      state = answer.state;
+    }
+    expect(state.ledger).toEqual({ ridingSeconds: 60 });
+    // Late by the minute less the plan's time for the road the front covered in it.
+    const frontM = state.bots.b1?.distanceM as number;
+    const late = state.ledger.ridingSeconds - PLAN.plannedSecondsAt(frontM);
+    // The stand-in bots coast down slowly, so most of the minute is road covered.
+    expect(late).toBeGreaterThan(5);
+    expect(late).toBeCloseTo(60 - frontM / GROUP_MPS, 9);
+  });
+
+  it('rides the plan’s un-chased power after a stop: the group is as late as it was before it', () => {
     const off = { distanceM: 70, speedMps: GROUP_MPS };
     // Every bot at 2 m/s as the wait begins, so the second it waits is mostly lost.
     const slow = ['b1', 'b2', 'b3'].reduce(
       (state, id) => withBot(state, id, { speedMps: 2 }),
       start(),
     );
-    const first = tick(off, slow).answer;
-    const second = tick(off, first.state).answer;
-    // The rider is back on b2's wheel at the next window: the line is released.
+    const first = tick(off, slow, { riderStopped: true }).answer;
+    const second = tick(off, first.state, { riderStopped: true }).answer;
+    // The rider is back on b2's wheel at the next window, and has been for the release time:
+    // the line is released.
     const b2 = second.state.bots.b2 as NonNullable<typeof second.state.bots.b2>;
     const frontAfter = second.state.bots.b1?.distanceM as number;
-    // The pace the wait seeded is set aside, so the line is asked the plan's speed at once
-    // and what is read is the ledger alone.
+    // A line that stopped with the rider sets off with them: the tick the stop's hold
+    // ends it is asked the plan's speed again, not 2 % a second up from where it stood.
+    expect(second.state.easeShare).toBeLessThan(0.7);
+    expect(second.state.noDrop.restarting).toBe(true);
     const third = tick(
       { distanceM: b2.distanceM - 0.65, speedMps: GROUP_MPS },
-      { ...second.state, noDrop: { ...second.state.noDrop, paceShare: null } },
+      { ...second.state, noDrop: { ...second.state.noDrop, backSinceMs: -3_000 } },
     );
     expect(third.answer.state.noDrop.hold).toBeNull();
     expect(third.answer.groupSpeedMps).toBe(GROUP_MPS);
+    expect(third.answer.state.easeShare).toBe(1);
     // #3298's plan, read back: 150 W and a watt for each second late. A second of
-    // waiting changed nothing: it is as late as on the start line, −FRONT_M / 8 s.
+    // stopping changed nothing: it is as late as on the start line, −FRONT_M / 8 s.
     expect(third.answer.state.bots.b1?.powerWatts).toBeCloseTo(150 - FRONT_M / GROUP_MPS, 9);
-    // Chased, it would ride a watt more for each second the wait cost: the second
+    // Chased, it would ride a watt more for each second the stop cost: the second
     // it took, less the plan's time for the road the line rolled over in it.
     const chased = 150 + (1 - frontAfter / GROUP_MPS);
     expect(chased - (150 - FRONT_M / GROUP_MPS)).toBeGreaterThan(0.5);
@@ -722,19 +756,133 @@ describe('no-drop (#3301)', () => {
     ).toBe(frontNow);
   });
 
-  it('paces the line to the rider once their pace is remembered: asked a margin over it, ridden as an eased speed, and not booked', () => {
-    // Half the plan's speed remembered, and the rider on b2's wheel at 4 m/s.
-    const paced: NoDropState = { ...startNoDrop(0), paceShare: 0.5 };
-    const { answer } = tick({ distanceM: 100, speedMps: 4 }, { ...start(), noDrop: paced });
+  it('rides the line at its cruise share once one is cut: the plan’s speed by it, an eased speed, and not booked', () => {
+    // Three quarters of the plan's speed, the line already down to it, the rider on b2's wheel.
+    const paced: NoDropState = { ...startNoDrop(0), paceShare: 0.75 };
+    const { answer } = tick(
+      { distanceM: 100, speedMps: 6 },
+      { ...start(), noDrop: paced, easeShare: 0.75 },
+    );
     expect(answer.state.noDrop.hold).toBeNull();
     expect(answer.state.rotation.phase).toBe('steady');
-    expect(answer.groupSpeedMps).toBeCloseTo(GROUP_MPS * 0.5 * 1.05, 9);
+    expect(answer.groupSpeedMps).toBeCloseTo(GROUP_MPS * 0.75, 9);
     expect(answer.rotation.demands.b1).toBe(answer.groupSpeedMps);
     // At the plan's 8 m/s the front is over that: it pedals nothing.
     expect(answer.state.bots.b1?.powerWatts).toBe(0);
-    // The eased pace is the rider's ride: not riding time for the plan.
+    // A pace cut for the rider is the rider's ride: not riding time for the plan.
     expect(answer.state.ledger).toEqual({ ridingSeconds: 0 });
     expect(answer.state.heldFromM).toBe(FRONT_M);
+  });
+
+  describe('the speed asked changes slowly (#3593, the owner’s ruling of 2026-12-01)', () => {
+    it('falls by no more than 3 % of the plan’s speed a second when a hold begins, down to the held speed', () => {
+      expect(GROUP_EASE_DOWN_PER_SECOND).toBe(0.03);
+      const off = { distanceM: 70, speedMps: GROUP_MPS };
+      const first = tick(off).answer;
+      expect(first.state.noDrop.hold).toBe('waiting');
+      // What no-drop asks is 30.65 m of the 80 m under the rider's speed: 4.9 m/s, at once.
+      expect(first.state.noDrop.easedSpeedMps).toBeCloseTo(GROUP_MPS * (1 - 30.65 / 80), 9);
+      // What the bots are asked is half a second's 3 % under the plan's.
+      expect(first.groupSpeedMps).toBeCloseTo(GROUP_MPS * (1 - 0.03 * 0.5), 12);
+      expect(first.rotation.demands.b1).toBe(first.groupSpeedMps);
+      let state = first.state;
+      let last = first.groupSpeedMps;
+      for (let at = 1; at < 60; at += 1) {
+        // The rider keeps their distance behind the front, so the held speed stays.
+        const frontM = state.bots.b1?.distanceM as number;
+        const { answer } = tick({ distanceM: frontM - 31.3, speedMps: GROUP_MPS }, state);
+        expect(last - answer.groupSpeedMps).toBeLessThanOrEqual(GROUP_MPS * 0.03 * 0.5 + 1e-12);
+        last = answer.groupSpeedMps;
+        state = answer.state;
+      }
+      expect(last).toBeLessThan(0.7 * GROUP_MPS);
+      expect(last).toBeCloseTo(state.noDrop.easedSpeedMps as number, 9);
+    });
+
+    it('rises by no more than 2 % a second once the line is released or its pace comes back', () => {
+      expect(GROUP_EASE_UP_PER_SECOND).toBe(0.02);
+      const { answer } = tick(RIDER_AT, { ...start(), easeShare: 0.5 });
+      expect(answer.state.noDrop.hold).toBeNull();
+      expect(answer.state.noDrop.easedSpeedMps).toBeNull();
+      expect(answer.groupSpeedMps).toBeCloseTo(GROUP_MPS * (0.5 + 0.02 * 0.5), 12);
+      expect(answer.state.easeShare).toBeCloseTo(0.51, 12);
+      // Still eased, so the front rides what holds that speed and not the plan's power.
+      expect(answer.state.bots.b1?.powerWatts).toBe(0);
+      // And at the plan's speed again it is not eased at all.
+      const whole = tick(RIDER_AT, { ...start(), easeShare: 0.995 }).answer;
+      expect(whole.groupSpeedMps).toBe(GROUP_MPS);
+      expect(whole.state.easeShare).toBe(1);
+    });
+
+    it('follows the held speed up at once while the line holds for a rider coming back', () => {
+      // A line nearly stopped, and the rider 30.65 m back at the plan's speed.
+      const { answer } = tick(
+        { distanceM: 70, speedMps: GROUP_MPS },
+        { ...start(), easeShare: 0.1 },
+      );
+      expect(answer.state.noDrop).toMatchObject({ hold: 'waiting', softWait: false });
+      expect(answer.groupSpeedMps).toBeCloseTo(GROUP_MPS * (1 - 30.65 / 80), 9);
+    });
+
+    it('has the line at a stopped rider’s speed at once: a stop is not a swing', () => {
+      const stopped = tick({ distanceM: 100, speedMps: 2 }, start(), { riderStopped: true });
+      expect(stopped.answer.groupSpeedMps).toBeCloseTo(2 * (1 - 0.65 / 20), 9);
+      expect(stopped.answer.state.easeShare).toBeCloseTo((2 * (1 - 0.65 / 20)) / GROUP_MPS, 12);
+    });
+  });
+
+  describe('the make-up (#3593, the owner’s ruling of 2026-12-01)', () => {
+    /** A plan whose front power says how much of the make-up it was asked: 150 W and 100 W for the whole of it. */
+    const asking: GroupPlan = {
+      ...PLAN,
+      powerAt: (_odometer: number, _ledger: GroupLedger, makeUp = 0) => watts(150 + 100 * makeUp),
+    };
+    const share = (state: GroupRideState): number =>
+      ((state.bots.b1?.powerWatts as number) - 150) / 100;
+
+    it('comes on over 20 s for a rider on a wheel at the plan’s pace, and is whole from then on', () => {
+      expect(GROUP_MAKEUP_ON_SECONDS).toBe(20);
+      let state = start();
+      for (let at = 1; at <= 50; at += 1) {
+        const frontM = state.bots.b1?.distanceM as number;
+        const rider = { distanceM: frontM - 1.3, speedMps: GROUP_MPS };
+        state = tick(rider, state, { plan: asking }).answer.state;
+        const expected = Math.min(1, (at * 0.5) / GROUP_MAKEUP_ON_SECONDS);
+        expect(state.makeUpShare).toBeCloseTo(expected, 9);
+        expect(share(state)).toBeCloseTo(expected, 9);
+      }
+      expect(state.makeUpShare).toBe(1);
+    });
+
+    it('goes in 5 s once the rider is off the wheel, held for, at a cut pace or on the front', () => {
+      expect(GROUP_MAKEUP_OFF_SECONDS).toBe(5);
+      const whole = { ...start(), makeUpShare: 1 };
+      // Gapped: 10 m behind b2.
+      const gapped = tick({ distanceM: 90.65, speedMps: GROUP_MPS }, whole, { plan: asking });
+      expect(gapped.answer.state.noDrop.standing).toBe('gapped');
+      expect(gapped.answer.state.makeUpShare).toBeCloseTo(0.9, 12);
+      expect(share(gapped.answer.state)).toBeCloseTo(0.9, 9);
+      // Held for: stopped in their seat.
+      const held = tick(RIDER_AT, whole, { plan: asking, riderStopped: true });
+      expect(held.answer.state.makeUpShare).toBeCloseTo(0.9, 12);
+      // A cut pace.
+      const cut = tick(
+        RIDER_AT,
+        { ...whole, noDrop: { ...startNoDrop(0), paceShare: 0.96 }, easeShare: 0.96 },
+        { plan: asking },
+      );
+      expect(cut.answer.state.makeUpShare).toBeCloseTo(0.9, 12);
+      // The line still coming back up to its pace.
+      const rising = tick(RIDER_AT, { ...whole, easeShare: 0.9 }, { plan: asking });
+      expect(rising.answer.state.makeUpShare).toBeCloseTo(0.9, 12);
+      // On the front: no wheel.
+      const riderFirst = [RIDER, bot('b1'), bot('b2'), bot('b3')];
+      const front = tick(RIDER_AT, { ...start(riderFirst), makeUpShare: 1 }, { plan: asking });
+      expect(front.answer.state.makeUpShare).toBeCloseTo(0.9, 12);
+      // And never on a drop ride, which holds its plan.
+      const drop = tick(RIDER_AT, whole, { plan: asking, kind: 'drop' });
+      expect(drop.answer.state.makeUpShare).toBeCloseTo(0.9, 12);
+    });
   });
 
   it('does not book a rider’s own pull under the group’s speed, and books one at it', () => {

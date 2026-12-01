@@ -145,7 +145,10 @@ wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
 efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, and #3443's `presses-when-told`)
 over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
 `presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
-for its whole length. **Since #3502 it rides the session as the game does**
+for its whole length, and **`holds-target.flat.test.ts` rides #3593's road** (one 4 % climb, then
+14 km level, at a steady 150 W, 150 W coasting 4 s a minute, and 180 W; `holds-target.ts`) and
+holds what the group's speed does on the level after it: its mean, its time under 19 mph, the
+most it changes in 10 s, and the ride's average. **Since #3502 it rides the session as the game does**
 (`startGroupRideSession`, `stepGroupRideSession`, `pressGroupPullOff`): the rules, the cues and the
 drawing, at the game's 0.05 s tick, with **7 bots**, on one seed fixed in the harness. Before #3502 it
 rode the rules alone at 0.25 s with 5 bots, and passed every mark while the owner's ride never had a

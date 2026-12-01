@@ -137,7 +137,7 @@
  */
 
 import {
-  GROUP_PLAN_FACTOR_CEILING,
+  GROUP_MAKEUP_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   nextUnit,
   raceRandom,
@@ -253,7 +253,8 @@ export function groupLine(
 ): readonly LineMember[] {
   const least = Math.max(
     GROUP_BOT_CP_WATTS,
-    GROUP_BOT_CP_MARGIN * GROUP_PLAN_FACTOR_CEILING * basePowerWatts,
+    // #3593: over the most a late group's front rides to make time up, not only the plan's own most.
+    GROUP_BOT_CP_MARGIN * GROUP_MAKEUP_FACTOR_CEILING * basePowerWatts,
   );
   const line: LineMember[] = [];
   let random = raceRandom(seed);
