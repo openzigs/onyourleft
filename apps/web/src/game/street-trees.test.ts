@@ -19,25 +19,30 @@ import {
   streetBeside,
 } from './footprint-fixtures-testing';
 import { footprintPlans, FOOTPRINT_MAX_VERTICES, mappedTown } from './footprint-buildings';
-import { landClassMask } from './land-class';
+import { landClassMask, NO_LAND_CLASS } from './land-class';
+import { terrainHeightAt } from './landform';
 import { mappedBuildingsOf } from './mapped-buildings';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { hairpinRoute, northRoute } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
 import { sceneFrame, sideRoadNaturalMargin } from './scene';
 import { SCENERY_PLAN, speciesIn } from './scenery-plan';
+import { BUILDING_CLEARANCE_METRES } from './settlements';
 import { atStartLine } from './simulation';
 import {
   STREET_TREE_BACK_METRES,
+  STREET_TREE_DOOR_PATH_METRES,
   STREET_TREE_FURNITURE_METRES,
   STREET_TREE_ROAD_METRES,
   STREET_TREE_SCALE,
   STREET_TREE_SPACING_METRES,
+  streetTreeStand,
   streetTreesAt,
 } from './street-trees';
 import {
   CITY_PAVEMENT_WIDTH_METRES,
   KERB_LATERAL_METRES,
+  PAVEMENT_WIDTH_METRES,
   streetsAt,
   type VillageStreet,
 } from './streets';
@@ -65,7 +70,12 @@ function beside(
   return { along: near.along, lateral: near.lateral, distance: near.distance };
 }
 
-/** A city centre's streets from 1 000 m to 2 000 m of {@link FARMLAND}. */
+/**
+ * A city centre's streets from 1 000 m to 2 000 m of {@link FARMLAND}: its
+ * pieces alone (`streets.ts` §`VillageStreet.wrappedSite` below nought), not
+ * the villages' streets either side, which are planted too and are the next
+ * describe's.
+ */
 function cityStreets(junctions: readonly Junction[] = []): readonly VillageStreet[] {
   return streetsAt(
     FARMLAND,
@@ -77,12 +87,12 @@ function cityStreets(junctions: readonly Junction[] = []): readonly VillageStree
     undefined,
     stretch('city-centre', 1_000, 2_000),
     junctions,
-  );
+  ).filter((street) => street.wrappedSite < 0);
 }
 
 describe('the placer: a town street’s trees — #3319', () => {
   const streets = cityStreets();
-  const trees = streetTreesAt(streets, FARMLAND, origin);
+  const trees = streetTreesAt(streets, FARMLAND, origin, seed, NO_LAND_CLASS);
 
   it('plants a town street’s pavement both sides, each a street tree', () => {
     // A kilometre each side in 96 m pieces, five places a piece and side between
@@ -137,7 +147,7 @@ describe('the placer: a town street’s trees — #3319', () => {
   });
 
   it('is the same trees on every ask, and grows the street’s species', () => {
-    expect(streetTreesAt(streets, FARMLAND, origin)).toEqual(trees);
+    expect(streetTreesAt(streets, FARMLAND, origin, seed, NO_LAND_CLASS)).toEqual(trees);
     const species = new Set(
       trees.map(
         (tree) =>
@@ -159,7 +169,7 @@ describe('the placer: a town street’s trees — #3319', () => {
       source: 'mapped',
       arms: [{ side: 1, angleDegrees: 90, widthClass: 'minor', line: new Float32Array(0) }],
     };
-    const mouthed = streetTreesAt(cityStreets([junction]), FARMLAND, origin);
+    const mouthed = streetTreesAt(cityStreets([junction]), FARMLAND, origin, seed, NO_LAND_CLASS);
     const right = mouthed.filter((tree) => beside(FARMLAND, tree).lateral > 0);
     // The mouth is half a minor road and a margin each way, and a tree a
     // spacing in from a run's end.
@@ -191,6 +201,8 @@ describe('the placer: a town street’s trees — #3319', () => {
       ),
       hairpin,
       hairpinOrigin,
+      hairpinSeed,
+      NO_LAND_CLASS,
     );
     const clear = KERB_LATERAL_METRES + STREET_TREE_ROAD_METRES;
     for (const tree of planted) {
@@ -202,16 +214,104 @@ describe('the placer: a town street’s trees — #3319', () => {
     expect(planted.length).toBeGreaterThan(0);
   });
 
-  it('CONTROL: plants no village street, and no street off a city centre', () => {
-    const villages = streetsAt(FARMLAND, origin, seed, 0, FARMLAND.totalDistance);
-    expect(villages.length).toBeGreaterThan(0);
-    expect(streetTreesAt(villages, FARMLAND, origin)).toEqual([]);
-    // The rule is the street's, not its width's: a city's piece filed as a
-    // village's site is not planted.
-    const piece = streets.find((street) => street.wrappedSite < 0);
-    if (piece === undefined) throw new Error('a city piece');
-    expect(streetTreesAt([piece], FARMLAND, origin).length).toBeGreaterThan(0);
-    expect(streetTreesAt([{ ...piece, wrappedSite: 7 }], FARMLAND, origin)).toEqual([]);
+  it('stands a city’s trees on its pavement, and a village’s in the verge behind its narrower one', () => {
+    // A city's 3.5 m pavement holds a trunk a metre in from its back, 2.5 m
+    // from the kerb: past the carriageway's 2 m clearance.
+    expect(streetTreeStand(CITY_PAVEMENT_WIDTH_METRES)).toEqual({
+      fromKerb: CITY_PAVEMENT_WIDTH_METRES - STREET_TREE_BACK_METRES,
+      inVerge: false,
+    });
+    // A village's 2 m one would put it a metre from the kerb, inside it, so
+    // the trunk stands the same metre out past the back edge.
+    expect(streetTreeStand(PAVEMENT_WIDTH_METRES)).toEqual({
+      fromKerb: PAVEMENT_WIDTH_METRES + STREET_TREE_BACK_METRES,
+      inVerge: true,
+    });
+  });
+});
+
+/** The procedural villages' streets along {@link FARMLAND}: no urban class, so every street is a village's. */
+function villageStreets(): readonly VillageStreet[] {
+  return streetsAt(FARMLAND, origin, seed, 0, FARMLAND.totalDistance);
+}
+
+describe('the placer: a village street’s trees — #3319, the owner’s ruling of 2026-12-01', () => {
+  const streets = villageStreets();
+  const trees = streetTreesAt(streets, FARMLAND, origin, seed, NO_LAND_CLASS);
+
+  it('plants a village street’s pavement both sides, each a street tree in the verge a metre behind it', () => {
+    expect(streets.length).toBeGreaterThan(0);
+    expect(trees.length).toBeGreaterThan(10);
+    const sides = new Set(trees.map((tree) => Math.sign(beside(FARMLAND, tree).lateral)));
+    expect(sides).toEqual(new Set([1, -1]));
+    for (const tree of trees) {
+      expect(tree.kind).toBe('tree-broadleaf');
+      expect(tree.setting).toBe('street');
+      expect(tree.scale).toBe(STREET_TREE_SCALE);
+      expect(beside(FARMLAND, tree).distance).toBeCloseTo(
+        KERB_LATERAL_METRES + PAVEMENT_WIDTH_METRES + STREET_TREE_BACK_METRES,
+        2,
+      );
+      const { along } = beside(FARMLAND, tree);
+      expect(streets.some((street) => along > street.from && along < street.to)).toBe(true);
+    }
+  });
+
+  it('stands each one on the verge’s ground, not on the pavement’s top', () => {
+    for (const tree of trees) {
+      const { along, lateral } = beside(FARMLAND, tree);
+      expect(tree.y).toBeCloseTo(
+        terrainHeightAt(FARMLAND, origin, seed, along, lateral, NO_LAND_CLASS),
+        3,
+      );
+    }
+    // Non-vacuity: the verge is below the pavement's top, which a tree on the
+    // walk's height would stand at.
+    const walkTop = Math.max(
+      ...streets.flatMap((street) => street.walks.map((walk) => walk[1] as number)),
+    );
+    expect(Math.max(...trees.map((tree) => tree.y))).toBeLessThan(walkTop - 0.1);
+  });
+
+  it('spaces them a city’s lamp spacing apart, and stands none by a piece of furniture or across a door path', () => {
+    const furniture = streets.flatMap((street) => street.furniture);
+    const paths = streets.flatMap((street) => street.doorPaths);
+    for (const tree of trees) {
+      for (const piece of furniture) {
+        expect(Math.hypot(piece.x - tree.x, piece.z - tree.z)).toBeGreaterThanOrEqual(
+          STREET_TREE_FURNITURE_METRES,
+        );
+      }
+      for (const { walk } of paths) {
+        for (let at = 0; at + 5 < walk.length; at += 3) {
+          expect(
+            toSegment(
+              tree.x,
+              tree.z,
+              walk[at] as number,
+              walk[at + 2] as number,
+              walk[at + 3] as number,
+              walk[at + 5] as number,
+            ),
+          ).toBeGreaterThanOrEqual(STREET_TREE_DOOR_PATH_METRES);
+        }
+      }
+    }
+    // No two neighbours on one side nearer than a spacing.
+    for (const side of [1, -1]) {
+      const along = trees
+        .map((tree) => beside(FARMLAND, tree))
+        .filter((place) => Math.sign(place.lateral) === side)
+        .map((place) => place.along)
+        .sort((a, b) => a - b);
+      for (let at = 1; at < along.length; at += 1) {
+        expect((along[at] as number) - (along[at - 1] as number)).toBeGreaterThan(
+          STREET_TREE_SPACING_METRES - 0.25,
+        );
+      }
+    }
+    // Non-vacuity: the village has front paths for the rule to keep off.
+    expect(paths.length).toBeGreaterThan(0);
   });
 });
 
@@ -338,5 +438,58 @@ describe('a frame’s street trees — #3319, through `sceneFrame`', () => {
     expect(left(1_655, 1_775)).toEqual([]);
     // CONTROL: the same side keeps them before it.
     expect(left(1_540, 1_650).length).toBeGreaterThan(0);
+  });
+});
+
+/** The kinds `settlements.ts` §`clearOfBuildings` keeps the scenery off. */
+const BUILDING_KINDS: ReadonlySet<string> = new Set([
+  'building',
+  'barn',
+  'church',
+  'shop-row',
+  'shed',
+]);
+
+describe('a frame’s village street trees — #3319, through `sceneFrame`', () => {
+  const street = villageStreets()[0];
+  if (street === undefined) throw new Error('a village');
+  // The rider just short of the village, so its street is in the frame ahead.
+  const frame = sceneFrame({
+    profile: FARMLAND,
+    origin,
+    state: atStartLine(FARMLAND),
+    riderDistance: street.from - 20,
+  });
+  const trees = frame.scatter.filter((item) => item.setting === 'street');
+  const placed = streetTreesAt([street], FARMLAND, origin, seed, NO_LAND_CLASS);
+
+  it('carries the village street’s trees among the frame’s scenery, where the placer stood them', () => {
+    expect(frame.streets).toContain(street);
+    expect(trees.length).toBeGreaterThan(5);
+    const at = new Set(placed.map((tree) => `${tree.x.toFixed(3)},${tree.z.toFixed(3)}`));
+    for (const tree of trees) {
+      expect(at.has(`${tree.x.toFixed(3)},${tree.z.toFixed(3)}`)).toBe(true);
+    }
+  });
+
+  it('stands none within a building’s clearance of any of the village’s houses', () => {
+    const buildings = frame.scatter.filter((item) => BUILDING_KINDS.has(item.kind));
+    expect(buildings.length).toBeGreaterThan(5);
+    for (const tree of trees) {
+      for (const building of buildings) {
+        expect(Math.hypot(tree.x - building.x, tree.z - building.z)).toBeGreaterThanOrEqual(
+          BUILDING_CLEARANCE_METRES,
+        );
+      }
+    }
+    // Non-vacuity: a house took some of the placer's trees.
+    expect(
+      placed.some((tree) =>
+        buildings.some(
+          (building) =>
+            Math.hypot(tree.x - building.x, tree.z - building.z) < BUILDING_CLEARANCE_METRES,
+        ),
+      ),
+    ).toBe(true);
   });
 });

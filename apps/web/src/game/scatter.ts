@@ -1680,7 +1680,13 @@ function fillCell(
             SCATTER_VARIANT_SLOTS - 1,
             Math.floor(uniform(base, STREAM_VARIANT) * SCATTER_VARIANT_SLOTS),
           ),
-          ...(setting === undefined ? {} : { setting }),
+          // ⚠️ Always the key, `undefined` where nothing planted it — #3319:
+          // so an item with a setting and one without are ONE shape of object
+          // to the engine, as `street-trees.ts`' street trees are too. A frame
+          // whose scatter met one shape more read every item's numbers boxed
+          // in the per-frame loops over it, allocating every frame
+          // (`mapped-blobs.test.ts` §"allocates nothing filling the casters").
+          setting,
         },
         rank: uniform(base, STREAM_RANK),
         along,

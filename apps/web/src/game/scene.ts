@@ -1088,7 +1088,25 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   );
   // #3095: and each village's street along every way out, so its pavements,
   // and the people on them, stay where they were through a choice.
-  const streets = withVillageStreetsOnWays(roadStreets, reached, input, seed);
+  const { streets, trees: wayStreetTrees } = withVillageStreetsOnWays(
+    roadStreets,
+    reached,
+    input,
+    seed,
+  );
+  // #458. Built from the corridor just built, so the ground's innermost
+  // column is the road's outermost one — `landform.ts` says why that is the
+  // whole of the no-crack guarantee. Every band, whatever the rung: the
+  // renderer draws a prefix of them (`three-renderer.ts` §`TerrainBelt`), so
+  // the rung moves no vertex and the scenery stands on the same ground.
+  // #3319: built ahead of the scenery, which stands the street trees on it.
+  const ground = terrainCorridor(
+    input.profile,
+    input.origin,
+    corridor,
+    seed,
+    input.landClass ?? NO_LAND_CLASS,
+  );
   const { scatter: items, billboards } = scenery(
     corridor,
     input,
@@ -1096,8 +1114,25 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     seed,
     sideRoads,
     reached,
-    // #3319: the trees along those streets' pavements, cleared as the natural scenery is.
-    streetTreesAt(streets, input.profile, input.origin),
+    // #3319: the trees along those streets' pavements, cleared as the natural
+    // scenery is — each street's planted against its own road. Only those
+    // over this frame's ground, as the scatter is below (#2099): a street
+    // reaches past the stretch the frame draws, and a tree there would take
+    // a slot of the scatter budget and then be dropped.
+    standingOnGround(
+      [
+        ...streetTreesAt(
+          roadStreets,
+          input.profile,
+          input.origin,
+          seed,
+          input.landClass ?? NO_LAND_CLASS,
+        ),
+        ...wayStreetTrees,
+      ],
+      ground,
+    ),
+    streetRoads,
   );
   const camera = cameraPose(
     corridor,
@@ -1107,18 +1142,6 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     input.cameraLateral,
     // #2422: on the path the rider is drawn along, where they are drawn on one.
     drawnPathOf(input),
-  );
-  // #458. Built from the corridor just built, so the ground's innermost
-  // column is the road's outermost one — `landform.ts` says why that is the
-  // whole of the no-crack guarantee. Every band, whatever the rung: the
-  // renderer draws a prefix of them (`three-renderer.ts` §`TerrainBelt`), so
-  // the rung moves no vertex and the scenery stands on the same ground.
-  const ground = terrainCorridor(
-    input.profile,
-    input.origin,
-    corridor,
-    seed,
-    input.landClass ?? NO_LAND_CLASS,
   );
   // #3278: read once, because #3283's moving cars are kept clear of them.
   const parked =
@@ -2096,6 +2119,14 @@ function scenery(
   reached: readonly ReachedWay[],
   /** #3319: the street trees of the streets in view (`street-trees.ts`). */
   streetTrees: readonly ScatterItem[] = [],
+  /**
+   * #3319: the side roads those trees keep off — every one but the ways out.
+   * A way out is the road a village's street along it stands beside, so its
+   * trees would be cleared off their own road and come back on the press
+   * that makes it the route's. Its mouth is the street's own: its runs break
+   * there (`streets.ts`), and a tree stands a spacing in from a run's end.
+   */
+  streetTreeRoads: readonly SideRoad[] = sideRoads,
 ): { readonly scatter: readonly ScatterItem[]; readonly billboards: readonly Billboard[] } {
   const first = corridor.centre[0] as CorridorPoint;
   const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
@@ -2103,18 +2134,6 @@ function scenery(
   const land = input.landClass ?? NO_LAND_CLASS;
   // #1542: what the countryside makes of it, lever by lever.
   const countryside = countrysideWithout(input.countrysideOff ?? []);
-  const natural = scatterAt(
-    input.profile,
-    input.origin,
-    seed,
-    first.along,
-    last.along,
-    { maxItems: input.scatterItems ?? SCATTER_MAX_ITEMS, riderMetres: riderDistance },
-    land,
-    countryside,
-    // #3051: and along every way out the route does not take, in the one budget.
-    input.waysOut,
-  );
   // #966. The billboards come out of the structures' budget FIRST: a rung that
   // takes structures away takes them too, and none is ever extra.
   const structureBudget = Math.max(0, input.structureItems ?? STRUCTURE_MAX_ITEMS);
@@ -2178,6 +2197,46 @@ function scenery(
     clearOfSideRoads(structures, sideRoads, SCENERY_CLEARANCE, sideRoadNaturalMargin),
     input.mappedBuildings,
   );
+  // #3319: the street trees, on built-up land by design, so never through
+  // #1534's rule — but off every side road's mouth, mapped building and
+  // driveway by their drawn reach, as the natural scenery is, and off every
+  // structure and billboard. Ahead of the natural scenery, so a belt that
+  // spends its budget in frame order keeps them; and out of the same budget,
+  // the nearest first and after they are cleared (so no slot goes to a tree
+  // then taken away), so a rung that thins the scenery thins them too and the
+  // frame carries no more than it.
+  const scatterBudget = Math.max(0, input.scatterItems ?? SCATTER_MAX_ITEMS);
+  const planted =
+    streetTrees.length === 0
+      ? streetTrees
+      : nearestWithin(
+          clearOfBillboards(
+            clearOfBuildings(
+              clearOfSideRoads(
+                clearOfMappedBuildings(streetTrees, input.mappedBuildings, sideRoadNaturalMargin),
+                streetTreeRoads,
+                SCENERY_CLEARANCE,
+                sideRoadNaturalMargin,
+              ),
+              built,
+            ),
+            billboards,
+          ),
+          placeOnCorridor(corridor, riderDistance),
+          scatterBudget,
+        );
+  const natural = scatterAt(
+    input.profile,
+    input.origin,
+    seed,
+    first.along,
+    last.along,
+    { maxItems: scatterBudget - planted.length, riderMetres: riderDistance },
+    land,
+    countryside,
+    // #3051: and along every way out the route does not take, in the one budget.
+    input.waysOut,
+  );
   // #1549: and off every mapped building's ground, by #1534's rule — whose
   // control (`settlementsWooded`) leaves both standing.
   const cleared = clearOfSideRoads(
@@ -2193,29 +2252,29 @@ function scenery(
     SCENERY_CLEARANCE,
     sideRoadNaturalMargin,
   );
-  // #3319: the street trees, on built-up land by design, so never through
-  // #1534's rule — but off every side road's mouth, mapped building and
-  // driveway by their drawn reach, as the natural scenery is. Ahead of the
-  // natural scenery, so a belt that spends its budget in frame order keeps them.
-  const planted =
-    streetTrees.length === 0
-      ? streetTrees
-      : clearOfSideRoads(
-          clearOfMappedBuildings(streetTrees, input.mappedBuildings, sideRoadNaturalMargin),
-          sideRoads,
-          SCENERY_CLEARANCE,
-          sideRoadNaturalMargin,
-        );
   return {
     scatter: [
       ...built,
-      ...clearOfBillboards(
-        clearOfBuildings(planted.length === 0 ? cleared : [...planted, ...cleared], built),
-        billboards,
-      ),
+      ...planted,
+      ...clearOfBillboards(clearOfBuildings(cleared, built), billboards),
     ],
     billboards,
   };
+}
+
+/**
+ * `items`, or the `most` of them nearest `rider` in plan where there are more
+ * — #3319's street trees under the scatter budget. In their own order when
+ * all are kept, so a frame under its budget is unchanged.
+ */
+function nearestWithin(
+  items: readonly ScatterItem[],
+  rider: { readonly x: number; readonly z: number },
+  most: number,
+): readonly ScatterItem[] {
+  if (items.length <= most) return items;
+  const away = (item: ScatterItem): number => Math.hypot(item.x - rider.x, item.z - rider.z);
+  return [...items].sort((a, b) => away(a) - away(b)).slice(0, most);
 }
 
 /**
@@ -2441,17 +2500,22 @@ const JUNCTION_ON_METRES = 3;
  * pavements past the junction follow the street a choice takes: the one part
  * of a village a press still moves, and only for a village whose street
  * reaches across a junction.
+ *
+ * #3319: with the street trees of the streets it adds, each planted against
+ * its own way's road (`street-trees.ts` §`streetTreesAt`), never the route's.
  */
 function withVillageStreetsOnWays(
   road: readonly VillageStreet[],
   reached: readonly ReachedWay[],
   input: SceneInput,
   seed: number,
-): readonly VillageStreet[] {
-  if (reached.length === 0) return road;
+): { readonly streets: readonly VillageStreet[]; readonly trees: readonly ScatterItem[] } {
+  if (reached.length === 0) return { streets: road, trees: [] };
   const land = input.landClass ?? NO_LAND_CLASS;
   const onWays: VillageStreet[] = [];
+  const trees: ScatterItem[] = [];
   for (const { way, toMetres } of reached) {
+    const added: VillageStreet[] = [];
     for (const street of streetsAt(
       way.profile,
       input.origin,
@@ -2466,10 +2530,14 @@ function withVillageStreetsOnWays(
       undefined,
       junctionsOn(way.profile, input),
     )) {
-      if (street.from >= way.fromMetres && !onWays.includes(street)) onWays.push(street);
+      if (street.from >= way.fromMetres && !onWays.includes(street)) {
+        onWays.push(street);
+        added.push(street);
+      }
     }
+    trees.push(...streetTreesAt(added, way.profile, input.origin, seed, land));
   }
-  return onWays.length === 0 ? road : [...road, ...onWays];
+  return { streets: onWays.length === 0 ? road : [...road, ...onWays], trees };
 }
 
 /**

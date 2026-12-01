@@ -2166,7 +2166,7 @@ test.describe('the road reads as a road — #242', () => {
    * and ten puddles (`game-harness.ts` §`withLapRace`) is at or under it, and
    * over the ordinary frame's {@link SCENE_DRAW_CALLS}: the belt was drawn.
    * The ordinary frame is held to exactly that, which the product's
-   * `STYLISED_SCENE_DRAW_CALLS` restates. The village's 50 and Delivery's 53
+   * `STYLISED_SCENE_DRAW_CALLS` restates. The village's 46 and Delivery's 49
    * are `realistic-town.browser.spec.ts`' and `realistic-delivery.browser.spec.ts`',
    * unchanged.
    */

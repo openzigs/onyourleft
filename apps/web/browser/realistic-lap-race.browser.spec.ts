@@ -26,7 +26,7 @@
  * REALISTIC world, and holds it to `realistic-budget.ts`
  * §`LAP_RACE_VILLAGE_DRAW_CALLS`, the ceiling the page reports for the frame
  * it drew. Its controls: the belt drew every piece it was handed, the village
- * is in frame, and the same frame with no race is the frozen 50. Nightly, as
+ * is in frame, and the same frame with no race is the frozen 46. Nightly, as
  * Delivery's village ceiling is (`nightly.ts`): two loads of the realistic
  * set, in a world a rider chooses.
  */
@@ -67,8 +67,8 @@ test.describe('the realistic page’s lap race — #1972', () => {
     expect(raced.page.race).toEqual({ racers: 8, pickUps: 9, hazards: 10, hits: 5 });
     // The three numbers the issue leaves unchanged, written out so moving one fails here.
     expect(LAP_RACE_SCENE_DRAW_CALLS).toBe(14);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
-    expect(DELIVERY_VILLAGE_DRAW_CALLS).toBe(53);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(DELIVERY_VILLAGE_DRAW_CALLS).toBe(49);
     // The ceiling the page chose for the frame it drew is the race's, and the frame is inside it.
     expect(raced.page.raceCeiling).toBe(LAP_RACE_SCENE_DRAW_CALLS);
     expect(raced.result.lastFrame.calls).toBeLessThanOrEqual(LAP_RACE_SCENE_DRAW_CALLS);
@@ -145,7 +145,7 @@ test.describe('the realistic page’s village frame, racing — #1971', { tag: N
     expect(raced.result.lastFrame.calls).toBeLessThanOrEqual(LAP_RACE_VILLAGE_DRAW_CALLS);
     expect(raced.result.lastFrame.triangles).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     expect(raced.result.drawCalls).toBe(raced.result.lastFrame.calls);
-    // The control: the same frame with no race is the frozen 50, which the race is over.
+    // The control: the same frame with no race is the frozen 46, which the race is over.
     const ordinary = await ride(page, VILLAGE);
     expect(ordinary.page.race).toBeUndefined();
     expect(ordinary.page.villageCeiling).toBe(REALISTIC_VILLAGE_DRAW_CALLS);

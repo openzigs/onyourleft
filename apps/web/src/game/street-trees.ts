@@ -12,13 +12,11 @@
  *
  * ## Which pavements
  *
- * **A city centre's** (#1637's street pieces, {@link VillageStreet.wrappedSite}
- * below nought): the one pavement laid on mapped built-up land. A procedural
- * village's pavement has none yet. Planting there would put a new tree
- * species (`grown_lime`) into the browser gate's village hold, whose draw
- * calls are held exactly (`realistic-budget.ts`
- * §`REALISTIC_VILLAGE_DRAW_CALLS`, `DELIVERY_VILLAGE_DRAW_CALLS`). It is left
- * for a ruling on those figures.
+ * **Every street's**: a city centre's (#1637's street pieces) and, by the
+ * owner's ruling of 2026-12-01 on PR #3578, a procedural village's too. That
+ * ruling moved the browser gate's village hold, whose draw calls are held
+ * exactly (`realistic-budget.ts` §`REALISTIC_VILLAGE_DRAW_CALLS`): the lime
+ * and the hornbeam are shapes that frame did not draw before.
  *
  * ## Where along one
  *
@@ -26,24 +24,38 @@
  * {@link STREET_TREE_SPACING_METRES} from the run's start: half-way between
  * two of a city's lamp posts, which stand half a spacing in from a run's ends
  * and a spacing apart (`streets.ts` §`furnish`). A tree stands only where a
- * lamp post stands either side of it, so none is nearer either end of a run
- * than a spacing. A run ends at a side road's mouth, so no tree stands in
- * one.
+ * lamp post stands either side of it on a city's pavement, so none is nearer
+ * either end of a run than a spacing. A run ends at a side road's mouth, so no
+ * tree stands in one.
  *
  * Its trunk is {@link STREET_TREE_BACK_METRES} in from the pavement's back
  * edge, among the lamp posts and the benches, and clear of the line a person
- * walks ({@link WALK_FROM_KERB_METRES} out from the kerb). A tree is not planted:
+ * walks ({@link WALK_FROM_KERB_METRES} out from the kerb), where that keeps it
+ * {@link STREET_TREE_ROAD_METRES} from the carriageway, as a city's 3.5 m
+ * pavement does (2.5 m from the kerb). ⚠️ **A village's 2 m pavement cannot**:
+ * a metre in from its back is a metre from the kerb, a tenth of a metre from
+ * the walk and inside the carriageway's clearance. There the trunk stands the
+ * same {@link STREET_TREE_BACK_METRES} out past the back edge instead, in the
+ * verge, 3 m from the kerb ({@link streetTreeStand}), and on the ground there
+ * (`landform.ts` §`terrainHeightAt`), not on the pavement's top. A tree is not
+ * planted:
  *
  * - within {@link STREET_TREE_FURNITURE_METRES} of any piece of the street's
  *   furniture, which is where a city's bench and its bin stand;
+ * - within {@link STREET_TREE_DOOR_PATH_METRES} of the middle of any path from
+ *   the pavement to a front door (`streets.ts` §`DoorPath`), which a village's
+ *   verge tree would otherwise stand across;
  * - within {@link STREET_TREE_ROAD_METRES} of ANY stretch of the drawn
  *   carriageway (`road-grid.ts` §`distanceToDrawnRoad`), which a hairpin's
  *   other leg can bring near.
  *
+ * Each street is planted against its own road: `scene.ts` hands a village's
+ * street along a way out (#3095) its way's profile, not the route's.
+ *
  * `scene.ts` then clears each tree as it clears the natural scenery: off every
  * side road's mouth, every mapped building and its driveway, each by the
  * tree's own drawn reach (`scene.ts` §`sideRoadNaturalMargin`), and off every
- * structure and billboard.
+ * structure (a village's houses among them) and billboard.
  *
  * ## What it is
  *
@@ -61,7 +73,9 @@
 
 import type { RouteProfile } from '@onyourleft/domain';
 
-import { distanceToDrawnRoad } from './road-grid';
+import type { LandClassMask } from './land-class';
+import { terrainHeightAt } from './landform';
+import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { SCATTER_VARIANT_SLOTS, type ScatterItem } from './scatter';
 import { mixInto, uniformFrom } from './seeded';
 import {
@@ -79,16 +93,23 @@ import type { CorridorOrigin } from './terrain';
  */
 export const STREET_TREE_SPACING_METRES = CITY_LAMP_SPACING_METRES;
 
-/** How far in from the pavement's back edge a trunk stands, in metres: **1**. */
+/** How far in from the pavement's back edge a trunk stands, in metres: **1** — or out past it, in a village. */
 export const STREET_TREE_BACK_METRES = 1;
 
 /** How near any piece of street furniture a trunk may stand, in metres: **3**. */
 export const STREET_TREE_FURNITURE_METRES = 3;
 
 /**
+ * How near the middle of a path to a front door a trunk may stand, in metres:
+ * **2** — the path's half-width (`streets.ts` §`DOOR_PATH_WIDTH_METRES`, 1.2)
+ * and more than a metre past its edge.
+ */
+export const STREET_TREE_DOOR_PATH_METRES = 2;
+
+/**
  * How near the drawn carriageway's edge a trunk may stand, in metres: **2** —
- * a city's pavement puts its trees 2.5 m from the kerb, so only another
- * stretch of road can bring one nearer.
+ * a city's pavement puts its trees 2.5 m from the kerb and a village's verge
+ * 3 m, so only another stretch of road can bring one nearer.
  */
 export const STREET_TREE_ROAD_METRES = 2;
 
@@ -104,28 +125,51 @@ const KEY_STEPS_PER_METRE = 16;
 const STREAM_VARIANT = 0;
 const STREAM_TURN = 1;
 
-/** Whether a street is planted. @see the header's "Which pavements" */
-function plantedStreet(street: VillageStreet): boolean {
-  return street.wrappedSite < 0;
+/**
+ * Where a trunk stands beside a pavement `width` wide, kerb included: how far
+ * out from the kerb's face, and whether that is past the pavement's back, in
+ * the verge. @see the header's "Where along one"
+ */
+export function streetTreeStand(width: number): {
+  readonly fromKerb: number;
+  readonly inVerge: boolean;
+} {
+  const inside = width - STREET_TREE_BACK_METRES;
+  return inside >= STREET_TREE_ROAD_METRES
+    ? { fromKerb: inside, inVerge: false }
+    : { fromKerb: width + STREET_TREE_BACK_METRES, inVerge: true };
+}
+
+/** What a street's trees are placed against: its own road, and the ground beside it. */
+interface Ground {
+  readonly profile: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly seed: number;
+  readonly land: LandClassMask;
 }
 
 /** Each street's trees, built on first ask. Keyed by the street object, which `streetsAt` keeps. */
 const planted = new WeakMap<VillageStreet, readonly ScatterItem[]>();
 
 /**
- * Every street tree of `streets`, each street's in its runs' order.
+ * Every street tree of `streets`, each street's in its runs' order —
+ * `streets` all laid along `profile`, with the ride's scatter `seed` and
+ * land-class mask, which a verge tree's ground reads.
  * @see the header
  */
 export function streetTreesAt(
   streets: readonly VillageStreet[],
   profile: RouteProfile,
   origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
 ): readonly ScatterItem[] {
   const found: ScatterItem[] = [];
+  const ground: Ground = { profile, origin, seed, land };
   for (const street of streets) {
     let trees = planted.get(street);
     if (trees === undefined) {
-      trees = plantedStreet(street) ? treesOf(street, profile, origin) : [];
+      trees = treesOf(street, ground);
       planted.set(street, trees);
     }
     for (const tree of trees) found.push(tree);
@@ -134,16 +178,12 @@ export function streetTreesAt(
 }
 
 /** One street's trees. */
-function treesOf(
-  street: VillageStreet,
-  profile: RouteProfile,
-  origin: CorridorOrigin,
-): readonly ScatterItem[] {
+function treesOf(street: VillageStreet, ground: Ground): readonly ScatterItem[] {
   const trees: ScatterItem[] = [];
   street.walks.forEach((walk, run) => {
-    const width = street.walkWidths[run] ?? 0;
+    const stand = streetTreeStand(street.walkWidths[run] ?? 0);
     // From the walk, out to the trunk: the walk is this far out from the kerb's face.
-    const out = width - STREET_TREE_BACK_METRES - WALK_FROM_KERB_METRES;
+    const out = stand.fromKerb - WALK_FROM_KERB_METRES;
     const points = walk.length / 3;
     if (points < 2 || out <= 0) return;
     let walked = 0;
@@ -158,10 +198,16 @@ function treesOf(
           at,
           step === 0 ? 0 : (next - walked) / step,
           out,
-          profile,
-          origin,
+          stand.inVerge,
+          ground,
         );
-        if (tree !== undefined && clearOfFurniture(street, tree)) trees.push(tree);
+        if (
+          tree !== undefined &&
+          clearOfFurniture(street, tree) &&
+          clearOfDoorPaths(street, tree)
+        ) {
+          trees.push(tree);
+        }
         next += STREET_TREE_SPACING_METRES;
       }
       walked += step;
@@ -181,15 +227,16 @@ function stepOf(walk: Float32Array, at: number): number {
 /**
  * The tree a share `t` of the way from the walk's point `at − 1` to `at`,
  * `out` metres further from the road, or none where it would stand too near
- * the carriageway.
+ * the carriageway. One `inVerge` stands on the ground there, not on the
+ * pavement's top.
  */
 function treeAt(
   walk: Float32Array,
   at: number,
   t: number,
   out: number,
-  profile: RouteProfile,
-  origin: CorridorOrigin,
+  inVerge: boolean,
+  { profile, origin, seed, land }: Ground,
 ): ScatterItem | undefined {
   const ax = walk[at * 3 - 3] as number;
   const az = walk[at * 3 - 1] as number;
@@ -197,7 +244,7 @@ function treeAt(
   const bz = walk[at * 3 + 2] as number;
   const x = ax + (bx - ax) * t;
   const z = az + (bz - az) * t;
-  const y =
+  const top =
     (walk[at * 3 - 2] as number) +
     ((walk[at * 3 + 1] as number) - (walk[at * 3 - 2] as number)) * t;
   const along = Math.hypot(bx - ax, bz - az) || 1;
@@ -217,6 +264,12 @@ function treeAt(
   // ⚠️ Measured from the centreline: the carriageway's edge is half a road out.
   const clear = KERB_LATERAL_METRES + STREET_TREE_ROAD_METRES;
   if (distanceToDrawnRoad(profile, origin, tx, tz, clear) < clear) return undefined;
+  let y = top;
+  if (inVerge) {
+    const near = nearestOnDrawnRoad(profile, origin, tx, tz, reach);
+    if (near === undefined) return undefined;
+    y = terrainHeightAt(profile, origin, seed, near.along, near.lateral, land);
+  }
   const key = mixInto(
     mixInto(STREET_TREE_SEED, Math.round(tx * KEY_STEPS_PER_METRE)),
     Math.round(tz * KEY_STEPS_PER_METRE),
@@ -229,6 +282,10 @@ function treeAt(
     rotation: uniformFrom(key, STREAM_TURN) * Math.PI * 2,
     scale: STREET_TREE_SCALE,
     variant: Math.floor(uniformFrom(key, STREAM_VARIANT) * SCATTER_VARIANT_SLOTS),
+    // ⚠️ The fields in `scatter.ts`' natural item's order, `setting` last, so
+    // a street tree is the same shape of object as any natural item to the
+    // engine: a per-frame loop over the scatter that met one shape more read
+    // its numbers boxed, allocating every frame (`mapped-blobs.test.ts`).
     setting: 'street',
   };
 }
@@ -238,4 +295,33 @@ function clearOfFurniture(street: VillageStreet, tree: ScatterItem): boolean {
   return street.furniture.every(
     (piece) => Math.hypot(piece.x - tree.x, piece.z - tree.z) >= STREET_TREE_FURNITURE_METRES,
   );
+}
+
+/** Whether `tree` stands {@link STREET_TREE_DOOR_PATH_METRES} or more from the middle of each of `street`'s door paths. */
+function clearOfDoorPaths(street: VillageStreet, tree: ScatterItem): boolean {
+  for (const { walk } of street.doorPaths) {
+    const points = walk.length / 3;
+    for (let at = 0; at < points; at += 1) {
+      const from = Math.max(0, at - 1) * 3;
+      const gap = toSegment(
+        tree.x,
+        tree.z,
+        walk[from] as number,
+        walk[from + 2] as number,
+        walk[at * 3] as number,
+        walk[at * 3 + 2] as number,
+      );
+      if (gap < STREET_TREE_DOOR_PATH_METRES) return false;
+    }
+  }
+  return true;
+}
+
+/** How far `(x, z)` is from the segment `(ax, az)`–`(bx, bz)`, in plan. */
+function toSegment(x: number, z: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const span = dx * dx + dz * dz;
+  const t = span === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / span));
+  return Math.hypot(x - (ax + dx * t), z - (az + dz * t));
 }
