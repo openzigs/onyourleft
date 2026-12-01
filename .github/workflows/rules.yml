@@ -417,7 +417,10 @@ jobs:
       # workflow guarantees they cannot.
       #
       # This regenerates with `cap update android` and fails if either file
-      # changes. It runs its own `pnpm install --frozen-lockfile` first, and that
+      # changes; since #1757 it does the same with `cap update ios` for
+      # ios/App/CapApp-SPM/Package.swift, the one iOS file it writes that is
+      # committed (and which the `ios` shard's `cap sync ios` would otherwise
+      # rewrite before anything read it). It runs its own `pnpm install --frozen-lockfile` first, and that
       # is not ceremony: #298 regenerated from a node_modules nobody had checked
       # against the lockfile and committed a DIFFERENT wrong path. A no-op here,
       # a few hundred milliseconds, because the install step above already ran.
