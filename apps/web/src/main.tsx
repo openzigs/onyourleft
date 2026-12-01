@@ -158,6 +158,7 @@ import {
   localAthleteRecord,
   renderAfterAthlete,
 } from './local-athlete';
+import { installAskProbe } from './spike-ask/probe';
 import type { AnalysisPort } from './analysis/store-port';
 import type { EffortPort } from './efforts/store-port';
 import type { MatchPort } from './segments/match-port';
@@ -2282,6 +2283,9 @@ const workerRegistration = registerServiceWorker({
  * It awaits one read and at most one write on a connection `buildLibraryPort`
  * opens anyway, so it adds no failure this start-up did not already have.
  */
+// Spike #3602, THROWAWAY: the AccessorySetupKit probe, `__ask` in Web Inspector.
+installAskProbe();
+
 void renderAfterAthlete(
   async () => ensureLocalAthlete(localStore(), unixSeconds(Math.floor(Date.now() / 1000))),
   render,

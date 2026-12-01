@@ -7,7 +7,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // Spike #3602, THROWAWAY: first line of the launch, before any gate (DTS's advice on
+        // TN3115 relaunch testing), then re-create the restoring central if the probe is armed.
+        let keys = (launchOptions ?? [:]).keys.map { $0.rawValue }.sorted()
+        let centrals = launchOptions?[.bluetoothCentrals] as? [String] ?? []
+        ProbeLog.append(
+            "launch appState=\(application.applicationState.rawValue) keys=\(keys) centrals=\(centrals)")
+        if RestoringCentral.armedIdentifier != nil || !centrals.isEmpty {
+            RestoringCentral.shared.start(reason: centrals.isEmpty ? "armed" : "relaunch")
+        }
         return true
     }
 

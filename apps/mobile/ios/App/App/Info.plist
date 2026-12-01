@@ -26,6 +26,25 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAccessorySetupKitSupports</key>
+	<array>
+		<string>Bluetooth</string>
+	</array>
+	<key>NSAccessorySetupBluetoothServices</key>
+	<array>
+		<string>1826</string>
+		<string>180D</string>
+		<string>1818</string>
+		<string>1816</string>
+	</array>
+	<key>NSAccessorySetupBluetoothNames</key>
+	<array>
+		<string>OYL-ASK-PROBE</string>
+	</array>
+	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
+	<array>
+		<string>FFFF</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>On Your Left connects to your smart trainer and sensors over Bluetooth.</string>
 	<key>NSCameraUsageDescription</key>

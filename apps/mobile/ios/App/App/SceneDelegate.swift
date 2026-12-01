@@ -8,7 +8,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        // Spike #3602, THROWAWAY: the subclass registers the probe plugin; the log shows
+        // whether a background relaunch connected a scene (and so ran any JavaScript).
+        ProbeLog.append("scene willConnect")
+        window?.rootViewController = ProbeBridgeViewController()
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
