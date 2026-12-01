@@ -38,5 +38,9 @@
  * - **8** (#3501): a queued event whose moment has passed is dropped, not
  *   said late (`cues.ts` §`stillSo`), so a replay says the cues it was ridden
  *   with.
+ * - **9** (#3542): the first-ride walkthrough ends when the rider is brought
+ *   round by the hand-over of 7, rather than holding *Pull off now* (the app's
+ *   `walkthrough.ts`). The line decides nothing new, but a walkthrough ride
+ *   with a hand-over in it replays a different run of cues.
  */
-export const GROUP_RIDE_CODE_VERSION = 8;
+export const GROUP_RIDE_CODE_VERSION = 9;
