@@ -21,6 +21,8 @@ const config = {
   appId: 'dev.openzigs.onyourleft',
   appName: 'On Your Left',
   webDir: '../web/dist',
+  // SPIKE #1760: open the S2 probe page first. Never merged.
+  server: { appStartPath: 'spike-s2.html' },
   android: {
     // The shell is a wrapper around a local-first client: it reads no remote
     // origin (there is no server in Phase 1 — owner decision D6), so the PAGE

@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- THROWAWAY SPIKE PAGE for #1760 (spike S2). Branch spike/issue-1760-s2-probe only; never merged. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>S2 probe</title>
+    <style>
+      body { font: 15px -apple-system, system-ui, sans-serif; background: #101215; color: #eee; margin: 20px; }
+      h1 { font-size: 20px; }
+      pre { white-space: pre-wrap; background: #1d1d1d; padding: 10px; border-radius: 8px; font-size: 12px; }
+      button, a { font-size: 18px; margin: 6px 8px 6px 0; padding: 10px 14px; border-radius: 8px; }
+      a { color: #b6f23a; display: inline-block; }
+    </style>
+  </head>
+  <body>
+    <h1>S2 probe (#1760)</h1>
+    <p id="status">Running the automatic rows…</p>
+    <p>
+      <button id="camera" type="button">Owner: open the camera (rows 7, 8)</button>
+      <button id="music" type="button">Owner: play the menu music (tap = gesture)</button>
+      <button id="pads" type="button">Owner: read gamepads</button>
+      <a href="index.html">Continue into On Your Left</a>
+    </p>
+    <pre id="out"></pre>
+    <script type="module" src="/src/spike-s2/probe.ts"></script>
+  </body>
+</html>

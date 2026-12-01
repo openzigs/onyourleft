@@ -231,6 +231,8 @@ export default defineConfig({
   ],
   build: {
     rolldownOptions: {
+      // SPIKE #1760: the S2 probe page beside the app. Never merged.
+      input: { main: join(ROOT, 'index.html'), spike: join(ROOT, 'spike-s2.html') },
       output: {
         // #2734: the in-browser routing engine's worker and WebAssembly go to
         // `routing/`, which the precache leaves out (`tools/routing/runtime-assets.ts`).
