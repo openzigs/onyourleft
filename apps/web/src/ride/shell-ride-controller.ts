@@ -173,7 +173,12 @@ function holdingSensors(
       // After the keep-alive, and nothing it does can reach the ride: a throw
       // reading the list is caught with a refused hold.
       void Promise.resolve()
-        .then(async () => restore.hold(sensors().map((sensor) => sensor.id)))
+        .then(async () => {
+          // A ride with no sensors has nothing to hold, and the hold would
+          // start a central, which raises the Bluetooth prompt unasked.
+          const ids = sensors().map((sensor) => sensor.id);
+          if (ids.length > 0) await restore.hold(ids);
+        })
         .catch(() => undefined);
       return kept;
     },

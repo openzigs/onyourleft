@@ -81,6 +81,17 @@ public enum RideRestoration {
         !held.isEmpty || launchCentrals.contains(restoreIdentifier)
     }
 
+    /// The held list that survives into this launch. A hold belongs to a ride
+    /// that was running when iOS ended the app, and iOS says so by relaunching
+    /// it for this central (`launchOptions[.bluetoothCentrals]`). Any other
+    /// launch (the rider opening the app, a force-quit and reopen, a crash
+    /// restart) found the ride gone or recovered by the web side, which holds
+    /// again when it continues one. Keeping the list would re-issue
+    /// never-expiring connects to sensors no ride is using, for ever.
+    public static func heldAtLaunch(held: [UUID], launchCentrals: [String]) -> [UUID] {
+        launchCentrals.contains(restoreIdentifier) ? held : []
+    }
+
     /// The held list as it is kept on disk: one UUID a line.
     public static func encodeHeld(_ held: [UUID]) -> Data {
         Data(held.map(\.uuidString).joined(separator: "\n").utf8)

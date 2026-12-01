@@ -61,6 +61,14 @@ function restorationPath(): Record<string, boolean> {
       /func centralManager\(_ central: CBCentralManager, willRestoreState dict: \[String: Any\]\)\s*\{\s*for peripheral in RideRestoration\.peripheralsToAdopt\(from: dict, as: CBPeripheral\.self\)/.test(
         central,
       ),
+    'a hold no relaunch asked for is dropped at launch, on disk too':
+      /held = RideRestoration\.heldAtLaunch\(held: onDisk, launchCentrals: centrals\)\s*if held != onDisk \{[^}]*persist\(\)/.test(
+        central,
+      ),
+    'a ride with no sensors never starts the central':
+      /persist\(\)\s*[^]*?if !held\.isEmpty \{\s*start\(\)/.test(
+        central.slice(central.indexOf('func hold(')),
+      ),
     'the central is re-created first thing at launch':
       /^\s*RideRestorationCentral\.shared\.startAtLaunch\(launchOptions\)$/m.test(
         didFinish.split('\n').slice(1, 6).join('\n'),

@@ -408,6 +408,19 @@ describe('#1763 — the iOS ride holds its sensors for state restoration', () =>
     expect(shell.constructedRestoration()).toBe(1);
   });
 
+  it('asks for no hold on a ride with no remembered sensors, which would raise the Bluetooth prompt', async () => {
+    const restorationPlugin = scriptedRestorationPlugin();
+    const shell = shellWith(scriptedPlugin(), scriptedIosPlugin(), restorationPlugin);
+    const controller = controllerOver(shellKeepAlive(ios, shell.mobile, restorationOf(true)));
+    await controller.start();
+    await settle();
+    controller.armStop();
+    await controller.confirmStop();
+    controller.dispose();
+    await settle();
+    expect(restorationPlugin.calls).toEqual(['release']);
+  });
+
   it('holds nothing where the transport says its links are not restored', async () => {
     const restorationPlugin = scriptedRestorationPlugin();
     const iosPlugin = scriptedIosPlugin();

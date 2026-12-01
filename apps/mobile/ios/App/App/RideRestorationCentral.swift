@@ -48,8 +48,14 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
     /// manager to be re-created there, with the same identifier, for its state
     /// to be restored.
     func startAtLaunch(_ launchOptions: [UIApplication.LaunchOptionsKey: Any]?) {
-        held = RideRestoration.decodeHeld(FileManager.default.contents(atPath: Self.heldPath))
         let centrals = launchOptions?[.bluetoothCentrals] as? [String] ?? []
+        let onDisk = RideRestoration.decodeHeld(FileManager.default.contents(atPath: Self.heldPath))
+        held = RideRestoration.heldAtLaunch(held: onDisk, launchCentrals: centrals)
+        if held != onDisk {
+            // A hold nothing relaunched us for is stale: forget it on disk too,
+            // so that no later launch can find it.
+            persist()
+        }
         if RideRestoration.startsAtLaunch(held: held, launchCentrals: centrals) {
             start()
         }
@@ -59,7 +65,12 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
     func hold(_ identifiers: [UUID]) {
         held = identifiers
         persist()
-        start()
+        // A ride with no sensors holds nothing, and creating the manager is
+        // what raises iOS's Bluetooth permission prompt before the rider has
+        // been asked (#3239).
+        if !held.isEmpty {
+            start()
+        }
         reconcile()
     }
 

@@ -77,6 +77,16 @@ final class RideRestorationTests: XCTestCase {
             RideRestoration.startsAtLaunch(held: [], launchCentrals: [RideRestoration.restoreIdentifier]))
     }
 
+    func testAHoldSurvivesALaunchOnlyWhenIOSRelaunchedTheAppForTheCentral() {
+        let held = [UUID(), UUID()]
+        XCTAssertEqual(
+            RideRestoration.heldAtLaunch(
+                held: held, launchCentrals: [RideRestoration.restoreIdentifier]), held)
+        XCTAssertEqual(RideRestoration.heldAtLaunch(held: held, launchCentrals: []), [])
+        XCTAssertEqual(
+            RideRestoration.heldAtLaunch(held: held, launchCentrals: ["another.central"]), [])
+    }
+
     func testTheHeldListRoundTripsAndAMissingOrDamagedFileHoldsNothingItCannotRead() {
         let held = [UUID(), UUID()]
         XCTAssertEqual(RideRestoration.decodeHeld(RideRestoration.encodeHeld(held)), held)
