@@ -503,7 +503,7 @@ assert_document_has 'reproducing its own licence file, verbatim' 'Copyright (c) 
 assert_document_has 'naming where and when that file was read' \
   '--- LICENSE.md (from the package at 0123456789abcdef0123456789abcdef01234567, read 2026-12-01) ---'
 assert_document_has 'and the NOTICE of the code it contains' 'Copyright 2012 Upstream Foundation'
-if entry_block swift-example 3.1.0 | grep -qx 'Part: ios'; then
+if grep -qx 'Part: ios' <<< "$(entry_block swift-example 3.1.0)"; then
   ok 'and marks the entry as the iOS part'
 else
   bad 'and marks the entry as the iOS part' "$(entry_block swift-example 3.1.0)"
