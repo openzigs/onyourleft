@@ -265,8 +265,20 @@ authorisations.
 5. **Airplane Mode toggle**, with Bluetooth set to turn off with it: the same as step 4.
 6. Turn Fast App Termination off again and `await __ask.disarm()`.
 
-Each step is one row of §4's row-3 table. Write *"did not relaunch"* only when no `launch` line
-appears between the trigger and the rider opening the app.
+Each step is one row of §4's row-3 table. **Prove termination before reading the result.** The probe
+declares `bluetooth-central` and the armed strap keeps streaming, so iOS may keep the process alive
+through Fast App Termination, a Bluetooth toggle or an Airplane Mode toggle, and a run where nothing
+ended the process says nothing about relaunch. Read the log after the rider opens the app:
+
+- **A `launch` line with `appState=2` and a centrals key, before the rider opened the app**: relaunched.
+- **No such line, but a `launch` line with `appState=0` at the moment the rider opened the app**: the
+  process had died, and nothing relaunched it. Write *"did not relaunch"*.
+- **No `launch` line at all since the trigger**: the process was never terminated. Write
+  *"not terminated, inconclusive"*, not *"did not relaunch"*. Repeat the step, or use a step that
+  surely ends the process (force-quit, step 3). `hr n=` lines counting on from before the trigger
+  confirm the same thing.
+
+A control run that is *"not terminated, inconclusive"* in step 2 is not *"Does not relaunch"* in §5.
 
 ## 4. Results
 
@@ -286,7 +298,10 @@ which a DTS engineer shares, needs no ASK for #1763's case. The cost of ASK on 1
 in full whatever row 3 shows (§2.3, row 4). **Row 3's control decides it**, so §3.3 runs it.
 
 The mapping, written 2026-12-01 before any device run. *Relaunches* means step 2 of row 3 shows a
-background `launch` with `willRestoreState` and `hr n=1` before the rider opens the app.
+background `launch` with `willRestoreState` and `hr n=1` before the rider opens the app. *Does not
+relaunch* means the process is proven terminated (§3.3, row 3) and nothing relaunched it. **A step
+that shows no `launch` line at all is inconclusive and maps to no row**: repeat it, or fall back to
+the force-quit of step 3, before this table is applied.
 
 | Control (no ASK) | ASK build | Rows 1 and 2 | Recommendation |
 |---|---|---|---|
