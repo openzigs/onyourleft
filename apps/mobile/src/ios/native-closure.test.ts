@@ -71,6 +71,44 @@ describe('the iOS native closure (#1758)', () => {
     );
   });
 
+  it('fails a package resolved from a fork or mirror of the listed location', () => {
+    const pins = committed.pins.map((pin) => ({
+      ...pin,
+      location: 'https://example.invalid/mirror/capacitor-swift-pm.git',
+    }));
+    expect(closureProblems(committed.closure, pins, committed.declared)).toEqual([
+      'capacitor-swift-pm is listed at https://github.com/ionic-team/capacitor-swift-pm.git ' +
+        'and resolved from https://example.invalid/mirror/capacitor-swift-pm.git',
+    ]);
+  });
+
+  it('fails a remote Package.swift depends on that the list has no package at', () => {
+    const declared = {
+      ...committed.declared,
+      remote: [
+        ...committed.declared.remote,
+        { url: 'https://example.invalid/other/package.git', version: '1.0.0' },
+      ],
+    };
+    expect(closureProblems(committed.closure, committed.pins, declared)).toEqual([
+      'Package.swift depends on https://example.invalid/other/package.git and ' +
+        'ios-native-closure.json lists no package there',
+    ]);
+  });
+
+  it('fails an unparseable .package line, which reads as an unlisted remote', () => {
+    const declared = {
+      ...committed.declared,
+      remote: [
+        ...committed.declared.remote,
+        ...packageSwiftDependencies('.package(path: "../x")').remote,
+      ],
+    };
+    expect(closureProblems(committed.closure, committed.pins, declared)).toContainEqual(
+      expect.stringContaining('lists no package there'),
+    );
+  });
+
   it('fails a remote package Package.swift pins at another version', () => {
     const declared = {
       ...committed.declared,
