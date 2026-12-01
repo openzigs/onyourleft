@@ -46,6 +46,8 @@ import {
   REALISTIC_ROADSIDE_MODEL_NAMES,
   REALISTIC_ROADSIDE_MODELS,
   REALISTIC_CHAIN_LINK,
+  REALISTIC_DOWNTOWN_KIT,
+  REALISTIC_HOUSE_ATLAS,
   REALISTIC_HOUSE_MODEL_IDS,
   houseModelFile,
   REALISTIC_DELIVERY_CAR,
@@ -1416,9 +1418,16 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       | 'impostor-normals'
       | 'bicycle'
       | 'rider'
-      | 'chain-link';
+      | 'chain-link'
+      | 'house-models'
+      | 'downtown-kit';
     readonly facts: Ktx2Facts;
   }[] => [
+    // #3353: the house models' one atlas (#1585) and the downtown kit's (#3334), each held to
+    // its own class ceiling in `house-models.test.ts` and `facade-kit.test.ts`, and counted
+    // here in the frame's: a ride with both loaded is handed both.
+    { role: 'house-models' as const, facts: fileKtx2Facts(at(REALISTIC_HOUSE_ATLAS)) },
+    { role: 'downtown-kit' as const, facts: fileKtx2Facts(at(REALISTIC_DOWNTOWN_KIT.atlas)) },
     // #1274: the chain-link fence's wire, a number a texel, which every
     // realistic fence's material holds.
     { role: 'chain-link' as const, facts: fileKtx2Facts(at(REALISTIC_CHAIN_LINK.wire)) },
@@ -1541,7 +1550,11 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       textures(which)
         .filter(
           (each) =>
-            each.role !== 'surface' && each.role !== 'structure' && each.role !== 'chain-link',
+            each.role !== 'surface' &&
+            each.role !== 'structure' &&
+            each.role !== 'chain-link' &&
+            each.role !== 'house-models' &&
+            each.role !== 'downtown-kit',
         )
         .reduce(
           (sum, { facts }) =>
@@ -1561,7 +1574,16 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_TEXTURE_MEMORY_BYTES).toBe(160 * 2 ** 20);
     // Each step toward generated asks for less: smaller maps and smaller strips.
     expect(generated).toBeLessThan(scannedFirs);
-    expect(scannedFirs).toBeLessThan(SCANNED_SET_BYTES);
+    // #3353: the 78.40 MiB priced no building atlas, so they are taken off to compare like with like.
+    const buildingAtlases = textures('scanned-conifers')
+      .filter((each) => each.role === 'house-models' || each.role === 'downtown-kit')
+      .reduce(
+        (sum, { facts }) =>
+          sum +
+          estimatedTextureBytes({ ...facts, bytesPerTexel: onTheTablet(facts), mipmapped: true }),
+        0,
+      );
+    expect(scannedFirs - buildingAtlases).toBeLessThan(SCANNED_SET_BYTES);
     // Non-vacuity: every generated fir is read, each with four maps and two
     // strips, against every map and both strips of each scanned one.
     const treeTextures = (models: readonly RealisticModel[]): number =>
@@ -1627,13 +1649,23 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         `maps inside a GLB ${mib(sum((each) => each.role === 'model'))}, ` +
         `impostors ${mib(sum((each) => each.role === 'impostor'))}, ` +
         `their normals (#630) ${mib(sum((each) => each.role === 'impostor-normals'))}, ` +
-        `the chain-link's wire (#1274) ${mib(sum((each) => each.role === 'chain-link'))}; ` +
+        `the chain-link's wire (#1274) ${mib(sum((each) => each.role === 'chain-link'))}, ` +
+        `the house models' atlas (#1585) ${mib(sum((each) => each.role === 'house-models'))}, ` +
+        `the downtown kit's atlas (#3334) ${mib(sum((each) => each.role === 'downtown-kit'))}; ` +
         `the banners (#679) ${mib(banners)}; the sky alone ${mib(skyBytes())}`,
     );
     expect(total).toBeLessThanOrEqual(REALISTIC_TEXTURE_MEMORY_BYTES);
     // #1274: the chain-link's wire is in the sum, at its 1K's mipmapped byte a texel.
     expect(sum((each) => each.role === 'chain-link')).toBe(
       estimatedTextureBytes({ width: 1024, height: 1024, bytesPerTexel: 1, mipmapped: true }),
+    );
+    // #3353: and each building atlas, once, at its ETC1S half byte a texel with its mipmaps:
+    // the house models' 4096² and the downtown kit's 2048², as the tablet is handed them.
+    expect(sum((each) => each.role === 'house-models')).toBe(
+      estimatedTextureBytes({ width: 4096, height: 4096, bytesPerTexel: 0.5, mipmapped: true }),
+    );
+    expect(sum((each) => each.role === 'downtown-kit')).toBe(
+      estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 0.5, mipmapped: true }),
     );
     // #618's criterion: it FALLS, from the 136 MiB the RGBA8 set was estimated at.
     expect(before).toBeGreaterThan(130 * 2 ** 20);
