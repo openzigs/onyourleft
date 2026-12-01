@@ -143,6 +143,28 @@ PNPM
   "projects": [{ "project": ":bridge", "package": "react", "why": "x" }]
 }
 JSON
+  # #1758: the iOS half. One Swift package with its own MIT text and code
+  # under Apache-2.0 inside it, and one local package built from react.
+  cat > "${tmp}/apps/mobile/ios-native-closure.json" <<'JSON'
+{
+  "reviewed": "2026-12-01",
+  "packages": [
+    {
+      "identity": "swift-example",
+      "location": "https://example.invalid/swift-example.git",
+      "version": "3.1.0",
+      "revision": "0123456789abcdef0123456789abcdef01234567",
+      "frameworks": ["Example.framework"],
+      "licence": "MIT",
+      "licenceFile": { "source": "https://example.invalid/blob/0123/LICENSE.md", "read": "2026-12-01", "text": "Swift Example MIT text\nCopyright (c) 2026 Swift Example\n" },
+      "contains": [
+        { "what": "Example.framework carries files of Upstream.", "licence": "Apache-2.0", "notice": { "source": "https://example.invalid/upstream/NOTICE", "read": "2026-12-01", "text": "Upstream\nCopyright 2012 Upstream Foundation\n" } }
+      ]
+    }
+  ],
+  "local": [{ "package": "SwiftBridge", "npm": "react", "why": "x" }]
+}
+JSON
 
   # react reaches the app directly; dexie only through the store's closure.
   REACT="$(package react 19.0.0)"
@@ -465,6 +487,61 @@ sed -i.bak 's/"package": "react"/"package": "not-in-the-closure"/' "${tmp}/apps/
 generate
 assert_exit 'a native project said to be a package that does not ship fails' 1
 assert_says 'naming the project' 'NOT005 the Android project :bridge'
+
+# --- The iOS half (#1758) -------------------------------------------------------------
+
+new_fixture
+generate
+assert_exit 'generates with an iOS closure' 0
+assert_document_has 'lists the Swift package in part 6' \
+  '  swift-example 3.1.0 — MIT, with code under Apache-2.0'
+assert_document_has 'naming the frameworks it puts in the app' '    Example.framework'
+assert_document_has 'and says what the local package is built from' \
+  'SwiftBridge — built from react, noticed in part 1'
+assert_document_has 'gives the package an entry of its own' 'Name: swift-example'
+assert_document_has 'reproducing its own licence file, verbatim' 'Copyright (c) 2026 Swift Example'
+assert_document_has 'naming where and when that file was read' \
+  '--- LICENSE.md (from the package at 0123456789abcdef0123456789abcdef01234567, read 2026-12-01) ---'
+assert_document_has 'and the NOTICE of the code it contains' 'Copyright 2012 Upstream Foundation'
+if entry_block swift-example 3.1.0 | grep -qx 'Part: ios'; then
+  ok 'and marks the entry as the iOS part'
+else
+  bad 'and marks the entry as the iOS part' "$(entry_block swift-example 3.1.0)"
+fi
+# The contents the Credits screen imports carry part 6 too.
+if grep -qF 'Part 6 — in the iOS app only (1 Swift package)' "${tmp}/${CONTENTS}"; then
+  ok 'and the contents carry part 6'
+else
+  bad 'and the contents carry part 6' "$(cat "${tmp}/${CONTENTS}")"
+fi
+
+# ⚠️ With the Android library gone, nothing but the code inside the Swift
+# package asks for Apache-2.0 (dexie's own LICENSE is reproduced in part 1, not
+# appended), so the appendix here is the iOS half's doing alone.
+new_fixture
+node -e 'const f=process.argv[1];const j=JSON.parse(require("fs").readFileSync(f,"utf8"));j.libraries=[];require("fs").writeFileSync(f,JSON.stringify(j));' \
+  "${tmp}/apps/mobile/native-closure.json"
+generate
+assert_exit 'generates with no Android library' 0
+assert_document_has 'and appends Apache-2.0 for the code the Swift package contains' 'Appendix: Apache-2.0'
+
+new_fixture
+sed -i.bak 's/"licence": "Apache-2.0", "notice"/"licence": "EPL-2.0", "notice"/' "${tmp}/apps/mobile/ios-native-closure.json"
+generate
+assert_exit 'contained code under a licence this generator holds no text for fails' 1
+assert_says 'as NOT005, naming the package' 'NOT005 the Swift package swift-example 3.1.0 contains code under EPL-2.0'
+
+new_fixture
+sed -i.bak 's/"text": "Swift Example MIT text\\nCopyright (c) 2026 Swift Example\\n"/"text": " "/' "${tmp}/apps/mobile/ios-native-closure.json"
+generate
+assert_exit 'a Swift package with no licence text fails' 1
+assert_says 'as NOT005' 'NOT005 the Swift package swift-example 3.1.0 carries no licence text'
+
+new_fixture
+sed -i.bak 's/"npm": "react"/"npm": "not-in-the-closure"/' "${tmp}/apps/mobile/ios-native-closure.json"
+generate
+assert_exit 'a local Swift package said to be built from a package that does not ship fails' 1
+assert_says 'naming it' 'NOT005 the Swift package SwiftBridge is said to be built from not-in-the-closure'
 
 new_fixture
 mkdir -p "${REACT}/wasm"
