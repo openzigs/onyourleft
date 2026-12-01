@@ -50,6 +50,7 @@ import {
   groupRideDrawing,
   groupRideStrip,
   pressGroupPullOff,
+  setGroupSitIn,
   startGroupRideSession,
   stepGroupRideSession,
   type GroupRideSession,
@@ -401,6 +402,8 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
       session = pressGroupPullOff(session);
     }
     ride.pressing = press;
+    // #3446: a rider who sits in does so from the first tick, as the HUD's button does.
+    if (action.sitsIn === true) session = setGroupSitIn(session, true);
     const watts = Math.min(RIDER_MOST_WATTS, Math.max(0, action.wanted));
 
     // The rider, through the same physics at their own mass and the last tick's draft.

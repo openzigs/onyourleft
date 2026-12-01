@@ -23,6 +23,7 @@ import type { JSX } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  CUE_CORRECTION_KINDS,
   CUE_KINDS,
   altitudeMetres,
   degreesLatitude,
@@ -41,6 +42,7 @@ import { atStartLine } from '../simulation';
 import {
   GROUP_RIDE_AHEAD_SENTENCE,
   GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_MARK_TEXT,
   GROUP_RIDE_WALKTHROUGH_TEXT,
   type GroupRideHud,
   type WalkthroughLine,
@@ -183,6 +185,16 @@ describe('the role strip, as a screen reader reads it — #3305', () => {
     expect(reading('In line')?.closest('[role="status"], [aria-live]')).toBeNull();
     expect(formatViolations(auditAccessibility(document))).toBe('');
   });
+
+  it.each(CUE_CORRECTION_KINDS)(
+    'a quiet mark for %s (#3446): words in the Group reading’s own definition, not live, and the HUD audits clean',
+    async (kind) => {
+      mounted = await mount(panel({ ...ON_A_WHEEL, mark: kind }, undefined));
+      expect(heard('Group')).toBe(`Group 31 km/h ${GROUP_RIDE_MARK_TEXT[kind]}`);
+      expect(reading('Group')?.closest('[role="status"], [aria-live]')).toBeNull();
+      expect(formatViolations(auditAccessibility(document))).toBe('');
+    },
+  );
 
   it('says the sensor is lost in words, beside the dash, with no power reading', async () => {
     mounted = await mount(panel(NO_POWER, undefined));
