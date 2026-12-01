@@ -649,6 +649,7 @@ function GroupControls(): JSX.Element {
               sittingIn: false,
               pullOff: () => undefined,
               sitIn: () => undefined,
+              changeTarget: () => undefined,
             }}
           />
         </section>

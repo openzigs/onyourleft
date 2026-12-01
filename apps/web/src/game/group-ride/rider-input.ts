@@ -35,7 +35,7 @@ import { steerIntentOfKey, type SteerIntent, type SteerKeyEvent } from '../lanes
  */
 export const GROUP_RIDE_PULL_OFF_SIDE: SteerIntent = 'lane-left';
 
-/** A group ride's two inputs and what the HUD shows of them, as the ride stands on this frame. */
+/** A group ride's inputs and what the HUD shows of them, as the ride stands on this frame. */
 export interface GroupRideRiderInput {
   /** The rider is on the front, where a pull-off press is taken. */
   readonly onFront: boolean;
@@ -51,6 +51,18 @@ export interface GroupRideRiderInput {
   readonly pullOff: () => void;
   /** The rider chose to sit in, or to take their turns again. */
   readonly sitIn: (sittingIn: boolean) => void;
+  /**
+   * The rider pressed *Slower* or *Faster* (#3424): one step of the group's
+   * target, by the HUD's buttons only (no key: the lane keys are steering's
+   * and the pull-off's). One call is one step.
+   */
+  readonly changeTarget: (press: 'slower' | 'faster') => void;
+  /**
+   * Why the last of those was refused, until one is taken: the group is at
+   * its fastest or its slowest on the road left (`ride-group.ts`
+   * §`GroupTargetLimit`). Absent, none was.
+   */
+  readonly targetLimit?: 'fastest' | 'slowest' | undefined;
 }
 
 /**

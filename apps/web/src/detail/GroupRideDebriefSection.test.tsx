@@ -51,6 +51,7 @@ import { GROUP_RIDE_WAITED, installFakeIntersectionObserver } from './testing';
 
 const RIDE_A = activityId('group-ride-a');
 const RIDE_B = activityId('group-ride-b');
+const RIDE_C = activityId('group-ride-retargeted');
 const PLAIN = activityId('no-group-ride');
 const STARTED = unixSeconds(Date.UTC(2026, 10, 27, 8) / 1000);
 const SAMPLES = 600;
@@ -176,6 +177,40 @@ async function openPage(
 }
 
 const W = GROUP_RIDE_DEBRIEF_WORDS;
+
+/** The waited ride with two changes of target, at 2:30 and 7:05 on the group's clock (#3424). */
+const RETARGETED: GroupRideFact = {
+  ...GROUP_RIDE_WAITED,
+  version: 3,
+  presses: [
+    { at: 150, press: 'faster', targetSpeed: 32 / 3.6 },
+    { at: 425, press: 'slower', targetSpeed: 31 / 3.6 },
+  ],
+};
+
+describe('each target set during the ride, on the ride page — #3424', () => {
+  it('lists each with when it was set, read back from a fresh store, the average ridden after the last', async () => {
+    await save({ id: RIDE_C, athlete: ATHLETE_A, groupRide: RETARGETED });
+    const page = await openPage(ATHLETE_A, RIDE_C, 'metric');
+    const terms = Object.keys(page.debrief ?? {});
+    expect(page.debrief?.[W.target]).toBe('30.0 km/h');
+    expect(page.debrief?.[`${W.targetFrom} 2:30`]).toBe('32.0 km/h');
+    expect(page.debrief?.[`${W.targetFrom} 7:05`]).toBe('31.0 km/h');
+    // In order, and the average ridden straight after the last of them.
+    const at = (term: string): number => terms.indexOf(term);
+    expect(at(W.target)).toBeLessThan(at(`${W.targetFrom} 2:30`));
+    expect(at(`${W.targetFrom} 2:30`)).toBeLessThan(at(`${W.targetFrom} 7:05`));
+    expect(at(W.ridden)).toBe(at(`${W.targetFrom} 7:05`) + 1);
+  });
+
+  it('lists none for a ride whose target never changed', async () => {
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: GROUP_RIDE_WAITED });
+    const page = await openPage(ATHLETE_A, RIDE_A, 'metric');
+    expect(Object.keys(page.debrief ?? {}).some((term) => term.startsWith(W.targetFrom))).toBe(
+      false,
+    );
+  });
+});
 
 describe('the group ride debrief on the ride page — #3310', () => {
   it('shows the pulls and times the scripted ride produced, read back from a fresh store', async () => {
@@ -397,9 +432,10 @@ describe('what the debrief may say — #3310, ADR 0101 D-5.8', () => {
       athlete: ATHLETE_A,
       groupRide: { ...GROUP_RIDE_WAITED, logCut: true },
     });
+    await save({ id: RIDE_C, athlete: ATHLETE_A, groupRide: RETARGETED });
     const drawn: string[] = [...Object.values(GROUP_RIDE_DEBRIEF_WORDS)];
     for (const units of ['metric', 'imperial'] as const) {
-      for (const id of [RIDE_A, RIDE_B]) {
+      for (const id of [RIDE_A, RIDE_B, RIDE_C]) {
         const page = await openPage(ATHLETE_A, id, units);
         expect(page.text).not.toBe('');
         drawn.push(

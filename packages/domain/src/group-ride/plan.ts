@@ -67,6 +67,18 @@
  * accepted by the owner). The wrap is `%`, which IEEE 754 computes exactly,
  * so no rounding can differ between two machines.
  *
+ * ## A target changed during the ride (#3424)
+ *
+ * {@link GroupPlanInput.fromOdometer} solves the plan for **the rest of the
+ * ride from that odometer**: on a route with a finish, the road from there to
+ * the finish, so the new target is the group's average over what is left; on
+ * a loop, one lap from there, which is the same road as any whole lap, so the
+ * plan is the lap's at the new target and the target is the average for each
+ * lap from the press (ADR 0101's amendment of 2026-11-28 on D-2.2). The
+ * caller restarts the ledger at the press (`step.ts` §`retargetGroupRide`).
+ * Before that odometer the plan reads its first cell, and books no planned
+ * time.
+ *
  * ## Room-portable, and from no recorded ride
  *
  * Only `+ − × ÷`, comparisons, `Math.min`, `Math.max` and `Math.sqrt` (ADR 0067
@@ -173,7 +185,28 @@ export interface GroupPlanInput {
   readonly frontSpeed: GroupSpeedModel;
   /** The most base power the group can hold, watts; {@link GROUP_PLAN_DEFAULT_CAPACITY_WATTS} by default. */
   readonly capacityWatts?: number;
+  /**
+   * Where the plan starts, metres: a target changed mid-ride (#3424) is the
+   * average from here on. Absent or at most nought, the whole route. On a
+   * route with a finish it must be before the finish. @see the file comment
+   */
+  readonly fromOdometer?: number;
+  /**
+   * For a target the road refuses, the target to solve for instead, or
+   * `undefined` to refuse it (#3424): handed the reason and the average the
+   * road can make, the most for `target-unreachable` and the least for
+   * `target-too-slow`. A mid-ride press toward what the road left allows
+   * moves to it rather than being refused. The answer is held to the same
+   * bounds, and refused as a target is if it is outside them. The bounds are
+   * found by the same two rides of the road whatever the target, so a solve
+   * that moved costs what a solve for the target it moved to costs. Absent,
+   * every such target is refused.
+   */
+  readonly reachable?: (code: GroupReachCode, averageMetresPerSecond: number) => number | undefined;
 }
+
+/** Why a target is out of the road's reach: the two codes a plan refuses a target with. */
+export type GroupReachCode = 'target-unreachable' | 'target-too-slow';
 
 /**
  * The time ledger: the group's **riding** time so far, seconds. Time booked as
@@ -254,7 +287,7 @@ const inKilometresPerHour = (speed: number): string =>
   `${(speed * KILOMETRES_PER_HOUR_PER_METRE_PER_SECOND).toFixed(1)} km/h`;
 
 /** One cell of the route's grid: where it starts, how long it is, its grade and its share of the base power. */
-interface Cell {
+export interface Cell {
   readonly start: number;
   readonly length: number;
   readonly grade: number;
@@ -287,49 +320,116 @@ function cellsOf(course: RouteProfile): readonly Cell[] {
 }
 
 /**
- * The front's steady speed in each cell at `base`, checked. A road repeats its
- * grades (every level cell is one question), so each distinct power and grade
- * is asked of the model once.
+ * The cells of the road from `from` on (#3424): those before it dropped, and
+ * the one it falls in cut to start there, its grade and factor kept.
  */
-function speedsAt(cells: readonly Cell[], base: number, model: GroupSpeedModel): number[] {
-  const asked = new Map<number, Map<number, number>>();
-  return cells.map((cell) => {
-    const power = base * cell.factor;
-    const atPower = asked.get(power) ?? new Map<number, number>();
-    asked.set(power, atPower);
-    const known = atPower.get(cell.grade);
-    if (known !== undefined) return known;
-    const speed = model(power, cell.grade);
-    if (!Number.isFinite(speed) || !(speed > 0)) {
-      throw new GroupRideError(
-        'speed-out-of-range',
-        "the front rider's speed model must answer a finite speed above zero",
-      );
-    }
-    atPower.set(cell.grade, speed);
-    return speed;
-  });
+function cellsFrom(cells: readonly Cell[], from: number): readonly Cell[] {
+  const left: Cell[] = [];
+  for (const cell of cells) {
+    const end = cell.start + cell.length;
+    if (end <= from) continue;
+    left.push(cell.start >= from ? cell : { ...cell, start: from, length: end - from });
+  }
+  return left;
 }
 
-/** The time over every cell at these speeds, seconds. */
-function timeOver(cells: readonly Cell[], speeds: readonly number[]): number {
-  let seconds = 0;
-  for (let index = 0; index < cells.length; index += 1) {
-    seconds += (cells[index] as Cell).length / (speeds[index] as number);
+/** The cells of each course, worked out once: a course is never changed, and a re-solve (#3424) reads the same. */
+const CELLS_OF_COURSE = new WeakMap<RouteProfile, readonly Cell[]>();
+
+/** {@link cellsOf}, once for each course. */
+function cellsOfCourse(course: RouteProfile): readonly Cell[] {
+  const known = CELLS_OF_COURSE.get(course);
+  if (known !== undefined) return known;
+  const cells = cellsOf(course);
+  CELLS_OF_COURSE.set(course, cells);
+  return cells;
+}
+
+/** The front's steady speed at `power` on `grade`, checked. */
+function checkedSpeed(model: GroupSpeedModel, power: number, grade: number): number {
+  const speed = model(power, grade);
+  if (!Number.isFinite(speed) || !(speed > 0)) {
+    throw new GroupRideError(
+      'speed-out-of-range',
+      "the front rider's speed model must answer a finite speed above zero",
+    );
   }
-  return seconds;
+  return speed;
 }
 
 /**
- * Plan the group's power over `input.course` so that its average is
- * `input.targetSpeed`, or refuse a target it cannot make.
- *
- * @throws {GroupRideError} `target-out-of-range` for a target that is not a
- * finite speed above zero, `capacity-out-of-range` for a capacity under
- * {@link GROUP_PLAN_LEAST_BASE_WATTS}, `speed-out-of-range` for a speed model
- * that answers anything but a finite speed above zero.
+ * A plan being solved, between two slices of the work (#3424): what
+ * {@link startGroupPlanSolve} begins and {@link advanceGroupPlanSolve} carries
+ * on. Plain data; its parts are the solve's own and are read by nothing else.
  */
-export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefusal {
+export interface GroupPlanSolving {
+  /** What the solve is for: fixed from the start. */
+  readonly setup: GroupPlanSetup;
+  /** The target solved for, m/s: the input's, or the one {@link GroupPlanInput.reachable} moved it to. */
+  readonly target: number;
+  /** Which question the solve is asking: the bracket's two ends, a step of the search, or the plan's speeds. */
+  readonly stage: GroupPlanSolveStage;
+  /** How far through the road the question in hand has got. */
+  readonly pass: GroupPlanSolvePass;
+}
+
+/** What a solve is for, checked: a part of {@link GroupPlanSolving}. */
+export interface GroupPlanSetup {
+  readonly input: GroupPlanInput;
+  readonly loop: boolean;
+  readonly cells: readonly Cell[];
+  readonly distance: number;
+  readonly capacity: number;
+}
+
+/** The question in hand: a part of {@link GroupPlanSolving}. */
+export type GroupPlanSolveStage =
+  | { readonly kind: 'fastest' }
+  | { readonly kind: 'slowest'; readonly fastest: number }
+  | {
+      readonly kind: 'search';
+      readonly step: number;
+      readonly low: number;
+      readonly high: number;
+      readonly lateLow: number;
+      readonly lateHigh: number;
+      readonly moved: 'low' | 'high' | undefined;
+    }
+  | { readonly kind: 'speeds' };
+
+/**
+ * One ride of the road at one base power, `index` cells in: a part of
+ * {@link GroupPlanSolving}. `asked` and `speeds` are filled in place, but
+ * only ever with what the speed model answers at that cell, so a solve
+ * carried on twice from the same point writes the same numbers twice.
+ */
+export interface GroupPlanSolvePass {
+  readonly base: number;
+  readonly index: number;
+  readonly seconds: number;
+  readonly asked: Map<number, Map<number, number>>;
+  readonly speeds: number[];
+}
+
+/** A fresh ride of the road at `base`. */
+const freshPass = (base: number): GroupPlanSolvePass => ({
+  base,
+  index: 0,
+  seconds: 0,
+  asked: new Map(),
+  speeds: [],
+});
+
+/**
+ * Begin the solve {@link planGroupRide} runs, to be carried on a slice at a
+ * time by {@link advanceGroupPlanSolve} (#3424): a target changed during the
+ * ride is solved over the frames that follow the press rather than inside it.
+ * The answer is the one {@link planGroupRide} gives for `input`, to the bit,
+ * however the work is sliced.
+ *
+ * @throws {GroupRideError} as {@link planGroupRide}, for an input it refuses.
+ */
+export function startGroupPlanSolve(input: GroupPlanInput): GroupPlanSolving {
   const target: number = input.targetSpeed;
   if (!Number.isFinite(target) || !(target > 0)) {
     throw new GroupRideError(
@@ -345,63 +445,232 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
         `${String(GROUP_PLAN_LEAST_BASE_WATTS)} W`,
     );
   }
-  const distance = input.course.totalDistance as number;
-  const cells = cellsOf(input.course);
-  const goal = distance / target;
-  const timeAt = (base: number): number => timeOver(cells, speedsAt(cells, base, input.frontSpeed));
-
-  const fastest = timeAt(capacity);
-  if (fastest > goal) {
-    const most = distance / fastest;
-    return {
-      error: new GroupRideError(
-        'target-unreachable',
-        `the group cannot average ${inKilometresPerHour(target)} on this route; ` +
-          `the most it can average here is ${inKilometresPerHour(most)}`,
-        most,
-      ),
-    };
+  const loop = input.course.loop;
+  const total = input.course.totalDistance as number;
+  const asked = input.fromOdometer ?? 0;
+  if (!Number.isFinite(asked)) {
+    throw new GroupRideError(
+      'odometer-not-finite',
+      "a group plan's starting odometer must be a finite number of metres",
+    );
   }
-  const slowest = timeAt(GROUP_PLAN_LEAST_BASE_WATTS);
-  if (slowest < goal) {
-    const least = distance / slowest;
-    return {
-      error: new GroupRideError(
-        'target-too-slow',
-        `the group cannot average as little as ${inKilometresPerHour(target)} on this route; ` +
-          `the least it can average here is ${inKilometresPerHour(least)}`,
-        least,
-      ),
-    };
+  const from = Math.max(0, asked);
+  if (!loop && from >= total) {
+    throw new GroupRideError(
+      'odometer-past-finish',
+      "a group plan's starting odometer must be before the route's finish",
+    );
   }
+  // #3424: on a route with a finish, only the road left from `from`; a lap
+  // of a loop from any point is the same road as a whole lap.
+  const whole = cellsOfCourse(input.course);
+  const cells = loop || from === 0 ? whole : cellsFrom(whole, from);
+  const distance = loop ? total : total - from;
+  return {
+    setup: { input, loop, cells, distance, capacity },
+    target,
+    stage: { kind: 'fastest' },
+    pass: freshPass(capacity),
+  };
+}
 
-  // Time falls as the base power rises: `low` stays too slow (`lateLow` > 0)
-  // and `high` fast enough (`lateHigh` ≤ 0). Each step tries where the line
-  // between them crosses the goal; when one end moves twice running, the
-  // other end's lateness is halved (the Illinois rule), so the bracket
-  // shrinks from both ends.
-  let low = GROUP_PLAN_LEAST_BASE_WATTS;
-  let high = capacity;
-  let lateLow = slowest - goal;
-  let lateHigh = fastest - goal;
-  let base = high;
-  let moved: 'low' | 'high' | undefined;
-  for (let step = 0; step < GROUP_PLAN_SOLVE_STEPS && lateHigh < 0; step += 1) {
-    base = (low * lateHigh - high * lateLow) / (lateHigh - lateLow);
-    const late = timeAt(base) - goal;
-    if (late > 0) {
-      low = base;
-      lateLow = late;
-      if (moved === 'low') lateHigh /= 2;
-      moved = 'low';
-    } else {
-      high = base;
-      lateHigh = late;
-      if (moved === 'high') lateLow /= 2;
-      moved = 'high';
+/**
+ * Carry `solving` on through at most `cells` more cells of the road, each a
+ * cell ridden at one base power: the plan or the refusal once the solve is
+ * done, else the solve where it stopped. A count of no more than nought does
+ * nothing; `Infinity` runs it to the end.
+ *
+ * @throws {GroupRideError} `speed-out-of-range`, as {@link planGroupRide}.
+ */
+export function advanceGroupPlanSolve(
+  solving: GroupPlanSolving,
+  cells: number,
+): GroupPlanSolving | GroupPlan | GroupPlanRefusal {
+  const { setup } = solving;
+  const road = setup.cells;
+  const model = setup.input.frontSpeed;
+  let { stage, target } = solving;
+  let { base, index, seconds, asked, speeds } = solving.pass;
+  let left = cells;
+  for (;;) {
+    // Ride the road at `base` from where the last slice stopped: the time over
+    // each cell summed in order, as one unbroken ride of it sums them.
+    const keep = stage.kind === 'speeds';
+    while (index < road.length && left > 0) {
+      const cell = road[index] as Cell;
+      const power = base * cell.factor;
+      const atPower = asked.get(power) ?? new Map<number, number>();
+      asked.set(power, atPower);
+      let speed = atPower.get(cell.grade);
+      if (speed === undefined) {
+        speed = checkedSpeed(model, power, cell.grade);
+        atPower.set(cell.grade, speed);
+      }
+      if (keep) speeds[index] = speed;
+      seconds += cell.length / speed;
+      index += 1;
+      left -= 1;
     }
+    if (index < road.length) {
+      return { setup, target, stage, pass: { base, index, seconds, asked, speeds } };
+    }
+    const next = afterPass(setup, target, stage, base, seconds);
+    if ('error' in next) return next;
+    if ('done' in next) return planOf(setup, target, base, speeds);
+    ({ stage, target } = next);
+    ({ base, index, seconds, asked, speeds } = freshPass(next.base));
   }
-  const speeds = speedsAt(cells, base, input.frontSpeed);
+}
+
+/** What the solve asks next: another ride of the road, at `base`. */
+interface NextPass {
+  readonly stage: GroupPlanSolveStage;
+  readonly target: number;
+  readonly base: number;
+}
+
+/** The refusal of `target` on a road whose average reaches `average`, for `code`. */
+function refusal(code: GroupReachCode, target: number, average: number): GroupPlanRefusal {
+  return {
+    error:
+      code === 'target-unreachable'
+        ? new GroupRideError(
+            code,
+            `the group cannot average ${inKilometresPerHour(target)} on this route; ` +
+              `the most it can average here is ${inKilometresPerHour(average)}`,
+            average,
+          )
+        : new GroupRideError(
+            code,
+            `the group cannot average as little as ${inKilometresPerHour(target)} on this route; ` +
+              `the least it can average here is ${inKilometresPerHour(average)}`,
+            average,
+          ),
+  };
+}
+
+/**
+ * The target `setup` is solved for once the road is known to take `fastest`
+ * seconds at the most power, and `slowest` at the least (`undefined` before
+ * that ride): `target` itself, or where {@link GroupPlanInput.reachable} moves
+ * it; or the refusal. Each bound is the one a fresh solve for the answer meets.
+ */
+function withinReach(
+  setup: GroupPlanSetup,
+  target: number,
+  fastest: number,
+  slowest: number | undefined,
+): number | GroupPlanRefusal {
+  const { distance } = setup;
+  const outOfReach = (asked: number): GroupReachCode | undefined => {
+    const goal = distance / asked;
+    if (fastest > goal) return 'target-unreachable';
+    return slowest !== undefined && slowest < goal ? 'target-too-slow' : undefined;
+  };
+  const code = outOfReach(target);
+  if (code === undefined) return target;
+  const average = distance / (code === 'target-unreachable' ? fastest : (slowest as number));
+  const moved = setup.input.reachable?.(code, average);
+  // Moved, the answer must be a target a fresh solve takes; else the first refusal stands.
+  if (moved === undefined || !Number.isFinite(moved) || !(moved > 0) || outOfReach(moved)) {
+    return refusal(code, target, average);
+  }
+  return moved;
+}
+
+/** What the solve asks next, once the road is ridden at `base` in `seconds`: another ride, a refusal, or the plan. */
+function afterPass(
+  setup: GroupPlanSetup,
+  target: number,
+  stage: GroupPlanSolveStage,
+  base: number,
+  seconds: number,
+): NextPass | GroupPlanRefusal | { readonly done: true } {
+  const { distance, capacity } = setup;
+  switch (stage.kind) {
+    case 'fastest': {
+      const within = withinReach(setup, target, seconds, undefined);
+      if (typeof within !== 'number') return within;
+      return {
+        stage: { kind: 'slowest', fastest: seconds },
+        target: within,
+        base: GROUP_PLAN_LEAST_BASE_WATTS,
+      };
+    }
+    case 'slowest': {
+      const within = withinReach(setup, target, stage.fastest, seconds);
+      if (typeof within !== 'number') return within;
+      const goal = distance / within;
+      // Time falls as the base power rises: `low` stays too slow (`lateLow` > 0)
+      // and `high` fast enough (`lateHigh` ≤ 0). Each step tries where the line
+      // between them crosses the goal; when one end moves twice running, the
+      // other end's lateness is halved (the Illinois rule), so the bracket
+      // shrinks from both ends.
+      return searchFrom(
+        {
+          kind: 'search',
+          step: 0,
+          low: GROUP_PLAN_LEAST_BASE_WATTS,
+          high: capacity,
+          lateLow: seconds - goal,
+          lateHigh: stage.fastest - goal,
+          moved: undefined,
+        },
+        within,
+        capacity,
+      );
+    }
+    case 'search': {
+      const late = seconds - distance / target;
+      const searched: GroupPlanSolveStage =
+        late > 0
+          ? {
+              ...stage,
+              step: stage.step + 1,
+              low: base,
+              lateLow: late,
+              lateHigh: stage.moved === 'low' ? stage.lateHigh / 2 : stage.lateHigh,
+              moved: 'low',
+            }
+          : {
+              ...stage,
+              step: stage.step + 1,
+              high: base,
+              lateHigh: late,
+              lateLow: stage.moved === 'high' ? stage.lateLow / 2 : stage.lateLow,
+              moved: 'high',
+            };
+      return searchFrom(searched, target, base);
+    }
+    case 'speeds':
+      return { done: true };
+  }
+}
+
+/**
+ * The search's next step from `stage`, or, after {@link GROUP_PLAN_SOLVE_STEPS}
+ * or once a step lands on the goal, the ride at `base` that keeps each speed.
+ */
+function searchFrom(
+  stage: Extract<GroupPlanSolveStage, { kind: 'search' }>,
+  target: number,
+  base: number,
+): NextPass {
+  if (stage.step >= GROUP_PLAN_SOLVE_STEPS || !(stage.lateHigh < 0)) {
+    return { stage: { kind: 'speeds' }, target, base };
+  }
+  const { low, high, lateLow, lateHigh } = stage;
+  return { stage, target, base: (low * lateHigh - high * lateLow) / (lateHigh - lateLow) };
+}
+
+/** The plan at `base`, with the front's steady speed in each cell. */
+function planOf(
+  setup: GroupPlanSetup,
+  target: number,
+  base: number,
+  speeds: readonly number[],
+): GroupPlan {
+  const { cells, distance, loop, input } = setup;
   const before: number[] = [];
   let elapsed = 0;
   for (let index = 0; index < cells.length; index += 1) {
@@ -411,7 +680,6 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
 
   /** The planned time of one whole pass, seconds: `distance ÷ target`, to the solve's precision. */
   const passSeconds = elapsed;
-  const loop = input.course.loop;
 
   /**
    * Where on one pass `odometer` is: on a loop, wrapped into `[0, distance)`
@@ -458,7 +726,8 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
   return {
     basePower: watts(base),
     distance: metres(distance),
-    targetSpeed: input.targetSpeed,
+    // The input's own, unless the solve moved it (`GroupPlanInput.reachable`).
+    targetSpeed: target === input.targetSpeed ? input.targetSpeed : metresPerSecond(target),
     plannedSecondsAt,
     powerAt(odometer: number, ledger: GroupLedger): Watts {
       const index = cellIndexAt(passAt(odometer));
@@ -474,4 +743,21 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
       return metresPerSecond(speeds[cellIndexAt(passAt(odometer))] as number);
     },
   };
+}
+
+/**
+ * Plan the group's power over `input.course` so that its average is
+ * `input.targetSpeed`, or refuse a target it cannot make: the solve of
+ * {@link startGroupPlanSolve} run to its end at once.
+ *
+ * @throws {GroupRideError} `target-out-of-range` for a target that is not a
+ * finite speed above zero, `capacity-out-of-range` for a capacity under
+ * {@link GROUP_PLAN_LEAST_BASE_WATTS}, `speed-out-of-range` for a speed model
+ * that answers anything but a finite speed above zero, `odometer-not-finite`
+ * for a {@link GroupPlanInput.fromOdometer} that is not a finite number of
+ * metres, and `odometer-past-finish` for one at or past a route's finish.
+ */
+export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefusal {
+  return advanceGroupPlanSolve(startGroupPlanSolve(input), Infinity) as
+    GroupPlan | GroupPlanRefusal;
 }

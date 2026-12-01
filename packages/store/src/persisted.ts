@@ -122,6 +122,7 @@ import {
   FRAMING_CHECK_RECORDS,
   GROUP_RIDE_LOG_MOST,
   GROUP_RIDE_PRESSES,
+  GROUP_RIDE_TARGET_PRESSES,
   isBirthYear,
   parseCalorieSex,
   RIDE_WRITE_UP_SOURCES,
@@ -235,7 +236,7 @@ export interface PersistedRideFacts {
     bots: unknown;
     log: unknown[];
     logCut?: true;
-    /** #3307. */
+    /** #3307; a press's `targetSpeed` since #3424. */
     presses?: unknown[];
     /** #3425. */
     walkthrough?: true;
@@ -771,7 +772,11 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       ...(group.logCut === true ? { logCut: true as const } : {}),
       ...(group.presses === undefined
         ? {}
-        : { presses: group.presses.map(({ at, press }) => ({ at, press })) }),
+        : {
+            presses: group.presses.map(({ at, press, targetSpeed }) =>
+              targetSpeed === undefined ? { at, press } : { at, press, targetSpeed },
+            ),
+          }),
       ...(group.walkthrough === true ? { walkthrough: true as const } : {}),
       ...(group.level === undefined ? {} : { level: group.level }),
       ...(group.fadedAt === undefined ? {} : { fadedAt: group.fadedAt }),
@@ -1011,12 +1016,25 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     if (!Array.isArray(presses) || presses.length > GROUP_RIDE_LOG_MOST) return undefined;
     for (const each of presses as unknown[]) {
       if (typeof each !== 'object' || each === null) return undefined;
-      const { at, press } = each as { at?: unknown; press?: unknown };
+      const { at, press, targetSpeed } = each as {
+        at?: unknown;
+        press?: unknown;
+        targetSpeed?: unknown;
+      };
       if (typeof at !== 'number' || !Number.isFinite(at) || at < (pressed.at(-1)?.at ?? 0))
         return undefined;
       const kind = GROUP_RIDE_PRESSES.find((known) => known === press);
       if (kind === undefined) return undefined;
-      pressed.push({ at, press: kind });
+      // #3424: a target press carries the target it set, and no other press does.
+      const targeting = GROUP_RIDE_TARGET_PRESSES.some((known) => known === kind);
+      if (!targeting) {
+        if (targetSpeed !== undefined) return undefined;
+        pressed.push({ at, press: kind });
+        continue;
+      }
+      if (typeof targetSpeed !== 'number' || !Number.isFinite(targetSpeed) || !(targetSpeed > 0))
+        return undefined;
+      pressed.push({ at, press: kind, targetSpeed });
     }
   }
   // #3422: the coaching, each part left out on its own where it does not

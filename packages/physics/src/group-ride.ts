@@ -62,6 +62,9 @@ export function groupRidePhysics(
     ...ridingConditions(totalMass, 'hoods', dragFactor),
     totalMass,
   });
+  // The front's conditions are the same for every question the plan asks:
+  // built once, not on each of the thousands a solve on a long road asks (#3424).
+  const front = conditions(leadFactor(BOT_TACTIC_WHEEL_GAP_METRES));
   return {
     massKilograms: totalMassKilograms,
     draftFactors: (distancesMetres) => fieldDraftFactors(distancesMetres),
@@ -83,7 +86,7 @@ export function groupRidePhysics(
     },
     frontSpeed: (powerWatts, grade) =>
       steadyStateSpeedMetresPerSecond({
-        ...conditions(leadFactor(BOT_TACTIC_WHEEL_GAP_METRES)),
+        ...front,
         powerWatts,
         grade: gradePercent(grade),
       }),

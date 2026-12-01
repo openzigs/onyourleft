@@ -29,6 +29,8 @@ export type GroupRideErrorCode =
   | 'speed-out-of-range'
   /** An odometer that is not a finite number of metres. */
   | 'odometer-not-finite'
+  /** A plan asked to start at or past the finish of a route with one (#3424). */
+  | 'odometer-past-finish'
   /** A ledger step that is not a finite number of seconds of at least zero. */
   | 'ledger-step-out-of-range'
   /** A line that is too short or too long, names a member twice, or holds more than one rider. */

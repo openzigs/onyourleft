@@ -707,18 +707,27 @@ export interface GroupRideLogEntry {
 }
 
 /** Every press a group ride keeps. @see GroupRidePress */
-export const GROUP_RIDE_PRESSES = ['pull-off', 'sit-in', 'sit-out'] as const;
+export const GROUP_RIDE_PRESSES = ['pull-off', 'sit-in', 'sit-out', 'slower', 'faster'] as const;
+
+/** The presses that change the group's target, and so carry the one they set (#3424). */
+export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster'] as const;
 
 /**
  * One thing the rider told the group (#3307, ADR 0101 D-3.7): a pull-off
  * press that was taken, so one made on the front, or the sit-in choice
- * turned on (`sit-in`) or off (`sit-out`). A word from a closed list and a
- * time, and no text.
+ * turned on (`sit-in`) or off (`sit-out`); and since #3424 a *Slower* or
+ * *Faster* press the group took, with the target it set. A word from a
+ * closed list, a time and a speed, and no text.
  */
 export interface GroupRidePress {
   /** Seconds of the group ride ridden when it was made, from nought. */
   readonly at: number;
   readonly press: (typeof GROUP_RIDE_PRESSES)[number];
+  /**
+   * The group's average for the rest of the ride from this press, metres a
+   * second (#3424): present on a `slower` or `faster` press and on no other.
+   */
+  readonly targetSpeed?: number;
 }
 
 /**

@@ -122,10 +122,17 @@ export type {
   GroupRideInput,
   GroupRideSetup,
   GroupRideState,
+  GroupRetargetPoint,
   GroupRideTick,
   GroupRoad,
 } from './step';
-export { GROUP_LEDGER_RESUME_SHARE, startGroupRide, stepGroupRide } from './step';
+export {
+  GROUP_LEDGER_RESUME_SHARE,
+  groupRetargetPoint,
+  retargetGroupRide,
+  startGroupRide,
+  stepGroupRide,
+} from './step';
 
 // No-drop (#3301): where the rider stands, the sweep, and a line that holds
 // for the rider at a speed with no lower limit. Decided once a window, ridden

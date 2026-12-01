@@ -18,7 +18,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { gradePercent, kilograms, metresPerSecond, seconds } from '@onyourleft/domain';
+import {
+  gradePercent,
+  kilograms,
+  metresPerSecond,
+  seconds,
+  type GradePercent,
+} from '@onyourleft/domain';
 
 import {
   PhysicsError,
@@ -104,6 +110,98 @@ describe('steadyStateSpeedMetresPerSecond', () => {
     expect(beyondTheOldLimit).toBeLessThan(200);
     expect(() => steadyStateSpeedMetresPerSecond({ ...road, powerWatts: 1e12 })).toThrow(
       /no speed below 200 m\/s/,
+    );
+  });
+
+  it('answers what bisecting on powerRequired answers, to the bit (#3424)', () => {
+    // The solver works the terms that do not depend on the speed out once. It
+    // must still be the inverse of `powerRequired`, exactly: the group plan and
+    // a replay of a kept ride read its answers as they are. So this is the
+    // search as it was written over `powerRequired`, and every answer is held
+    // to it with `toBe`. A drift in any term, or a reordered sum, is a
+    // different last bit somewhere in the sweep.
+    const byPowerRequired = (input: Parameters<typeof steadyStateSpeedMetresPerSecond>[0]) => {
+      const costAt = (speed: number): number =>
+        powerRequired({
+          groundSpeed: metresPerSecond(speed),
+          headwindMetresPerSecond: input.headwindMetresPerSecond,
+          totalMass: input.totalMass,
+          grade: input.grade,
+          airDensityKilogramsPerCubicMetre: input.airDensityKilogramsPerCubicMetre,
+          coefficients: input.coefficients,
+        }).totalWatts;
+      let low = 0;
+      let high = 1;
+      if (!(input.powerWatts > 0)) throw new PhysicsError('not strictly positive');
+      while (costAt(high) < input.powerWatts) {
+        if (high >= 200) throw new PhysicsError('no speed below 200 m/s');
+        high = Math.min(high * 2, 200);
+      }
+      for (let step = 0; step < 80; step += 1) {
+        const middle = (low + high) / 2;
+        if (costAt(middle) < input.powerWatts) low = middle;
+        else high = middle;
+      }
+      return (low + high) / 2;
+    };
+    const roads = [
+      road,
+      { ...road, coefficients: undefined },
+      { ...road, totalMass: kilograms(63.7), airDensityKilogramsPerCubicMetre: 1.1 },
+      {
+        ...road,
+        coefficients: { ...withDragArea(0.31), bearingFrictionConstantNewtons: 0.3 },
+        headwindMetresPerSecond: 3.3,
+      },
+      { ...road, headwindMetresPerSecond: -4.1 },
+      {
+        ...road,
+        coefficients: {
+          ...withDragArea(0.28),
+          drivetrainLossFraction: 0.05,
+          rollingResistanceCoefficient: 0.0061,
+        },
+      },
+    ];
+    let compared = 0;
+    for (const each of roads) {
+      for (const grade of [-12, -6.35, -2, -0.05, 0, 0.7, 3.141, 8, 15.5]) {
+        for (const powerWatts of [1, 37.5, 99.9, 180, 263.25, 412, 525, 1_100]) {
+          const input = { ...each, grade: gradePercent(grade), powerWatts };
+          expect(steadyStateSpeedMetresPerSecond(input)).toBe(byPowerRequired(input));
+          compared += 1;
+        }
+      }
+    }
+    expect(compared).toBe(roads.length * 9 * 8);
+
+    // Off the sweep: what neither can answer is refused by both, and what is
+    // not a number is answered alike, compared with `Object.is`.
+    const outcome = (solve: () => number): unknown => {
+      try {
+        return solve();
+      } catch (error) {
+        return error instanceof PhysicsError ? 'refused' : error;
+      }
+    };
+    for (const odd of [
+      { grade: Number.NaN, powerWatts: 250 },
+      { grade: 3, powerWatts: Number.POSITIVE_INFINITY },
+      { grade: 0, powerWatts: 1e12 },
+      { grade: 0, powerWatts: -5 },
+      { grade: Number.NEGATIVE_INFINITY, powerWatts: 250 },
+    ]) {
+      // Past `gradePercent`'s own check, as an unchecked caller would hand it in.
+      const input = { ...road, grade: odd.grade as GradePercent, powerWatts: odd.powerWatts };
+      expect(
+        Object.is(
+          outcome(() => steadyStateSpeedMetresPerSecond(input)),
+          outcome(() => byPowerRequired(input)),
+        ),
+      ).toBe(true);
+    }
+    expect(outcome(() => steadyStateSpeedMetresPerSecond({ ...road, powerWatts: 1e12 }))).toBe(
+      'refused',
     );
   });
 

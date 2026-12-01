@@ -36,6 +36,8 @@ import { paletteColours, THEMES } from '../../design/tokens';
 import { mount, type Mounted } from '../../testing/mount';
 import { atStartLine } from '../simulation';
 import {
+  GROUP_TARGET_BUTTON_LABEL,
+  GROUP_TARGET_LIMIT_SENTENCE,
   PULL_OFF_BUTTON_LABEL,
   PULL_OFF_BY_KEY_SENTENCE,
   PULL_OFF_AHEAD_SENTENCE,
@@ -81,7 +83,12 @@ function route(): ReturnType<typeof routeProfile> {
   return routeProfile(points);
 }
 
-function hud(onFront: boolean, sittingIn = false, ahead?: boolean): React.ReactElement {
+function hud(
+  onFront: boolean,
+  sittingIn = false,
+  ahead?: boolean,
+  targetLimit?: 'fastest' | 'slowest',
+): React.ReactElement {
   const profile = route();
   return (
     <main>
@@ -101,6 +108,8 @@ function hud(onFront: boolean, sittingIn = false, ahead?: boolean): React.ReactE
           sittingIn,
           pullOff: () => undefined,
           sitIn: () => undefined,
+          changeTarget: () => undefined,
+          targetLimit,
         }}
       />
     </main>
@@ -291,4 +300,55 @@ describe('the group-ride controls on the HUD — #3307', () => {
       expect(named(name)?.closest('.oyl-hud__item')).not.toBeNull();
     }
   });
+});
+
+describe('the Slower and Faster buttons on the HUD — #3424', () => {
+  const names = [GROUP_TARGET_BUTTON_LABEL.slower, GROUP_TARGET_BUTTON_LABEL.faster];
+
+  it('are buttons named by what they say, reached by keyboard after sit in, and audit clean', async () => {
+    mounted = await mount(hud(false));
+    const order = tabbableElements(document).map((each) => each.textContent);
+    for (const name of names) {
+      const button = named(name);
+      expect(button, name).toBeDefined();
+      expect(button?.getAttribute('type')).toBe('button');
+      expect(button?.hasAttribute('aria-label')).toBe(false);
+      expect(order.indexOf(name)).toBeGreaterThan(order.indexOf(SIT_IN_BUTTON_LABEL));
+    }
+    expect(order.indexOf(GROUP_TARGET_BUTTON_LABEL.faster)).toBeGreaterThan(
+      order.indexOf(GROUP_TARGET_BUTTON_LABEL.slower),
+    );
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('give both a ride-time target of 48 px at the least, the HUD’s 72 px floor', async () => {
+    mounted = await mount(hud(true));
+    for (const name of names) {
+      const button = named(name) as HTMLButtonElement;
+      for (const size of [button.style.minHeight, button.style.minWidth]) {
+        expect(Number.parseInt(size, 10)).toBeGreaterThanOrEqual(RIDE_TIME_TARGET_PIXELS);
+        expect(Number.parseInt(size, 10)).toBeGreaterThanOrEqual(CONTROL_MINIMUM_PIXELS);
+      }
+      expect(button.classList.contains(RIDE_SIZE_CLASS)).toBe(true);
+      expect(button.classList.contains('oyl-hud__control')).toBe(true);
+    }
+  });
+
+  it.each([
+    ['fastest', GROUP_TARGET_BUTTON_LABEL.faster, GROUP_TARGET_BUTTON_LABEL.slower],
+    ['slowest', GROUP_TARGET_BUTTON_LABEL.slower, GROUP_TARGET_BUTTON_LABEL.faster],
+  ] as const)(
+    'at its %s, says so in words that describe the refused button, and audits clean',
+    async (limit, refused, other) => {
+      mounted = await mount(hud(false, false, undefined, limit));
+      const sentence = GROUP_TARGET_LIMIT_SENTENCE[limit];
+      expect(document.body.textContent).toContain(sentence);
+      const note = document.getElementById(named(refused)?.getAttribute('aria-describedby') ?? '');
+      expect(note?.textContent).toBe(sentence);
+      // Plain text in the panel, never a live region (#445).
+      expect(note?.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+      expect(named(other)?.hasAttribute('aria-describedby')).toBe(false);
+      expect(formatViolations(auditAccessibility(document))).toBe('');
+    },
+  );
 });

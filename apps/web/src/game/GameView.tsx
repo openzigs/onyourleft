@@ -412,6 +412,7 @@ import {
   groupRideTimed,
   groupRideStrip,
   pressGroupPullOff,
+  pressGroupTarget,
   setGroupSitIn,
   startGroupRideSession,
   stepGroupRideSession,
@@ -6685,6 +6686,16 @@ function GameScreen({
                   if (now === undefined) return;
                   groupRideRef.current = setGroupSitIn(now, sittingIn);
                   // Drawn at once, without waiting for the loop's next frame.
+                  setGroupChoices((choices) => choices + 1);
+                },
+                // #3424: Slower and Faster, one step of the target each, in
+                // the rider's units; the plan is solved again from here and
+                // read by the next simulation step. Never the trainer's.
+                targetLimit: grouped.targetLimit,
+                changeTarget: (press: 'slower' | 'faster') => {
+                  const now = groupRideRef.current;
+                  if (now === undefined) return;
+                  groupRideRef.current = pressGroupTarget(now, press, units);
                   setGroupChoices((choices) => choices + 1);
                 },
               };

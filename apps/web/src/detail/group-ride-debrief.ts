@@ -45,6 +45,10 @@
  *   no metres of its own: its average is the whole ride's distance over its
  *   moving time, as a lap's is (`recording/laps.ts`), and
  *   {@link GroupRideDebrief.riddenOver} says so, for the section to say it.
+ * - **Each target the rider set during the ride** (#3424): every *Slower* or
+ *   *Faster* press the group took, with the target it set and when on the
+ *   group's clock; presses at the same instant are one change, the last.
+ *   The section shows the average ridden beside the last of them.
  *
  * - **Corrections** (#3383, ADR 0101 D-5.6): each the cue selector returned,
  *   said or kept as a quiet mark on the role strip, and how many of them
@@ -86,6 +90,11 @@ export interface GroupRideDebrief {
   /** The average the rider chose for the ride. */
   readonly targetSpeed: MetresPerSecond;
   /**
+   * Each target set during the ride after it (#3424), oldest first: when, in
+   * seconds of the group's clock, and the average from then on.
+   */
+  readonly targets: readonly GroupRideTargetSet[];
+  /**
    * The average ridden, or `undefined` with no distance or no time: the
    * group's, or for a fact kept before #3449 the whole ride's. @see riddenOver
    */
@@ -104,6 +113,25 @@ export interface GroupRideDebrief {
    * to count.
    */
   readonly corrections: { readonly count: number; readonly quiet: number } | undefined;
+}
+
+/** A target the rider set during the ride (#3424). */
+export interface GroupRideTargetSet {
+  /** Seconds of the group's clock when it was set. */
+  readonly at: number;
+  /** The average for the rest of the ride from then. */
+  readonly targetSpeed: MetresPerSecond;
+}
+
+/** Each target set by a press, the last of any set at one instant. */
+function targetsSet(fact: GroupRideFact): GroupRideTargetSet[] {
+  const set: GroupRideTargetSet[] = [];
+  for (const press of fact.presses ?? []) {
+    if (press.targetSpeed === undefined) continue;
+    if (set.at(-1)?.at === press.at) set.pop();
+    set.push({ at: press.at, targetSpeed: metresPerSecond(press.targetSpeed) });
+  }
+  return set;
 }
 
 /** The roles on a wheel in the line: "in the draft" here. */
@@ -171,6 +199,7 @@ export function groupRideDebrief(
     kind: fact.kind ?? GROUP_RIDE_DEFAULT_KIND,
     drops,
     targetSpeed: metresPerSecond(fact.targetSpeed),
+    targets: targetsSet(fact),
     riddenSpeed: time > 0 && distance > 0 ? metresPerSecond(distance / time) : undefined,
     riddenOver,
     logCut: fact.logCut === true,

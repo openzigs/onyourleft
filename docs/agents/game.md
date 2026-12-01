@@ -1235,7 +1235,28 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         who holds a wheel. ⚠️ A group ride now mounts
                         `GamepadIntents`, which asks for ONE animation
                         frame at mount: a test that hands out frames one
-                        callback at a time loses a ride frame to it
+                        callback at a time loses a ride frame to it.
+                        **Slower and Faster** (#3424): two HUD buttons, no
+                        key, `GroupRideRiderInput.changeTarget`, one step of
+                        1 km/h or 1 mph each (a held Enter key's repeats are
+                        dropped). `ride-group.ts` §`pressGroupTarget`
+                        re-solves the plan from the rider's odometer
+                        (`GroupPlanInput.fromOdometer`; a lap on a loop) and
+                        restarts the ledger at the press (`retargetGroupRide`
+                        with the press point). ⚠️ **Never solve a plan inside
+                        a press**: the solve is begun in the press and
+                        carried on `GROUP_RETARGET_CELLS_PER_TICK` cells a
+                        simulation step (`startGroupPlanSolve`,
+                        `advanceGroupPlanSolve`), a fixed count so a replay
+                        takes the plan on the same step. A step the line
+                        cannot take on the road left, within
+                        `capacityWatts` (`groupLineCapacity`), is refused
+                        with `targetLimit`, labelled by the plan's reason; a
+                        press toward the road's reach goes to its edge
+                        (`GroupPlanInput.reachable`). Each taken press is kept with the
+                        target it set (`GroupRidePress.targetSpeed`), the
+                        debrief lists each, and `GROUP_RIDE_CODE_VERSION` is
+                        **9** from here
     src/game/group-ride/walkthrough.ts
                         the FIRST-RIDE WALKTHROUGH (#3425): one slow
                         rotation, each step said on the cue line BEFORE the
@@ -1285,6 +1306,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ridden a part a case. **ERG**: a workout with the
                         group forced beside it sends the same bytes at the
                         same frames, and the same release after *End ride*.
+                        **Slower and Faster** (#3424): five of each pressed
+                        on the HUD, held write for write to the same power
+                        at the same factors with no group.
                         **The walkthrough** (#3425): started by the setup's
                         *Show me how it works*, held write for write to the
                         same ride at the same factors with no group.

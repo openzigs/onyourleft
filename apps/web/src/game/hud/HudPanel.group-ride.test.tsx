@@ -36,6 +36,7 @@ import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../
 import { FORWARDED_BUTTON_GLOBAL, type PadSnapshot } from '../gamepad-port';
 import { atStartLine } from '../simulation';
 import {
+  GROUP_TARGET_BUTTON_LABEL,
   PULL_OFF_BUTTON_LABEL,
   PULL_OFF_BY_KEY_SENTENCE,
   PULL_OFF_NOT_ON_FRONT_SENTENCE,
@@ -48,11 +49,14 @@ let mounted: Mounted | undefined;
 let pulls = 0;
 /** Every sit-in choice the HUD handed the ride, in order. */
 let choices: boolean[] = [];
+/** Every Slower and Faster press the HUD handed the ride, in order (#3424). */
+let targets: ('slower' | 'faster')[] = [];
 let listed: (PadSnapshot | null)[] = [];
 
 beforeEach(() => {
   pulls = 0;
   choices = [];
+  targets = [];
   listed = [];
   Object.defineProperty(window.navigator, 'getGamepads', {
     configurable: true,
@@ -109,6 +113,9 @@ function GroupRide(props: { readonly onFront: boolean; readonly group?: boolean 
               sitIn: (on: boolean) => {
                 choices.push(on);
                 setSittingIn(on);
+              },
+              changeTarget: (press: 'slower' | 'faster') => {
+                targets.push(press);
               },
             },
           })}
@@ -349,5 +356,54 @@ describe('the touch lock kept whole in a group ride — #1432', () => {
       expect(button(name).hasAttribute(TOUCH_LOCK_EXEMPT)).toBe(false);
       expect(button(name).closest(`[${TOUCH_LOCK_EXEMPT}]`)).toBeNull();
     }
+  });
+});
+
+describe('the Slower and Faster presses on the HUD — #3424', () => {
+  const { slower, faster } = GROUP_TARGET_BUTTON_LABEL;
+
+  it('hands the ride one step for each tap, a mashed button one per tap', async () => {
+    await ride(false);
+    tap(button(slower));
+    tap(button(faster));
+    for (let each = 0; each < 4; each += 1) tap(button(faster));
+    expect(targets).toStrictEqual(['slower', 'faster', 'faster', 'faster', 'faster', 'faster']);
+  });
+
+  it('hands the ride one step for a held key, whatever its repeats, and one more once it is let go', async () => {
+    await ride(false);
+    const faster_ = button(faster);
+    /** A key down on the button, and the click a browser makes of it. */
+    const keyed = (repeat: boolean): void => {
+      act(() => {
+        faster_.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }),
+        );
+        faster_.click();
+      });
+    };
+    keyed(false);
+    for (let each = 0; each < 5; each += 1) keyed(true);
+    expect(targets).toStrictEqual(['faster']);
+    act(() => {
+      faster_.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+    });
+    keyed(false);
+    expect(targets).toStrictEqual(['faster', 'faster']);
+  });
+
+  it('hands a press made with a screen reader or a switch on, a click with no key behind it', async () => {
+    await ride(false);
+    await activateWithKeyboard(button(slower));
+    act(() => {
+      button(slower).click();
+    });
+    expect(targets).toStrictEqual(['slower', 'slower']);
+  });
+
+  it('draws neither on a ride that hands the HUD no group', async () => {
+    await ride(true, false);
+    expect(buttons().map((each) => each.textContent)).not.toContain(slower);
+    expect(buttons().map((each) => each.textContent)).not.toContain(faster);
   });
 });

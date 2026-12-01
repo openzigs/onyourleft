@@ -73,8 +73,17 @@ const GROUP_FOCUS_LABELS = [...FOCUS_LABELS, 'In line', 'Group', 'Draft'];
 /** The group's two readings, drawn whole at every viewport. */
 const GROUP_READINGS_DRAWN = ['reading: In line', 'reading: Group'];
 
-/** The group's two controls, drawn whole at every viewport (#3496). */
-const GROUP_CONTROLS_DRAWN = ['control: Pull off left', 'control: Sit in'];
+/**
+ * The group's controls, drawn whole at every viewport (#3496), and *Slower*
+ * and *Faster* with them (#3424): a row of their own under the pair, and on a
+ * short landscape phone at the stage's foot (`theme.css` §"#3424").
+ */
+const GROUP_CONTROLS_DRAWN = [
+  'control: Pull off left',
+  'control: Sit in',
+  'control: Slower',
+  'control: Faster',
+];
 
 /** A group ride's layout faults, its two controls' whole and unclipped, as failure lines. */
 function groupFaults(seen: Parameters<typeof sizeFaults>[0], viewport: Viewport): string[] {

@@ -30,6 +30,8 @@ import type { GroupLedger, GroupPlan } from './plan';
 import { ROTATION_CATCH_UP_SHARE, type LineMember, type MemberView } from './rotation';
 import stepSource from './step.ts?raw';
 import {
+  groupRetargetPoint,
+  retargetGroupRide,
   startGroupRide,
   stepGroupRide,
   type GroupPhysics,
@@ -909,6 +911,69 @@ describe('room-portable and seeded', () => {
     const again = stepGroupRide(state, input, roadOn(standIn()));
     expect(again.state).toEqual(once.state);
     expect(again.draft).toEqual(once.draft);
+  });
+});
+
+describe('a target changed during the ride — #3424', () => {
+  /** A new plan whose planned time is three times the odometer's metres at 8 m/s. */
+  const NEW_PLAN: GroupPlan = {
+    ...PLAN,
+    targetSpeed: metresPerSecond(9),
+    plannedSecondsAt: (odometer) => (3 * odometer) / GROUP_MPS,
+  };
+
+  it('restarts the ledger on time at the front’s odometer on the new plan, and keeps the rest', () => {
+    const ridden = stepGroupRide(
+      { ...start(), ledger: { ridingSeconds: 40 } },
+      { elapsedSeconds: 0.5, rider: RIDER_AT },
+      roadOn(standIn()),
+    ).state;
+    const frontAt = ridden.bots.b1?.distanceM as number;
+    const again = retargetGroupRide(ridden, RIDER_AT, NEW_PLAN);
+    expect(again.ledger).toEqual({ ridingSeconds: (3 * frontAt) / GROUP_MPS });
+    expect({ ...again, ledger: ridden.ledger }).toEqual(ridden);
+    // So the next tick's front rides the new plan on time: no lift for the 40 s it was late.
+    const physics = standIn();
+    const next = stepGroupRide(
+      again,
+      { elapsedSeconds: 0.5, rider: RIDER_AT },
+      { course: COURSE, plan: NEW_PLAN, physics },
+    );
+    expect(next.state.ledger.ridingSeconds).toBeCloseTo((3 * frontAt) / GROUP_MPS + 0.5, 9);
+  });
+
+  it('a plan handed in steps after the press is on time at the press, plus the riding since', () => {
+    // The press, 40 s into the ride; then ten ticks on the old plan, three of
+    // them waiting, while the new plan is solved.
+    const atPress = { ...start(), ledger: { ridingSeconds: 40 } };
+    const pressed = groupRetargetPoint(atPress, RIDER_AT);
+    expect(pressed).toStrictEqual({
+      frontM: atPress.bots.b1?.distanceM as number,
+      ridingSeconds: 40,
+    });
+    let later = atPress;
+    for (let tick = 0; tick < 10; tick += 1) {
+      later = {
+        ...later,
+        ledger: { ridingSeconds: later.ledger.ridingSeconds + (tick < 3 ? 0 : 0.5) },
+      };
+    }
+    const again = retargetGroupRide(later, RIDER_AT, NEW_PLAN, pressed);
+    expect(again.ledger.ridingSeconds).toBe((3 * pressed.frontM) / GROUP_MPS + 3.5);
+    // Handed in at the press itself, it is the plan solved there.
+    expect(retargetGroupRide(atPress, RIDER_AT, NEW_PLAN, pressed)).toStrictEqual(
+      retargetGroupRide(atPress, RIDER_AT, NEW_PLAN),
+    );
+  });
+
+  it('reads the rider’s odometer where the rider is on the front', () => {
+    const line: readonly LineMember[] = [RIDER, bot('b1'), bot('b2')];
+    const state = start(line);
+    expect(state.rotation.order[0]).toBe('you');
+    const rider: MemberView = { distanceM: 2_000, speedMps: GROUP_MPS };
+    expect(retargetGroupRide(state, rider, NEW_PLAN).ledger).toEqual({
+      ridingSeconds: (3 * 2_000) / GROUP_MPS,
+    });
   });
 });
 

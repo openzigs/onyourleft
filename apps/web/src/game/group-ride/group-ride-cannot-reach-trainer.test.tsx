@@ -46,7 +46,8 @@
  * was pressed. The pressed ride and its twin are each ridden a part at a
  * time, a case to a part, as the worst case below is (#3414: the pressed ride
  * in one case ran to 5 s under coverage on CI; #1688: cheaper, never a longer
- * timeout).
+ * timeout). **Slower and Faster** (#3424) are held the same way: five of each
+ * pressed on the HUD, each seen to move the target.
  *
  * ## The worst case (#3308, ADR 0101 D-6.1 to D-6.6)
  *
@@ -130,7 +131,11 @@ import { chooseOption, mount, queryAll, settle, type Mounted } from '../../testi
 import { endRideAnswer } from '../end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
-import { PULL_OFF_BUTTON_LABEL, SIT_IN_BUTTON_LABEL } from '../hud/GroupRideControls';
+import {
+  GROUP_TARGET_BUTTON_LABEL,
+  PULL_OFF_BUTTON_LABEL,
+  SIT_IN_BUTTON_LABEL,
+} from '../hud/GroupRideControls';
 import type { GameRenderer } from '../port';
 import { northRoute } from '../route-fixtures-testing';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
@@ -2037,5 +2042,160 @@ describe('a group ride forced beside a workout reaches no ERG write — #3308, A
     expect(grouped.release.map((write) => write.bytes)).toStrictEqual(
       alone.release.map((write) => write.bytes),
     );
+  });
+});
+
+/** What the retargeted ride did, beside what it wrote (#3424). */
+interface RetargetedRun extends Run {
+  /** The power the rider held on each frame, in order. */
+  readonly powers: readonly number[];
+  /** The group's target after each frame, metres a second: what the presses set. */
+  readonly targets: readonly number[];
+}
+
+/** The frames *Faster* is pressed before, then *Slower*: five of each (#3424). */
+const FASTER_FRAMES: ReadonlySet<number> = new Set([6, 8, 10, 12, 14]);
+const SLOWER_FRAMES: ReadonlySet<number> = new Set([30, 32, 34, 36, 38]);
+/** The retargeted ride's frames, at {@link PRESSED_FRAME_MS}: half a minute. */
+const RETARGETED_FRAMES = 60;
+
+/**
+ * The retargeted ride's road: 600 m, 4 m up and down every 100 m in straight
+ * pieces, so the trainer is sent a road that rises and falls all the while.
+ * Short, because the plan is solved again at each of the ten presses and a
+ * solve reads every cell of the road left: on {@link ROUTE}'s 4 km ten solves
+ * cost this case two seconds before coverage (#3414's shape: a slow case is
+ * made cheaper, never given a longer timeout).
+ */
+const STEPPED: RidableRoute = {
+  id: 'route-stepped',
+  name: 'Stepped',
+  profile: northRoute(600, (along) => {
+    const phase = (along % 200) / 100;
+    return 4 * (phase <= 1 ? phase : 2 - phase);
+  }),
+  attempts: 0,
+};
+const steppedPort: GamePort = { ...port, listRoutes: () => Promise.resolve([STEPPED]) };
+
+/**
+ * The ride with *Faster* pressed five times and *Slower* five times on the
+ * HUD, holding a wheel; or, handed one, **the same power on the same frames
+ * at the same draft factors with no group**, and so no press.
+ */
+async function rideRetargeted(replayOf?: RetargetedRun): Promise<RetargetedRun> {
+  seen.given = [];
+  seen.replay = replayOf?.given;
+  seen.replayed = 0;
+  seen.session = undefined;
+  powerNow = 150;
+  const seeded = vi
+    .spyOn(globalThis.crypto, 'getRandomValues')
+    .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
+      (array as unknown as Uint32Array)[0] = 7;
+      return array;
+    });
+  const written: Write[] = [];
+  mounted = await mount(
+    <GameView
+      port={steppedPort}
+      renderer={() => Promise.resolve(renderer)}
+      trainer={writingTrainer(written)}
+      now={() => nowMs}
+    />,
+  );
+  await settle();
+  if (replayOf === undefined) {
+    await clickThrough(
+      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+        (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
+      ),
+    );
+  }
+  await clickThrough(
+    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      (button.textContent ?? '').startsWith('Ride '),
+    ),
+  );
+  const powers: number[] = [];
+  const targets: number[] = [];
+  // Through a function: the mock writes `seen.session` where the compiler cannot see it.
+  const line = (): GroupRideSession | undefined => seen.session;
+  for (let frame = 0; frame < RETARGETED_FRAMES; frame += 1) {
+    powerNow = replayOf === undefined ? holdingWatts() : (replayOf.powers[frame] as number);
+    if (replayOf === undefined) {
+      const press = FASTER_FRAMES.has(frame)
+        ? GROUP_TARGET_BUTTON_LABEL.faster
+        : SLOWER_FRAMES.has(frame)
+          ? GROUP_TARGET_BUTTON_LABEL.slower
+          : undefined;
+      if (press !== undefined) {
+        const button = hudButton(press);
+        expect(button, press).toBeDefined();
+        await act(async () => {
+          button?.click();
+          await Promise.resolve();
+        });
+      }
+    }
+    powers.push(powerNow);
+    await oneFrame(frame, PRESSED_FRAME_MS);
+    targets.push(line()?.targetSpeed ?? Number.NaN);
+  }
+  await settle();
+  const distance = seen.odometer();
+  const given = [...seen.given];
+  mounted.unmount();
+  mounted = undefined;
+  await settle();
+  seeded.mockRestore();
+  return { written: [...written], given, distance, powers, targets };
+}
+
+/** The retargeted ride and its groupless twin, each ridden once. @see ridden */
+const retargetedRuns = new Map<string, Promise<RetargetedRun>>();
+function retargetedRide(name: 'retargeted' | 'twin'): Promise<RetargetedRun> {
+  let run = retargetedRuns.get(name);
+  if (run === undefined) {
+    run =
+      name === 'retargeted' ? rideRetargeted() : retargetedRide('retargeted').then(rideRetargeted);
+    retargetedRuns.set(name, run);
+    run.catch(() => retargetedRuns.delete(name));
+  }
+  return run;
+}
+
+describe('Slower and Faster reach no trainer write — #3424, ADR 0101 D-6.5', () => {
+  it('presses Faster five times and Slower five times through a ride, and each press moves the target', async () => {
+    const run = await retargetedRide('retargeted');
+    // From the line's first step: before it there is no session to read.
+    const targets = run.targets.filter((target) => Number.isFinite(target));
+    expect(targets.length).toBeGreaterThan(RETARGETED_FRAMES - 5);
+    const chosen = targets[0] as number;
+    const step = 1 / 3.6;
+    expect(Math.max(...targets)).toBeCloseTo(chosen + 5 * step, 9);
+    expect(targets.at(-1)).toBeCloseTo(chosen, 9);
+    // Ten distinct changes, one a press: the target after each press frame.
+    const changes = targets.filter((target, index) => index > 0 && target !== targets[index - 1]);
+    expect(changes).toHaveLength(10);
+    // The rider was drafted all the while, and the trainer was sent a road that rises and falls.
+    expect(run.given.length).toBeGreaterThan(RETARGETED_FRAMES / 2);
+    const sent = grades(run);
+    expect(Math.max(...sent)).toBeGreaterThan(2);
+    expect(Math.min(...sent)).toBeLessThan(-2);
+  });
+
+  it('sends the same writes, write for write, as the same power at the same draft factors with no group and no press', async () => {
+    const run = await retargetedRide('retargeted');
+    const twin = await retargetedRide('twin');
+    expect(twin.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(run.given.length);
+    expect(twin.powers).toStrictEqual(run.powers);
+    expect(twin.distance).toBe(run.distance);
+    expect(twin.written.length).toBe(run.written.length);
+    run.written.forEach((write, index) => {
+      expect(twin.written[index], `write ${String(index)}`).toStrictEqual(write);
+    });
+    expect(run.written.at(-1)).toStrictEqual({ kind: 'release' });
   });
 });

@@ -38,5 +38,13 @@
  * - **8** (#3501): a queued event whose moment has passed is dropped, not
  *   said late (`cues.ts` §`stillSo`), so a replay says the cues it was ridden
  *   with.
+ * - **9** (#3424): the rider's *Slower* and *Faster* presses change the
+ *   target mid-ride, and the plan is solved again for the rest of the ride
+ *   from the press (`plan.ts` §`GroupPlanInput.fromOdometer`, `step.ts`
+ *   §`retargetGroupRide`). Each kept press carries the target it set
+ *   (`GroupRidePress.targetSpeed`), so a replay re-solves where the ride did.
+ *   The solve is carried on over the simulation steps after the press, a
+ *   fixed slice a step, so a replay takes the new plan on the same step. A
+ *   plan solved at the start is the same, to the bit, as under version 2.
  */
-export const GROUP_RIDE_CODE_VERSION = 8;
+export const GROUP_RIDE_CODE_VERSION = 9;
