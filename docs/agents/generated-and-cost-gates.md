@@ -45,7 +45,33 @@ that the green result is indistinguishable from the correct one:
 | `CAP001` | `pnpm install --frozen-lockfile` does not succeed, so the installed tree is not the one the lockfile describes |
 | `CAP002` | the Capacitor project, or a file `cap update` generates and this repository commits, is not in the tree |
 | `CAP003` | the generator could not be run, failed, or **exited 0 without writing one of the files** |
-| `CAP004` | a committed file is not what `cap update android` writes |
+| `CAP004` | a committed file is not what `cap update android` or `cap update ios` writes |
+
+**Two legs, one per platform** (`LEGS` in the checker), each regenerated and compared on its own:
+
+| Leg | Command | Committed files it covers |
+|---|---|---|
+| Android (#299) | `cap update android` | `apps/mobile/android/capacitor.settings.gradle`, `apps/mobile/android/app/capacitor.build.gradle` |
+| iOS ([#1757](https://github.com/openzigs/onyourleft/issues/1757)) | `cap update ios` | `apps/mobile/ios/App/CapApp-SPM/Package.swift` |
+
+⚠️ **The iOS leg covers one file because `cap update ios` writes one file this repository commits.**
+Measured on a clean checkout with `@capacitor/cli` 8.5.2: everything else it writes —
+`ios/App/App/capacitor.config.json`, `ios/App/App/config.xml`, `ios/capacitor-cordova-ios-plugins/`
+— is gitignored, and it does not touch `Package.resolved` or `project.pbxproj`. `Package.swift`
+carries the same pnpm trap twice: each plugin is a `path:` into `node_modules/.pnpm`, whose directory
+name carries the peer `@capacitor/core` version, and `capacitor-swift-pm` is pinned `exact:` the
+installed `@capacitor/ios`. It also carries `platforms: [.iOS(.vNN)]`, read from the deployment
+target in `project.pbxproj`. ⚠️ **The leg's first run was red on `main`**: the file said `.v15`, the
+template's value, under a project at iOS 17.0 since #1756, and nothing could tell, because the `ios`
+shard of `rules.yml` runs `cap sync ios` before `xcodebuild` and rewrites the file first — §4k's
+"the local build hides it", on the one platform CI does build. #1757 committed the regenerated file.
+
+⚠️ **`cap update ios` exits 0 when it has failed.** Without `ios/App/App/capacitor.config.json`
+(`cap copy`'s output, gitignored) it prints `[fatal] … ENOENT` and exits 0, because the CLI does not
+await the promise that threw; without `ios/App/App/public` it falls back to a full `copy` that needs
+the web build. The checker creates both when they are absent and removes them again, as it does
+Android's two directories below. Its fixture suite reads the three drifts #1757 names (the Capacitor
+pin, a missing plugin, a stale store path) from `scripts/check-capacitor-generated.fixtures/ios/`.
 
 ⚠️ **The install is the half that is easy to drop, and dropping it is what
 [#298](https://github.com/openzigs/onyourleft/pull/298) did.** That pull request regenerated the
@@ -69,7 +95,7 @@ found by CI rather than locally.** `cap update` writes `capacitor.plugins.json` 
 machine of anyone who has ever run `cap sync` and on no clean clone: the first two CI runs of this
 gate died on one each while the same command was green locally. The checker creates whichever is
 absent and **removes it again only if it was the one that created it**. Read
-`GENERATED_DIRECTORIES` before moving the CI step or concluding it belongs after `Build`.
+`LEGS` before moving the CI step or concluding it belongs after `Build`.
 
 ⚠️ **Both files are overwritten with a marker before the generator runs**, and a marker that
 survives is `CAP003` rather than agreement. Without it a generator that exited 0 without writing —

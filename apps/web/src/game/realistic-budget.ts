@@ -1918,7 +1918,9 @@ export const REALISTIC_TOWN_SURFACES = {
  * not be decimated to {@link REALISTIC_TRIANGLES}' 640 each).
  *
  * @test-facing held by `house-models.test.ts`, which reads the committed house
- * files back off disk against it; the renderer spends it only on the realistic path
+ * files back off disk against it, and the atlas is counted in the frame's sum
+ * against {@link REALISTIC_TEXTURE_MEMORY_BYTES} by `realistic-budget.test.ts`
+ * (#3353); the renderer spends it only on the realistic path
  */
 export const REALISTIC_HOUSE_MODEL_SURFACES = {
   textureBytes: 11 * MEBIBYTE,
@@ -1942,7 +1944,9 @@ export const REALISTIC_HOUSE_MODEL_SURFACES = {
  * 2 each as a card. In bytes they share the two files.
  *
  * @test-facing held by `facade-kit.test.ts`, which reads the committed kit
- * back off disk against it; the renderer spends it only on the realistic path
+ * back off disk against it, and the atlas is counted in the frame's sum against
+ * {@link REALISTIC_TEXTURE_MEMORY_BYTES} by `realistic-budget.test.ts` (#3353);
+ * the renderer spends it only on the realistic path
  */
 export const REALISTIC_DOWNTOWN_KIT_SURFACES = {
   textureBytes: 3 * MEBIBYTE,
