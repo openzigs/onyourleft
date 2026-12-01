@@ -94,9 +94,18 @@ node apps/mobile/tools/ios-ci.mjs built-app /tmp/oyl-ios/Build/Products/Debug-ip
 node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphonesimulator/App.app
 ```
 
-- **Exempt, as template output**: the four Swift files `AppDelegate.swift`, `SceneDelegate.swift`,
+- **Exempt, as template output**: the three Swift files `AppDelegate.swift`,
   `CapApp-SPM/Package.swift` and `CapApp-SPM/Sources/CapApp-SPM/CapApp-SPM.swift`, named one at a
-  time in `.spdx-exempt` since `LIC002` scans `.swift`. The template's icon and white splash
+  time in `.spdx-exempt` since `LIC002` scans `.swift`. `SceneDelegate.swift` left the list in
+  [#1765](https://github.com/openzigs/onyourleft/issues/1765), which edited it to show
+  `OnYourLeftBridgeViewController`, and carries the AGPL header.
+- **The ride keep-alive (#1765)**: `RideKeepAlivePlugin.swift`, registered by
+  `OnYourLeftBridgeViewController.swift`, is the iOS side of `apps/web/src/ride/keep-alive-port.ts`.
+  The mechanism is spike S1's V1, the `bluetooth-central` background mode alone, so `start` starts
+  nothing: it answers with the build's own `UIBackgroundModes`, and `src/recording/ride-keep-alive.ts`
+  refuses a keep-alive the build cannot give, which the ride shows as "keep the screen on". The
+  simulator build compiles it; that it keeps a locked ride recording in the shipped app is #1767's
+  2-hour run on a device. The template's icon and white splash
   pictures are gone (#1759).
 - **The icon and the launch screen (#1759)**: every picture in `Assets.xcassets` is an output of the
   brand pipeline (`apps/web/tools/brand/brand.json`), from the same source, family and kind as the
@@ -123,8 +132,10 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   is **MIT, Copyright (c) 2022-present Drifty Co.**; it ships Capacitor and Cordova as prebuilt
   `xcframework`s whose download checksums its `Package.swift` pins. Its licence refers to a NOTICE
   file for third-party components, and the repository at that commit has none. `Package.resolved`
-  pins that commit, and the CI build refuses any other resolution. The iOS native closure and its
-  notices are #1758.
+  pins that commit, and the CI build refuses any other resolution. The iOS native closure is
+  [`ios-native-closure.json`](ios-native-closure.json) (#1758), rendered into part 6 of the third-party
+  notices the app carries; `src/ios/native-closure.test.ts` holds it to `Package.resolved` and
+  `Package.swift`, and `tools/ios-ci.mjs built-app` to the built app.
 - **No system back, and no swipe-back (#3238)**: iOS has no counterpart of Android's back press
   (`apps/web/src/shell/android-back.ts`), and WebKit's edge swipe-back
   (`allowsBackForwardNavigationGestures`) is off: nothing in the app's Swift, its two plugins or the

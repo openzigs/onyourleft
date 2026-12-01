@@ -11,6 +11,11 @@
  * `canRestoreConnectionsInBackground: true` rested on a service that never ran.
  * In a browser there is nothing to ask, and the controller is handed no port.
  *
+ * On iOS (#1765) it is `RideKeepAlivePlugin.swift`, over spike S1's V1: the
+ * `bluetooth-central` background mode alone, so `keepRideAlive` starts nothing
+ * and is refused only in a build that does not declare that mode
+ * (`apps/mobile/src/recording/ride-keep-alive.ts`).
+ *
  * ## Why this is a `*-port.ts`
  *
  * docs/agents/wiring-gate.md §4j: the suffix makes both methods `WIRE003` targets. Since #647

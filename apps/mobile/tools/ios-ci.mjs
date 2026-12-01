@@ -26,7 +26,10 @@
  *       background in each appearance (#1759); the `capacitor.config.json`
  *       Capacitor reads at start, for the WebView's background; and its privacy
  *       manifest (#1775): present, the committed one, and one in every
- *       embedded framework
+ *       embedded framework; and the third-party notices file inside it (#1758):
+ *       every framework it embeds accounted for by the reviewed iOS closure
+ *       and every listed one embedded, and every listed package's licence and
+ *       notice text in it
  *   node apps/mobile/tools/ios-ci.mjs boot
  *       starts the simulator's boot early in the job, so it overlaps the build
  *   node apps/mobile/tools/ios-ci.mjs resolve <packages-dir>
@@ -92,9 +95,11 @@ export const STILL_RUNNING_AFTER_S = 30;
  * - `minimumOS`: D-9, ruled 17 on 2026-11-26 (#1765).
  * - `backgroundModes`: D-7 follows spike S1 (#1753). With D-9 at 17 the iOS 26
  *   workout session (V3) is out, and D-10 rules out the location session
- *   (V2); both variants left, V1 and the native buffer V4, need
+ *   (V2); S1's V1 passed and was ruled on 2026-11-30, and it needs
  *   `bluetooth-central` and nothing else. A key no shipped feature uses is an
- *   App Review rejection (guideline 2.5.4), so the list is EXACT.
+ *   App Review rejection (guideline 2.5.4), so the list is EXACT, and
+ *   `ios-ci.test.mjs` holds it to the ride keep-alive's own list (#1765,
+ *   `src/recording/ride-keep-alive.ts`).
  * - `usageDescriptions`: the plugin's documentation says the app crashes on
  *   first Bluetooth use without the Bluetooth string, and the camera (#383)
  *   needs its own. The local-network strings are #1774's.
@@ -531,6 +536,84 @@ export function builtConfigProblems(config, expected = EXPECTED) {
         `ios.backgroundColor is ${JSON.stringify(colour)}, not ${JSON.stringify(expected.webViewBackground)}: ` +
           'the WebView is white behind a page that starts dark',
       ];
+}
+
+/** The reviewed iOS native closure (#1758), relative to the repository root. */
+export const IOS_NATIVE_CLOSURE = 'apps/mobile/ios-native-closure.json';
+
+/**
+ * Where the notices file sits inside the built `.app`: `cap sync ios` copies
+ * the web build into `App/App/public`, and the document is
+ * `apps/web/public/licences/third-party.txt` in it.
+ */
+export const BUILT_NOTICES = join('public', 'licences', 'third-party.txt');
+
+/** A text as the notices generator writes it: no BOM, LF, no trailing space. */
+const noticeText = (/** @type {string} */ text) =>
+  text
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\s+$/, '');
+
+/**
+ * Every way the built `.app` and the reviewed iOS closure (#1758) disagree:
+ * a framework in `Frameworks/` that no listed package accounts for, a listed
+ * framework the app does not embed, and a listed package or plugin whose
+ * notice is not in the notices file the app carries. Read from the BUILT
+ * bundle's file, so a document that never reached the app fails here however
+ * right the committed one is.
+ *
+ * @param {string | null} notices the built bundle's notices file, or null when it is absent
+ * @param {{ packages: { identity: string, version: string, frameworks: string[], licenceFile: { text: string }, contains?: { notice?: { text: string } }[] }[], local: { package: string, npm: string }[] }} closure
+ * @param {readonly string[]} frameworks the names in the built app's `Frameworks/`
+ * @returns {string[]}
+ */
+export function builtNoticesProblems(notices, closure, frameworks) {
+  const problems = [];
+  const listed = new Set(closure.packages.flatMap((pkg) => pkg.frameworks));
+  for (const name of frameworks) {
+    if (!listed.has(name)) {
+      problems.push(
+        `Frameworks/${name} is in the app and no package in ${IOS_NATIVE_CLOSURE} puts it there: ` +
+          'it ships with no notice',
+      );
+    }
+  }
+  for (const name of listed) {
+    if (!frameworks.includes(name)) {
+      problems.push(
+        `${name} is listed in ${IOS_NATIVE_CLOSURE} and the app does not embed it: it no longer ships`,
+      );
+    }
+  }
+  if (notices === null) {
+    problems.push(`${BUILT_NOTICES} is not in the app, so no notice ships with it`);
+    return problems;
+  }
+  const text = noticeText(notices);
+  for (const pkg of closure.packages) {
+    if (!text.includes(`\nName: ${pkg.identity}\nVersion: ${pkg.version}\n`)) {
+      problems.push(`the app's notices have no entry for ${pkg.identity} ${pkg.version}`);
+    }
+    if (!text.includes(noticeText(pkg.licenceFile.text))) {
+      problems.push(`the app's notices do not carry ${pkg.identity}'s licence text`);
+    }
+    for (const part of pkg.contains ?? []) {
+      if (part.notice !== undefined && !text.includes(noticeText(part.notice.text))) {
+        problems.push(
+          `the app's notices do not carry the NOTICE of the code inside ${pkg.identity}`,
+        );
+      }
+    }
+  }
+  for (const local of closure.local) {
+    if (!text.includes(`\nName: ${local.npm}\n`)) {
+      problems.push(
+        `the app's notices have no entry for ${local.npm}, which ${local.package} is built from`,
+      );
+    }
+  }
+  return problems;
 }
 
 /**
@@ -1030,7 +1113,19 @@ function checkBuiltApp(app) {
     ),
     `${app}/PrivacyInfo.xcprivacy`,
   );
-  return Math.max(plistVerdict, manifestVerdict);
+
+  // #1758: the third-party notices the app carries, read from the built
+  // bundle, held to the reviewed iOS closure and to the frameworks embedded.
+  const builtNotices = join(app, BUILT_NOTICES);
+  const noticesVerdict = verdict(
+    builtNoticesProblems(
+      existsSync(builtNotices) ? readFileSync(builtNotices, 'utf8') : null,
+      JSON.parse(readFileSync(join(ROOT, IOS_NATIVE_CLOSURE), 'utf8')),
+      frameworks.map(({ name }) => name),
+    ),
+    `${app}/${BUILT_NOTICES}`,
+  );
+  return Math.max(plistVerdict, manifestVerdict, noticesVerdict);
 }
 
 /** @param {string} app */

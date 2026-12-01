@@ -1,0 +1,49 @@
+{
+  "$comment": [
+    "The native half of the iOS app's licence notices -- #1758, the iOS counterpart of native-closure.json (#664). A REVIEWED list:",
+    "every Swift package the built App.app carries. apps/mobile/src/ios/native-closure.test.ts holds it to Package.resolved and",
+    "CapApp-SPM/Package.swift in both directions on every run; `ios-ci.mjs built-app` holds it to the built product's Frameworks/",
+    "and to the notices file inside the built bundle. scripts/check-third-party-notices.mjs renders it into Part 6 of",
+    "apps/web/public/licences/third-party.txt, which `cap sync ios` copies into the app. Each licence and notice text is read",
+    "verbatim from the package's own file at the commit Package.resolved pins."
+  ],
+  "reviewed": "2026-12-01",
+  "packages": [
+    {
+      "identity": "capacitor-swift-pm",
+      "location": "https://github.com/ionic-team/capacitor-swift-pm.git",
+      "version": "8.5.3",
+      "revision": "4c7f346d16196e21fbe23d4a7a6fc7af62af6742",
+      "frameworks": ["Capacitor.framework", "Cordova.framework"],
+      "licence": "MIT",
+      "licenceFile": {
+        "source": "https://github.com/ionic-team/capacitor-swift-pm/blob/4c7f346d16196e21fbe23d4a7a6fc7af62af6742/LICENSE.md",
+        "read": "2026-12-01",
+        "text": "The MIT License (MIT)\n\nCopyright (c) 2022-present Drifty Co.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n\nThird-party components, software, and/or libraries (collectively, \"components\") are included under the licenses specified by their authors. For information about these third-party licenses, refer to the separate legal notices governing such components at NOTICE file at the top level of the package.\n"
+      },
+      "contains": [
+        {
+          "what": "Cordova.framework is built from @capacitor/ios's CapacitorCordova, 25 of whose files are Apache Cordova's, each under the Apache Software Foundation's Apache-2.0 header. The package ships no NOTICE file of its own (its LICENSE.md points to one that is not there), so Apache Cordova's iOS NOTICE is reproduced.",
+          "licence": "Apache-2.0",
+          "notice": {
+            "source": "https://github.com/apache/cordova-ios/blob/c9a290e38defd0de6c87a0b1f313630b87264939/NOTICE",
+            "read": "2026-12-01",
+            "text": "Apache Cordova\nCopyright 2012 The Apache Software Foundation\n\nThis product includes software developed at\nThe Apache Software Foundation (http://www.apache.org/).\n"
+          }
+        }
+      ]
+    }
+  ],
+  "local": [
+    {
+      "package": "CapacitorCommunityBluetoothLe",
+      "npm": "@capacitor-community/bluetooth-le",
+      "why": "The Bluetooth LE plugin's Swift, compiled into the app binary from the npm package's own source; its notice is that package's LICENSE, in part 1."
+    },
+    {
+      "package": "CapacitorSplashScreen",
+      "npm": "@capacitor/splash-screen",
+      "why": "The launch splash plugin's Swift (#2050), compiled into the app binary from the npm package's own source; its notice is that package's LICENSE, in part 1."
+    }
+  ]
+}
