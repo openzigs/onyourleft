@@ -493,6 +493,13 @@ export interface RiderPart {
    * @see STEERING_AXIS
    */
   readonly steers?: 'whole' | 'toward-end' | undefined;
+  /**
+   * Whether the face of this part that looks back, `−Z`, is the bicycle's
+   * rear light — #3408: lit red at dusk by the renderer and by nothing else.
+   * Only the saddle's: its back is where a saddle-mounted rear light is, and
+   * marking a face the bicycle already has costs no triangle in either world.
+   */
+  readonly tailLamp?: true | undefined;
 }
 
 /** `made`, turning with the bars — #2494. @see RiderPart.steers */
@@ -1101,10 +1108,19 @@ export const RIDER_BICYCLE_PARTS: readonly RiderPart[] = [
       ),
     ),
   ]),
-  part('saddle', { shape: 'box', width: 0.1, height: 0.035, depth: 0.24 }, RIDER_PALETTE.tyre, {
-    y: SADDLE_Y + 0.025,
-    z: SADDLE_Z - 0.02,
-  }),
+  // #3408: its back is the rear light, lit red at dusk. @see RiderPart.tailLamp
+  {
+    ...part(
+      'saddle',
+      { shape: 'box', width: 0.1, height: 0.035, depth: 0.24 },
+      RIDER_PALETTE.tyre,
+      {
+        y: SADDLE_Y + 0.025,
+        z: SADDLE_Z - 0.02,
+      },
+    ),
+    tailLamp: true,
+  },
 ];
 
 /**
