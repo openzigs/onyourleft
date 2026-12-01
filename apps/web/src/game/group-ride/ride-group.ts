@@ -842,8 +842,12 @@ function drawnPlace(session: GroupRideSession): number {
  * #3501 it was the rider's seat in the rotation's order, and read one place
  * too high through every change, the bot that pulled off still drawn ahead.
  *
- * **The speed is the line's own** (#3501): the speed of whoever is on its
- * front, not the plan's, which the line may be over or under.
+ * **The speed is the line's own** (#3501): the speed of the bot on its
+ * front, not the plan's, which the line may be over or under. **With the
+ * rider on the front it is the speed the line is asked to ride**
+ * ({@link GroupRideSession.groupSpeedMps}, #3543), not the rider's own:
+ * read back to a rider who steers by it, their own speed held them at
+ * whatever they carried onto a climb, and they rode off the front.
  *
  * The wheel for the gap is the order's: the seat ahead of the rider's, and
  * for a rider aside the last one.
@@ -895,12 +899,10 @@ export function groupRideStrip(
         }
       : undefined;
   const front = order[0];
+  // #3543: on the front, the speed the line is asked to ride, never the
+  // rider's own: a rider who steers by it would otherwise chase themselves.
   const lineSpeed =
-    front === GROUP_RIDE_RIDER_ID
-      ? session.rider.speedMps
-      : front === undefined
-        ? undefined
-        : bots[front]?.speedMps;
+    front === GROUP_RIDE_RIDER_ID || front === undefined ? undefined : bots[front]?.speedMps;
   return {
     ...(warningEndsAtMs === null
       ? {}

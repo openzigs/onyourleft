@@ -720,11 +720,10 @@ describe("the rider's cue and the role strip — #3305", () => {
       const { order } = session.state.rotation;
       const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
       // #3501: the speed the line rides, its front's; and the place the screen shows.
+      // #3543: with the rider on the front, the speed the line is asked to ride.
       const front = order[0] as string;
       expect(strip.groupSpeed).toBe(
-        front === GROUP_RIDE_RIDER_ID
-          ? session.rider.speedMps
-          : session.state.bots[front]?.speedMps,
+        front === GROUP_RIDE_RIDER_ID ? session.groupSpeedMps : session.state.bots[front]?.speedMps,
       );
       expect(strip.place).toBe(screenPlace(session));
       if (seat > 0) {
@@ -735,6 +734,24 @@ describe("the rider's cue and the role strip — #3305", () => {
     }
     // The rider moved up the line as the bots took their turns.
     expect(new Set(held.map(({ strip }) => strip.place))).toStrictEqual(new Set([4, 3, 2, 1]));
+    // The front's frames above include the rider easing after the ask, so their own speed and the line's differ there.
+    expect(
+      held.some(
+        ({ session }) =>
+          session.role === 'on-front' && session.rider.speedMps < session.groupSpeedMps - 0.5,
+      ),
+    ).toBe(true);
+    // #3543: on the front, Group never reads back the rider's own speed. A
+    // rider who carried 30 km/h onto a climb the line is asked to ride at
+    // half that sees half that, not their own 30, so steering by it slows them.
+    const onFront = held.find(({ session }) => session.role === 'on-front')?.session;
+    expect(onFront).toBeDefined();
+    const carried = {
+      ...(onFront as GroupRideSession),
+      groupSpeedMps: THIRTY / 2,
+      rider: { ...(onFront as GroupRideSession).rider, speedMps: THIRTY },
+    };
+    expect(groupRideStrip(carried, true).groupSpeed).toBe(THIRTY / 2);
     // Level with the wheel ahead or past it, there is no gap to close.
     const session = first.session;
     const wheelAt = session.state.bots[last(session.botIds)]?.distanceM ?? Number.NaN;
