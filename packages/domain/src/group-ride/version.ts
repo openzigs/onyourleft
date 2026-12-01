@@ -49,5 +49,9 @@
  *   surge is a jump in the rider's power, so a steady effort is followed; and
  *   the sweep tows a rider on its wheel back up to the line (the owner's
  *   rulings of 2026-11-30).
+ * - **11** (#3542): the first-ride walkthrough ends when the rider is brought
+ *   round by the hand-over of 7, rather than holding *Pull off now* (the app's
+ *   `walkthrough.ts`). The line decides nothing new, but a walkthrough ride
+ *   with a hand-over in it replays a different run of cues.
  */
-export const GROUP_RIDE_CODE_VERSION = 10;
+export const GROUP_RIDE_CODE_VERSION = 11;
