@@ -181,17 +181,19 @@ pnpm run test:coverage:merge
 # slower runner. `check:test-split` fails the two if their excludes differ.
 pnpm run test:required
 
-# The same run as CI runs it since #2154, in three parts since #3019 (§4c
-# §"Three Vitest shards"): each is `test:required` with a `--project` filter
-# and, for the two halves of `web`, a path filter or an exclude. The first
-# is `web`'s files under `src/game/`, the second every other project, the
-# third the rest of `web`, one per job. `check:test-split` fails a part that
-# is not that shape, a part over no file, and a file in no part or in two; a
-# NEW Vitest project is in the second part without an edit. Locally
-# `test:required` is the whole of all three.
+# The same run as CI runs it since #2154, in four parts since #3548 (§4c
+# §"Four Vitest shards"; three since #3019): each is `test:required` with a
+# `--project` filter and, for the three parts of `web`, a path filter or an
+# exclude. The first is `web`'s files under `src/game/` but those directly in
+# it named `l` to `z`, which are the fourth; the second every other project,
+# the third the rest of `web`, one per job. `check:test-split` fails a part
+# that is not that shape, a part over no file, and a file in no part or in
+# two; a NEW Vitest project is in the second part without an edit. Locally
+# `test:required` is the whole of all four.
 pnpm run test:required:shard-1
 pnpm run test:required:shard-2
 pnpm run test:required:shard-3
+pnpm run test:required:shard-4
 
 # The files `test:coverage` excludes, with NO coverage (#852): the #545
 # near-field rides and the FIT decode fuzz, which V8's instrumentation slowed
@@ -275,6 +277,8 @@ bash scripts/check-wiring.test.sh
 # app/capacitor.build.gradle -- and pnpm's store path carries the PEER version
 # as well as the package's own, so any Capacitor bump invalidates the first.
 # This regenerates them with `cap update android` and fails if either changes.
+# Since #1757 an iOS leg does the same with `cap update ios` for the one file it
+# writes that is committed, apps/mobile/ios/App/CapApp-SPM/Package.swift (§4k).
 # It runs `pnpm install --frozen-lockfile` itself first and treats a non-zero
 # exit as its own failure, because `cap update` faithfully encodes whatever
 # node_modules holds -- see §4k. Needs an install, so it is NOT part of
@@ -282,10 +286,11 @@ bash scripts/check-wiring.test.sh
 # About half a second.
 pnpm run check:capacitor
 
-# Its own suite. Fixture-driven; 53 assertions over 16 throwaway projects, two
+# Its own suite. Fixture-driven; 91 assertions over 26 throwaway projects, two
 # of them the drift that actually happened -- #276/#277's 8.5.1 path and #298's
-# own artefact, each reproduced from the tree as it was. Needs Node and pnpm, so
-# also not in `check:repo`.
+# own artefact, each reproduced from the tree as it was -- and three iOS drifts
+# read from scripts/check-capacitor-generated.fixtures/ios/ (#1757). Needs Node
+# and pnpm, so also not in `check:repo`.
 bash scripts/check-capacitor-generated.test.sh
 
 # The cost model (#54). Recomputes every figure in docs/cost-model.md from the

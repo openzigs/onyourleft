@@ -1931,7 +1931,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         only a room, a round and a lap race hold the full
                         one (`HudCore.tsx` §`holdsTheFullArrangement`).
                         `ride.html?group=ride` starts a real one, measured
-                        by `ride-hud-layout.browser.spec.ts` §"#3495".
+                        by `ride-hud-group.browser.spec.ts` §"#3495".
                         **Coaching levels** (#3422, ADR 0101 D-5.7): domain
                         `CUE_LEVELS` handed to `startCues`, the table
                         `CUE_LEVEL_KINDS`; learn fades to remind after
