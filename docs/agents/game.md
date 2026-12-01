@@ -1240,6 +1240,39 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `GamepadIntents`, which asks for ONE animation
                         frame at mount: a test that hands out frames one
                         callback at a time loses a ride frame to it
+    src/game/group-ride/plan-solve.ts, plan-worker.ts
+                        the group's plan SOLVED ONCE, IN A WORKER (#3614,
+                        the owner's ruling of 2026-12-01: the app says
+                        when it is working, and never freezes without a
+                        word). One solve of a 48 km route is 1.6 s on a
+                        desk, and the chooser ran up to four on its own
+                        thread on every change. ⚠️ A plan reads **the
+                        route and the speed, nothing else**: an answer is
+                        kept under the route's profile object and the
+                        speed (`GROUP_PLANS_KEPT` a route), so the size,
+                        the kind and the coaching ask nothing. The chooser
+                        never solves: `choice.ts` §`groupRideSetup` reads
+                        what is KNOWN and lists what it lacks,
+                        `GroupPlanner.want` solves those in
+                        `plan-worker.ts`, one at a time, and a newer want
+                        ENDS a solve no longer wanted. While the asked
+                        group's plan is being made `GroupRideAsked.planning`
+                        is set: the setup's `role="status"` line reads
+                        `GROUP_RIDE_PLANNING_TEXT`, and *Ride* is
+                        `aria-busy`, unavailable, described by the line,
+                        and ignores a press. The press reads the kept
+                        answer (`groupRidePlan`, through domain
+                        `groupPlanOf`): no solve. ⚠️ jsdom has no `Worker`,
+                        so every other suite solves in `want` itself and
+                        never sees a plan being made:
+                        `plan-worker-testing.ts` §`HeldPlanWorker` stands
+                        where `Worker` does and answers when told. ⚠️ A
+                        route fixture shared by a file's cases is planned
+                        once for the file: a case about planning needs a
+                        route of its own. `group-ride-planning.test.tsx`
+                        counts solves through the real `GameView`;
+                        `browser/ride-hud-group.browser.spec.ts` §#3614
+                        holds the built worker to answering
     src/game/group-ride/walkthrough.ts
                         the FIRST-RIDE WALKTHROUGH (#3425): one slow
                         rotation, each step said on the cue line BEFORE the

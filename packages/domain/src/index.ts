@@ -1053,6 +1053,7 @@ export type {
   GroupPlan,
   GroupPlanInput,
   GroupPlanRefusal,
+  GroupPlanSolution,
   GroupSpeedModel,
 } from './group-ride/plan';
 export {
@@ -1066,6 +1067,8 @@ export {
   GROUP_PLAN_MAXIMUM_UPLIFT,
   GROUP_PLAN_SOLVE_STEPS,
   groupGradeFactor,
+  groupPlanOf,
   planGroupRide,
+  solveGroupPlan,
   stepGroupLedger,
 } from './group-ride/plan';

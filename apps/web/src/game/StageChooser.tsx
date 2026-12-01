@@ -101,6 +101,7 @@ import {
   GROUP_RIDE_AVERAGE_TEXT,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
+  GROUP_RIDE_PLANNING_TEXT,
   GROUP_WALKTHROUGH_OFFER_TEXT,
   type GroupRideAsked,
   type GroupRideChoice,
@@ -192,6 +193,9 @@ const GROUP_SUGGEST_ID = 'oyl-game-group-suggest';
 
 /** What the average is, over the route or each lap (#3447): what the speed box is described by. */
 const GROUP_AVERAGE_ID = 'oyl-game-group-average';
+
+/** The id of the line that says the group's plan is being made, which *Ride* is described by then (#3614). */
+const GROUP_PLANNING_ID = 'oyl-game-group-planning';
 
 /**
  * The three number boxes' ids — #994. Each box is labelled by a `<label for>`
@@ -850,12 +854,17 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // in it would be #237's defect again.
   const groupRide = onCircuit || onOpenWorld || onLevel ? undefined : props.groupRide;
   const groupRefused = groupRide?.asked.problem !== undefined;
+  // #3614: the group's plan is being made. *Ride* is busy, described by the
+  // line that says so, and a press is ignored until the plan is known: a ride
+  // started now would have no group in it, or would stop to solve one.
+  const groupPlanning = groupRide?.asked.planning === true;
   const refused = pacerRefused || windRefused || groupRefused;
   const describedBy =
     [
       pacerRefused ? PACER_PROBLEM_ID : undefined,
       windRefused ? WIND_PROBLEM_ID : undefined,
       groupRefused ? GROUP_PROBLEM_ID : undefined,
+      groupPlanning ? GROUP_PLANNING_ID : undefined,
     ]
       .filter((id) => id !== undefined)
       .join(' ') || undefined;
@@ -1016,10 +1025,12 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
             // as while a box refuses. The click is not guarded on `asking`
             // here — `GameView` §`startingRef` refuses it, so the refusal
             // holds for a press that lands before this re-renders.
-            unavailable={refused || props.asking}
+            // #3614: and busy while the group's plan is being made.
+            unavailable={refused || props.asking || groupPlanning}
+            busy={groupPlanning}
             describedBy={describedBy}
             onClick={() => {
-              if (refused) {
+              if (refused || groupPlanning) {
                 return;
               }
               if (onCircuit) {
@@ -2272,6 +2283,7 @@ function GroupRideControl(props: {
   const offered = offer.unavailable === undefined;
   const on = offered && offer.chosen;
   const problem = offer.asked.problem;
+  const planning = offer.asked.planning === true;
   const suggested = offer.suggested;
   const sizes = Array.from(
     { length: GROUP_RIDE_MOST_BOTS - GROUP_RIDE_LEAST_BOTS + 1 },
@@ -2418,6 +2430,18 @@ function GroupRideControl(props: {
           describedBy={props.describedBy}
           onWalkthrough={props.onWalkthrough}
         />
+      ) : null}
+      {/*
+        #3614, the owner's ruling of 2026-12-01: while the plan is being made
+        the app says so. A live region that is THERE before it has words in it
+        (one that arrives with its words is not announced), polite, so it does
+        not interrupt, and empty once the plan is known. It is with the
+        controls whose change set the work off, and *Ride* is described by it.
+      */}
+      {on ? (
+        <p id={GROUP_PLANNING_ID} role="status" className="tw:m-0">
+          {planning ? GROUP_RIDE_PLANNING_TEXT : ''}
+        </p>
       ) : null}
       {problem === undefined ? null : (
         <p className="oyl-game__problem tw:m-0" id={GROUP_PROBLEM_ID} role="alert">

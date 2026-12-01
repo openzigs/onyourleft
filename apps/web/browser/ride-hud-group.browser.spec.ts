@@ -250,3 +250,71 @@ test('#3495 a group ride with nothing chosen keeps the full arrangement as it wa
   expect(seen.primary).toContain('Power (3 s)');
   expect(seen.secondary).toEqual(expect.arrayContaining(['In line', 'Group']));
 });
+
+/**
+ * #3614, the owner's ruling of 2026-12-01: the group's plan is made in a
+ * worker, the chooser says so while it is, and nothing on the page waits for
+ * it but *Ride*. The harness's first route is 40 km of hills
+ * (`ride-harness.tsx` §`route`), where one solve is over a second on a desk:
+ * were it run on the page's thread, the page could not be read or typed into
+ * while the line below says a plan is being made, and no case here could see
+ * that line at all.
+ *
+ * ⚠️ No time is asserted. The longest task the page's own thread ran from the
+ * press to the plan landing (the browser's own `longtask` entries, which are
+ * tasks of over 50 ms) is attached to the run as an annotation, to be read,
+ * not to gate on. ⚠️ Not the gap between two frames: under this gate's
+ * software renderer `requestAnimationFrame` stalls for half a second at a
+ * time with no task running at all, measured while writing this case.
+ */
+test('#3614 the group plan on a 40 km route is made in a worker: the chooser says so, keeps answering, and Ride waits for it', async ({
+  page,
+}) => {
+  const workers: string[] = [];
+  page.on('worker', (worker) => workers.push(worker.url()));
+  const problems: string[] = [];
+  page.on('pageerror', (error) => problems.push(error.message));
+  const viewport = TABLET_VIEWPORTS.find((each) => each.width === 1280 && each.height === 800);
+  if (viewport === undefined) throw new Error('no 1280×800 viewport');
+  await openRide(page, viewport, '?picker=chooser');
+  const planning = page.locator('#oyl-game-group-planning');
+  const ride = page.getByRole('button', { name: /^Ride / });
+  // From the press on: what the page did while it loaded is not this case's.
+  await page.evaluate(() => {
+    const kept = window as unknown as { oylLongestTaskMs: number };
+    kept.oylLongestTaskMs = 0;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        kept.oylLongestTaskMs = Math.max(kept.oylLongestTaskMs, entry.duration);
+      }
+    }).observe({ entryTypes: ['longtask'] });
+  });
+  await page.getByRole('switch', { name: 'Ride with a group' }).click();
+  await expect(planning).toHaveText('Planning the group’s ride…');
+  await expect(planning).toHaveAttribute('role', 'status');
+  await expect(ride).toHaveAttribute('aria-busy', 'true');
+  await expect(ride).toHaveAttribute('aria-disabled', 'true');
+
+  // The controls answer while the plan is being made, and a new speed supersedes the old solve.
+  const speed = page.getByLabel(/^Group average speed/);
+  await speed.fill('31');
+  await expect(speed).toHaveValue('31');
+  const size = page.getByLabel('Riders in the group, besides you');
+  await size.selectOption('7');
+  await expect(size).toHaveValue('7');
+  await expect(planning).toHaveText('Planning the group’s ride…');
+
+  // The plan lands: the line empties, and Ride is itself again.
+  await expect(planning).toHaveText('');
+  await expect(ride).not.toHaveAttribute('aria-busy', 'true');
+  await expect(ride).not.toHaveAttribute('aria-disabled', 'true');
+
+  expect(workers.filter((url) => url.includes('plan-worker')).length).toBeGreaterThan(0);
+  expect(problems).toEqual([]);
+  const longest = await page.evaluate(
+    () => (window as unknown as { oylLongestTaskMs: number }).oylLongestTaskMs,
+  );
+  const read = longest === 0 ? 'none over 50 ms' : `${longest.toFixed(0)} ms`;
+  test.info().annotations.push({ type: 'longest task while the plan was made', description: read });
+  console.log(`#3614: longest task on the page while the plan was made: ${read}`);
+});

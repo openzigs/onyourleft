@@ -321,8 +321,23 @@ function timeOver(cells: readonly Cell[], speeds: readonly number[]): number {
 }
 
 /**
+ * What {@link solveGroupPlan} found: every number of a plan that costs a
+ * question of the speed model — #3614. **Plain data**, so a caller may solve
+ * where it likes (a worker's thread, say), carry the answer across, and make
+ * the plan from it with {@link groupPlanOf} at the cost of one pass over the
+ * route and no question of the model at all.
+ */
+export interface GroupPlanSolution {
+  /** The front's power on the flat, watts: {@link GroupPlan.basePower}. */
+  readonly basePower: number;
+  /** The front's steady speed in each cell of the route's grid at that power, metres a second. */
+  readonly speeds: readonly number[];
+}
+
+/**
  * Plan the group's power over `input.course` so that its average is
  * `input.targetSpeed`, or refuse a target it cannot make.
+ * {@link solveGroupPlan}, then {@link groupPlanOf}.
  *
  * @throws {GroupRideError} `target-out-of-range` for a target that is not a
  * finite speed above zero, `capacity-out-of-range` for a capacity under
@@ -330,6 +345,18 @@ function timeOver(cells: readonly Cell[], speeds: readonly number[]): number {
  * that answers anything but a finite speed above zero.
  */
 export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefusal {
+  const solved = solveGroupPlan(input);
+  return 'error' in solved ? solved : groupPlanOf(input, solved);
+}
+
+/**
+ * The whole of the plan's search, and every question it asks of the speed
+ * model: the base power whose time over the route is `distance ÷ target`, and
+ * the speeds at it. This is what a long route costs (rule 1).
+ *
+ * @throws {GroupRideError} as {@link planGroupRide} does.
+ */
+export function solveGroupPlan(input: GroupPlanInput): GroupPlanSolution | GroupPlanRefusal {
   const target: number = input.targetSpeed;
   if (!Number.isFinite(target) || !(target > 0)) {
     throw new GroupRideError(
@@ -401,7 +428,37 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
       moved = 'high';
     }
   }
-  const speeds = speedsAt(cells, base, input.frontSpeed);
+  return { basePower: base, speeds: speedsAt(cells, base, input.frontSpeed) };
+}
+
+/**
+ * The plan `solution` describes on `input.course`: {@link planGroupRide}'s
+ * own, to the bit, for the solution {@link solveGroupPlan} gave the same
+ * course and target. One pass over the route, and no speed model.
+ *
+ * @throws {GroupRideError} `solution-invalid` for a solution that is not this
+ * course's: another count of speeds, a speed or a base power that is not a
+ * finite number above zero.
+ */
+export function groupPlanOf(
+  input: Pick<GroupPlanInput, 'course' | 'targetSpeed'>,
+  solution: GroupPlanSolution,
+): GroupPlan {
+  const distance = input.course.totalDistance as number;
+  const cells = cellsOf(input.course);
+  const base = solution.basePower;
+  const speeds = solution.speeds;
+  if (
+    speeds.length !== cells.length ||
+    !Number.isFinite(base) ||
+    !(base > 0) ||
+    speeds.some((speed) => !Number.isFinite(speed) || !(speed > 0))
+  ) {
+    throw new GroupRideError(
+      'solution-invalid',
+      "a group plan's solution must be the one solved for this course",
+    );
+  }
   const before: number[] = [];
   let elapsed = 0;
   for (let index = 0; index < cells.length; index += 1) {
