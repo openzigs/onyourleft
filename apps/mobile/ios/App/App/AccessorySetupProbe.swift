@@ -222,8 +222,11 @@ public class AccessorySetupProbePlugin: CAPPlugin, CAPBridgedPlugin {
     private var activated = false
 
     override public func load() {
-        ProbeLog.append("plugin load os=\(UIDevice.current.systemVersion)")
-        if #available(iOS 18.0, *) {
+        // The control build (§3.2) carries no ASK keys, and activating a session without
+        // them is a fatal error (measured in the simulator, §5.1), so it is not activated.
+        let declared = Bundle.main.object(forInfoDictionaryKey: "NSAccessorySetupKitSupports") != nil
+        ProbeLog.append("plugin load os=\(UIDevice.current.systemVersion) askDeclared=\(declared)")
+        if #available(iOS 18.0, *), declared {
             let session = ASAccessorySession()
             sessionBox = session
             session.activate(on: DispatchQueue.main) { [weak self] event in
