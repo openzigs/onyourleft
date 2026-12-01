@@ -228,6 +228,7 @@ export function groupOf(session: GroupRideSession): GroupNow {
     drawn: drawnOf(session),
     riderLateralM: session.riderSteer.offset,
     strip: groupRideStrip(session, true),
+    cue: session.cue,
   };
 }
 

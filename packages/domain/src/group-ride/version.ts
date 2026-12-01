@@ -38,5 +38,8 @@
  * - **8** (#3501): a queued event whose moment has passed is dropped, not
  *   said late (`cues.ts` §`stillSo`), so a replay says the cues it was ridden
  *   with.
+ * - **9** (#3443): the rotation asks the rider on the front to pull off on a
+ *   climb or a bend as on the level; only the changes the line starts, the
+ *   next rider coming through among them, still wait for the road to clear.
  */
-export const GROUP_RIDE_CODE_VERSION = 8;
+export const GROUP_RIDE_CODE_VERSION = 9;

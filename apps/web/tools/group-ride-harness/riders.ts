@@ -24,6 +24,7 @@
  * | `effort-150` … `effort-250` | a steady effort whatever the group does, and never presses: {@link STEADY_EFFORTS} (#3502) |
  * | `presses-holds` | as `steady`, but after the press holds the group's speed and does not ease (#3502, #3500) |
  * | `breaks-away` | as `steady`, but rides {@link BREAK_WATTS} for {@link BREAK_FROM_SECONDS}–{@link BREAK_TO_SECONDS}: a real break off the front (#3502) |
+ * | `presses-when-told` | as `steady`, but presses pull off only once the cue line has said `pull-off` in their pull (#3443) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -49,6 +50,11 @@
  * are what a rider who sets a power and leaves it does, the owner's 180 W
  * among them; `presses-holds` presses and keeps the front's speed;
  * `breaks-away` really goes up the road once.
+ *
+ * `presses-when-told` is #3443's: a rider who waits to be told. `steady`
+ * reads the rotation's own pull time and presses on it, so it never showed
+ * that on a climb the cue was never selected and such a rider pulled for the
+ * whole climb.
  */
 
 import {
@@ -65,7 +71,7 @@ import {
 import type { GroupRidePhysics } from '@onyourleft/physics';
 
 import { GROUP_LINE_LANE, GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
-import type { GroupRideHud } from '../../src/game/hud/group-ride-hud';
+import type { GroupRideCueShown, GroupRideHud } from '../../src/game/hud/group-ride-hud';
 import { LANE_OFFSETS_METRES } from '../../src/game/lanes';
 import { BIKE_LENGTH_METRES } from '../../src/game/lap-race/pack-layout';
 
@@ -91,6 +97,7 @@ export const SCRIPTED_RIDERS = [
   'effort-250',
   'presses-holds',
   'breaks-away',
+  'presses-when-told',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -235,6 +242,8 @@ export interface GroupNow {
   readonly riderLateralM: number;
   /** The HUD's role strip as it reads now (`groupRideStrip`). */
   readonly strip: GroupRideHud;
+  /** The last cue the cue line was handed (`GroupRideSession.cue`), `undefined` before the first (#3443). */
+  readonly cue: GroupRideCueShown | undefined;
 }
 
 /** What a scripted rider reads as a tick begins. */
@@ -318,6 +327,18 @@ function pullIsUp(group: GroupNow): boolean {
     pull !== null &&
     pull.by === GROUP_RIDE_RIDER_ID &&
     group.state.atMs >= pull.endsAtMs
+  );
+}
+
+/** Whether the cue line has said `pull-off` since the rider's own pull began (#3443). */
+function toldToPullOff(group: GroupNow): boolean {
+  const { pull } = group.state.rotation;
+  return (
+    group.role === 'on-front' &&
+    pull !== null &&
+    pull.by === GROUP_RIDE_RIDER_ID &&
+    group.cue?.kind === 'pull-off' &&
+    group.cue.atSeconds * 1_000 >= pull.fromMs
   );
 }
 
@@ -523,6 +544,8 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       return seconds >= BREAK_FROM_SECONDS && seconds < BREAK_TO_SECONDS
         ? { ...riding, brakes: false, wanted: BREAK_WATTS }
         : { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
+    case 'presses-when-told':
+      return { ...riding, ...wheelHolder(moment, 0, 0), press: toldToPullOff(group) };
     default:
       return who satisfies never;
   }
