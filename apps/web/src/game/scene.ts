@@ -182,6 +182,7 @@ import {
 import { railTrack, railTrackAt } from './rail-track';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
+import { streetTreesAt } from './street-trees';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
 import {
@@ -1062,14 +1063,6 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           streetRoads,
         );
   const sideRoads = onWays.length === 0 ? streetRoads : [...streetRoads, ...onWays];
-  const { scatter: items, billboards } = scenery(
-    corridor,
-    input,
-    riderDistance,
-    seed,
-    sideRoads,
-    reached,
-  );
   // #1535: the village streets along exactly the stretch of road this frame
   // drew, for `scenery`'s reason — and outside the structures' budget,
   // because a street is one mesh rather than items a rung could thin.
@@ -1096,6 +1089,16 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #3095: and each village's street along every way out, so its pavements,
   // and the people on them, stay where they were through a choice.
   const streets = withVillageStreetsOnWays(roadStreets, reached, input, seed);
+  const { scatter: items, billboards } = scenery(
+    corridor,
+    input,
+    riderDistance,
+    seed,
+    sideRoads,
+    reached,
+    // #3319: the trees along those streets' pavements, cleared as the natural scenery is.
+    streetTreesAt(streets, input.profile, input.origin),
+  );
   const camera = cameraPose(
     corridor,
     riderDistance,
@@ -2091,6 +2094,8 @@ function scenery(
   sideRoads: readonly SideRoad[],
   /** #3095: the ways out this frame reaches. @see waysReached */
   reached: readonly ReachedWay[],
+  /** #3319: the street trees of the streets in view (`street-trees.ts`). */
+  streetTrees: readonly ScatterItem[] = [],
 ): { readonly scatter: readonly ScatterItem[]; readonly billboards: readonly Billboard[] } {
   const first = corridor.centre[0] as CorridorPoint;
   const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
@@ -2188,8 +2193,27 @@ function scenery(
     SCENERY_CLEARANCE,
     sideRoadNaturalMargin,
   );
+  // #3319: the street trees, on built-up land by design, so never through
+  // #1534's rule — but off every side road's mouth, mapped building and
+  // driveway by their drawn reach, as the natural scenery is. Ahead of the
+  // natural scenery, so a belt that spends its budget in frame order keeps them.
+  const planted =
+    streetTrees.length === 0
+      ? streetTrees
+      : clearOfSideRoads(
+          clearOfMappedBuildings(streetTrees, input.mappedBuildings, sideRoadNaturalMargin),
+          sideRoads,
+          SCENERY_CLEARANCE,
+          sideRoadNaturalMargin,
+        );
   return {
-    scatter: [...built, ...clearOfBillboards(clearOfBuildings(cleared, built), billboards)],
+    scatter: [
+      ...built,
+      ...clearOfBillboards(
+        clearOfBuildings(planted.length === 0 ? cleared : [...planted, ...cleared], built),
+        billboards,
+      ),
+    ],
     billboards,
   };
 }

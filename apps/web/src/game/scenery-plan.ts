@@ -55,10 +55,13 @@ import { mixInto, uniformFrom } from './seeded';
  * - `open` — mapped, and no land use says what it is: unclassified countryside;
  * - `wood`, `wood-edge` — a mapped wood, and the scrubby strip at its edge;
  * - `hedgerow`, `pasture` — a mapped field's roadside or edge, and its open middle;
- * - `park` — a mown park, a cemetery, a playground, a golf course's stand.
+ * - `park` — a mown park, a cemetery, a playground, a golf course's stand;
+ * - `street` — a town's pavement, where #3319's street trees stand
+ *   (`street-trees.ts`): never read off the mask, which calls a town
+ *   built-up and grows nothing there.
  */
 export type ScenerySetting =
-  'wild' | 'open' | 'wood' | 'wood-edge' | 'hedgerow' | 'pasture' | 'park';
+  'wild' | 'open' | 'wood' | 'wood-edge' | 'hedgerow' | 'pasture' | 'park' | 'street';
 
 /** Every setting, in a fixed order. */
 export const SCENERY_SETTINGS: readonly ScenerySetting[] = [
@@ -69,6 +72,7 @@ export const SCENERY_SETTINGS: readonly ScenerySetting[] = [
   'hedgerow',
   'pasture',
   'park',
+  'street',
 ];
 
 /** The kinds this file plans: the four the realistic world has shapes for. */
@@ -238,6 +242,14 @@ export const SCENERY_PLAN: Readonly<
     'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
     shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
   },
+  // #3319: a town's pavement — the lime, the avenue tree, and a hornbeam's
+  // narrow crown among them. Only broadleaves are planted there
+  // (`street-trees.ts`); the other two kinds are the park's, for the type.
+  street: {
+    'tree-broadleaf': [LIME, LIME, HORNBEAM_A, LIME, LIME, HORNBEAM_A],
+    'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
+    shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
+  },
 };
 
 /** An item's variant folded into the slots, as `three-renderer.ts` §`variantOf` folds one. */
@@ -324,6 +336,8 @@ export const AGE_SCALE: Readonly<Partial<Record<ScenerySetting, Readonly<Record<
     hedgerow: { 'field-maple': [0.8, 1.15], oak: [1.05, 1.4], thorn: [0.9, 1.35] },
     pasture: { oak: [1.2, 1.5], poplar: [1.3, 1.5], 'field-maple': [0.9, 1.2] },
     park: { lime: [1.15, 1.5], poplar: [1.3, 1.5], hornbeam: [1, 1.3], oak: [1.1, 1.4] },
+    // #3319: a street tree is planted young and kept in bounds.
+    street: { lime: [0.85, 1.1], hornbeam: [0.85, 1.05] },
   };
 
 /**
