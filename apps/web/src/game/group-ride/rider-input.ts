@@ -39,6 +39,12 @@ export const GROUP_RIDE_PULL_OFF_SIDE: SteerIntent = 'lane-left';
 export interface GroupRideRiderInput {
   /** The rider is on the front, where a pull-off press is taken. */
   readonly onFront: boolean;
+  /**
+   * The rider has ridden off the front of the line (#3493, role
+   * `off-the-front`): the button says they are ahead of the group, not on
+   * their turn. Absent, they have not.
+   */
+  readonly ahead?: boolean;
   /** The rider has chosen to sit in. */
   readonly sittingIn: boolean;
   /** The rider pressed pull off: a key, the HUD's button or a gamepad. */
