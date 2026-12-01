@@ -9168,6 +9168,39 @@ html:has(.oyl-open-world__go) {
   gap: var(--oyl-space-sm);
 }
 
+/* #3424: A GROUP RIDE'S *SLOWER* AND *FASTER*, side by side in a row of their
+   own under *Pull off left* and *Sit in*, where four ride-time controls
+   stacked ran the actions panel over the leaning rider on a tablet held
+   upright and below the stage on a 4:3 tablet
+   (`ride-hud-group.browser.spec.ts` §"#3496"). The row wraps, as the throws'
+   does, rather than overflow a narrow panel. */
+.oyl-hud__target-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+}
+
+/* #3424: ON A SHORT LANDSCAPE PHONE (844×390, 736×360) the actions panel has no
+   room for a third row: it is 178 px tall with *Pause*, *End ride*, *Pull off
+   left* and *Sit in*, and the room under the speed panel is 218 px at 844×390
+   and 201 px at 736×360, so a row of *Slower* and *Faster* ran the panel over
+   the stage's foot and the route panel with it. The pair stands instead at the
+   foot of the stage, on the middle between the route panel and the actions
+   panel, no panel of it over another or over the leaning rider's box (the
+   pair clears it at 844×390 and at 736×360 stands 7 px into its foot, which is
+   a bound for the furthest lean; the owner's phone check is owed) (`ride-hud-group.browser.spec.ts` §"#3496" measures it). Still part of
+   the group's controls: it hides with them, and the touch lock's sentence and
+   *Pull off left* stay in the panel. */
+@media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 26rem) {
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__target-steps {
+    position: fixed;
+    inset-inline-start: 50%;
+    inset-block-end: var(--oyl-space-sm);
+    transform: translateX(-50%);
+    flex-wrap: nowrap;
+  }
+}
+
 /* #1901: A LAP RACE'S ITEM CONTROL, one ride-time control under *Pause* and
    *End ride* where a round's throws stand, at #94's 72 px floor (set inline
    from CONTROL_MINIMUM_PIXELS), with the touch lock's sentence under it. No

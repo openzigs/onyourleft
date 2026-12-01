@@ -263,16 +263,18 @@ export function GroupRideControls(props: GroupRideControlsProps): JSX.Element {
       >
         {SIT_IN_BUTTON_LABEL}
       </Button>
-      <TargetButton
-        press="slower"
-        input={input}
-        describedBy={input.targetLimit === 'slowest' ? TARGET_LIMIT_ID : undefined}
-      />
-      <TargetButton
-        press="faster"
-        input={input}
-        describedBy={input.targetLimit === 'fastest' ? TARGET_LIMIT_ID : undefined}
-      />
+      <div className="oyl-hud__target-steps">
+        <TargetButton
+          press="slower"
+          input={input}
+          describedBy={input.targetLimit === 'slowest' ? TARGET_LIMIT_ID : undefined}
+        />
+        <TargetButton
+          press="faster"
+          input={input}
+          describedBy={input.targetLimit === 'fastest' ? TARGET_LIMIT_ID : undefined}
+        />
+      </div>
       {input.targetLimit === undefined ? null : (
         <p id={TARGET_LIMIT_ID} className="oyl-hud__item-note">
           {GROUP_TARGET_LIMIT_SENTENCE[input.targetLimit]}
