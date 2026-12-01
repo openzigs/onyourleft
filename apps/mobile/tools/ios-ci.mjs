@@ -29,16 +29,22 @@
  *       embedded framework
  *   node apps/mobile/tools/ios-ci.mjs boot
  *       starts the simulator's boot early in the job, so it overlaps the build
+ *   node apps/mobile/tools/ios-ci.mjs resolve <packages-dir>
+ *       the app's Swift packages resolved into the directory the job caches,
+ *       held to the committed `Package.resolved`, asked for up to
+ *       {@link RESOLVE_ATTEMPTS} times {@link RESOLVE_WAIT_S} s apart, so a
+ *       GitHub release download that blips does not fail the job (#3565)
  *   node apps/mobile/tools/ios-ci.mjs launch <App.app>
  *       the app installed in a booted iPad simulator, launched, and the same
  *       process still running {@link STILL_RUNNING_AFTER_S} seconds later — a
  *       crash at start-up from a missing key or plugin ends it sooner
- *   node apps/mobile/tools/ios-ci.mjs signed-ipa <App.ipa>
+ *   node apps/mobile/tools/ios-ci.mjs signed-ipa <App.ipa> <build-number>
  *       `.github/workflows/ios-release.yml`'s read-back (#1778): the app inside
  *       the SIGNED `.ipa`, its signature verified and Apple Distribution, its
  *       entitlements read with `codesign` and every one in the committed
- *       allow-list {@link RELEASE_ENTITLEMENTS}, not debuggable, and its
- *       bundle ID and version the release's
+ *       allow-list {@link RELEASE_ENTITLEMENTS}, not debuggable, its bundle ID
+ *       and version the release's, and its build number the one the workflow
+ *       derived for the run (#1779)
  *
  * ⚠️ macOS only, like the job: `plutil` and `xcrun simctl` are Apple's. The
  * decisions — what a version string, a plist, a device list or a `launchctl`
@@ -710,9 +716,11 @@ export function signingAuthority(text) {
  *   entitlements: unknown,
  *   info: unknown,
  *   packageVersion: string,
+ *   buildNumber: string,
  * }} signed `authority` from {@link signingAuthority}; `entitlements` and
  *   `info` as `plutil -convert json` reads the signature's entitlements and
- *   the app's Info.plist; `packageVersion` from apps/mobile/package.json
+ *   the app's Info.plist; `packageVersion` from apps/mobile/package.json;
+ *   `buildNumber` the one the release workflow derived for its run (#1779)
  * @param {readonly string[]} [allowed]
  * @param {string} [bundleId]
  * @returns {string[]}
@@ -745,6 +753,14 @@ export function signedAppProblems(
           `not apps/mobile/package.json's ${signed.packageVersion}`,
       );
     }
+    // App Store Connect refuses a build number it already has for the
+    // version, and it reads this one, not the workflow's (#1779).
+    if (plist['CFBundleVersion'] !== signed.buildNumber) {
+      problems.push(
+        `the build number is ${JSON.stringify(plist['CFBundleVersion'])}, ` +
+          `not the run's ${signed.buildNumber}`,
+      );
+    }
   }
 
   const entitlements = signed.entitlements;
@@ -771,6 +787,66 @@ export function signedAppProblems(
     problems.push('the signed application-identifier is not under the signing team');
   }
   return problems;
+}
+
+/**
+ * How many times the `resolve` step asks `xcodebuild` for the Swift packages
+ * before it fails, and how long it waits between asks (#3565). A failure the
+ * next ask cannot fix — a pin to a revision that does not exist — fails all
+ * three, so it costs about a minute more than it did and still fails.
+ */
+export const RESOLVE_ATTEMPTS = 3;
+export const RESOLVE_WAIT_S = 30;
+
+/**
+ * `xcodebuild`'s arguments for resolving the app's Swift packages into
+ * `packages`, held to the committed `Package.resolved`: a resolution that
+ * wanted any other version fails rather than fetching it.
+ *
+ * @param {string} project the `.xcodeproj`
+ * @param {string} packages the directory the job caches and builds from
+ * @returns {string[]}
+ */
+export function resolveArgs(project, packages) {
+  return [
+    '-resolvePackageDependencies',
+    '-project',
+    project,
+    '-scheme',
+    'App',
+    '-clonedSourcePackagesDirPath',
+    packages,
+    '-onlyUsePackageVersionsFromResolvedFile',
+  ];
+}
+
+/**
+ * `attempt` until it succeeds or `attempts` of it have failed, waiting
+ * `waitS` seconds after each failure but the last. Every failure's output is
+ * logged, so the run names what each attempt saw.
+ *
+ * @param {() => { ok: boolean, output: string }} attempt
+ * @param {(ms: number) => Promise<unknown>} sleep
+ * @param {(line: string) => void} log
+ * @param {number} [attempts]
+ * @param {number} [waitS]
+ * @returns {Promise<{ ok: boolean, attempts: number }>}
+ */
+export async function withRetries(
+  attempt,
+  sleep,
+  log,
+  attempts = RESOLVE_ATTEMPTS,
+  waitS = RESOLVE_WAIT_S,
+) {
+  for (let n = 1; ; n += 1) {
+    const result = attempt();
+    if (result.ok) return { ok: true, attempts: n };
+    log(`attempt ${String(n)} of ${String(attempts)} failed:\n${result.output.trim()}`);
+    if (n >= attempts) return { ok: false, attempts: n };
+    log(`waiting ${String(waitS)} s before attempt ${String(n + 1)}`);
+    await sleep(waitS * 1000);
+  }
 }
 
 // --- What runs on the runner -------------------------------------------------
@@ -998,6 +1074,43 @@ function checkBoot() {
   );
 }
 
+/**
+ * The job's `resolve` step (#3565): the Swift packages resolved into
+ * `packages` before the build, which then builds from them and fetches
+ * nothing. On a cache hit they are already there and nothing is downloaded;
+ * on a miss `xcodebuild` downloads the Capacitor frameworks from a GitHub
+ * release, and a refused download there (HTTP 618 from the release-asset
+ * host, runs 46537768589 and 46539513464) is asked for again rather than
+ * failing the job.
+ *
+ * @param {string} packages
+ */
+async function checkResolve(packages) {
+  const project = join(ROOT, 'apps', 'mobile', 'ios', 'App', 'App.xcodeproj');
+  const result = await withRetries(
+    () => {
+      phase('resolving the Swift packages');
+      const resolved = spawnSync('xcodebuild', resolveArgs(project, packages), {
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      const output = `${String(resolved.stdout)}${String(resolved.stderr)}`;
+      if (resolved.error === undefined && resolved.status === 0) console.log(output.trim());
+      return {
+        ok: resolved.error === undefined && resolved.status === 0,
+        output: `exit ${String(resolved.status)}${resolved.error === undefined ? '' : ` ${resolved.error.message}`}\n${output}`,
+      };
+    },
+    wait,
+    (line) => console.error(`ios-ci: resolve: ${line}`),
+  );
+  phase(`resolve: ${String(result.attempts)} attempt(s)`);
+  return verdict(
+    result.ok ? [] : [`the Swift packages did not resolve in ${String(result.attempts)} attempts`],
+    'resolve',
+  );
+}
+
 /** @param {string} app */
 async function checkLaunch(app) {
   const simulator = bootSimulator();
@@ -1053,8 +1166,9 @@ async function checkLaunch(app) {
  * wrote and read the app inside it, as the device that installs it will.
  *
  * @param {string} ipa
+ * @param {string} buildNumber the build number the workflow derived
  */
-function checkSignedIpa(ipa) {
+function checkSignedIpa(ipa, buildNumber) {
   const out = mkdtempSync(join(tmpdir(), 'ios-ci-ipa-'));
   try {
     run('ditto', ['-x', '-k', ipa, out]);
@@ -1101,7 +1215,13 @@ function checkSignedIpa(ipa) {
       readFileSync(join(ROOT, 'apps', 'mobile', 'package.json'), 'utf8'),
     );
     problems.push(
-      ...signedAppProblems({ authority, entitlements, info, packageVersion: String(version) }),
+      ...signedAppProblems({
+        authority,
+        entitlements,
+        info,
+        packageVersion: String(version),
+        buildNumber,
+      }),
     );
     return verdict(problems, ipa);
   } finally {
@@ -1110,16 +1230,19 @@ function checkSignedIpa(ipa) {
 }
 
 async function main() {
-  const [command, app] = process.argv.slice(2);
+  const [command, app, buildNumber] = process.argv.slice(2);
   if (command === 'xcode') return checkXcode();
-  if (command === 'signed-ipa' && app !== undefined) return checkSignedIpa(app);
+  if (command === 'signed-ipa' && app !== undefined && buildNumber !== undefined) {
+    return checkSignedIpa(app, buildNumber);
+  }
   if (command === 'boot') return checkBoot();
+  if (command === 'resolve' && app !== undefined) return checkResolve(app);
   if (command === 'catalog' && app !== undefined) return checkCatalog(app);
   if ((command === 'built-app' || command === 'launch') && app !== undefined) {
     return command === 'built-app' ? checkBuiltApp(app) : checkLaunch(app);
   }
   console.error(
-    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | built-app <App.app> | launch <App.app> | signed-ipa <App.ipa>',
+    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | resolve <packages-dir> | built-app <App.app> | launch <App.app> | signed-ipa <App.ipa> <build-number>',
   );
   return 2;
 }
