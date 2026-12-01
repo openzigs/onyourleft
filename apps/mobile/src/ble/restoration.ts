@@ -28,15 +28,20 @@ import { registerPlugin } from '@capacitor/core';
 
 /** The three methods `RideRestorationPlugin` declares. */
 export interface RideRestorationPlugin {
-  /** Hold exactly these sensors, by their CoreBluetooth identifiers. */
-  hold(options: { ids: string[] }): Promise<void>;
-  /** Hold nothing. */
+  /**
+   * Hold exactly these sensors, by their CoreBluetooth identifiers, for the
+   * recording `sessionId` names. No `sessionId` is a hold that names no ride:
+   * a joined group-ride room with nothing recording.
+   */
+  hold(options: { ids: string[]; sessionId?: string }): Promise<void>;
+  /** Hold nothing, and name no recording. */
   release(): Promise<void>;
   /**
-   * Whether iOS relaunched the app to bring back a ride it ended — answered
-   * `true` once, on that launch, and `false` after.
+   * Whether iOS relaunched the app to bring back a ride it ended, and the
+   * recording that ride's hold named — answered once, on that launch, and
+   * `{ relaunched: false }` after.
    */
-  relaunched(): Promise<{ relaunched: boolean }>;
+  relaunched(): Promise<{ relaunched: boolean; sessionId?: string }>;
 }
 
 /**
@@ -49,32 +54,41 @@ export function capacitorRideRestorationPlugin(): RideRestorationPlugin {
 }
 
 /**
- * What a ride asks of restoration: hold its sensors, then let them go; and,
- * as the app opens, whether iOS relaunched it to bring back a ride it ended.
+ * What a ride asks of restoration: hold its sensors for its recording, then
+ * let them go; and, as the app opens, which recording iOS relaunched it to
+ * bring back, if it did.
  */
 export interface RideRestoration {
-  hold(ids: readonly string[]): Promise<void>;
+  /** `session` is the recording the ride is writing; none for a room alone. */
+  hold(ids: readonly string[], session?: string): Promise<void>;
   release(): Promise<void>;
   /**
    * The owner's ruling of 2026-12-01 on #1763: on that relaunch, and only on
-   * it, the recovered ride carries on recording with no press. Anything but
-   * an answer of exactly `true` is `false`, so the ride is offered back.
+   * it, the ride iOS ended carries on recording with no press — that ride and
+   * no other, so this is the recording its hold named. `undefined` for every
+   * other answer: not that relaunch, a hold that named no recording, or
+   * anything but `relaunched` exactly `true` with a non-empty `sessionId`.
    */
-  relaunchedForRide(): Promise<boolean>;
+  relaunchedSession(): Promise<string | undefined>;
 }
 
 /** Restoration over the plugin. A rejection is passed through. */
 export function rideRestoration(plugin: RideRestorationPlugin): RideRestoration {
   return {
-    hold: async (ids) => plugin.hold({ ids: [...ids] }),
+    hold: async (ids, session) =>
+      plugin.hold(
+        session === undefined ? { ids: [...ids] } : { ids: [...ids], sessionId: session },
+      ),
     release: async () => plugin.release(),
-    relaunchedForRide: async () => {
+    relaunchedSession: async () => {
       const answer: unknown = await plugin.relaunched();
-      return (
-        typeof answer === 'object' &&
-        answer !== null &&
-        (answer as { relaunched?: unknown }).relaunched === true
-      );
+      if (typeof answer !== 'object' || answer === null) {
+        return undefined;
+      }
+      const { relaunched, sessionId } = answer as { relaunched?: unknown; sessionId?: unknown };
+      return relaunched === true && typeof sessionId === 'string' && sessionId !== ''
+        ? sessionId
+        : undefined;
     },
   };
 }

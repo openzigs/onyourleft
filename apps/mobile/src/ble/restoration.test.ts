@@ -53,12 +53,33 @@ describe('rideRestoration (#1763)', () => {
     await expect(rideRestoration(refusing).hold(['A'])).rejects.toThrow('not implemented');
   });
 
-  it('says a relaunch for the ride only on an answer of exactly true', async () => {
-    const plugin = scripted({ relaunched: true });
-    expect(await rideRestoration(plugin).relaunchedForRide()).toBe(true);
+  it('names the recording it holds for, and sends no recording for a hold that names none', async () => {
+    const plugin = scripted();
+    const restoration = rideRestoration(plugin);
+    await restoration.hold(['A'], 'ride-1');
+    await restoration.hold(['A']);
+    expect(plugin.calls).toEqual([
+      ['hold', { ids: ['A'], sessionId: 'ride-1' }],
+      ['hold', { ids: ['A'] }],
+    ]);
+  });
+
+  it('answers the relaunch’s recording only on relaunched exactly true with an id', async () => {
+    const plugin = scripted({ relaunched: true, sessionId: 'ride-1' });
+    expect(await rideRestoration(plugin).relaunchedSession()).toBe('ride-1');
     expect(plugin.calls).toEqual(['relaunched']);
-    for (const answer of [{ relaunched: false }, { relaunched: 'true' }, {}, null, undefined]) {
-      expect(await rideRestoration(scripted(answer)).relaunchedForRide()).toBe(false);
+    for (const answer of [
+      { relaunched: true },
+      { relaunched: true, sessionId: '' },
+      { relaunched: true, sessionId: 7 },
+      { relaunched: false, sessionId: 'ride-1' },
+      { relaunched: 'true', sessionId: 'ride-1' },
+      { relaunched: false },
+      {},
+      null,
+      undefined,
+    ]) {
+      expect(await rideRestoration(scripted(answer)).relaunchedSession()).toBeUndefined();
     }
   });
 });

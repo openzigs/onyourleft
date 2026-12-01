@@ -128,31 +128,46 @@ function scriptedIosPlugin(
 
 /**
  * `RideRestorationPlugin` as the bridge would answer, logging every call — #1763.
- * `held` is what `RideRestorationCentral.swift` keeps on disk: `heldAtLaunch`
- * names what a launch iOS made for the central starts with, as that launch keeps it.
+ * `held` and `named` are what `RideRestorationCentral.swift` keeps on disk: the
+ * sensors and the recording the last hold named. `heldAtLaunch` names what a
+ * launch iOS made for the central starts with, as that launch keeps it.
  * `relaunched` is the central's answer to whether iOS relaunched the app to
  * bring a ride back; it is not logged in `calls`, which are the hold's.
  */
 function scriptedRestorationPlugin(
   hold: () => Promise<void> = async () => Promise.resolve(),
   heldAtLaunch: readonly string[] = [],
-  relaunched: () => Promise<{ relaunched: boolean }> = async () =>
+  relaunched: () => Promise<{ relaunched: boolean; sessionId?: string }> = async () =>
     Promise.resolve({ relaunched: false }),
-): RideRestorationPlugin & { readonly calls: unknown[]; readonly held: () => readonly string[] } {
+): RideRestorationPlugin & {
+  readonly calls: unknown[];
+  readonly held: () => readonly string[];
+  readonly named: () => string | undefined;
+  readonly asked: () => number;
+} {
   const calls: unknown[] = [];
   let held = [...heldAtLaunch];
+  let named: string | undefined;
+  let asked = 0;
   return {
     calls,
     held: () => held,
-    relaunched,
+    named: () => named,
+    asked: () => asked,
+    relaunched: async () => {
+      asked += 1;
+      return relaunched();
+    },
     hold: async (options) => {
       calls.push(['hold', options.ids]);
       await hold();
       held = [...options.ids];
+      named = options.sessionId;
     },
     release: () => {
       calls.push('release');
       held = [];
+      named = undefined;
       return Promise.resolve();
     },
   };
@@ -707,7 +722,7 @@ describe('#1763 — the iOS ride holds its sensors for state restoration', () =>
     });
   });
 
-  describe('a ride iOS ended carries on recording on the relaunch it made, with no press (owner, 2026-12-01)', () => {
+  describe('only the ride iOS ended carries on recording on the relaunch it made, with no press (owner, 2026-12-01)', () => {
     const STRAP = 'STRAP-UUID';
 
     async function samplesOf(id: RecordingSessionId): Promise<number> {
@@ -715,195 +730,395 @@ describe('#1763 — the iOS ride holds its sensors for state restoration', () =>
       return recording?.sampleCount ?? 0;
     }
 
+    function refusingSave(): RideSavePort {
+      return {
+        store: { putFinishedRide: async () => Promise.reject(new Error('the disk is full')) },
+        newActivityId: () => activityId('never-saved'),
+        newLapId: () => lapId('never-saved-lap'),
+        timeZone: 'Europe/London',
+      };
+    }
+
     /**
-     * Two openings of the app over one store and one phone memory: the ride
-     * iOS ended, then the launch after it. The simulator's strap is the held
-     * sensor, which the opening reconnects (#2669).
+     * Openings of the app over one store and one phone memory. The
+     * simulator's strap is the held sensor, which an opening reconnects
+     * (#2669). Each opening of the iOS app is built as `main.tsx` builds it,
+     * over its own scripted `RideRestorationPlugin`.
      */
-    async function launchAfterARideIosEnded(relaunched: boolean) {
+    function aPhone() {
       const remembered = createRememberedSensors(undefined);
       remembered.remember({ id: deviceId(STRAP), name: 'Strap', role: 'heart-rate' });
       const open = (
         prefix: string,
-        keepAlive: ShellKeepAlive | undefined,
-        startAt?: UnixSeconds,
+        restorationPlugin: RideRestorationPlugin | undefined,
+        startAt: UnixSeconds,
+        rideSave?: RideSavePort,
       ) => {
         const { transport, bench } = createSimulator({
           devices: [hrsStrap({ id: STRAP, name: 'Strap' })],
           traits: { canReconnectWithoutUserGesture: true },
-          ...(startAt === undefined ? {} : { startAt }),
+          startAt,
         });
+        const iosPlugin = scriptedIosPlugin();
         let sessions = 0;
-        const controller = createShellRideController(keepAlive, {
-          transport,
-          store: checkpointStore(),
-          athleteId: ATHLETE_A,
-          newSessionId: () => {
-            sessions += 1;
-            return recordingSessionId(`${prefix}-${String(sessions)}`);
+        const controller = createShellRideController(
+          restorationPlugin === undefined
+            ? undefined
+            : shellKeepAlive(
+                ios,
+                shellWith(scriptedPlugin(), iosPlugin, restorationPlugin).mobile,
+                restorationOf(true, remembered),
+              ),
+          {
+            transport,
+            store: checkpointStore(),
+            athleteId: ATHLETE_A,
+            newSessionId: () => {
+              sessions += 1;
+              return recordingSessionId(`${prefix}-${String(sessions)}`);
+            },
+            now: () => bench.now,
+            remembered,
+            ...(rideSave === undefined ? {} : { rideSave }),
           },
-          now: () => bench.now,
-          remembered,
-        });
+        );
         const ride = async (forSeconds: number): Promise<void> => {
           for (let second = 0; second < forSeconds; second += 1) {
             bench.advance(seconds(1));
             await controller.tick(bench.now);
           }
         };
-        return { controller, ride, now: () => bench.now };
+        return { controller, ride, iosPlugin };
       };
 
-      // The ride iOS ended: recording with the strap, then gone mid-ride.
-      const before = open('ended-by-ios', undefined);
-      await before.controller.restored;
-      await before.controller.start();
-      await before.ride(10);
-      // iOS relaunches the app some minutes later.
-      const relaunchAt = unixSeconds(before.now() + 300);
-      before.controller.dispose();
-      const id = recordingSessionId('ended-by-ios-1');
-      const samplesBefore = await samplesOf(id);
+      /**
+       * A ride left mid-way. With `holding`, ridden in the iOS app, and what
+       * its central had on disk as iOS ended it is returned: read before
+       * `dispose`, which is the ride ending and lets go, as iOS never does.
+       */
+      const rideLeftMidWay = async (
+        prefix: string,
+        startAt: UnixSeconds,
+        how: { readonly holding?: boolean; readonly stopWithFailingSave?: boolean } = {},
+      ) => {
+        const plugin = how.holding === true ? scriptedRestorationPlugin() : undefined;
+        const opened = open(
+          prefix,
+          plugin,
+          startAt,
+          how.stopWithFailingSave === true ? refusingSave() : undefined,
+        );
+        await opened.controller.restored;
+        await opened.controller.holdChecked;
+        await opened.controller.start();
+        await opened.ride(5);
+        await settle();
+        const onDisk = { held: plugin?.held() ?? [], named: plugin?.named() };
+        if (how.stopWithFailingSave === true) {
+          opened.controller.armStop();
+          await opened.controller.confirmStop();
+        }
+        opened.controller.dispose();
+        return { id: recordingSessionId(`${prefix}-1`), ...onDisk };
+      };
 
-      // The launch after it, the hold still on disk as a relaunch keeps it.
-      const restorationPlugin = scriptedRestorationPlugin(undefined, [STRAP], async () =>
-        Promise.resolve({ relaunched }),
-      );
-      const iosPlugin = scriptedIosPlugin();
-      const after = open(
-        'after-relaunch',
-        shellKeepAlive(
-          ios,
-          shellWith(scriptedPlugin(), iosPlugin, restorationPlugin).mobile,
-          restorationOf(true, remembered),
-        ),
-        relaunchAt,
-      );
-      await after.controller.restored;
-      await after.controller.holdChecked;
-      await settle();
-      return { id, samplesBefore, restorationPlugin, iosPlugin, ...after };
+      /** A joined group-ride room with no ride, ended by iOS: what it held. */
+      const roomLeftJoined = async (startAt: UnixSeconds) => {
+        const plugin = scriptedRestorationPlugin();
+        const opened = open('room', plugin, startAt);
+        await opened.controller.restored;
+        await opened.controller.holdChecked;
+        opened.controller.keepAliveForRoom();
+        await settle();
+        const onDisk = { held: plugin.held(), named: plugin.named() };
+        opened.controller.dispose();
+        return onDisk;
+      };
+
+      /**
+       * The launch after: the hold on disk as a relaunch iOS made keeps it,
+       * and the central's answer to `relaunched`, as
+       * `RideRestoration.relaunch` gives it from what is on disk.
+       */
+      const launch = async (
+        onDisk: { readonly held: readonly string[]; readonly named: string | undefined },
+        relaunched: boolean,
+        startAt: UnixSeconds,
+      ) => {
+        const answer =
+          relaunched && onDisk.held.length > 0
+            ? {
+                relaunched: true,
+                ...(onDisk.named === undefined ? {} : { sessionId: onDisk.named }),
+              }
+            : { relaunched: false };
+        const restorationPlugin = scriptedRestorationPlugin(
+          undefined,
+          relaunched ? onDisk.held : [],
+          async () => Promise.resolve(answer),
+        );
+        const after = open('after-relaunch', restorationPlugin, startAt);
+        await after.controller.restored;
+        await after.controller.holdChecked;
+        await settle();
+        const offered = (): [string, boolean][] =>
+          after.controller
+            .getSnapshot()
+            .recoverable.map((ride) => [String(ride.id), ride.canContinue]);
+        return { ...after, restorationPlugin, offered };
+      };
+
+      return { rideLeftMidWay, roomLeftJoined, launch };
     }
 
-    it('records again from the relaunch, read back from the store, with nothing pressed', async () => {
-      const { id, samplesBefore, restorationPlugin, iosPlugin, controller, ride } =
-        await launchAfterARideIosEnded(true);
+    it('records again from the relaunch, the ride its hold named, read back from the store, with nothing pressed', async () => {
+      const phone = aPhone();
+      const ended = await phone.rideLeftMidWay('ended-by-ios', unixSeconds(1_000_000), {
+        holding: true,
+      });
+      // The hold the central kept on disk named the recording.
+      expect(ended.held).toEqual([STRAP]);
+      expect(ended.named).toBe(String(ended.id));
+      const samplesBefore = await samplesOf(ended.id);
       expect(samplesBefore).toBeGreaterThan(0);
-      // Carried on: recording, no longer offered, kept alive, the strap held.
+
+      const { controller, ride, iosPlugin, restorationPlugin } = await phone.launch(
+        ended,
+        true,
+        unixSeconds(1_000_300),
+      );
+      // Carried on: recording, no longer offered, kept alive, the strap held
+      // for the same recording.
       expect(controller.getSnapshot().phase).toBe('recording');
+      expect(controller.getSnapshot().recordingSession).toBe(ended.id);
       expect(controller.getSnapshot().recoverable).toEqual([]);
       expect(iosPlugin.calls).toEqual(['start']);
       expect(restorationPlugin.calls).toEqual([['hold', [STRAP]]]);
       expect(restorationPlugin.held()).toEqual([STRAP]);
+      expect(restorationPlugin.named()).toBe(String(ended.id));
       // And the strap's samples reach the recording store again, in the same
       // recording, read back on a connection the controller never wrote on.
       await ride(10);
-      expect(await samplesOf(id)).toBeGreaterThan(samplesBefore);
+      expect(await samplesOf(ended.id)).toBeGreaterThan(samplesBefore);
       controller.dispose();
     });
 
     it('offers the ride back, and records nothing, on a launch that is not that relaunch', async () => {
-      const { id, samplesBefore, restorationPlugin, iosPlugin, controller, ride } =
-        await launchAfterARideIosEnded(false);
+      const phone = aPhone();
+      const ended = await phone.rideLeftMidWay('ended-by-ios', unixSeconds(1_000_000), {
+        holding: true,
+      });
+      const samplesBefore = await samplesOf(ended.id);
+      const { controller, ride, iosPlugin, restorationPlugin, offered } = await phone.launch(
+        ended,
+        false,
+        unixSeconds(1_000_300),
+      );
       expect(controller.getSnapshot().phase).toBe('idle');
-      expect(controller.getSnapshot().recoverable.map((offered) => offered.id)).toEqual([id]);
+      expect(offered()).toEqual([[String(ended.id), true]]);
       expect(iosPlugin.calls).toEqual([]);
       expect(restorationPlugin.calls).toEqual([]);
       await ride(10);
-      expect(await samplesOf(id)).toBe(samplesBefore);
+      expect(await samplesOf(ended.id)).toBe(samplesBefore);
+      controller.dispose();
+    });
+
+    it('resumes nothing when an older interrupted ride is the newest row and the relaunch is for another recording, or none (#1763 review)', async () => {
+      const phone = aPhone();
+      // The rider's own older ride, left on offer: interrupted, continuable,
+      // and the newest row on disk.
+      const older = await phone.rideLeftMidWay('older-interrupted', unixSeconds(1_000_000));
+      const samplesBefore = await samplesOf(older.id);
+      // A relaunch for a hold that named a recording no longer on offer (a
+      // ride since saved), and one for a hold that named none.
+      for (const named of ['saved-since-1', undefined]) {
+        const { controller, iosPlugin, restorationPlugin, offered } = await phone.launch(
+          { held: [STRAP], named },
+          true,
+          unixSeconds(1_000_300),
+        );
+        expect(offered()).toEqual([[String(older.id), true]]);
+        expect(controller.getSnapshot().phase).toBe('idle');
+        expect(iosPlugin.calls).toEqual([]);
+        // Kept for the ride still on offer, which the rider may continue.
+        expect(restorationPlugin.calls).toEqual([]);
+        controller.dispose();
+      }
+      expect(await samplesOf(older.id)).toBe(samplesBefore);
+    });
+
+    it('resumes nothing on a relaunch for a joined room’s hold, which names no recording', async () => {
+      const phone = aPhone();
+      const older = await phone.rideLeftMidWay('older-interrupted', unixSeconds(1_000_000));
+      const room = await phone.roomLeftJoined(unixSeconds(1_000_100));
+      // The room held the strap, under no recording.
+      expect(room).toEqual({ held: [STRAP], named: undefined });
+      const { controller, iosPlugin, offered } = await phone.launch(
+        room,
+        true,
+        unixSeconds(1_000_300),
+      );
+      expect(offered()).toEqual([[String(older.id), true]]);
+      expect(controller.getSnapshot().phase).toBe('idle');
+      expect(iosPlugin.calls).toEqual([]);
+      controller.dispose();
+    });
+
+    it('lets go of a room’s hold on its relaunch when nothing on offer could be continued', async () => {
+      const phone = aPhone();
+      const room = await phone.roomLeftJoined(unixSeconds(1_000_100));
+      const { controller, restorationPlugin } = await phone.launch(
+        room,
+        true,
+        unixSeconds(1_000_300),
+      );
+      expect(controller.getSnapshot().phase).toBe('idle');
+      expect(restorationPlugin.calls).toEqual(['release']);
+      expect(restorationPlugin.held()).toEqual([]);
+      // The central's one answer was asked for, though nothing was on offer,
+      // so a later load of the web view cannot be the one it answers.
+      expect(restorationPlugin.asked()).toBe(1);
+      controller.dispose();
+    });
+
+    it('asks the central once as the app opens, with no ride on offer and nothing held', async () => {
+      const restorationPlugin = scriptedRestorationPlugin();
+      const controller = controllerOver(
+        shellKeepAlive(
+          ios,
+          shellWith(scriptedPlugin(), scriptedIosPlugin(), restorationPlugin).mobile,
+          RESTORING,
+        ),
+      );
+      await controller.holdChecked;
+      await settle();
+      expect(controller.getSnapshot().recoverable).toEqual([]);
+      expect(restorationPlugin.asked()).toBe(1);
+      controller.dispose();
+    });
+
+    it('names the ride in the hold when the rider continues one in a room that already holds the sensors', async () => {
+      const phone = aPhone();
+      const older = await phone.rideLeftMidWay('older-interrupted', unixSeconds(1_000_000));
+      const { controller, restorationPlugin } = await phone.launch(
+        { held: [], named: undefined },
+        false,
+        unixSeconds(1_000_300),
+      );
+      controller.keepAliveForRoom();
+      await settle();
+      expect(restorationPlugin.calls).toEqual([['hold', [STRAP]]]);
+      expect(restorationPlugin.named()).toBeUndefined();
+      expect(await controller.continueRecovered(older.id)).toBe(true);
+      await settle();
+      expect(restorationPlugin.calls).toEqual([
+        ['hold', [STRAP]],
+        ['hold', [STRAP]],
+      ]);
+      expect(restorationPlugin.named()).toBe(String(older.id));
+      controller.dispose();
+    });
+
+    it('names the ride in the hold when one starts in a room that already holds the sensors', async () => {
+      const restorationPlugin = scriptedRestorationPlugin();
+      const remembered = createRememberedSensors(undefined);
+      remembered.remember({ id: deviceId(STRAP), name: 'Strap', role: 'heart-rate' });
+      const controller = controllerOver(
+        shellKeepAlive(
+          ios,
+          shellWith(scriptedPlugin(), scriptedIosPlugin(), restorationPlugin).mobile,
+          restorationOf(true, remembered),
+        ),
+        'in-a-room',
+      );
+      await controller.holdChecked;
+      controller.keepAliveForRoom();
+      await settle();
+      expect(restorationPlugin.named()).toBeUndefined();
+      await controller.start();
+      await settle();
+      expect(restorationPlugin.calls).toEqual(['release', ['hold', [STRAP]], ['hold', [STRAP]]]);
+      expect(restorationPlugin.named()).toBe('in-a-room-1');
+      controller.dispose();
+    });
+
+    it('names the ride in its one hold when it starts with nothing held before', async () => {
+      const restorationPlugin = scriptedRestorationPlugin();
+      const remembered = createRememberedSensors(undefined);
+      remembered.remember({ id: deviceId(STRAP), name: 'Strap', role: 'heart-rate' });
+      const controller = controllerOver(
+        shellKeepAlive(
+          ios,
+          shellWith(scriptedPlugin(), scriptedIosPlugin(), restorationPlugin).mobile,
+          restorationOf(true, remembered),
+        ),
+        'alone',
+      );
+      await controller.holdChecked;
+      await controller.start();
+      await settle();
+      expect(restorationPlugin.calls).toEqual(['release', ['hold', [STRAP]]]);
+      expect(restorationPlugin.named()).toBe('alone-1');
+      controller.dispose();
+    });
+
+    it('offers, and does not resume, the ride the relaunch named when its row cannot be continued', async () => {
+      const phone = aPhone();
+      const older = await phone.rideLeftMidWay('older-interrupted', unixSeconds(1_000_000));
+      // The ride iOS ended, named by its hold, whose row was stopped with a
+      // save that failed: not continuable.
+      const named = await phone.rideLeftMidWay('newer-stopped', unixSeconds(1_001_000), {
+        holding: true,
+        stopWithFailingSave: true,
+      });
+      expect(named.named).toBe(String(named.id));
+      const { controller, iosPlugin, restorationPlugin, offered } = await phone.launch(
+        named,
+        true,
+        unixSeconds(1_002_000),
+      );
+      expect(offered()).toEqual([
+        [String(named.id), false],
+        [String(older.id), true],
+      ]);
+      expect(controller.getSnapshot().phase).toBe('idle');
+      expect(iosPlugin.calls).toEqual([]);
+      // Kept for the older ride still on offer, not let go and not carried on.
+      expect(restorationPlugin.calls).toEqual([]);
       controller.dispose();
     });
   });
 
-  describe('a relaunch whose own ride cannot be carried on (#1763 review)', () => {
-    const STRAP = 'STRAP-UUID';
-
-    it('leaves an older interrupted ride on offer, and records nothing, when the newest ride on offer is one that cannot continue', async () => {
+  describe('*Erase everything*', () => {
+    it('lets go of the hold and the recording it names, even mid-ride', async () => {
+      const restorationPlugin = scriptedRestorationPlugin();
       const remembered = createRememberedSensors(undefined);
-      remembered.remember({ id: deviceId(STRAP), name: 'Strap', role: 'heart-rate' });
-      const ride = async (
-        prefix: string,
-        startAt: UnixSeconds,
-        stopWithFailingSave: boolean,
-      ): Promise<void> => {
-        const { transport, bench } = createSimulator({
-          devices: [hrsStrap({ id: STRAP, name: 'Strap' })],
-          traits: { canReconnectWithoutUserGesture: true },
-          startAt,
-        });
-        const controller = createShellRideController(undefined, {
-          transport,
-          store: checkpointStore(),
-          athleteId: ATHLETE_A,
-          newSessionId: () => recordingSessionId(prefix),
-          now: () => bench.now,
-          remembered,
-          ...(stopWithFailingSave
-            ? {
-                rideSave: {
-                  store: {
-                    putFinishedRide: async () => Promise.reject(new Error('the disk is full')),
-                  },
-                  newActivityId: () => activityId('never-saved'),
-                  newLapId: () => lapId('never-saved-lap'),
-                  timeZone: 'Europe/London',
-                },
-              }
-            : {}),
-        });
-        await controller.restored;
-        await controller.start();
-        for (let second = 0; second < 5; second += 1) {
-          bench.advance(seconds(1));
-          await controller.tick(bench.now);
-        }
-        if (stopWithFailingSave) {
-          controller.armStop();
-          await controller.confirmStop();
-        }
-        controller.dispose();
-      };
-      // An older ride the rider left on offer, then the newer one whose row
-      // was stopped with a save that failed: not continuable.
-      await ride('older-interrupted', unixSeconds(1_000_000), false);
-      await ride('newer-stopped', unixSeconds(1_001_000), true);
-
-      const restorationPlugin = scriptedRestorationPlugin(undefined, [STRAP], async () =>
-        Promise.resolve({ relaunched: true }),
-      );
-      const iosPlugin = scriptedIosPlugin();
-      const { transport, bench } = createSimulator({
-        devices: [hrsStrap({ id: STRAP, name: 'Strap' })],
-        traits: { canReconnectWithoutUserGesture: true },
-        startAt: unixSeconds(1_002_000),
-      });
-      const controller = createShellRideController(
+      remembered.remember({ id: deviceId('STRAP-UUID'), name: 'Strap', role: 'heart-rate' });
+      const controller = controllerOver(
         shellKeepAlive(
           ios,
-          shellWith(scriptedPlugin(), iosPlugin, restorationPlugin).mobile,
+          shellWith(scriptedPlugin(), scriptedIosPlugin(), restorationPlugin).mobile,
           restorationOf(true, remembered),
         ),
-        {
-          transport,
-          store: checkpointStore(),
-          athleteId: ATHLETE_A,
-          newSessionId: () => recordingSessionId('after-relaunch'),
-          now: () => bench.now,
-          remembered,
-        },
+        'erased',
       );
-      await controller.restored;
       await controller.holdChecked;
+      await controller.start();
       await settle();
-      const offered = controller.getSnapshot().recoverable;
-      expect(offered.map((one) => [String(one.id), one.canContinue])).toEqual([
-        ['newer-stopped', false],
-        ['older-interrupted', true],
-      ]);
-      expect(controller.getSnapshot().phase).toBe('idle');
-      expect(iosPlugin.calls).toEqual([]);
-      // Kept for the ride still on offer, not let go and not carried on.
-      expect(restorationPlugin.calls).toEqual([]);
+      expect(restorationPlugin.named()).toBe('erased-1');
+      controller.forgetHold();
+      await settle();
+      expect(restorationPlugin.calls).toEqual(['release', ['hold', ['STRAP-UUID']], 'release']);
+      expect(restorationPlugin.held()).toEqual([]);
+      expect(restorationPlugin.named()).toBeUndefined();
+      controller.dispose();
+    });
+
+    it('asks nothing where nothing is held', () => {
+      const shell = shellWith(scriptedPlugin());
+      const controller = controllerOver(shellKeepAlive(android, shell.mobile, RESTORING));
+      controller.forgetHold();
+      expect(shell.constructedRestoration()).toBe(0);
       controller.dispose();
     });
   });

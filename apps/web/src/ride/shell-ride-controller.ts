@@ -40,6 +40,7 @@
 
 import type * as Mobile from '@onyourleft/mobile';
 import type { TransportTraits } from '@onyourleft/sensors';
+import type { RecordingSessionId } from '@onyourleft/store';
 
 import { shellKind, type CapacitorGlobal } from '../support/capacitor';
 import {
@@ -88,7 +89,8 @@ export type ShellKeepAlive = Pick<RideControllerOptions, 'keepAlive' | 'notifica
    * ⚠️ The relaunch case. iOS relaunches the app for a held sensor after
    * ending it mid-ride (`RideRestorationCentral.swift` keeps the hold on that
    * launch), and the ride comes back as a recovered one, which the opening
-   * carries on (`relaunchedForRide`). Should that not happen and the rider
+   * carries on when it is the one the hold named (`relaunchedSession`).
+   * Should that not happen and the rider
    * save or discard it instead, this lets the strap and the trainer go;
    * without it every later relaunch for them would keep the hold again.
    */
@@ -101,11 +103,31 @@ export type ShellKeepAlive = Pick<RideControllerOptions, 'keepAlive' | 'notifica
    */
   readonly holdAgain?: () => void;
   /**
-   * #1763, the owner's ruling of 2026-12-01: whether iOS relaunched the app to
-   * bring back a ride it ended. On that launch, and only on it, the recovered
-   * ride carries on recording with no press. A refusal is `false`.
+   * #1763: let go of the sensors held for restoration, and of the recording
+   * the hold names, whatever is kept alive. *Erase everything* calls it: the
+   * recording it names is gone, and a relaunch must not find its id.
    */
-  readonly relaunchedForRide?: () => Promise<boolean>;
+  readonly forgetHold?: () => void;
+  /**
+   * #1763: where the hold reads the recording it names, which
+   * `createShellRideController` gives as its controller's
+   * `recordingSession`. Read as each hold is sent; none until it is given.
+   */
+  readonly nameRecording?: (recording: () => RecordingSessionId | undefined) => void;
+  /**
+   * #1763: hold again, while kept alive, if the recording the hold names has
+   * changed since it was sent: a ride started, or continued, in a joined
+   * room whose hold named none.
+   */
+  readonly holdIfRenamed?: () => void;
+  /**
+   * #1763, the owner's ruling of 2026-12-01: the recording whose hold iOS
+   * relaunched the app to bring back. On that launch, and only on it, that
+   * recovered ride, and no other, carries on recording with no press.
+   * `undefined` on any other launch, for a hold that named no recording, and
+   * on a refusal.
+   */
+  readonly relaunchedSession?: () => Promise<string | undefined>;
 };
 
 /**
@@ -129,11 +151,40 @@ export function createShellRideController(
     readonly remembered: RememberedSensors;
   },
 ): ShellRideController {
-  const { releaseHold, holdAgain, relaunchedForRide, ...ports } = keepAlive ?? {};
+  const {
+    releaseHold,
+    holdAgain,
+    forgetHold,
+    nameRecording,
+    holdIfRenamed,
+    relaunchedSession,
+    ...ports
+  } = keepAlive ?? {};
+  // #1763's review: asked once, first, whatever the opening goes on to find.
+  // The central answers its relaunch once per process, so a question left
+  // unasked here would be answered to a later load of the web view instead.
+  const relaunch: Promise<string | undefined> =
+    relaunchedSession === undefined ? Promise.resolve(undefined) : relaunchedSession();
   const controller = createRideController({ ...options, ...ports });
   const restored = controller.restoreRemembered();
+  const forget = forgetHold ?? ((): void => undefined);
   if (releaseHold === undefined) {
-    return Object.assign(controller, { restored, holdChecked: Promise.resolve() });
+    return Object.assign(controller, {
+      restored,
+      holdChecked: Promise.resolve(),
+      forgetHold: forget,
+    });
+  }
+  // The hold names the recording being written, read as each hold is sent.
+  nameRecording?.(() => controller.getSnapshot().recordingSession);
+  // A ride started or continued while a joined room already held the
+  // sensors, under no recording: hold again, naming it.
+  if (holdIfRenamed !== undefined) {
+    const start = controller.start.bind(controller);
+    controller.start = async () => {
+      await start();
+      holdIfRenamed();
+    };
   }
   const continuable = () => controller.getSnapshot().recoverable.filter((ride) => ride.canContinue);
   // #1763: one rule for every way the hold can outlive its ride. It is let go
@@ -151,6 +202,12 @@ export function createShellRideController(
   // answers. One refused mid-ride is kept by the hold's own guard.
   const saveRecovered = controller.saveRecovered.bind(controller);
   const discardRecovered = controller.discardRecovered.bind(controller);
+  const continueRecovered = controller.continueRecovered.bind(controller);
+  controller.continueRecovered = async (id) => {
+    const continued = await continueRecovered(id);
+    holdIfRenamed?.();
+    return continued;
+  };
   controller.saveRecovered = async (id) => {
     const saved = await saveRecovered(id);
     releaseUnlessContinuable();
@@ -173,38 +230,36 @@ export function createShellRideController(
   // As the app opens. With no ride the rider could continue, nothing will
   // ever be kept alive, so nothing will ever let the hold go: it goes now. A
   // store that will not read offers nothing, so it releases too.
+  // `relaunchedSession` never rejects (`holdingSensors`).
   //
-  // ⚠️ With one, and only when iOS relaunched the app to bring back the ride
-  // it ended, the newest is carried on recording with no press (the owner's
-  // ruling of 2026-12-01 on #1763): continued, which brings it back paused
-  // with the gap kept as a pause, then resumed, so samples reach the
-  // recording store again from the relaunch. It asks the trainer for
-  // nothing: a recovered ride carries no workout and no target, and ERG stays
-  // the rider's act in the foreground (D-15, #1764). Any other launch, the
-  // rider's own after a crash or a force-quit, offers the ride back as before.
-  const holdChecked = controller.refreshRecoverable().then(async () => {
-    const [newest] = continuable();
-    if (newest === undefined) {
-      releaseHold();
-      return;
-    }
-    // ⚠️ Only the newest ride on offer, and only if it is itself continuable:
-    // the ride iOS ended was written last. When the newest row is one that
-    // cannot be carried on (stopped while finishing, damaged chunks), the
-    // continuable one behind it is an older ride the rider left on offer, not
-    // the one that was holding, and it stays offered. The hold does not name
-    // its ride, so a relaunch for a room's hold, with an older interrupted
-    // ride as the newest row, is still read as that ride's (#1763's review).
-    // The question is asked first either way: the central answers `true` once.
-    const relaunched = relaunchedForRide !== undefined && (await relaunchedForRide());
-    const [latest] = controller.getSnapshot().recoverable;
-    if (relaunched && latest?.id === newest.id) {
-      if (await controller.continueRecovered(newest.id)) {
+  // ⚠️ When iOS relaunched the app to bring back the ride it ended, that ride
+  // and no other is carried on recording with no press (the owner's ruling
+  // of 2026-12-01 on #1763): the recovered ride whose id the hold named, and
+  // only if it can be continued. Continued, which brings it back paused with
+  // the gap kept as a pause, then resumed, so samples reach the recording
+  // store again from the relaunch. It asks the trainer for nothing: a
+  // recovered ride carries no workout and no target, and ERG stays the
+  // rider's act in the foreground (D-15, #1764).
+  //
+  // Anything else is offered back as before: any launch but that relaunch, a
+  // relaunch for a joined room's hold (which names no recording), an older
+  // interrupted ride on offer beside or instead of the named one, and a named
+  // ride that cannot be continued. The hold is then kept while a ride on offer
+  // could be continued, and let go of otherwise.
+  const holdChecked = Promise.all([controller.refreshRecoverable(), relaunch]).then(
+    async ([, session]) => {
+      const ended =
+        session === undefined
+          ? undefined
+          : continuable().find((ride) => String(ride.id) === session);
+      if (ended !== undefined && (await controller.continueRecovered(ended.id))) {
         await controller.resume();
+        return;
       }
-    }
-  });
-  return Object.assign(controller, { restored, holdChecked });
+      releaseUnlessContinuable();
+    },
+  );
+  return Object.assign(controller, { restored, holdChecked, forgetHold: forget });
 }
 
 /**
@@ -271,9 +326,28 @@ function holdingSensors(
   keepAlive: RideKeepAlivePort,
   restore: Mobile.RideRestoration,
   remembered: RememberedSensors,
-): Required<Pick<ShellKeepAlive, 'keepAlive' | 'releaseHold' | 'holdAgain' | 'relaunchedForRide'>> {
+): Required<
+  Pick<
+    ShellKeepAlive,
+    | 'keepAlive'
+    | 'releaseHold'
+    | 'holdAgain'
+    | 'forgetHold'
+    | 'nameRecording'
+    | 'holdIfRenamed'
+    | 'relaunchedSession'
+  >
+> {
   const sensors = transportSeed(remembered);
+  /** The recording the controller is writing, which each hold names. */
+  let recording = (): RecordingSessionId | undefined => undefined;
+  /**
+   * The recording the last hold sent named; nothing since the last release.
+   * Wrapped, because a hold that named no recording (a room's) is one sent.
+   */
+  let sent: { readonly named: RecordingSessionId | undefined } | undefined;
   const release = (): void => {
+    sent = undefined;
     void Promise.resolve()
       .then(async () => restore.release())
       .catch(() => undefined);
@@ -284,8 +358,9 @@ function holdingSensors(
   // the writes of one that is `finishing`, and for a joined group-ride room
   // (#782), so a room joined with no ride holds the sensors too. That is the
   // span `letRideSleep` ends, and so the span `releaseHold` must not cut
-  // short. A relaunch for a room's hold finds no ride to continue and the
-  // opening lets it go.
+  // short. A room's hold names no recording, so a relaunch for it carries no
+  // ride on, and the opening lets it go unless a ride on offer could be
+  // continued by the rider.
   let keptAlive = false;
   /** Hold the remembered sensors as they are now; nothing, when there are none. */
   const holdTheSensors = (held: boolean): void => {
@@ -295,11 +370,16 @@ function holdingSensors(
       .then(async () => {
         const ids = sensors().map((sensor) => sensor.id);
         if (ids.length > 0) {
-          await restore.hold(ids);
+          // Read now, not as the keep-alive was asked: by this turn the
+          // controller has its recorder (`controller.ts` §`start`).
+          const named = recording();
+          sent = { named };
+          await restore.hold(ids, named);
         } else if (held) {
           // The rider forgot the last one: hold nothing. Never `hold([])`
           // before a hold, which would start a central, and a central
           // raises the Bluetooth prompt unasked.
+          sent = undefined;
           await restore.release();
         }
       })
@@ -327,7 +407,19 @@ function holdingSensors(
     holdAgain: () => {
       if (keptAlive) holdTheSensors(true);
     },
-    relaunchedForRide: async () => restore.relaunchedForRide().catch(() => false),
+    // Whatever is kept alive: the recording the hold named may be erased.
+    forgetHold: release,
+    nameRecording: (read) => {
+      recording = read;
+    },
+    // Only once a hold was sent: one still on its way reads the recording
+    // as it goes, and is never sent twice.
+    holdIfRenamed: () => {
+      if (keptAlive && sent !== undefined && sent.named !== recording()) {
+        holdTheSensors(true);
+      }
+    },
+    relaunchedSession: async () => restore.relaunchedSession().catch(() => undefined),
   };
 }
 
@@ -345,4 +437,10 @@ export type ShellRideController = RideController & {
    * rejects; resolved at once where nothing is held.
    */
   readonly holdChecked: Promise<void>;
+  /**
+   * #1763: let go of any restoration hold and the recording it names, for
+   * *Erase everything* (`transfer/erase-device.ts`). Does nothing where
+   * nothing is held.
+   */
+  readonly forgetHold: () => void;
 };

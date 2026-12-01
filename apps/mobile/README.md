@@ -113,9 +113,12 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   created with a constant restore identifier and re-created first thing in `AppDelegate`. While a
   ride is kept alive it holds a connection request to each remembered sensor, so iOS relaunches the
   app after terminating it to reclaim memory, and the web side reconnects as it does when the app
-  opens. On that relaunch, and only on it, the recovered ride carries on recording with no press
-  (owner, 2026-12-01; `apps/web/src/ride/shell-ride-controller.ts`); a launch the rider makes after
-  a crash or a force-quit offers it back. A failed connect is asked again after a doubling back-off,
+  opens. The hold keeps the id of the recording it was made for beside its sensors (none for a
+  joined room with no ride), and on that relaunch, and only on it, the recovered ride with that id
+  carries on recording with no press, if it can be continued (owner, 2026-12-01;
+  `apps/web/src/ride/shell-ride-controller.ts`). Every other ride on offer, and every ride after a
+  launch the rider makes after a crash or a force-quit, is offered back. *Erase everything* lets
+  the hold go. A failed connect is asked again after a doubling back-off,
   and a sensor the rider forgets mid-ride is let go. It never survives a force-quit, and the
   Devices screen says so. The decisions (what to
   re-adopt from `willRestoreState`, what to connect, what to cancel, the held list on disk) are the

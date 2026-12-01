@@ -67,7 +67,7 @@ function restorationPath(): Record<string, boolean> {
         central,
       ),
     'a ride with no sensors never starts the central':
-      /persist\(\)\s*[^]*?if !held\.isEmpty \{\s*start\(\)/.test(
+      /persist\(\)\s*[^]*?if !held\.sensors\.isEmpty \{\s*start\(\)/.test(
         central.slice(central.indexOf('func hold(')),
       ),
     'the central is re-created first thing at launch':
@@ -75,9 +75,13 @@ function restorationPath(): Record<string, boolean> {
         didFinish.split('\n').slice(1, 6).join('\n'),
       ),
     'a relaunch for the central is told to the web side once':
-      /relaunchedForRide = RideRestoration\.relaunchedForRide\(held: held, launchCentrals: centrals\)/.test(
+      /relaunched = RideRestoration\.relaunch\(held: held, launchCentrals: centrals\)/.test(
         central,
-      ) && /defer \{ relaunchedForRide = false \}/.test(central),
+      ) && /defer \{ relaunched = Relaunch\(relaunched: false, session: nil\) \}/.test(central),
+    'the hold names its recording, which is kept on disk with it':
+      central.includes('RideRestoration.session(from: call.getString("sessionId"))') &&
+      /held = HeldRide\(sensors: identifiers, session: session\)\s*persist\(\)/.test(central) &&
+      central.includes('RideRestoration.encodeHeld(held)'),
     'a failed connect is asked again after a back-off, never at once':
       /didFailToConnect[^]*?asyncAfter\(deadline: \.now\(\) \+ RideRestoration\.retryDelay\(afterFailures:/.test(
         central,
@@ -121,8 +125,10 @@ describe('the iOS restoration trait is the restoration code path (#1763)', () =>
       );
       expect(central).toMatch(new RegExp(`@objc func ${method}\\(_ call: CAPPluginCall\\)`));
     }
-    expect(adapter).toMatch(/plugin\.hold\(\{ ids: /);
+    expect(adapter).toMatch(/\{ ids: \[\.\.\.ids\], sessionId: session \}/);
     expect(central).toContain('call.getArray("ids")');
+    expect(central).toContain('call.getString("sessionId")');
+    expect(central).toContain('answer["sessionId"] = session');
   });
 
   it('formats no sensor identifier into text, and logs nothing', () => {

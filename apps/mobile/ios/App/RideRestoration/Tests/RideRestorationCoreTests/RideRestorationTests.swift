@@ -78,24 +78,81 @@ final class RideRestorationTests: XCTestCase {
     }
 
     func testAHoldSurvivesALaunchOnlyWhenIOSRelaunchedTheAppForTheCentral() {
-        let held = [UUID(), UUID()]
+        let held = HeldRide(sensors: [UUID(), UUID()], session: "ride-1")
         XCTAssertEqual(
             RideRestoration.heldAtLaunch(
                 held: held, launchCentrals: [RideRestoration.restoreIdentifier]), held)
-        XCTAssertEqual(RideRestoration.heldAtLaunch(held: held, launchCentrals: []), [])
+        XCTAssertEqual(RideRestoration.heldAtLaunch(held: held, launchCentrals: []), .nothing)
         XCTAssertEqual(
-            RideRestoration.heldAtLaunch(held: held, launchCentrals: ["another.central"]), [])
+            RideRestoration.heldAtLaunch(held: held, launchCentrals: ["another.central"]), .nothing)
     }
 
     func testOnlyARelaunchForTheCentralWithARideHoldingSensorsIsOneForTheRide() {
-        let held = [UUID()]
+        let held = HeldRide(sensors: [UUID()], session: "ride-1")
         let ours = [RideRestoration.restoreIdentifier]
-        XCTAssertTrue(RideRestoration.relaunchedForRide(held: held, launchCentrals: ours))
-        // The rider opening the app, after a crash or a force-quit.
-        XCTAssertFalse(RideRestoration.relaunchedForRide(held: held, launchCentrals: []))
-        XCTAssertFalse(RideRestoration.relaunchedForRide(held: held, launchCentrals: ["another.central"]))
+        XCTAssertEqual(
+            RideRestoration.relaunch(held: held, launchCentrals: ours),
+            Relaunch(relaunched: true, session: "ride-1"))
+        let notOne = Relaunch(relaunched: false, session: nil)
+        // The rider opening the app, after a crash or a force-quit: neither
+        // a relaunch nor a recording, even with one on disk.
+        XCTAssertEqual(RideRestoration.relaunch(held: held, launchCentrals: []), notOne)
+        XCTAssertEqual(RideRestoration.relaunch(held: held, launchCentrals: ["another.central"]), notOne)
         // A relaunch with no ride holding anything has no ride to carry on.
-        XCTAssertFalse(RideRestoration.relaunchedForRide(held: [], launchCentrals: ours))
+        XCTAssertEqual(
+            RideRestoration.relaunch(held: HeldRide(sensors: [], session: "ride-1"), launchCentrals: ours),
+            notOne)
+    }
+
+    func testARelaunchForARoomsHoldNamesNoRecording() {
+        // A joined room with no ride holds the sensors and names no recording,
+        // so the web side carries no ride on.
+        let room = HeldRide(sensors: [UUID()], session: nil)
+        XCTAssertEqual(
+            RideRestoration.relaunch(held: room, launchCentrals: [RideRestoration.restoreIdentifier]),
+            Relaunch(relaunched: true, session: nil))
+    }
+
+    func testTheHoldAndItsRecordingRoundTripThroughTheFile() {
+        let held = HeldRide(sensors: [UUID(), UUID()], session: "3f2a9c1e-7b4d-4e0a-9c2b-1d5e6f7a8b9c")
+        XCTAssertEqual(RideRestoration.decodeHeld(RideRestoration.encodeHeld(held)), held)
+        let room = HeldRide(sensors: [UUID()], session: nil)
+        XCTAssertEqual(RideRestoration.decodeHeld(RideRestoration.encodeHeld(room)), room)
+        // And it is the relaunch's answer after the kill.
+        let read = RideRestoration.decodeHeld(RideRestoration.encodeHeld(held))
+        XCTAssertEqual(
+            RideRestoration.relaunch(held: read, launchCentrals: [RideRestoration.restoreIdentifier]).session,
+            held.session)
+    }
+
+    func testAFileWrittenBeforeTheHoldNamedItsRecordingCarriesNoRideOn() {
+        // The format of 2fa4b125a: one UUID a line, no recording.
+        let sensors = [UUID(), UUID()]
+        let old = Data(sensors.map(\.uuidString).joined(separator: "\n").utf8)
+        let read = RideRestoration.decodeHeld(old)
+        XCTAssertEqual(read, HeldRide(sensors: sensors, session: nil))
+        XCTAssertEqual(
+            RideRestoration.relaunch(held: read, launchCentrals: [RideRestoration.restoreIdentifier]),
+            Relaunch(relaunched: true, session: nil))
+    }
+
+    func testOnlyARecordingIdIsKeptAsTheHoldsRecording() {
+        XCTAssertEqual(RideRestoration.session(from: "ride-1"), "ride-1")
+        XCTAssertEqual(RideRestoration.session(from: "a.b_c:d-1"), "a.b_c:d-1")
+        XCTAssertNil(RideRestoration.session(from: nil))
+        XCTAssertNil(RideRestoration.session(from: ""))
+        XCTAssertNil(RideRestoration.session(from: 7))
+        // A line break would forge a line of the file.
+        XCTAssertNil(RideRestoration.session(from: "ride-1\n\(UUID().uuidString)"))
+        XCTAssertNil(RideRestoration.session(from: "ride 1"))
+        XCTAssertNil(RideRestoration.session(from: "rídé"))
+        XCTAssertNil(
+            RideRestoration.session(from: String(repeating: "a", count: RideRestoration.maximumSessionLength + 1)))
+        XCTAssertNotNil(
+            RideRestoration.session(from: String(repeating: "a", count: RideRestoration.maximumSessionLength)))
+        // And one that is not is never written: the file names no recording.
+        let forged = HeldRide(sensors: [UUID()], session: "x\nsession:other")
+        XCTAssertNil(RideRestoration.decodeHeld(RideRestoration.encodeHeld(forged)).session)
     }
 
     func testAFailedConnectIsAskedAgainAfterADoublingWaitWithACeiling() {
@@ -128,13 +185,13 @@ final class RideRestorationTests: XCTestCase {
     }
 
     func testTheHeldListRoundTripsAndAMissingOrDamagedFileHoldsNothingItCannotRead() {
-        let held = [UUID(), UUID()]
+        let held = HeldRide(sensors: [UUID(), UUID()], session: nil)
         XCTAssertEqual(RideRestoration.decodeHeld(RideRestoration.encodeHeld(held)), held)
-        XCTAssertEqual(RideRestoration.decodeHeld(RideRestoration.encodeHeld([])), [])
-        XCTAssertEqual(RideRestoration.decodeHeld(nil), [])
-        XCTAssertEqual(RideRestoration.decodeHeld(Data([0xFF, 0xFE])), [])
-        let damaged = Data("\(held[0].uuidString)\nnot-a-uuid\n".utf8)
-        XCTAssertEqual(RideRestoration.decodeHeld(damaged), [held[0]])
+        XCTAssertEqual(RideRestoration.decodeHeld(RideRestoration.encodeHeld(.nothing)), .nothing)
+        XCTAssertEqual(RideRestoration.decodeHeld(nil), .nothing)
+        XCTAssertEqual(RideRestoration.decodeHeld(Data([0xFF, 0xFE])), .nothing)
+        let damaged = Data("\(held.sensors[0].uuidString)\nnot-a-uuid\n".utf8)
+        XCTAssertEqual(RideRestoration.decodeHeld(damaged).sensors, [held.sensors[0]])
     }
 
     func testTheRestoreIdentifierIsConstant() {
