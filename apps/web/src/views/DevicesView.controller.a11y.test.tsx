@@ -103,7 +103,7 @@ describe('the steering controller block', () => {
   it('passes the audit inside the Android shell, connected', async () => {
     const shell = capacitorShellSupport({
       availability: async () => Promise.resolve({ kind: 'available' }),
-      notice: permissionNotice,
+      notice: (availability) => permissionNotice(availability, 'android'),
       mayShowDeviceList,
     });
     mounted = await mount(

@@ -59,7 +59,7 @@ import {
 import { gameSensors } from './game/sensors';
 import { fastestAttempt, ghostFromSpeed } from './game/ghost-source';
 import { ownThresholdHeartRateFrom, ownThresholdPowerFrom } from './game/own-threshold';
-import { isNativeShell, platformCapacitor, shellKind } from './support/capacitor';
+import { bluetoothShell, isNativeShell, platformCapacitor, shellKind } from './support/capacitor';
 import { platformServiceWorkerContainer, registerServiceWorker } from './offline/register';
 import {
   createUpdateWatcher,
@@ -437,11 +437,15 @@ async function buildPlatform(
   if (isNativeShell(capacitor)) {
     const mobile = await import('@onyourleft/mobile');
     const plugin = mobile.capacitorBlePort();
+    // #1762: the traits, the notice's words and the settings page are this
+    // shell's — an iPhone or iPad never declares Android's background claim.
+    const bluetooth = bluetoothShell(capacitor);
     // #2669. ONE memory, which the transport asks about, the controller
     // writes and *Erase everything* forgets (`deviceRememberedSensors`).
     const rememberedSensors = deviceRememberedSensors();
     const transport = mobile.createCapacitorTransport({
       plugin,
+      platform: bluetooth,
       profiles: rideProfiles(),
       now: browserClock,
       remembered: transportSeed(rememberedSensors),
@@ -455,7 +459,7 @@ async function buildPlatform(
     // which is the same reason this whole branch is behind an `import()`.
     const shell = capacitorShellSupport({
       availability: async () => transport.availability(),
-      notice: mobile.permissionNotice,
+      notice: (availability) => mobile.permissionNotice(availability, bluetooth),
       mayShowDeviceList: mobile.mayShowDeviceList,
     });
     // #524. The shell's controller, which adds the connectedDevice foreground
@@ -491,7 +495,7 @@ async function buildPlatform(
     // #1436. The same `plugin`: opening a settings page is the plugin's own
     // Intent, and it needs no initialised stack.
     const systemSettings: SystemSettingsPort = {
-      openSystemSettings: async (page) => mobile.openCapacitorSettings(plugin, page),
+      openSystemSettings: async (page) => mobile.openCapacitorSettings(plugin, page, bluetooth),
     };
     // #2051. `@capacitor/splash-screen`'s own plugin, which #2050 configured
     // to hold the launch splash until this is called or 3 s pass.

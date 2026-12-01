@@ -26,6 +26,7 @@
 
 export { createCapacitorTransport, INITIALIZE_ANSWER_WINDOW, systemClock } from './ble/transport';
 export type {
+  CapacitorPlatform,
   CapacitorRememberedDevice,
   CapacitorTransportOptions,
   Schedule,

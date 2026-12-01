@@ -15,6 +15,7 @@
  */
 
 import type { CapacitorBlePort } from '../ble/plugin-port';
+import type { CapacitorPlatform } from '../ble/transport';
 
 /** The settings pages a notice can send a rider to. */
 export type SettingsPage = 'app' | 'bluetooth';
@@ -23,13 +24,23 @@ export type SettingsPage = 'app' | 'bluetooth';
  * Open `page`. Resolves `false` when the plugin could not — the page did not
  * open, and the screen's own instruction is still there to follow by hand.
  * Never rejects: a button that throws into a click handler reaches no one.
+ *
+ * ⚠️ **On iOS every page is the app's own — #1762.** The plugin's
+ * `openBluetoothSettings` is Android's alone: on iOS it answers
+ * *"openBluetoothSettings is not available on iOS"* (`Plugin.swift` 8.3.0),
+ * because iOS lets an app open its own page in Settings and nothing else. So a
+ * radio that is off is sent there too, which is one step from Bluetooth, and
+ * the screen's sentence names Control Center and Settings for the rest.
  */
 export async function openCapacitorSettings(
   port: CapacitorBlePort,
   page: SettingsPage,
+  platform: CapacitorPlatform,
 ): Promise<boolean> {
   try {
-    await (page === 'app' ? port.openAppSettings() : port.openBluetoothSettings());
+    await (page === 'app' || platform === 'ios'
+      ? port.openAppSettings()
+      : port.openBluetoothSettings());
     return true;
   } catch {
     return false;

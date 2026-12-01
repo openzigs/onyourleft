@@ -10,6 +10,7 @@ import {
 } from '@onyourleft/domain';
 import {
   ANDROID_BLE,
+  CORE_BLUETOOTH,
   ForgetUnconfirmedError,
   isSensorError,
   MAX_RECOMMENDED_CONCURRENT_CONNECTIONS,
@@ -28,8 +29,10 @@ import { DEFAULT_GATT_OPERATION_TIMEOUT } from '@onyourleft/sensors/web-bluetoot
 import { describe, expect, it } from 'vitest';
 
 import {
+  ANDROID_TRAITS,
   createCapacitorTransport,
   FORGET_DEADLINE,
+  IOS_TRAITS,
   type CapacitorRememberedDevice,
 } from './transport';
 import {
@@ -82,7 +85,12 @@ const build = (
   profiles: readonly GattProfile[] = [compositeProfile],
 ) => {
   const plugin = scriptedPort(stack);
-  const transport: SensorTransport = createCapacitorTransport({ plugin, profiles, now: () => AT });
+  const transport: SensorTransport = createCapacitorTransport({
+    platform: 'android',
+    plugin,
+    profiles,
+    now: () => AT,
+  });
   return { plugin, transport };
 };
 
@@ -109,6 +117,97 @@ describe('the traits are Android’s, not a browser’s', () => {
       MAX_RECOMMENDED_CONCURRENT_CONNECTIONS,
     );
     expect(build().transport.traits.maxConcurrentConnections).toBe(3);
+  });
+});
+
+describe('#1762 — the iOS app declares its own traits', () => {
+  /** CBPeripheral UUIDs: what the plugin's iOS `deviceId` is. */
+  const IPAD_STRAP = '6B1D2C3E-4F50-4A61-8B72-93A4B5C6D7E8';
+  const OTHER_PHONES_STRAP = 'F00DFACE-0000-4000-8000-0000DEADBEEF';
+
+  const onIos = (
+    stack: ScriptedStack = {},
+    remembered: readonly CapacitorRememberedDevice[] = [],
+  ) => {
+    const plugin = scriptedPort(stack);
+    const transport: SensorTransport = createCapacitorTransport({
+      platform: 'ios',
+      plugin,
+      profiles: [compositeProfile],
+      now: () => AT,
+      remembered: () => remembered,
+    });
+    return { plugin, transport };
+  };
+
+  it('does not claim that connections survive iOS terminating the app', () => {
+    // False until #1763 adds CoreBluetooth state restoration and a device
+    // check shows it; Android's `true` rests on its foreground service.
+    expect(IOS_TRAITS.canRestoreConnectionsInBackground).toBe(false);
+    expect(ANDROID_TRAITS.canRestoreConnectionsInBackground).toBe(true);
+  });
+
+  it('declares the iOS traits through the transport the shell builds, and Android its own', () => {
+    // What a caller reads is `transport.traits`, so that is what is asserted:
+    // a transport that kept Android's traits on iOS would claim background
+    // restoration the iPhone does not have.
+    const ios = onIos().transport.traits;
+    expect(ios).toBe(IOS_TRAITS);
+    expect(ios.id).toBe(CORE_BLUETOOTH);
+    expect(ios.canRestoreConnectionsInBackground).toBe(false);
+    expect(ios.requiresUserGestureToDiscover).toBe(false);
+    expect(ios.canReconnectWithoutUserGesture).toBe(true);
+    expect(build().transport.traits).toBe(ANDROID_TRAITS);
+  });
+
+  it('issues device identities scoped to CoreBluetooth, not to Android', async () => {
+    const { transport } = onIos({ chooses: { deviceId: IPAD_STRAP, name: 'Strap' } });
+    const device = await transport.discover({ capabilities: [] });
+    expect(device.identity.transport).toBe(CORE_BLUETOOTH);
+  });
+
+  it('makes no plugin call on its own, so the Bluetooth prompt is not raised at launch', async () => {
+    // The plugin's `initialize()` creates the CBCentralManager, which is what
+    // makes iOS ask. Nothing remembered: nothing to ask the plugin about.
+    const { plugin, transport } = onIos();
+    await expect(transport.knownDevices()).resolves.toEqual([]);
+    expect(plugin.calls).toEqual([]);
+  });
+
+  it('offers the chooser, and does not throw, for a sensor remembered on another phone', async () => {
+    const { plugin, transport } = onIos(
+      { retrievable: new Set([IPAD_STRAP]), chooses: { deviceId: IPAD_STRAP, name: 'Strap' } },
+      [{ id: OTHER_PHONES_STRAP, name: 'Strap', capabilities: ['power'] }],
+    );
+
+    // iOS's `retrievePeripherals` answers another phone's UUID with nothing.
+    await expect(transport.knownDevices()).resolves.toEqual([]);
+    expect(plugin.calls).toContain(`getDevices:${OTHER_PHONES_STRAP}`);
+
+    // So the rider pairs it again, through the chooser, on this device's id.
+    const device = await transport.discover({ capabilities: ['power'] });
+    expect(plugin.calls).toContain('requestDevice');
+    await transport.connect(device.identity.id);
+    expect(transport.connectionState(device.identity.id)).toBe('connected');
+    expect(String(device.identity.id)).toBe(IPAD_STRAP);
+  });
+
+  it('holds at most its budget of links, shared by every caller of this transport', async () => {
+    expect(IOS_TRAITS.maxConcurrentConnections).toBe(MAX_RECOMMENDED_CONCURRENT_CONNECTIONS);
+    const remembered = [1, 2, 3, 4].map((n) => ({
+      id: `6B1D2C3E-4F50-4A61-8B72-93A4B5C6D7E${String(n)}`,
+      name: `Sensor ${String(n)}`,
+      capabilities: ['power'] as const,
+    }));
+    const { transport } = onIos({}, remembered);
+    const outcomes: string[] = [];
+    for (const device of await transport.knownDevices()) {
+      await transport.connect(device.identity.id).then(
+        () => outcomes.push('ok'),
+        (error: unknown) => outcomes.push((error as { code?: string }).code ?? String(error)),
+      );
+    }
+    expect(outcomes).toEqual(['ok', 'ok', 'ok', 'connection-budget-exceeded']);
   });
 });
 
@@ -249,6 +348,7 @@ describe('the stack is brought up before the first call that needs it (#230)', (
       },
     };
     const transport: SensorTransport = createCapacitorTransport({
+      platform: 'android',
       plugin: denyingOnce,
       profiles: [compositeProfile],
       now: () => AT,
@@ -557,6 +657,7 @@ describe('forgetting a device (#659)', () => {
         },
       };
       const transport = createCapacitorTransport({
+        platform: 'android',
         plugin,
         profiles: [compositeProfile],
         now: () => AT,
@@ -626,6 +727,7 @@ describe('a forget the plugin never answers — #716', () => {
         stuck ? new Promise<void>(() => undefined) : base.disconnect(deviceId),
     };
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [compositeProfile],
       now: () => AT,
@@ -728,6 +830,7 @@ describe('a forget the plugin never answers — #716', () => {
           : base.stopNotifications(deviceId, service, characteristic),
     };
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [compositeProfile],
       now: () => AT,
@@ -1112,6 +1215,7 @@ describe('#2669 — sensors remembered from an earlier session', () => {
   ) => {
     const plugin = scriptedPort(stack);
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [compositeProfile],
       now: () => AT,
@@ -1248,6 +1352,7 @@ describe('an initialisation that never answers is not shared for ever (#322)', (
     const deadlines: (() => void)[] = [];
     const plugin = scriptedPort(stack);
     const transport: SensorTransport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [compositeProfile],
       now: () => AT,
@@ -1335,6 +1440,7 @@ describe('an initialisation that never answers is not shared for ever (#322)', (
     let mute = true;
     const plugin = scriptedPort();
     const transport: SensorTransport = createCapacitorTransport({
+      platform: 'android',
       plugin: {
         ...plugin,
         initialize: async (): Promise<void> => {
@@ -1386,6 +1492,7 @@ describe('an initialisation that never answers is not shared for ever (#322)', (
     const plugin = scriptedPort();
     const deadlines: (() => void)[] = [];
     const transport: SensorTransport = createCapacitorTransport({
+      platform: 'android',
       plugin: {
         ...plugin,
         initialize: async (): Promise<void> => {
@@ -1445,6 +1552,7 @@ describe('an initialisation that never answers is not shared for ever (#322)', (
     const plugin = scriptedPort();
     const deadlines: (() => void)[] = [];
     const transport: SensorTransport = createCapacitorTransport({
+      platform: 'android',
       plugin: {
         ...plugin,
         initialize: async (): Promise<void> => {
