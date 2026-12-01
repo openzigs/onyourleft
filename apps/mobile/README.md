@@ -131,6 +131,21 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   Capacitor sources the framework is built from turns it on, which `src/ios/swipe-back.test.ts`
   holds. A screen is left by its own controls: `apps/web/src/shell/ios-no-back.test.tsx` walks every
   route for the way to Home. That every screen can be left on a device is not proved here.
+- **The Simulator cannot ride the realistic world for long (#3588)**: WebKit's GPU process crashes
+  there within minutes, on the iPad and the iPhone simulator alike. Every crash report has the same
+  stack: `RemoteGraphicsContextGL::compressedTexSubImage2D` into ANGLE's Metal backend, where
+  `UploadTextureContents` copies through a staging buffer and `memmove` reads past the end of the
+  texture data. ANGLE sends a block-compressed upload that way only when the Metal texture is not
+  CPU-accessible, which in ANGLE's own source is the Simulator's case and not a device's; the copy
+  counts pixel rows where a compressed level has block rows, so it reads four times the level's
+  bytes for 4×4 blocks; it faults only when that overrun crosses into an unmapped page, so the ride
+  lasts minutes, not seconds. A crash loses the WebGL context, three restores it and uploads the
+  textures again, and the next crash can follow within a second. A third GPU-process crash within
+  30 s makes WebKit end the page's process (`WebProcessPool.cpp`,
+  `maximumGPUProcessRelaunchAttemptsBeforeKillingWebProcesses`), and Capacitor's
+  `webViewWebContentProcessDidTerminate` reloads it. The cause is in WebKit, not this repository:
+  ride the realistic world on a device. A recorded ride is offered back after the reload
+  (`apps/web/src/recording/recovery.ts`).
 - `cap sync ios` also writes `App/App/public` (the copied web build), `App/App/config.xml`,
   `App/App/capacitor.config.json` and `capacitor-cordova-ios-plugins/`, all ignored by Capacitor's
   `ios/.gitignore`, pruned by `scripts/check-repo-rules.sh` and named in `.prettierignore`.

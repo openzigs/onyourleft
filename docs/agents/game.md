@@ -137,13 +137,15 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-one scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
 `fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three
 minutes on a climb, #3405, #3466's `sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's
 wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
-efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`) over three synthetic 6 km
-courses (flat, hilly, rolling). **Since #3502 it rides the session as the game does**
+efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, and #3443's `presses-when-told`)
+over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
+`presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
+for its whole length. **Since #3502 it rides the session as the game does**
 (`startGroupRideSession`, `stepGroupRideSession`, `pressGroupPullOff`): the rules, the cues and the
 drawing, at the game's 0.05 s tick, with **7 bots**, on one seed fixed in the harness. Before #3502 it
 rode the rules alone at 0.25 s with 5 bots, and passed every mark while the owner's ride never had a
@@ -161,7 +163,9 @@ tick runs past a case's 5 s under coverage. The marks and their reasons are in
 pull request, with the reason. ⚠️ **A ride written red is not yet a gate**: `marks.ts`
 §`WRITTEN_RED` lists each ride below its mark on the day #3502 wrote it, with the issue that fixes it;
 the command prints it `AWAITS #n` and the tests hold it red, so **the pull request that fixes it must
-take its entry off**, and from then it is a gate. A stop just
+take its entry off**, and from then it is a gate. `steady-efforts.test.ts` (#3498) rides a steady
+180 W and 200 W for 15 minutes of level road and `breaks-away` once: the front had, no bot past them on
+it, never `off-the-front`, and one re-seat for a real break. A stop just
 before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
@@ -1260,7 +1264,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         time of its last sentence. Sitting in ends it with
                         one sentence; a rider brought round by the
                         hand-over (#3499) ends it at *done* (#3542,
-                        `GROUP_RIDE_CODE_VERSION` **9**). The fact says so
+                        `GROUP_RIDE_CODE_VERSION` **11**). The fact says so
                         (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
                         is handed to it yet (#3423), and after it the ride
                         keeps the walkthrough's speed: changing to the
@@ -1748,7 +1752,27 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`setTargetAtTime`, never a step; `music-duck.test.ts`).
                         Since #2219 *Mute sounds* is pressed while the master
                         mute (the header's, menu routes only) is on, and its
-                        unmuting press clears the master before `begin()`
+                        unmuting press clears the master before `begin()`.
+                        #3306: a group ride cue has a sound per kind
+                        (`GROUP_RIDE_CUE_SOUND`: one each for the twelve
+                        events, the drop ride's urgent warning and its drop,
+                        the coaching fade's one soft note and #3499's
+                        coming-through (pull-off's step with a high note in
+                        front) among them, one
+                        shared by every correction; synthesised notes in
+                        `web-audio.ts`, no audio file, cue bus).
+                        `GameView` plays it on the frame it offers the cue's
+                        sentence, so a sentence dropped from the window keeps
+                        its sound; a quiet mark and a ride with no power
+                        reading select no cue and sound nothing; a
+                        walkthrough line (#3425) is no cue kind and sounds
+                        nothing (`groupRideLineSound`); in *Quiet* every cue
+                        offered still sounds.
+                        `group-ride/cue-sounds.test.ts` reads every sound's
+                        notes back off a fake context (`notesOf`) and rides a
+                        scripted rotation; `group-ride-wiring.test.tsx`
+                        §"#3306" the real ride. ⚠️ The shapes are drafts for
+                        the owner's ear on a moving ride
     src/game/hud/climb-ahead.ts
                         a climb or a descent ahead (#399), read off
                         `RouteProfile.grades` with no new engine, from
@@ -1921,7 +1945,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         line: the *In line* field is labelled with the role
                         (`GROUP_RIDE_ROLE_TEXT`) or the cue's word
                         (`GROUP_RIDE_QUIET_CUE_TEXT`), carrying the cue
-                        `GameView` offered the announcer that frame
+                        `GameView` offered the announcer that frame.
+                        **Off the front** (#3493, role `off-the-front`) at
+                        every level: *In line* reads *Ahead*, the cue line
+                        holds `GROUP_RIDE_AHEAD_SENTENCE` (Quiet too), and
+                        *Pull off left* says `PULL_OFF_AHEAD_SENTENCE`
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above

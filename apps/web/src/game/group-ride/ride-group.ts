@@ -702,6 +702,8 @@ export function stepGroupRideSession(
         // holds as one flag; the choice, for as long as it is on.
         riderSignal: session.pullOffPressed,
         riderSittingIn: session.sittingIn,
+        // #3498: a surge is a jump in power, not a steady effort over the group.
+        riderPowerWatts: powerWatts,
       },
       session.road,
     );
@@ -918,6 +920,8 @@ export function groupRideStrip(
     live,
     // #3421: the line held for the rider; the strip says so in place of its speed.
     ...(session.phase === 'waiting' || session.phase === 'regrouping' ? { waiting: true } : {}),
+    // #3493: off the front, the seat given up; the strip says *Ahead*.
+    ...(session.role === 'off-the-front' ? { ahead: true } : {}),
     ...(quiet === undefined ? {} : { quiet }),
   };
 }

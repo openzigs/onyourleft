@@ -39,6 +39,7 @@ import { mount, type Mounted } from '../../testing/mount';
 import { atStartLine } from '../simulation';
 
 import {
+  GROUP_RIDE_AHEAD_SENTENCE,
   GROUP_RIDE_CUE_TEXT,
   GROUP_RIDE_WALKTHROUGH_TEXT,
   type GroupRideHud,
@@ -187,6 +188,32 @@ describe('the role strip, as a screen reader reads it — #3305', () => {
     mounted = await mount(panel(NO_POWER, undefined));
     expect(heard('In line')).toBe('In line — of 6 Sensor lost');
     expect(heard('Group')).toBe('Group — km/h Target average 30 Sensor lost');
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+});
+
+describe('a rider off the front of the line, as a screen reader reads it — #3493', () => {
+  const AHEAD: GroupRideHud = { ...ON_A_WHEEL, place: 6, gapMetres: undefined, ahead: true };
+
+  it('reads Ahead as the place’s definition, never a seat, and the cue line’s sentence; audits clean', async () => {
+    mounted = await mount(panel(AHEAD, GROUP_RIDE_AHEAD_SENTENCE));
+    expect(heard('In line')).toBe('In line Ahead');
+    expect(reading('In line')?.closest('[role="status"], [aria-live]')).toBeNull();
+    const line = document.querySelector(`.${GROUP_RIDE_CUE_CLASS}`);
+    expect(text(line)).toContain(GROUP_RIDE_AHEAD_SENTENCE);
+    expect(line?.closest('[aria-live]')).toBeNull();
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('in Quiet too: the field is In line, Ahead, and never Ahead twice', async () => {
+    mounted = await mount(
+      panel(
+        { ...AHEAD, quiet: { role: 'off-the-front', cue: undefined } },
+        GROUP_RIDE_AHEAD_SENTENCE,
+      ),
+    );
+    expect(heard('In line')).toBe('In line Ahead');
+    expect(reading('Ahead')).toBeUndefined();
     expect(formatViolations(auditAccessibility(document))).toBe('');
   });
 });
