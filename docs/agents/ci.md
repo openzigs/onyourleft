@@ -2824,6 +2824,22 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   Pro's 83.5 pt icon taken out and fails unless `actool` names it, so the step cannot go quietly
   blind. `built-app` reads every icon size and the launch background in each appearance back from
   the built `Assets.car` through `assetutil`.
+- **The Swift packages are cached and their resolution retried**
+  ([#3565](https://github.com/openzigs/onyourleft/issues/3565)). Resolving them downloads
+  `Capacitor.xcframework.zip` and `Cordova.xcframework.zip` from `capacitor-swift-pm`'s GitHub
+  release. On 2026-11-30 that host refused both with HTTP 618 (the status
+  `release-assets.githubusercontent.com` gives when it refuses the signed redirect's token, which
+  lives 300 s) in two merge-queue runs in a row, while another runner fetched them in the same
+  minute and GitHub's status page showed no incident. So `actions/cache` restores
+  `$RUNNER_TEMP/ios-packages`, keyed on `Package.resolved`, CapApp-SPM's `Package.swift` and the
+  selected Xcode, with no `restore-keys`; `ios-ci.mjs resolve` resolves into it, up to three
+  attempts 30 s apart; and the build passes `-disableAutomaticPackageResolution` beside
+  `-onlyUsePackageVersionsFromResolvedFile`, so it fetches nothing itself. A pin that does not exist
+  fails all three attempts. This is the one dependency cache in `rules.yml`, against §"no dependency
+  cache" above, because it is there for a download the job cannot otherwise survive, not for
+  seconds: it is saved only by a job that succeeded, and a pull request's entry is visible to that
+  pull request alone. `ios-ci.test.mjs` fails a build that could fetch, a cache keyed without
+  `Package.resolved` or with a partial key, and three steps that name different directories.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).
