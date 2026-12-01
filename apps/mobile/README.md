@@ -111,8 +111,10 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
 - **CoreBluetooth state restoration (#1763)**: `RideRestorationCentral.swift` is our own central
   manager, beside `@capacitor-community/bluetooth-le` (which keeps the GATT work and the samples),
   created with a constant restore identifier and re-created first thing in `AppDelegate`. While a
-  ride is kept alive it holds a connection request to each remembered sensor, so iOS relaunches the
-  app after terminating it to reclaim memory, and the web side reconnects as it does when the app
+  ride is kept alive it holds a connection request to each remembered sensor and subscribes to its
+  ride-data measurement (Heart Rate, Cycling Power, CSC or Indoor Bike Data; never a control point),
+  whose notifications are what make iOS relaunch the app after terminating it to reclaim memory (a
+  held connection alone did not, on the owner's device check of 2026-12-01), and the web side reconnects as it does when the app
   opens. The hold keeps the id of the recording it was made for beside its sensors (none for a
   joined room with no ride), and on that relaunch, and only on it, the recovered ride with that id
   carries on recording with no press, if it can be continued (owner, 2026-12-01;

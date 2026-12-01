@@ -78,6 +78,19 @@ function restorationPath(): Record<string, boolean> {
       /relaunched = RideRestoration\.relaunch\(held: held, launchCentrals: centrals\)/.test(
         central,
       ) && /defer \{ relaunched = Relaunch\(relaunched: false, session: nil\) \}/.test(central),
+    // The owner's device check of 2026-12-01: a held connection with nothing
+    // subscribed was not relaunched; spike #3602's subscribed central was.
+    'the central subscribes to each held sensor’s ride data, so iOS has events to relaunch for':
+      /didConnect peripheral: CBPeripheral\)\s*\{[^}]*subscribeToRideData\(peripheral\)/.test(
+        central,
+      ) &&
+      /peripheral\.discoverServices\(RideRestoration\.rideDataServices\)/.test(central) &&
+      /for characteristic in RideRestoration\.characteristicsToSubscribe\(service\.characteristics \?\? \[\]\) \{\s*peripheral\.setNotifyValue\(true, for: characteristic\)/.test(
+        central,
+      ) &&
+      /for peripheral in adopted\.values where peripheral\.state == \.connected \{\s*subscribeToRideData\(peripheral\)/.test(
+        central,
+      ),
     'the hold names its recording, which is kept on disk with it':
       central.includes('RideRestoration.session(from: call.getString("sessionId"))') &&
       /held = HeldRide\(sensors: identifiers, session: session\)\s*persist\(\)/.test(central) &&

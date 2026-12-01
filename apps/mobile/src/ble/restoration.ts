@@ -10,9 +10,11 @@
  * in `apps/mobile`, as spike #3602's probe did, and the plugin keeps GATT:
  * `ios/App/App/RideRestorationCentral.swift` is a second central, with a
  * constant restore identifier, that holds a connection request to each of the
- * ride's sensors while the ride is active. That request is what lets iOS
- * relaunch the app in the background; the web side then reconnects through the
- * plugin, as it does whenever the app opens (#2669).
+ * ride's sensors while the ride is active, and subscribes to its ride-data
+ * measurement. Those notifications are what let iOS relaunch the app in the
+ * background (a held connection alone did not, on the owner's device check
+ * of 2026-12-01); the web side then reconnects through the plugin, as it does
+ * whenever the app opens (#2669).
  *
  * ⚠️ **Never after a force-quit.** A rider who swipes the app away has ended
  * it, and iOS restores nothing (Apple's Core Bluetooth Background Processing

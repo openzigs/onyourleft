@@ -39,6 +39,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { RecordingCheckpointStore } from '../recording/recorder';
+import { gameTrainerPortOver } from '../game/trainer-port';
 import { RIDE_NOTIFICATION_REFUSED, type RideSavePort } from './controller';
 import { createRememberedSensors, type RememberedSensors } from './remembered-sensors';
 import {
@@ -1039,6 +1040,34 @@ describe('#1763 — the iOS ride holds its sensors for state restoration', () =>
       await settle();
       expect(restorationPlugin.calls).toEqual(['release', ['hold', [STRAP]], ['hold', [STRAP]]]);
       expect(restorationPlugin.named()).toBe('in-a-room-1');
+      controller.dispose();
+    });
+
+    it('holds the sensors, naming its recording, for a game ride recorded the way the game records one (owner’s device check, 2026-12-01)', async () => {
+      // The owner rides mostly in the game: a lap race is recorded through
+      // `GameTrainerPort.recordGameRide`, which is the ride controller's
+      // `recordForRoom`, never RideView's Start.
+      const restorationPlugin = scriptedRestorationPlugin();
+      const iosPlugin = scriptedIosPlugin();
+      const remembered = createRememberedSensors(undefined);
+      remembered.remember({ id: deviceId(STRAP), name: 'Strap', role: 'heart-rate' });
+      const controller = controllerOver(
+        shellKeepAlive(
+          ios,
+          shellWith(scriptedPlugin(), iosPlugin, restorationPlugin).mobile,
+          restorationOf(true, remembered),
+        ),
+        'game-ride',
+      );
+      await controller.holdChecked;
+      const port = gameTrainerPortOver(controller);
+      expect(await port.recordGameRide?.()).toBe(true);
+      await settle();
+      expect(controller.getSnapshot().phase).toBe('recording');
+      expect(iosPlugin.calls).toEqual(['start']);
+      expect(restorationPlugin.calls).toEqual(['release', ['hold', [STRAP]]]);
+      expect(restorationPlugin.held()).toEqual([STRAP]);
+      expect(restorationPlugin.named()).toBe('game-ride-1');
       controller.dispose();
     });
 

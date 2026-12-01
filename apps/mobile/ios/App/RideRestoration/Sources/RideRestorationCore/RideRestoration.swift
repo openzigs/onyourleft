@@ -30,6 +30,15 @@ public protocol RestorablePeripheral: AnyObject {
 
 extension CBPeripheral: RestorablePeripheral {}
 
+/// A characteristic as the subscription needs it: `CBCharacteristic` in the
+/// app, a fake in the tests.
+public protocol SubscribableCharacteristic: AnyObject {
+    var uuid: CBUUID { get }
+    var isNotifying: Bool { get }
+}
+
+extension CBCharacteristic: SubscribableCharacteristic {}
+
 /// What to do with the peripherals a central holds, against the ride's held list.
 public struct RestorationPlan: Equatable {
     /// Held, and not yet held by the central: retrieve each and ask to connect.
@@ -90,6 +99,42 @@ public enum RideRestoration {
         var seen = Set<UUID>()
         return values.compactMap { ($0 as? String).flatMap(UUID.init(uuidString:)) }
             .filter { seen.insert($0).inserted }
+    }
+
+    /// The ride-data services the central discovers on each held sensor once
+    /// it is connected: Heart Rate, Cycling Power, Cycling Speed and Cadence,
+    /// and Fitness Machine.
+    ///
+    /// ⚠️ Why the central subscribes at all (the owner's device check of
+    /// 2026-12-01 on #1763): a connection held with nothing pending is not
+    /// enough. After a kill, iOS relaunched spike #3602's probe in under a
+    /// second, and that probe's restoring central was SUBSCRIBED to Heart Rate
+    /// Measurement. A central that only held connection requests was not
+    /// relaunched in 90 s, because no event was due to it. The plugin's central
+    /// has no restore identifier, so its subscriptions wake nothing. iOS
+    /// relaunches the app to deliver this central's notifications.
+    public static let rideDataServices: [CBUUID] = [
+        CBUUID(string: "180D"), CBUUID(string: "1818"), CBUUID(string: "1816"), CBUUID(string: "1826"),
+    ]
+
+    /// The measurement characteristics the central subscribes to: Heart Rate
+    /// Measurement, Cycling Power Measurement, CSC Measurement, and Indoor Bike
+    /// Data. Notifications only. ⚠️ Never a control point: this central writes
+    /// nothing to a trainer (CLAUDE.md §6, trainer control is a safety issue).
+    public static let rideDataCharacteristics: [CBUUID] = [
+        CBUUID(string: "2A37"), CBUUID(string: "2A63"), CBUUID(string: "2A5B"), CBUUID(string: "2AD2"),
+    ]
+
+    /// The characteristics among those a service offers that the central
+    /// subscribes to now: each ride-data measurement, once, not already notifying.
+    public static func characteristicsToSubscribe<Characteristic: SubscribableCharacteristic>(
+        _ found: [Characteristic]
+    ) -> [Characteristic] {
+        let wanted = Set(rideDataCharacteristics)
+        var seen = Set<CBUUID>()
+        return found.filter {
+            wanted.contains($0.uuid) && !$0.isNotifying && seen.insert($0.uuid).inserted
+        }
     }
 
     /// What the central must do so that it holds exactly the held list.

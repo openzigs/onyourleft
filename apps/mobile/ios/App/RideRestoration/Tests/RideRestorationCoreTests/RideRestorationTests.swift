@@ -13,6 +13,15 @@ private final class FakePeripheral: RestorablePeripheral {
     init(_ identifier: UUID = UUID()) { self.identifier = identifier }
 }
 
+private final class FakeCharacteristic: SubscribableCharacteristic {
+    let uuid: CBUUID
+    let isNotifying: Bool
+    init(_ uuid: String, notifying: Bool = false) {
+        self.uuid = CBUUID(string: uuid)
+        self.isNotifying = notifying
+    }
+}
+
 final class RideRestorationTests: XCTestCase {
     func testASyntheticDictionaryHoldingTwoPeripheralsReAdoptsBoth() {
         let strap = FakePeripheral()
@@ -192,6 +201,42 @@ final class RideRestorationTests: XCTestCase {
         XCTAssertEqual(RideRestoration.decodeHeld(Data([0xFF, 0xFE])), .nothing)
         let damaged = Data("\(held.sensors[0].uuidString)\nnot-a-uuid\n".utf8)
         XCTAssertEqual(RideRestoration.decodeHeld(damaged).sensors, [held.sensors[0]])
+    }
+
+    func testTheCentralSubscribesToEachHeldSensorsRideDataSoIOSHasAnEventToRelaunchFor() {
+        // The owner's device check of 2026-12-01: a held connection with no
+        // subscription was not relaunched; spike #3602's subscribed one was.
+        let heartRate = FakeCharacteristic("2A37")
+        let bodySensorLocation = FakeCharacteristic("2A38")
+        XCTAssertEqual(
+            RideRestoration.characteristicsToSubscribe([bodySensorLocation, heartRate]).map(\.uuid),
+            [heartRate.uuid])
+        // A trainer: Indoor Bike Data, and Cycling Power Measurement.
+        let indoorBikeData = FakeCharacteristic("2AD2")
+        let power = FakeCharacteristic("2A63")
+        let cadence = FakeCharacteristic("2A5B")
+        XCTAssertEqual(
+            RideRestoration.characteristicsToSubscribe([indoorBikeData, power, cadence]).map(\.uuid),
+            [indoorBikeData.uuid, power.uuid, cadence.uuid])
+        // Each one's service is discovered.
+        for service in ["180D", "1818", "1816", "1826"] {
+            XCTAssertTrue(RideRestoration.rideDataServices.contains(CBUUID(string: service)))
+        }
+    }
+
+    func testTheCentralNeverSubscribesToAControlPointOrTwice() {
+        // FTMS Control Point, Cycling Power Control Point, SC Control Point:
+        // this central writes nothing to a trainer (CLAUDE.md §6).
+        let controlPoints = ["2AD9", "2A66", "2A55"].map { FakeCharacteristic($0) }
+        XCTAssertTrue(RideRestoration.characteristicsToSubscribe(controlPoints).isEmpty)
+        for uuid in controlPoints.map(\.uuid) {
+            XCTAssertFalse(RideRestoration.rideDataCharacteristics.contains(uuid))
+        }
+        // Already notifying, or listed twice: asked once, or not at all.
+        let notifying = FakeCharacteristic("2A37", notifying: true)
+        XCTAssertTrue(RideRestoration.characteristicsToSubscribe([notifying]).isEmpty)
+        let twice = FakeCharacteristic("2A63")
+        XCTAssertEqual(RideRestoration.characteristicsToSubscribe([twice, twice]).count, 1)
     }
 
     func testTheRestoreIdentifierIsConstant() {

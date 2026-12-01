@@ -7,10 +7,12 @@
 // The owner's decision of 2026-12-01 on #1763: our own central, as spike
 // #3602's probe did (a constant restore identifier, `willRestoreState`, and
 // the manager re-created as the app launches), beside
-// `@capacitor-community/bluetooth-le`, which keeps GATT and the samples. This
-// central reads no characteristic. While a ride is active it holds a
-// connection request to each of the ride's sensors, which is what lets iOS
-// relaunch the app in the background after terminating it to reclaim memory;
+// `@capacitor-community/bluetooth-le`, which keeps GATT and the samples. While
+// a ride is active this central holds a connection request to each of the
+// ride's sensors and subscribes to its ride-data measurement (never a control
+// point, and it writes nothing), whose notifications are what lets iOS
+// relaunch the app in the background after terminating it to reclaim memory
+// (a held connection alone did not, on the owner's device, 2026-12-01);
 // the web side then starts and reconnects through the plugin, as it does when
 // the app opens (#2669), and, on that relaunch only, carries on recording the
 // one recovered ride the hold named, with no press (the owner's ruling of
@@ -31,7 +33,7 @@ import Foundation
 import RideRestorationCore
 import UIKit
 
-final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
+final class RideRestorationCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let shared = RideRestorationCentral()
 
     private var manager: CBCentralManager?
@@ -146,6 +148,7 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
             }
         }
         for peripheral in manager.retrievePeripherals(withIdentifiers: plan.connect) {
+            peripheral.delegate = self
             adopted[peripheral.identifier] = peripheral
         }
         let disconnected = adopted.values.filter { $0.state == .disconnected }.map(\.identifier)
@@ -160,12 +163,19 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         for peripheral in RideRestoration.peripheralsToAdopt(from: dict, as: CBPeripheral.self) {
+            peripheral.delegate = self
             adopted[peripheral.identifier] = peripheral
         }
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         reconcile()
+        // A peripheral restored connected gets no `didConnect`: subscribe to
+        // it here, which asks for nothing already notifying.
+        guard central.state == .poweredOn else { return }
+        for peripheral in adopted.values where peripheral.state == .connected {
+            subscribeToRideData(peripheral)
+        }
     }
 
     func centralManager(
@@ -176,6 +186,34 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         failures[peripheral.identifier] = nil
+        subscribeToRideData(peripheral)
+    }
+
+    /// Subscribe this central to the sensor's ride-data measurements, which
+    /// is what gives iOS an event to relaunch the app for after ending it
+    /// (`RideRestoration.rideDataServices`, the owner's device check of
+    /// 2026-12-01). The values themselves are not read here: the plugin's own
+    /// subscription carries the ride's samples.
+    private func subscribeToRideData(_ peripheral: CBPeripheral) {
+        peripheral.delegate = self
+        peripheral.discoverServices(RideRestoration.rideDataServices)
+    }
+
+    // MARK: CBPeripheralDelegate
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        let wanted = Set(RideRestoration.rideDataServices)
+        for service in peripheral.services ?? [] where wanted.contains(service.uuid) {
+            peripheral.discoverCharacteristics(RideRestoration.rideDataCharacteristics, for: service)
+        }
+    }
+
+    func peripheral(
+        _ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?
+    ) {
+        for characteristic in RideRestoration.characteristicsToSubscribe(service.characteristics ?? []) {
+            peripheral.setNotifyValue(true, for: characteristic)
+        }
     }
 
     /// Asked again after a back-off (`RideRestoration.retryDelay`), never at
