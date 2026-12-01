@@ -182,7 +182,7 @@ import {
 import { railTrack, railTrackAt } from './rail-track';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
-import { streetTreesAt } from './street-trees';
+import { standsOnPavement, streetTreesAt } from './street-trees';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
 import {
@@ -1131,6 +1131,9 @@ export function sceneFrame(given: SceneInput): SceneFrame {
         ...wayStreetTrees,
       ],
       ground,
+      undefined,
+      // #3319's review: a city's on its pavement's top, not the ground under it.
+      onItsPavement,
     ),
     streetRoads,
   );
@@ -1227,7 +1230,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // placed from the route and the ground's reach is the frame's, which a
     // sharp bend tapers in before and after it. @see standingOnGround
     // #2761: and no building whose ground falls away under it further than its walls reach.
-    scatter: standingOnGround(items, ground, groundedFootprintOf),
+    // #3319's review: and a city's street tree left on its pavement's top.
+    scatter: standingOnGround(items, ground, groundedFootprintOf, onItsPavement),
     // #966: the billboards in view, out of the structures' budget.
     billboards,
     // #3279: the road signs placed from the route along this frame's road,
@@ -2200,11 +2204,14 @@ function scenery(
   // #3319: the street trees, on built-up land by design, so never through
   // #1534's rule — but off every side road's mouth, mapped building and
   // driveway by their drawn reach, as the natural scenery is, and off every
-  // structure and billboard. Ahead of the natural scenery, so a belt that
-  // spends its budget in frame order keeps them; and out of the same budget,
-  // the nearest first and after they are cleared (so no slot goes to a tree
-  // then taken away), so a rung that thins the scenery thins them too and the
-  // frame carries no more than it.
+  // structure and billboard. Out of the natural scenery's budget, the nearest
+  // first and after they are cleared (so no slot goes to a tree then taken
+  // away), so a rung that thins the scenery thins them too and the frame
+  // carries no more than it. And ahead of the natural scenery in the list
+  // below: a frame built here is under the belts' budget, but a belt handed a
+  // frame built at the rung before last spends its budget in frame order and
+  // stops where it runs out (`three-renderer.ts` §`ScatterBelt.setBudget`,
+  // §`RealisticVegetationBelt.setBudget`), and keeps the street trees then.
   const scatterBudget = Math.max(0, input.scatterItems ?? SCATTER_MAX_ITEMS);
   const planted =
     streetTrees.length === 0
@@ -2260,6 +2267,14 @@ function scenery(
     ],
     billboards,
   };
+}
+
+/**
+ * Whether `item` is a street tree stood on a pavement's top, which the drawn
+ * ground is under — #3319's review. @see standsOnPavement
+ */
+function onItsPavement(item: ScatterItem): boolean {
+  return item.setting === 'street' && standsOnPavement(item);
 }
 
 /**

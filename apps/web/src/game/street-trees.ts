@@ -23,7 +23,11 @@
  * Along each unbroken run of pavement ({@link VillageStreet.walks}), every
  * {@link STREET_TREE_SPACING_METRES} from the run's start: half-way between
  * two of a city's lamp posts, which stand half a spacing in from a run's ends
- * and a spacing apart (`streets.ts` §`furnish`). A tree stands only where a
+ * and a spacing apart (`streets.ts` §`furnish`). ⚠️ **By the road's odometer
+ * ({@link VillageStreet.walkAlongs}), as the lamp posts are, not by the walk's
+ * own length**, which a bend makes longer on its outside and shorter on its
+ * inside: measured along the walk, a bend's trees drift off the lamp posts'
+ * midpoints, and the furniture rule below takes those that drift near one. A tree stands only where a
  * lamp post stands either side of it on a city's pavement, so none is nearer
  * either end of a run than a spacing. A run ends at a side road's mouth, so no
  * tree stands in one.
@@ -37,8 +41,16 @@
  * the walk and inside the carriageway's clearance. There the trunk stands the
  * same {@link STREET_TREE_BACK_METRES} out past the back edge instead, in the
  * verge, 3 m from the kerb ({@link streetTreeStand}), and on the ground there
- * (`landform.ts` §`terrainHeightAt`), not on the pavement's top. A tree is not
- * planted:
+ * (`landform.ts` §`terrainHeightAt`), not on the pavement's top.
+ *
+ * ⚠️ **Which of the two a frame keeps: {@link standsOnPavement}.** `scene.ts`
+ * stands its scenery on the ground it draws (`landform.ts`
+ * §`standingOnGround`), which under a pavement is the terrain the pavement is
+ * laid over, 0.37 m below its top on a level road. A verge tree is re-stood
+ * there, as the natural scenery is; a pavement tree keeps the pavement's top
+ * it was placed at, where the lamp posts beside it stand.
+ *
+ * A tree is not planted:
  *
  * - within {@link STREET_TREE_FURNITURE_METRES} of any piece of the street's
  *   furniture, which is where a city's bench and its bin stand;
@@ -151,6 +163,19 @@ interface Ground {
 /** Each street's trees, built on first ask. Keyed by the street object, which `streetsAt` keeps. */
 const planted = new WeakMap<VillageStreet, readonly ScatterItem[]>();
 
+/** The trees {@link treesOf} stood on a pavement's top rather than in a verge. */
+const onPavements = new WeakSet<ScatterItem>();
+
+/**
+ * Whether `item` is a street tree this placer stood on a pavement's top — a
+ * city's — rather than on the ground of a verge, so a frame that stands its
+ * scenery on the drawn ground must leave its height as it is.
+ * @see the header's "Where along one"
+ */
+export function standsOnPavement(item: ScatterItem): boolean {
+  return onPavements.has(item);
+}
+
 /**
  * Every street tree of `streets`, each street's in its runs' order —
  * `streets` all laid along `profile`, with the ride's scatter `seed` and
@@ -185,43 +210,30 @@ function treesOf(street: VillageStreet, ground: Ground): readonly ScatterItem[] 
     // From the walk, out to the trunk: the walk is this far out from the kerb's face.
     const out = stand.fromKerb - WALK_FROM_KERB_METRES;
     const points = walk.length / 3;
-    if (points < 2 || out <= 0) return;
-    let walked = 0;
-    let next = STREET_TREE_SPACING_METRES;
-    let length = 0;
-    for (let at = 1; at < points; at += 1) length += stepOf(walk, at);
-    for (let at = 1; at < points; at += 1) {
-      const step = stepOf(walk, at);
-      while (next <= walked + step && next <= length - STREET_TREE_SPACING_METRES + 1e-9) {
-        const tree = treeAt(
-          walk,
-          at,
-          step === 0 ? 0 : (next - walked) / step,
-          out,
-          stand.inVerge,
-          ground,
-        );
-        if (
-          tree !== undefined &&
-          clearOfFurniture(street, tree) &&
-          clearOfDoorPaths(street, tree)
-        ) {
-          trees.push(tree);
-        }
-        next += STREET_TREE_SPACING_METRES;
+    // The odometer at each of the walk's points: the lamp posts' measure.
+    const alongs = street.walkAlongs[run];
+    if (alongs === undefined || alongs.length !== points || points < 2 || out <= 0) return;
+    const start = alongs[0] as number;
+    const end = alongs[points - 1] as number;
+    let at = 1;
+    for (
+      let along = start + STREET_TREE_SPACING_METRES;
+      along <= end - STREET_TREE_SPACING_METRES + 1e-9;
+      along += STREET_TREE_SPACING_METRES
+    ) {
+      // The two points either side of `along`, as `streets.ts` §`furnish` finds a lamp post's.
+      while (at + 1 < points && (alongs[at] as number) < along) at += 1;
+      const a = alongs[at - 1] as number;
+      const b = alongs[at] as number;
+      const t = b === a ? 0 : Math.min(1, Math.max(0, (along - a) / (b - a)));
+      const tree = treeAt(walk, at, t, out, stand.inVerge, ground);
+      if (tree !== undefined && clearOfFurniture(street, tree) && clearOfDoorPaths(street, tree)) {
+        trees.push(tree);
+        if (!stand.inVerge) onPavements.add(tree);
       }
-      walked += step;
     }
   });
   return trees;
-}
-
-/** How far the walk's point `at` is from the one before it, in plan. */
-function stepOf(walk: Float32Array, at: number): number {
-  return Math.hypot(
-    (walk[at * 3] as number) - (walk[at * 3 - 3] as number),
-    (walk[at * 3 + 2] as number) - (walk[at * 3 - 1] as number),
-  );
 }
 
 /**

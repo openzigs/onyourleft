@@ -351,7 +351,13 @@ describe('the arrangement a route produces — #341', () => {
     // scenery ceding them their share of the scatter budget, which binds on
     // this fixture (29 natural items fewer). The structures did not move, nor
     // did the first and last items.
-    expect(digest(placed.map(serialise))).toBe('5adf5ca4');
+    // ⚠️ **#3319's review moved it, and it was `5adf5ca4` until then**: a
+    // street tree is spaced by the road's odometer, as the lamp posts are,
+    // not by its walk's own length, which this fixture's 400 m arc makes about
+    // 1 % longer or shorter, so a village's trees each side moved along by
+    // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
+    // below did not move.
+    expect(digest(placed.map(serialise))).toBe('79a65f46');
   });
 
   it('places the same scenery IN PLAN as it did before the terrain — #458', () => {
@@ -379,7 +385,13 @@ describe('the arrangement a route produces — #341', () => {
     //
     // ⚠️ **#3319 moved it, and it was `417f2463` until then** — the village's
     // street trees, as above, and only that.
-    expect(digest(placed.map(serialisePlan))).toBe('3a0335ee');
+    // ⚠️ **#3319's review moved it, and it was `3a0335ee` until then**: a
+    // street tree is spaced by the road's odometer, as the lamp posts are,
+    // not by its walk's own length, which this fixture's 400 m arc makes about
+    // 1 % longer or shorter, so a village's trees each side moved along by
+    // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
+    // below did not move.
+    expect(digest(placed.map(serialisePlan))).toBe('c973d774');
   });
 
   it('places exactly what it did before #1534 with the settlements’ ground left wooded — #1534’s control', () => {
@@ -418,8 +430,15 @@ describe('the arrangement a route produces — #341', () => {
     // the sweep above (a street tree is not #1534's to clear, so the control
     // keeps the same ones), counted among the natural kinds, and 43 natural
     // items fewer, ceding the budget to them. The structures are unmoved.
-    expect(digest(wooded.map(serialise))).toBe('619bb258');
-    expect(digest(wooded.map(serialisePlan))).toBe('ab1429af');
+    // ⚠️ **#3319's review moved it, and it was `619bb258` until then**: a
+    // street tree is spaced by the road's odometer, as the lamp posts are,
+    // not by its walk's own length, which this fixture's 400 m arc makes about
+    // 1 % longer or shorter, so a village's trees each side moved along by
+    // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
+    // below did not move.
+    expect(digest(wooded.map(serialise))).toBe('e67fb1ae');
+    // ⚠️ And `ab1429af` until #3319's review, for the same reason.
+    expect(digest(wooded.map(serialisePlan))).toBe('53e25351');
     expect(natural.length).toBe(6983);
     expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(1029);
     expect(wooded.length - natural.length).toBe(1901);
