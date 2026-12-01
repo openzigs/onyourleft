@@ -815,6 +815,99 @@ describe('#1763 — the iOS ride holds its sensors for state restoration', () =>
     });
   });
 
+  describe('a relaunch whose own ride cannot be carried on (#1763 review)', () => {
+    const STRAP = 'STRAP-UUID';
+
+    it('leaves an older interrupted ride on offer, and records nothing, when the newest ride on offer is one that cannot continue', async () => {
+      const remembered = createRememberedSensors(undefined);
+      remembered.remember({ id: deviceId(STRAP), name: 'Strap', role: 'heart-rate' });
+      const ride = async (
+        prefix: string,
+        startAt: UnixSeconds,
+        stopWithFailingSave: boolean,
+      ): Promise<void> => {
+        const { transport, bench } = createSimulator({
+          devices: [hrsStrap({ id: STRAP, name: 'Strap' })],
+          traits: { canReconnectWithoutUserGesture: true },
+          startAt,
+        });
+        const controller = createShellRideController(undefined, {
+          transport,
+          store: checkpointStore(),
+          athleteId: ATHLETE_A,
+          newSessionId: () => recordingSessionId(prefix),
+          now: () => bench.now,
+          remembered,
+          ...(stopWithFailingSave
+            ? {
+                rideSave: {
+                  store: {
+                    putFinishedRide: async () => Promise.reject(new Error('the disk is full')),
+                  },
+                  newActivityId: () => activityId('never-saved'),
+                  newLapId: () => lapId('never-saved-lap'),
+                  timeZone: 'Europe/London',
+                },
+              }
+            : {}),
+        });
+        await controller.restored;
+        await controller.start();
+        for (let second = 0; second < 5; second += 1) {
+          bench.advance(seconds(1));
+          await controller.tick(bench.now);
+        }
+        if (stopWithFailingSave) {
+          controller.armStop();
+          await controller.confirmStop();
+        }
+        controller.dispose();
+      };
+      // An older ride the rider left on offer, then the newer one whose row
+      // was stopped with a save that failed: not continuable.
+      await ride('older-interrupted', unixSeconds(1_000_000), false);
+      await ride('newer-stopped', unixSeconds(1_001_000), true);
+
+      const restorationPlugin = scriptedRestorationPlugin(undefined, [STRAP], async () =>
+        Promise.resolve({ relaunched: true }),
+      );
+      const iosPlugin = scriptedIosPlugin();
+      const { transport, bench } = createSimulator({
+        devices: [hrsStrap({ id: STRAP, name: 'Strap' })],
+        traits: { canReconnectWithoutUserGesture: true },
+        startAt: unixSeconds(1_002_000),
+      });
+      const controller = createShellRideController(
+        shellKeepAlive(
+          ios,
+          shellWith(scriptedPlugin(), iosPlugin, restorationPlugin).mobile,
+          restorationOf(true, remembered),
+        ),
+        {
+          transport,
+          store: checkpointStore(),
+          athleteId: ATHLETE_A,
+          newSessionId: () => recordingSessionId('after-relaunch'),
+          now: () => bench.now,
+          remembered,
+        },
+      );
+      await controller.restored;
+      await controller.holdChecked;
+      await settle();
+      const offered = controller.getSnapshot().recoverable;
+      expect(offered.map((one) => [String(one.id), one.canContinue])).toEqual([
+        ['newer-stopped', false],
+        ['older-interrupted', true],
+      ]);
+      expect(controller.getSnapshot().phase).toBe('idle');
+      expect(iosPlugin.calls).toEqual([]);
+      // Kept for the ride still on offer, not let go and not carried on.
+      expect(restorationPlugin.calls).toEqual([]);
+      controller.dispose();
+    });
+  });
+
   describe('a sensor the rider forgets', () => {
     function openWith(remembered: RememberedSensors, restorationPlugin: RideRestorationPlugin) {
       const { transport, bench } = createSimulator({

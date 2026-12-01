@@ -188,7 +188,17 @@ export function createShellRideController(
       releaseHold();
       return;
     }
-    if (relaunchedForRide !== undefined && (await relaunchedForRide())) {
+    // ⚠️ Only the newest ride on offer, and only if it is itself continuable:
+    // the ride iOS ended was written last. When the newest row is one that
+    // cannot be carried on (stopped while finishing, damaged chunks), the
+    // continuable one behind it is an older ride the rider left on offer, not
+    // the one that was holding, and it stays offered. The hold does not name
+    // its ride, so a relaunch for a room's hold, with an older interrupted
+    // ride as the newest row, is still read as that ride's (#1763's review).
+    // The question is asked first either way: the central answers `true` once.
+    const relaunched = relaunchedForRide !== undefined && (await relaunchedForRide());
+    const [latest] = controller.getSnapshot().recoverable;
+    if (relaunched && latest?.id === newest.id) {
       if (await controller.continueRecovered(newest.id)) {
         await controller.resume();
       }
