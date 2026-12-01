@@ -1921,7 +1921,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         line: the *In line* field is labelled with the role
                         (`GROUP_RIDE_ROLE_TEXT`) or the cue's word
                         (`GROUP_RIDE_QUIET_CUE_TEXT`), carrying the cue
-                        `GameView` offered the announcer that frame
+                        `GameView` offered the announcer that frame.
+                        **Off the front** (#3493, role `off-the-front`) at
+                        every level: *In line* reads *Ahead*, the cue line
+                        holds `GROUP_RIDE_AHEAD_SENTENCE` (Quiet too), and
+                        *Pull off left* says `PULL_OFF_AHEAD_SENTENCE`
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above
