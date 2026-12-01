@@ -468,8 +468,14 @@ async function buildPlatform(
     // here because both are optional options, which `check:wiring` cannot see
     // supplied and nothing tests in this file; see that module's header.
     // #1755: `RecordingService` is the Android shell's alone. #1765: the iOS
-    // app's keep-alive is its own `RideKeepAlive` plugin, spike S1's V1.
-    const rideController = createShellRideController(shellKeepAlive(capacitor, mobile), {
+    // app's keep-alive is its own `RideKeepAlive` plugin, spike S1's V1, and
+    // #1763: it holds the remembered sensors for CoreBluetooth state
+    // restoration where the transport's traits say it can.
+    const keepAlive = shellKeepAlive(capacitor, mobile, {
+      traits: transport.traits,
+      remembered: rememberedSensors,
+    });
+    const rideController = createShellRideController(keepAlive, {
       ...shared,
       transport,
       remembered: rememberedSensors,

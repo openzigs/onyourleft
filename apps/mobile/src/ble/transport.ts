@@ -251,15 +251,20 @@ export const IOS_TRAITS: TransportTraits = {
   // `retrievePeripherals(withIdentifiers:)` hands back a peripheral this
   // device has seen before, and `connect` reaches it with no chooser.
   canReconnectWithoutUserGesture: true,
-  // ⚠️ FALSE, and Android's comment applies word for word: it would be a lie
-  // without the thing that makes it true. Spike 0044 measured that links and
-  // JavaScript keep running with the screen locked (`bluetooth-central`), but
-  // when iOS TERMINATES the app to reclaim memory, the ride ends: the plugin
-  // (8.3.0) creates its central manager with no restore identifier and has no
-  // `willRestoreState` (ADR 0003's amendment of 2026-11-26). It turns true only
-  // in the pull request that adds restoration AND carries the device check
-  // (#1763), and never for a rider's force-quit, which iOS does not restore.
-  canRestoreConnectionsInBackground: false,
+  // ⚠️ TRUE since #1763, and Android's comment applies word for word: it would
+  // be a lie without the thing that makes it true. Spike 0044 measured that
+  // links and JavaScript keep running with the screen locked
+  // (`bluetooth-central`); for when iOS TERMINATES the app to reclaim memory,
+  // the plugin (8.3.0) has no restore identifier and no `willRestoreState`
+  // (ADR 0003's amendment of 2026-11-26), so #1763 added our own:
+  // `ios/App/App/RideRestorationCentral.swift`, a central with a constant
+  // restore identifier, re-created in `AppDelegate`, holding the ride's
+  // sensors while the ride is kept alive (`ride/shell-ride-controller.ts`
+  // §`holdingSensors`, which reads THIS trait). `src/ios/ride-restoration-
+  // source.test.ts` pins the trait to that code path, and #1763's device check
+  // is what shows it on an iPad. Never for a rider's force-quit, which iOS
+  // does not restore; the Devices screen says so.
+  canRestoreConnectionsInBackground: true,
   // Three, as on Android, for Android's reason: the budget is the device's,
   // shared with the rider's earbuds and watch, and CoreBluetooth states no
   // number at all. The steering controller (#1826) and the remembered sensors

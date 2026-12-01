@@ -140,10 +140,11 @@ describe('#1762 — the iOS app declares its own traits', () => {
     return { plugin, transport };
   };
 
-  it('does not claim that connections survive iOS terminating the app', () => {
-    // False until #1763 adds CoreBluetooth state restoration and a device
-    // check shows it; Android's `true` rests on its foreground service.
-    expect(IOS_TRAITS.canRestoreConnectionsInBackground).toBe(false);
+  it('claims that connections survive iOS terminating the app since #1763', () => {
+    // True since #1763's CoreBluetooth state restoration, which
+    // `src/ios/ride-restoration-source.test.ts` pins this to; Android's `true`
+    // rests on its foreground service.
+    expect(IOS_TRAITS.canRestoreConnectionsInBackground).toBe(true);
     expect(ANDROID_TRAITS.canRestoreConnectionsInBackground).toBe(true);
   });
 
@@ -154,7 +155,7 @@ describe('#1762 — the iOS app declares its own traits', () => {
     const ios = onIos().transport.traits;
     expect(ios).toBe(IOS_TRAITS);
     expect(ios.id).toBe(CORE_BLUETOOTH);
-    expect(ios.canRestoreConnectionsInBackground).toBe(false);
+    expect(ios.canRestoreConnectionsInBackground).toBe(true);
     expect(ios.requiresUserGestureToDiscover).toBe(false);
     expect(ios.canReconnectWithoutUserGesture).toBe(true);
     expect(build().transport.traits).toBe(ANDROID_TRAITS);

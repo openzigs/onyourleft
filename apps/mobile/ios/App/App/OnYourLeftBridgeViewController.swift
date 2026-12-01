@@ -17,5 +17,7 @@ class OnYourLeftBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         // #1765: the ride keep-alive, `RideKeepAlive` to the web side.
         bridge?.registerPluginInstance(RideKeepAlivePlugin())
+        // #1763: CoreBluetooth state restoration, `RideRestoration` to the web side.
+        bridge?.registerPluginInstance(RideRestorationPlugin())
     }
 }

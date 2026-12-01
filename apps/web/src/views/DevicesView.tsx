@@ -20,7 +20,7 @@ import { ShellSupportNotice } from '../support/ShellSupportNotice';
 import { beforeTheAskLabel, bluetoothWhy, LOOK_FOR_DEVICES } from '../support/bluetooth-ask';
 import type { BluetoothAskPort } from '../support/bluetooth-ask-port';
 import type { CapabilityProbe } from '../support/bluetooth-support';
-import { platformCapacitor, shellKind } from '../support/capacitor';
+import { platformCapacitor, shellKind, type ShellKind } from '../support/capacitor';
 import type { ShellSupportPort } from '../support/shell-support-port';
 import type { SystemSettingsPort } from '../support/system-settings-port';
 import { useBluetoothSupport } from '../support/useBluetoothSupport';
@@ -200,6 +200,22 @@ export const PHONE_RECONNECTS =
  * false there.
  */
 const PHONE_LIMITS: readonly string[] = [PHONE_RECONNECTS];
+
+/**
+ * What CoreBluetooth state restoration cannot do — #1763. iOS brings a ride's
+ * sensors back after IT ends the app to reclaim memory
+ * (`apps/mobile/ios/App/App/RideRestorationCentral.swift`), and never after
+ * the rider swipes the app away: Apple's Core Bluetooth Background Processing
+ * guide treats that as the rider ending it. Said only in the iOS app, where
+ * it is the one limit a rider can act on.
+ */
+export const IOS_FORCE_QUIT =
+  'If you swipe the app away during a ride, iOS does not open it again: nothing more is recorded until you open it yourself.';
+
+/** The phone's limits in the shell this is — the iOS app's adds {@link IOS_FORCE_QUIT}. */
+function phoneLimits(kind: ShellKind | undefined): readonly string[] {
+  return kind === 'ios' ? [...PHONE_LIMITS, IOS_FORCE_QUIT] : PHONE_LIMITS;
+}
 
 /**
  * The sentences the Devices screen never tucks where the Android shell can
@@ -393,7 +409,7 @@ function ShellDevicesAsked({
         <PairingPanel
           controller={controller}
           summary="What this phone can and cannot do"
-          limits={PHONE_LIMITS}
+          limits={phoneLimits(shellKind(platformCapacitor()))}
           signal={signal}
         >
           {notice}

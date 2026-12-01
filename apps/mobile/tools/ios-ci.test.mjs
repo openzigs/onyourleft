@@ -30,6 +30,7 @@ import {
   RESOLVE_WAIT_S,
   SOURCE_PRIVACY_MANIFEST,
   STILL_RUNNING_AFTER_S,
+  SWIFT_TESTS_MINIMUM,
   XCODE_FLOOR,
   actoolProblems,
   builtAppProblems,
@@ -46,6 +47,7 @@ import {
   signedAppProblems,
   signingAuthority,
   simulatorFor,
+  swiftTestProblems,
   withRetries,
   xcodeProblems,
 } from './ios-ci.mjs';
@@ -701,6 +703,59 @@ describe('the simulator launch', () => {
   });
 });
 
+describe('the Swift unit tests in the simulator — #1763', () => {
+  const PASS = [
+    "Test Case '-[RideRestorationCoreTests.RideRestorationTests testA]' passed (0.001 seconds).",
+    `\t Executed ${String(SWIFT_TESTS_MINIMUM)} tests, with 0 failures (0 unexpected) in 0.007 (0.009) seconds`,
+    '** TEST SUCCEEDED **',
+  ].join('\n');
+
+  it('passes a run of every case written, with no failure', () => {
+    expect(swiftTestProblems(PASS, 0)).toEqual([]);
+  });
+
+  it('asks for exactly as many cases as RideRestorationTests.swift writes', () => {
+    const written = read(
+      'apps',
+      'mobile',
+      'ios',
+      'App',
+      'RideRestoration',
+      'Tests',
+      'RideRestorationCoreTests',
+      'RideRestorationTests.swift',
+    ).match(/^\s*func test\w*\(\)/gm);
+    expect(written?.length).toBe(SWIFT_TESTS_MINIMUM);
+  });
+
+  it('fails a run that tested nothing, fewer cases than written, or any failure', () => {
+    expect(swiftTestProblems('** TEST SUCCEEDED **', 0)).toEqual([
+      'no `Executed N tests` summary: nothing was tested',
+    ]);
+    expect(
+      swiftTestProblems(
+        PASS.replace(`Executed ${String(SWIFT_TESTS_MINIMUM)} tests`, 'Executed 0 tests'),
+        0,
+      ),
+    ).toEqual([`0 tests executed, fewer than the ${String(SWIFT_TESTS_MINIMUM)} written`]);
+    expect(
+      swiftTestProblems(
+        PASS.replace('with 0 failures', 'with 1 failure').replace('TEST SUCCEEDED', 'TEST FAILED'),
+        65,
+      ),
+    ).toEqual([
+      'xcodebuild test exited 65',
+      'no `** TEST SUCCEEDED **` line',
+      `1 of ${String(SWIFT_TESTS_MINIMUM)} tests failed`,
+    ]);
+  });
+
+  it('reads the last summary, which is the whole suite’s', () => {
+    const nested = `\t Executed 1 test, with 1 failure (0 unexpected)\n${PASS}`;
+    expect(swiftTestProblems(nested, 0)).toEqual([]);
+  });
+});
+
 describe('resolving the Swift packages — #3565', () => {
   /**
    * An attempt that fails `failures` times and then succeeds, recording each
@@ -832,6 +887,7 @@ function iosJobProblems(workflow) {
     'pnpm --filter @onyourleft/mobile exec cap sync ios',
     'node apps/mobile/tools/ios-ci.mjs built-app ',
     'node apps/mobile/tools/ios-ci.mjs launch ',
+    'node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration',
   ]) {
     if (!job.includes(command)) problems.push(`the job does not run \`${command.trim()}\``);
   }
@@ -951,6 +1007,17 @@ describe('the `ios` job of rules.yml — #1756', () => {
     expect(iosJobProblems(unselected)).toEqual(['the job selects no Xcode through DEVELOPER_DIR']);
     const old = WORKFLOW.replace(/Xcode_\d+(\.\d+)*\.app/, 'Xcode_16.4.app');
     expect(iosJobProblems(old)).toEqual(['the job selects Xcode 16, below the floor']);
+  });
+
+  it('goes red when the Swift unit tests are dropped — #1763', () => {
+    const dropped = WORKFLOW.replace(
+      /^ +run: node apps\/mobile\/tools\/ios-ci\.mjs swift-tests .*\n/m,
+      '',
+    );
+    expect(dropped).not.toBe(WORKFLOW);
+    expect(iosJobProblems(dropped)).toEqual([
+      'the job does not run `node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration`',
+    ]);
   });
 
   it('goes red when a check is dropped or reads another path', () => {

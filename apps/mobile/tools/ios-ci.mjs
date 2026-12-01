@@ -66,7 +66,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1164,6 +1164,83 @@ async function checkLaunch(app) {
 }
 
 /**
+ * The fewest XCTest cases the `swift-tests` step accepts — #1763. A run that
+ * found no test, or fewer than were written, is a red step, not a green one:
+ * `xcodebuild test` on a package with a misnamed test target executes nothing
+ * and can still say it succeeded.
+ */
+export const SWIFT_TESTS_MINIMUM = 9;
+
+/**
+ * Every reason `xcodebuild test`'s output is not a pass — #1763: its exit, the
+ * `** TEST SUCCEEDED **` line, and the last `Executed N tests, with F failures`
+ * summary, which must name at least `minimum` tests and no failure.
+ *
+ * @param {string} output
+ * @param {number | null} status
+ * @param {number} [minimum]
+ * @returns {string[]}
+ */
+export function swiftTestProblems(output, status, minimum = SWIFT_TESTS_MINIMUM) {
+  const problems = [];
+  if (status !== 0) problems.push(`xcodebuild test exited ${String(status)}`);
+  if (!/^\*\* TEST SUCCEEDED \*\*$/m.test(output)) problems.push('no `** TEST SUCCEEDED **` line');
+  const summaries = [...output.matchAll(/Executed (\d+) tests?, with (\d+) failures?/g)];
+  const last = summaries.at(-1);
+  if (last === undefined) {
+    problems.push('no `Executed N tests` summary: nothing was tested');
+    return problems;
+  }
+  const executed = Number(last[1]);
+  const failures = Number(last[2]);
+  if (failures !== 0) problems.push(`${String(failures)} of ${String(executed)} tests failed`);
+  if (executed < minimum) {
+    problems.push(`${String(executed)} tests executed, fewer than the ${String(minimum)} written`);
+  }
+  return problems;
+}
+
+/**
+ * The job's `swift-tests` step (#1763): a Swift package's XCTest suite, run on
+ * the iPad simulator the `boot` step started. The package is ours and has no
+ * dependency, so nothing is fetched.
+ *
+ * @param {string} packageDir
+ */
+function checkSwiftTests(packageDir) {
+  const simulator = bootSimulator();
+  if (simulator === null)
+    return verdict(['no available iPad simulator on any iOS runtime'], 'swift-tests');
+  run('xcrun', ['simctl', 'bootstatus', simulator.udid, '-b']);
+  phase('booted');
+  const derived = mkdtempSync(join(tmpdir(), 'ios-ci-swift-tests-'));
+  const result = spawnSync(
+    'xcodebuild',
+    [
+      'test',
+      '-scheme',
+      basename(packageDir),
+      '-destination',
+      `platform=iOS Simulator,id=${simulator.udid}`,
+      '-derivedDataPath',
+      derived,
+    ],
+    { cwd: join(ROOT, packageDir), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  const output = `${String(result.stdout)}${String(result.stderr)}`;
+  const summary = output
+    .split('\n')
+    .filter((line) =>
+      /Test Case .* (?:passed|failed)|Executed \d+ tests?|error:|TEST (?:SUCCEEDED|FAILED)/.test(
+        line,
+      ),
+    );
+  console.log(summary.join('\n'));
+  phase('tested');
+  return verdict(swiftTestProblems(output, result.status), `swift-tests ${packageDir}`);
+}
+
+/**
  * The release workflow's read-back (#1778): unpack the `.ipa` the export
  * wrote and read the app inside it, as the device that installs it will.
  *
@@ -1240,11 +1317,12 @@ async function main() {
   if (command === 'boot') return checkBoot();
   if (command === 'resolve' && app !== undefined) return checkResolve(app);
   if (command === 'catalog' && app !== undefined) return checkCatalog(app);
+  if (command === 'swift-tests' && app !== undefined) return checkSwiftTests(app);
   if ((command === 'built-app' || command === 'launch') && app !== undefined) {
     return command === 'built-app' ? checkBuiltApp(app) : checkLaunch(app);
   }
   console.error(
-    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | resolve <packages-dir> | built-app <App.app> | launch <App.app> | signed-ipa <App.ipa> <build-number>',
+    'usage: node apps/mobile/tools/ios-ci.mjs xcode | catalog <Assets.xcassets> | boot | resolve <packages-dir> | built-app <App.app> | launch <App.app> | swift-tests <package-dir> | signed-ipa <App.ipa> <build-number>',
   );
   return 2;
 }

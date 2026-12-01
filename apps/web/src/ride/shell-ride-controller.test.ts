@@ -4,7 +4,7 @@
  * The shell → controller → plugin link for #524 (Android) and #1765 (iOS),
  * which `check:wiring` cannot follow and `main.tsx` has no harness for. Each
  * case builds the controller as `main.tsx` does,
- * `createShellRideController(shellKeepAlive(capacitor, mobile), …)`.
+ * `createShellRideController(shellKeepAlive(capacitor, mobile, restoration), …)`.
  *
  * ⚠️ The adapters are the REAL ones from `@onyourleft/mobile`; only the
  * Capacitor plugin at the bottom is scripted, because `registerPlugin` answers
@@ -20,10 +20,13 @@ import {
   recordingServiceKeepAlive,
   recordingServiceNotificationPermission,
   rideKeepAlive,
+  rideRestoration,
   type NotificationPermissionState,
   type RecordingServicePlugin,
   type RideKeepAlivePlugin,
+  type RideRestorationPlugin,
 } from '@onyourleft/mobile';
+import { deviceId } from '@onyourleft/sensors';
 import { createSimulator } from '@onyourleft/sensors/simulator';
 import { recordingSessionId } from '@onyourleft/store';
 import {
@@ -36,12 +39,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { RecordingCheckpointStore } from '../recording/recorder';
 import { RIDE_NOTIFICATION_REFUSED } from './controller';
-import { createRememberedSensors } from './remembered-sensors';
+import { createRememberedSensors, type RememberedSensors } from './remembered-sensors';
 import {
   createShellRideController,
   shellKeepAlive,
   type ShellKeepAlive,
   type ShellRecordingService,
+  type ShellRestoration,
 } from './shell-ride-controller';
 
 const android = { isNativePlatform: () => true, getPlatform: () => 'android' };
@@ -121,17 +125,38 @@ function scriptedIosPlugin(
   };
 }
 
+/** `RideRestorationPlugin` as the bridge would answer, logging every call — #1763. */
+function scriptedRestorationPlugin(
+  hold: () => Promise<void> = async () => Promise.resolve(),
+): RideRestorationPlugin & { readonly calls: unknown[] } {
+  const calls: unknown[] = [];
+  return {
+    calls,
+    hold: (options) => {
+      calls.push(['hold', options.ids]);
+      return hold();
+    },
+    release: () => {
+      calls.push('release');
+      return Promise.resolve();
+    },
+  };
+}
+
 /** The mobile module as `main.tsx` loads it, with only the plugins scripted. */
 function shellWith(
   plugin: RecordingServicePlugin,
   iosPlugin: RideKeepAlivePlugin = scriptedIosPlugin(),
+  restorationPlugin: RideRestorationPlugin = scriptedRestorationPlugin(),
 ): {
   readonly mobile: ShellRecordingService;
   readonly constructed: () => number;
   readonly constructedIos: () => number;
+  readonly constructedRestoration: () => number;
 } {
   let constructed = 0;
   let constructedIos = 0;
+  let constructedRestoration = 0;
   return {
     mobile: {
       capacitorRecordingServicePlugin: () => {
@@ -145,11 +170,31 @@ function shellWith(
         return iosPlugin;
       },
       rideKeepAlive,
+      capacitorRideRestorationPlugin: () => {
+        constructedRestoration += 1;
+        return restorationPlugin;
+      },
+      rideRestoration,
     },
     constructed: () => constructed,
     constructedIos: () => constructedIos,
+    constructedRestoration: () => constructedRestoration,
   };
 }
+
+/**
+ * What `main.tsx` hands `shellKeepAlive` beside the module — #1763: the
+ * transport's restoration trait and the remembered sensors.
+ */
+function restorationOf(
+  canRestoreConnectionsInBackground: boolean,
+  remembered: RememberedSensors = createRememberedSensors(undefined),
+): ShellRestoration {
+  return { traits: { canRestoreConnectionsInBackground }, remembered };
+}
+
+/** Restoration as the iOS transport declares it since #1763. */
+const RESTORING = restorationOf(true);
 
 function controllerOver(keepAlive: ShellKeepAlive | undefined) {
   const { transport, bench } = createSimulator({ devices: [] });
@@ -179,7 +224,7 @@ describe('#524 — the shell’s ride controller reaches RecordingServicePlugin'
   it('starts the service when a ride starts, keeps it through a pause, and stops it once', async () => {
     const plugin = scriptedPlugin();
     const shell = shellWith(plugin);
-    const controller = controllerOver(shellKeepAlive(android, shell.mobile));
+    const controller = controllerOver(shellKeepAlive(android, shell.mobile, RESTORING));
     await settle();
     expect(plugin.calls).toEqual([]);
 
@@ -207,7 +252,7 @@ describe('#524 — the shell’s ride controller reaches RecordingServicePlugin'
 
   it('asks the notification question of the same plugin — #526', async () => {
     const plugin = scriptedPlugin({ permission: 'prompt' });
-    const controller = controllerOver(shellKeepAlive(android, shellWith(plugin).mobile));
+    const controller = controllerOver(shellKeepAlive(android, shellWith(plugin).mobile, RESTORING));
     await controller.start();
     await settle();
     // The service first and never behind the dialog; a grant re-starts it.
@@ -224,7 +269,7 @@ describe('#524 — the shell’s ride controller reaches RecordingServicePlugin'
           ),
         ),
     });
-    const controller = controllerOver(shellKeepAlive(android, shellWith(plugin).mobile));
+    const controller = controllerOver(shellKeepAlive(android, shellWith(plugin).mobile, RESTORING));
     await controller.start();
     await settle();
     expect(controller.getSnapshot().phase).toBe('recording');
@@ -244,7 +289,7 @@ describe('#1765 — the iOS app’s ride controller reaches RideKeepAlivePlugin'
     const recordingService = scriptedPlugin();
     const iosPlugin = scriptedIosPlugin();
     const shell = shellWith(recordingService, iosPlugin);
-    const controller = controllerOver(shellKeepAlive(ios, shell.mobile));
+    const controller = controllerOver(shellKeepAlive(ios, shell.mobile, RESTORING));
     await settle();
     expect(iosPlugin.calls).toEqual([]);
 
@@ -275,7 +320,7 @@ describe('#1765 — the iOS app’s ride controller reaches RideKeepAlivePlugin'
   it('records the ride, and tells the rider, in a build that does not declare bluetooth-central', async () => {
     const iosPlugin = scriptedIosPlugin([]);
     const controller = controllerOver(
-      shellKeepAlive(ios, shellWith(scriptedPlugin(), iosPlugin).mobile),
+      shellKeepAlive(ios, shellWith(scriptedPlugin(), iosPlugin).mobile, RESTORING),
     );
     await controller.start();
     await settle();
@@ -291,8 +336,10 @@ describe('#1765 — the iOS app’s ride controller reaches RideKeepAlivePlugin'
 
   it('gives a native shell that names no known platform no keep-alive, and builds no plugin', async () => {
     const shell = shellWith(scriptedPlugin());
-    expect(shellKeepAlive({ isNativePlatform: () => true }, shell.mobile)).toBeUndefined();
-    expect(shellKeepAlive(undefined, shell.mobile)).toBeUndefined();
+    expect(
+      shellKeepAlive({ isNativePlatform: () => true }, shell.mobile, RESTORING),
+    ).toBeUndefined();
+    expect(shellKeepAlive(undefined, shell.mobile, RESTORING)).toBeUndefined();
     expect(shell.constructed()).toBe(0);
     expect(shell.constructedIos()).toBe(0);
     // And that controller records with nothing to ask, as a browser's does.
@@ -308,13 +355,125 @@ describe('#1765 — the iOS app’s ride controller reaches RideKeepAlivePlugin'
     const plugin = scriptedPlugin();
     const iosPlugin = scriptedIosPlugin();
     const shell = shellWith(plugin, iosPlugin);
-    const controller = controllerOver(shellKeepAlive(android, shell.mobile));
+    const controller = controllerOver(shellKeepAlive(android, shell.mobile, RESTORING));
     await controller.start();
     await settle();
     expect(plugin.calls.filter((call) => call === 'start')).toEqual(['start']);
     expect(iosPlugin.calls).toEqual([]);
     expect(shell.constructed()).toBe(1);
     expect(shell.constructedIos()).toBe(0);
+    controller.dispose();
+  });
+});
+
+/**
+ * #1763: the iOS keep-alive holds the ride's sensors for CoreBluetooth state
+ * restoration — the reconnect path reading `canRestoreConnectionsInBackground`
+ * (#1762's deferred criterion). Read where the Swift would receive it, as
+ * `RideRestorationPlugin.hold` and `.release`.
+ */
+describe('#1763 — the iOS ride holds its sensors for state restoration', () => {
+  function remembering(): RememberedSensors {
+    const remembered = createRememberedSensors(undefined);
+    remembered.remember({ id: deviceId('STRAP-UUID'), name: 'Strap', role: 'heart-rate' });
+    remembered.remember({ id: deviceId('TRAINER-UUID'), name: 'Trainer', role: 'trainer' });
+    // The steering controller is not a ride sensor, and is not held.
+    remembered.remember({ id: deviceId('PAD-UUID'), name: 'Pad', role: 'controller' });
+    return remembered;
+  }
+
+  it('holds the remembered sensors while the ride is kept alive, and releases them once it ends', async () => {
+    const restorationPlugin = scriptedRestorationPlugin();
+    const iosPlugin = scriptedIosPlugin();
+    const shell = shellWith(scriptedPlugin(), iosPlugin, restorationPlugin);
+    const controller = controllerOver(
+      shellKeepAlive(ios, shell.mobile, restorationOf(true, remembering())),
+    );
+    await settle();
+    expect(restorationPlugin.calls).toEqual([]);
+
+    await controller.start();
+    await settle();
+    expect(restorationPlugin.calls).toEqual([['hold', ['STRAP-UUID', 'TRAINER-UUID']]]);
+    expect(iosPlugin.calls).toEqual(['start']);
+
+    await controller.pause();
+    await controller.resume();
+    controller.armStop();
+    await controller.confirmStop();
+    controller.dispose();
+    await settle();
+    expect(restorationPlugin.calls).toEqual([['hold', ['STRAP-UUID', 'TRAINER-UUID']], 'release']);
+    expect(iosPlugin.calls).toEqual(['start', 'stop']);
+    expect(shell.constructedRestoration()).toBe(1);
+  });
+
+  it('holds nothing where the transport says its links are not restored', async () => {
+    const restorationPlugin = scriptedRestorationPlugin();
+    const iosPlugin = scriptedIosPlugin();
+    const shell = shellWith(scriptedPlugin(), iosPlugin, restorationPlugin);
+    const controller = controllerOver(
+      shellKeepAlive(ios, shell.mobile, restorationOf(false, remembering())),
+    );
+    await controller.start();
+    await settle();
+    controller.armStop();
+    await controller.confirmStop();
+    controller.dispose();
+    await settle();
+    // The keep-alive still runs; restoration is never built, let alone asked.
+    expect(iosPlugin.calls).toEqual(['start', 'stop']);
+    expect(restorationPlugin.calls).toEqual([]);
+    expect(shell.constructedRestoration()).toBe(0);
+  });
+
+  it('records the ride, and does not tell the rider to keep the screen on, when the hold is refused', async () => {
+    const restorationPlugin = scriptedRestorationPlugin(async () =>
+      Promise.reject(new Error('"RideRestoration" plugin is not implemented on ios')),
+    );
+    const controller = controllerOver(
+      shellKeepAlive(
+        ios,
+        shellWith(scriptedPlugin(), scriptedIosPlugin(), restorationPlugin).mobile,
+        restorationOf(true, remembering()),
+      ),
+    );
+    await controller.start();
+    await settle();
+    expect(controller.getSnapshot().phase).toBe('recording');
+    expect(controller.getSnapshot().keepAliveFailed).toBe(false);
+    controller.dispose();
+  });
+
+  it('records the ride when reading the remembered sensors throws', async () => {
+    const throwing: RememberedSensors = {
+      ...remembering(),
+      list: () => {
+        throw new Error('storage refused');
+      },
+    };
+    const restorationPlugin = scriptedRestorationPlugin();
+    const controller = controllerOver(
+      shellKeepAlive(
+        ios,
+        shellWith(scriptedPlugin(), scriptedIosPlugin(), restorationPlugin).mobile,
+        restorationOf(true, throwing),
+      ),
+    );
+    await controller.start();
+    await settle();
+    expect(controller.getSnapshot().phase).toBe('recording');
+    expect(controller.getSnapshot().keepAliveFailed).toBe(false);
+    expect(restorationPlugin.calls).toEqual([]);
+    controller.dispose();
+  });
+
+  it('never builds the iOS restoration in the Android shell', async () => {
+    const shell = shellWith(scriptedPlugin());
+    const controller = controllerOver(shellKeepAlive(android, shell.mobile, RESTORING));
+    await controller.start();
+    await settle();
+    expect(shell.constructedRestoration()).toBe(0);
     controller.dispose();
   });
 });
@@ -337,7 +496,7 @@ describe('#3239 — the iOS app never says Android’s notification refusal', ()
   }
 
   it('records with no notification notice in the iOS app', async () => {
-    const controller = controllerOver(shellKeepAlive(ios, shellWith(refusing()).mobile));
+    const controller = controllerOver(shellKeepAlive(ios, shellWith(refusing()).mobile, RESTORING));
     await controller.start();
     await settle();
     expect(controller.getSnapshot().notificationNotice).toBeUndefined();
@@ -345,7 +504,9 @@ describe('#3239 — the iOS app never says Android’s notification refusal', ()
   });
 
   it('says it in the Android shell, where the question was asked', async () => {
-    const controller = controllerOver(shellKeepAlive(android, shellWith(refusing()).mobile));
+    const controller = controllerOver(
+      shellKeepAlive(android, shellWith(refusing()).mobile, RESTORING),
+    );
     await controller.start();
     await settle();
     expect(controller.getSnapshot().notificationNotice).toBe(RIDE_NOTIFICATION_REFUSED);

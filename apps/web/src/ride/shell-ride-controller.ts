@@ -39,6 +39,7 @@
  */
 
 import type * as Mobile from '@onyourleft/mobile';
+import type { TransportTraits } from '@onyourleft/sensors';
 
 import { shellKind, type CapacitorGlobal } from '../support/capacitor';
 import {
@@ -46,7 +47,8 @@ import {
   type RideController,
   type RideControllerOptions,
 } from './controller';
-import type { RememberedSensors } from './remembered-sensors';
+import type { RideKeepAlivePort } from './keep-alive-port';
+import { transportSeed, type RememberedSensors } from './remembered-sensors';
 
 /** What the shell's controller needs from `@onyourleft/mobile`, in either shell. */
 export type ShellRecordingService = Pick<
@@ -56,7 +58,20 @@ export type ShellRecordingService = Pick<
   | 'recordingServiceNotificationPermission'
   | 'capacitorRideKeepAlivePlugin'
   | 'rideKeepAlive'
+  | 'capacitorRideRestorationPlugin'
+  | 'rideRestoration'
 >;
+
+/**
+ * What the iOS keep-alive needs to hold the ride's sensors for CoreBluetooth
+ * state restoration — #1763: the transport's traits, which say whether this
+ * platform can bring a ride's links back after the app was ended, and the
+ * sensors this phone remembers, which are the ones it reconnects to (#2669).
+ */
+export interface ShellRestoration {
+  readonly traits: Pick<TransportTraits, 'canRestoreConnectionsInBackground'>;
+  readonly remembered: RememberedSensors;
+}
 
 /** The two options a shell adds to its ride controller, and only a shell. */
 export type ShellKeepAlive = Pick<RideControllerOptions, 'keepAlive' | 'notificationPermission'>;
@@ -95,7 +110,9 @@ export function createShellRideController(
  *   registers one.
  * - **iOS**: `RideKeepAlivePlugin.swift` (#1765), spike S1's V1. There is no
  *   notification to ask about, so no `notificationPermission`, and the iOS
- *   app never says Android's refusal (#3239).
+ *   app never says Android's refusal (#3239). And, where the transport's
+ *   traits say connections are restored in the background (#1763), the ride's
+ *   sensors held for restoration while it is kept alive: {@link holdingSensors}.
  * - **A native shell that names no known platform**: `undefined`. Each plugin
  *   is registered by one shell only, and a call to one the shell lacks fails
  *   inside the bridge (`support/capacitor.ts` §`shellKind`).
@@ -103,6 +120,7 @@ export function createShellRideController(
 export function shellKeepAlive(
   capacitor: CapacitorGlobal | undefined,
   mobile: ShellRecordingService,
+  restoration: ShellRestoration,
 ): ShellKeepAlive | undefined {
   switch (shellKind(capacitor)) {
     case 'android': {
@@ -112,11 +130,61 @@ export function shellKeepAlive(
         notificationPermission: mobile.recordingServiceNotificationPermission(recordingService),
       };
     }
-    case 'ios':
-      return { keepAlive: mobile.rideKeepAlive(mobile.capacitorRideKeepAlivePlugin()) };
+    case 'ios': {
+      const keepAlive = mobile.rideKeepAlive(mobile.capacitorRideKeepAlivePlugin());
+      // #1763 (and #1762's deferred criterion): the reconnect path reads the
+      // trait. A transport that cannot restore its links holds nothing.
+      if (!restoration.traits.canRestoreConnectionsInBackground) {
+        return { keepAlive };
+      }
+      const restore = mobile.rideRestoration(mobile.capacitorRideRestorationPlugin());
+      return { keepAlive: holdingSensors(keepAlive, restore, restoration.remembered) };
+    }
     case undefined:
       return undefined;
   }
+}
+
+/**
+ * The iOS keep-alive, which also holds the ride's sensors for CoreBluetooth
+ * state restoration while the ride is kept alive — #1763. The held sensors are
+ * the remembered ones (#2669) as the ride starts, which are the ones the app
+ * reconnects to when iOS relaunches it.
+ *
+ * ⚠️ **The keep-alive is asked first and nothing is awaited before it**
+ * (`controller.ts` §`syncKeepAlive`, #531's review). A refused hold is
+ * swallowed: it leaves a ride that iOS will not bring back after ending the
+ * app, which is a degraded ride and not the "keep the screen on" that
+ * `keepAliveFailed` tells the rider, since the screen being on does not stop
+ * iOS reclaiming memory.
+ *
+ * ⚠️ A sensor paired for the first time DURING the ride is not held until the
+ * next ride: the list is read as the ride is kept alive, once.
+ */
+function holdingSensors(
+  keepAlive: RideKeepAlivePort,
+  restore: Mobile.RideRestoration,
+  remembered: RememberedSensors,
+): RideKeepAlivePort {
+  const sensors = transportSeed(remembered);
+  return {
+    keepRideAlive: async () => {
+      const kept = keepAlive.keepRideAlive();
+      // After the keep-alive, and nothing it does can reach the ride: a throw
+      // reading the list is caught with a refused hold.
+      void Promise.resolve()
+        .then(async () => restore.hold(sensors().map((sensor) => sensor.id)))
+        .catch(() => undefined);
+      return kept;
+    },
+    letRideSleep: async () => {
+      const slept = keepAlive.letRideSleep();
+      void Promise.resolve()
+        .then(async () => restore.release())
+        .catch(() => undefined);
+      return slept;
+    },
+  };
 }
 
 /**
