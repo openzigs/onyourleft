@@ -1219,10 +1219,23 @@ export const REALISTIC_REMOTE_STYLISED_RIDERS = 24;
  * (median frame 16.6 ms), so this was raised by the overage rounded up to the
  * next 100 rather than either look being trimmed.
  *
+ * **66 526** since #2849 (owner rulings of 2026-11-18 on PR #2842's proposals
+ * 2 and 3: "Yes" to feet for the stylised rider and "Yes" to a thinner dark
+ * seat post at 24 more triangles a bicycle). The stylised rider went from
+ * 1 256 to 1 328 triangles — two feet of 24 and a seat post of 24 — and the
+ * realistic bicycle from 5 332 to 5 356, so a full room adds 24 × 72 + 2 × 24
+ * = 1 776: 66 496 with the park belts, 1 770 over 64 726. Raised by the
+ * overage rounded up to the next 100, #2688's form. ⚠️ **ADR 0099 D-4 (3)
+ * wants a tablet measurement recorded before a whole-world ceiling is raised**:
+ * #2849's own tablet frame check is that measurement, and the pull request
+ * lists it as waiting on the owner; record its frame time here when it is
+ * taken. No draw call is added: the feet are instances of the legs' mesh and
+ * the post is in the bicycle's merged geometry.
+ *
  * @test-facing held by `realistic-budget.test.ts` §"#783" and
  * `game.browser.spec.ts` §"#783"
  */
-export const REALISTIC_REMOTE_TRIANGLES = 64_726;
+export const REALISTIC_REMOTE_TRIANGLES = 66_526;
 
 /**
  * The most triangles a realistic frame may submit: **300 000**, about 1.2 times
