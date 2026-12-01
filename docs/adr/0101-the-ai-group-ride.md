@@ -885,8 +885,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      proportion under it, **only on road flatter than 1 %, and only while the rider is on a
      wheel at the plan's pace**: it comes on over 20 s and goes within 5 s. **A full stop is
      never made up**, nor is time ridden at a pace cut for the rider. D-2.3's climbing cap
-     (+5 %) and D-2.4's floor are unchanged, so climbs ride as before, and nothing brakes a bot
-     on a descent (#3406 stands). D-5.8's ride page still shows both averages.
+     (+5 %) and D-2.4's floor are unchanged, and nothing brakes a bot on a descent (#3406
+     stands). **Only the lift above D-2.5's ±5 % band is gated this way.** Booked wait time also
+     makes the group late for D-2.5's own band, which is not gated: on any grade, and from the
+     tick a wait releases, that band lifts the front by up to 5 % of base power, as it always has
+     for a late group. So a climb is not unchanged after a wait: it is lifted within D-2.3's cap.
+     D-5.8's ride page still shows both averages.
   5. **The rider on the front: nothing changes.** The diagnosis proposed a tighter fade (0.3 m/s
      under the group's speed for 2 s, where it is 1.5 km/h for 5 s) and a bot that holds 98 % of
      the speed asked behind a fading rider. **Neither is built.** A bot cannot hold a speed
