@@ -1253,6 +1253,22 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
 });
 
 describe('a rider who rides off the front is told why — #3493', () => {
+  beforeEach(() => {
+    // One line for every run: the seed `ride-group.ts` draws at the press.
+    // Which bot pulls off as the rider comes back, and whether it latches on
+    // behind them (#3498's rule 3), turns on the line's strengths.
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(
+      <T extends ArrayBufferView>(array: T): T => {
+        (array as unknown as Uint32Array)[0] = 7;
+        return array;
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const hudButton = (name: string): HTMLButtonElement | undefined =>
     queryAll<HTMLButtonElement>(root(), 'button').find((button) => button.textContent === name);
   /** The cue line's sentence, label and glyph aside; `undefined` with none drawn. */
@@ -1277,12 +1293,22 @@ describe('a rider who rides off the front is told why — #3493', () => {
       read: () => ({ ...sensors(), rider: { power: watts(riderWatts), live: true, paired: true } }),
     });
     await clickThrough(rideButton());
-    // Hard from the gun: past the whole line, the seat given up.
+    // Hard from the gun: past the whole line, the seat given up. Since #3498 a
+    // rider who rides past the front takes it, and *Your pull* is said; held
+    // clear of every bot and riding away for 3 s, that is a real break, and
+    // the role is off the front.
     for (let frame = 0; frame < 1_200 && seen.session?.role !== 'off-the-front'; frame += 1) {
       await frames(1);
     }
     expect(seen.session?.role).toBe('off-the-front');
-    await frames(1);
+    // The break re-seats the rider at the back of the rotation's order, once (#3498).
+    expect(seen.session?.state.rotation.order.at(-1)).toBe('rider');
+    // Still away: Quiet's place field carries the pull's cue word for its
+    // shown time (GROUP_RIDE_CUE_SHOWN_SECONDS), then reads *In line*: Ahead.
+    for (let frame = 0; frame < 240 && field('In line') === undefined; frame += 1) {
+      await frames(1);
+    }
+    expect(seen.session?.role).toBe('off-the-front');
     expect(field('In line')).toBe('Ahead');
     expect(cueSentence()).toBe(`iGroup ride: ${GROUP_RIDE_AHEAD_SENTENCE}`);
     expect(hudButton(PULL_OFF_BUTTON_LABEL)?.getAttribute('aria-disabled')).toBe('true');
@@ -1293,9 +1319,10 @@ describe('a rider who rides off the front is told why — #3493', () => {
       await frames(1);
     }
     expect(seen.session?.role).not.toBe('off-the-front');
-    // Seated at the back of the rotation's order, as the rule says; *In line*
-    // reads the place as it is drawn (#3501), the back once the line is past.
-    expect(seen.session?.state.rotation.order.at(-1)).toBe('rider');
+    // Seated again. *In line* reads the place as it is drawn (#3501), the back
+    // once the line is past. The order is not asserted here: a bot pulling off
+    // as the rider comes back latches on behind them when they are the line's
+    // last wheel (#3498's rule 3), so the back of the order may be that bot.
     const of = String(seen.session?.state.rotation.line.length);
     const place = (): string => {
       // Quiet labels the field with the role again: the strip's first field, whatever its label.
@@ -1306,7 +1333,6 @@ describe('a rider who rides off the front is told why — #3493', () => {
       await frames(1);
     }
     expect(place()).toMatch(new RegExp(`^${of} of ${of}`));
-    expect(seen.session?.state.rotation.order.at(-1)).toBe('rider');
     expect(cueSentence() ?? '').not.toContain(GROUP_RIDE_AHEAD_SENTENCE);
     expect(pullOffReason()).not.toContain(PULL_OFF_AHEAD_SENTENCE);
   });
