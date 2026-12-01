@@ -35,6 +35,12 @@
  * cue's label, the more urgent state; the drop kinds' Quiet words are *Close
  * up* and *Dropped*.
  *
+ * **Off the front** (#3493, the owner's ruling of 2026-11-29): a rider who
+ * rides past the whole line gives up their seat (role `off-the-front`), so
+ * the place field says *Ahead* in place of a seat that is not where they are
+ * drawn, at every coaching level, and the cue line holds
+ * {@link GROUP_RIDE_AHEAD_SENTENCE} until they are back in the line.
+ *
  * **While the line is held for the rider** (#3421), waiting or regrouping, the
  * *Group* field reads *Waiting for you* in place of the group's speed and the
  * average chosen: a held line may stand at 0, and "0 mph" beside a cue that
@@ -211,6 +217,18 @@ export const GROUP_RIDE_QUIET_CUE_TEXT: Readonly<Partial<Record<CueKind, string>
   dropped: 'Dropped',
 };
 
+/**
+ * What the cue line says for as long as the rider is off the front of the
+ * line (#3493, the owner's ruling of 2026-11-29: keep the rule, explain it).
+ * Riding past the whole line gives up the rider's seat (`@onyourleft/domain`
+ * §`no-drop.ts`, role `off-the-front`); this says so, and how to get back.
+ * Held on the line while the role lasts, **at every coaching level, Quiet
+ * included**, and gone when the rider is back in the line
+ * ({@link groupRideCueShowing}). ⚠️ The owner's words, for approval in the
+ * pull request.
+ */
+export const GROUP_RIDE_AHEAD_SENTENCE = 'Ahead of the group: ease back in.';
+
 /** The key of the strip's place field. */
 export const GROUP_RIDE_LINE_KEY = 'group-ride-line';
 
@@ -256,6 +274,13 @@ export interface GroupRideHud {
    */
   readonly waiting?: boolean | undefined;
   /**
+   * Whether the rider has ridden off the front of the line (#3493, role
+   * `off-the-front`): they have given up their seat, so the place field says
+   * *Ahead* in place of a seat that is not where they are drawn. Absent, they
+   * have not.
+   */
+  readonly ahead?: boolean | undefined;
+  /**
    * In Quiet with a live reading (#3422): the rider's role, and the kind of
    * the cue for its shown time, which label the place field in place of *In
    * line*. Absent at every other level, whose strip is as it was.
@@ -263,11 +288,15 @@ export interface GroupRideHud {
   readonly quiet?: { readonly role: RiderRole; readonly cue: CueKind | undefined } | undefined;
 }
 
-/** The place field's label: *In line*, or in Quiet the cue's word or the role's. */
-function lineLabel(quiet: GroupRideHud['quiet']): string {
+/**
+ * The place field's label: *In line*, or in Quiet the cue's word or the
+ * role's. Ahead (#3493) it is *In line* where Quiet would name the role, as
+ * the value already does: never "Ahead Ahead".
+ */
+function lineLabel(quiet: GroupRideHud['quiet'], ahead: boolean): string {
   if (quiet === undefined) return GROUP_RIDE_TEXT.line;
   const cued = quiet.cue === undefined ? undefined : GROUP_RIDE_QUIET_CUE_TEXT[quiet.cue];
-  return cued ?? GROUP_RIDE_ROLE_TEXT[quiet.role];
+  return cued ?? (ahead ? GROUP_RIDE_TEXT.line : GROUP_RIDE_ROLE_TEXT[quiet.role]);
 }
 
 /** The gap to the wheel ahead: tenths of a metre, or whole feet. */
@@ -313,24 +342,34 @@ export function groupRideReadings(
           stale: !hud.live,
           ...(hud.live && under !== undefined ? { detail: under } : {}),
         }
-      : behind === undefined
+      : behind === undefined && hud.live && hud.ahead === true
         ? {
+            // #3493: off the front, *Ahead* in place of the seat given up, at every level.
             key: GROUP_RIDE_LINE_KEY,
-            // Quiet labels the line's place; Off the back and Dropped above win (#3422 with #3420).
-            label: lineLabel(hud.live ? hud.quiet : undefined),
-            value: hud.live ? String(hud.place) : NO_READING,
-            unit: `of ${String(hud.of)}`,
-            stale: !hud.live,
-            ...(hud.live && under !== undefined ? { detail: under } : {}),
+            label: lineLabel(hud.quiet, true),
+            value: GROUP_RIDE_ROLE_TEXT['off-the-front'],
+            unit: '',
+            word: true,
+            stale: false,
           }
-        : {
-            key: GROUP_RIDE_LINE_KEY,
-            label: GROUP_RIDE_TEXT.dropped,
-            value: hud.live ? behind.value : NO_READING,
-            unit: behind.unit,
-            stale: !hud.live,
-            detail: GROUP_RIDE_TEXT.behind,
-          },
+        : behind === undefined
+          ? {
+              key: GROUP_RIDE_LINE_KEY,
+              // Quiet labels the line's place; Off the back and Dropped above win (#3422 with #3420).
+              label: lineLabel(hud.live ? hud.quiet : undefined, false),
+              value: hud.live ? String(hud.place) : NO_READING,
+              unit: `of ${String(hud.of)}`,
+              stale: !hud.live,
+              ...(hud.live && under !== undefined ? { detail: under } : {}),
+            }
+          : {
+              key: GROUP_RIDE_LINE_KEY,
+              label: GROUP_RIDE_TEXT.dropped,
+              value: hud.live ? behind.value : NO_READING,
+              unit: behind.unit,
+              stale: !hud.live,
+              detail: GROUP_RIDE_TEXT.behind,
+            },
     {
       key: GROUP_RIDE_SPEED_KEY,
       label: GROUP_RIDE_TEXT.group,
@@ -401,12 +440,19 @@ export function groupRideCueSelected(
  * for as long as it is the line's (#3425). **In Quiet there is no cue line**
  * (#3422): the strip carries the cue ({@link GroupRideHud.quiet}), and the
  * announcer is still offered it ({@link groupRideCueEvent}).
+ *
+ * **Off the front** (`role` `off-the-front`, #3493) the line holds
+ * {@link GROUP_RIDE_AHEAD_SENTENCE} for as long as the role lasts, at every
+ * level, Quiet included, over any cue or walkthrough step: it is the one
+ * thing true of the rider then. It goes on the frame they are back in the line.
  */
 export function groupRideCueShowing(
   cue: GroupRideLineShown | undefined,
   nowSeconds: number,
   level: CueLevel = 'learn',
+  role?: RiderRole,
 ): string | undefined {
+  if (role === 'off-the-front') return GROUP_RIDE_AHEAD_SENTENCE;
   if (cue === undefined || level === 'quiet') return undefined;
   if ('walkthrough' in cue && cue.held) return lineText(cue);
   return nowSeconds - cue.atSeconds < GROUP_RIDE_CUE_SHOWN_SECONDS ? lineText(cue) : undefined;

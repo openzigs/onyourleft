@@ -5097,6 +5097,8 @@ function GameScreen({
               groupCued.state.atMs / 1_000,
               // #3422: Quiet draws no cue line; the strip carries it.
               groupCued.cues.level,
+              // #3493: off the front, the line says so at every level.
+              groupCued.role,
             );
       if (groupCueNow !== groupCueRef.current) {
         groupCueRef.current = groupCueNow;
@@ -6671,6 +6673,8 @@ function GameScreen({
             ? undefined
             : {
                 onFront: grouped.role === 'on-front',
+                // #3493: off the front, the button says why it is unavailable.
+                ahead: grouped.role === 'off-the-front',
                 sittingIn: grouped.sittingIn,
                 pullOff: () => {
                   const now = groupRideRef.current;
