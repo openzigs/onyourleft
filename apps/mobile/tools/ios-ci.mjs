@@ -92,9 +92,11 @@ export const STILL_RUNNING_AFTER_S = 30;
  * - `minimumOS`: D-9, ruled 17 on 2026-11-26 (#1765).
  * - `backgroundModes`: D-7 follows spike S1 (#1753). With D-9 at 17 the iOS 26
  *   workout session (V3) is out, and D-10 rules out the location session
- *   (V2); both variants left, V1 and the native buffer V4, need
+ *   (V2); S1's V1 passed and was ruled on 2026-11-30, and it needs
  *   `bluetooth-central` and nothing else. A key no shipped feature uses is an
- *   App Review rejection (guideline 2.5.4), so the list is EXACT.
+ *   App Review rejection (guideline 2.5.4), so the list is EXACT, and
+ *   `ios-ci.test.mjs` holds it to the ride keep-alive's own list (#1765,
+ *   `src/recording/ride-keep-alive.ts`).
  * - `usageDescriptions`: the plugin's documentation says the app crashes on
  *   first Bluetooth use without the Bluetooth string, and the camera (#383)
  *   needs its own. The local-network strings are #1774's.

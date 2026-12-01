@@ -94,9 +94,18 @@ node apps/mobile/tools/ios-ci.mjs built-app /tmp/oyl-ios/Build/Products/Debug-ip
 node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphonesimulator/App.app
 ```
 
-- **Exempt, as template output**: the four Swift files `AppDelegate.swift`, `SceneDelegate.swift`,
+- **Exempt, as template output**: the three Swift files `AppDelegate.swift`,
   `CapApp-SPM/Package.swift` and `CapApp-SPM/Sources/CapApp-SPM/CapApp-SPM.swift`, named one at a
-  time in `.spdx-exempt` since `LIC002` scans `.swift`. The template's icon and white splash
+  time in `.spdx-exempt` since `LIC002` scans `.swift`. `SceneDelegate.swift` left the list in
+  [#1765](https://github.com/openzigs/onyourleft/issues/1765), which edited it to show
+  `OnYourLeftBridgeViewController`, and carries the AGPL header.
+- **The ride keep-alive (#1765)**: `RideKeepAlivePlugin.swift`, registered by
+  `OnYourLeftBridgeViewController.swift`, is the iOS side of `apps/web/src/ride/keep-alive-port.ts`.
+  The mechanism is spike S1's V1, the `bluetooth-central` background mode alone, so `start` starts
+  nothing: it answers with the build's own `UIBackgroundModes`, and `src/recording/ride-keep-alive.ts`
+  refuses a keep-alive the build cannot give, which the ride shows as "keep the screen on". The
+  simulator build compiles it; that it keeps a locked ride recording in the shipped app is #1767's
+  2-hour run on a device. The template's icon and white splash
   pictures are gone (#1759).
 - **The icon and the launch screen (#1759)**: every picture in `Assets.xcassets` is an output of the
   brand pipeline (`apps/web/tools/brand/brand.json`), from the same source, family and kind as the
