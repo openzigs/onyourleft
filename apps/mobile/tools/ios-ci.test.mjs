@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import config from '../capacitor.config.ts';
+import { IOS_KEEP_ALIVE_BACKGROUND_MODES } from '../src/recording/ride-keep-alive.ts';
 import { DEFAULT_THEME_CHOICE, resolveTheme } from '../../web/src/design/theme-selection.ts';
 import { paletteColours } from '../../web/src/design/tokens.ts';
 
@@ -184,6 +185,15 @@ describe('the built Info.plist', () => {
         JSON.stringify(modes),
       ).toHaveLength(1);
     }
+  });
+
+  // #1765: the one shipped feature that needs a background mode is the ride
+  // keep-alive, and these are its modes, so a key added to EXPECTED that no
+  // feature uses is red here, as is a mechanism the build does not declare.
+  it('expects exactly the background modes the ride keep-alive needs (#1765)', () => {
+    expect([...EXPECTED.backgroundModes].sort()).toEqual(
+      [...IOS_KEEP_ALIVE_BACKGROUND_MODES].sort(),
+    );
   });
 
   it('names every difference at once, and refuses what is not a dictionary', () => {
