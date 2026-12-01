@@ -32,6 +32,7 @@
  * | `change-bounded` | `steady`, `presses-holds` | all | no change after a press longer than {@link CHANGE_MOST_SECONDS} |
  * | `brought-round` | `effort-150`, `effort-180`, `effort-200` | all | no turn on the front longer than {@link OVERSTAY_MOST_SECONDS} (#3499) |
  * | `holds-the-plan` | `surger` | flat, hilly | the line no more than {@link FRONT_DRAG_MOST_KMH} over the group's speed behind them on the front (#3499) |
+ * | `pulls-when-told` | `presses-when-told` | all, and `told.climb.test.ts`'s long climb | no turn on the front longer than {@link TOLD_PULL_SECONDS} (#3443) |
  *
  * ⚠️ **A mark that `awaits` an issue is not yet a gate** (#3502). The seven
  * after `wanders-at-pace` were written red: the owner's ride of 2026-11-29
@@ -232,6 +233,29 @@ export const OVERSTAY_MOST_SECONDS = 56;
  * (#3499). The `surger` rides 4 km/h over.
  */
 export const FRONT_DRAG_MOST_KMH = 2.5;
+
+/**
+ * The longest a rider who presses only once told to is on the front,
+ * seconds: **32**, the rider's pull (`ROTATION_RIDER_PULL_MS`, 30 s), the
+ * window the ask is made in and the window their press waits for (#3443). A
+ * number, for the reason {@link STUCK_ON_FRONT_SECONDS} is one. Before #3443
+ * the ask was never made on a climb, and on `told.climb.test.ts`'s long climb
+ * this rider pulled for 882 s.
+ */
+export const TOLD_PULL_SECONDS = 32;
+
+/**
+ * #3443's mark, without its courses: `told.climb.test.ts` holds the same
+ * mark on its long climb, which is not one of the fixture courses.
+ */
+export const PULLS_WHEN_TOLD: Omit<PassMark, 'courses'> = {
+  mark: 'pulls-when-told',
+  rider: 'presses-when-told',
+  reason:
+    "#3443: a rider who presses only when told is told to pull off when their pull's time is up, on a climb as on the level, and is off the front within the windows the ask and the press take",
+  scored: (score) => score.riderLongestPullSeconds,
+  most: TOLD_PULL_SECONDS,
+};
 
 /** The riders who never break away, on every course (#3502). */
 const NEVER_AWAY: readonly ScriptedRider[] = ['steady', 'never-presses', 'screen', 'presses-holds'];
@@ -461,6 +485,7 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) => score.frontDragKmh,
     most: FRONT_DRAG_MOST_KMH,
   },
+  { ...PULLS_WHEN_TOLD, courses: ALL_COURSES },
   {
     mark: 'cue-ceiling',
     rider: 'steady',

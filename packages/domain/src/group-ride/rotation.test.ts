@@ -360,19 +360,31 @@ describe('the rider’s pull asks for the pull-off once, and once more, and neve
     ]);
   });
 
-  it('not while a climb holds the change: the ask waits for the crest', () => {
+  it('#3443: on a climb too, at the target and after the grace; only the hand-over waits for the crest', () => {
     const line = [RIDER, bot('b1'), bot('b2')];
-    // The climb starts 400 m in and crests at 600 m; the front is at 250 m at 30 s.
+    // The climb starts 300 m in and crests at 900 m; the front is at 250 m at 30 s.
     const { windows } = rideLine({
       line,
       seed: 1,
       seconds: 120,
-      climbAheadM: (frontM) => (frontM < 400 ? 400 - frontM : frontM < 600 ? 0 : null),
+      climbAheadM: (frontM) => (frontM < 300 ? 300 - frontM : frontM < 900 ? 0 : null),
     });
-    const due = windows.find((window) => window.requests.length > 0) as LineWindow;
-    expect(due.requests).toEqual([{ kind: 'pull-off-due' }]);
-    expect(due.view.climbAheadM).toBeNull();
-    expect(windows[windows.indexOf(due) - 1]?.view.climbAheadM).toBe(0);
+    const asked = windows.flatMap((window) =>
+      window.requests.map((request) => [window.atMs, request.kind, window.view.climbAheadM]),
+    );
+    const through = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    // Both asks inside the hold (the front 50 m before the climb, then on it), as on the level.
+    expect(asked.slice(0, 2).map(([at, ask]) => [at, ask])).toEqual([
+      [ROTATION_RIDER_PULL_MS, 'pull-off-due'],
+      [ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS, 'pull-off-repeat'],
+    ]);
+    expect(asked[0]?.[2]).toBeCloseTo(50, 6);
+    expect(asked[1]?.[2]).toBe(0);
+    // The next rider coming through is a change the line starts: it waits for the crest.
+    const [atMs, kind, climb] = asked[2] as [number, string, number | null];
+    expect(kind).toBe('coming-through');
+    expect(atMs).toBeGreaterThan(through);
+    expect(climb).toBeNull();
   });
 });
 
