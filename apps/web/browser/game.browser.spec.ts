@@ -5113,14 +5113,18 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     console.log(
       `#1534: ${String(clearing.pieces)} pieces of village ground; ` +
         `${String(clearing.onGround)} of ${String(clearing.drawn)} instances on them, ` +
-        `${String(clearing.woodedOnGround)} of ${String(clearing.woodedDrawn)} left wooded`,
+        `${String(clearing.woodedOnGround)} of ${String(clearing.woodedDrawn)} left wooded; ` +
+        `${String(clearing.streetOnGround)} street trees on it`,
     );
     // The control: the same frame with the rule off draws vegetation on the
     // village's ground, so a probe that read nothing, or a frame with no
     // village in it, cannot pass the line after it.
     expect(clearing.pieces).toBeGreaterThan(0);
     expect(clearing.woodedOnGround).toBeGreaterThan(0);
+    // #3319: but a street tree, which stands beside the village's pavement by
+    // design and is counted apart — and is drawn, so the parting is not vacuous.
     expect(clearing.onGround).toBe(0);
+    expect(clearing.streetOnGround).toBeGreaterThan(0);
     // And the frame still has its countryside.
     expect(clearing.drawn).toBeGreaterThan(0);
   });
