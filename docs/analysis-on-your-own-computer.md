@@ -206,6 +206,15 @@ blocked its plain `http://` request to a computer on the network before it left 
 instead, outside the web view, and only to a private address written as numbers. ⚠️ **That route
 has not yet been re-measured on the tablet**; Part AF says what to run.
 
+⚠️ **On an iPhone or iPad, iOS asks first.** The iOS app sends the request itself too, and only to a
+private address written as numbers. The first time it reaches your computer, iOS asks whether On
+Your Left may find and connect to devices on your local network: allow it. If you said no, turn it
+on in **Settings → Privacy & Security → Local Network**; until then the app says your computer
+could not be reached, and names that setting. iOS refuses the request without asking you if the app
+is not on screen, so the app sends nothing while it is not
+([#1774](https://github.com/openzigs/onyourleft/issues/1774)). ⚠️ **Not yet measured on an iPhone
+or iPad.**
+
 ## Turning it off
 
 Untick **Send pictures to this computer when I ask** and save, untick **Send the side camera's

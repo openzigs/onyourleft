@@ -83,7 +83,15 @@ export type AnalysisFailure =
    * is held to `analysis-endpoint.ts` §`isPrivateAddressLiteral`, and a name or
    * this device's own address is refused before anything is sent.
    */
-  | 'address-not-numeric';
+  | 'address-not-numeric'
+  /**
+   * Inside the iOS app, the app was not in the foreground, so nothing was
+   * sent — #1774. iOS denies a local-network request made from the background
+   * while the rider has not yet answered the permission, without ever showing
+   * them the question (Apple TN3179), so the request is made only while the
+   * app is on screen. Reached **without** a request being made.
+   */
+  | 'not-in-foreground';
 
 /**
  * What came back.

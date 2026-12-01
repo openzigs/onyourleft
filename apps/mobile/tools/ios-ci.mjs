@@ -97,7 +97,15 @@ export const STILL_RUNNING_AFTER_S = 30;
  *   App Review rejection (guideline 2.5.4), so the list is EXACT.
  * - `usageDescriptions`: the plugin's documentation says the app crashes on
  *   first Bluetooth use without the Bluetooth string, and the camera (#383)
- *   needs its own. The local-network strings are #1774's.
+ *   needs its own. The local-network string is #1774's: iOS shows it the
+ *   first time the app's native request reaches the rider's own computer.
+ * - `localNetworking`: #1774. ATS refuses plain `http:` to an IP address
+ *   unless `NSAppTransportSecurity.NSAllowsLocalNetworking` is true, and that
+ *   is the one request the rider's computer is reached by
+ *   (`apps/mobile/src/http/analysis-http.ts`). `NSAllowsArbitraryLoads` is
+ *   refused, present at all: it would open every `http:` host, not the local
+ *   network. `NSBonjourServices` is refused too: the path refuses `.local`
+ *   names (`apps/web/src/camera/analysis-endpoint.ts`), so nothing browses.
  * - `iconName`, `icons`: #1759 with D-3, the brand icon (the Android
  *   launcher's, `apps/web/tools/brand/brand.json`) at every size iOS 17 draws
  *   for iPhone and for iPad — the home screen, Spotlight, Settings and
@@ -125,7 +133,9 @@ export const EXPECTED = Object.freeze({
   usageDescriptions: Object.freeze([
     'NSBluetoothAlwaysUsageDescription',
     'NSCameraUsageDescription',
+    'NSLocalNetworkUsageDescription',
   ]),
+  localNetworking: true,
   iconName: 'AppIcon',
   icons: Object.freeze([
     // iPhone: notification 20 pt, Settings 29 pt, Spotlight 40 pt, home 60 pt.
@@ -248,6 +258,27 @@ export function builtAppProblems(info, expected = EXPECTED) {
     if (typeof value !== 'string' || value.trim() === '' || value.includes('$(')) {
       problems.push(`${key} is ${value === undefined ? 'missing' : JSON.stringify(value)}`);
     }
+  }
+
+  const ats = plist['NSAppTransportSecurity'];
+  /** @type {Record<string, unknown>} */
+  const transport =
+    ats !== null && typeof ats === 'object' && !Array.isArray(ats)
+      ? /** @type {Record<string, unknown>} */ (ats)
+      : {};
+  const local = transport['NSAllowsLocalNetworking'];
+  if (local !== expected.localNetworking) {
+    problems.push(
+      `NSAppTransportSecurity.NSAllowsLocalNetworking is ${local === undefined ? 'missing' : JSON.stringify(local)}, not ${JSON.stringify(expected.localNetworking)}`,
+    );
+  }
+  if ('NSAllowsArbitraryLoads' in transport) {
+    problems.push(
+      'NSAppTransportSecurity.NSAllowsArbitraryLoads is set: only local networking is allowed',
+    );
+  }
+  if ('NSBonjourServices' in plist) {
+    problems.push('NSBonjourServices is set: the app discovers nothing on the local network');
   }
 
   const modes = plist['UIBackgroundModes'];
@@ -975,6 +1006,8 @@ function checkBuiltApp(app) {
     'UIBackgroundModes',
     'ITSAppUsesNonExemptEncryption',
     ...EXPECTED.usageDescriptions,
+    'NSAppTransportSecurity',
+    'NSBonjourServices',
     'CFBundleIcons',
     'CFBundleIcons~ipad',
     'UILaunchStoryboardName',
