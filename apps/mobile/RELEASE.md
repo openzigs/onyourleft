@@ -3,7 +3,8 @@
 [#95](https://github.com/openzigs/onyourleft/issues/95). Read [§1](#1-what-has-and-has-not-been-done) before trusting anything else here.
 
 §1 to §11 are Android. **§12 to §15 are iOS** (export compliance, #1777; the App Privacy label,
-#1776; building and signing in CI, #1778; the App Store submission, #1780) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
+#1776; building, signing and uploading to TestFlight in CI, #1778 and #1779; the App Store
+submission, #1780) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
 
 ## 1. What has and has **not** been done
 
@@ -828,13 +829,14 @@ rather than under-declared; each row records the date and where it was given. **
 in App Store Connect yet**: enter the label as the rows give it (#1780). Nothing tracks, and every
 collected type is *Linked to You* for *App Functionality*.
 
-## 14. iOS: building and signing in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778))
+## 14. iOS: building, signing and uploading in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779))
 
 [`.github/workflows/ios-release.yml`](../../.github/workflows/ios-release.yml), **iOS release**,
-run by hand (`workflow_dispatch`) on `macos-latest` and nowhere else. It builds the app, signs it for
-the App Store with an App Store Connect API key, reads the signed product back, and keeps the `.ipa`
-as the run's `ios-ipa` artefact. **It publishes nothing**: the upload to App Store Connect is
-[#1779](https://github.com/openzigs/onyourleft/issues/1779). The owner's ruling D-8 on #15: the key in
+run by hand (`workflow_dispatch`) on `macos-latest` and nowhere else. It builds the app with a new
+build number, signs it for the App Store with an App Store Connect API key, reads the signed product
+back, keeps the `.ipa` as the run's `ios-ipa` artefact, and **uploads that `.ipa` to App Store
+Connect**, where it becomes a TestFlight build (#1779). Nothing else publishes: no GitHub Release, and
+no tester is added or build submitted for review from CI. The owner's ruling D-8 on #15: the key in
 repository secrets plus `xcodebuild`, with no fastlane and no `match` repository.
 
 ### Running it
@@ -854,8 +856,8 @@ binary goes to TestFlight and, once submitted, to the App Store, so the build ca
 | `ASC_ISSUER_ID` | the issuer ID of the team's API keys |
 | `APPLE_TEAM_ID` | the Apple Developer team's ten-character ID |
 
-The first three were set on 2026-11-29. ⚠️ **`APPLE_TEAM_ID` is not set yet**, and the workflow
-refuses to run without it: the archive is built unsigned and records no team, so the export must be
+The first three were set on 2026-11-29 and `APPLE_TEAM_ID` by run 2 (2026-11-30), which signed. The
+workflow refuses to run without any of the four, and it needs the team ID because the archive is built unsigned and records no team, so the export must be
 told one (`teamID` in its export options), and `apps/mobile/CLAUDE.md` keeps everything that names
 the team out of the repository. It is a secret rather than a variable so that the export's log does
 not print it.
@@ -876,10 +878,11 @@ not print it.
    authentication-key flags, `-authenticationKeyPath`, `-authenticationKeyID` and
    `-authenticationKeyIssuerID` (flag names read from `xcodebuild -help`, Xcode 27.2). Xcode makes
    the distribution profile and the cloud-managed distribution certificate itself.
-   `manageAppVersionAndBuildNumber` is off, so the version is the one step 1 compared.
+   `manageAppVersionAndBuildNumber` is off, so the version is the one step 1 compared and the build
+   number the one the run derived ("The build number" below).
 5. **The key is on disk for that one step**: written to the runner's temporary directory, readable
    by the runner's user alone, immediately before it, and deleted by a step that runs even when the
-   export fails.
+   export fails. It is written again for the upload (step 8) and deleted again after it.
 6. **The signed product is read back** (`tools/ios-ci.mjs signed-ipa`): the `.ipa` is unpacked and
    the app inside it must verify with `codesign`, be signed by an **Apple Distribution**
    certificate, not be debuggable (`get-task-allow`), have the bundle ID `dev.openzigs.onyourleft`
@@ -887,7 +890,77 @@ not print it.
    `RELEASE_ENTITLEMENTS` in `tools/ios-ci.mjs`. Release 1's list has no HealthKit entitlement
    (D-6). The entitlements come from the profile Xcode makes for the App ID, so a capability switched
    on in Apple's portal reaches the app with no change here; this step is where it turns a run red.
-   Adding a key to the list is a decision for review, never a fix for a red run.
+   Adding a key to the list is a decision for review, never a fix for a red run. Its build number
+   (`CFBundleVersion`) must be the one the run derived (#1779).
+7. **The `.ipa` is kept** as the run's `ios-ipa` artefact, before the upload, so a failed upload
+   still leaves it to download.
+8. **The upload** (#1779): `xcrun altool --upload-app -f App.ipa -t ios --apiKey … --apiIssuer …`,
+   the same `.ipa` step 6 read. `altool` finds a key only by its ID, as `AuthKey_<ID>.p8` in a
+   directory it searches, so the key is written to `private_keys/` in the runner's temporary
+   directory, which `API_PRIVATE_KEYS_DIR` names, just before the upload, and the directory is
+   deleted by a step that always runs just after it. `altool` exits 1 on a failed upload, which fails
+   the run. App Store Connect then processes the build, which takes minutes and is not waited for:
+   the build appears under the app's **TestFlight** tab when it is ready.
+
+### The build number
+
+App Store Connect refuses a second build with a build number (`CFBundleVersion`) it already has for
+the version, so every upload must carry a new one. The workflow derives it from the run, in the step
+**Derive the build number**: **the run number × 100 + the attempt**. GitHub raises the run number by
+one for every run of the workflow, and the attempt by one for every re-run of the same run. Run 3 is
+build 301; a re-run of it is build 302; run 4 is build 401.
+
+- Two runs, or two attempts of one run, cannot share a number, and a later run's number is higher.
+  `src/ios/release-pipeline.test.ts` runs the step for consecutive runs and re-runs and proves both.
+- An attempt past 99 would reach the next run's numbers, so the step refuses it: run the workflow
+  again instead.
+- Every number is above 100, so above **build 1 of 0.9.0**, which was uploaded from a Mac on
+  2026-11-29. `CURRENT_PROJECT_VERSION` in the project stays `1`; the archive is built with
+  `CURRENT_PROJECT_VERSION=<the number>`, and the read-back refuses a signed app with any other.
+- ⚠️ Upload from CI, not from a Mac. A local upload carries the project's `1`, which App Store
+  Connect already has, and is refused.
+- ⚠️ Re-run only the latest run. A re-run of an older one makes a number below the latest upload's,
+  which is unique but which App Store Connect has been reported to refuse as lower than the previous
+  upload ([Apple Developer Forums thread 723790](https://developer.apple.com/forums/thread/723790)).
+  A refusal fails the run and uploads nothing; it never makes two builds with one number.
+- The run number counts runs of this workflow file. Renaming the file starts a new workflow, whose
+  run numbers start again at 1: build 101, below every build before it.
+
+### TestFlight: testers, the review and the 90-day expiry
+
+What happens to an uploaded build is entered in App Store Connect, under the app's **TestFlight**
+tab, by the owner, not by CI. **No tester's email, Apple ID or name belongs in this repository**, in
+an issue or in a pull request.
+
+| | Internal testers | External testers |
+| --- | --- | --- |
+| Who | members of the App Store Connect team, each with a user account and a role | anyone, by email invitation or a public link |
+| How many | up to 100 | up to 10,000 per app |
+| Review | none: a processed build can be installed at once | **the first build of a version sent to external testers needs Beta App Review**; later builds of the same version may not |
+| How one is added | *Users and Access*: add the person as a user; then *TestFlight* → **+** beside *Internal Testing* → a group → *Invite Testers* | *TestFlight* → **+** beside *External Testing* → a group → **+** beside *Testers* (*Email*, *Existing* or *Import*), or *Create Public Link* |
+
+- **A build expires 90 days after it is uploaded**: TestFlight stops installing it, and testers need
+  a newer one. A run of this workflow makes one.
+- **Before the first external build is submitted**, App Store Connect asks for the test information:
+  *What to Test*, a feedback email and review contact details. Only one build of a version can be in
+  review at a time.
+- **The export compliance answer** is in the built `Info.plist` (`ITSAppUsesNonExemptEncryption`,
+  §12), so App Store Connect does not ask it for each build.
+- An internal group created with **automatic distribution** gets each processed build without a
+  step in App Store Connect.
+
+### The order #1779 asks for
+
+1. **Internal.** Run the workflow; when the build has processed, add it to an internal group and
+   install it from the TestFlight app on the test iPad. Launch it and pair a sensor. Record the result
+   on #1779; this repository is public, so the device's model and iOS version are recorded where the
+   owner keeps device details, not in it. The owner's rulings on #1779 (2026-11-29): there is no iPhone, so
+   the internal stage runs on the iPad alone, and the iPhone half of D-3 is met by the iOS Simulator
+   until one is available.
+2. **External.** Add the same build to an external group and submit it for Beta App Review. If it is
+   rejected, record the reason on #1779 and file a follow-up under #15. Whether external TestFlight
+   distribution is "conveying" under the AGPL is #1750's question; D-5 places counsel before the
+   **App Store** release, not before TestFlight.
 
 ### What has and has not been proved
 
@@ -895,8 +968,12 @@ not print it.
 | --- | --- |
 | The workflow's shape and its scripts | **Tested on every pull request** by `src/ios/release-pipeline.test.ts`: the trigger, the runner, the pins, the permissions, no secret printed, the key's removal, nothing published; the version, key, export, removal and web-build steps executed against stub tools |
 | The read-back's decisions | **Tested** in `tools/ios-ci.test.mjs`; the `codesign` read itself was run on a Mac against an ad hoc signed app carrying a HealthKit entitlement, which it refused |
-| A signed `.ipa` from CI | ⚠️ **Not yet.** A workflow can be dispatched only once it is on `main`, and it needs `APPLE_TEAM_ID` |
-| The allow-list against a real distribution signature | ⚠️ **Not yet.** It lists the keys an App Store signature is expected to carry; the first run prints the keys it found |
+| A signed `.ipa` from CI | **Done**: run 2, [46481676770](https://github.com/openzigs/onyourleft/actions/runs/46481676770) (2026-11-30), signed by Apple Distribution and passed the read-back. It was built before #1779, so its build number is `1` |
+| The allow-list against a real distribution signature | **Done** by the same run: it printed `application-identifier`, `beta-reports-active`, `com.apple.developer.team-identifier` and `get-task-allow`, all in the list |
+| The build number's derivation | **Tested on every pull request** by `src/ios/release-pipeline.test.ts`: the step executed for consecutive runs, re-runs and refused inputs, and the archive and read-back given its output |
+| The derived build number in a signed app | ⚠️ **Not yet.** The first run after #1779 merges; its read-back fails unless the signed app carries it |
+| The upload to App Store Connect | ⚠️ **Not yet.** Tested against a stub `xcrun`, which checks that the key is where `altool` looks; the first run after #1779 merges is the first real upload |
+| A CI build installed from TestFlight | ⚠️ **Not yet.** On the test iPad, then external testers after Beta App Review: "The order #1779 asks for" above |
 
 ⚠️ **The key's role.** The key set on 2026-11-29 has the **App Manager** role. Developers report that
 cloud-managed distribution signing with an API key needs the **Admin** role and fails otherwise with
@@ -906,8 +983,8 @@ turns that line into an annotation. If the first run shows it, the fix is an Adm
 three secrets.
 
 ⚠️ **The build number.** `CURRENT_PROJECT_VERSION` is `1`, and build 1 of 0.9.0 was uploaded from a
-Mac on 2026-11-29, so App Store Connect refuses another build 1 of 0.9.0. This workflow keeps
-artefacts only, so it does not change the number; raising it before an upload is #1779's.
+Mac on 2026-11-29, so App Store Connect refuses another build 1 of 0.9.0. The workflow builds with a
+number derived from the run instead ("The build number" above).
 
 ## 15. iOS: the App Store submission ([#1780](https://github.com/openzigs/onyourleft/issues/1780))
 

@@ -271,8 +271,8 @@ describe('RELEASE.md, where the listing is cited from', () => {
     expect(numbers).toEqual(numbers.map((_, i) => i + 1));
   });
 
-  it('keeps §14 for building and signing in CI, which other files cite', () => {
-    expect(RELEASE).toMatch(/^## 14\. iOS: building and signing in CI/m);
+  it('keeps §14 for building, signing and uploading in CI, which other files cite', () => {
+    expect(RELEASE).toMatch(/^## 14\. iOS: building, signing and uploading in CI/m);
   });
 
   it('puts the App Store submission after it, and APP_STORE.md and the intro follow that number', () => {
