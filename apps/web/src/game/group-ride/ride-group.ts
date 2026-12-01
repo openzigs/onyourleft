@@ -712,6 +712,8 @@ export function stepGroupRideSession(
         // holds as one flag; the choice, for as long as it is on.
         riderSignal: session.pullOffPressed,
         riderSittingIn: session.sittingIn,
+        // #3498: a surge is a jump in power, not a steady effort over the group.
+        riderPowerWatts: powerWatts,
       },
       session.road,
     );

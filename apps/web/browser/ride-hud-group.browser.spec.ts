@@ -210,9 +210,14 @@ for (const viewport of OVERLAY_VIEWPORTS.filter((each) => !TABLET_VIEWPORTS.incl
     const context = await browser.newContext();
     const page = await context.newPage();
     await openRide(page, viewport, '?group=ride&controls=hide');
-    // The harness's rider is on the front now and then, which holds the controls drawn
-    // (`HudCore.tsx` §`controlsHeld`), so this waits for the moment they are hidden and
-    // reads the line in that same turn: its height (1 px when clipped) and its clip.
+    // A rider on the front holds the controls drawn (`HudCore.tsx` §`controlsHeld`).
+    // Since #3498 the harness's rider, at a steady 342 W, rides past the line, takes
+    // the front by the road and holds it for a whole pull, so they sit in: a rider
+    // sitting in is never given the front.
+    await page.getByRole('button', { name: 'Sit in' }).click();
+    // A cue still shows the controls now and then, so this waits for the moment they
+    // are hidden and reads the line in that same turn: its height (1 px when clipped)
+    // and its clip.
     await expect
       .poll(
         () =>

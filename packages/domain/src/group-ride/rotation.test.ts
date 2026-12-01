@@ -16,6 +16,7 @@ import rolesSource from './roles.ts?raw';
 import { isLineRole, LINE_PHASES, RIDER_ROLES, type LinePhase, type RiderRole } from './roles';
 import rotationSource from './rotation.ts?raw';
 import {
+  latchWheelOf,
   ROTATION_BOT_PULL_MS,
   ROTATION_CATCH_UP_SHARE,
   ROTATION_CLIMB_HOLD_METRES,
@@ -28,6 +29,8 @@ import {
   ROTATION_RIDER_PULL_MS,
   ROTATION_RIDER_THROUGH_MS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
+  ROTATION_SURGE_JUMP_SHARE,
+  ROTATION_SURGE_MEAN_MS,
   ROTATION_WINDOW_MS,
   riderSurging,
   startRotation,
@@ -596,6 +599,66 @@ describe('changing → latching → steady', () => {
   });
 });
 
+describe('a member who pulls off latches onto the last bot of the line, never through a rider (#3498)', () => {
+  const at = (
+    positions: Readonly<Record<string, number>>,
+  ): Readonly<Record<string, { distanceM: number; speedMps: number }>> =>
+    Object.fromEntries(
+      Object.entries(positions).map(([id, distanceM]) => [id, { distanceM, speedMps: 8 }]),
+    );
+
+  it('is the rider on the last wheel, as it always was', () => {
+    const order = ['b2', 'b3', 'you'];
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 98.7 }), 'you')).toBe('you');
+    // 5 m off the last bot is still their wheel: the rider's own band.
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 94.35 }), 'you')).toBe('you');
+  });
+
+  it('is the bot ahead of a rider up the road of it by more than the wheel band, not the rider', () => {
+    const order = ['b2', 'b3', 'you'];
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 100.35 }), 'you')).toBe('you');
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 100.36 }), 'you')).toBe('b3');
+  });
+
+  it('is the last bot of the line that holds together: not a rider off its back, nor the sweep with them', () => {
+    // b4 has gone back to sweep for a rider 9 m behind the line.
+    const order = ['b2', 'b3', 'b4', 'you'];
+    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, b4: 92, you: 90.7 }), 'you')).toBe('b3');
+    expect(latchWheelOf(['b2', 'b3', 'you'], at({ b2: 100, b3: 99.35, you: 94 }), 'you')).toBe(
+      'b3',
+    );
+  });
+
+  it('is the last of the order where no rider is in the line', () => {
+    expect(latchWheelOf(['b2', 'b3'], at({ b2: 100, b3: 99.35 }), null)).toBe('b3');
+    expect(latchWheelOf(['b2'], at({ b2: 100 }), 'you')).toBe('b2');
+  });
+
+  it('seats the member who latched behind that wheel: ahead of a rider who is not on it', () => {
+    const line: readonly LineMember[] = [bot('b1'), bot('b2'), bot('b3'), RIDER];
+    const state: RotationState = {
+      ...startRotation({ line, seed: 1, atMs: 0 }),
+      phase: 'latching',
+      order: ['b2', 'b3', 'you'],
+      aside: 'b1',
+      nextWindowAtMs: 0,
+    };
+    // The rider 9 m off the back; b1 drifting back is on b3's wheel.
+    const view = viewOf(state, 0, {
+      members: at({ b2: 100, b3: 99.35, b1: 98.7, you: 90 }),
+    });
+    const step = stepRotation(state, view);
+    expect(step.state.phase).toBe('steady');
+    expect(step.state.order).toEqual(['b2', 'b3', 'b1', 'you']);
+    // On the rider's wheel: behind them, as it always was.
+    const behind = stepRotation(state, {
+      ...view,
+      members: at({ b2: 100, b3: 99.35, you: 98.7, b1: 98.05 }),
+    });
+    expect(behind.state.order).toEqual(['b2', 'b3', 'you', 'b1']);
+  });
+});
+
 describe('a latching member is asked to close up, and the line does not freeze', () => {
   it('a latching bot is asked for more than the line speed, an easing one for less', () => {
     const { windows } = rideLine({ line: FIVE_BOTS, seed: 2, seconds: 60 });
@@ -1044,5 +1107,182 @@ describe('#3499: the surge read, for a rider on the front of a change still fini
     expect(latching.phase).toBe('latching');
     expect(latching.pull?.surgingSinceMs).toBe(latching.decidedAtMs);
     expect(changing.pull?.surgingSinceMs).toBe(changing.decidedAtMs);
+  });
+});
+
+describe('#3498: a surge is a jump in power, and a steady effort is followed (the owner’s ruling of 2026-11-30)', () => {
+  const LINE: readonly LineMember[] = [RIDER, bot('b1'), bot('b2')];
+  const OVER_MPS = SCRIPT_GROUP_SPEED_MPS + ROTATION_FRONT_FOLLOW_MPS + 0.1;
+
+  /** The rider on the front from the first window, `windows` windows of `speed` and `watts`. */
+  function front(
+    windows: number,
+    speed: (window: number) => number,
+    watts: (window: number) => number | null,
+  ): RotationState {
+    let state = startRotation({ line: LINE, seed: 1, atMs: 0 });
+    for (let window = 0; window < windows; window += 1) {
+      const view = viewOf(state, window * ROTATION_WINDOW_MS);
+      state = stepRotation(state, {
+        ...view,
+        members: {
+          ...view.members,
+          you: { distanceM: 0, speedMps: speed(window) },
+        },
+        riderPowerWatts: watts(window),
+      }).state;
+    }
+    return state;
+  }
+  const surgingAt = (state: RotationState): boolean =>
+    riderSurging(state, state.decidedAtMs as number);
+
+  it('follows a rider at a steady 200 W over the group’s speed: no jump over their own average', () => {
+    const steady = front(
+      20,
+      () => OVER_MPS,
+      () => 200,
+    );
+    expect(steady.pull?.by).toBe('you');
+    expect(steady.pull?.surgingSinceMs).toBeNull();
+    expect(surgingAt(steady)).toBe(false);
+    expect(steady.riderPowerMeanWatts).toBeCloseTo(200, 9);
+  });
+
+  it('does not follow a real jump: a fifth over their average, over the band, for the dwell', () => {
+    expect(ROTATION_SURGE_JUMP_SHARE).toBe(0.2);
+    expect(ROTATION_SURGE_MEAN_MS).toBe(30_000);
+    const jumped = front(
+      16,
+      (window) => (window < 10 ? SCRIPT_GROUP_SPEED_MPS : OVER_MPS),
+      (window) => (window < 10 ? 150 : 300),
+    );
+    expect(jumped.pull?.surgingSinceMs).toBe(10 * ROTATION_WINDOW_MS);
+    expect(surgingAt(jumped)).toBe(true);
+    // Under a fifth over the average it is no jump.
+    const small = front(
+      16,
+      (window) => (window < 10 ? SCRIPT_GROUP_SPEED_MPS : OVER_MPS),
+      (window) => (window < 10 ? 150 : 175),
+    );
+    expect(small.pull?.surgingSinceMs).toBeNull();
+  });
+
+  it('holds a surge past the dwell while the rider is over the band, as their average catches up', () => {
+    const held = front(
+      45,
+      (window) => (window < 10 ? SCRIPT_GROUP_SPEED_MPS : OVER_MPS),
+      (window) => (window < 10 ? 150 : 300),
+    );
+    // Their average is now within a fifth of what they ride: still a surge.
+    expect(300).toBeLessThan(
+      (held.riderPowerMeanWatts as number) * (1 + ROTATION_SURGE_JUMP_SHARE),
+    );
+    expect(surgingAt(held)).toBe(true);
+  });
+
+  it('is not a surge for a second’s spike: the jump must hold through the dwell', () => {
+    const spike = front(
+      16,
+      (window) => (window < 10 ? SCRIPT_GROUP_SPEED_MPS : OVER_MPS),
+      (window) => (window === 10 ? 300 : 150),
+    );
+    expect(spike.pull?.surgingSinceMs).toBeNull();
+    expect(surgingAt(spike)).toBe(false);
+  });
+
+  it('reads speed alone with no power reading, as #3499 had it', () => {
+    const unread = front(
+      10,
+      () => OVER_MPS,
+      () => null,
+    );
+    expect(unread.riderPowerMeanWatts).toBeUndefined();
+    expect(surgingAt(unread)).toBe(true);
+  });
+
+  // The rider's power is a public input of this package, read from a sensor:
+  // one bad reading taken into the mean would hold it there for the ride.
+  it.each([
+    ['not a number', Number.NaN],
+    ['infinite', Number.POSITIVE_INFINITY],
+    ['negative', -5],
+  ])(
+    'takes a reading that is %s as no reading: the mean is unchanged and a later jump is a surge',
+    (_, bad) => {
+      const speed = (window: number): number => (window < 13 ? SCRIPT_GROUP_SPEED_MPS : OVER_MPS);
+      const power = (window: number): number => (window < 10 ? 150 : window < 13 ? bad : 300);
+      const after = front(13, speed, power);
+      expect(after.riderPowerMeanWatts).toBe(150);
+      const jumped = front(19, speed, power);
+      expect(jumped.pull?.surgingSinceMs).toBe(13 * ROTATION_WINDOW_MS);
+      expect(surgingAt(jumped)).toBe(true);
+    },
+  );
+});
+
+describe('#3498: a rider who takes the front in a change has their pull from then', () => {
+  const LINE: readonly LineMember[] = [bot('b1'), RIDER, bot('b2')];
+
+  it.each(['changing', 'latching'] as const)(
+    'in `%s`, their pull starts at the window they have the front',
+    (phase) => {
+      const first = stepRotation(
+        startRotation({ line: LINE, seed: 1, atMs: 0 }),
+        viewOf(startRotation({ line: LINE, seed: 1, atMs: 0 }), 0),
+      ).state;
+      // The rider rode past b2, the new front, while b1 drifts back: the seat followed the road.
+      const state: RotationState = {
+        ...first,
+        phase,
+        order: ['you', 'b2'],
+        aside: 'b1',
+        pull: { ...(first.pull as RotationPull), by: 'b2', fromMs: 0 },
+      };
+      const atMs = state.nextWindowAtMs;
+      const view = viewOf(state, atMs);
+      const next = stepRotation(state, {
+        ...view,
+        members: {
+          you: { distanceM: 0, speedMps: SCRIPT_GROUP_SPEED_MPS },
+          b2: { distanceM: -0.5, speedMps: SCRIPT_GROUP_SPEED_MPS },
+          b1: { distanceM: -20, speedMps: SCRIPT_GROUP_SPEED_MPS },
+        },
+      }).state;
+      expect(next.pull).toMatchObject({ by: 'you', fromMs: atMs, asked: 0 });
+      expect(next.pull?.endsAtMs).toBe(atMs + ROTATION_RIDER_PULL_MS);
+    },
+  );
+});
+
+describe('#3498: the member who comes through is marked coming past the rider until it is', () => {
+  const LINE: readonly LineMember[] = [RIDER, bot('b1'), bot('b2')];
+
+  it('marks the pull `coming-through` starts, and clears it once the member is up the road of the rider', () => {
+    const first = stepRotation(
+      startRotation({ line: LINE, seed: 1, atMs: 0 }),
+      viewOf(startRotation({ line: LINE, seed: 1, atMs: 0 }), 0),
+    ).state;
+    // Asked twice, and the next rider's time is up.
+    const overstayed: RotationState = {
+      ...first,
+      pull: { ...(first.pull as RotationPull), by: 'you', fromMs: 0, endsAtMs: 0, asked: 2 },
+      nextWindowAtMs: ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS,
+    };
+    const through = stepRotation(overstayed, viewOf(overstayed, overstayed.nextWindowAtMs));
+    expect(through.requests).toEqual([{ kind: 'coming-through' }]);
+    expect(through.state.order.slice(0, 2)).toEqual(['b1', 'you']);
+    expect(through.state.pull).toMatchObject({ by: 'b1', comingPast: 'you' });
+    // Still behind the rider: still coming past.
+    const behind = stepRotation(through.state, viewOf(through.state, through.state.nextWindowAtMs));
+    expect(behind.state.pull?.comingPast).toBe('you');
+    // Up the road of them: past, and the mark is gone.
+    const view = viewOf(behind.state, behind.state.nextWindowAtMs);
+    const past = stepRotation(behind.state, {
+      ...view,
+      members: { ...view.members, b1: { distanceM: 0.3, speedMps: SCRIPT_GROUP_SPEED_MPS } },
+    });
+    expect(past.state.pull?.by).toBe('b1');
+    expect(past.state.pull).not.toHaveProperty('comingPast');
   });
 });
