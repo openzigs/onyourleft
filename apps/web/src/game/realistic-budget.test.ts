@@ -1612,11 +1612,17 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       0,
     );
     // The same set as three decoded it before #618, RGBA8: the "before".
-    const decoded = all.reduce(
-      (sum, { facts }) =>
-        sum + estimatedTextureBytes({ ...facts, bytesPerTexel: 4, mipmapped: true }),
-      0,
-    );
+    // #3353: the two building atlases did not exist then, so they are left out of it, and out of
+    // the total it is compared with below: like with like.
+    const isBuildingAtlas = (each: (typeof all)[number]): boolean =>
+      each.role === 'house-models' || each.role === 'downtown-kit';
+    const decoded = all
+      .filter((each) => !isBuildingAtlas(each))
+      .reduce(
+        (sum, { facts }) =>
+          sum + estimatedTextureBytes({ ...facts, bytesPerTexel: 4, mipmapped: true }),
+        0,
+      );
     // #679: the banners' atlas, made at load from the app's glyphs — one
     // byte a texel, uncompressed, with its mips; in no committed file.
     const banners = estimatedTextureBytes({
@@ -1667,9 +1673,11 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(sum((each) => each.role === 'downtown-kit')).toBe(
       estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 0.5, mipmapped: true }),
     );
-    // #618's criterion: it FALLS, from the 136 MiB the RGBA8 set was estimated at.
-    expect(before).toBeGreaterThan(130 * 2 ** 20);
-    expect(total).toBeLessThan(before - 60 * 2 ** 20);
+    // #618's criterion: it FALLS, from the ~167 MiB the RGBA8 set was estimated at, the
+    // building atlases on neither side.
+    const atlasBytes = sum(isBuildingAtlas);
+    expect(before).toBeGreaterThan(160 * 2 ** 20);
+    expect(total - atlasBytes).toBeLessThan(before - 60 * 2 ** 20);
     // ⚠️ Non-vacuity: the set is real, so the estimate is a real fraction of
     // the ceiling rather than a rounding error under it.
     expect(total).toBeGreaterThan(REALISTIC_TEXTURE_MEMORY_BYTES / 4);
