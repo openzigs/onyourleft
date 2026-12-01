@@ -35,6 +35,7 @@ import {
   builtAppProblems,
   builtAssetProblems,
   builtConfigProblems,
+  builtNoticesProblems,
   encryptionProblems,
   withoutIconSize,
   launchedPid,
@@ -537,6 +538,74 @@ describe('the built Assets.car — #1759', () => {
       return `${idiom[/** @type {keyof typeof idiom} */ (image.idiom)]}@${String(scale)}x/${String(pixels)}`;
     });
     expect([...declared].sort()).toEqual([...EXPECTED.icons].sort());
+  });
+});
+
+describe('the third-party notices in the built app — #1758', () => {
+  // The committed document is what `vite build` copies into dist and
+  // `cap sync ios` into App/App/public, byte for byte; CI runs the same check
+  // on the copy inside the built .app.
+  const document = read('apps', 'web', 'public', 'licences', 'third-party.txt');
+  const closure = JSON.parse(read('apps', 'mobile', 'ios-native-closure.json'));
+  const embedded = ['Capacitor.framework', 'Cordova.framework'];
+
+  it('passes the document this tree ships, with the frameworks CI saw embedded', () => {
+    expect(builtNoticesProblems(document, closure, embedded)).toEqual([]);
+  });
+
+  it('fails a framework in the app that no listed package accounts for', () => {
+    expect(builtNoticesProblems(document, closure, [...embedded, 'Extra.framework'])).toEqual([
+      'Frameworks/Extra.framework is in the app and no package in ' +
+        'apps/mobile/ios-native-closure.json puts it there: it ships with no notice',
+    ]);
+  });
+
+  it('fails a listed framework the app no longer embeds', () => {
+    expect(builtNoticesProblems(document, closure, ['Capacitor.framework'])).toEqual([
+      'Cordova.framework is listed in apps/mobile/ios-native-closure.json and the app does ' +
+        'not embed it: it no longer ships',
+    ]);
+  });
+
+  it('fails an app with no notices file in it', () => {
+    expect(builtNoticesProblems(null, closure, embedded)).toEqual([
+      'public/licences/third-party.txt is not in the app, so no notice ships with it',
+    ]);
+  });
+
+  it("fails a document missing a package's entry, licence text or contained NOTICE", () => {
+    const [pkg] = closure.packages;
+    const licence = pkg.licenceFile.text.trim();
+    const notice = pkg.contains[0].notice.text.trim();
+    expect(
+      builtNoticesProblems(
+        document.replace(`Name: ${pkg.identity}\n`, 'Name: x\n'),
+        closure,
+        embedded,
+      ),
+    ).toEqual([`the app's notices have no entry for ${pkg.identity} ${pkg.version}`]);
+    expect(builtNoticesProblems(document.replaceAll(licence, '(gone)'), closure, embedded)).toEqual(
+      [`the app's notices do not carry ${pkg.identity}'s licence text`],
+    );
+    expect(builtNoticesProblems(document.replaceAll(notice, '(gone)'), closure, embedded)).toEqual([
+      `the app's notices do not carry the NOTICE of the code inside ${pkg.identity}`,
+    ]);
+  });
+
+  it("fails a document missing a plugin's npm package, whose notice covers its Swift", () => {
+    expect(
+      builtNoticesProblems(
+        document.replace('\nName: @capacitor/splash-screen\n', '\nName: x\n'),
+        closure,
+        embedded,
+      ),
+    ).toEqual([
+      "the app's notices have no entry for @capacitor/splash-screen, which CapacitorSplashScreen is built from",
+    ]);
+  });
+
+  it('reads a document written with CRLF line ends the same', () => {
+    expect(builtNoticesProblems(document.replace(/\n/g, '\r\n'), closure, embedded)).toEqual([]);
   });
 });
 

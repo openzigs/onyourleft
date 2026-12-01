@@ -132,8 +132,10 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   is **MIT, Copyright (c) 2022-present Drifty Co.**; it ships Capacitor and Cordova as prebuilt
   `xcframework`s whose download checksums its `Package.swift` pins. Its licence refers to a NOTICE
   file for third-party components, and the repository at that commit has none. `Package.resolved`
-  pins that commit, and the CI build refuses any other resolution. The iOS native closure and its
-  notices are #1758.
+  pins that commit, and the CI build refuses any other resolution. The iOS native closure is
+  [`ios-native-closure.json`](ios-native-closure.json) (#1758), rendered into part 6 of the third-party
+  notices the app carries; `src/ios/native-closure.test.ts` holds it to `Package.resolved` and
+  `Package.swift`, and `tools/ios-ci.mjs built-app` to the built app.
 - **No system back, and no swipe-back (#3238)**: iOS has no counterpart of Android's back press
   (`apps/web/src/shell/android-back.ts`), and WebKit's edge swipe-back
   (`allowsBackForwardNavigationGestures`) is off: nothing in the app's Swift, its two plugins or the
