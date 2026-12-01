@@ -92,6 +92,34 @@ public enum RideRestoration {
         launchCentrals.contains(restoreIdentifier) ? held : []
     }
 
+    /// Whether this launch is iOS bringing back a ride it ended: it relaunched
+    /// the app for this central, and a ride was holding sensors when it did.
+    /// The owner's ruling of 2026-12-01 on #1763: on exactly this launch the
+    /// web side carries the recovered ride on recording with no press. Any
+    /// other launch (the rider opening the app after a crash or a force-quit)
+    /// is not one, and the ride is offered back as before.
+    public static func relaunchedForRide(held: [UUID], launchCentrals: [String]) -> Bool {
+        !held.isEmpty && launchCentrals.contains(restoreIdentifier)
+    }
+
+    /// The longest wait before a held sensor that failed to connect is asked again.
+    public static let longestRetryDelay: TimeInterval = 60
+
+    /// The wait before asking again for a held sensor whose connect has
+    /// failed `failures` times in a row (one or more): 1 s, doubling, up to
+    /// `longestRetryDelay`. A sensor that refuses at once (a pairing or
+    /// encryption failure) would otherwise be a tight connect-and-fail loop.
+    public static func retryDelay(afterFailures failures: Int) -> TimeInterval {
+        let doublings = min(max(failures, 1) - 1, 6)
+        return min(TimeInterval(1 << doublings), longestRetryDelay)
+    }
+
+    /// The disconnected peripherals to ask to connect now: every one but those
+    /// still waiting out a failed connect's back-off.
+    public static func connectNow(disconnected: [UUID], waiting: Set<UUID>) -> [UUID] {
+        disconnected.filter { !waiting.contains($0) }
+    }
+
     /// The held list as it is kept on disk: one UUID a line.
     public static func encodeHeld(_ held: [UUID]) -> Data {
         Data(held.map(\.uuidString).joined(separator: "\n").utf8)

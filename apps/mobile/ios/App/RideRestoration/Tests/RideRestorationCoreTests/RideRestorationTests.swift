@@ -87,6 +87,46 @@ final class RideRestorationTests: XCTestCase {
             RideRestoration.heldAtLaunch(held: held, launchCentrals: ["another.central"]), [])
     }
 
+    func testOnlyARelaunchForTheCentralWithARideHoldingSensorsIsOneForTheRide() {
+        let held = [UUID()]
+        let ours = [RideRestoration.restoreIdentifier]
+        XCTAssertTrue(RideRestoration.relaunchedForRide(held: held, launchCentrals: ours))
+        // The rider opening the app, after a crash or a force-quit.
+        XCTAssertFalse(RideRestoration.relaunchedForRide(held: held, launchCentrals: []))
+        XCTAssertFalse(RideRestoration.relaunchedForRide(held: held, launchCentrals: ["another.central"]))
+        // A relaunch with no ride holding anything has no ride to carry on.
+        XCTAssertFalse(RideRestoration.relaunchedForRide(held: [], launchCentrals: ours))
+    }
+
+    func testAFailedConnectIsAskedAgainAfterADoublingWaitWithACeiling() {
+        XCTAssertEqual(RideRestoration.retryDelay(afterFailures: 1), 1)
+        XCTAssertEqual(RideRestoration.retryDelay(afterFailures: 2), 2)
+        XCTAssertEqual(RideRestoration.retryDelay(afterFailures: 3), 4)
+        XCTAssertEqual(RideRestoration.retryDelay(afterFailures: 6), 32)
+        XCTAssertEqual(RideRestoration.retryDelay(afterFailures: 7), RideRestoration.longestRetryDelay)
+        XCTAssertEqual(RideRestoration.retryDelay(afterFailures: 1_000), RideRestoration.longestRetryDelay)
+        // Never no wait at all, which is the tight loop.
+        XCTAssertGreaterThan(RideRestoration.retryDelay(afterFailures: 0), 0)
+    }
+
+    func testASensorWaitingOutABackOffIsNotAskedAgainUntilItsWaitIsOver() {
+        let waiting = UUID()
+        let dropped = UUID()
+        XCTAssertEqual(
+            RideRestoration.connectNow(disconnected: [waiting, dropped], waiting: [waiting]), [dropped])
+        XCTAssertEqual(RideRestoration.connectNow(disconnected: [waiting], waiting: []), [waiting])
+    }
+
+    func testASensorTheRiderForgetsMidRideIsCancelledAndNeverAskedForAgain() {
+        // The web side holds again with the list the rider left (#1763's review):
+        // the forgotten one is cancelled, and nothing asks to connect it.
+        let strap = UUID()
+        let forgotten = UUID()
+        let plan = RideRestoration.plan(held: [strap], adopted: [strap, forgotten])
+        XCTAssertEqual(plan.cancel, [forgotten])
+        XCTAssertFalse(plan.connect.contains(forgotten))
+    }
+
     func testTheHeldListRoundTripsAndAMissingOrDamagedFileHoldsNothingItCannotRead() {
         let held = [UUID(), UUID()]
         XCTAssertEqual(RideRestoration.decodeHeld(RideRestoration.encodeHeld(held)), held)

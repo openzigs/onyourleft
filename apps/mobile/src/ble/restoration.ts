@@ -26,12 +26,17 @@
 
 import { registerPlugin } from '@capacitor/core';
 
-/** The two methods `RideRestorationPlugin` declares. */
+/** The three methods `RideRestorationPlugin` declares. */
 export interface RideRestorationPlugin {
   /** Hold exactly these sensors, by their CoreBluetooth identifiers. */
   hold(options: { ids: string[] }): Promise<void>;
   /** Hold nothing. */
   release(): Promise<void>;
+  /**
+   * Whether iOS relaunched the app to bring back a ride it ended — answered
+   * `true` once, on that launch, and `false` after.
+   */
+  relaunched(): Promise<{ relaunched: boolean }>;
 }
 
 /**
@@ -43,10 +48,19 @@ export function capacitorRideRestorationPlugin(): RideRestorationPlugin {
   return registerPlugin<RideRestorationPlugin>('RideRestoration');
 }
 
-/** What a ride asks of restoration: hold its sensors, then let them go. */
+/**
+ * What a ride asks of restoration: hold its sensors, then let them go; and,
+ * as the app opens, whether iOS relaunched it to bring back a ride it ended.
+ */
 export interface RideRestoration {
   hold(ids: readonly string[]): Promise<void>;
   release(): Promise<void>;
+  /**
+   * The owner's ruling of 2026-12-01 on #1763: on that relaunch, and only on
+   * it, the recovered ride carries on recording with no press. Anything but
+   * an answer of exactly `true` is `false`, so the ride is offered back.
+   */
+  relaunchedForRide(): Promise<boolean>;
 }
 
 /** Restoration over the plugin. A rejection is passed through. */
@@ -54,5 +68,13 @@ export function rideRestoration(plugin: RideRestorationPlugin): RideRestoration 
   return {
     hold: async (ids) => plugin.hold({ ids: [...ids] }),
     release: async () => plugin.release(),
+    relaunchedForRide: async () => {
+      const answer: unknown = await plugin.relaunched();
+      return (
+        typeof answer === 'object' &&
+        answer !== null &&
+        (answer as { relaunched?: unknown }).relaunched === true
+      );
+    },
   };
 }

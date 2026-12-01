@@ -4,10 +4,16 @@ import { describe, expect, it } from 'vitest';
 
 import { rideRestoration, type RideRestorationPlugin } from './restoration';
 
-function scripted(): RideRestorationPlugin & { readonly calls: unknown[] } {
+function scripted(
+  relaunched: unknown = { relaunched: false },
+): RideRestorationPlugin & { readonly calls: unknown[] } {
   const calls: unknown[] = [];
   return {
     calls,
+    relaunched: () => {
+      calls.push('relaunched');
+      return Promise.resolve(relaunched as { relaunched: boolean });
+    },
     hold: (options) => {
       calls.push(['hold', options]);
       return Promise.resolve();
@@ -45,5 +51,14 @@ describe('rideRestoration (#1763)', () => {
         Promise.reject(new Error('"RideRestoration" plugin is not implemented on android')),
     };
     await expect(rideRestoration(refusing).hold(['A'])).rejects.toThrow('not implemented');
+  });
+
+  it('says a relaunch for the ride only on an answer of exactly true', async () => {
+    const plugin = scripted({ relaunched: true });
+    expect(await rideRestoration(plugin).relaunchedForRide()).toBe(true);
+    expect(plugin.calls).toEqual(['relaunched']);
+    for (const answer of [{ relaunched: false }, { relaunched: 'true' }, {}, null, undefined]) {
+      expect(await rideRestoration(scripted(answer)).relaunchedForRide()).toBe(false);
+    }
   });
 });

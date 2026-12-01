@@ -12,7 +12,9 @@
 // connection request to each of the ride's sensors, which is what lets iOS
 // relaunch the app in the background after terminating it to reclaim memory;
 // the web side then starts and reconnects through the plugin, as it does when
-// the app opens (#2669).
+// the app opens (#2669), and, on that relaunch only, carries the recovered
+// ride on recording with no press (the owner's ruling of 2026-12-01; the
+// `relaunched` method below, and `shell-ride-controller.ts`).
 //
 // ⚠️ Never after a force-quit: Apple's Core Bluetooth Background Processing
 // guide says a user who swipes the app away has ended it, and iOS restores
@@ -36,6 +38,13 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
     private var held: [UUID] = []
     /// Strong references, which CoreBluetooth requires for a peripheral to stay connected.
     private var adopted: [UUID: CBPeripheral] = [:]
+    /// Failed connects in a row, per sensor, for the back-off.
+    private var failures: [UUID: Int] = [:]
+    /// Sensors waiting out a failed connect's back-off, not asked again until it ends.
+    private var waiting: Set<UUID> = []
+    /// Whether iOS relaunched the app for this central with a ride holding
+    /// sensors: the web side asks once, and carries the ride on (owner, 2026-12-01).
+    private var relaunchedForRide = false
 
     /// Where the held list survives the app being terminated: Application
     /// Support, which is not purged and not shown to the rider.
@@ -56,12 +65,24 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
             // so that no later launch can find it.
             persist()
         }
+        relaunchedForRide = RideRestoration.relaunchedForRide(held: held, launchCentrals: centrals)
         if RideRestoration.startsAtLaunch(held: held, launchCentrals: centrals) {
             start()
         }
     }
 
-    /// A ride is active: hold exactly these sensors.
+    /// Whether this launch is iOS bringing back a ride it ended, answered
+    /// once: a web view that loads again later in the same process (a reload,
+    /// a crash of its content process) is not that relaunch, and offers the
+    /// ride back rather than carrying it on.
+    func takeRelaunchedForRide() -> Bool {
+        defer { relaunchedForRide = false }
+        return relaunchedForRide
+    }
+
+    /// A ride is active: hold exactly these sensors. Also how the web side
+    /// lets go of one the rider forgets mid-ride: it holds again without it,
+    /// and `reconcile` cancels it, so the link is not asked for again.
     func hold(_ identifiers: [UUID]) {
         held = identifiers
         persist()
@@ -113,6 +134,8 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
         guard let manager, manager.state == .poweredOn else { return }
         let plan = RideRestoration.plan(held: held, adopted: Array(adopted.keys))
         for identifier in plan.cancel {
+            failures[identifier] = nil
+            waiting.remove(identifier)
             if let peripheral = adopted.removeValue(forKey: identifier) {
                 manager.cancelPeripheralConnection(peripheral)
             }
@@ -120,8 +143,11 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
         for peripheral in manager.retrievePeripherals(withIdentifiers: plan.connect) {
             adopted[peripheral.identifier] = peripheral
         }
-        for peripheral in adopted.values where peripheral.state == .disconnected {
-            manager.connect(peripheral, options: nil)
+        let disconnected = adopted.values.filter { $0.state == .disconnected }.map(\.identifier)
+        for identifier in RideRestoration.connectNow(disconnected: disconnected, waiting: waiting) {
+            if let peripheral = adopted[identifier] {
+                manager.connect(peripheral, options: nil)
+            }
         }
     }
 
@@ -143,10 +169,25 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate {
         reconcile()
     }
 
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        failures[peripheral.identifier] = nil
+    }
+
+    /// Asked again after a back-off (`RideRestoration.retryDelay`), never at
+    /// once: a sensor that refuses straight away would otherwise be a tight
+    /// connect-and-fail loop on the main queue.
     func centralManager(
         _ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?
     ) {
-        reconcile()
+        let identifier = peripheral.identifier
+        let count = (failures[identifier] ?? 0) + 1
+        failures[identifier] = count
+        waiting.insert(identifier)
+        DispatchQueue.main.asyncAfter(deadline: .now() + RideRestoration.retryDelay(afterFailures: count)) {
+            [weak self] in
+            self?.waiting.remove(identifier)
+            self?.reconcile()
+        }
     }
 }
 
@@ -158,6 +199,7 @@ public class RideRestorationPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "hold", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "release", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "relaunched", returnType: CAPPluginReturnPromise),
     ]
 
     /// Hold the sensors named by `ids`, CoreBluetooth identifiers as strings.
@@ -174,6 +216,13 @@ public class RideRestorationPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             RideRestorationCentral.shared.release()
             call.resolve()
+        }
+    }
+
+    /// Whether iOS relaunched the app to bring back a ride it ended, once.
+    @objc func relaunched(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            call.resolve(["relaunched": RideRestorationCentral.shared.takeRelaunchedForRide()])
         }
     }
 }

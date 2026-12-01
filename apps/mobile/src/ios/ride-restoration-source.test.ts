@@ -11,7 +11,8 @@
  * thing in `didFinishLaunching`, the plugin the web side calls registered on
  * the bridge the scene shows, the Swift compiled and the package linked, and
  * the package's XCTest run by the `ios` CI shard. Delete any one and this goes
- * red, until the trait is set back to `false`.
+ * red; set the trait back to `false` as well and it is green again, because
+ * a trait that claims nothing needs no path.
  *
  * It reads source, as `android/recording-service-source.test.ts` does: the
  * `ios` shard compiles the Swift, and `RideRestorationTests.swift` tests the
@@ -73,6 +74,15 @@ function restorationPath(): Record<string, boolean> {
       /^\s*RideRestorationCentral\.shared\.startAtLaunch\(launchOptions\)$/m.test(
         didFinish.split('\n').slice(1, 6).join('\n'),
       ),
+    'a relaunch for the central is told to the web side once':
+      /relaunchedForRide = RideRestoration\.relaunchedForRide\(held: held, launchCentrals: centrals\)/.test(
+        central,
+      ) && /defer \{ relaunchedForRide = false \}/.test(central),
+    'a failed connect is asked again after a back-off, never at once':
+      /didFailToConnect[^]*?asyncAfter\(deadline: \.now\(\) \+ RideRestoration\.retryDelay\(afterFailures:/.test(
+        central,
+      ) &&
+      /RideRestoration\.connectNow\(disconnected: disconnected, waiting: waiting\)/.test(central),
     'the plugin is registered on the bridge': bridge.includes(
       'bridge?.registerPluginInstance(RideRestorationPlugin())',
     ),
@@ -95,12 +105,16 @@ function restorationPath(): Record<string, boolean> {
 describe('the iOS restoration trait is the restoration code path (#1763)', () => {
   it('is true exactly while every link of the path is written', () => {
     const path = restorationPath();
-    expect(path).toEqual(Object.fromEntries(Object.keys(path).map((link) => [link, true])));
+    // Every link is required only while the trait claims restoration, so the
+    // pin reads in both directions.
+    if (IOS_TRAITS.canRestoreConnectionsInBackground) {
+      expect(path).toEqual(Object.fromEntries(Object.keys(path).map((link) => [link, true])));
+    }
     expect(IOS_TRAITS.canRestoreConnectionsInBackground).toBe(Object.values(path).every(Boolean));
   });
 
   it('declares, and implements, each method the adapter calls, as a promise', () => {
-    for (const method of ['hold', 'release']) {
+    for (const method of ['hold', 'release', 'relaunched']) {
       expect(adapter).toContain(`plugin.${method}(`);
       expect(central).toContain(
         `CAPPluginMethod(name: "${method}", returnType: CAPPluginReturnPromise)`,
