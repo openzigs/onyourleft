@@ -80,6 +80,7 @@ import { hrefFor, matchHash, routeById } from './shell/routes';
 import { createOpenWorldEntry } from './game/open-world/entry';
 import { lazyOpenWorldSessions } from './game/open-world/session-lazy';
 import { openWorldStartPort, type OpenWorldStartPort } from './game/open-world/start-port';
+import { groupRideSuggestPort } from './game/group-ride/suggest-port';
 import { ridingPlace } from './routing/riding-place';
 import { startCoverage } from './game/open-world/start';
 import { NO_LAUNCH, type LaunchPort } from './shell/launch-port';
@@ -909,6 +910,11 @@ function buildGamePort(
     // heart-rate zone — the local athlete's row, and only theirs.
     // `game/own-threshold.test.ts` reads it through a real store.
     ownThresholdHeartRate: ownThresholdHeartRateFrom(store),
+    // #3423: the group ride's suggested speed, from the local athlete's own
+    // recent solo rides on this device, and only theirs. ⚠️ An optional
+    // member; only this line imports `suggest-port.ts`, so dropping it is a
+    // red `check:wiring` (WIRE001).
+    groupRideSuggest: groupRideSuggestPort({ store, owner: LOCAL_ATHLETE }),
     loadRiderGhost: async (route: string): Promise<RiderGhostLoad> => {
       if (ghosts === undefined) return { kind: 'unavailable' };
       const saved = await store.getRoute(LOCAL_ATHLETE, routeId(route));

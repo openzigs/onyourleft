@@ -20,7 +20,9 @@
  * is lit: a 4 px edge in the HUD's ink (#3371, `theme.css`
  * §`.oyl-hud__pull-off`). Anywhere else the button is `aria-disabled`, drawn
  * in the HUD's muted ink with a dashed edge, and described by
- * {@link PULL_OFF_NOT_ON_FRONT_SENTENCE}, a sentence off the screen; a press
+ * {@link PULL_OFF_NOT_ON_FRONT_SENTENCE}, a sentence off the screen, or
+ * {@link PULL_OFF_AHEAD_SENTENCE} while the rider is ahead of the line
+ * (#3493); a press
  * then asks nothing. `aria-disabled` and not `disabled`, for
  * `ItemControl.tsx`'s reason: it stays in the tab order and says why. The key
  * and a pad are not gated here: the ride refuses a press off the front
@@ -75,6 +77,14 @@ export const PULL_OFF_BUTTON_LABEL = 'Pull off left';
  * wording, for the owner's approval in #3307's pull request.
  */
 export const PULL_OFF_NOT_ON_FRONT_SENTENCE = 'You are not on the front.';
+
+/**
+ * Why the button is unavailable while the rider is off the front of the line
+ * (#3493): ahead of every rider of it, with their seat given up, so it is
+ * nobody's turn they could end. The owner's words of 2026-11-29, for approval
+ * in #3493's pull request.
+ */
+export const PULL_OFF_AHEAD_SENTENCE = 'You are ahead of the group, not on your turn.';
 
 /**
  * What the control says while the touch lock is on. New rider-facing
@@ -167,7 +177,7 @@ export function GroupRideControls(props: GroupRideControlsProps): JSX.Element {
       </button>
       {input.onFront ? null : (
         <p id={NOT_ON_FRONT_ID} className="oyl-visually-hidden">
-          {PULL_OFF_NOT_ON_FRONT_SENTENCE}
+          {input.ahead === true ? PULL_OFF_AHEAD_SENTENCE : PULL_OFF_NOT_ON_FRONT_SENTENCE}
         </p>
       )}
       {props.touchLocked ? (

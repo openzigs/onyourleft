@@ -26,7 +26,10 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         `dev.openzigs.onyourleft`, no team: CI builds it
                         unsigned) and `App/App/Info.plist` (the Bluetooth and
                         camera strings, `bluetooth-central` and no other
-                        background mode). `App/App/public`, `config.xml`,
+                        background mode) and, since #1775,
+                        `App/App/PrivacyInfo.xcprivacy` (no tracking, no
+                        required-reason API, the collected data types).
+                        `App/App/public`, `config.xml`,
                         `capacitor.config.json` and
                         `capacitor-cordova-ios-plugins/` are what `cap sync
                         ios` writes, ignored and pruned. The `ios` shard of
@@ -60,7 +63,16 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         WebView background to use it
     src/ios/            since #1756, the scan that keeps network APIs out of
                         the Swift under ios/ (`swift-network.test.ts`, its
-                        allowed list empty; #3244 is the fuller gate)
+                        allowed list empty; #3244 is the fuller gate), and
+                        since #1775 the privacy manifest's rules
+                        (`privacy-manifest.ts`): a required-reason API scan of
+                        every shipped native source, plugins and Capacitor's
+                        included, and the collected types held to the App
+                        Privacy label's rows (`app-privacy.ts`, #1776), each
+                        tied to its Data Safety row by a test; since #1780
+                        `app-store-listing.ts`, which reads `APP_STORE.md`, the
+                        listing and review notes pasted into App Store Connect,
+                        and holds them to Apple's limits and naming rules
     src/index.ts        what the shell offers the client that runs inside it —
                         the reason this package is no longer an island (§4h)
     src/ble/            the Capacitor transport against #39's interface,
@@ -98,8 +110,11 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         instrument every #615 issue is measured with. The
                         summary's arithmetic IS decidable, so it has a Vitest
                         suite (`tools/**/*.test.mjs`, in the mobile project).
-                        Since #1756 `ios-ci.mjs` is the iOS job's three
-                        checks (the Xcode floor, the built Info.plist, the
-                        simulator launch), macOS-only like the job, with its
+                        Since #1756 `ios-ci.mjs` is the iOS job's checks
+                        (the Xcode floor, the asset catalog with no
+                        compiler warning (#1759), the built Info.plist,
+                        Assets.car and config, since #1775 privacy
+                        manifests, the simulator launch),
+                        macOS-only like the job, with its
                         decisions tested in `ios-ci.test.mjs` on any machine
 ```

@@ -35,7 +35,7 @@
  * | `surfaces` | the road, the ground, the hills on the horizon, and since #1565 the cross streets, in the road's own material, and since #2699 the overpasses' embankments, in the ground's | the same meshes, in their photographed materials, and since #2972 the mapped footways and zebras |
  * | `vegetation` | the trees, shrubs and rocks | their near meshes |
  * | `impostors` | — (there are none) | the far trees' billboards |
- * | `structures` | buildings, walls, hedges, fences, signposts, and since #966 the start and finish gantries and the wordmark's boards; since #1535 the village pavements and #1536 their street furniture | the same, photographed, and since #679 the start and finish gantries; since #966 the wordmark's boards; since #1535 the village pavements and #1536 their street furniture; since #1541 the people on them and on the footways; since #3279 the road signs |
+ * | `structures` | buildings, walls, hedges, fences, signposts, and since #966 the start and finish gantries and the wordmark's boards; since #1535 the village pavements and #1536 their street furniture | the same, photographed, and since #679 the start and finish gantries; since #966 the wordmark's boards; since #1535 the village pavements and #1536 their street furniture; since #1541 the people on them and on the footways; since #3279 the road signs; since #3286 the cows, sheep and bales in the mapped fields |
  * | `water` | streams, lakes, bridges | the same |
  * | `riders` | the three riders, their contact shadows and the shadow map's catcher | the MakeHuman riders, and the same shadows |
  *
@@ -65,12 +65,17 @@ import {
   BridgeBelt,
   ContactShadowBelt,
   DecorationBelt,
+  FieldLifeBelt,
   FootwayBelt,
   FurnitureBelt,
   GantryBelt,
   GroundBlobBelt,
   HorizonRing,
   LogoBelt,
+  MAPPED_BUILDING_WARM_UP,
+  MappedBuildingBelt,
+  ParkDressingBelt,
+  ParkedCarBelt,
   PavementBelt,
   PeopleBelt,
   RealisticRiderBelt,
@@ -82,6 +87,7 @@ import {
   ScatterBelt,
   SideRoadBelt,
   SkyDome,
+  StreetNameBelt,
   TerrainBelt,
   VillageHouseBelt,
   WaterBelt,
@@ -94,6 +100,8 @@ export interface SceneNode {
   visible: boolean;
   /** three's own class name for the object: `Mesh`, `Group`, `DirectionalLight`… */
   readonly type: string;
+  /** three's `name`: empty, but for the meshes a view names to be told apart (#3286). */
+  readonly name?: string;
   /** Set by three on every `Mesh`, `InstancedMesh` included. */
   readonly isMesh?: boolean;
   readonly material?: unknown;
@@ -167,6 +175,19 @@ export const LAYER_OWNERS: ReadonlyMap<{ prototype: object }, Ownership> = new M
   [DecorationBelt, 'structures'],
   // #1566: the villages' houses as #1585's models, realistic only.
   [VillageHouseBelt, 'structures'],
+  // #3286: the cows, sheep and bales in the mapped fields, realistic only,
+  // with the people as what stands in the world and is not a plant. Its own
+  // cost pair is the `-field-life` lever, which plans none. The owner's
+  // finding of 2026-11-28 on #3384: unowned, its mesh made every layer fail.
+  [FieldLifeBelt, 'structures'],
+  // The same finding's other unowned meshes, each realistic only and each a
+  // built thing standing in the world: the mapped buildings' three meshes
+  // (#1549, #1585, #3334), the golf courses' and cemeteries' dressing
+  // (#2685), the parked cars (#3278) and the street names (#2973).
+  [MappedBuildingBelt, 'structures'],
+  [ParkDressingBelt, 'structures'],
+  [ParkedCarBelt, 'structures'],
+  [StreetNameBelt, 'structures'],
   // #3279: the road signs, realistic only, with the signposts they stand beside.
   [RoadSignBelt, 'structures'],
   [RiderBelt, 'riders'],
@@ -235,6 +256,14 @@ export function installLayerSwitch(off: readonly Layer[]): LayerSwitch {
   const skyOff = off.includes('sky');
 
   const place = (from: SceneLike): void => {
+    // #3286: the mapped buildings' two warm-up meshes, which the realistic
+    // drawing adds with `scene.add` once a ride carries buildings: hidden,
+    // with no vertex, there only to link programs. They draw nothing, so no
+    // layer owns them; left over, they made the road one of three.
+    const warmUps = from.children.filter(
+      (child) => !owners.has(child) && child.name === MAPPED_BUILDING_WARM_UP,
+    );
+    for (const warmUp of warmUps) owners.set(warmUp, 'always');
     // The two meshes the view adds with `scene.add` itself: the riders'
     // shadow-map catcher and the road, each the only one of its kind left over.
     const leftOver = from.children.filter((child) => !owners.has(child) && child.isMesh === true);

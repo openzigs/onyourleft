@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { BotCapacity } from '../lap-race/wbal';
 import { GroupRideError } from './errors';
+import { ROTATION_MAIN_LOGS, type MainLogEntry } from './fixtures/rotation-main';
 import { frontSpells, rideLine, SCRIPT_GROUP_SPEED_MPS, type LineWindow } from './line-testing';
 import rolesSource from './roles.ts?raw';
 import { isLineRole, LINE_PHASES, RIDER_ROLES, type LinePhase, type RiderRole } from './roles';
@@ -20,15 +21,21 @@ import {
   ROTATION_CLIMB_HOLD_METRES,
   ROTATION_EASE_SHARE,
   ROTATION_FADE_DWELL_MS,
+  ROTATION_FRONT_FOLLOW_MPS,
   ROTATION_FORMING_MOST_MS,
+  ROTATION_RIDER_CHANGE_MOST_MS,
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
+  ROTATION_RIDER_THROUGH_MS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
+  riderSurging,
   startRotation,
   stepRotation,
   type LineMember,
+  type RotationPull,
   type RotationState,
+  type RotationStep,
   type RotationView,
 } from './rotation';
 
@@ -269,10 +276,69 @@ describe('steady → changing', () => {
     expect(windowAt(windows, change.atMs - ROTATION_WINDOW_MS).roles['you']).toBe('on-front');
   });
 
-  it('a rider who rides the group’s speed on the front is not brought round', () => {
+  it('a rider who rides the group’s speed on the front is not brought round by a change: never put aside', () => {
     const line = [RIDER, bot('b1'), bot('b2')];
     const { windows } = rideLine({ line, seed: 1, seconds: 300 });
-    expect(changes(windows)).toEqual([]);
+    // The bots rotate among themselves after the next rider comes through (#3499); the rider is never the one aside.
+    expect(changes(windows).filter((window) => window.step.state.aside === 'you')).toEqual([]);
+  });
+
+  it('#3499: asked twice and still on the front, the rider is passed by the next rider 15 s later and drops in behind it', () => {
+    expect(ROTATION_RIDER_THROUGH_MS).toBe(15_000);
+    const line = [RIDER, bot('b1'), bot('b2')];
+    const { windows } = rideLine({ line, seed: 1, seconds: 120 });
+    const through = windows.find((window) =>
+      window.requests.some((request) => request.kind === 'coming-through'),
+    ) as LineWindow;
+    const at = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    expect(through.atMs).toBe(at);
+    // Not a change with the rider aside: the bot on their wheel has the front, the rider the seat behind it.
+    expect(through.phase).toBe('steady');
+    expect(through.order).toEqual(['b1', 'you', 'b2']);
+    expect(through.roles['you']).toBe('second-wheel');
+    expect(through.step.state.pull?.by).toBe('b1');
+    // The window before, the rider was still on the front.
+    const before = windows[windows.indexOf(through) - 1] as LineWindow;
+    expect(before.order[0]).toBe('you');
+    expect(before.atMs).toBe(at - ROTATION_WINDOW_MS);
+  });
+
+  it('#3499: a bend under the line in the hand-over window defers the next rider coming through until the road clears', () => {
+    const line = [RIDER, bot('b1'), bot('b2')];
+    const at = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    // Flat to 430 m: both asks are made on it (the front is near 250 m and 330 m), then a tight bend to 560 m,
+    // which is under the line when the hand-over is due (the front is near 460 m).
+    const bendRadiusM = (frontM: number): number | null =>
+      frontM >= 430 && frontM < 560 ? 20 : null;
+    const { windows } = rideLine({ line, seed: 1, seconds: 120, bendRadiusM });
+    const asks = windows.filter((window) =>
+      window.requests.some((request) => request.kind === 'pull-off-repeat'),
+    );
+    expect(asks).toHaveLength(1);
+    // Both asks were made on the flat; the bend is under the line when the hand-over is due.
+    expect(windowAt(windows, at).view.bendRadiusM).toBe(20);
+    expect(windowAt(windows, at).order[0]).toBe('you');
+    const through = windows.find((window) =>
+      window.requests.some((request) => request.kind === 'coming-through'),
+    ) as LineWindow;
+    expect(through.atMs).toBeGreaterThan(at);
+    expect(through.view.bendRadiusM).toBeNull();
+    expect(through.order).toEqual(['b1', 'you', 'b2']);
+  });
+
+  it('#3499: a climb ahead in the hand-over window defers the next rider coming through until the crest', () => {
+    const line = [RIDER, bot('b1'), bot('b2')];
+    const at = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    // Flat to 430 m; the climb is under the line from there and crests at 560 m.
+    const climbAheadM = (frontM: number): number | null =>
+      frontM < 430 ? null : frontM < 560 ? 0 : null;
+    const { windows } = rideLine({ line, seed: 1, seconds: 120, climbAheadM });
+    expect(windowAt(windows, at).view.climbAheadM).toBe(0);
+    const through = windows.find((window) =>
+      window.requests.some((request) => request.kind === 'coming-through'),
+    ) as LineWindow;
+    expect(through.atMs).toBeGreaterThan(at);
+    expect(through.view.climbAheadM).toBeNull();
   });
 });
 
@@ -283,25 +349,42 @@ describe('the rider’s pull asks for the pull-off once, and once more, and neve
     const asked = windows.flatMap((window) =>
       window.requests.map((request) => [window.atMs, request.kind]),
     );
-    expect(asked).toEqual([
+    // Then, from #3499, the next rider comes through: the first pull's asks are these two.
+    expect(asked.slice(0, 3)).toEqual([
       [ROTATION_RIDER_PULL_MS, 'pull-off-due'],
       [ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS, 'pull-off-repeat'],
+      [
+        ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS,
+        'coming-through',
+      ],
     ]);
   });
 
-  it('not while a climb holds the change: the ask waits for the crest', () => {
+  it('#3443: on a climb too, at the target and after the grace; only the hand-over waits for the crest', () => {
     const line = [RIDER, bot('b1'), bot('b2')];
-    // The climb starts 400 m in and crests at 600 m; the front is at 250 m at 30 s.
+    // The climb starts 300 m in and crests at 900 m; the front is at 250 m at 30 s.
     const { windows } = rideLine({
       line,
       seed: 1,
       seconds: 120,
-      climbAheadM: (frontM) => (frontM < 400 ? 400 - frontM : frontM < 600 ? 0 : null),
+      climbAheadM: (frontM) => (frontM < 300 ? 300 - frontM : frontM < 900 ? 0 : null),
     });
-    const due = windows.find((window) => window.requests.length > 0) as LineWindow;
-    expect(due.requests).toEqual([{ kind: 'pull-off-due' }]);
-    expect(due.view.climbAheadM).toBeNull();
-    expect(windows[windows.indexOf(due) - 1]?.view.climbAheadM).toBe(0);
+    const asked = windows.flatMap((window) =>
+      window.requests.map((request) => [window.atMs, request.kind, window.view.climbAheadM]),
+    );
+    const through = ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+    // Both asks inside the hold (the front 50 m before the climb, then on it), as on the level.
+    expect(asked.slice(0, 2).map(([at, ask]) => [at, ask])).toEqual([
+      [ROTATION_RIDER_PULL_MS, 'pull-off-due'],
+      [ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS, 'pull-off-repeat'],
+    ]);
+    expect(asked[0]?.[2]).toBeCloseTo(50, 6);
+    expect(asked[1]?.[2]).toBe(0);
+    // The next rider coming through is a change the line starts: it waits for the crest.
+    const [atMs, kind, climb] = asked[2] as [number, string, number | null];
+    expect(kind).toBe('coming-through');
+    expect(atMs).toBeGreaterThan(through);
+    expect(climb).toBeNull();
   });
 });
 
@@ -375,8 +458,13 @@ describe('a rider who never signals and holds a wheel stays in the group with no
       expect(['forming', 'steady', 'changing', 'latching']).toContain(window.phase);
     }
     const asked = windows.flatMap((window) => window.requests.map((request) => request.kind));
-    expect(asked.filter((kind) => kind === 'pull-off-repeat').length).toBeLessThanOrEqual(1);
-    expect(asked.filter((kind) => kind === 'pull-off-due').length).toBeLessThanOrEqual(1);
+    // Each of the rider's pulls asks once, and once more, and then the next
+    // rider comes through (#3499): never a third ask, and nobody kept there.
+    const count = (kind: string): number => asked.filter((each) => each === kind).length;
+    expect(count('pull-off-due')).toBeGreaterThan(1);
+    expect(count('pull-off-due') - count('pull-off-repeat')).toBeLessThanOrEqual(1);
+    expect(count('pull-off-repeat') - count('coming-through')).toBeLessThanOrEqual(1);
+    expect(asked.join(' ')).not.toMatch(/pull-off-repeat pull-off-repeat/u);
   });
 });
 
@@ -578,9 +666,13 @@ describe('an unknown phase or role is a compile error, and refused at run time',
   });
 
   it('a role from outside the list throws, never defaults', () => {
-    expect(codeOf(() => isLineRole('dropped' as RiderRole))).toBe('unknown-value');
-    // @ts-expect-error -- 'dropped' arrives with Phase 2; it is not a role yet.
-    expect(codeOf(() => isLineRole('dropped'))).toBe('unknown-value');
+    expect(codeOf(() => isLineRole('abandoned' as RiderRole))).toBe('unknown-value');
+    // @ts-expect-error -- 'abandoned' is no role.
+    expect(codeOf(() => isLineRole('abandoned'))).toBe('unknown-value');
+  });
+
+  it('a dropped rider (#3420) is out of the line', () => {
+    expect(isLineRole('dropped')).toBe(false);
   });
 
   it('every listed role and phase is handled', () => {
@@ -601,6 +693,38 @@ describe('an unknown phase or role is a compile error, and refused at run time',
       'waiting',
       'regrouping',
     ]);
+  });
+});
+
+describe('a rider aside who does not come back is seated last (#3500)', () => {
+  const line = [RIDER, bot('b1'), bot('b2')];
+  const changing = (): RotationStep => {
+    const start = startRotation({ line, seed: 1, atMs: 0 });
+    const first = stepRotation(start, viewOf(start, 0));
+    const held = stepRotation(first.state, viewOf(first.state, 400, { riderSignal: true }));
+    return stepRotation(held.state, viewOf(held.state, ROTATION_WINDOW_MS));
+  };
+
+  it('stays changing just inside the bound and is steady, the rider last, at it', () => {
+    const began = changing();
+    expect(began.state.phase).toBe('changing');
+    expect(began.state.aside).toBe('you');
+    const from = (began.state.pull as RotationPull).fromMs;
+    // The rider is ahead of the last wheel throughout (the view's default).
+    const inside = stepRotation(
+      began.state,
+      viewOf(began.state, from + ROTATION_RIDER_CHANGE_MOST_MS - 1_000),
+    );
+    expect(inside.state.phase).toBe('changing');
+    expect(inside.state.aside).toBe('you');
+    const at = stepRotation(
+      inside.state,
+      viewOf(inside.state, from + ROTATION_RIDER_CHANGE_MOST_MS),
+    );
+    expect(at.state.phase).toBe('steady');
+    expect(at.state.aside).toBeNull();
+    expect(at.state.order).toEqual(['b1', 'b2', 'you']);
+    expect(at.roles['you']).toBe('last-wheel');
   });
 });
 
@@ -771,5 +895,154 @@ describe('platform-free, and only + − × ÷ min max sqrt (ADR 0067 D-5.2)', ()
     }
     const maths = [...code.matchAll(/Math\.(\w+)/g)].map((match) => match[1]);
     expect(maths.every((name) => name === 'min' || name === 'max' || name === 'sqrt')).toBe(true);
+  });
+});
+
+describe("a rider's pull of the line's own — #3425", () => {
+  /** The walkthrough's line: three bots and the rider on the last wheel, as `fixtures/rotation-main.ts` rode it. */
+  const LINE_OF_FOUR: readonly LineMember[] = [
+    bot('b1', 240),
+    bot('b2', 260),
+    bot('b3', 250),
+    RIDER,
+  ];
+  /** The three scripts `fixtures/rotation-main.ts` was generated with, on `main`. */
+  const SCRIPTS = {
+    pressed: { line: LINE_OF_FOUR, seed: 3425, seconds: 400, rider: { signalAfterMs: 30_000 } },
+    faded: {
+      line: LINE_OF_FOUR,
+      seed: 77,
+      seconds: 400,
+      rider: { fade: { afterMs: 32_000, underMps: 1 } },
+    },
+    sitting: { line: LINE_OF_FOUR, seed: 5, seconds: 300, rider: { sittingInFromMs: 120_000 } },
+  } as const;
+
+  /** A ride's windows as the fixture logs them: an entry each time anything but the instant changed. */
+  function logOf(windows: readonly LineWindow[]): readonly MainLogEntry[] {
+    const log: MainLogEntry[] = [];
+    let last = '';
+    for (const window of windows) {
+      const pull = window.step.state.pull;
+      const requests = window.requests.map((request) => request.kind);
+      const key = JSON.stringify({
+        phase: window.phase,
+        order: window.order,
+        roles: window.roles,
+        requests,
+        pull,
+      });
+      if (key !== last) {
+        log.push([
+          window.atMs,
+          window.phase,
+          window.order.join('/'),
+          window.roles.you as string,
+          requests.join(','),
+          pull === null ? null : `${pull.by}@${String(pull.fromMs)}-${String(pull.endsAtMs)}`,
+        ]);
+      }
+      last = key;
+    }
+    return log;
+  }
+
+  it.each(Object.keys(SCRIPTS) as (keyof typeof SCRIPTS)[])(
+    'absent, the %s ride is main’s, window for window',
+    (name) => {
+      const { windows } = rideLine(SCRIPTS[name]);
+      expect(logOf(windows)).toStrictEqual(ROTATION_MAIN_LOGS[name]);
+    },
+  );
+
+  it('absent, the line holds no field for it at all', () => {
+    expect('riderPullMs' in startRotation({ line: LINE_OF_FOUR, seed: 1, atMs: 0 })).toBe(false);
+  });
+
+  it('a 15 s pull asks the rider to pull off 15 s after they reach the front, and changes no bot’s pull', () => {
+    const short = rideLine({ ...SCRIPTS.faded, riderPullMs: 15_000 }).windows;
+    const asked = short.filter((window) =>
+      window.requests.some((request) => request.kind === 'pull-off-due'),
+    );
+    const reached = short.find((window) => window.roles.you === 'on-front');
+    expect(reached).toBeDefined();
+    expect(asked[0]?.atMs).toBe((reached?.atMs ?? Number.NaN) + 15_000);
+    expect(reached?.step.state.pull?.endsAtMs).toBe((reached?.atMs ?? Number.NaN) + 15_000);
+    // Up to the rider's first pull the two lines are one: only the rider's pull differs.
+    const before = (windows: readonly LineWindow[]): readonly MainLogEntry[] =>
+      logOf(windows.filter((window) => window.atMs < (reached?.atMs ?? 0)));
+    expect(before(short)).toStrictEqual(before(rideLine(SCRIPTS.faded).windows));
+  });
+
+  it.each([
+    ['not a number', Number.NaN],
+    ['nought', 0],
+    ['under a window', ROTATION_WINDOW_MS - 1],
+    ['for ever', Number.POSITIVE_INFINITY],
+  ])('refuses a pull that is %s', (_, riderPullMs) => {
+    expect(codeOf(() => startRotation({ line: LINE_OF_FOUR, seed: 1, atMs: 0, riderPullMs }))).toBe(
+      'view-out-of-range',
+    );
+    expect(
+      codeOf(() =>
+        startRotation({ line: LINE_OF_FOUR, seed: 1, atMs: 0, riderPullMs: ROTATION_WINDOW_MS }),
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe('#3499: the surge read, for a rider on the front of a change still finishing', () => {
+  const LINE: readonly LineMember[] = [bot('b1'), RIDER, bot('b2')];
+  const SURGE_MPS = SCRIPT_GROUP_SPEED_MPS + ROTATION_FRONT_FOLLOW_MPS + 0.1;
+
+  /** The rider on the front with `b1` aside in `phase`, the last wheel (b2) far ahead of `b1`. */
+  function riderFrontOf(phase: 'changing' | 'latching'): RotationState {
+    const first = stepRotation(
+      startRotation({ line: LINE, seed: 1, atMs: 0 }),
+      viewOf(startRotation({ line: LINE, seed: 1, atMs: 0 }), 0),
+    ).state;
+    return {
+      ...first,
+      phase,
+      order: ['you', 'b2'],
+      aside: 'b1',
+      pull: {
+        ...(first.pull as NonNullable<RotationState['pull']>),
+        by: 'you',
+        surgingSinceMs: null,
+      },
+    };
+  }
+
+  /** `state` stepped at its next window, the rider over the group's speed and `b1` still 20 m back. */
+  function surgingStep(state: RotationState): RotationState {
+    const view = viewOf(state, state.nextWindowAtMs);
+    return stepRotation(state, {
+      ...view,
+      members: {
+        you: { distanceM: 0, speedMps: SURGE_MPS },
+        b2: { distanceM: -0.5, speedMps: SCRIPT_GROUP_SPEED_MPS },
+        b1: { distanceM: -20, speedMps: SCRIPT_GROUP_SPEED_MPS },
+      },
+    }).state;
+  }
+
+  it('the rider is a surge only once over the group for the dwell, not on the first window', () => {
+    let state = surgingStep(riderFrontOf('changing'));
+    const since = state.pull?.surgingSinceMs as number;
+    expect(since).toBe(state.decidedAtMs);
+    expect(riderSurging(state, since)).toBe(false);
+    expect(riderSurging(state, since + ROTATION_FADE_DWELL_MS - 1)).toBe(false);
+    expect(riderSurging(state, since + ROTATION_FADE_DWELL_MS)).toBe(true);
+    state = { ...state, pull: null };
+    expect(riderSurging(state, since + ROTATION_FADE_DWELL_MS)).toBe(false);
+  });
+
+  it('a window in `latching` reads the rider’s surge as one in `changing` does', () => {
+    const changing = surgingStep(riderFrontOf('changing'));
+    const latching = surgingStep(riderFrontOf('latching'));
+    expect(latching.phase).toBe('latching');
+    expect(latching.pull?.surgingSinceMs).toBe(latching.decidedAtMs);
+    expect(changing.pull?.surgingSinceMs).toBe(changing.decidedAtMs);
   });
 });

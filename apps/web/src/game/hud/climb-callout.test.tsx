@@ -13,7 +13,7 @@
  * strip; and that its sentence is live only where it is told nothing else
  * says the climb, and is held for the phase rather than following the
  * countdown. Where it stands on the stage is the browser gate's
- * (`ride-hud-layout.browser.spec.ts` §"#2593"): jsdom does no layout.
+ * (`ride-hud-panels.browser.spec.ts` §"#2593"): jsdom does no layout.
  */
 
 import { readFileSync } from 'node:fs';

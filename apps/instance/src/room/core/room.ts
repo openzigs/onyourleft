@@ -944,10 +944,15 @@ export function createRoom(settings: RoomSettings, admit: Admit): Room {
       if (seat === undefined) {
         return [{ kind: 'close', connection }];
       }
-      if (message.type !== 'report') {
+      if (message.type === 'item-use' || message.type === 'lane') {
         // A lap race's inputs (#1909). In any other room they change nothing,
         // and close nobody: a client on this build may send them.
         if (seat.state === 'connected') lapInput(seat, message);
+        return [];
+      }
+      if (message.type !== 'report') {
+        // A group line's inputs (#3433). No room rides a line before #3434,
+        // so they change nothing, and close nobody.
         return [];
       }
       if (seat.state === 'connected') {

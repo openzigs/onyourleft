@@ -13,8 +13,8 @@ It has the same authority as the root file. Where the text below says "this file
 ### 4c. What CI runs, and what it deliberately does not
 
 ⚠️ **Since [#1285](https://github.com/openzigs/onyourleft/issues/1285) `Repository rules` is
-shards side by side — `checks`, `lint` (since #3019, §"Three Vitest shards — #3019"), the Vitest suite in three parts, `tests-1` to `tests-3` (§"Three Vitest
-shards — #3019"; two since #2154, one `tests` shard until then), and, since [#1362](https://github.com/openzigs/onyourleft/issues/1362),
+shards side by side — `checks`, `lint` (since #3019, §"Three Vitest shards — #3019"), the Vitest suite in four parts, `tests-1` to `tests-4` (§"Four Vitest
+shards — #3548"; three since #3019, two since #2154, one `tests` shard until then), and, since [#1362](https://github.com/openzigs/onyourleft/issues/1362),
 the browser gate in five parts, `browser-1` to `browser-5` (§"Five browser shards — #2376"; three since #1720) — and one
 more job that carries the required name and fails unless every shard succeeded.** A reviewer who remembers one job of
 twenty-odd minutes is reading the old file, and so is every "in this same job", "the job's stop"
@@ -623,8 +623,8 @@ mapped blobs, 114 s for the decorations' three, and 143 s and 126 s for #1623's 
 | Script | Job | Spec | Describes | Loads | On 40188796060 |
 |---|---|---|---|--:|--:|
 | `test:browser:nightly:shard-1` | `heavy` | every nightly spec but the page's | (#1675) | — | — |
-| `test:browser:nightly:shard-2` | `browser-2` | `realistic.browser.spec.ts` | #616, #1623 | 6 | 337 s |
-| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts` | #1283, #1294, #1523, #1626 | 7 | 259 s |
+| `test:browser:nightly:shard-2` | `browser-2` | `realistic.browser.spec.ts` | #616, #1623, since #3283 its moving cars | 7 | 337 s |
+| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts`, since #3286 `realistic-field-life.browser.spec.ts` | #1283, #1294, #1523, #1626, #3286 | 7 | 259 s |
 | `test:browser:nightly:shard-4` | `browser-4` | `realistic-town.browser.spec.ts` | #1559, #1624 (#1625, #1626), #1689 | 7 | — |
 | `test:browser:nightly:shard-5` | `browser-5` | `realistic-mapped.browser.spec.ts`, since #1815 `realistic-delivery.browser.spec.ts` | #1657, #1636, #1815, #1971 | 7 | — |
 
@@ -660,6 +660,20 @@ and #1971's race 2.** #1638's `cityfar` candidate has no nightly load for that r
 anywhere: a per-case timeout is ruled out (#1688), so its city-centre run is read on #1636's two
 loads in shard 5, and the wiring in `realistic/config.test.ts`. The next lever's describe in shard 5
 needs `browser-6`, by the procedure above.
+
+⚠️ **#3286's field life is in shard 3, in `realistic-field-life.browser.spec.ts`** (a maintainer
+decision of 2026-11-29, landing #3384). #3283's moving cars and #3286's field life each added one
+load to `realistic.browser.spec.ts`, each passed alone, and together shard 2 held 8 loads (576 s
+against the 504 s cap). Counted lexically on 2026-11-29: shards 2, 3, 4 and 5 held 7, 6, 7 and 7
+without the field life, so shard 3 was the only one with a load to spare, and it was also the
+fastest `browser-*` job in every recent reading: on run
+[46296740807](https://github.com/openzigs/onyourleft/actions/runs/46296740807) (#3384's head
+864128730, before this merge) `browser-2` took 551 s and `browser-3` 204 s, and on run
+[46282541945](https://github.com/openzigs/onyourleft/actions/runs/46282541945) (#3412's head
+fc93198c) 563 s and 318 s, each the job's started-to-completed seconds from the Actions API. The
+field life's describe moved, unchanged, into a file of its own run in shard 3, as the wreath's
+was; no cap, stop or per-case timeout moved. Shard 3 is now at 7 too, so every realistic shard is
+full and the next lever's describe needs `browser-6`, by the procedure above.
 
 #### Coverage in a job of its own — #1701
 
@@ -2329,6 +2343,19 @@ and is also why its action pins drifted behind `rules.yml`'s without anything no
 the SHA**: a Dependabot bump changes only the pin, which leaves the comment naming a different
 commit than the one running.
 
+[`.github/workflows/ios-release.yml`](../../.github/workflows/ios-release.yml) — **`iOS release`**
+([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779)) — on `workflow_dispatch` only, on
+`macos-latest`, with `contents: read`: archives the iOS app unsigned with a build number of the run
+number × 100 + the attempt, signs it in
+`xcodebuild -exportArchive` with the App Store Connect API key in secrets (`ASC_API_KEY_P8`,
+`ASC_KEY_ID`, `ASC_ISSUER_ID`, `APPLE_TEAM_ID`), deletes the key in an `if: always()` step, reads the
+signed app back (`apps/mobile/tools/ios-ci.mjs signed-ipa`: Apple Distribution, an entitlement
+allow-list with no HealthKit, the bundle ID, the version, the build number), keeps the `.ipa` as the
+`ios-ipa` artefact, and uploads that `.ipa` to App Store Connect with `xcrun altool`, the key written
+for that step alone and deleted in another `if: always()` step. The upload is all it publishes. Not a required check: `apps/mobile/src/ios/release-pipeline.test.ts`
+reads it and runs its scripts on every pull request. [`apps/mobile/RELEASE.md`](../../apps/mobile/RELEASE.md)
+§14 is how to run it and what it has proved.
+
 Repository-level security scanning — CodeQL default setup, secret scanning with push protection, and
 Dependabot alerts and security updates — is **already enabled on the repository** and needs no
 workflow step. Adding one would duplicate it.
@@ -2640,17 +2667,15 @@ other thirty-two commands. Nothing else moved and no stop moved.
 [45048678852](https://github.com/openzigs/onyourleft/actions/runs/45048678852), attempts 1 to 3, the
 `tests-3` shard red on the one case that reads this table, before it had its `lint` and `tests-3`
 columns; every other case passed but one (below), and each duration is the whole part's. Columns as
-in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts` reads**: a row added
-here moves every bound, a cell that is not a whole number fails the test, and a shard with no column
-fails it too.
+in §"Three browser shards — #1720". This was the table `nightly-split.test.ts` reads until #3548
+added a fourth Vitest shard: the table it reads is §"Four Vitest shards — #3548"'s now, in the same
+shape with a `tests-4` column, and this one is the record.
 
-<!-- shard-measurements:start -->
 | Run | Wall | `checks` on | checks | `lint` on | lint | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
 |---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
 | 45048678852 attempt 1 | 599 | EPYC 9V74 | 239 | EPYC 9V74 | 206 | Xeon 6975P-C | 395 | EPYC 9V74 | 416 | Xeon 6975P-C | 274 | EPYC 9V74 | 407 | **EPYC 7763** | 492 | **EPYC 7763** | 456 | EPYC 9V74 | 518 | Xeon 6975P-C | 269 | 26 | 381 | 464 | 428 | 494 | 239 |
 | attempt 2 | 552 | Xeon 8573C | 257 | Xeon 6975P-C | 203 | EPYC 9V74 | 447 | **EPYC 7763** | 521 | EPYC 9V45 | 293 | EPYC 9V74 | 403 | **EPYC 7763** | 536 | Xeon 6975P-C | 325 | EPYC 9V45 | 439 | **EPYC 7763** | 425 | 28 | 379 | 507 | 304 | 411 | 392 |
 | attempt 3 | 602 | EPYC 9V45 | 230 | **EPYC 7763** | 257 | **EPYC 7763** | 586 | EPYC 9V45 | 344 | **EPYC 7763** | 411 | **EPYC 7763** | 509 | EPYC 9V74 | 406 | **EPYC 7763** | 461 | **EPYC 7763** | 547 | EPYC 9V74 | 310 | 25 | 483 | 380 | 432 | 519 | 285 |
-<!-- shard-measurements:end -->
 
 - **The slowest Vitest job took 586 s, 374 s inside its 960 s stop** (`tests-1` on the EPYC 7763,
   attempt 3). `tests-1` took 395 to 586 s, `tests-2` 344 to 521 s and `tests-3` 274 to 411 s; the
@@ -2687,6 +2712,96 @@ fails it too.
 per-file times from that run's log and move files between the parts by path or project, or add a
 fourth part and job (a script, a job in `needs:`, a column here). Not a longer stop.
 
+#### Four Vitest shards — #3548
+
+⚠️ **The Vitest suite is four jobs since [#3548](https://github.com/openzigs/onyourleft/issues/3548),
+`tests-1` to `tests-4`, and a reviewer who remembers three is reading the old file.** On 2026-11-30
+`tests-1`, every `web` file under `src/game/`, was cancelled at its 16-minute stop on three runs: `main`
+push run [46399728562](https://github.com/openzigs/onyourleft/actions/runs/46399728562) and
+merge-queue runs [46455150668](https://github.com/openzigs/onyourleft/actions/runs/46455150668) and
+[46466413814](https://github.com/openzigs/onyourleft/actions/runs/46466413814), each of which took a
+pull request out of the queue. **Not a hang.** All three logs were retrievable afterwards (the
+`BlobNotFound` #3548 met was a log not yet stored): the first two had printed all 459 of the part's
+files passing, the last within a second of the cancel and before Vitest's summary, and the third had
+printed 423 and was still finishing files in the last second (`simulation-follow.test.ts` at
+17:06:35, the cancel at 17:06:36). **What changed is the part's size**: `src/game/` held 340 files at
+#3019 and 459 now. Over the 36 runs of `rules.yml` between 05:54 and 17:10 UTC that day, `tests-1` took 442
+to 958 s where it finished (709 s the median) against 341 to 602 s for `tests-2` and 314 to 568 s
+for `tests-3`, and its slowest, `main` push run
+[46366514256](https://github.com/openzigs/onyourleft/actions/runs/46366514256) on the EPYC 7763,
+printed `Duration 935.71s (transform 33.31s, setup 21.24s, import 439.09s, tests 2159.37s, environment
+95.61s)`. **No stop moved**: each job keeps `timeout-minutes: 16`, and no case timeout changed.
+
+**How `src/game/` was divided: by file name.** From merge-queue run
+[46455361862](https://github.com/openzigs/onyourleft/actions/runs/46455361862)'s log (`tests-1` 956 s on
+the EPYC 7763, 2 155 s of summed case time), the files directly in `src/game/` named `l` to `z` held
+1 200 s of case time in 206 files, among them the slowest (`near-tree-fade.test.ts` 235 s,
+`rail-track.test.ts` 106 s, `route-street-names-passes.test.ts` 104 s), and the rest — its seven
+subdirectories (152 files, 567 s) and the top-level files `a` to `k` and `GameView.test.tsx` — 955 s
+in 253. Each file's import is about a second on top of its case time on that runner (445 s over
+459 files), which is why the part with fewer seconds of cases has more files:
+
+| Script | Job | What it adds to `test:required` | Files |
+|---|---|---|--:|
+| `test:required:shard-1` | `tests-1` | `--project web src/game/ --exclude 'src/game/[l-z]*.test.*'` | 253 |
+| `test:required:shard-2` | `tests-2`, after the `Accessibility` step | `--project '!web'` | 532 |
+| `test:required:shard-3` | `tests-3` | `--project web --exclude 'src/game/**'` | 575 |
+| `test:required:shard-4` | `tests-4` | `--project web src/game/ --exclude 'src/game/*/**' --exclude 'src/game/[!l-z]*.test.*'` | 206 |
+
+⚠️ **Each name glob ends in `.test.*` on purpose.** `src/game/[l-z]*` would also name the
+directories `open-world` and `world-data`, and a matcher that prunes a directory it excludes would
+drop both from `tests-1` while `tests-4`'s `src/game/*/**` drops them too: two subdirectories in no
+part. `check:test-split` would say so, but the globs do not lean on it. A NEW file directly in
+`src/game/` is in `tests-4` if its name starts with `l` to `z` and in `tests-1` otherwise (an
+upper-case first letter, as `GameView.test.tsx`, is not in `[l-z]`), and a new subdirectory is in
+`tests-1`; none needs an edit. `check:test-split` printed `the required run's 1566 are 253 in
+test:required:shard-1, 532 in test:required:shard-2, 575 in test:required:shard-3, 206 in
+test:required:shard-4`, and its rule 5 needed no change: these are path filters and `--exclude`
+pairs, the shape it already accepts.
+
+**Measured** on this change's own pull request, run
+[46474480276](https://github.com/openzigs/onyourleft/actions/runs/46474480276), attempts 1 to 3, the
+`tests-3` shard red on the one case that reads this table, before it had its `tests-4` column
+(`the table has a "tests-4" column`); every other case passed and each duration is the whole part's.
+Columns as in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts` reads**: a
+row added here moves every bound, a cell that is not a whole number fails the test, and a shard with
+no column fails it too.
+
+<!-- shard-measurements:start -->
+| Run | Wall | `checks` on | checks | `lint` on | lint | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
+|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
+| 46474480276 attempt 2 | 626 | **EPYC 7763** | 314 | EPYC 9V74 | 376 | **EPYC 7763** | 478 | EPYC 9V74 | 439 | **EPYC 7763** | 569 | EPYC 9V45 | 314 | EPYC 9V74 | 458 | EPYC 9V45 | 371 | EPYC 9V45 | 317 | EPYC 9V45 | 535 | EPYC 9V74 | 334 | 19 | 436 | 350 | 299 | 516 | 315 |
+| attempt 3 | 838 | EPYC 9V45 | 217 | **EPYC 7763** | 307 | EPYC 9V74 | 344 | **EPYC 7763** | 564 | EPYC 9V74 | 444 | EPYC 9V45 | 319 | **EPYC 7763** | 531 | **EPYC 7763** | 535 | **EPYC 7763** | 514 | EPYC 9V74 | 580 | EPYC 9V45 | 281 | 23 | 508 | 510 | 461 | 556 | 260 |
+| attempt 4 | 781 | EPYC 9V45 | 203 | **EPYC 7763** | 328 | **EPYC 7763** | 472 | EPYC 9V74 | 433 | Xeon 8573C | 482 | **EPYC 7763** | 535 | EPYC 9V74 | 449 | EPYC 9V74 | 441 | Xeon 8370C | 478 | Xeon 8573C | 702 | **EPYC 7763** | 439 | 23 | 430 | 422 | 456 | 678 | 412 |
+<!-- shard-measurements:end -->
+
+- **The slowest Vitest job took 569 s, 391 s inside its 960 s stop** (`tests-3` on the EPYC 7763,
+  attempt 2). The two parts of `src/game/` took 344 to 478 s (`tests-1`) and 314 to 535 s
+  (`tests-4`), 472 to 478 s and 535 s on the EPYC 7763, where the one part took up to 958 s the same
+  day; in attempt 4 both ran on the 7763, 472 and 535 s. `tests-2` took 433 to 564 s and `tests-3`
+  444 to 569 s, so **`tests-3` is the column to watch now**, not `tests-1`. Each part's own run
+  reported 253, 532, 575 and 206 test files.
+- ⚠️ **Attempt 1 is left out**: its `ios` job was never given a macOS runner (no runner name, no
+  step) and was cancelled after 912 s, so its `Wall`, 924 s, is a wait for a runner, and it is left
+  out as #2154 left out its queued attempts. Its Vitest parts ran whole and agree with the rows
+  above: `tests-1` 454 s on a Xeon 8370C, `tests-4` 508 s on the EPYC 7763, `tests-2` 407 s and
+  `tests-3` 321 s.
+- `browser-4` took 702 s in attempt 4 on a Xeon 8573C (its `Browser gate` step 678 s of the 825 s
+  its wrapper allows), the most of any browser part here and 798 s inside its 1 500 s stop. No
+  browser spec moved in this change.
+- **One more runner per required run**: eleven shard jobs (twelve with `ios`) and `rules`, each
+  Linux job a standard `ubuntu-latest` runner, free on this public repository (CLAUDE.md §8). The
+  `web` project's game files now import and set up on two runners rather than one: `tests-1` and
+  `tests-4` spent 241 + 216 s of summed import time in attempt 4 against the one part's 439 s on
+  run 46366514256, so the division buys wall time, not runner time.
+- **No stop moved and nothing left the required check**: every test file still runs in exactly one
+  of `tests-1` to `tests-4` and the Accessibility step, and `Repository rules` needs every shard
+  under the same name.
+
+⚠️ **When a row of this table brings a Vitest shard within five minutes of its stop**, re-read the
+per-file times from that run's log and move files between the parts by path, name or project, or add
+a fifth part and job (a script, a job in `needs:`, a column here). Not a longer stop.
+
 #### The iOS shard — #1756
 
 `ios` is the one job in `rules.yml` that is not on `ubuntu-latest`: it builds `apps/mobile/ios/`
@@ -2703,6 +2818,35 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   signs nothing, holds no secret and uploads nothing.
 - **Xcode is selected** by `DEVELOPER_DIR`, not taken from the image's default, and
   `ios-ci.mjs xcode` fails by name when the image no longer carries it.
+- **An asset-compiler warning fails** (#1759). `actool` reports a missing required icon size only as
+  a warning and exits 0, and `xcodebuild` builds on through it, so `ios-ci.mjs catalog` compiles
+  `Assets.xcassets` itself and fails on any warning or error; then compiles a copy with the iPad
+  Pro's 83.5 pt icon taken out and fails unless `actool` names it, so the step cannot go quietly
+  blind. `built-app` reads every icon size and the launch background in each appearance back from
+  the built `Assets.car` through `assetutil`.
+- **The Swift packages are cached and their resolution retried**
+  ([#3565](https://github.com/openzigs/onyourleft/issues/3565)). Resolving them downloads
+  `Capacitor.xcframework.zip` and `Cordova.xcframework.zip` from `capacitor-swift-pm`'s GitHub
+  release. On 2026-11-30 that host refused both with HTTP 618 (the status
+  `release-assets.githubusercontent.com` gives when it refuses the signed redirect's token, which
+  lives 300 s) in two merge-queue runs in a row, while another runner fetched them in the same
+  minute and GitHub's status page showed no incident. So `actions/cache` restores
+  `$RUNNER_TEMP/ios-packages`, keyed on `Package.resolved`, CapApp-SPM's `Package.swift` and the
+  selected Xcode, with no `restore-keys`; `ios-ci.mjs resolve` resolves into it, up to three
+  attempts 30 s apart; and the build passes `-disableAutomaticPackageResolution` beside
+  `-onlyUsePackageVersionsFromResolvedFile`, so it fetches nothing itself. A pin that does not exist
+  fails all three attempts. This is the one dependency cache in `rules.yml`, against §"no dependency
+  cache" above, because it is there for a download the job cannot otherwise survive, not for
+  seconds: it is saved only by a job that succeeded, and a pull request's entry is visible to that
+  pull request alone. `ios-ci.test.mjs` fails a build that could fetch, a cache keyed without
+  `Package.resolved` or with a partial key, and three steps that name different directories.
+  **Proved both ways** on [#3573](https://github.com/openzigs/onyourleft/pull/3573)'s first run,
+  [46548281281](https://github.com/openzigs/onyourleft/actions/runs/46548281281), a cache miss:
+  attempt 1 got the same `badResponseStatusCode(618)` for both frameworks, attempt 2 resolved them
+  30 s later, and the job passed. The throwaway [#3574](https://github.com/openzigs/onyourleft/pull/3574)
+  (closed unmerged) pinned `capacitor-swift-pm` to revision `000…0`, and run
+  [46548329654](https://github.com/openzigs/onyourleft/actions/runs/46548329654) failed at
+  `Resolve the Swift packages` after three attempts.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).
@@ -2760,3 +2904,75 @@ author or committer name or email, any trailer, or its message.
   queue's field or sits behind `event_name != 'pull_request'`; `nightly-split.test.ts` holds both.
 - **Locally**: `PRIVATE_TERMS_FILE=<your copy> node scripts/check-commit-identity.mjs --base
   origin/main --head HEAD` (§4a). It read the whole history of `main` clean on 2026-11-25.
+
+#### Browser shard 4's headroom — #3544
+
+⚠️ **`ride-hud-layout.browser.spec.ts` is three files since
+[#3544](https://github.com/openzigs/onyourleft/issues/3544), and `ride-workout` and `controls` changed
+shard; a reviewer who remembers one HUD layout file and the lists in §"Five browser shards — #2376"
+is reading the old ones.** On 2026-11-30 `browser-4`'s `chromium` part took 450 to 720 s over the 31
+jobs read, and reached its 720 s stop three times with one #3495 case not run (runs
+[46374795678](https://github.com/openzigs/onyourleft/actions/runs/46374795678) on a Xeon 8370C,
+[46427840334](https://github.com/openzigs/onyourleft/actions/runs/46427840334) and
+[46478605014](https://github.com/openzigs/onyourleft/actions/runs/46478605014) on an EPYC 9V74). The
+cause was one file: `ride-hud-layout.browser.spec.ts`, 293 cases in one worker, took **384 to 615
+s** once #3495 had added its group-ride cases. No list of whole files can hold a 615 s file inside
+80 % of 720 s (576 s).
+
+**What changed.** The file is divided by section with nothing changed inside a case, as #2376
+divided `ride.browser.spec.ts`, and what more than one reads is `browser/ride-hud-faults.ts`.
+`playwright test --list --project chromium` gives the same 2 913 titles before and after, compared
+sorted as `file › title` with the new files' names read as the old one's. **No stop moved**, and
+nothing left the gate or was retried.
+
+| File | Sections | Cases | Part |
+|---|---|--:|---|
+| `ride-hud-layout.browser.spec.ts` | #2079, #2383 | 142 | `browser-4` |
+| `ride-hud-panels.browser.spec.ts` | #2387, #2417, #2434, #2593 | 137 | `browser-4` |
+| `ride-hud-group.browser.spec.ts` | #3495 | 14 | `browser-5` |
+| `ride-workout.browser.spec.ts` | (moved) | 76 | `browser-4` → `browser-5` |
+| `controls.browser.spec.ts` | (moved; no ride harness, no time bound) | 34 | `browser-5` → `browser-3` |
+
+**A file's time is not its own: it depends on what runs beside it**, and the old file hid that.
+Its #2387 to #3495 sections came last, after about 300 s, when `browser-4`'s other two workers had
+mostly finished, so they ran nearly alone: on an EPYC 7763 #2593 took 51 s and #3495 139 s there.
+Beside two other ride-harness files the same cases took 106 and 166 s in `browser-4`'s company and
+125 and 232 s in `browser-5`'s. #2079's took about the same in any company (258 to 266 s on an EPYC
+9V74). The queue simulation of §"Five browser shards — #2376" (files in path order, each to the
+first of three workers free) came within about 2 % of every job read that day, and cannot see this.
+So the lists were chosen by measuring, and three were measured on this change's pull request and
+dropped:
+
+| List | Run | What went wrong |
+|---|---|---|
+| two files; the second in `browser-5`, `rideview` to `browser-3` | [46489914273](https://github.com/openzigs/onyourleft/actions/runs/46489914273) | the second 460 s on a Xeon 8573C beside `ride-laps` and `ride`; `rideview` 320 s beside the demo, `browser-3` 522 s (72 %) on an EPYC 9V74 |
+| two files; the second in `browser-5` | [46499084121](https://github.com/openzigs/onyourleft/actions/runs/46499084121) | `browser-4` 300, 456 and 462 s (attempts 1 to 3), but `browser-5` **564 s** on an EPYC 7763 (attempt 4, 78 %), the second file 538 s of it in one worker |
+| two files, both in `browser-4`, `ride-workout` to `browser-5` | [46512699998](https://github.com/openzigs/onyourleft/actions/runs/46512699998) | `browser-4` 414 and 480 s, then **582 s** on an EPYC 9V74 (attempt 3, 81 %), the second file 481 s |
+| two files, the second in `browser-4` and the first in `browser-5` | [46519092159](https://github.com/openzigs/onyourleft/actions/runs/46519092159) | `browser-4` **564 s** on an EPYC 7763 (78 %), the second file 463 s in one worker |
+
+With those runs' contended times on the 7763, a search over which of the larger files of `browser-3`
+to `browser-5` sit where (the demo's part takes no ride-harness file and no file with a time bound:
+`map`'s first-paint deadlines, `motion`'s fade) gave this list, two moves and three files: 403, 453
+and 464 s simulated for `browser-3`, `-4` and `-5`. ⚠️ `browser-2` is the part nearest its stop that
+day: 582 s on a Xeon 8370C in run
+[46423369868](https://github.com/openzigs/onyourleft/actions/runs/46423369868), 81 %, and it is the
+next list to draw again.
+
+**Measured** on this change's pull request, run
+[46522549829](https://github.com/openzigs/onyourleft/actions/runs/46522549829) on these lists:
+`browser-4` alone in attempts 2 and 3, `browser-5` alone in attempt 4. Each part's `chromium` run
+against its 720 s stop (Playwright's own `passed (…)` figure):
+
+| Attempt | `browser-1` | `browser-2` | `browser-3` | `browser-4` | `browser-5` |
+|---|--:|--:|--:|--:|--:|
+| 1 | 486 s on an EPYC 9V74, 68 % | 360 s on a Xeon 6975P-C, 50 % | 282 s on an EPYC 9V45, 39 % | 330 s on an EPYC 9V45, 46 % | 396 s on an EPYC 9V74, 55 % |
+| 2 | | | | 312 s on an EPYC 9V45, 43 % | |
+| 3 | | | | **492 s on a Xeon 8370C, 68 %** | |
+| 4 | | | | | 348 s on a Xeon 6975P-C, 48 % |
+
+**`browser-4` kept at least 32 % of its stop on three runs in a row**, the slowest 492 s on the
+Xeon 8370C, the CPU that took the old list to its stop (720 s, run 46374795678): there
+`ride-hud-layout` took 307 s, `ride-hud-panels` 326 s and `shell` 336 s, each in a worker of its
+own. `ride-hud-group`'s 14 cases took 216 s in `browser-5` on the EPYC 9V74. ⚠️ No run of these
+lists landed on an EPYC 7763; the simulation above gives 453 s there for `browser-4` and 464 s for
+`browser-5`.

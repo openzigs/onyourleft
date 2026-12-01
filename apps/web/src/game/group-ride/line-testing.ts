@@ -25,7 +25,7 @@
  * the tests read the drawing through `ride-group.ts` §`groupRideDrawing`.
  */
 
-import { ROTATION_EASE_SHARE, type RouteProfile } from '@onyourleft/domain';
+import { ROTATION_EASE_SHARE, type CueLevel, type RouteProfile } from '@onyourleft/domain';
 
 import { northRoute } from '../route-fixtures-testing';
 import { SIMULATION_STEP_SECONDS } from '../simulation';
@@ -77,6 +77,21 @@ export interface LineScript {
    * the drawn line has room for them.
    */
   readonly latchGapMetres?: number;
+  /** How long the rider holds the group's speed on the front, seconds; {@link SCRIPT_PULL_SECONDS} unless named (#3422). */
+  readonly pullSeconds?: number;
+  /**
+   * How far behind a wheel the rider holds in the line, metres;
+   * {@link SCRIPT_WHEEL_GAP_METRES} unless named. Over the cue's 2 m and
+   * inside the wheel band, they ride the line and are told to close the gap
+   * (#3383).
+   */
+  readonly wheelGapMetres?: number;
+  /** The rider's power, watts, handed to the cue selector; none unless named, so no cue (#3383). */
+  readonly powerWatts?: number;
+  /** The coaching the group starts at (#3422); none named unless said. */
+  readonly coaching?: { readonly level: CueLevel; readonly fade: boolean };
+  /** Whether the rider has stopped at ride time `at`, seconds; never unless said (#3422). */
+  readonly stopped?: (at: number) => boolean;
 }
 
 /** The scripted rider's speed for the next step, m/s. */
@@ -85,11 +100,13 @@ function scriptedSpeed(
   frontSince: number | null,
   at: number,
   latchGap: number,
+  pullSeconds: number,
+  wheelGap: number,
 ): number {
   const { rotation, bots } = session.state;
   const where = (id: string): { readonly distanceM: number; readonly speedMps: number } =>
     id === GROUP_RIDE_RIDER_ID ? session.rider : (bots[id] ?? session.rider);
-  const onWheel = (id: string, back = SCRIPT_WHEEL_GAP_METRES): number => {
+  const onWheel = (id: string, back = wheelGap): number => {
     const wheel = where(id);
     const gap = wheel.distanceM - session.rider.distanceM;
     return wheel.speedMps + Math.max(-1, Math.min(1, gap - back));
@@ -102,7 +119,7 @@ function scriptedSpeed(
   }
   const seat = rotation.order.indexOf(GROUP_RIDE_RIDER_ID);
   if (seat > 0) return onWheel(rotation.order[seat - 1] as string);
-  const fading = frontSince === null ? 0 : Math.max(0, at - frontSince - SCRIPT_PULL_SECONDS);
+  const fading = frontSince === null ? 0 : Math.max(0, at - frontSince - pullSeconds);
   return session.groupSpeedMps - Math.min(SCRIPT_FADE_MPS, SCRIPT_FADE_MPS2 * fading);
 }
 
@@ -113,7 +130,7 @@ function scriptedSpeed(
  */
 export function rideLine(script: LineScript): readonly LineFrame[] {
   const start = startGroupRideSession({
-    choice: { targetSpeed: SCRIPT_TARGET_MPS, bots: script.bots ?? 5 },
+    choice: { targetSpeed: SCRIPT_TARGET_MPS, bots: script.bots ?? 5, ...script.coaching },
     profile: SCRIPT_FLAT,
     riderDistance: 100,
     riderSpeed: SCRIPT_TARGET_MPS,
@@ -133,6 +150,8 @@ export function rideLine(script: LineScript): readonly LineFrame[] {
       frontSince,
       at,
       script.latchGapMetres ?? SCRIPT_WHEEL_GAP_METRES,
+      script.pullSeconds ?? SCRIPT_PULL_SECONDS,
+      script.wheelGapMetres ?? SCRIPT_WHEEL_GAP_METRES,
     );
     session = stepGroupRideSession(session, {
       ticks: 1,
@@ -140,7 +159,8 @@ export function rideLine(script: LineScript): readonly LineFrame[] {
         distanceM: session.rider.distanceM + speedMps * SIMULATION_STEP_SECONDS,
         speedMps,
       },
-      riderStopped: false,
+      riderStopped: script.stopped?.(at) ?? false,
+      ...(script.powerWatts === undefined ? {} : { powerWatts: script.powerWatts }),
     });
     frames.push({ at, session });
   }

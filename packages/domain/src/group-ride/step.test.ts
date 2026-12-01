@@ -27,7 +27,7 @@ import { GroupRideError } from './errors';
 import { courseOf, FLAT_COURSE } from './fixtures/courses';
 import { startNoDrop, type NoDropState } from './no-drop';
 import type { GroupLedger, GroupPlan } from './plan';
-import type { LineMember, MemberView } from './rotation';
+import { ROTATION_CATCH_UP_SHARE, type LineMember, type MemberView } from './rotation';
 import stepSource from './step.ts?raw';
 import {
   startGroupRide,
@@ -744,6 +744,31 @@ describe('no-drop (#3301)', () => {
     expect(inside.answer.state.bots.b1?.powerWatts).toBe(0);
   });
 
+  it('#3499: the front comes past the rider on the seat behind it at the catch-up margin, but not past one off the front, whom the line does not chase', () => {
+    const pair = [bot('b1'), RIDER];
+    const state = start(pair);
+    const group = GROUP_MPS;
+    const hold = (speedMps: number): number =>
+      botWheelWatts({
+        gapMetres: BOT_TACTIC_WHEEL_GAP_METRES,
+        closingMetresPerSecond: group - speedMps,
+        holdWatts: standIn().holdWatts(speedMps, 0, 0.6),
+        cpWatts: CP,
+      });
+    const frontM = state.bots.b1?.distanceM as number;
+    // Just up the road of the front, inside the wheel band: with the line, on the seat behind the front.
+    const near = tick({ distanceM: frontM + 0.5, speedMps: group }, state);
+    expect(near.answer.rotation.roles.you).not.toBe('off-the-front');
+    expect(near.answer.state.bots.b1?.powerWatts).toBeCloseTo(
+      hold(group * (1 + ROTATION_CATCH_UP_SHARE)),
+      9,
+    );
+    // Off the front yet inside the draft's reach: the line holds its pace and does not chase.
+    const off = tick({ distanceM: frontM + 20, speedMps: group }, state);
+    expect(off.answer.rotation.roles.you).toBe('off-the-front');
+    expect(off.answer.state.bots.b1?.powerWatts).toBeCloseTo(hold(group), 9);
+  });
+
   it('leaves a gapped rider who is aside after a pull their latching role', () => {
     const state = start();
     const { answer } = tick(
@@ -884,5 +909,19 @@ describe('room-portable and seeded', () => {
     const again = stepGroupRide(state, input, roadOn(standIn()));
     expect(again.state).toEqual(once.state);
     expect(again.draft).toEqual(once.draft);
+  });
+});
+
+describe("the rider's pull, handed to the rotation — #3425", () => {
+  it('a setup that names one hands it to the line, and one that names none hands nothing', () => {
+    const named = startGroupRide({
+      line: LINE,
+      seed: 3,
+      atMs: 0,
+      rider: RIDER_AT,
+      riderPullMs: 15_000,
+    });
+    expect(named.rotation.riderPullMs).toBe(15_000);
+    expect('riderPullMs' in start().rotation).toBe(false);
   });
 });

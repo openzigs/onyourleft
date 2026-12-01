@@ -84,6 +84,7 @@ shipped inside **`@capacitor/cli` 8.5.2**, under the same MIT licence and notice
 iOS shard — #1756"):
 
 ```bash
+node apps/mobile/tools/ios-ci.mjs catalog apps/mobile/ios/App/App/Assets.xcassets
 pnpm --filter @onyourleft/web run build
 pnpm --filter @onyourleft/mobile exec cap sync ios
 xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App -configuration Debug \
@@ -95,10 +96,22 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
 
 - **Exempt, as template output**: the four Swift files `AppDelegate.swift`, `SceneDelegate.swift`,
   `CapApp-SPM/Package.swift` and `CapApp-SPM/Sources/CapApp-SPM/CapApp-SPM.swift`, named one at a
-  time in `.spdx-exempt` since `LIC002` scans `.swift`; and the template's icon and splash pictures,
-  recorded in `ASSETS.toml` as MIT (#1759 replaces them).
+  time in `.spdx-exempt` since `LIC002` scans `.swift`. The template's icon and white splash
+  pictures are gone (#1759).
+- **The icon and the launch screen (#1759)**: every picture in `Assets.xcassets` is an output of the
+  brand pipeline (`apps/web/tools/brand/brand.json`), from the same source, family and kind as the
+  Android launcher icon and splash mark, so `ASSETS.toml` records them as the owner's CC-BY-4.0 art
+  with no new licence. `Base.lproj/LaunchScreen.storyboard` centres the mark on the colour set
+  `LaunchBackground`, one colour per system appearance, each the canvas the page starts on in it;
+  Capacitor's splash plugin shows the same storyboard until the page has painted, and
+  `capacitor.config.ts` `ios.backgroundColor` paints the WebView behind the page the same colour.
+  `src/ios/launch-screen.test.ts` holds the source to the palette; `ios-ci.mjs catalog` fails on any
+  warning from the asset compiler, and `built-app` reads the icon sizes and both launch colours back
+  from the built `Assets.car`. A cold start on a device is not proved here.
 - **Ours to maintain**, and carrying no extension the header rules scan: `App/App/Info.plist` (the
-  Bluetooth and camera usage strings, and `UIBackgroundModes` holding `bluetooth-central` alone) and
+  Bluetooth and camera usage strings, `UIBackgroundModes` holding `bluetooth-central` alone, and
+  `ITSAppUsesNonExemptEncryption`, which must match the answer [`RELEASE.md`](RELEASE.md) §12
+  records, #1777) and
   `App/App.xcodeproj/project.pbxproj` (the deployment target, iOS 17.0 by D-9; iPhone and iPad by
   D-3; the bundle ID `dev.openzigs.onyourleft` by D-12). **No team is set** and none may be
   committed: a signed local build takes the team from the developer's own Xcode, and CI signs
@@ -112,6 +125,27 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   file for third-party components, and the repository at that commit has none. `Package.resolved`
   pins that commit, and the CI build refuses any other resolution. The iOS native closure and its
   notices are #1758.
+- **No system back, and no swipe-back (#3238)**: iOS has no counterpart of Android's back press
+  (`apps/web/src/shell/android-back.ts`), and WebKit's edge swipe-back
+  (`allowsBackForwardNavigationGestures`) is off: nothing in the app's Swift, its two plugins or the
+  Capacitor sources the framework is built from turns it on, which `src/ios/swipe-back.test.ts`
+  holds. A screen is left by its own controls: `apps/web/src/shell/ios-no-back.test.tsx` walks every
+  route for the way to Home. That every screen can be left on a device is not proved here.
+- **The Simulator cannot ride the realistic world for long (#3588)**: WebKit's GPU process crashes
+  there within minutes, on the iPad and the iPhone simulator alike. Every crash report has the same
+  stack: `RemoteGraphicsContextGL::compressedTexSubImage2D` into ANGLE's Metal backend, where
+  `UploadTextureContents` copies through a staging buffer and `memmove` reads past the end of the
+  texture data. ANGLE sends a block-compressed upload that way only when the Metal texture is not
+  CPU-accessible, which in ANGLE's own source is the Simulator's case and not a device's; the copy
+  counts pixel rows where a compressed level has block rows, so it reads four times the level's
+  bytes for 4×4 blocks; it faults only when that overrun crosses into an unmapped page, so the ride
+  lasts minutes, not seconds. A crash loses the WebGL context, three restores it and uploads the
+  textures again, and the next crash can follow within a second. A third GPU-process crash within
+  30 s makes WebKit end the page's process (`WebProcessPool.cpp`,
+  `maximumGPUProcessRelaunchAttemptsBeforeKillingWebProcesses`), and Capacitor's
+  `webViewWebContentProcessDidTerminate` reloads it. The cause is in WebKit, not this repository:
+  ride the realistic world on a device. A recorded ride is offered back after the reload
+  (`apps/web/src/recording/recovery.ts`).
 - `cap sync ios` also writes `App/App/public` (the copied web build), `App/App/config.xml`,
   `App/App/capacitor.config.json` and `capacitor-cordova-ios-plugins/`, all ignored by Capacitor's
   `ios/.gitignore`, pruned by `scripts/check-repo-rules.sh` and named in `.prettierignore`.

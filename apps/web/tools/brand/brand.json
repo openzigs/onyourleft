@@ -215,6 +215,84 @@
       "family": "icon",
       "kind": "splash",
       "size": 576
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-40.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 40
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-58.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 58
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-60.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 60
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-80.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 80
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-87.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 87
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-120.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 120
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-152.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 152
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-167.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 167
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-180.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 180
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "family": "icon",
+      "kind": "square",
+      "size": 1024
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/Splash.imageset/splash-mark-288.png",
+      "family": "icon",
+      "kind": "splash",
+      "size": 288
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/Splash.imageset/splash-mark-576.png",
+      "family": "icon",
+      "kind": "splash",
+      "size": 576
+    },
+    {
+      "path": "apps/mobile/ios/App/App/Assets.xcassets/Splash.imageset/splash-mark-864.png",
+      "family": "icon",
+      "kind": "splash",
+      "size": 864
     }
   ]
 }

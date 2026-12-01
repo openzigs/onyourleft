@@ -1029,35 +1029,48 @@ describe('the game world — #475', () => {
     mounted.unmount();
   });
 
-  it('is the standard world until the rider chooses otherwise, and keeps the choice on this device', async () => {
+  it('is the realistic world until the rider chooses otherwise, and keeps the choice on this device — #3523', async () => {
     const store = disk();
     const mounted = await settings(store);
     const toggle = mounted.container.querySelector<HTMLInputElement>(
       '.oyl-world input[type="checkbox"]',
     );
-    expect(toggle?.checked).toBe(false);
+    expect(toggle?.checked).toBe(true);
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    // The standard world, kept as a choice of its own rather than as "never chosen".
+    expect(store.getItem('oyl.game.realisticWorld.v1')).toBe('off');
+    expect(readRealisticWorldChoice(store)).toBe(false);
+    expect(mounted.container.textContent).toContain(ANNOUNCEMENTS_SAVED);
+    // …and back on again, which is a choice kept too, not a deletion.
     await act(async () => {
       toggle?.click();
       await Promise.resolve();
     });
     expect(readRealisticWorldChoice(store)).toBe(true);
-    expect(mounted.container.textContent).toContain(ANNOUNCEMENTS_SAVED);
-    // …and back off again, which is a choice kept too, not a deletion.
-    await act(async () => {
-      toggle?.click();
-      await Promise.resolve();
-    });
-    expect(readRealisticWorldChoice(store)).toBe(false);
     mounted.unmount();
 
     // A fresh screen reads what was kept.
-    const on = disk();
-    on.setItem('oyl.game.realisticWorld.v1', 'on');
-    const again = await settings(on);
+    const off = disk();
+    off.setItem('oyl.game.realisticWorld.v1', 'off');
+    const again = await settings(off);
     expect(
       again.container.querySelector<HTMLInputElement>('.oyl-world input[type="checkbox"]')?.checked,
-    ).toBe(true);
+    ).toBe(false);
     again.unmount();
+  });
+
+  it('says the realistic world is the default, and that turning it off is the standard one — #3523', async () => {
+    const mounted = await settings(disk());
+    const copy = (mounted.container.querySelector('.oyl-world')?.textContent ?? '').replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(copy).toContain('The trainer game draws the realistic world');
+    expect(copy).toContain('unless you turn it off here for the standard one');
+    mounted.unmount();
   });
 
   it('says what happens offline before the rider chooses it — ADR 0026 D-7', async () => {

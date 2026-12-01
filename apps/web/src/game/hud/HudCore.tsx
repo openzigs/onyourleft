@@ -94,7 +94,7 @@ import { GroupRideControls, pullOffPadPorts } from './GroupRideControls';
 import { ItemControl } from './ItemControl';
 import { JunctionChoicePrompt, JunctionUTurn } from './JunctionChoicePrompt';
 import { RecentGraph } from './RecentGraph';
-import { FOCUS_MORE_KEYS, focusReadings } from './focus-readout';
+import { focusReadings, inFocusReadout } from './focus-readout';
 import {
   DEFAULT_HUD_LAYOUT,
   climbCalloutChosen,
@@ -272,6 +272,8 @@ export const PANEL_NAMES: Readonly<Record<ReadingTier, string>> = {
 export const FOCUS_NAMES = {
   main: 'Power, cadence and heart rate',
   more: 'Speed, average power, distance and ride time',
+  // #3495: a group ride's row (`focus-readout.ts` §"A group ride's row").
+  group: 'Group ride',
 } as const;
 
 /** The totals strip's accessible name — #2387, as {@link PANEL_NAMES} names each tier. */
@@ -279,7 +281,20 @@ export const TOTALS_STRIP_NAME = 'Ride totals';
 
 /**
  * Whether a reading is a mode's own — a room's, a Delivery round's, a lap
- * race's — which is the ride itself rather than a reading of it.
+ * race's, a group ride's — which is the ride itself rather than a reading of
+ * it, and so is kept when the rider turns *Ride readings* off.
+ */
+function isModeReading(reading: HudReading): boolean {
+  return (
+    holdsTheFullArrangement(reading) ||
+    // #3305: a group ride's role strip, a mode's readings as a race's are.
+    isGroupRideReading(reading)
+  );
+}
+
+/**
+ * Whether a reading is that of a mode the full arrangement is held for — a
+ * room's, a Delivery round's, a lap race's.
  *
  * #2383: **a ride with any keeps the full arrangement**, whatever the rider
  * chose. Every one of those layouts — a race's standings, the room's row, a
@@ -288,16 +303,17 @@ export const TOTALS_STRIP_NAME = 'Ride totals';
  * over the leaning rider on an upright phone and the standings over the
  * controls on the 4:3 tablet (`ride-hud-layout.browser.spec.ts` §"#2383",
  * measured). A mode is chosen before the ride and held for it, so the
- * arrangement never changes under a rider mid-ride.
+ * arrangement never changes under a rider mid-ride. The same holds the
+ * totals strip (#2387) off those rides.
+ *
+ * ⚠️ **Not a group ride's** — #3495, the owner's ruling of 2026-11-29: *a
+ * group ride keeps the rider's chosen arrangement*. It adds two fields and no
+ * panel, and the focus readout draws them in a row of its own
+ * (`focus-readout.ts` §"A group ride's row"); `ride-hud-group.browser.spec.ts`
+ * §"#3495" lays a group ride out in both arrangements, with the totals strip.
  */
-function isModeReading(reading: HudReading): boolean {
-  return (
-    isRoomReading(reading) ||
-    isDeliveryReading(reading) ||
-    isLapRaceReading(reading) ||
-    // #3305: a group ride's role strip, a mode's readings as a race's are.
-    isGroupRideReading(reading)
-  );
+function holdsTheFullArrangement(reading: HudReading): boolean {
+  return isRoomReading(reading) || isDeliveryReading(reading) || isLapRaceReading(reading);
 }
 
 /**
@@ -329,12 +345,12 @@ export function HudCore(props: HudCoreProps): JSX.Element {
   // #2079: the rider's own choice of panels and text size, as the ride began.
   const layout = props.layout ?? DEFAULT_HUD_LAYOUT;
   // #2383: the focus readout in place of the two tiers, on a ride with no
-  // mode of its own. @see isModeReading
-  const focus = focusArrangement(layout) && !all.some(isModeReading);
+  // mode of its own — a group ride's aside (#3495). @see holdsTheFullArrangement
+  const focus = focusArrangement(layout) && !all.some(holdsTheFullArrangement);
   // #2387: the totals strip, where the rider chose it, on a ride with no mode
   // of its own for the same reason, and never on the demo (`withoutTotals`).
   const totals =
-    totalsStripChosen(layout) && !all.some(isModeReading) && props.withoutTotals !== true;
+    totalsStripChosen(layout) && !all.some(holdsTheFullArrangement) && props.withoutTotals !== true;
   // #2385: the route panel as a tile, where the rider chose it and the
   // figure is the route's map. @see HudCoreProps.routeTile
   const compact = compactRoute(layout) && props.routeTile === true;
@@ -351,8 +367,9 @@ export function HudCore(props: HudCoreProps): JSX.Element {
         readingTier(reading) === 'secondary' &&
         !keptWithReadingsHidden(reading) &&
         // The focus readout names its own readings (speed, average power,
-        // distance): turning "Ride readings" off must not empty it silently.
-        !(focus && (FOCUS_MORE_KEYS as readonly string[]).includes(reading.key))
+        // distance, and a group ride's draft): turning "Ride readings" off
+        // must not empty it silently.
+        !(focus && inFocusReadout(reading.key))
       ),
   );
   // #1312: the lap's time joins the lap's number in the strip's sentence.
@@ -506,6 +523,11 @@ export function HudCore(props: HudCoreProps): JSX.Element {
       data-oyl-hud-text={layout.textSize}
       data-oyl-hud-arrangement={focus ? 'focus' : 'full'}
       data-oyl-hud-totals={totals ? 'strip' : undefined}
+      // #3495: an AI group ride, whatever panel is collapsed: the group's fields
+      // leave the DOM with the panel holding them, its actions panel (pull off,
+      // sit in) does not, and `theme.css` §"THE TOTALS STRIP ON A TABLET HELD
+      // UPRIGHT" keys on this, not on a field.
+      data-oyl-group-ride={props.groupRideInput === undefined ? undefined : ''}
     >
       {/*
         A description list, because that is what these are: a label and its
@@ -1196,7 +1218,7 @@ function FieldList(props: {
  * reader meets them in the order a sighted rider reads them.
  */
 function FocusReadout(props: { readonly readings: readonly HudReading[] }): JSX.Element {
-  const { main, more } = focusReadings(props.readings);
+  const { main, more, group } = focusReadings(props.readings);
   return (
     <div className="oyl-hud__panel oyl-hud__focus">
       <dl className="oyl-hud__fields oyl-hud__focus-main" aria-label={FOCUS_NAMES.main}>
@@ -1209,6 +1231,14 @@ function FocusReadout(props: { readonly readings: readonly HudReading[] }): JSX.
           <Field key={reading.key} reading={reading} />
         ))}
       </dl>
+      {/* #3495: a group ride's row, after the ride's own, as the strip is after every other. */}
+      {group.length === 0 ? null : (
+        <dl className="oyl-hud__fields oyl-hud__focus-group" aria-label={FOCUS_NAMES.group}>
+          {group.map((reading) => (
+            <Field key={reading.key} reading={reading} />
+          ))}
+        </dl>
+      )}
     </div>
   );
 }

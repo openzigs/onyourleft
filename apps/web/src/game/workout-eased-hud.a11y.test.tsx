@@ -42,6 +42,7 @@ import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import type { GamePort, RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
 import { gameTrainerPortOver } from './trainer-port';
+import { writeRealisticWorldChoice } from './world-preference';
 
 const NO_BLUETOOTH: CapabilityProbe = { bluetooth: undefined, secureContext: true };
 
@@ -119,6 +120,9 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
   vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
   localStorage.clear();
+  // #3523: these rides are in the stylised world, which is a stored choice
+  // since the realistic one became the default.
+  writeRealisticWorldChoice(localStorage, false);
 });
 
 afterEach(() => {
