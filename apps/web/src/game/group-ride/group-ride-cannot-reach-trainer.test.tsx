@@ -243,6 +243,20 @@ const port: GamePort = {
   }),
 };
 
+/**
+ * The first-ride walkthrough's road: the same rolling grade as {@link ROUTE}, a
+ * quarter of its length, which is still more than the rider rides in the
+ * walkthrough's minute. The chooser solves the group's plan over the route at
+ * the choice and at the walkthrough's press, so a shorter road is a cheaper
+ * ride (#3551: the walkthrough's first case ran to 5 s under coverage on CI;
+ * #1688: cheaper, never a longer timeout).
+ */
+const WALK_ROUTE: RidableRoute = {
+  ...ROUTE,
+  id: 'route-rolling-short',
+  profile: northRoute(1_000, (along) => 3 * Math.sin((along / 300) * Math.PI * 2)),
+};
+
 /** A view with no drawing context (#2524): the frame is built once and the ride is ridden in full. */
 const renderer: GameRenderer = {
   loadRealisticWorld: () => Promise.reject(new Error('no realistic world was chosen')),
@@ -290,6 +304,9 @@ function writingTrainer(written: Write[]): GameTrainerPort {
 const FRAME_MS = 250;
 /** Sixty seconds: the rider crosses a rise and a fall of the road. */
 const FRAMES = 240;
+/** The walkthrough's frame is half a second, so its minute is ridden in half the frames (#3551). */
+const WALK_FRAME_MS = 500;
+const WALK_FRAMES = 120;
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
@@ -371,15 +388,24 @@ interface Run {
  * Ride {@link FRAMES} frames from the real picker and leave; `replay` hands a
  * groupless ride these factors. `'walkthrough'` switches the group on and
  * presses the setup's *Show me how it works* in place of *Ride* (#3425).
+ * `walked` rides the walkthrough's road at its half-second frame (#3551), by
+ * default for the walkthrough and, handed `true`, for its groupless twin.
  */
-async function rideWith(group: boolean | 'walkthrough', replay?: readonly number[]): Promise<Run> {
+async function rideWith(
+  group: boolean | 'walkthrough',
+  replay?: readonly number[],
+  walked = group === 'walkthrough',
+): Promise<Run> {
+  const [frames, frameMs, ridePort] = walked
+    ? [WALK_FRAMES, WALK_FRAME_MS, { ...port, listRoutes: () => Promise.resolve([WALK_ROUTE]) }]
+    : [FRAMES, FRAME_MS, port];
   seen.given = [];
   seen.replay = replay;
   seen.replayed = 0;
   const written: Write[] = [];
   mounted = await mount(
     <GameView
-      port={port}
+      port={ridePort}
       renderer={() => Promise.resolve(renderer)}
       trainer={writingTrainer(written)}
       now={() => nowMs}
@@ -401,8 +427,8 @@ async function rideWith(group: boolean | 'walkthrough', replay?: readonly number
     ),
   );
   seen.walkthroughSteps = [];
-  for (let frame = 0; frame < FRAMES; frame += 1) {
-    await oneFrame(frame);
+  for (let frame = 0; frame < frames; frame += 1) {
+    await oneFrame(frame, frameMs);
     const step = seen.session?.walkthrough?.step;
     if (step !== undefined && step !== seen.walkthroughSteps.at(-1))
       seen.walkthroughSteps.push(step);
@@ -436,7 +462,7 @@ function ridden(
           : name === 'walked'
             ? rideWith('walkthrough')
             : name === 'walkedReplayed'
-              ? ridden('walked').then((walked) => rideWith(false, walked.given))
+              ? ridden('walked').then((walked) => rideWith(false, walked.given, true))
               : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
     runs.set(name, run);
     run.catch(() => runs.delete(name));
@@ -491,7 +517,7 @@ describe('the first-ride walkthrough reaches no trainer write — #3425, ADR 010
     expect(seen.session?.choice.walkthrough).toBe(true);
     expect(seen.session?.botIds).toHaveLength(3);
     // The rider WAS drafted, and the walkthrough moved on with the line.
-    expect(walked.given.length).toBeGreaterThan(FRAMES / 2);
+    expect(walked.given.length).toBeGreaterThan(WALK_FRAMES / 2);
     expect(Math.min(...walked.given)).toBeLessThan(0.7);
     expect(seen.walkthroughSteps[0]).toBe('hold-wheel');
     expect(seen.walkthroughSteps.length).toBeGreaterThan(1);

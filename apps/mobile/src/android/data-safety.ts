@@ -133,6 +133,11 @@ export interface DataSafetyAnswer {
  * W/kg, flags) to the fitness row's words and to the instance's path. Draft
  * wording awaiting the owner's approval (#880; #784, #785).
  *
+ * ⚠️ **Since #1776 every row has an App Privacy counterpart** in
+ * `../ios/app-privacy.ts`, which records the answer below it was read against:
+ * re-answering a row here makes `app-privacy.test.ts` red until the Apple row
+ * is re-read.
+ *
  * ⚠️ The health rows are here because Play's Health Content and Services policy
  * covers apps that are not primarily health apps — its own example is a game
  * that uses activity data to advance play, which is this app exactly (#95). The

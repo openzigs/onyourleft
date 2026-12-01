@@ -38,6 +38,7 @@ import { atStartLine } from '../simulation';
 import {
   PULL_OFF_BUTTON_LABEL,
   PULL_OFF_BY_KEY_SENTENCE,
+  PULL_OFF_AHEAD_SENTENCE,
   PULL_OFF_NOT_ON_FRONT_SENTENCE,
   SIT_IN_BUTTON_LABEL,
 } from './GroupRideControls';
@@ -80,7 +81,7 @@ function route(): ReturnType<typeof routeProfile> {
   return routeProfile(points);
 }
 
-function hud(onFront: boolean, sittingIn = false): React.ReactElement {
+function hud(onFront: boolean, sittingIn = false, ahead?: boolean): React.ReactElement {
   const profile = route();
   return (
     <main>
@@ -96,6 +97,7 @@ function hud(onFront: boolean, sittingIn = false): React.ReactElement {
         announcement=""
         groupRideInput={{
           onFront,
+          ...(ahead === undefined ? {} : { ahead }),
           sittingIn,
           pullOff: () => undefined,
           sitIn: () => undefined,
@@ -168,6 +170,26 @@ describe('the group-ride controls on the HUD — #3307', () => {
     expect(note?.textContent).toBe(PULL_OFF_NOT_ON_FRONT_SENTENCE);
     // Off the screen by clip, never `display: none`, so a screen reader still reads it.
     expect(note?.classList.contains('oyl-visually-hidden')).toBe(true);
+  });
+
+  it('off the front of the line, says the rider is ahead of the group, not on their turn (#3493)', async () => {
+    mounted = await mount(hud(false, false, true));
+
+    const button = named(PULL_OFF_BUTTON_LABEL) as HTMLButtonElement;
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(tabbableElements(document)).toContain(button);
+    const note = document.getElementById(button.getAttribute('aria-describedby') ?? '');
+    expect(note?.textContent).toBe(PULL_OFF_AHEAD_SENTENCE);
+    expect(note?.classList.contains('oyl-visually-hidden')).toBe(true);
+    expect(document.body.textContent).not.toContain(PULL_OFF_NOT_ON_FRONT_SENTENCE);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+
+    // Back in the line, the ordinary reason again.
+    await mounted.rerender(hud(false, false, false));
+    const back = document.getElementById(
+      named(PULL_OFF_BUTTON_LABEL)?.getAttribute('aria-describedby') ?? '',
+    );
+    expect(back?.textContent).toBe(PULL_OFF_NOT_ON_FRONT_SENTENCE);
   });
 
   it('are reached by keyboard after Pause and End ride, pull off before sit in, lock on or off', async () => {

@@ -793,6 +793,14 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   (`ROTATION_FRONT_FOLLOW_MPS`), the bot on their wheel holds the group's speed, so the line holds
   the plan and the rider gaps off the front. The rider's physics is never touched (D-4.5), the draft
   model is unchanged (D-3.2, D-3.3), and nothing reaches a trainer (D-6.1). (#3499)
+- **2026-11-30** — **Accepted by the owner on 2026-11-30 (#3443). The 2026-11-29 entry's *"A bend
+  or a climb holds this, as it holds every change"* no longer covers the asks.** The owner's
+  ruling: on a climb, a rider whose pull's time is up is **told to pull off, as on the level**
+  (the `pull-off` cue); no amendment keeping them on the front is wanted. So the asks (the
+  `pull-off` cue and the ask after it) are made on a climb or a bend as on the level. What is
+  still held to the crest or the end of the bend is the bots' own changes and the rider's
+  coming-through (#3499), as that entry states. Built in
+  `packages/domain/src/group-ride/rotation.ts`. (#3443)
 - **2026-11-29** — **D-3.8's and Q11's *"the rider off the front"* now means a real break, and a
   rider's seat follows the road.** The owner ruled on
   [#3498](https://github.com/openzigs/onyourleft/issues/3498#issuecomment-7265656191) after the
@@ -820,7 +828,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   60 s; without #3499's hold it is up to 3.43 m/s over (42.4 km/h) until 33.5 s. A rider who starts
   clear of the line is still not chased. `group-no-drop.test.ts` holds the line from 20 s on, and
   keeps the chase inside the dwell written red. Every figure is *proposed* for the harness and the owner's ride. Built in `packages/domain/src/group-ride/`
-  `no-drop.ts`, `rotation.ts` and `step.ts`, `GROUP_RIDE_CODE_VERSION` 9. The rules' line keeps its odometer
+  `no-drop.ts`, `rotation.ts` and `step.ts`, `GROUP_RIDE_CODE_VERSION` 10. The rules' line keeps its odometer
   spacing, so D-3.2's draft inputs are unchanged; spacing it as drawn is #3537. (#3498)
 
   **Two further owner rulings of 2026-11-30**, recorded on

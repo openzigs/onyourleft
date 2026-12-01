@@ -49,7 +49,10 @@
  * off at any time, and the line comes round at once. With no press, a rider
  * whose speed is under the group's by {@link ROTATION_FADE_MARGIN_MPS} for
  * {@link ROTATION_FADE_DWELL_MS} is brought round anyway. Neither a press nor a
- * fade is held by a bend or a climb: nobody is kept on the front.
+ * fade is held by a bend or a climb: nobody is kept on the front. **Nor are
+ * the two asks** (#3443): on a climb a rider whose pull's time is up is told
+ * to pull off as on the level, so one who waits to be told is not left
+ * pulling to the crest.
  *
  * **A rider who overstays is brought round by the next rider** (#3499, owner
  * ruling of 2026-11-29). {@link ROTATION_RIDER_THROUGH_MS} after the second
@@ -646,7 +649,10 @@ function decideSteady(
     running = { ...surgeRead(pull, view, state.riderPowerMeanWatts), fadingSinceMs };
     const faded = fadingSinceMs !== null && view.atMs - fadingSinceMs >= ROTATION_FADE_DWELL_MS;
     comeRound = signal || faded;
-    if (!comeRound && !hold) {
+    // #3443: asked on a climb or a bend as on the level. The hold is on a
+    // change the line starts, and a rider waiting to be told was otherwise
+    // never told, and pulled to the crest.
+    if (!comeRound) {
       if (running.asked === 0 && view.atMs >= running.endsAtMs) {
         running = { ...running, asked: 1 };
         requests.push({ kind: 'pull-off-due' });
