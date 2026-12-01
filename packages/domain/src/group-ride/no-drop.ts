@@ -23,8 +23,19 @@
  * |---|---|
  * | `gapped` | more than {@link NO_DROP_GAPPED_METRES} behind it, inside the draft's reach |
  * | `off-the-back` | more than {@link NO_DROP_REACH_METRES} behind it |
- * | `off-the-front` | in the line, not on the front, and more than the wheel band ahead of every bot of it |
+ * | `off-the-front` | in the line, not on the front, and more than the wheel band ahead of every bot of it; or aside after a pull and riding away from it (below) |
  * | `with` | anything else, a rider on the front included |
+ *
+ * **A rider aside after a pull who rides away up the road** (#3442) is
+ * `off-the-front` too, so their role and the `past-front` cue say so: once
+ * the change has run {@link ROTATION_RIDER_GRACE_MS}, the time the line is
+ * given to come by them, they are more than the wheel band ahead of every bot
+ * of the line and more than the band further ahead than at the first window
+ * past it ({@link NoDropState.asideLeadM}). It holds while they are more than
+ * the band ahead of every bot. A rider the line is coming by is still
+ * drifting back, ahead or not. One who is neither caught nor riding away is
+ * seated last at the change's bound (`ROTATION_RIDER_CHANGE_MOST_MS`) and is
+ * then off the front by the in-line rule above.
  *
  * A rider at the back of the line, the usual place to lose a wheel, is
  * measured from the line's last bot. Bots behind a rider in the middle of the
@@ -219,6 +230,7 @@ import type { RouteProfile } from '../route/profile';
 import { GroupRideError } from './errors';
 import { unknownValue, type LinePhase, type RiderRole } from './roles';
 import {
+  ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   ROTATION_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
@@ -377,6 +389,13 @@ export interface NoDropState {
    * rider is beyond the reach and not yet `dropped`. `null` otherwise.
    */
   readonly warningEndsAtMs: number | null;
+  /**
+   * How far the rider aside after a pull was up the road of the furthest bot
+   * of the line at the first window past the grace that they were more than
+   * the wheel band up the road of every one, metres, held while they still
+   * are; `null` otherwise (#3442, §1).
+   */
+  readonly asideLeadM: number | null;
 }
 
 /** What the rule reads. */
@@ -425,6 +444,7 @@ export function startNoDrop(atMs: number): NoDropState {
     insideSinceMs: null,
     overTheTop: false,
     warningEndsAtMs: null,
+    asideLeadM: null,
   };
 }
 
@@ -529,10 +549,24 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   const ahead = seatNow < 0 ? order : order.slice(0, seatNow);
   const last = ahead[ahead.length - 1];
   const sweeper = ahead.length > 1 ? (last as string) : null;
+  // #3442: aside after a pull and up the road of every bot of the line, past
+  // the grace in which the line is meant to come by, and not being come by.
+  const asideAhead =
+    seatNow < 0 && rotation.aside === riderId && last !== undefined && pastEvery(order);
+  const leadM = asideAhead
+    ? rider.distanceM - Math.max(...order.map((id) => at(id).distanceM))
+    : null;
+  const { pull } = rotation;
+  const pastGrace = pull !== null && view.atMs - pull.fromMs >= ROTATION_RIDER_GRACE_MS;
+  const asideLeadM = leadM !== null && pastGrace ? (state.asideLeadM ?? leadM) : null;
+  const awayAside =
+    leadM !== null &&
+    asideLeadM !== null &&
+    (state.standing === 'off-the-front' || leadM - asideLeadM > ROTATION_WHEEL_BAND_METRES);
   let standing: RiderStanding = 'with';
   let behindM = 0;
   if (last !== undefined) {
-    if (seatNow > 0 && pastEvery(ahead)) {
+    if ((seatNow > 0 && pastEvery(ahead)) || awayAside) {
       standing = 'off-the-front';
     } else {
       const upTheRoad = ahead.filter((id) => at(id).distanceM >= rider.distanceM);
@@ -751,6 +785,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       // begins on the first of them over the crest (#3421).
       overTheTop: drop ? false : overTheTop,
       warningEndsAtMs,
+      asideLeadM,
     },
     rotation: line,
   };
