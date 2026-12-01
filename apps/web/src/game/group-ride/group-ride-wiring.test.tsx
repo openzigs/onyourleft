@@ -42,7 +42,11 @@ import { endRideAnswer } from '../end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
 import type { PadSnapshot } from '../gamepad-port';
-import { PULL_OFF_BUTTON_LABEL, SIT_IN_BUTTON_LABEL } from '../hud/GroupRideControls';
+import {
+  PULL_OFF_AHEAD_SENTENCE,
+  PULL_OFF_BUTTON_LABEL,
+  SIT_IN_BUTTON_LABEL,
+} from '../hud/GroupRideControls';
 import { LANE_OFFSETS_METRES } from '../lanes';
 import { CAMERA_ABOVE_METRES, CAMERA_BEHIND_METRES, cameraRig, GROUP_RIDE_CAMERA } from '../camera';
 import type { GameRenderer, SceneFrame } from '../port';
@@ -57,7 +61,11 @@ import type { SoloDraftState } from '../solo-draft';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 import { REALISTIC_WORLD_STORAGE_KEY } from '../world-preference';
 
-import { GROUP_RIDE_CUE_TEXT, GROUP_RIDE_WALKTHROUGH_TEXT } from '../hud/group-ride-hud';
+import {
+  GROUP_RIDE_AHEAD_SENTENCE,
+  GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_WALKTHROUGH_TEXT,
+} from '../hud/group-ride-hud';
 
 import {
   GROUP_RIDE_STORAGE_KEY,
@@ -1457,6 +1465,92 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     expect(groupSounds(alone.calls)).toEqual([]);
     // No tone on either: a ride with no workout holds no target.
     expect(withGroup.count('startTone')).toBe(0);
+  });
+});
+
+describe('a rider who rides off the front is told why — #3493', () => {
+  beforeEach(() => {
+    // One line for every run: the seed `ride-group.ts` draws at the press.
+    // Which bot pulls off as the rider comes back, and whether it latches on
+    // behind them (#3498's rule 3), turns on the line's strengths.
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(
+      <T extends ArrayBufferView>(array: T): T => {
+        (array as unknown as Uint32Array)[0] = 7;
+        return array;
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const hudButton = (name: string): HTMLButtonElement | undefined =>
+    queryAll<HTMLButtonElement>(root(), 'button').find((button) => button.textContent === name);
+  /** The cue line's sentence, label and glyph aside; `undefined` with none drawn. */
+  const cueSentence = (): string | undefined => {
+    const line = queryAll(root(), '.oyl-hud__pacer-say')[0];
+    return line === undefined ? undefined : (line.textContent ?? '').replace(/\s+/g, ' ').trim();
+  };
+  /** What the pull-off button's description says, as a screen reader reads it. */
+  const pullOffReason = (): string =>
+    (hudButton(PULL_OFF_BUTTON_LABEL)?.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ');
+
+  it('in Quiet: Ahead on the strip, the sentence on the cue line and the button’s reason; the seat again once back in the line', async () => {
+    let riderWatts = 600;
+    await open({
+      group: true,
+      size: '3',
+      coaching: 'quiet',
+      port: ridePort(),
+      read: () => ({ ...sensors(), rider: { power: watts(riderWatts), live: true, paired: true } }),
+    });
+    await clickThrough(rideButton());
+    // Hard from the gun: past the whole line, the seat given up. Since #3498 a
+    // rider who rides past the front takes it, and *Your pull* is said; held
+    // clear of every bot and riding away for 3 s, that is a real break, and
+    // the role is off the front.
+    for (let frame = 0; frame < 1_200 && seen.session?.role !== 'off-the-front'; frame += 1) {
+      await frames(1);
+    }
+    expect(seen.session?.role).toBe('off-the-front');
+    // The break re-seats the rider at the back of the rotation's order, once (#3498).
+    expect(seen.session?.state.rotation.order.at(-1)).toBe('rider');
+    // Still away: Quiet's place field carries the pull's cue word for its
+    // shown time (GROUP_RIDE_CUE_SHOWN_SECONDS), then reads *In line*: Ahead.
+    for (let frame = 0; frame < 240 && field('In line') === undefined; frame += 1) {
+      await frames(1);
+    }
+    expect(seen.session?.role).toBe('off-the-front');
+    expect(field('In line')).toBe('Ahead');
+    expect(cueSentence()).toBe(`iGroup ride: ${GROUP_RIDE_AHEAD_SENTENCE}`);
+    expect(hudButton(PULL_OFF_BUTTON_LABEL)?.getAttribute('aria-disabled')).toBe('true');
+    expect(pullOffReason()).toBe(PULL_OFF_AHEAD_SENTENCE);
+    // Easing back in: the line comes up to the rider, who is seated again.
+    riderWatts = 60;
+    for (let frame = 0; frame < 2_400 && seen.session?.role === 'off-the-front'; frame += 1) {
+      await frames(1);
+    }
+    expect(seen.session?.role).not.toBe('off-the-front');
+    // Seated again. *In line* reads the place as it is drawn (#3501), the back
+    // once the line is past. The order is not asserted here: a bot pulling off
+    // as the rider comes back latches on behind them when they are the line's
+    // last wheel (#3498's rule 3), so the back of the order may be that bot.
+    const of = String(seen.session?.state.rotation.line.length);
+    const place = (): string => {
+      // Quiet labels the field with the role again: the strip's first field, whatever its label.
+      const term = queryAll(root(), '.oyl-hud__field--group-ride dt')[0]?.textContent ?? '';
+      return field(term) ?? '';
+    };
+    for (let frame = 0; frame < 240 && !place().startsWith(`${of} of ${of}`); frame += 1) {
+      await frames(1);
+    }
+    expect(place()).toMatch(new RegExp(`^${of} of ${of}`));
+    expect(cueSentence() ?? '').not.toContain(GROUP_RIDE_AHEAD_SENTENCE);
+    expect(pullOffReason()).not.toContain(PULL_OFF_AHEAD_SENTENCE);
   });
 });
 

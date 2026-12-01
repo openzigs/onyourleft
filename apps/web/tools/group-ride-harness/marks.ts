@@ -25,13 +25,14 @@
  * | `sweep-wheel-at-pace` | `sweep-wheel-6m` | flat, hilly | the group's average within {@link SWEEP_WHEEL_AVERAGE_PERCENT} % of the one asked |
  * | `no-flicker` | `steady`, `screen`, the four efforts, `presses-holds`, `breaks-away` | all | no role flip (`score.ts` §`FLICKER_SECONDS`) |
  * | `never-ahead` | `steady`, `never-presses`, `screen`, `presses-holds` (all); `effort-150`–`effort-200` (flat) | | no second `off-the-front` |
- * | `turns-in-order` | as `never-ahead` | | every new front the one after the last in the line's order |
+ * | `turns-in-order` | as `never-ahead` | | every bot new to the front on the old front's wheel before it: nobody passed over (#3498) |
  * | `gets-the-front` | `screen` (all); `effort-180`, `effort-200` (flat) | | at least one turn on the front |
  * | `no-pass-through` | as `never-ahead` | | no bot through the rider while they hold their place |
  * | `place-agrees` | `steady`, `never-presses`, `screen` (all); `effort-180` (flat) | | *In line* reads the drawn place in every window |
  * | `change-bounded` | `steady`, `presses-holds` | all | no change after a press longer than {@link CHANGE_MOST_SECONDS} |
  * | `brought-round` | `effort-150`, `effort-180`, `effort-200` | all | no turn on the front longer than {@link OVERSTAY_MOST_SECONDS} (#3499) |
  * | `holds-the-plan` | `surger` | flat, hilly | the line no more than {@link FRONT_DRAG_MOST_KMH} over the group's speed behind them on the front (#3499) |
+ * | `pulls-when-told` | `presses-when-told` | all, and `told.climb.test.ts`'s long climb | no turn on the front longer than {@link TOLD_PULL_SECONDS} (#3443) |
  *
  * ⚠️ **A mark that `awaits` an issue is not yet a gate** (#3502). The seven
  * after `wanders-at-pace` were written red: the owner's ride of 2026-11-29
@@ -87,6 +88,12 @@ export interface PassMark {
 /** #3502's finding on the deeper line: a wheel-holder corrected on the hilly and rolling courses. */
 export const NO_CORRECTION_ISSUE = 3503;
 
+/**
+ * What #3498 left of the marks #3502 wrote red for it: a role that flickers
+ * behind the line, and a bot past a rider who is latching back on or braking.
+ */
+export const BEHIND_FLICKER_ISSUE = 3536;
+
 /** A ride of a mark that is not yet a gate: the issue whose fix it waits for, by rider and course. */
 type Awaiting = Readonly<
   Partial<Record<ScriptedRider, Readonly<Partial<Record<CourseName, number>>>>>
@@ -108,40 +115,22 @@ const on = (
 export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   'no-correction': { steady: on(NO_CORRECTION_ISSUE, 'hilly', 'rolling') },
   // #3466's measured 8.6 % under on the hilly course with five bots at a quarter-second tick;
-  // the deeper line at the game's tick is 22.4 % under. The loss left is #3481's.
+  // the deeper line at the game's tick is 22.4 % under. The loss left is #3481's. On the flat
+  // course the sweep's tow (#3498, the owner's ruling of 2026-11-30) brings the rider back.
   'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'hilly') },
+  // What #3498 left: flips behind the line, gapped or off the back, never through ahead (#3536).
   'no-flicker': {
-    screen: on(3498, 'hilly', 'rolling'),
-    'effort-150': on(3498, 'flat', 'hilly', 'rolling'),
-    'effort-180': on(3498, 'flat', 'hilly', 'rolling'),
-    'effort-200': on(3498, 'flat', 'hilly', 'rolling'),
-    'effort-250': on(3498, 'flat', 'hilly', 'rolling'),
-    'breaks-away': on(3498, 'flat', 'hilly', 'rolling'),
+    screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
+    'effort-150': on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
+    'effort-200': on(BEHIND_FLICKER_ISSUE, 'hilly'),
+    'effort-250': on(BEHIND_FLICKER_ISSUE, 'hilly'),
   },
-  'never-ahead': {
-    screen: on(3498, 'hilly', 'rolling'),
-    'effort-150': on(3498, 'flat'),
-    'effort-180': on(3498, 'flat'),
-    'effort-200': on(3498, 'flat'),
-  },
-  'turns-in-order': {
-    'effort-150': on(3498, 'flat'),
-    'effort-180': on(3498, 'flat'),
-  },
-  'no-pass-through': {
-    screen: on(3498, 'hilly', 'rolling'),
-    'effort-150': on(3498, 'flat'),
-    // The change now completes (#3500): a rider who keeps the group's speed
-    // up a climb is counted off at its bound, still ahead, and the line passes
-    // them, then the bot that pulled off latches onto them. That is #3498's
-    // passing rule, no longer hidden by the stall.
-    'presses-holds': on(3498, 'hilly'),
-  },
-  'gets-the-front': {
-    screen: on(3498, 'hilly', 'rolling'),
-    'effort-180': on(3498, 'flat'),
-    'effort-200': on(3498, 'flat'),
-  },
+  // `main`'s entry for the screen rider's hilly ride, written red against #3498, now with the
+  // issue that owns it (#3543): on the front, the HUD's *Group* is their own speed (#3501), so
+  // they carry it onto the climb at a real jump in power, and the line rightly does not chase.
+  'never-ahead': { screen: on(3543, 'hilly') },
+  // A bot past the screen rider as they latch back on, and past them as they brake hard (#3536).
+  'no-pass-through': { screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling') },
 };
 
 /**
@@ -232,6 +221,29 @@ export const OVERSTAY_MOST_SECONDS = 56;
  * (#3499). The `surger` rides 4 km/h over.
  */
 export const FRONT_DRAG_MOST_KMH = 2.5;
+
+/**
+ * The longest a rider who presses only once told to is on the front,
+ * seconds: **32**, the rider's pull (`ROTATION_RIDER_PULL_MS`, 30 s), the
+ * window the ask is made in and the window their press waits for (#3443). A
+ * number, for the reason {@link STUCK_ON_FRONT_SECONDS} is one. Before #3443
+ * the ask was never made on a climb, and on `told.climb.test.ts`'s long climb
+ * this rider pulled for 882 s.
+ */
+export const TOLD_PULL_SECONDS = 32;
+
+/**
+ * #3443's mark, without its courses: `told.climb.test.ts` holds the same
+ * mark on its long climb, which is not one of the fixture courses.
+ */
+export const PULLS_WHEN_TOLD: Omit<PassMark, 'courses'> = {
+  mark: 'pulls-when-told',
+  rider: 'presses-when-told',
+  reason:
+    "#3443: a rider who presses only when told is told to pull off when their pull's time is up, on a climb as on the level, and is off the front within the windows the ask and the press take",
+  scored: (score) => score.riderLongestPullSeconds,
+  most: TOLD_PULL_SECONDS,
+};
 
 /** The riders who never break away, on every course (#3502). */
 const NEVER_AWAY: readonly ScriptedRider[] = ['steady', 'never-presses', 'screen', 'presses-holds'];
@@ -388,7 +400,7 @@ export const PASS_MARKS: readonly PassMark[] = [
   ...neverAway({
     mark: 'turns-in-order',
     reason:
-      '#3498, ADR 0101: the front comes round in the order the line set off in, the rider in their turn, never passed over',
+      "#3498, ADR 0101: every bot new to the front was on the old front's wheel, so nobody is passed over; a rider who rides up the line has the front when they ride past it (the owner's ruling of 2026-11-29)",
     scored: (score) => score.turnsOutOfOrder,
     most: 0,
   }),
@@ -461,6 +473,7 @@ export const PASS_MARKS: readonly PassMark[] = [
     scored: (score) => score.frontDragKmh,
     most: FRONT_DRAG_MOST_KMH,
   },
+  { ...PULLS_WHEN_TOLD, courses: ALL_COURSES },
   {
     mark: 'cue-ceiling',
     rider: 'steady',
