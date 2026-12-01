@@ -801,7 +801,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   still held to the crest or the end of the bend is the bots' own changes and the rider's
   coming-through (#3499), as that entry states. Built in
   `packages/domain/src/group-ride/rotation.ts`. (#3443)
-- **2026-11-29** — **D-3.8's and Q11's *"the rider off the front"* now means a real break, and a
+- **2026-12-01** — **D-3.8's and Q11's *"the rider off the front"* now means a real break, and a
   rider's seat follows the road.** The owner ruled on
   [#3498](https://github.com/openzigs/onyourleft/issues/3498#issuecomment-7265656191) after the
   tablet ride of 2026-11-29. In that ride a rider was never given the front, and was flipped
