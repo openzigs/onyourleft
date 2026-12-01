@@ -1169,7 +1169,7 @@ async function checkLaunch(app) {
  * `xcodebuild test` on a package with a misnamed test target executes nothing
  * and can still say it succeeded.
  */
-export const SWIFT_TESTS_MINIMUM = 9;
+export const SWIFT_TESTS_MINIMUM = 10;
 
 /**
  * Every reason `xcodebuild test`'s output is not a pass — #1763: its exit, the
