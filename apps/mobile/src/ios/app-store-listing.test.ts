@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 import { refusedWords } from '../../../web/src/demo/caption-words';
 import { bannedWordIn } from '../../../web/src/privacy/no-medical-wording';
 import { PRIVACY_POLICY_URL, SOURCE_CODE_URL } from '../../../web/src/privacy/policy';
+import { offeredOn, routeOffered } from '../../../web/src/shell/offered';
 import { ERASE_ACCOUNT_TEXT } from '../../../web/src/views/erase-account-text';
 import {
   APP_STORE_FIELDS,
@@ -44,6 +45,7 @@ const read = (path: string): string => readFileSync(new URL(path, ROOT), 'utf8')
 const LISTING = readListing(read('apps/mobile/APP_STORE.md'));
 const field = (name: AppStoreField): string => LISTING.fields[name] ?? '';
 const NOTES = field('Review Notes');
+const everyField: readonly AppStoreField[] = [...PUBLIC_FIELDS, 'Review Notes'];
 
 // --- The pure rules, on input made to break them -------------------------------
 
@@ -187,8 +189,6 @@ describe('APP_STORE.md, the listing', () => {
     expect(pricingIn(field('Subtitle'))).toBeUndefined();
   });
 
-  const everyField: readonly AppStoreField[] = [...PUBLIC_FIELDS, 'Review Notes'];
-
   it.each(everyField)('%s says none of the words RELEASE.md §4 and §6 refuse', (name) => {
     const text = field(name);
     expect(bannedWordIn(text), 'ADR 0048 D-12').toBeUndefined();
@@ -216,8 +216,6 @@ describe('APP_STORE.md, the listing', () => {
  */
 const LABEL_SOURCES: Readonly<Record<string, string>> = {
   More: 'apps/web/src/shell/routes.ts',
-  Instance: 'apps/web/src/shell/routes.ts',
-  'Delete my account on this instance': 'apps/web/src/views/erase-account-text.ts',
   Routes: 'apps/web/src/shell/routes.ts',
   'Draw a route on this device': 'apps/web/src/views/RoutesView.tsx',
   'Add a waypoint': 'apps/web/src/views/RouteBuilderView.tsx',
@@ -252,9 +250,26 @@ describe('APP_STORE.md, the review notes', () => {
     }
   });
 
-  it('sends the reviewer to account deletion (5.1.1(v)) and to a path with no hardware', () => {
-    expect(quotedLabels(NOTES)).toContain(ERASE_ACCOUNT_TEXT.erase);
+  it('sends the reviewer to a path with no hardware', () => {
     expect(quotedLabels(NOTES)).toContain('Preview without a trainer');
+  });
+
+  // #1780: account deletion (5.1.1(v), #906) is in the notes exactly when the
+  // iOS app offers an instance, the only place an account is made. Read from
+  // the decision the shell itself hides the Instance screen by.
+  const instanceOnIos = routeOffered('instance', offeredOn('ios'));
+
+  it('sends the reviewer to account deletion (5.1.1(v)) exactly when iOS offers an instance', () => {
+    expect(quotedLabels(NOTES).includes(ERASE_ACCOUNT_TEXT.erase)).toBe(instanceOnIos);
+    if (!instanceOnIos) {
+      expect(NOTES).toMatch(/creates no account/);
+    }
+  });
+
+  it.each(everyField)('%s names no feature the iOS app hides', (name) => {
+    const text = field(name);
+    if (!offeredOn('ios').instance) expect(text).not.toMatch(/\binstance/i);
+    if (!offeredOn('ios').sideCamera) expect(text).not.toMatch(/\bcamera/i);
   });
 
   it('says trainer control runs only in the foreground (D-15)', () => {
