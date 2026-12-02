@@ -198,7 +198,11 @@ import { TargetHeldBack } from './held-back';
 import { answersHeld, createManualErg, type ManualErg, type ManualErgRescue } from './manual-erg';
 import { controlRefusalWords, pairingFailureWords, type PairingStep } from './pairing-words';
 import { blockText } from '../workouts/library';
-import { estimateFromRide, thresholdTestOf } from '../workouts/threshold-test-result';
+import {
+  estimateFromRide,
+  thresholdTestOf,
+  type TestRideEstimate,
+} from '../workouts/threshold-test-result';
 import type { HoldOff, WorkoutHold } from '../workout/hold-text';
 import type { ReplanPort } from '../workout/replan-port';
 import { warmReplan } from '../workout/replan-job';
@@ -741,6 +745,20 @@ export interface RideSnapshot {
    */
   readonly resultAnnounced: boolean;
   /**
+   * A threshold test's estimate the rider has not put away — the owner's
+   * ruling of 2026-12-02 on #3626: no offer is lost to a workout.
+   *
+   * Set by a save whose test made an estimate, and kept **after**
+   * {@link RideController.startNewRide}, so a workout's *Ride* pressed over
+   * the saved ride starts a new recording without taking the offer with the
+   * card: the screen shows it beside the new ride until it is answered.
+   * `answered` once the rider set or kept their threshold
+   * ({@link RideController.noteThresholdOfferAnswered}); gone with the
+   * card's *Done*, which writes nothing (`ThresholdOffer.tsx`), and replaced
+   * by the next save that makes one.
+   */
+  readonly thresholdOffer: OpenThresholdOffer | undefined;
+  /**
    * The ride saved, and its checkpoint could **not** be removed afterwards.
    *
    * A rare pair — a successful multi-write save followed by a failed delete —
@@ -1114,6 +1132,15 @@ export interface RideSavePort {
    * Absent, or a read that fails, and a ride with power still gets its figure.
    */
   readonly calorieRider?: ((startedAt: UnixSeconds) => Promise<CalorieRider>) | undefined;
+}
+
+/** A threshold test's estimate still offered to the rider. @see RideSnapshot.thresholdOffer */
+export interface OpenThresholdOffer {
+  /** The saved ride the test was ridden on. */
+  readonly activityId: ActivityId;
+  readonly offer: TestRideEstimate;
+  /** The rider set or kept their threshold. */
+  readonly answered: boolean;
 }
 
 /** Where a finished ride got to. */
@@ -1496,6 +1523,14 @@ export interface RideController {
    */
   noteResultAnnounced(): void;
   /**
+   * The rider answered the threshold estimate offered for `activityId` — set
+   * it, or kept theirs (the owner's ruling of 2026-12-02 on #3626). Above the
+   * router, as {@link noteResultAnnounced} is, so a screen mounted again
+   * neither asks again nor holds a saved ride back for an answered offer.
+   * @see RideSnapshot.thresholdOffer
+   */
+  noteThresholdOfferAnswered(activityId: ActivityId): void;
+  /**
    * Put a stopped ride away and return to `idle`, ready to record another —
    * #548. Refused (`false`) unless {@link canStartNewRide} holds.
    *
@@ -1778,6 +1813,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   let savedRide: SavedRide | undefined;
   /** @see RideSnapshot.resultAnnounced */
   let resultAnnounced = false;
+  /** @see RideSnapshot.thresholdOffer */
+  let thresholdOffer: OpenThresholdOffer | undefined;
   /** The last game ride's latched outcome, for this recording. @see RideController.noteGameRideEnded */
   let gameOutcome: GhostOutcome | undefined;
   /**
@@ -3030,6 +3067,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       savedActivityId,
       savedRide,
       resultAnnounced,
+      thresholdOffer,
       leftover,
       recoverable,
       unreadableRecordings: unreadable,
@@ -3805,6 +3843,16 @@ export function createRideController(options: RideControllerOptions): RideContro
                 }),
           }
         : undefined;
+    // The owner's ruling of 2026-12-02 on #3626: an estimate to answer is
+    // held apart from the card, so putting the ride away loses no offer. A
+    // save with none leaves an earlier unanswered one where it was.
+    if (savedRide?.thresholdTest?.estimate.kind === 'estimate') {
+      thresholdOffer = {
+        activityId: savedRide.activityId,
+        offer: savedRide.thresholdTest,
+        answered: false,
+      };
+    }
     if (outcome.status === 'saved' || outcome.status === 'empty') {
       // ⚠️ **Stamp the link BEFORE the checkpoint goes, and read what the
       // discard answered.** Found by review: `discard()` returns `false` when
@@ -4934,7 +4982,19 @@ export function createRideController(options: RideControllerOptions): RideContro
       if (savedRide === undefined) {
         return;
       }
+      // *Done* puts the card's offer away with it, writing nothing (#2307).
+      if (thresholdOffer?.activityId === savedRide.activityId) {
+        thresholdOffer = undefined;
+      }
       savedRide = undefined;
+      changed();
+    },
+
+    noteThresholdOfferAnswered(activityId: ActivityId): void {
+      if (thresholdOffer?.activityId !== activityId || thresholdOffer.answered) {
+        return;
+      }
+      thresholdOffer = { ...thresholdOffer, answered: true };
       changed();
     },
 

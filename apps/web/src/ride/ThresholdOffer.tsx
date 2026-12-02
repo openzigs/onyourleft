@@ -45,6 +45,13 @@ export interface ThresholdOfferProps {
   readonly analysis: AnalysisPort | undefined;
   /** The rider set the estimate as their threshold power. */
   readonly onAccepted: (power: Watts) => void;
+  /**
+   * The rider answered — set, kept, or a set that could not be written (whose
+   * warning sends them to the Analysis screen). The owner's ruling of
+   * 2026-12-02 on #3626: until then a workout opened over the saved ride
+   * leaves its card, and this offer, where they are.
+   */
+  readonly onAnswered?: (() => void) | undefined;
 }
 
 /** What the offer says. */
@@ -68,6 +75,7 @@ export function ThresholdOffer({
   current,
   analysis,
   onAccepted,
+  onAnswered,
 }: ThresholdOfferProps): JSX.Element {
   const headingId = useId();
   const [answer, setAnswer] = useState<Answer | undefined>(undefined);
@@ -98,6 +106,7 @@ export function ThresholdOffer({
     } catch {
       setAnswer('failed');
     } finally {
+      onAnswered?.();
       busy.current = false;
     }
   }
@@ -130,6 +139,7 @@ export function ThresholdOffer({
                 onClick={() => {
                   setBefore(current);
                   setAnswer('kept');
+                  onAnswered?.();
                 }}
               >
                 {THRESHOLD_OFFER_TEXT.keep}

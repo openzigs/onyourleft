@@ -179,6 +179,16 @@ export function RideView({
   );
 }
 
+/**
+ * The saved ride last ridden on a Ride screen opened for a workout, per
+ * controller, or `'recording'` while one is — #3626's review. Module-level
+ * because the screen unmounts on *Open this ride* and the controller is above
+ * the router: Back to the same address must find its own ride's card.
+ * Forgotten when a ride is recorded on the Ride screen with no workout in
+ * its address.
+ */
+const riddenForWorkout = new WeakMap<RideController, string>();
+
 /** #1433: the Ride screen's zoom. ⚠️ Draft wording for the owner. */
 export const RIDE_ZOOM_LABEL = 'Zoom';
 
@@ -231,14 +241,60 @@ function LiveRide({
    * ⚠️ `startNewRide` refuses all but a stopped ride `canStartNewRide`
    * allows: a ride in progress is left alone, and a save that failed or is
    * still going stays on the screen, because there the recorder is the only
-   * copy. Once per address, so a workout ridden and stopped HERE keeps its
-   * card.
+   * copy.
+   *
+   * It runs each time the screen mounts with a workout in its address, and
+   * two saved rides are left where they are, because neither is "the previous
+   * ride" (#3626's review and the owner's ruling of 2026-12-02):
+   * - **one ridden on a screen opened for a workout** ({@link riddenForWorkout}):
+   *   *Open this ride* and then Back comes to the same address, and the card
+   *   of the workout just ridden there stays;
+   * - **one whose threshold estimate is not answered yet**
+   *   (`RideSnapshot.thresholdOffer`): the card and its offer stay until the
+   *   rider answers it or presses *Done*.
    */
   useEffect(() => {
-    if (ride !== undefined) {
-      void controller.startNewRide();
+    if (rideInProgress(snapshot.phase)) {
+      if (ride === undefined) riddenForWorkout.delete(controller);
+      else riddenForWorkout.set(controller, 'recording');
+    } else if (
+      snapshot.savedRide !== undefined &&
+      riddenForWorkout.get(controller) === 'recording'
+    ) {
+      riddenForWorkout.set(controller, snapshot.savedRide.activityId);
     }
+  }, [controller, ride, snapshot.phase, snapshot.savedRide]);
+  useEffect(() => {
+    if (ride === undefined) return;
+    const now = controller.getSnapshot();
+    const saved = now.savedRide?.activityId;
+    if (
+      saved !== undefined &&
+      (riddenForWorkout.get(controller) === saved ||
+        (now.thresholdOffer?.activityId === saved && !now.thresholdOffer.answered))
+    ) {
+      return;
+    }
+    void controller.startNewRide();
   }, [controller, ride]);
+  /*
+   * The owner's ruling of 2026-12-02 on #3626: a workout's *Ride* pressed
+   * over a saved ride whose threshold estimate is unanswered starts a new
+   * recording, and the offer comes with it — drawn beside the new ride,
+   * after its readings, until it is answered. Answered HERE, its answer stays
+   * on this screen; answered under the card before the press, or on a screen
+   * since left, it is not drawn again.
+   */
+  const [offerAnsweredHere, setOfferAnsweredHere] = useState<string | undefined>(undefined);
+  const carriedOffer = snapshot.thresholdOffer;
+  const offerBeside =
+    carriedOffer !== undefined &&
+    carriedOffer.activityId !== snapshot.savedRide?.activityId &&
+    (!carriedOffer.answered || offerAnsweredHere === carriedOffer.activityId)
+      ? carriedOffer
+      : undefined;
+  /** The saved ride whose card is up, for its own offer's answer. */
+  const cardRide = snapshot.savedRide;
   const sideCamera = useSideCamera(sidePairing);
   // #655: which of two voices answers a held *Set* — the ERG form's, or the
   // ride's one region. ⚠️ Read ONCE, here, and the same object handed to
@@ -356,14 +412,17 @@ function LiveRide({
         <RideControls
           // #2307: a threshold test's estimate, under the result card.
           thresholdOffer={
-            snapshot.savedRide?.thresholdTest === undefined ? undefined : (
+            cardRide?.thresholdTest === undefined ? undefined : (
               <ThresholdOffer
-                key={snapshot.savedRide.activityId}
-                offer={snapshot.savedRide.thresholdTest}
+                key={cardRide.activityId}
+                offer={cardRide.thresholdTest}
                 current={thresholdPower}
                 analysis={analysis}
                 onAccepted={() => {
                   setThresholdVersion((version) => version + 1);
+                }}
+                onAnswered={() => {
+                  controller.noteThresholdOfferAnswered(cardRide.activityId);
                 }}
               />
             )
@@ -423,6 +482,21 @@ function LiveRide({
           />
         )}
         <RideClock snapshot={snapshot} />
+        {offerBeside === undefined ? null : (
+          <ThresholdOffer
+            key={offerBeside.activityId}
+            offer={offerBeside.offer}
+            current={thresholdPower}
+            analysis={analysis}
+            onAccepted={() => {
+              setThresholdVersion((version) => version + 1);
+            }}
+            onAnswered={() => {
+              setOfferAnsweredHere(offerBeside.activityId);
+              controller.noteThresholdOfferAnswered(offerBeside.activityId);
+            }}
+          />
+        )}
         <RecoveryOffer controller={controller} snapshot={snapshot} />
       </div>
 

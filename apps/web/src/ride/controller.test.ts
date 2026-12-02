@@ -14424,6 +14424,84 @@ describe('#3616 — one Ride press asks for control, starts the recording and st
     rig.controller.dispose();
   });
 
+  it('while the ride is still stopping, starts nothing and asks the trainer nothing — #3626’s review', async () => {
+    // The final checkpoint is held: `stopping`, with the save not begun, so
+    // `saveState` still says the last ride's `unavailable`.
+    let holding = false;
+    let release: () => void = () => undefined;
+    const rig = benchWith({
+      rideSave: savePort().port,
+      checkpointStore: {
+        putRecordingSession: async (record) => {
+          if (holding) {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          }
+          return harness.write(async (store) => store.putRecordingSession(record));
+        },
+      },
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 3);
+    rig.controller.armStop();
+    holding = true;
+    const stopping = rig.controller.confirmStop();
+    await flushMicrotasks(20);
+    const during = rig.controller.getSnapshot();
+    expect(during.phase).toBe('stopped');
+    expect(during.stopping).toBe(true);
+    expect(during.saveState).toBe('unavailable');
+    rig.written.length = 0;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(false);
+    expect(rig.written.map((octets) => octets[0])).not.toContain(REQUEST_CONTROL);
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+
+    holding = false;
+    release();
+    await stopping;
+    expect(rig.controller.getSnapshot().saveState).toBe('saved');
+    expect(rig.controller.getSnapshot().phase).toBe('stopped');
+    rig.controller.dispose();
+  });
+
+  it('while the ride is still saving, starts nothing and asks the trainer nothing — #3626’s review', async () => {
+    let release: () => void = () => undefined;
+    const { port } = savePort({
+      putFinishedRide: async (finished) => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return finished.activity.id;
+      },
+    });
+    const rig = benchWith({ rideSave: port });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 3);
+    rig.controller.armStop();
+    const stopping = rig.controller.confirmStop();
+    for (let turn = 0; rig.controller.getSnapshot().saveState !== 'saving'; turn += 1) {
+      if (turn > 50) throw new Error('the save never began');
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+    rig.written.length = 0;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(false);
+    expect(rig.written.map((octets) => octets[0])).not.toContain(REQUEST_CONTROL);
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+    expect(rig.controller.getSnapshot().saveState).toBe('saving');
+
+    release();
+    await stopping;
+    expect(rig.controller.getSnapshot().saveState).toBe('saved');
+    rig.controller.dispose();
+  });
+
   it('started at a step, writes that step’s target first and its clock starts there', async () => {
     const rig = benchWith();
     await rig.controller.pair('trainer');

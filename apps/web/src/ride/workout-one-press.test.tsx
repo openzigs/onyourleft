@@ -72,8 +72,10 @@ const STEPS: WorkoutRecord = {
 };
 
 /** A ride save that keeps nothing and answers saved — the result card's way in. */
+let saves = 0;
 const SAVES: RideSavePort = {
-  newActivityId: () => activityId('the-last-ride'),
+  // A new id for each ride, as production's are: which ride a card is for matters here.
+  newActivityId: () => activityId(`ride-${String((saves += 1))}`),
   newLapId: () => lapId('the-last-lap'),
   timeZone: 'Europe/London',
   store: { putFinishedRide: async (ride) => Promise.resolve(ride.activity.id) },
@@ -133,20 +135,25 @@ async function onTheScreen(
     expect(controller.getSnapshot().saveState).toBe('saved');
   }
   expect(controller.getSnapshot().trainer.hasControl).toBe(false);
-  mounted = await mount(
-    <RideView
-      controller={controller}
-      workouts={workoutStub(ATHLETE_A, [STEPS])}
-      analysis={stubAnalysis(ATHLETE_A, [], {
-        id: ATHLETE_A,
-        displayName: 'A',
-        createdAt: unixSeconds(1),
-        thresholdPower: watts(250),
-      })}
-      query={options.query}
-    />,
-  );
-  await settle();
+  /** The Ride screen mounted again at `query`, as Back or a link to it mounts it. */
+  const open = async (query: string | undefined): Promise<void> => {
+    mounted?.unmount();
+    mounted = await mount(
+      <RideView
+        controller={controller}
+        workouts={workoutStub(ATHLETE_A, [STEPS])}
+        analysis={stubAnalysis(ATHLETE_A, [], {
+          id: ATHLETE_A,
+          displayName: 'A',
+          createdAt: unixSeconds(1),
+          thresholdPower: watts(250),
+        })}
+        query={query}
+      />,
+    );
+    await settle();
+  };
+  await open(options.query);
   const ride = async (forSeconds: number): Promise<void> => {
     for (let second = 0; second < forSeconds; second += 1) {
       bench.advance(seconds(1));
@@ -159,7 +166,7 @@ async function onTheScreen(
     written
       .filter((octets) => octets[0] === SET_TARGET_POWER)
       .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8));
-  return { controller, written, ride, targets };
+  return { controller, written, ride, targets, open };
 }
 
 function button(starting: string): HTMLButtonElement {
@@ -289,5 +296,70 @@ describe('one Ride press on a workout — #3616', () => {
     const text = document.body.textContent ?? '';
     expect(text).toContain(SAVED_BANNER);
     expect(text).toContain(RESULT_CARD);
+  });
+
+  it('Open this ride and Back to the same workout address keeps the card of the workout ridden there — #3626’s review', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(3);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    // *Open this ride* leaves the screen; Back mounts it again at the same address.
+    await screen.open('workout=built-in%3Aendurance-gentle-surges');
+
+    expect(screen.controller.getSnapshot().phase).toBe('stopped');
+    const text = document.body.textContent ?? '';
+    expect(text).toContain(SAVED_BANNER);
+    expect(text).toContain(RESULT_CARD);
+  });
+
+  it('a ride recorded since on the plain Ride screen is the previous ride again, and the workout address puts it away', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(2);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    // A free ride on the Ride screen with no workout in its address.
+    await screen.open(undefined);
+    await activateWithKeyboard(button('Start a new ride'));
+    await until(() => screen.controller.getSnapshot().phase === 'idle', 'the ride put away');
+    await screen.controller.start();
+    await screen.ride(2);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    expect(screen.controller.getSnapshot().saveState).toBe('saved');
+
+    await screen.open('workout=built-in%3Aendurance-gentle-surges');
+    await until(() => screen.controller.getSnapshot().phase === 'idle', 'the free ride put away');
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain(SAVED_BANNER);
+    expect(text).not.toContain(RESULT_CARD);
+  });
+
+  it('a workout ride carried on and stopped on the plain Ride screen was not stopped on the workout’s, and the workout address puts it away', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    // Off to the plain Ride screen mid-ride, and stopped there.
+    await screen.open(undefined);
+    await screen.ride(2);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    expect(screen.controller.getSnapshot().saveState).toBe('saved');
+
+    await screen.open('workout=built-in%3Aendurance-gentle-surges');
+    await until(() => screen.controller.getSnapshot().phase === 'idle', 'the ride put away');
+    expect(document.body.textContent).not.toContain(RESULT_CARD);
   });
 });

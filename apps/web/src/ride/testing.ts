@@ -137,6 +137,7 @@ export function idleSnapshot(): RideSnapshot {
     savedActivityId: undefined,
     savedRide: undefined,
     resultAnnounced: false,
+    thresholdOffer: undefined,
     leftover: false,
     recoverable: [],
     unreadableRecordings: [],
@@ -352,6 +353,12 @@ export function stubRideController(
     noteResultAnnounced: () => {
       calls.noteResultAnnounced += 1;
       snapshot = { ...snapshot, resultAnnounced: true };
+      notify();
+    },
+    noteThresholdOfferAnswered: (activityId) => {
+      const open = snapshot.thresholdOffer;
+      if (open?.activityId !== activityId) return;
+      snapshot = { ...snapshot, thresholdOffer: { ...open, answered: true } };
       notify();
     },
     confirmStop: async () => {
