@@ -1352,6 +1352,8 @@ describe('smooth over a change of grade, a start and a pull — #3593, the sampl
           clearSinceMs: -3_000,
           clearFromM: 2.8,
           clearCarried: true,
+          // Lifting at the last window too: a lift is one held from a window to the next.
+          liftingSinceMs: -1_000,
         },
       };
     };

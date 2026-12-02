@@ -58,8 +58,13 @@
  * over the plan's for the front): a rider who has made none since they were
  * clear, nor in the {@link NO_DROP_LIFT_CARRIES_MS} before, was carried there. With no
  * reading, one who in every window since they were clear has been under the
- * line's pace or losing speed ({@link NO_DROP_BREAK_SLOWING_MPS}). A rider
- * carried clear is the line's front, and takes it by the road. They move to the back of the order, so
+ * line's pace or losing speed ({@link NO_DROP_BREAK_SLOWING_MPS}). A lift is
+ * one held from a window to the next, so a meter's one high reading is none.
+ * **And carried only so far**: a rider who has gained more than
+ * {@link NO_DROP_CARRIED_MOST_METRES} on the line since they were first
+ * clear is riding away from it whatever their power reads, and the break is
+ * timed from there as above. A rider carried clear is the line's front, and
+ * takes it by the road. They move to the back of the order, so
  * the bots that were behind them close up on a bot's wheel and none follows
  * them up the road (ADR 0101 Q11), and they stay `off-the-front`, taking no
  * seat, until they are behind the line's last bot again, or the line has
@@ -237,8 +242,11 @@
  * speed into a climb (`step.ts` §`GroupRideState.planSpeedMps`), so a rider
  * who cannot hold it there is waited for at the climb's foot, while the hill
  * is still taking their speed: the share read then is a little over what
- * they hold, and nothing else would bring it down short of another wait. A
- * share never read is not touched: that line rides the plan.
+ * they hold, and nothing else would bring it down short of another wait. It
+ * goes no lower than {@link NO_DROP_SOFT_EASE_SHARE} under the rider's own
+ * speed over the plan's where they are: under their speed so that they come
+ * back, and by no more than a soft wait eases. A share never read is not
+ * touched: that line rides the plan.
  *
  * ## 6. A drop ride: one warning, then `dropped` (#3420)
  *
@@ -250,9 +258,11 @@
  *   stops is not waited for either.
  * - **But it leaves with the rider** (#3593, the owner's decision of
  *   2026-12-01). From the ride's start it sets off as §4 has it, and stands
- *   with a rider who has not started yet. That one set-off is the only one:
- *   a stop later in the ride begins none, and the rules above are the
- *   ride's from the window it ends.
+ *   with a rider who has not started yet. That one set-off is the only one,
+ *   and a rider who stops once they have ridden in it ends it
+ *   ({@link NoDropState.setOffRidden}): a stop after the start begins none
+ *   and is not stood with, and the rules above are the ride's from the
+ *   window the set-off ends.
  * - **The wheels behind go round.** A rider `gapped` or `off-the-back` with
  *   bots behind them in the line gives up their seat to the back of it, as
  *   one who goes off the front does, so those bots close on a bot's wheel and
@@ -546,6 +556,18 @@ export const NO_DROP_BREAK_OPENING_MPS = 2 / 3.6;
 export const NO_DROP_BREAK_SLOWING_MPS = 0.05;
 
 /**
+ * How much further clear of the line a rider may be carried than when they
+ * were first clear, metres: **15**, the distance at which a rider behind has
+ * lost the wheel ({@link NO_DROP_WAIT_METRES}) (#3593). The sample rides'
+ * riders were carried 7 to 10 m clear, by a hill or by a line under its
+ * pace, and came back. One who has gained more than this on the line is
+ * riding away from it, and is carried no longer
+ * ({@link NoDropState.clearCarried}): with a power reading too, where a
+ * steady power the line cannot match is no lift.
+ */
+export const NO_DROP_CARRIED_MOST_METRES = 15;
+
+/**
  * How long after a jump in their power a rider's speed is still that jump's,
  * ms: **10 s** (#3593). A rider who sprints past the line and then rolls is
  * clear of it on the sprint's speed, losing it as they go: that is a break,
@@ -650,6 +672,12 @@ export interface NoDropState {
    */
   readonly setOffSinceMs: number | null;
   /**
+   * Whether the rider has ridden in the set-off that is running: a drop ride
+   * stands with a rider who has not started, and with nobody who stops after
+   * they have (§6, #3593). `false` with no set-off.
+   */
+  readonly setOffRidden: boolean;
+  /**
    * Whether the line's hold is one the rider is told of ({@link noDropWaitTold}).
    */
   readonly told: boolean;
@@ -672,7 +700,9 @@ export interface NoDropState {
    * (#3593, §1). `false` when not clear.
    */
   readonly clearCarried: boolean;
-  /** When the rider's power was last a jump over their own average ({@link NoDropView.riderLifting}), or `null` (#3593). */
+  /** Since when the rider's power has been a lift in every window ({@link NoDropView.riderLifting}), or `null` (#3593). */
+  readonly liftingSinceMs: number | null;
+  /** When the rider's power was last a lift held for two windows running, or `null` (#3593). */
   readonly liftedAtMs: number | null;
   /** Since when a rider off the front has been behind the line's front bot, or `null` (#3593). */
   readonly caughtSinceMs: number | null;
@@ -763,6 +793,7 @@ export function startNoDrop(atMs: number, fromRest = false): NoDropState {
     cutThisHold: false,
     restarting: false,
     setOffSinceMs: fromRest ? atMs : null,
+    setOffRidden: false,
     told: false,
     insideSinceMs: null,
     overTheTop: false,
@@ -770,6 +801,7 @@ export function startNoDrop(atMs: number, fromRest = false): NoDropState {
     clearSinceMs: null,
     clearFromM: 0,
     clearCarried: false,
+    liftingSinceMs: null,
     liftedAtMs: null,
     caughtSinceMs: null,
   };
@@ -879,10 +911,21 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   const slowing =
     state.riderSpeedMps !== null &&
     state.riderSpeedMps - rider.speedMps > (NO_DROP_BREAK_SLOWING_MPS * ROTATION_WINDOW_MS) / 1_000;
-  const liftedAtMs = view.riderLifting === true ? view.atMs : state.liftedAtMs;
+  // A lift is one held from a window to the next: a meter's one high reading is none.
+  const liftingSinceMs = view.riderLifting === true ? (state.liftingSinceMs ?? view.atMs) : null;
+  const liftedAtMs =
+    liftingSinceMs !== null && state.liftingSinceMs !== null ? view.atMs : state.liftedAtMs;
   const lifted = liftedAtMs !== null && view.atMs - liftedAtMs <= NO_DROP_LIFT_CARRIES_MS;
   const carriedNow = view.riderPowerRead === true ? !lifted : slowing || rider.speedMps < cruiseMps;
-  const clearCarried = clear && carriedNow && (state.clearSinceMs === null || state.clearCarried);
+  // And carried only so far. A rider who has gone on gaining on the line past
+  // the bound is riding away from it, whatever their power reads: a steady
+  // power the line cannot match, one raised too slowly to be a lift, a light
+  // rider on a climb. From there the break is timed as it always was.
+  const clearCarried =
+    clear &&
+    carriedNow &&
+    leadM - clearFromM <= NO_DROP_CARRIED_MOST_METRES &&
+    (state.clearSinceMs === null || state.clearCarried);
   const opening = pullingAway >= NO_DROP_BREAK_OPENING_MPS && !clearCarried;
   // Clear for the dwell and not riding away from the line, or carried clear of it: they are its front.
   const settled = (dwelt && pullingAway <= 0) || clearCarried;
@@ -1138,10 +1181,12 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   if (standing !== 'off-the-front' && seatNow >= 0) {
     if (view.riderStopped) {
       // A drop ride waits for nobody who stops (§6), but it does not leave
-      // before the rider has: until they first ride, its set-off has not begun.
+      // before the rider has: until they first ride, its set-off has not
+      // begun. Once they have ridden in it, a stop ends it, and the line
+      // rides on: it is not stood with a second time.
       if (!drop) {
         setOffSinceMs = view.atMs;
-      } else if (state.setOffSinceMs !== null) {
+      } else if (state.setOffSinceMs !== null && !state.setOffRidden) {
         setOffSinceMs = view.atMs;
         setOffMps = Math.min(cruiseMps, rider.speedMps);
       }
@@ -1164,6 +1209,8 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       }
     }
   }
+  // Whether the rider has ridden in the set-off that is running (§6).
+  const setOffRidden = setOffSinceMs !== null && !view.riderStopped;
   // Told of (`noDropWaitTold`): a regroup, a stop, and a wait that is or has
   // been past the wait's distance. A soft wait is silent, and so is the line
   // setting off with a rider who rides again.
@@ -1267,8 +1314,15 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       // line now carries its speed and the hill is still taking the rider's,
       // it was a little over what they hold, and the line it paced rode
       // slowly away from them for the length of the climb.
+      // No lower than a soft wait's ease under the rider's own speed over
+      // the plan's where they are, which is what the share is a reading of:
+      // under their speed so that they come back, and by no more than that.
+      const least =
+        view.riderPlanSpeedMps > 0
+          ? (rider.speedMps / view.riderPlanSpeedMps) * (1 - NO_DROP_SOFT_EASE_SHARE)
+          : climbShare;
       climbShare = Math.max(
-        0,
+        Math.min(climbShare, least),
         climbShare - (NO_DROP_PACE_RISE_PER_MINUTE * ROTATION_WINDOW_MS) / 60_000,
       );
     }
@@ -1344,6 +1398,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       cutThisHold,
       restarting,
       setOffSinceMs,
+      setOffRidden,
       told,
       insideSinceMs,
       // Seen only on a window with the no-drop rules, so a soft drop's regroup
@@ -1353,6 +1408,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       clearSinceMs,
       clearFromM,
       clearCarried,
+      liftingSinceMs,
       liftedAtMs,
       caughtSinceMs,
     },

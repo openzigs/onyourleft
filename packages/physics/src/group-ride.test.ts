@@ -429,7 +429,13 @@ describe('#3499: a rider who overstays the front is brought round by the next ri
   });
 });
 
-describe('#3500: after a press, the new front comes past even if the rider has not eased', () => {
+describe('#3500: after a press, the change ends in a bounded time even if the rider has not eased', () => {
+  // What this holds is the bound, not the come-past. Since #3593 the front
+  // comes past at 2 % over the speed asked, which does not pass a rider who
+  // holds its speed in its shelter, and the rotation counts such a rider off
+  // 15 s into the change: with the come-past taken out, these cases are
+  // still green. The come-past itself is held in `@onyourleft/domain`
+  // §`step.test.ts` ("comes past a rider who has not eased at 2 % …").
   // A rider who presses at 20 s and keeps the power that holds 30 km/h in the
   // open air: aside, they never ease. Before #3500 the line stayed in
   // `changing` for the rest of the ride, the new front held in their shelter.

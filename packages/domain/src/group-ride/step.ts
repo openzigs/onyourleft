@@ -249,7 +249,7 @@ export const GROUP_SET_OFF_MPS_PER_SECOND = 2.5;
 
 /**
  * The most a front under the speed asked gains a second to get back to it
- * while the rider is aside after their pull, m/s: **0.09**, 2 mph in 10 s,
+ * while the rider is aside after their pull, m/s: **0.08**, 1.8 mph in 10 s, under
  * the owner's bound for a swing on level road (#3593). Where the plan's own
  * power gains more, that is what it rides, as it always has.
  */

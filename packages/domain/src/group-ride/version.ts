@@ -72,7 +72,9 @@
  *   2 % over the speed asked, rides up to that speed while they are aside,
  *   and a rider it is not passing is seated 15 s into the change; a rider
  *   carried clear of the line (no lift in their power, or with no reading
- *   under its pace or losing speed) is on no break and has the front; and a
- *   climbing share already read goes for a rider gapped on the climb.
+ *   under its pace or losing speed, and no more than 15 m further clear
+ *   than when first so) is on no break and has the front; and a climbing
+ *   share already read goes for a rider gapped on the climb, no lower than
+ *   8 % under their own speed.
  */
 export const GROUP_RIDE_CODE_VERSION = 13;

@@ -1051,3 +1051,28 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   hilly course). Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's
   physics is not touched (D-4.5). Built in `packages/domain/src/group-ride/` `step.ts`,
   `no-drop.ts` and `rotation.ts`, `GROUP_RIDE_CODE_VERSION` 13. (#3593)
+- **2026-12-01** — **The entry above, bounded by its review.** The review of the entry above's
+  build found two of its rules without a bound, and they are bounded here before any ride is
+  kept under version 13, so the version is unchanged. Each narrows the entry above; nothing
+  else in it is changed.
+  1. **Item 5, a drop ride's set-off: a stop after the rider has ridden is not stood with.** As
+     built, any stop inside the set-off's 30 s began it again, so a rider who rode for five
+     seconds and then stopped had the line stand with them for as long as they stood, unbooked.
+     The set-off is begun again only for a rider who has **not yet ridden in it**. Once they
+     have, a stop ends it, the line rides its plan, and riding again begins no other.
+  2. **Item 2, a rider carried clear: only so far, and a lift is one that is held.** As built,
+     with a power reading a rider who made no lift was carried clear without limit: at a steady
+     power the line could not match, at a power raised too slowly to be a lift, or as a light
+     rider on a climb (the plan's power is a 75 kg bot's), they rode 180 m up the road and
+     were still its front. A rider is carried clear only while they are **no more than 15 m
+     further clear than when they were first clear**, with a reading or without one; the
+     sample rides' riders were carried 7 to 10 m and came back. Past it the break is timed and
+     counted as before. And a lift is a reading over the mark in **two decision windows
+     running**, so that one high reading from a power meter is none.
+  3. **Item 6, the climbing share for a gapped rider: a floor.** It goes no lower than 8 %, a
+     soft wait's ease, under the rider's own speed over the plan's where they are: under
+     their speed so that they come back, and by no more than that.
+  The come-past at 2 % and its count-off at 15 s (item 3's cost) are as the entry above has
+  them, waiting for the owner's ruling; the bot that rides through a rider counted off while
+  still up the road is [#3629](https://github.com/openzigs/onyourleft/issues/3629). Built in
+  `packages/domain/src/group-ride/no-drop.ts`, `GROUP_RIDE_CODE_VERSION` 13. (#3593)
