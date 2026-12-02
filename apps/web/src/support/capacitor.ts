@@ -104,6 +104,17 @@ export function shellKind(capacitor: CapacitorGlobal | undefined): ShellKind | u
   return platform === 'android' || platform === 'ios' ? platform : undefined;
 }
 
+/**
+ * Which shell's Bluetooth the Capacitor transport speaks for — #1762: the iOS
+ * app's in the iOS app, Android's in any other native shell, as #3239's
+ * wording already falls back (`shell-support.ts` §`unansweredShellSupport`).
+ * Only asked inside a native shell; `main.tsx` reaches it behind
+ * {@link isNativeShell}.
+ */
+export function bluetoothShell(capacitor: CapacitorGlobal | undefined): ShellKind {
+  return shellKind(capacitor) === 'ios' ? 'ios' : 'android';
+}
+
 /** Whether this is the Android shell, the one with `apps/mobile`'s own plugins — #1755. */
 export function isAndroidShell(capacitor: CapacitorGlobal | undefined): boolean {
   return shellKind(capacitor) === 'android';
