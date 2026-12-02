@@ -510,14 +510,21 @@ export function rockSeat(
 /**
  * The boundaries the realistic world builds, and the setting each stands in.
  * `three-renderer.ts` builds each from numbers (`BOUNDARY_STYLE`,
- * `stoneWallGeometry`, `builtFenceGeometry`); nothing is downloaded.
+ * `stoneWallGeometry`, `builtFenceGeometry`, `clippedHedgeGeometry`); nothing
+ * is downloaded.
  */
 export type BoundaryType =
-  'stone-wall' | 'hedge' | 'post-and-rail' | 'timber-fence' | 'chain-link' | 'noise-barrier';
+  | 'stone-wall'
+  | 'hedge'
+  | 'clipped-hedge'
+  | 'post-and-rail'
+  | 'timber-fence'
+  | 'chain-link'
+  | 'noise-barrier';
 
 /** What a boundary stands beside. @see boundaryFor */
 export type BoundarySetting =
-  'upland-field' | 'field' | 'field-by-wood' | 'garden' | 'works' | 'highway';
+  'upland-field' | 'field' | 'field-by-wood' | 'allotments' | 'garden' | 'works' | 'highway';
 
 /**
  * Which boundary a setting gets:
@@ -525,17 +532,23 @@ export type BoundarySetting =
  * | Beside | Boundary | Placed by |
  * |---|---|---|
  * | a field on high or steep ground | a drystone wall | `settlements.ts` (walled) |
- * | a field | a hedge | `settlements.ts` |
+ * | a field | a hedge, rounded and irregular | `settlements.ts` |
  * | a field where it meets a wood or a park | a post-and-rail fence | `settlements.ts` §`landEdgesAt` |
- * | allotments or a mapped garden | a close-board timber fence | `chain-link.ts` §`TIMBER_FENCE_KINDS` |
+ * | allotments | a close-board timber fence | `chain-link.ts` §`TIMBER_FENCE_KINDS` |
+ * | a mapped garden | a clipped hedge, square and level | `chain-link.ts` §`CLIPPED_HEDGE_KINDS` (#3320) |
  * | an industrial, school or sports ground | a chain-link fence | `chain-link.ts` (#1274) |
  * | a highway where it passes built-up land | a noise barrier | `chain-link.ts` §`noiseBarrierPieces` |
+ *
+ * ⚠️ #3320 took the mapped garden from the timber fence, which #3252 had
+ * given allotments and gardens together: a garden's boundary along a road is
+ * a clipped hedge, and allotments keep their boards.
  */
 export const BOUNDARY_PLAN: Readonly<Record<BoundarySetting, BoundaryType>> = {
   'upland-field': 'stone-wall',
   field: 'hedge',
   'field-by-wood': 'post-and-rail',
-  garden: 'timber-fence',
+  allotments: 'timber-fence',
+  garden: 'clipped-hedge',
   works: 'chain-link',
   highway: 'noise-barrier',
 };
@@ -573,4 +586,15 @@ export function fenceFoldOf(item: {
   readonly boundary?: 'timber-fence' | 'noise-barrier';
 }): number {
   return item.chainLink === true || item.boundary === 'noise-barrier' ? 1 : 0;
+}
+
+/**
+ * Which shape a `hedge` item is drawn as in the realistic world — #3320: 1
+ * for a clipped garden hedge, 0 for the field's rounded one. The two share
+ * the hedge's ONE instanced mesh, as the chain-link shares the field
+ * fence's, and this is what the hedge's material is told for each instance
+ * (`three-renderer.ts` §`ScatterFold`). The stylised world has one hedge.
+ */
+export function hedgeFoldOf(item: { readonly clipped?: true }): number {
+  return item.clipped === true ? 1 : 0;
 }
