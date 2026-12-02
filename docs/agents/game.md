@@ -1158,9 +1158,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         speed while the line is paced to the rider; and the
                         phase and the rider's role, for the log. **The
                         rider has stopped** (`riderStopped`) while the
-                        recording under the ride is paused, the recorder's
-                        auto-pause included, or the power reading is not
-                        live. The bots are drawn through the lap race's
+                        power reading is not live, and the line waits.
+                        **A paused ride freezes the whole group** (#3621:
+                        `GroupRideSessionStep.paused`, the recording under
+                        the ride paused by the rider or the recorder's
+                        auto-pause): a paused step steps nothing, so the
+                        group's clock, its bots, the cues and the ledger
+                        stand still and carry on from there, and
+                        `groupRideDrawing` draws each bot where it stands
+                        (`GroupRideSession.held`). The bots are drawn through the lap race's
                         pack layout **in single file** (#3304:
                         `stepPackLayout`'s `singleFile`, a row to each
                         member, a bike length and the wheel gap apart, in

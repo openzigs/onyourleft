@@ -420,7 +420,10 @@ export interface GroupRideInput {
   /**
    * Whether the rider has stopped pedalling, or has no power reading: the
    * group waits (#3301, ADR 0101 D-4.4 and D-6.11). The caller's word, from
-   * the ride's own pause and sensor state; absent, riding.
+   * the ride's sensor state; absent, riding. **Not a paused ride** (#3621,
+   * the owner's ruling of 2026-12-01): a ride that is paused is not stepped
+   * at all, so the whole group stands still and nothing is owed for the
+   * time (`apps/web` §`ride-group.ts`, `GroupRideSessionStep.paused`).
    */
   readonly riderStopped?: boolean;
   /** The tightest bend radius on the road just ahead of the front, metres; absent or `null`, straight. */

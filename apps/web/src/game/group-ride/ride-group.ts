@@ -36,11 +36,25 @@
  *   with its instant. The strip draws it for its shown time; it is never a
  *   cue, so the cue line, the announcer and a sound never see it.
  *
- * ## The rider has stopped
+ * ## The rider has stopped, and the ride is paused
  *
  * `riderStopped` is the caller's word (ADR 0101 D-4.4, D-6.11): `GameView`
- * says it while the recording is auto-paused or the power reading is not
- * live, and the line then waits, at a speed with no lower limit.
+ * says it while the power reading is not live, and the line then waits, at a
+ * speed with no lower limit.
+ *
+ * **A paused ride is not a stopped rider** (#3621, the owner's ruling of
+ * 2026-12-01: *pausing the ride freezes the whole group, the bots
+ * included*). `paused` is the caller's word that the recording under the
+ * ride is paused, by the rider or by the recorder's auto-pause, and a paused
+ * step **steps nothing**: the group's clock, every bot, the rotation's and
+ * the cues' timers, the ledger, the log and the drawing are the session's as
+ * it was, and only where the rider is moves on, so the next step begins from
+ * there. Nothing is owed for the time: on resume the line carries on from
+ * the tick it stopped at, with no catch-up and no wait booked. Until #3621 a
+ * paused ride was a stopped rider, and the line rode on and slowed to wait
+ * while the rider looked at a ride that was meant to be standing still.
+ * {@link GroupRideSession.held} says the last step was one, and the drawing
+ * then draws each bot where it stands.
  *
  * ## The rider is read and never written
  *
@@ -354,6 +368,12 @@ export interface GroupRideSession {
   readonly walkthroughLine: GroupRideWalkthroughShown | undefined;
   /** Every correction said and every quiet mark so far, oldest first. @see GroupRideFact.corrections */
   readonly corrections: readonly GroupRideCorrection[];
+  /**
+   * Whether the last step was a paused one (#3621): the group stands still,
+   * and a frame draws each bot where the newest tick left it, not on its way
+   * there from the tick before.
+   */
+  readonly held: boolean;
 }
 
 /** What {@link startGroupRideSession} reads. */
@@ -529,6 +549,7 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     walkthrough: walking ? WALKTHROUGH_START : undefined,
     walkthroughLine: walking ? walkthroughLineOf(WALKTHROUGH_START, 0) : undefined,
     corrections: [],
+    held: false,
   };
 }
 
@@ -651,10 +672,17 @@ export interface GroupRideSessionStep {
   /** The rider now, after those steps: the simulation's odometer and speed. Read, never written. */
   readonly rider: MemberView;
   /**
-   * Whether the rider has stopped pedalling or has no power reading: the
-   * ride's auto-pause and its sensor state (ADR 0101 D-4.4, D-6.11).
+   * Whether the rider has no live power reading (ADR 0101 D-4.4, D-6.11): the
+   * line waits. Not the ride's pause, which is {@link paused} since #3621.
    */
   readonly riderStopped: boolean;
+  /**
+   * Whether the ride is paused (#3621): the recording under it, by the rider
+   * or by the recorder's auto-pause. A paused step steps nothing of the
+   * group, whatever {@link ticks} and {@link riderStopped} say: see the file
+   * comment. Absent, not paused.
+   */
+  readonly paused?: boolean | undefined;
   /**
    * The rider's power now, watts, or `null` with no live reading: what the
    * cue selector reads (#3305). Absent is `null`, and **with no reading no
@@ -690,6 +718,9 @@ export function stepGroupRideSession(
     throw new RangeError('a group ride step runs a whole number of ticks, 0 or more');
   }
   if (ticks === 0) return session;
+  // #3621: paused, the group stands still. Only where the rider is moves on,
+  // so the first step after it reads them from there and not across the pause.
+  if (step.paused === true) return { ...session, rider: step.rider, held: true };
   const from = session.rider;
   const to = step.rider;
   let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue, mark } = session;
@@ -831,6 +862,7 @@ export function stepGroupRideSession(
     pullOffAsked,
     walkthrough,
     walkthroughLine,
+    held: false,
   };
 }
 
@@ -964,6 +996,12 @@ export function groupRideStrip(
  * step that is, so each bot is drawn as far back along its own speed and the
  * line moves together, as `lap-race/ride-race.ts` §`lapRaceDrawing` does.
  * Never behind the route's start.
+ *
+ * **While the ride is paused** ({@link GroupRideSession.held}, #3621) the
+ * group stands still, so each bot is drawn where the newest tick left it,
+ * whatever `behindSeconds` is, and at no speed: a frame drawn between two
+ * simulation steps would otherwise draw it a part of a tick back along a
+ * speed it is not riding, and a group that stands would be drawn shaking.
  */
 export function groupRideDrawing(
   session: GroupRideSession,
@@ -971,6 +1009,7 @@ export function groupRideDrawing(
   behindSeconds: number,
 ): LapRaceDrawing {
   const raceBots: RaceBotInput[] = [];
+  const behind = session.held ? 0 : behindSeconds;
   session.botIds.forEach((id, index) => {
     const bot = session.state.bots[id];
     if (bot === undefined) return;
@@ -979,14 +1018,13 @@ export function groupRideDrawing(
       distanceMetres: Math.max(
         0,
         bot.distanceM +
-          (place === undefined ? 0 : drawnShift(place, behindSeconds, SIMULATION_STEP_SECONDS)) -
-          bot.speedMps * behindSeconds,
+          (place === undefined ? 0 : drawnShift(place, behind, SIMULATION_STEP_SECONDS)) -
+          bot.speedMps * behind,
       ),
-      speedMetresPerSecond: bot.speedMps,
-      lateralMetres:
-        place === undefined ? 0 : drawnLateral(place, behindSeconds, SIMULATION_STEP_SECONDS),
+      speedMetresPerSecond: session.held ? 0 : bot.speedMps,
+      lateralMetres: place === undefined ? 0 : drawnLateral(place, behind, SIMULATION_STEP_SECONDS),
       swayMetresPerSecond:
-        place === undefined ? 0 : drawnSway(place, behindSeconds, SIMULATION_STEP_SECONDS),
+        place === undefined || session.held ? 0 : drawnSway(place, behind, SIMULATION_STEP_SECONDS),
       laidOut: place !== undefined,
       // Which rider it is drawn as, from the line's seed and its place in the
       // line as it was set up, and which skin tone, from its id. Drawing only.
@@ -1002,8 +1040,8 @@ export function groupRideDrawing(
     steeredLateral:
       session.riderSteer.offset +
       (session.steeredBefore - session.riderSteer.offset) *
-        Math.min(1, Math.max(0, behindSeconds / SIMULATION_STEP_SECONDS)),
-    steeringSpeed: sidewaysSpeedOf(session.riderSteer),
+        Math.min(1, Math.max(0, behind / SIMULATION_STEP_SECONDS)),
+    steeringSpeed: session.held ? 0 : sidewaysSpeedOf(session.riderSteer),
     riderHit: undefined,
     raceBots,
   };
