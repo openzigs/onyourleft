@@ -244,6 +244,18 @@ run_filter 'a push with no base (a new branch) builds' true \
 run_filter 'a push with an empty base builds' true 'names no base commit' EVENT=push PUSH_BASE=
 run_filter 'a base that cannot be fetched builds' true 'could not be read' \
   EVENT=merge_group QUEUE_BASE=1234567890abcdef1234567890abcdef12345678
+# A diff that fails is not a skip: a git whose diff errors, every other
+# command passed through to the real one.
+mkdir -p "${WORK}/faildiff"
+real_git="$(command -v git)"
+cat > "${WORK}/faildiff/git" << SHIM
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = diff ] && exit 128; done
+exec "${real_git}" "\$@"
+SHIM
+chmod +x "${WORK}/faildiff/git"
+run_filter 'a diff that cannot be read builds' true 'The diff against' \
+  EVENT=push PUSH_BASE="$(cd "${REPO}" && git rev-parse HEAD~1)" PATH="${WORK}/faildiff:${PATH}"
 run_filter 'the nightly schedule builds' true "'schedule' is not one" EVENT=schedule
 run_filter 'no event at all builds' true "'(none)' is not one"
 

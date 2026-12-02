@@ -96,7 +96,7 @@ bash scripts/check-shard-results.test.sh
 # The iOS change filter (#3615, §4c §"The iOS shard"): can this change affect
 # the iOS app? Paths on stdin, `true` or `false` out. In CI it reads the diff
 # itself and writes `ios=` for the `ios` shard's `if:`. Bash and git only.
-git diff --no-renames --name-only origin/main...HEAD | bash scripts/ios-affected.sh --classify
+git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD | bash scripts/ios-affected.sh --classify
 bash scripts/ios-affected.test.sh
 
 # The same two digests, printed for reading by eye.
