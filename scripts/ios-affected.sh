@@ -129,7 +129,9 @@ if ! git cat-file -e "${base}^{commit}" 2> /dev/null; then
   decide true "The base commit ${base} could not be read, so every path counts."
 fi
 
-if ! changed="$(git diff --no-renames --name-only "${base}" HEAD)"; then
+# core.quotePath=false: git quotes a path with non-ASCII bytes, a quoted path
+# matches no pattern, and that would read as a skip.
+if ! changed="$(git -c core.quotePath=false diff --no-renames --name-only "${base}" HEAD)"; then
   decide true "The diff against ${base} could not be read, so every path counts."
 fi
 count=0
