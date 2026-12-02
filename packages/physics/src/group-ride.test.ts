@@ -453,9 +453,11 @@ describe('#3500: after a press, the new front comes past even if the rider has n
     expect(back).toBeGreaterThan(from);
     const took = ((frames[back] as Frame).atMs - (frames[from] as Frame).atMs) / 1_000;
     expect(took).toBeLessThanOrEqual(30);
-    // The line passing the rider ends the change in about 20 s. The count-off
-    // at 30 s would also pass the bound above, so this is what only the
-    // come-past rule can meet.
+    // Well inside the count-off at 30 s, which would also pass the bound above.
+    // Until #3593 the line passing the rider ended the change in about 20 s, at
+    // 12 % over the speed asked. It comes past at 2 % now, which does not pass a
+    // rider who holds its speed in its shelter, and such a rider is counted off
+    // 15 s into the change (`ROTATION_RIDER_UNPASSED_MS`).
     expect(took).toBeLessThan(25);
     expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
   });

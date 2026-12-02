@@ -19,6 +19,8 @@ import {
   NO_DROP_BREAK_CLEAR_METRES,
   NO_DROP_BREAK_DWELL_MS,
   NO_DROP_BREAK_OPENING_MPS,
+  NO_DROP_BREAK_SLOWING_MPS,
+  NO_DROP_LIFT_CARRIES_MS,
   NO_DROP_FULL_EASE_SECONDS,
   NO_DROP_CAUGHT_DWELL_MS,
   NO_DROP_CLIMB_RISE_METRES,
@@ -143,6 +145,7 @@ describe('where the rider stands', () => {
       paceShare: null,
       climbShare: null,
       behindM: step.state.behindM,
+      riderSpeedMps: PLAN_MPS,
       openingSinceMs: null,
       wheelSinceMs: 0,
       backSinceMs: null,
@@ -161,6 +164,8 @@ describe('where the rider stands', () => {
       warningEndsAtMs: null,
       clearSinceMs: null,
       clearFromM: 0,
+      clearCarried: false,
+      liftedAtMs: null,
       caughtSinceMs: null,
       towing: false,
       towRestUntilMs: null,
@@ -1050,6 +1055,68 @@ describe('the line’s pace: a cruise share, moved in steps (#3593)', () => {
   });
 });
 
+describe('carried clear of the line is no break (#3593, the sample rides of 2026-12-01)', () => {
+  /** b1 the front at 500 m, the bots at 6 m/s, the rider `leadM` clear of it at `speed`, in the third seat. */
+  const clearBy = (leadM: number, speed: number) =>
+    Object.fromEntries(
+      Object.entries({ b1: 500, b2: 499.35, you: 500 + leadM, b3: 498.7 }).map(
+        ([id, distanceM]) => [id, { distanceM, speedMps: id === 'you' ? speed : 6 }],
+      ),
+    );
+  const rotation = lineOf(['b1', 'b2', 'you', 'b3']);
+  /** Clear for the dwell already, 2.8 m clear when first so. */
+  const timed = (more: Partial<NoDropState> = {}): NoDropState => ({
+    ...START,
+    clearSinceMs: -NO_DROP_BREAK_DWELL_MS,
+    clearFromM: 2.8,
+    ...more,
+  });
+  const step = (state: NoDropState, speed: number, more: Partial<NoDropView> = {}) =>
+    stepNoDrop(state, viewOf(clearBy(4.8, speed), { rotation, ...more }));
+
+  it('with no power reading, a rider under the line’s pace since they were clear has the front by the road', () => {
+    // The line is under its pace of 8 m/s, and the rider passes it at 7: 1 m/s faster than it.
+    const first = stepNoDrop(START, viewOf(clearBy(3, 7), { rotation }));
+    expect(first.state).toMatchObject({ clearSinceMs: 0, clearCarried: true, standing: 'with' });
+    const carried = step(timed({ clearCarried: true }), 7);
+    expect(carried.state.standing).toBe('with');
+    expect(carried.state.clearCarried).toBe(true);
+    expect(carried.rotation.order).toEqual(['you', 'b1', 'b2', 'b3']);
+    // Not carried (they were over the pace when first clear), the same window is a break.
+    const away = step(timed(), 7);
+    expect(away.state.standing).toBe('off-the-front');
+    expect(away.rotation.order).toEqual(['b1', 'b2', 'b3', 'you']);
+  });
+
+  it('with no power reading, a rider over the pace is carried only while they lose speed', () => {
+    expect(NO_DROP_BREAK_SLOWING_MPS).toBe(0.05);
+    // 9 m/s, over the pace: losing 0.2 m/s a window, the hill's doing.
+    const slowing = step(timed({ clearCarried: true, riderSpeedMps: 9.2 }), 9);
+    expect(slowing.state).toMatchObject({ standing: 'with', clearCarried: true });
+    // Holding 9 m/s they are riding away, and from then on they are not carried.
+    const holding = step(timed({ clearCarried: true, riderSpeedMps: 9.04 }), 9);
+    expect(holding.state).toMatchObject({ standing: 'off-the-front', clearCarried: false });
+    expect(holding.state.riderSpeedMps).toBe(9);
+  });
+
+  it('with a power reading, a break is a lift in the rider’s power, then or in the 10 s before', () => {
+    expect(NO_DROP_LIFT_CARRIES_MS).toBe(10_000);
+    const read = { riderPowerRead: true };
+    // Over the pace and gaining speed, at a power that has not lifted: rolled off the front.
+    const rolled = step(timed({ clearCarried: true, riderSpeedMps: 8.8 }), 9, read);
+    expect(rolled.state).toMatchObject({ standing: 'with', clearCarried: true, liftedAtMs: null });
+    expect(rolled.rotation.order[0]).toBe('you');
+    // Under the pace and losing speed, having lifted: a sprint past the line, rolling on.
+    const sprint = { ...read, riderLifting: true };
+    const lifted = step(timed({ clearCarried: true, riderSpeedMps: 7.5 }), 7, sprint);
+    expect(lifted.state).toMatchObject({ standing: 'off-the-front', liftedAtMs: 0 });
+    const justNow = timed({ clearCarried: true, liftedAtMs: -NO_DROP_LIFT_CARRIES_MS });
+    expect(step(justNow, 7, read).state.standing).toBe('off-the-front');
+    const longAgo = timed({ clearCarried: true, liftedAtMs: -NO_DROP_LIFT_CARRIES_MS - 1_000 });
+    expect(step(longAgo, 7, read).state.standing).toBe('with');
+  });
+});
+
 describe('the climbing share (#3593)', () => {
   /** The line with its front at `frontM` on the climb's course, the rider `behindM` behind b3. */
   const at = (state: NoDropState, atMs: number, frontM: number, behindM: number, speed = 4) =>
@@ -1061,6 +1128,20 @@ describe('the climbing share (#3593)', () => {
         rotation: lineOf(undefined, state.hold ?? 'steady'),
       }),
     );
+
+  it('goes at the rate it comes back for a rider gapped on the climb, and only a share already read', () => {
+    const paced: NoDropState = { ...START, climbShare: 0.5 };
+    const perWindow = NO_DROP_PACE_RISE_PER_MINUTE / 60;
+    // 8 m behind b3 on the climb, no hold: gapped, and the line a little over what they hold.
+    const gapped = at(paced, 0, 1_200, 8).state;
+    expect(gapped).toMatchObject({ standing: 'gapped', hold: null });
+    expect(gapped.climbShare).toBeCloseTo(0.5 - perWindow, 12);
+    // On the wheel it does not go, and a share never read is the plan's own.
+    expect(at(paced, 0, 1_200, 3).state.climbShare).toBe(0.5);
+    expect(at(START, 0, 1_200, 8).state.climbShare).toBeNull();
+    // Nor on level road, where the cruise share rides.
+    expect(at(paced, 0, 500, 8).state.climbShare).toBe(0.5);
+  });
 
   it('is read from the rider’s own speed once a wait on a climb has run 10 s, and leaves the cruise share alone', () => {
     // No wheel held is needed on a climb: what they ride there is what they hold.
@@ -1493,7 +1574,32 @@ describe('setting off: the line builds to its pace with the rider (#3593, the ri
     expect(at(REST, 22_500, 9, 2).easedSpeedMps).toBeCloseTo(PLAN_MPS * 0.75, 12);
   });
 
-  it('ends at the line’s pace, at its time, past 15 m, on a drop ride and for a rider aside', () => {
+  it('is a drop ride’s too, from the ride’s start: it leaves with the rider, and waits for nobody after (#3593)', () => {
+    // 3 m off the wheel at 2 m/s: two thirds of the way to their own speed, and no hold.
+    const leaving = at(REST, 0, 3, 2, { drop: true });
+    expect(leaving).toMatchObject({ setOffSinceMs: 0, hold: null, told: false });
+    expect(leaving.easedSpeedMps).toBeCloseTo(PLAN_MPS - (PLAN_MPS - 2) * (2 / 3), 12);
+    // It ends as any does: at the line's pace, and at its time.
+    expect(at(REST, 0, 3, PLAN_MPS - 0.5, { drop: true })).toMatchObject({
+      setOffSinceMs: null,
+      easedSpeedMps: null,
+    });
+    expect(at(REST, NO_DROP_SET_OFF_BUILD_MS, 3, 2, { drop: true })).toMatchObject({
+      setOffSinceMs: null,
+      easedSpeedMps: null,
+    });
+    // A rider who has not started yet is stood with, and the set-off has not begun.
+    const standing = at(REST, 5_000, 0.65, 0, { drop: true, riderStopped: true });
+    expect(standing).toMatchObject({ setOffSinceMs: 5_000, hold: null, easedSpeedMps: 0 });
+    // One who stops later is not waited for: no set-off begins on a drop ride after its first.
+    expect(at(START, 7_000, 0.65, 0, { drop: true, riderStopped: true })).toMatchObject({
+      setOffSinceMs: null,
+      easedSpeedMps: null,
+      hold: null,
+    });
+  });
+
+  it('ends at the line’s pace, at its time, past 15 m, and for a rider aside', () => {
     expect(NO_DROP_SET_OFF_REACHED_MPS).toBe(0.5);
     expect(at(REST, 0, 3, PLAN_MPS - 0.6).setOffSinceMs).toBe(0);
     expect(at(REST, 0, 3, PLAN_MPS - 0.5)).toMatchObject({
@@ -1509,10 +1615,6 @@ describe('setting off: the line builds to its pace with the rider (#3593, the ri
     const lost = at(REST, 0, 16, 2);
     expect(lost).toMatchObject({ setOffSinceMs: null, hold: 'waiting', told: true });
     expect(lost.easedSpeedMps).toBeCloseTo(2 * (1 - 16 / 20), 12);
-    expect(at(REST, 0, 3, 2, { drop: true })).toMatchObject({
-      setOffSinceMs: null,
-      easedSpeedMps: null,
-    });
     const aside = stepNoDrop(
       REST,
       viewOf(riderBehind(3, 2), { rotation: lineOf(['b1', 'b2', 'b3'], 'changing', 'you') }),

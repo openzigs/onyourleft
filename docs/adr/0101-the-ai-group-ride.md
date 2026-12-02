@@ -977,3 +977,77 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   touched (D-4.5). Built in `packages/domain/src/group-ride/` `no-drop.ts`, `cues.ts` and
   `step.ts`, and `apps/web/src/game/group-ride/ride-group.ts`, `GROUP_RIDE_CODE_VERSION` 12.
   (#3593)
+- **2026-12-01** — **The speed asked changes smoothly over a change of grade, at a start and
+  after the rider's pull; a drop ride leaves with the rider; and a rider carried clear of the
+  line made no break.** Eight sample rides were simulated on the entry above's build before the
+  owner rode it (seven bots, 22 mph, a rolling road of 2 % and 3 % rollers; steady 180 W and
+  200 W, coasting, a weak rider, a turn on the front, an attack, a drop ride, two followers).
+  The owner's decision of 2026-12-01 on
+  [#3593](https://github.com/openzigs/onyourleft/issues/3593) sent three findings back, with
+  these rulings standing: *no braking on descents (#3406), only an ease; climbs ride as the plan
+  says; no swing on level road, 2 mph in 10 s at most.* What was built, and the choices made
+  inside the rulings (each the maintainer's, for the owner's ride):
+  1. **The plan's speed is carried into a slower road.** D-2's plan gives a steady speed for
+     each stretch, so the speed asked stepped where the grade did: 26.8 mph to 18.2 mph at the
+     foot of a 2 % climb after a 2 % descent. A line held to that sat up, and lost 8 mph in
+     9 s. Now the speed asked falls as a rider in the wind at the plan's power loses it to the
+     road, by 1 % of the plan's speed a second at least, until it is the plan's steady speed.
+     Only a fall is carried: over a crest the plan's speed is asked at once as before, since a
+     front under the speed asked rides the plan's power and nothing sits up. Where a pace cut
+     for the rider comes in on the same road, the two falls do not add outside a hold: the
+     greater is the fall. A climb's own speed is unchanged.
+  2. **A rider carried clear of the line made no break** (the 2026-12-01 entry on D-3.8 and
+     Q11, above, narrowed). On the sample rides a rider at a fixed power read *Ahead*, and was
+     told they were past the front, three ways: rolling past a line that had braked to a
+     climb's speed at its foot, passing a line that was still getting back up to its pace
+     over a crest, and rolling off its front down a descent in its shelter. None is a break.
+     With a power reading, a break is ridden at a lift in the rider's power: a jump of a
+     fifth over their own recent average, as the rotation already reads a surge, or a power a
+     fifth over what the plan has the front ride there. A rider clear of the line who has
+     made no lift since they were clear, nor in the 10 s before, was carried there. With no
+     reading, one who in every window since they were clear has been under the line's pace
+     or losing more than 0.05 m/s a second. A rider carried clear is the line's front, and
+     takes it by the road; a real break is timed and counted as before.
+  3. **The front after the rider's pull stays near the speed asked** (the 2026-11-29 entry on
+     D-3.5 and the come-past of #3500, changed). A rider whose pull sagged left the line under
+     its pace; the new front rode only the plan's power, did not pass them in their 10 s
+     grace, and then came past at up to 12 % over the speed asked: 23.8 mph against 22.6 for 7
+     to 10 s after every pull of a 200 W rider. Now, with the rider aside, a front under the
+     speed asked rides up to it, gaining 0.08 m/s a second at most (under 2 mph in 10 s) and
+     never over it; and it comes past a rider who has not eased at **2 %** over the speed
+     asked. **The cost, for the owner's ride:** 2 % does not pass a rider who holds the
+     line's speed in its shelter, and no margin under the target and 5.5 % does. Such a rider,
+     within 3 % of the front's speed 5 s after their grace, is counted off then (15 s into
+     the change, where it was 30 s) and seated by the road, which is usually the front again.
+     A rider who eases as they are asked is passed in seconds, as before.
+  4. **A set-off's ease is bounded.** The speed asked of a line setting off moved at once
+     with the rider's gap. It falls now by 2.5 m/s a second at most toward what keeps the
+     line on the rider, measured from the speed the front is riding where the line is asked
+     more than that. A rise is still asked at once: a front under the speed asked rides the
+     plan's power and gains no faster than that gives it, and the rotation reads the speed
+     asked once a window, so a rise let in a little a tick reached the bots a window late
+     and the rider rode through the line. A rider who stops still has the line at their
+     speed at once, and the tick the hold a stop began ends, the line is asked its pace
+     again.
+  5. **A drop ride leaves with the rider** (D-4's drop ride, #3420, changed). It left at its
+     whole pace from the first tick, and a rider at 180 W was dropped in 32 s. It sets off
+     now as a no-drop line does, from the ride's start only, stands with a rider who has not
+     started, and that set-off is not booked. Its rules are the ride's from the window the
+     set-off ends: a later stop is not waited for.
+  6. **A climbing share already read also goes**, at the 1 % a minute it comes back, for a
+     rider gapped on the climb with no hold. With item 1 a rider who cannot hold the line
+     into a climb is waited for at its foot, while the hill is still taking their speed, so
+     the share read there is a little over what they hold.
+  **Measured** (`apps/web/tools/group-ride-harness/sample-rides.rolling.test.ts`, the same
+  rides as committed cases): at 180 W and 200 W the rider is never *Ahead* and never told they
+  are past the front (19 s and 73 s before); the front's most on level road is 23.0 mph at
+  200 W (23.9); the most the front changes in 10 s on any road is 6.9 mph and 7.0 mph (9.4 and
+  9.3), what a 3 % climb takes from a rider at the plan's power; the attack is still counted
+  from its first seconds; and on a drop ride the rider is on a wheel at 30 s (43 m behind).
+  **Harness:** five marks are written red in `marks.ts` with their reasons, the 150 W and
+  180 W riders' long turn over a climb and the 150 W rider's one flip on the rolling course,
+  and a bot past the rider who presses and holds the group's speed aside on the hilly and
+  rolling courses, which item 3's cost brings; one comes off (the screen rider's flips on the
+  hilly course). Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's
+  physics is not touched (D-4.5). Built in `packages/domain/src/group-ride/` `step.ts`,
+  `no-drop.ts` and `rotation.ts`, `GROUP_RIDE_CODE_VERSION` 13. (#3593)

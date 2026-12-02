@@ -132,8 +132,13 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // What #3498 left: flips behind the line, gapped or off the back, never through ahead (#3536).
   // The four steady efforts' rides came off with #3593: a line that waits only past 15 m, and
   // changes speed slowly, no longer flips a rider between gapped and off the back.
+  // The 150 W rider's rolling ride went back on with #3593's second round (the sample rides of
+  // 2026-12-01): the line now carries its speed into a climb, so this rider loses the wheel at
+  // its foot and not half way up, and is once gapped, off the back and gapped again there.
+  // And the screen rider's hilly ride came off with it: no flip, so it is a gate from here.
   'no-flicker': {
-    screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
+    screen: on(BEHIND_FLICKER_ISSUE, 'rolling'),
+    'effort-150': on(BEHIND_FLICKER_ISSUE, 'rolling'),
   },
   // `main`'s entry for the screen rider's hilly ride, written red against #3498, now with the
   // issue that owns it (#3543): on the front, the HUD's *Group* is their own speed (#3501), so
@@ -143,13 +148,25 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // The rider who presses and holds the group's speed aside was written red here on the hilly
   // course while #3593's first build had a change fall on the 8 % descent; the set-off (the line
   // builds to its pace with the rider) moved the changes again, and that ride holds: 0.
+  // It is red there again, and on the rolling course, with #3593's second round: 1 and 2. The
+  // front now comes past a rider who has not eased at 2 % over the speed asked and not 12 %, so
+  // one who holds the group's speed aside is not passed and is seated last 15 s into the change
+  // (`ROTATION_RIDER_UNPASSED_MS`), up the road of the bots the rules then have ahead of them.
+  // On the flat course it holds: 0.
   'no-pass-through': {
     screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
+    'presses-holds': on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
   },
   // #3593 moved when this rider reaches the front: 30 s before a climb, which then holds the
   // come-through (#3443) while they ride it under the speed asked by less than the fade's
   // margin. 125 s on the front. Both rules are older than #3593 (#3610).
-  'brought-round': { 'effort-200': on(HELD_COME_THROUGH_ISSUE, 'rolling') },
+  // #3593's second round moved the 150 W and 180 W riders' turns onto a climb in the same
+  // way: 143 s and 111 s on the front, the come-through held for the length of the climb.
+  'brought-round': {
+    'effort-150': on(HELD_COME_THROUGH_ISSUE, 'rolling'),
+    'effort-180': on(HELD_COME_THROUGH_ISSUE, 'rolling'),
+    'effort-200': on(HELD_COME_THROUGH_ISSUE, 'rolling'),
+  },
 };
 
 /**

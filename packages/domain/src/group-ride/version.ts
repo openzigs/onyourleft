@@ -64,5 +64,15 @@
  *   asked no more than keeps it inside the wheel band of them for up to
  *   30 s; and with the rider on the front it is never asked less than they
  *   ride.
+ * - **13** (#3593, the sample rides and the owner's decision of 2026-12-01):
+ *   the plan's speed is carried into a slower road as a rider at the plan's
+ *   power carries it, and its fall and the ease of a cut pace do not add; a
+ *   set-off eases by 2.5 m/s a second at most; a drop ride sets off with the
+ *   rider from its start; the front comes past a rider who has not eased at
+ *   2 % over the speed asked, rides up to that speed while they are aside,
+ *   and a rider it is not passing is seated 15 s into the change; a rider
+ *   carried clear of the line (no lift in their power, or with no reading
+ *   under its pace or losing speed) is on no break and has the front; and a
+ *   climbing share already read goes for a rider gapped on the climb.
  */
-export const GROUP_RIDE_CODE_VERSION = 12;
+export const GROUP_RIDE_CODE_VERSION = 13;

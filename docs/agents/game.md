@@ -168,7 +168,11 @@ pull request, with the reason. ⚠️ **A ride written red is not yet a gate**: 
 the command prints it `AWAITS #n` and the tests hold it red, so **the pull request that fixes it must
 take its entry off**, and from then it is a gate. `steady-efforts.test.ts` (#3498) rides a steady
 180 W and 200 W for 15 minutes of level road and `breaks-away` once: the front had, no bot past them on
-it, never `off-the-front`, and one re-seat for a real break. A stop just
+it, never `off-the-front`, and one re-seat for a real break.
+`sample-rides.rolling.test.ts` (#3593) rides the sample rides of 2026-12-01 from rest over 2 % and
+3 % rollers at 22 mph: a steady 180 W and 200 W are never *Ahead* with no break, the front stays
+under the target and 5.5 % after the rider's pull, the line loses its speed to a hill as a rider
+does, an attack is still counted, and a drop ride leaves with the rider. A stop just
 before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
