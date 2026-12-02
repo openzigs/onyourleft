@@ -434,6 +434,16 @@ async function rideWith(group: boolean | 'walkthrough', replay?: readonly number
   seen.given = [];
   seen.replay = replay;
   seen.replayed = 0;
+  // One line every time: the seed `ride-group.ts` draws at the press. Drawn afresh for
+  // each run, the line's turns fell differently from one run to the next, and the rider's
+  // shelter over this minute with them: by 392 m of road in one run and 373 m in the next,
+  // either side of the mark below (#3593 found it; the rides further down pin theirs so).
+  const seeded = vi
+    .spyOn(globalThis.crypto, 'getRandomValues')
+    .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
+      (array as unknown as Uint32Array)[0] = 7;
+      return array;
+    });
   const written: Write[] = [];
   const view = await mount(
     <GameView
@@ -473,6 +483,7 @@ async function rideWith(group: boolean | 'walkthrough', replay?: readonly number
   view.unmount();
   if (mounted === view) mounted = undefined;
   await settle();
+  seeded.mockRestore();
   return { written: [...written], given, distance };
 }
 

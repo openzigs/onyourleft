@@ -53,7 +53,6 @@
 import {
   CUE_CORRECTION_KINDS,
   NO_DROP_GAPPED_METRES,
-  NO_DROP_PACE_MEMORY_SECONDS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   type CueCorrectionKind,
   type RiderRole,
@@ -67,8 +66,12 @@ import type { RideRecord, RoleChange, WindowSample } from './ride';
 /** The band every gap of a cohesive line is inside, metres: the rider's wheel band, **5 m**. */
 export const COHESION_BAND_METRES = ROTATION_RIDER_WHEEL_BAND_METRES;
 
-/** How long after a rejoin a slip is watched, seconds: the gap's long mean, **120 s**. */
-export const REJOIN_WATCH_SECONDS = NO_DROP_PACE_MEMORY_SECONDS;
+/**
+ * How long after a rejoin a slip is watched, seconds: **120 s**. Until #3593
+ * the time constant of the gap's long mean in `no-drop.ts`, which that issue
+ * removed with the remembered pace it fed; the watch is kept as it was.
+ */
+export const REJOIN_WATCH_SECONDS = 120;
 
 /** A group under this speed is at a crawl, m/s: the owner's note (2), **2.5 m/s**. */
 export const CRAWL_MPS = 2.5;

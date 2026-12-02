@@ -145,7 +145,10 @@ wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
 efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, #3443's `presses-when-told` and #3446's `sits-in`)
 over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
 `presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
-for its whole length. **Since #3502 it rides the session as the game does**
+for its whole length, and **`holds-target.flat.test.ts` rides #3593's road** (one 4 % climb, then
+14 km level, at a steady 150 W, 150 W coasting 4 s a minute, and 180 W; `holds-target.ts`) and
+holds what the group's speed does on the level after it: its mean, its time under 19 mph, the
+most it changes in 10 s, and the ride's average. **Since #3502 it rides the session as the game does**
 (`startGroupRideSession`, `stepGroupRideSession`, `pressGroupPullOff`): the rules, the cues and the
 drawing, at the game's 0.05 s tick, with **7 bots**, on one seed fixed in the harness. Before #3502 it
 rode the rules alone at 0.25 s with 5 bots, and passed every mark while the owner's ride never had a
@@ -165,7 +168,11 @@ pull request, with the reason. ⚠️ **A ride written red is not yet a gate**: 
 the command prints it `AWAITS #n` and the tests hold it red, so **the pull request that fixes it must
 take its entry off**, and from then it is a gate. `steady-efforts.test.ts` (#3498) rides a steady
 180 W and 200 W for 15 minutes of level road and `breaks-away` once: the front had, no bot past them on
-it, never `off-the-front`, and one re-seat for a real break. A stop just
+it, never `off-the-front`, and one re-seat for a real break.
+`sample-rides.rolling.test.ts` (#3593) rides the sample rides of 2026-12-01 from rest over 2 % and
+3 % rollers at 22 mph: a steady 180 W and 200 W are never *Ahead* with no break, the front stays
+under the target and 5.5 % after the rider's pull, the line loses its speed to a hill as a rider
+does, an attack is still counted, and a drop ride leaves with the rider. A stop just
 before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:

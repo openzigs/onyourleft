@@ -25,6 +25,9 @@ import planSource from './plan.ts?raw';
 import errorsSource from './errors.ts?raw';
 import {
   GROUP_LEDGER_START,
+  GROUP_MAKEUP_BAND,
+  GROUP_MAKEUP_FULL_SECONDS,
+  GROUP_MAKEUP_GRADE_PERCENT,
   GROUP_PLAN_LEAST_BASE_WATTS,
   groupGradeFactor,
   planGroupRide,
@@ -567,5 +570,70 @@ describe('deterministic and room-portable', () => {
     expect(domain.planGroupRide).toBe(planGroupRide);
     expect(domain.stepGroupLedger).toBe(stepGroupLedger);
     expect(domain.GroupRideError).toBe(GroupRideError);
+  });
+});
+
+describe('the make-up on level road (#3593, the owner’s ruling of 2026-12-01)', () => {
+  /** Level, 2 km at 3 %, level, 2 km at 0.9 %, level, 2 km at −0.9 %, 2 km at −3 %, level. */
+  const course = courseOf([
+    [2_000, 0],
+    [2_000, 3],
+    [2_000, 0],
+    [2_000, 0.9],
+    [2_000, 0],
+    [2_000, -0.9],
+    [2_000, -3],
+    [2_000, 0],
+  ]);
+  const plan = planned(course);
+  const base = plan.basePower as number;
+  /** The front's power at `at`, `late` seconds behind the plan, as a share of the base power. */
+  const share = (at: number, late: number, makeUp?: number): number =>
+    (plan.powerAt(at, { ridingSeconds: plan.plannedSecondsAt(at) + late }, makeUp) as number) /
+    base;
+
+  it('names its figures', () => {
+    expect(GROUP_MAKEUP_BAND).toBe(0.18);
+    expect(GROUP_MAKEUP_FULL_SECONDS).toBe(60);
+    expect(GROUP_MAKEUP_GRADE_PERCENT).toBe(1);
+  });
+
+  it('lifts a group 60 s late to 1.18 of the base power on level road, in proportion under that, and no further over it', () => {
+    expect(share(1_000, 60, 1)).toBeCloseTo(1.18, 9);
+    expect(share(1_000, 30, 1)).toBeCloseTo(1.09, 9);
+    expect(share(1_000, 600, 1)).toBeCloseTo(1.18, 9);
+  });
+
+  it('lifts by the share of it asked, and by rule 5’s band alone where none is', () => {
+    expect(share(1_000, 60, 0.5)).toBeCloseTo(1.09, 9);
+    // None asked, or the argument left out: ±5 % at 20 s, as before.
+    expect(share(1_000, 60, 0)).toBeCloseTo(1.05, 9);
+    expect(share(1_000, 60)).toBeCloseTo(1.05, 9);
+    // A small share of it never takes the front under rule 5's own lift.
+    expect(share(1_000, 60, 0.1)).toBeCloseTo(1.05, 9);
+    // More than the whole of it is the whole of it.
+    expect(share(1_000, 60, 3)).toBeCloseTo(1.18, 9);
+  });
+
+  it('stays at most 1.05 of the base power on a 3 % climb, however late, and under it down a 3 % descent', () => {
+    expect(share(3_000, 60, 1)).toBeLessThanOrEqual(1.05 + 1e-12);
+    expect(share(3_000, 600, 1)).toBeLessThanOrEqual(1.05 + 1e-12);
+    expect(share(3_000, 60, 1)).toBe(share(3_000, 60, 0));
+    expect(share(13_000, 60, 1)).toBe(share(13_000, 60, 0));
+    expect(share(13_000, 60, 1)).toBeLessThan(1);
+  });
+
+  it('reads level as flatter than 1 % either way', () => {
+    // 0.9 % up: the grade's own lift and the band over it, to the make-up's ceiling.
+    expect(groupGradeFactor(0.9)).toBeGreaterThan(1);
+    expect(share(7_000, 60, 1)).toBeCloseTo(1.18, 9);
+    expect(share(7_000, 30, 1)).toBeCloseTo(groupGradeFactor(0.9) + 0.09, 9);
+    expect(share(11_000, 60, 1)).toBeCloseTo(groupGradeFactor(-0.9) + 0.18, 9);
+    expect(share(11_000, 60, 1)).toBeGreaterThan(1.1);
+  });
+
+  it('never eases an early group by more than rule 5’s band, and lifts nothing on time', () => {
+    expect(share(1_000, -600, 1)).toBeCloseTo(0.95, 9);
+    expect(share(1_000, 0, 1)).toBeCloseTo(1, 9);
   });
 });
