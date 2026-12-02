@@ -178,6 +178,9 @@ const jobField = (job: string, key: string): string | undefined =>
 /** The name `main` requires a status check under. */
 const REQUIRED_CHECK = 'Repository rules';
 
+/** The condition `rules.yml`'s `ios` shard runs on since #3615: the filter said so. */
+const IOS_CONDITION = "needs.changes.outputs.ios == 'true'";
+
 /**
  * The shards as they were last measured — #1285 (the one job, until then:
  * #1280).
@@ -824,11 +827,14 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     // §"Coverage in a job of its own — #1701", one column per job id, so a job
     // added without being measured is a red case. `report` runs only after a
     // red run, so it has no reading to hold.
+    // `ios` (#3615) runs rules.yml's iOS steps, so it is held against the
+    // iOS shard's own table, §"The iOS shard — #1756".
     const measured = measuredShards('nightly-measurements');
+    const measuredIos = measuredShards('ios-measurements');
     for (const [id, job] of jobsOf(nightly)) {
       if (id === 'report') continue;
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
-      const slowest = Math.max(...measured(id));
+      const slowest = Math.max(...(id === 'ios' ? measuredIos(id) : measured(id)));
       // A figure under 20 s is a typo, not a job that installs: #2285's
       // `coverage` installs and merges the halves in 27 to 36 s, and every
       // other job runs a suite and takes minutes (a minute was the floor
@@ -839,8 +845,10 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
   });
 
   it('runs every nightly job on the standard runner, on actions pinned to a commit — CLAUDE.md §8', () => {
+    // `ios` (#3615) is the iOS build every night, on exactly the standard
+    // macOS label, as in rules.yml.
     for (const [id, job] of jobsOf(nightly)) {
-      expect(jobField(job, 'runs-on'), id).toBe('ubuntu-latest');
+      expect(jobField(job, 'runs-on'), id).toBe(id === 'ios' ? 'macos-latest' : 'ubuntu-latest');
     }
     const uses = [...nightly.matchAll(/^ +uses: (\S+)/gm)].map((match) => String(match[1]));
     for (const action of uses) expect(action).toMatch(/^[\w-]+\/[\w-]+@[0-9a-f]{40}$/);
@@ -1036,6 +1044,27 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     expect(report).toContain('${steps:-(the steps could not be read; open the run)}');
   });
 
+  it('builds the iOS app every night with the required shard’s own steps, whatever changed — #3615', () => {
+    // The required shard runs only on a change that can affect the app, so
+    // the night is where a change its filter did not foresee is seen. Built
+    // here with no condition: an `if:` would make the night skip it too.
+    const ios = jobsOf(nightly).get('ios') ?? '';
+    const required = jobsOf(rules).get('ios') ?? '';
+    expect(jobField(ios, 'runs-on')).toBe('macos-latest');
+    expect(jobField(ios, 'if')).toBeUndefined();
+    expect(jobField(ios, 'needs')).toBeUndefined();
+    expect(jobField(ios, 'timeout-minutes')).toBe(jobField(required, 'timeout-minutes'));
+    // Line for line, from the Xcode it selects to the launch: a step changed
+    // in one and not the other is a night that proves something else.
+    const fromEnv = (job: string): string => {
+      const code = uncommented(job).replace(/\n+$/, '\n');
+      return code.slice(code.indexOf('\n    env:\n'));
+    };
+    expect(fromEnv(required)).toContain('xcodebuild');
+    expect(fromEnv(required)).toContain('ios-ci.mjs launch');
+    expect(fromEnv(ios)).toBe(fromEnv(required));
+  });
+
   it('does not run on the merge queue, where it could not block and would report as a red night — #2198', () => {
     // Not a required check, so a queue run of it decides nothing; and its
     // `report` job runs on every event but `pull_request`, so a red queue run
@@ -1065,6 +1094,13 @@ describe('the required check is one job over every shard — #1285', () => {
   const named = [...jobs].filter(([, job]) => jobField(job, 'name') === REQUIRED_CHECK);
   const aggregate = named[0]?.[1] ?? '';
   const shards = new Map([...jobs].filter(([, job]) => jobField(job, 'name') !== REQUIRED_CHECK));
+  /**
+   * #3615: the job that decides whether `ios` runs. It is in `needs:` like a
+   * shard, so a filter that failed fails the check, but it installs nothing
+   * and gates nothing of its own: the shards that do the work are the others.
+   */
+  const FILTER = 'changes';
+  const working = new Map([...shards].filter(([id]) => id !== FILTER));
 
   /** What a job runs: every `run:` line, with a concurrent step's commands unfolded. */
   const commandsOf = (job: string): string[] => {
@@ -1159,18 +1195,48 @@ describe('the required check is one job over every shard — #1285', () => {
     const verdict = steps.find((step) => step.includes('check-shard-results.sh')) ?? '';
     expect(verdict).not.toMatch(/^ +(if|shell|continue-on-error):/m);
     expect(uncommented(aggregate).match(/^ +(if|shell):/gm)).toHaveLength(1);
-    // Across the file: the job-level `if:` above is the only condition (the
-    // Docker logout's `always()` left with the Docker Hub login, #1231). Any
-    // step-level `if:` can skip a gate command in a shard and the shard still
-    // succeeds.
+    // Across the file: the job-level `if:` above and `ios`'s (#3615, the case
+    // below) are the only conditions (the Docker logout's `always()` left with
+    // the Docker Hub login, #1231). Any step-level `if:` can skip a gate
+    // command in a shard and the shard still succeeds.
     expect(
       uncommented(workflow)
         .match(/^ +if: .+$/gm)
         ?.map((line) => line.trim()),
-    ).toEqual(['if: always()']);
+    ).toEqual([`if: ${IOS_CONDITION}`, 'if: always()']);
     expect(uncommented(workflow)).not.toMatch(/^ +shell:/m);
     // A stop of its own, so it cannot be what hangs the required check.
     expect(Number(jobField(aggregate, 'timeout-minutes'))).toBeLessThanOrEqual(5);
+  });
+
+  it('skips the iOS build only on the filter’s word, and passes that skip alone — #3615', () => {
+    // The filter is a job of its own that `ios` waits for, and `ios` runs on
+    // exactly 'true': any other output, an empty one included, is a skip.
+    const filter = jobs.get(FILTER) ?? '';
+    const ios = jobs.get('ios') ?? '';
+    expect(jobField(ios, 'needs')).toBe(FILTER);
+    expect(jobField(ios, 'if')).toBe(IOS_CONDITION);
+    expect(commandsOf(filter)).toEqual(['bash scripts/ios-affected.sh']);
+    expect(filter).toMatch(/^ {6}ios: \$\{\{ steps\.filter\.outputs\.ios \}\}$/m);
+    // A pull request is read against the test merge's first parent, which a
+    // checkout of one commit does not have.
+    expect(filter).toMatch(/^ {10}fetch-depth: 2$/m);
+    // Its bases are the queue's and the push's, never the pull request
+    // payload's (#2198): under `merge_group` that payload is absent.
+    expect(filter).toMatch(/^ {10}QUEUE_BASE: \$\{\{ github\.event\.merge_group\.base_sha \}\}$/m);
+    expect(filter).toMatch(/^ {10}PUSH_BASE: \$\{\{ github\.event\.before \}\}$/m);
+    expect(Number(jobField(filter, 'timeout-minutes'))).toBeLessThanOrEqual(5);
+    // Its suite runs in a shard.
+    expect([...working.values()].flatMap(commandsOf)).toContain(
+      'bash scripts/ios-affected.test.sh',
+    );
+    // The verdict allows a skipped `ios` only when the filter SUCCEEDED and
+    // said 'false'; check-shard-results.test.sh holds that the allowance
+    // passes a skip and still fails a failure or a cancel.
+    expect(aggregate).toContain(
+      "          SKIP_ALLOWED: ${{ needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '' }}\n",
+    );
+    expect(uncommented(workflow).match(/SKIP_ALLOWED/g)).toHaveLength(1);
   });
 
   it('runs every command the one job ran, each in exactly one shard — nothing left the required check', () => {
@@ -1222,14 +1288,14 @@ describe('the required check is one job over every shard — #1285', () => {
       // #1362: the one gate command is a command per browser shard.
       ...shardScripts().map(([name]) => gateCommand(name)),
     ];
-    const ran = new Map([...shards].map(([id, job]) => [id, commandsOf(job)]));
+    const ran = new Map([...working].map(([id, job]) => [id, commandsOf(job)]));
     for (const command of required) {
       const where = [...ran].filter(([, commands]) => commands.includes(command)).map(([id]) => id);
       // The install is each shard's own, and the browser install each browser
       // shard's (#1362); everything else runs once.
       const expected =
         command === 'pnpm install --frozen-lockfile'
-          ? shards.size
+          ? working.size
           : command.includes('playwright install')
             ? shardScripts().length
             : 1;
@@ -1348,9 +1414,11 @@ describe('the required check is one job over every shard — #1285', () => {
     // smaller number here.
     // `ios` (#1756) has the table of its own, §"The iOS shard — #1756": it
     // ran on three commits of its own, not on the rows of the shared table.
+    // The iOS change filter (#3615) does a diff in seconds and is held to a
+    // five-minute stop in the case that pins it.
     const measured = measuredShards();
     const measuredIos = measuredShards('ios-measurements');
-    for (const [id, job] of shards) {
+    for (const [id, job] of working) {
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
       const slowest = Math.max(...(id === 'ios' ? measuredIos(id) : measured(id)));
       // A figure under a minute is a typo, not a shard that installs.

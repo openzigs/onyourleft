@@ -77,6 +77,7 @@ import {
   CRANK_AXIS_Z,
   HOUSE_KIT,
   LEG_BONE_COUNT,
+  legBones,
   PACER_KIT,
   RIDER_HALF_WIDTH_METRES,
   RIDER_HEIGHT_METRES,
@@ -2702,6 +2703,9 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
     return originOf(belt.meshes.limbs, slot * LEG_BONE_COUNT + index);
   }
 
+  /** Every leg segment of a rider — #2849: the two feet after the thighs and shins. */
+  const EVERY_BONE = Array.from({ length: LEG_BONE_COUNT }, (_, index) => index);
+
   /** The instance tint one slot wears, as three numbers. */
   function tintOf(
     mesh: { readonly instanceColor: { readonly array: ArrayLike<number> } | null },
@@ -2746,10 +2750,10 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
     expect(outline.size).toBeGreaterThanOrEqual(9);
     // And the tyre is as deep as it was: its inner face one tyre's width in.
     expect([...inside]).toEqual([(radius - 0.056).toFixed(3)]);
-    // The same triangles: two wheels, two bar bends at 120 each, thirteen
-    // six-sided tubes at 24 and three boxes at 12; a chainring, two cranks
-    // and two pedals.
-    expect((bodies.geometry.index?.count ?? 0) / 3).toBe(2 * 120 + 2 * 120 + 13 * 24 + 3 * 12);
+    // The same triangles: two wheels, two bar bends at 120 each, fourteen
+    // six-sided tubes at 24 (#2849's seat post the fourteenth) and three boxes
+    // at 12; a chainring, two cranks and two pedals.
+    expect((bodies.geometry.index?.count ?? 0) / 3).toBe(2 * 120 + 2 * 120 + 14 * 24 + 3 * 12);
     expect((cranksets.geometry.index?.count ?? 0) / 3).toBe(120 + 4 * 12);
     belt.dispose();
   });
@@ -4051,6 +4055,33 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
     belt.dispose();
   });
 
+  it('draws each rider’s two feet where legBones puts them, as instances of the legs’ one mesh — #2849', () => {
+    const belt = new RiderBelt();
+    const meshesBefore = Object.keys(belt.meshes).length;
+    belt.place([riderAt({ x: 100, z: 200 }, {}, 0.7), riderAt({ x: 3, z: 40 }, {}, 2.1, 'bot')]);
+    // Six segments a rider, in the one instanced mesh: no draw call more.
+    expect(belt.meshes.limbs.count).toBe(2 * 6);
+    expect(Object.keys(belt.meshes)).toHaveLength(meshesBefore);
+    for (const [slot, rider] of [
+      [0, { x: 100, z: 200, angle: 0.7 }],
+      [1, { x: 3, z: 40, angle: 2.1 }],
+    ] as const) {
+      const bones = legBones(rider.angle);
+      for (const index of [4, 5]) {
+        const foot = bones[index];
+        if (foot === undefined) throw new Error('no foot');
+        expect(foot.name.startsWith('foot')).toBe(true);
+        // Facing `+Z`, the bicycle's frame is the world's moved to the rider —
+        // to a tenth of a millimetre, as an instance matrix is single precision.
+        const [x, y, z] = boneAt(belt, slot, index);
+        expect(x).toBeCloseTo(rider.x + foot.x, 4);
+        expect(y).toBeCloseTo(foot.y, 4);
+        expect(z).toBeCloseTo(rider.z + foot.z, 4);
+      }
+    }
+    belt.dispose();
+  });
+
   it('gives each rider its own crank angle', () => {
     // The rider's comes from a cadence and the other two from their odometers,
     // so on any real frame all three differ. A belt that wrote one angle to
@@ -4067,14 +4098,14 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
     // is what is read — the same reason `ScatterBelt`'s own test does.
     const belt = new RiderBelt();
     belt.place([riderAt({}, {}, 0)]);
-    const before = [0, 1, 2, 3].map((index) => boneAt(belt, 0, index));
+    const before = EVERY_BONE.map((index) => boneAt(belt, 0, index));
     const uploads = belt.meshes.limbs.instanceMatrix.version;
 
     belt.place([riderAt({}, {}, Math.PI / 2)]);
-    const after = [0, 1, 2, 3].map((index) => boneAt(belt, 0, index));
+    const after = EVERY_BONE.map((index) => boneAt(belt, 0, index));
 
     expect(belt.meshes.limbs.instanceMatrix.version).toBeGreaterThan(uploads);
-    for (const index of [0, 1, 2, 3]) {
+    for (const index of EVERY_BONE) {
       expect(after[index]).not.toEqual(before[index]);
       for (const number of after[index] as readonly number[]) {
         expect(Number.isFinite(number)).toBe(true);
@@ -4085,11 +4116,11 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
 
   it('poses the legs on the first frame rather than leaving them at the origin', () => {
     // An `InstancedMesh` starts every slot at the identity matrix, which puts
-    // all four segments inside the bottom bracket.
+    // all six segments inside the bottom bracket.
     const belt = new RiderBelt();
     belt.place([riderAt({ x: 100, z: 200 }, {}, 0)]);
 
-    for (const index of [0, 1, 2, 3]) {
+    for (let index = 0; index < LEG_BONE_COUNT; index += 1) {
       const bone = boneAt(belt, 0, index);
       // ⚠️ **Two claims, and the second is the one that was measured rather
       // than assumed.** Away from the bottom bracket, so the identity matrix an
@@ -4098,7 +4129,11 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       // never multiplied by the rider's transform lands at the world origin.
       // A bound of "further than nothing from the rider" is satisfied by both,
       // which is what a mutation of the multiply showed: it stayed green.
-      expect(Math.hypot(bone[1] - 0.4, bone[2] - 200)).toBeGreaterThan(0.1);
+      // #2849: from the bottom bracket itself, where this read 0.4 m up; a
+      // shin that ends at the ankle, above the pedal, has its middle there.
+      expect(Math.hypot(bone[1] - CRANK_AXIS_Y, bone[2] - (200 + CRANK_AXIS_Z))).toBeGreaterThan(
+        0.1,
+      );
       expect(Math.abs(bone[0] - 100)).toBeLessThan(0.5);
       expect(Math.abs(bone[2] - 200)).toBeLessThan(0.8);
       expect(bone[1]).toBeGreaterThan(0);
@@ -4147,7 +4182,7 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
 
     belt.place([riderAt({ z: 100 }, {}, 1.1)]);
 
-    for (const index of [0, 1, 2, 3]) {
+    for (const index of EVERY_BONE) {
       // Within a bicycle's length of the rider, rather than 100 m behind it.
       expect(boneAt(belt, 0, index)[2]).toBeCloseTo(100, 0);
     }
@@ -4182,11 +4217,11 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
     // the legs facing the way they came.
     const belt = new RiderBelt();
     belt.place([riderAt({}, { headingX: 0, headingZ: 1 }, 1.1)]);
-    const before = [0, 1, 2, 3].map((index) => boneAt(belt, 0, index));
+    const before = EVERY_BONE.map((index) => boneAt(belt, 0, index));
 
     belt.place([riderAt({}, { headingX: 1, headingZ: 0 }, 1.1)]);
 
-    expect([0, 1, 2, 3].map((index) => boneAt(belt, 0, index))).not.toEqual(before);
+    expect(EVERY_BONE.map((index) => boneAt(belt, 0, index))).not.toEqual(before);
     belt.dispose();
   });
 

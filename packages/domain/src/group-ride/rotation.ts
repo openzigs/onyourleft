@@ -17,8 +17,8 @@
  * |---|---|---|
  * | `forming` | `steady` | every gap is inside the wheel band, or {@link ROTATION_FORMING_MOST_MS} has passed |
  * | `steady` | `changing` | a bot's pull timer ends or it is tired; the rider presses pull off; the rider fades on the front |
- * | `changing` | `latching` | the old front rider is behind the last wheel |
- * | `latching` | `steady` | the old front rider's gap to the last wheel is inside the wheel band |
+ * | `changing` | `latching` | the old front rider is behind the wheel they latch onto ({@link latchWheelOf}) |
+ * | `latching` | `steady` | the old front rider's gap to that wheel is inside the wheel band; they are seated behind it |
  * | `waiting`, `regrouping` | — | `no-drop.ts` (#3301) moves the line into and out of them; here they hold |
  *
  * ## A bot's pull
@@ -49,7 +49,10 @@
  * off at any time, and the line comes round at once. With no press, a rider
  * whose speed is under the group's by {@link ROTATION_FADE_MARGIN_MPS} for
  * {@link ROTATION_FADE_DWELL_MS} is brought round anyway. Neither a press nor a
- * fade is held by a bend or a climb: nobody is kept on the front.
+ * fade is held by a bend or a climb: nobody is kept on the front. **Nor are
+ * the two asks** (#3443): on a climb a rider whose pull's time is up is told
+ * to pull off as on the level, so one who waits to be told is not left
+ * pulling to the crest.
  *
  * **A rider who overstays is brought round by the next rider** (#3499, owner
  * ruling of 2026-11-29). {@link ROTATION_RIDER_THROUGH_MS} after the second
@@ -151,6 +154,25 @@ export const ROTATION_RIDER_THROUGH_MS = 15_000;
 export const ROTATION_FRONT_FOLLOW_MPS = 2 / 3.6;
 
 /**
+ * How long the rider's own recent power is averaged over, ms: **30 s**, a
+ * rider's pull (#3498, the owner's ruling of 2026-11-30). A surge is a jump
+ * in the rider's power over this average, not their speed over the group's:
+ * a rider who holds a steady 200 W above the group's speed is followed.
+ */
+export const ROTATION_SURGE_MEAN_MS = 30_000;
+
+/**
+ * How far over their own recent average a rider's power must be for a surge
+ * to begin, as a share of that average: **a fifth** (#3498, the owner's
+ * ruling of 2026-11-30). A wheel-holder who lifts 4 km/h on the front, the
+ * harness's `surger`, rides about twice what they rode on the wheel; a steady
+ * effort is the same power on the wheel and on the front. Read with
+ * {@link ROTATION_FRONT_FOLLOW_MPS}, and held through
+ * {@link ROTATION_FADE_DWELL_MS}, so a second's spike is not a surge.
+ */
+export const ROTATION_SURGE_JUMP_SHARE = 0.2;
+
+/**
  * A pull change with the rider aside is over this long after it began, ms:
  * **30 s** (#3500). A rider who has not come back behind the last wheel by
  * then, at any power, is counted off the front and takes the last seat; the
@@ -223,6 +245,14 @@ export interface RotationView {
   readonly climbAheadM: number | null;
   /** The tightest bend radius on the road just ahead, metres, `null` where it is straight. */
   readonly bendRadiusM: number | null;
+  /**
+   * The rider's power now, watts; absent or `null` with no reading (#3498, the
+   * owner's ruling of 2026-11-30). Read only to tell a surge, a jump over the
+   * rider's own recent average, from a steady effort. A reading that is not a
+   * finite number of watts of at least zero is no reading. With none the
+   * surge is read on speed alone, as #3499 had it.
+   */
+  readonly riderPowerWatts?: number | null;
   /** Whether the rider pressed pull off since the last step. */
   readonly riderSignal: boolean;
   /** Whether the rider has chosen to sit in. */
@@ -255,6 +285,14 @@ export interface RotationPull {
    * does not follow (#3499).
    */
   readonly surgingSinceMs: number | null;
+  /**
+   * The rider a member who came through (#3499) is still coming past: set on
+   * the pull that `coming-through` starts, and gone once the member is up
+   * the road of them (#3498). Until then the rider's seat does not follow
+   * the road past it (`no-drop.ts`), so the hand-over completes. Absent on
+   * every other pull.
+   */
+  readonly comingPast?: string;
 }
 
 /** A line's whole state between windows: plain data. */
@@ -283,6 +321,11 @@ export interface RotationState {
   readonly roles: Readonly<Record<string, RiderRole>>;
   /** The last decision's speed for each bot, m/s. */
   readonly demands: Readonly<Record<string, number>>;
+  /**
+   * The rider's power averaged over {@link ROTATION_SURGE_MEAN_MS}, watts,
+   * from the readings at each window (#3498). Absent before the first reading.
+   */
+  readonly riderPowerMeanWatts?: number;
 }
 
 /** One step's answer. */
@@ -409,6 +452,38 @@ function distanceOf(view: RotationView, id: string): number {
   return (view.members[id] as MemberView).distanceM;
 }
 
+/**
+ * The wheel a member who has pulled off latches onto (#3498): the last member
+ * of the line that holds together, and never a rider who is not on its last
+ * wheel. From the front back, the line holds together while each member is
+ * within the rider's wheel band ({@link ROTATION_RIDER_WHEEL_BAND_METRES}) of
+ * the one ahead, so a rider off the back, and the bot gone back to sweep for
+ * them, are not its end: the member who pulled off latches onto the last bot
+ * of the line ahead of them and does not drift back to a rider who has lost
+ * the wheel. Nor onto a rider at the back who is more than the wheel band up
+ * the road of the member ahead of them: then it is that member, so a bot
+ * easing off a pull never sprints up to a rider ahead of it, nor through them.
+ * `step.ts` rides the aside bot by the same answer.
+ */
+export function latchWheelOf(
+  order: readonly string[],
+  members: Readonly<Record<string, MemberView>>,
+  riderId: string | null,
+): string {
+  const at = (id: string): number => (members[id] as MemberView).distanceM;
+  let end = 0;
+  while (
+    end + 1 < order.length &&
+    at(order[end] as string) - at(order[end + 1] as string) <= ROTATION_RIDER_WHEEL_BAND_METRES
+  ) {
+    end += 1;
+  }
+  const last = order[end] as string;
+  if (last !== riderId || end === 0) return last;
+  const before = order[end - 1] as string;
+  return at(last) > at(before) + ROTATION_WHEEL_BAND_METRES ? before : last;
+}
+
 /** Whether every gap from one member to the next in `order` is on the wheel. */
 function closedUp(view: RotationView, order: readonly string[]): boolean {
   return order.every(
@@ -502,11 +577,34 @@ function held(view: RotationView): boolean {
  * window the rider is on the front, a change still finishing behind them
  * included: a rider's turn begins in `changing`.
  */
-function surgeRead(pull: RotationPull, view: RotationView): RotationPull {
+function surgeRead(
+  pull: RotationPull,
+  view: RotationView,
+  meanWatts: number | undefined,
+): RotationPull {
   const speed = (view.members[pull.by] as MemberView).speedMps;
-  const surging = speed > view.groupSpeedMps + ROTATION_FRONT_FOLLOW_MPS;
+  const over = speed > view.groupSpeedMps + ROTATION_FRONT_FOLLOW_MPS;
+  // #3498, the owner's ruling of 2026-11-30: a surge begins with a jump in
+  // the rider's power over their own recent average, and a steady effort
+  // over the group's speed is followed. Past the dwell it stays a surge for
+  // as long as they are over the band, however their average catches up.
+  // With no reading, or none yet to average, speed alone, as #3499 had it.
+  const watts = readingOf(view);
+  const jumped =
+    watts === null ||
+    meanWatts === undefined ||
+    watts >= meanWatts * (1 + ROTATION_SURGE_JUMP_SHARE);
+  const dwelt =
+    pull.surgingSinceMs !== null && view.atMs - pull.surgingSinceMs >= ROTATION_FADE_DWELL_MS;
+  const surging = over && (jumped || dwelt);
   const surgingSinceMs = surging ? (pull.surgingSinceMs ?? view.atMs) : null;
   return surgingSinceMs === pull.surgingSinceMs ? pull : { ...pull, surgingSinceMs };
+}
+
+/** The rider's power reading at `view`, watts, or `null` with none (#3498). */
+function readingOf(view: RotationView): number | null {
+  const watts = view.riderPowerWatts;
+  return watts !== undefined && watts !== null && finite(watts) && watts >= 0 ? watts : null;
 }
 
 interface Decided {
@@ -548,10 +646,13 @@ function decideSteady(
     const speed = (view.members[front] as MemberView).speedMps;
     const fading = speed < view.groupSpeedMps - ROTATION_FADE_MARGIN_MPS;
     const fadingSinceMs = fading ? (pull.fadingSinceMs ?? view.atMs) : null;
-    running = { ...surgeRead(pull, view), fadingSinceMs };
+    running = { ...surgeRead(pull, view, state.riderPowerMeanWatts), fadingSinceMs };
     const faded = fadingSinceMs !== null && view.atMs - fadingSinceMs >= ROTATION_FADE_DWELL_MS;
     comeRound = signal || faded;
-    if (!comeRound && !hold) {
+    // #3443: asked on a climb or a bend as on the level. The hold is on a
+    // change the line starts, and a rider waiting to be told was otherwise
+    // never told, and pulled to the crest.
+    if (!comeRound) {
       if (running.asked === 0 && view.atMs >= running.endsAtMs) {
         running = { ...running, asked: 1 };
         requests.push({ kind: 'pull-off-due' });
@@ -562,6 +663,18 @@ function decideSteady(
     }
   } else {
     comeRound = !hold && (view.atMs >= pull.endsAtMs || tired(state, view, front));
+    // #3498: a member who came through is past the rider once up the road of them.
+    const past = pull.comingPast;
+    if (past !== undefined && distanceOf(view, front) > distanceOf(view, past)) {
+      running = {
+        by: pull.by,
+        fromMs: pull.fromMs,
+        endsAtMs: pull.endsAtMs,
+        asked: pull.asked,
+        fadingSinceMs: pull.fadingSinceMs,
+        surgingSinceMs: pull.surgingSinceMs,
+      };
+    }
   }
   const rest = seated(order.slice(1), riderId, view.riderSittingIn);
   // #3499: asked twice and still there, the next rider comes through.
@@ -579,7 +692,8 @@ function decideSteady(
       phase: 'steady',
       order: [next, front, ...rest.slice(1)],
       aside: null,
-      pull: started.pull,
+      // #3498: it is coming past the rider, whose seat holds until it has.
+      pull: { ...started.pull, comingPast: front },
       random: started.random,
       requests: [{ kind: 'coming-through' }],
     };
@@ -611,9 +725,18 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
   });
   // The rider's pull, its surge read, while they are on the front of a change still finishing.
   const riderFront = (pull: RotationPull | null): RotationPull | null =>
-    pull !== null && pull.by === riderId && order[0] === riderId ? surgeRead(pull, view) : pull;
+    pull !== null && pull.by === riderId && order[0] === riderId
+      ? surgeRead(pull, view, state.riderPowerMeanWatts)
+      : pull;
   const pullFor = (): { readonly pull: RotationPull; readonly random: RaceRandom } =>
     startPull(state, view, order[0] as string, state.random);
+  // #3498: a rider whose seat followed the road past the front while a change
+  // finishes has the front, and their pull begins then, not when the line is
+  // steady again: their turn is timed from when they took it.
+  const turned = (pull: RotationPull | null): RotationPull | null =>
+    pull !== null && order[0] === riderId && pull.by !== riderId
+      ? startPull(state, view, riderId, state.random).pull
+      : pull;
   switch (state.phase) {
     case 'forming': {
       if (!closedUp(view, order) && view.atMs - state.startedAtMs < ROTATION_FORMING_MOST_MS) {
@@ -633,8 +756,8 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
     }
     case 'changing': {
       const aside = state.aside as string;
-      const surge = riderFront(state.pull);
-      const last = order[order.length - 1] as string;
+      const surge = riderFront(turned(state.pull));
+      const last = latchWheelOf(order, view.members, riderId);
       if (distanceOf(view, aside) < distanceOf(view, last)) return same('latching', surge);
       // The rider aside who has not come back by the bound is seated last.
       if (
@@ -648,15 +771,22 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
     }
     case 'latching': {
       const aside = state.aside as string;
-      const last = order[order.length - 1] as string;
+      const last = latchWheelOf(order, view.members, riderId);
       const band =
         aside === riderIdOf(state.line)
           ? ROTATION_RIDER_WHEEL_BAND_METRES
           : ROTATION_WHEEL_BAND_METRES;
+      const pull = turned(state.pull);
       if (distanceOf(view, last) - distanceOf(view, aside) > band) {
-        return same('latching', riderFront(state.pull));
+        return same('latching', riderFront(pull));
       }
-      return { ...same('steady'), order: [...order, aside], aside: null };
+      // Behind the wheel it latched onto: in front of a rider up the road, else at the back.
+      const seat = order.indexOf(last) + 1;
+      return {
+        ...same('steady', pull),
+        order: [...order.slice(0, seat), aside, ...order.slice(seat)],
+        aside: null,
+      };
     }
     // `no-drop.ts` (#3301) moves the line into and out of these; here they hold.
     case 'waiting':
@@ -720,8 +850,19 @@ export function stepRotation(state: RotationState, view: RotationView): Rotation
           : lineSpeed;
   }
   const following = state.nextWindowAtMs + ROTATION_WINDOW_MS;
+  // #3498: the rider's own recent power, after this window's surge read
+  // compared the reading with the average before it.
+  const watts = readingOf(view);
+  const was = state.riderPowerMeanWatts;
+  const meanWatts =
+    watts === null
+      ? was
+      : was === undefined
+        ? watts
+        : was + (watts - was) * (ROTATION_WINDOW_MS / ROTATION_SURGE_MEAN_MS);
   const next: RotationState = {
     ...state,
+    ...(meanWatts === undefined ? {} : { riderPowerMeanWatts: meanWatts }),
     phase: decided.phase,
     order: decided.order,
     aside: decided.aside,

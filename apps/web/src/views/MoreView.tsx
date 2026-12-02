@@ -21,6 +21,7 @@
 import type { JSX } from 'react';
 
 import type { InstancePort, InstanceState } from '../instance/instance-port';
+import { useOffered } from '../shell/offered';
 import { hrefFor, moreMenuRoutes, type RouteDefinition } from '../shell/routes';
 import { useInstanceState } from './SettingsView';
 
@@ -44,12 +45,14 @@ export function MoreView({
   readonly instance?: InstancePort | undefined;
 }): JSX.Element {
   const state = useInstanceState(instance);
+  // #1780: Camera and Instance are not on the iOS app's menu.
+  const offered = useOffered();
   const summary = (route: RouteDefinition): string =>
     (route.id === 'instance' ? instanceLine(state) : undefined) ?? route.summary;
   return (
     // #2067: a screen of sections, one page to a cell, in rows on a tablet.
     <ul className="oyl-more oyl-sections">
-      {moreMenuRoutes().map((route) => (
+      {moreMenuRoutes(offered).map((route) => (
         <li key={route.id}>
           <a href={hrefFor(route)} aria-describedby={`oyl-more-${route.id}`}>
             {route.navLabel}

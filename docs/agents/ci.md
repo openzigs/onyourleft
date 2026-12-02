@@ -1514,10 +1514,13 @@ one job over every shard":
   `success` fails — `failure`, `cancelled` (a shard past its own stop, or a cancelled run) and
   `skipped` (a shard given an `if:` that was false) — and so does no shard at all. Its suite runs
   in the `checks` shard. No `continue-on-error` anywhere in the file: on a job it reports a failure
-  to `needs` as `success`.
+  to `needs` as `success`. **One exception since [#3615](https://github.com/openzigs/onyourleft/issues/3615)**:
+  `SKIP_ALLOWED` names `ios` when the `changes` job succeeded and said `false`, and then a skipped
+  `ios`, and only that, passes (§"The iOS shard — #1756").
 - **The name.** Exactly one job is named `Repository rules`, and the workflow is.
 - **No other condition can switch a gate off.** The verdict step has no `if:`, `shell:` or
-  `continue-on-error`, the only `if:` lines in `rules.yml` are the two `always()` ones, and
+  `continue-on-error`, the only `if:` lines in `rules.yml` are the aggregating job's `always()` and,
+  since #3615, the `ios` shard's own, and
   `pull_request:` has no path filter; the test fails on each. A superseded pull-request run
   (`cancel-in-progress`) is expected to report `Repository rules` as failure on the old commit
   rather than cancelled, since the job runs `always()`; reasoned, not observed.
@@ -2808,6 +2811,49 @@ a fifth part and job (a script, a job in `needs:`, a column here). Not a longer 
 unsigned for the iOS Simulator and launches it, which only a macOS runner can do. It is a shard like
 the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required check under that name.
 
+- **It runs only on a change that can affect the iOS app**
+  ([#3615](https://github.com/openzigs/onyourleft/issues/3615), the owner's decision of 2026-12-01).
+  On 2026-12-01 the `macos-latest` pool left the job unassigned until GitHub gave up on it, about
+  fifteen minutes after it was queued, on two pushes to `main`, three pull-request runs and merge-queue
+  run [46749846091](https://github.com/openzigs/onyourleft/actions/runs/46749846091), which threw a
+  passing pull request out of the queue. **What cancels it is GitHub's hosted-runner assignment, not
+  a setting here**: the job's annotation reads *"The job was not acquired by Runner of type hosted
+  even after multiple attempts"* beside the notice *"Due to capacity constraints, jobs targeting macOS
+  arm64 runners may experience longer queue times"*; it has no runner name and no step, and it ran
+  from 21:31:43 to 21:46:45. Its `timeout-minutes: 25` counts only once a runner has it, the
+  `concurrency` group never cancels a merge-queue or `main` run, and the merge queue's
+  `check_response_timeout_minutes` is 60. No repository setting moves the fifteen minutes, so the
+  answer is to ask for a macOS runner less often.
+- **The filter is the `changes` job** (`iOS change filter`, `ubuntu-latest`, seconds) and
+  [`scripts/ios-affected.sh`](../../scripts/ios-affected.sh), which `ios` `needs` and runs on only
+  when it wrote exactly `ios=true`. It diffs, with `--no-renames` so that a file moved out of the
+  app counts as the deletion it is, against the test merge's first parent on a pull request (the
+  base it merges into, not its own history), the queue's `base_sha` on a merge group (so an entry
+  ahead of it counts) and `github.event.before` on a push to `main`. **What it cannot read builds**:
+  another event, a base of zeros or none, a base it cannot fetch, a diff that fails.
+- **The rule, and why.** A change can affect the app when it touches `apps/mobile/**` (Markdown
+  included: `built-app` reads `RELEASE.md`'s export-compliance answer); `apps/web/**` but its
+  Markdown, since `cap sync` copies the web build in; `packages/**` but its Markdown, since every
+  workspace package is a dependency of one of the two (the suite derives that from the manifests);
+  `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc` and `.nvmrc`, which decide the
+  install and the Node; `tsconfig.json` and `tsconfig.base.json`, which `apps/web`'s tsconfig
+  extends; `ASSETS.toml`, which the credits page imports raw; `rules.yml`, `ios-release.yml` and the
+  filter itself. Nothing else: `docs/`, `apps/instance/` (`apps/web` imports nothing from it), other
+  workflows, the checkers under `scripts/`, Markdown elsewhere, and the root's lint, format and test
+  configuration. The rule is wide on purpose; a narrower one would be a skip that should have built.
+- **How a skip is reported.** The `iOS simulator build` check shows as skipped; the `changes`
+  job's log and run summary say `iOS simulator build: SKIPPED.` with how many paths changed and why
+  none counted; and `Repository rules` prints `ios: skipped, as allowed`. It passes because the
+  aggregating job sets `SKIP_ALLOWED: ios` only when `changes` **succeeded** and wrote `false`. A
+  failed or cancelled `ios` still fails the check, so does a skipped one on any other answer, and a
+  filter that failed fails it too, being in `needs:`. `check-shard-results.test.sh` and
+  `ios-affected.test.sh` run in `checks`; `nightly-split.test.ts` pins the job's `if:`, its `needs`,
+  the filter's inputs and the one `SKIP_ALLOWED` line.
+- **The app is still built every night.** `nightly.yml`'s `ios` job runs these steps line for line
+  (`nightly-split.test.ts` fails when the two differ) on every scheduled and dispatched run, with no
+  condition, and its `report` job opens the nightly issue when it goes red. `ios-release.yml` builds
+  the app on every run. A break the rule did not foresee is seen the next morning.
+
 - **Runner: exactly `macos-latest`.** It is a standard hosted runner, free on this public
   repository. `macos-latest-large`, `macos-latest-xlarge`, `macos-26-xlarge` and every other `-large`
   or `-xlarge` label are larger runners and are charged (CLAUDE.md §8); `nightly-split.test.ts`
@@ -2824,6 +2870,29 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   Pro's 83.5 pt icon taken out and fails unless `actool` names it, so the step cannot go quietly
   blind. `built-app` reads every icon size and the launch background in each appearance back from
   the built `Assets.car` through `assetutil`.
+- **The Swift packages are cached and their resolution retried**
+  ([#3565](https://github.com/openzigs/onyourleft/issues/3565)). Resolving them downloads
+  `Capacitor.xcframework.zip` and `Cordova.xcframework.zip` from `capacitor-swift-pm`'s GitHub
+  release. On 2026-11-30 that host refused both with HTTP 618 (the status
+  `release-assets.githubusercontent.com` gives when it refuses the signed redirect's token, which
+  lives 300 s) in two merge-queue runs in a row, while another runner fetched them in the same
+  minute and GitHub's status page showed no incident. So `actions/cache` restores
+  `$RUNNER_TEMP/ios-packages`, keyed on `Package.resolved`, CapApp-SPM's `Package.swift` and the
+  selected Xcode, with no `restore-keys`; `ios-ci.mjs resolve` resolves into it, up to three
+  attempts 30 s apart; and the build passes `-disableAutomaticPackageResolution` beside
+  `-onlyUsePackageVersionsFromResolvedFile`, so it fetches nothing itself. A pin that does not exist
+  fails all three attempts. This is the one dependency cache in `rules.yml`, against §"no dependency
+  cache" above, because it is there for a download the job cannot otherwise survive, not for
+  seconds: it is saved only by a job that succeeded, and a pull request's entry is visible to that
+  pull request alone. `ios-ci.test.mjs` fails a build that could fetch, a cache keyed without
+  `Package.resolved` or with a partial key, and three steps that name different directories.
+  **Proved both ways** on [#3573](https://github.com/openzigs/onyourleft/pull/3573)'s first run,
+  [46548281281](https://github.com/openzigs/onyourleft/actions/runs/46548281281), a cache miss:
+  attempt 1 got the same `badResponseStatusCode(618)` for both frameworks, attempt 2 resolved them
+  30 s later, and the job passed. The throwaway [#3574](https://github.com/openzigs/onyourleft/pull/3574)
+  (closed unmerged) pinned `capacitor-swift-pm` to revision `000…0`, and run
+  [46548329654](https://github.com/openzigs/onyourleft/actions/runs/46548329654) failed at
+  `Resolve the Swift packages` after three attempts.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).

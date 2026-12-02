@@ -57,12 +57,21 @@ const at = (file: string): string =>
  */
 const FOOT_TOLERANCE_METRES = 0.005;
 
-/** The pedal a foot is clipped to at a crank angle: the end of `legBones`' shin. Index 0 is `+X`. */
+/**
+ * The pedal a foot is clipped to at a crank angle, on the side of `legBones`'
+ * leg. Index 0 is `+X`. ⚠️ From the crank, since #2849: `legBones`' shin ends at
+ * the stylised foot's ankle, above and behind the pedal, where it ended on the
+ * pedal until then.
+ */
 function pedalAt(angle: number, index: 0 | 1): readonly [number, number, number] {
-  const shin = legBones(angle)[index * 2 + 1];
-  if (shin === undefined) throw new Error('legBones returned no shin');
-  const half = shin.length / 2;
-  return [shin.x, shin.y + half * Math.cos(shin.pitch), shin.z + half * Math.sin(shin.pitch)];
+  const thigh = legBones(angle)[index * 2];
+  if (thigh === undefined) throw new Error('legBones returned no thigh');
+  const pedal = angle + index * Math.PI;
+  return [
+    thigh.x,
+    CRANK_AXIS_Y + CRANK_LENGTH_METRES * Math.cos(pedal),
+    CRANK_AXIS_Z + CRANK_LENGTH_METRES * Math.sin(pedal),
+  ];
 }
 
 interface SkinnedDocument {

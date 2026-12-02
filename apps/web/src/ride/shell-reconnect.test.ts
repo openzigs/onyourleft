@@ -161,9 +161,8 @@ function openApp(
   };
   const controller = createShellRideController(
     {
-      capacitorRecordingServicePlugin: () => service,
-      recordingServiceKeepAlive,
-      recordingServiceNotificationPermission,
+      keepAlive: recordingServiceKeepAlive(service),
+      notificationPermission: recordingServiceNotificationPermission(service),
     },
     {
       transport,

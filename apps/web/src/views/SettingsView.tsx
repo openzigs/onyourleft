@@ -116,6 +116,7 @@ import { StatusMessage } from '../design/StatusMessage';
 import { Stepper } from '../design/Stepper';
 import { CLEARING_STILL_REMOVES, PersistenceNotice } from '../support/PersistenceNotice';
 import type { StorageManagerLike } from '../support/persistent-storage';
+import { useOffered } from '../shell/offered';
 import { hrefFor, routeById } from '../shell/routes';
 import { distanceUnit, formatMass, massIn, massUnit, measurementText } from '../units/format';
 import {
@@ -622,6 +623,11 @@ export function SettingsView({
   instance,
 }: SettingsViewProps): JSX.Element {
   const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
+  // #1780: where an instance is not offered (the iOS app), neither is AI
+  // analysis, which runs only on one (ADR 0046 D-1). The words, goals and
+  // documents cards hold what only the analysis reads, and the Instance line
+  // links to the screen that is hidden, so none of the four is drawn.
+  const offered = useOffered();
 
   async function choose(chosen: UnitSystem): Promise<void> {
     if (port === undefined || chosen === units) {
@@ -899,52 +905,56 @@ export function SettingsView({
         ride was four times as tall as that card. The sections are in the order
         they were, so the tab order and each one's first control are unchanged.
       */}
-      <SettingsCard
-        id="oyl-settings-words"
-        title={SETTINGS_CARD_TITLES.words}
-        picture={
-          <>
-            <Sky sun={false} />
-            <Hills seed={1} />
-          </>
-        }
-      >
-        <MaskedWordsPanel port={maskedWords} />
-      </SettingsCard>
+      {!offered.instance ? null : (
+        <>
+          <SettingsCard
+            id="oyl-settings-words"
+            title={SETTINGS_CARD_TITLES.words}
+            picture={
+              <>
+                <Sky sun={false} />
+                <Hills seed={1} />
+              </>
+            }
+          >
+            <MaskedWordsPanel port={maskedWords} />
+          </SettingsCard>
 
-      <SettingsCard
-        id="oyl-settings-goals"
-        title={SETTINGS_CARD_TITLES.goals}
-        picture={
-          <>
-            <Sky clouds={false} />
-            <Hills seed={3} />
-            <RoadRibbon />
-          </>
-        }
-      >
-        <RiderTextBox
-          port={riderText}
-          kind="goal"
-          textKey={GOALS_KEY}
-          maximum={MAXIMUM_GOALS_CHARACTERS}
-          words={GOALS_WORDS}
-          headingLevel={3}
-        />
-      </SettingsCard>
+          <SettingsCard
+            id="oyl-settings-goals"
+            title={SETTINGS_CARD_TITLES.goals}
+            picture={
+              <>
+                <Sky clouds={false} />
+                <Hills seed={3} />
+                <RoadRibbon />
+              </>
+            }
+          >
+            <RiderTextBox
+              port={riderText}
+              kind="goal"
+              textKey={GOALS_KEY}
+              maximum={MAXIMUM_GOALS_CHARACTERS}
+              words={GOALS_WORDS}
+              headingLevel={3}
+            />
+          </SettingsCard>
 
-      <SettingsCard
-        id="oyl-settings-documents"
-        title={SETTINGS_CARD_TITLES.documents}
-        picture={
-          <>
-            <Sky sun={false} clouds={false} />
-            <Hills seed={4} />
-          </>
-        }
-      >
-        <DocumentsPanel port={riderText} />
-      </SettingsCard>
+          <SettingsCard
+            id="oyl-settings-documents"
+            title={SETTINGS_CARD_TITLES.documents}
+            picture={
+              <>
+                <Sky sun={false} clouds={false} />
+                <Hills seed={4} />
+              </>
+            }
+          >
+            <DocumentsPanel port={riderText} />
+          </SettingsCard>
+        </>
+      )}
 
       {/*
         #1237. The TYPED goals, which bound a heart-rate hold — their own card,
@@ -981,10 +991,12 @@ export function SettingsView({
       >
         {/* #777. A link, not the form: the one screen that sends something to a
           server is its own page, with what it sends above its Connect button. */}
-        <section className="oyl-panel" aria-labelledby="oyl-instance-link-heading">
-          <h3 id="oyl-instance-link-heading">Instance</h3>
-          <InstanceLink port={instance} />
-        </section>
+        {!offered.instance ? null : (
+          <section className="oyl-panel" aria-labelledby="oyl-instance-link-heading">
+            <h3 id="oyl-instance-link-heading">Instance</h3>
+            <InstanceLink port={instance} />
+          </section>
+        )}
 
         <PersistenceNotice {...(storage === undefined ? {} : { storage })} />
       </SettingsCard>

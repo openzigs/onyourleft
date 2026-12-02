@@ -86,10 +86,18 @@ bash scripts/run-concurrently.test.sh
 # otherwise count as a pass — and so does no result at all (SHARD002). It
 # reads the workflow's `toJSON(needs)` from NEEDS. Bash only. Not a check to
 # run before pushing: there is nothing for it to read outside a workflow run.
+# SKIP_ALLOWED (#3615) names the shards whose `skipped` passes: `rules.yml` sets
+# it to `ios` only when the iOS change filter succeeded and said `false`.
 NEEDS='{"checks":{"result":"success","outputs":{}}}' bash scripts/check-shard-results.sh
 
-# Its own suite. 17 cases, most of them a pass it must not give.
+# Its own suite. 29 cases, most of them a pass it must not give.
 bash scripts/check-shard-results.test.sh
+
+# The iOS change filter (#3615, §4c §"The iOS shard"): can this change affect
+# the iOS app? Paths on stdin, `true` or `false` out. In CI it reads the diff
+# itself and writes `ios=` for the `ios` shard's `if:`. Bash and git only.
+git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD | bash scripts/ios-affected.sh --classify
+bash scripts/ios-affected.test.sh
 
 # The same two digests, printed for reading by eye.
 shasum -a 256 LICENSE LICENSES/Apache-2.0.txt
@@ -277,6 +285,8 @@ bash scripts/check-wiring.test.sh
 # app/capacitor.build.gradle -- and pnpm's store path carries the PEER version
 # as well as the package's own, so any Capacitor bump invalidates the first.
 # This regenerates them with `cap update android` and fails if either changes.
+# Since #1757 an iOS leg does the same with `cap update ios` for the one file it
+# writes that is committed, apps/mobile/ios/App/CapApp-SPM/Package.swift (§4k).
 # It runs `pnpm install --frozen-lockfile` itself first and treats a non-zero
 # exit as its own failure, because `cap update` faithfully encodes whatever
 # node_modules holds -- see §4k. Needs an install, so it is NOT part of
@@ -284,10 +294,11 @@ bash scripts/check-wiring.test.sh
 # About half a second.
 pnpm run check:capacitor
 
-# Its own suite. Fixture-driven; 53 assertions over 16 throwaway projects, two
+# Its own suite. Fixture-driven; 91 assertions over 26 throwaway projects, two
 # of them the drift that actually happened -- #276/#277's 8.5.1 path and #298's
-# own artefact, each reproduced from the tree as it was. Needs Node and pnpm, so
-# also not in `check:repo`.
+# own artefact, each reproduced from the tree as it was -- and three iOS drifts
+# read from scripts/check-capacitor-generated.fixtures/ios/ (#1757). Needs Node
+# and pnpm, so also not in `check:repo`.
 bash scripts/check-capacitor-generated.test.sh
 
 # The cost model (#54). Recomputes every figure in docs/cost-model.md from the

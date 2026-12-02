@@ -157,7 +157,7 @@ import {
   type RealisticLoaders,
   type RealisticShape,
 } from './three-renderer';
-import { CRANK_AXIS_Z, RIDER_BICYCLE_PARTS, RIDER_CRANK_PARTS } from './bicycle';
+import { CRANK_AXIS_Z, RIDER_BICYCLE_PARTS, RIDER_CRANK_PARTS, RIDER_PALETTE } from './bicycle';
 import {
   bandV,
   CASSETTE_BAND,
@@ -2251,9 +2251,11 @@ describe('what the realistic world costs the GPU, lever by lever — #619', () =
  * of 12, so 5 332. The frame's sum counts the bicycle as built
  * (`realistic-budget.test.ts`), so the 24 come out of its spare and are held
  * there. Named `…_BEFORE_SURFACES` until PR #2116's third pass, which no
- * longer described it once the hoods were in it.
+ * longer described it once the hoods were in it. #2849: and the seat post the
+ * owner ruled "Yes" to on 2026-11-18 at 24 triangles, a six-sided tube with
+ * both ends, so 5 356, held in the frame's sum the same way.
  */
-const BICYCLE_TRIANGLES_AS_BUILT = 5_308 + 2 * 12;
+const BICYCLE_TRIANGLES_AS_BUILT = 5_308 + 2 * 12 + 24;
 
 describe('the realistic bicycle — #369', () => {
   it('is built from bicycle.ts’s own parts inside its budget', () => {
@@ -2368,10 +2370,19 @@ describe('the realistic bicycle’s surfaces — #624', () => {
     // bicycle's three rubber boxes, 36 vertices each, none of them taped.
     const boxes = RIDER_BICYCLE_PARTS.filter((part) => part.solid.shape === 'box');
     expect(boxes.map((part) => part.name).sort()).toEqual(['bar hood -1', 'bar hood 1', 'saddle']);
+    // #2849: and the seat post, the one dark tube that does not turn with the
+    // bars, untaped: 24 triangles, 72 vertices as merged.
+    const posts = RIDER_BICYCLE_PARTS.filter(
+      (part) =>
+        part.solid.shape === 'tube' &&
+        part.colour === RIDER_PALETTE.tyre &&
+        part.steers === undefined,
+    );
+    expect(posts.map((part) => part.name)).toEqual(['seat post']);
     const onSaddle = rubber.filter(
       (vertex) => close(vertex.u, PLAIN_RUBBER_UV[0]) && close(vertex.v, PLAIN_RUBBER_UV[1]),
     );
-    expect(onSaddle.length).toBe(36 * boxes.length);
+    expect(onSaddle.length).toBe(36 * boxes.length + 3 * 24);
   });
 
   it('puts the chainring’s teeth at its crown and the cassette across the REAR hub only, drive side out', () => {

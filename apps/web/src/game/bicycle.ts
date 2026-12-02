@@ -600,19 +600,49 @@ const HIP_ACROSS = 0.09;
 /**
  * Hip to knee, and knee to ankle, in metres.
  *
- * ⚠️ **Their sum, 0.895 m, is 3 mm SHORT of the furthest the pedal ever gets
- * from the hip (0.898 m), and that is the fit rather than a rounding error.** A
- * bicycle is set up so that the leg is all but straight at the bottom of the
- * stroke, which is what these two numbers and {@link HIP_Y} together say; the
- * consequence is that {@link legBones}'s clamp is a path the model actually
- * takes, over about 24° of every revolution, rather than a guard nothing can
- * reach and no test can prove. @see legBones
+ * ⚠️ **Their sum, 0.895 m, is 3 mm short of the furthest the PEDAL ever gets
+ * from the hip (0.898 m), and until #2849 the leg ended on the pedal**, so
+ * {@link legBones}' clamp was a path the model took over about 24° of every
+ * revolution and the leg was drawn straight at the bottom of the stroke. Since
+ * #2849 the leg ends at the ANKLE, which is above and behind the pedal by the
+ * foot ({@link FOOT_ON_PEDAL}), so the furthest the leg reaches is about
+ * 0.80 m and the knee is bent at the bottom of every stroke, as a rider's is
+ * — the same thing the modeller's pass of 2026-11-18 found on the realistic
+ * rider. The two lengths are unchanged because the pack's bake scales its body
+ * to their sum (`tools/realistic/rider-pack.ts` §`packPose`). @see legBones
  */
 const THIGH_METRES = 0.4475;
 const SHIN_METRES = 0.4475;
 
-/** How thick a leg segment is drawn. @see legBones */
+/** How thick a leg segment is drawn — a foot too (#2849). @see legBones */
 export const LIMB_RADIUS_METRES = 0.055;
+
+/**
+ * How far along a foot, from the heel to the toe, its ball is — the part of
+ * the sole a cyclist's shoe is clipped to its pedal under: **0.7**. The
+ * modeller's pass of 2026-11-18 set it for the realistic rider
+ * (`three-renderer.ts` §`footBall`); since #2849 the stylised foot is put on
+ * its pedal by the same number, which is why it is here.
+ */
+export const FOOT_BALL_SHARE = 0.7;
+
+/**
+ * How far a foot on its pedal is turned toe-down from level: **12°**. A
+ * cyclist's foot is never flat on the pedal — the heel rides a little above
+ * the ball all round the stroke — and ankling ({@link ANKLE_SWING_RADIANS})
+ * swings the realistic rider's either side of this. The stylised foot (#2849)
+ * holds it, as the stylised rider has none of #625's motion.
+ */
+export const FOOT_TOE_DOWN_RADIANS = (12 * Math.PI) / 180;
+
+/** A stylised foot from the heel to the toe — #2849: a road shoe's 26 cm. */
+const FOOT_LENGTH_METRES = 0.26;
+
+/**
+ * Where along a stylised foot, from the heel, the shin meets it — #2849: a
+ * quarter of the way, over the heel, where the ankle is.
+ */
+const ANKLE_SHARE = 0.25;
 
 /** Where the helmet is, and how big. The top of it is the top of the rider. */
 const HELMET_Y = 1.4;
@@ -909,9 +939,14 @@ const SADDLE_Z = -0.28;
  * the saddle and a rear triangle as tall as the rider's hips, which is a
  * frame two sizes too big for its rider. A road frame's top tube is level or
  * falls toward the saddle, and a hand's breadth or more of post shows above
- * it. The seat tube itself still runs on to the saddle, so what is above the
- * cluster reads as the post and the bicycle costs no part and no triangle
- * more.
+ * it.
+ *
+ * ⚠️ **Since #2849 the seat tube stops HERE, and the {@link SEAT_POST} carries
+ * on to the saddle.** That pass ran the seat tube on to the saddle so that
+ * the frame-coloured, frame-thick tube above the cluster read as the post at
+ * no triangle; the owner ruled "Yes" on 2026-11-18 to a thinner, dark post at
+ * 24 triangles more a bicycle, which a tube as thick as the frame's would
+ * hide inside it.
  */
 const SEAT_CLUSTER_Y = 0.8;
 /** The seat cluster, on the seat tube's own line from the bottom bracket to the saddle. */
@@ -921,6 +956,18 @@ const SEAT_CLUSTER = {
     CRANK_AXIS_Z +
     ((SADDLE_Z - CRANK_AXIS_Z) * (SEAT_CLUSTER_Y - CRANK_AXIS_Y)) / (SADDLE_Y - CRANK_AXIS_Y),
 } as const;
+/**
+ * The seat post — #2849: from the seat cluster to the saddle on the seat
+ * tube's own line, **thinner than the frame and dark**, as a road bicycle's
+ * 27.2 mm carbon post is beside its tubes.
+ *
+ * ⚠️ **Six sides in every world, so it is 24 triangles in every world** — the
+ * owner's ruling. A stylised tube is six sides already; `three-renderer.ts`
+ * §`realisticBicycle` turns every other tube from twelve (48 triangles) and
+ * reads `sides` for this one; a stand-in's tubes are open (12). A post 2.7 cm
+ * across is a hexagon nobody can count from the chase camera.
+ */
+const SEAT_POST = { radius: 0.0136, sides: 6 } as const;
 // ⚠️ `HEAD_TUBE_TOP_Y` and `HEAD_TUBE_TOP_Z` are declared **above**, with the
 // bar, because {@link BAR_Y} and {@link BAR_Z} are derived from them and a
 // module-scope `const` cannot be read before its own line.
@@ -968,8 +1015,9 @@ const TORSO_SPAN = spanBetween(HIP_Y, HIP_Z, SHOULDER_Y, SHOULDER_Z);
  * `terrain.ts` makes for the road: the parts carry their colours as vertex
  * data, so a bicycle of four colours is still one material. #240's NFR-2 says
  * draw calls are the budget that matters here, and the rider costs **four** in
- * total — this, {@link RIDER_UPPER_BODY_PARTS}, the cranks, and the four leg
- * segments as one instanced mesh — against the one the sphere cost.
+ * total — this, {@link RIDER_UPPER_BODY_PARTS}, the cranks, and the leg
+ * segments (six since #2849, with the feet) as one instanced mesh — against
+ * the one the sphere cost.
  *
  * ⚠️ **It was three, with the body merged in here, until #546**, and a
  * reviewer who remembers `RIDER_BODY_PARTS` as the bicycle's one mesh is
@@ -1005,7 +1053,18 @@ export const RIDER_BICYCLE_PARTS: readonly RiderPart[] = [
     RIDER_PALETTE.frame,
     0.022,
     { y: CRANK_AXIS_Y, z: CRANK_AXIS_Z },
-    { y: SADDLE_Y, z: SADDLE_Z },
+    { y: SEAT_CLUSTER.y, z: SEAT_CLUSTER.z },
+  ),
+  // #2849: the post, dark, from the cluster to the saddle. @see SEAT_POST
+  tubeBuilt(
+    tube(
+      'seat post',
+      RIDER_PALETTE.tyre,
+      SEAT_POST.radius,
+      { y: SEAT_CLUSTER.y, z: SEAT_CLUSTER.z },
+      { y: SADDLE_Y, z: SADDLE_Z },
+    ),
+    { sides: SEAT_POST.sides },
   ),
   tube(
     'down tube',
@@ -1264,13 +1323,19 @@ export const STAND_IN_PALETTE = {
  * A stand-in's legs, one entry a bone in {@link legBones}' order — #3211: the
  * thigh in the shorts and thicker than the stylised leg, the shin bare and
  * thinner. `girth` multiplies {@link LIMB_RADIUS_METRES}.
+ *
+ * #2849: and each foot, after all four, in a dark shoe — the shorts' colour,
+ * so the stand-in wears no fifth — at the stylised foot's own girth, because
+ * the ball of the foot is on the pedal a stylised foot's radius under its
+ * middle (@see FOOT_ON_PEDAL) and a thinner shoe would float above it.
  */
 export const STAND_IN_LEGS: readonly { readonly colour: number; readonly girth: number }[] = [
-  1, -1,
-].flatMap(() => [
-  { colour: STAND_IN_PALETTE.shorts, girth: 1.25 },
-  { colour: STAND_IN_PALETTE.skin, girth: 0.85 },
-]);
+  ...[1, -1].flatMap(() => [
+    { colour: STAND_IN_PALETTE.shorts, girth: 1.25 },
+    { colour: STAND_IN_PALETTE.skin, girth: 0.85 },
+  ]),
+  ...[1, -1].map(() => ({ colour: STAND_IN_PALETTE.shorts, girth: 1 })),
+];
 
 /** How many flat sides a stand-in's trunk has. @see standInParts */
 const STAND_IN_TRUNK_SIDES = 12;
@@ -1553,7 +1618,7 @@ export interface LimbBone {
   readonly x: number;
   readonly y: number;
   readonly z: number;
-  /** Hip to knee, or knee to ankle. */
+  /** Hip to knee, knee to ankle, or heel to toe. */
   readonly length: number;
   /** Rotation about `+X` that takes a `+Y` tube onto this segment. */
   readonly pitch: number;
@@ -1562,11 +1627,61 @@ export interface LimbBone {
 /**
  * How many segments {@link legBones} returns, for a caller sizing a buffer.
  *
- * Two legs of two bones each. Exported rather than inferred from a call so that
- * the renderer can reserve its instanced mesh before the first frame — the same
- * reason `ScatterBelt` reserves per kind up front.
+ * Two legs of three bones each: a thigh, a shin and, since #2849, a foot.
+ * Exported rather than inferred from a call so that the renderer can reserve
+ * its instanced mesh before the first frame — the same reason `ScatterBelt`
+ * reserves per kind up front.
+ *
+ * ⚠️ **Six since #2849, and a rider costs two instances and 48 triangles
+ * more**: a leg segment is `three-renderer.ts` §`limbGeometry`, six sides and
+ * both ends, 24 triangles. They are instances of the mesh the thighs and shins
+ * already are, so the draw calls are unchanged.
  */
-export const LEG_BONE_COUNT = 4;
+export const LEG_BONE_COUNT = 6;
+
+/**
+ * A foot whose ball is on its pedal — #2849, the rule the modeller's pass of
+ * 2026-11-18 gave the realistic rider (`three-renderer.ts`
+ * §`RealisticRiderBelt.#pose`): the BALL of the foot, on its sole,
+ * {@link FOOT_BALL_SHARE} of the way from the heel, is on the pedal, and the
+ * foot lies {@link FOOT_TOE_DOWN_RADIANS} toe-down in the bicycle's frame
+ * whatever the shin above it is doing.
+ *
+ * The foot is a {@link LIMB_RADIUS_METRES} tube from the heel to the toe, so
+ * its sole is a radius under its middle; the ankle, where the shin ends, is
+ * on that middle {@link ANKLE_SHARE} of the way from the heel. So the ankle
+ * is about 8 cm above the pedal and 10 cm behind it, and the leg is solved
+ * from the hip to the ankle, never to the pedal.
+ *
+ * ⚠️ **Measured from the pedal, once.** The stylised foot does not ankle, so
+ * where its ankle and its middle are FROM the pedal is the same at every crank
+ * angle, and {@link legBones} and {@link riderJoints} add these to the pedal
+ * rather than solving a foot a frame — which keeps {@link riderJoints}' one
+ * allocation a call the knee's.
+ */
+const FOOT_ON_PEDAL = ((): {
+  readonly ankle: { readonly y: number; readonly z: number };
+  readonly foot: ReturnType<typeof spanBetween>;
+} => {
+  // Heel to toe, toe-down: `+Z` turned toward `−Y`. Its `up` is the
+  // perpendicular above it, toward which the middle of the foot is from its sole.
+  const alongY = -Math.sin(FOOT_TOE_DOWN_RADIANS);
+  const alongZ = Math.cos(FOOT_TOE_DOWN_RADIANS);
+  const heelY = LIMB_RADIUS_METRES * alongZ - FOOT_BALL_SHARE * FOOT_LENGTH_METRES * alongY;
+  const heelZ = -LIMB_RADIUS_METRES * alongY - FOOT_BALL_SHARE * FOOT_LENGTH_METRES * alongZ;
+  return {
+    ankle: {
+      y: heelY + ANKLE_SHARE * FOOT_LENGTH_METRES * alongY,
+      z: heelZ + ANKLE_SHARE * FOOT_LENGTH_METRES * alongZ,
+    },
+    foot: spanBetween(
+      heelY,
+      heelZ,
+      heelY + FOOT_LENGTH_METRES * alongY,
+      heelZ + FOOT_LENGTH_METRES * alongZ,
+    ),
+  };
+})();
 
 /**
  * Where the legs are, for a given crank angle.
@@ -1574,64 +1689,69 @@ export const LEG_BONE_COUNT = 4;
  * ## The whole of the animation, and it is arithmetic
  *
  * The foot is on the pedal; the pedal is on the crank; the crank angle comes
- * from the cadence. So the **only** unknown is the knee, and a knee is the
- * classic two-bone planar problem: two segments of known length between a fixed
- * hip and a known foot, solved by the law of cosines and resolved forwards.
+ * from the cadence. Since #2849 the foot is drawn, its ball on the pedal and
+ * its toe 12° down ({@link FOOT_ON_PEDAL}), so where the ankle is follows from
+ * the pedal too. The **only** unknown is the knee, and a knee is the classic
+ * two-bone planar problem: two segments of known length between a fixed hip
+ * and a known ankle, solved by the law of cosines and resolved forwards.
  *
  * ⚠️ **Resolved forwards, deliberately.** The cosine rule gives the angle and
- * not the side, so both a knee ahead of the hip–foot line and one behind it
+ * not the side, so both a knee ahead of the hip–ankle line and one behind it
  * satisfy it — and the second is a leg bending backwards, which is the single
  * most obviously wrong thing this function could draw. The perpendicular is
  * therefore taken as `(uz, −uy)`, which is the `+Z` side of a line running down
  * and forward from the hip, and `bicycle.test.ts` asserts the knee is ahead of
  * that line at every angle of the stroke rather than at one.
  *
- * ⚠️ **The reach is clamped, and the clamp is reached.** `THIGH + SHIN` is
- * 0.895 m against a maximum hip-to-pedal distance of 0.898 m, so for about 24°
- * either side of the furthest point of the stroke the leg is drawn straight and
- * the shin is asked to span 3 mm more than it is — which is how a bicycle is
- * fitted, and is why the geometry above is written as joints.
- *
- * Without the clamp the cosine rule returns a value outside `[-1, 1]` there,
- * `Math.acos` returns `NaN`, and a `NaN` in an instance matrix takes the
- * **whole mesh** off the screen rather than one leg. `bicycle.test.ts` sweeps
- * the revolution finely enough to land inside that arc for exactly this
- * reason: a guard nothing can reach is a guard no test can prove.
+ * ⚠️ **The reach is clamped, and since #2849 nothing drawn reaches the
+ * clamp.** Until then the leg ended on the pedal, 3 mm further at the bottom
+ * of the stroke than the leg is long, and the clamp drew it straight over
+ * about 24° of every revolution. The ankle is now about 10 cm nearer the hip
+ * than the pedal there, so the furthest reach is about 0.80 m of the 0.895 m
+ * leg, and `bicycle.test.ts` §"bends the knee at the bottom of every stroke"
+ * holds that for every stance. The clamp stays because without it a reach past
+ * the leg — a saddle raised, a stance moved — makes the cosine rule return a
+ * value outside `[-1, 1]`, `Math.acos` a `NaN`, and a `NaN` in an instance
+ * matrix takes the **whole mesh** off the screen rather than one leg. No test
+ * reaches it now, which is said here rather than left to be found.
  *
  * Both legs come from one solve, at `angle` and at `angle + π`, because a
  * crankset is one rigid body.
+ *
+ * ⚠️ **The order is both thighs and shins, then both feet** —
+ * `[thigh 1, shin 1, thigh −1, shin −1, foot 1, foot −1]`. The feet were
+ * appended by #2849 rather than put in each leg, so every reader that took a
+ * leg's thigh at `index * 2` and its shin at `index * 2 + 1` reads the same
+ * bone it did (`STAND_IN_LEGS`, the renderer's tests, `rider-pack.test.ts`).
  */
 export function legBones(crankAngle: number): readonly LimbBone[] {
-  return [1, -1].flatMap((side) => {
+  const legs = [1, -1].map((side) => {
     // `side` is both which side of the bicycle the leg is on and which crank arm
     // it is clipped to, and those are the same choice: the arm at `+x` is the
     // one pointing at `+y` at angle zero.
     const pedalAngle = side === 1 ? crankAngle : crankAngle + Math.PI;
-    const footY = CRANK_AXIS_Y + CRANK_LENGTH_METRES * Math.cos(pedalAngle);
-    const footZ = CRANK_AXIS_Z + CRANK_LENGTH_METRES * Math.sin(pedalAngle);
-    const knee = kneeBetween(HIP_Y, HIP_Z, footY, footZ);
-    const thigh = spanBetween(HIP_Y, HIP_Z, knee.y, knee.z);
-    const shin = spanBetween(knee.y, knee.z, footY, footZ);
+    const pedalY = CRANK_AXIS_Y + CRANK_LENGTH_METRES * Math.cos(pedalAngle);
+    const pedalZ = CRANK_AXIS_Z + CRANK_LENGTH_METRES * Math.sin(pedalAngle);
+    const ankleY = pedalY + FOOT_ON_PEDAL.ankle.y;
+    const ankleZ = pedalZ + FOOT_ON_PEDAL.ankle.z;
+    const knee = kneeBetween(HIP_Y, HIP_Z, ankleY, ankleZ);
+    const { foot } = FOOT_ON_PEDAL;
     const across = side * HIP_ACROSS;
-    return [
-      {
-        name: `thigh ${side}`,
-        x: across,
-        y: thigh.y,
-        z: thigh.z,
-        length: thigh.length,
-        pitch: thigh.pitch,
-      },
-      {
-        name: `shin ${side}`,
-        x: across,
-        y: shin.y,
-        z: shin.z,
-        length: shin.length,
-        pitch: shin.pitch,
-      },
-    ];
+    const bone = (name: string, span: ReturnType<typeof spanBetween>): LimbBone => ({
+      name: `${name} ${side}`,
+      x: across,
+      y: span.y,
+      z: span.z,
+      length: span.length,
+      pitch: span.pitch,
+    });
+    return {
+      thigh: bone('thigh', spanBetween(HIP_Y, HIP_Z, knee.y, knee.z)),
+      shin: bone('shin', spanBetween(knee.y, knee.z, ankleY, ankleZ)),
+      foot: bone('foot', { ...foot, y: pedalY + foot.y, z: pedalZ + foot.z }),
+    };
   });
+  return [...legs.flatMap(({ thigh, shin }) => [thigh, shin]), ...legs.map(({ foot }) => foot)];
 }
 
 /** A point in the bicycle's own frame. @see RiderJoints */
@@ -1665,6 +1785,17 @@ export interface RiderJoints {
   readonly hips: JointPoint;
   readonly shoulders: JointPoint;
   readonly knee: readonly [JointPoint, JointPoint];
+  /**
+   * Where the stylised leg's shin ends — #2849: above and behind the pedal by
+   * the stylised foot ({@link FOOT_ON_PEDAL}). The knee is solved to it.
+   */
+  readonly ankle: readonly [JointPoint, JointPoint];
+  /**
+   * The PEDAL, which the ball of each foot is on. ⚠️ Not the ankle: the
+   * realistic body measures its own foot and solves its own leg to the ankle
+   * that puts the ball here (`three-renderer.ts` §`RealisticRiderBelt.#pose`),
+   * and the pack's bake reads it the same way (`rider-pack.ts`).
+   */
   readonly foot: readonly [JointPoint, JointPoint];
   readonly grip: readonly [JointPoint, JointPoint];
 }
@@ -1676,6 +1807,7 @@ export function emptyRiderJoints(): RiderJoints {
     hips: point(),
     shoulders: point(),
     knee: [point(), point()],
+    ankle: [point(), point()],
     foot: [point(), point()],
     grip: [point(), point()],
   };
@@ -1716,8 +1848,13 @@ export function riderJoints(
     const pedalAngle = side === 1 ? crankAngle : crankAngle + Math.PI;
     const footY = CRANK_AXIS_Y + CRANK_LENGTH_METRES * Math.cos(pedalAngle);
     const footZ = CRANK_AXIS_Z + CRANK_LENGTH_METRES * Math.sin(pedalAngle);
-    const knee = kneeBetween(hipY, hipZ, footY, footZ);
+    // #2849: the knee is solved to the ankle, which the foot puts above and
+    // behind the pedal, as `legBones` solves it.
+    const ankleY = footY + FOOT_ON_PEDAL.ankle.y;
+    const ankleZ = footZ + FOOT_ON_PEDAL.ankle.z;
+    const knee = kneeBetween(hipY, hipZ, ankleY, ankleZ);
     set(into.foot[index], side * HIP_ACROSS, footY, footZ);
+    set(into.ankle[index], side * HIP_ACROSS, ankleY, ankleZ);
     set(into.knee[index], side * HIP_ACROSS, knee.y, knee.z);
     set(into.grip[index], side * stance.gripX, stance.gripY, stance.gripZ);
   }
