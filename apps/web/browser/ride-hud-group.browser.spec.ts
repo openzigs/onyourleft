@@ -254,11 +254,36 @@ test('#3495 a group ride with nothing chosen keeps the full arrangement as it wa
 /**
  * #3614, the owner's ruling of 2026-12-01: the group's plan is made in a
  * worker, the chooser says so while it is, and nothing on the page waits for
- * it but *Ride*. The harness's first route is 40 km of hills
- * (`ride-harness.tsx` §`route`), where one solve is over a second on a desk:
- * were it run on the page's thread, the page could not be read or typed into
- * while the line below says a plan is being made, and no case here could see
- * that line at all.
+ * it but *Ride*.
+ *
+ * ## Why these cases ask for a 4 km route, and hold the worker's answer
+ *
+ * A plan costs what its route is long (`plan-solve.ts`): for the harness's
+ * 40 km of hills one solve is about two seconds of one core on a desk. These
+ * cases first waited for that solve, with nothing held, and on the merge
+ * queue's runner, where three browsers drawing on the CPU share two cores, it
+ * had not landed after fifteen seconds (run 46886737605: two cases red, the
+ * rest at 12–17 s). So nothing here waits on how fast a solve is, either way:
+ *
+ * - **the route is short** (`ride-harness.tsx` §`?plan=short`, the first 4 km
+ *   of the same road), so the real worker's real solve is a tenth of that
+ *   everywhere, and each case prints how long it took where it ran;
+ * - **the answer is held** ({@link holdGroupPlans}) between the worker and the
+ *   page until the case has read the screen, so the plan is in the making for
+ *   exactly as long as the case needs: the words come (they wait half a
+ *   second, the owner's ruling), they are measured, and then the answer is let
+ *   through ({@link landGroupPlans}) and the line must empty. ⚠️ It was a race
+ *   before: a new speed was typed every tenth of a second to keep a solve
+ *   under way, and the screen was read inside the last one.
+ *
+ * What is held is the reply alone. The worker is the built one, made by the
+ * page's own `new Worker(…)` from the page's own URL, it is posted the page's
+ * own request and it solves it; were it not to answer, there would be nothing
+ * to let through and the line would never empty.
+ *
+ * ⚠️ So the length of a solve on a long route is NOT measured here, and no
+ * case here says a long route's plan is quick. `plan-solve.test.ts` holds what
+ * a 48 km route asks of the speed model.
  *
  * ⚠️ No time is asserted. The longest task the page's own thread ran from the
  * press to the plan landing (the browser's own `longtask` entries, which are
@@ -269,37 +294,73 @@ test('#3495 a group ride with nothing chosen keeps the full arrangement as it wa
  */
 const PLANNING_TEXT = 'Planning the group’s ride…';
 
-/**
- * Hold the plan in the making until the chooser says so, and leave a solve
- * just begun — #3614. The words wait half a second (the owner's ruling), and
- * one solve of the harness's route may be done in little more than that, so a
- * case that pressed the switch and looked for the words would be racing the
- * solve. A new speed is typed every tenth of a second instead: each one
- * supersedes the solve under way, so the plan stays in the making for as long
- * as this goes on, and the words come. The last speed typed is a new one, so
- * the caller has a whole solve to read the screen in.
- */
-async function untilPlanningIsSaid(page: Page): Promise<void> {
-  const planning = page.locator('#oyl-game-group-planning');
-  const speed = page.getByLabel(/^Group average speed/);
-  for (let kmh = 20; kmh < 60; kmh += 1) {
-    await speed.fill(String(kmh));
-    const said = await planning
-      .filter({ hasText: PLANNING_TEXT })
-      .waitFor({ timeout: 100 })
-      .then(
-        () => true,
-        () => false,
-      );
-    if (said) {
-      await speed.fill(String(kmh + 1));
-      return;
-    }
-  }
-  throw new Error('forty speeds were typed and the chooser never said a plan was being made');
+/** The chooser, not ridden, with the 4 km route first — `ride-harness.tsx` §`?plan=short`. */
+const CHOOSER_SHORT_PLAN = '?picker=chooser&plan=short';
+
+/** What {@link holdGroupPlans} leaves on the page. */
+interface HeldGroupPlans {
+  /** Let every answer through, the ones held and the ones to come. */
+  oylLandGroupPlans: () => void;
+  /** From the last plan worker being made to its answer arriving, or `undefined` before one has. */
+  oylGroupPlanSolveMs: number | undefined;
 }
 
-test('#3614 the group plan on a 40 km route is made in a worker: the chooser says so, keeps answering, and Ride waits for it', async ({
+/**
+ * Hold every answer the group plan's worker gives until {@link landGroupPlans}
+ * — #3614. Called **before** the page is opened. `Worker` is the page's own,
+ * with one thing added for the worker named `oyl-group-plan`
+ * (`plan-solve.ts` §`realGroupPlanWorker`): the handler the page sets as
+ * `onmessage` is called when this case lets the answer through and not when
+ * it arrives. Every other worker, and everything else about this one, is
+ * untouched.
+ */
+async function holdGroupPlans(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const kept = window as unknown as HeldGroupPlans;
+    const held: (() => void)[] = [];
+    let holding = true;
+    kept.oylGroupPlanSolveMs = undefined;
+    kept.oylLandGroupPlans = () => {
+      holding = false;
+      for (const land of held.splice(0)) land();
+    };
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (options?.name !== 'oyl-group-plan') return;
+        const made = performance.now();
+        let handler: ((event: MessageEvent) => void) | null = null;
+        Object.defineProperty(this, 'onmessage', {
+          get: () => handler,
+          set: (next: ((event: MessageEvent) => void) | null) => {
+            handler = next;
+          },
+        });
+        this.addEventListener('message', (event) => {
+          kept.oylGroupPlanSolveMs = performance.now() - made;
+          const land = (): void => handler?.(event);
+          if (holding) held.push(land);
+          else land();
+        });
+      }
+    };
+  });
+}
+
+/** Let the plan's answers through — @see holdGroupPlans. Answers how long the last solve took, for the log. */
+async function landGroupPlans(page: Page): Promise<string> {
+  const took = await page.evaluate(() => {
+    const kept = window as unknown as HeldGroupPlans;
+    kept.oylLandGroupPlans();
+    return kept.oylGroupPlanSolveMs;
+  });
+  return took === undefined
+    ? 'the solve had not answered when it was let through'
+    : `the worker answered ${took.toFixed(0)} ms after it was made`;
+}
+
+test('#3614 the group plan is made in a worker: the chooser says so, keeps answering, and Ride waits for it', async ({
   page,
 }) => {
   const workers: string[] = [];
@@ -308,7 +369,8 @@ test('#3614 the group plan on a 40 km route is made in a worker: the chooser say
   page.on('pageerror', (error) => problems.push(error.message));
   const viewport = TABLET_VIEWPORTS.find((each) => each.width === 1280 && each.height === 800);
   if (viewport === undefined) throw new Error('no 1280×800 viewport');
-  await openRide(page, viewport, '?picker=chooser');
+  await holdGroupPlans(page);
+  await openRide(page, viewport, CHOOSER_SHORT_PLAN);
   const planning = page.locator('#oyl-game-group-planning');
   const ride = page.getByRole('button', { name: /^Ride / });
   // From the press on: what the page did while it loaded is not this case's.
@@ -327,7 +389,7 @@ test('#3614 the group plan on a 40 km route is made in a worker: the chooser say
   await page.getByRole('switch', { name: 'Ride with a group' }).click();
   await expect(ride).toHaveAttribute('aria-busy', 'true');
   await expect(ride).toHaveAttribute('aria-disabled', 'true');
-  await untilPlanningIsSaid(page);
+  // The answer is held, so the plan is in the making and the words come.
   await expect(planning).toHaveText(PLANNING_TEXT);
 
   // The controls answer while the plan is being made, and a new speed supersedes the old solve.
@@ -340,6 +402,7 @@ test('#3614 the group plan on a 40 km route is made in a worker: the chooser say
   await expect(planning).toHaveText(PLANNING_TEXT);
 
   // The plan lands: the line empties, and Ride is itself again.
+  const solve = await landGroupPlans(page);
   await expect(planning).toHaveText('');
   await expect(ride).not.toHaveAttribute('aria-busy', 'true');
   await expect(ride).not.toHaveAttribute('aria-disabled', 'true');
@@ -351,15 +414,15 @@ test('#3614 the group plan on a 40 km route is made in a worker: the chooser say
   );
   const read = longest === 0 ? 'none over 50 ms' : `${longest.toFixed(0)} ms`;
   test.info().annotations.push({ type: 'longest task while the plan was made', description: read });
-  console.log(`#3614: longest task on the page while the plan was made: ${read}`);
+  console.log(`#3614: longest task on the page while the plan was made: ${read}; ${solve}`);
 });
 
 /**
  * #3614 THE LINE BESIDE RIDE — the owner's rulings of 2026-12-01 on PR #3624:
  * *Planning the group's ride…* is said next to *Ride*, not in the group's
  * setup. Measured on the chooser at a phone both ways up and the owner's
- * tablet, at the default text size and at twice it, while the plan for the
- * harness's 40 km route is in the making:
+ * tablet, at the default text size and at twice it, while the plan is in the
+ * making (its answer held, {@link holdGroupPlans}):
  *
  * - **beside *Ride***: the next thing after *Ride*'s own box, and under it by
  *   no more than a line of its own;
@@ -378,9 +441,9 @@ test('#3614 the group plan on a 40 km route is made in a worker: the chooser say
  * so the words, *Ride* and the spacing, which is the part of a reader's larger
  * text this layout answers to. It is not a browser's zoom, and media queries
  * do not move with it. ⚠️ The half-second wait is not timed here
- * (`group-ride-planning.test.tsx` does that on a clock of its own);
- * {@link untilPlanningIsSaid} keeps the plan in the making until the words
- * show, and they stand for a whole solve while they are measured.
+ * (`group-ride-planning.test.tsx` does that on a clock of its own): the plan
+ * is in the making until this case lets its answer through, so the words stand
+ * for as long as they are being measured.
  */
 const PLANNING_LINE_VIEWPORTS: readonly Viewport[] = [
   { name: 'a phone upright — 390×844', width: 390, height: 844, unstagedFails: false },
@@ -398,7 +461,8 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
     test(`#3614 the line beside Ride is under it, inside the screen, and moves nothing — ${scale === 1 ? 'default' : 'twice the'} text — ${viewport.name}`, async ({
       page,
     }) => {
-      await openRide(page, viewport, '?picker=chooser');
+      await holdGroupPlans(page);
+      await openRide(page, viewport, CHOOSER_SHORT_PLAN);
       if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
       const planning = page.locator('#oyl-game-group-planning');
       const read = () =>
@@ -437,16 +501,17 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
       expect(before.lineBottom - before.lineTop).toBe(0);
 
       await page.getByRole('switch', { name: 'Ride with a group' }).click();
-      // A solve just begun, so the words stand while they are measured.
-      await untilPlanningIsSaid(page);
+      // The answer is held, so the words come and stand while they are measured.
+      await expect(planning).toHaveText(PLANNING_TEXT);
       const said = await read();
       expect(said.text).toBe(PLANNING_TEXT);
 
+      const solve = await landGroupPlans(page);
       await expect(planning).toHaveText('');
       const landed = await read();
       const lines = Math.round((said.lineBottom - said.lineTop) / said.oneLine);
       console.log(
-        `#3614 ${scale === 1 ? 'default' : 'twice'} ${viewport.name}: Ride ${said.rideTop.toFixed(1)}–${said.rideBottom.toFixed(1)} px, the line ${said.lineTop.toFixed(1)}–${said.lineBottom.toFixed(1)} px (${String(lines)} line(s)), x ${said.lineLeft.toFixed(1)}–${said.lineRight.toFixed(1)} of ${String(viewport.width)}; the heading moved ${(said.headingTop - landed.headingTop).toFixed(1)} px with the words; the page is ${String(before.pageWidth)} px wide before the switch and ${String(said.pageWidth)} with the words`,
+        `#3614 ${scale === 1 ? 'default' : 'twice'} ${viewport.name}: Ride ${said.rideTop.toFixed(1)}–${said.rideBottom.toFixed(1)} px, the line ${said.lineTop.toFixed(1)}–${said.lineBottom.toFixed(1)} px (${String(lines)} line(s)), x ${said.lineLeft.toFixed(1)}–${said.lineRight.toFixed(1)} of ${String(viewport.width)}; the heading moved ${(said.headingTop - landed.headingTop).toFixed(1)} px with the words; the page is ${String(before.pageWidth)} px wide before the switch and ${String(said.pageWidth)} with the words; ${solve}`,
       );
 
       // Beside Ride: next after it, and under it by no more than a line.
