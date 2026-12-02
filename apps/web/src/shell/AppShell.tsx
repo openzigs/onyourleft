@@ -122,6 +122,7 @@ import {
   groupDestination,
   hrefFor,
   LEVEL_GAME_SUMMARY,
+  MORE_ROUTE,
   moderationSectionFromQuery,
   NAV_GROUPS,
   navGroupOf,
@@ -136,6 +137,13 @@ import type { MenuSounds } from './menu-sounds';
 import type { OtherPlayer } from './other-player';
 import { OtherPlayerControls } from './OtherPlayerControls';
 import { useAndroidBack } from './android-back';
+import {
+  NOT_ON_IOS_YET_TEXT,
+  OfferedContext,
+  offeredOn,
+  routeOffered,
+  type Offered,
+} from './offered';
 import type { ShellKind } from '../support/capacitor';
 import { rideBack, RideBackContext } from './ride-back';
 import { rideLeave, RideLeaveContext } from './ride-leave';
@@ -1029,7 +1037,72 @@ function viewFor(
   }
 }
 
-export function AppShell(props: AppShellProps): JSX.Element {
+/** Each hidden feature's ports, by the feature they belong to. */
+const FEATURE_PORTS: Readonly<Record<keyof Offered, readonly (keyof AppShellProps)[]>> = {
+  sideCamera: [
+    'camera',
+    'sideCameraLink',
+    'sidePairing',
+    'sideSnapshots',
+    'rideSnapshots',
+    'sidePictures',
+  ],
+  instance: [
+    'instance',
+    'statements',
+    'blocks',
+    'moderation',
+    'operate',
+    'sync',
+    'hostedSettings',
+    'instanceAnalysis',
+    'boards',
+    'room',
+    'roomId',
+    'madeTheRoom',
+    'rooms',
+    'tactics',
+    'sidePictures',
+  ],
+};
+
+/**
+ * The shell's props with every port of a feature this platform does not offer
+ * dropped — #1780, `offered.ts`. Dropped HERE, before any view or effect sees
+ * them, so a hidden feature has nothing to start, draw or send with: each view
+ * handed `undefined` renders the state it renders on a platform with no such
+ * port, and the views that would still point at the feature read `useOffered`.
+ */
+export function withoutUnoffered(props: AppShellProps, offered: Offered): AppShellProps {
+  const hidden = (Object.keys(FEATURE_PORTS) as (keyof Offered)[]).filter(
+    (feature) => !offered[feature],
+  );
+  if (hidden.length === 0) return props;
+  const shown: Partial<Record<keyof AppShellProps, unknown>> = { ...props };
+  for (const feature of hidden) {
+    for (const port of FEATURE_PORTS[feature]) delete shown[port];
+  }
+  return shown as AppShellProps;
+}
+
+/**
+ * A hidden feature's route, opened directly — #1780. Nothing in the app links
+ * to it on a platform that hides it, so only an address reaches it; the line
+ * under the title says it is not here yet, and this is the way back to the
+ * menu it would have been on.
+ */
+function NotOfferedView(): JSX.Element {
+  return (
+    <p>
+      <a href={hrefFor(MORE_ROUTE)}>Go to {MORE_ROUTE.title}</a>
+    </p>
+  );
+}
+
+export function AppShell(shellProps: AppShellProps): JSX.Element {
+  // #1780: what this platform offers, and the props with the rest dropped.
+  const offered = offeredOn(shellProps.shellKind);
+  const props = withoutUnoffered(shellProps, offered);
   // #423, and described at length below. Declared before the router because
   // #945 asks it, per navigation, whether the navigation may animate.
   const [immersive, setImmersive] = useState(false);
@@ -1048,7 +1121,11 @@ export function AppShell(props: AppShellProps): JSX.Element {
     props.routeUpdates,
     rideLeaves,
   );
-  const route = match.route;
+  // #1780: a hidden feature's route keeps its title and says it is not here yet.
+  const offeredHere = routeOffered(match.route.id, offered);
+  const route: RouteDefinition = offeredHere
+    ? match.route
+    : { ...match.route, summary: NOT_ON_IOS_YET_TEXT, help: undefined, notes: undefined };
   // ⚠️ Seeded from the prop and then owned here. See `AppShellProps.units`.
   const [units, setUnits] = useState<UnitSystem>(props.units ?? DEFAULT_UNIT_SYSTEM);
   // ⚠️ Seeded from the prop and then owned here, like `units` — and **not**
@@ -1220,32 +1297,39 @@ export function AppShell(props: AppShellProps): JSX.Element {
   const view = (
     // #1072's review (N5): a view deciding about motion of its own reads
     // whether a ride has the screen here (`route-motion.ts` §`mayCarryOn`).
-    <RideHasTheScreen value={immersive}>
-      <RideBackContext value={rideBackPresses}>
-        <RideLeaveContext value={rideLeaves}>
-          <ViewBoundary key={route.id}>
-            <Suspense fallback={<ViewLoading />}>
-              {viewFor(
-                match,
-                props,
-                units,
-                setUnits,
-                riderMass,
-                setRiderMass,
-                setImmersive,
-                {
-                  colour: kitColour,
-                  onChange: setKitColour,
-                  body: riderBody,
-                  onBodyChange: setRiderBody,
-                },
-                setLevelChosen,
-              )}
-            </Suspense>
-          </ViewBoundary>
-        </RideLeaveContext>
-      </RideBackContext>
-    </RideHasTheScreen>
+    // #1780: what this platform offers, for a view that would point at a hidden feature.
+    <OfferedContext value={offered}>
+      <RideHasTheScreen value={immersive}>
+        <RideBackContext value={rideBackPresses}>
+          <RideLeaveContext value={rideLeaves}>
+            <ViewBoundary key={route.id}>
+              <Suspense fallback={<ViewLoading />}>
+                {!offeredHere ? (
+                  <NotOfferedView />
+                ) : (
+                  viewFor(
+                    match,
+                    props,
+                    units,
+                    setUnits,
+                    riderMass,
+                    setRiderMass,
+                    setImmersive,
+                    {
+                      colour: kitColour,
+                      onChange: setKitColour,
+                      body: riderBody,
+                      onBodyChange: setRiderBody,
+                    },
+                    setLevelChosen,
+                  )
+                )}
+              </Suspense>
+            </ViewBoundary>
+          </RideLeaveContext>
+        </RideBackContext>
+      </RideHasTheScreen>
+    </OfferedContext>
   );
 
   return (
@@ -1336,9 +1420,13 @@ export function AppShell(props: AppShellProps): JSX.Element {
           </header>
         )}
 
-        {immersive ? null : <PrimaryNav route={route} group={navGroupOf(match)} />}
+        {immersive ? null : (
+          <PrimaryNav route={route} group={navGroupOf(match)} offered={offered} />
+        )}
 
-        {immersive ? null : <SectionNav route={route} group={navGroupOf(match)} />}
+        {immersive ? null : (
+          <SectionNav route={route} group={navGroupOf(match)} offered={offered} />
+        )}
 
         <main
           id={MAIN_ID}
@@ -1474,10 +1562,13 @@ export function AppShell(props: AppShellProps): JSX.Element {
 function PrimaryNav({
   route,
   group: under,
+  offered,
 }: {
   readonly route: RouteDefinition;
   /** The group the rider is under: {@link navGroupOf}, not always the route's own. */
   readonly group: NavGroupId | undefined;
+  /** #1780: what this platform offers; a hidden feature's page is in no group. */
+  readonly offered: Offered;
 }): JSX.Element {
   return (
     <nav aria-label="Primary" className="oyl-nav">
@@ -1493,7 +1584,7 @@ function PrimaryNav({
       <ul className="oyl-nav-list">
         {NAV_GROUPS.map((group) => {
           const destination = groupDestination(group.id);
-          const pages = routesInGroup(group.id);
+          const pages = routesInGroup(group.id, offered);
           const here = under === group.id;
           // `page` where no section row will say which page this is: a group
           // of one, or the group's own menu page (#1429), which has none.
@@ -1528,6 +1619,7 @@ function PrimaryNav({
 function SectionNav({
   route,
   group: under,
+  offered,
 }: {
   readonly route: RouteDefinition;
   /**
@@ -1535,12 +1627,14 @@ function SectionNav({
    * from Games is under Games, a group of one page, so it has no Ride row.
    */
   readonly group: NavGroupId | undefined;
+  /** #1780: as {@link PrimaryNav}'s. */
+  readonly offered: Offered;
 }): JSX.Element | null {
   if (under === undefined) {
     return null;
   }
   const group = NAV_GROUPS.find((each) => each.id === under);
-  const pages = routesInGroup(under);
+  const pages = routesInGroup(under, offered);
   // #1429: the group's menu page lists the same pages itself, with a line
   // each, so a row of them above it would be the list twice.
   const menu = route.id === groupDestination(under).id && !pages.includes(route);

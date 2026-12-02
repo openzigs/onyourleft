@@ -33,6 +33,8 @@
 
 import { TURN_LIMITS_HELP } from '../game/open-world/turn-limits';
 
+import { EVERYTHING_OFFERED, routeOffered, type Offered } from './offered';
+
 /** The identity of a view. Stable; the path is not. */
 export type RouteId =
   | 'home'
@@ -1203,8 +1205,12 @@ export function hrefForSegment(id: string): string {
 }
 
 /** The navigable routes of one group, in {@link ROUTES} order. */
-export function routesInGroup(group: NavGroupId): readonly RouteDefinition[] {
-  return ROUTES.filter((route) => route.group === group);
+export function routesInGroup(
+  group: NavGroupId,
+  offered: Offered = EVERYTHING_OFFERED,
+): readonly RouteDefinition[] {
+  // #1780: a feature this platform does not offer has no page in the group.
+  return ROUTES.filter((route) => route.group === group && routeOffered(route.id, offered));
 }
 
 /**
@@ -1224,8 +1230,10 @@ export function groupDestination(group: NavGroupId): RouteDefinition {
  * What the More menu lists — #1429: every page in the group's section row,
  * with Instance after Settings, where it is otherwise reached from.
  */
-export function moreMenuRoutes(): readonly RouteDefinition[] {
-  const pages = routesInGroup('more');
+export function moreMenuRoutes(offered: Offered = EVERYTHING_OFFERED): readonly RouteDefinition[] {
+  const pages = routesInGroup('more', offered);
   const settings = pages.findIndex((route) => route.id === 'settings');
-  return [...pages.slice(0, settings + 1), INSTANCE_ROUTE, ...pages.slice(settings + 1)];
+  // #1780: and no Instance where an instance is not offered.
+  const instance = routeOffered(INSTANCE_ROUTE.id, offered) ? [INSTANCE_ROUTE] : [];
+  return [...pages.slice(0, settings + 1), ...instance, ...pages.slice(settings + 1)];
 }
