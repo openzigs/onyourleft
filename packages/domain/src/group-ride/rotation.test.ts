@@ -25,6 +25,8 @@ import {
   ROTATION_FRONT_FOLLOW_MPS,
   ROTATION_FORMING_MOST_MS,
   ROTATION_RIDER_CHANGE_MOST_MS,
+  ROTATION_RIDER_UNPASSED_MS,
+  ROTATION_RIDER_UNPASSED_SHARE,
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
   ROTATION_RIDER_THROUGH_MS,
@@ -36,6 +38,7 @@ import {
   startRotation,
   stepRotation,
   type LineMember,
+  type MemberView,
   type RotationPull,
   type RotationState,
   type RotationStep,
@@ -768,21 +771,53 @@ describe('a rider aside who does not come back is seated last (#3500)', () => {
     return stepRotation(held.state, viewOf(held.state, ROTATION_WINDOW_MS));
   };
 
+  /** The view at `atMs` with the rider `share` under the bots' speed: 4 % unless named. */
+  const slower = (state: RotationState, atMs: number, share = 0.04): RotationView => {
+    const view = viewOf(state, atMs);
+    const you = view.members['you'] as MemberView;
+    return {
+      ...view,
+      members: { ...view.members, you: { ...you, speedMps: you.speedMps * (1 - share) } },
+    };
+  };
+
+  it('is seated 5 s after their grace where the front is not passing them: within 3 % of its speed (#3593)', () => {
+    expect(ROTATION_RIDER_UNPASSED_MS).toBe(5_000);
+    expect(ROTATION_RIDER_UNPASSED_SHARE).toBe(0.03);
+    const began = changing();
+    const from = (began.state.pull as RotationPull).fromMs;
+    const due = from + ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_UNPASSED_MS;
+    // At the front's own speed, just inside the time: still aside.
+    const inside = stepRotation(began.state, viewOf(began.state, due - 1_000));
+    expect(inside.state).toMatchObject({ phase: 'changing', aside: 'you' });
+    // At it: counted off, last in the order, the new front on the front.
+    const at = stepRotation(inside.state, viewOf(inside.state, due));
+    expect(at.state).toMatchObject({ phase: 'steady', aside: null });
+    expect(at.state.order).toEqual(['b1', 'b2', 'you']);
+    // So is one 2 % under it, whom the come-past's margin would take half a minute to pass.
+    const held = stepRotation(inside.state, slower(inside.state, due, 0.02));
+    expect(held.state).toMatchObject({ phase: 'steady', aside: null });
+    // 4 % under it, they are being passed, and are left to it.
+    const passed = stepRotation(inside.state, slower(inside.state, due));
+    expect(passed.state).toMatchObject({ phase: 'changing', aside: 'you' });
+  });
+
   it('stays changing just inside the bound and is steady, the rider last, at it', () => {
     const began = changing();
     expect(began.state.phase).toBe('changing');
     expect(began.state.aside).toBe('you');
     const from = (began.state.pull as RotationPull).fromMs;
-    // The rider is ahead of the last wheel throughout (the view's default).
+    // The rider is ahead of the last wheel throughout (the view's default), and
+    // 4 % slower than the front: it is passing them, however slowly.
     const inside = stepRotation(
       began.state,
-      viewOf(began.state, from + ROTATION_RIDER_CHANGE_MOST_MS - 1_000),
+      slower(began.state, from + ROTATION_RIDER_CHANGE_MOST_MS - 1_000),
     );
     expect(inside.state.phase).toBe('changing');
     expect(inside.state.aside).toBe('you');
     const at = stepRotation(
       inside.state,
-      viewOf(inside.state, from + ROTATION_RIDER_CHANGE_MOST_MS),
+      slower(inside.state, from + ROTATION_RIDER_CHANGE_MOST_MS),
     );
     expect(at.state.phase).toBe('steady');
     expect(at.state.aside).toBeNull();

@@ -316,6 +316,7 @@ import {
   hrefFor,
   routeById,
 } from '../shell/routes';
+import { useOffered } from '../shell/offered';
 import { useRideBack } from '../shell/ride-back';
 import { useRideLeave } from '../shell/ride-leave';
 import { useRecordingGuard } from '../ride/useRideController';
@@ -1604,6 +1605,8 @@ function GameScreen({
   readonly onPreview: ((asked: PreviewAsked) => void) | undefined;
   readonly onPreviewEnd: () => void;
 }): JSX.Element {
+  // #1780: rooms are held on an instance, which the iOS app does not offer yet.
+  const offered = useOffered();
   // #1992: held for this screen's life — the key above makes a new screen of a new choice.
   const [simulated] = useState(asked);
   const captureScene = simulated?.capture;
@@ -6459,28 +6462,30 @@ function GameScreen({
           room rides everybody alike (ADR 0028 D-1, D-7.4) — at the room's
           own riding position.
         */}
-        <RoomPanel
-          rooms={props.rooms}
-          routes={routes ?? []}
-          weightDeclared={!riderMassFor(props.riderMass).assumed}
-          position={position}
-          entered={entered}
-          onEnter={setEntered}
-          onRide={(room) => {
-            void start(
-              {
-                id: roomRouteId(room.roomId),
-                name: 'The room’s route',
-                profile: room.profile,
-                attempts: 0,
-              },
-              false,
-              undefined,
-              undefined,
-              room.ridingPosition,
-            );
-          }}
-        />
+        {!offered.instance ? null : (
+          <RoomPanel
+            rooms={props.rooms}
+            routes={routes ?? []}
+            weightDeclared={!riderMassFor(props.riderMass).assumed}
+            position={position}
+            entered={entered}
+            onEnter={setEntered}
+            onRide={(room) => {
+              void start(
+                {
+                  id: roomRouteId(room.roomId),
+                  name: 'The room’s route',
+                  profile: room.profile,
+                  attempts: 0,
+                },
+                false,
+                undefined,
+                undefined,
+                room.ridingPosition,
+              );
+            }}
+          />
+        )}
       </>
     );
   }

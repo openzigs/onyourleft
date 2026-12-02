@@ -56,7 +56,7 @@ afterEach(() => {
 async function open(availability: TransportAvailability): Promise<void> {
   const port = capacitorShellSupport({
     availability: async () => Promise.resolve(availability),
-    notice: permissionNotice,
+    notice: (availability) => permissionNotice(availability, 'android'),
     mayShowDeviceList,
   });
   mounted = await mount(
@@ -111,7 +111,7 @@ describe('every state of the Android shell’s Devices screen passes the audit',
     it(`passes with the settings button a ${kind} notice offers — #1436`, async () => {
       const port = capacitorShellSupport({
         availability: async () => Promise.resolve({ kind }),
-        notice: permissionNotice,
+        notice: (availability) => permissionNotice(availability, 'android'),
         mayShowDeviceList,
       });
       mounted = await mount(

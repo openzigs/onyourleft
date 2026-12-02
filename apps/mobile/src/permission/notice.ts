@@ -20,6 +20,8 @@
 
 import type { TransportAvailability } from '@onyourleft/sensors';
 
+import type { CapacitorPlatform } from '../ble/transport';
+
 /** What the shell shows. */
 export interface PermissionNotice {
   /** A heading that says what happened, not what the rider did wrong. */
@@ -56,7 +58,13 @@ export interface PermissionAction {
  * silently falling through to a generic message, which is the failure mode a
  * `default` branch buys.
  */
-export function permissionNotice(availability: TransportAvailability): PermissionNotice | null {
+export function permissionNotice(
+  availability: TransportAvailability,
+  platform: CapacitorPlatform,
+): PermissionNotice | null {
+  if (platform === 'ios') {
+    return iosNotice(availability);
+  }
   switch (availability.kind) {
     case 'available':
       return null;
@@ -91,6 +99,58 @@ export function permissionNotice(availability: TransportAvailability): Permissio
         // No action. Nothing the rider does changes this, and a retry button
         // here would be an invitation to keep pressing something that cannot
         // work.
+        action: null,
+      };
+  }
+}
+
+/**
+ * The notice in the iOS and iPadOS app — #1762. ⚠️ **Draft wording for the
+ * owner**, beside #3239's (`apps/web/src/support/bluetooth-ask.ts`
+ * §`BLUETOOTH_WHY_IOS` and `shell-support.ts` §`IOS_INSTRUCTION`), which says
+ * the rest of the screen in the same words.
+ *
+ * **CoreBluetooth has four authorisation states, and the plugin folds them
+ * into this union** (`DeviceManager.swift` 8.3.0, `centralManagerDidUpdateState`):
+ *
+ * | CoreBluetooth | What the plugin does | Availability | Notice |
+ * |---|---|---|---|
+ * | not determined | `initialize()` makes the central manager, which raises iOS's own dialog, and answers when the rider does | whatever the answer was | none of its own: the Devices screen says why *before* (#1436, #3239), and the transport makes no plugin call until something needs one |
+ * | denied | rejects *"BLE permission denied"* | `not-permitted` | the way to Settings |
+ * | restricted (Screen Time, a device profile) | the same rejection: iOS reports both as `unauthorized` | `not-permitted` | the same, and it names the restriction, which a rider cannot lift from this app |
+ * | allowed | resolves | `available`, or `adapter-unavailable` with the radio off | none, or the radio's |
+ *
+ * ⚠️ Denied and restricted cannot be told apart from here, so the sentence
+ * covers both rather than guessing which one the rider has.
+ */
+function iosNotice(availability: TransportAvailability): PermissionNotice | null {
+  switch (availability.kind) {
+    case 'available':
+      return null;
+
+    case 'not-permitted':
+      return {
+        title: 'On Your Left needs Bluetooth permission',
+        explanation:
+          'Bluetooth is turned off for On Your Left in Settings, or Screen Time or a device profile restricts it. Without it, your trainer, heart rate strap and power meter cannot be found.',
+        action: { label: 'Open app settings', kind: 'open-settings' },
+      };
+
+    case 'adapter-unavailable':
+      return {
+        title: 'Bluetooth is switched off',
+        explanation: 'Turn Bluetooth on and your sensors will appear.',
+        // ⚠️ "Settings", not "Bluetooth settings": iOS opens only this app's
+        // own page (`settings.ts` §`openCapacitorSettings`), and a button that
+        // promised the Bluetooth page would land the rider somewhere else.
+        action: { label: 'Open Settings', kind: 'open-bluetooth-settings' },
+      };
+
+    case 'unsupported':
+      return {
+        title: 'This device cannot use Bluetooth sensors',
+        explanation:
+          'No Bluetooth Low Energy support was found. Rides can still be imported from a file.',
         action: null,
       };
   }
