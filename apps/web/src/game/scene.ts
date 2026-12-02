@@ -183,6 +183,7 @@ import { railTrack, railTrackAt } from './rail-track';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
 import { standsOnPavement, streetTreesAt } from './street-trees';
+import { townTreesAt } from './town-trees';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
 import {
@@ -1129,6 +1130,19 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           input.landClass ?? NO_LAND_CLASS,
         ),
         ...wayStreetTrees,
+        // The owner's ruling of 2026-12-02 on PR #3578: and a mapped town's
+        // verge and garden trees, on its residential land where no pavement
+        // is laid — cleared, budgeted and stood as the street trees are.
+        ...townTreesAt(
+          input.profile,
+          input.origin,
+          seed,
+          input.landClass ?? NO_LAND_CLASS,
+          input.mappedBuildings,
+          urbanOfTown(input.mappedTown, input.profile),
+          (corridor.centre[0] as CorridorPoint).along,
+          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+        ),
       ],
       ground,
       undefined,
@@ -2121,7 +2135,11 @@ function scenery(
   sideRoads: readonly SideRoad[],
   /** #3095: the ways out this frame reaches. @see waysReached */
   reached: readonly ReachedWay[],
-  /** #3319: the street trees of the streets in view (`street-trees.ts`). */
+  /**
+   * #3319: the street trees of the streets in view (`street-trees.ts`), and
+   * since the owner's ruling of 2026-12-02 a mapped town's verge and garden
+   * trees (`town-trees.ts`).
+   */
   streetTrees: readonly ScatterItem[] = [],
   /**
    * #3319: the side roads those trees keep off — every one but the ways out.

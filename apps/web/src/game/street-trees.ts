@@ -8,7 +8,9 @@
  * `scatter.ts` grows nothing on mapped built-up land (#1546), so a town's
  * only trees were its parks' and gardens'. A pavement tree needs a placer of
  * its own, and this is it: it reads the pavements `streets.ts` §`streetsAt`
- * has already laid, and nothing else.
+ * has already laid, and nothing else. A mapped suburb has no pavement:
+ * its verge and garden trees are `town-trees.ts`' (the owner's ruling of
+ * 2026-12-02).
  *
  * ## Which pavements
  *
@@ -129,7 +131,7 @@ export const STREET_TREE_ROAD_METRES = 2;
 export const STREET_TREE_SCALE = 0.8;
 
 /** The seed of this file's hashes, its own as `scenery-plan.ts`' are. */
-const STREET_TREE_SEED = 0x3319_57ee;
+export const STREET_TREE_SEED = 0x3319_57ee;
 
 /** Where a tree stands, to a sixteenth of a metre: `scenery-plan.ts`' key. */
 const KEY_STEPS_PER_METRE = 16;
@@ -282,24 +284,41 @@ function treeAt(
     if (near === undefined) return undefined;
     y = terrainHeightAt(profile, origin, seed, near.along, near.lateral, land);
   }
+  return plantedTree(tx, y, tz, STREET_TREE_SCALE, 'street', STREET_TREE_SEED);
+}
+
+/**
+ * A planted broadleaf standing at `(x, y, z)` in `setting`, at `scale` — a
+ * street tree, and since the owner's ruling of 2026-12-02 a town's verge and
+ * garden trees (`town-trees.ts`). Its variant and turn are hashed from where
+ * it stands under `hashSeed`, so it is the same tree on every frame and lap.
+ */
+export function plantedTree(
+  x: number,
+  y: number,
+  z: number,
+  scale: number,
+  setting: 'street' | 'garden',
+  hashSeed: number,
+): ScatterItem {
   const key = mixInto(
-    mixInto(STREET_TREE_SEED, Math.round(tx * KEY_STEPS_PER_METRE)),
-    Math.round(tz * KEY_STEPS_PER_METRE),
+    mixInto(hashSeed, Math.round(x * KEY_STEPS_PER_METRE)),
+    Math.round(z * KEY_STEPS_PER_METRE),
   );
   return {
     kind: 'tree-broadleaf',
-    x: tx,
+    x,
     y,
-    z: tz,
+    z,
     rotation: uniformFrom(key, STREAM_TURN) * Math.PI * 2,
-    scale: STREET_TREE_SCALE,
+    scale,
     variant: Math.floor(uniformFrom(key, STREAM_VARIANT) * SCATTER_VARIANT_SLOTS),
     // ⚠️ The fields in `scatter.ts`' natural item's order, `setting` last, so
-    // a street tree is the same shape of object as any natural item to the
+    // a planted tree is the same shape of object as any natural item to the
     // engine: a per-frame loop over the scatter that met one shape more read
     // its numbers boxed, allocating every frame (`mapped-blobs.test.ts`).
-    // `exposure` (#3321) follows it, unset: a street tree is not wind-cut.
-    setting: 'street',
+    // `exposure` (#3321) follows it, unset: a planted tree is not wind-cut.
+    setting,
     exposure: undefined,
   };
 }

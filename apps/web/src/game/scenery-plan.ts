@@ -68,10 +68,15 @@ import { mixInto, uniformFrom } from './seeded';
  * - `park` — a mown park, a cemetery, a playground, a golf course's stand;
  * - `street` — a town's pavement, where #3319's street trees stand
  *   (`street-trees.ts`): never read off the mask, which calls a town
- *   built-up and grows nothing there.
+ *   built-up and grows nothing there. Since the owner's ruling of 2026-12-02
+ *   on PR #3578, a mapped town road's verge too, where it has no pavement
+ *   (`town-trees.ts`);
+ * - `garden` — the open ground round a mapped house on residential land,
+ *   where `town-trees.ts` plants a few trees: built-up too, so never read off
+ *   the mask either.
  */
 export type ScenerySetting =
-  'wild' | 'open' | 'wood' | 'wood-edge' | 'hedgerow' | 'pasture' | 'park' | 'street';
+  'wild' | 'open' | 'wood' | 'wood-edge' | 'hedgerow' | 'pasture' | 'park' | 'street' | 'garden';
 
 /** Every setting, in a fixed order. */
 export const SCENERY_SETTINGS: readonly ScenerySetting[] = [
@@ -83,6 +88,7 @@ export const SCENERY_SETTINGS: readonly ScenerySetting[] = [
   'pasture',
   'park',
   'street',
+  'garden',
 ];
 
 /** The kinds this file plans: the four the realistic world has shapes for. */
@@ -260,6 +266,15 @@ export const SCENERY_PLAN: Readonly<
     'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
     shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
   },
+  // The owner's ruling of 2026-12-02 on PR #3578: a house's garden — a maple,
+  // a lime, a hornbeam and now and then an oak, every one a shape a park or
+  // the open countryside already draws. Only broadleaves are planted there
+  // (`town-trees.ts`); the other two kinds are the park's, for the type.
+  garden: {
+    'tree-broadleaf': [MAPLE, LIME, HORNBEAM_A, MAPLE, OAK_A, LIME],
+    'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
+    shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
+  },
 };
 
 /** An item's variant folded into the slots, as `three-renderer.ts` §`variantOf` folds one. */
@@ -348,6 +363,13 @@ export const AGE_SCALE: Readonly<Partial<Record<ScenerySetting, Readonly<Record<
     park: { lime: [1.15, 1.5], poplar: [1.3, 1.5], hornbeam: [1, 1.3], oak: [1.1, 1.4] },
     // #3319: a street tree is planted young and kept in bounds.
     street: { lime: [0.85, 1.1], hornbeam: [0.85, 1.05] },
+    // A garden tree is kept in bounds as a street tree is, a little bigger.
+    garden: {
+      'field-maple': [0.9, 1.15],
+      lime: [0.9, 1.15],
+      hornbeam: [0.9, 1.1],
+      oak: [0.9, 1.2],
+    },
   };
 
 /**
