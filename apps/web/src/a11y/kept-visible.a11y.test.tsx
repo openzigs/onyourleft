@@ -199,11 +199,14 @@ const RIDE_HOLD_KEPT_VISIBLE: readonly string[] = [
 const RIDE_UNCONTROLLED_KEPT_VISIBLE: readonly string[] = [
   'This app does not have control of the trainer.',
   // #1013: the rest of the control sentence, now marked kept.
-  'Ask for it to ride a workout or set ERG; the trainer game asks when you press Ride.',
+  // #3616: a workout's Ride asks for control itself, so the button is for ERG.
+  'Ask for it to set ERG; a workout or the trainer game asks when you press Ride.',
   'Control lost',
   LOSS_REASON['link-lost'],
-  'Ask the trainer for control first.',
-  'A workout sets targets on the trainer, and it will refuse every one until control is granted.',
+  // #3616: no "Ask the trainer for control first" any more — the workout's
+  // Ride asks — so what this walk's workout panel keeps is the threshold's.
+  'Set your threshold power on the Analysis screen first.',
+  'A workout’s targets are a share of it, so there is no number to send without one.',
 ];
 
 /**

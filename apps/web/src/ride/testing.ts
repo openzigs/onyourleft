@@ -395,6 +395,11 @@ export function stubRideController(
       // `startWorkout` exists to enforce.
       return true;
     },
+    // #3616: the rider's press. Recorded as the start it ends in, with what
+    // it was started with; asking for control and starting the recording are
+    // the real controller's, and `controller.test.ts` §"#3616" drives them.
+    rideWorkout: async (record, thresholdPower, heartRateHold, choices) =>
+      Promise.resolve(controller.startWorkout(record, thresholdPower, heartRateHold, choices)),
     endWorkout: () => {
       calls.endWorkout += 1;
     },

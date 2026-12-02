@@ -288,7 +288,13 @@ export interface WorkoutSessionState {
 
 export interface WorkoutSession {
   state(): WorkoutSessionState;
-  start(now: Seconds): void;
+  /**
+   * Begin at `now`, `at` seconds into the plan — #3616: where the rider chose
+   * to start (`player.ts` §`start`, which refuses an `at` outside the plan).
+   * Writes nothing itself: the first target is the next tick's, and it is the
+   * target at `at`.
+   */
+  start(now: Seconds, at?: Seconds): void;
   /** Advance the clock and act. Never rejects. */
   tick(now: Seconds): void;
   /** One cadence reading, for the ERG spiral rule. */
@@ -692,8 +698,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
   return {
     state: snapshot,
 
-    start(now: Seconds): void {
-      player.start(now);
+    start(now: Seconds, at?: Seconds): void {
+      player.start(now, at);
       lastOffered = undefined;
       ramp = undefined;
       changed();

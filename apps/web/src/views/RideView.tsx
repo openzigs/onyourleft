@@ -465,7 +465,7 @@ function LiveRide({
             controller.switchReplansOff();
           }}
           rideInProgress={rideInProgress(snapshot.phase)}
-          onStart={(record, choices) => {
+          onStart={async (record, choices) => {
             // ⚠️ Guarded rather than defaulted. The panel does not render a Start
             // control without a threshold, so this is unreachable through the UI
             // — and a `?? watts(0)` here would make every target in the workout
@@ -474,10 +474,12 @@ function LiveRide({
             if (thresholdPower === undefined) {
               return;
             }
+            // #3616: the rider's ONE press — asks the trainer for control when
+            // it is not held, starts the recording, then the workout.
             // #1240: a heart-rate hold runs only on the rider's OWN two
             // thresholds (ADR 0048 H1). Without their own threshold heart
             // rate there is no context, and every hold block rides steady.
-            controller.startWorkout(
+            await controller.rideWorkout(
               record,
               thresholdPower,
               own.heartRate === undefined
