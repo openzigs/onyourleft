@@ -25,6 +25,7 @@
  * | `presses-holds` | as `steady`, but after the press holds the group's speed and does not ease (#3502, #3500) |
  * | `breaks-away` | as `steady`, but rides {@link BREAK_WATTS} for {@link BREAK_FROM_SECONDS}–{@link BREAK_TO_SECONDS}: a real break off the front (#3502) |
  * | `presses-when-told` | as `steady`, but presses pull off only once the cue line has said `pull-off` in their pull (#3443) |
+ * | `sits-in` | as `steady`, but sits in from the press: never takes the front, and is passed over (#3446) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -37,7 +38,9 @@
  * theirs to show.
  *
  * The six of the issue are the first six; `fixed-power` is the seventh, for
- * the owner's note, and has no pass mark (`marks.ts`). The three followers
+ * the owner's note, and has no pass mark (`marks.ts`). `sits-in` is the
+ * Phase 1 review's rider (#3446): told `past-front` each time the line passed
+ * them over, until the band had the wheel band in it. The three followers
  * are #3444's: a rider who follows past the wheel band, where the remembered
  * pace once followed the line's own speed down to a standstill. `climb-stop`
  * is the eleventh, for #3405. The two sweep-wheel riders are #3466's:
@@ -98,6 +101,7 @@ export const SCRIPTED_RIDERS = [
   'presses-holds',
   'breaks-away',
   'presses-when-told',
+  'sits-in',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -270,6 +274,8 @@ export interface RiderAction {
   readonly stopped: boolean;
   /** Whether they press pull off in this tick. */
   readonly press: boolean;
+  /** Whether they sit in (`setGroupSitIn`); absent, they do not. */
+  readonly sitsIn?: boolean;
 }
 
 /** The grade at `odometer` on the course, percent; held to the course's ends. */
@@ -546,6 +552,8 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
         : { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
     case 'presses-when-told':
       return { ...riding, ...wheelHolder(moment, 0, 0), press: toldToPullOff(group) };
+    case 'sits-in':
+      return { ...riding, ...wheelHolder(moment, 0, 0), sitsIn: true };
     default:
       return who satisfies never;
   }

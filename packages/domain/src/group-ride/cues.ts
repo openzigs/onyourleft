@@ -50,10 +50,11 @@
  * - **`learn`**: every event, and corrections at the bands below. This is
  *   what the selector did before levels existed, window for window.
  * - **`remind`**: only {@link CUE_REMIND_EVENT_KINDS}, and corrections at
- *   bands {@link CUE_REMIND_BAND_SCALE} times wider: the gap, the surge and
- *   the latch. `past-front` has no band to widen, and `shorter-pull` is a
- *   share of the rider's threshold, not a band, so both are as in `learn`.
- *   The rate limits are as in `learn`.
+ *   bands {@link CUE_REMIND_BAND_SCALE} times wider: the gap, the surge, the
+ *   latch and, since #3446, how far past the front a rider on a wheel is
+ *   ({@link CUE_PAST_FRONT_METRES}). `shorter-pull` is a share of the rider's
+ *   threshold, not a band, so it is as in `learn`. The rate limits are as in
+ *   `learn`.
  * - **`quiet`**: the events of `remind`, and no correction and no mark. What
  *   is drawn for it is the HUD's (`hud/group-ride-hud.ts`).
  *
@@ -80,7 +81,7 @@
  * |---|---|
  * | `close-gap` | on a wheel, more than {@link CUE_GAP_METRES} behind it for {@link CUE_GAP_DWELL_MS} |
  * | `surging` | on the front, over the group's speed by {@link CUE_SURGE_MPS} for {@link CUE_SURGE_DWELL_MS} |
- * | `past-front` | on a wheel, ahead of the front rider for {@link CUE_PAST_FRONT_DWELL_MS} |
+ * | `past-front` | on a wheel, more than {@link CUE_PAST_FRONT_METRES} ahead of the front rider for {@link CUE_PAST_FRONT_DWELL_MS} |
  * | `eased-too-much` | latching, more than {@link CUE_EASED_METRES} behind the last wheel for {@link CUE_EASED_DWELL_MS} |
  * | `shorter-pull` | after the rider's pull, back on a wheel, when that pull's mean power was over {@link CUE_SHORTER_PULL_SHARE} of the rider's own threshold |
  *
@@ -88,6 +89,18 @@
  * said at most twice in a row; after that it comes back as a quiet **mark**
  * for the role strip, counted for the debrief, and is not said. A band still
  * broken when the limit opens again is due at once.
+ *
+ * **A run ends after {@link CUE_RUN_QUIET_MS} with no correction** said or
+ * marked (#3446): "in a row" is corrections that follow one another, and a
+ * band broken again that long after the last is a new run, said again. A band
+ * that stays broken is marked each time the limit opens, so its run goes on.
+ *
+ * **Past the front is past the wheel band** (#3446), as no-drop measures off
+ * the front (`no-drop.ts` §1: one who only overlaps the front keeps their
+ * seat). A rider who sits in is passed over: the rotation gives the front to
+ * the bot on their wheel (`rotation.ts` §`seated`), which is up to that band
+ * behind them until it has come through. Measured with no band, every pull
+ * change past a rider who sat in was a `past-front`.
  *
  * ## Silence
  *
@@ -123,6 +136,7 @@
 import { GroupRideError } from './errors';
 import { unknownValue, type LinePhase, type RiderRole } from './roles';
 import {
+  ROTATION_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
   type MemberView,
   type RotationStep,
@@ -296,6 +310,12 @@ export const CUE_SURGE_MPS = 2 / 3.6;
 /** `surging`: for this long, ms: **5 s**. */
 export const CUE_SURGE_DWELL_MS = 5_000;
 
+/**
+ * `past-front`: more than this ahead of the front, odometer metres: the bots'
+ * wheel band, **1 m**, the overlap no-drop lets a rider keep their seat with.
+ */
+export const CUE_PAST_FRONT_METRES = ROTATION_WHEEL_BAND_METRES;
+
 /** `past-front`: ahead of the front for this long, ms: **3 s**. */
 export const CUE_PAST_FRONT_DWELL_MS = 3_000;
 
@@ -313,6 +333,13 @@ export const CUE_CORRECTION_GAP_MS = 20_000;
 
 /** The same correction is said at most this many times in a row; after, it is a mark. */
 export const CUE_SAME_CORRECTION_MOST = 2;
+
+/**
+ * A run of the same correction ends after this long with no correction said
+ * or marked, ms: **2 min**, six times {@link CUE_CORRECTION_GAP_MS}. A feel
+ * parameter for the harness (#3309) and the owner's ride (#3446).
+ */
+export const CUE_RUN_QUIET_MS = 120_000;
 
 /**
  * The most cues a minute a clean rider hears over the fixture ride, asserted
@@ -357,7 +384,7 @@ export interface CueState {
   readonly outSinceMs: Readonly<Record<CueCorrectionKind, number | null>>;
   /** When the last correction was said or marked. */
   readonly correctionAtMs: number | null;
-  /** The last correction said or marked, and how many times in a row. */
+  /** The last correction said or marked, and how many times in a row: a run ends after {@link CUE_RUN_QUIET_MS}. */
   readonly run: { readonly kind: CueCorrectionKind; readonly times: number } | null;
   /** Quiet marks, by kind, for the debrief (#3310). */
   readonly marks: Readonly<Record<CueCorrectionKind, number>>;
@@ -608,7 +635,9 @@ function outOfBand(
   const last = member(line, order[order.length - 1] as string);
   return {
     // `off-the-front` is that same fact as no-drop (#3301) names it.
-    'past-front': role === 'off-the-front' || (onWheel(role) && me.distanceM > front.distanceM),
+    'past-front':
+      role === 'off-the-front' ||
+      (onWheel(role) && me.distanceM > front.distanceM + CUE_PAST_FRONT_METRES * scale),
     surging: role === 'on-front' && me.speedMps > line.groupSpeedMps + CUE_SURGE_MPS * scale,
     'eased-too-much':
       role === 'latching' && last.distanceM - me.distanceM > CUE_EASED_METRES * scale,
@@ -796,7 +825,14 @@ export function stepCues(state: CueState, view: CueView): CueStep {
   });
   if (!limitOpen || due === undefined) return { state: { ...base, pending: [] }, ...silent };
 
-  const times = state.run?.kind === due ? state.run.times + 1 : 1;
+  // The same correction as the last, and not after a quiet time: the run goes on.
+  const { run, correctionAtMs } = state;
+  const runOn =
+    run !== null &&
+    run.kind === due &&
+    correctionAtMs !== null &&
+    view.line.atMs - correctionAtMs < CUE_RUN_QUIET_MS;
+  const times = runOn ? run.times + 1 : 1;
   const quiet = times > CUE_SAME_CORRECTION_MOST;
   const after: CueState = {
     ...base,

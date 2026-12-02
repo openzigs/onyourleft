@@ -202,8 +202,8 @@ describe('the highway noise barrier — #3252', () => {
 });
 
 describe('the timber fence — #3252', () => {
-  it('fences allotments and gardens, and no other land', () => {
-    expect([...TIMBER_FENCE_KINDS].sort()).toEqual(['allotments', 'garden']);
+  it('fences allotments, and no other land — a garden is hedged since #3320', () => {
+    expect([...TIMBER_FENCE_KINDS].sort()).toEqual(['allotments']);
     expect(timberFencedGrounds(corridor.landUse).map((ground) => ground.kind)).toEqual([
       'allotments',
     ]);

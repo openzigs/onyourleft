@@ -998,7 +998,8 @@ Connect, and **nothing is entered yet** (2026-11-30).
 
 | Piece | State |
 | --- | --- |
-| Listing text and review notes | **Written and tested**, `APP_STORE.md`. Not entered |
+| Listing text and review notes | **Written and tested**, `APP_STORE.md`, and since 2026-12-01 naming no feature the iOS app hides. Not entered |
+| Unready features hidden on iOS | **Done** (#1780's pull request, the ruling of 2026-12-01): the side camera, the rider's own computer, and the instance with everything that needs one (`apps/web/src/shell/offered.ts`) |
 | Screenshots | **Candidates taken 2026-11-30, not uploaded and not committed** (#1780's pull request says where): Home from the iOS Simulator at both sizes, and a *Preview without a trainer* ride from the same web build in Chromium at both sizes. The final set is the owner's, from the iOS Simulator (the ruling of 2026-11-29 on #1780) |
 | App Privacy label | **Answered** (§13). Not entered |
 | Export compliance | **Answered** (§12), and `ITSAppUsesNonExemptEncryption` is in `Info.plist` |
@@ -1009,6 +1010,37 @@ Connect, and **nothing is entered yet** (2026-11-30).
 | The submission | **Not made** |
 
 ### What must be true before it is submitted
+
+**The owner's ruling of 2026-12-01 on [#15](https://github.com/openzigs/onyourleft/issues/15):** the
+first submission goes ahead once the [#1763](https://github.com/openzigs/onyourleft/issues/1763)
+kill test and the [#3597](https://github.com/openzigs/onyourleft/pull/3597) ERG check (#1762) pass,
+provided every feature not yet working on iOS is hidden there and not mentioned in the review notes.
+For this submission:
+
+- [ ] **#1763's kill test** passes on the test iPad, and is recorded on #1763.
+- [ ] **The ERG check on pull request #3597** (#1762) passes on the test iPad, and is recorded there.
+- [x] **Hidden on iOS, and named in no field of `APP_STORE.md`** (#1780's pull request): the side
+      camera ([#1769](https://github.com/openzigs/onyourleft/issues/1769),
+      [#1770](https://github.com/openzigs/onyourleft/issues/1770),
+      [#1771](https://github.com/openzigs/onyourleft/issues/1771)); the picture sent to the rider's
+      own computer ([#1774](https://github.com/openzigs/onyourleft/issues/1774)), because
+      [#3596](https://github.com/openzigs/onyourleft/pull/3596) had not merged when it was hidden;
+      and using an instance ([#1772](https://github.com/openzigs/onyourleft/issues/1772),
+      [#1773](https://github.com/openzigs/onyourleft/issues/1773)), with rooms, sync, leaderboards
+      and AI analysis, which runs only on an instance (ADR 0046 D-1). These six issues no longer
+      block this submission; each feature comes back on iOS when its issue lands. With no instance
+      the app creates no account, so the notes no longer send the reviewer to account deletion
+      (5.1.1(v), #906); the notes must again the day iOS offers an instance, and
+      `src/ios/app-store-listing.test.ts` fails until they do.
+- [x] **[#1766](https://github.com/openzigs/onyourleft/issues/1766) and
+      [#1768](https://github.com/openzigs/onyourleft/issues/1768) count as met for this
+      submission** on the 2026-12-01 real-iPad run: a 10-minute realistic-world lap race with 7 bots,
+      no web-content or GPU-process termination, 53 fps after 10 minutes. The write-up goes on each
+      issue, and their full criteria stay open for the next release.
+- [ ] **[#1767](https://github.com/openzigs/onyourleft/issues/1767)** (the 2-hour locked ride)
+      follows the submission, by the ruling of 2026-12-01; it does not block it.
+- The test iPad stands in for the iPhone in the device checks (#1767, #1768, #1770, #1771); the
+  iPhone parts are a known gap (the ruling of 2026-12-01).
 
 ⚠️ **The review notes describe the app as it must be at submission, not as `main` is on
 2026-11-30.** Two of their statements rest on issues still open when they were written, and
@@ -1022,10 +1054,10 @@ submitting before those land submits a false statement to App Review:
   [#1763](https://github.com/openzigs/onyourleft/issues/1763) and
   [#1767](https://github.com/openzigs/onyourleft/issues/1767) (the 2-hour locked-screen validation).
 
-The rest of #1780's blocked-by list is the app working on iOS at all (#1762, #1766, #1768, #1770 to
-#1774) and the build being complete (#1757, #1758). Read each one closed before submitting, and
-read the review notes again on the TestFlight build: every path they give is pressed by the person
-submitting, on that build.
+The rest of #1780's blocked-by list is the app working on iOS at all (#1762) and the build being
+complete (#1757, #1758); #1766, #1768 and #1769 to #1774 are settled for this submission as the
+list above says. Read the rest closed before submitting, and read the review notes again on the
+TestFlight build: every path they give is pressed by the person submitting, on that build.
 
 ### What the owner enters in App Store Connect (no pull request)
 
@@ -1048,15 +1080,22 @@ submitting, on that build.
       is open (§12, "France — open"): leave France out or take the ruling first. **No alternative
       distribution and no web distribution** in the EU (D-13).
 - [ ] **App Privacy**: enter §13's rows one for one. The owner checks the entered label against
-      `src/ios/app-privacy.ts` and records the check on #1780.
+      `src/ios/app-privacy.ts` and records the check on #1780. ⚠️ With the instance and the side
+      camera hidden on iOS, most collected rows are not collected by this iOS build (#1780's pull
+      request lists them). The rows stay as the owner confirmed them until the owner rules on
+      narrowing them; over-declaring is the safe direction.
 - [ ] **Age rating**: the questionnaire, answered from the draft below.
 - [ ] **Screenshots**: the sets below.
 - [ ] **App Review Information**: *Sign-in required* off (nothing in the app needs one); the
       notes from `APP_STORE.md`; the contact name, phone and email are the owner's and are entered
       there only, never committed.
-- [ ] **The build**: the one TestFlight tested (#1779). Before submitting, on that build: create
-      an account on an instance from the app, delete it with *Delete my account on this instance*,
-      and sign in with it again — the sign-in must fail (#906, 5.1.1(v)). Record it on #1780.
+- [ ] **The build**: the one TestFlight tested (#1779), built from a commit that has #1780's
+      hiding in it. Before submitting, on that build: *More* lists no *Camera* and no *Instance*,
+      Settings has no *Instance* line and no *Your words*, *Your goals* or *Your documents* card,
+      a ride's page has no write-up, and the game's route picker has no *Ride with others*. Record
+      it on #1780. The account check (create an account on an instance, delete it with *Delete my
+      account on this instance*, and see the sign-in fail; #906, 5.1.1(v)) is for the first
+      submission that offers an instance on iOS.
 - [ ] **Version release**: *manually release this version*, so an approval does not publish a
       build nobody has looked at since.
 
@@ -1090,7 +1129,7 @@ is a recommendation with its reason; the owner answers the form.
 | --- | --- | --- |
 | Parental controls, age assurance | No | The app has neither |
 | Unrestricted web access | No | Links open outside the app; there is no browser in it |
-| User-generated content | **Yes** | On an instance, riders' names and shared routes are seen by other riders, and `docs/moderation.md` exists for them |
+| User-generated content | **No** for this submission | Riders' names and shared routes are seen by other riders only on an instance, which the iOS app hides for now (#1780). **Yes** again for the first submission that offers an instance, with `docs/moderation.md` behind it |
 | Social media | No | No feed, likes or amplification |
 | Messaging and chat | No | Riders in a room cannot write to each other |
 | Shared location | No | Riders in a room see a position along a route ridden indoors, never the device's location (D-10: the app reads none) |
@@ -1099,10 +1138,12 @@ is a recommendation with its reason; the owner answers the form.
 | Medical or treatment information | None | ADR 0048 D-12 and ADR 0030: the app says nothing medical |
 | Health or wellness topics | **Yes** | Workouts, heart rate and a training load are exercise recommendations in Apple's sense (9+) |
 | Gambling, simulated gambling, loot boxes | No / None | None |
-| Contests | **Infrequent** | Lap races, leaderboards and Delivery scores are *"sport or fitness contests"*; *Frequent* would make the app 13+, and is the answer if the owner reads races as central |
+| Contests | **Infrequent** | Lap races against bots and Delivery scores are *"sport or fitness contests"* (leaderboards are on an instance, hidden on iOS for now); *Frequent* would make the app 13+, and is the answer if the owner reads races as central |
 
 On those answers the rating is **9+**, from *Health or wellness topics*. The owner ruled on
-2026-11-30 that *Contests* is answered **Infrequent**, so the rating is 9+.
+2026-11-30 that *Contests* is answered **Infrequent**, so the rating is 9+. The *User-generated
+content* answer of **No** above is a recommendation of 2026-12-01 for the owner, not yet a ruling:
+the rating is 9+ either way.
 
 ### Review times, and a rejection
 
@@ -1111,7 +1152,7 @@ Apple's two pages disagree (90% in under 24 hours, or 50% in 24 and 90% in 48): 
 14 days). Plan on at least one rejection round. The guidelines most likely to be raised are 4.2
 (more than a repackaged website: native Bluetooth, background recording and the trainer game are
 the answer), 2.5.4 (the background mode, answered by the review notes), 5.1.1(v) (account deletion,
-#906) and a reviewer with no trainer (the notes' *Preview without a trainer* path).
+#906, which applies again once iOS offers an instance) and a reviewer with no trainer (the notes' *Preview without a trainer* path).
 
 **Every rejection reason** is recorded on #1780, word for word as App Review gave it, and gets its
 own follow-up issue under #15 (`area: mobile-app`, linked as a sub-issue). The resubmission's
