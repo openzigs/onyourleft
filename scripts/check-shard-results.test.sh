@@ -23,6 +23,9 @@ CHECKER="${SCRIPT_DIR}/check-shard-results.sh"
 pass=0
 fail=0
 
+# Each case sets SKIP_ALLOWED for itself (#3615); none inherits one.
+unset SKIP_ALLOWED
+
 # needs_json <shard> <result> [<shard> <result> ...] -- as toJSON(needs) prints.
 needs_json() {
   local out='{' first=1
@@ -38,7 +41,7 @@ needs_json() {
 # assert_clean <name> <NEEDS>
 assert_clean() {
   local name="$1" out status
-  out="$(NEEDS="$2" bash "${CHECKER}" 2>&1)"
+  out="$(NEEDS="$2" SKIP_ALLOWED="${SKIP_ALLOWED:-}" bash "${CHECKER}" 2>&1)"
   status=$?
   if [ "${status}" -eq 0 ]; then
     pass=$((pass + 1))
@@ -52,7 +55,7 @@ assert_clean() {
 # assert_violation <name> <rule> <expected-substring> <NEEDS>
 assert_violation() {
   local name="$1" rule="$2" needle="$3" out status
-  out="$(NEEDS="$4" bash "${CHECKER}" 2>&1)"
+  out="$(NEEDS="$4" SKIP_ALLOWED="${SKIP_ALLOWED:-}" bash "${CHECKER}" 2>&1)"
   status=$?
   if [ "${status}" -eq 1 ] \
      && grep -qF -- "${needle}" <<< "$(grep "^${rule}: " <<< "${out}")"; then
@@ -161,6 +164,49 @@ assert_violation 'text that is not toJSON(needs) fails' SHARD002 \
 assert_violation 'a result it cannot read is refused, not skipped' SHARD002 \
   'NEEDS holds 2 results and 1 could be read' \
   '{"checks":{"result":"success","outputs":{}},"a.shard":{"result":"failure","outputs":{}}}'
+
+# --- #3615: the one shard the iOS filter may skip ------------------------------
+#
+# The `rules` job sets SKIP_ALLOWED=ios only when the `changes` job succeeded
+# and found no path that can affect the iOS app. That allowance passes a
+# SKIPPED `ios` and nothing else: the case the check must still fail on is the
+# `ios` job that ran and went red, and every other shard stays as strict.
+
+SKIP_ALLOWED=ios assert_clean 'an allowed shard that was skipped passes (#3615)' \
+  "$(needs_json changes success checks success ios skipped)"
+
+SKIP_ALLOWED=ios assert_clean 'an allowed shard that ran and succeeded passes (#3615)' \
+  "$(needs_json changes success checks success ios success)"
+
+SKIP_ALLOWED=ios assert_violation 'an allowed shard that ran and FAILED still fails (#3615)' SHARD001 \
+  "the shard 'ios' ended as 'failure'" \
+  "$(needs_json changes success checks success ios failure)"
+
+SKIP_ALLOWED=ios assert_violation 'an allowed shard that was CANCELLED still fails (#3615)' SHARD001 \
+  "the shard 'ios' ended as 'cancelled'" \
+  "$(needs_json changes success checks success ios cancelled)"
+
+SKIP_ALLOWED=ios assert_violation 'the allowance is for that shard alone: another skipped fails (#3615)' SHARD001 \
+  "the shard 'checks' ended as 'skipped'" \
+  "$(needs_json changes success checks skipped ios skipped)"
+
+SKIP_ALLOWED='' assert_violation 'with no allowance, a skipped ios fails as any shard does (#3615)' SHARD001 \
+  "the shard 'ios' ended as 'skipped'" \
+  "$(needs_json changes success checks success ios skipped)"
+
+# An id that merely contains the allowed one is not it.
+SKIP_ALLOWED=ios assert_violation 'an allowance matches the whole id, not part of it (#3615)' SHARD001 \
+  "the shard 'ios-2' ended as 'skipped'" \
+  "$(needs_json checks success ios-2 skipped)"
+
+SKIP_ALLOWED=ios assert_violation 'a filter that failed fails, whatever was allowed (#3615)' SHARD001 \
+  "the shard 'changes' ended as 'failure'" \
+  "$(needs_json changes failure checks success ios skipped)"
+
+# toJSON(needs) as the runner writes it carries the filter's output beside its
+# result: that must neither be read as a result nor stop the count matching.
+SKIP_ALLOWED=ios assert_clean 'a shard with outputs is read as one result (#3615)' \
+  '{"changes":{"result":"success","outputs":{"ios":"false"}},"checks":{"result":"success","outputs":{}},"ios":{"result":"skipped","outputs":{}}}'
 
 printf '\n%s passed, %s failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]
