@@ -144,6 +144,8 @@ import {
   GROUP_MAKEUP_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   nextUnit,
+  noDropPacedToRider,
+  noDropWaitingForRider,
   noDropWaitTold,
   raceRandom,
   startCues,
@@ -354,6 +356,12 @@ export interface GroupRideSession {
   readonly walkthroughLine: GroupRideWalkthroughShown | undefined;
   /** Every correction said and every quiet mark so far, oldest first. @see GroupRideFact.corrections */
   readonly corrections: readonly GroupRideCorrection[];
+  /**
+   * Whether the rider had stopped at the last step: the caller's word
+   * (`GroupRideSessionStep.riderStopped`). A rider who has stopped is waited
+   * for wherever they are in the line (#3632, {@link groupRideStrip}).
+   */
+  readonly stopped: boolean;
 }
 
 /** What {@link startGroupRideSession} reads. */
@@ -529,6 +537,7 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     walkthrough: walking ? WALKTHROUGH_START : undefined,
     walkthroughLine: walking ? walkthroughLineOf(WALKTHROUGH_START, 0) : undefined,
     corrections: [],
+    stopped: false,
   };
 }
 
@@ -831,6 +840,7 @@ export function stepGroupRideSession(
     pullOffAsked,
     walkthrough,
     walkthroughLine,
+    stopped: step.riderStopped,
   };
 }
 
@@ -865,6 +875,15 @@ function drawnPlace(session: GroupRideSession): number {
  *
  * The wheel for the gap is the order's: the seat ahead of the rider's, and
  * for a rider aside the last one.
+ *
+ * ***Waiting for you* only while the line is waiting for the rider**
+ * (#3632, the owner's ride of 2026-12-02): `waiting`, for a hold they are
+ * told of with them off the wheel behind it or stopped (`@onyourleft/domain`
+ * §`noDropWaitingForRider`); and `pacing`, *Riding at your pace*, for the
+ * rest of such a hold, when they are back on its wheel and it is still held
+ * for them. The `regroup` cue needs no such rule: it is said once, in the
+ * window a told hold begins, and every told hold begins with the rider off
+ * the wheel behind the line or stopped (`no-drop.ts` §3).
  *
  * In Quiet (#3422) the strip also carries the cue: `carrying.cue` is the one
  * to carry, none included, and the session's last where `carrying` is absent.
@@ -947,7 +966,14 @@ export function groupRideStrip(
     // #3421: the line held for the rider; the strip says so in place of its
     // speed. Only a wait the rider is told of (#3593, the owner's ruling of
     // 2026-12-01): a soft wait's ease shows nothing, nor does a set-off.
-    ...(noDropWaitTold(session.state.noDrop) ? { waiting: true } : {}),
+    // #3632, the owner's ride of 2026-12-02: *Waiting for you* only while the
+    // line is waiting for them, off the wheel behind it or stopped. On its
+    // wheel while it is still held for them, it rides at their pace.
+    ...(noDropWaitingForRider(session.state.noDrop, session.stopped)
+      ? { waiting: true }
+      : noDropPacedToRider(session.state.noDrop, session.stopped)
+        ? { pacing: true }
+        : {}),
     // #3493: off the front, the seat given up; the strip says *Ahead*.
     ...(session.role === 'off-the-front' ? { ahead: true } : {}),
     ...(quiet === undefined ? {} : { quiet }),
