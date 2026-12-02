@@ -189,6 +189,14 @@ describe('#1780 — a hidden route opened by its address', () => {
 describe.each(PLATFORMS)('#1780 — on %s', (platform) => {
   const hidden = platform === 'ios';
 
+  it('More’s header names the camera and an instance only where they are offered', async () => {
+    await open('more', platform);
+    const line = document.querySelector('main .oyl-view-head > p')?.textContent ?? '';
+    expect(line.includes('the camera')).toBe(!hidden);
+    expect(line.includes('an instance')).toBe(!hidden);
+    expect(line).toContain('settings');
+  });
+
   it('the More menu and the navigation list Camera and Instance only where offered', async () => {
     await open('more', platform);
     const links = hiddenLinks();
@@ -220,6 +228,8 @@ describe.each(PLATFORMS)('#1780 — on %s', (platform) => {
     await open('about', platform);
     expect(hiddenLinks().length > 0).toBe(!hidden);
     expect(text().includes('connect to an instance')).toBe(!hidden);
+    // Every sentence, not only the data paragraph: the release-channel one too.
+    expect(/\binstance\b/i.test(text())).toBe(!hidden);
   });
 
   it('a ride’s page draws the write-up and the race consent only where an instance is offered', async () => {

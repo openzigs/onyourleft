@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { readReleaseChannel } from './release-channel';
+import { readReleaseChannel, releaseChannelText } from './release-channel';
 
 describe('the release channel a build was made for (#1745)', () => {
   it('reads the two channels the release workflow sets', () => {
@@ -34,4 +34,15 @@ describe('the release channel a build was made for (#1745)', () => {
     }
     expect(readReleaseChannel({})).toBeUndefined();
   });
+});
+
+describe('the iOS sentences where no instance is offered (#1780)', () => {
+  it.each(['app-store', 'testflight', undefined] as const)(
+    'name no instance for the %s channel',
+    (channel) => {
+      expect(releaseChannelText(channel, 'ios', false)).not.toMatch(/instance/i);
+      expect(releaseChannelText(channel, 'ios', false)).toMatch(/Export your rides/);
+      expect(releaseChannelText(channel, 'ios', true)).toMatch(/instance/i);
+    },
+  );
 });

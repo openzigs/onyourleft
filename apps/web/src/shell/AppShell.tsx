@@ -123,6 +123,7 @@ import {
   hrefFor,
   LEVEL_GAME_SUMMARY,
   MORE_ROUTE,
+  moreSummary,
   moderationSectionFromQuery,
   NAV_GROUPS,
   navGroupOf,
@@ -1124,7 +1125,9 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
   // #1780: a hidden feature's route keeps its title and says it is not here yet.
   const offeredHere = routeOffered(match.route.id, offered);
   const route: RouteDefinition = offeredHere
-    ? match.route
+    ? match.route.id === MORE_ROUTE.id
+      ? { ...match.route, summary: moreSummary(offered) }
+      : match.route
     : { ...match.route, summary: NOT_ON_IOS_YET_TEXT, help: undefined, notes: undefined };
   // ⚠️ Seeded from the prop and then owned here. See `AppShellProps.units`.
   const [units, setUnits] = useState<UnitSystem>(props.units ?? DEFAULT_UNIT_SYSTEM);

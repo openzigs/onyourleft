@@ -165,7 +165,7 @@ export function AboutView({
         {nativeShell ? (
           <div>
             <h2>Which copy of the app this is</h2>
-            <p>{releaseChannelText(releaseChannel)}</p>
+            <p>{releaseChannelText(releaseChannel, undefined, offered.instance)}</p>
           </div>
         ) : null}
 

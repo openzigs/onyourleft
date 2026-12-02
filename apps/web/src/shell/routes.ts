@@ -574,6 +574,20 @@ export const MORE_ROUTE: RouteDefinition = {
 };
 
 /**
+ * The line under More's title — #1780. It names the camera and an instance, so
+ * where either is not offered it names only what the menu below it has.
+ */
+export function moreSummary(offered: Offered = EVERYTHING_OFFERED): string {
+  const parts = ['devices', 'files'];
+  if (offered.sideCamera) parts.push('the camera');
+  parts.push('settings');
+  if (offered.instance) parts.push('an instance');
+  parts.push('this app');
+  const sentence = `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}.`;
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+}
+
+/**
  * A game's course picker — #2292: the Games tab's *Play* leads here, and a
  * course chosen here opens the trainer game's setup on it with the game
  * switched on ({@link hrefForGamePlay}).
