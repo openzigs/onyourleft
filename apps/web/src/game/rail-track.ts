@@ -43,7 +43,8 @@
  *   each side — to the mapped bridge's end if that is nearer, and for as far
  *   as the road runs under it — on two piers a side; it ends at
  *   an abutment — a short face under the girder's bearing with a wing wall
- *   each side — in a grass embankment whose sides fall at 1 in
+ *   each side, or grass where none has room for its seat (#3525) — in a
+ *   grass embankment whose sides fall at 1 in
  *   {@link EMBANKMENT_RUN}, and the track climbs to it on that bank.
  * - **A disused line** keeps its track, rusted and grown over
  *   ({@link BALLAST_OVERGROWN}), and stands no sign at a crossing.
@@ -1344,7 +1345,9 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
    * wing wall each side turned back into the bank; and below that seat the
    * bank comes forward under the span as grass, at the bank's own slope.
    * Where the track is no higher than the seat the face stands in the ground
-   * and there is no slope. Far off the face and its wings are one face.
+   * and there is no slope; where it is higher and the face has no room to
+   * stand on its seat, the bank's end is closed in grass instead (#3525).
+   * Far off the face and its wings are one face.
    * Whether it stands on its seat is what it says; `draw` is `false` to draw
    * nothing, and `'seated'` to draw it only where it does — #3454: one fit
    * search, where a dry run and then the drawing took two.
@@ -1408,12 +1411,10 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       const stood = standingAt(ground, point[0], point[2], end.distance + cheek + 1);
       return stood !== undefined && stood.near.distance >= ON_CARRIAGEWAY_METRES;
     });
-    // (On a straight road the wings' checks fail before the face's does at every angle but
-    // about 49 to 57 degrees: the face's is for those, and for a road that bends.)
-    if (!faceClear || !standsClear(shoulder) || !standsClear(-shoulder)) {
-      // No concrete, but the bank is not left open under the girder: its end is closed in grass
-      // between the feet and the bed's edges it already has — where that, too, is clear of the
-      // carriageway, which on a skew its feet either side of the road's edge may not be.
+    // No concrete, but the bank is not left open under the girder: its end is closed in grass
+    // between the feet and the bed's edges it already has — where that, too, is clear of the
+    // carriageway, which on a skew its feet either side of the road's edge may not be.
+    const closeInGrass = (): void => {
       const closes = [0, 0.25, 0.5, 0.75, 1].every((t) => {
         const x = end.footLeft[0] + (end.footRight[0] - end.footLeft[0]) * t;
         const z = end.footLeft[2] + (end.footRight[2] - end.footLeft[2]) * t;
@@ -1424,13 +1425,24 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
           Math.sign(stood.near.lateral) === side
         );
       });
-      if (draw === true && closes) {
-        mesh.quad(EMBANKMENT_GRASS, end.footLeft, end.left, end.right, end.footRight);
-      }
+      if (closes) mesh.quad(EMBANKMENT_GRASS, end.footLeft, end.left, end.right, end.footRight);
+    };
+    // (On a straight road the wings' checks fail before the face's does at every angle but
+    // about 49 to 57 degrees: the face's is for those, and for a road that bends.)
+    if (!faceClear || !standsClear(shoulder) || !standsClear(-shoulder)) {
+      if (draw === true) closeInGrass();
       return false;
     }
     // It fits where it stands on its seat: a face down to the ground is a wall.
     if (draw === false || (draw === 'seated' && !seated)) return seated;
+    // #3525: so where the track is higher than a seat and the face has no room for one — a bridge
+    // that crosses at a skew, its open span ended at its reach and not where one fits — the bank's
+    // end is closed in grass, as where no abutment stands clear of the road, and not in a
+    // full-height concrete wall. A face no higher than its seat stands in the ground, as before.
+    if (!seated && crown - foot > ABUTMENT_SEAT_METRES + 0.5) {
+      closeInGrass();
+      return seated;
+    }
     if (near) {
       mesh.quad(
         ABUTMENT,

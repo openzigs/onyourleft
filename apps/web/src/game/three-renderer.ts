@@ -745,6 +745,7 @@ import { GROWN_SPECIES, growTree, type GrownMesh, type GrownSpecies } from './gr
 import {
   drawnScale,
   fenceFoldOf,
+  hedgeFoldOf,
   PLAN_SLOTS,
   rockSeat,
   SCENERY_SETTINGS,
@@ -1593,6 +1594,8 @@ const HEDGE_END_SHARE = { width: 0.45, height: 0.55 } as const;
  * unchanged (`boundary-footprint.test.ts`). 276 triangles: under a
  * structure's ceiling (`realistic-budget.ts` §`REALISTIC_TRIANGLES`), and the
  * same shape in both worlds. One shape, so still one instanced hedge draw.
+ * Since #3320 the realistic mesh carries the garden's clipped hedge beside
+ * it ({@link clippedHedgeFoldedGeometry}): 294 triangles an instance there.
  */
 function hedgeGeometry(): BufferGeometry {
   const half = BOUNDARY_PIECE_METRES / 2;
@@ -1655,6 +1658,73 @@ function hedgeGeometry(): BufferGeometry {
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * A clipped hedge's cross-section — #3320, in metres: **0.5** each side of
+ * its line at the foot, battered in to **0.42** under a level top at **1.2**,
+ * whose two shoulders are cut off by **0.08**. Every figure is inside the
+ * field hedge's box (half-width 0.55, top 1.3), so `settlements.ts`
+ * §`STRUCTURE_FOOTPRINTS` and every clearance read off it hold for both.
+ */
+export const CLIPPED_HEDGE_SECTION = {
+  footHalfWidth: 0.5,
+  topHalfWidth: 0.42,
+  top: 1.2,
+  shoulder: 0.08,
+} as const;
+
+/**
+ * A garden's CLIPPED hedge — #3320: square and level where the field's hedge
+ * (#1617, {@link hedgeGeometry}) is rounded and irregular. Built from numbers
+ * beside it (ADR 0009), nothing downloaded, and worn in the same photograph.
+ *
+ * One {@link BOUNDARY_PIECE_METRES} piece along `+z`, its ends square: a loft
+ * of {@link CLIPPED_HEDGE_SECTION}'s six points — the foot, the shoulder and
+ * the top's edge on one side, then the other — from one end to the other, and
+ * each end shut by a fan. Its bottom is open and {@link HEDGE_FOOT_METRES}
+ * under the ground, as the field hedge's is. **18 triangles**: five faces of
+ * two along, four at each end. Unindexed normals, so each face is flat and
+ * the cut reads as cut.
+ *
+ * The realistic world draws it inside the field hedge's own mesh
+ * ({@link clippedHedgeFoldedGeometry}); the stylised world has one hedge.
+ */
+export function clippedHedgeGeometry(): BufferGeometry {
+  const half = BOUNDARY_PIECE_METRES / 2;
+  const { footHalfWidth, topHalfWidth, top, shoulder } = CLIPPED_HEDGE_SECTION;
+  // From the +x foot, over the top, to the −x foot: the field hedge's order,
+  // so the same winding faces out.
+  const section: readonly (readonly [number, number])[] = [
+    [footHalfWidth, -HEDGE_FOOT_METRES],
+    [topHalfWidth, top - shoulder],
+    [topHalfWidth - shoulder, top],
+    [-(topHalfWidth - shoulder), top],
+    [-topHalfWidth, top - shoulder],
+    [-footHalfWidth, -HEDGE_FOOT_METRES],
+  ];
+  const positions: number[] = [];
+  for (const z of [-half, half]) {
+    for (const [x, y] of section) positions.push(x, y, z);
+  }
+  const row = section.length;
+  const index: number[] = [];
+  for (let face = 0; face + 1 < row; face += 1) {
+    const a = face;
+    const b = a + 1;
+    const c = a + row;
+    const d = c + 1;
+    index.push(a, b, c, b, d, c);
+  }
+  // Each end a fan from its +x foot: away from the piece at both.
+  for (let corner = 1; corner + 1 < row; corner += 1) {
+    index.push(0, corner + 1, corner);
+    index.push(row, row + corner, row + corner + 1);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setIndex(index);
   return geometry;
 }
 
@@ -24176,6 +24246,18 @@ function structureMaterials(
 }
 
 /**
+ * The realistic hedge's own pair — #3320: its surface's, constructed afresh,
+ * each taught the clipped hedge ({@link withClippedHedge}).
+ */
+function clippedHedgeMaterials(
+  surface: StructureSurface,
+  textures: RealisticWorld['structures'],
+): ShadedMaterials {
+  const made = structureMaterials(surface, textures);
+  return { lit: withClippedHedge(made.lit), flat: withClippedHedge(made.flat) };
+}
+
+/**
  * The realistic fence's own pair — #1274: its surface's, constructed afresh,
  * each taught the chain-link ({@link withChainLink}).
  */
@@ -24665,6 +24747,99 @@ function withChainLink<M extends Material>(material: M, wire: Texture): M {
 }
 
 /**
+ * The vertex attribute that says which hedge of the realistic hedge's folded
+ * mesh a vertex is — #3320: 0 the field's rounded hedge, 1 the garden's
+ * clipped one. @see clippedHedgeFoldedGeometry
+ */
+export const HEDGE_PART_ATTRIBUTE = 'oylHedgePart';
+
+/**
+ * The instance attribute that says which hedge an instance is — #3320:
+ * `scenery-plan.ts` §`hedgeFoldOf`. @see ScatterFold
+ */
+export const HEDGE_SHAPE_ATTRIBUTE = 'oylHedgeShape';
+
+/**
+ * The vertex rule {@link withClippedHedge} splices after `begin_vertex` —
+ * #3320, the chain-link's fold ({@link CHAIN_LINK_FOLD_GLSL}): a vertex of
+ * the hedge its instance is not goes to the instance's origin, every corner
+ * of its triangles to one point, which draws nothing.
+ *
+ * Exported for `clipped-hedge.test.ts`, which runs it.
+ */
+export const HEDGE_FOLD_GLSL = `if (abs(${HEDGE_PART_ATTRIBUTE} - ${HEDGE_SHAPE_ATTRIBUTE}) > 0.5) transformed = vec3(0.0);`;
+
+/** The materials {@link withClippedHedge} has taught. */
+const CLIPPED_HEDGE_TAUGHT = new WeakSet<Material>();
+
+/**
+ * Whether a material draws the clipped hedge folded into the field hedge.
+ *
+ * @test-facing held by `clipped-hedge.test.ts`
+ */
+export function drawsClippedHedge(material: Material): boolean {
+  return CLIPPED_HEDGE_TAUGHT.has(material);
+}
+
+/**
+ * Teaches the realistic hedge's material the clipped hedge — #3320: the fold
+ * ({@link HEDGE_FOLD_GLSL}) and nothing else, since both hedges wear the
+ * same photograph. Throws, as every splice here does, if three's program no
+ * longer holds an include it is spliced at.
+ */
+function withClippedHedge<M extends Material>(material: M): M {
+  CLIPPED_HEDGE_TAUGHT.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#3320's clipped hedge";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\nattribute float ${HEDGE_PART_ATTRIBUTE};\nattribute float ${HEDGE_SHAPE_ATTRIBUTE};`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\n${HEDGE_FOLD_GLSL}`,
+      'vertex',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-clipped-hedge`;
+  return material;
+}
+
+/**
+ * The realistic hedge's one instanced shape — #3320: the field hedge `like`
+ * (`realisticStructureGeometry('hedge', 'hedge')`) and the clipped hedge
+ * ({@link clippedHedgeGeometry}, taken through {@link projectedInMetres} in
+ * the same photograph) together, each vertex marked with its hedge
+ * ({@link HEDGE_PART_ATTRIBUTE}).
+ *
+ * ⚠️ **Folded, not a mesh of its own**, as #3320 asks: a shape of its own
+ * would be a mesh more than `realistic-budget.ts`
+ * §`REALISTIC_STRUCTURE_MESHES`' 36, which the owner allowed for the built
+ * fences and nothing else. What it costs is its 18 triangles on every hedge
+ * instance, under `realistic-budget.ts` §`REALISTIC_TRIANGLES`' `structure`.
+ */
+export function clippedHedgeFoldedGeometry(like: BufferGeometry): BufferGeometry {
+  const tile = surfaceRepeat(REALISTIC_STRUCTURE_SURFACES.hedge);
+  const clipped = projectedInMetres(clippedHedgeGeometry(), tile, 1, false);
+  const field = like.getAttribute('position').count;
+  const geometry = mergeGeometries([like, clipped]);
+  clipped.dispose();
+  if (geometry === null) throw new Error('the two hedges could not be merged');
+  const parts = new Float32Array(geometry.getAttribute('position').count).fill(1);
+  parts.fill(0, 0, field);
+  geometry.setAttribute(HEDGE_PART_ATTRIBUTE, new BufferAttribute(parts, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
  * The realistic fence's one instanced shape — #1274: the field fence `fence`
  * (`realisticStructureGeometry('fence', 'planks')`) and the chain-link piece
  * together, each vertex marked with its part ({@link CHAIN_LINK_PART_ATTRIBUTE}).
@@ -24807,9 +24982,21 @@ export class RealisticStructureBelts {
         // fence's second variant with one mesh of its own, after the fence's
         // height is read.
         if (kind === 'fence') shapes.push(builtFenceGeometry(shapes[0] as BufferGeometry));
+        // #3320: the garden's clipped hedge folded into the field hedge's
+        // one shape, after its height is read.
+        if (kind === 'hedge') {
+          const folded = clippedHedgeFoldedGeometry(shapes[0] as BufferGeometry);
+          (shapes[0] as BufferGeometry).dispose();
+          shapes[0] = folded;
+        }
         models.set(kind, shapes);
       }
       const folds = chainLink !== undefined && models.has('fence');
+      // ⚠️ A belt folds one kind (`ScatterFold`): the hedge wears its own
+      // surface and the fence planks, so no belt holds both.
+      if (folds && models.has('hedge')) {
+        throw new Error(`${surface}: the fence and the hedge cannot both fold in one belt`);
+      }
       const belt = new ScatterBelt(models, {
         skip: new Set(SCENERY_KINDS.filter((kind) => !models.has(kind))),
         materials: structureMaterials(surface, textures),
@@ -24824,7 +25011,16 @@ export class RealisticStructureBelts {
                 shapeOf: fenceFoldOf,
               },
             }
-          : {}),
+          : models.has('hedge')
+            ? {
+                fold: {
+                  kind: 'hedge',
+                  materials: clippedHedgeMaterials(surface, textures),
+                  attribute: HEDGE_SHAPE_ATTRIBUTE,
+                  shapeOf: hedgeFoldOf,
+                },
+              }
+            : {}),
       });
       // The belt wears copies. @see ScatterBelt's constructor
       for (const shapes of models.values()) for (const geometry of shapes) geometry.dispose();
@@ -27587,7 +27783,7 @@ export class MappedBuildingBelt {
   /** #3334: the plans the last refill drew as wraps, the first {@link #drawnWraps} of it. */
   readonly #wrapPlans = new Int32Array(MAPPED_KIT_NEAR_MAX);
   #drawnWraps = 0;
-  /** #3334: the wraps' candidates when last asked after, the first {@link #candidateCount} of it. */
+  /** #3334: the wraps' candidates at the last refill, the first {@link #candidateCount} of it. */
   readonly #candidates = new Int32Array(MAPPED_KIT_NEAR_MAX);
   #candidateCount = 0;
   /** #3334: scratch for {@link wrapsWouldChange}'s selection. */
@@ -27771,36 +27967,47 @@ export class MappedBuildingBelt {
   /**
    * Whether a frame at `chunk` needs a refill: the rider's chunk changed, or
    * the rung did. Or, #3334, whether it must be ASKED whether the wraps would
-   * change ({@link wrapsWouldChange}): with the downtown kit loaded, `view`
-   * given and at least one wrap drawn by the last refill, once the rider is
-   * `realistic-budget.ts` §`MAPPED_KIT_STRIDE_METRES` on from where that was
-   * last asked. So the wraps keep beside the rider and do not wait a chunk.
+   * change ({@link wrapsWouldChange}): with the downtown kit loaded and
+   * `view` given, once the rider is `realistic-budget.ts`
+   * §`MAPPED_KIT_STRIDE_METRES` on from where that was last asked. So the
+   * wraps keep beside the rider and do not wait a chunk.
    *
-   * ⚠️ **Never between chunks where the last refill drew no wrap** — PR
-   * #3343's review: on a street the house models spend the pool of, the
-   * guard draws none, and asking rewrote the whole belt three times as often
-   * as before for nothing. So a ride that comes on its first wrappable
-   * building mid-chunk draws its extrusion until the chunk's end, 100 m at
-   * the most.
+   * ⚠️ **Asked where the last refill drew no wrap too** — #3356. PR #3343's
+   * review had it not asked there: on a street the house models spend the
+   * pool of, the guard draws none, and asking rewrote the whole belt for
+   * nothing. {@link wrapsWouldChange} now keeps a refill that would draw no
+   * other wraps from rewriting anything, and not asking cost wraps: with 16
+   * billboards on such a street a ride drew 0.29 wraps a frame where a fresh
+   * refill drew 0.51.
+   *
+   * ⚠️ **And at every stride while the last refill drew fewer than six wraps
+   * and there is a candidate** — #3356. There the guard decides how many are
+   * drawn, and its answer moves with the rider while the candidates do not:
+   * asked only when the candidates changed, a ride on the street of house
+   * models drew 0.09 wraps a frame where a fresh refill drew 0.14, and 1.07
+   * where it drew 0.97. Where all six were drawn the candidates are the
+   * question, and nothing else is asked.
    *
    * One distance a frame until the stride is ridden, and nothing allocated;
    * then one pass over the plans (`mapped-buildings.ts` §`nearWrapsAt`), and
-   * `true` only where the six candidates are other plans than when last
-   * asked. That pass keeps its numbers in typed arrays and writes its list in
-   * place; `mapped-kit-belt.test.ts` holds a moving rider's frames to under
-   * three bytes a frame.
+   * `true` where the six candidates are other plans than the last refill's or
+   * the last refill was short of six. That pass keeps its numbers in typed
+   * arrays and writes its list in place; `mapped-kit-belt.test.ts` holds a
+   * moving rider's frames to under 64 KiB of the young generation over
+   * 20 000 frames, about three bytes a frame. The selection asked after
+   * (`wrapsWouldChange`) does allocate, a little, once a stride at most.
    */
   needsRefill(chunk: number, view?: MappedBuildingsInView): boolean {
     if (chunk !== this.#chunk) return true;
-    if (view === undefined || this.#drawnWraps === 0) return false;
-    const at = this.#wrapsAt;
+    if (view === undefined || this.#houses?.kit === undefined) return false;
+    const from = this.#wrapsAt;
     // Squared, and no `Math.hypot`: the engine's allocates on every call.
-    const dx = view.x - (at[0] as number);
-    const dz = view.z - (at[1] as number);
+    const dx = view.x - (from[0] as number);
+    const dz = view.z - (from[1] as number);
     if (dx * dx + dz * dz < MAPPED_KIT_STRIDE_METRES * MAPPED_KIT_STRIDE_METRES) return false;
     // In place: a frame that is not a refill allocates nothing.
-    at[0] = view.x;
-    at[1] = view.z;
+    from[0] = view.x;
+    from[1] = view.z;
     // The candidates, AS A SET: the same six nearest in another order are no change, and
     // the selection is not run for them. ⚠️ No closure in this method: one that captured a
     // local would have the engine allocate a context on every call (`mapped-blobs.test.ts`).
@@ -27813,11 +28020,13 @@ export class MappedBuildingBelt {
       }
       same = found;
     }
-    this.#remember(now);
-    return !same;
+    // ⚠️ Compared with the LAST REFILL's candidates, not kept here — #3356: with all six drawn,
+    // other candidates are always other wraps, so the belt is refilled, and the refill keeps
+    // them; short of six every stride is asked after whatever they are.
+    return !same || (now.length > 0 && this.#drawnWraps < MAPPED_KIT_NEAR_MAX);
   }
 
-  /** Keeps `candidates` as the wraps' candidates last asked after — #3334. */
+  /** Keeps `candidates` as the wraps' candidates of the last refill — #3334. */
   #remember(candidates: readonly number[]): void {
     this.#candidateCount = Math.min(candidates.length, MAPPED_KIT_NEAR_MAX);
     for (let at = 0; at < this.#candidateCount; at += 1) {
@@ -27836,8 +28045,10 @@ export class MappedBuildingBelt {
    * run into scratch, and its wraps compared with the drawn ones AS A SET.
    * The six nearest in another order, or six candidates of which the guard
    * draws the same four, are no change, and the belt is not rewritten for
-   * them. Run only where the candidates changed ({@link needsRefill}); the
-   * selection's own sort allocates a little, as it does at every refill.
+   * them. Run only where {@link needsRefill} asks: the candidates changed, or
+   * the last refill drew fewer than six (#3356). The selection allocates a
+   * little (each walk's closures, its sort and a view), as it does at every
+   * refill.
    */
   wrapsWouldChange(
     riderX: number,
@@ -28975,11 +29186,13 @@ function groundMappedBuilding(plan: FootprintPlan, caster: BlobCaster): void {
  * each structure item and billboard counted at `REALISTIC_TRIANGLES.structure`.
  * Returns the most procedural structures may then draw until the next refill,
  * or `undefined` on a frame that is not a refill — which reads one number and
- * allocates nothing; since #3334, with the downtown kit loaded and a wrap
- * drawn, it also measures one distance, and once a stride ridden passes over
- * the plans to ask after the wraps (`MappedBuildingBelt.needsRefill`). Only where the wraps' candidates are other plans is
- * the selection run (`wrapsWouldChange`), and the belt rewritten only where
- * the wraps it would draw are.
+ * allocates nothing; since #3334, with the downtown kit loaded, it also
+ * measures one distance, and once a stride ridden passes over the plans to
+ * ask after the wraps (`MappedBuildingBelt.needsRefill`). Only where the
+ * wraps' candidates are other plans, or the last refill drew fewer than six
+ * (#3356), is the selection run (`wrapsWouldChange`), which allocates a
+ * little; and the belt is rewritten only where the wraps it would draw are
+ * other plans.
  *
  * **The frame's procedural buildings and the mapped buildings are ranked
  * together, under the one cap** — the buildings by the road ahead since #2429,
@@ -29032,7 +29245,8 @@ export function refillMappedBuildings(
   RIVALS.count = count;
   RIVALS.triangles = structure;
   // #3334: between chunks the belt is rewritten only where the wraps it draws would be
-  // other plans; asked, and nothing written or allocated, where they would not.
+  // other plans; asked, and nothing written, where they would not. The asking runs the
+  // selection, which allocates a little (#3356), once a stride at most.
   if (between && !belt.wrapsWouldChange(view.x, view.z, budget, RIVALS, view.ahead)) {
     return undefined;
   }
@@ -29043,7 +29257,7 @@ export function refillMappedBuildings(
 /** {@link MappedBuildingBelt.needsRefill}'s list of candidates, reused. */
 const ASKED: number[] = [];
 
-/** {@link refillMappedBuildings}' rivals, reused so asking after the wraps allocates nothing. */
+/** {@link refillMappedBuildings}' rivals, reused: asking after the wraps makes no object for them. */
 const RIVALS: { distances: Float64Array; count: number; triangles: number } = {
   distances: new Float64Array(0),
   count: 0,

@@ -154,6 +154,7 @@ import { GroupRideError } from './errors';
 import {
   noDropRole,
   NO_DROP_REACH_METRES,
+  NO_DROP_SWEEP_TOW_SHARE,
   startNoDrop,
   stepNoDrop,
   type NoDropState,
@@ -161,6 +162,7 @@ import {
 import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan } from './plan';
 import {
   ROTATION_CATCH_UP_SHARE,
+  latchWheelOf,
   ROTATION_EASE_SHARE,
   ROTATION_RIDER_GRACE_MS,
   riderSurging,
@@ -279,6 +281,13 @@ export interface GroupRideInput {
   readonly rider: MemberView;
   /** Whether the rider pressed pull off since the last tick. */
   readonly riderSignal?: boolean;
+  /**
+   * The rider's power now, watts, or `null` with no live reading (#3498, the
+   * owner's ruling of 2026-11-30): the rotation reads it to tell a surge, a
+   * jump over the rider's own recent average, from a steady effort over the
+   * group's speed. Absent or `null`, the surge is read on speed alone.
+   */
+  readonly riderPowerWatts?: number | null;
   /** Whether the rider has chosen to sit in. */
   readonly riderSittingIn?: boolean;
   /**
@@ -476,6 +485,7 @@ export function stepGroupRide(
     climbAheadM,
     bendRadiusM: input.bendRadiusM ?? null,
     riderSignal: input.riderSignal ?? false,
+    riderPowerWatts: input.riderPowerWatts ?? null,
     riderSittingIn: input.riderSittingIn ?? false,
   };
   const decision = stepRotation(lineBefore, view);
@@ -549,15 +559,34 @@ export function stepGroupRide(
     const asked = rotation.demands[id] as number;
     let wanted: number;
     if (id === noDrop.sweep) {
-      // The sweep: a wheel gap ahead of the rider, at the rider's speed. The
-      // wheel rule on a place two gaps up the road from them.
       const rider = at(riderId);
-      wanted = botWheelWatts({
-        gapMetres: rider.distanceM + 2 * BOT_TACTIC_WHEEL_GAP_METRES - own.distanceM,
-        closingMetresPerSecond: own.speedMps - rider.speedMps,
-        holdWatts: physics.holdWatts(rider.speedMps, grade, k) + surplusOf(riderId),
-        cpWatts,
-      });
+      // #3498, the owner's ruling of 2026-11-30: a rider on the sweep's
+      // wheel is towed back up to the line (`no-drop.ts` §2 decides when),
+      // {@link NO_DROP_SWEEP_TOW_SHARE} over their speed and never past the
+      // wheel of the bot ahead of it. Holding each other's speed, the two went
+      // down together and the line rode away to the reach.
+      const towGap = own.distanceM - rider.distanceM;
+      if (noDrop.towing && seat > 0 && towGap > 0) {
+        const towMps = rider.speedMps * (1 + NO_DROP_SWEEP_TOW_SHARE);
+        wanted = Math.min(
+          onWheel(order[seat - 1] as string),
+          botWheelWatts({
+            gapMetres: BOT_TACTIC_WHEEL_GAP_METRES,
+            closingMetresPerSecond: own.speedMps - towMps,
+            holdWatts: physics.holdWatts(towMps, grade, k),
+            cpWatts,
+          }),
+        );
+      } else {
+        // The sweep: a wheel gap ahead of the rider, at the rider's speed. The
+        // wheel rule on a place two gaps up the road from them.
+        wanted = botWheelWatts({
+          gapMetres: rider.distanceM + 2 * BOT_TACTIC_WHEEL_GAP_METRES - own.distanceM,
+          closingMetresPerSecond: own.speedMps - rider.speedMps,
+          holdWatts: physics.holdWatts(rider.speedMps, grade, k) + surplusOf(riderId),
+          cpWatts,
+        });
+      }
     } else if (seat === 0) {
       const planned: number = plan.powerAt(own.distanceM, ledger);
       if (easing) {
@@ -616,7 +645,8 @@ export function stepGroupRide(
       // speed where the line is slower than it is asked: behind a rider on
       // the front who cannot hold the group's speed it still drops back
       // (#3301), and the line is not left waiting for a change to finish.
-      const last = onWheel(order[order.length - 1] as string);
+      // #3498: never onto a rider who is up the road of the last bot.
+      const last = onWheel(latchWheelOf(order, members, riderId));
       const drift = Math.min(asked, at(order[0] as string).speedMps * (1 - ROTATION_EASE_SHARE));
       wanted = rotation.roles[id] === 'latching' ? last : Math.max(last, held(drift));
     }
