@@ -27782,7 +27782,7 @@ export class MappedBuildingBelt {
   /** #3334: the plans the last refill drew as wraps, the first {@link #drawnWraps} of it. */
   readonly #wrapPlans = new Int32Array(MAPPED_KIT_NEAR_MAX);
   #drawnWraps = 0;
-  /** #3334: the wraps' candidates when last asked after, the first {@link #candidateCount} of it. */
+  /** #3334: the wraps' candidates at the last refill, the first {@link #candidateCount} of it. */
   readonly #candidates = new Int32Array(MAPPED_KIT_NEAR_MAX);
   #candidateCount = 0;
   /** #3334: scratch for {@link wrapsWouldChange}'s selection. */
@@ -27966,36 +27966,47 @@ export class MappedBuildingBelt {
   /**
    * Whether a frame at `chunk` needs a refill: the rider's chunk changed, or
    * the rung did. Or, #3334, whether it must be ASKED whether the wraps would
-   * change ({@link wrapsWouldChange}): with the downtown kit loaded, `view`
-   * given and at least one wrap drawn by the last refill, once the rider is
-   * `realistic-budget.ts` §`MAPPED_KIT_STRIDE_METRES` on from where that was
-   * last asked. So the wraps keep beside the rider and do not wait a chunk.
+   * change ({@link wrapsWouldChange}): with the downtown kit loaded and
+   * `view` given, once the rider is `realistic-budget.ts`
+   * §`MAPPED_KIT_STRIDE_METRES` on from where that was last asked. So the
+   * wraps keep beside the rider and do not wait a chunk.
    *
-   * ⚠️ **Never between chunks where the last refill drew no wrap** — PR
-   * #3343's review: on a street the house models spend the pool of, the
-   * guard draws none, and asking rewrote the whole belt three times as often
-   * as before for nothing. So a ride that comes on its first wrappable
-   * building mid-chunk draws its extrusion until the chunk's end, 100 m at
-   * the most.
+   * ⚠️ **Asked where the last refill drew no wrap too** — #3356. PR #3343's
+   * review had it not asked there: on a street the house models spend the
+   * pool of, the guard draws none, and asking rewrote the whole belt for
+   * nothing. {@link wrapsWouldChange} now keeps a refill that would draw no
+   * other wraps from rewriting anything, and not asking cost wraps: with 16
+   * billboards on such a street a ride drew 0.29 wraps a frame where a fresh
+   * refill drew 0.51.
+   *
+   * ⚠️ **And at every stride while the last refill drew fewer than six wraps
+   * and there is a candidate** — #3356. There the guard decides how many are
+   * drawn, and its answer moves with the rider while the candidates do not:
+   * asked only when the candidates changed, a ride on the street of house
+   * models drew 0.09 wraps a frame where a fresh refill drew 0.14, and 1.07
+   * where it drew 0.97. Where all six were drawn the candidates are the
+   * question, and nothing else is asked.
    *
    * One distance a frame until the stride is ridden, and nothing allocated;
    * then one pass over the plans (`mapped-buildings.ts` §`nearWrapsAt`), and
-   * `true` only where the six candidates are other plans than when last
-   * asked. That pass keeps its numbers in typed arrays and writes its list in
-   * place; `mapped-kit-belt.test.ts` holds a moving rider's frames to under
-   * three bytes a frame.
+   * `true` where the six candidates are other plans than the last refill's or
+   * the last refill was short of six. That pass keeps its numbers in typed
+   * arrays and writes its list in place; `mapped-kit-belt.test.ts` holds a
+   * moving rider's frames to under 64 KiB of the young generation over
+   * 20 000 frames, about three bytes a frame. The selection asked after
+   * (`wrapsWouldChange`) does allocate, a little, once a stride at most.
    */
   needsRefill(chunk: number, view?: MappedBuildingsInView): boolean {
     if (chunk !== this.#chunk) return true;
-    if (view === undefined || this.#drawnWraps === 0) return false;
-    const at = this.#wrapsAt;
+    if (view === undefined || this.#houses?.kit === undefined) return false;
+    const from = this.#wrapsAt;
     // Squared, and no `Math.hypot`: the engine's allocates on every call.
-    const dx = view.x - (at[0] as number);
-    const dz = view.z - (at[1] as number);
+    const dx = view.x - (from[0] as number);
+    const dz = view.z - (from[1] as number);
     if (dx * dx + dz * dz < MAPPED_KIT_STRIDE_METRES * MAPPED_KIT_STRIDE_METRES) return false;
     // In place: a frame that is not a refill allocates nothing.
-    at[0] = view.x;
-    at[1] = view.z;
+    from[0] = view.x;
+    from[1] = view.z;
     // The candidates, AS A SET: the same six nearest in another order are no change, and
     // the selection is not run for them. ⚠️ No closure in this method: one that captured a
     // local would have the engine allocate a context on every call (`mapped-blobs.test.ts`).
@@ -28008,11 +28019,13 @@ export class MappedBuildingBelt {
       }
       same = found;
     }
-    this.#remember(now);
-    return !same;
+    // ⚠️ Compared with the LAST REFILL's candidates, not kept here — #3356: with all six drawn,
+    // other candidates are always other wraps, so the belt is refilled, and the refill keeps
+    // them; short of six every stride is asked after whatever they are.
+    return !same || (now.length > 0 && this.#drawnWraps < MAPPED_KIT_NEAR_MAX);
   }
 
-  /** Keeps `candidates` as the wraps' candidates last asked after — #3334. */
+  /** Keeps `candidates` as the wraps' candidates of the last refill — #3334. */
   #remember(candidates: readonly number[]): void {
     this.#candidateCount = Math.min(candidates.length, MAPPED_KIT_NEAR_MAX);
     for (let at = 0; at < this.#candidateCount; at += 1) {
@@ -28031,8 +28044,10 @@ export class MappedBuildingBelt {
    * run into scratch, and its wraps compared with the drawn ones AS A SET.
    * The six nearest in another order, or six candidates of which the guard
    * draws the same four, are no change, and the belt is not rewritten for
-   * them. Run only where the candidates changed ({@link needsRefill}); the
-   * selection's own sort allocates a little, as it does at every refill.
+   * them. Run only where {@link needsRefill} asks: the candidates changed, or
+   * the last refill drew fewer than six (#3356). The selection allocates a
+   * little (each walk's closures, its sort and a view), as it does at every
+   * refill.
    */
   wrapsWouldChange(
     riderX: number,
@@ -29170,11 +29185,13 @@ function groundMappedBuilding(plan: FootprintPlan, caster: BlobCaster): void {
  * each structure item and billboard counted at `REALISTIC_TRIANGLES.structure`.
  * Returns the most procedural structures may then draw until the next refill,
  * or `undefined` on a frame that is not a refill — which reads one number and
- * allocates nothing; since #3334, with the downtown kit loaded and a wrap
- * drawn, it also measures one distance, and once a stride ridden passes over
- * the plans to ask after the wraps (`MappedBuildingBelt.needsRefill`). Only where the wraps' candidates are other plans is
- * the selection run (`wrapsWouldChange`), and the belt rewritten only where
- * the wraps it would draw are.
+ * allocates nothing; since #3334, with the downtown kit loaded, it also
+ * measures one distance, and once a stride ridden passes over the plans to
+ * ask after the wraps (`MappedBuildingBelt.needsRefill`). Only where the
+ * wraps' candidates are other plans, or the last refill drew fewer than six
+ * (#3356), is the selection run (`wrapsWouldChange`), which allocates a
+ * little; and the belt is rewritten only where the wraps it would draw are
+ * other plans.
  *
  * **The frame's procedural buildings and the mapped buildings are ranked
  * together, under the one cap** — the buildings by the road ahead since #2429,
@@ -29227,7 +29244,8 @@ export function refillMappedBuildings(
   RIVALS.count = count;
   RIVALS.triangles = structure;
   // #3334: between chunks the belt is rewritten only where the wraps it draws would be
-  // other plans; asked, and nothing written or allocated, where they would not.
+  // other plans; asked, and nothing written, where they would not. The asking runs the
+  // selection, which allocates a little (#3356), once a stride at most.
   if (between && !belt.wrapsWouldChange(view.x, view.z, budget, RIVALS, view.ahead)) {
     return undefined;
   }
@@ -29238,7 +29256,7 @@ export function refillMappedBuildings(
 /** {@link MappedBuildingBelt.needsRefill}'s list of candidates, reused. */
 const ASKED: number[] = [];
 
-/** {@link refillMappedBuildings}' rivals, reused so asking after the wraps allocates nothing. */
+/** {@link refillMappedBuildings}' rivals, reused: asking after the wraps makes no object for them. */
 const RIVALS: { distances: Float64Array; count: number; triangles: number } = {
   distances: new Float64Array(0),
   count: 0,
