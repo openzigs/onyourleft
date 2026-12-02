@@ -97,6 +97,7 @@ function rig(): { readonly controller: RideController; readonly advance: () => P
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A' })],
   });
   let laps = 0;
+  let rides = 0;
   const controller = createRideController({
     transport,
     store: {
@@ -116,7 +117,8 @@ function rig(): { readonly controller: RideController; readonly advance: () => P
     now: () => bench.now,
     openTrainer: simulatedOpenTrainer(bench, { written: [] }),
     rideSave: {
-      newActivityId: () => activityId('the-test'),
+      // A new id for each ride, as production's are (#3626: which ride an offer is for matters).
+      newActivityId: () => activityId(`the-test-${String((rides += 1))}`),
       newLapId: () => lapId(`lap-${String((laps += 1))}`),
       timeZone: 'Europe/London',
       store: {
@@ -133,6 +135,9 @@ function rig(): { readonly controller: RideController; readonly advance: () => P
   };
 }
 
+/** One more second of the last {@link rideBuiltIn}'s ride, after it — #3626. */
+let rideOn: () => Promise<void> = () => Promise.reject(new Error('no ride yet'));
+
 /**
  * Ride a built-in from *Ride it*'s address for `forSeconds` of its workout,
  * then end the workout and the ride and save it.
@@ -145,6 +150,7 @@ async function rideBuiltIn(id: string, forSeconds: number): Promise<RideControll
   const offered = offeredWorkout(ride, ATHLETE_A, undefined, 1_800_000_000);
   if (offered.status !== 'offered') throw new Error(offered.message);
   const { controller, advance } = rig();
+  rideOn = advance;
   await controller.pair('trainer');
   await controller.requestTrainerControl();
   await controller.start();
@@ -361,7 +367,8 @@ describe('a workout over an unanswered estimate — #3626', () => {
 
     expect(controller.getSnapshot().phase).toBe('stopped');
     expect(said()).toContain('Ride saved');
-    expect(offerShown()).toBe(true);
+    // One estimate, under its card — never drawn a second time beside it.
+    expect(document.querySelectorAll('[data-oyl-threshold-offer]')).toHaveLength(1);
 
     await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep));
     await settle();
@@ -419,5 +426,70 @@ describe('a workout over an unanswered estimate — #3626', () => {
     expect(controller.getSnapshot().phase).toBe('recording');
     expect(offerShown()).toBe(false);
     controller.dispose();
+  });
+
+  it('an answer for another ride marks nothing — #3626’s re-review', async () => {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    const held = controller.getSnapshot().thresholdOffer;
+    expect(held?.answered).toBe(false);
+    controller.noteThresholdOfferAnswered(activityId('another-ride'));
+    expect(controller.getSnapshot().thresholdOffer?.answered).toBe(false);
+    controller.noteThresholdOfferAnswered(held!.activityId);
+    expect(controller.getSnapshot().thresholdOffer?.answered).toBe(true);
+    controller.dispose();
+  });
+
+  it('Done on a later ride’s card leaves the earlier ride’s offer beside the screen — #3626’s re-review', async () => {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    const test = controller.getSnapshot().savedRide?.activityId;
+    await workoutScreen(controller);
+    await pressRide(controller);
+    // The workout ridden and saved: a card of its own, with no estimate.
+    for (let second = 0; second < 3; second += 1) {
+      await rideOn();
+    }
+    controller.armStop();
+    await controller.confirmStop();
+    await untilSettled(() => said().includes('Ride saved'));
+    const later = controller.getSnapshot().savedRide?.activityId;
+    expect(later).toBeDefined();
+    expect(later).not.toBe(test);
+    expect(offerShown()).toBe(true);
+
+    await activateWithKeyboard(buttonSaying('Done'));
+    await settle();
+    expect(said()).not.toContain('Ride saved');
+    // The test's estimate is still there to answer.
+    expect(controller.getSnapshot().thresholdOffer?.activityId).toBe(test);
+    expect(offerShown()).toBe(true);
+    controller.dispose();
+  });
+
+  it('Not now, beside the new ride, puts the offer away for good and writes nothing — #3626’s re-review', async () => {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    await workoutScreen(controller);
+    await pressRide(controller);
+    expect(offerShown()).toBe(true);
+    // Not under the card: the card has *Done*.
+    await activateWithKeyboard(
+      buttonSaying(`${THRESHOLD_OFFER_TEXT.notNow}: ${THRESHOLD_OFFER_TEXT.heading}`),
+    );
+    await settle();
+    expect(offerShown()).toBe(false);
+    expect(controller.getSnapshot().thresholdOffer?.answered).toBe(true);
+    // Not drawn again on a screen mounted again, the workout still riding.
+    mounted?.unmount();
+    mounted = await mount(
+      <RideView
+        controller={controller}
+        analysis={{ athleteId: ATHLETE_A, store: freshStore() }}
+        query={WORKOUT_ADDRESS}
+      />,
+    );
+    await untilSettled(() => said().includes('Workout: '));
+    expect(offerShown()).toBe(false);
+    controller.dispose();
+
+    expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_NOW));
   });
 });

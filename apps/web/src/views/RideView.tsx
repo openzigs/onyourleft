@@ -257,13 +257,17 @@ function LiveRide({
     if (rideInProgress(snapshot.phase)) {
       if (ride === undefined) riddenForWorkout.delete(controller);
       else riddenForWorkout.set(controller, 'recording');
-    } else if (
-      snapshot.savedRide !== undefined &&
-      riddenForWorkout.get(controller) === 'recording'
-    ) {
-      riddenForWorkout.set(controller, snapshot.savedRide.activityId);
+    } else if (snapshot.savedRide !== undefined) {
+      if (riddenForWorkout.get(controller) === 'recording') {
+        riddenForWorkout.set(controller, snapshot.savedRide.activityId);
+      }
+    } else if (!snapshot.stopping) {
+      // #3626's re-review: idle, or stopped with nothing saved (discarded,
+      // empty, failed). A mark left here would be handed to the next ride
+      // saved anywhere — a game ride, say — and keep ITS card on opening.
+      riddenForWorkout.delete(controller);
     }
-  }, [controller, ride, snapshot.phase, snapshot.savedRide]);
+  }, [controller, ride, snapshot.phase, snapshot.savedRide, snapshot.stopping]);
   useEffect(() => {
     if (ride === undefined) return;
     const now = controller.getSnapshot();
@@ -283,7 +287,9 @@ function LiveRide({
    * recording, and the offer comes with it — drawn beside the new ride,
    * after its readings, until it is answered. Answered HERE, its answer stays
    * on this screen; answered under the card before the press, or on a screen
-   * since left, it is not drawn again.
+   * since left, it is not drawn again. *Not now* (#3626's re-review) counts
+   * as an answer and takes the section away at once: it outlives every new
+   * ride otherwise, and the card's *Done* has gone with the card.
    */
   const [offerAnsweredHere, setOfferAnsweredHere] = useState<string | undefined>(undefined);
   const carriedOffer = snapshot.thresholdOffer;
@@ -493,6 +499,9 @@ function LiveRide({
             }}
             onAnswered={() => {
               setOfferAnsweredHere(offerBeside.activityId);
+              controller.noteThresholdOfferAnswered(offerBeside.activityId);
+            }}
+            onNotNow={() => {
               controller.noteThresholdOfferAnswered(offerBeside.activityId);
             }}
           />

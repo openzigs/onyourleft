@@ -3510,3 +3510,32 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
   expect(seen.tops[1] ?? 0).toBeGreaterThan(seen.tops[0] ?? 0);
   expect(set).toBeGreaterThanOrEqual(seen.row - 1);
 });
+
+/*
+ * #3626, the owner's ruling of 2026-12-02: a stopped ramp test whose estimate
+ * is not answered keeps its card and offer when a workout is opened over it,
+ * so the workout list stands beside them. The first *Ride* must still clear
+ * the fold floor (#669, #1329) at the owner's tablet, bare and in the shell,
+ * and the estimate is drawn once — under its card, not again beside it.
+ */
+for (const viewport of [TABLET, TABLET_IN_THE_SHELL]) {
+  test(`#3626 — a saved ramp test with its offer open, and the workout list — the first Ride clears the fold — ${viewport.name}`, async ({
+    page,
+  }, testInfo) => {
+    await open(page, viewport, '?ride=saved&test=ramp');
+    await expect(page.getByRole('button', { name: STARTS_A_WORKOUT })).toBeVisible();
+    const seen = await measure(page);
+    expect(seen.resultCard, 'the result card did not render').toBeDefined();
+    expect(await page.locator('[data-oyl-threshold-offer]').count()).toBe(1);
+    const first = seen.controls.find((each) => each.group === 'trainer' && startsAWorkout(each));
+    if (first === undefined) throw new Error('no Ride control on the page');
+    expect(first.name).toBe(STARTS_A_WORKOUT);
+    const margin = foldMargin(first.box.bottom, viewport);
+    const note = `the first Ride ${margin.toFixed(1)} px above the fold beside a saved ramp test and its open offer`;
+    testInfo.annotations.push({ type: '#3626', description: note });
+    console.log(`#3626 — ${viewport.name} — ${note}`);
+    expect(seen.scrollY).toBe(0);
+    expect(onScreen(first, viewport), describeControl(first)).toBe(true);
+    expect(margin, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
+  });
+}

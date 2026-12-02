@@ -52,6 +52,14 @@ export interface ThresholdOfferProps {
    * leaves its card, and this offer, where they are.
    */
   readonly onAnswered?: (() => void) | undefined;
+  /**
+   * #3626's re-review: where given, a quiet *Not now* under the two answers,
+   * which puts the offer away and writes nothing. Offered beside a NEW ride,
+   * where the result card's *Done* is no longer there to do it; it counts as
+   * an answer, so the offer is never asked again — the rider's choice, never
+   * lost silently. Absent under the card, which has *Done*.
+   */
+  readonly onNotNow?: (() => void) | undefined;
 }
 
 /** What the offer says. */
@@ -59,6 +67,7 @@ export const THRESHOLD_OFFER_TEXT = {
   heading: 'Threshold estimate',
   accept: (power: Watts): string => `Set my threshold to ${String(power)} W`,
   keep: 'Keep my threshold as it is',
+  notNow: 'Not now',
   accepted: (power: Watts): string =>
     `Your threshold power is now ${String(power)} W. Workouts and zones use it from now on.`,
   kept: 'Your threshold power is as it was. Nothing was changed.',
@@ -76,6 +85,7 @@ export function ThresholdOffer({
   analysis,
   onAccepted,
   onAnswered,
+  onNotNow,
 }: ThresholdOfferProps): JSX.Element {
   const headingId = useId();
   const [answer, setAnswer] = useState<Answer | undefined>(undefined);
@@ -143,6 +153,14 @@ export function ThresholdOffer({
                 }}
               >
                 {THRESHOLD_OFFER_TEXT.keep}
+              </Button>
+            </p>
+          )}
+          {answer !== undefined || onNotNow === undefined ? null : (
+            <p>
+              <Button variant="tertiary" type="button" onClick={onNotNow}>
+                {THRESHOLD_OFFER_TEXT.notNow}
+                <span className="oyl-visually-hidden">: {THRESHOLD_OFFER_TEXT.heading}</span>
               </Button>
             </p>
           )}

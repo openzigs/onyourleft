@@ -362,4 +362,33 @@ describe('one Ride press on a workout — #3616', () => {
     await until(() => screen.controller.getSnapshot().phase === 'idle', 'the ride put away');
     expect(document.body.textContent).not.toContain(RESULT_CARD);
   });
+
+  it('a workout ride discarded leaves no mark: the next ride, saved on the game screen, is put away by the workout address — #3626’s re-review', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(2);
+    screen.controller.armStop();
+    screen.controller.armDiscard();
+    expect(await screen.controller.confirmDiscard()).toBe(true);
+    await settle();
+    expect(screen.controller.getSnapshot().saveState).toBe('discarded');
+
+    // The game screen: the Ride screen is not mounted while that ride is ridden.
+    mounted?.unmount();
+    mounted = undefined;
+    expect(await screen.controller.startNewRide()).toBe(true);
+    await screen.controller.start();
+    await screen.ride(2);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    expect(screen.controller.getSnapshot().saveState).toBe('saved');
+
+    await screen.open('workout=built-in%3Aendurance-gentle-surges');
+    await until(() => screen.controller.getSnapshot().phase === 'idle', 'the game ride put away');
+    expect(document.body.textContent).not.toContain(RESULT_CARD);
+  });
 });
