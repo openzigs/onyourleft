@@ -522,6 +522,78 @@ describe('a wrap never costs a building, a structure or a surface — #3334', ()
     expect(kitted).toBeGreaterThan(0);
     expect(refills).toBeGreaterThan(100);
   });
+
+  it('returns the walk it compared: every candidate the frame draws near is a wrap where nothing was given up — #3354', () => {
+    // The terrace street with the road ahead, as a ride refills it. A candidate the walk never
+    // reaches is no wrap; one it does reach is, unless the guard gave a wrap up. Until #3354 a
+    // walk that held was walked again allowed only as many wraps as it took, which chooses
+    // among fewer candidates (`nearWraps`): a reached candidate fell out of the list, and the
+    // frame drew it as its extrusion, though the walk compared had drawn it as its wrap.
+    const steps = Math.round(MAPPED_RANKED_AHEAD_METRES / MAPPED_AHEAD_STEP_METRES);
+    let frames = 0;
+    let unreached = 0;
+    for (const urban of ['town', 'city-centre'] as const) {
+      const of = mappedBuildingsOf(
+        footprintPlans(
+          street.corridor,
+          landClassMask(street.corridor),
+          street.profile,
+          street.origin,
+          undefined,
+          everywhere(urban),
+        ).plans,
+      );
+      for (let along = 1_000; along <= 1_400; along += 5) {
+        const rider = roadAt(along);
+        const ahead = new Float32Array((steps + 1) * 2);
+        for (let step = 0; step <= steps; step += 1) {
+          const point = roadAt(along + step * MAPPED_AHEAD_STEP_METRES);
+          ahead[step * 2] = point.x;
+          ahead[step * 2 + 1] = point.z;
+        }
+        const pick = (kit: boolean): MappedSelection => {
+          const into = new MappedSelection();
+          selectMappedBuildings(
+            of,
+            rider.x,
+            rider.z,
+            MAPPED_BUILDING_TRIANGLES,
+            into,
+            MAPPED_BUILDING_DRAW_CALLS,
+            undefined,
+            undefined,
+            ahead,
+            kit,
+          );
+          return into;
+        };
+        const bare = pick(false);
+        const wrapped = pick(true);
+        const where = `${urban} ${String(along)} m`;
+        // Nothing to give up here: as many buildings as with no wrap, and none passed over.
+        expect(wrapped.count, where).toBe(bare.count);
+        expect(wrapped.passed, where).toBe(0);
+        const candidates = new Set(nearWraps(of, rider.x, rider.z, ahead));
+        const reached: number[] = [];
+        const kitted: number[] = [];
+        for (let at = 0; at < wrapped.count; at += 1) {
+          const index = wrapped.plans[at] as number;
+          if (candidates.has(index) && wrapped.far[at] === 0) reached.push(index);
+          if (wrapped.kitted[at] === 1) kitted.push(index);
+        }
+        expect(
+          kitted.sort((a, b) => a - b),
+          where,
+        ).toEqual(reached.sort((a, b) => a - b));
+        if (reached.length < candidates.size) unreached += 1;
+        frames += 1;
+      }
+    }
+    // Control: frames where a candidate is not reached, which is where a walk again with the
+    // count taken chose among fewer candidates than the walk compared.
+    expect(unreached).toBeGreaterThan(10);
+    expect(frames).toBe(162);
+  });
 });
 
 describe('the kit a loaded scene is read as — #3334', () => {

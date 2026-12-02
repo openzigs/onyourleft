@@ -545,30 +545,9 @@ export function selectMappedBuildings(
 ): void {
   // No closure and no object here: since #3334 the belt runs this between chunks too, to ask
   // whether the wraps would change, on a frame that may write nothing.
-  const most = kit ? MAPPED_KIT_NEAR_MAX : 0;
-  walkMappedBuildings(
-    buildings,
-    x,
-    z,
-    triangleBudget,
-    into,
-    surfaceSlots,
-    rivals,
-    models,
-    ahead,
-    most,
-    reach,
-  );
-  if (!kit) return;
-  // #3334: never fewer buildings, nor fewer structures ranked in, nor more passed over, than
-  // the same refill draws with no wrap at all. Where the wraps took triangles or a surface slot
-  // a farther building or a structure was drawn in, one wrap fewer, until none is. ⚠️ Not
-  // skipped where the first walk took no wrap: a wrap tried and not fitting stops that walk
-  // short, and the bare walk is what it must not be shorter than.
-  const firstCount = into.count;
-  const firstRivals = into.rivals;
-  const firstPassed = into.passed;
-  let wraps = into.kitCount;
+  //
+  // The walk with no wrap first: with no kit it is the refill's, and with one it is what the
+  // wraps must not leave the frame short of.
   walkMappedBuildings(
     buildings,
     x,
@@ -582,28 +561,19 @@ export function selectMappedBuildings(
     0,
     reach,
   );
+  if (!kit) return;
+  // #3334: never fewer buildings, nor fewer structures ranked in, nor more passed over, than
+  // the same refill draws with no wrap at all. Where the wraps took triangles or a surface slot
+  // a farther building or a structure was drawn in, one wrap fewer, until none is. ⚠️ Compared
+  // where it took no wrap too: a wrap tried and not fitting stops a walk short.
   const bareCount = into.count;
   const bareRivals = into.rivals;
   const barePassed = into.passed;
-  if (wraps === 0) return;
-  if (firstCount >= bareCount && firstRivals >= bareRivals && firstPassed <= barePassed) {
-    walkMappedBuildings(
-      buildings,
-      x,
-      z,
-      triangleBudget,
-      into,
-      surfaceSlots,
-      rivals,
-      models,
-      ahead,
-      wraps,
-      reach,
-    );
-    return;
-  }
-  while (wraps > 0) {
-    wraps -= 1;
+  let wraps = MAPPED_KIT_NEAR_MAX;
+  // #3354: what is returned is always the walk just compared, never one walked again after
+  // it. A walk allowed fewer wraps chooses among fewer candidates (`nearWraps`), so walking
+  // again with the count the first walk took can draw other plans than the ones compared.
+  for (let walk = 0; ; walk += 1) {
     walkMappedBuildings(
       buildings,
       x,
@@ -618,7 +588,24 @@ export function selectMappedBuildings(
       reach,
     );
     if (into.count >= bareCount && into.rivals >= bareRivals && into.passed <= barePassed) return;
+    // The first walk's fewer: from what it took, one at a time, as before #3354.
+    wraps = (walk === 0 ? into.kitCount : wraps) - 1;
+    if (wraps <= 0) break;
   }
+  // No wrap fits without a cost: the bare walk again, which the guard holds by definition.
+  walkMappedBuildings(
+    buildings,
+    x,
+    z,
+    triangleBudget,
+    into,
+    surfaceSlots,
+    rivals,
+    models,
+    ahead,
+    0,
+    reach,
+  );
 }
 
 const NO_WRAPS: readonly number[] = [];
