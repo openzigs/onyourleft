@@ -31,6 +31,10 @@
  *   the group's clock. The HUD's cue line and the announcer read it
  *   (`hud/group-ride-hud.ts`); {@link groupRideStrip} is the HUD's role strip.
  *   **With no power reading the selector says nothing** (ADR 0101 D-6.11).
+ * - **{@link GroupRideSession.mark}**, the quiet mark (#3446, D-5.6): a
+ *   correction the selector kept as a mark in place of a third cue in a row,
+ *   with its instant. The strip draws it for its shown time; it is never a
+ *   cue, so the cue line, the announcer and a sound never see it.
  *
  * ## The rider has stopped
  *
@@ -137,9 +141,10 @@
  */
 
 import {
-  GROUP_PLAN_FACTOR_CEILING,
+  GROUP_MAKEUP_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   nextUnit,
+  noDropWaitTold,
   raceRandom,
   startCues,
   startGroupRide,
@@ -179,9 +184,12 @@ import { botSkinFor, seededRiderBody } from '../rider-body';
 import {
   GROUP_RIDE_CUE_SHOWN_SECONDS,
   groupRideCueSelected,
+  groupRideMarkSelected,
+  groupRideMarkShowing,
   type GroupRideCueShown,
   type GroupRideHud,
   type GroupRideLineShown,
+  type GroupRideMarkShown,
   type GroupRideWalkthroughShown,
 } from '../hud/group-ride-hud';
 import type { RaceBotInput } from '../scene';
@@ -253,7 +261,8 @@ export function groupLine(
 ): readonly LineMember[] {
   const least = Math.max(
     GROUP_BOT_CP_WATTS,
-    GROUP_BOT_CP_MARGIN * GROUP_PLAN_FACTOR_CEILING * basePowerWatts,
+    // #3593: over the most a late group's front rides to make time up, not only the plan's own most.
+    GROUP_BOT_CP_MARGIN * GROUP_MAKEUP_FACTOR_CEILING * basePowerWatts,
   );
   const line: LineMember[] = [];
   let random = raceRandom(seed);
@@ -300,6 +309,8 @@ export interface GroupRideSession {
   readonly cues: CueState;
   /** The last cue selected, `undefined` before the ride's first. @see GroupRideCueShown */
   readonly cue: GroupRideCueShown | undefined;
+  /** The last quiet mark kept (#3446), `undefined` before the ride's first. @see GroupRideMarkShown */
+  readonly mark: GroupRideMarkShown | undefined;
   /** Where the pack layout draws each bot. */
   readonly pack: PackLayout;
   /**
@@ -506,6 +517,7 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     // #3422: the coaching chosen; a choice that names none is coached as before levels.
     cues: startCues(0, { level: choice.level ?? 'learn', fade: choice.fade === true }),
     cue: undefined,
+    mark: undefined,
     log: [{ at: 0, phase, role, groupSpeed: groupSpeedMps }],
     logCut: false,
     startedAt: undefined,
@@ -680,7 +692,7 @@ export function stepGroupRideSession(
   if (ticks === 0) return session;
   const from = session.rider;
   const to = step.rider;
-  let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue } = session;
+  let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue, mark } = session;
   let { riderSteer, steeredBefore, pullOffAsked, walkthrough, walkthroughLine } = session;
   let { log, corrections } = session;
   const powerWatts = cueWatts(step.powerWatts);
@@ -702,6 +714,8 @@ export function stepGroupRideSession(
         // holds as one flag; the choice, for as long as it is on.
         riderSignal: session.pullOffPressed,
         riderSittingIn: session.sittingIn,
+        // #3498: a surge is a jump in power, not a steady effort over the group.
+        riderPowerWatts: powerWatts,
       },
       session.road,
     );
@@ -716,6 +730,8 @@ export function stepGroupRideSession(
       thresholdWatts,
       // #3420: a drop ride's warning, said once a departure.
       warningEndsAtMs: ridden.warningEndsAtMs,
+      // #3593: a soft wait and a set-off say nothing.
+      waitTold: noDropWaitTold(ridden.state.noDrop),
     });
     cues = chosen.state;
     const phaseNow = ridden.rotation.state.phase;
@@ -747,6 +763,7 @@ export function stepGroupRideSession(
         ridden.line.atMs / 1_000 - walkthroughLine.atSeconds >= GROUP_RIDE_CUE_SHOWN_SECONDS);
     if (coaching) {
       cue = groupRideCueSelected(cue, chosen.cue, ridden.line.atMs / 1_000);
+      mark = groupRideMarkSelected(mark, chosen.mark, ridden.line.atMs / 1_000);
       // #3383: each correction said, and each kept as a quiet mark instead.
       const corrected =
         chosen.cue?.family === 'correction'
@@ -803,6 +820,7 @@ export function stepGroupRideSession(
     role,
     cues,
     cue,
+    mark,
     pack,
     riderSteer,
     steeredBefore,
@@ -832,8 +850,8 @@ function drawnPlace(session: GroupRideSession): number {
  * The group as the HUD's role strip reads it (#3305, `hud/group-ride-hud.ts`):
  * the rider's place in the line, the gap to the wheel ahead, the pull's
  * seconds left **only while the rider is on the front**, the speed the line
- * is riding now and the average chosen. `live` is whether the rider's power
- * reading is.
+ * is riding now and the average chosen; and the quiet mark while it is shown
+ * (#3446). `live` is whether the rider's power reading is.
  *
  * **The place is the road's, as it is drawn** (#3501, owner ruling of
  * 2026-11-29): one more than the bots drawn ahead of the rider along the
@@ -861,7 +879,17 @@ export function groupRideStrip(
   const { rotation, atMs, bots } = session.state;
   const { order, pull } = rotation;
   const at = order.indexOf(GROUP_RIDE_RIDER_ID);
-  const wheel = at > 0 ? order[at - 1] : at < 0 ? order[order.length - 1] : undefined;
+  // The wheel the gap is read to. The sweep, the bot that drops back to sit
+  // with a rider off the wheel, is not the line: the gap is to the bot ahead
+  // of it, the one no-drop's `gapped` and its waits are measured from, so
+  // *Waiting for you* is never beside "gap 3 ft" (#3593, the ride of 2026-12-01).
+  // In a seat, the bots ahead of it; out of the order, the whole line.
+  const before = at < 0 ? order : order.slice(0, at);
+  const nearest = before[before.length - 1];
+  const wheel =
+    before.length > 1 && nearest === session.state.noDrop.sweep
+      ? before[before.length - 2]
+      : nearest;
   const wheelAt = wheel === undefined ? undefined : bots[wheel]?.distanceM;
   const gap = wheelAt === undefined ? undefined : wheelAt - session.rider.distanceM;
   const pulling =
@@ -916,9 +944,14 @@ export function groupRideStrip(
     groupSpeed: lineSpeed ?? session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
-    // #3421: the line held for the rider; the strip says so in place of its speed.
-    ...(session.phase === 'waiting' || session.phase === 'regrouping' ? { waiting: true } : {}),
+    // #3421: the line held for the rider; the strip says so in place of its
+    // speed. Only a wait the rider is told of (#3593, the owner's ruling of
+    // 2026-12-01): a soft wait's ease shows nothing, nor does a set-off.
+    ...(noDropWaitTold(session.state.noDrop) ? { waiting: true } : {}),
+    // #3493: off the front, the seat given up; the strip says *Ahead*.
+    ...(session.role === 'off-the-front' ? { ahead: true } : {}),
     ...(quiet === undefined ? {} : { quiet }),
+    mark: groupRideMarkShowing(session.mark, atMs / 1_000),
   };
 }
 

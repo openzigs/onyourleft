@@ -39,12 +39,18 @@
  *
  * ## Two more fences of the same piece — #3252
  *
- * A close-board timber fence beside allotments and gardens
+ * A close-board timber fence beside allotments
  * ({@link timberFencePieces}), placed exactly as above, and a highway's noise
  * barrier ({@link noiseBarrierPieces}), placed along the highway and not a
  * ground's outline. Each is a `fence` marked {@link ScatterItem.boundary},
  * budgeted and drawn as the chain-link is: `scenery-plan.ts` §`BOUNDARY_PLAN`
  * says which setting gets which.
+ *
+ * ## And a hedge of the same piece — #3320
+ *
+ * A clipped hedge beside a mapped garden ({@link clippedHedgePieces}), placed
+ * exactly as above: a `hedge` marked {@link ScatterItem.clipped}, budgeted as
+ * every boundary is and drawn inside the field hedge's own instanced mesh.
  *
  * Pure, and names no rendering library. Built once a route, on first ask.
  */
@@ -80,12 +86,13 @@ export interface ChainLinkPiece {
 
 /**
  * The `landuse` kinds a close-board TIMBER fence stands beside — #3252,
- * `scenery-plan.ts` §`BOUNDARY_PLAN`'s `garden`: `allotments` and `garden`,
- * the plots people fence with boards. Placed exactly as the chain-link is
- * (the header's "Where along them"), each piece a `fence` marked
- * {@link ScatterItem.boundary} `timber-fence`.
+ * `scenery-plan.ts` §`BOUNDARY_PLAN`'s `allotments`: the plots people fence
+ * with boards. Placed exactly as the chain-link is (the header's "Where along
+ * them"), each piece a `fence` marked {@link ScatterItem.boundary}
+ * `timber-fence`. A mapped `garden` was here too until #3320 gave it a
+ * clipped hedge ({@link CLIPPED_HEDGE_KINDS}).
  */
-export const TIMBER_FENCE_KINDS: ReadonlySet<string> = new Set(['allotments', 'garden']);
+export const TIMBER_FENCE_KINDS: ReadonlySet<string> = new Set(['allotments']);
 
 /** The grounds a timber fence stands beside. @see TIMBER_FENCE_KINDS */
 export function timberFencedGrounds(landUse: readonly LandUseFeature[]): readonly LandUseFeature[] {
@@ -102,25 +109,54 @@ export function timberFencePieces(
   return outlinePieces(grounds, route, TIMBER);
 }
 
-/** How a piece says which fence it is. @see ScatterItem.chainLink, ScatterItem.boundary */
-type FenceMark = Pick<ScatterItem, 'chainLink' | 'boundary' | 'variant'>;
-
 /**
- * How a `fence` item says it is a boundary of `type`: its mark, and the
- * variant the realistic world draws it as (`scenery-plan.ts` §`FENCE_VARIANTS`).
+ * The `landuse` kinds a CLIPPED hedge stands beside — #3320, `scenery-plan.ts`
+ * §`BOUNDARY_PLAN`'s `garden`: a mapped garden, whose boundary along a road
+ * is a hedge cut square and level. Placed exactly as the chain-link is (the
+ * header's "Where along them"), each piece a `hedge` marked
+ * {@link ScatterItem.clipped}.
  */
-function fenceMarkOf(type: BoundaryType): FenceMark {
-  const variant = fenceVariantOf(type);
-  if (type === 'chain-link') return { chainLink: true, variant };
-  return type === 'timber-fence' || type === 'noise-barrier'
-    ? { boundary: type, variant }
-    : { variant };
+export const CLIPPED_HEDGE_KINDS: ReadonlySet<string> = new Set(['garden']);
+
+/** The grounds a clipped hedge stands beside. @see CLIPPED_HEDGE_KINDS */
+export function clippedHedgedGrounds(
+  landUse: readonly LandUseFeature[],
+): readonly LandUseFeature[] {
+  return landUse.filter(
+    (feature) => feature.layer === 'landuse' && CLIPPED_HEDGE_KINDS.has(feature.kind),
+  );
 }
 
-// Which fence each ground gets is the plan's: `scenery-plan.ts` §`BOUNDARY_PLAN`.
-const CHAIN_LINK = fenceMarkOf(boundaryFor('works'));
-const TIMBER = fenceMarkOf(boundaryFor('garden'));
-const NOISE_BARRIER = fenceMarkOf(boundaryFor('highway'));
+/** Every clipped-hedge piece beside `grounds`, placed as {@link chainLinkPieces} places its own. */
+export function clippedHedgePieces(
+  grounds: readonly LandUseFeature[],
+  route: ChainLinkRoute,
+): readonly ChainLinkPiece[] {
+  return outlinePieces(grounds, route, CLIPPED_HEDGE);
+}
+
+/** How a piece says which boundary it is. @see ScatterItem.chainLink, ScatterItem.boundary */
+type BoundaryMark = Pick<ScatterItem, 'kind' | 'chainLink' | 'boundary' | 'clipped' | 'variant'>;
+
+/**
+ * How an item says it is a boundary of `type`: its kind, its mark, and the
+ * variant the realistic world draws it as (`scenery-plan.ts` §`FENCE_VARIANTS`).
+ * A clipped hedge is a `hedge` of the hedge's one shape (§`hedgeFoldOf`).
+ */
+function boundaryMarkOf(type: BoundaryType): BoundaryMark {
+  if (type === 'clipped-hedge') return { kind: 'hedge', clipped: true, variant: 0 };
+  const variant = fenceVariantOf(type);
+  if (type === 'chain-link') return { kind: 'fence', chainLink: true, variant };
+  return type === 'timber-fence' || type === 'noise-barrier'
+    ? { kind: 'fence', boundary: type, variant }
+    : { kind: 'fence', variant };
+}
+
+// Which boundary each ground gets is the plan's: `scenery-plan.ts` §`BOUNDARY_PLAN`.
+const CHAIN_LINK = boundaryMarkOf(boundaryFor('works'));
+const TIMBER = boundaryMarkOf(boundaryFor('allotments'));
+const CLIPPED_HEDGE = boundaryMarkOf(boundaryFor('garden'));
+const NOISE_BARRIER = boundaryMarkOf(boundaryFor('highway'));
 
 /**
  * Half the width a mapped highway is drawn at, in metres: **4.5** —
@@ -202,7 +238,6 @@ export function noiseBarrierPieces(
         if (inWater(ways, profile, wrapped, stands.lateral)) continue;
         pieces.push({
           item: {
-            kind: 'fence',
             x: bx,
             y: terrainHeightAt(profile, origin, route.seed, wrapped, stands.lateral, route.land),
             z: bz,
@@ -251,7 +286,7 @@ export function chainLinkPieces(
 function outlinePieces(
   grounds: readonly LandUseFeature[],
   route: ChainLinkRoute,
-  mark: FenceMark,
+  mark: BoundaryMark,
 ): readonly ChainLinkPiece[] {
   const ways = waterways(route.profile, route.seed, route.land);
   const pieces: ChainLinkPiece[] = [];
@@ -288,7 +323,7 @@ function standing(
   z: number,
   dx: number,
   dz: number,
-  mark: FenceMark,
+  mark: BoundaryMark,
 ): ChainLinkPiece | undefined {
   const { profile, origin } = route;
   const near = nearestOnDrawnRoad(profile, origin, x, z, CHAIN_LINK_REACH_METRES);
@@ -312,7 +347,6 @@ function standing(
   if (inWater(ways, profile, wrapped, at.lateral)) return undefined;
   return {
     item: {
-      kind: 'fence',
       x: at.x,
       y: terrainHeightAt(profile, origin, route.seed, wrapped, at.lateral, route.land),
       z: at.z,

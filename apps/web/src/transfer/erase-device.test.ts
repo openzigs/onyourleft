@@ -497,6 +497,31 @@ describe('erasing, against the real store', () => {
     expect(order).toStrictEqual(['held snapshots', 'cascade']);
   });
 
+  it('lets go of the iOS restoration hold, and the recording it names, BEFORE the cascade — #1763', async () => {
+    await seedAthletes(harness);
+    const order: string[] = [];
+    await harness.write(async (store) =>
+      eraseDevice(
+        {
+          deleteAthlete: async (owner) => {
+            order.push('cascade');
+            return store.deleteAthlete(owner);
+          },
+          ensureAthlete: async (record) => store.ensureAthlete(record),
+        },
+        ATHLETE_A,
+        {
+          restorationHold: {
+            forget: () => {
+              order.push('restoration hold');
+            },
+          },
+        },
+      ),
+    );
+    expect(order).toStrictEqual(['restoration hold', 'cascade']);
+  });
+
   it('leaves another athlete alone', async () => {
     await seedAthletes(harness);
     await seed(ATHLETE_A, 1);

@@ -440,7 +440,8 @@ describe('the role through stepGroupRide — #3420', () => {
       };
       const line: readonly LineMember[] = [RIDER, bot('b1'), bot('b2'), bot('b3')];
       let rider: MemberView = { distanceM: 100, speedMps: 0.75 * PLAN_MPS };
-      let state = startGroupRide({ line, seed: 3, atMs: 0, rider });
+      // Past the set-off a ride begins with (#3593), which no kind of ride books.
+      let state = { ...startGroupRide({ line, seed: 3, atMs: 0, rider }), noDrop: startNoDrop(0) };
       for (let tick = 0; tick < 4 / TICK; tick += 1) {
         state = stepGroupRide(state, { elapsedSeconds: TICK, rider }, road).state;
         rider = { ...rider, distanceM: rider.distanceM + rider.speedMps * TICK };
@@ -450,6 +451,33 @@ describe('the role through stepGroupRide — #3420', () => {
     };
     expect(pull('drop')).toBeCloseTo(4, 9);
     expect(pull(undefined)).toBeLessThan(3.5);
+  });
+
+  it('leaves with the rider: its set-off is asked what keeps it on them, and is not booked (#3593)', () => {
+    const road: GroupRoad = { course: FLAT, plan: PLAN, physics: standIn(), kind: 'drop' };
+    const line: readonly LineMember[] = [bot('b1'), bot('b2'), bot('b3'), RIDER];
+    const formed = startGroupRide({
+      line,
+      seed: 3,
+      atMs: 0,
+      rider: { distanceM: 100, speedMps: PLAN_MPS },
+    });
+    // 4.5 m off the wheel at 2 m/s: the line is asked their speed, not its plan's.
+    const rider: MemberView = { distanceM: 100 - 3.85, speedMps: 2 };
+    const settingOff = stepGroupRide(formed, { elapsedSeconds: TICK, rider }, road);
+    expect(settingOff.state.noDrop).toMatchObject({ hold: null, setOffSinceMs: 0 });
+    expect(settingOff.state.noDrop.easedSpeedMps).toBeCloseTo(2, 9);
+    expect(settingOff.groupSpeedMps).toBeLessThan(PLAN_MPS);
+    expect(settingOff.state.ledger.ridingSeconds).toBe(0);
+    // With the set-off over, the same rider is ridden away from, and every tick is booked.
+    const ridden = stepGroupRide(
+      { ...formed, noDrop: startNoDrop(0) },
+      { elapsedSeconds: TICK, rider },
+      road,
+    );
+    expect(ridden.state.noDrop).toMatchObject({ setOffSinceMs: null, easedSpeedMps: null });
+    expect(ridden.groupSpeedMps).toBe(PLAN_MPS);
+    expect(ridden.state.ledger.ridingSeconds).toBe(TICK);
   });
 
   it('waits on a no-drop ride for the same rider, and never names them dropped', () => {

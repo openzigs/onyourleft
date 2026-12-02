@@ -53,7 +53,7 @@ import { BLUETOOTH_WHY, BLUETOOTH_WHY_IOS, LOOK_FOR_DEVICES } from '../support/b
 import type { BluetoothAskPort } from '../support/bluetooth-ask-port';
 import type { SystemSettingsPort } from '../support/system-settings-port';
 
-import { DevicesView, PHONE_RECONNECTS } from './DevicesView';
+import { DevicesView, IOS_FORCE_QUIT, PHONE_RECONNECTS } from './DevicesView';
 
 /**
  * What a WebView reports, which is the wrong answer and is why #284 exists.
@@ -375,6 +375,8 @@ describe('#659 — inside the shell, Devices pairs through the Capacitor transpo
     expect(document.body.textContent).not.toContain(
       'Recording does not continue in the background',
     );
+    // #1763: iOS's force-quit limit is the iOS app's alone.
+    expect(document.body.textContent).not.toContain(IOS_FORCE_QUIT);
     controller.dispose();
   });
 
@@ -415,16 +417,16 @@ describe('#2669 — the sensors a phone remembers, on the Devices screen', () =>
       now: () => unixSeconds(0),
       remembered: transportSeed(remembered),
     });
+    const service = {
+      start: async () => Promise.resolve(),
+      stop: async () => Promise.resolve(),
+      notificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
+      requestNotificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
+    };
     const controller = createShellRideController(
       {
-        capacitorRecordingServicePlugin: () => ({
-          start: async () => Promise.resolve(),
-          stop: async () => Promise.resolve(),
-          notificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
-          requestNotificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
-        }),
-        recordingServiceKeepAlive,
-        recordingServiceNotificationPermission,
+        keepAlive: recordingServiceKeepAlive(service),
+        notificationPermission: recordingServiceNotificationPermission(service),
       },
       {
         transport,
@@ -1045,6 +1047,27 @@ describe('#3239 — the iOS app’s Devices screen says nothing of Android', () 
     expect(text).not.toContain('Nearby devices');
     // #1762 gave `permissionNotice` its iOS wording, so now no Android at all.
     expect(text).not.toMatch(/Android/);
+  });
+
+  it('says visibly that a swiped-away app is not opened again — #1763', async () => {
+    // Restoration brings a ride back after iOS ends the app, never after the
+    // rider does, and the copy must not claim otherwise.
+    mounted = await mount(
+      <DevicesView
+        capabilities={WEBVIEW}
+        shell={overPlugin()}
+        bluetoothAsk={askedBefore}
+        controller={stubRideController(idleSnapshot()).controller}
+      />,
+    );
+    await settle();
+    expect(document.body.textContent).toContain('Your trainer and sensors');
+    const visible = [...document.querySelectorAll('p')].filter(
+      (p) => p.closest('details') === null,
+    );
+    expect(visible.map((p) => p.textContent)).toEqual(
+      expect.arrayContaining([PHONE_RECONNECTS, IOS_FORCE_QUIT]),
+    );
   });
 
   it('says the device has not answered, in iOS’s words, when the plugin never replies', async () => {

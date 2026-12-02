@@ -13,7 +13,7 @@ import {
   BOT_TACTIC_WHEEL_GAP_METRES,
   CUE_CORRECTION_KINDS,
   CUE_SAME_CORRECTION_MOST,
-  GROUP_PLAN_FACTOR_CEILING,
+  GROUP_MAKEUP_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   LINE_PHASES,
   RIDER_ROLES,
@@ -37,6 +37,7 @@ import { GameSimulation, SIMULATION_STEP_SECONDS } from '../simulation';
 
 import { groupRidePlan } from './choice';
 import {
+  GROUP_BOT_CP_MARGIN,
   GROUP_BOT_CP_WATTS,
   GROUP_BOT_STRENGTH_SPREAD,
   GROUP_PULL_OFF_LANE,
@@ -55,6 +56,7 @@ import {
 } from './ride-group';
 import { rideLine } from './line-testing';
 import { GROUP_RIDE_PULL_OFF_SIDE } from './rider-input';
+import { GROUP_RIDE_MARK_SHOWN_SECONDS } from '../hud/group-ride-hud';
 
 const FLAT = northRoute(20_000, () => 0);
 const THIRTY = 30 / 3.6;
@@ -180,8 +182,8 @@ describe('the line at the press', () => {
     for (const cp of strengths) {
       expect(cp).toBeGreaterThanOrEqual(GROUP_BOT_CP_WATTS * (1 - GROUP_BOT_STRENGTH_SPREAD));
       expect(cp).toBeLessThanOrEqual(GROUP_BOT_CP_WATTS * (1 + GROUP_BOT_STRENGTH_SPREAD));
-      // Over the most the plan asks of the front, so all ride the same speed.
-      expect(cp).toBeGreaterThan(GROUP_PLAN_FACTOR_CEILING * plan.basePower);
+      // Over the most the plan asks of the front, the make-up included (#3593), so all ride the same speed.
+      expect(cp).toBeGreaterThan(GROUP_MAKEUP_FACTOR_CEILING * plan.basePower);
     }
     // A spread, and the same one for the same seed, another for another.
     expect(new Set(strengths).size).toBe(7);
@@ -191,7 +193,11 @@ describe('the line at the press', () => {
     const hard = groupLine(3, 11, 500);
     for (const member of hard) {
       if (member.kind === 'bot') {
-        expect(member.capacity.cpWatts).toBeGreaterThan(GROUP_PLAN_FACTOR_CEILING * 500);
+        // 1.2 × 1.18 × 500 W before its strength, 15 % either side: the weakest is over 600 W.
+        expect(member.capacity.cpWatts).toBeGreaterThan(GROUP_MAKEUP_FACTOR_CEILING * 500);
+        expect(member.capacity.cpWatts).toBeGreaterThanOrEqual(
+          GROUP_BOT_CP_MARGIN * GROUP_MAKEUP_FACTOR_CEILING * 500 * (1 - GROUP_BOT_STRENGTH_SPREAD),
+        );
       }
     }
   });
@@ -255,8 +261,9 @@ describe('the group stepped beside the rider', () => {
 
   it('waits for a rider who has stopped, and rides on for one who has not', () => {
     // On the wheel and riding: no wait. The same ride with the caller's word: the line holds.
-    const riding = last(ride(started(), 20, 120).frames);
-    const stopped = last(ride(started(), 20, 120, { stopped: (second) => second > 10 }).frames);
+    // 150 W holds the wheel; at 120 W the gap opens, and since #3593 a line eases for that.
+    const riding = last(ride(started(), 20, 150).frames);
+    const stopped = last(ride(started(), 20, 150, { stopped: (second) => second > 10 }).frames);
     expect(riding.phase).not.toBe('waiting');
     expect(stopped.phase).toBe('waiting');
     expect(stopped.log.some((entry) => entry.phase === 'waiting' && entry.at > 10)).toBe(true);
@@ -265,7 +272,9 @@ describe('the group stepped beside the rider', () => {
 
   it('carries the group’s speed now: the plan’s on the road, and the eased speed while the line holds', () => {
     const plan = started().road.plan;
-    const riding = last(ride(started(), 20, 120).frames);
+    // Once the line has set off with them (#3593): 30 s at most.
+    const riding = last(ride(started(), 45, 150).frames);
+    expect(riding.state.noDrop.setOffSinceMs).toBeNull();
     expect(riding.groupSpeedMps).toBeCloseTo(plan.speedNowAt(0), 6);
     // A rider who stops pedalling for good: the line holds at their speed, under the plan's.
     const { frames } = ride(started(), 60, 0, { stopped: () => true });
@@ -563,10 +572,13 @@ describe("the rider's cue and the role strip — #3305", () => {
     seconds: number,
     power: number | null,
     coaching?: { readonly level: CueLevel; readonly fade: boolean },
+    further = 0,
   ): readonly Held[] {
     let session = started({ bots: 3, ...(coaching === undefined ? {} : { coaching }) });
     const gap =
-      (session.state.bots[last(session.botIds)]?.distanceM ?? 0) - session.rider.distanceM;
+      (session.state.bots[last(session.botIds)]?.distanceM ?? 0) -
+      session.rider.distanceM +
+      further;
     const held: Held[] = [];
     const frame = FRAME_MS / 1_000;
     for (let at = FRAME_MS; at <= seconds * 1_000; at += FRAME_MS) {
@@ -706,6 +718,50 @@ describe("the rider's cue and the role strip — #3305", () => {
     expect(front.every(({ strip }) => strip.gapMetres === undefined)).toBe(true);
     expect(front.every(({ session, strip }) => strip.place === screenPlace(session))).toBe(true);
     expect(front.some(({ strip }) => strip.place === 1)).toBe(true);
+  });
+
+  it('keeps a quiet mark in place of a third close-gap in a row, on the strip for its shown time, and never as a cue (#3446)', () => {
+    // 3 m further off every wheel than the line's gap: over the 2 m band, inside the 5 m one.
+    const held = holdTheWheel(200, 180, undefined, 3);
+    const said = cuesOf(held).filter((kind) => kind === 'close-gap');
+    expect(said).toStrictEqual(['close-gap', 'close-gap']);
+    const marked = held.filter(
+      ({ session }, index) =>
+        session.mark !== undefined && session.mark !== held[index - 1]?.session.mark,
+    );
+    expect(marked.length).toBeGreaterThan(0);
+    for (const { session, strip } of marked) {
+      expect(session.mark?.kind).toBe('close-gap');
+      expect(strip.mark).toBe('close-gap');
+      // Kept with the instant it was kept at, on the group's clock.
+      const at = session.mark?.atSeconds ?? Number.NaN;
+      expect(at).toBeLessThanOrEqual(session.state.atMs / 1_000);
+      expect(at).toBeGreaterThan(session.state.atMs / 1_000 - FRAME_MS / 1_000 - 1e-9);
+    }
+    // A mark is not a cue: the frame that keeps it selects none, so nothing is shown on the cue line, said or sounded.
+    const first = marked[0] as Held;
+    const before = held[held.indexOf(first) - 1] as Held;
+    expect(first.session.cue).toBe(before.session.cue);
+    // On the strip for its shown time and then gone.
+    const shown = held.filter(
+      ({ session, strip }) =>
+        strip.mark !== undefined &&
+        session.state.atMs / 1_000 - (session.mark?.atSeconds ?? Number.NaN) <
+          GROUP_RIDE_MARK_SHOWN_SECONDS,
+    );
+    expect(shown.length).toBe(held.filter(({ strip }) => strip.mark !== undefined).length);
+    const firstAt = first.session.mark?.atSeconds ?? Number.NaN;
+    const after = held.find(
+      ({ session }) =>
+        session.mark === first.session.mark &&
+        session.state.atMs / 1_000 - firstAt >= GROUP_RIDE_MARK_SHOWN_SECONDS,
+    );
+    expect(after).toBeDefined();
+    expect(after?.strip.mark).toBeUndefined();
+    // With no power reading, no mark at all.
+    expect(
+      holdTheWheel(200, null, undefined, 3).every(({ session }) => session.mark === undefined),
+    ).toBe(true);
   });
 
   it('the strip reads the place in the line, the gap to the wheel ahead and both speeds', () => {
@@ -1067,11 +1123,26 @@ describe('the line held for the rider on the strip — #3421', () => {
   it('says the line is waiting while it waits or regroups, and nothing while it rides', () => {
     const session = started();
     expect(groupRideStrip(session, true).waiting).toBeUndefined();
+    /** `session` with the line in `phase`, held so for the rider or not, told of or not (#3593). */
+    const inPhase = (phase: GroupRideSession['phase'], told: boolean): GroupRideSession => ({
+      ...session,
+      phase,
+      state: {
+        ...session.state,
+        noDrop: {
+          ...session.state.noDrop,
+          hold: phase === 'waiting' || phase === 'regrouping' ? phase : null,
+          told,
+        },
+      },
+    });
     for (const phase of ['waiting', 'regrouping'] as const) {
-      expect(groupRideStrip({ ...session, phase }, true).waiting).toBe(true);
+      expect(groupRideStrip(inPhase(phase, true), true).waiting).toBe(true);
     }
+    // A wait the rider is not told of, a soft wait or a set-off, says nothing (#3593).
+    expect(groupRideStrip(inPhase('waiting', false), true).waiting).toBeUndefined();
     for (const phase of ['steady', 'changing', 'latching'] as const) {
-      expect(groupRideStrip({ ...session, phase }, true).waiting).toBeUndefined();
+      expect(groupRideStrip(inPhase(phase, false), true).waiting).toBeUndefined();
     }
   });
 });
@@ -1199,5 +1270,153 @@ describe('a drop ride — #3420', () => {
     const kept = groupRideFact(groupRideTimed(noDrop, 0));
     expect(kept).not.toHaveProperty('kind');
     expect(kept?.log.map((entry) => entry.role)).not.toContain('dropped');
+  });
+});
+
+describe('what the rider is told of a wait — #3593, the owner’s ruling of 2026-12-01', () => {
+  /**
+   * A rider placed frame by frame behind the line (the rider is read and never
+   * written, so a test may place them): `behind(seconds)` metres behind its
+   * last bot, the sweep not counted, at that bot's speed; from `stoppedFrom`
+   * seconds they stand where they are with the caller's word that they have
+   * stopped. Sitting in, so the rotation never has them on the front and
+   * there is always a wheel ahead of them. Each frame's session, the strip,
+   * and the HUD's two readings.
+   */
+  function placed(behind: (seconds: number) => number, seconds: number, stoppedFrom?: number) {
+    let session = setGroupSitIn(started({ bots: 3 }), true);
+    const frames: {
+      seconds: number;
+      session: GroupRideSession;
+      strip: ReturnType<typeof groupRideStrip>;
+      group: ReturnType<typeof groupRideReadings>[number] | undefined;
+    }[] = [];
+    const frame = FRAME_MS / 1_000;
+    let stoodAt: number | undefined;
+    for (let at = FRAME_MS; at <= seconds * 1_000; at += FRAME_MS) {
+      // The bot no-drop measures them from: the last ahead of their seat, the sweep not counted.
+      const { sweep } = session.state.noDrop;
+      const { order } = session.state.rotation;
+      const ahead = order.slice(0, order.indexOf(GROUP_RIDE_RIDER_ID));
+      const nearest = last(ahead);
+      const tail = session.state.bots[
+        ahead.length > 1 && nearest === sweep ? (ahead[ahead.length - 2] as string) : nearest
+      ] as { readonly distanceM: number; readonly speedMps: number };
+      const stopped = stoppedFrom !== undefined && at / 1_000 > stoppedFrom;
+      const riding = tail.distanceM + tail.speedMps * frame - behind(at / 1_000);
+      if (stopped) stoodAt ??= session.rider.distanceM;
+      session = stepGroupRideSession(session, {
+        ticks: Math.round(frame / SIMULATION_STEP_SECONDS),
+        rider: stopped
+          ? { distanceM: stoodAt as number, speedMps: 0 }
+          : { distanceM: riding, speedMps: tail.speedMps },
+        riderStopped: stopped,
+        // Stopped as a pause is, the reading still live: with none the cue line is silent (D-6.11).
+        powerWatts: stopped ? 0 : 150,
+        thresholdWatts: null,
+      });
+      const strip = groupRideStrip(session, true);
+      frames.push({
+        seconds: at / 1_000,
+        session,
+        strip,
+        group: groupRideReadings(strip, 'imperial')[1],
+      });
+    }
+    return frames;
+  }
+  /** On the wheel to 40 s; then the gap opens half a metre a second to 14 m at 56 s, and holds. */
+  const opening = (seconds: number): number =>
+    seconds <= 40 ? BOT_TACTIC_WHEEL_GAP_METRES : Math.min(14, 6 + (seconds - 40) / 2);
+  /** The same, and from 60 s on out to 20 m, past the wait's 15 m. */
+  const lost = (seconds: number): number =>
+    seconds <= 60 ? opening(seconds) : Math.min(20, 14 + (seconds - 60));
+  const cuesOf = (frames: ReturnType<typeof placed>) =>
+    frames
+      .filter(({ session }, index) => session.cue !== frames[index - 1]?.session.cue)
+      .map(({ session, seconds }) => ({ kind: session.cue?.kind, seconds }));
+
+  it('shows nothing and says nothing for the soft ease: a gap that keeps opening inside 15 m', () => {
+    const frames = placed(opening, 60);
+    const soft = frames.filter(({ session }) => session.state.noDrop.softWait);
+    // The ease itself is as it was: the line waits, soft, under the plan's speed.
+    expect(soft.length).toBeGreaterThan(20);
+    expect(soft.every(({ session }) => session.phase === 'waiting')).toBe(true);
+    expect(soft.every(({ session }) => session.state.noDrop.behindM <= 15)).toBe(true);
+    const plan = last(soft).session.road.plan.speedNowAt(0);
+    expect(last(soft).session.groupSpeedMps).toBeLessThan(plan);
+    expect(last(soft).session.groupSpeedMps).toBeGreaterThanOrEqual(plan * 0.92 - 1e-9);
+    // Nothing on the Group field, and no cue.
+    expect(frames.every(({ strip }) => strip.waiting === undefined)).toBe(true);
+    expect(frames.every(({ group }) => group?.value !== GROUP_RIDE_TEXT.waiting)).toBe(true);
+    expect(last(soft).group?.unit).not.toBe('');
+    expect(cuesOf(frames).map((each) => each.kind)).not.toContain('regroup');
+  });
+
+  it('shows Waiting for you and says the cue for a real wait, from past 15 m and not before', () => {
+    const frames = placed(lost, 75);
+    const told = frames.filter(({ strip }) => strip.waiting === true);
+    expect(told.length).toBeGreaterThan(20);
+    // From the first window past 15 m (61 s on), not through the soft ease before it.
+    expect(told[0]?.seconds).toBeGreaterThan(61);
+    expect(told[0]?.seconds).toBeLessThanOrEqual(63);
+    expect(told[0]?.session.state.noDrop.behindM).toBeGreaterThan(15);
+    expect(told.every(({ session }) => !session.state.noDrop.softWait)).toBe(true);
+    expect(told[0]?.group).toMatchObject({
+      value: GROUP_RIDE_TEXT.waiting,
+      detail: GROUP_RIDE_TEXT.forYou,
+    });
+    const regroups = cuesOf(frames).filter((each) => each.kind === 'regroup');
+    expect(regroups).toHaveLength(1);
+    expect(regroups[0]?.seconds).toBeGreaterThan(61);
+    expect(regroups[0]?.seconds).toBeLessThanOrEqual(64);
+  });
+
+  it('shows it and says it for a rider who has stopped, on the wheel', () => {
+    const frames = placed(() => BOT_TACTIC_WHEEL_GAP_METRES, 50, 40);
+    const told = frames.filter(({ strip }) => strip.waiting === true);
+    expect(told[0]?.seconds).toBeGreaterThan(40);
+    expect(told[0]?.seconds).toBeLessThanOrEqual(41.25);
+    // A stop, not a distance: they are still inside the wheel band.
+    expect(told[0]?.session.state.noDrop.behindM).toBeLessThan(5);
+    expect(last(frames).strip.waiting).toBe(true);
+    expect(frames.filter(({ seconds }) => seconds <= 40).every(({ strip }) => !strip.waiting)).toBe(
+      true,
+    );
+    const regroups = cuesOf(frames).filter((each) => each.kind === 'regroup');
+    expect(regroups).toHaveLength(1);
+    expect(regroups[0]?.seconds).toBeLessThanOrEqual(42);
+  });
+
+  it('reads the gap to the line, not to the sweep sat with the rider, so the two fields agree', () => {
+    const frames = placed(lost, 75);
+    const swept = frames.filter(
+      ({ session, seconds }) => session.state.noDrop.sweep !== null && seconds > 64,
+    );
+    expect(swept.length).toBeGreaterThan(10);
+    for (const { session, strip } of swept) {
+      const sweep = session.state.bots[session.state.noDrop.sweep as string];
+      // The sweep is within a few metres of them; the line they are waited for by is not.
+      expect((sweep?.distanceM ?? 0) - session.rider.distanceM).toBeLessThan(8);
+      expect(strip.gapMetres).toBeGreaterThan(10);
+      expect(Math.abs((strip.gapMetres ?? 0) - session.state.noDrop.behindM)).toBeLessThan(2);
+    }
+  });
+});
+
+describe('setting off with the rider — #3593, the ride of 2026-12-01', () => {
+  it('builds to its pace with a rider at 180 W from rest: never gapped, never waited for, no pace cut', () => {
+    const { frames } = ride(started({ bots: 7 }), 45, 180);
+    expect(frames[0]?.state.noDrop.setOffSinceMs).toBe(0);
+    expect(frames.some((frame) => frame.phase === 'waiting')).toBe(false);
+    expect(frames.some((frame) => frame.role === 'gapped' || frame.role === 'off-the-back')).toBe(
+      false,
+    );
+    expect(Math.max(...frames.map((frame) => frame.state.noDrop.behindM))).toBeLessThan(5);
+    expect(frames.every((frame) => groupRideStrip(frame, true).waiting === undefined)).toBe(true);
+    expect(last(frames).state.noDrop.paceShare).toBeNull();
+    // And it is at the plan's speed once they are up to it.
+    expect(last(frames).state.noDrop.setOffSinceMs).toBeNull();
+    expect(last(frames).groupSpeedMps).toBeCloseTo(last(frames).road.plan.speedNowAt(0), 6);
   });
 });

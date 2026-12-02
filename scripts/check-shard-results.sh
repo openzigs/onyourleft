@@ -21,6 +21,15 @@
 # both ordinary ways of writing this job let a shard that never ran through.
 # A result this does not recognise fails too: a fifth value is not a pass.
 #
+# ONE exception, since #3615: a shard named in SKIP_ALLOWED may end as
+# `skipped`, and passes then. The `rules` job sets it to `ios` when, and only
+# when, the `changes` job succeeded and its filter (scripts/ios-affected.sh)
+# found no path that can affect the iOS app, so the `ios` shard's `if:` was
+# false ON PURPOSE. It allows `skipped` and nothing else: an allowed shard that
+# ran and failed, or was cancelled, still fails here. Unset or empty, every
+# shard must succeed, as before. The `changes` job is itself a shard, so a
+# filter that failed fails the check rather than allowing anything.
+#
 # ⚠️ No shard at all fails as well (SHARD002). An aggregating job whose `needs:`
 # was emptied would otherwise succeed over nothing, which is the vacuous pass.
 #
@@ -34,7 +43,7 @@
 #   SHARD001  a shard's result is not `success`
 #   SHARD002  no shard result could be read, or part of NEEDS could not be read
 #
-# Usage: NEEDS='<toJSON(needs)>' scripts/check-shard-results.sh
+# Usage: NEEDS='<toJSON(needs)>' [SKIP_ALLOWED='<shard> ...'] scripts/check-shard-results.sh
 # Exit:  0 when every shard succeeded and there is at least one; 1 otherwise.
 
 set -uo pipefail
@@ -48,6 +57,16 @@ report() {
 
 # One line, no whitespace, so an entry reads `"<shard>":{"result":"<result>"`
 # however the JSON was laid out.
+# The shards whose `skipped` is a pass, space-separated (#3615).
+read -r -a skip_allowed <<< "${SKIP_ALLOWED:-}"
+may_skip() {
+  local allowed
+  for allowed in "${skip_allowed[@]+"${skip_allowed[@]}"}"; do
+    [ "${allowed}" = "$1" ] && return 0
+  done
+  return 1
+}
+
 flat="$(printf '%s' "${NEEDS:-}" | tr -d ' \t\r\n')"
 
 entries="$(grep -oE '"[A-Za-z0-9_-]+":\{"result":"[A-Za-z_]*"' <<< "${flat}" || true)"
@@ -68,6 +87,10 @@ while IFS= read -r entry; do
   [ -n "${entry}" ] || continue
   shard="$(sed -E 's/^"([^"]+)".*/\1/' <<< "${entry}")"
   result="$(sed -E 's/.*"result":"([^"]*)"$/\1/' <<< "${entry}")"
+  if [ "${result}" = 'skipped' ] && may_skip "${shard}"; then
+    printf '%s: skipped, as allowed: the change cannot affect what it checks (SKIP_ALLOWED, #3615)\n' "${shard}"
+    continue
+  fi
   printf '%s: %s\n' "${shard}" "${result:-(empty)}"
   if [ "${result}" != 'success' ]; then
     report SHARD001 "the shard '${shard}' ended as '${result:-(empty)}', not 'success'"
@@ -78,4 +101,4 @@ if [ "${findings}" -ne 0 ]; then
   printf '\nRepository rules: FAILED. Open the shard named above for what went red.\n' >&2
   exit 1
 fi
-printf '\nRepository rules: every one of %s shards succeeded.\n' "${entry_count}"
+printf '\nRepository rules: every one of %s shards succeeded or was skipped as allowed.\n' "${entry_count}"

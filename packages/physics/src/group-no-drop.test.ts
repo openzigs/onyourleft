@@ -28,7 +28,7 @@ import {
 } from '@onyourleft/domain';
 import { courseOf, FLAT_COURSE, HILLY_COURSE } from '@onyourleft/domain/group-ride-testing';
 
-import { DRAFT_REACH_METRES, fieldDraftFactors } from './draft';
+import { DRAFT_REACH_METRES, fieldDraftFactors, LEVEL_METRES } from './draft';
 import { groupRidePhysics } from './group-ride';
 import {
   bot,
@@ -160,9 +160,11 @@ describe('a rider at 60 % of the group’s power, over the hilly fixture (criter
   it('is never beyond the draft reach behind the line for longer than the recovery time, start to finish', () => {
     expect(ride().finishSeconds).not.toBeNull();
     expect(longestBeyondReach(ride().frames)).toBeLessThanOrEqual(RECOVERY_SECONDS);
-    // And they were dropped: the line waited once, and paced them from then on.
+    // And they were dropped: the line waited, and paced them from then on. Since
+    // #3593 the pace comes down a step a loss and not all at once, so it holds
+    // for them several times in the 26 minutes, and under once a minute.
     expect(holdsBegun(ride().frames)).toBeGreaterThanOrEqual(1);
-    expect(holdsBegun(ride().frames)).toBeLessThanOrEqual(2);
+    expect(holdsBegun(ride().frames)).toBeLessThanOrEqual(16);
   });
 
   it('has the group ride under four fifths of the plan’s speed for them on the climb: the pacer’s floor is not the group’s', () => {
@@ -180,10 +182,12 @@ describe('a rider at 60 % of the group’s power, over the hilly fixture (criter
     });
     const mean = shares.reduce((sum, share) => sum + share, 0) / shares.length;
     expect(mean).toBeLessThan(0.7);
-    // With them all the way up it: on a wheel, not waited for again and again.
+    // With them up it: on a wheel for more than half of it, and inside 15 m, where a
+    // steady gap is left alone since #3593, for the rest. Not waited for again and again.
     expect(climbing.filter((frame) => standing(frame) === 'with').length).toBeGreaterThan(
-      0.9 * climbing.length,
+      0.5 * climbing.length,
     );
+    expect(climbing.every((frame) => standing(frame) !== 'off-the-back')).toBe(true);
   });
 });
 
@@ -200,33 +204,27 @@ describe('a rider at 25 % of the group’s power ends on a wheel (criterion 2, a
     const { frames, finishSeconds } = ride();
     expect(finishSeconds).not.toBeNull();
     const last = frames[frames.length - 1] as Frame;
-    expect(standing(last)).toBe('with');
-    expect(hold(last)).toBeNull();
-    expect(behindLine(last)).toBeLessThan(NO_DROP_GAPPED_METRES);
-    expect(last.roles[YOU]).not.toBe('gapped');
+    // #3593: a steady gap inside 15 m is left alone, so with the group is inside
+    // the draft's reach of it, and not necessarily inside the 5 m wheel band.
+    expect(standing(last)).not.toBe('off-the-back');
+    expect(behindLine(last)).toBeLessThan(NO_DROP_REACH_METRES);
   });
 
-  it('has no repeating ride-away-and-wait cycle: one wait, then the line rides the rider’s pace', () => {
+  it('has the line come down to the rider’s pace a step a loss, and never ride away from them (#3593)', () => {
     const { frames } = ride();
-    expect(waitsBegun(frames)).toBe(1);
+    // The owner's ruling of 2026-12-01: 4 % a real loss on level road, where the
+    // 2026-11-27 pace was all of it at the first wait. A quarter of the power is
+    // far under the plan, so there are several steps, and a wait at each.
+    expect(waitsBegun(frames)).toBeGreaterThan(1);
+    expect(waitsBegun(frames)).toBeLessThanOrEqual(14);
     const after = frames.slice(afterFirstWait());
     expect(after.length * TICK_SECONDS).toBeGreaterThan(500);
-    // Never beyond the reach again, and never waited for again. Over the top
-    // of the rise the line may regroup (D-4.3) for a rider just outside the
-    // wheel band, as the paced line has them there on the climb: that is not
-    // a ride away, and it begins with them inside the reach.
-    expect(longestBeyondReach(after)).toBe(0);
-    expect(after.every((frame) => hold(frame) !== 'waiting')).toBe(true);
-    const regrouped = after.filter((frame) => hold(frame) === 'regrouping');
-    expect(regrouped.every((frame) => behindLine(frame) < NO_DROP_REACH_METRES)).toBe(true);
-    expect(regrouped.length * TICK_SECONDS).toBeLessThan(NO_DROP_SETTLE_MS / 1_000 + 5);
-    // On a wheel for the ride: with the line in more than 85 % of it, a minute after the wait.
-    const settled = after.slice(60 / TICK_SECONDS);
-    expect(settled.filter((frame) => standing(frame) === 'with').length).toBeGreaterThan(
-      0.85 * settled.length,
-    );
-    // Paced, not at the plan's speed: the line is asked for less than the plan nearly all of it.
-    expect(settled.filter(eased).length).toBeGreaterThan(0.85 * settled.length);
+    // Each wait begins at 15 m, and the line slows by 3 % a second: a rider this far
+    // under the pace is beyond the reach for a few seconds of it, inside criterion 1's 20 s.
+    expect(longestBeyondReach(after)).toBeLessThanOrEqual(20);
+    // And the share is well down by the end, on the way to theirs.
+    const last = frames[frames.length - 1] as Frame;
+    expect(last.tick.state.noDrop.paceShare as number).toBeLessThan(0.8);
   });
 
   it('has a group whose speed fell to the rider’s: the two covered the same road in the same time', () => {
@@ -254,9 +252,10 @@ describe('a rider at 25 % of the group’s power ends on a wheel (criterion 2, a
       const front = at(frame, frame.order[0] as string);
       return front.speedMps < 0.33 * plan.speedNowAt(front.distanceM);
     });
-    expect(slow.length).toBeGreaterThan(0.9 * rising.length);
+    // More than half of it since #3593: the climbing share is read 10 s into the wait there.
+    expect(slow.length).toBeGreaterThan(0.5 * rising.length);
     expect(rising.filter((frame) => standing(frame) === 'with').length).toBeGreaterThan(
-      0.9 * rising.length,
+      0.5 * rising.length,
     );
   });
 });
@@ -271,9 +270,7 @@ describe('a waiting line is ridden as a wait once the pace is remembered: it nev
 
   it('waits for the rider with the pace remembered', () => {
     const { frames } = ride();
-    const waiting = frames.filter(
-      (frame) => hold(frame) === 'waiting' && frame.tick.state.noDrop.paceShare !== null,
-    );
+    const waiting = frames.filter((frame) => hold(frame) === 'waiting');
     expect(waiting.length * TICK_SECONDS).toBeGreaterThan(10);
     expect(waiting.every(riding)).toBe(true);
   });
@@ -322,9 +319,11 @@ describe('a paced line recovers toward the plan as the rider’s pace rises (the
     expect(asked[30] as number).toBeGreaterThan((asked[0] as number) + 0.5);
     // And it is the plan's again, with the rider on the wheel, for the last half minute.
     const end = frames.slice(-30 / TICK_SECONDS);
+    // One loss is one 4 % step, coming back by 1 % a minute (#3593): inside 4 % of the plan's.
     for (const frame of end) {
-      expect(eased(frame)).toBe(false);
-      expect(frame.groupSpeedMps).toBe(plan.speedNowAt(at(frame, 'b1').distanceM));
+      expect(frame.groupSpeedMps).toBeGreaterThanOrEqual(
+        0.96 * plan.speedNowAt(at(frame, 'b1').distanceM),
+      );
       expect(standing(frame)).toBe('with');
       expect(at(frame, 'b1').speedMps).toBeGreaterThan(0.98 * frame.groupSpeedMps);
     }
@@ -386,7 +385,8 @@ describe('a rider who stops for five minutes (criterion 3)', () => {
     }
     const last = frames[frames.length - 1] as Frame;
     expect(hold(last)).toBeNull();
-    expect(at(last, YOU).speedMps).toBeGreaterThan(0.95 * last.groupSpeedMps);
+    // 94 % since #3593: the wait ends 3 s after they are back on the wheel, not at once.
+    expect(at(last, YOU).speedMps).toBeGreaterThan(0.94 * last.groupSpeedMps);
     expect(Math.abs(behindLine(last))).toBeLessThan(BOT_TACTIC_WHEEL_FURTHEST_METRES);
   });
 });
@@ -475,7 +475,11 @@ describe('a gapped rider is given a wheel, and the rest of the line rides on (cr
     for (const frame of settled) {
       const gap = at(frame, 'b5').distanceM - at(frame, YOU).distanceM;
       expect(gap).toBeGreaterThanOrEqual(BOT_TACTIC_WHEEL_NEAREST_METRES);
-      expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES);
+      // Since #3498 (the owner's ruling of 2026-11-30) the sweep offers a
+      // rider on its wheel a tow, and sits again once they do not keep up:
+      // the gap opens to the band's edge, and over it by no more than the
+      // draft's level in a tick.
+      expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES + LEVEL_METRES);
     }
     // It dropped back to them: before that it was on b4's wheel, more than the gap away.
     expect(
@@ -488,8 +492,13 @@ describe('a gapped rider is given a wheel, and the rest of the line rides on (cr
     let ledger: GroupLedger = { ridingSeconds: 0 };
     let checked = 0;
     frames.forEach((frame, index) => {
-      if (standing(frame) === 'gapped') {
-        expect(hold(frame)).toBeNull();
+      // #3593: a gap that keeps opening for 5 s eases the line. While it does not, nothing does.
+      if (
+        standing(frame) === 'gapped' &&
+        hold(frame) === null &&
+        !eased(frame) &&
+        frame.tick.state.easeShare === 1
+      ) {
         const front = frontAt(frames, index);
         expect(frame.groupSpeedMps).toBe(plan.speedNowAt(at(frame, front).distanceM));
         if (front === frame.order[0] && frame.aside === null) {
@@ -508,7 +517,7 @@ describe('a gapped rider is given a wheel, and the rest of the line rides on (cr
       }
       ledger = frame.tick.state.ledger;
     });
-    expect(checked).toBeGreaterThan(20);
+    expect(checked).toBeGreaterThan(10);
   });
 });
 
@@ -553,7 +562,8 @@ describe.each([1.5, 2, 4])(
       for (let second = 60; second + 30 < asked.length; second += 30) {
         expect(asked[second + 30] as number).toBeGreaterThanOrEqual(asked[second] as number);
       }
-      expect(asked[120] as number).toBeGreaterThan((asked[60] as number) + 0.1);
+      // 1 % of the plan's speed a minute (#3593): 0.08 m/s at 30 km/h.
+      expect(asked[120] as number).toBeGreaterThan((asked[60] as number) + 0.05);
       const end = frames.slice(from + RECOVERY_SECONDS / TICK_SECONDS);
       expect(end.length * TICK_SECONDS).toBeGreaterThan(30);
       for (const frame of end) {
@@ -624,8 +634,17 @@ describe('over the crest with the rider 15 s behind, the line regroups and settl
 });
 
 describe('a rider who rides off the front is not chased (criterion 6)', () => {
+  // They start 4.7 m up the road of the front bot, clear of the line, and ride
+  // away from it. Since #3498 a rider in the line who rides past the front has
+  // the front (their seat follows the road), and the line follows its front:
+  // whether it follows a rider who surges there is #3499's, not this rule's.
   const ride = ridden(() =>
-    rideGroup({ course: FLAT, targetKmh: TARGET_KMH, seconds: 60, rider: { watts: 420 } }),
+    rideGroup({
+      course: FLAT,
+      targetKmh: TARGET_KMH,
+      seconds: 60,
+      rider: { watts: 420, start: { distanceM: 6, speedMps: TARGET_KMH / 3.6 } },
+    }),
   );
   const offFront = (): readonly { readonly frame: Frame; readonly index: number }[] =>
     ride()
@@ -682,6 +701,39 @@ describe('a rider who rides off the front is not chased (criterion 6)', () => {
         const gap = at(frame, line[seat] as string).distanceM - at(frame, id).distanceM;
         expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES);
       });
+    }
+  });
+});
+
+describe('a rider who attacks from inside the line is not chased (Q11, since #3499 after its dwell)', () => {
+  // The default start is 1.7 m up the road, inside the line. Since #3498 their
+  // seat follows the road, so the bot on their wheel follows the wheel rule.
+  // Since #3499 it holds the group's speed once the rider has surged for the
+  // dwell (`ROTATION_FADE_DWELL_MS`, 5 s), so the chase ends: measured at the
+  // 420 W here, the fastest bot up to 1.96 m/s over the group's speed (37.1 km/h) and back
+  // within half a metre per second of it by 14.5 s; without #3499's hold, up
+  // to 3.43 m/s over (42.4 km/h) until 33.5 s.
+  const attack = ridden(() =>
+    rideGroup({ course: FLAT, targetKmh: TARGET_KMH, seconds: 60, rider: { watts: 420 } }),
+  );
+
+  it('keeps every bot within half a metre per second of the group’s speed from 20 s on', () => {
+    const late = attack().frames.filter((frame) => frame.atMs >= 20_000);
+    expect(late.length).toBeGreaterThan(100);
+    for (const frame of late) {
+      for (const id of frame.order.filter((member) => member !== YOU)) {
+        expect(at(frame, id).speedMps).toBeLessThan(frame.groupSpeedMps + 0.5);
+      }
+    }
+  });
+
+  // Still red: inside the dwell the bot on the rider's wheel follows them,
+  // as #3499's ruling has it. `it.fails` passes while that holds.
+  it.fails('keeps every bot within half a metre per second of the group’s speed', () => {
+    for (const frame of attack().frames) {
+      for (const id of frame.order.filter((member) => member !== YOU)) {
+        expect(at(frame, id).speedMps).toBeLessThan(frame.groupSpeedMps + 0.5);
+      }
     }
   });
 });
@@ -748,7 +800,7 @@ describe('the rider’s simulated speed is unchanged by the rule (criterion 7)',
   });
 });
 
-describe('the eased pace is the rider’s ride: none of it is chased back (criterion 8)', () => {
+describe('a wait for a rider who is riding is booked, and made up on level road (criterion 8, reversed by #3593)', () => {
   /** How late the ledger has the group as `frames[index]` ends, seconds. */
   const lateAfter = (ride: GroupRide, index: number): number => {
     const frame = ride.frames[index] as Frame;
@@ -759,65 +811,33 @@ describe('the eased pace is the rider’s ride: none of it is chased back (crite
     );
   };
 
-  it('never has the ledger late for a dropped rider: minutes at the rider’s pace, and under 2 s of them booked', () => {
-    const ride = quarter();
-    const { frames } = ride;
-    let latest = -Infinity;
-    for (let index = 0; index + 1 < frames.length; index += 1) {
-      latest = Math.max(latest, lateAfter(ride, index));
-    }
-    // 20 s late is the ledger's whole 5 % band.
-    expect(latest).toBeLessThan(2);
-    // The ride took minutes longer than the plan's time for that road, and none of that is riding time.
-    const elapsed = frames.length * TICK_SECONDS;
-    const planned = ride.plan.plannedSecondsAt(
-      at(frames[frames.length - 1] as Frame, 'b3').distanceM,
-    );
-    expect(elapsed - planned).toBeGreaterThan(250);
-    expect(ride.state.ledger.ridingSeconds).toBeLessThan(planned + 2);
-    expect(ride.state.ledger.ridingSeconds).toBeGreaterThan(planned - 5);
-  });
-
   // One wait and no pull change (a tight bend holds every change), so b1 is
   // on the front before the wait and after it with nobody ahead to shelter it.
   const oneWait = oneGap;
 
-  it('rides the plan’s un-chased power once it rides the plan again: what #3298’s plan asks of a group as late as it was before', () => {
+  it('has the group late by the time the wait cost, where until #3593 none of it was riding time', () => {
     const ride = oneWait();
-    const { frames, plan } = ride;
+    const { frames } = ride;
     expect(frames.every((frame) => frame.order[0] === 'b1' && frame.aside === null)).toBe(true);
-    const began = frames.findIndex(eased);
+    const began = frames.findIndex((frame) => hold(frame) !== null);
+    const released = frames.findIndex((frame, index) => index > began && hold(frame) === null);
     const lateBefore = lateAfter(ride, began - 1);
-    // The first tick booked as riding again, after the wait and the pacing.
-    const resumed = frames.findIndex(
-      (frame, index) => index > began && frame.tick.state.heldFromM === null,
-    );
-    expect((resumed - began) * TICK_SECONDS).toBeGreaterThan(60);
-    // Exactly as late as before the rider was dropped, more than a minute on. The
-    // last eased tick's road is booked as the next tick begins, so read it there.
-    const lateResumed =
-      (frames[resumed - 1] as Frame).tick.state.ledger.ridingSeconds -
-      plan.plannedSecondsAt(at(frames[resumed - 1] as Frame, 'b1').distanceM);
-    expect(lateResumed).toBeCloseTo(lateBefore, 6);
-    const lead = at(frames[resumed] as Frame, 'b1').distanceM;
-    const unchased: number = plan.powerAt(lead, {
-      ridingSeconds: plan.plannedSecondsAt(lead) + lateBefore,
-    });
-    expect(frames[resumed]?.rode.b1?.powerWatts).toBeCloseTo(unchased, 6);
-    // Chased, it would be the plan's power for a group late by all of that time.
-    const lost =
-      (resumed - began) * TICK_SECONDS -
-      (plan.plannedSecondsAt(lead) -
-        plan.plannedSecondsAt(at(frames[began] as Frame, 'b1').distanceM));
-    expect(lost).toBeGreaterThan(20);
-    const chased: number = plan.powerAt(lead, {
-      ridingSeconds: plan.plannedSecondsAt(lead) + lateBefore + lost,
-    });
-    expect(chased).toBeGreaterThan(unchased + 5);
-    // And it stays within a second of that for the rest of the ride.
-    for (let index = resumed; index + 1 < frames.length; index += 1) {
-      expect(Math.abs(lateAfter(ride, index) - lateBefore)).toBeLessThan(1);
-    }
+    const lateReleased = lateAfter(ride, released);
+    // The owner's ruling of 2026-12-01 (ADR 0101's Amendments): booked, so it can be made up.
+    expect(lateReleased - lateBefore).toBeGreaterThan(5);
+    // Every tick of the hold was booked whole.
+    const booked =
+      (frames[released - 1] as Frame).tick.state.ledger.ridingSeconds -
+      (frames[began - 1] as Frame).tick.state.ledger.ridingSeconds;
+    expect(booked).toBeCloseTo((released - began) * TICK_SECONDS, 6);
+  });
+
+  it('makes none of it up while the pace is cut for the rider: that is their ride', () => {
+    const { frames } = oneWait();
+    const share = (frame: Frame): number => frame.tick.state.noDrop.paceShare ?? 1;
+    const cut = frames.filter((frame) => hold(frame) === null && share(frame) < 1);
+    expect(cut.length * TICK_SECONDS).toBeGreaterThan(60);
+    for (const frame of cut) expect(frame.tick.state.makeUpShare).toBe(0);
   });
 });
 
@@ -930,7 +950,7 @@ describe.each([
   },
 );
 
-describe('a rider who really is losing ground inside the wheel band brings the remembered pace down', () => {
+describe('a rider whose gap grows slowly inside the wheel band is left alone (#3593)', () => {
   // The one-off gap, then 1 m behind the wheel until 300 s, then 3 cm further
   // back every second: 4.6 m at 420 s, still with the line.
   const GROWS_FROM = 300;
@@ -949,14 +969,19 @@ describe('a rider who really is losing ground inside the wheel band brings the r
     }),
   );
 
-  it('with the line throughout, and the pace lower at the end than when the gap began to grow, and a tenth under its top', () => {
+  it('with the line throughout, and the pace is left alone: inside the wheel band nothing eases it (#3593)', () => {
     const { frames } = ride();
     const growing = frames.slice(GROWS_FROM / TICK_SECONDS);
-    const pace = (frame: Frame): number => frame.tick.state.noDrop.paceShare as number;
-    for (const frame of growing) expect(standing(frame)).toBe('with');
-    const last = pace(growing[growing.length - 1] as Frame);
-    expect(last).toBeLessThan(pace(growing[0] as Frame));
-    expect(last).toBeLessThan(Math.max(...growing.map(pace)) - 0.1);
+    const pace = (frame: Frame): number => frame.tick.state.noDrop.paceShare ?? 1;
+    for (const frame of growing) {
+      expect(standing(frame)).toBe('with');
+      expect(hold(frame)).toBeNull();
+    }
+    // The owner's ruling of 2026-12-01: only past 15 m, or opening for 5 s off the
+    // wheel, does the line ease. The share only comes back, as it does on a wheel.
+    growing.forEach((frame, index) => {
+      if (index > 0) expect(pace(frame)).toBeGreaterThanOrEqual(pace(growing[index - 1] as Frame));
+    });
   });
 });
 

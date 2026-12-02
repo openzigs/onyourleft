@@ -154,6 +154,12 @@ const PAUSE_AND_RESUME_CALLS: Readonly<Record<string, { pause: number; resume: n
   // the game's trainer port (`pauseRecording`, `resumeRecording`), called
   // only from the HUD's press (below).
   [join('game', 'trainer-port.ts')]: { pause: 1, resume: 1 },
+  // #1763, the owner's ruling of 2026-12-01: the ride iOS ended, continued
+  // and resumed ONCE as the app opens on the relaunch iOS made for the
+  // restoring central, so it carries on recording with no press. A resume,
+  // never a pause, and nothing presence reaches: it is asked only from the
+  // opening's `holdChecked`, on the native `relaunched` answer.
+  [join('ride', 'shell-ride-controller.ts')]: { pause: 0, resume: 1 },
 };
 
 describe('every pause and resume in the client — #516', () => {

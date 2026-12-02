@@ -28,8 +28,11 @@ import {
 
 import {
   BICYCLE_LENGTH_METRES,
+  emptyRiderJoints,
+  legBones,
   RIDER_BICYCLE_PARTS,
   RIDER_HEIGHT_METRES,
+  riderJoints,
 } from '../../game/bicycle';
 import * as kit from './index';
 import { ILLUSTRATION_PAINTS } from './paint';
@@ -505,5 +508,29 @@ describe('RiderSilhouette', () => {
       const radius = wheel.solid.shape === 'ring' ? wheel.solid.radius : Number.NaN;
       expect(circles).toContainEqual({ cx: wheel.z, r: Math.round(radius * 100) / 100 });
     }
+  });
+
+  it('ends each shin at its ankle and draws the foot from heel to toe, as the game does — #2849', () => {
+    // The drawing's pose: one pedal forward. Its `x` is the bicycle's `z` and
+    // its `y` the height turned upside down, each to the centimetre.
+    const angle = Math.PI / 2;
+    const at = (y: number, z: number): string =>
+      `${String(Math.round(z * 100) / 100)} ${String(Math.round((RIDER_HEIGHT_METRES - y) * 100) / 100)}`;
+    const lines = [...rider.querySelectorAll('line')].map(
+      (line) =>
+        `${String(Number(line.getAttribute('x1')))} ${String(Number(line.getAttribute('y1')))} → ` +
+        `${String(Number(line.getAttribute('x2')))} ${String(Number(line.getAttribute('y2')))}`,
+    );
+    const joints = riderJoints(angle, emptyRiderJoints(), 0);
+    const feet = legBones(angle).filter((bone) => bone.name.startsWith('foot'));
+    expect(feet).toHaveLength(2);
+    feet.forEach((foot, index) => {
+      const knee = joints.knee[index as 0 | 1];
+      const ankle = joints.ankle[index as 0 | 1];
+      expect(lines).toContain(`${at(knee.y, knee.z)} → ${at(ankle.y, ankle.z)}`);
+      const dy = (foot.length / 2) * Math.cos(foot.pitch);
+      const dz = (foot.length / 2) * Math.sin(foot.pitch);
+      expect(lines).toContain(`${at(foot.y - dy, foot.z - dz)} → ${at(foot.y + dy, foot.z + dz)}`);
+    });
   });
 });

@@ -22,7 +22,7 @@
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching`, or from `dropped` (#3420), to a wheel |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
- * | `regroup` | the line's `waiting` or `regrouping` begins (#3301) |
+ * | `regroup` | the line's `waiting` or `regrouping` begins (#3301), where it is a wait the rider is told of: never a soft wait, nor a set-off (`no-drop.ts` §`noDropWaitTold`, #3593) |
  * | `drop-warning` | a drop ride's warning begins (#3420): the rider has left the draft's reach. Once a departure |
  * | `dropped` | the rider's role becomes `dropped` (#3420) |
  * | `coaching-fades` | in `learn` with fading on, after {@link CUE_FADE_CLEAN_ROTATIONS} clean rotations (#3422) |
@@ -50,10 +50,11 @@
  * - **`learn`**: every event, and corrections at the bands below. This is
  *   what the selector did before levels existed, window for window.
  * - **`remind`**: only {@link CUE_REMIND_EVENT_KINDS}, and corrections at
- *   bands {@link CUE_REMIND_BAND_SCALE} times wider: the gap, the surge and
- *   the latch. `past-front` has no band to widen, and `shorter-pull` is a
- *   share of the rider's threshold, not a band, so both are as in `learn`.
- *   The rate limits are as in `learn`.
+ *   bands {@link CUE_REMIND_BAND_SCALE} times wider: the gap, the surge, the
+ *   latch and, since #3446, how far past the front a rider on a wheel is
+ *   ({@link CUE_PAST_FRONT_METRES}). `shorter-pull` is a share of the rider's
+ *   threshold, not a band, so it is as in `learn`. The rate limits are as in
+ *   `learn`.
  * - **`quiet`**: the events of `remind`, and no correction and no mark. What
  *   is drawn for it is the HUD's (`hud/group-ride-hud.ts`).
  *
@@ -80,7 +81,7 @@
  * |---|---|
  * | `close-gap` | on a wheel, more than {@link CUE_GAP_METRES} behind it for {@link CUE_GAP_DWELL_MS} |
  * | `surging` | on the front, over the group's speed by {@link CUE_SURGE_MPS} for {@link CUE_SURGE_DWELL_MS} |
- * | `past-front` | on a wheel, ahead of the front rider for {@link CUE_PAST_FRONT_DWELL_MS} |
+ * | `past-front` | on a wheel, more than {@link CUE_PAST_FRONT_METRES} ahead of the front rider for {@link CUE_PAST_FRONT_DWELL_MS} |
  * | `eased-too-much` | latching, more than {@link CUE_EASED_METRES} behind the last wheel for {@link CUE_EASED_DWELL_MS} |
  * | `shorter-pull` | after the rider's pull, back on a wheel, when that pull's mean power was over {@link CUE_SHORTER_PULL_SHARE} of the rider's own threshold |
  *
@@ -88,6 +89,18 @@
  * said at most twice in a row; after that it comes back as a quiet **mark**
  * for the role strip, counted for the debrief, and is not said. A band still
  * broken when the limit opens again is due at once.
+ *
+ * **A run ends after {@link CUE_RUN_QUIET_MS} with no correction** said or
+ * marked (#3446): "in a row" is corrections that follow one another, and a
+ * band broken again that long after the last is a new run, said again. A band
+ * that stays broken is marked each time the limit opens, so its run goes on.
+ *
+ * **Past the front is past the wheel band** (#3446), as no-drop measures off
+ * the front (`no-drop.ts` §1: one who only overlaps the front keeps their
+ * seat). A rider who sits in is passed over: the rotation gives the front to
+ * the bot on their wheel (`rotation.ts` §`seated`), which is up to that band
+ * behind them until it has come through. Measured with no band, every pull
+ * change past a rider who sat in was a `past-front`.
  *
  * ## Silence
  *
@@ -97,8 +110,9 @@
  * - **Nothing during a hard effort beyond the cue that started it.** The hard
  *   effort is a climb, from its `climb` cue to its crest: no correction and no
  *   event but the two the line's safety needs, `pull-off` and `last-wheel`.
- *   (The rotation starts no pull change there, so those come only from the
- *   rider's own press.)
+ *   (The rotation starts no pull change there, but it still asks the rider on
+ *   the front to pull off when their pull's time is up, #3443: so `pull-off`
+ *   comes from that ask, and `last-wheel` from the rider's press.)
  * - **No kind urges more effort** ({@link CUE_ASK}), and no cue carries a
  *   power, or any number, for the rider to reach.
  *
@@ -122,6 +136,7 @@
 import { GroupRideError } from './errors';
 import { unknownValue, type LinePhase, type RiderRole } from './roles';
 import {
+  ROTATION_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
   type MemberView,
   type RotationStep,
@@ -295,6 +310,12 @@ export const CUE_SURGE_MPS = 2 / 3.6;
 /** `surging`: for this long, ms: **5 s**. */
 export const CUE_SURGE_DWELL_MS = 5_000;
 
+/**
+ * `past-front`: more than this ahead of the front, odometer metres: the bots'
+ * wheel band, **1 m**, the overlap no-drop lets a rider keep their seat with.
+ */
+export const CUE_PAST_FRONT_METRES = ROTATION_WHEEL_BAND_METRES;
+
 /** `past-front`: ahead of the front for this long, ms: **3 s**. */
 export const CUE_PAST_FRONT_DWELL_MS = 3_000;
 
@@ -312,6 +333,13 @@ export const CUE_CORRECTION_GAP_MS = 20_000;
 
 /** The same correction is said at most this many times in a row; after, it is a mark. */
 export const CUE_SAME_CORRECTION_MOST = 2;
+
+/**
+ * A run of the same correction ends after this long with no correction said
+ * or marked, ms: **2 min**, six times {@link CUE_CORRECTION_GAP_MS}. A feel
+ * parameter for the harness (#3309) and the owner's ride (#3446).
+ */
+export const CUE_RUN_QUIET_MS = 120_000;
 
 /**
  * The most cues a minute a clean rider hears over the fixture ride, asserted
@@ -334,6 +362,12 @@ export interface CueView {
    * §`GroupRideTick.warningEndsAtMs`, #3420); absent or `null`, none.
    */
   readonly warningEndsAtMs?: number | null;
+  /**
+   * Whether the line's hold is one the rider is told of (`no-drop.ts`
+   * §`noDropWaitTold`, #3593): `false` through a soft wait and a set-off,
+   * which say nothing. Absent, every `waiting` and `regrouping` is.
+   */
+  readonly waitTold?: boolean;
 }
 
 /** An event waiting for its window. */
@@ -350,13 +384,15 @@ export interface CueState {
   /** The rider's role and the line's phase at the last window, `null` before it. */
   readonly role: RiderRole | null;
   readonly phase: LinePhase | null;
+  /** Whether the line was held, in a way the rider is told of, at the last window (#3593). */
+  readonly waitTold: boolean;
   /** Events detected and not yet said. */
   readonly pending: readonly PendingCue[];
   /** Since when each correction's band has been broken, or `null`. */
   readonly outSinceMs: Readonly<Record<CueCorrectionKind, number | null>>;
   /** When the last correction was said or marked. */
   readonly correctionAtMs: number | null;
-  /** The last correction said or marked, and how many times in a row. */
+  /** The last correction said or marked, and how many times in a row: a run ends after {@link CUE_RUN_QUIET_MS}. */
   readonly run: { readonly kind: CueCorrectionKind; readonly times: number } | null;
   /** Quiet marks, by kind, for the debrief (#3310). */
   readonly marks: Readonly<Record<CueCorrectionKind, number>>;
@@ -453,6 +489,7 @@ export function startCues(atMs: number, coaching: CueCoaching = {}): CueState {
     decidedAtMs: null,
     role: null,
     phase: null,
+    waitTold: false,
     pending: [],
     outSinceMs: noneOut,
     correctionAtMs: null,
@@ -513,7 +550,7 @@ function member(view: RotationView, id: string): MemberView {
  * still the rider's, so it is said a window late and true, or dropped.
  * `climb`, the fade and a drop warning name no role, and stay.
  */
-function stillSo(kind: CueEventKind, role: RiderRole, phase: LinePhase): boolean {
+function stillSo(kind: CueEventKind, role: RiderRole, waitTold: boolean): boolean {
   switch (kind) {
     case 'next-up':
       return role === 'second-wheel';
@@ -532,7 +569,7 @@ function stillSo(kind: CueEventKind, role: RiderRole, phase: LinePhase): boolean
     case 'back-in-line':
       return onWheel(role);
     case 'regroup':
-      return regrouping(phase);
+      return waitTold;
     // A drop ride's `dropped` (#3420) is past once the rider is back on a wheel.
     case 'dropped':
       return role === 'dropped';
@@ -553,9 +590,9 @@ function eventsNow(
   rider: string,
   role: RiderRole,
   climbing: boolean,
+  waitTold: boolean,
 ): CueEventKind[] {
   const { rotation, line } = view;
-  const phase = rotation.state.phase;
   const was = state.role;
   const order = rotation.state.order;
   const last = order[order.length - 1] as string;
@@ -580,7 +617,8 @@ function eventsNow(
       role === 'drifting-back' && !state.lastWheelSaid && levelM <= CUE_LAST_WHEEL_METRES,
     'back-in-line': (was === 'latching' || was === 'dropped') && onWheel(role),
     climb: climbing && !state.climbing,
-    regroup: regrouping(phase) && (state.phase === null || !regrouping(state.phase)),
+    // Once a wait the rider is told of: a soft wait that becomes a real one says it then.
+    regroup: waitTold && !state.waitTold,
     // A new countdown is a new departure: once each.
     'drop-warning': warning !== null && warning !== state.warningEndsAtMs,
     dropped: role === 'dropped' && was !== 'dropped',
@@ -607,7 +645,9 @@ function outOfBand(
   const last = member(line, order[order.length - 1] as string);
   return {
     // `off-the-front` is that same fact as no-drop (#3301) names it.
-    'past-front': role === 'off-the-front' || (onWheel(role) && me.distanceM > front.distanceM),
+    'past-front':
+      role === 'off-the-front' ||
+      (onWheel(role) && me.distanceM > front.distanceM + CUE_PAST_FRONT_METRES * scale),
     surging: role === 'on-front' && me.speedMps > line.groupSpeedMps + CUE_SURGE_MPS * scale,
     'eased-too-much':
       role === 'latching' && last.distanceM - me.distanceM > CUE_EASED_METRES * scale,
@@ -663,6 +703,8 @@ export function stepCues(state: CueState, view: CueView): CueStep {
   if (rider === undefined) return { state: { ...state, nextWindowAtMs }, ...silent };
   const role = view.rotation.roles[rider] as RiderRole;
   const phase = view.rotation.state.phase;
+  // #3593: a soft wait and a set-off are silent.
+  const waitTold = regrouping(phase) && view.waitTold !== false;
   const climbAheadM = view.line.climbAheadM;
   const climbing = climbAheadM !== null && climbAheadM <= CUE_CLIMB_AHEAD_METRES;
 
@@ -689,10 +731,10 @@ export function stepCues(state: CueState, view: CueView): CueStep {
   }
 
   const hard = climbing && state.climbing;
-  const detected = eventsNow(state, view, rider, role, climbing);
+  const detected = eventsNow(state, view, rider, role, climbing, waitTold);
   const fresh = [
     // #3501: a queued event whose moment has passed is dropped, not said late.
-    ...state.pending.filter((each) => stillSo(each.kind, role, phase)),
+    ...state.pending.filter((each) => stillSo(each.kind, role, waitTold)),
     ...detected.map((kind) => ({ kind, atMs: view.line.atMs })),
   ].filter(
     (each) =>
@@ -737,6 +779,7 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     decidedAtMs: view.line.atMs,
     role,
     phase,
+    waitTold,
     climbing,
     // A detected last-wheel is said or queued: either way it is not detected again this drift.
     // With no power reading it is neither (the window drops it), so it stays to be detected.
@@ -795,7 +838,14 @@ export function stepCues(state: CueState, view: CueView): CueStep {
   });
   if (!limitOpen || due === undefined) return { state: { ...base, pending: [] }, ...silent };
 
-  const times = state.run?.kind === due ? state.run.times + 1 : 1;
+  // The same correction as the last, and not after a quiet time: the run goes on.
+  const { run, correctionAtMs } = state;
+  const runOn =
+    run !== null &&
+    run.kind === due &&
+    correctionAtMs !== null &&
+    view.line.atMs - correctionAtMs < CUE_RUN_QUIET_MS;
+  const times = runOn ? run.times + 1 : 1;
   const quiet = times > CUE_SAME_CORRECTION_MOST;
   const after: CueState = {
     ...base,

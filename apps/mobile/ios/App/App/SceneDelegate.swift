@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// `@capacitor/cli` 8.5.2's MIT iOS template (its notice is reproduced in
+// apps/mobile/README.md), edited for #1765: the root view controller is
+// `OnYourLeftBridgeViewController`, which registers the app's own Swift plugins.
+
 import UIKit
 import Capacitor
 
@@ -8,7 +14,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        window?.rootViewController = OnYourLeftBridgeViewController()
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)

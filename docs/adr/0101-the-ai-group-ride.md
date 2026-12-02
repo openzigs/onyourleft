@@ -793,3 +793,286 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   (`ROTATION_FRONT_FOLLOW_MPS`), the bot on their wheel holds the group's speed, so the line holds
   the plan and the rider gaps off the front. The rider's physics is never touched (D-4.5), the draft
   model is unchanged (D-3.2, D-3.3), and nothing reaches a trainer (D-6.1). (#3499)
+- **2026-11-30** — **Accepted by the owner on 2026-11-30 (#3443). The 2026-11-29 entry's *"A bend
+  or a climb holds this, as it holds every change"* no longer covers the asks.** The owner's
+  ruling: on a climb, a rider whose pull's time is up is **told to pull off, as on the level**
+  (the `pull-off` cue); no amendment keeping them on the front is wanted. So the asks (the
+  `pull-off` cue and the ask after it) are made on a climb or a bend as on the level. What is
+  still held to the crest or the end of the bend is the bots' own changes and the rider's
+  coming-through (#3499), as that entry states. Built in
+  `packages/domain/src/group-ride/rotation.ts`. (#3443)
+- **2026-12-01** — **D-3.8's and Q11's *"the rider off the front"* now means a real break, and a
+  rider's seat follows the road.** The owner ruled on
+  [#3498](https://github.com/openzigs/onyourleft/issues/3498#issuecomment-7265656191) after the
+  tablet ride of 2026-11-29. In that ride a rider was never given the front, and was flipped
+  ahead and back dozens of times.
+  1. **The seat follows the road.** A rider in a rotating line who rides past the member ahead
+     takes that seat. Past the front, they have the front and their pull begins, out of the order
+     the line set off in.
+  2. **Off the front is a real break.** The rider must be clear of every bot by a bike length and
+     the wheel band (2.75 m) for 3 s, 1 m further clear than when first clear, and riding 2 km/h
+     faster than the nearest bot. Each break re-seats them at the back once, and they are held
+     there until they are behind the line's last bot.
+  3. **A bot that pulls off latches onto the last bot of the line that holds together, or onto
+     the rider when the rider is that line's last wheel.** It never latches onto a rider who is
+     off its back or up the road of it, and never passes them.
+  4. **A hand-over completes.** The member who comes through a rider who overstays (#3499) is
+     marked as coming past them until it is up the road of them, and their seat does not follow
+     the road past it until then. A rider who takes the front by the road while a change finishes
+     has their pull timed from that window.
+
+  **Q11 holds again once #3499's dwell is past.** A rider who attacks from inside the line becomes
+  the front by the road, and the bot on their wheel follows them by the wheel rule until they have
+  surged for #3499's 5 s dwell; then it holds the group's speed. At 420 W, the fastest bot is up to 1.96 m/s over
+  the group's speed (37.1 km/h) and back within 0.5 m/s of it by 14.5 s, the rider 158 m clear at
+  60 s; without #3499's hold it is up to 3.43 m/s over (42.4 km/h) until 33.5 s. A rider who starts
+  clear of the line is still not chased. `group-no-drop.test.ts` holds the line from 20 s on, and
+  keeps the chase inside the dwell written red. Every figure is *proposed* for the harness and the owner's ride. Built in `packages/domain/src/group-ride/`
+  `no-drop.ts`, `rotation.ts` and `step.ts`, `GROUP_RIDE_CODE_VERSION` 10. The rules' line keeps its odometer
+  spacing, so D-3.2's draft inputs are unchanged; spacing it as drawn is #3537. (#3498)
+
+  **Two further owner rulings of 2026-11-30**, recorded on
+  [#3538](https://github.com/openzigs/onyourleft/pull/3538):
+  - **A steady effort over the group's speed is followed; only a real jump in power is a
+    surge.** #3499's no-chase hold now begins only when the rider is over the group's speed by
+    the 2 km/h band *and* their power is a fifth or more over their own 30 s average, held for
+    #3499's 5 s dwell; past the dwell it holds while they stay over the band. A rider at a steady
+    200 W above the group's speed on the flat has the line with them. With no power reading the
+    surge is read on speed alone, as #3499 had it. The power is read only for this; the rider's
+    physics is not touched (D-4.5) and nothing reaches a trainer (D-6.1). A rider who lifts on
+    their own pull, behind whom the line holds the plan, gaps off the front on it and is not on a
+    break; one who reached the front already surging rode there on an attack, and a break is timed
+    for them as for anyone.
+  - **The sweep tows a rider on its wheel back up to the line.** This redefines #3301's sweep
+    (D-4.2), which sat at the rider's speed: a rider who sat on its wheel held its speed, the two
+    went down together, and the line rode away to the reach. A rider inside the wheel band behind
+    the sweep, no slower than it, and within 5 % of the line's speed is taken up to the line 5 %
+    over their own speed, never past the wheel of the bot ahead of it, and never while the line
+    holds for them. One who drops out of the band ends the tow, and is offered no other for 60 s.
+
+- **2026-12-01** — **D-2.6's and Q1's *"time the group spends waiting or regrouping for the rider
+  is not chased back"* now holds only for a rider who has stopped, and D-4's waiting has a
+  threshold.** The owner ruled on [#3593](https://github.com/openzigs/onyourleft/issues/3593)
+  after the tablet ride of 2026-12-01, in which a group set to 20 mph rode 12 to 16 mph on level
+  road at a steady effort and its speed swung by 8 mph within seconds: *"the group speed swings
+  too much on flats; they do not seem to be doing the average, or over the average to keep the
+  average."* The diagnosis on that issue reproduced it in the harness (#3309) and names four
+  causes; this entry records what replaced each.
+  1. **The line waits past 15 m, and inside it only eases for a gap that keeps opening.** The
+     2026-11-27 entry's item 2 (*"a line paced to the rider gives speed back as the rider comes
+     off the wheel"*) is withdrawn: it took a quarter of the line's speed at 5 m off the wheel
+     and all of it at 16 m. Now the line waits at once when the rider is more than 15 m (about
+     50 ft) behind the wheel. Inside 15 m a steady gap, or one that is closing, is left alone;
+     only a gap that has kept opening for 5 s eases the line, and by at most 8 % (a *soft wait*).
+     A wait ends once the rider has been back inside the 5 m wheel band for 3 s. D-4.4 is
+     unchanged: a rider who stops has a stopped group.
+  2. **The pace is a cruise share, cut in steps, and a climb never sets it.** The 2026-11-27
+     entry's item 1 (*"the first wait seeds the rider's pace with their speed over the plan's"*)
+     is withdrawn for level road: read on a climb it was the rider's power to weight (0.70 in the
+     diagnosis's ride), and the line was then asked 15 mph on level road where the same rider
+     holds 21 mph in the draft. The cruise share is cut by 4 % at a real loss on level road and
+     comes back by 1 % a minute with the line at its pace; a hold that has regrouped over a
+     crest cuts nothing. On road steeper than 1.5 % a separate climbing share is still read from
+     the rider's own speed, where the draft is worth little.
+  3. **The speed asked of the line changes slowly**: by at most 3 % of the plan's speed a second
+     down and 2 % a second up, so no hold beginning or ending is a step in the group's speed.
+     Not for a rider who stops.
+  4. **A wait is made up on level road, within a bound. This reverses D-2.6 and Q1's answer for a
+     rider who is riding.** Time the line spends waiting or regrouping for a rider who is riding
+     is booked as riding time, so the group is late by it. A late group lifts its front by up to
+     18 % of the base power (about +5.5 % of speed: 20.35 to 21.5 mph at a 20 mph target, which
+     the weakest rider of the diagnosis, 150 W, held in the draft), whole at 60 s late and in
+     proportion under it, **only on road flatter than 1 %, and only while the rider is on a
+     wheel at the plan's pace**: it comes on over 20 s and goes within 5 s. **A full stop is
+     never made up**, nor is time ridden at a pace cut for the rider. D-2.3's climbing cap
+     (+5 %) and D-2.4's floor are unchanged, and nothing brakes a bot on a descent (#3406
+     stands). **Only the lift above D-2.5's ±5 % band is gated this way.** Booked wait time also
+     makes the group late for D-2.5's own band, which is not gated: on any grade, and from the
+     tick a wait releases, that band lifts the front by up to 5 % of base power, as it always has
+     for a late group. So a climb is not unchanged after a wait: it is lifted within D-2.3's cap.
+     D-5.8's ride page still shows both averages.
+  5. **The rider on the front: nothing changes.** The diagnosis proposed a tighter fade (0.3 m/s
+     under the group's speed for 2 s, where it is 1.5 km/h for 5 s) and a bot that holds 98 % of
+     the speed asked behind a fading rider. **Neither is built.** A bot cannot hold a speed
+     behind a slower rider without riding through them, and with the tighter fade the harness
+     had a bot through the steady 150 W rider on level road: both against the 2026-12-01 entry
+     above (#3498, *"no bot rides through a rider who holds their place"*), which stands where
+     the two meet. So the line still rides the speed of a rider on the front for the 5 s of
+     their fade.
+  6. **Off the front ends when the line has the rider back**: behind its front bot for 5 s, and
+     not only behind its last bot. The seat then follows the road, as the entry above has it.
+
+  **Choices the maintainer made inside those rulings**, each a feel parameter for the owner's
+  ride. A gap is *opening* when it grows by more than 0.1 m/s. A soft wait also ends once the
+  gap has not opened for 10 s, and any other wait once a rider inside 15 m has not closed on
+  the line for 5 s, so a rider who keeps a distance of their own (#3444) is not slowed to a
+  standstill. A *real loss* is a wait past 15 m for a rider who had been in a seat behind a
+  wheel for 10 s, or one that begins within 30 s of the last loss's end; a soft wait is one
+  only where it repeats a loss so and has run 10 s, and then cuts no lower than 92 %. So a
+  rider who eases for a few seconds once a minute cuts nothing, and a line that has just come past a
+  rider, or regrouped for them, cuts nothing. A further two: the rise of the speed asked does
+  not bind while the line holds for a rider coming back to it, nor its fall over a crest, where
+  a regrouping line stops pedalling at once as it always has (#3421); and the climbing share
+  comes back only for a rider within 2 m of the wheel. The bots are sized over the lifted front
+  (1.2 × 1.18 of the base power), which also leaves *Faster* room above the starting target.
+
+  **Measured** on the diagnosis's ride (seven bots, a soft drop, 20 mph, one 700 m climb at 4 %
+  and its descent, then 14 km level, a rider of 83 kg with their bicycle at a steady 150 W): on
+  the level road after the climb the front averaged 20.5 mph where it had averaged 19.4, was
+  under 19 mph for 1.5 % of it where it had been for 23 %, and changed by at most 1.7 mph in any
+  10 s where it had changed by 4.3; the whole ride averaged 19.4 mph where it had averaged
+  18.7, short of the 19.5 the diagnosis aimed at, which it reached only with item 5's fade. `apps/web/tools/group-ride-harness/holds-target.flat.test.ts` holds those numbers.
+  Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's physics is not
+  touched (D-4.5). Every figure is *proposed* for the harness and the owner's ride. Built in
+  `packages/domain/src/group-ride/` `no-drop.ts`, `plan.ts`, `rotation.ts` and `step.ts`,
+  `GROUP_RIDE_CODE_VERSION` 11. (#3593)
+
+- **2026-12-01** — **What the rider is told of a wait, and how a line sets off.** After the
+  tablet ride of 2026-12-01 on the entry above's build, the owner ruled on
+  [#3593](https://github.com/openzigs/onyourleft/issues/3593): *the soft ease is silent*. The
+  ride's kept record (a soft drop, seven bots, 22 mph) gave four more findings, recorded here
+  with what was built for each.
+  1. **A soft wait shows nothing and says nothing (the owner's ruling).** The strip's *Waiting
+     for you* and the `regroup` cue are for a real wait only: a regroup over a crest, a rider
+     who has stopped, and a wait for a rider who is, or in that hold has been, more than 15 m
+     off the wheel. The ease of at most 8 % for a gap that keeps opening inside 15 m is the
+     same ease as before and is not shown. A soft wait that passes 15 m is told of from that
+     window. The pacing of a wait is unchanged by this item.
+  2. **The line sets off with the rider.** On the ride the line was asked the plan's speed for
+     the road from the first tick (28.5 mph, the plan's own speed on the descent the route
+     began with), the rider was gapped at 2 s and off the back at 8 s, and the line then waited
+     down to 8.7 mph. A ride now begins as a stop ends, *setting off*: with the rider within
+     1 m of the wheel the line is asked its pace; further off, less in proportion, down to the
+     rider's own speed 4 m off the wheel and beyond; and never less than its pace in proportion
+     to the time since the set-off began, whole at 30 s. It ends once the rider is within
+     0.5 m/s of the line's pace, past 15 m (a wait like any other), or at 30 s. No hold that
+     ran in a set-off cuts the cruise share, and a set-off is not booked as riding time, as a
+     stop is not (the entry above, item 4). Not on a drop ride, and not for a rider aside
+     after a pull. *The figures are the maintainer's choice, for the owner's ride.*
+  3. **A rider on the front is never asked less than they ride.** A climbing share cut for the
+     rider on an earlier climb was applied to the line while the rider was on its front on
+     the next rise, riding faster than it: the line was asked 12.9 mph, the rider rode away,
+     and was counted off the front. With the rider on the front the line's pace is now at
+     least the rider's own speed, and never over the plan's.
+  4. **The strip's gap is read to the line, not to the sweep.** The bot that drops back to sit
+     with a rider off the wheel is not the line the rider is waited for by, and *Waiting for
+     you* beside *gap 3 ft* was the gap to that bot. The gap is now read to the bot no-drop
+     measures the rider from.
+  5. **Not changed.** The plan's own speed for the road (25 to 28 mph on the ride's descents
+     at a 22 mph target, D-2.2's even effort) is not an overshoot of the make-up, which lifts
+     the front on level road only. A wait still ends 3 s after the rider is back inside the
+     5 m wheel band, which is what the record shows where the line is `waiting` with the rider
+     in it. Pausing is [#3621](https://github.com/openzigs/onyourleft/issues/3621)'s.
+
+  **Measured** (seven bots, a soft drop, 22 mph, level road, a rider of the game's default mass
+  from rest at a steady 180 W): before, the rider was gapped at 7 s, the line waited from 11 s
+  to 36 s with the rider up to 20 m behind it, and the cruise share was cut to 96 %; now, in
+  the first 45 s, the line never waits, the rider is never more than 6.2 m off the wheel and
+  is first gapped at 37 s, after the set-off, at a pace 180 W does not hold alone, and no
+  share is cut. At 240 W the rider is never more than 2.3 m off the wheel; at 120 W, which
+  does not reach the pace, the line waits from the set-off's end as the entry above has it.
+  `pnpm run group-ride:harness`: 145 of 145 gated marks hold, 9 written red
+  (`presses-holds hilly no-pass-through` holds again and is off the list).
+  Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's physics is not
+  touched (D-4.5). Built in `packages/domain/src/group-ride/` `no-drop.ts`, `cues.ts` and
+  `step.ts`, and `apps/web/src/game/group-ride/ride-group.ts`, `GROUP_RIDE_CODE_VERSION` 12.
+  (#3593)
+- **2026-12-01** — **The speed asked changes smoothly over a change of grade, at a start and
+  after the rider's pull; a drop ride leaves with the rider; and a rider carried clear of the
+  line made no break.** Eight sample rides were simulated on the entry above's build before the
+  owner rode it (seven bots, 22 mph, a rolling road of 2 % and 3 % rollers; steady 180 W and
+  200 W, coasting, a weak rider, a turn on the front, an attack, a drop ride, two followers).
+  The owner's decision of 2026-12-01 on
+  [#3593](https://github.com/openzigs/onyourleft/issues/3593) sent three findings back, with
+  these rulings standing: *no braking on descents (#3406), only an ease; climbs ride as the plan
+  says; no swing on level road, 2 mph in 10 s at most.* What was built, and the choices made
+  inside the rulings (each the maintainer's, for the owner's ride):
+  1. **The plan's speed is carried into a slower road.** D-2's plan gives a steady speed for
+     each stretch, so the speed asked stepped where the grade did: 26.8 mph to 18.2 mph at the
+     foot of a 2 % climb after a 2 % descent. A line held to that sat up, and lost 8 mph in
+     9 s. Now the speed asked falls as a rider in the wind at the plan's power loses it to the
+     road, by 1 % of the plan's speed a second at least, until it is the plan's steady speed.
+     Only a fall is carried: over a crest the plan's speed is asked at once as before, since a
+     front under the speed asked rides the plan's power and nothing sits up. Where a pace cut
+     for the rider comes in on the same road, the two falls do not add outside a hold: the
+     greater is the fall. A climb's own speed is unchanged.
+  2. **A rider carried clear of the line made no break** (the 2026-12-01 entry on D-3.8 and
+     Q11, above, narrowed). On the sample rides a rider at a fixed power read *Ahead*, and was
+     told they were past the front, three ways: rolling past a line that had braked to a
+     climb's speed at its foot, passing a line that was still getting back up to its pace
+     over a crest, and rolling off its front down a descent in its shelter. None is a break.
+     With a power reading, a break is ridden at a lift in the rider's power: a jump of a
+     fifth over their own recent average, as the rotation already reads a surge, or a power a
+     fifth over what the plan has the front ride there. A rider clear of the line who has
+     made no lift since they were clear, nor in the 10 s before, was carried there. With no
+     reading, one who in every window since they were clear has been under the line's pace
+     or losing more than 0.05 m/s a second. A rider carried clear is the line's front, and
+     takes it by the road; a real break is timed and counted as before.
+  3. **The front after the rider's pull stays near the speed asked** (the 2026-11-29 entry on
+     D-3.5 and the come-past of #3500, changed). A rider whose pull sagged left the line under
+     its pace; the new front rode only the plan's power, did not pass them in their 10 s
+     grace, and then came past at up to 12 % over the speed asked: 23.8 mph against 22.6 for 7
+     to 10 s after every pull of a 200 W rider. Now, with the rider aside, a front under the
+     speed asked rides up to it, gaining 0.08 m/s a second at most (under 2 mph in 10 s) and
+     never over it; and it comes past a rider who has not eased at **2 %** over the speed
+     asked. **The cost, for the owner's ride:** 2 % does not pass a rider who holds the
+     line's speed in its shelter, and no margin under the target and 5.5 % does. Such a rider,
+     within 3 % of the front's speed 5 s after their grace, is counted off then (15 s into
+     the change, where it was 30 s) and seated by the road, which is usually the front again.
+     A rider who eases as they are asked is passed in seconds, as before.
+  4. **A set-off's ease is bounded.** The speed asked of a line setting off moved at once
+     with the rider's gap. It falls now by 2.5 m/s a second at most toward what keeps the
+     line on the rider, measured from the speed the front is riding where the line is asked
+     more than that. A rise is still asked at once: a front under the speed asked rides the
+     plan's power and gains no faster than that gives it, and the rotation reads the speed
+     asked once a window, so a rise let in a little a tick reached the bots a window late
+     and the rider rode through the line. A rider who stops still has the line at their
+     speed at once, and the tick the hold a stop began ends, the line is asked its pace
+     again.
+  5. **A drop ride leaves with the rider** (D-4's drop ride, #3420, changed). It left at its
+     whole pace from the first tick, and a rider at 180 W was dropped in 32 s. It sets off
+     now as a no-drop line does, from the ride's start only, stands with a rider who has not
+     started, and that set-off is not booked. Its rules are the ride's from the window the
+     set-off ends: a later stop is not waited for.
+  6. **A climbing share already read also goes**, at the 1 % a minute it comes back, for a
+     rider gapped on the climb with no hold. With item 1 a rider who cannot hold the line
+     into a climb is waited for at its foot, while the hill is still taking their speed, so
+     the share read there is a little over what they hold.
+  **Measured** (`apps/web/tools/group-ride-harness/sample-rides.rolling.test.ts`, the same
+  rides as committed cases): at 180 W and 200 W the rider is never *Ahead* and never told they
+  are past the front (19 s and 73 s before); the front's most on level road is 23.0 mph at
+  200 W (23.9); the most the front changes in 10 s on any road is 6.9 mph and 7.0 mph (9.4 and
+  9.3), what a 3 % climb takes from a rider at the plan's power; the attack is still counted
+  from its first seconds; and on a drop ride the rider is on a wheel at 30 s (43 m behind).
+  **Harness:** five marks are written red in `marks.ts` with their reasons, the 150 W and
+  180 W riders' long turn over a climb and the 150 W rider's one flip on the rolling course,
+  and a bot past the rider who presses and holds the group's speed aside on the hilly and
+  rolling courses, which item 3's cost brings; one comes off (the screen rider's flips on the
+  hilly course). Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's
+  physics is not touched (D-4.5). Built in `packages/domain/src/group-ride/` `step.ts`,
+  `no-drop.ts` and `rotation.ts`, `GROUP_RIDE_CODE_VERSION` 13. (#3593)
+- **2026-12-01** — **The entry above, bounded by its review.** The review of the entry above's
+  build found two of its rules without a bound, and they are bounded here before any ride is
+  kept under version 13, so the version is unchanged. Each narrows the entry above; nothing
+  else in it is changed.
+  1. **Item 5, a drop ride's set-off: a stop after the rider has ridden is not stood with.** As
+     built, any stop inside the set-off's 30 s began it again, so a rider who rode for five
+     seconds and then stopped had the line stand with them for as long as they stood, unbooked.
+     The set-off is begun again only for a rider who has **not yet ridden in it**. Once they
+     have, a stop ends it, the line rides its plan, and riding again begins no other.
+  2. **Item 2, a rider carried clear: only so far, and a lift is one that is held.** As built,
+     with a power reading a rider who made no lift was carried clear without limit: at a steady
+     power the line could not match, at a power raised too slowly to be a lift, or as a light
+     rider on a climb (the plan's power is a 75 kg bot's), they rode 180 m up the road and
+     were still its front. A rider is carried clear only while they are **no more than 15 m
+     further clear than when they were first clear**, with a reading or without one; the
+     sample rides' riders were carried 7 to 10 m and came back. Past it the break is timed and
+     counted as before. And a lift is a reading over the mark in **two decision windows
+     running**, so that one high reading from a power meter is none.
+  3. **Item 6, the climbing share for a gapped rider: a floor.** It goes no lower than 8 %, a
+     soft wait's ease, under the rider's own speed over the plan's where they are: under
+     their speed so that they come back, and by no more than that.
+  The come-past at 2 % and its count-off at 15 s (item 3's cost) are as the entry above has
+  them, waiting for the owner's ruling; the bot that rides through a rider counted off while
+  still up the road is [#3629](https://github.com/openzigs/onyourleft/issues/3629). Built in
+  `packages/domain/src/group-ride/no-drop.ts`, `GROUP_RIDE_CODE_VERSION` 13. (#3593)
