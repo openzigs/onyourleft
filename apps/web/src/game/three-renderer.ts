@@ -407,6 +407,8 @@ import {
   HOUSE_KIT,
   PACER_KIT,
   CRANK_AXIS_Z,
+  FOOT_BALL_SHARE,
+  FOOT_TOE_DOWN_RADIANS,
   LEG_BONE_COUNT,
   LIMB_RADIUS_METRES,
   RIDER_BICYCLE_PARTS,
@@ -3845,7 +3847,7 @@ export class ScatterBelt {
  * |---|---|---|
  * | {@link #bodies} | the frame, the wheels and the rider | it never moves relative to the marker |
  * | {@link #cranksets} | the chainring, the arms and the pedals | ⚠️ it **rotates**, about its own axis |
- * | {@link #limbs} | four leg segments each | ⚠️ each moves **independently** every time the cranks do |
+ * | {@link #limbs} | six leg segments each — two thighs, two shins and, since #2849, two feet | ⚠️ each moves **independently** every time the cranks do |
  *
  * ⚠️ **It is three for one rider and three for all three, and that is #368's
  * whole affordability argument.** Each of those is an `InstancedMesh` now, so
@@ -3961,7 +3963,7 @@ export class RiderBelt {
    *
    * Filled with `NaN`, and `NaN !== NaN`, so a slot that has never been posed
    * always writes — an `InstancedMesh` starts with identity matrices, which
-   * would put all four leg segments inside the bottom bracket.
+   * would put all six leg segments inside the bottom bracket.
    *
    * ⚠️ **Per slot rather than per kind, and cleared when the layout changes.**
    * A slot that held the bot last frame and the ghost this frame is a different
@@ -4472,7 +4474,7 @@ export class RiderBelt {
     }
   }
 
-  /** Where one rider's four leg segments are, for one crank angle. @see legBones */
+  /** Where one rider's six leg segments are, feet included (#2849), for one crank angle. @see legBones */
   #poseLegs(slot: number, crankAngle: number): void {
     const bones = legBones(crankAngle);
     for (let index = 0; index < LEG_BONE_COUNT; index += 1) {
@@ -21783,19 +21785,9 @@ function handMiddle(mesh: SkinnedMesh, bone: number, into: Vector3): Vector3 {
   return into.divideScalar(count);
 }
 
-/**
- * How far along a foot, from the heel to the toe, its ball is — the part of
- * the sole a cyclist's shoe is clipped to its pedal under: **0.7**.
- */
-const FOOT_BALL_SHARE = 0.7;
-
-/**
- * How far a foot on its pedal is turned toe-down from level: **12°**. A
- * cyclist's foot is never flat on the pedal — the heel rides a little above
- * the ball all round the stroke — and ankling (`bicycle.ts`
- * §`ANKLE_SWING_RADIANS`) swings it either side of this.
- */
-const FOOT_TOE_DOWN_RADIANS = (12 * Math.PI) / 180;
+// `FOOT_BALL_SHARE` and `FOOT_TOE_DOWN_RADIANS` were stated here until #2849,
+// which put the stylised foot on its pedal by the same two numbers: they are
+// `bicycle.ts`'s now, so the two riders' feet cannot be put on by two rules.
 
 /**
  * The ball of a foot, on its sole — in world space, off the pose the skinned
@@ -23530,14 +23522,23 @@ function realisticBicycle(): {
     } else if (solid.shape === 'tube') {
       const into = softly(part, frame, rubber);
       const length = solid.length;
-      // three's cylinder: `u` round it, `v` up it from its foot.
+      // three's cylinder: `u` round it, `v` up it from its foot. #2849: a dark
+      // tube that does not turn with the bars is the seat post, which is not
+      // taped: the rubber's flat bead, as the saddle.
+      const taped = into === rubber && part.steers !== undefined;
       const uvs =
         into === rubber
-          ? (u: number, v: number): Uv => tapeUv(v * length, u)
+          ? taped
+            ? (u: number, v: number): Uv => tapeUv(v * length, u)
+            : (): Uv => PLAIN_RUBBER_UV
           : (u: number, v: number): Uv => paintUv(u, v * length);
       into.push(
         placedPart(
-          withUvs(new CylinderGeometry(solid.radius, solid.radius, solid.length, 12), uvs),
+          withUvs(
+            // #2849: twelve sides, unless the part names its own (the seat post's six).
+            new CylinderGeometry(solid.radius, solid.radius, solid.length, solid.sides ?? 12),
+            uvs,
+          ),
           part,
         ),
       );
@@ -23688,7 +23689,7 @@ export function realisticBicycleTriangles(): number {
 
 /**
  * The triangles ONE stylised rider submits — its bicycle and body, upper body,
- * crankset and four leg segments — #783, for `realistic-budget.ts`
+ * crankset and six leg segments (#2849's feet among them) — #783, for `realistic-budget.ts`
  * §`REALISTIC_REMOTE_STYLISED_RIDERS`' arithmetic, which draws remote riders
  * past the nearest two with the stylised rider in the realistic world.
  *

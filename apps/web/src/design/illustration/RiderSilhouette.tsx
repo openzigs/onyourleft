@@ -8,6 +8,7 @@ import {
   CRANK_AXIS_Y,
   CRANK_AXIS_Z,
   emptyRiderJoints,
+  legBones,
   LIMB_RADIUS_METRES,
   RIDER_BODY_PARTS,
   RIDER_CRANK_PARTS,
@@ -26,7 +27,8 @@ import { coordinate, IllustrationSvg, type IllustrationProps } from './svg';
  * the reason this file holds no proportion of its own: the wheels, the frame,
  * the bar, the saddle, the torso and the helmet are that file's parts list
  * (`RIDER_BODY_PARTS`) seen from the rider's left, and the legs are its
- * two-bone solve (`riderJoints`) at one crank angle. Change the saddle height
+ * two-bone solve (`riderJoints`) at one crank angle, with the feet `legBones`
+ * puts on the pedals since #2849. Change the saddle height
  * there and this drawing follows. The bicycle's own frame has `+Z` forward and
  * `+Y` up; the drawing's `x` is `z` and its `y` is the height turned upside
  * down, in metres, so the viewBox is the bicycle's own size.
@@ -172,13 +174,26 @@ function legs(joints: ReturnType<typeof emptyRiderJoints>): JSX.Element[] {
   const width = 2 * LIMB_RADIUS_METRES;
   const crank = { y: CRANK_AXIS_Y, z: CRANK_AXIS_Z };
   const near = (point: JointPoint): { y: number; z: number } => ({ y: point.y, z: point.z });
-  return [0, 1].flatMap((index) => {
+  // #2849: the shin ends at the ankle, above and behind the pedal, and the foot
+  // runs from the heel to the toe with its ball on the pedal — `legBones`' feet.
+  const feet = legBones(CRANK_ANGLE).filter((bone) => bone.name.startsWith('foot'));
+  return feet.flatMap((foot, index) => {
     const knee = joints.knee[index as 0 | 1];
-    const foot = joints.foot[index as 0 | 1];
+    const ankle = joints.ankle[index as 0 | 1];
+    const half = {
+      y: (foot.length / 2) * Math.cos(foot.pitch),
+      z: (foot.length / 2) * Math.sin(foot.pitch),
+    };
     return [
       line(`thigh ${String(index)}`, near(joints.hips), near(knee), width),
-      line(`shin ${String(index)}`, near(knee), near(foot), width),
-      line(`crank ${String(index)}`, crank, near(foot), MINIMUM_LINE_METRES),
+      line(`shin ${String(index)}`, near(knee), near(ankle), width),
+      line(
+        `foot ${String(index)}`,
+        { y: foot.y - half.y, z: foot.z - half.z },
+        { y: foot.y + half.y, z: foot.z + half.z },
+        width,
+      ),
+      line(`crank ${String(index)}`, crank, near(joints.foot[index as 0 | 1]), MINIMUM_LINE_METRES),
     ];
   });
 }
