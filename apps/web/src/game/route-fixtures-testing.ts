@@ -904,3 +904,18 @@ export function windingRoute(length: number, swing = 80, period = 300): RoutePro
   }
   return routeProfile(points);
 }
+
+/**
+ * A rolling road of `length` metres, due north — #3614: three waves of
+ * different lengths laid over each other (120 m, 50 m and 16 m from trough to
+ * crest), so hardly two of its ten-metre cells share a gradient, as on a
+ * recorded road, and none is steeper than about 12 %. At **48 km** it is the
+ * length of the saved route the group's plan froze the chooser on.
+ */
+export function longRollingRoute(length: number): RouteProfile {
+  return northRoute(
+    length,
+    (along) =>
+      60 * Math.sin(along / 1_900) + 25 * Math.sin(along / 610 + 1) + 8 * Math.sin(along / 173 + 2),
+  );
+}
