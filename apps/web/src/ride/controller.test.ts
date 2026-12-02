@@ -14368,6 +14368,62 @@ describe('#3616 — one Ride press asks for control, starts the recording and st
     rig.controller.dispose();
   });
 
+  it('from a ride stopped and saved, starts a NEW recording and the workout, whose clock and targets then run — the tablet check of 2026-12-02', async () => {
+    // The owner's case: a ride saved, then *Ride* on a workout. The press used
+    // to start the recording only from `idle`, so a stopped ride stayed
+    // stopped, nothing ticked the workout, and it sat at 0 s with no target.
+    const { port, saved } = savePort();
+    const rig = benchWith({ rideSave: port });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 3);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    expect(saved).toEqual(['saved-ride']);
+    expect(rig.controller.getSnapshot().saveState).toBe('saved');
+    const sessions = rig.sessionIds.length;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(true);
+
+    const after = rig.controller.getSnapshot();
+    expect(after.phase).toBe('recording');
+    // The saved ride is put away, as *Start a new ride* puts it away.
+    expect(after.saveState).not.toBe('saved');
+    expect(after.savedActivityId).toBeUndefined();
+    // A second recording, not the stopped one carried on.
+    expect(rig.sessionIds.length).toBe(sessions + 1);
+    await ride(rig, 3);
+    await flushMicrotasks();
+    expect(rig.controller.getSnapshot().workout?.elapsedSeconds).toBeGreaterThanOrEqual(2);
+    expect(targetsWritten(rig)[0]).toBe(100);
+    expect(rig.targetOnTheTrainer()).toBe(100);
+    rig.controller.dispose();
+  });
+
+  it('from a ride whose save failed, starts nothing and asks the trainer nothing: the failed save stays on the screen', async () => {
+    // `canStartNewRide`'s data-safety half: the recorder is the only copy.
+    const { port } = savePort({
+      putFinishedRide: () => Promise.reject(new Error('the device is full')),
+    });
+    const rig = benchWith({ rideSave: port });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 3);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    expect(rig.controller.getSnapshot().saveState).toBe('failed');
+    rig.written.length = 0;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(false);
+
+    const after = rig.controller.getSnapshot();
+    expect(after.phase).toBe('stopped');
+    expect(after.saveState).toBe('failed');
+    expect(after.workout).toBeUndefined();
+    expect(rig.written.map((octets) => octets[0])).not.toContain(REQUEST_CONTROL);
+    rig.controller.dispose();
+  });
+
   it('started at a step, writes that step’s target first and its clock starts there', async () => {
     const rig = benchWith();
     await rig.controller.pair('trainer');

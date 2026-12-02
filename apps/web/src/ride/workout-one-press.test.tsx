@@ -14,7 +14,13 @@
 
 import { seconds, thresholdShare, unixSeconds, watts, type WorkoutBlock } from '@onyourleft/domain';
 import { createSimulator, ftmsTrainer } from '@onyourleft/sensors/simulator';
-import { recordingSessionId, workoutId, type WorkoutRecord } from '@onyourleft/store';
+import {
+  activityId,
+  lapId,
+  recordingSessionId,
+  workoutId,
+  type WorkoutRecord,
+} from '@onyourleft/store';
 import {
   ATHLETE_A,
   createStoreHarness,
@@ -27,7 +33,7 @@ import { stubAnalysis } from '../analysis/testing';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RideView } from '../views/RideView';
 import { workoutStub } from '../workouts/testing';
-import { createRideController, type RideController } from './controller';
+import { createRideController, type RideController, type RideSavePort } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
 import { WORKOUT_TRAINER_PROMISE } from './WorkoutPanel';
 
@@ -65,8 +71,29 @@ const STEPS: WorkoutRecord = {
   updatedAt: unixSeconds(1),
 };
 
+/** A ride save that keeps nothing and answers saved — the result card's way in. */
+const SAVES: RideSavePort = {
+  newActivityId: () => activityId('the-last-ride'),
+  newLapId: () => lapId('the-last-lap'),
+  timeZone: 'Europe/London',
+  store: { putFinishedRide: async (ride) => Promise.resolve(ride.activity.id) },
+};
+
+/** What the Ride screen says over a ride that stopped and saved (`RideView.tsx` §`SaveNotice`). */
+const SAVED_BANNER = 'The ride is stopped and saved to your activities.';
+/** The result card's heading (`RideResultCard.tsx`). */
+const RESULT_CARD = 'Ride saved';
+
 /** The Ride screen over the real controller, with a paired trainer that has granted nothing. */
-async function onTheScreen(options: { readonly refuseControl?: boolean } = {}) {
+async function onTheScreen(
+  options: {
+    readonly refuseControl?: boolean;
+    /** Ride this many seconds, stop and save BEFORE the screen opens — the tablet check of 2026-12-02. */
+    readonly savedRideFirst?: number;
+    /** The address's query, as the Workouts screen's *Ride it* sends it. */
+    readonly query?: string;
+  } = {},
+) {
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A' })],
   });
@@ -92,8 +119,19 @@ async function onTheScreen(options: { readonly refuseControl?: boolean } = {}) {
       written,
       ...(options.refuseControl === true ? { refuseControl: true } : {}),
     }),
+    rideSave: SAVES,
   });
   await controller.pair('trainer');
+  if (options.savedRideFirst !== undefined) {
+    await controller.start();
+    for (let second = 0; second < options.savedRideFirst; second += 1) {
+      bench.advance(seconds(1));
+      await controller.tick(bench.now);
+    }
+    controller.armStop();
+    await controller.confirmStop();
+    expect(controller.getSnapshot().saveState).toBe('saved');
+  }
   expect(controller.getSnapshot().trainer.hasControl).toBe(false);
   mounted = await mount(
     <RideView
@@ -105,6 +143,7 @@ async function onTheScreen(options: { readonly refuseControl?: boolean } = {}) {
         createdAt: unixSeconds(1),
         thresholdPower: watts(250),
       })}
+      query={options.query}
     />,
   );
   await settle();
@@ -191,5 +230,64 @@ describe('one Ride press on a workout — #3616', () => {
     expect(document.body.textContent).toContain(snapshot.trainer.refusal);
     // And the chooser is still there to press again.
     expect(button('Ride Steps')).toBeDefined();
+  });
+
+  it('from a ride stopped and saved, one press starts a new recording and the workout, and clears the saved ride off the screen — the tablet check of 2026-12-02', async () => {
+    const screen = await onTheScreen({ savedRideFirst: 5 });
+    // Before: the saved ride's banner and result card, as the owner saw them.
+    expect(document.body.textContent).toContain(SAVED_BANNER);
+    expect(document.body.textContent).toContain(RESULT_CARD);
+
+    await activateWithKeyboard(button('Ride Steps'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(3);
+
+    const text = document.body.textContent ?? '';
+    // The workout's clock runs, as the rider reads it on the panel.
+    const elapsed = /Riding — (\d+) s of/u.exec(text)?.[1];
+    expect(Number(elapsed)).toBeGreaterThanOrEqual(2);
+    // The first step's target reached the trainer.
+    expect(screen.targets()[0]).toBe(100);
+    // The last ride is gone from the screen: this is the workout's ride.
+    expect(text).not.toContain(SAVED_BANNER);
+    expect(text).not.toContain(RESULT_CARD);
+    expect(screen.controller.getSnapshot().phase).toBe('recording');
+  });
+
+  it('opening a workout from Workouts over a saved ride shows the workout, not the last ride — the owner, 2026-12-02', async () => {
+    // *Ride it* on the Workouts screen: the Ride screen opened with a built-in in its address.
+    await onTheScreen({
+      savedRideFirst: 5,
+      query: 'workout=built-in%3Aendurance-gentle-surges',
+    });
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain(SAVED_BANNER);
+    expect(text).not.toContain(RESULT_CARD);
+    // What the screen shows instead: the workout and where it may start.
+    expect(button('Ride Endurance with gentle surges')).toBeDefined();
+    expect(button('Skip warm-up')).toBeDefined();
+    expect(text).toContain('Start later in it');
+  });
+
+  it('a workout opened from Workouts, ridden and stopped, keeps its own saved card on the screen', async () => {
+    // Putting the last ride away is done once, on opening — never to the
+    // ride the rider has just finished on this same screen.
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(3);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    await settle();
+    expect(screen.controller.getSnapshot().saveState).toBe('saved');
+    const text = document.body.textContent ?? '';
+    expect(text).toContain(SAVED_BANNER);
+    expect(text).toContain(RESULT_CARD);
   });
 });

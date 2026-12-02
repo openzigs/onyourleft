@@ -220,6 +220,25 @@ function LiveRide({
           ),
     [ride, workouts, analysis, own.heartRate],
   );
+  /*
+   * The owner's tablet check of 2026-12-02: *"When going into a workout not
+   * sure why I see my previous ride."* Opening the Ride screen with a workout
+   * in its address puts a stopped ride away, as *Start a new ride* does, so
+   * the screen is about the workout — its steps, where it starts, the
+   * trainer — and not the last ride's banner and result card. The ride is
+   * saved already; nothing is written to the trainer (`startNewRide`).
+   *
+   * ⚠️ `startNewRide` refuses all but a stopped ride `canStartNewRide`
+   * allows: a ride in progress is left alone, and a save that failed or is
+   * still going stays on the screen, because there the recorder is the only
+   * copy. Once per address, so a workout ridden and stopped HERE keeps its
+   * card.
+   */
+  useEffect(() => {
+    if (ride !== undefined) {
+      void controller.startNewRide();
+    }
+  }, [controller, ride]);
   const sideCamera = useSideCamera(sidePairing);
   // #655: which of two voices answers a held *Set* — the ERG form's, or the
   // ride's one region. ⚠️ Read ONCE, here, and the same object handed to

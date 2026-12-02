@@ -1542,7 +1542,11 @@ export interface RideController {
    *    nothing and writes no target; the refusal is the snapshot's
    *    `trainer.refusal`, as it is for the Ride screen's own button.
    * 2. Starts the recording when the ride is not recording yet, so the
-   *    workout's clock and the recording's begin together.
+   *    workout's clock and the recording's begin together. A **stopped**
+   *    ride is put away first through {@link startNewRide}, so its saved
+   *    banner and result card go and a new recording starts; where
+   *    {@link canStartNewRide} refuses — a save failed or still going — the
+   *    press does nothing at all, and asks the trainer nothing.
    * 3. {@link startWorkout}, which checks control again.
    *
    * A second press while one is still answering is ignored (`false`), so a
@@ -5459,6 +5463,22 @@ export function createRideController(options: RideControllerOptions): RideContro
       if (client === undefined) {
         return false;
       }
+      // The tablet check of 2026-12-02: a ride stopped and saved is put away
+      // as *Start a new ride* puts it away (below), so it is checked first.
+      // Where that is refused — a save failed or still going, the recorder
+      // the only copy — nothing is asked of the trainer for a ride that
+      // cannot start, and the stopped ride's warning stays on the screen.
+      if (
+        phase === 'stopped' &&
+        !canStartNewRide({
+          phase,
+          stopping: finishing,
+          storage: recorder?.storageState ?? 'ok',
+          saveState,
+        })
+      ) {
+        return false;
+      }
       workoutPressAnswering = true;
       try {
         // ⚠️ #3616: the rider's press is what asks — the ONE place a workout
@@ -5473,7 +5493,13 @@ export function createRideController(options: RideControllerOptions): RideContro
             return false;
           }
         }
-        // One press: the recording and the workout begin together.
+        // One press: the recording and the workout begin together — from a
+        // stopped ride too, which is put away first, so its banner and result
+        // card go and a NEW recording starts (the tablet check of 2026-12-02:
+        // `idle` alone left a saved ride stopped and the workout at 0 s).
+        if (phase === 'stopped' && !(await controller.startNewRide())) {
+          return false;
+        }
         if (phase === 'idle') {
           await controller.start();
         }
