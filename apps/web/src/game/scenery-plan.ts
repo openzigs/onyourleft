@@ -34,6 +34,16 @@
  * and a frame that straddles two settings can draw one or two more.
  * `scenery-plan.test.ts` holds the per-setting count.
  *
+ * ## By region — #3321
+ *
+ * A planted item carries how exposed its place is ({@link exposureOf}): the
+ * last stretch below the tree line, and the far north. {@link drawnScale}
+ * draws a tree or a bush there smaller and wind-cut ({@link REGION_SHRINK}),
+ * and past {@link SPRUCE_LATITUDE_DEGREES} a setting's conifers are its spruce
+ * where it grows one ({@link regionalVariant}). Neither touches `wild`, and
+ * every place the browser gate draws is lowland, below 55°, where both are
+ * nothing.
+ *
  * ## Seeded, by where an item stands
  *
  * {@link ageScale}, {@link instanceBuild} and {@link rockSeat} are hashed
@@ -411,6 +421,8 @@ export interface ScaledItem {
   readonly scale: number;
   readonly variant: number;
   readonly setting?: ScenerySetting;
+  /** #3321: how exposed the place it grows in is, 0 to 1. @see exposureOf */
+  readonly exposure?: number;
 }
 
 /** How big an item is drawn, of its kind's fitted size: across, both ways in plan, and up. */
@@ -420,13 +432,16 @@ export interface DrawnScale {
 }
 
 const PLANNED: ReadonlySet<string> = new Set(['tree-broadleaf', 'tree-conifer', 'shrub', 'rock']);
+/** #3321: what a region's exposure shrinks — what grows, and never a rock. */
+const GROWING: ReadonlySet<string> = new Set(['tree-broadleaf', 'tree-conifer', 'shrub']);
 const BUILD_SCRATCH = { height: 1, girth: 1 };
 const SCALE_SCRATCH = { across: 1, up: 1 };
 
 /**
  * How big an item is DRAWN, of its kind's fitted size — its `scale`, its
- * species' age in its setting ({@link ageScale}) and its own build
- * ({@link instanceBuild}), together.
+ * species' age in its setting ({@link ageScale}), its own build
+ * ({@link instanceBuild}) and, since #3321, its region's exposure
+ * ({@link regionScale}), together.
  *
  * ⚠️ **The one statement of it, and every reader takes it from here** —
  * #3252's review: the renderer sized a tree by all three while the guards
@@ -454,9 +469,107 @@ export function drawnScale(item: ScaledItem): DrawnScale {
   const shape = shapeNameFor(item.kind as PlannedKind, item.setting, item.variant);
   const aged = item.scale * ageScale(item.setting, shape, item.x, item.z);
   const build = instanceBuild(item.setting, item.x, item.z, BUILD_SCRATCH);
-  SCALE_SCRATCH.across = aged * build.girth;
-  SCALE_SCRATCH.up = aged * build.height;
+  // #3321: smaller and wind-cut toward the tree line and the far north.
+  const exposure = GROWING.has(item.kind) ? (item.exposure ?? 0) : 0;
+  SCALE_SCRATCH.across = aged * build.girth * regionScale(exposure, 'across');
+  SCALE_SCRATCH.up = aged * build.height * regionScale(exposure, 'up');
   return SCALE_SCRATCH;
+}
+
+/**
+ * Where a tree grows, as the region sees it — #3321: its latitude, in degrees
+ * either side of the equator, its altitude, and the local tree line, both in
+ * metres (`world.ts` §`treeLineMetres`). `scatter.ts` reads all three off the
+ * route once a cell.
+ */
+export interface RegionPlace {
+  readonly latitude: number;
+  readonly altitude: number;
+  readonly treeLine: number;
+}
+
+/**
+ * Where trees start to shrink below the tree line, as a share of its altitude:
+ * **0.6**. From there to the tree line itself a tree is drawn smaller and
+ * smaller, as the last trees below any tree line are. This repository's own,
+ * as `scatter.ts`' ramps are.
+ */
+export const EXPOSURE_TREE_LINE_SHARE = 0.6;
+
+/**
+ * The latitudes, either side of the equator, over which trees shrink toward
+ * the far north: from **55°**, where `scatter.ts`
+ * §`PLANTED_BROADLEAF_LATITUDE_DEGREES` starts the planted land's conifers,
+ * to **70°**, where `world.ts` puts the tree line at sea level. This
+ * repository's own ramp.
+ */
+export const EXPOSURE_LATITUDE_DEGREES: Range = [55, 70];
+
+/**
+ * How exposed a place is, 0 to 1 — #3321: the larger of how far it is up the
+ * last {@link EXPOSURE_TREE_LINE_SHARE} of the way to its tree line, and how
+ * far it is into {@link EXPOSURE_LATITUDE_DEGREES}. Nought in the lowlands
+ * below 55°, which is every place the browser gate draws. 1 at the tree
+ * line, and wherever the tree line is at sea level or below.
+ */
+export function exposureOf(place: RegionPlace): number {
+  const [south, north] = EXPOSURE_LATITUDE_DEGREES;
+  const far = clamp01((Math.abs(place.latitude) - south) / (north - south));
+  if (!(place.treeLine > 0)) return 1;
+  const high = clamp01(
+    (place.altitude / place.treeLine - EXPOSURE_TREE_LINE_SHARE) / (1 - EXPOSURE_TREE_LINE_SHARE),
+  );
+  return Math.max(far, high);
+}
+
+/**
+ * How much a fully exposed tree loses, of its height and of its girth:
+ * **0.45** and **0.25** — #3321. Wind-cut: shorter far more than narrower,
+ * so a tree at the tree line is a little over half its lowland height and
+ * three quarters of its spread.
+ */
+export const REGION_SHRINK = { up: 0.45, across: 0.25 } as const;
+
+/** What a tree at `exposure` keeps of its height or its girth. @see REGION_SHRINK */
+export function regionScale(exposure: number, way: 'up' | 'across'): number {
+  return 1 - REGION_SHRINK[way] * clamp01(exposure);
+}
+
+const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
+
+/**
+ * The latitude, either side of the equator, from which a setting's conifers
+ * are all spruce where it grows any: **55°**, {@link EXPOSURE_LATITUDE_DEGREES}'
+ * start — #3321's "spruce over fir in the boreal belt". This repository's own.
+ */
+export const SPRUCE_LATITUDE_DEGREES = 55;
+
+/**
+ * The variant a conifer standing at `latitude` is drawn at in `setting` —
+ * #3321: past {@link SPRUCE_LATITUDE_DEGREES}, the nearest slot on from its
+ * own that the plan grows a spruce in, where the setting has one to offer;
+ * its own variant everywhere else. A setting with no spruce (a wood, which is
+ * the forest) and an item with no setting (`wild`, the world with no map) keep
+ * theirs, so the world with no map data is unmoved.
+ *
+ * A variant, never a shape, so that the renderer and every guard read the
+ * shape off the one item ({@link shapeNameFor}).
+ */
+export function regionalVariant(
+  kind: PlannedKind,
+  setting: ScenerySetting | undefined,
+  variant: number,
+  latitude: number,
+): number {
+  if (kind !== 'tree-conifer' || setting === undefined) return variant;
+  if (Math.abs(latitude) < SPRUCE_LATITUDE_DEGREES) return variant;
+  const table = SCENERY_PLAN[setting][kind];
+  const own = slotOf(variant);
+  for (let step = 0; step < PLAN_SLOTS; step += 1) {
+    const slot = (own + step) % PLAN_SLOTS;
+    if (table[slot] === SPRUCE) return slot;
+  }
+  return variant;
 }
 
 /**

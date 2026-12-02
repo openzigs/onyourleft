@@ -103,7 +103,7 @@ import {
 import { terrainHeightAt } from './landform';
 import { routeOf, sceneryAnchor, sceneryGrid, wrappedCell } from './scenery-anchor';
 import { distanceToDrawnRoad } from './road-grid';
-import type { ScenerySetting } from './scenery-plan';
+import { exposureOf, regionalVariant, type ScenerySetting } from './scenery-plan';
 import { mixInto, slotHash, uniformFrom } from './seeded';
 import { inWater, waterways } from './waterways';
 import {
@@ -284,6 +284,15 @@ export interface ScatterItem {
    * like the variant it changes what stands somewhere, never where.
    */
   readonly setting?: ScenerySetting;
+  /**
+   * How exposed the place a planted item grows in is, 0 to 1 — #3321,
+   * `scenery-plan.ts` §`exposureOf`: toward the tree line and the far north,
+   * where `scenery-plan.ts` §`drawnScale` draws a tree smaller and wind-cut.
+   * Only on an item with a {@link setting}, and only where it is more than
+   * nought, so the world with no map data and every lowland place are drawn as
+   * they were. Like the variant it changes what stands somewhere, never where.
+   */
+  readonly exposure?: number;
   /**
    * The setting a mapped town's lot stands in — #3287, `settlements.ts`
    * §`lotsAt`, a `building` only, and only where it is not `rural`: absent is
@@ -1534,6 +1543,8 @@ function fillCell(
   // stones, so a slot over that is dropped before its place is worked out.
   const ceiling = mapped ? Math.max(density, plain * (1 + CLUTTER_SHARE)) : density;
   const plantings = mapped && countryside.planting ? landPlantings(place, weights) : undefined;
+  // #3321: how exposed this cell's place is, for every planted item in it.
+  const exposure = exposureOf(place);
 
   for (const side of [-1, 1]) {
     for (let band = 0; band < bands; band += 1) {
@@ -1663,6 +1674,14 @@ function fillCell(
         continue;
       }
 
+      // ⚠️ `Math.min` rather than trusting the multiply: `uniform` returns
+      // a value in `[0, 1)` by construction, but a float at the very top of
+      // that range can floor to the slot count on some inputs, and an
+      // out-of-range variant is an item drawn as the wrong kind's shape.
+      const variant = Math.min(
+        SCATTER_VARIANT_SLOTS - 1,
+        Math.floor(uniform(base, STREAM_VARIANT) * SCATTER_VARIANT_SLOTS),
+      );
       found.push({
         item: {
           kind,
@@ -1681,15 +1700,14 @@ function fillCell(
             (SCATTER_SCALE_LOWEST +
               uniform(base, STREAM_SCALE) * (SCATTER_SCALE_HIGHEST - SCATTER_SCALE_LOWEST)) *
             (stone ? STONE_SCALE : 1),
-          // ⚠️ `Math.min` rather than trusting the multiply: `uniform` returns
-          // a value in `[0, 1)` by construction, but a float at the very top of
-          // that range can floor to the slot count on some inputs, and an
-          // out-of-range variant is an item drawn as the wrong kind's shape.
-          variant: Math.min(
-            SCATTER_VARIANT_SLOTS - 1,
-            Math.floor(uniform(base, STREAM_VARIANT) * SCATTER_VARIANT_SLOTS),
-          ),
+          // #3321: spruce over fir in the boreal belt, where the setting grows one.
+          variant:
+            kind === 'tree-conifer'
+              ? regionalVariant(kind, setting, variant, place.latitude)
+              : variant,
           ...(setting === undefined ? {} : { setting }),
+          // #3321: smaller and wind-cut toward the tree line and the far north.
+          ...(setting === undefined || exposure === 0 ? {} : { exposure }),
         },
         rank: uniform(base, STREAM_RANK),
         along,
