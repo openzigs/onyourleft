@@ -22,6 +22,7 @@ import {
   CUE_EVENT_KINDS,
   CUE_KINDS,
   CUE_LEVEL_KINDS,
+  CUE_PLACE_GRACE_MS,
   RIDER_ROLES,
   ROTATION_RIDER_PULL_MS,
   ROTATION_WINDOW_MS,
@@ -41,9 +42,20 @@ import {
 import { rideLine, type LineWindow } from '@onyourleft/domain/group-ride-line-testing';
 
 import { mount, type Mounted } from '../../testing/mount';
-import { rideLine as rideSession, type LineFrame } from '../group-ride/line-testing';
-import { groupRideStrip } from '../group-ride/ride-group';
-import { atStartLine } from '../simulation';
+import {
+  rideLine as rideSession,
+  SCRIPT_FLAT,
+  SCRIPT_TARGET_MPS,
+  type LineFrame,
+} from '../group-ride/line-testing';
+import {
+  GROUP_RIDE_RIDER_ID,
+  groupRideStrip,
+  startGroupRideSession,
+  stepGroupRideSession,
+  type GroupRideSession,
+} from '../group-ride/ride-group';
+import { atStartLine, SIMULATION_STEP_SECONDS } from '../simulation';
 
 import {
   ALWAYS_SPOKEN,
@@ -334,6 +346,9 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
       if (
         kind !== 'coaching-fades' &&
         kind !== 'coming-through' &&
+        // #3622: only where a bot that has pulled off stays beside the rider past the
+        // grace, which a clean rotation never has: "where to be", below, rides it.
+        kind !== 'hold-place' &&
         !CUE_DROP_KINDS.includes(kind)
       ) {
         expect(selected, kind).toContain(kind);
@@ -624,6 +639,233 @@ describe('the role strip on the real HUD — #3305', () => {
     expect(field('In line')).toBeUndefined();
     expect(field('Group')).toBeUndefined();
     expect(cueLine()).toBeUndefined();
+  });
+});
+
+describe('where to be, on the real HUD — #3622, the owner’s ruling of 2026-12-01', () => {
+  /** Where the test puts the rider for a tick, given where a rider who holds their place would be. */
+  type Placed = (session: GroupRideSession, held: MemberView, seconds: number) => MemberView;
+
+  /** How far behind a wheel the rider on rails holds, metres: the bots' own gap. */
+  const WHEEL_GAP_METRES = 0.65;
+
+  const botAt = (session: GroupRideSession, id: string | undefined): MemberView =>
+    session.state.bots[id ?? ''] as MemberView;
+
+  /** Where a bot will be when the tick ends, metres: the rider is placed against that. */
+  const aheadAt = (bot: MemberView): number =>
+    bot.distanceM + bot.speedMps * SIMULATION_STEP_SECONDS;
+
+  /** A rider who holds their place: on the wheel ahead, at the group's speed on the front, easing aside. */
+  function held(session: GroupRideSession): MemberView {
+    const { order } = session.state.rotation;
+    const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
+    if (seat > 0) {
+      const wheel = botAt(session, order[seat - 1]);
+      return { distanceM: aheadAt(wheel) - WHEEL_GAP_METRES, speedMps: wheel.speedMps };
+    }
+    const speedMps = seat === 0 ? session.groupSpeedMps : 0.85 * session.groupSpeedMps;
+    return {
+      distanceM: session.rider.distanceM + speedMps * SIMULATION_STEP_SECONDS,
+      speedMps,
+    };
+  }
+
+  /**
+   * A ride through the game's own session with the rider on rails: the rider
+   * is read and never written, so a test may place them. Every tick's session,
+   * a simulation step apart.
+   */
+  function onRails(seconds: number, placed: Placed): readonly GroupRideSession[] {
+    let session = startGroupRideSession({
+      choice: { targetSpeed: SCRIPT_TARGET_MPS, bots: 3, level: 'learn' },
+      profile: SCRIPT_FLAT,
+      riderDistance: 0,
+      riderSpeed: SCRIPT_TARGET_MPS,
+      seed: 7,
+    }) as GroupRideSession;
+    const ridden: GroupRideSession[] = [];
+    const ticks = Math.round(seconds / SIMULATION_STEP_SECONDS);
+    for (let tick = 0; tick < ticks; tick += 1) {
+      session = stepGroupRideSession(session, {
+        ticks: 1,
+        rider: placed(session, held(session), session.state.atMs / 1_000),
+        riderStopped: false,
+        powerWatts: 180,
+        thresholdWatts: null,
+      });
+      ridden.push(session);
+    }
+    return ridden;
+  }
+
+  /** The first tick `kind` is the session's cue, and the tick before it. */
+  function cued(
+    ridden: readonly GroupRideSession[],
+    kind: CueKind,
+  ): { readonly session: GroupRideSession; readonly index: number } {
+    const index = ridden.findIndex((session) => session.cue?.kind === kind);
+    expect(index, `${kind} was never selected`).toBeGreaterThan(0);
+    return { session: ridden[index] as GroupRideSession, index };
+  }
+
+  /** `session`'s strip and cue line on the HUD the game mounts. */
+  async function shown(session: GroupRideSession): Promise<void> {
+    mounted?.unmount();
+    mounted = await mount(
+      panel(
+        groupRideStrip(session, true),
+        groupRideCueShowing(session.cue, session.state.atMs / 1_000),
+      ),
+    );
+  }
+
+  it('in their seat for a whole turn of the line: no cue says where to be, and the strip shows no seat', () => {
+    // To the rider's turn on the front and half a minute of it: this rider never presses, and
+    // past their pull's time the next rider comes through them, which is a change of seat.
+    const ridden = onRails(115, (_session, own) => own);
+    expect(new Set(ridden.map((session) => session.role))).toContain('on-front');
+    for (const session of ridden) {
+      expect(['hold-place', 'move-up', 'drop-back']).not.toContain(session.cue?.kind);
+    }
+    // The strip names a seat only where it is not the place shown: for a rider who holds
+    // their place, through a change, while the one who pulled off is still drawn ahead of
+    // them. Two seconds into a steady line it names none.
+    let steadyTicks = 0;
+    let named = 0;
+    for (const session of ridden) {
+      steadyTicks = session.phase === 'steady' ? steadyTicks + 1 : 0;
+      const { seat } = groupRideStrip(session, true);
+      if (seat !== undefined) named += 1;
+      if (steadyTicks * SIMULATION_STEP_SECONDS >= 2) expect(seat).toBeUndefined();
+    }
+    expect(named).toBeGreaterThan(0);
+  });
+
+  it('on the front with the rider who pulled off still ahead: Hold here, and Your place 1, after the grace and not before', async () => {
+    // The rider takes the front as the bot ahead pulls off, and for six seconds rides
+    // beside it, a little behind: the bot is not drifting back past them.
+    let besideFrom: number | undefined;
+    const ridden = onRails(120, (session, own, seconds) => {
+      const { order, aside } = session.state.rotation;
+      if (order[0] !== GROUP_RIDE_RIDER_ID || aside === null) return own;
+      besideFrom ??= seconds;
+      if (seconds - besideFrom >= 6) return own;
+      const beside = botAt(session, aside);
+      return { distanceM: aheadAt(beside) - 0.3, speedMps: beside.speedMps };
+    });
+    const { session, index } = cued(ridden, 'hold-place');
+    const from = besideFrom as number;
+    // Not inside the grace: three seconds from the first window they were beside it.
+    expect(session.state.atMs / 1_000 - from).toBeGreaterThanOrEqual(CUE_PLACE_GRACE_MS / 1_000);
+    expect(session.state.atMs / 1_000 - from).toBeLessThan(CUE_PLACE_GRACE_MS / 1_000 + 2);
+    expect(ridden.slice(0, index).some((before) => before.cue?.kind === 'hold-place')).toBe(false);
+    expect(session.role).toBe('on-front');
+    const strip = groupRideStrip(session, true);
+    // The place is the road's as it is drawn, the bot aside still ahead; the seat is the front.
+    expect(strip.place).toBe(2);
+    expect(strip.seat).toBe(1);
+    await shown(session);
+    expect(cueLine()).toBe(GROUP_RIDE_CUE_TEXT['hold-place']);
+    expect(field('In line')).toBe(`In line 2 of 4 ${GROUP_RIDE_TEXT.seat(1, 4)}`);
+    // Once for that pull-off: it is not said again while the same bot is aside.
+    const said = ridden.filter(
+      (each, at) => each.cue?.kind === 'hold-place' && each.cue !== ridden[at - 1]?.cue,
+    );
+    expect(said).toHaveLength(1);
+  });
+
+  it('behind their seat: the rider the line has behind them is up the road of them, and they are told to move up', async () => {
+    // In the line with a bot on their wheel, the rider drops back until that bot is ahead
+    // of them on the road, no further off their own wheel than a rider who still has it.
+    let from: number | undefined;
+    const ridden = onRails(120, (session, own, seconds) => {
+      const { order, aside, phase } = session.state.rotation;
+      const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
+      const behind = order[seat + 1];
+      if (from === undefined && !(seat > 0 && behind !== undefined && aside === null)) return own;
+      if (from === undefined && (phase !== 'steady' || seconds < 40)) return own;
+      from ??= seconds;
+      if (seconds - from >= 8 || seat <= 0 || behind === undefined) return own;
+      const wheel = botAt(session, order[seat - 1]);
+      const follower = botAt(session, behind);
+      return {
+        distanceM: Math.max(aheadAt(wheel) - 1.9, aheadAt(follower) - 0.8),
+        speedMps: wheel.speedMps,
+      };
+    });
+    const { session } = cued(ridden, 'move-up');
+    expect(session.state.atMs / 1_000 - (from as number)).toBeGreaterThanOrEqual(
+      CUE_PLACE_GRACE_MS / 1_000,
+    );
+    const strip = groupRideStrip(session, true);
+    const seat = session.state.rotation.order.indexOf(GROUP_RIDE_RIDER_ID) + 1;
+    expect(strip.seat).toBe(seat);
+    expect(strip.place).toBeGreaterThan(seat);
+    await shown(session);
+    expect(cueLine()).toBe(GROUP_RIDE_CUE_TEXT['move-up']);
+    expect(field('In line')).toBe(
+      `In line ${String(strip.place)} of 4 ${GROUP_RIDE_TEXT.seat(seat, 4)}`,
+    );
+  });
+
+  it('ahead of their seat: up the road of the wheel ahead while the line waits for them, and they are told to ease back', async () => {
+    // Off the back far enough that the line waits, then back and past the wheel ahead of
+    // their seat, behind the front: while it waits, the seat does not follow the road.
+    const ridden = onRails(60, (session, own, seconds) => {
+      const { order } = session.state.rotation;
+      const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
+      if (seconds < 20 || seconds >= 30 || seat <= 0) return own;
+      const wheel = botAt(session, order[seat - 1]);
+      const by = seconds < 22 ? -17 : 0.8;
+      return { distanceM: aheadAt(wheel) + by, speedMps: wheel.speedMps };
+    });
+    const { session } = cued(ridden, 'drop-back');
+    const now = session.state.atMs / 1_000;
+    expect(now - 22).toBeGreaterThanOrEqual(CUE_PLACE_GRACE_MS / 1_000);
+    const strip = groupRideStrip(session, true);
+    const seat = session.state.rotation.order.indexOf(GROUP_RIDE_RIDER_ID) + 1;
+    expect(strip.seat).toBe(seat);
+    expect(strip.place).toBeLessThan(seat);
+    await shown(session);
+    expect(cueLine()).toBe(GROUP_RIDE_CUE_TEXT['drop-back']);
+    expect(field('In line')).toBe(
+      `In line ${String(strip.place)} of 4 ${GROUP_RIDE_TEXT.seat(seat, 4)}`,
+    );
+  });
+
+  it('pulled off: the strip reads the back of the line as their place while the line is still drawn behind them', async () => {
+    const frames = rideSession({ bots: 3, seconds: 200, powerWatts: 180 });
+    const aside = frames.find(
+      (frame) =>
+        frame.session.role === 'drifting-back' && groupRideStrip(frame.session, true).place < 4,
+    );
+    expect(aside).toBeDefined();
+    const { session } = aside as LineFrame;
+    expect(groupRideStrip(session, true).seat).toBe(4);
+    await shown(session);
+    expect(field('In line')).toContain(GROUP_RIDE_TEXT.seat(4, 4));
+  });
+
+  it('the seat is under the place in place of the pull or the gap, and never in place of a drop ride’s countdown', () => {
+    const strip: GroupRideHud = {
+      place: 3,
+      of: 8,
+      gapMetres: 1.2,
+      pullLeftSeconds: undefined,
+      groupSpeed: 9,
+      targetSpeed: 9,
+      live: true,
+    };
+    const detail = (hud: GroupRideHud): string | undefined =>
+      groupRideReadings(hud, 'metric')[0]?.detail;
+    expect(detail(strip)).toBe('Gap 1.2 m');
+    expect(detail({ ...strip, seat: 4 })).toBe('Your place 4 of 8');
+    expect(detail({ ...strip, seat: 1, pullLeftSeconds: 25 })).toBe('Your place 1 of 8');
+    expect(detail({ ...strip, pullLeftSeconds: 25 })).toBe('Pull 25 s');
+    expect(detail({ ...strip, seat: 4, warningLeftSeconds: 9 })).toBe('Dropped in 9 s');
+    // With no reading the strip is dashes, and names no seat either.
+    expect(detail({ ...strip, seat: 4, live: false })).toBeUndefined();
   });
 });
 

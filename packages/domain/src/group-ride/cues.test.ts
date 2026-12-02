@@ -26,6 +26,8 @@ import {
   CUE_LEVEL_KINDS,
   CUE_LEVELS,
   CUE_PAST_FRONT_DWELL_MS,
+  CUE_PLACE_GRACE_MS,
+  CUE_PLACE_KINDS,
   CUE_REMIND_BAND_SCALE,
   CUE_REMIND_EVENT_KINDS,
   startCues,
@@ -419,6 +421,64 @@ function scenario(
               : window.view,
         },
       };
+    case 'hold-place': {
+      // #3622: the first window with a bot aside and the rider on a wheel, held for six windows
+      // with that bot drawn level with the wheel ahead of the rider: beside it, and not past it.
+      const at = clean.findIndex(
+        (window) =>
+          window.step.state.aside !== null &&
+          window.step.state.aside !== 'you' &&
+          window.step.roles['you'] === 'in-line',
+      );
+      const beside = clean[at] as LineWindow;
+      const aside = beside.step.state.aside as string;
+      const held = Array.from({ length: 6 }, (_, n): LineWindow => {
+        const atMs = beside.atMs + n * ROTATION_WINDOW_MS;
+        const members = {
+          ...beside.view.members,
+          [aside]: {
+            ...(beside.view.members[aside] as MemberView),
+            distanceM: aheadOfRider(beside),
+          },
+        };
+        return { ...beside, atMs, view: { ...beside.view, atMs, members } };
+      });
+      return { windows: [...clean.slice(0, at), ...held], alter: {} };
+    }
+    case 'move-up':
+      // #3622: on their wheel, with the member the line has behind them up the road of them.
+      return {
+        windows: clean,
+        alter: {
+          view: (window) => {
+            const { order } = window.step.state;
+            const behind = order[order.indexOf('you') + 1];
+            if (window.step.roles['you'] !== 'in-line' || behind === undefined) return window.view;
+            const you = window.view.members['you'] as MemberView;
+            return {
+              ...window.view,
+              members: {
+                ...window.view.members,
+                [behind]: {
+                  ...(window.view.members[behind] as MemberView),
+                  distanceM: you.distanceM + 0.2,
+                },
+              },
+            };
+          },
+        },
+      };
+    case 'drop-back':
+      // #3622: up the road of the wheel ahead of their seat, and behind the front.
+      return {
+        windows: clean,
+        alter: {
+          view: (window) =>
+            window.step.roles['you'] === 'in-line'
+              ? moveRider(window.view, { distanceM: aheadOfRider(window) + 0.2 })
+              : window.view,
+        },
+      };
     case 'eased-too-much': {
       // The latching window, held for five windows with the rider 6 m off the last wheel.
       const at = clean.findIndex((window) => window.step.roles['you'] === 'latching');
@@ -599,6 +659,142 @@ describe('#3500: ease, again while the rider is still drifting back', () => {
     expect(
       said.filter((each) => each.cue?.kind === 'ease').map((each) => each.atMs - from),
     ).toEqual([2_000]);
+  });
+});
+
+describe('#3622: where to be, when the rider’s place on the road is not their seat', () => {
+  /** When each cue of `kind` was said or marked, ms. */
+  const when = (said: readonly Said[], kind: CueKind): number[] =>
+    said.filter((each) => each.cue?.kind === kind || each.mark === kind).map((each) => each.atMs);
+  /** The first window `alter`'s view differs from the ride's own: the rider out of their seat from there. */
+  const outFrom = (windows: readonly LineWindow[], alter: Alter): number =>
+    (windows.find((window) => alter.view?.(window) !== window.view) as LineWindow).atMs;
+
+  it('the grace is 3 s, and the two corrections are the place kinds', () => {
+    expect(CUE_PLACE_GRACE_MS).toBe(3_000);
+    expect([...CUE_PLACE_KINDS]).toEqual(['move-up', 'drop-back']);
+    expect(CUE_ASK['move-up']).toBe('position');
+    expect(CUE_ASK['drop-back']).toBe('ease');
+    expect(CUE_ASK['hold-place']).toBe('hold');
+  });
+
+  it('in their seat, a clean rider is told none of them', () => {
+    const said = kinds(cuesOver(ride({ rider: CLEAN })).said);
+    expect(said).not.toContain('move-up');
+    expect(said).not.toContain('drop-back');
+    expect(said).not.toContain('hold-place');
+  });
+
+  it.each(['move-up', 'drop-back'] as const)(
+    '%s: not inside the grace, said once it has run, and once only for that seat',
+    (kind) => {
+      const { windows, alter } = scenario(kind);
+      const from = outFrom(windows, alter);
+      const { said } = cuesOver(windows, alter);
+      const first = when(said, kind)[0] as number;
+      expect(first - from).toBe(CUE_PLACE_GRACE_MS);
+      // Out of their seat for the rest of that seat, far past the 20 s a correction waits: said once.
+      const seatOf = (window: LineWindow): number => window.step.state.order.indexOf('you');
+      const at = windows.findIndex((window) => window.atMs === first);
+      const seat = seatOf(windows[at] as LineWindow);
+      let until = at;
+      while (until + 1 < windows.length && seatOf(windows[until + 1] as LineWindow) === seat) {
+        until += 1;
+      }
+      const inSeat = when(said, kind).filter(
+        (atMs) => atMs >= first && atMs <= (windows[until] as LineWindow).atMs,
+      );
+      expect(inSeat).toEqual([first]);
+    },
+  );
+
+  it('back in their seat inside the grace: nothing is said', () => {
+    const { windows, alter } = scenario('drop-back');
+    const from = outFrom(windows, alter);
+    const brief: Alter = {
+      view: (window) =>
+        window.atMs < from + CUE_PLACE_GRACE_MS
+          ? (alter.view?.(window) ?? window.view)
+          : window.view,
+    };
+    expect(kinds(cuesOver(windows, brief).said)).not.toContain('drop-back');
+  });
+
+  it('ahead of the whole line is past-front’s to say, never drop-back', () => {
+    const { windows, alter } = scenario('past-front');
+    const said = cuesOver(windows, alter).said;
+    expect(kinds(said)).toContain('past-front');
+    expect(when(said, 'drop-back')).toEqual([]);
+  });
+
+  it('off their own wheel is close-gap’s to say, never move-up, whoever is up the road of them', () => {
+    // The close-gap ride moves only the rider back: the members behind their seat are then up
+    // the road of them, which a rider who has lost the wheel does not need to be told of.
+    const { windows, alter } = scenario('close-gap');
+    const said = cuesOver(windows, alter).said;
+    expect(kinds(said)).toContain('close-gap');
+    expect(when(said, 'move-up')).toEqual([]);
+  });
+
+  it('on the front, a rider with the line coming past them is never told to move up', () => {
+    // On their pull with the bot on their wheel up the road of them: they are fading, or
+    // have been asked to pull off, and the rotation brings them round.
+    const windows = ride({ rider: CLEAN });
+    const alter: Alter = {
+      view: (window) => {
+        const { order } = window.step.state;
+        const behind = order[1];
+        if (window.step.roles['you'] !== 'on-front' || behind === undefined) return window.view;
+        const you = window.view.members['you'] as MemberView;
+        return {
+          ...window.view,
+          members: {
+            ...window.view.members,
+            [behind]: {
+              ...(window.view.members[behind] as MemberView),
+              distanceM: you.distanceM + 0.5,
+            },
+          },
+        };
+      },
+    };
+    const onFront = windows.filter((window) => window.step.roles['you'] === 'on-front');
+    expect(onFront.length).toBeGreaterThan(CUE_PLACE_GRACE_MS / ROTATION_WINDOW_MS + 2);
+    expect(when(cuesOver(windows, alter).said, 'move-up')).toEqual([]);
+  });
+
+  it('hold-place: a bot that has pulled off, beside the wheel ahead for the grace, once a pull-off', () => {
+    const { windows, alter } = scenario('hold-place');
+    const { said } = cuesOver(windows, alter);
+    const held = windows.slice(-6);
+    const from = (held[0] as LineWindow).atMs;
+    expect(when(said, 'hold-place')).toEqual([from + CUE_PLACE_GRACE_MS]);
+    // An event: it is no correction, and spoils no rotation.
+    expect(said.find((each) => each.cue?.kind === 'hold-place')?.cue?.family).toBe('event');
+  });
+
+  it('hold-place: a bot that drifts back past the rider inside the grace says nothing', () => {
+    const { windows } = scenario('hold-place');
+    // The same ride with only two of the held windows: beside for 2 s.
+    const brief = windows.slice(0, windows.length - 4);
+    expect(kinds(cuesOver(brief).said)).not.toContain('hold-place');
+  });
+
+  it('hold-place: not for a bot that has pulled off and is already up the road of the wheel ahead', () => {
+    const { windows } = scenario('hold-place');
+    const far = windows.map((window, index): LineWindow => {
+      if (index < windows.length - 6) return window;
+      const aside = window.step.state.aside as string;
+      const members = {
+        ...window.view.members,
+        [aside]: {
+          ...(window.view.members[aside] as MemberView),
+          distanceM: aheadOfRider(window) + 1,
+        },
+      };
+      return { ...window, view: { ...window.view, members } };
+    });
+    expect(kinds(cuesOver(far).said)).not.toContain('hold-place');
   });
 });
 

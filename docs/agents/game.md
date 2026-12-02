@@ -1174,7 +1174,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         by `lanes.ts` §`stepSteer`, out through
                         `steeredLateral`, and the lane follows the role, so
                         a pull-off press (#3307) needs to reach the rules
-                        only. A drawing only: nothing reads it back
+                        only. **A rider changing places in the line is drawn
+                        one lane to the RIGHT** (#3622: `GROUP_MOVE_LANE`,
+                        `riderOutOfPlace`) while the layout has a bot to
+                        draw past them, and back across once it has drawn
+                        them a bike length of room: the rules' line is a
+                        wheel gap a rider and the drawn one a bicycle and a
+                        wheel gap (#3633), and in the line's lane nothing is
+                        drawn through the rider. The layout is handed each
+                        member's seat (`PackRacer.seat`), so a pass the
+                        rules have seated is drawn at once, and a row steps
+                        back at `LINE_STEP_BACK_METRES_PER_SECOND`.
+                        A drawing only: nothing reads it back
                         (`line-drawing.test.ts`, every step of a scripted
                         rotation from `line-testing.ts`; the browser case
                         is `lap-race.browser.spec.ts` §"#3304"). ⚠️ **The
@@ -1890,7 +1901,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         places and under its class (a ride runs one mode):
                         *In line* (place of how many; under it the pull's
                         countdown ONLY while the rider is on the front, else
-                        the gap to the wheel ahead) and *Group* (the group's
+                        the gap to the wheel ahead; **or the rider's seat,
+                        *Your place 4 of 8*, where the rules' seat is not
+                        the place shown**, #3622) and *Group* (the group's
                         speed now; under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain

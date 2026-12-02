@@ -119,7 +119,10 @@
  * ahead. Two of the line change order only once one is
  * {@link LINE_PASS_METRES} past the other, so a rider who rides a little over
  * the wheel ahead is not dealt a new row each tick; while they overlap, the
- * bot is laid out a place beside the rider, as a race's is.
+ * bot is laid out a place beside the rider, as a race's is. Where the caller
+ * says which seat each has in the rules ({@link PackRacer.seat}, #3622), a
+ * pass the rules have seated is drawn at once; and a row steps back at
+ * {@link LINE_STEP_BACK_METRES_PER_SECOND}, so the line moves back as one.
  *
  * A racer **beside** the line ({@link PackRacer.beside}: the one who has
  * pulled off) is no row. It is drawn level with the racer of the line it is
@@ -270,6 +273,19 @@ export const LINE_PASS_METRES = 0.5;
  */
 export const LINE_CLEAR_METRES = 0.3;
 
+/**
+ * In single file, how fast a row step moves a bot's drawn place back along
+ * the road, metres a second: **1.2** (#3622). When the rider gains a row,
+ * every bot of the line is owed a bike length back at once. Each keeps clear
+ * of the one behind it half a second on, taking that one to be holding its
+ * place, and a line is drawn a 0.65 m wheel gap apart: stepped back at
+ * {@link PACK_CLOSE_UP_METRES_PER_SECOND} each bot ran up on the next, backed
+ * off and came again, and the line shimmied for three seconds as the rider
+ * took the front. At this rate half a second's step is inside the wheel gap,
+ * and the line moves back as one. Forward it steps as a race's row does.
+ */
+export const LINE_STEP_BACK_METRES_PER_SECOND = 1.2;
+
 /** One racer as the layout reads it. */
 export interface PackRacer {
   readonly id: string;
@@ -315,6 +331,15 @@ export interface PackRacer {
    * Absent, in the line.
    */
   readonly beside?: boolean | undefined;
+  /**
+   * In single file only (#3622): its seat in the line as the rules have it,
+   * front nought. Two of the line whose seats agree with where they are on
+   * the road are drawn in that order at once, with no
+   * {@link LINE_PASS_METRES} to wait for: the rules have already decided the
+   * pass, and a picture that kept the old order drew bots ahead of a rider
+   * the rules had on the front. Absent, the road's order and the wait.
+   */
+  readonly seat?: number | undefined;
 }
 
 /** Where the layout draws one bot, against where the race has it. */
@@ -669,7 +694,9 @@ function lineOrder(line: readonly PackRacer[], riderId: string, previous: PackLa
         aheadWas !== undefined &&
         behindWas !== undefined &&
         behindWas - aheadWas >= BIKE_LENGTH_METRES / 2 &&
-        ahead.along - behind.along < LINE_PASS_METRES
+        ahead.along - behind.along < LINE_PASS_METRES &&
+        // #3622: not where the rules have seated the pass already.
+        !(ahead.seat !== undefined && behind.seat !== undefined && ahead.seat < behind.seat)
       ) {
         ordered[at] = behind;
         ordered[at + 1] = ahead;
@@ -898,7 +925,13 @@ export function stepPackLayout(
     next.set(racer.id, {
       rowShift: wants.shift,
       aim: wants.lateral,
-      shift: shiftToward(racer, was, target.shift, elapsedSeconds),
+      shift: shiftToward(
+        racer,
+        was,
+        target.shift,
+        elapsedSeconds,
+        singleFile ? LINE_STEP_BACK_METRES_PER_SECOND : PACK_CLOSE_UP_METRES_PER_SECOND,
+      ),
       shiftBefore: was.shift,
       lateral,
       lateralBefore: was.lateral,
@@ -975,11 +1008,12 @@ function shiftToward(
   was: PackPlace,
   target: number,
   elapsedSeconds: number,
+  stepBack: number,
 ): number {
   if (elapsedSeconds <= 0) return was.shift;
   const pushed = racer.offsetRate ?? 0;
   const forward = Math.max(0, PACK_CLOSE_UP_METRES_PER_SECOND - Math.max(0, pushed));
-  const back = Math.max(0, giveWay(racer) - Math.max(0, -pushed));
+  const back = Math.max(0, Math.min(stepBack, giveWay(racer)) - Math.max(0, -pushed));
   const { least, most } = shiftRates(racer, was, back, elapsedSeconds);
   const wants = Math.max(-back, Math.min(forward, (target - was.shift) / elapsedSeconds));
   return was.shift + Math.max(least, Math.min(most, wants)) * elapsedSeconds;

@@ -21,6 +21,7 @@
  * | `ease` | the rider's role becomes `drifting-back`, and again every {@link CUE_EASE_REPEAT_MS} while it still is (#3500) |
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching`, or from `dropped` (#3420), to a wheel |
+ * | `hold-place` | a bot that has pulled off has been beside the rider, or beside the wheel ahead of them, for {@link CUE_PLACE_GRACE_MS} (#3622). Once a pull-off |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
  * | `regroup` | the line's `waiting` or `regrouping` begins (#3301), where it is a wait the rider is told of: never a soft wait, nor a set-off (`no-drop.ts` §`noDropWaitTold`, #3593) |
  * | `drop-warning` | a drop ride's warning begins (#3420): the rider has left the draft's reach. Once a departure |
@@ -83,6 +84,24 @@
  * | `past-front` | on a wheel, ahead of the front rider for {@link CUE_PAST_FRONT_DWELL_MS} |
  * | `eased-too-much` | latching, more than {@link CUE_EASED_METRES} behind the last wheel for {@link CUE_EASED_DWELL_MS} |
  * | `shorter-pull` | after the rider's pull, back on a wheel, when that pull's mean power was over {@link CUE_SHORTER_PULL_SHARE} of the rider's own threshold |
+ * | `move-up` | on a wheel and no more than {@link CUE_GAP_METRES} off the wheel ahead, a member the line has behind them up the road of them for {@link CUE_PLACE_GRACE_MS} (#3622) |
+ * | `drop-back` | on a wheel, a member the line has ahead of them behind them on the road for {@link CUE_PLACE_GRACE_MS} (#3622); ahead of the whole line, `past-front` is weighed first |
+ *
+ * ## Where to be (#3622, the owner's ruling of 2026-12-01)
+ *
+ * *"If I am supposed to be in a different position than I am, it should
+ * say."* The rider's **seat** is their place in the line's order; their
+ * **place on the road** is where their odometer has them among the line's
+ * members. Where the two differ for longer than the grace, the rider is told
+ * where to be, once: `move-up` or `drop-back` at most once for a seat
+ * ({@link CueState.placeSaidSeat}), under the limits every correction has,
+ * and `hold-place` once for a pull-off. In their seat, and inside the grace,
+ * nothing is said. A rider ahead of the whole line is `past-front`'s, one
+ * off the wheel behind is `close-gap`'s, and one who has pulled off is
+ * `ease`'s and `last-wheel`'s, as before. A rider on the front is told
+ * neither: there the line comes past a rider who fades or has been asked to
+ * pull off, and the rotation brings them round. Which seat it is, is on the HUD's
+ * strip and not in the sentence: no cue carries a number.
  *
  * At most one correction every {@link CUE_CORRECTION_GAP_MS}. The same one is
  * said at most twice in a row; after that it comes back as a quiet **mark**
@@ -138,6 +157,7 @@ export const CUE_EVENT_KINDS = [
   'ease',
   'last-wheel',
   'back-in-line',
+  'hold-place',
   'climb',
   'regroup',
   'drop-warning',
@@ -154,11 +174,16 @@ export const CUE_CORRECTION_KINDS = [
   'surging',
   'eased-too-much',
   'close-gap',
+  'move-up',
+  'drop-back',
   'shorter-pull',
 ] as const;
 
 /** One of {@link CUE_CORRECTION_KINDS}. */
 export type CueCorrectionKind = (typeof CUE_CORRECTION_KINDS)[number];
+
+/** The two corrections that say where to be (#3622): at most one of them for a seat. */
+export const CUE_PLACE_KINDS: readonly CueCorrectionKind[] = ['move-up', 'drop-back'];
 
 /** Every cue kind. */
 export type CueKind = CueEventKind | CueCorrectionKind;
@@ -187,6 +212,7 @@ export const CUE_ASK: Readonly<Record<CueKind, CueAsk>> = {
   ease: 'ease',
   'last-wheel': 'position',
   'back-in-line': 'ease',
+  'hold-place': 'hold',
   climb: 'inform',
   regroup: 'inform',
   'drop-warning': 'position',
@@ -196,6 +222,8 @@ export const CUE_ASK: Readonly<Record<CueKind, CueAsk>> = {
   surging: 'ease',
   'past-front': 'ease',
   'eased-too-much': 'position',
+  'move-up': 'position',
+  'drop-back': 'ease',
   'shorter-pull': 'inform',
 };
 
@@ -305,6 +333,20 @@ export const CUE_EASED_METRES = 5;
 /** `eased-too-much`: for this long, ms: **2 s**. */
 export const CUE_EASED_DWELL_MS = 2_000;
 
+/**
+ * How long the rider's place on the road must differ from their seat before
+ * they are told where to be, ms: **3 s** (#3622, proposed in the issue). The
+ * dwell of `move-up`, `drop-back` and `hold-place`.
+ */
+export const CUE_PLACE_GRACE_MS = 3_000;
+
+/**
+ * Two members this near along the road are level, and neither is ahead of
+ * the other, metres: **0.05**, the draft's own level gap and what the rider's
+ * seat follows the road by (`no-drop.ts` §`NO_DROP_PASS_METRES`).
+ */
+export const CUE_PLACE_LEVEL_METRES = 0.05;
+
 /** `shorter-pull`: a pull whose mean power was over this share of the rider's threshold: **105 %**. */
 export const CUE_SHORTER_PULL_SHARE = 1.05;
 
@@ -371,6 +413,16 @@ export interface CueState {
   readonly marks: Readonly<Record<CueCorrectionKind, number>>;
   /** Whether the line is inside the 300 m before a climb, or on it. */
   readonly climbing: boolean;
+  /**
+   * The seat, front nought, the rider was last told where to be for (#3622),
+   * or `null` once they have another: `move-up` and `drop-back` are selected
+   * at most once for a seat.
+   */
+  readonly placeSaidSeat: number | null;
+  /** Since when a bot that has pulled off has been beside the rider or the wheel ahead of them, or `null` (#3622). */
+  readonly besideSinceMs: number | null;
+  /** The bot `hold-place` was said for, until nobody is aside (#3622): once a pull-off. */
+  readonly holdSaidFor: string | null;
   /** Whether `last-wheel` has been said in this drift back. */
   readonly lastWheelSaid: boolean;
   /**
@@ -422,6 +474,8 @@ const noneOut: Readonly<Record<CueCorrectionKind, number | null>> = {
   surging: null,
   'eased-too-much': null,
   'close-gap': null,
+  'move-up': null,
+  'drop-back': null,
   'shorter-pull': null,
 };
 
@@ -430,6 +484,8 @@ const noMarks: Readonly<Record<CueCorrectionKind, number>> = {
   surging: 0,
   'eased-too-much': 0,
   'close-gap': 0,
+  'move-up': 0,
+  'drop-back': 0,
   'shorter-pull': 0,
 };
 
@@ -469,6 +525,9 @@ export function startCues(atMs: number, coaching: CueCoaching = {}): CueState {
     run: null,
     marks: noMarks,
     climbing: false,
+    placeSaidSeat: null,
+    besideSinceMs: null,
+    holdSaidFor: null,
     lastWheelSaid: false,
     easeAtMs: null,
     pullWatts: { sum: 0, windows: 0 },
@@ -523,7 +582,12 @@ function member(view: RotationView, id: string): MemberView {
  * still the rider's, so it is said a window late and true, or dropped.
  * `climb`, the fade and a drop warning name no role, and stay.
  */
-function stillSo(kind: CueEventKind, role: RiderRole, waitTold: boolean): boolean {
+function stillSo(
+  kind: CueEventKind,
+  role: RiderRole,
+  waitTold: boolean,
+  pulledOff: boolean,
+): boolean {
   switch (kind) {
     case 'next-up':
       return role === 'second-wheel';
@@ -541,6 +605,9 @@ function stillSo(kind: CueEventKind, role: RiderRole, waitTold: boolean): boolea
       return role === 'drifting-back' || role === 'latching';
     case 'back-in-line':
       return onWheel(role);
+    // #3622: for as long as a bot is aside and the rider is in a seat to hold.
+    case 'hold-place':
+      return pulledOff && (role === 'on-front' || onWheel(role));
     case 'regroup':
       return waitTold;
     // A drop ride's `dropped` (#3420) is past once the rider is back on a wheel.
@@ -564,6 +631,7 @@ function eventsNow(
   role: RiderRole,
   climbing: boolean,
   waitTold: boolean,
+  holdDue: boolean,
 ): CueEventKind[] {
   const { rotation, line } = view;
   const was = state.role;
@@ -589,6 +657,7 @@ function eventsNow(
     'last-wheel':
       role === 'drifting-back' && !state.lastWheelSaid && levelM <= CUE_LAST_WHEEL_METRES,
     'back-in-line': (was === 'latching' || was === 'dropped') && onWheel(role),
+    'hold-place': holdDue,
     climb: climbing && !state.climbing,
     // Once a wait the rider is told of: a soft wait that becomes a real one says it then.
     regroup: waitTold && !state.waitTold,
@@ -616,6 +685,12 @@ function outOfBand(
   const ahead = at > 0 ? member(line, order[at - 1] as string) : null;
   const front = member(line, order[0] as string);
   const last = member(line, order[order.length - 1] as string);
+  // #3622: on a wheel, and where the road has the rider against the members either side of it.
+  const seated = at > 0 && onWheel(role);
+  const upTheRoad = (id: string): boolean =>
+    member(line, id).distanceM > me.distanceM + CUE_PLACE_LEVEL_METRES;
+  const downTheRoad = (id: string): boolean =>
+    member(line, id).distanceM < me.distanceM - CUE_PLACE_LEVEL_METRES;
   return {
     // `off-the-front` is that same fact as no-drop (#3301) names it.
     'past-front': role === 'off-the-front' || (onWheel(role) && me.distanceM > front.distanceM),
@@ -624,6 +699,16 @@ function outOfBand(
       role === 'latching' && last.distanceM - me.distanceM > CUE_EASED_METRES * scale,
     'close-gap':
       onWheel(role) && ahead !== null && ahead.distanceM - me.distanceM > CUE_GAP_METRES * scale,
+    // Off their own wheel, moving up is closing the gap, which is `close-gap`'s to say. And
+    // never on the front: a rider there with the line coming past them is fading, or has been
+    // asked to pull off, and the rotation brings them round; "move up" would say the opposite.
+    'move-up':
+      seated &&
+      ahead !== null &&
+      ahead.distanceM - me.distanceM <= CUE_GAP_METRES &&
+      order.slice(at + 1).some(upTheRoad),
+    // Ahead of the whole line this is so too, and `past-front` is weighed before it.
+    'drop-back': seated && order.slice(0, at).some(downTheRoad),
     'shorter-pull': shorterPullDue && onWheel(role),
   };
 }
@@ -634,6 +719,8 @@ const DWELL_MS: Readonly<Record<CueCorrectionKind, number>> = {
   surging: CUE_SURGE_DWELL_MS,
   'eased-too-much': CUE_EASED_DWELL_MS,
   'close-gap': CUE_GAP_DWELL_MS,
+  'move-up': CUE_PLACE_GRACE_MS,
+  'drop-back': CUE_PLACE_GRACE_MS,
   'shorter-pull': 0,
 };
 
@@ -701,11 +788,32 @@ export function stepCues(state: CueState, view: CueView): CueStep {
       sum / windows > CUE_SHORTER_PULL_SHARE * view.thresholdWatts;
   }
 
+  // #3622: a bot that has pulled off, beside the rider or the wheel ahead of
+  // them: up the road of the rider, and no further up it than that wheel. On
+  // the front there is no wheel ahead, and it is anywhere up the road.
+  const { order, aside } = view.rotation.state;
+  const seat = order.indexOf(rider);
+  const pulledOff = aside !== null && aside !== rider;
+  const beside =
+    pulledOff &&
+    seat >= 0 &&
+    (onFront || onWheel(role)) &&
+    member(view.line, aside).distanceM >
+      member(view.line, rider).distanceM + CUE_PLACE_LEVEL_METRES &&
+    (seat === 0 ||
+      member(view.line, aside).distanceM <=
+        member(view.line, order[seat - 1] as string).distanceM + CUE_PLACE_LEVEL_METRES);
+  const besideSinceMs = beside ? (state.besideSinceMs ?? view.line.atMs) : null;
+  const holdDue =
+    besideSinceMs !== null &&
+    view.line.atMs - besideSinceMs >= CUE_PLACE_GRACE_MS &&
+    state.holdSaidFor !== aside;
+
   const hard = climbing && state.climbing;
-  const detected = eventsNow(state, view, rider, role, climbing, waitTold);
+  const detected = eventsNow(state, view, rider, role, climbing, waitTold, holdDue);
   const fresh = [
     // #3501: a queued event whose moment has passed is dropped, not said late.
-    ...state.pending.filter((each) => stillSo(each.kind, role, waitTold)),
+    ...state.pending.filter((each) => stillSo(each.kind, role, waitTold, pulledOff)),
     ...detected.map((kind) => ({ kind, atMs: view.line.atMs })),
   ].filter(
     (each) =>
@@ -752,6 +860,15 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     phase,
     waitTold,
     climbing,
+    // #3622: another seat is another place to be told of.
+    placeSaidSeat: state.placeSaidSeat === seat ? seat : null,
+    besideSinceMs,
+    // Said or queued with a reading, as `last-wheel` is; kept until nobody is aside.
+    holdSaidFor: !pulledOff
+      ? null
+      : view.powerWatts !== null && detected.includes('hold-place')
+        ? aside
+        : state.holdSaidFor,
     // A detected last-wheel is said or queued: either way it is not detected again this drift.
     // With no power reading it is neither (the window drops it), so it stays to be detected.
     lastWheelSaid:
@@ -805,7 +922,12 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     state.correctionAtMs === null || view.line.atMs - state.correctionAtMs >= CUE_CORRECTION_GAP_MS;
   const due = CUE_CORRECTION_KINDS.find((kind) => {
     const since = outSinceMs[kind];
-    return since !== null && view.line.atMs - since >= DWELL_MS[kind];
+    return (
+      since !== null &&
+      view.line.atMs - since >= DWELL_MS[kind] &&
+      // #3622: where to be is said at most once for a seat.
+      !(CUE_PLACE_KINDS.includes(kind) && state.placeSaidSeat === seat)
+    );
   });
   if (!limitOpen || due === undefined) return { state: { ...base, pending: [] }, ...silent };
 
@@ -818,6 +940,7 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     run: { kind: due, times },
     marks: quiet ? { ...state.marks, [due]: state.marks[due] + 1 } : state.marks,
     shorterPullDue: due === 'shorter-pull' ? false : shorterPullDue,
+    placeSaidSeat: CUE_PLACE_KINDS.includes(due) ? seat : base.placeSaidSeat,
     // A correction selected, said or marked, inside the rider's rotation spoils it.
     rotationClean: false,
   };

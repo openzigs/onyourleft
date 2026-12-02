@@ -1810,10 +1810,16 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
     // a rider who overstays 55 s on the front, and this one presses or fades.
     // It writes nothing: a cue is a kind for the HUD and the announcer, as
     // `pull-off` is (`@onyourleft/domain` §`cues.ts`).
+    // Nor the two that tell a rider on a wheel where to be (#3622): the seat follows the
+    // road within a window, so they need a line that waits for a rider who then rides
+    // through it, or a rider who drops behind the wheel on theirs. They write nothing
+    // either, and `hud/group-ride-hud.test.tsx` rides both through the session.
     const noDropKinds = CUE_KINDS.filter(
       (kind) =>
         kind !== 'coaching-fades' &&
         kind !== 'coming-through' &&
+        kind !== 'move-up' &&
+        kind !== 'drop-back' &&
         !(CUE_DROP_KINDS as CueKind[]).includes(kind),
     );
     expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));
