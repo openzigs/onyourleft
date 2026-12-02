@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * **The Android shell's ride controller — the one that keeps the process
- * alive** ([#524](https://github.com/openzigs/onyourleft/issues/524)).
+ * **The native shell's ride controller — the one that keeps the process
+ * alive** ([#524](https://github.com/openzigs/onyourleft/issues/524); on iOS,
+ * [#1765](https://github.com/openzigs/onyourleft/issues/1765)).
  *
  * ## Why this is a module and not four lines in `main.tsx`
  *
@@ -10,22 +11,23 @@
  * `createRideController`, because a browser has neither. An optional option
  * nobody supplies is the third entry in `check-wiring.mjs` §Limits, and
  * `main.tsx` has no test harness: until this module, a `main.tsx` that stopped
- * handing the Android controller its foreground service was green in
+ * handing the shell's controller its keep-alive was green in
  * `check:wiring` and in every test — which is #524's own defect, one line
  * further up. So the shell's controller is built HERE, where both halves are
  * held:
  *
  * - **`check:wiring`** watches `ride/`, so a `main.tsx` that stopped calling
- *   {@link createShellRideController} is a red `WIRE001` on this file (measured).
+ *   {@link createShellRideController} or {@link shellKeepAlive} is a red
+ *   `WIRE001`/`WIRE002` on this file.
  * - **`shell-ride-controller.test.ts`** drives the controller this builds,
  *   through the REAL `@onyourleft/mobile` adapters, down to a scripted
- *   `RecordingServicePlugin`, and reads that a ride's start and stop reach the
- *   plugin's `start` and `stop`.
+ *   `RecordingServicePlugin` (Android) or `RideKeepAlivePlugin` (iOS), and
+ *   reads that a ride's start and stop reach the plugin's `start` and `stop`.
  *
  * What neither can see is `main.tsx` calling this on the browser path instead
  * of the shell's, or not at all behind a branch that is never taken; the shell
  * branch is `isNativeShell`, which the browser gate cannot enter. That residue
- * is validation 0002 A5, on a phone.
+ * is validation 0002 A5, on a phone, and #1767's 2-hour run on iOS.
  *
  * ## Why the mobile module is a parameter
  *
@@ -38,7 +40,7 @@
 
 import type * as Mobile from '@onyourleft/mobile';
 
-import { isAndroidShell, type CapacitorGlobal } from '../support/capacitor';
+import { shellKind, type CapacitorGlobal } from '../support/capacitor';
 import {
   createRideController,
   type RideController,
@@ -46,22 +48,26 @@ import {
 } from './controller';
 import type { RememberedSensors } from './remembered-sensors';
 
-/** The three things the shell's controller needs from `@onyourleft/mobile`. */
+/** What the shell's controller needs from `@onyourleft/mobile`, in either shell. */
 export type ShellRecordingService = Pick<
   typeof Mobile,
   | 'capacitorRecordingServicePlugin'
   | 'recordingServiceKeepAlive'
   | 'recordingServiceNotificationPermission'
+  | 'capacitorRideKeepAlivePlugin'
+  | 'rideKeepAlive'
 >;
 
+/** The two options a shell adds to its ride controller, and only a shell. */
+export type ShellKeepAlive = Pick<RideControllerOptions, 'keepAlive' | 'notificationPermission'>;
+
 /**
- * The ride controller inside a native shell: `options` plus, in the Android
- * shell, the `connectedDevice` foreground service (#524) and the notification
- * permission its notification needs (#526), both over ONE `RecordingService`
- * plugin. `mobile` is `undefined` in a shell with no such plugin — #1755,
- * {@link androidRecordingService}.
+ * The ride controller inside a native shell: `options` plus the shell's
+ * keep-alive, {@link shellKeepAlive}. With `undefined` — a native shell that
+ * names no known platform — the controller asks nothing, as a browser's does.
  *
- * The two are set after the spread, so nothing in `options` can replace them.
+ * The keep-alive is spread after `options`, whose type has neither key, so
+ * nothing in `options` can replace it.
  *
  * ⚠️ **And the remembered sensors, which are REQUIRED here** — #2669. On
  * `RideControllerOptions` they are optional, because a browser has none, so
@@ -71,47 +77,46 @@ export type ShellRecordingService = Pick<
  * `restoreRemembered` asks the transport for nothing when none are kept.
  */
 export function createShellRideController(
-  mobile: ShellRecordingService | undefined,
+  keepAlive: ShellKeepAlive | undefined,
   options: Omit<RideControllerOptions, 'keepAlive' | 'notificationPermission' | 'remembered'> & {
     readonly remembered: RememberedSensors;
   },
 ): ShellRideController {
-  const controller = createRideController({
-    ...options,
-    // #1755: with no `RecordingService` — the iOS app — no keep-alive at all,
-    // which is the browser's: the controller asks nothing and the ride records.
-    ...(mobile === undefined ? {} : recordingServiceOptions(mobile)),
-  });
+  const controller = createRideController({ ...options, ...keepAlive });
   return Object.assign(controller, { restored: controller.restoreRemembered() });
 }
 
-/** The keep-alive and the notification question, over ONE `RecordingService` plugin. */
-function recordingServiceOptions(
-  mobile: ShellRecordingService,
-): Pick<RideControllerOptions, 'keepAlive' | 'notificationPermission'> {
-  const recordingService = mobile.capacitorRecordingServicePlugin();
-  return {
-    keepAlive: mobile.recordingServiceKeepAlive(recordingService),
-    notificationPermission: mobile.recordingServiceNotificationPermission(recordingService),
-  };
-}
-
 /**
- * The `RecordingService` half of `@onyourleft/mobile`, in the shell that has
- * one — #1755.
+ * The keep-alive of the shell this is — #524, #1755, #1765.
  *
- * `RecordingService.java` is Android's `connectedDevice` foreground service,
- * registered in `MainActivity`; the iOS app has no such plugin, and its first
- * call would fail inside the bridge. So outside the Android shell this is
- * `undefined`, and {@link createShellRideController} builds the controller
- * with no keep-alive, as a browser's is. A native shell that names no known
- * platform is not Android either (`support/capacitor.ts` §`shellKind`).
+ * - **Android**: `RecordingService.java`'s `connectedDevice` foreground
+ *   service (#524) and the notification permission its notification needs
+ *   (#526), both over ONE `RecordingService` plugin, as `MainActivity`
+ *   registers one.
+ * - **iOS**: `RideKeepAlivePlugin.swift` (#1765), spike S1's V1. There is no
+ *   notification to ask about, so no `notificationPermission`, and the iOS
+ *   app never says Android's refusal (#3239).
+ * - **A native shell that names no known platform**: `undefined`. Each plugin
+ *   is registered by one shell only, and a call to one the shell lacks fails
+ *   inside the bridge (`support/capacitor.ts` §`shellKind`).
  */
-export function androidRecordingService(
+export function shellKeepAlive(
   capacitor: CapacitorGlobal | undefined,
   mobile: ShellRecordingService,
-): ShellRecordingService | undefined {
-  return isAndroidShell(capacitor) ? mobile : undefined;
+): ShellKeepAlive | undefined {
+  switch (shellKind(capacitor)) {
+    case 'android': {
+      const recordingService = mobile.capacitorRecordingServicePlugin();
+      return {
+        keepAlive: mobile.recordingServiceKeepAlive(recordingService),
+        notificationPermission: mobile.recordingServiceNotificationPermission(recordingService),
+      };
+    }
+    case 'ios':
+      return { keepAlive: mobile.rideKeepAlive(mobile.capacitorRideKeepAlivePlugin()) };
+    case undefined:
+      return undefined;
+  }
 }
 
 /**

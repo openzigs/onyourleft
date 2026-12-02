@@ -115,6 +115,7 @@ import {
   type SaveRefusal,
 } from '../routes/save';
 import type { RoutePort } from '../routes/store-port';
+import { useOffered } from '../shell/offered';
 import { hrefForSelection, routeById } from '../shell/routes';
 
 /**
@@ -272,6 +273,14 @@ export const NO_ROUTING_NO_HEIGHTS_TEXT =
 export const NO_ROUTING_TERRAIN_HEIGHTS_TEXT =
   'Lines are drawn straight between your points: the distance is at least the one shown, and the climbing is that of the ground under the straight line. Connect a home instance that runs road routing to follow roads and see their surfaces and climbing.';
 
+/**
+ * The two sentences above without their last, which names an instance — #1780:
+ * where no instance is offered (the iOS app), the planner points at none.
+ */
+export function withoutInstanceHint(text: string): string {
+  return text.slice(0, text.lastIndexOf(' Connect a home instance'));
+}
+
 /** What the planner says when the map engine itself could not be loaded (#2006). */
 export const PLANNER_MAP_FAILED_TEXT =
   'The map could not be loaded on this device. The waypoint list places and moves every waypoint.';
@@ -356,6 +365,8 @@ export function RouteBuilderView({
   now,
   ridingPlace,
 }: RouteBuilderViewProps): JSX.Element {
+  // #1780: the no-routing line names no instance where none is offered.
+  const offered = useOffered();
   const keep = useRef<DraftStorage>(
     storage ?? browserDraftStorage(typeof localStorage === 'undefined' ? undefined : localStorage),
   );
@@ -679,11 +690,13 @@ export function RouteBuilderView({
       </ScrollTable>
     );
 
+  const noRouting =
+    heights === undefined ? NO_ROUTING_NO_HEIGHTS_TEXT : NO_ROUTING_TERRAIN_HEIGHTS_TEXT;
   return (
     <>
       {provider === undefined ? (
         <StatusMessage tone="warning" label="No routing service">
-          {heights === undefined ? NO_ROUTING_NO_HEIGHTS_TEXT : NO_ROUTING_TERRAIN_HEIGHTS_TEXT}
+          {offered.instance ? noRouting : withoutInstanceHint(noRouting)}
         </StatusMessage>
       ) : null}
 

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { HarnessCourse } from './courses';
 import { main, readCommand, runHarness } from './main';
-import { marksFor, PASS_MARKS, WRITTEN_RED } from './marks';
+import { BEHIND_FLICKER_ISSUE, marksFor, PASS_MARKS, WRITTEN_RED } from './marks';
 import { assertNumbersOnly, resultFileText } from './results';
 import { rideScripted, type RideAsked, type RideRecord } from './ride';
 import { SCRIPTED_RIDERS } from './riders';
@@ -104,45 +104,43 @@ describe('the group-ride harness', () => {
   });
 
   it('prints a ride written red as awaiting its issue, and does not exit 1 for it (#3502)', async () => {
-    // The 180 W rider's ride with a window off the front: never-ahead is written red for it on the flat course.
-    const ahead = (asked: RideAsked): RideRecord => {
-      const ridden = shortRide(asked);
-      return {
-        ...ridden,
-        windows: ridden.windows.map((each, at) =>
-          at === 5 ? { ...each, role: 'off-the-front' } : each,
-        ),
-      };
+    // The screen rider's ride with a bot through them: no-pass-through is written red for it on the rolling course.
+    // One ride, scored twice: a ride is deterministic (see 'two runs give
+    // byte-identical scores'), and a second would double this case's cost.
+    const asks: RideAsked[] = [];
+    let rode: RideRecord | undefined;
+    const once = (asked: RideAsked): RideRecord => {
+      asks.push(asked);
+      rode ??= shortRide(asked);
+      return rode;
     };
-    const { code, lines } = await run(['--rider', 'effort-180', '--course', 'flat'], ahead);
-    expect(WRITTEN_RED['never-ahead']?.['effort-180']?.flat).toBe(3498);
-    // The same exit code and the same count below the gates as the ride without the window off the front.
-    const plain = await run(['--rider', 'effort-180', '--course', 'flat']);
+    const passed = (asked: RideAsked): RideRecord => ({ ...once(asked), passesThrough: 1 });
+    const { code, lines } = await run(['--rider', 'screen', '--course', 'rolling'], passed);
+    expect(WRITTEN_RED['no-pass-through']?.screen?.rolling).toBe(BEHIND_FLICKER_ISSUE);
+    // The same exit code and the same count below the gates as the ride without the bot through them.
+    const plain = await run(['--rider', 'screen', '--course', 'rolling'], once);
+    // The one ride stands for both only if both asked for the same one ride.
+    expect(asks).toHaveLength(2);
+    expect(asks[1]).toEqual(asks[0]);
     expect(code).toBe(plain.code);
     const summary = (each: readonly string[]) => each.find((line) => /gated marks/u.test(line));
     expect(summary(lines)).toBe(summary(plain.lines));
-    expect(lines.find((line) => line.includes(' effort-180 flat never-ahead:'))).toMatch(
-      /^AWAITS #3498 effort-180 flat never-ahead: \d+ \(most 0\) -- #3498/u,
+    expect(lines.find((line) => line.includes(' screen rolling no-pass-through:'))).toMatch(
+      /^AWAITS #3536 screen rolling no-pass-through: 1 \(most 0\) -- #3498/u,
     );
     expect(lines.some((line) => /^awaiting a fix: \d+ marks written red$/u.test(line))).toBe(true);
   });
 
   it('exits 1 below a mark that is a gate on that course though written red on another', async () => {
-    // never-ahead is written red for the screen rider on the hilly course: on the flat one it is a gate.
-    expect(WRITTEN_RED['never-ahead']?.screen?.hilly).toBe(3498);
-    expect(WRITTEN_RED['never-ahead']?.screen?.flat).toBeUndefined();
-    const ahead = (asked: RideAsked): RideRecord => {
-      const ridden = shortRide(asked);
-      return {
-        ...ridden,
-        windows: ridden.windows.map((each, at) =>
-          at === 5 ? { ...each, role: 'off-the-front' } : each,
-        ),
-      };
-    };
-    const { code, lines } = await run(['--rider', 'screen', '--course', 'flat'], ahead);
+    // no-pass-through is written red for the screen rider on the rolling course: on the flat one it is a gate.
+    expect(WRITTEN_RED['no-pass-through']?.screen?.rolling).toBe(BEHIND_FLICKER_ISSUE);
+    expect(WRITTEN_RED['no-pass-through']?.screen?.flat).toBeUndefined();
+    const passed = (asked: RideAsked): RideRecord => ({ ...shortRide(asked), passesThrough: 1 });
+    const { code, lines } = await run(['--rider', 'screen', '--course', 'flat'], passed);
     expect(code).toBe(1);
-    expect(lines.find((line) => line.includes(' screen flat never-ahead:'))).toMatch(/^BELOW /u);
+    expect(lines.find((line) => line.includes(' screen flat no-pass-through:'))).toMatch(
+      /^BELOW /u,
+    );
   });
 
   it('exits 2 for a command it cannot read', async () => {
