@@ -2965,7 +2965,7 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
         vertexShader:
           '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n#include <fog_vertex>\n}',
         fragmentShader:
-          '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <fog_fragment>\n}',
+          '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>\n}',
         uniforms: {},
       };
       (belt.material as unknown as { onBeforeCompile: (s: typeof shader) => void }).onBeforeCompile(
@@ -3625,7 +3625,8 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       vertexShader:
         '#include <common>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n}',
       // #2596: and the chunks the rider fade is spliced after.
-      fragmentShader: '#include <common>\nvoid main() {\n#include <clipping_planes_fragment>\n}',
+      fragmentShader:
+        '#include <common>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <opaque_fragment>\n}',
       uniforms: {},
     };
     material.onBeforeCompile(shader);
@@ -3700,7 +3701,8 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       const shader = {
         vertexShader:
           '#include <common>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n}',
-        fragmentShader: '#include <common>\nvoid main() {\n#include <clipping_planes_fragment>\n}',
+        fragmentShader:
+          '#include <common>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <opaque_fragment>\n}',
         uniforms: {},
       };
       material.onBeforeCompile(shader);
@@ -3832,7 +3834,7 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
           vertexShader:
             '#include <common>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n}',
           fragmentShader:
-            '#include <common>\nvoid main() {\n#include <clipping_planes_fragment>\n}',
+            '#include <common>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <opaque_fragment>\n}',
           uniforms: {},
         };
         (material as unknown as { onBeforeCompile: (s: typeof shader) => void }).onBeforeCompile(

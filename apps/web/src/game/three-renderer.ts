@@ -898,6 +898,8 @@ import {
   WET_ROAD_SHADE,
   wetSheenIn,
   windowGlowIn,
+  lampGlowIn,
+  tailLampGlowIn,
 } from './weather-look';
 import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
@@ -2554,6 +2556,8 @@ export const GUARD_RAIL_COLOUR = 0x9aa0a3;
 interface FurniturePart {
   readonly colour: number;
   readonly geometry: () => BufferGeometry;
+  /** Whether this part is a lamp's lantern, lit at dusk — #3408. @see DUSK_LIT_ATTRIBUTE */
+  readonly lantern?: true;
 }
 
 /** The paint on the street furniture's metal: a dark green-grey. This repository's own. */
@@ -2618,7 +2622,12 @@ const FURNITURE_STYLE: Readonly<
         geometry: () => new CylinderGeometry(0.06, 0.07, 4.9, 8).translate(0, 2.85, 0),
       },
       { colour: STREET_PAINT, geometry: () => block(0.06, 0.06, 1.1, 0, 5.2, 0.55) },
-      { colour: STREET_CREAM, geometry: () => block(0.3, 0.14, 0.5, 0, 5.08, 1.2) },
+      // #3408: the lantern, lit at dusk.
+      {
+        colour: STREET_CREAM,
+        geometry: () => block(0.3, 0.14, 0.5, 0, 5.08, 1.2),
+        lantern: true,
+      },
     ],
   },
   bollard: {
@@ -4009,6 +4018,9 @@ export class RiderBelt {
     // #2596: and every part of a rider faded by its instance.
     withRiderInstance(this.#materials.lit, true);
     withRiderInstance(this.#materials.flat, true);
+    // #3408: and each bicycle's rear light, red at dusk.
+    withDuskGlow(this.#materials.lit, 'oylTailLampGlow');
+    withDuskGlow(this.#materials.flat, 'oylTailLampGlow');
     this.#bodies = riderInstanceChannels(
       new InstancedMesh(mergedParts(RIDER_BICYCLE_PARTS), this.#materials.lit, riders),
       riders,
@@ -5287,6 +5299,8 @@ function riderPartGeometry(each: RiderPart): BufferGeometry {
   paintEveryVertex(geometry, each.colour);
   markKit(geometry, kitRoleOf(each.colour));
   markSteering(geometry, each);
+  // #3408: the saddle's back, which is the rear light.
+  markTailLamp(geometry, each);
   geometry.rotateX(each.pitch).rotateY(each.yaw).rotateZ(each.roll);
   geometry.translate(each.x, each.y, each.z);
   return geometry;
@@ -5571,6 +5585,8 @@ function limbGeometry(): BufferGeometry {
   const geometry = new CylinderGeometry(LIMB_RADIUS_METRES, LIMB_RADIUS_METRES, 1, LIMB_SEGMENTS);
   paintEveryVertex(geometry, RIDER_PALETTE.limb);
   markKit(geometry, KIT_LIMB);
+  // #3408: the legs wear the bicycle's material, and nothing on them glows.
+  markDuskLit(geometry);
   return geometry;
 }
 
@@ -5898,7 +5914,8 @@ function physicalRiderMaterial(): MeshStandardMaterial {
     new MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }),
   );
   withKitPerInstance(material);
-  return withAtmosphere(withRiderInstance(material, true));
+  // #3408: and the rear light, as the stylised pair glow.
+  return withDuskGlow(withAtmosphere(withRiderInstance(material, true)), 'oylTailLampGlow');
 }
 
 /**
@@ -10846,6 +10863,141 @@ const MESH_AUTUMN_LINE = 'diffuseColor.rgb = oylAutumnOf(diffuseColor.rgb, oylAu
  */
 export const WINDOW_GLOW_LINE = 'totalEmissiveRadiance += oylWindowGlow * oylGlow;';
 
+/**
+ * The vertex attribute that marks what is lit at dusk — #3408: 1 on a street
+ * lamp's lantern ({@link FurnitureBelt}) and on a bicycle's rear light
+ * (`bicycle.ts` §`RiderPart.tailLamp`), 0 on every other vertex of the
+ * meshes that carry it.
+ */
+export const DUSK_LIT_ATTRIBUTE = 'oylDuskLit';
+
+/**
+ * The dusk's two lights, linear, each ONE uniform every material that glows
+ * with it shares — #3408: a lamp's lantern (`weather-look.ts`
+ * §`lampGlowIn`) and a bicycle's rear light (§`tailLampGlowIn`). Nought
+ * unless the frame's weather is dusk, so a frame with no weather adds nought
+ * to every fragment: today's frame. The view writes both every frame, in
+ * either world. @see applyDuskGlows
+ */
+const DUSK_GLOWS = {
+  oylLampGlow: { value: new Vector3(0, 0, 0) },
+  oylTailLampGlow: { value: new Vector3(0, 0, 0) },
+} as const;
+
+/** Which of the dusk's lights a material glows with. @see DUSK_GLOWS */
+export type DuskGlow = keyof typeof DUSK_GLOWS;
+
+/**
+ * The line a material adds its dusk light by — #3408: to the fragment three
+ * has just written from its light and its emissive (its `opaque_fragment`),
+ * so the glow is the same at any sun, and before the tone mapping, the colour
+ * space and the fog, which still apply to it. The one line every one of the
+ * three material kinds that glow shares: Lambert and Basic for the stylised
+ * world's lit and unlit rungs, Standard for the realistic world's. ⚠️ Added to
+ * `gl_FragColor` after the chunk rather than to three's own sum before it,
+ * because that sum's name is one `three-seam.test.ts` would read as a third
+ * illumination class.
+ */
+export function duskGlowLine(light: DuskGlow): string {
+  return `gl_FragColor.rgb += ${light} * vOylDuskLit;`;
+}
+
+/** The materials {@link withDuskGlow} has taught. */
+const DUSK_GLOWING = new WeakSet<Material>();
+
+/**
+ * Teaches `material` to glow with one of the dusk's lights where a vertex is
+ * marked {@link DUSK_LIT_ATTRIBUTE} — #3408. Emissive colour in a material
+ * that already exists: no light (ADR 0026 D-9) and no draw call. Chains after
+ * any hook the material already has, so call it after
+ * {@link withKitPerInstance}, which replaces its hook.
+ */
+function withDuskGlow<M extends Material>(material: M, light: DuskGlow): M {
+  if (DUSK_GLOWING.has(material)) return material;
+  DUSK_GLOWING.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#3408's dusk lights";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.uniforms[light] = DUSK_GLOWS[light];
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\nattribute float ${DUSK_LIT_ATTRIBUTE};\nvarying float vOylDuskLit;`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\nvOylDuskLit = ${DUSK_LIT_ATTRIBUTE};`,
+      'vertex',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\nuniform vec3 ${light};\nvarying float vOylDuskLit;`,
+        'fragment',
+        spliced,
+      ),
+      '#include <opaque_fragment>',
+      `#include <opaque_fragment>\n${duskGlowLine(light)}`,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-dusk-${light}`;
+  return material;
+}
+
+/**
+ * Writes the dusk's two lights for the frame about to be drawn, from its
+ * weather — #3408. Called by the view on every frame, in either world, so a
+ * frame after a dusk with no weather writes nought again.
+ *
+ * @returns the two colours written, for the jsdom suite
+ */
+export function applyDuskGlows(weather: DeliveryWeatherFrame | undefined): {
+  readonly lamp: readonly [number, number, number];
+  readonly tailLamp: readonly [number, number, number];
+} {
+  DUSK_GLOWS.oylLampGlow.value.set(...lampGlowIn(weather));
+  DUSK_GLOWS.oylTailLampGlow.value.set(...tailLampGlowIn(weather));
+  return {
+    lamp: DUSK_GLOWS.oylLampGlow.value.toArray(),
+    tailLamp: DUSK_GLOWS.oylTailLampGlow.value.toArray(),
+  };
+}
+
+/**
+ * Marks which vertices of `geometry` are lit at dusk — #3408: those `lit`
+ * says, 1, and every other 0. Every geometry a glowing material draws carries
+ * it, so no draw reads an attribute its geometry lacks.
+ */
+function markDuskLit(
+  geometry: BufferGeometry,
+  lit: (at: number) => boolean = () => false,
+): BufferGeometry {
+  const count = geometry.getAttribute('position').count;
+  const marks = new Float32Array(count);
+  for (let at = 0; at < count; at += 1) marks[at] = lit(at) ? 1 : 0;
+  geometry.setAttribute(DUSK_LIT_ATTRIBUTE, new BufferAttribute(marks, 1));
+  return geometry;
+}
+
+/**
+ * Marks a rider part's rear light — #3408: where the part is the rear light
+ * (`bicycle.ts` §`RiderPart.tailLamp`), the vertices of its face that looks
+ * back, `−Z`, in its own frame; nothing on any other part. Called BEFORE the
+ * part is turned, as {@link markSteering} is.
+ */
+function markTailLamp(geometry: BufferGeometry, part: RiderPart): BufferGeometry {
+  const normal = geometry.getAttribute('normal');
+  return markDuskLit(geometry, (at) => part.tailLamp === true && normal.getZ(at) < -0.5);
+}
+
 /** The materials {@link withWeatherShade} has taught. */
 const WEATHER_SHADED = new WeakSet<Material>();
 
@@ -13017,9 +13169,10 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
       style.parts.map((part) => {
         const geometry = part.geometry();
         paintGrounded(geometry, part.colour, 1, false);
-        return geometry;
+        // #3408: a lantern's every vertex is lit at dusk.
+        return markDuskLit(geometry, () => part.lantern === true);
       }),
-      ['color'],
+      ['color', DUSK_LIT_ATTRIBUTE],
     );
   }
   const tile = style.surface === 'planks' ? REALISTIC_STRUCTURE_SURFACES.planks.tileMetres : 1;
@@ -13033,7 +13186,8 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
       1,
       false,
     );
-    return projected;
+    // #3408: a lantern's every vertex is lit at dusk.
+    return markDuskLit(projected, () => part.lantern === true);
   });
   const joined = mergeGeometries(parts);
   for (const part of parts) part.dispose();
@@ -13049,7 +13203,11 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
  * same geometry and the same call. Its coordinates are all nought: the painted
  * material reads no map.
  */
-function roadsideFurnitureGeometry(model: RoadsideGeometry): BufferGeometry {
+function roadsideFurnitureGeometry(
+  model: RoadsideGeometry,
+  /** #3408: which vertices are lit at dusk — none, unless it is the lamp. @see lanternBand */
+  lit: (y: number, top: number) => boolean = () => false,
+): BufferGeometry {
   const vertices = model.position.length / 3;
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(model.position.slice(), 3));
@@ -13060,8 +13218,32 @@ function roadsideFurnitureGeometry(model: RoadsideGeometry): BufferGeometry {
     'oylPart',
     new BufferAttribute(new Float32Array(vertices).fill(LOT_PART.other), 1),
   );
+  let top = -Infinity;
+  for (let at = 1; at < model.position.length; at += 3) {
+    top = Math.max(top, model.position[at] as number);
+  }
+  markDuskLit(geometry, (at) => lit(model.position[at * 3 + 1] as number, top));
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+/**
+ * The lantern of Poly Haven's `street_lamp_01`, as a band of its height —
+ * #3408: from **0.8 m to 0.3 m under its top**. The model is coloured a
+ * vertex at a time in near-blacks only (its glass is not a colour of its own),
+ * so its lantern is found by where it is: read off the committed lamp on
+ * 2026-12-01, the post is under 8 cm across up to 3.0 m, the lantern widens
+ * from 16 cm to 26 cm across between 3.0 and 3.5 m, and its roof and finial
+ * narrow above that to the top at 3.80 m. `realistic-roadside.test.ts` holds
+ * the band to the committed file's own vertices.
+ */
+export const LANTERN_BAND_FROM_TOP_METRES = { low: 0.8, high: 0.3 } as const;
+
+/** Whether a vertex at height `y` of a lamp whose top is at `top` is its lantern. @see LANTERN_BAND_FROM_TOP_METRES */
+function lanternBand(y: number, top: number): boolean {
+  return (
+    y >= top - LANTERN_BAND_FROM_TOP_METRES.low && y <= top - LANTERN_BAND_FROM_TOP_METRES.high
+  );
 }
 
 /**
@@ -13269,11 +13451,19 @@ export class FurnitureBelt {
             ),
           ),
         );
+        // #3408: a lamp's lantern glows at dusk.
+        withDuskGlow(material, 'oylLampGlow');
         materials = { lit: material, flat: material };
       } else {
         materials = {
-          lit: constructed(new MeshLambertMaterial({ vertexColors: true })),
-          flat: constructed(new MeshBasicMaterial({ vertexColors: true })),
+          lit: withDuskGlow(
+            constructed(new MeshLambertMaterial({ vertexColors: true })),
+            'oylLampGlow',
+          ),
+          flat: withDuskGlow(
+            constructed(new MeshBasicMaterial({ vertexColors: true })),
+            'oylLampGlow',
+          ),
         };
       }
       this.#materials.set(surface, materials);
@@ -13282,7 +13472,7 @@ export class FurnitureBelt {
         if (FURNITURE_STYLE[kind].surface !== surface) continue;
         const built =
           world === 'realistic' && kind === 'lamp-post' && lamp !== undefined
-            ? roadsideFurnitureGeometry(lamp)
+            ? roadsideFurnitureGeometry(lamp, lanternBand)
             : furnitureGeometry(kind, world);
         shapes.set(kind, built.index === null ? built : built.toNonIndexed());
         if (built.index !== null) built.dispose();
@@ -23355,6 +23545,8 @@ export function realisticBicycleMeshes(
   for (const material of [frameMaterial, rubberMaterial, metalMaterial]) {
     withRiderInstance(material, true);
   }
+  // #3408: the saddle's back is the rear light, and the saddle is rubber.
+  withDuskGlow(rubberMaterial, 'oylTailLampGlow');
   return {
     frame: riderInstanceChannels(tintable(bike.frame, frameMaterial, capacity), capacity),
     rubber: riderInstanceChannels(tintable(bike.rubber, rubberMaterial, capacity), capacity),
@@ -23570,9 +23762,13 @@ function realisticBicycle(): {
       const into = softly(part, frame, rubber);
       into.push(
         placedPart(
-          uniformUv(
-            new BoxGeometry(solid.width * 0.8, solid.height, solid.depth),
-            into === rubber ? PLAIN_RUBBER_UV : paintUv(0.5, 0),
+          // #3408: the saddle's back is the rear light, marked before it is placed.
+          markTailLamp(
+            uniformUv(
+              new BoxGeometry(solid.width * 0.8, solid.height, solid.depth),
+              into === rubber ? PLAIN_RUBBER_UV : paintUv(0.5, 0),
+            ),
+            part,
           ),
           part,
         ),
@@ -23606,7 +23802,12 @@ function realisticBicycle(): {
   }
   return {
     frame: merged(frame, ['uv', STEER_ATTRIBUTE]),
-    rubber: merged(rubber, ['uv', STEER_ATTRIBUTE]),
+    // #3408: the rubber wears the rear light's glow, so every piece of it says
+    // whether it is lit; only the saddle's back is.
+    rubber: merged(
+      rubber.map((piece) => (piece.hasAttribute(DUSK_LIT_ATTRIBUTE) ? piece : markDuskLit(piece))),
+      ['uv', STEER_ATTRIBUTE, DUSK_LIT_ATTRIBUTE],
+    ),
     metal: merged(metal, ['uv', STEER_ATTRIBUTE]),
   };
 }
@@ -31026,6 +31227,10 @@ export interface DeliveryWeatherReadback {
   readonly impostorSun: readonly [number, number, number];
   /** #2968: the light a lit room's window gives, the uniform the mapped facades read. */
   readonly windowGlow: readonly [number, number, number];
+  /** #3408: the light a lamp's lantern gives, the uniform the street furniture reads. */
+  readonly lampGlow: readonly [number, number, number];
+  /** #3408: the light a bicycle's rear light gives, the uniform the riders' bicycles read. */
+  readonly tailLampGlow: readonly [number, number, number];
   /** The rain's colour, its material's; absent before a frame carried a round. */
   readonly rainColour: readonly [number, number, number] | undefined;
   /** The nearest any streak stands to the camera across the ground, metres; absent with no rain drawn. */
@@ -31536,6 +31741,9 @@ class ThreeGameView implements GameView {
     // those materials. @see REALISTIC_TEXTURE_LOD_BIAS
     REALISTIC_TEXTURE_LOD_BIAS.value =
       this.#drawing === 'realistic' ? this.#quality.textureLodBias : 0;
+    // #3408: the lamps' lanterns and the bicycles' rear lights, lit at dusk,
+    // in either world, so every frame writes them — nought unless it is dusk.
+    applyDuskGlows(this.#weather);
     // #622, for the same reason. Only the realistic world's materials read
     // these, so a stylised frame has nothing to write.
     if (this.#drawing === 'realistic') {
@@ -31898,6 +32106,8 @@ class ThreeGameView implements GameView {
       foliageShade: FOLIAGE.oylWeatherShade.value.toArray(),
       impostorSun: FOLIAGE.oylImpostorSun.value.toArray(),
       windowGlow: FOLIAGE.oylWindowGlow.value.toArray(),
+      lampGlow: DUSK_GLOWS.oylLampGlow.value.toArray(),
+      tailLampGlow: DUSK_GLOWS.oylTailLampGlow.value.toArray(),
       rainColour: this.#delivery?.rainColour(),
       rainClearance:
         this.#delivery?.rainShown() === true
