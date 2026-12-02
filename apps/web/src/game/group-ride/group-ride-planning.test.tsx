@@ -12,6 +12,14 @@
  * case can stand in. Solves are counted at `@onyourleft/domain`
  * §`solveGroupPlan` itself, whoever asks: the page's are all of them less the
  * worker's.
+ *
+ * ⚠️ **The clock is the case's too.** The sentence waits
+ * `GROUP_RIDE_PLANNING_DELAY_MS` before it is shown (the owner's ruling on
+ * PR #3624), so `setTimeout` is a fake one from before the screen is mounted,
+ * and time passes only where a case says ({@link pass}): "nothing under half
+ * a second" is then a reading, not a race with the machine. `testing/mount`'s
+ * `settle` waits on a real `setTimeout`, which never comes here; this file
+ * has its own {@link settle}, on `setImmediate`, which is left real.
  */
 
 import { act } from 'react';
@@ -20,7 +28,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { watts } from '@onyourleft/domain';
 import type { GroupRideFact } from '@onyourleft/store';
 
-import { chooseOption, mount, queryAll, settle, typeInto, type Mounted } from '../../testing/mount';
+import { chooseOption, mount, queryAll, typeInto, type Mounted } from '../../testing/mount';
 import { speedFrom } from '../../units/format';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
@@ -29,6 +37,7 @@ import { longRollingRoute, northRoute } from '../route-fixtures-testing';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 
 import {
+  GROUP_RIDE_PLANNING_DELAY_MS,
   GROUP_RIDE_PLANNING_TEXT,
   GROUP_RIDE_STORAGE_KEY,
   GROUP_WALKTHROUGH_FALLBACK_SPEED,
@@ -102,6 +111,7 @@ function ridePort(): GameTrainerPort {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   solves.count = 0;
   HeldPlanWorker.reset();
   pending = [];
@@ -131,7 +141,29 @@ afterEach(() => {
   localStorage.clear();
   globalThis.location.hash = '';
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
+
+/** Let React flush, and the event loop deliver a queued task, with the clock stopped where it is. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    vi.advanceTimersByTime(0);
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  });
+}
+
+/** `ms` of the screen's own clock pass, and the screen renders what that set off. */
+async function pass(ms: number): Promise<void> {
+  await act(async () => {
+    vi.advanceTimersByTime(ms);
+    await Promise.resolve();
+  });
+}
+
+/** Long enough in the making for the sentence to be shown. */
+const untilSaid = (): Promise<void> => pass(GROUP_RIDE_PLANNING_DELAY_MS);
 
 const root = (): ParentNode => mounted?.container ?? document;
 
@@ -172,7 +204,7 @@ const walkthroughButton = (): HTMLButtonElement | undefined =>
     (button) => button.textContent === GROUP_WALKTHROUGH_OFFER_TEXT.show,
   );
 
-/** The live region that says a plan is being made, where the group's setup is shown. */
+/** The live region that says a plan is being made, wherever the group's control is offered. */
 const planningLine = (): HTMLElement | undefined =>
   queryAll(root(), '[role="status"]').find((each) => each.id === 'oyl-game-group-planning');
 
@@ -203,7 +235,11 @@ async function answerAll(): Promise<void> {
   while (HeldPlanWorker.live()?.waiting === true) await answer();
 }
 
-async function open(route: RidableRoute, kept?: { readonly on: boolean }): Promise<void> {
+async function open(
+  route: RidableRoute | readonly RidableRoute[],
+  kept?: { readonly on: boolean },
+): Promise<void> {
+  const routes = 'id' in route ? [route] : [...route];
   if (kept !== undefined) {
     localStorage.setItem(
       GROUP_RIDE_STORAGE_KEY,
@@ -211,7 +247,7 @@ async function open(route: RidableRoute, kept?: { readonly on: boolean }): Promi
     );
   }
   const port: GamePort = {
-    listRoutes: () => Promise.resolve([route]),
+    listRoutes: () => Promise.resolve(routes),
     loadGhost: () => Promise.resolve(undefined),
     readSensors: () => ({
       rider: { power: watts(120), live: true, paired: true },
@@ -250,7 +286,135 @@ describe('the group’s plan on the chooser — #3614', () => {
     expect(groupSwitch()?.checked).toBe(false);
     expect(HeldPlanWorker.made).toHaveLength(0);
     expect(solves.count).toBe(0);
-    expect(planningLine()).toBeUndefined();
+    // The live region is there all the same, before any words (the review's medium), and says nothing.
+    expect(planningLine()?.textContent).toBe('');
+    await pass(10 * GROUP_RIDE_PLANNING_DELAY_MS);
+    expect(planningLine()?.textContent).toBe('');
+    expect(rideButton()?.getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('has its live region beside Ride before the switch is pressed, and that region is given the words once the plan has been half a second in the making', async () => {
+    await open(level());
+    // There before the switch is on, empty: a region that arrived with its words would not be announced.
+    const line = planningLine();
+    expect(line).toBeDefined();
+    expect(line?.getAttribute('role')).toBe('status');
+    expect(line?.getAttribute('aria-live')).toBeNull();
+    expect(line?.textContent).toBe('');
+    // Beside Ride: the very next thing after Ride's own box, in the reading order.
+    expect(rideButton()?.closest('.oyl-chooser__go')?.nextElementSibling).toBe(line);
+    expect(line?.closest('.oyl-game__group-ride')).toBeNull();
+
+    await clickThrough(groupSwitch());
+    expect(HeldPlanWorker.live()?.waiting).toBe(true);
+    // Ride is busy from the first moment, and the words are held back.
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+    expect(rideButton()?.getAttribute('aria-disabled')).toBe('true');
+    expect(planningLine()).toBe(line);
+    expect(line?.textContent).toBe('');
+    await pass(GROUP_RIDE_PLANNING_DELAY_MS - 1);
+    expect(line?.textContent).toBe('');
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+
+    // Half a second in: the SAME element is given the words, so they are announced.
+    await pass(1);
+    expect(line?.isConnected).toBe(true);
+    expect(planningLine()).toBe(line);
+    expect(line?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
+    expect(description(rideButton())).toBe(GROUP_RIDE_PLANNING_TEXT);
+
+    await answerAll();
+    expect(line?.isConnected).toBe(true);
+    expect(line?.textContent).toBe('');
+  });
+
+  it('says nothing for a plan that lands inside half a second, and holds Ride busy for it all the same', async () => {
+    await open(level());
+    await clickThrough(groupSwitch());
+    await pass(GROUP_RIDE_PLANNING_DELAY_MS - 1);
+    expect(planningLine()?.textContent).toBe('');
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+    expect(rideButton()?.getAttribute('aria-disabled')).toBe('true');
+    // A press inside the half second is ignored as any other while the plan is made.
+    await clickThrough(rideButton());
+    expect(rideButton()).toBeDefined();
+    expect(facts).toHaveLength(0);
+
+    await answerAll();
+    expect(rideButton()?.getAttribute('aria-busy')).toBeNull();
+    // The wait that was under way is over with the plan: the words never come.
+    await pass(10 * GROUP_RIDE_PLANNING_DELAY_MS);
+    expect(planningLine()?.textContent).toBe('');
+
+    // And that wait is not left over for the next plan, which waits its own half second.
+    await typeInto(speedBox(), '31');
+    await settle();
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+    await pass(GROUP_RIDE_PLANNING_DELAY_MS - 1);
+    expect(planningLine()?.textContent).toBe('');
+    await pass(1);
+    expect(planningLine()?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
+  });
+
+  it('announces a change of pace and a change of route the same way: empty, then the words half a second in, each time', async () => {
+    const other: RidableRoute = {
+      id: 'route-other',
+      name: 'Other',
+      profile: northRoute(3_000, () => 0),
+      attempts: 0,
+    };
+    await open([level(), other]);
+    const line = planningLine();
+    await clickThrough(groupSwitch());
+    await untilSaid();
+    expect(line?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
+    await answerAll();
+    expect(line?.textContent).toBe('');
+
+    // A new pace: the wait begins again, and the words are put into the region that was empty.
+    await typeInto(speedBox(), '31');
+    await settle();
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+    expect(line?.textContent).toBe('');
+    await pass(GROUP_RIDE_PLANNING_DELAY_MS - 1);
+    expect(line?.textContent).toBe('');
+    await pass(1);
+    expect(planningLine()).toBe(line);
+    expect(line?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
+    await answerAll();
+    expect(line?.textContent).toBe('');
+
+    // A new route: its plan is not known, and it is said the same way.
+    const card = queryAll<HTMLInputElement>(root(), '.oyl-chooser__card input[type="radio"]').find(
+      (radio) => radio.value === other.id,
+    );
+    await clickThrough(card);
+    expect(rideButton()?.textContent).toBe('Ride Other');
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+    expect(line?.textContent).toBe('');
+    await pass(GROUP_RIDE_PLANNING_DELAY_MS - 1);
+    expect(line?.textContent).toBe('');
+    await pass(1);
+    expect(planningLine()).toBe(line);
+    expect(line?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
+    expect(description(rideButton())).toBe(GROUP_RIDE_PLANNING_TEXT);
+    await answerAll();
+    expect(line?.textContent).toBe('');
+    expect(rideButton()?.getAttribute('aria-busy')).toBeNull();
+    expect(onPage()).toBe(0);
+  });
+
+  it('a change that supersedes a solve already said keeps the words, and does not wait again', async () => {
+    await open(level());
+    await clickThrough(groupSwitch());
+    await untilSaid();
+    expect(planningLine()?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
+    await typeInto(speedBox(), '31');
+    await settle();
+    expect(HeldPlanWorker.live()?.asked.map((request) => request.targetSpeed)).toStrictEqual([
+      KMH_31,
+    ]);
+    expect(planningLine()?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
   });
 
   it('switched on, has the plan made in the worker, says so in a live region, and holds Ride busy until it lands', async () => {
@@ -262,6 +426,8 @@ describe('the group’s plan on the chooser — #3614', () => {
     expect(solves.count).toBe(0);
 
     // The rider is told, in a polite live region, and Ride says it is busy and why.
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+    await untilSaid();
     expect(planningLine()?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
     expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
     expect(rideButton()?.getAttribute('aria-disabled')).toBe('true');
@@ -340,6 +506,8 @@ describe('the group’s plan on the chooser — #3614', () => {
     await answerAll();
     await typeInto(speedBox(), '31');
     await settle();
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+    await untilSaid();
     expect(planningLine()?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
     expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
     await answerAll();
@@ -371,6 +539,7 @@ describe('the group’s plan on the chooser — #3614', () => {
 
     // The stopped worker's answer for 30 km/h: the screen still waits for 31.
     await answer(first);
+    await untilSaid();
     expect(planningLine()?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
     expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
 
@@ -417,6 +586,8 @@ describe('the group’s plan on the chooser — #3614', () => {
     };
     await open(long, { on: true });
     expect(groupSwitch()?.checked).toBe(true);
+    expect(rideButton()?.getAttribute('aria-busy')).toBe('true');
+    await untilSaid();
     expect(planningLine()?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
     for (const speed of ['31', '32', '33']) {
       await typeInto(speedBox(), speed);

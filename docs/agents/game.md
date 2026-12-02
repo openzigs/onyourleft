@@ -1257,10 +1257,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `plan-worker.ts`, one at a time, and a newer want
                         ENDS a solve no longer wanted. While the asked
                         group's plan is being made `GroupRideAsked.planning`
-                        is set: the setup's `role="status"` line reads
-                        `GROUP_RIDE_PLANNING_TEXT`, and *Ride* is
-                        `aria-busy`, unavailable, described by the line,
-                        and ignores a press. The press reads the kept
+                        is set: *Ride* is `aria-busy`, unavailable,
+                        described by the line beside it, and ignores a
+                        press. ⚠️ That `role="status"` line is straight
+                        after *Ride* (`StageChooser.tsx`
+                        §`GroupPlanningLine`, the owner's ruling on
+                        PR #3624), mounted EMPTY wherever the group's
+                        control is, switch off too, so its words are
+                        announced; and it reads
+                        `GROUP_RIDE_PLANNING_TEXT` only once a plan has
+                        been `GROUP_RIDE_PLANNING_DELAY_MS` (half a
+                        second) in the making, so a test of the words
+                        needs a fake `setTimeout`. The press reads the kept
                         answer (`groupRidePlan`, through domain
                         `groupPlanOf`): no solve. ⚠️ jsdom has no `Worker`,
                         so every other suite solves in `want` itself and

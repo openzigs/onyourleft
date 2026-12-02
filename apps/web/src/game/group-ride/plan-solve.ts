@@ -210,7 +210,19 @@ export class GroupPlanner {
     this.#make = make;
   }
 
-  /** The answer kept for this route and speed, or `undefined` where none is yet. */
+  /**
+   * The answer kept for this route and speed, or `undefined` where none is yet.
+   *
+   * ⚠️ **Called during render, and it writes**: it is the `read` that
+   * `choice.ts` §`groupRideSetup` is given inside `GameView`'s `useMemo`, and
+   * a hit moves the answer to the end of its route's map. That is harmless,
+   * and not a bug to fix: the order is read by nothing but `#keep`'s choice of
+   * which answer to drop, no answer and no `version` changes, so nothing a
+   * render returns depends on it and a render run twice (StrictMode, or one
+   * React threw away) leaves the same order as a render run once. One render
+   * reads at most four speeds of a route's {@link GROUP_PLANS_KEPT}, so it
+   * cannot push out an answer it is itself about to read.
+   */
   readonly peek = (course: RouteProfile, targetSpeed: number): GroupPlanAnswer | undefined => {
     const kept = this.#known.get(course);
     const answer = kept?.get(targetSpeed);

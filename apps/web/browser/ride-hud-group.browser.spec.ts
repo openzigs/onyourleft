@@ -12,7 +12,7 @@
  * `ride-hud-faults.ts`.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import {
   ALWAYS_DRAWN,
@@ -267,6 +267,38 @@ test('#3495 a group ride with nothing chosen keeps the full arrangement as it wa
  * software renderer `requestAnimationFrame` stalls for half a second at a
  * time with no task running at all, measured while writing this case.
  */
+const PLANNING_TEXT = 'Planning the group’s ride…';
+
+/**
+ * Hold the plan in the making until the chooser says so, and leave a solve
+ * just begun — #3614. The words wait half a second (the owner's ruling), and
+ * one solve of the harness's route may be done in little more than that, so a
+ * case that pressed the switch and looked for the words would be racing the
+ * solve. A new speed is typed every tenth of a second instead: each one
+ * supersedes the solve under way, so the plan stays in the making for as long
+ * as this goes on, and the words come. The last speed typed is a new one, so
+ * the caller has a whole solve to read the screen in.
+ */
+async function untilPlanningIsSaid(page: Page): Promise<void> {
+  const planning = page.locator('#oyl-game-group-planning');
+  const speed = page.getByLabel(/^Group average speed/);
+  for (let kmh = 20; kmh < 60; kmh += 1) {
+    await speed.fill(String(kmh));
+    const said = await planning
+      .filter({ hasText: PLANNING_TEXT })
+      .waitFor({ timeout: 100 })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (said) {
+      await speed.fill(String(kmh + 1));
+      return;
+    }
+  }
+  throw new Error('forty speeds were typed and the chooser never said a plan was being made');
+}
+
 test('#3614 the group plan on a 40 km route is made in a worker: the chooser says so, keeps answering, and Ride waits for it', async ({
   page,
 }) => {
@@ -289,11 +321,14 @@ test('#3614 the group plan on a 40 km route is made in a worker: the chooser say
       }
     }).observe({ entryTypes: ['longtask'] });
   });
-  await page.getByRole('switch', { name: 'Ride with a group' }).click();
-  await expect(planning).toHaveText('Planning the group’s ride…');
+  // There before the switch is on, and empty: what is put into it later is announced.
   await expect(planning).toHaveAttribute('role', 'status');
+  await expect(planning).toHaveText('');
+  await page.getByRole('switch', { name: 'Ride with a group' }).click();
   await expect(ride).toHaveAttribute('aria-busy', 'true');
   await expect(ride).toHaveAttribute('aria-disabled', 'true');
+  await untilPlanningIsSaid(page);
+  await expect(planning).toHaveText(PLANNING_TEXT);
 
   // The controls answer while the plan is being made, and a new speed supersedes the old solve.
   const speed = page.getByLabel(/^Group average speed/);
@@ -302,7 +337,7 @@ test('#3614 the group plan on a 40 km route is made in a worker: the chooser say
   const size = page.getByLabel('Riders in the group, besides you');
   await size.selectOption('7');
   await expect(size).toHaveValue('7');
-  await expect(planning).toHaveText('Planning the group’s ride…');
+  await expect(planning).toHaveText(PLANNING_TEXT);
 
   // The plan lands: the line empties, and Ride is itself again.
   await expect(planning).toHaveText('');
@@ -318,3 +353,125 @@ test('#3614 the group plan on a 40 km route is made in a worker: the chooser say
   test.info().annotations.push({ type: 'longest task while the plan was made', description: read });
   console.log(`#3614: longest task on the page while the plan was made: ${read}`);
 });
+
+/**
+ * #3614 THE LINE BESIDE RIDE — the owner's rulings of 2026-12-01 on PR #3624:
+ * *Planning the group's ride…* is said next to *Ride*, not in the group's
+ * setup. Measured on the chooser at a phone both ways up and the owner's
+ * tablet, at the default text size and at twice it, while the plan for the
+ * harness's 40 km route is in the making:
+ *
+ * - **beside *Ride***: the next thing after *Ride*'s own box, and under it by
+ *   no more than a line of its own;
+ * - **inside the screen**: the line within the viewport's width, its words not
+ *   cut, and the page no wider for them;
+ * - ***Ride* is not moved**: where it is on the page with the words shown is
+ *   where it was before the switch was pressed;
+ * - **nothing under it moves as the words come and go**: with the switch on
+ *   the line holds a line's height with or without them (`theme.css`
+ *   §`.oyl-chooser__planning`), so the heading under it is in one place with
+ *   the words and after the plan lands. Where the words need two lines — the
+ *   phone upright at twice the size — it holds one, and that case prints how
+ *   far the heading moved rather than holding it to nothing.
+ *
+ * ⚠️ "Twice the size" is `html { font-size: 200% }`: it doubles every rem, and
+ * so the words, *Ride* and the spacing, which is the part of a reader's larger
+ * text this layout answers to. It is not a browser's zoom, and media queries
+ * do not move with it. ⚠️ The half-second wait is not timed here
+ * (`group-ride-planning.test.tsx` does that on a clock of its own);
+ * {@link untilPlanningIsSaid} keeps the plan in the making until the words
+ * show, and they stand for a whole solve while they are measured.
+ */
+const PLANNING_LINE_VIEWPORTS: readonly Viewport[] = [
+  { name: 'a phone upright — 390×844', width: 390, height: 844, unstagedFails: false },
+  { name: 'a phone in landscape — 844×390', width: 844, height: 390, unstagedFails: false },
+  {
+    name: 'a landscape tablet — 1280×800, the owner’s',
+    width: 1280,
+    height: 800,
+    unstagedFails: false,
+  },
+];
+
+for (const viewport of PLANNING_LINE_VIEWPORTS) {
+  for (const scale of [1, 2] as const) {
+    test(`#3614 the line beside Ride is under it, inside the screen, and moves nothing — ${scale === 1 ? 'default' : 'twice the'} text — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, '?picker=chooser');
+      if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      const planning = page.locator('#oyl-game-group-planning');
+      const read = () =>
+        page.evaluate(() => {
+          const line = document.getElementById('oyl-game-group-planning');
+          const go = document.querySelector('.oyl-chooser__go');
+          const ride = go?.querySelector('button');
+          const heading = document.querySelector('.oyl-chooser > h2');
+          if (line === null || go === null || ride == null || heading === null) {
+            throw new Error('the chooser has no Ride, no line beside it, or no heading under them');
+          }
+          const lineBox = line.getBoundingClientRect();
+          const rideBox = ride.getBoundingClientRect();
+          return {
+            text: line.textContent,
+            besideRide: go.nextElementSibling === line,
+            lineTop: lineBox.top + window.scrollY,
+            lineBottom: lineBox.bottom + window.scrollY,
+            lineLeft: lineBox.left,
+            lineRight: lineBox.right,
+            lineCut: line.scrollWidth - line.clientWidth,
+            oneLine: Number.parseFloat(getComputedStyle(line).lineHeight),
+            rideTop: rideBox.top + window.scrollY,
+            rideBottom: rideBox.bottom + window.scrollY,
+            rideLeft: rideBox.left,
+            rideRight: rideBox.right,
+            headingTop: heading.getBoundingClientRect().top + window.scrollY,
+            pageWidth: document.documentElement.scrollWidth,
+          };
+        });
+
+      const before = await read();
+      expect(before.text).toBe('');
+      expect(before.besideRide).toBe(true);
+      // Nothing of it with the switch off: it takes no room on a chooser with no group.
+      expect(before.lineBottom - before.lineTop).toBe(0);
+
+      await page.getByRole('switch', { name: 'Ride with a group' }).click();
+      // A solve just begun, so the words stand while they are measured.
+      await untilPlanningIsSaid(page);
+      const said = await read();
+      expect(said.text).toBe(PLANNING_TEXT);
+
+      await expect(planning).toHaveText('');
+      const landed = await read();
+      const lines = Math.round((said.lineBottom - said.lineTop) / said.oneLine);
+      console.log(
+        `#3614 ${scale === 1 ? 'default' : 'twice'} ${viewport.name}: Ride ${said.rideTop.toFixed(1)}–${said.rideBottom.toFixed(1)} px, the line ${said.lineTop.toFixed(1)}–${said.lineBottom.toFixed(1)} px (${String(lines)} line(s)), x ${said.lineLeft.toFixed(1)}–${said.lineRight.toFixed(1)} of ${String(viewport.width)}; the heading moved ${(said.headingTop - landed.headingTop).toFixed(1)} px with the words; the page is ${String(before.pageWidth)} px wide before the switch and ${String(said.pageWidth)} with the words`,
+      );
+
+      // Beside Ride: next after it, and under it by no more than a line.
+      expect(said.besideRide).toBe(true);
+      expect(said.lineTop).toBeGreaterThanOrEqual(said.rideBottom - 0.5);
+      expect(said.lineTop - said.rideBottom).toBeLessThanOrEqual(said.oneLine);
+      // Inside the screen, whole.
+      expect(said.lineLeft).toBeGreaterThanOrEqual(-0.5);
+      expect(said.lineRight).toBeLessThanOrEqual(viewport.width + 0.5);
+      expect(said.lineCut).toBeLessThanOrEqual(0);
+      // The words widen nothing: the page is as wide with them as without, and at the default
+      // size that is the screen. ⚠️ At twice the size on the phone upright the group's own setup
+      // (its stepper and its labels, #3303's) is 448 px wide once the switch is on, with or
+      // without these words; the line itself is inside the screen there, which is held above.
+      expect(said.pageWidth).toBe(landed.pageWidth);
+      if (scale === 1) expect(said.pageWidth).toBeLessThanOrEqual(viewport.width);
+      // Ride is where it was, and as wide: not pushed down, aside or off the screen.
+      expect(said.rideTop).toBeCloseTo(before.rideTop, 0);
+      expect(said.rideBottom).toBeCloseTo(before.rideBottom, 0);
+      expect(said.rideLeft).toBeCloseTo(before.rideLeft, 0);
+      expect(said.rideRight).toBeCloseTo(before.rideRight, 0);
+      // The words going leaves the line's height held, and one line of words moves nothing.
+      expect(landed.lineBottom - landed.lineTop).toBeGreaterThanOrEqual(said.oneLine - 0.5);
+      if (lines === 1) expect(said.headingTop).toBeCloseTo(landed.headingTop, 0);
+      else expect(said.headingTop - landed.headingTop).toBeLessThanOrEqual(said.oneLine + 0.5);
+    });
+  }
+}

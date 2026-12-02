@@ -329,10 +329,18 @@ const groupPlanNow: GroupPlanRead = (course, targetSpeed) =>
 
 /**
  * What the rider reads while the group's plan is being made — #3614, the
- * owner's ruling of 2026-12-01 (the app says when it is working).
- * ⚠️ A draft for the owner's approval (ADR 0101 Q16).
+ * owner's ruling of 2026-12-01 (the app says when it is working). The
+ * wording is the owner's, approved on PR #3624 the same day.
  */
 export const GROUP_RIDE_PLANNING_TEXT = 'Planning the group’s ride…';
+
+/**
+ * How long a plan is in the making before {@link GROUP_RIDE_PLANNING_TEXT} is
+ * shown: **half a second** — the owner's ruling on PR #3624, so that a short
+ * route's plan does not flash it. *Ride* is busy and unavailable for the whole
+ * of the making, from its first millisecond; only the words wait.
+ */
+export const GROUP_RIDE_PLANNING_DELAY_MS = 500;
 
 /** The walkthrough's line: **three bots**, the fewest a group holds (#3425, owner question 2). */
 export const GROUP_WALKTHROUGH_BOTS = GROUP_RIDE_LEAST_BOTS;
