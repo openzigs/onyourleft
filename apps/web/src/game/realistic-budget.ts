@@ -1227,10 +1227,10 @@ export const REALISTIC_REMOTE_STYLISED_RIDERS = 24;
  * = 1 776: 66 496 with the park belts, 1 770 over 64 726. Raised by the
  * overage rounded up to the next 100, #2688's form. ⚠️ **ADR 0099 D-4 (3)
  * wants a tablet measurement recorded before a whole-world ceiling is raised**:
- * #2849's own tablet frame check is that measurement, and the pull request
- * lists it as waiting on the owner; record its frame time here when it is
- * taken. No draw call is added: the feet are instances of the legs' mesh and
- * the post is in the bicycle's merged geometry.
+ * #2849's own tablet frame check is that measurement: owner's tablet,
+ * 2026-12-01, moving ride, combined build: median 60 fps, low 45. No draw
+ * call is added: the feet are instances of the legs' mesh and the post is in
+ * the bicycle's merged geometry.
  *
  * @test-facing held by `realistic-budget.test.ts` §"#783" and
  * `game.browser.spec.ts` §"#783"
