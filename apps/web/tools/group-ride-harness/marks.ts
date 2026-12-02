@@ -183,6 +183,9 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // wheel gap a rider). Until #3622 the picture kept the bots they had passed drawn ahead of
   // them, so they braked behind a wheel that was not there by the rules. Now the line is drawn
   // back past them, they have the front as the rules have it, and #3543 carries them off it.
+  // The ride on `main` (e047ca1c3) held this mark and was no ride with the group: cohesion
+  // 0.066, 3 952 s beyond the reach, 644 m behind after a rejoin, one pull. On #3622's head:
+  // cohesion 0.601 and five pulls, and 149 s off the front of it.
   'never-ahead': { screen: on(3543, 'hilly', 'rolling') },
   // #3622's own mark, red on one ride: rolling through the line down a descent, the 150 W rider
   // has the front by the rules a second before the last of the line is drawn behind them, 4 s

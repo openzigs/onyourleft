@@ -1117,7 +1117,14 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   [#3633](https://github.com/openzigs/onyourleft/issues/3633).
   **Measured** (`apps/web/tools/group-ride-harness/sample-rides.rolling.test.ts`): at a steady
   180 W and 200 W the strip showed the pull with riders of the line drawn ahead for 53 s and
-  55 s in one spell; now for 3 s at most. Nothing here sets, moves or reads a trainer target
+  55 s in one spell; now for 3 s at most. **A harness gate went red with it**, and is
+  written red in `marks.ts`: `never-ahead` for the rider who steers by the screen, on the
+  rolling course, 149 s off the front where it was 0. That rider comes back to a waiting line
+  faster than it rides. The picture had kept the bots they had passed drawn ahead, so they
+  braked behind a wheel the rules did not have there, and rode the course off the back
+  (cohesion 0.066, 3 952 s beyond the reach, one pull). Drawn as the rules have it they are
+  with the line (cohesion 0.601, five pulls), take its front, and ride off it as that rider
+  does on the hilly course ([#3543](https://github.com/openzigs/onyourleft/issues/3543)). Nothing here sets, moves or reads a trainer target
   (D-6.1), no bot rides differently, and the rider's physics is not touched (D-4.5). Built in
   `apps/web/src/game/group-ride/ride-group.ts`, `apps/web/src/game/lap-race/pack-layout.ts`
   and `packages/domain/src/group-ride/cues.ts`, `GROUP_RIDE_CODE_VERSION` 14. (#3622)

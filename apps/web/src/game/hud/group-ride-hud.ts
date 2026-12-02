@@ -141,8 +141,9 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   ease: 'Ease a little and let the line pass.',
   'last-wheel': 'The last wheel is coming. Slot in behind it.',
   'back-in-line': 'Back in the line. Recover.',
-  // #3622: a rider who has pulled off is drifting back beside the rider. A draft for the owner's approval.
-  'hold-place': 'Hold here: the rider beside you is pulling off.',
+  // #3622: a rider who has pulled off is still beside the rider, or, with the rider on the
+  // front, still ahead of them: so it names neither side. A draft for the owner's approval.
+  'hold-place': 'Hold your place: the rider who pulled off is dropping back.',
   climb: 'Climb ahead. The group holds a steady effort and the speed will drop.',
   // #3421, combo-1128c: "easing" read as broken beside a group standing at
   // 0 mph over the top. A draft for the owner's approval.

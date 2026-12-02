@@ -94,7 +94,7 @@
  * say."* The rider's **seat** is their place in the line's order; their
  * **place on the road** is where their odometer has them among the line's
  * members. Where the two differ for longer than the grace, the rider is told
- * where to be, once: `move-up` or `drop-back` at most once for a seat
+ * where to be, once: `move-up` or `drop-back` at most once per stay in a seat
  * ({@link CueState.placeSaidSeat}), under the limits every correction has,
  * and `hold-place` once for a pull-off. In their seat, and inside the grace,
  * nothing is said. A rider ahead of the whole line is `past-front`'s, one
@@ -447,7 +447,8 @@ export interface CueState {
   /**
    * The seat, front nought, the rider was last told where to be for (#3622),
    * or `null` once they have another: `move-up` and `drop-back` are selected
-   * at most once for a seat.
+   * at most once per stay in a seat: back in a seat they have left, they may be
+   * told again.
    */
   readonly placeSaidSeat: number | null;
   /** Since when a bot that has pulled off has been beside the rider or the wheel ahead of them, or `null` (#3622). */
@@ -960,7 +961,7 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     return (
       since !== null &&
       view.line.atMs - since >= DWELL_MS[kind] &&
-      // #3622: where to be is said at most once for a seat.
+      // #3622: where to be is said at most once per stay in a seat.
       !(CUE_PLACE_KINDS.includes(kind) && state.placeSaidSeat === seat)
     );
   });

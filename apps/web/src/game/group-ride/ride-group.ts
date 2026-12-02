@@ -264,6 +264,7 @@ export const GROUP_PULL_OFF_LANE = 0;
 export const GROUP_MOVE_LANE = 2;
 
 const LINE_LATERAL = LANE_OFFSETS_METRES[GROUP_LINE_LANE] as number;
+const MOVE_LATERAL = LANE_OFFSETS_METRES[GROUP_MOVE_LANE] as number;
 const PULL_OFF_LATERAL = LANE_OFFSETS_METRES[GROUP_PULL_OFF_LANE] as number;
 
 /** Two bicycles this near along the road are nose to tail at best, less a rounding. */
@@ -453,6 +454,20 @@ function riderLane(out: ReadonlySet<string>): number {
  * Only for a rider in a seat: one aside is in the pull-off lane, and one off
  * the line has no seat to be drawn in.
  */
+/**
+ * Whether the line's lane has a bike length of room for the rider where they
+ * are along the road (#3622): no bot of the line's order is drawn nearer than
+ * that. The one aside is beside the line, and no row of it.
+ */
+function roomInTheLine(drawn: Drawn, state: GroupRideState, rider: MemberView): boolean {
+  return drawn.botIds.every((id) => {
+    const bot = state.bots[id];
+    if (bot === undefined || !state.rotation.order.includes(id)) return true;
+    const by = bot.distanceM + (drawn.pack.get(id)?.shift ?? 0) - rider.distanceM;
+    return Math.abs(by) >= ROOM_METRES;
+  });
+}
+
 function riderOutOfPlace(
   drawn: Drawn,
   state: GroupRideState,
@@ -462,7 +477,7 @@ function riderOutOfPlace(
   const { order } = state.rotation;
   const at = order.indexOf(GROUP_RIDE_RIDER_ID);
   let crossing = false;
-  let room = true;
+  const room = roomInTheLine(drawn, state, rider);
   for (const id of drawn.botIds) {
     const bot = state.bots[id];
     if (bot === undefined) continue;
@@ -471,7 +486,6 @@ function riderOutOfPlace(
     const seat = order.indexOf(id);
     // The one aside is beside the line, and no row of it.
     if (seat < 0) continue;
-    if (Math.abs(by) < ROOM_METRES) room = false;
     // Which side of the rider the layout rows it on (`pack-layout.ts` §`lineOrder`): the
     // road's, once the rules have seated it there or it is a wheel gap past them.
     const rowedBehind = road < 0 && (seat > at || road <= -LINE_PASS_METRES);
@@ -873,9 +887,17 @@ export function stepGroupRideSession(
     steeredBefore = riderSteer.offset;
     if (role !== 'on-front') pullOffAsked = false;
     const steered = pullOffAsked ? GROUP_PULL_OFF_LANE : riderLane(out);
+    const drawnNow = { botIds: session.botIds, pack, riderSteer };
+    // #3622's review: from the lane they change places in, the pull-off lane
+    // is across the line's. They wait where they are until the line has drawn
+    // them a bike length of room, as they do to come back into it.
+    const acrossTheLine =
+      steered === GROUP_PULL_OFF_LANE &&
+      riderSteer.offset > (LINE_LATERAL + MOVE_LATERAL) / 2 &&
+      !roomInTheLine(drawnNow, state, riderAtEnd);
     const lane =
-      steered === GROUP_LINE_LANE &&
-      riderOutOfPlace({ botIds: session.botIds, pack, riderSteer }, state, riderAtEnd, role)
+      acrossTheLine ||
+      (steered === GROUP_LINE_LANE && riderOutOfPlace(drawnNow, state, riderAtEnd, role))
         ? GROUP_MOVE_LANE
         : steered;
     riderSteer = stepSteer({ ...riderSteer, lane }, SIMULATION_STEP_SECONDS);

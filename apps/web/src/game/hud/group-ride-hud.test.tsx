@@ -749,7 +749,7 @@ describe('where to be, on the real HUD — #3622, the owner’s ruling of 2026-1
     expect(named).toBeGreaterThan(0);
   });
 
-  it('on the front with the rider who pulled off still ahead: Hold here, and Your place 1, after the grace and not before', async () => {
+  it('on the front with the rider who pulled off still ahead: Hold your place, and Your place 1, after the grace and not before', async () => {
     // The rider takes the front as the bot ahead pulls off, and for six seconds rides
     // beside it, a little behind: the bot is not drifting back past them.
     let besideFrom: number | undefined;
