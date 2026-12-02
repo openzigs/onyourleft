@@ -140,13 +140,11 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // they carry it onto the climb at a real jump in power, and the line rightly does not chase.
   'never-ahead': { screen: on(3543, 'hilly') },
   // A bot past the screen rider as they latch back on, and past them as they brake hard (#3536).
-  // And, since #3593 moved when the changes fall on the hilly course, one past the rider who
-  // presses and holds the group's speed aside: down the 8 % descent, where no bot can brake and
-  // the rotation seats them last 30 s into a change they have not dropped out of (#3500), a bot
-  // level with them goes by in the tick they are seated. The same latch-on as the screen rider's.
+  // The rider who presses and holds the group's speed aside was written red here on the hilly
+  // course while #3593's first build had a change fall on the 8 % descent; the set-off (the line
+  // builds to its pace with the rider) moved the changes again, and that ride holds: 0.
   'no-pass-through': {
     screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
-    'presses-holds': on(BEHIND_FLICKER_ISSUE, 'hilly'),
   },
   // #3593 moved when this rider reaches the front: 30 s before a climb, which then holds the
   // come-through (#3443) while they ride it under the speed asked by less than the fade's

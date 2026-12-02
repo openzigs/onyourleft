@@ -1349,3 +1349,49 @@ describe('a drop ride’s cues at every coaching level, and the fade — #3420 w
     ]);
   });
 });
+
+describe('a wait the rider is told of (the owner’s ruling of 2026-12-01, #3593)', () => {
+  const windows = ride({ rider: CLEAN, seconds: 120 });
+  /**
+   * The line `waiting` from 40 s to 80 s, and the selector told from
+   * `toldFromMs` that it is a wait the rider is told of: `null`, never (a soft
+   * wait all the way); `undefined`, the view says nothing of it.
+   */
+  const regroupsSaid = (toldFromMs: number | null | undefined): readonly number[] => {
+    let state = startCues(0);
+    const said: number[] = [];
+    for (const window of windows) {
+      const waiting = window.atMs >= 40_000 && window.atMs < 80_000;
+      const step = stepCues(state, {
+        rotation: waiting
+          ? { ...window.step, state: { ...window.step.state, phase: 'waiting' } }
+          : window.step,
+        line: window.view,
+        powerWatts: 200,
+        thresholdWatts: null,
+        ...(toldFromMs === undefined
+          ? {}
+          : { waitTold: waiting && toldFromMs !== null && window.atMs >= toldFromMs }),
+      });
+      state = step.state;
+      if (step.cue?.kind === 'regroup') said.push(window.atMs);
+    }
+    return said;
+  };
+
+  it('says regroup once as a wait begins, where the view says nothing of what kind it is', () => {
+    expect(regroupsSaid(undefined)).toHaveLength(1);
+    expect(regroupsSaid(40_000)).toEqual(regroupsSaid(undefined));
+  });
+
+  it('says nothing for a soft wait or a set-off: the line is waiting and the rider is not told', () => {
+    expect(regroupsSaid(null)).toEqual([]);
+  });
+
+  it('says it once from the window a soft wait becomes a wait past 15 m, and not before', () => {
+    const said = regroupsSaid(60_000);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toBeGreaterThanOrEqual(60_000);
+    expect(said[0]).toBeLessThan(60_000 + 3 * ROTATION_WINDOW_MS);
+  });
+});

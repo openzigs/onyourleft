@@ -57,5 +57,12 @@
  *   spent waiting for a rider who is riding is booked, and a late group
  *   makes it up on level road by up to 18 % of its base power; and a rider
  *   off the front is back once they have been behind the front bot for 5 s.
+ * - **12** (#3593, the owner's ruling and the ride of 2026-12-01): a soft
+ *   wait and a set-off say nothing (`no-drop.ts` §`noDropWaitTold`), so
+ *   `regroup` is selected only for a wait past 15 m, a stop or a regroup; a
+ *   line sets off with the rider, from the ride's start and from a stop,
+ *   asked no more than keeps it inside the wheel band of them for up to
+ *   30 s; and with the rider on the front it is never asked less than they
+ *   ride.
  */
-export const GROUP_RIDE_CODE_VERSION = 11;
+export const GROUP_RIDE_CODE_VERSION = 12;

@@ -140,6 +140,7 @@ import {
   GROUP_MAKEUP_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   nextUnit,
+  noDropWaitTold,
   raceRandom,
   startCues,
   startGroupRide,
@@ -719,6 +720,8 @@ export function stepGroupRideSession(
       thresholdWatts,
       // #3420: a drop ride's warning, said once a departure.
       warningEndsAtMs: ridden.warningEndsAtMs,
+      // #3593: a soft wait and a set-off say nothing.
+      waitTold: noDropWaitTold(ridden.state.noDrop),
     });
     cues = chosen.state;
     const phaseNow = ridden.rotation.state.phase;
@@ -864,7 +867,17 @@ export function groupRideStrip(
   const { rotation, atMs, bots } = session.state;
   const { order, pull } = rotation;
   const at = order.indexOf(GROUP_RIDE_RIDER_ID);
-  const wheel = at > 0 ? order[at - 1] : at < 0 ? order[order.length - 1] : undefined;
+  // The wheel the gap is read to. The sweep, the bot that drops back to sit
+  // with a rider off the wheel, is not the line: the gap is to the bot ahead
+  // of it, the one no-drop's `gapped` and its waits are measured from, so
+  // *Waiting for you* is never beside "gap 3 ft" (#3593, the ride of 2026-12-01).
+  // In a seat, the bots ahead of it; out of the order, the whole line.
+  const before = at < 0 ? order : order.slice(0, at);
+  const nearest = before[before.length - 1];
+  const wheel =
+    before.length > 1 && nearest === session.state.noDrop.sweep
+      ? before[before.length - 2]
+      : nearest;
   const wheelAt = wheel === undefined ? undefined : bots[wheel]?.distanceM;
   const gap = wheelAt === undefined ? undefined : wheelAt - session.rider.distanceM;
   const pulling =
@@ -919,8 +932,10 @@ export function groupRideStrip(
     groupSpeed: lineSpeed ?? session.groupSpeedMps,
     targetSpeed: session.choice.targetSpeed,
     live,
-    // #3421: the line held for the rider; the strip says so in place of its speed.
-    ...(session.phase === 'waiting' || session.phase === 'regrouping' ? { waiting: true } : {}),
+    // #3421: the line held for the rider; the strip says so in place of its
+    // speed. Only a wait the rider is told of (#3593, the owner's ruling of
+    // 2026-12-01): a soft wait's ease shows nothing, nor does a set-off.
+    ...(noDropWaitTold(session.state.noDrop) ? { waiting: true } : {}),
     // #3493: off the front, the seat given up; the strip says *Ahead*.
     ...(session.role === 'off-the-front' ? { ahead: true } : {}),
     ...(quiet === undefined ? {} : { quiet }),

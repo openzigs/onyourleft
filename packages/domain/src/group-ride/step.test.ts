@@ -537,7 +537,10 @@ describe('no-drop (#3301)', () => {
 
   it('starts with the rule before its first window, and nothing held', () => {
     const state = start();
-    expect(state.noDrop).toEqual(startNoDrop(0));
+    // A ride begins as a stop ends: setting off (#3593).
+    expect(state.noDrop).toEqual(startNoDrop(0, true));
+    expect(state.noDrop.setOffSinceMs).toBe(0);
+    expect(startNoDrop(0).setOffSinceMs).toBeNull();
     expect(state.heldFromM).toBeNull();
   });
 

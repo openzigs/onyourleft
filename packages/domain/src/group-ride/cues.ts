@@ -22,7 +22,7 @@
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching`, or from `dropped` (#3420), to a wheel |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
- * | `regroup` | the line's `waiting` or `regrouping` begins (#3301) |
+ * | `regroup` | the line's `waiting` or `regrouping` begins (#3301), where it is a wait the rider is told of: never a soft wait, nor a set-off (`no-drop.ts` §`noDropWaitTold`, #3593) |
  * | `drop-warning` | a drop ride's warning begins (#3420): the rider has left the draft's reach. Once a departure |
  * | `dropped` | the rider's role becomes `dropped` (#3420) |
  * | `coaching-fades` | in `learn` with fading on, after {@link CUE_FADE_CLEAN_ROTATIONS} clean rotations (#3422) |
@@ -335,6 +335,12 @@ export interface CueView {
    * §`GroupRideTick.warningEndsAtMs`, #3420); absent or `null`, none.
    */
   readonly warningEndsAtMs?: number | null;
+  /**
+   * Whether the line's hold is one the rider is told of (`no-drop.ts`
+   * §`noDropWaitTold`, #3593): `false` through a soft wait and a set-off,
+   * which say nothing. Absent, every `waiting` and `regrouping` is.
+   */
+  readonly waitTold?: boolean;
 }
 
 /** An event waiting for its window. */
@@ -351,6 +357,8 @@ export interface CueState {
   /** The rider's role and the line's phase at the last window, `null` before it. */
   readonly role: RiderRole | null;
   readonly phase: LinePhase | null;
+  /** Whether the line was held, in a way the rider is told of, at the last window (#3593). */
+  readonly waitTold: boolean;
   /** Events detected and not yet said. */
   readonly pending: readonly PendingCue[];
   /** Since when each correction's band has been broken, or `null`. */
@@ -454,6 +462,7 @@ export function startCues(atMs: number, coaching: CueCoaching = {}): CueState {
     decidedAtMs: null,
     role: null,
     phase: null,
+    waitTold: false,
     pending: [],
     outSinceMs: noneOut,
     correctionAtMs: null,
@@ -514,7 +523,7 @@ function member(view: RotationView, id: string): MemberView {
  * still the rider's, so it is said a window late and true, or dropped.
  * `climb`, the fade and a drop warning name no role, and stay.
  */
-function stillSo(kind: CueEventKind, role: RiderRole, phase: LinePhase): boolean {
+function stillSo(kind: CueEventKind, role: RiderRole, waitTold: boolean): boolean {
   switch (kind) {
     case 'next-up':
       return role === 'second-wheel';
@@ -533,7 +542,7 @@ function stillSo(kind: CueEventKind, role: RiderRole, phase: LinePhase): boolean
     case 'back-in-line':
       return onWheel(role);
     case 'regroup':
-      return regrouping(phase);
+      return waitTold;
     // A drop ride's `dropped` (#3420) is past once the rider is back on a wheel.
     case 'dropped':
       return role === 'dropped';
@@ -554,9 +563,9 @@ function eventsNow(
   rider: string,
   role: RiderRole,
   climbing: boolean,
+  waitTold: boolean,
 ): CueEventKind[] {
   const { rotation, line } = view;
-  const phase = rotation.state.phase;
   const was = state.role;
   const order = rotation.state.order;
   const last = order[order.length - 1] as string;
@@ -581,7 +590,8 @@ function eventsNow(
       role === 'drifting-back' && !state.lastWheelSaid && levelM <= CUE_LAST_WHEEL_METRES,
     'back-in-line': (was === 'latching' || was === 'dropped') && onWheel(role),
     climb: climbing && !state.climbing,
-    regroup: regrouping(phase) && (state.phase === null || !regrouping(state.phase)),
+    // Once a wait the rider is told of: a soft wait that becomes a real one says it then.
+    regroup: waitTold && !state.waitTold,
     // A new countdown is a new departure: once each.
     'drop-warning': warning !== null && warning !== state.warningEndsAtMs,
     dropped: role === 'dropped' && was !== 'dropped',
@@ -664,6 +674,8 @@ export function stepCues(state: CueState, view: CueView): CueStep {
   if (rider === undefined) return { state: { ...state, nextWindowAtMs }, ...silent };
   const role = view.rotation.roles[rider] as RiderRole;
   const phase = view.rotation.state.phase;
+  // #3593: a soft wait and a set-off are silent.
+  const waitTold = regrouping(phase) && view.waitTold !== false;
   const climbAheadM = view.line.climbAheadM;
   const climbing = climbAheadM !== null && climbAheadM <= CUE_CLIMB_AHEAD_METRES;
 
@@ -690,10 +702,10 @@ export function stepCues(state: CueState, view: CueView): CueStep {
   }
 
   const hard = climbing && state.climbing;
-  const detected = eventsNow(state, view, rider, role, climbing);
+  const detected = eventsNow(state, view, rider, role, climbing, waitTold);
   const fresh = [
     // #3501: a queued event whose moment has passed is dropped, not said late.
-    ...state.pending.filter((each) => stillSo(each.kind, role, phase)),
+    ...state.pending.filter((each) => stillSo(each.kind, role, waitTold)),
     ...detected.map((kind) => ({ kind, atMs: view.line.atMs })),
   ].filter(
     (each) =>
@@ -738,6 +750,7 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     decidedAtMs: view.line.atMs,
     role,
     phase,
+    waitTold,
     climbing,
     // A detected last-wheel is said or queued: either way it is not detected again this drift.
     // With no power reading it is neither (the window drops it), so it stays to be detected.

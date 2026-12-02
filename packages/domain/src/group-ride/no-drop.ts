@@ -344,6 +344,41 @@ export const NO_DROP_OPENING_MPS = 0.1;
 export const NO_DROP_SOFT_EASE_SHARE = 0.08;
 
 /**
+ * Setting off, a rider within this of the wheel has the line at its pace,
+ * metres: **1**, a rider on the wheel. Further off, the speed asked falls in
+ * proportion, to the rider's own at {@link NO_DROP_SET_OFF_OWN_SPEED_METRES}
+ * and beyond (#3593, the ride of 2026-12-01). So the line builds to its pace
+ * as fast as the rider does and no faster: it is never ridden away from a
+ * rider who is still getting up to speed. *The maintainer's choice.*
+ */
+export const NO_DROP_SET_OFF_WHEEL_METRES = 1;
+
+/**
+ * Setting off, a rider this far off the wheel has the line at their own
+ * speed, metres: **4**, a metre inside the wheel band
+ * ({@link NO_DROP_GAPPED_METRES}), so a line that cannot brake still has
+ * them in it. *The maintainer's choice.*
+ */
+export const NO_DROP_SET_OFF_OWN_SPEED_METRES = 4;
+
+/**
+ * A rider within this of the line's pace has set off, m/s: **0.5**, a little
+ * over 1 mph. *The maintainer's choice.*
+ */
+export const NO_DROP_SET_OFF_REACHED_MPS = 0.5;
+
+/**
+ * How long a set-off lasts at most, ms: **30 s**. Whatever the rider rides,
+ * the line is asked at least its pace in proportion to the time since the
+ * set-off began, and its whole pace at the end of this: a rider who sits at a
+ * distance of their own and rides the line's speed (#3444) is not stood
+ * still with, and one who is not up to the pace by then is not setting off:
+ * the waits and the pace are theirs from there (§3, §5). *The maintainer's
+ * choice.*
+ */
+export const NO_DROP_SET_OFF_BUILD_MS = 30_000;
+
+/**
  * How long the rider must be back inside the wheel band before a wait ends,
  * ms: **3 s** (the owner's ruling of 2026-12-01).
  */
@@ -527,11 +562,26 @@ export interface NoDropState {
   /** Whether the hold has had its one cut, or has regrouped over a crest and takes none (§5). */
   readonly cutThisHold: boolean;
   /**
-   * Whether the line's hold has had the rider stopped in it: from the window
-   * they stop in until the hold ends. While it is so they are setting off
-   * from rest, and the pace is not read (#3405). `false` with no hold.
+   * Whether the line's hold has had the rider stopped in it, or setting off
+   * ({@link NoDropState.setOffSinceMs}, #3593): from that window until the
+   * hold ends. While it is so they are setting off from rest, and the pace is
+   * not read (#3405). `false` with no hold.
    */
   readonly restarting: boolean;
+  /**
+   * Since when the rider has been setting off, or `null` (#3593): from the
+   * ride's start, or from the last window they were stopped in, until they
+   * are within {@link NO_DROP_SET_OFF_REACHED_MPS} of the line's pace, lose
+   * the wheel past {@link NO_DROP_WAIT_METRES}, or
+   * {@link NO_DROP_SET_OFF_BUILD_MS} has run. While it is so the line is asked
+   * no more than keeps it inside the wheel band of them
+   * ({@link NO_DROP_SET_OFF_WHEEL_METRES}), and the pace is not read.
+   */
+  readonly setOffSinceMs: number | null;
+  /**
+   * Whether the line's hold is one the rider is told of ({@link noDropWaitTold}).
+   */
+  readonly told: boolean;
   /** Since when a regrouping line's rider has been inside the reach, or `null`. */
   readonly insideSinceMs: number | null;
   /** Whether the front was over the top of a climb at the last window. */
@@ -579,8 +629,25 @@ export interface NoDropStep {
   readonly rotation: RotationState;
 }
 
-/** The rule before the ride's first window. */
-export function startNoDrop(atMs: number): NoDropState {
+/**
+ * Whether the line is held for the rider in a way they are told of: the
+ * strip's *Waiting for you* and the `regroup` cue (the owner's ruling of
+ * 2026-12-01, #3593). A regroup over a crest; a wait for a rider who has
+ * stopped; and a wait for one who is, or in this hold has been, more than
+ * {@link NO_DROP_WAIT_METRES} off the wheel. Never a soft wait, the ease of
+ * at most {@link NO_DROP_SOFT_EASE_SHARE} for a gap that keeps opening inside
+ * that distance: it is silent. Nor a line setting off with a rider who is
+ * riding again inside that distance.
+ */
+export function noDropWaitTold(state: NoDropState): boolean {
+  return state.told;
+}
+
+/**
+ * The rule before the ride's first window. `fromRest` begins the ride with a
+ * set-off ({@link NoDropState.setOffSinceMs}): `stepGroupRide`'s line does.
+ */
+export function startNoDrop(atMs: number, fromRest = false): NoDropState {
   return {
     nextWindowAtMs: atMs,
     hold: null,
@@ -603,6 +670,8 @@ export function startNoDrop(atMs: number): NoDropState {
     softWait: false,
     cutThisHold: false,
     restarting: false,
+    setOffSinceMs: fromRest ? atMs : null,
+    told: false,
     insideSinceMs: null,
     overTheTop: false,
     warningEndsAtMs: null,
@@ -934,11 +1003,61 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     !lost &&
     !stopped;
 
-  // The cruise share and the climbing share (§5). A stop is not a loss, nor
-  // is setting off from one in the hold it began (#3405), and a plan that
-  // asks no speed has no share to take. A drop ride remembers none.
-  const restarting = hold !== null && (view.riderStopped || state.restarting);
+  // The line's pace: the plan's speed by the share remembered before this
+  // window, the climbing one where the front climbs (§4, §5).
   const planMps = view.groupSpeedMps;
+  const frontGrade: number = gradeAt(view.course, Math.max(0, frontM));
+  const cruiseMps =
+    planMps *
+    Math.min(
+      1,
+      frontGrade > NO_DROP_FLAT_GRADE_PERCENT ? (state.climbShare ?? 1) : (state.paceShare ?? 1),
+    );
+  // Setting off (#3593): from the ride's start, and from a stop. With the
+  // rider on the wheel the line is asked its pace; as they come off it, less,
+  // down to their own speed a metre inside the wheel band and beyond. So
+  // it builds as they do. It ends once they are at the line's pace, past the
+  // wait's distance (a real wait), or at its longest. Never on a drop ride,
+  // nor for a rider away, nor for one aside after a pull, who has the line
+  // to latch onto as they always have.
+  let setOffSinceMs: number | null = null;
+  let setOffMps: number | null = null;
+  if (!drop && standing !== 'off-the-front' && seatNow >= 0) {
+    if (view.riderStopped) {
+      setOffSinceMs = view.atMs;
+    } else if (
+      state.setOffSinceMs !== null &&
+      !lost &&
+      !beyond &&
+      view.atMs - state.setOffSinceMs < NO_DROP_SET_OFF_BUILD_MS
+    ) {
+      if (rider.speedMps < cruiseMps - NO_DROP_SET_OFF_REACHED_MPS) {
+        const off = Math.min(
+          1,
+          Math.max(0, behindM - NO_DROP_SET_OFF_WHEEL_METRES) /
+            (NO_DROP_SET_OFF_OWN_SPEED_METRES - NO_DROP_SET_OFF_WHEEL_METRES),
+        );
+        // And never less than builds to the pace over the set-off's time.
+        const built = (view.atMs - state.setOffSinceMs) / NO_DROP_SET_OFF_BUILD_MS;
+        setOffSinceMs = state.setOffSinceMs;
+        setOffMps = Math.max(cruiseMps - (cruiseMps - rider.speedMps) * off, cruiseMps * built);
+      }
+    }
+  }
+  // Told of (`noDropWaitTold`): a regroup, a stop, and a wait that is or has
+  // been past the wait's distance. A soft wait is silent, and so is the line
+  // setting off with a rider who rides again.
+  const told =
+    hold === 'regrouping' ||
+    (hold === 'waiting' && (stopped || lost || beyond || (state.told && setOffMps === null)));
+
+  // The cruise share and the climbing share (§5). A stop is not a loss, nor
+  // is setting off from one (#3405, #3593), and a plan that asks no speed
+  // has no share to take. A drop ride remembers none.
+  // A hold that ran in a set-off is the set-off's too: a rider still getting
+  // up to speed has lost no wheel.
+  const restarting =
+    hold !== null && (view.riderStopped || state.restarting || setOffSinceMs !== null);
   let paceShare = state.paceShare;
   let climbShare = state.climbShare;
   // Since when the rider has been in a seat behind a wheel with no hold; kept
@@ -967,7 +1086,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   // One cut a hold at most, and none for a hold that has regrouped over a
   // crest: losing the wheel on a climb says nothing of the level road.
   let cutThisHold = hold !== null && (state.cutThisHold || hold === 'regrouping');
-  if (!drop && !view.riderStopped && !restarting && planMps > 0) {
+  if (!drop && !view.riderStopped && !restarting && setOffMps === null && planMps > 0) {
     const heldForMs = holdSinceMs === null ? 0 : view.atMs - holdSinceMs;
     const long = heldForMs >= NO_DROP_PACE_REAL_LOSS_MS;
     const riderRoadM = Math.max(0, rider.distanceM);
@@ -1021,18 +1140,20 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   }
 
   // How fast the line rides where that is under the plan's speed (§4, §5).
-  // Paced: the plan's speed by the share remembered before this window, the
-  // climbing one where the front climbs. Held: under the rider's own speed by
+  // Paced: its pace, and for a rider on the front never under their own
+  // speed (a share cut for them on an earlier climb is not what they are
+  // riding now, and a line asked less was ridden away from; #3593). Setting
+  // off: no more than keeps it on the rider. Held: under the rider's own speed by
   // their gap over the full-ease time, and for a soft wait no more than the
   // soft share under its pace. No floor otherwise. Never for a rider off the front.
   let asked = planMps;
   if (standing !== 'off-the-front' && !drop) {
-    const frontGrade: number = gradeAt(view.course, Math.max(0, frontM));
-    const share =
-      frontGrade > NO_DROP_FLAT_GRADE_PERCENT ? (state.climbShare ?? 1) : (state.paceShare ?? 1);
-    const cruiseMps = planMps * Math.min(1, share);
-    asked = cruiseMps;
-    if (hold !== null) {
+    asked = seatNow === 0 ? Math.max(cruiseMps, Math.min(planMps, rider.speedMps)) : cruiseMps;
+    // Setting off inside the wheel band the hold asks nothing of its own: the
+    // set-off has the line on the rider already. Off it, a held line still
+    // comes back to them, under their speed.
+    if (setOffMps !== null) asked = setOffMps;
+    if (hold !== null && (setOffMps === null || offWheel)) {
       const whole = rider.speedMps * NO_DROP_FULL_EASE_SECONDS;
       const gapShare = behindM >= whole ? 1 : behindM / whole;
       const heldMps = rider.speedMps * (1 - gapShare);
@@ -1083,6 +1204,8 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       softWait,
       cutThisHold,
       restarting,
+      setOffSinceMs,
+      told,
       insideSinceMs,
       // Seen only on a window with the no-drop rules, so a soft drop's regroup
       // begins on the first of them over the crest (#3421).

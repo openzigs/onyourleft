@@ -926,3 +926,54 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   touched (D-4.5). Every figure is *proposed* for the harness and the owner's ride. Built in
   `packages/domain/src/group-ride/` `no-drop.ts`, `plan.ts`, `rotation.ts` and `step.ts`,
   `GROUP_RIDE_CODE_VERSION` 11. (#3593)
+
+- **2026-12-01** — **What the rider is told of a wait, and how a line sets off.** After the
+  tablet ride of 2026-12-01 on the entry above's build, the owner ruled on
+  [#3593](https://github.com/openzigs/onyourleft/issues/3593): *the soft ease is silent*. The
+  ride's kept record (a soft drop, seven bots, 22 mph) gave four more findings, recorded here
+  with what was built for each.
+  1. **A soft wait shows nothing and says nothing (the owner's ruling).** The strip's *Waiting
+     for you* and the `regroup` cue are for a real wait only: a regroup over a crest, a rider
+     who has stopped, and a wait for a rider who is, or in that hold has been, more than 15 m
+     off the wheel. The ease of at most 8 % for a gap that keeps opening inside 15 m is the
+     same ease as before and is not shown. A soft wait that passes 15 m is told of from that
+     window. The pacing of a wait is unchanged by this item.
+  2. **The line sets off with the rider.** On the ride the line was asked the plan's speed for
+     the road from the first tick (28.5 mph, the plan's own speed on the descent the route
+     began with), the rider was gapped at 2 s and off the back at 8 s, and the line then waited
+     down to 8.7 mph. A ride now begins as a stop ends, *setting off*: with the rider within
+     1 m of the wheel the line is asked its pace; further off, less in proportion, down to the
+     rider's own speed 4 m off the wheel and beyond; and never less than its pace in proportion
+     to the time since the set-off began, whole at 30 s. It ends once the rider is within
+     0.5 m/s of the line's pace, past 15 m (a wait like any other), or at 30 s. No hold that
+     ran in a set-off cuts the cruise share, and a set-off is not booked as riding time, as a
+     stop is not (the entry above, item 4). Not on a drop ride, and not for a rider aside
+     after a pull. *The figures are the maintainer's choice, for the owner's ride.*
+  3. **A rider on the front is never asked less than they ride.** A climbing share cut for the
+     rider on an earlier climb was applied to the line while the rider was on its front on
+     the next rise, riding faster than it: the line was asked 12.9 mph, the rider rode away,
+     and was counted off the front. With the rider on the front the line's pace is now at
+     least the rider's own speed, and never over the plan's.
+  4. **The strip's gap is read to the line, not to the sweep.** The bot that drops back to sit
+     with a rider off the wheel is not the line the rider is waited for by, and *Waiting for
+     you* beside *gap 3 ft* was the gap to that bot. The gap is now read to the bot no-drop
+     measures the rider from.
+  5. **Not changed.** The plan's own speed for the road (25 to 28 mph on the ride's descents
+     at a 22 mph target, D-2.2's even effort) is not an overshoot of the make-up, which lifts
+     the front on level road only. A wait still ends 3 s after the rider is back inside the
+     5 m wheel band, which is what the record shows where the line is `waiting` with the rider
+     in it. Pausing is [#3621](https://github.com/openzigs/onyourleft/issues/3621)'s.
+
+  **Measured** (seven bots, a soft drop, 22 mph, level road, a rider of the game's default mass
+  from rest at a steady 180 W): before, the rider was gapped at 7 s, the line waited from 11 s
+  to 36 s with the rider up to 20 m behind it, and the cruise share was cut to 96 %; now, in
+  the first 45 s, the line never waits, the rider is never more than 6.2 m off the wheel and
+  is first gapped at 37 s, after the set-off, at a pace 180 W does not hold alone, and no
+  share is cut. At 240 W the rider is never more than 2.3 m off the wheel; at 120 W, which
+  does not reach the pace, the line waits from the set-off's end as the entry above has it.
+  `pnpm run group-ride:harness`: 145 of 145 gated marks hold, 9 written red
+  (`presses-holds hilly no-pass-through` holds again and is off the list).
+  Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's physics is not
+  touched (D-4.5). Built in `packages/domain/src/group-ride/` `no-drop.ts`, `cues.ts` and
+  `step.ts`, and `apps/web/src/game/group-ride/ride-group.ts`, `GROUP_RIDE_CODE_VERSION` 12.
+  (#3593)

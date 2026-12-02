@@ -409,7 +409,8 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
     atMs: setup.atMs,
     rotation,
     ledger: GROUP_LEDGER_START,
-    noDrop: startNoDrop(setup.atMs),
+    // A ride begins as a stop ends: the line sets off with the rider (#3593).
+    noDrop: startNoDrop(setup.atMs, true),
     heldFromM: null,
     onDropRules: false,
     bots,
@@ -499,7 +500,10 @@ export function stepGroupRide(
     noDrop.easedSpeedMps === null || !(planSpeedMps > 0)
       ? 1
       : Math.min(1, noDrop.easedSpeedMps / planSpeedMps);
-  const stopping = (input.riderStopped ?? false) || noDrop.restarting;
+  // Setting off (`no-drop.ts` §`setOffSinceMs`), it is asked what keeps it on
+  // the rider, window by window: the limits would take it off them.
+  const stopping =
+    (input.riderStopped ?? false) || noDrop.restarting || noDrop.setOffSinceMs !== null;
   // Nor does the rise bind while the line holds for a rider behind it, a soft
   // wait apart: there it is asked the rider's own speed less their gap, which
   // moves no faster than the rider does, and a line that could not get going

@@ -45,6 +45,10 @@
  * *Group* field reads *Waiting for you* in place of the group's speed and the
  * average chosen: a held line may stand at 0, and "0 mph" beside a cue that
  * said the group was "easing" read as a ride that had broken (combo-1128c).
+ * **Only for a wait the rider is told of** (#3593, the owner's ruling of
+ * 2026-12-01; `@onyourleft/domain` §`noDropWaitTold`): past 15 m, a rider who
+ * has stopped, or a regroup. The soft ease for a gap that keeps opening inside
+ * 15 m shows nothing here and says no cue, and nor does a line setting off.
  *
  * ⚠️ **With no power reading both values are a dash, never a zero** (the
  * epic's safety rule 11, ADR 0101 D-6.11): the cues have stopped and the line
@@ -269,7 +273,8 @@ export interface GroupRideHud {
    */
   readonly offBackMetres?: number | undefined;
   /**
-   * Whether the line is held for the rider, waiting or regrouping (#3421): the
+   * Whether the line is held for the rider, waiting or regrouping (#3421), in
+   * a way they are told of (#3593: never a soft wait or a set-off): the
    * *Group* field says so in place of a speed that may be 0. Absent, it is not.
    */
   readonly waiting?: boolean | undefined;
