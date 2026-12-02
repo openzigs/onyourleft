@@ -369,5 +369,7 @@ describe('3. in the text, an answer is reduced before anything renders', () => {
     }
     // #3239: and the iOS app's own sentence.
     expect(frameLeaksIn(analysisFailureText('address-not-numeric', 'ios'))).toStrictEqual([]);
+    // #1774: and its sentence naming the Local Network permission.
+    expect(frameLeaksIn(analysisFailureText('unreachable', 'ios'))).toStrictEqual([]);
   });
 });

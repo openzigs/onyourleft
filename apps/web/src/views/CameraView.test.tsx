@@ -8,10 +8,16 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { capacitorAnalysisPost } from '@onyourleft/mobile';
+
 import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { ANALYSIS_ENDPOINT_STORAGE_KEY, readAnalysisEndpoint } from '../camera/analysis-endpoint';
 import type { AnalysisPort } from '../camera/analysis-port';
-import { riderAnalysisPort, type AnalysisSend } from '../camera/analysis-transport';
+import {
+  riderAnalysisPort,
+  riderAnalysisSource,
+  type AnalysisSend,
+} from '../camera/analysis-transport';
 import { BYSTANDER_SENTENCE } from '../camera/consent';
 import {
   readSideAnalyserOnComputer,
@@ -33,6 +39,7 @@ import {
 } from '../testing/mount';
 
 import { sidePairingPort } from '../camera/side-link';
+import { platformCapacitor } from '../support/capacitor';
 
 import {
   CameraView,
@@ -1054,6 +1061,113 @@ describe('your own computer — #387', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe('the iOS app’s local-network permission — #1774', () => {
+    /** The slice of Capacitor's HTTP plugin `apps/mobile` calls, as a test supplies it. */
+    type FakeHttp = NonNullable<Parameters<typeof capacitorAnalysisPost>[0]>;
+
+    /**
+     * What Capacitor 8.5.3's iOS HTTP plugin rejects with when iOS denies a
+     * local-network request: `HttpRequestHandler.swift` rejects with the
+     * `URLSession` error's localised description and its domain as the code,
+     * and the bridge copies both onto an `Error`. iOS reports a denial as
+     * NSURLErrorNotConnectedToInternet, whose description is this sentence.
+     * The error's number and its "Local network prohibited" path reason are
+     * NOT passed to the page, which is why the app cannot tell a denial from
+     * a computer that is off, and says both.
+     */
+    function deniedByIos(): Error {
+      return Object.assign(new Error('The Internet connection appears to be offline.'), {
+        errorMessage: 'The Internet connection appears to be offline.',
+        code: 'NSURLErrorDomain',
+      });
+    }
+
+    /** The screen, wired the way `main.tsx` wires it inside the iOS app. */
+    async function wiredInIos(http: FakeHttp): Promise<void> {
+      vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios' });
+      const analysis = await riderAnalysisSource(
+        platformCapacitor(),
+        async () => Promise.resolve(capacitorAnalysisPost(http)),
+        readAnalysisEndpoint,
+      );
+      const camera = scriptedCamera();
+      const controller = new CameraController({
+        secureWindow: browserSecureWindow(),
+        port: camera.port,
+        schedule: manualSchedule().schedule,
+        analysis,
+      });
+      controller.agree({ acknowledgedBystanders: true, allowLocal: true });
+      mounted = await mount(<CameraView controller={controller} />);
+      await settle();
+      await saveComputer('http://192.168.1.20:8080', 'vision-4b', true);
+      await turnOn();
+    }
+
+    async function check(): Promise<void> {
+      const control = button('check the connection');
+      if (control === undefined) {
+        throw new Error('no check control');
+      }
+      await activateWithKeyboard(control);
+      await settle();
+      await settle();
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      // The own property shadows `Document.prototype`'s getter; removing it restores jsdom's.
+      Reflect.deleteProperty(document, 'visibilityState');
+    });
+
+    it('names the permission and where to grant it when iOS denies the request', async () => {
+      const asked: string[] = [];
+      await wiredInIos({
+        request: async (options) => {
+          asked.push(options.url);
+          return Promise.reject(deniedByIos());
+        },
+      });
+      await check();
+      // The request was made, through the native plugin, and refused.
+      expect(asked).toEqual(['http://192.168.1.20:8080/v1/chat/completions']);
+      const text = document.body.textContent ?? '';
+      expect(text).toContain('could not be reached');
+      expect(text).toContain('Local Network');
+      expect(text).toContain('Settings → Privacy & Security → Local Network');
+      // Nothing of the native error reaches the screen, and no address either.
+      expect(text).not.toContain('appears to be offline');
+      expect(text).not.toContain('NSURLErrorDomain');
+      expect(frameLeaksIn(text)).toStrictEqual([]);
+    });
+
+    it('sends nothing while the page is hidden, and says why (TN3179)', async () => {
+      const asked: string[] = [];
+      await wiredInIos({
+        request: async (options) => {
+          asked.push(options.url);
+          return Promise.resolve({
+            status: 200,
+            data: JSON.stringify({ choices: [{ message: { content: 'ready' } }] }),
+          });
+        },
+      });
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'hidden',
+      });
+      await check();
+      expect(asked).toEqual([]);
+      expect(document.body.textContent).toContain('this app was not on screen');
+
+      Reflect.deleteProperty(document, 'visibilityState');
+      expect(document.visibilityState).toBe('visible');
+      await check();
+      expect(asked).toEqual(['http://192.168.1.20:8080/v1/chat/completions']);
+      expect(document.body.textContent).toContain('understood the request');
+    });
   });
 
   describe('the side camera’s own switch — #553, ADR 0033 D-11', () => {

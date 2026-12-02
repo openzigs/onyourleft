@@ -78,6 +78,7 @@ import type { AnalysisCall, AnalysisFailure, AnalysisOutcome } from '@onyourleft
 import { ANALYSIS_PROMPTS } from './analysis-port';
 import { endpointTarget, type AddressSpace, type AnalysisEndpoint } from './analysis-endpoint';
 import { MAXIMUM_RESPONSE_BYTES, readAnalysisReply } from './analysis-response';
+import { isNativeShell, shellKind, type CapacitorGlobal } from '../support/capacitor';
 import {
   boundedText,
   type AnalysisSend,
@@ -119,11 +120,20 @@ export interface AnalysisTransportOptions {
   /** Injected so a test needs no network. Defaults to the platform's `fetch`. */
   readonly send?: AnalysisSend | undefined;
   /**
-   * Inside the Android shell, the native request that replaces `send` (#553).
+   * Inside either native shell, the native request that replaces `send` (#553).
    * When given, `send` is not used at all, and only a private address written
    * as numbers is ever passed to it.
    */
   readonly native?: NativeAnalysisPost | undefined;
+  /**
+   * Inside the iOS app (#1774), whether the app is in the foreground, asked at
+   * the moment of each native request. When given, a request is made only
+   * while it answers `true`, and otherwise the outcome is `not-in-foreground`
+   * with nothing sent. Apple TN3179: iOS denies a local-network request made
+   * from the background while the permission is undetermined, and never shows
+   * the rider the question. {@link riderAnalysisSource} is what supplies it.
+   */
+  readonly inForeground?: (() => boolean) | undefined;
 }
 
 /**
@@ -198,7 +208,7 @@ export function riderAnalysisPort(
   }
   const { url } = target;
   if (options.native !== undefined) {
-    return nativeAnalysisPort(endpoint, url, options.native, target.literal);
+    return nativeAnalysisPort(endpoint, url, options.native, target.literal, options.inForeground);
   }
   const send: AnalysisSend = options.send ?? platformSend;
   const targetAddressSpace = target.space;
@@ -274,12 +284,16 @@ export function riderAnalysisPort(
  * | the body | {@link analysisRequestBody}, the same four keys |
  * | `boundedText` | ⚠️ **weaker**: the native layer hands back the whole body, so the bound is applied after it has arrived rather than while it streams. `analysis-response.ts` still refuses anything over its limit |
  * | cancellation | the wait is abandoned and the outcome is `cancelled`; a native request cannot be aborted from here and runs to its end, its answer discarded |
+ *
+ * In the iOS app, `inForeground` is asked immediately before the request, and
+ * a request is never made while it answers `false` (#1774, TN3179).
  */
 function nativeAnalysisPort(
   endpoint: AnalysisEndpoint,
   url: string,
   native: NativeAnalysisPost,
   literal: boolean,
+  inForeground: (() => boolean) | undefined,
 ): AnalysisPort {
   return {
     askAboutFrame(request: AnalysisRequest): AnalysisCall {
@@ -296,6 +310,11 @@ function nativeAnalysisPort(
       const work = async (): Promise<AnalysisOutcome> => {
         if (request.frame.bytes.length > MAXIMUM_PICTURE_BYTES) {
           return failed('picture-too-large');
+        }
+        // ⚠️ Nothing awaits between this and the request below, so the answer
+        // is still true when the request is made.
+        if (inForeground !== undefined && !inForeground()) {
+          return failed('not-in-foreground');
         }
         let reply: NativeAnalysisReply;
         try {
@@ -326,10 +345,29 @@ function nativeAnalysisPort(
 }
 
 /**
+ * Whether the page is on screen: `document.visibilityState`, which the iOS
+ * WebView follows as the app goes to and comes back from the background, as
+ * Capacitor's Android WebView does on pause and resume
+ * (`secure-window.ts` §`documentForeground`).
+ */
+function pageVisible(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'visible';
+}
+
+/**
  * **Which way a picture leaves this device**: the WebView's `fetch` in a
- * browser, Capacitor's native HTTP inside the Android shell (#553). The
+ * browser, Capacitor's native HTTP inside either native shell (#553). The
  * returned function looks the endpoint up again on every call, as #387's
  * button does.
+ *
+ * ⚠️ **Inside the iOS app the native request is made only while the app is in
+ * the foreground** (#1774): iOS denies a local-network request from the
+ * background without showing the rider the permission's question (Apple
+ * TN3179). The rider's own button is on screen when it is pressed; what this
+ * stops is a side-camera picture arriving while the app is not. The Android
+ * app is left as it was. The shell is read here, from the Capacitor global,
+ * and not in `main.tsx`, so that the iOS guard cannot be dropped by a caller
+ * that still typechecks.
  *
  * ⚠️ **This is here, not inline in `main.tsx`, so that it can go red.**
  * `AnalysisTransportOptions.native` is optional because a browser has none. So
@@ -340,20 +378,23 @@ function nativeAnalysisPort(
  * Android without anyone noticing. `analysis-transport.test.ts` §"which way a
  * picture leaves" drives both branches of this function.
  *
- * @param nativeShell `support/capacitor.ts` §`isNativeShell`, read by the caller.
+ * @param capacitor `support/capacitor.ts` §`platformCapacitor`, read by the caller.
  * @param loadNative the native request, loaded only inside the shell, so a
  *   browser downloads no line of Capacitor.
  * @param endpoint `analysis-endpoint.ts` §`readAnalysisEndpoint`.
+ * @param inForeground asked in the iOS app only; the page's visibility unless a test says.
  */
 export async function riderAnalysisSource(
-  nativeShell: boolean,
+  capacitor: CapacitorGlobal | undefined,
   loadNative: () => Promise<NativeAnalysisPost>,
   endpoint: () => AnalysisEndpoint | undefined,
   send?: AnalysisSend,
+  inForeground: () => boolean = pageVisible,
 ): Promise<() => AnalysisPort | undefined> {
-  if (!nativeShell) {
+  if (!isNativeShell(capacitor)) {
     return () => riderAnalysisPort(endpoint(), { send });
   }
   const native = await loadNative();
-  return () => riderAnalysisPort(endpoint(), { send, native });
+  const foreground = shellKind(capacitor) === 'ios' ? inForeground : undefined;
+  return () => riderAnalysisPort(endpoint(), { send, native, inForeground: foreground });
 }

@@ -323,16 +323,21 @@ describe('computerPoseEstimator — each picture through the one transport', () 
     expect(asked).toHaveLength(1);
   });
 
-  it.each(['malformed', 'too-large', 'picture-too-large', 'no-answer'] as const)(
-    'counts %s as one unreadable picture and tries the next',
-    async (failure) => {
-      const { port, asked } = scriptedPort([{ kind: 'failed', failure }, POSE_ANSWER]);
-      const estimator = computerPoseEstimator(() => port);
-      expect(await estimator.estimateSidePose(jpeg(640, 480))).toEqual({ kind: 'unreadable' });
-      expect((await estimator.estimateSidePose(jpeg(640, 480))).kind).toBe('pose');
-      expect(asked).toHaveLength(2);
-    },
-  );
+  // `not-in-foreground` (#1774): a picture that arrived while the iOS app was
+  // off screen was not sent; the rider coming back must not find it stopped.
+  it.each([
+    'malformed',
+    'too-large',
+    'picture-too-large',
+    'no-answer',
+    'not-in-foreground',
+  ] as const)('counts %s as one unreadable picture and tries the next', async (failure) => {
+    const { port, asked } = scriptedPort([{ kind: 'failed', failure }, POSE_ANSWER]);
+    const estimator = computerPoseEstimator(() => port);
+    expect(await estimator.estimateSidePose(jpeg(640, 480))).toEqual({ kind: 'unreadable' });
+    expect((await estimator.estimateSidePose(jpeg(640, 480))).kind).toBe('pose');
+    expect(asked).toHaveLength(2);
+  });
 
   it('sends nothing more once the computer is switched off or forgotten, mid-session', async () => {
     const { port, asked } = scriptedPort([POSE_ANSWER, POSE_ANSWER, POSE_ANSWER]);

@@ -26,10 +26,17 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>On Your Left connects to your smart trainer and sensors over Bluetooth.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>On Your Left opens the camera only when you turn it on.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>On Your Left sends pictures to your own computer on this network only when you switch that on.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
