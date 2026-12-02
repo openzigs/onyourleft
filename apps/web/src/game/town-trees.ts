@@ -26,7 +26,9 @@
  *   pavement": on mapped land `streets.ts` lays a pavement only where the
  *   ride's urban class is `city-centre` (a village never stands on mapped
  *   land, `settlements.ts` §`siteOnMappedLand`), and there `street-trees.ts`
- *   plants it, so no verge tree is planted there.
+ *   plants it, so no verge tree is planted there. A city centre whose
+ *   sidewalk is mapped on one side only (#1551) is left bare on the other:
+ *   #3638.
  * - **Garden trees** ({@link gardenTreesOf}): round each mapped house — a plan
  *   with a front door, `FootprintPlan.frontStep`, which only a residential
  *   footprint with no shop has — standing within {@link GARDEN_REACH_METRES}
@@ -54,13 +56,26 @@
  * through every one of the street trees' rules there: off every side road and
  * every mapped building's ground and driveway by their own drawn reach, off
  * every structure and billboard, inside the scatter budget with the nearest
- * first, and stood on the frame's drawn ground (#2099).
+ * first, and stood on the frame's drawn ground (#2099). Two differences, both
+ * PR #3578's review's: they are cleared off every way out of a junction too
+ * (`way-roads.ts`), which a village's street trees are not, since a verge
+ * tree stands along the route's road and knows nothing of a way's mouth; and
+ * the natural scenery keeps up to half the budget ahead of them
+ * (`scene.ts` §`NATURAL_SCATTER_SHARE`), so a low rung at a town's edge does
+ * not strip the countryside round the rider for the town's trees ahead.
+ *
+ * Only the route's own road is planted. After an open-world junction press
+ * the new road's verge trees, and the garden trees of houses nearest it,
+ * appear: in the same places (a garden's are hashed from its house), but not
+ * drawn before the press.
  *
  * ## Cost
  *
  * Built once per {@link TOWN_TREE_CHUNK_METRES} of the route, on first ask,
- * and kept with the route profile; a frame concatenates its chunks, and is
- * handed the same array again while the chunks it spans are the same.
+ * and kept with the route profile — keyed on the frame of reference by its
+ * value, which a saved route makes afresh each frame; a frame concatenates
+ * its chunks, and is handed the same array again, allocating nothing, while
+ * the chunks it spans are the same.
  *
  * Pure, and names no rendering library. Formats no coordinate into a string.
  */
@@ -78,6 +93,7 @@ import {
 } from './mapped-buildings';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import {
+  sameOrigin,
   SCATTER_BAND_METRES,
   SCATTER_BANDS_PER_SIDE,
   SCATTER_VERGE_METRES,
@@ -169,8 +185,14 @@ interface Built {
   readonly chunks: Map<number, readonly ScatterItem[]>;
   /** Each house's garden spots, by its plan's index. @see spotsOf */
   readonly spots: Map<number, readonly Spot[]>;
-  /** The last span's chunks, and the array a frame was handed for them. */
-  lastKey: string;
+  /**
+   * The last span's first and last chunk and whether it was a whole lap,
+   * which say which chunks it reached, and the array a frame was handed for
+   * them: a frame over the same chunks is handed it again, allocating nothing.
+   */
+  lastFirst: number;
+  lastLast: number;
+  lastWhole: boolean;
   last: readonly ScatterItem[];
 }
 
@@ -200,7 +222,9 @@ export function townTreesAt(
   let entry = built.get(profile);
   if (
     entry === undefined ||
-    entry.origin !== origin ||
+    // By value: a saved route's frame of reference is made afresh each frame
+    // (`terrain.ts` §`corridorOrigin`), and is the same one — PR #3578's review.
+    !sameOrigin(entry.origin, origin) ||
     entry.seed !== seed ||
     entry.land !== land ||
     entry.buildings !== buildings ||
@@ -214,16 +238,21 @@ export function townTreesAt(
       urban,
       chunks: new Map(),
       spots: new Map(),
-      lastKey: '',
+      lastFirst: -1,
+      lastLast: -1,
+      lastWhole: false,
       last: NONE,
     };
     built.set(profile, entry);
   }
-  const chunks = chunksOver(profile, fromMetres, toMetres);
-  const key = chunks.join(',');
-  if (key === entry.lastKey) return entry.last;
+  const first = chunkOf(profile, fromMetres);
+  const last = chunkOf(profile, toMetres);
+  const whole = profile.loop && toMetres - fromMetres >= profile.totalDistance;
+  if (first === entry.lastFirst && last === entry.lastLast && whole === entry.lastWhole) {
+    return entry.last;
+  }
   const found: ScatterItem[] = [];
-  for (const chunk of chunks) {
+  for (const chunk of chunksOver(profile, fromMetres, toMetres)) {
     let trees = entry.chunks.get(chunk);
     if (trees === undefined) {
       trees = chunkTrees(profile, entry, chunk);
@@ -231,17 +260,23 @@ export function townTreesAt(
     }
     for (const tree of trees) found.push(tree);
   }
-  entry.lastKey = key;
+  entry.lastFirst = first;
+  entry.lastLast = last;
+  entry.lastWhole = whole;
   entry.last = found;
   return found;
+}
+
+/** The chunk of the first lap `metres` of the odometer is in. */
+function chunkOf(profile: RouteProfile, metres: number): number {
+  const count = Math.max(1, Math.ceil(profile.totalDistance / TOWN_TREE_CHUNK_METRES));
+  return Math.min(count - 1, Math.floor(distanceOnRoute(profile, metres) / TOWN_TREE_CHUNK_METRES));
 }
 
 /** The chunks of the first lap the span reaches, each once, in order. */
 function chunksOver(profile: RouteProfile, fromMetres: number, toMetres: number): number[] {
   const total = profile.totalDistance;
   const count = Math.max(1, Math.ceil(total / TOWN_TREE_CHUNK_METRES));
-  const chunkOf = (metres: number): number =>
-    Math.min(count - 1, Math.floor(distanceOnRoute(profile, metres) / TOWN_TREE_CHUNK_METRES));
   const chunks: number[] = [];
   const add = (chunk: number): void => {
     if (!chunks.includes(chunk)) chunks.push(chunk);
@@ -249,9 +284,9 @@ function chunksOver(profile: RouteProfile, fromMetres: number, toMetres: number)
   if (!profile.loop || toMetres - fromMetres < total) {
     // Walk the span a chunk at a time: a loop's wraps back to its first chunk.
     for (let metres = fromMetres; metres < toMetres; metres += TOWN_TREE_CHUNK_METRES) {
-      add(chunkOf(metres));
+      add(chunkOf(profile, metres));
     }
-    add(chunkOf(toMetres));
+    add(chunkOf(profile, toMetres));
   } else {
     for (let chunk = 0; chunk < count; chunk += 1) add(chunk);
   }

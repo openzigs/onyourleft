@@ -1130,19 +1130,6 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           input.landClass ?? NO_LAND_CLASS,
         ),
         ...wayStreetTrees,
-        // The owner's ruling of 2026-12-02 on PR #3578: and a mapped town's
-        // verge and garden trees, on its residential land where no pavement
-        // is laid — cleared, budgeted and stood as the street trees are.
-        ...townTreesAt(
-          input.profile,
-          input.origin,
-          seed,
-          input.landClass ?? NO_LAND_CLASS,
-          input.mappedBuildings,
-          urbanOfTown(input.mappedTown, input.profile),
-          (corridor.centre[0] as CorridorPoint).along,
-          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-        ),
       ],
       ground,
       undefined,
@@ -1150,6 +1137,23 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       onItsPavement,
     ),
     streetRoads,
+    // The owner's ruling of 2026-12-02 on PR #3578: and a mapped town's
+    // verge and garden trees, on its residential land where no pavement is
+    // laid — cleared, budgeted and stood as the street trees are, but off
+    // every side road the frame draws, the ways out among them.
+    standingOnGround(
+      townTreesAt(
+        input.profile,
+        input.origin,
+        seed,
+        input.landClass ?? NO_LAND_CLASS,
+        input.mappedBuildings,
+        urbanOfTown(input.mappedTown, input.profile),
+        (corridor.centre[0] as CorridorPoint).along,
+        (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+      ),
+      ground,
+    ),
   );
   const camera = cameraPose(
     corridor,
@@ -2149,6 +2153,8 @@ function scenery(
    * there (`streets.ts`), and a tree stands a spacing in from a run's end.
    */
   streetTreeRoads: readonly SideRoad[] = sideRoads,
+  /** PR #3578: a mapped town's verge and garden trees (`town-trees.ts`). */
+  townTrees: readonly ScatterItem[] = [],
 ): { readonly scatter: readonly ScatterItem[]; readonly billboards: readonly Billboard[] } {
   const first = corridor.centre[0] as CorridorPoint;
   const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
@@ -2231,37 +2237,65 @@ function scenery(
   // stops where it runs out (`three-renderer.ts` §`ScatterBelt.setBudget`,
   // §`RealisticVegetationBelt.setBudget`), and keeps the street trees then.
   const scatterBudget = Math.max(0, input.scatterItems ?? SCATTER_MAX_ITEMS);
-  const planted =
-    streetTrees.length === 0
-      ? streetTrees
-      : nearestWithin(
-          clearOfBillboards(
-            clearOfBuildings(
-              clearOfSideRoads(
-                clearOfMappedBuildings(streetTrees, input.mappedBuildings, sideRoadNaturalMargin),
-                streetTreeRoads,
-                SCENERY_CLEARANCE,
-                sideRoadNaturalMargin,
-              ),
-              built,
+  const plantedClear = (
+    trees: readonly ScatterItem[],
+    roads: readonly SideRoad[],
+  ): readonly ScatterItem[] =>
+    trees.length === 0
+      ? trees
+      : clearOfBillboards(
+          clearOfBuildings(
+            clearOfSideRoads(
+              clearOfMappedBuildings(trees, input.mappedBuildings, sideRoadNaturalMargin),
+              roads,
+              SCENERY_CLEARANCE,
+              sideRoadNaturalMargin,
             ),
-            billboards,
+            built,
           ),
-          placeOnCorridor(corridor, riderDistance),
-          scatterBudget,
+          billboards,
         );
-  const natural = scatterAt(
-    input.profile,
-    input.origin,
-    seed,
-    first.along,
-    last.along,
-    { maxItems: scatterBudget - planted.length, riderMetres: riderDistance },
-    land,
-    countryside,
-    // #3051: and along every way out the route does not take, in the one budget.
-    input.waysOut,
-  );
+  // The owner's ruling of 2026-12-02 on PR #3578: a mapped town's trees are
+  // cleared off every side road the frame draws, the ways out among them —
+  // they stand along the route's road and know nothing of a way's mouth.
+  const town = plantedClear(townTrees, sideRoads);
+  const street = plantedClear(streetTrees, streetTreeRoads);
+  const candidates = town.length === 0 ? street : street.length === 0 ? town : [...street, ...town];
+  const naturalAt = (most: number): readonly ScatterItem[] =>
+    scatterAt(
+      input.profile,
+      input.origin,
+      seed,
+      first.along,
+      last.along,
+      { maxItems: most, riderMetres: riderDistance },
+      land,
+      countryside,
+      // #3051: and along every way out the route does not take, in the one budget.
+      input.waysOut,
+    );
+  // PR #3578's review: the natural scenery keeps up to
+  // {@link NATURAL_SCATTER_SHARE} of the budget where it wants that much, so
+  // a low rung at a town's edge does not give every slot to the town's trees
+  // ahead and strip the countryside round the rider. What it does not want
+  // the planted trees may take.
+  const wanted = candidates.length === 0 ? undefined : naturalAt(scatterBudget);
+  const reserve =
+    wanted === undefined
+      ? 0
+      : Math.min(wanted.length, Math.floor(scatterBudget * NATURAL_SCATTER_SHARE));
+  const planted =
+    candidates.length === 0
+      ? candidates
+      : nearestWithin(
+          candidates,
+          placeOnCorridor(corridor, riderDistance),
+          scatterBudget - reserve,
+        );
+  const natural =
+    wanted !== undefined && wanted.length <= scatterBudget - planted.length
+      ? wanted
+      : naturalAt(scatterBudget - planted.length);
   // #1549: and off every mapped building's ground, by #1534's rule — whose
   // control (`settlementsWooded`) leaves both standing.
   const cleared = clearOfSideRoads(
@@ -2286,6 +2320,14 @@ function scenery(
     billboards,
   };
 }
+
+/**
+ * The share of the scatter budget the natural scenery keeps, where it wants
+ * that much, ahead of the planted street and town trees: **0.5** — PR #3578's
+ * review. Measured at the 60-item rung at the edge of `mixedTownFixture`
+ * before it: the town's trees took 55 slots and left the countryside 5.
+ */
+export const NATURAL_SCATTER_SHARE = 0.5;
 
 /**
  * Whether `item` is a street tree stood on a pavement's top, which the drawn

@@ -10,10 +10,25 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { RouteProfile } from '@onyourleft/domain';
-
-import { SIDE_ROAD_FADE_METRES, SIDE_ROAD_METRES, SIDE_ROAD_WIDTHS } from './cross-streets';
 import {
+  altitudeMetres,
+  degreesLatitude,
+  degreesLongitude,
+  geographicPosition,
+  metres,
+  routeProfile,
+  type RouteProfile,
+} from '@onyourleft/domain';
+import { METRES_PER_DEGREE_LATITUDE } from '@onyourleft/map-features';
+
+import {
+  SIDE_ROAD_FADE_METRES,
+  SIDE_ROAD_METRES,
+  SIDE_ROAD_WIDTHS,
+  type SideRoad,
+} from './cross-streets';
+import {
+  besideRoad,
   buildingBeside,
   landBeside,
   mixedTownFixture,
@@ -32,7 +47,8 @@ import { standingOnGround } from './landform';
 import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { scatterSeed, type ScatterItem } from './scatter';
-import { sceneFrame, sideRoadNaturalMargin } from './scene';
+import { NATURAL_SCATTER_SHARE, sceneFrame, sideRoadNaturalMargin } from './scene';
+import { anchorScenery } from './scenery-anchor';
 import { SCENERY_PLAN } from './scenery-plan';
 import { SETTLEMENT_MARGIN_METRES } from './settlements';
 import { STREET_TREE_ROAD_METRES, STREET_TREE_SCALE } from './street-trees';
@@ -51,6 +67,7 @@ import {
   VERGE_TREE_SPACING_METRES,
 } from './town-trees';
 import type { UrbanClass, UrbanClassMap } from './urban-class';
+import { inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** `urban` from `from` to `to` along the route, `unknown` elsewhere. */
@@ -344,13 +361,55 @@ describe('the placer: a mapped town’s garden trees — PR #3578, the owner’s
     for (const tree of trees) expect(beside(MIXED, tree).along).toBeLessThan(1_640);
   });
 
-  it('is the same trees on every ask, whatever stretch a frame asks for', () => {
+  it('is the same trees on every ask, whatever stretch is built first', () => {
     const key = (tree: ScatterItem): string => `${tree.x.toFixed(4)},${tree.z.toFixed(4)}`;
-    const all = new Set(placed(MIXED).map(key));
-    const part = placed(MIXED, 1_250, 1_420);
+    // Two fresh presses, so neither shares a chunk or a spot with the other
+    // or with any case above: one asked a short stretch first, the other the
+    // whole town first.
+    const partFirst = pressed(mixedTownFixture());
+    const part = placed(partFirst, 1_350, 1_360);
     expect(part.length).toBeGreaterThan(0);
-    for (const tree of part) expect(all.has(key(tree))).toBe(true);
+    const afterPart = placed(partFirst).map(key).sort();
+    const wholeFirst = placed(pressed(mixedTownFixture())).map(key).sort();
+    expect(afterPart).toEqual(wholeFirst);
+    for (const tree of part) expect(wholeFirst).toContain(key(tree));
     expect(placed(MIXED)).toEqual(placed(MIXED));
+  });
+
+  it('keeps what it built when a frame hands an equal frame of reference made afresh', () => {
+    // A saved route's frame of reference is made each frame (`terrain.ts`
+    // §`corridorOrigin`): equal, never the same object.
+    const fresh = pressed(mixedTownFixture());
+    const ask = (origin: CorridorOrigin) =>
+      townTreesAt(
+        fresh.profile,
+        origin,
+        fresh.seed,
+        fresh.land,
+        fresh.buildings,
+        undefined,
+        1_150,
+        1_500,
+      );
+    const first = ask({ ...fresh.origin });
+    expect(first.length).toBeGreaterThan(0);
+    expect(ask({ ...fresh.origin })).toBe(first);
+    // A frame further on reuses every chunk it shares: the same tree objects.
+    const on = townTreesAt(
+      fresh.profile,
+      { ...fresh.origin },
+      fresh.seed,
+      fresh.land,
+      fresh.buildings,
+      undefined,
+      1_250,
+      1_550,
+    );
+    const shared = on.filter((tree) => first.includes(tree));
+    expect(shared.length).toBeGreaterThan(first.length / 2);
+    // CONTROL: a different frame of reference is a different world.
+    const moved = { ...fresh.origin, elevation: fresh.origin.elevation + 1 };
+    expect(ask(moved)).not.toBe(first);
   });
 });
 
@@ -525,5 +584,199 @@ describe('a frame’s town trees by a side road — PR #3578, through `sceneFram
     expect(byTheRoad(trees)).toEqual([]);
     // CONTROL: the left verge keeps its trees elsewhere.
     expect(trees.some((tree) => beside(withStreet, tree).lateral < 0)).toBe(true);
+  });
+});
+
+/** {@link MIXED} with a mapped stream crossing the road square at `along`, 150 m out each side. */
+function withStream(along: number): Town {
+  const fixture = mixedTownFixture();
+  const { profile, origin } = fixture;
+  const [x0, z0] = besideRoad(profile, origin, along, -150);
+  const [x1, z1] = besideRoad(profile, origin, along, 150);
+  return pressed({
+    ...fixture,
+    corridor: {
+      ...fixture.corridor,
+      waterLines: [{ kind: 'stream', line: Float32Array.of(x0, z0, x1, z1) }],
+    },
+  });
+}
+
+/** Whether `tree` stands in `town`'s water or on its banks (`waterways.ts` §`inWater`). */
+function wet(town: Town, tree: ScatterItem): boolean {
+  const { along, lateral } = beside(town, tree);
+  return inWater(waterways(town.profile, town.seed, town.land), town.profile, along, lateral);
+}
+
+describe('the placer: no town tree in water — PR #3578’s review', () => {
+  // Each stream crosses the road where the dry town plants a tree of the
+  // kind it holds, so the refusal is what keeps that tree out of it.
+  const dry = placed(MIXED);
+  const nearest = (setting: 'street' | 'garden'): number =>
+    dry
+      .filter((tree) => tree.setting === setting && beside(MIXED, tree).along > 1_250)
+      .map((tree) => beside(MIXED, tree).along)
+      .sort((a, b) => a - b)[0] ?? Number.NaN;
+
+  for (const setting of ['street', 'garden'] as const) {
+    it(`stands no ${setting === 'street' ? 'verge' : 'garden'} tree in a stream or on its banks`, () => {
+      const at = nearest(setting);
+      const town = withStream(at);
+      // Non-vacuity: the stream is a crossing, and the dry town's tree there is in it, on built-up land.
+      expect(waterways(town.profile, town.seed, town.land).crossings.length).toBeGreaterThan(0);
+      const drowned = dry.filter(
+        (tree) =>
+          tree.setting === setting &&
+          wet(town, tree) &&
+          town.land.classAt(tree.x, tree.z) === 'built-up',
+      );
+      expect(drowned.length).toBeGreaterThan(0);
+      const trees = placed(town).filter((tree) => tree.setting === setting);
+      expect(trees.length).toBeGreaterThan(10);
+      expect(trees.filter((tree) => wet(town, tree))).toEqual([]);
+    });
+  }
+});
+
+describe('a frame’s town trees at a low rung — PR #3578’s review, through `sceneFrame`', () => {
+  // At the town's edge: the countryside round the rider, the town ahead.
+  const planted = (items: readonly ScatterItem[]) =>
+    items.filter((item) => item.setting === 'street' || item.setting === 'garden');
+  const natural = (items: readonly ScatterItem[]) =>
+    items.filter(
+      (item) =>
+        item.setting !== 'street' &&
+        item.setting !== 'garden' &&
+        (item.kind === 'tree-broadleaf' ||
+          item.kind === 'tree-conifer' ||
+          item.kind === 'shrub' ||
+          item.kind === 'rock'),
+    );
+  const frameAt = (scatterItems: number) =>
+    sceneFrame({
+      profile: MIXED.profile,
+      origin: MIXED.origin,
+      state: atStartLine(MIXED.profile),
+      riderDistance: 850,
+      worldCorridor: MIXED.corridor,
+      landClass: MIXED.land,
+      mappedBuildings: MIXED.buildings,
+      mappedTown: mappedTown(MIXED.corridor, MIXED.plans),
+      scatterItems,
+    }).scatter;
+
+  it('leaves the natural scenery its share of the budget, and the town’s trees the rest', () => {
+    // Held in numbers, not through the constant, so a share of nought is red.
+    expect(NATURAL_SCATTER_SHARE).toBe(0.5);
+    const most = 60;
+    const low = frameAt(most);
+    expect(planted(low).length + natural(low).length).toBeLessThanOrEqual(most);
+    expect(planted(low).length).toBeLessThanOrEqual(30);
+    // The countryside keeps its 30, less what its own clearing takes after the budget.
+    expect(natural(low).length).toBeGreaterThanOrEqual(25);
+    // CONTROL: at the top rung both want more than half of 60, so the share binds at 60.
+    const top = frameAt(240);
+    expect(planted(top).length).toBeGreaterThan(most / 2);
+    expect(natural(top).length).toBeGreaterThan(most / 2);
+  });
+});
+
+/**
+ * A way out of `town`'s road at `junction`, leaving it at `degrees` to its
+ * heading for 400 m, as `way-roads.test.ts` writes one: the view from 100 m
+ * short of the junction.
+ */
+function wayOutOf(town: Town, junction: number, degrees: number): RouteProfile {
+  const radians = (degrees * Math.PI) / 180;
+  const local: (readonly [number, number])[] = [];
+  for (let back = 100; back > 0; back -= 10) {
+    local.push(besideRoad(town.profile, town.origin, junction - back, 0));
+  }
+  for (let out = 0; out <= 400 + 1e-9; out += 10) {
+    local.push(
+      besideRoad(
+        town.profile,
+        town.origin,
+        junction + out * Math.cos(radians),
+        out * Math.sin(radians),
+      ),
+    );
+  }
+  const perDegreeLongitude =
+    METRES_PER_DEGREE_LATITUDE * Math.cos((town.origin.latitude * Math.PI) / 180);
+  return routeProfile(
+    local.map(([x, z]) => ({
+      // `terrain.ts` §`localGroundPosition`, inverted: `x` is metres WEST.
+      position: geographicPosition(
+        degreesLatitude(town.origin.latitude + z / METRES_PER_DEGREE_LATITUDE),
+        degreesLongitude(town.origin.longitude - x / perDegreeLongitude),
+      ),
+      elevation: altitudeMetres(10),
+    })),
+    { loop: false },
+  );
+}
+
+/** Whether `(x, z)` lies within `margin` of one of `roads`' carriageways. */
+function onRoads(roads: readonly SideRoad[], x: number, z: number, margin = 0): boolean {
+  for (const road of roads) {
+    for (let at = 0; at + 3 < road.segments.length; at += 4) {
+      const gap = toSegment(
+        x,
+        z,
+        road.segments[at] as number,
+        road.segments[at + 1] as number,
+        road.segments[at + 2] as number,
+        road.segments[at + 3] as number,
+      );
+      if (gap <= (road.halfWidths[at / 4] as number) + margin) return true;
+    }
+  }
+  return false;
+}
+
+describe('a frame’s town trees by a way out of a fork — PR #3578’s review, through `sceneFrame`', () => {
+  // A way forking off to the right at 20° crosses the right verge some 18 m
+  // past its junction: put the junction there, before a planted verge tree.
+  const verge = placed(MIXED)
+    .filter(
+      (tree) =>
+        tree.setting === 'street' &&
+        beside(MIXED, tree).lateral > 0 &&
+        beside(MIXED, tree).along > 1_300,
+    )
+    .map((tree) => ({ tree, along: beside(MIXED, tree).along }))
+    .sort((a, b) => a.along - b.along)[0];
+  if (verge === undefined) throw new Error('a right verge tree');
+  const out = KERB_LATERAL_METRES + VERGE_TREE_FROM_KERB_METRES;
+  const junction = verge.along - out / Math.tan((20 * Math.PI) / 180);
+  const way = wayOutOf(MIXED, junction, 20);
+  // As `open-world/road.ts` keys a way's view: where its distance zero is on the ride.
+  anchorScenery(way, { seed: MIXED.seed, origin: junction - 100 });
+  const start = atStartLine(MIXED.profile);
+  const frame = sceneFrame({
+    profile: MIXED.profile,
+    origin: MIXED.origin,
+    state: { ...start, ride: { ...start.ride, distance: metres(junction - 60) } },
+    riderDistance: junction - 60,
+    worldCorridor: MIXED.corridor,
+    landClass: MIXED.land,
+    mappedBuildings: MIXED.buildings,
+    mappedTown: mappedTown(MIXED.corridor, MIXED.plans),
+    waysOut: [{ profile: way, fromMetres: 100 }],
+  });
+
+  it('stands none on the way out, nor within its drawn reach of it', () => {
+    const ways = frame.sideRoads.filter((road) => road.junction.source === 'street');
+    // Non-vacuity: the way is drawn, and over the verge tree the placer plants.
+    expect(ways.length).toBeGreaterThan(0);
+    expect(onRoads(ways, verge.tree.x, verge.tree.z)).toBe(true);
+    const trees = frame.scatter.filter(
+      (item) => item.setting === 'street' || item.setting === 'garden',
+    );
+    expect(trees.length).toBeGreaterThan(10);
+    for (const tree of trees) {
+      expect(onRoads(ways, tree.x, tree.z, sideRoadNaturalMargin(tree) - 1e-6)).toBe(false);
+    }
   });
 });
