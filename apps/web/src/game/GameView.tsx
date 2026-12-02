@@ -5376,9 +5376,11 @@ function GameScreen({
       // #3303, ADR 0101: the group, stepped on exactly the simulation steps
       // that ran, as the race above: AFTER the grade is sampled, from the
       // simulation's own odometer and speed, which it reads and never writes
-      // (D-4.5). The rider has stopped, for the line, while the recording
-      // under the ride is paused (the rider's pause or the recorder's
-      // auto-pause) or the power reading is not live (D-4.4, D-6.11).
+      // (D-4.5). The rider has stopped, for the line, while the power reading
+      // is not live (D-4.4, D-6.11). And while the recording under the ride is
+      // paused, by the rider or by the recorder's auto-pause, the whole group
+      // stands still (#3621, the owner's ruling of 2026-12-01): its clock, its
+      // bots and its cues, until the ride resumes.
       const grouped = groupRideRef.current;
       if (grouped !== undefined && stepsRun > 0) {
         const ridden = stepGroupRideSession(grouped, {
@@ -5387,7 +5389,8 @@ function GameScreen({
             distanceM: simulation.state.ride.distance,
             speedMps: simulation.state.ride.speed,
           },
-          riderStopped: !sensors.rider.live || trainerPortRef.current?.recordingPaused?.() === true,
+          riderStopped: !sensors.rider.live,
+          paused: trainerPortRef.current?.recordingPaused?.() === true,
           // #3305: what the cue selector reads. No live reading, no cue (D-6.11).
           powerWatts: sensors.rider.live ? sensors.rider.power : null,
           thresholdWatts: ownThresholdsRef.current.power ?? null,

@@ -1128,3 +1128,35 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   (D-6.1), no bot rides differently, and the rider's physics is not touched (D-4.5). Built in
   `apps/web/src/game/group-ride/ride-group.ts`, `apps/web/src/game/lap-race/pack-layout.ts`
   and `packages/domain/src/group-ride/cues.ts`, `GROUP_RIDE_CODE_VERSION` 14. (#3622)
+- **2026-12-02** — **D-4.4's and D-6.11's *"the group waits"* is no longer what a paused ride
+  does: pausing the ride freezes the whole group.** The owner's ruling of 2026-12-01, from a
+  tablet ride: *pausing the ride freezes the whole group ride, the bots included; nothing
+  moves until the rider resumes.* D-4.4 and D-6.11 had the caller say the rider has stopped
+  while the recording under the ride is paused or the power reading is not live, and the line
+  then waited, at a speed with no lower limit. A rider who paused saw the others ride on,
+  slow and wait as if the ride was still going.
+  1. **A paused ride is not stepped.** While the recording under the ride is paused, by the
+     rider or by the recorder's auto-pause, the group's clock, every bot's place and speed, the
+     rotation's timers (the pull, the dwells), the cue selector's clock and limits, the
+     ledger and the plan's place in it, and the log all stand still. Nothing is said and
+     nothing is booked for the time.
+  2. **On resume it carries on from the tick it stopped at**, with no catch-up and no wait:
+     a ride paused for a minute is, tick for tick, the ride that was not paused. Only where
+     the rider is has moved, if they rolled on while it was paused, and the line reads them
+     from there.
+  3. **A power reading that is not live, with the ride not paused, is as it was**: the caller
+     says the rider has stopped, the line waits, and no cue is selected (D-6.11). That is now
+     all the caller says it for.
+  4. **The drawing**: a paused group is drawn standing, each bot where the last tick left it.
+  5. **The rider has no draft from a paused group** (the review of the build): a group that
+     stands shelters nobody who is still rolling.
+  **The maintainer's choices, for the owner to rule on.** (a) The pause is the recording's,
+  as D-4.4 read it: the rider's own pause and the recorder's auto-pause alike. (b) A cue on
+  the line when the ride is paused stays there through it, its shown time being the group's
+  clock. (c) The rules still take the word that a rider has stopped with a live reading (a
+  wait the rider is told of, the entry of 2026-12-01); the game no longer says it, so in
+  the game a line that waits and says so is one whose rider is more than 15 m off the wheel,
+  or a regroup over a crest.
+  Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's physics is not
+  touched (D-4.5). Built in `apps/web/src/game/group-ride/ride-group.ts`
+  (`GroupRideSessionStep.paused`) and `GameView.tsx`, `GROUP_RIDE_CODE_VERSION` 15. (#3621)
