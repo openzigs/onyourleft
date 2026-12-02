@@ -435,6 +435,20 @@ function riderLane(out: ReadonlySet<string>): number {
 }
 
 /**
+ * Whether the line's lane has a bike length of room for the rider where they
+ * are along the road (#3622): no bot of the line's order is drawn nearer than
+ * that. The one aside is beside the line, and no row of it.
+ */
+function roomInTheLine(drawn: Drawn, state: GroupRideState, rider: MemberView): boolean {
+  return drawn.botIds.every((id) => {
+    const bot = state.bots[id];
+    if (bot === undefined || !state.rotation.order.includes(id)) return true;
+    const by = bot.distanceM + (drawn.pack.get(id)?.shift ?? 0) - rider.distanceM;
+    return Math.abs(by) >= ROOM_METRES;
+  });
+}
+
+/**
  * Whether the rider is drawn in {@link GROUP_MOVE_LANE} this tick (#3622):
  * the layout has a bot of the line to draw past them, one it rows behind
  * them that is still drawn ahead, or one it rows ahead that is still drawn
@@ -454,20 +468,6 @@ function riderLane(out: ReadonlySet<string>): number {
  * Only for a rider in a seat: one aside is in the pull-off lane, and one off
  * the line has no seat to be drawn in.
  */
-/**
- * Whether the line's lane has a bike length of room for the rider where they
- * are along the road (#3622): no bot of the line's order is drawn nearer than
- * that. The one aside is beside the line, and no row of it.
- */
-function roomInTheLine(drawn: Drawn, state: GroupRideState, rider: MemberView): boolean {
-  return drawn.botIds.every((id) => {
-    const bot = state.bots[id];
-    if (bot === undefined || !state.rotation.order.includes(id)) return true;
-    const by = bot.distanceM + (drawn.pack.get(id)?.shift ?? 0) - rider.distanceM;
-    return Math.abs(by) >= ROOM_METRES;
-  });
-}
-
 function riderOutOfPlace(
   drawn: Drawn,
   state: GroupRideState,
