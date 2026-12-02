@@ -409,16 +409,16 @@ describe('#2669 — the sensors a phone remembers, on the Devices screen', () =>
       now: () => unixSeconds(0),
       remembered: transportSeed(remembered),
     });
+    const service = {
+      start: async () => Promise.resolve(),
+      stop: async () => Promise.resolve(),
+      notificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
+      requestNotificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
+    };
     const controller = createShellRideController(
       {
-        capacitorRecordingServicePlugin: () => ({
-          start: async () => Promise.resolve(),
-          stop: async () => Promise.resolve(),
-          notificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
-          requestNotificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
-        }),
-        recordingServiceKeepAlive,
-        recordingServiceNotificationPermission,
+        keepAlive: recordingServiceKeepAlive(service),
+        notificationPermission: recordingServiceNotificationPermission(service),
       },
       {
         transport,

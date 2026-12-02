@@ -743,6 +743,7 @@ import { GROWN_SPECIES, growTree, type GrownMesh, type GrownSpecies } from './gr
 import {
   drawnScale,
   fenceFoldOf,
+  hedgeFoldOf,
   PLAN_SLOTS,
   rockSeat,
   SCENERY_SETTINGS,
@@ -1591,6 +1592,8 @@ const HEDGE_END_SHARE = { width: 0.45, height: 0.55 } as const;
  * unchanged (`boundary-footprint.test.ts`). 276 triangles: under a
  * structure's ceiling (`realistic-budget.ts` §`REALISTIC_TRIANGLES`), and the
  * same shape in both worlds. One shape, so still one instanced hedge draw.
+ * Since #3320 the realistic mesh carries the garden's clipped hedge beside
+ * it ({@link clippedHedgeFoldedGeometry}): 294 triangles an instance there.
  */
 function hedgeGeometry(): BufferGeometry {
   const half = BOUNDARY_PIECE_METRES / 2;
@@ -1653,6 +1656,73 @@ function hedgeGeometry(): BufferGeometry {
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * A clipped hedge's cross-section — #3320, in metres: **0.5** each side of
+ * its line at the foot, battered in to **0.42** under a level top at **1.2**,
+ * whose two shoulders are cut off by **0.08**. Every figure is inside the
+ * field hedge's box (half-width 0.55, top 1.3), so `settlements.ts`
+ * §`STRUCTURE_FOOTPRINTS` and every clearance read off it hold for both.
+ */
+export const CLIPPED_HEDGE_SECTION = {
+  footHalfWidth: 0.5,
+  topHalfWidth: 0.42,
+  top: 1.2,
+  shoulder: 0.08,
+} as const;
+
+/**
+ * A garden's CLIPPED hedge — #3320: square and level where the field's hedge
+ * (#1617, {@link hedgeGeometry}) is rounded and irregular. Built from numbers
+ * beside it (ADR 0009), nothing downloaded, and worn in the same photograph.
+ *
+ * One {@link BOUNDARY_PIECE_METRES} piece along `+z`, its ends square: a loft
+ * of {@link CLIPPED_HEDGE_SECTION}'s six points — the foot, the shoulder and
+ * the top's edge on one side, then the other — from one end to the other, and
+ * each end shut by a fan. Its bottom is open and {@link HEDGE_FOOT_METRES}
+ * under the ground, as the field hedge's is. **18 triangles**: five faces of
+ * two along, four at each end. Unindexed normals, so each face is flat and
+ * the cut reads as cut.
+ *
+ * The realistic world draws it inside the field hedge's own mesh
+ * ({@link clippedHedgeFoldedGeometry}); the stylised world has one hedge.
+ */
+export function clippedHedgeGeometry(): BufferGeometry {
+  const half = BOUNDARY_PIECE_METRES / 2;
+  const { footHalfWidth, topHalfWidth, top, shoulder } = CLIPPED_HEDGE_SECTION;
+  // From the +x foot, over the top, to the −x foot: the field hedge's order,
+  // so the same winding faces out.
+  const section: readonly (readonly [number, number])[] = [
+    [footHalfWidth, -HEDGE_FOOT_METRES],
+    [topHalfWidth, top - shoulder],
+    [topHalfWidth - shoulder, top],
+    [-(topHalfWidth - shoulder), top],
+    [-topHalfWidth, top - shoulder],
+    [-footHalfWidth, -HEDGE_FOOT_METRES],
+  ];
+  const positions: number[] = [];
+  for (const z of [-half, half]) {
+    for (const [x, y] of section) positions.push(x, y, z);
+  }
+  const row = section.length;
+  const index: number[] = [];
+  for (let face = 0; face + 1 < row; face += 1) {
+    const a = face;
+    const b = a + 1;
+    const c = a + row;
+    const d = c + 1;
+    index.push(a, b, c, b, d, c);
+  }
+  // Each end a fan from its +x foot: away from the piece at both.
+  for (let corner = 1; corner + 1 < row; corner += 1) {
+    index.push(0, corner + 1, corner);
+    index.push(row, row + corner, row + corner + 1);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setIndex(index);
   return geometry;
 }
 
@@ -24175,6 +24245,18 @@ function structureMaterials(
 }
 
 /**
+ * The realistic hedge's own pair — #3320: its surface's, constructed afresh,
+ * each taught the clipped hedge ({@link withClippedHedge}).
+ */
+function clippedHedgeMaterials(
+  surface: StructureSurface,
+  textures: RealisticWorld['structures'],
+): ShadedMaterials {
+  const made = structureMaterials(surface, textures);
+  return { lit: withClippedHedge(made.lit), flat: withClippedHedge(made.flat) };
+}
+
+/**
  * The realistic fence's own pair — #1274: its surface's, constructed afresh,
  * each taught the chain-link ({@link withChainLink}).
  */
@@ -24664,6 +24746,99 @@ function withChainLink<M extends Material>(material: M, wire: Texture): M {
 }
 
 /**
+ * The vertex attribute that says which hedge of the realistic hedge's folded
+ * mesh a vertex is — #3320: 0 the field's rounded hedge, 1 the garden's
+ * clipped one. @see clippedHedgeFoldedGeometry
+ */
+export const HEDGE_PART_ATTRIBUTE = 'oylHedgePart';
+
+/**
+ * The instance attribute that says which hedge an instance is — #3320:
+ * `scenery-plan.ts` §`hedgeFoldOf`. @see ScatterFold
+ */
+export const HEDGE_SHAPE_ATTRIBUTE = 'oylHedgeShape';
+
+/**
+ * The vertex rule {@link withClippedHedge} splices after `begin_vertex` —
+ * #3320, the chain-link's fold ({@link CHAIN_LINK_FOLD_GLSL}): a vertex of
+ * the hedge its instance is not goes to the instance's origin, every corner
+ * of its triangles to one point, which draws nothing.
+ *
+ * Exported for `clipped-hedge.test.ts`, which runs it.
+ */
+export const HEDGE_FOLD_GLSL = `if (abs(${HEDGE_PART_ATTRIBUTE} - ${HEDGE_SHAPE_ATTRIBUTE}) > 0.5) transformed = vec3(0.0);`;
+
+/** The materials {@link withClippedHedge} has taught. */
+const CLIPPED_HEDGE_TAUGHT = new WeakSet<Material>();
+
+/**
+ * Whether a material draws the clipped hedge folded into the field hedge.
+ *
+ * @test-facing held by `clipped-hedge.test.ts`
+ */
+export function drawsClippedHedge(material: Material): boolean {
+  return CLIPPED_HEDGE_TAUGHT.has(material);
+}
+
+/**
+ * Teaches the realistic hedge's material the clipped hedge — #3320: the fold
+ * ({@link HEDGE_FOLD_GLSL}) and nothing else, since both hedges wear the
+ * same photograph. Throws, as every splice here does, if three's program no
+ * longer holds an include it is spliced at.
+ */
+function withClippedHedge<M extends Material>(material: M): M {
+  CLIPPED_HEDGE_TAUGHT.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#3320's clipped hedge";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\nattribute float ${HEDGE_PART_ATTRIBUTE};\nattribute float ${HEDGE_SHAPE_ATTRIBUTE};`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\n${HEDGE_FOLD_GLSL}`,
+      'vertex',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-clipped-hedge`;
+  return material;
+}
+
+/**
+ * The realistic hedge's one instanced shape — #3320: the field hedge `like`
+ * (`realisticStructureGeometry('hedge', 'hedge')`) and the clipped hedge
+ * ({@link clippedHedgeGeometry}, taken through {@link projectedInMetres} in
+ * the same photograph) together, each vertex marked with its hedge
+ * ({@link HEDGE_PART_ATTRIBUTE}).
+ *
+ * ⚠️ **Folded, not a mesh of its own**, as #3320 asks: a shape of its own
+ * would be a mesh more than `realistic-budget.ts`
+ * §`REALISTIC_STRUCTURE_MESHES`' 36, which the owner allowed for the built
+ * fences and nothing else. What it costs is its 18 triangles on every hedge
+ * instance, under `realistic-budget.ts` §`REALISTIC_TRIANGLES`' `structure`.
+ */
+export function clippedHedgeFoldedGeometry(like: BufferGeometry): BufferGeometry {
+  const tile = surfaceRepeat(REALISTIC_STRUCTURE_SURFACES.hedge);
+  const clipped = projectedInMetres(clippedHedgeGeometry(), tile, 1, false);
+  const field = like.getAttribute('position').count;
+  const geometry = mergeGeometries([like, clipped]);
+  clipped.dispose();
+  if (geometry === null) throw new Error('the two hedges could not be merged');
+  const parts = new Float32Array(geometry.getAttribute('position').count).fill(1);
+  parts.fill(0, 0, field);
+  geometry.setAttribute(HEDGE_PART_ATTRIBUTE, new BufferAttribute(parts, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
  * The realistic fence's one instanced shape — #1274: the field fence `fence`
  * (`realisticStructureGeometry('fence', 'planks')`) and the chain-link piece
  * together, each vertex marked with its part ({@link CHAIN_LINK_PART_ATTRIBUTE}).
@@ -24806,9 +24981,21 @@ export class RealisticStructureBelts {
         // fence's second variant with one mesh of its own, after the fence's
         // height is read.
         if (kind === 'fence') shapes.push(builtFenceGeometry(shapes[0] as BufferGeometry));
+        // #3320: the garden's clipped hedge folded into the field hedge's
+        // one shape, after its height is read.
+        if (kind === 'hedge') {
+          const folded = clippedHedgeFoldedGeometry(shapes[0] as BufferGeometry);
+          (shapes[0] as BufferGeometry).dispose();
+          shapes[0] = folded;
+        }
         models.set(kind, shapes);
       }
       const folds = chainLink !== undefined && models.has('fence');
+      // ⚠️ A belt folds one kind (`ScatterFold`): the hedge wears its own
+      // surface and the fence planks, so no belt holds both.
+      if (folds && models.has('hedge')) {
+        throw new Error(`${surface}: the fence and the hedge cannot both fold in one belt`);
+      }
       const belt = new ScatterBelt(models, {
         skip: new Set(SCENERY_KINDS.filter((kind) => !models.has(kind))),
         materials: structureMaterials(surface, textures),
@@ -24823,7 +25010,16 @@ export class RealisticStructureBelts {
                 shapeOf: fenceFoldOf,
               },
             }
-          : {}),
+          : models.has('hedge')
+            ? {
+                fold: {
+                  kind: 'hedge',
+                  materials: clippedHedgeMaterials(surface, textures),
+                  attribute: HEDGE_SHAPE_ATTRIBUTE,
+                  shapeOf: hedgeFoldOf,
+                },
+              }
+            : {}),
       });
       // The belt wears copies. @see ScatterBelt's constructor
       for (const shapes of models.values()) for (const geometry of shapes) geometry.dispose();

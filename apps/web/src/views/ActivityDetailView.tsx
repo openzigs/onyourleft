@@ -157,6 +157,7 @@ import { DRAFTED_RIDE_NOTE, DRAFTED_RIDE_TEXT } from '../game/solo-draft';
 import type { MapPort } from '../map/port';
 import { trackGeometry, type TrackGeometry } from '../map/track';
 import { raceFactTerm, raceFactText } from '../rooms/race-result';
+import { useOffered } from '../shell/offered';
 import { hrefFor, routeById } from '../shell/routes';
 
 /**
@@ -335,6 +336,8 @@ export function ActivityDetailView({
   snapshots,
   embedded = false,
 }: ActivityDetailViewProps): JSX.Element {
+  // #1780: the write-up and the race consent need an instance, not offered on iOS.
+  const offered = useOffered();
   // Read once, when the screen opens: the switch is on the Settings screen, so
   // it cannot change while this one is showing.
   const [tiles] = useState(() => readMapTilesChoice(preferences ?? deviceStorage()));
@@ -1104,21 +1107,26 @@ export function ActivityDetailView({
         It sends nothing until that is pressed. With no instance it is one
         sentence.
       */}
-          <RideWriteUpSection
-            instance={instanceWriteUp}
-            activityId={activity.id}
-            initial={savedWriteUp}
-            reread={async () =>
-              port === undefined ? { kind: 'none' } : readWriteUp(port, activity.id)
-            }
-          />
+          {/* #1780: AI analysis runs only on an instance (ADR 0046 D-1), and
+            where none is offered (the iOS app) the section is not drawn. */}
+          {!offered.instance ? null : (
+            <RideWriteUpSection
+              instance={instanceWriteUp}
+              activityId={activity.id}
+              initial={savedWriteUp}
+              reread={async () =>
+                port === undefined ? { kind: 'none' } : readWriteUp(port, activity.id)
+              }
+            />
+          )}
 
           {/*
         #793. The ride's "may be raced" consent (ADR 0021 D-5.1): off unless
         the rider turns it on here, revocable here, and never the share
         setting. On every ride, because consent is per ride.
       */}
-          <RaceConsentSection port={port} activity={activity} />
+          {/* #1780: another rider races a ghost through an instance only. */}
+          {!offered.instance ? null : <RaceConsentSection port={port} activity={activity} />}
 
           {/*
         #836. The rider's own note on this ride, for the analysis to look back

@@ -34,9 +34,12 @@
  *   between two spells of the same other role (last wheel, *ahead*, last
  *   wheel), which is what the owner saw dozens of times;
  * - **time `off-the-front`**, and how many spells of it;
- * - **turns out of order**: a new front who is not the one after the last
- *   front in the line's order as it set off, so a rider passed over for the
- *   front is a turn out of order;
+ * - **turns out of order**: a bot new to the front who was not on the old
+ *   front's wheel at the window before, so a rider passed over for the front
+ *   is a turn out of order. Not the line's order as it set off, and never the
+ *   rider (#3498, the owner's ruling of 2026-11-29): the rider's seat follows
+ *   the road, so a rider who rides up the line has the front when they ride
+ *   past it, out of the order the line set off in, and nobody is passed over;
  * - **the place agreeing**: the share of windows where *In line* reads the
  *   place the rider is drawn in;
  * - **the longest change after a press**, until the line is steady again;
@@ -123,7 +126,7 @@ export interface RideScore {
   readonly offFrontSeconds: number;
   /** How many spells of `off-the-front` the rider had. */
   readonly offFrontSpells: number;
-  /** Changes of the front to anyone but the one after the last front in the line's starting order. */
+  /** Changes of the front to a bot that was not on the old front's wheel at the window before. */
   readonly turnsOutOfOrder: number;
   /** The share of windows where *In line* reads the place the rider is drawn in. */
   readonly placeAgreement: number;
@@ -223,7 +226,8 @@ export function scoreRide(record: RideRecord): RideScore {
 
   let rotations = 0;
   let riderPulls = 0;
-  // A turn out of order is a new front who is not the one after the last in the line as it set off.
+  // A turn out of order is a bot new to the front that was not on the old front's wheel at the
+  // window before. The rider's own riding up the line is never one (#3498).
   let turnsOutOfOrder = 0;
   for (let index = 1; index < windows.length; index += 1) {
     const before = windows[index - 1] as WindowSample;
@@ -231,8 +235,7 @@ export function scoreRide(record: RideRecord): RideScore {
     if (now.front !== before.front) {
       rotations += 1;
       if (now.front === GROUP_RIDE_RIDER_ID) riderPulls += 1;
-      const after = record.lineOrder.indexOf(before.front) + 1;
-      if (now.front !== record.lineOrder[after % record.lineOrder.length]) turnsOutOfOrder += 1;
+      if (now.front !== before.second && now.front !== GROUP_RIDE_RIDER_ID) turnsOutOfOrder += 1;
     }
   }
   if (windows[0]?.front === GROUP_RIDE_RIDER_ID) riderPulls += 1;
