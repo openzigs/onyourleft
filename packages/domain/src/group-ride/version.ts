@@ -38,5 +38,16 @@
  * - **8** (#3501): a queued event whose moment has passed is dropped, not
  *   said late (`cues.ts` §`stillSo`), so a replay says the cues it was ridden
  *   with.
+ * - **9** (#3443): the rotation asks the rider on the front to pull off on a
+ *   climb or a bend as on the level; only the changes the line starts, the
+ *   next rider coming through among them, still wait for the road to clear.
+ * - **10** (#3498): the rider's seat follows the road inside a rotating line, a
+ *   rider is off the front only on a real break (clear of every bot by a bike
+ *   length and the wheel band for 3 s), once per break, and a bot easing off
+ *   a pull latches onto the last bot behind a rider who is up the road of it.
+ *   A member coming through keeps the front until it is past the rider; a
+ *   surge is a jump in the rider's power, so a steady effort is followed; and
+ *   the sweep tows a rider on its wheel back up to the line (the owner's
+ *   rulings of 2026-11-30).
  */
-export const GROUP_RIDE_CODE_VERSION = 8;
+export const GROUP_RIDE_CODE_VERSION = 10;

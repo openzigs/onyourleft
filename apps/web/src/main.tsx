@@ -38,7 +38,7 @@ import {
   type RideController,
 } from './ride/controller';
 import { openCapacitorTrainer, openWebBluetoothTrainer } from './ride/trainer';
-import { androidRecordingService, createShellRideController } from './ride/shell-ride-controller';
+import { createShellRideController, shellKeepAlive } from './ride/shell-ride-controller';
 import { createShellSteeringController } from './ride/shell-steering-controller';
 import {
   createSteeringController,
@@ -463,9 +463,9 @@ async function buildPlatform(
     // question beside it. Built in `ride/shell-ride-controller.ts` rather than
     // here because both are optional options, which `check:wiring` cannot see
     // supplied and nothing tests in this file; see that module's header.
-    // #1755: `RecordingService` is the Android shell's alone; the iOS app's
-    // controller has no keep-alive, as a browser's has none.
-    const rideController = createShellRideController(androidRecordingService(capacitor, mobile), {
+    // #1755: `RecordingService` is the Android shell's alone. #1765: the iOS
+    // app's keep-alive is its own `RideKeepAlive` plugin, spike S1's V1.
+    const rideController = createShellRideController(shellKeepAlive(capacitor, mobile), {
       ...shared,
       transport,
       remembered: rememberedSensors,

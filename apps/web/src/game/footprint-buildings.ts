@@ -416,6 +416,8 @@ import {
 import { DOOR, FOUNDATION_METRES, PLINTH_TOP_METRES } from './buildings';
 import {
   chainLinkPieces,
+  clippedHedgedGrounds,
+  clippedHedgePieces,
   fencedGrounds,
   noiseBarrierPieces,
   timberFencedGrounds,
@@ -6510,8 +6512,10 @@ export function mappedTown(
   const commercial = new Map<number, Map<number, boolean>>();
   // #1274: the grounds a chain-link fence stands beside, and its pieces by route.
   const grounds = fencedGrounds(corridor.landUse);
-  // #3252: the allotments and gardens a timber fence stands beside.
+  // #3252: the allotments a timber fence stands beside.
   const boarded = timberFencedGrounds(corridor.landUse);
+  // #3320: the gardens a clipped hedge stands beside.
+  const hedged = clippedHedgedGrounds(corridor.landUse);
   // Keyed by the profile alone: the pieces' heights also depend on the origin,
   // seed and land, which every caller holds fixed for a whole ride. A caller
   // that varies them for one profile must not share this town.
@@ -6538,6 +6542,8 @@ export function mappedTown(
         ...chainLinkPieces(grounds, route),
         ...timberFencePieces(boarded, route),
         ...noiseBarrierPieces(corridor.streets, route),
+        // #3320: and the gardens' clipped hedges, boundaries of the same piece.
+        ...clippedHedgePieces(hedged, route),
       ];
       chainLinks.set(profile, pieces);
       return pieces;
