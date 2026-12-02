@@ -205,6 +205,12 @@ g mv apps/web/src/main.tsx docs/old/main.tsx && g commit --quiet -m move
 run_filter 'a file moved out of apps/web builds: the deletion counts' true \
   'among them apps/web/src/main.tsx' EVENT=push PUSH_BASE="${moved_from}"
 
+# A path git would quote (non-ASCII bytes) must still be read, not skipped.
+quoted_from="$(g rev-parse HEAD)"
+commit_file 'apps/web/src/caf'$'\303\251''.ts' > /dev/null
+run_filter 'a push that adds a non-ASCII path under apps/web builds' true \
+  'among them apps/web/src/caf' EVENT=push PUSH_BASE="${quoted_from}"
+
 # merge_group: against the queue's base, so an entry ahead of this one counts.
 queue_base="$(g rev-parse HEAD)"
 commit_file packages/sensors/src/index.ts > /dev/null
