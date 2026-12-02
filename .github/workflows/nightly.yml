@@ -963,6 +963,13 @@ jobs:
         timeout-minutes: 10
         run: node apps/mobile/tools/ios-ci.mjs launch "$RUNNER_TEMP/ios-build/Build/Products/Debug-iphonesimulator/App.app"
 
+      # #1763: CoreBluetooth state restoration's decisions as XCTest in the
+      # simulator booted above, as the required shard runs them (#3615: the
+      # night runs the required shard's own steps).
+      - name: Swift unit tests in the simulator
+        timeout-minutes: 8
+        run: node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration
+
   # A red nightly run has to be SEEN, or moving a check here is deleting it.
   # Opens an issue the first time, and comments on it while it stays open.
   report:

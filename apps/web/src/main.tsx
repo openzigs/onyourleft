@@ -346,6 +346,12 @@ interface ClientPlatform {
    */
   readonly menuMusicAutoplay: Promise<boolean> | undefined;
   /**
+   * The iOS restoration hold, for *Erase everything* to forget with the
+   * recording it names — #1763. The shell's ride controller's own; `undefined`
+   * in a browser and the demo, which hold nothing.
+   */
+  readonly restorationHold: TransferPort['restorationHold'];
+  /**
    * Each connected sensor's battery, for Home's sensors module — #2047. A
    * browser's, from the Web Bluetooth transport; `undefined` in the shell,
    * whose plugin reads no Battery Service yet.
@@ -468,8 +474,14 @@ async function buildPlatform(
     // here because both are optional options, which `check:wiring` cannot see
     // supplied and nothing tests in this file; see that module's header.
     // #1755: `RecordingService` is the Android shell's alone. #1765: the iOS
-    // app's keep-alive is its own `RideKeepAlive` plugin, spike S1's V1.
-    const rideController = createShellRideController(shellKeepAlive(capacitor, mobile), {
+    // app's keep-alive is its own `RideKeepAlive` plugin, spike S1's V1, and
+    // #1763: it holds the remembered sensors for CoreBluetooth state
+    // restoration where the transport's traits say it can.
+    const keepAlive = shellKeepAlive(capacitor, mobile, {
+      traits: transport.traits,
+      remembered: rememberedSensors,
+    });
+    const rideController = createShellRideController(keepAlive, {
       ...shared,
       transport,
       remembered: rememberedSensors,
@@ -540,6 +552,8 @@ async function buildPlatform(
       // platform lets it. Asked once, and not awaited: the shell does not wait for it.
       // #1755: Android's alone; the iOS app keeps the first-press rule.
       menuMusicAutoplay: shellMenuMusicAutoplay(capacitor, mobile),
+      // #1763: a no-op unless this is the iOS app holding sensors.
+      restorationHold: { forget: () => rideController.forgetHold() },
       // #2047: the plugin reads no Battery Service, so the shell shows no level.
       battery: undefined,
     };
@@ -556,6 +570,7 @@ async function buildPlatform(
       steering: undefined,
       otherPlayer: undefined,
       menuMusicAutoplay: undefined,
+      restorationHold: undefined,
       battery: undefined,
     };
   }
@@ -586,6 +601,7 @@ async function buildPlatform(
     launch: NO_LAUNCH,
     otherPlayer: undefined,
     menuMusicAutoplay: undefined,
+    restorationHold: undefined,
     // #1826. Its own client on the same `navigator.bluetooth`: each pairing
     // is the rider's press, as every device's is in a browser.
     steering: createSteeringController(
@@ -1093,6 +1109,7 @@ function deviceTrainerTargets(): TrainerTargetMemory {
 function buildTransferPort(
   corridors: WorldCorridorPort,
   heldSnapshots: SideSnapshotPort | undefined,
+  restorationHold: TransferPort['restorationHold'],
 ): TransferPort | undefined {
   if (globalThis.crypto?.subtle === undefined) {
     return undefined;
@@ -1121,6 +1138,8 @@ function buildTransferPort(
     rememberedSensors: deviceRememberedSensors(),
     // #1063: snapshots held in memory for a ride not yet saved go with an erase.
     ...(heldSnapshots === undefined ? {} : { heldSnapshots }),
+    // #1763: the iOS restoration hold and the recording id it names.
+    ...(restorationHold === undefined ? {} : { restorationHold }),
     athleteRow: localAthleteRecord(unixSeconds(Math.floor(Date.now() / 1000))),
   };
 }
@@ -2124,7 +2143,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           rideController={rideController}
           menuSounds={menuSounds}
           menuMusic={menuMusic}
-          transfer={buildTransferPort(worldCorridorPort, sideSnapshots)}
+          transfer={buildTransferPort(worldCorridorPort, sideSnapshots, platform.restorationHold)}
           library={buildLibraryPort()}
           detail={buildDetailPort()}
           {...(instanceAnalysis === undefined ? {} : { instanceAnalysis })}
