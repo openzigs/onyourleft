@@ -280,9 +280,13 @@ function waitingShownNow(
   stopped: boolean,
 ): boolean {
   if (noDropWaitingForRider(noDrop, stopped)) return true;
+  // Held both ways: only a reading that was *Waiting* stays so, and one that
+  // has come back to *Riding at your pace* stays that out to the 5 m band.
   return (
     was &&
     noDropWaitTold(noDrop) &&
+    // Belt and braces: off the wheel behind is the line above, and a rider
+    // off the front reads *Ahead* and is measured from no wheel.
     noDrop.standing === 'with' &&
     noDrop.behindM > GROUP_WAITING_BACK_METRES
   );

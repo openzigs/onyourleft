@@ -1460,12 +1460,35 @@ describe('what the rider is told of a wait — #3593, the owner’s ruling of 20
   });
 
   it('#3632: says it once for the hold: back on the wheel and off it again while the line still holds, nothing more', () => {
-    // Off to 20 m, back to three, and out to nine again, all in the one hold.
+    // Off to 20 m, back to three, out to 4.6 m for a second, and then out to nine, all in the
+    // one hold. Measured: 8 frames of Riding at your pace, 4 of them out past 4 m, and 20
+    // frames off the wheel after.
     const yoyo = (seconds: number): number =>
-      seconds <= 79.75 ? backOnTheWheel(seconds) : Math.min(9, 3 + (seconds - 79.75) * 4);
+      seconds <= 79.75
+        ? backOnTheWheel(seconds)
+        : seconds <= 80.9
+          ? 4.6
+          : Math.min(9, 4.6 + (seconds - 80.9) * 4);
     const frames = placed(yoyo, 90);
     const onIt = frames.filter(({ strip }) => strip.pacing === true);
-    expect(onIt.length).toBeGreaterThanOrEqual(1);
+    expect(onIt.length).toBeGreaterThanOrEqual(7);
+    // Once it has read Riding at your pace, it reads that for as long as the line holds and
+    // the rider is within the 5 m band: out past the 3.5 m it came back at is not Waiting
+    // again (the re-review of #3637: the reading is held both ways).
+    const within = frames.filter(
+      ({ seconds, session }) =>
+        seconds >= (onIt[0]?.seconds ?? Number.POSITIVE_INFINITY) &&
+        session.state.noDrop.hold === 'waiting' &&
+        session.state.noDrop.behindM <= 5,
+    );
+    const outPast = within.filter(
+      ({ session }) => session.state.noDrop.behindM > GROUP_WAITING_BACK_METRES + 0.5,
+    );
+    expect(within.length).toBeGreaterThanOrEqual(7);
+    expect(outPast.length).toBeGreaterThanOrEqual(3);
+    expect(within.every(({ strip }) => strip.pacing === true && strip.waiting === undefined)).toBe(
+      true,
+    );
     // Off the wheel again, the line still holding for them: the strip follows the road.
     const after = frames.filter(
       ({ seconds, session }) =>
@@ -1473,7 +1496,7 @@ describe('what the rider is told of a wait — #3593, the owner’s ruling of 20
         session.state.noDrop.hold === 'waiting' &&
         session.state.noDrop.behindM > 5,
     );
-    expect(after.length).toBeGreaterThanOrEqual(2);
+    expect(after.length).toBeGreaterThanOrEqual(18);
     expect(after.every(({ strip }) => strip.waiting === true)).toBe(true);
     expect(cuesOf(frames).filter((each) => each.kind === 'regroup')).toHaveLength(1);
   });
