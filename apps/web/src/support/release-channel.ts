@@ -63,8 +63,12 @@ const SWITCHING =
  * here claims what installing one over the other keeps: that is Apple's to
  * decide and is not measured. ⚠️ **Draft wording for the owner.**
  */
-const IOS_SWITCHING =
-  'Export your rides, or sync them with an instance, before you move from one to the other.';
+function iosSwitching(instanceOffered: boolean): string {
+  // #1780: where the iOS app offers no instance, it does not point at one.
+  return instanceOffered
+    ? 'Export your rides, or sync them with an instance, before you move from one to the other.'
+    : 'Export your rides before you move from one to the other.';
+}
 
 /**
  * What the About page tells a rider in a native app about where their copy
@@ -73,11 +77,15 @@ const IOS_SWITCHING =
  * @param kind which native shell (#3239), read from the real Capacitor global
  * unless a caller says: it decides only what a build with no channel says,
  * because a channel already names its own platform.
+ * @param instanceOffered whether the iOS sentences may name an instance (#1780):
+ * the iOS app hides it, and a sentence must not point at a hidden feature.
  */
 export function releaseChannelText(
   channel: ReleaseChannel | undefined,
   kind: ShellKind | undefined = shellKind(platformCapacitor()),
+  instanceOffered = true,
 ): string {
+  const IOS_SWITCHING = iosSwitching(instanceOffered);
   switch (channel) {
     case 'app-store':
       return (
@@ -105,8 +113,11 @@ export function releaseChannelText(
       if (kind === 'ios') {
         return (
           'This copy was not built by a release, so it is neither the App Store copy nor a ' +
-          'TestFlight build. Export your rides, or sync them with an instance, before you ' +
-          'replace it with one of them.'
+          `TestFlight build. ${
+            instanceOffered
+              ? 'Export your rides, or sync them with an instance, before you'
+              : 'Export your rides before you'
+          } replace it with one of them.`
         );
       }
       return (

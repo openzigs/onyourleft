@@ -137,12 +137,12 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-one scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-two scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
 `fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three
 minutes on a climb, #3405, #3466's `sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's
 wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
-efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, and #3443's `presses-when-told`)
+efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, #3443's `presses-when-told` and #3446's `sits-in`)
 over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
 `presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
 for its whole length, and **`holds-target.flat.test.ts` rides #3593's road** (one 4 % climb, then
@@ -1768,7 +1768,27 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`setTargetAtTime`, never a step; `music-duck.test.ts`).
                         Since #2219 *Mute sounds* is pressed while the master
                         mute (the header's, menu routes only) is on, and its
-                        unmuting press clears the master before `begin()`
+                        unmuting press clears the master before `begin()`.
+                        #3306: a group ride cue has a sound per kind
+                        (`GROUP_RIDE_CUE_SOUND`: one each for the twelve
+                        events, the drop ride's urgent warning and its drop,
+                        the coaching fade's one soft note and #3499's
+                        coming-through (pull-off's step with a high note in
+                        front) among them, one
+                        shared by every correction; synthesised notes in
+                        `web-audio.ts`, no audio file, cue bus).
+                        `GameView` plays it on the frame it offers the cue's
+                        sentence, so a sentence dropped from the window keeps
+                        its sound; a quiet mark and a ride with no power
+                        reading select no cue and sound nothing; a
+                        walkthrough line (#3425) is no cue kind and sounds
+                        nothing (`groupRideLineSound`); in *Quiet* every cue
+                        offered still sounds.
+                        `group-ride/cue-sounds.test.ts` reads every sound's
+                        notes back off a fake context (`notesOf`) and rides a
+                        scripted rotation; `group-ride-wiring.test.tsx`
+                        §"#3306" the real ride. ⚠️ The shapes are drafts for
+                        the owner's ear on a moving ride
     src/game/hud/climb-ahead.ts
                         a climb or a descent ahead (#399), read off
                         `RouteProfile.grades` with no new engine, from
@@ -2743,10 +2763,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         wraps, a side of the street in turn (by which way
                         each door faces), nearest the point 14 m up the road
                         from the RIDER (`nearWraps`; never the road's
-                        ranking), asked again every `MAPPED_KIT_STRIDE_METRES`
-                        (10 m) and the belt refilled when the answer changes,
-                        so wraps keep beside the rider through a 100 m chunk
-                        (⚠️ a refill up to every 10 m on a street of wraps);
+                        ranking), so wraps keep beside the rider through a
+                        100 m chunk. Two refill rules (`three-renderer.ts`
+                        §`MappedBuildingBelt.needsRefill`): with the kit
+                        loaded the belt asks every `MAPPED_KIT_STRIDE_METRES`
+                        (10 m), and runs the selection into scratch where the
+                        six candidates, AS A SET, are other plans than the
+                        last refill's, or where the last refill drew fewer
+                        than six (#3356: there the guard's answer moves while
+                        the candidates do not); and it is REWRITTEN only where
+                        the wraps that selection would draw are other plans
+                        (`wrapsWouldChange`). ⚠️ A refill every 18 to 29 m on
+                        a street of wraps, 10 m at the most, where a chunk
+                        is 100 m;
                         `MAPPED_KIT_TRIANGLES` (18 000),
                         out of the pooled 23 040 which is NOT raised, and one
                         wrap fewer wherever a wrap would cost the frame a
@@ -3029,11 +3058,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         two sides end as far out: #3454)
                         and more for as far as the road runs under it,
                         ending in a grass embankment that falls at 1 in 2 —
-                        at a short abutment where one stands clear of the
-                        road (on a short bridge at a skew of about 14 to 40
-                        degrees none is on its seat within the span, and its
-                        face goes down to the ground: #3525), else at a
-                        grass end, or open — none of
+                        at a short abutment where one stands on its seat
+                        clear of the road, else at a grass end (never a
+                        concrete face down to the ground: on a short bridge
+                        at a skew of about 14 to 45 degrees none has room
+                        for its seat within the span, #3525), or open — none of
                         it on the carriageway; a
                         `disused` line rusted and grown over, with no sign at
                         its crossing. ⚠️ **Grounded on

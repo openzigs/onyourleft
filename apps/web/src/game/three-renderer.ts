@@ -407,6 +407,8 @@ import {
   HOUSE_KIT,
   PACER_KIT,
   CRANK_AXIS_Z,
+  FOOT_BALL_SHARE,
+  FOOT_TOE_DOWN_RADIANS,
   LEG_BONE_COUNT,
   LIMB_RADIUS_METRES,
   RIDER_BICYCLE_PARTS,
@@ -743,6 +745,7 @@ import { GROWN_SPECIES, growTree, type GrownMesh, type GrownSpecies } from './gr
 import {
   drawnScale,
   fenceFoldOf,
+  hedgeFoldOf,
   PLAN_SLOTS,
   rockSeat,
   SCENERY_SETTINGS,
@@ -895,6 +898,8 @@ import {
   WET_ROAD_SHADE,
   wetSheenIn,
   windowGlowIn,
+  lampGlowIn,
+  tailLampGlowIn,
 } from './weather-look';
 import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
@@ -1591,6 +1596,8 @@ const HEDGE_END_SHARE = { width: 0.45, height: 0.55 } as const;
  * unchanged (`boundary-footprint.test.ts`). 276 triangles: under a
  * structure's ceiling (`realistic-budget.ts` §`REALISTIC_TRIANGLES`), and the
  * same shape in both worlds. One shape, so still one instanced hedge draw.
+ * Since #3320 the realistic mesh carries the garden's clipped hedge beside
+ * it ({@link clippedHedgeFoldedGeometry}): 294 triangles an instance there.
  */
 function hedgeGeometry(): BufferGeometry {
   const half = BOUNDARY_PIECE_METRES / 2;
@@ -1653,6 +1660,73 @@ function hedgeGeometry(): BufferGeometry {
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * A clipped hedge's cross-section — #3320, in metres: **0.5** each side of
+ * its line at the foot, battered in to **0.42** under a level top at **1.2**,
+ * whose two shoulders are cut off by **0.08**. Every figure is inside the
+ * field hedge's box (half-width 0.55, top 1.3), so `settlements.ts`
+ * §`STRUCTURE_FOOTPRINTS` and every clearance read off it hold for both.
+ */
+export const CLIPPED_HEDGE_SECTION = {
+  footHalfWidth: 0.5,
+  topHalfWidth: 0.42,
+  top: 1.2,
+  shoulder: 0.08,
+} as const;
+
+/**
+ * A garden's CLIPPED hedge — #3320: square and level where the field's hedge
+ * (#1617, {@link hedgeGeometry}) is rounded and irregular. Built from numbers
+ * beside it (ADR 0009), nothing downloaded, and worn in the same photograph.
+ *
+ * One {@link BOUNDARY_PIECE_METRES} piece along `+z`, its ends square: a loft
+ * of {@link CLIPPED_HEDGE_SECTION}'s six points — the foot, the shoulder and
+ * the top's edge on one side, then the other — from one end to the other, and
+ * each end shut by a fan. Its bottom is open and {@link HEDGE_FOOT_METRES}
+ * under the ground, as the field hedge's is. **18 triangles**: five faces of
+ * two along, four at each end. Unindexed normals, so each face is flat and
+ * the cut reads as cut.
+ *
+ * The realistic world draws it inside the field hedge's own mesh
+ * ({@link clippedHedgeFoldedGeometry}); the stylised world has one hedge.
+ */
+export function clippedHedgeGeometry(): BufferGeometry {
+  const half = BOUNDARY_PIECE_METRES / 2;
+  const { footHalfWidth, topHalfWidth, top, shoulder } = CLIPPED_HEDGE_SECTION;
+  // From the +x foot, over the top, to the −x foot: the field hedge's order,
+  // so the same winding faces out.
+  const section: readonly (readonly [number, number])[] = [
+    [footHalfWidth, -HEDGE_FOOT_METRES],
+    [topHalfWidth, top - shoulder],
+    [topHalfWidth - shoulder, top],
+    [-(topHalfWidth - shoulder), top],
+    [-topHalfWidth, top - shoulder],
+    [-footHalfWidth, -HEDGE_FOOT_METRES],
+  ];
+  const positions: number[] = [];
+  for (const z of [-half, half]) {
+    for (const [x, y] of section) positions.push(x, y, z);
+  }
+  const row = section.length;
+  const index: number[] = [];
+  for (let face = 0; face + 1 < row; face += 1) {
+    const a = face;
+    const b = a + 1;
+    const c = a + row;
+    const d = c + 1;
+    index.push(a, b, c, b, d, c);
+  }
+  // Each end a fan from its +x foot: away from the piece at both.
+  for (let corner = 1; corner + 1 < row; corner += 1) {
+    index.push(0, corner + 1, corner);
+    index.push(row, row + corner, row + corner + 1);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setIndex(index);
   return geometry;
 }
 
@@ -2482,6 +2556,8 @@ export const GUARD_RAIL_COLOUR = 0x9aa0a3;
 interface FurniturePart {
   readonly colour: number;
   readonly geometry: () => BufferGeometry;
+  /** Whether this part is a lamp's lantern, lit at dusk — #3408. @see DUSK_LIT_ATTRIBUTE */
+  readonly lantern?: true;
 }
 
 /** The paint on the street furniture's metal: a dark green-grey. This repository's own. */
@@ -2546,7 +2622,12 @@ const FURNITURE_STYLE: Readonly<
         geometry: () => new CylinderGeometry(0.06, 0.07, 4.9, 8).translate(0, 2.85, 0),
       },
       { colour: STREET_PAINT, geometry: () => block(0.06, 0.06, 1.1, 0, 5.2, 0.55) },
-      { colour: STREET_CREAM, geometry: () => block(0.3, 0.14, 0.5, 0, 5.08, 1.2) },
+      // #3408: the lantern, lit at dusk.
+      {
+        colour: STREET_CREAM,
+        geometry: () => block(0.3, 0.14, 0.5, 0, 5.08, 1.2),
+        lantern: true,
+      },
     ],
   },
   bollard: {
@@ -3775,7 +3856,7 @@ export class ScatterBelt {
  * |---|---|---|
  * | {@link #bodies} | the frame, the wheels and the rider | it never moves relative to the marker |
  * | {@link #cranksets} | the chainring, the arms and the pedals | ⚠️ it **rotates**, about its own axis |
- * | {@link #limbs} | four leg segments each | ⚠️ each moves **independently** every time the cranks do |
+ * | {@link #limbs} | six leg segments each — two thighs, two shins and, since #2849, two feet | ⚠️ each moves **independently** every time the cranks do |
  *
  * ⚠️ **It is three for one rider and three for all three, and that is #368's
  * whole affordability argument.** Each of those is an `InstancedMesh` now, so
@@ -3891,7 +3972,7 @@ export class RiderBelt {
    *
    * Filled with `NaN`, and `NaN !== NaN`, so a slot that has never been posed
    * always writes — an `InstancedMesh` starts with identity matrices, which
-   * would put all four leg segments inside the bottom bracket.
+   * would put all six leg segments inside the bottom bracket.
    *
    * ⚠️ **Per slot rather than per kind, and cleared when the layout changes.**
    * A slot that held the bot last frame and the ghost this frame is a different
@@ -3937,6 +4018,9 @@ export class RiderBelt {
     // #2596: and every part of a rider faded by its instance.
     withRiderInstance(this.#materials.lit, true);
     withRiderInstance(this.#materials.flat, true);
+    // #3408: and each bicycle's rear light, red at dusk.
+    withDuskGlow(this.#materials.lit, 'oylTailLampGlow');
+    withDuskGlow(this.#materials.flat, 'oylTailLampGlow');
     this.#bodies = riderInstanceChannels(
       new InstancedMesh(mergedParts(RIDER_BICYCLE_PARTS), this.#materials.lit, riders),
       riders,
@@ -4402,7 +4486,7 @@ export class RiderBelt {
     }
   }
 
-  /** Where one rider's four leg segments are, for one crank angle. @see legBones */
+  /** Where one rider's six leg segments are, feet included (#2849), for one crank angle. @see legBones */
   #poseLegs(slot: number, crankAngle: number): void {
     const bones = legBones(crankAngle);
     for (let index = 0; index < LEG_BONE_COUNT; index += 1) {
@@ -5215,6 +5299,8 @@ function riderPartGeometry(each: RiderPart): BufferGeometry {
   paintEveryVertex(geometry, each.colour);
   markKit(geometry, kitRoleOf(each.colour));
   markSteering(geometry, each);
+  // #3408: the saddle's back, which is the rear light.
+  markTailLamp(geometry, each);
   geometry.rotateX(each.pitch).rotateY(each.yaw).rotateZ(each.roll);
   geometry.translate(each.x, each.y, each.z);
   return geometry;
@@ -5499,6 +5585,8 @@ function limbGeometry(): BufferGeometry {
   const geometry = new CylinderGeometry(LIMB_RADIUS_METRES, LIMB_RADIUS_METRES, 1, LIMB_SEGMENTS);
   paintEveryVertex(geometry, RIDER_PALETTE.limb);
   markKit(geometry, KIT_LIMB);
+  // #3408: the legs wear the bicycle's material, and nothing on them glows.
+  markDuskLit(geometry);
   return geometry;
 }
 
@@ -5826,7 +5914,8 @@ function physicalRiderMaterial(): MeshStandardMaterial {
     new MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }),
   );
   withKitPerInstance(material);
-  return withAtmosphere(withRiderInstance(material, true));
+  // #3408: and the rear light, as the stylised pair glow.
+  return withDuskGlow(withAtmosphere(withRiderInstance(material, true)), 'oylTailLampGlow');
 }
 
 /**
@@ -10774,6 +10863,141 @@ const MESH_AUTUMN_LINE = 'diffuseColor.rgb = oylAutumnOf(diffuseColor.rgb, oylAu
  */
 export const WINDOW_GLOW_LINE = 'totalEmissiveRadiance += oylWindowGlow * oylGlow;';
 
+/**
+ * The vertex attribute that marks what is lit at dusk — #3408: 1 on a street
+ * lamp's lantern ({@link FurnitureBelt}) and on a bicycle's rear light
+ * (`bicycle.ts` §`RiderPart.tailLamp`), 0 on every other vertex of the
+ * meshes that carry it.
+ */
+export const DUSK_LIT_ATTRIBUTE = 'oylDuskLit';
+
+/**
+ * The dusk's two lights, linear, each ONE uniform every material that glows
+ * with it shares — #3408: a lamp's lantern (`weather-look.ts`
+ * §`lampGlowIn`) and a bicycle's rear light (§`tailLampGlowIn`). Nought
+ * unless the frame's weather is dusk, so a frame with no weather adds nought
+ * to every fragment: today's frame. The view writes both every frame, in
+ * either world. @see applyDuskGlows
+ */
+const DUSK_GLOWS = {
+  oylLampGlow: { value: new Vector3(0, 0, 0) },
+  oylTailLampGlow: { value: new Vector3(0, 0, 0) },
+} as const;
+
+/** Which of the dusk's lights a material glows with. @see DUSK_GLOWS */
+export type DuskGlow = keyof typeof DUSK_GLOWS;
+
+/**
+ * The line a material adds its dusk light by — #3408: to the fragment three
+ * has just written from its light and its emissive (its `opaque_fragment`),
+ * so the glow is the same at any sun, and before the tone mapping, the colour
+ * space and the fog, which still apply to it. The one line every one of the
+ * three material kinds that glow shares: Lambert and Basic for the stylised
+ * world's lit and unlit rungs, Standard for the realistic world's. ⚠️ Added to
+ * `gl_FragColor` after the chunk rather than to three's own sum before it,
+ * because that sum's name is one `three-seam.test.ts` would read as a third
+ * illumination class.
+ */
+export function duskGlowLine(light: DuskGlow): string {
+  return `gl_FragColor.rgb += ${light} * vOylDuskLit;`;
+}
+
+/** The materials {@link withDuskGlow} has taught. */
+const DUSK_GLOWING = new WeakSet<Material>();
+
+/**
+ * Teaches `material` to glow with one of the dusk's lights where a vertex is
+ * marked {@link DUSK_LIT_ATTRIBUTE} — #3408. Emissive colour in a material
+ * that already exists: no light (ADR 0026 D-9) and no draw call. Chains after
+ * any hook the material already has, so call it after
+ * {@link withKitPerInstance}, which replaces its hook.
+ */
+function withDuskGlow<M extends Material>(material: M, light: DuskGlow): M {
+  if (DUSK_GLOWING.has(material)) return material;
+  DUSK_GLOWING.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#3408's dusk lights";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.uniforms[light] = DUSK_GLOWS[light];
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\nattribute float ${DUSK_LIT_ATTRIBUTE};\nvarying float vOylDuskLit;`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\nvOylDuskLit = ${DUSK_LIT_ATTRIBUTE};`,
+      'vertex',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\nuniform vec3 ${light};\nvarying float vOylDuskLit;`,
+        'fragment',
+        spliced,
+      ),
+      '#include <opaque_fragment>',
+      `#include <opaque_fragment>\n${duskGlowLine(light)}`,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-dusk-${light}`;
+  return material;
+}
+
+/**
+ * Writes the dusk's two lights for the frame about to be drawn, from its
+ * weather — #3408. Called by the view on every frame, in either world, so a
+ * frame after a dusk with no weather writes nought again.
+ *
+ * @returns the two colours written, for the jsdom suite
+ */
+export function applyDuskGlows(weather: DeliveryWeatherFrame | undefined): {
+  readonly lamp: readonly [number, number, number];
+  readonly tailLamp: readonly [number, number, number];
+} {
+  DUSK_GLOWS.oylLampGlow.value.set(...lampGlowIn(weather));
+  DUSK_GLOWS.oylTailLampGlow.value.set(...tailLampGlowIn(weather));
+  return {
+    lamp: DUSK_GLOWS.oylLampGlow.value.toArray(),
+    tailLamp: DUSK_GLOWS.oylTailLampGlow.value.toArray(),
+  };
+}
+
+/**
+ * Marks which vertices of `geometry` are lit at dusk — #3408: those `lit`
+ * says, 1, and every other 0. Every geometry a glowing material draws carries
+ * it, so no draw reads an attribute its geometry lacks.
+ */
+function markDuskLit(
+  geometry: BufferGeometry,
+  lit: (at: number) => boolean = () => false,
+): BufferGeometry {
+  const count = geometry.getAttribute('position').count;
+  const marks = new Float32Array(count);
+  for (let at = 0; at < count; at += 1) marks[at] = lit(at) ? 1 : 0;
+  geometry.setAttribute(DUSK_LIT_ATTRIBUTE, new BufferAttribute(marks, 1));
+  return geometry;
+}
+
+/**
+ * Marks a rider part's rear light — #3408: where the part is the rear light
+ * (`bicycle.ts` §`RiderPart.tailLamp`), the vertices of its face that looks
+ * back, `−Z`, in its own frame; nothing on any other part. Called BEFORE the
+ * part is turned, as {@link markSteering} is.
+ */
+function markTailLamp(geometry: BufferGeometry, part: RiderPart): BufferGeometry {
+  const normal = geometry.getAttribute('normal');
+  return markDuskLit(geometry, (at) => part.tailLamp === true && normal.getZ(at) < -0.5);
+}
+
 /** The materials {@link withWeatherShade} has taught. */
 const WEATHER_SHADED = new WeakSet<Material>();
 
@@ -12945,9 +13169,10 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
       style.parts.map((part) => {
         const geometry = part.geometry();
         paintGrounded(geometry, part.colour, 1, false);
-        return geometry;
+        // #3408: a lantern's every vertex is lit at dusk.
+        return markDuskLit(geometry, () => part.lantern === true);
       }),
-      ['color'],
+      ['color', DUSK_LIT_ATTRIBUTE],
     );
   }
   const tile = style.surface === 'planks' ? REALISTIC_STRUCTURE_SURFACES.planks.tileMetres : 1;
@@ -12961,7 +13186,8 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
       1,
       false,
     );
-    return projected;
+    // #3408: a lantern's every vertex is lit at dusk.
+    return markDuskLit(projected, () => part.lantern === true);
   });
   const joined = mergeGeometries(parts);
   for (const part of parts) part.dispose();
@@ -12977,7 +13203,11 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
  * same geometry and the same call. Its coordinates are all nought: the painted
  * material reads no map.
  */
-function roadsideFurnitureGeometry(model: RoadsideGeometry): BufferGeometry {
+function roadsideFurnitureGeometry(
+  model: RoadsideGeometry,
+  /** #3408: which vertices are lit at dusk — none, unless it is the lamp. @see lanternBand */
+  lit: (y: number, top: number) => boolean = () => false,
+): BufferGeometry {
   const vertices = model.position.length / 3;
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(model.position.slice(), 3));
@@ -12988,8 +13218,32 @@ function roadsideFurnitureGeometry(model: RoadsideGeometry): BufferGeometry {
     'oylPart',
     new BufferAttribute(new Float32Array(vertices).fill(LOT_PART.other), 1),
   );
+  let top = -Infinity;
+  for (let at = 1; at < model.position.length; at += 3) {
+    top = Math.max(top, model.position[at] as number);
+  }
+  markDuskLit(geometry, (at) => lit(model.position[at * 3 + 1] as number, top));
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+/**
+ * The lantern of Poly Haven's `street_lamp_01`, as a band of its height —
+ * #3408: from **0.8 m to 0.3 m under its top**. The model is coloured a
+ * vertex at a time in near-blacks only (its glass is not a colour of its own),
+ * so its lantern is found by where it is: read off the committed lamp on
+ * 2026-12-01, the post is under 8 cm across up to 3.0 m, the lantern widens
+ * from 16 cm to 26 cm across between 3.0 and 3.5 m, and its roof and finial
+ * narrow above that to the top at 3.80 m. `realistic-roadside.test.ts` holds
+ * the band to the committed file's own vertices.
+ */
+export const LANTERN_BAND_FROM_TOP_METRES = { low: 0.8, high: 0.3 } as const;
+
+/** Whether a vertex at height `y` of a lamp whose top is at `top` is its lantern. @see LANTERN_BAND_FROM_TOP_METRES */
+function lanternBand(y: number, top: number): boolean {
+  return (
+    y >= top - LANTERN_BAND_FROM_TOP_METRES.low && y <= top - LANTERN_BAND_FROM_TOP_METRES.high
+  );
 }
 
 /**
@@ -13197,11 +13451,19 @@ export class FurnitureBelt {
             ),
           ),
         );
+        // #3408: a lamp's lantern glows at dusk.
+        withDuskGlow(material, 'oylLampGlow');
         materials = { lit: material, flat: material };
       } else {
         materials = {
-          lit: constructed(new MeshLambertMaterial({ vertexColors: true })),
-          flat: constructed(new MeshBasicMaterial({ vertexColors: true })),
+          lit: withDuskGlow(
+            constructed(new MeshLambertMaterial({ vertexColors: true })),
+            'oylLampGlow',
+          ),
+          flat: withDuskGlow(
+            constructed(new MeshBasicMaterial({ vertexColors: true })),
+            'oylLampGlow',
+          ),
         };
       }
       this.#materials.set(surface, materials);
@@ -13210,7 +13472,7 @@ export class FurnitureBelt {
         if (FURNITURE_STYLE[kind].surface !== surface) continue;
         const built =
           world === 'realistic' && kind === 'lamp-post' && lamp !== undefined
-            ? roadsideFurnitureGeometry(lamp)
+            ? roadsideFurnitureGeometry(lamp, lanternBand)
             : furnitureGeometry(kind, world);
         shapes.set(kind, built.index === null ? built : built.toNonIndexed());
         if (built.index !== null) built.dispose();
@@ -21713,19 +21975,9 @@ function handMiddle(mesh: SkinnedMesh, bone: number, into: Vector3): Vector3 {
   return into.divideScalar(count);
 }
 
-/**
- * How far along a foot, from the heel to the toe, its ball is — the part of
- * the sole a cyclist's shoe is clipped to its pedal under: **0.7**.
- */
-const FOOT_BALL_SHARE = 0.7;
-
-/**
- * How far a foot on its pedal is turned toe-down from level: **12°**. A
- * cyclist's foot is never flat on the pedal — the heel rides a little above
- * the ball all round the stroke — and ankling (`bicycle.ts`
- * §`ANKLE_SWING_RADIANS`) swings it either side of this.
- */
-const FOOT_TOE_DOWN_RADIANS = (12 * Math.PI) / 180;
+// `FOOT_BALL_SHARE` and `FOOT_TOE_DOWN_RADIANS` were stated here until #2849,
+// which put the stylised foot on its pedal by the same two numbers: they are
+// `bicycle.ts`'s now, so the two riders' feet cannot be put on by two rules.
 
 /**
  * The ball of a foot, on its sole — in world space, off the pose the skinned
@@ -23293,6 +23545,8 @@ export function realisticBicycleMeshes(
   for (const material of [frameMaterial, rubberMaterial, metalMaterial]) {
     withRiderInstance(material, true);
   }
+  // #3408: the saddle's back is the rear light, and the saddle is rubber.
+  withDuskGlow(rubberMaterial, 'oylTailLampGlow');
   return {
     frame: riderInstanceChannels(tintable(bike.frame, frameMaterial, capacity), capacity),
     rubber: riderInstanceChannels(tintable(bike.rubber, rubberMaterial, capacity), capacity),
@@ -23460,14 +23714,23 @@ function realisticBicycle(): {
     } else if (solid.shape === 'tube') {
       const into = softly(part, frame, rubber);
       const length = solid.length;
-      // three's cylinder: `u` round it, `v` up it from its foot.
+      // three's cylinder: `u` round it, `v` up it from its foot. #2849: a dark
+      // tube that does not turn with the bars is the seat post, which is not
+      // taped: the rubber's flat bead, as the saddle.
+      const taped = into === rubber && part.steers !== undefined;
       const uvs =
         into === rubber
-          ? (u: number, v: number): Uv => tapeUv(v * length, u)
+          ? taped
+            ? (u: number, v: number): Uv => tapeUv(v * length, u)
+            : (): Uv => PLAIN_RUBBER_UV
           : (u: number, v: number): Uv => paintUv(u, v * length);
       into.push(
         placedPart(
-          withUvs(new CylinderGeometry(solid.radius, solid.radius, solid.length, 12), uvs),
+          withUvs(
+            // #2849: twelve sides, unless the part names its own (the seat post's six).
+            new CylinderGeometry(solid.radius, solid.radius, solid.length, solid.sides ?? 12),
+            uvs,
+          ),
           part,
         ),
       );
@@ -23499,9 +23762,13 @@ function realisticBicycle(): {
       const into = softly(part, frame, rubber);
       into.push(
         placedPart(
-          uniformUv(
-            new BoxGeometry(solid.width * 0.8, solid.height, solid.depth),
-            into === rubber ? PLAIN_RUBBER_UV : paintUv(0.5, 0),
+          // #3408: the saddle's back is the rear light, marked before it is placed.
+          markTailLamp(
+            uniformUv(
+              new BoxGeometry(solid.width * 0.8, solid.height, solid.depth),
+              into === rubber ? PLAIN_RUBBER_UV : paintUv(0.5, 0),
+            ),
+            part,
           ),
           part,
         ),
@@ -23535,7 +23802,12 @@ function realisticBicycle(): {
   }
   return {
     frame: merged(frame, ['uv', STEER_ATTRIBUTE]),
-    rubber: merged(rubber, ['uv', STEER_ATTRIBUTE]),
+    // #3408: the rubber wears the rear light's glow, so every piece of it says
+    // whether it is lit; only the saddle's back is.
+    rubber: merged(
+      rubber.map((piece) => (piece.hasAttribute(DUSK_LIT_ATTRIBUTE) ? piece : markDuskLit(piece))),
+      ['uv', STEER_ATTRIBUTE, DUSK_LIT_ATTRIBUTE],
+    ),
     metal: merged(metal, ['uv', STEER_ATTRIBUTE]),
   };
 }
@@ -23618,7 +23890,7 @@ export function realisticBicycleTriangles(): number {
 
 /**
  * The triangles ONE stylised rider submits — its bicycle and body, upper body,
- * crankset and four leg segments — #783, for `realistic-budget.ts`
+ * crankset and six leg segments (#2849's feet among them) — #783, for `realistic-budget.ts`
  * §`REALISTIC_REMOTE_STYLISED_RIDERS`' arithmetic, which draws remote riders
  * past the nearest two with the stylised rider in the realistic world.
  *
@@ -24175,6 +24447,18 @@ function structureMaterials(
 }
 
 /**
+ * The realistic hedge's own pair — #3320: its surface's, constructed afresh,
+ * each taught the clipped hedge ({@link withClippedHedge}).
+ */
+function clippedHedgeMaterials(
+  surface: StructureSurface,
+  textures: RealisticWorld['structures'],
+): ShadedMaterials {
+  const made = structureMaterials(surface, textures);
+  return { lit: withClippedHedge(made.lit), flat: withClippedHedge(made.flat) };
+}
+
+/**
  * The realistic fence's own pair — #1274: its surface's, constructed afresh,
  * each taught the chain-link ({@link withChainLink}).
  */
@@ -24664,6 +24948,99 @@ function withChainLink<M extends Material>(material: M, wire: Texture): M {
 }
 
 /**
+ * The vertex attribute that says which hedge of the realistic hedge's folded
+ * mesh a vertex is — #3320: 0 the field's rounded hedge, 1 the garden's
+ * clipped one. @see clippedHedgeFoldedGeometry
+ */
+export const HEDGE_PART_ATTRIBUTE = 'oylHedgePart';
+
+/**
+ * The instance attribute that says which hedge an instance is — #3320:
+ * `scenery-plan.ts` §`hedgeFoldOf`. @see ScatterFold
+ */
+export const HEDGE_SHAPE_ATTRIBUTE = 'oylHedgeShape';
+
+/**
+ * The vertex rule {@link withClippedHedge} splices after `begin_vertex` —
+ * #3320, the chain-link's fold ({@link CHAIN_LINK_FOLD_GLSL}): a vertex of
+ * the hedge its instance is not goes to the instance's origin, every corner
+ * of its triangles to one point, which draws nothing.
+ *
+ * Exported for `clipped-hedge.test.ts`, which runs it.
+ */
+export const HEDGE_FOLD_GLSL = `if (abs(${HEDGE_PART_ATTRIBUTE} - ${HEDGE_SHAPE_ATTRIBUTE}) > 0.5) transformed = vec3(0.0);`;
+
+/** The materials {@link withClippedHedge} has taught. */
+const CLIPPED_HEDGE_TAUGHT = new WeakSet<Material>();
+
+/**
+ * Whether a material draws the clipped hedge folded into the field hedge.
+ *
+ * @test-facing held by `clipped-hedge.test.ts`
+ */
+export function drawsClippedHedge(material: Material): boolean {
+  return CLIPPED_HEDGE_TAUGHT.has(material);
+}
+
+/**
+ * Teaches the realistic hedge's material the clipped hedge — #3320: the fold
+ * ({@link HEDGE_FOLD_GLSL}) and nothing else, since both hedges wear the
+ * same photograph. Throws, as every splice here does, if three's program no
+ * longer holds an include it is spliced at.
+ */
+function withClippedHedge<M extends Material>(material: M): M {
+  CLIPPED_HEDGE_TAUGHT.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#3320's clipped hedge";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\nattribute float ${HEDGE_PART_ATTRIBUTE};\nattribute float ${HEDGE_SHAPE_ATTRIBUTE};`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\n${HEDGE_FOLD_GLSL}`,
+      'vertex',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-clipped-hedge`;
+  return material;
+}
+
+/**
+ * The realistic hedge's one instanced shape — #3320: the field hedge `like`
+ * (`realisticStructureGeometry('hedge', 'hedge')`) and the clipped hedge
+ * ({@link clippedHedgeGeometry}, taken through {@link projectedInMetres} in
+ * the same photograph) together, each vertex marked with its hedge
+ * ({@link HEDGE_PART_ATTRIBUTE}).
+ *
+ * ⚠️ **Folded, not a mesh of its own**, as #3320 asks: a shape of its own
+ * would be a mesh more than `realistic-budget.ts`
+ * §`REALISTIC_STRUCTURE_MESHES`' 36, which the owner allowed for the built
+ * fences and nothing else. What it costs is its 18 triangles on every hedge
+ * instance, under `realistic-budget.ts` §`REALISTIC_TRIANGLES`' `structure`.
+ */
+export function clippedHedgeFoldedGeometry(like: BufferGeometry): BufferGeometry {
+  const tile = surfaceRepeat(REALISTIC_STRUCTURE_SURFACES.hedge);
+  const clipped = projectedInMetres(clippedHedgeGeometry(), tile, 1, false);
+  const field = like.getAttribute('position').count;
+  const geometry = mergeGeometries([like, clipped]);
+  clipped.dispose();
+  if (geometry === null) throw new Error('the two hedges could not be merged');
+  const parts = new Float32Array(geometry.getAttribute('position').count).fill(1);
+  parts.fill(0, 0, field);
+  geometry.setAttribute(HEDGE_PART_ATTRIBUTE, new BufferAttribute(parts, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
  * The realistic fence's one instanced shape — #1274: the field fence `fence`
  * (`realisticStructureGeometry('fence', 'planks')`) and the chain-link piece
  * together, each vertex marked with its part ({@link CHAIN_LINK_PART_ATTRIBUTE}).
@@ -24806,9 +25183,21 @@ export class RealisticStructureBelts {
         // fence's second variant with one mesh of its own, after the fence's
         // height is read.
         if (kind === 'fence') shapes.push(builtFenceGeometry(shapes[0] as BufferGeometry));
+        // #3320: the garden's clipped hedge folded into the field hedge's
+        // one shape, after its height is read.
+        if (kind === 'hedge') {
+          const folded = clippedHedgeFoldedGeometry(shapes[0] as BufferGeometry);
+          (shapes[0] as BufferGeometry).dispose();
+          shapes[0] = folded;
+        }
         models.set(kind, shapes);
       }
       const folds = chainLink !== undefined && models.has('fence');
+      // ⚠️ A belt folds one kind (`ScatterFold`): the hedge wears its own
+      // surface and the fence planks, so no belt holds both.
+      if (folds && models.has('hedge')) {
+        throw new Error(`${surface}: the fence and the hedge cannot both fold in one belt`);
+      }
       const belt = new ScatterBelt(models, {
         skip: new Set(SCENERY_KINDS.filter((kind) => !models.has(kind))),
         materials: structureMaterials(surface, textures),
@@ -24823,7 +25212,16 @@ export class RealisticStructureBelts {
                 shapeOf: fenceFoldOf,
               },
             }
-          : {}),
+          : models.has('hedge')
+            ? {
+                fold: {
+                  kind: 'hedge',
+                  materials: clippedHedgeMaterials(surface, textures),
+                  attribute: HEDGE_SHAPE_ATTRIBUTE,
+                  shapeOf: hedgeFoldOf,
+                },
+              }
+            : {}),
       });
       // The belt wears copies. @see ScatterBelt's constructor
       for (const shapes of models.values()) for (const geometry of shapes) geometry.dispose();
@@ -27586,7 +27984,7 @@ export class MappedBuildingBelt {
   /** #3334: the plans the last refill drew as wraps, the first {@link #drawnWraps} of it. */
   readonly #wrapPlans = new Int32Array(MAPPED_KIT_NEAR_MAX);
   #drawnWraps = 0;
-  /** #3334: the wraps' candidates when last asked after, the first {@link #candidateCount} of it. */
+  /** #3334: the wraps' candidates at the last refill, the first {@link #candidateCount} of it. */
   readonly #candidates = new Int32Array(MAPPED_KIT_NEAR_MAX);
   #candidateCount = 0;
   /** #3334: scratch for {@link wrapsWouldChange}'s selection. */
@@ -27770,36 +28168,47 @@ export class MappedBuildingBelt {
   /**
    * Whether a frame at `chunk` needs a refill: the rider's chunk changed, or
    * the rung did. Or, #3334, whether it must be ASKED whether the wraps would
-   * change ({@link wrapsWouldChange}): with the downtown kit loaded, `view`
-   * given and at least one wrap drawn by the last refill, once the rider is
-   * `realistic-budget.ts` §`MAPPED_KIT_STRIDE_METRES` on from where that was
-   * last asked. So the wraps keep beside the rider and do not wait a chunk.
+   * change ({@link wrapsWouldChange}): with the downtown kit loaded and
+   * `view` given, once the rider is `realistic-budget.ts`
+   * §`MAPPED_KIT_STRIDE_METRES` on from where that was last asked. So the
+   * wraps keep beside the rider and do not wait a chunk.
    *
-   * ⚠️ **Never between chunks where the last refill drew no wrap** — PR
-   * #3343's review: on a street the house models spend the pool of, the
-   * guard draws none, and asking rewrote the whole belt three times as often
-   * as before for nothing. So a ride that comes on its first wrappable
-   * building mid-chunk draws its extrusion until the chunk's end, 100 m at
-   * the most.
+   * ⚠️ **Asked where the last refill drew no wrap too** — #3356. PR #3343's
+   * review had it not asked there: on a street the house models spend the
+   * pool of, the guard draws none, and asking rewrote the whole belt for
+   * nothing. {@link wrapsWouldChange} now keeps a refill that would draw no
+   * other wraps from rewriting anything, and not asking cost wraps: with 16
+   * billboards on such a street a ride drew 0.29 wraps a frame where a fresh
+   * refill drew 0.51.
+   *
+   * ⚠️ **And at every stride while the last refill drew fewer than six wraps
+   * and there is a candidate** — #3356. There the guard decides how many are
+   * drawn, and its answer moves with the rider while the candidates do not:
+   * asked only when the candidates changed, a ride on the street of house
+   * models drew 0.09 wraps a frame where a fresh refill drew 0.14, and 1.07
+   * where it drew 0.97. Where all six were drawn the candidates are the
+   * question, and nothing else is asked.
    *
    * One distance a frame until the stride is ridden, and nothing allocated;
    * then one pass over the plans (`mapped-buildings.ts` §`nearWrapsAt`), and
-   * `true` only where the six candidates are other plans than when last
-   * asked. That pass keeps its numbers in typed arrays and writes its list in
-   * place; `mapped-kit-belt.test.ts` holds a moving rider's frames to under
-   * three bytes a frame.
+   * `true` where the six candidates are other plans than the last refill's or
+   * the last refill was short of six. That pass keeps its numbers in typed
+   * arrays and writes its list in place; `mapped-kit-belt.test.ts` holds a
+   * moving rider's frames to under 64 KiB of the young generation over
+   * 20 000 frames, about three bytes a frame. The selection asked after
+   * (`wrapsWouldChange`) does allocate, a little, once a stride at most.
    */
   needsRefill(chunk: number, view?: MappedBuildingsInView): boolean {
     if (chunk !== this.#chunk) return true;
-    if (view === undefined || this.#drawnWraps === 0) return false;
-    const at = this.#wrapsAt;
+    if (view === undefined || this.#houses?.kit === undefined) return false;
+    const from = this.#wrapsAt;
     // Squared, and no `Math.hypot`: the engine's allocates on every call.
-    const dx = view.x - (at[0] as number);
-    const dz = view.z - (at[1] as number);
+    const dx = view.x - (from[0] as number);
+    const dz = view.z - (from[1] as number);
     if (dx * dx + dz * dz < MAPPED_KIT_STRIDE_METRES * MAPPED_KIT_STRIDE_METRES) return false;
     // In place: a frame that is not a refill allocates nothing.
-    at[0] = view.x;
-    at[1] = view.z;
+    from[0] = view.x;
+    from[1] = view.z;
     // The candidates, AS A SET: the same six nearest in another order are no change, and
     // the selection is not run for them. ⚠️ No closure in this method: one that captured a
     // local would have the engine allocate a context on every call (`mapped-blobs.test.ts`).
@@ -27812,11 +28221,13 @@ export class MappedBuildingBelt {
       }
       same = found;
     }
-    this.#remember(now);
-    return !same;
+    // ⚠️ Compared with the LAST REFILL's candidates, not kept here — #3356: with all six drawn,
+    // other candidates are always other wraps, so the belt is refilled, and the refill keeps
+    // them; short of six every stride is asked after whatever they are.
+    return !same || (now.length > 0 && this.#drawnWraps < MAPPED_KIT_NEAR_MAX);
   }
 
-  /** Keeps `candidates` as the wraps' candidates last asked after — #3334. */
+  /** Keeps `candidates` as the wraps' candidates of the last refill — #3334. */
   #remember(candidates: readonly number[]): void {
     this.#candidateCount = Math.min(candidates.length, MAPPED_KIT_NEAR_MAX);
     for (let at = 0; at < this.#candidateCount; at += 1) {
@@ -27835,8 +28246,10 @@ export class MappedBuildingBelt {
    * run into scratch, and its wraps compared with the drawn ones AS A SET.
    * The six nearest in another order, or six candidates of which the guard
    * draws the same four, are no change, and the belt is not rewritten for
-   * them. Run only where the candidates changed ({@link needsRefill}); the
-   * selection's own sort allocates a little, as it does at every refill.
+   * them. Run only where {@link needsRefill} asks: the candidates changed, or
+   * the last refill drew fewer than six (#3356). The selection allocates a
+   * little (each walk's closures, its sort and a view), as it does at every
+   * refill.
    */
   wrapsWouldChange(
     riderX: number,
@@ -28974,11 +29387,13 @@ function groundMappedBuilding(plan: FootprintPlan, caster: BlobCaster): void {
  * each structure item and billboard counted at `REALISTIC_TRIANGLES.structure`.
  * Returns the most procedural structures may then draw until the next refill,
  * or `undefined` on a frame that is not a refill — which reads one number and
- * allocates nothing; since #3334, with the downtown kit loaded and a wrap
- * drawn, it also measures one distance, and once a stride ridden passes over
- * the plans to ask after the wraps (`MappedBuildingBelt.needsRefill`). Only where the wraps' candidates are other plans is
- * the selection run (`wrapsWouldChange`), and the belt rewritten only where
- * the wraps it would draw are.
+ * allocates nothing; since #3334, with the downtown kit loaded, it also
+ * measures one distance, and once a stride ridden passes over the plans to
+ * ask after the wraps (`MappedBuildingBelt.needsRefill`). Only where the
+ * wraps' candidates are other plans, or the last refill drew fewer than six
+ * (#3356), is the selection run (`wrapsWouldChange`), which allocates a
+ * little; and the belt is rewritten only where the wraps it would draw are
+ * other plans.
  *
  * **The frame's procedural buildings and the mapped buildings are ranked
  * together, under the one cap** — the buildings by the road ahead since #2429,
@@ -29031,7 +29446,8 @@ export function refillMappedBuildings(
   RIVALS.count = count;
   RIVALS.triangles = structure;
   // #3334: between chunks the belt is rewritten only where the wraps it draws would be
-  // other plans; asked, and nothing written or allocated, where they would not.
+  // other plans; asked, and nothing written, where they would not. The asking runs the
+  // selection, which allocates a little (#3356), once a stride at most.
   if (between && !belt.wrapsWouldChange(view.x, view.z, budget, RIVALS, view.ahead)) {
     return undefined;
   }
@@ -29042,7 +29458,7 @@ export function refillMappedBuildings(
 /** {@link MappedBuildingBelt.needsRefill}'s list of candidates, reused. */
 const ASKED: number[] = [];
 
-/** {@link refillMappedBuildings}' rivals, reused so asking after the wraps allocates nothing. */
+/** {@link refillMappedBuildings}' rivals, reused: asking after the wraps makes no object for them. */
 const RIVALS: { distances: Float64Array; count: number; triangles: number } = {
   distances: new Float64Array(0),
   count: 0,
@@ -30811,6 +31227,10 @@ export interface DeliveryWeatherReadback {
   readonly impostorSun: readonly [number, number, number];
   /** #2968: the light a lit room's window gives, the uniform the mapped facades read. */
   readonly windowGlow: readonly [number, number, number];
+  /** #3408: the light a lamp's lantern gives, the uniform the street furniture reads. */
+  readonly lampGlow: readonly [number, number, number];
+  /** #3408: the light a bicycle's rear light gives, the uniform the riders' bicycles read. */
+  readonly tailLampGlow: readonly [number, number, number];
   /** The rain's colour, its material's; absent before a frame carried a round. */
   readonly rainColour: readonly [number, number, number] | undefined;
   /** The nearest any streak stands to the camera across the ground, metres; absent with no rain drawn. */
@@ -31321,6 +31741,9 @@ class ThreeGameView implements GameView {
     // those materials. @see REALISTIC_TEXTURE_LOD_BIAS
     REALISTIC_TEXTURE_LOD_BIAS.value =
       this.#drawing === 'realistic' ? this.#quality.textureLodBias : 0;
+    // #3408: the lamps' lanterns and the bicycles' rear lights, lit at dusk,
+    // in either world, so every frame writes them — nought unless it is dusk.
+    applyDuskGlows(this.#weather);
     // #622, for the same reason. Only the realistic world's materials read
     // these, so a stylised frame has nothing to write.
     if (this.#drawing === 'realistic') {
@@ -31683,6 +32106,8 @@ class ThreeGameView implements GameView {
       foliageShade: FOLIAGE.oylWeatherShade.value.toArray(),
       impostorSun: FOLIAGE.oylImpostorSun.value.toArray(),
       windowGlow: FOLIAGE.oylWindowGlow.value.toArray(),
+      lampGlow: DUSK_GLOWS.oylLampGlow.value.toArray(),
+      tailLampGlow: DUSK_GLOWS.oylTailLampGlow.value.toArray(),
       rainColour: this.#delivery?.rainColour(),
       rainClearance:
         this.#delivery?.rainShown() === true

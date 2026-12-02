@@ -401,9 +401,16 @@ export async function eraseDevice(
     readonly trainerTargets?: EraseSideStores | undefined;
     /** The sensors the Android shell remembers, by device id (#2669) — `ride/remembered-sensors.ts`. */
     readonly rememberedSensors?: EraseSideStores | undefined;
+    /**
+     * The iOS restoration hold, its sensors and the recording id it names
+     * (#1763) — `ride/shell-ride-controller.ts` §`forgetHold`. Forgotten
+     * FIRST, so a relaunch can never name a recording the erase took.
+     */
+    readonly restorationHold?: EraseSideStores | undefined;
     readonly athlete?: AthleteRecord | undefined;
   } = {},
 ): Promise<EraseOutcome> {
+  options.restorationHold?.forget();
   options.heldSnapshots?.forget();
   const counts = await store.deleteAthlete(athleteId);
   options.drafts?.forget();

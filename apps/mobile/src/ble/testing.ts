@@ -90,6 +90,13 @@ export interface ScriptedStack {
   readonly connectWaitsFor?: Promise<void>;
   /** #1825: `requestConnectionPriority` rejects with this. */
   readonly connectionPriorityRejectsWith?: unknown;
+  /**
+   * The ids `getDevices` can find, where absent means every id asked — #1762.
+   * iOS's `retrievePeripherals(withIdentifiers:)` answers only peripherals
+   * THIS device has seen, so a CBPeripheral UUID remembered on another phone
+   * (or carried over in a backup) comes back as nothing, with no error.
+   */
+  readonly retrievable?: ReadonlySet<string>;
   /** #1435: what `readRssi` answers, in dBm — or rejects with. */
   readonly rssi?: number;
   readonly rssiRejectsWith?: unknown;
@@ -242,7 +249,8 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
       if (!started) {
         return notInitialized();
       }
-      return Promise.resolve(ids.map((id) => ({ deviceId: id })));
+      const found = ids.filter((id) => stack.retrievable?.has(id) ?? true);
+      return Promise.resolve(found.map((id) => ({ deviceId: id })));
     },
 
     async connect(deviceId, disconnected) {

@@ -8,7 +8,9 @@
  * correction, `m` a quiet mark). Captured once from that code and never
  * regenerated: `learn` must reproduce it window for window. One window has
  * been added by hand since, and says why: #3443's ask on a climb, which the
- * rotation made on the level already.
+ * rotation made on the level already. A second, #3446's: the `surging` ride's
+ * second pull is a new run, said twice, because 160 s passed since the first
+ * pull's last correction (more than `CUE_RUN_QUIET_MS`); on `main` it was marked.
  */
 
 /** One window that selected something: its instant and `e:`, `c:` or `m:` and the kind. */
@@ -92,8 +94,8 @@ export const CUES_ON_MAIN: Readonly<Record<string, readonly MainSelection[]>> = 
     [93000, 'e:back-in-line'],
     [207000, 'e:next-up'],
     [238000, 'e:your-pull'],
-    [243000, 'm:surging'],
-    [263000, 'm:surging'],
+    [243000, 'c:surging'],
+    [263000, 'c:surging'],
     [268000, 'e:pull-off'],
     [269000, 'e:ease'],
     [270000, 'e:last-wheel'],

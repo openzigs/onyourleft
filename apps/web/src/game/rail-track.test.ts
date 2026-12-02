@@ -64,6 +64,7 @@ import {
   RAIL_HEIGHT_METRES,
   RAIL_TRACK_NEAR_METRES,
   RAIL_TRACK_REFRESH_METRES,
+  RAIL_TRACK_STEP_METRES,
   RAIL_TRACK_VIEW_METRES,
   RAIL_WEB,
   railTrack,
@@ -1282,6 +1283,25 @@ function inTheRoad(quads: readonly Quad[]): number {
   return inside;
 }
 
+/**
+ * The grass faces that close a bank's end under a girder where no abutment
+ * does: square across the track at one row, from one foot of the bank over its
+ * crown to the other — so its four corners are on one line seen from above,
+ * whichever way the track runs, and it is wider than the crown.
+ */
+function closingFaces(quads: readonly Quad[]): Quad[] {
+  return quads.filter((quad) => {
+    if (!is(EMBANKMENT_GRASS)(quad)) return false;
+    const [from, , , to] = quad.corners as [Corner, Corner, Corner, Corner];
+    const width = Math.hypot(to.x - from.x, to.z - from.z);
+    if (width < BALLAST_CROWN_METRES + 4) return false;
+    return quad.corners.every(
+      (c) =>
+        Math.abs((c.x - from.x) * (to.z - from.z) - (c.z - from.z) * (to.x - from.x)) < 0.3 * width,
+    );
+  });
+}
+
 describe('a rail bridge’s bank and abutments are kept out of the road — #3253', () => {
   const site = dryStretch(80, 200, 2_600) + 40;
   const solids = (quads: readonly Quad[]): Quad[] =>
@@ -1462,17 +1482,26 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
   });
 
   it.each([
-    ['square to the road and ending in it', [-3, 3], 0, 6],
-    ['square to the road and ending at its edge', [-4, 4], 0, 6],
-    ['at an angle, its ends half a metre off the road’s edge', [-4, 4], 16, 6],
-    ['square to the road, its ends a metre off the road’s edge', [-4.5, 4.5], 0, 6],
+    ['square to the road and ending in it', [-3, 3], 0, 6, 0],
+    ['square to the road and ending at its edge', [-4, 4], 0, 6, 0],
+    // At 14 degrees no abutment has room on its seat within the open span on either side, so each
+    // end of the bank is closed in grass (#3525: before, a concrete wall 6.64 m high each side).
+    ['at an angle, its ends half a metre off the road’s edge', [-4, 4], 16, 0, 2],
+    ['square to the road, its ends a metre off the road’s edge', [-4.5, 4.5], 0, 6, 0],
     // Both faces would stand in the road at the mapped ends, so the span runs on along the track
     // joined to it to where each has room (#3270: before, neither was drawn and the bank's end
-    // stood as a wall).
-    ['at 20 degrees, its ends clear of the road but its abutments’ faces not', [-5.4, 5.4], 15, 6],
+    // stood as a wall). One side finds it a step past the open span, on its seat; the other does
+    // not, and its end is grass (#3525: before, a concrete wall 6.58 m high).
+    [
+      'at 20 degrees, its ends clear of the road but its abutments’ faces not',
+      [-5.4, 5.4],
+      15,
+      3,
+      1,
+    ],
   ] as const)(
-    'on a bridge mapped to end by the road, %s: no concrete on it',
-    (_, ends, lean, count) => {
+    'on a bridge mapped to end by the road, %s: no concrete on it, and none a wall',
+    (_, ends, lean, count, grass) => {
       const quads = frame(
         corridorOf([
           rail([
@@ -1500,9 +1529,17 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
       // end, never two abutments at one end. (Not merely "at most": none at all would pass that.)
       const concrete = quads.filter(is(ABUTMENT));
       expect(concrete).toHaveLength(count);
-      if (count > 0) {
-        expect(concrete.some((quad) => centre(quad).lateral < 0)).toBe(true);
-        expect(concrete.some((quad) => centre(quad).lateral > 0)).toBe(true);
+      // Each end of the bank is closed one way or the other: three quads of concrete, or grass.
+      const closed = closingFaces(quads);
+      expect(closed).toHaveLength(grass);
+      for (const side of [-1, 1]) {
+        const here = (quad: Quad) => Math.sign(centre(quad).lateral) === side;
+        expect(concrete.filter(here).length / 3 + closed.filter(here).length).toBe(1);
+      }
+      // #3525: and its concrete stands on its seat, from under the ballast to there — never down
+      // to the ground, which is a wall.
+      for (const quad of concrete) {
+        expect(span(quad, (c) => c.y)).toBeCloseTo(ABUTMENT_SEAT_METRES - DECK_KERB_METRES, 2);
       }
       for (const tone of [EMBANKMENT_GRASS, PIER_FOOT, PIER_CAP, PIER_CONCRETE]) {
         expect([tone, inTheRoad(quads.filter(is(tone)))]).toEqual([tone, 0]);
@@ -1625,36 +1662,102 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
     expect(inTheRoad(solids(quads))).toBe(0);
   });
 
-  it('at 30 degrees, 24 m long: an abutment at each end of the open span, clear of the road — #3454', () => {
-    const skew = (30 * Math.PI) / 180;
-    const quads = frame(skewed(30));
-    // A face and two wings at each end, one end each side of the road.
-    const concrete = quads.filter(is(ABUTMENT));
-    expect(concrete).toHaveLength(6);
-    expect(concrete.filter((quad) => centre(quad).lateral < 0)).toHaveLength(3);
-    expect(concrete.filter((quad) => centre(quad).lateral > 0)).toHaveLength(3);
-    // Out along the track joined to it, to the open span's end and no farther: the bridge itself
-    // ends 12 m from the crossing.
-    const alongTrack = (quad: Quad): number => {
-      const { along, lateral } = centre(quad);
-      return Math.abs((along - site) * Math.cos(skew) + lateral * Math.sin(skew));
-    };
-    for (const quad of concrete) {
-      expect(alongTrack(quad)).toBeGreaterThan(12 + 1);
-      expect(alongTrack(quad)).toBeLessThan(DECK_SPAN_HALF_METRES + ABUTMENT_WING_BACK_METRES + 1);
-    }
-    expect(inTheRoad(solids(quads))).toBe(0);
-    expect(clearancesUnder(quads).length).toBeGreaterThan(8);
-    expect(Math.min(...clearancesUnder(quads))).toBeGreaterThan(clearUnder - 0.1);
-    // Not asserted: its height. No abutment is on its seat within the open span at this angle, so
-    // each face goes down to the ground — #3525.
-  });
+  it.each([20, 25, 30, 35, 40, 45])(
+    'at %i degrees, 24 m long: no abutment on its seat within the open span, so each end of the bank is grass, not a concrete wall — #3525',
+    (degrees) => {
+      // #3525: the open span ends at its reach, 32 m out along the track joined to the bridge, and
+      // no abutment has room for its seat there at these angles. Before, each end was a concrete
+      // face from under the ballast to the ground, 6.54 to 6.79 m high: a wall.
+      const skew = (degrees * Math.PI) / 180;
+      const quads = frame(skewed(degrees));
+      expect(quads.filter(is(ABUTMENT))).toEqual([]);
+      // The bank is not left open under the girder: its end is closed in grass, one each side.
+      const ends = closingFaces(quads);
+      expect(ends.filter((quad) => centre(quad).lateral < 0)).toHaveLength(1);
+      expect(ends.filter((quad) => centre(quad).lateral > 0)).toHaveLength(1);
+      // Out along the track joined to it, where the open span ends: past the bridge's own end,
+      // 12 m from the crossing, at the span's reach and no farther than a step past it.
+      const alongTrack = (quad: Quad): number => {
+        const { along, lateral } = centre(quad);
+        return Math.abs((along - site) * Math.cos(skew) + lateral * Math.sin(skew));
+      };
+      for (const quad of ends) {
+        expect(alongTrack(quad)).toBeGreaterThan(DECK_SPAN_HALF_METRES - 1);
+        expect(alongTrack(quad)).toBeLessThan(DECK_SPAN_HALF_METRES + RAIL_TRACK_STEP_METRES);
+      }
+      expect(inTheRoad(solids(quads))).toBe(0);
+      expect(clearancesUnder(quads).length).toBeGreaterThan(8);
+      // Not at 20 degrees, whose girder is 0.27 m under its clearance on `main` too: #3563.
+      if (degrees > 20) {
+        expect(Math.min(...clearancesUnder(quads))).toBeGreaterThan(clearUnder - 0.1);
+      }
+    },
+  );
+
+  it.each([50, 60])(
+    'at %i degrees, 24 m long, where an abutment has room for its seat: concrete on it, and no grass end — #3525',
+    (degrees) => {
+      // Non-vacuity of the case above: the grass end is for no room, not for every skew bridge.
+      const quads = frame(skewed(degrees));
+      const concrete = quads.filter(is(ABUTMENT));
+      expect(concrete).toHaveLength(6);
+      expect(concrete.filter((quad) => centre(quad).lateral < 0)).toHaveLength(3);
+      for (const quad of concrete) {
+        expect(span(quad, (c) => c.y)).toBeCloseTo(ABUTMENT_SEAT_METRES - DECK_KERB_METRES, 2);
+      }
+      expect(closingFaces(quads)).toEqual([]);
+      expect(inTheRoad(solids(quads))).toBe(0);
+    },
+  );
+
+  it.each([
+    [20, 120],
+    [30, 120],
+    [40, 200],
+  ])(
+    'on a %i degree bridge %i m long, its own deck past the open span: no concrete wall where the span ends — #3525',
+    (degrees, length) => {
+      // The same shape on a longer bridge: the open span ends on the deck itself, at its reach,
+      // with no room for an abutment's seat. Before, a concrete face 6.0 to 7.0 m high each side.
+      const skew = (degrees * Math.PI) / 180;
+      const lean = (length / 2) * Math.cos(skew);
+      const out = (length / 2) * Math.sin(skew);
+      const quads = frame(
+        corridorOf([
+          rail([
+            [site - lean * 3, -out * 3],
+            [site - lean, -out],
+          ]),
+          rail(
+            [
+              [site - lean, -out],
+              [site + lean, out],
+            ],
+            'bridge',
+          ),
+          rail([
+            [site + lean, out],
+            [site + lean * 3, out * 3],
+          ]),
+        ]),
+      );
+      for (const quad of quads.filter(is(ABUTMENT))) {
+        expect(span(quad, (c) => c.y)).toBeLessThan(ABUTMENT_SEAT_METRES - DECK_KERB_METRES + 0.01);
+      }
+      // Each end of the open span closed, in grass where no seat has room.
+      const ends = closingFaces(quads);
+      expect(ends.some((quad) => centre(quad).lateral < 0)).toBe(true);
+      expect(ends.some((quad) => centre(quad).lateral > 0)).toBe(true);
+      expect(inTheRoad(solids(quads))).toBe(0);
+      expect(Math.min(...clearancesUnder(quads))).toBeGreaterThan(clearUnder - 0.1);
+    },
+  );
 
   it('at 20 degrees, where an abutment first has room a step past the open span: it stands there on its seat — #3454', () => {
     // The table's 20 degree bridge. On the side its line starts from, the first row with room for
     // an abutment is past the open span's 32 m: the abutment stands there and is not moved in to
-    // the span's end, where it would have no room and be a wall to the ground. (The other side's
-    // row past the span has no room either: #3525.)
+    // the span's end, where it would have no room and be a wall to the ground. The other side's
+    // row past the span has no room either, and its end is grass — #3525.
     const quads = frame(
       corridorOf([
         rail([
@@ -1679,6 +1782,9 @@ describe('a rail bridge’s bank and abutments are kept out of the road — #325
     for (const quad of start) {
       expect(span(quad, (c) => c.y)).toBeCloseTo(ABUTMENT_SEAT_METRES - DECK_KERB_METRES, 2);
     }
+    const other = (quad: Quad) => centre(quad).lateral > 0;
+    expect(quads.filter(is(ABUTMENT)).filter(other)).toEqual([]);
+    expect(closingFaces(quads).filter(other)).toHaveLength(1);
     expect(inTheRoad(solids(quads))).toBe(0);
   });
 

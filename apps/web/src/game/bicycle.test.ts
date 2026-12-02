@@ -48,6 +48,8 @@ import {
   CRANK_LENGTH_METRES,
   emptyRiderJoints,
   handPosition,
+  FOOT_BALL_SHARE,
+  FOOT_TOE_DOWN_RADIANS,
   LEG_BONE_COUNT,
   legBones,
   LIMB_RADIUS_METRES,
@@ -539,6 +541,45 @@ describe('the rider sits on the bicycle — #369', () => {
     }
   });
 
+  it('draws the seat post as a thinner, dark tube from the seat cluster to the saddle — #2849', () => {
+    const named = (name: string): RiderPart => {
+      const found = RIDER_BICYCLE_PARTS.find((each) => each.name === name);
+      if (found === undefined) throw new Error(`no ${name}`);
+      return found;
+    };
+    const ends = (tube: RiderPart): { from: [number, number]; to: [number, number] } => {
+      const half = (tube.solid as { readonly length: number }).length / 2;
+      const [dy, dz] = [half * Math.cos(tube.pitch), half * Math.sin(tube.pitch)];
+      return { from: [tube.y - dy, tube.z - dz], to: [tube.y + dy, tube.z + dz] };
+    };
+    const post = named('seat post');
+    const seatTube = named('seat tube');
+    const topTube = ends(named('top tube'));
+    const saddle = named('saddle');
+    const postEnds = ends(post);
+    const tubeEnds = ends(seatTube);
+    // The seat tube stops at the cluster, where the top tube leaves it, and
+    // the post carries on from there: no gap, and no frame tube hiding it.
+    for (const at of [0, 1]) {
+      expect(tubeEnds.to[at]).toBeCloseTo(topTube.from[at] as number, 9);
+      expect(postEnds.from[at]).toBeCloseTo(topTube.from[at] as number, 9);
+    }
+    // On the seat tube's own line, up to the saddle's underside.
+    expect(post.pitch).toBeCloseTo(seatTube.pitch, 9);
+    const under = saddle.y - (saddle.solid as { readonly height: number }).height / 2;
+    expect(under - postEnds.to[0]).toBeGreaterThanOrEqual(0);
+    expect(under - postEnds.to[0]).toBeLessThan(0.01);
+    expect(postEnds.to[0] - postEnds.from[0]).toBeGreaterThan(0.1);
+    // Thinner than the frame, dark, and six sides: 24 triangles in every world.
+    const radius = (part: RiderPart): number => (part.solid as { readonly radius: number }).radius;
+    expect(radius(post)).toBeLessThan(radius(seatTube) * 0.7);
+    expect(radius(post)).toBeGreaterThan(0.01);
+    expect(post.colour).toBe(RIDER_PALETTE.tyre);
+    expect(post.solid).toMatchObject({ shape: 'tube', sides: 6 });
+    // And it is the bicycle's, so it does not turn with the bars.
+    expect(post.steers).toBeUndefined();
+  });
+
   it('gets lower with every position the drag table charges less air for', () => {
     // `rider.ts` orders the three most-air-pushed first and charges 0.42, 0.36
     // and 0.31 m² for them. A bar whose drops were ABOVE its tops would make
@@ -616,24 +657,80 @@ describe('the rider sits on the bicycle — #369', () => {
 });
 
 describe('the legs follow the cranks', () => {
-  it('is two legs of two bones each', () => {
-    expect(legBones(0)).toHaveLength(LEG_BONE_COUNT);
+  it('is two legs of three bones each — a thigh, a shin and, since #2849, a foot', () => {
+    expect(LEG_BONE_COUNT).toBe(6);
+    // Both thighs and shins first, in the order every reader indexes them
+    // by, and the feet after them.
+    expect(legBones(0).map((bone) => bone.name)).toEqual([
+      'thigh 1',
+      'shin 1',
+      'thigh -1',
+      'shin -1',
+      'foot 1',
+      'foot -1',
+    ]);
   });
 
-  it('keeps every foot on its own pedal, at every angle of the stroke', () => {
+  it('puts the ball of every foot on its own pedal, toe-down, at every angle of the stroke — #2849', () => {
     // ⚠️ **The assertion the whole animation rests on.** The pedal position is
     // recomputed here from the crank geometry rather than read out of the
     // result, so a leg solved against the wrong angle, the wrong side or a
     // crank of the wrong length is a red test rather than a rider whose feet
-    // orbit somewhere near their bicycle.
+    // orbit somewhere near their bicycle. Since #2849 it is the BALL of the
+    // foot, on its sole, that is on the pedal — the modeller's pass of
+    // 2026-11-18's rule for the realistic rider.
     for (const angle of ROUND_THE_STROKE) {
       const bones = legBones(angle);
       for (const [index, side] of ([1, -1] as const).entries()) {
-        const shin = bones[index * 2 + 1] as LimbBone;
-        const foot = farEnd(shin);
+        const foot = bones[4 + index] as LimbBone;
+        const heel = nearEnd(foot);
+        const toe = farEnd(foot);
+        const along = { y: (toe.y - heel.y) / foot.length, z: (toe.z - heel.z) / foot.length };
+        // The perpendicular above the foot's middle: its sole is a radius under it.
+        const up = { y: along.z, z: -along.y };
+        expect(up.y).toBeGreaterThan(0);
+        const ball = {
+          y: heel.y + FOOT_BALL_SHARE * foot.length * along.y - LIMB_RADIUS_METRES * up.y,
+          z: heel.z + FOOT_BALL_SHARE * foot.length * along.z - LIMB_RADIUS_METRES * up.z,
+        };
         const pedal = pedalAt(angle, side);
-        expect(foot.y).toBeCloseTo(pedal.y, 9);
-        expect(foot.z).toBeCloseTo(pedal.z, 9);
+        expect(ball.y).toBeCloseTo(pedal.y, 9);
+        expect(ball.z).toBeCloseTo(pedal.z, 9);
+        // Toe-down by the realistic foot's 12°, in the bicycle's frame, at
+        // every angle: the toe ahead of the heel and lower.
+        expect(Math.atan2(heel.y - toe.y, toe.z - heel.z)).toBeCloseTo(FOOT_TOE_DOWN_RADIANS, 9);
+        expect(FOOT_TOE_DOWN_RADIANS).toBeCloseTo((12 * Math.PI) / 180, 12);
+        // A shoe's length, on the leg's own side of the bicycle.
+        expect(foot.length).toBeGreaterThan(0.22);
+        expect(foot.length).toBeLessThan(0.3);
+        expect(foot.x).toBeCloseTo((bones[index * 2] as LimbBone).x, 12);
+      }
+    }
+  });
+
+  it('ends each shin at its foot’s ankle, over the heel, above and behind the pedal — #2849', () => {
+    for (const angle of ROUND_THE_STROKE) {
+      const bones = legBones(angle);
+      for (const [index, side] of ([1, -1] as const).entries()) {
+        const ankle = farEnd(bones[index * 2 + 1] as LimbBone);
+        const foot = bones[4 + index] as LimbBone;
+        const heel = nearEnd(foot);
+        const toe = farEnd(foot);
+        // On the foot's own middle line, so the shin meets the foot rather than air…
+        const offLine =
+          Math.abs((toe.z - heel.z) * (ankle.y - heel.y) - (toe.y - heel.y) * (ankle.z - heel.z)) /
+          foot.length;
+        expect(offLine).toBeLessThan(1e-9);
+        // …nearer the heel than the toe…
+        const along =
+          ((ankle.y - heel.y) * (toe.y - heel.y) + (ankle.z - heel.z) * (toe.z - heel.z)) /
+          (foot.length * foot.length);
+        expect(along).toBeGreaterThan(0.1);
+        expect(along).toBeLessThan(0.4);
+        // …and above and behind the pedal, as an ankle is.
+        const pedal = pedalAt(angle, side);
+        expect(ankle.y - pedal.y).toBeGreaterThan(0.05);
+        expect(pedal.z - ankle.z).toBeGreaterThan(0.05);
       }
     }
   });
@@ -664,16 +761,16 @@ describe('the legs follow the cranks', () => {
       for (const index of [0, 1]) {
         const thigh = bones[index * 2] as LimbBone;
         const hip = nearEnd(thigh);
-        const foot = farEnd(bones[index * 2 + 1] as LimbBone);
+        const ankle = farEnd(bones[index * 2 + 1] as LimbBone);
         const knee = farEnd(thigh);
-        // Twice the signed area of the triangle hip → foot → knee, read in the
+        // Twice the signed area of the triangle hip → ankle → knee, read in the
         // side plane with `y` first. ⚠️ **The sign convention is worth deriving
-        // rather than remembering**: the foot is below the hip, so
-        // `foot.y − hip.y` is negative; a knee ahead of the line therefore has
+        // rather than remembering**: the ankle is below the hip, so
+        // `ankle.y − hip.y` is negative; a knee ahead of the line therefore has
         // `knee.z − hip.z` positive against it, and the product — and so the
         // cross — is **negative**. A knee bending backwards flips it.
-        const cross = (foot.y - hip.y) * (knee.z - hip.z) - (foot.z - hip.z) * (knee.y - hip.y);
-        expect(foot.y).toBeLessThan(hip.y);
+        const cross = (ankle.y - hip.y) * (knee.z - hip.z) - (ankle.z - hip.z) * (knee.y - hip.y);
+        expect(ankle.y).toBeLessThan(hip.y);
         expect(cross).toBeLessThan(-0.02);
         // The same claim said a second way, and without a cross product: a knee
         // that bent backwards would be behind the hip rather than ahead of it.
@@ -682,39 +779,65 @@ describe('the legs follow the cranks', () => {
     }
   });
 
-  it('does not stretch a leg to reach the pedal', () => {
-    // ⚠️ **Within 1 %, not exact, and the 1 % is the clamp.** The leg is fitted
-    // 3 mm short of the furthest point of the stroke — `bicycle.ts` §`legBones`
-    // says why — so the shin spans a little over its own length there. What
-    // this rules out is the naive alternative: a knee put at the midpoint,
-    // which makes both bones as long as the reach and varies them by 60 %
-    // across a revolution.
-    const lengths: number[] = [];
+  it('draws every bone its own length all round the stroke: no leg stretched to its ankle', () => {
+    // ⚠️ **Exact since #2849.** Until then the leg was fitted 3 mm short of
+    // the furthest point of the stroke and the clamp stretched the shin over
+    // it, which this test allowed 1 % for. The ankle is nearer the hip than
+    // the pedal was, so nothing is stretched. What this rules out besides is
+    // the naive alternative: a knee put at the midpoint, which makes both
+    // bones as long as the reach and varies them by 60 % across a revolution.
+    const first = legBones(0);
     for (let step = 0; step <= 720; step += 1) {
-      for (const bone of legBones((step * TAU) / 720)) {
-        lengths.push(bone.length);
-      }
+      legBones((step * TAU) / 720).forEach((bone, index) => {
+        expect(bone.length, bone.name).toBeCloseTo((first[index] as LimbBone).length, 9);
+      });
     }
-    const shortest = Math.min(...lengths);
-    const longest = Math.max(...lengths);
-    expect(longest / shortest).toBeLessThan(1.01);
-    expect(shortest).toBeGreaterThan(0.4);
-    expect(longest).toBeLessThan(0.5);
+    for (const bone of first.slice(0, 4)) {
+      expect(bone.length).toBeGreaterThan(0.4);
+      expect(bone.length).toBeLessThan(0.5);
+    }
   });
 
-  it('keeps the pedal well clear of the hip, at every angle', () => {
+  it('bends the knee at the bottom of every stroke, in every position — #2849', () => {
+    // The leg reaches its ankle, never further than the thigh and the shin
+    // together less 5 cm, so the clamp in `kneeBetween` is not reached by
+    // anything drawn and the knee is never straight — a rider's is not at the
+    // bottom of a stroke, and the modeller's pass found the realistic one
+    // straight only because its foot was 9 cm too low.
+    const [thigh, shin] = legBones(0) as [LimbBone, LimbBone];
+    const postures: readonly DrawnPosture[] = [...RIDING_POSITION_ORDER, 'standing', 'aero'];
+    let furthest = 0;
+    for (const posture of postures) {
+      const stance = stanceOf(posture, emptyRiderStance());
+      for (let step = 0; step < 720; step += 1) {
+        const joints = riderJoints((step * TAU) / 720, emptyRiderJoints(), 0, stance);
+        for (const index of [0, 1] as const) {
+          const ankle = joints.ankle[index];
+          furthest = Math.max(
+            furthest,
+            Math.hypot(ankle.y - joints.hips.y, ankle.z - joints.hips.z),
+          );
+        }
+      }
+    }
+    expect(furthest).toBeLessThan(thigh.length + shin.length - 0.05);
+    // And not folded up either: the seated leg still reaches most of the way.
+    expect(furthest).toBeGreaterThan(0.75);
+  });
+
+  it('keeps the ankle well clear of the hip, at every angle', () => {
     // ⚠️ **The invariant `kneeBetween` divides by, checked rather than
-    // guarded.** If the hip and the pedal ever met there would be no direction
+    // guarded.** If the hip and the ankle ever met there would be no direction
     // to resolve the knee against and the whole rider would leave the screen as
-    // a `NaN`. They are both fixed numbers, so this is a property of the
-    // geometry — and moving the saddle onto the bottom bracket turns it red,
-    // which a branch nothing can reach would not.
+    // a `NaN`. They are both fixed numbers from the pedal, so this is a
+    // property of the geometry — and moving the saddle onto the bottom bracket
+    // turns it red, which a branch nothing can reach would not.
     for (let step = 0; step <= 720; step += 1) {
       for (const index of [0, 1]) {
         const bones = legBones((step * TAU) / 720);
         const hip = nearEnd(bones[index * 2] as LimbBone);
-        const foot = farEnd(bones[index * 2 + 1] as LimbBone);
-        expect(Math.hypot(foot.y - hip.y, foot.z - hip.z)).toBeGreaterThan(0.5);
+        const ankle = farEnd(bones[index * 2 + 1] as LimbBone);
+        expect(Math.hypot(ankle.y - hip.y, ankle.z - hip.z)).toBeGreaterThan(0.4);
       }
     }
   });
@@ -992,7 +1115,7 @@ describe('the joints a realistic body is posed onto — #369', () => {
     ];
   }
 
-  it('puts each knee and foot exactly where the stylised leg puts it, at every angle', () => {
+  it('puts each knee and ankle exactly where the stylised leg puts it, at every angle', () => {
     // ⚠️ The claim #369 needs: ONE source for where a leg is. A realistic knee
     // solved a second way would drift from the stylised one, and the HUD's
     // cadence would be drawn by two different legs.
@@ -1005,12 +1128,18 @@ describe('the joints a realistic body is posed onto — #369', () => {
         const thigh = bones[index * 2] as LimbBone;
         const shin = bones[index * 2 + 1] as LimbBone;
         const [, knee] = ends(thigh);
-        const [, foot] = ends(shin);
+        const [, ankle] = ends(shin);
         expect(joints.knee[index].x).toBeCloseTo(thigh.x, 12);
         expect(joints.knee[index].y).toBeCloseTo(knee[0], 9);
         expect(joints.knee[index].z).toBeCloseTo(knee[1], 9);
-        expect(joints.foot[index].y).toBeCloseTo(foot[0], 9);
-        expect(joints.foot[index].z).toBeCloseTo(foot[1], 9);
+        // #2849: the shin ends at the ankle, and the foot joint is the pedal
+        // under the stylised foot's ball.
+        expect(joints.ankle[index].x).toBeCloseTo(shin.x, 12);
+        expect(joints.ankle[index].y).toBeCloseTo(ankle[0], 9);
+        expect(joints.ankle[index].z).toBeCloseTo(ankle[1], 9);
+        const pedal = pedalAt(angle, index === 0 ? 1 : -1);
+        expect(joints.foot[index].y).toBeCloseTo(pedal.y, 12);
+        expect(joints.foot[index].z).toBeCloseTo(pedal.z, 12);
       }
     }
   });
@@ -1369,8 +1498,9 @@ describe('the rider in each position on the bicycle — #1999', () => {
 
   it('takes a standing rider out of the saddle and forward, with the knee still bent at the bottom of every stroke', () => {
     const seated = riderJoints(0, emptyRiderJoints(), 0);
-    // The thigh and the shin, read where the seated leg reaches its pedal: the top.
-    const shin = apart(seated.knee[0], seated.foot[0]);
+    // The thigh and the shin, read where the seated leg reaches its ankle: the
+    // top. #2849: the ankle, above the pedal, since the foot is drawn.
+    const shin = apart(seated.knee[0], seated.ankle[0]);
     const thigh = apart({ ...seated.hips, x: seated.knee[0].x }, seated.knee[0]);
     const stance = stanceOf('standing', emptyRiderStance());
     for (let angle = 0; angle < 2 * Math.PI; angle += 0.05) {
@@ -1378,12 +1508,12 @@ describe('the rider in each position on the bicycle — #1999', () => {
       // The hips are forward of where the saddle holds them.
       expect(joints.hips.z).toBeGreaterThan(seated.hips.z + 0.15);
       for (const index of [0, 1] as const) {
-        // Each leg's two-bone solve reached its pedal: the shin is its own
+        // Each leg's two-bone solve reached its ankle: the shin is its own
         // length, not stretched past it, and the leg is never straight.
         const knee = joints.knee[index];
-        const foot = joints.foot[index];
-        expect(apart(knee, foot)).toBeCloseTo(shin, 9);
-        expect(apart({ ...joints.hips, x: knee.x }, foot)).toBeLessThan(thigh + shin - 0.01);
+        const ankle = joints.ankle[index];
+        expect(apart(knee, ankle)).toBeCloseTo(shin, 9);
+        expect(apart({ ...joints.hips, x: knee.x }, ankle)).toBeLessThan(thigh + shin - 0.01);
       }
     }
   });
@@ -1902,6 +2032,12 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
       const leg = STAND_IN_LEGS[index];
       if (leg === undefined) throw new Error('no leg');
       const thigh = bone.name.startsWith('thigh');
+      // #2849: a foot in a dark shoe, at the stylised foot's own girth, so the
+      // ball of the foot is still on the pedal.
+      if (bone.name.startsWith('foot')) {
+        expect(leg, bone.name).toEqual({ colour: STAND_IN_PALETTE.shorts, girth: 1 });
+        return;
+      }
       expect(leg.colour, bone.name).toBe(thigh ? STAND_IN_PALETTE.shorts : STAND_IN_PALETTE.skin);
       // A thigh thicker than the stylised leg and a shin thinner, and both a leg.
       if (thigh) expect(leg.girth).toBeGreaterThan(1);

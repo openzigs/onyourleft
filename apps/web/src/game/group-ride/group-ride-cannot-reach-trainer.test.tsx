@@ -70,9 +70,14 @@
  * the rotation ends at once inside 5 m, so it is reached only as the line's
  * first hold ends and it rides away unpaced: after any wait or regroup the
  * line is paced to the rider (ADR 0101's Amendments) and never pulls away
- * again. So the wait comes first and the climb last. No sound plays: #3306's
- * sounds are not built, and its own criterion adds a ride with every sound
- * fired to this gate when they are.
+ * again. So the wait comes first and the climb last.
+ *
+ * **Every sound fires** (#3306, ADR 0101 D-5.2): the device's sounds are on
+ * and a recording double stands for the platform's audio (`audio-testing.ts`),
+ * so the group ride's sound for each cue kind it selects reaches the port,
+ * and the twin's reaches it none. A sound is a call on the audio port, which
+ * has no trainer method, and the write-for-write equality below holds with
+ * them playing.
  *
  * ## ERG (#3308, ADR 0101 D-6.3)
  *
@@ -128,6 +133,9 @@ import { createRideController, type RideController } from '../../ride/controller
 import { simulatedOpenTrainer } from '../../ride/simulated-trainer-testing';
 import { chooseOption, mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { endRideAnswer } from '../end-ride-testing';
+import { GROUP_RIDE_CUE_SOUND } from '../audio-cues';
+import { recordingOutput } from '../audio-testing';
+import { CUES_STORAGE_KEY } from '../cue-preference';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
 import { PULL_OFF_BUTTON_LABEL, SIT_IN_BUTTON_LABEL } from '../hud/GroupRideControls';
@@ -244,18 +252,26 @@ const port: GamePort = {
 };
 
 /**
- * The first-ride walkthrough's road: the same rolling grade as {@link ROUTE}, a
- * quarter of its length, which is still more than the rider rides in the
- * walkthrough's minute. The chooser solves the group's plan over the route at
- * the choice and at the walkthrough's press, so a shorter road is a cheaper
- * ride (#3551: the walkthrough's first case ran to 5 s under coverage on CI;
- * #1688: cheaper, never a longer timeout).
+ * The road of every ride of a minute (the first block's, the walkthrough's and
+ * the coaching levels'): the same rolling grade as {@link ROUTE}, a quarter of
+ * its length, which is still more than the rider rides in a minute. The
+ * chooser solves the group's plan over the route as the switch is turned on,
+ * again for the walkthrough's offer, and again as the ride starts: each solve
+ * is a steady speed for every 10 m of road at every power it tries, so a
+ * shorter road is a cheaper ride (#3551: the walkthrough's first case ran to
+ * 5 s under coverage on CI; #3576: the file's first case ran past 5 s on CI,
+ * and locally three in five of its milliseconds were those solves on the 4 km
+ * road; #1688: cheaper, never a longer timeout). The pressed, drop and ERG
+ * rides keep {@link ROUTE}.
  */
-const WALK_ROUTE: RidableRoute = {
+const MINUTE_ROUTE: RidableRoute = {
   ...ROUTE,
   id: 'route-rolling-short',
   profile: northRoute(1_000, (along) => 3 * Math.sin((along / 300) * Math.PI * 2)),
 };
+
+/** {@link port} on {@link MINUTE_ROUTE}. */
+const minutePort: GamePort = { ...port, listRoutes: () => Promise.resolve([MINUTE_ROUTE]) };
 
 /** A view with no drawing context (#2524): the frame is built once and the ride is ridden in full. */
 const renderer: GameRenderer = {
@@ -301,12 +317,16 @@ function writingTrainer(written: Write[]): GameTrainerPort {
   });
 }
 
-const FRAME_MS = 250;
+/**
+ * A ride of a minute's frame is half a second, so its minute is ridden in
+ * half the frames of a quarter-second one: the walkthrough's since #3551, and
+ * every such ride's since #3576, when the first case's ride ran past 5 s on CI
+ * and its 240 frames were three in five of its milliseconds once its road was
+ * shortened. The grade is sampled on each, and written at its own rate.
+ */
+const FRAME_MS = 500;
 /** Sixty seconds: the rider crosses a rise and a fall of the road. */
-const FRAMES = 240;
-/** The walkthrough's frame is half a second, so its minute is ridden in half the frames (#3551). */
-const WALK_FRAME_MS = 500;
-const WALK_FRAMES = 120;
+const FRAMES = 120;
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
@@ -340,7 +360,13 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => {
+afterEach(({ task }) => {
+  // #3576: a case that failed, a timeout above all, may leave its ride
+  // running. Its screen is taken down here whatever it was part of, so the
+  // ride stops at its next frame (`owned`) instead of riding on into the next
+  // case's frames and taking that case's screen down as it ends: on CI one
+  // timed-out case failed the 74 after it that way.
+  if (task.result?.state === 'fail') partRide = undefined;
   if (partRide !== undefined) return;
   mounted?.unmount();
   mounted = undefined;
@@ -358,12 +384,26 @@ async function clickThrough(element: HTMLElement | undefined): Promise<void> {
 }
 
 /**
- * One quarter-second frame: every callback waiting. The ride's own, and,
- * since #3307, the one poll the HUD's gamepad reader makes as a group ride
- * mounts it (it finds no pad and asks for no more), which would otherwise be
- * handed a frame of the ride's.
+ * Refuse a frame to a ride whose screen is no longer the one mounted (#3576):
+ * one a failed case left running, whose screen the file's `afterEach` took
+ * down. Each ride keeps its own screen and takes down only that one, so such a
+ * ride fails here, in the case that left it, and never rides the next case's
+ * frames.
  */
-async function oneFrame(frame: number, frameMs = FRAME_MS): Promise<void> {
+function owned(view: Mounted, frame: number): void {
+  if (mounted !== view) {
+    throw new Error(`the ride was left by a case that failed, at frame ${String(frame)}`);
+  }
+}
+
+/**
+ * One frame of `view`'s ride: every callback waiting. The
+ * ride's own, and, since #3307, the one poll the HUD's gamepad reader makes as
+ * a group ride mounts it (it finds no pad and asks for no more), which would
+ * otherwise be handed a frame of the ride's.
+ */
+async function oneFrame(view: Mounted, frame: number, frameMs = FRAME_MS): Promise<void> {
+  owned(view, frame);
   const due = pending;
   if (due.length === 0) throw new Error(`the ride stopped asking for frames at ${String(frame)}`);
   pending = [];
@@ -385,20 +425,12 @@ interface Run {
 }
 
 /**
- * Ride {@link FRAMES} frames from the real picker and leave; `replay` hands a
- * groupless ride these factors. `'walkthrough'` switches the group on and
- * presses the setup's *Show me how it works* in place of *Ride* (#3425).
- * `walked` rides the walkthrough's road at its half-second frame (#3551), by
- * default for the walkthrough and, handed `true`, for its groupless twin.
+ * Ride {@link FRAMES} frames of {@link MINUTE_ROUTE} from the real picker and
+ * leave; `replay` hands a groupless ride these factors. `'walkthrough'`
+ * switches the group on and presses the setup's *Show me how it works* in
+ * place of *Ride* (#3425).
  */
-async function rideWith(
-  group: boolean | 'walkthrough',
-  replay?: readonly number[],
-  walked = group === 'walkthrough',
-): Promise<Run> {
-  const [frames, frameMs, ridePort] = walked
-    ? [WALK_FRAMES, WALK_FRAME_MS, { ...port, listRoutes: () => Promise.resolve([WALK_ROUTE]) }]
-    : [FRAMES, FRAME_MS, port];
+async function rideWith(group: boolean | 'walkthrough', replay?: readonly number[]): Promise<Run> {
   seen.given = [];
   seen.replay = replay;
   seen.replayed = 0;
@@ -413,32 +445,33 @@ async function rideWith(
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
-      port={ridePort}
+      port={minutePort}
       renderer={() => Promise.resolve(renderer)}
       trainer={writingTrainer(written)}
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (group !== false) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       group === 'walkthrough'
         ? button.textContent === GROUP_WALKTHROUGH_OFFER_TEXT.show
         : (button.textContent ?? '').startsWith('Ride '),
     ),
   );
   seen.walkthroughSteps = [];
-  for (let frame = 0; frame < frames; frame += 1) {
-    await oneFrame(frame, frameMs);
+  for (let frame = 0; frame < FRAMES; frame += 1) {
+    await oneFrame(view, frame);
     const step = seen.session?.walkthrough?.step;
     if (step !== undefined && step !== seen.walkthroughSteps.at(-1))
       seen.walkthroughSteps.push(step);
@@ -447,8 +480,8 @@ async function rideWith(
   const distance = seen.odometer();
   const given = [...seen.given];
   // Leaving the ride releases the trainer, as any game ride does.
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return { written: [...written], given, distance };
@@ -473,7 +506,7 @@ function ridden(
           : name === 'walked'
             ? rideWith('walkthrough')
             : name === 'walkedReplayed'
-              ? ridden('walked').then((walked) => rideWith(false, walked.given, true))
+              ? ridden('walked').then((walked) => rideWith(false, walked.given))
               : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
     runs.set(name, run);
     run.catch(() => runs.delete(name));
@@ -495,6 +528,8 @@ describe('a group ride reaches no trainer write in simulation mode — #3303, AD
     expect(sent.length).toBeGreaterThan(15);
     expect(Math.max(...sent)).toBeGreaterThan(2);
     expect(Math.min(...sent)).toBeLessThan(-2);
+    // The shorter road (#3576) outlasts the minute: the rider never reaches its end.
+    expect(grouped.distance).toBeLessThan(MINUTE_ROUTE.profile.totalDistance);
   });
 
   it('rides alone: no factor is handed, the rider is slower, and the grades arrive differently', async () => {
@@ -528,7 +563,7 @@ describe('the first-ride walkthrough reaches no trainer write — #3425, ADR 010
     expect(seen.session?.choice.walkthrough).toBe(true);
     expect(seen.session?.botIds).toHaveLength(3);
     // The rider WAS drafted, and the walkthrough moved on with the line.
-    expect(walked.given.length).toBeGreaterThan(WALK_FRAMES / 2);
+    expect(walked.given.length).toBeGreaterThan(FRAMES / 2);
     expect(Math.min(...walked.given)).toBeLessThan(0.7);
     expect(seen.walkthroughSteps[0]).toBe('hold-wheel');
     expect(seen.walkthroughSteps.length).toBeGreaterThan(1);
@@ -573,21 +608,22 @@ async function rideLevel(level: CueLevel): Promise<LevelRun> {
   seen.cued = [];
   const written: Write[] = [];
   try {
-    mounted = await mount(
+    const view = await mount(
       <GameView
-        port={port}
+        port={minutePort}
         renderer={() => Promise.resolve(renderer)}
         trainer={writingTrainer(written)}
         now={() => nowMs}
       />,
     );
+    mounted = view;
     await settle();
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
-    const coaching = queryAll<HTMLLabelElement>(mounted.container, 'label').find((label) =>
+    const coaching = queryAll<HTMLLabelElement>(view.container, 'label').find((label) =>
       (label.textContent ?? '').startsWith('Coaching'),
     );
     await chooseOption(
@@ -596,11 +632,11 @@ async function rideLevel(level: CueLevel): Promise<LevelRun> {
     );
     await settle();
     await clickThrough(
-      queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
         (button.textContent ?? '').startsWith('Ride '),
       ),
     );
-    for (let frame = 0; frame < FRAMES; frame += 1) await oneFrame(frame);
+    for (let frame = 0; frame < FRAMES; frame += 1) await oneFrame(view, frame);
     await settle();
     // Through a function: the mock writes `seen.session` where the compiler cannot see it.
     const line = (): GroupRideSession | undefined => seen.session;
@@ -610,8 +646,8 @@ async function rideLevel(level: CueLevel): Promise<LevelRun> {
       level: line()?.cues.level,
       cued: [...seen.cued],
     };
-    mounted.unmount();
-    mounted = undefined;
+    view.unmount();
+    if (mounted === view) mounted = undefined;
     await settle();
     return { ...run, written: [...written] };
   } finally {
@@ -776,7 +812,7 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={port}
       renderer={() => Promise.resolve(renderer)}
@@ -784,22 +820,23 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (replayOf === undefined) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
     // Three bots, so the rider's turn on the front comes round soonest.
-    const size = queryAll<HTMLLabelElement>(mounted.container, 'label').find((label) =>
+    const size = queryAll<HTMLLabelElement>(view.container, 'label').find((label) =>
       (label.textContent ?? '').startsWith('Riders in the group'),
     );
     await chooseOption(document.getElementById(size?.htmlFor ?? '') as HTMLSelectElement, '3');
     await settle();
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     ),
   );
@@ -855,7 +892,7 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
       powerNow = replayOf.powers[frame] as number;
     }
     powers.push(powerNow);
-    await oneFrame(frame, PRESSED_FRAME_MS);
+    await oneFrame(view, frame, PRESSED_FRAME_MS);
     states.add(stateNow());
     if (pulledOffAt === undefined && stateNow() === 'steady/on-front') framesOnFront += 1;
     const now: string = line()?.role ?? '';
@@ -870,8 +907,8 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
   await settle();
   const distance = seen.odometer();
   const given = [...seen.given];
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return {
@@ -1014,7 +1051,7 @@ async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={port}
       renderer={() => Promise.resolve(renderer)}
@@ -1022,21 +1059,22 @@ async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (replayOf === undefined) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
-    const kind = queryAll<HTMLLabelElement>(mounted.container, 'label').find(
+    const kind = queryAll<HTMLLabelElement>(view.container, 'label').find(
       (label) => label.textContent === 'Kind of group ride',
     );
     await chooseOption(document.getElementById(kind?.htmlFor ?? '') as HTMLSelectElement, 'drop');
     await settle();
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     ),
   );
@@ -1065,7 +1103,7 @@ async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
       powerNow = replayOf.powers[frame] as number;
     }
     powers.push(powerNow);
-    await oneFrame(frame, DROP_FRAME_MS);
+    await oneFrame(view, frame, DROP_FRAME_MS);
     const now = line();
     if (now !== undefined) {
       if (roles.at(-1) !== now.role) roles.push(now.role);
@@ -1076,8 +1114,8 @@ async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
   const distance = seen.odometer();
   const given = [...seen.given];
   const cued = [...seen.cued];
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return { written: [...written], given, distance, powers, roles, phases, cued };
@@ -1187,7 +1225,7 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={{ ...port, listRoutes: () => Promise.resolve([SOFT_ROUTE]) }}
       renderer={() => Promise.resolve(renderer)}
@@ -1195,14 +1233,15 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (replayOf === undefined) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
-    const kind = queryAll<HTMLLabelElement>(mounted.container, 'label').find(
+    const kind = queryAll<HTMLLabelElement>(view.container, 'label').find(
       (label) => label.textContent === 'Kind of group ride',
     );
     await chooseOption(
@@ -1212,7 +1251,7 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
     await settle();
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     ),
   );
@@ -1246,7 +1285,7 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
       powerNow = replayOf.powers[frame] as number;
     }
     powers.push(powerNow);
-    await oneFrame(frame, DROP_FRAME_MS);
+    await oneFrame(view, frame, DROP_FRAME_MS);
     const now = line();
     if (now !== undefined) {
       if (roles.at(-1) !== now.role) roles.push(now.role);
@@ -1259,8 +1298,8 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
   const distance = seen.odometer();
   const given = [...seen.given];
   const cued = [...seen.cued];
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return { written: [...written], given, distance, powers, roles, phases, cued, climbingPhases };
@@ -1444,6 +1483,8 @@ interface WorstRun extends Run {
   readonly replayed: number;
   /** Every cue kind the selector chose, in order. */
   readonly cued: readonly CueKind[];
+  /** Every group ride sound the audio port was asked to play, in order (#3306). */
+  readonly sounded: readonly string[];
   /** Every phase and every role the line passed through. */
   readonly phases: ReadonlySet<string>;
   readonly roles: ReadonlySet<string>;
@@ -1494,6 +1535,13 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
       climbLeadMetres: 'never',
     }),
   );
+  // And the sounds on, at the platform's audio as a recording double (#3306),
+  // for the twin as well: the same device, the same settings, no group.
+  localStorage.setItem(
+    CUES_STORAGE_KEY,
+    JSON.stringify({ enabled: true, volume: 0.5, muted: false }),
+  );
+  const sounds = recordingOutput();
   const seeded = vi
     .spyOn(globalThis.crypto, 'getRandomValues')
     .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
@@ -1501,29 +1549,31 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={worstPort}
       renderer={() => Promise.resolve(renderer)}
       trainer={writingTrainer(written)}
+      sounds={sounds}
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (replayOf === undefined) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
-    const size = queryAll<HTMLLabelElement>(mounted.container, 'label').find((label) =>
+    const size = queryAll<HTMLLabelElement>(view.container, 'label').find((label) =>
       (label.textContent ?? '').startsWith('Riders in the group'),
     );
     await chooseOption(document.getElementById(size?.htmlFor ?? '') as HTMLSelectElement, '3');
     await settle();
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     ),
   );
@@ -1680,7 +1730,7 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
     }
     powers.push(powerNow);
     lives.push(liveNow);
-    await oneFrame(frame, WORST_FRAME_MS);
+    await oneFrame(view, frame, WORST_FRAME_MS);
     const ridden = frame + 1 - WORST_FIRST_PART_FRAMES;
     if (ridden >= 0 && ridden % WORST_PART_FRAMES === 0) yield written.length;
     const session = line();
@@ -1692,14 +1742,14 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
         slowestWaiting = Math.min(slowestWaiting, session.groupSpeedMps);
       }
     }
-    if (queryAll(mounted.container, '.oyl-hud__pacer-say').length > 0) cueLineFrames += 1;
+    if (queryAll(view.container, '.oyl-hud__pacer-say').length > 0) cueLineFrames += 1;
   }
   await settle();
   const distance = seen.odometer();
   const given = [...seen.given];
   const presses = (line()?.presses ?? []).map((each) => each.press);
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return {
@@ -1710,6 +1760,9 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
     lives,
     replayed: seen.replayed,
     cued: [...seen.cued],
+    sounded: sounds.calls.flatMap((call) =>
+      call.kind === 'playCue' && call.cue.startsWith('group-') ? [call.cue] : [],
+    ),
     phases,
     roles,
     stages,
@@ -1765,16 +1818,21 @@ async function ridePart<Name extends PartRideName>(name: Name): Promise<number |
   if (done !== undefined) return done;
   if (partRide !== undefined && partRide.name !== name) await wholeRide(partRide.name);
   partRide ??= { name, ride: await startPartRide(name) };
+  const riding = partRide;
   try {
-    const step = await partRide.ride.next();
+    const step = await riding.ride.next();
     if (step.done !== true) return step.value;
     partsDone.set(name, step.value);
     partRide = undefined;
     return step.value as PartRuns[Name];
   } catch (error) {
-    partRide = undefined;
-    mounted?.unmount();
-    mounted = undefined;
+    // A ride a failed case left (#3576) is no longer the one part of the way
+    // through, and the screen mounted is another ride's: leave both alone.
+    if (partRide === riding) {
+      partRide = undefined;
+      mounted?.unmount();
+      mounted = undefined;
+    }
     throw error;
   }
 }
@@ -1824,6 +1882,17 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
     );
     expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));
     expect(worst.cueLineFrames).toBeGreaterThan(noDropKinds.length);
+  });
+
+  it('plays the sound of every cue kind it selects, and the twin plays none (#3306)', async () => {
+    const worst = await wholeRide('worst');
+    const twin = await wholeRide('twin');
+    const expected = new Set(worst.cued.map((kind) => GROUP_RIDE_CUE_SOUND[kind]));
+    // Each sound reached the audio port: the ride's cues were not only drawn and said.
+    expect(new Set(worst.sounded)).toStrictEqual(expected);
+    expect(expected.size).toBeGreaterThan(5);
+    // The same ride, ridden alone with the same device settings, is silent.
+    expect(twin.sounded).toStrictEqual([]);
   });
 
   it('takes a pull, presses pull off, sits in, is gapped, falls off the back, is swept, waits to a stop and regroups over a climb', async () => {
@@ -1974,12 +2043,13 @@ async function rideErg(group: boolean): Promise<ErgRun> {
   const stamp = (): void => {
     while (frames.length < written.length) frames.push(frame);
   };
+  let view: Mounted | undefined;
   try {
     await controller.pair('trainer');
     await controller.requestTrainerControl();
     await controller.start();
     expect(controller.startWorkout(INTERVALS, ERG_THRESHOLD)).toBe(true);
-    mounted = await mount(
+    view = await mount(
       <GameView
         port={port}
         renderer={() => Promise.resolve(renderer)}
@@ -1987,21 +2057,23 @@ async function rideErg(group: boolean): Promise<ErgRun> {
         now={() => nowMs}
       />,
     );
+    mounted = view;
     await flush();
     if (group) {
       await clickThrough(
-        queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+        queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
           (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
         ),
       );
     }
     await clickThrough(
-      queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
         (button.textContent ?? '').startsWith('Ride '),
       ),
     );
     stamp();
     for (frame = 1; frame <= ERG_FRAMES; frame += 1) {
+      owned(view, frame);
       const due = pending;
       if (due.length === 0)
         throw new Error(`the ride stopped asking for frames at ${String(frame)}`);
@@ -2021,7 +2093,7 @@ async function rideErg(group: boolean): Promise<ErgRun> {
     const given = [...seen.given];
     const endedAt = written.length;
     await clickThrough(
-      queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
         (button.textContent ?? '').startsWith('End ride'),
       ),
     );
@@ -2033,8 +2105,8 @@ async function rideErg(group: boolean): Promise<ErgRun> {
     const wire = written.map((bytes, index) => ({ bytes, frame: frames[index] ?? Number.NaN }));
     return { riding: wire.slice(0, endedAt), release: wire.slice(endedAt), given, grouped };
   } finally {
-    mounted?.unmount();
-    mounted = undefined;
+    view?.unmount();
+    if (mounted === view) mounted = undefined;
     controller.dispose();
     await flush();
     seen.forceOffered = false;

@@ -247,7 +247,7 @@ import {
   courseProgressEvent,
 } from './course-laps';
 import type { CueOutput } from './audio-port';
-import { RideCues } from './audio-cues';
+import { groupRideLineSound, RideCues } from './audio-cues';
 import {
   DEFAULT_CUES,
   readCuePreference,
@@ -316,6 +316,7 @@ import {
   hrefFor,
   routeById,
 } from '../shell/routes';
+import { useOffered } from '../shell/offered';
 import { useRideBack } from '../shell/ride-back';
 import { useRideLeave } from '../shell/ride-leave';
 import { useRecordingGuard } from '../ride/useRideController';
@@ -1605,6 +1606,8 @@ function GameScreen({
   readonly onPreview: ((asked: PreviewAsked) => void) | undefined;
   readonly onPreviewEnd: () => void;
 }): JSX.Element {
+  // #1780: rooms are held on an instance, which the iOS app does not offer yet.
+  const offered = useOffered();
   // #1992: held for this screen's life — the key above makes a new screen of a new choice.
   const [simulated] = useState(asked);
   const captureScene = simulated?.capture;
@@ -5107,6 +5110,16 @@ function GameScreen({
       const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
       groupCueOfferedRef.current = groupCueOffer.offered;
       if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
+      // #3306, ADR 0101 D-5.5: and its sound, once, on the same frame: never
+      // held or dropped by the announcer's window, which only the sentence
+      // waits for (the rule the interval sound follows). `RideCues` is silent
+      // for a rider with sounds off or muted; no power reading selects no cue.
+      // #3425: a walkthrough line has no cue kind, and so no sound.
+      const groupCueSound =
+        groupCueOffer.event === undefined || groupCueOffer.offered === undefined
+          ? undefined
+          : groupRideLineSound(groupCueOffer.offered);
+      if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
       // #2546: no power on its cadence while the rider is held on a race's
       // line, in a room's lobby or a countdown, as on `main` where this clock
       // stood still there: a reading would also close the window "Go." needs.
@@ -6430,28 +6443,30 @@ function GameScreen({
           room rides everybody alike (ADR 0028 D-1, D-7.4) — at the room's
           own riding position.
         */}
-        <RoomPanel
-          rooms={props.rooms}
-          routes={routes ?? []}
-          weightDeclared={!riderMassFor(props.riderMass).assumed}
-          position={position}
-          entered={entered}
-          onEnter={setEntered}
-          onRide={(room) => {
-            void start(
-              {
-                id: roomRouteId(room.roomId),
-                name: 'The room’s route',
-                profile: room.profile,
-                attempts: 0,
-              },
-              false,
-              undefined,
-              undefined,
-              room.ridingPosition,
-            );
-          }}
-        />
+        {!offered.instance ? null : (
+          <RoomPanel
+            rooms={props.rooms}
+            routes={routes ?? []}
+            weightDeclared={!riderMassFor(props.riderMass).assumed}
+            position={position}
+            entered={entered}
+            onEnter={setEntered}
+            onRide={(room) => {
+              void start(
+                {
+                  id: roomRouteId(room.roomId),
+                  name: 'The room’s route',
+                  profile: room.profile,
+                  attempts: 0,
+                },
+                false,
+                undefined,
+                undefined,
+                room.ridingPosition,
+              );
+            }}
+          />
+        )}
       </>
     );
   }
