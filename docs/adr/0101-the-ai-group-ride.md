@@ -1088,7 +1088,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   1. ***Waiting for you*, on the strip, only while the line is waiting for the rider**: a hold
      they are told of, with them `gapped`, `off-the-back` or `dropped`, or stopped. A rider who
      has stopped is waited for wherever they are in the line, as the entry of 2026-12-01 has
-     it.
+     it. Once the strip has said it, it says it until the rider is inside 3.5 m of the wheel
+     or the hold ends, so a rider who sits at the edge of the 5 m band does not read the one
+     and then the other every second (the review of the build).
   2. **With the line, on a wheel or on its front, while it is still held for them: *Riding at
      your pace***, under the group's speed, in place of the average chosen. The speed is
      shown, as it is whenever the line rides.

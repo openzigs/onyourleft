@@ -255,6 +255,39 @@ const PULL_OFF_LATERAL = LANE_OFFSETS_METRES[GROUP_PULL_OFF_LANE] as number;
 /** Two bicycles this near along the road are nose to tail at best, less a rounding. */
 const ROOM_METRES = BIKE_LENGTH_METRES - 1e-6;
 
+/**
+ * How near the wheel a rider the strip has said *Waiting for you* to must
+ * come before it says *Riding at your pace*, metres: **3.5** (#3632's
+ * review). The line is waiting for a rider more than 5 m off the wheel
+ * (`@onyourleft/domain` §`NO_DROP_GAPPED_METRES`), and a rider who sat at
+ * that distance read the one and then the other every second: 52 times in
+ * 52 s, alternating 4.6 and 5.4 m. So the reading goes to *Waiting* past
+ * 5 m and comes back only inside this: a metre and a half between the two.
+ * A distance and no timer, the simplest that holds it. The strip's reading
+ * only: no rule of the line and no cue reads it.
+ */
+export const GROUP_WAITING_BACK_METRES = 3.5;
+
+/**
+ * Whether the strip reads *Waiting for you* (#3632): the line is waiting for
+ * the rider (`noDropWaitingForRider`); or it read so a tick ago, the hold is
+ * still one they are told of, and they are with the line but not yet inside
+ * {@link GROUP_WAITING_BACK_METRES} of its wheel.
+ */
+function waitingShownNow(
+  was: boolean,
+  noDrop: GroupRideState['noDrop'],
+  stopped: boolean,
+): boolean {
+  if (noDropWaitingForRider(noDrop, stopped)) return true;
+  return (
+    was &&
+    noDropWaitTold(noDrop) &&
+    noDrop.standing === 'with' &&
+    noDrop.behindM > GROUP_WAITING_BACK_METRES
+  );
+}
+
 /** The line of a group of `bots`, front first, the rider on the last wheel. */
 export function groupLine(
   bots: number,
@@ -362,6 +395,12 @@ export interface GroupRideSession {
    * for wherever they are in the line (#3632, {@link groupRideStrip}).
    */
   readonly stopped: boolean;
+  /**
+   * Whether the strip read *Waiting for you* at the last tick: what
+   * {@link waitingShownNow} holds it by, so that it does not flip at the edge
+   * of the wheel band (#3632's review).
+   */
+  readonly waitingShown: boolean;
 }
 
 /** What {@link startGroupRideSession} reads. */
@@ -538,6 +577,7 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     walkthroughLine: walking ? walkthroughLineOf(WALKTHROUGH_START, 0) : undefined,
     corrections: [],
     stopped: false,
+    waitingShown: false,
   };
 }
 
@@ -702,6 +742,7 @@ export function stepGroupRideSession(
   const from = session.rider;
   const to = step.rider;
   let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue, mark } = session;
+  let { waitingShown } = session;
   let { riderSteer, steeredBefore, pullOffAsked, walkthrough, walkthroughLine } = session;
   let { log, corrections } = session;
   const powerWatts = cueWatts(step.powerWatts);
@@ -729,6 +770,7 @@ export function stepGroupRideSession(
       session.road,
     );
     state = ridden.state;
+    waitingShown = waitingShownNow(waitingShown, state.noDrop, step.riderStopped);
     riderDraft = ridden.draft[GROUP_RIDE_RIDER_ID] ?? 1;
     groupSpeedMps = ridden.groupSpeedMps;
     // #3305: the rider's cue, on the rotation's answer and the view it read.
@@ -841,6 +883,7 @@ export function stepGroupRideSession(
     walkthrough,
     walkthroughLine,
     stopped: step.riderStopped,
+    waitingShown,
   };
 }
 
@@ -969,7 +1012,8 @@ export function groupRideStrip(
     // #3632, the owner's ride of 2026-12-02: *Waiting for you* only while the
     // line is waiting for them, off the wheel behind it or stopped. On its
     // wheel while it is still held for them, it rides at their pace.
-    ...(noDropWaitingForRider(session.state.noDrop, session.stopped)
+    // And it does not flip at the band's edge: see {@link waitingShownNow}.
+    ...(waitingShownNow(session.waitingShown, session.state.noDrop, session.stopped)
       ? { waiting: true }
       : noDropPacedToRider(session.state.noDrop, session.stopped)
         ? { pacing: true }

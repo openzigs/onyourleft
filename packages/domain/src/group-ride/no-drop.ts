@@ -170,10 +170,11 @@
  * Not for a rider off the front, nor for one aside after a pull. The pace is
  * not read in it (§5).
  *
- * **Told it is waiting only while they are off the back**
- * ({@link noDropWaitingForRider}, #3632): through the rest of such a hold, a
- * rider back on the wheel is told the line rides at their pace
- * ({@link noDropPacedToRider}).
+ * **The strip reads *Waiting for you* only while they are off the back**
+ * ({@link noDropWaitingForRider}, #3632): through the rest of such a hold,
+ * with the rider back on the wheel, it reads *Riding at your pace*
+ * ({@link noDropPacedToRider}). Two readings of the strip, and no cue: the
+ * one cue for a hold is `regroup`, where it begins.
  *
  * **What the rider is told of** ({@link noDropWaitTold}, the owner's ruling
  * of 2026-12-01). A regroup over a crest; a wait for a rider who has
