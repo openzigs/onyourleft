@@ -418,9 +418,11 @@ export interface GroupRideInput {
   /** Whether the rider has chosen to sit in. */
   readonly riderSittingIn?: boolean;
   /**
-   * Whether the rider has stopped pedalling, or has no power reading: the
-   * group waits (#3301, ADR 0101 D-4.4 and D-6.11). The caller's word, from
-   * the ride's sensor state; absent, riding. **Not a paused ride** (#3621,
+   * The caller's word that the rider has stopped: the group waits (#3301,
+   * ADR 0101 D-4.4 and D-6.11). The game says it while the rider's power
+   * reading is not live, and for nothing else; absent, riding. A rider who
+   * stops pedalling with a live reading is not this: the line waits for them
+   * by their gap, as for any rider. **Not a paused ride** (#3621,
    * the owner's ruling of 2026-12-01): a ride that is paused is not stepped
    * at all, so the whole group stands still and nothing is owed for the
    * time (`apps/web` §`ride-group.ts`, `GroupRideSessionStep.paused`).

@@ -1096,6 +1096,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      says the rider has stopped, the line waits, and no cue is selected (D-6.11). That is now
      all the caller says it for.
   4. **The drawing**: a paused group is drawn standing, each bot where the last tick left it.
+  5. **The rider has no draft from a paused group** (the review of the build): a group that
+     stands shelters nobody who is still rolling.
   **The maintainer's choices, for the owner to rule on.** (a) The pause is the recording's,
   as D-4.4 read it: the rider's own pause and the recorder's auto-pause alike. (b) A cue on
   the line when the ride is paused stays there through it, its shown time being the group's

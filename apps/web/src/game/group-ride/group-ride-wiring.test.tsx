@@ -1470,8 +1470,7 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
       await frames(1);
       frame += 1;
     }
-    expect(groupSounds(output.calls).slice(before)).toContain('group-regroup');
-    expect(groupSounds(output.calls).at(-1)).toBe('group-regroup');
+    expect(groupSounds(output.calls).slice(before)).toEqual(['group-regroup']);
     const region = (): string =>
       (queryAll(root(), '[data-oyl-announcer="hud"]')[0]?.textContent ?? '').trim();
     const cueLine = (): string =>

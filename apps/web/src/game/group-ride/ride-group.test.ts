@@ -1481,7 +1481,6 @@ describe('a paused ride freezes the whole group — #3621, the owner’s ruling 
     expect(after.log).toBe(before.log);
     expect(after.pack).toBe(before.pack);
     expect(after.groupSpeedMps).toBe(before.groupSpeedMps);
-    expect(after.riderDraft).toBe(before.riderDraft);
     // And what the HUD and the kept ride read of it.
     expect(groupRideStrip(after, true)).toStrictEqual(groupRideStrip(before, true));
     const timed = groupRideTimed(before, 0);
@@ -1598,6 +1597,28 @@ describe('a paused ride freezes the whole group — #3621, the owner’s ruling 
       standing.raceBots[0]?.distanceMetres ?? 0,
     );
     expect(riding.raceBots[0]?.speedMetresPerSecond).toBeGreaterThan(0);
+  });
+
+  it('gives the rider no shelter from a group that stands, and their own again on the first step after', () => {
+    const before = onTheWheel(started(), 40);
+    // Sheltered on the wheel as the pause begins.
+    expect(before.riderDraft).toBeLessThan(0.75);
+    // Paused, and rolling on at speed as down a descent: no draft, from the first paused step.
+    let held = before;
+    for (let frame = 0; frame < 20; frame += 1) {
+      held = framed(held, before.rider.speedMps, { paused: true });
+      expect(held.riderDraft).toBe(1);
+    }
+    expect(pausedFor(before, 60).riderDraft).toBe(1);
+    // Resumed where the pause found them, the next step reads the draft the line gives them.
+    const resumed = stepGroupRideSession(pausedFor(before, 60), {
+      ticks: 1,
+      rider: before.rider,
+      riderStopped: false,
+      powerWatts: 150,
+      thresholdWatts: null,
+    });
+    expect(resumed.riderDraft).toBeLessThan(0.75);
   });
 
   it('keeps a pull-off pressed just before the pause for the tick the ride resumes on', () => {

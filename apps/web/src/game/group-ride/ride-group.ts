@@ -49,7 +49,8 @@
  * step **steps nothing**: the group's clock, every bot, the rotation's and
  * the cues' timers, the ledger, the log and the drawing are the session's as
  * it was, and only where the rider is moves on, so the next step begins from
- * there. Nothing is owed for the time: on resume the line carries on from
+ * there. **The rider's draft is none while it is held**: a group that stands
+ * shelters nobody who is still rolling. Nothing is owed for the time: on resume the line carries on from
  * the tick it stopped at, with no catch-up and no wait booked. Until #3621 a
  * paused ride was a stopped rider, and the line rode on and slowed to wait
  * while the rider looked at a ride that was meant to be standing still.
@@ -311,7 +312,7 @@ export interface GroupRideSession {
   readonly botIds: readonly string[];
   /** The rider's odometer and speed as the last step ended: where the next begins. */
   readonly rider: MemberView;
-  /** The rider's draft multiplier from the last tick; `1` before the first. */
+  /** The rider's draft multiplier from the last tick; `1` before the first, and while the group is {@link held} (#3621). */
   readonly riderDraft: number;
   /** The group's speed now, m/s: the paced speed while the line is paced to the rider. */
   readonly groupSpeedMps: number;
@@ -720,7 +721,11 @@ export function stepGroupRideSession(
   if (ticks === 0) return session;
   // #3621: paused, the group stands still. Only where the rider is moves on,
   // so the first step after it reads them from there and not across the pause.
-  if (step.paused === true) return { ...session, rider: step.rider, held: true };
+  // And they have no shelter from a group that stands: the draft is from the
+  // last tick's places, and a rider who rolled on down a descent while the
+  // ride was paused would coast away from it sheltered by riders who are not
+  // moving. None while it is held; the first step after it reads their own.
+  if (step.paused === true) return { ...session, rider: step.rider, held: true, riderDraft: 1 };
   const from = session.rider;
   const to = step.rider;
   let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue, mark } = session;
