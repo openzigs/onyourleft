@@ -417,7 +417,10 @@ jobs:
       # workflow guarantees they cannot.
       #
       # This regenerates with `cap update android` and fails if either file
-      # changes. It runs its own `pnpm install --frozen-lockfile` first, and that
+      # changes; since #1757 it does the same with `cap update ios` for
+      # ios/App/CapApp-SPM/Package.swift, the one iOS file it writes that is
+      # committed (and which the `ios` shard's `cap sync ios` would otherwise
+      # rewrite before anything read it). It runs its own `pnpm install --frozen-lockfile` first, and that
       # is not ceremony: #298 regenerated from a node_modules nobody had checked
       # against the lockfile and committed a DIFFERENT wrong path. A no-op here,
       # a few hundred milliseconds, because the install step above already ran.
@@ -1338,15 +1341,48 @@ jobs:
       - name: Sync the iOS project
         run: pnpm --filter @onyourleft/mobile exec cap sync ios
 
+      # #3565. Resolving the Swift packages downloads Capacitor.xcframework.zip
+      # and Cordova.xcframework.zip from capacitor-swift-pm's GitHub release.
+      # On 2026-11-30 the release-asset host refused both with HTTP 618 in two
+      # merge-queue runs in a row (46537768589, 46539513464) while another
+      # runner fetched them in the same minute, and the required check went
+      # red over a download. Two defences:
+      #
+      #   The resolved packages are cached, keyed on Package.resolved and
+      #   CapApp-SPM's Package.swift (after the sync, which rewrites it) and on
+      #   the Xcode selected, so a hit downloads nothing. No `restore-keys`:
+      #   a changed pin never starts from another pin's packages. The cache is
+      #   saved only by a job that went on to succeed, and a pull request's
+      #   save is visible to that pull request alone; `main`'s, to every run.
+      #
+      #   On a miss, `ios-ci.mjs resolve` asks `xcodebuild` for them up to
+      #   three times, 30 s apart. A pin that does not exist fails all three.
+      #
+      # Pinned to a full commit SHA, not a tag. Provenance:
+      #   gh api repos/actions/cache/git/ref/tags/v6.1.0 --jq .object.sha
+      #   -> 55cc8345863c7cc4c66a329aec7e433d2d1c52a9   (verified 2026-12-01)
+      - name: Cache the Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ios-packages
+          key: ios-packages-${{ runner.os }}-${{ runner.arch }}-${{ env.DEVELOPER_DIR }}-${{ hashFiles('apps/mobile/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'apps/mobile/ios/App/CapApp-SPM/Package.swift') }}
+
+      - name: Resolve the Swift packages
+        run: node apps/mobile/tools/ios-ci.mjs resolve "$RUNNER_TEMP/ios-packages"
+
       # Unsigned: CODE_SIGNING_ALLOWED=NO, no team, no profile, no secret.
       # `-onlyUsePackageVersionsFromResolvedFile` holds the Swift packages to
       # the committed Package.resolved: a resolution that wanted anything else
-      # fails rather than fetching it.
+      # fails rather than fetching it. It builds from the packages the step
+      # above resolved, and `-disableAutomaticPackageResolution` stops it
+      # fetching any itself, where no retry would cover the download (#3565).
       - name: Build for the simulator, unsigned
         run: |
           xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/ios-packages" \
+            -disableAutomaticPackageResolution \
             -onlyUsePackageVersionsFromResolvedFile \
             CODE_SIGNING_ALLOWED=NO -quiet build
 

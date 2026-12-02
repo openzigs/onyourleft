@@ -1549,6 +1549,7 @@ export function yardsFixture(latitude = FIXTURE_LATITUDE): {
  * - **Right, 1 300–1 700 m**: residential land, 8 m to 120 m back, and from
  *   1 200 m to 2 400 m a highway 40 m out along the road — a noise barrier
  *   where the houses are, and none through the field after them.
+ * - **Right, 1 720–1 880 m**: a garden, 6 m to 30 m back — a clipped hedge (#3320).
  * - **Right, 1 900–2 300 m**: a field, the same shape.
  * - **Left, 900–1 300 m**: a field with a wood behind it from 60 m.
  * - **Left, 1 300–1 700 m**: a wood from 4 m back.
@@ -1575,6 +1576,7 @@ export function sceneryFixture(latitude = FIXTURE_LATITUDE): {
         land('allotments', 900, 1_100, 12, 80),
         land('park', 1_100, 1_300, 4, 200),
         land('residential', 1_300, 1_700, 8, 120),
+        land('garden', 1_720, 1_880, 6, 30),
         land('farmland', 1_900, 2_300, 8, 120),
         land('farmland', 900, 1_300, -60, -4),
         land('wood', 900, 1_300, -300, -60),

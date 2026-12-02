@@ -267,6 +267,15 @@ export interface ScatterItem {
    */
   readonly boundary?: 'timber-fence' | 'noise-barrier';
   /**
+   * A `hedge` that is a clipped garden hedge, square and level — #3320,
+   * `chain-link.ts` §`clippedHedgePieces`: beside a mapped garden, never a
+   * field's. The realistic world draws it folded into the field hedge's own
+   * mesh (`scenery-plan.ts` §`hedgeFoldOf`); the stylised world has one hedge
+   * and draws that. Like the variant it changes what stands somewhere, never
+   * where.
+   */
+  readonly clipped?: true;
+  /**
    * What the ground is where a tree, shrub or rock stands — #3252: the
    * mapped land it grows on, which decides the SPECIES its variant is drawn
    * as and how big it stands there (`scenery-plan.ts` §`SCENERY_PLAN`,
