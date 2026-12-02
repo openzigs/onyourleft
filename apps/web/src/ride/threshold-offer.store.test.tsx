@@ -35,6 +35,7 @@ import {
   ATHLETE_A,
   createStoreHarness,
   seedAthletes,
+  seedRecording,
   type StoreHarness,
 } from '@onyourleft/store/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -476,6 +477,11 @@ describe('a workout over an unanswered estimate — #3626', () => {
     );
     await settle();
     expect(offerShown()).toBe(false);
+    // Focus is not dropped to the page (WCAG 2.2 SC 2.4.3): with nothing to
+    // recover on this device, it is the trainer group's heading — never a
+    // ride control.
+    expect(document.activeElement?.tagName).toBe('H2');
+    expect(document.activeElement?.textContent).toBe('Trainer');
     expect(controller.getSnapshot().thresholdOffer?.answered).toBe(true);
     // Not drawn again on a screen mounted again, the workout still riding.
     mounted?.unmount();
@@ -491,5 +497,21 @@ describe('a workout over an unanswered estimate — #3626', () => {
     controller.dispose();
 
     expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_NOW));
+  });
+
+  it('Not now hands focus to the recovery offer’s heading where that is on the screen — #3626’s re-review', async () => {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    // An older ride left on this device, offered back once the new ride starts.
+    await seedRecording(harness, ATHLETE_A, { state: 'stopped' });
+    await workoutScreen(controller);
+    await pressRide(controller);
+    await untilSettled(() => said().includes('Rides still on this device'));
+    await activateWithKeyboard(
+      buttonSaying(`${THRESHOLD_OFFER_TEXT.notNow}: ${THRESHOLD_OFFER_TEXT.heading}`),
+    );
+    await settle();
+    expect(offerShown()).toBe(false);
+    expect(document.activeElement?.textContent).toBe('Rides still on this device');
+    controller.dispose();
   });
 });

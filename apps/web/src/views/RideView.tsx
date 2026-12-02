@@ -46,7 +46,7 @@
  * rendering the buttons in the right order.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 
 import type { Watts } from '@onyourleft/domain';
 
@@ -299,6 +299,9 @@ function LiveRide({
     (!carriedOffer.answered || offerAnsweredHere === carriedOffer.activityId)
       ? carriedOffer
       : undefined;
+  /** Where *Not now* hands focus, in reading order (#3626's re-review). */
+  const recoveryHeading = useRef<HTMLHeadingElement>(null);
+  const trainerHeading = useRef<HTMLHeadingElement>(null);
   /** The saved ride whose card is up, for its own offer's answer. */
   const cardRide = snapshot.savedRide;
   const sideCamera = useSideCamera(sidePairing);
@@ -502,15 +505,24 @@ function LiveRide({
               controller.noteThresholdOfferAnswered(offerBeside.activityId);
             }}
             onNotNow={() => {
+              // #3626's re-review, WCAG 2.2 SC 2.4.3: the section goes with
+              // focus in it, so focus moves first to the next heading in
+              // reading order that is not a control — the recovery offer's,
+              // where it is on the screen, else the trainer group's. Never
+              // Pause or Stop: a press landing there ends or pauses a ride.
+              (recoveryHeading.current ?? trainerHeading.current)?.focus();
               controller.noteThresholdOfferAnswered(offerBeside.activityId);
             }}
           />
         )}
-        <RecoveryOffer controller={controller} snapshot={snapshot} />
+        <RecoveryOffer controller={controller} snapshot={snapshot} headingRef={recoveryHeading} />
       </div>
 
       <div className="oyl-ride__group oyl-ride__group--trainer">
-        <h2>Trainer</h2>
+        {/* Focusable by script only (#3626): where *Not now* hands focus. */}
+        <h2 ref={trainerHeading} tabIndex={-1}>
+          Trainer
+        </h2>
         <TrainerPanel
           trainer={snapshot.trainer}
           onRequestControl={() => {
@@ -704,9 +716,12 @@ export const DISCARD_FAILED_TEXT =
 function RecoveryOffer({
   controller,
   snapshot,
+  headingRef,
 }: {
   readonly controller: RideController;
   readonly snapshot: RideSnapshot;
+  /** #3626: the heading, for *Not now* above it to hand focus to. */
+  readonly headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
 }): JSX.Element | null {
   // #1419: every row's controls share one accessible name ("Discard this
   // ride"), so each is DESCRIBED by its own row — its sentence, and where it
@@ -758,7 +773,7 @@ function RecoveryOffer({
   const unreadable = snapshot.unreadableRecordings.length;
   return (
     <section>
-      <h3 id={headingId} tabIndex={-1}>
+      <h3 id={headingId} ref={headingRef} tabIndex={-1}>
         Rides still on this device
       </h3>
       <p>
