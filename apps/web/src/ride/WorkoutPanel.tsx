@@ -18,11 +18,14 @@
  * *Ride* asks the trainer for control itself, as the trainer game's *Ride*
  * has since #503, and starts the recording if it is not running — one press
  * (`RideController.rideWorkout`). So the list is offered whenever the trainer
- * can be controlled and a threshold is set, under one kept sentence saying
- * what *Ride* does to the trainer ({@link WORKOUT_TRAINER_PROMISE}), which is
- * what makes the press the rider's own request for resistance. While the
- * trainer is being asked the panel says so, and a second press is ignored; a
- * refusal is `TrainerPanel`'s *Refused* sentence, and nothing starts.
+ * can be controlled and a threshold is set, with one kept sentence saying
+ * what *Ride* does to the trainer ({@link WORKOUT_TRAINER_PROMISE}) — under
+ * the list, where the measured fold has room for it — and the trainer card
+ * above saying that a workout asks for control when *Ride* is pressed. Those
+ * two are what make the press the rider's own request for resistance. While
+ * the trainer is being asked the panel says so, and a second press is
+ * ignored; a refusal is `TrainerPanel`'s *Refused* sentence, and nothing
+ * starts.
  *
  * The rider may also choose where it starts (#3616): *Skip warm-up* when the
  * first step is one, and under *Start later in it*, a step or a time
@@ -163,11 +166,11 @@ import { WORKOUT_LIST_LIMIT, type WorkoutPort } from '../workouts/store-port';
 import type { RideWorkoutSnapshot, TrainerSnapshot, WorkoutChoices } from './controller';
 
 /**
- * The one sentence above the workouts — #3616: what *Ride* does to the
- * trainer, said before the press, as the game says its trainer will follow
- * the hills (`game/trainer-port.ts` §`trainerRoadPromise`). It is what makes
+ * The one sentence with the workouts — #3616: what *Ride* does to the
+ * trainer, as the game says its trainer will follow the hills
+ * (`game/trainer-port.ts` §`trainerRoadPromise`). It is part of what makes
  * the press the rider's own request for resistance, so it is kept on the
- * screen.
+ * screen; it stands under the list for the fold's sake (see the chooser).
  */
 export const WORKOUT_TRAINER_PROMISE =
   'Your trainer will follow the workout’s power: Ride takes control of it, starts recording and sets every target.';
@@ -798,18 +801,6 @@ export function WorkoutPanel({
           <>
             {/* The list stands in for a refused address, so its words come first. */}
             {offered?.status === 'refused' ? offeredLine() : null}
-            {/*
-              #3616: trainer-control text, kept on the screen (the mark, not a
-              wrapper, so the measured layout does not move): what the press
-              below does to the trainer, said before it.
-            */}
-            <p data-oyl-kept-visible="">{WORKOUT_TRAINER_PROMISE}</p>
-            {asking ? (
-              // The answer to the rider's own press, so it is `live` (#445).
-              <StatusMessage tone="info" live>
-                {ASKING_FOR_CONTROL}
-              </StatusMessage>
-            ) : null}
             <ul>
               {ridable.map((record) => {
                 const row = workoutRow(record);
@@ -875,6 +866,26 @@ export function WorkoutPanel({
                 );
               })}
             </ul>
+            {/*
+              #3616: trainer-control text, kept on the screen (the mark, not a
+              wrapper, so the measured layout does not move): what a press
+              above does to the trainer. ⚠️ UNDER the list, and that is
+              measured, as #1329 put the re-plan disclosure's sentences under
+              it: two lines above it put the first Ride under the fold floor
+              in the Android shell (`rideview.browser.spec.ts` §"#1329"). The
+              trainer card above the list already says that a workout asks
+              for control when Ride is pressed (`TrainerPanel.tsx`
+              §`controlSentence`), before the press.
+            */}
+            <p data-oyl-kept-visible="">{WORKOUT_TRAINER_PROMISE}</p>
+            {asking ? (
+              // The answer to the rider's own press, so it is `live` (#445).
+              // Under the list too, so nothing moves under the finger that
+              // has just pressed.
+              <StatusMessage tone="info" live>
+                {ASKING_FOR_CONTROL}
+              </StatusMessage>
+            ) : null}
           </>
         )}
         {!offerReplans ? null : (

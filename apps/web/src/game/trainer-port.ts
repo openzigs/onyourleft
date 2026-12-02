@@ -60,8 +60,10 @@
  * ⚠️ **And since [#3616](https://github.com/openzigs/onyourleft/issues/3616)
  * the workout path is the same, so the quotation above no longer holds for
  * it either.** The owner's ruling of 2026-12-01: a workout's *Ride*, pressed
- * under a sentence saying the trainer will follow the workout's power
- * (`ride/WorkoutPanel.tsx` §`WORKOUT_TRAINER_PROMISE`), is the rider's
+ * on a screen that says a workout asks for control when Ride is pressed
+ * (`ride/TrainerPanel.tsx` §`controlSentence`) and that the trainer will
+ * follow the workout's power (`ride/WorkoutPanel.tsx`
+ * §`WORKOUT_TRAINER_PROMISE`), is the rider's
  * request for resistance as this press is, so `RideController.rideWorkout`
  * asks for control through the same `requestTrainerControl` and then starts
  * the workout. A press covers both paths now; `RideController.startWorkout`

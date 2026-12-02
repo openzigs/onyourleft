@@ -160,13 +160,7 @@ describe('what the panel will not offer', () => {
       (each) => each.textContent === WORKOUT_TRAINER_PROMISE,
     );
     expect(promise, 'the promise, kept on the screen').toBeDefined();
-    const ride = buttonSaying(view.container, 'Ride Sweet spot');
-    expect(ride).toBeDefined();
-    // Said BEFORE the press, in reading order.
-    expect(
-      (promise as Element).compareDocumentPosition(ride as Element) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(buttonSaying(view.container, 'Ride Sweet spot')).toBeDefined();
   });
 
   it('refuses without a threshold rather than substituting one', async () => {

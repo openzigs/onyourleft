@@ -106,6 +106,12 @@ const UNSTYLED = 'rgba(0, 0, 0, 0)';
 /** The control the owner could not see. @see rideview-harness.tsx §WORKOUT */
 const STARTS_A_WORKOUT = 'Ride Sweet spot, three by twelve';
 /**
+ * #3616: the same workout's *Start later in it* — a step or a time into it —
+ * which is the row's own control under its *Ride*, and so the lowest ride
+ * control where the chooser is the last thing in the trainer group.
+ */
+const STARTS_LATER = 'Start later in it: Sweet spot, three by twelve';
+/**
  * #1329, the owner's ruling of 2026-11-05: the same control while the re-plan
  * switch is on. It reads "Ride, with re-plans"; the workout's name is after
  * that in its accessible name, off the screen (`ride/WorkoutPanel.tsx`).
@@ -1807,8 +1813,11 @@ test(`#1329 — saved workouts could not be read — the switch, its headline an
   // under the fold. It is not held to the floor in this state (see above).
   expect(seen.pageOverflow, note).toBeGreaterThanOrEqual(-startsMargin);
   // Every other ride control is on the screen: the warning moved none of them.
+  // #3616: the workout row's *Start later in it* is under its *Ride*, so it is
+  // a scroll away with it, for the same reason.
   const during = seen.controls.filter(
-    (each) => each.group !== 'sensors' && !each.name.startsWith('Ride '),
+    (each) =>
+      each.group !== 'sensors' && !each.name.startsWith('Ride ') && each.name !== STARTS_LATER,
   );
   expect(during.filter((each) => !onScreen(each, viewport)).map(describeControl)).toEqual([]);
 });
@@ -2008,10 +2017,15 @@ test.describe(`#669 — the workout chooser — ${TABLET_UPRIGHT_IN_THE_SHELL.na
     expect(seen.scrollY).toBe(0);
     const during = seen.controls.filter((each) => each.group !== 'sensors');
     expect(during.filter((each) => !onScreen(each, viewport)).map(describeControl)).toEqual([]);
-    // The apparatus: Ride is the lowest ride control upright, so this is the
-    // screen's own fold margin and not a margin over a control higher up.
+    // The apparatus: the workout's row is the lowest ride control upright, so
+    // this is the screen's own fold margin and not a margin over a control
+    // higher up. #3616: its lowest control is *Start later in it*, under
+    // *Ride*, and it is held to the same floor.
     const lowest = during.reduce((low, each) => (each.box.bottom > low.box.bottom ? each : low));
-    expect(lowest.name).toBe(STARTS_A_WORKOUT);
+    expect(lowest.name).toBe(STARTS_LATER);
+    expect(foldMargin(lowest.box.bottom, viewport), describeControl(lowest)).toBeGreaterThanOrEqual(
+      FOLD_MARGIN_PIXELS,
+    );
 
     const margin = await rideMargin(page);
     const note = `${margin.toFixed(1)} px under ${describeControl(lowest)} at ${String(viewport.width)}×${String(viewport.height)}`;
