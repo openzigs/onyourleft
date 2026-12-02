@@ -349,13 +349,15 @@ describe('a full rotation does not yo-yo the line (criterion 5)', () => {
   });
 
   it('does not let a bot new to the front chase a rider who goes off the front', () => {
-    // The rider starts 3 m up the road from the front bot and rides away from it.
+    // The rider starts 3.7 m up the road from the front bot, clear of the line,
+    // and rides away from it. Nearer than a bike length and the wheel band they
+    // are not off the front but on it (#3498): their seat follows the road.
     const away = rideGroup({
       course: FLAT,
       targetKmh: TARGET_KMH,
       line: [bot('b1'), bot('b2'), RIDER],
       seconds: 25,
-      rider: { watts: 320, start: { distanceM: 3, speedMps: TARGET_KMH * KMH } },
+      rider: { watts: 320, start: { distanceM: 5, speedMps: TARGET_KMH * KMH } },
     });
     const last = away.frames[away.frames.length - 1] as Frame;
     expect(

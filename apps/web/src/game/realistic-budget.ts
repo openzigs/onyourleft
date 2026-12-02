@@ -1242,10 +1242,23 @@ export const REALISTIC_REMOTE_STYLISED_RIDERS = 24;
  * (median frame 16.6 ms), so this was raised by the overage rounded up to the
  * next 100 rather than either look being trimmed.
  *
+ * **66 526** since #2849 (owner rulings of 2026-11-18 on PR #2842's proposals
+ * 2 and 3: "Yes" to feet for the stylised rider and "Yes" to a thinner dark
+ * seat post at 24 more triangles a bicycle). The stylised rider went from
+ * 1 256 to 1 328 triangles — two feet of 24 and a seat post of 24 — and the
+ * realistic bicycle from 5 332 to 5 356, so a full room adds 24 × 72 + 2 × 24
+ * = 1 776: 66 496 with the park belts, 1 770 over 64 726. Raised by the
+ * overage rounded up to the next 100, #2688's form. ⚠️ **ADR 0099 D-4 (3)
+ * wants a tablet measurement recorded before a whole-world ceiling is raised**:
+ * #2849's own tablet frame check is that measurement: owner's tablet,
+ * 2026-12-01, moving ride, combined build: median 60 fps, low 45. No draw
+ * call is added: the feet are instances of the legs' mesh and the post is in
+ * the bicycle's merged geometry.
+ *
  * @test-facing held by `realistic-budget.test.ts` §"#783" and
  * `game.browser.spec.ts` §"#783"
  */
-export const REALISTIC_REMOTE_TRIANGLES = 64_726;
+export const REALISTIC_REMOTE_TRIANGLES = 66_526;
 
 /**
  * The most triangles a realistic frame may submit: **300 000**, about 1.2 times
@@ -1941,7 +1954,9 @@ export const REALISTIC_TOWN_SURFACES = {
  * not be decimated to {@link REALISTIC_TRIANGLES}' 640 each).
  *
  * @test-facing held by `house-models.test.ts`, which reads the committed house
- * files back off disk against it; the renderer spends it only on the realistic path
+ * files back off disk against it, and the atlas is counted in the frame's sum
+ * against {@link REALISTIC_TEXTURE_MEMORY_BYTES} by `realistic-budget.test.ts`
+ * (#3353); the renderer spends it only on the realistic path
  */
 export const REALISTIC_HOUSE_MODEL_SURFACES = {
   textureBytes: 11 * MEBIBYTE,
@@ -1965,7 +1980,9 @@ export const REALISTIC_HOUSE_MODEL_SURFACES = {
  * 2 each as a card. In bytes they share the two files.
  *
  * @test-facing held by `facade-kit.test.ts`, which reads the committed kit
- * back off disk against it; the renderer spends it only on the realistic path
+ * back off disk against it, and the atlas is counted in the frame's sum against
+ * {@link REALISTIC_TEXTURE_MEMORY_BYTES} by `realistic-budget.test.ts` (#3353);
+ * the renderer spends it only on the realistic path
  */
 export const REALISTIC_DOWNTOWN_KIT_SURFACES = {
   textureBytes: 3 * MEBIBYTE,
@@ -2005,17 +2022,17 @@ export const MAPPED_KIT_NEAR_MAX = 6;
  * ({@link MAPPED_CHUNK_METRES}, 100 m), and six wraps are some 22 m of street
  * a side, so chosen once a chunk they were behind the rider for most of it.
  * The question is cheap (one pass over the plans, and the selection where the
- * six candidates are other plans); the belt is refilled only where the wraps
- * it would draw are other plans, and never asked where the last refill drew
- * none (`three-renderer.ts` §`MappedBuildingBelt.needsRefill`,
+ * six candidates are other plans, or where the last refill drew fewer than
+ * six, #3356); the belt is refilled only where the wraps it would draw are
+ * other plans (`three-renderer.ts` §`MappedBuildingBelt.needsRefill`,
  * §`wrapsWouldChange`). Measured a metre a frame: 38 refills between chunks
- * in 700 m of the terrace fixture, 41 in 1 200 m of the city streetscape, 2 in
+ * in 700 m of the terrace fixture, 41 in 1 200 m of the city streetscape, 6 in
  * 700 m of the street of house models.
  *
  * ⚠️ **So on a street of wraps the belt refills every 18 to 29 m on average,
- * and at the most every 10 m, where it refilled every 100 m.** A refill writes every mapped building in the frame.
- * What that costs a tablet's frame is not measured: it is part of the frame
- * check owed on #3334.
+ * and at the most every 10 m, where it refilled every 100 m.** A refill
+ * writes every mapped building in the frame. What that costs a tablet's frame
+ * is not measured: it is part of the frame check owed on #3334.
  */
 export const MAPPED_KIT_STRIDE_METRES = 10;
 
@@ -2044,12 +2061,12 @@ export const MAPPED_KIT_FOCUS_AHEAD_METRES = 14;
  * the frame has every building, and every procedural structure, it has with
  * no wrap. What the wraps do take is the field boundaries': on the terrace
  * fixture at 1 250 m a refill is 2 842 mapped triangles without the kit and
- * 19 334 with it (six wraps, 16 822, and their paved aprons), and leaves walls, hedges and fences 5
- * structures where it left 31; with 8 billboards and 6 procedural structures
- * in the frame, four wraps (11 160) and all 36 buildings and 6 structures
- * still. `mapped-kit-belt.test.ts` holds the arithmetic, the selection and
- * each of those figures. What it does to a tablet's frame is not measured: the
- * frame check is owed (#3334).
+ * 19 334 with it (six wraps, 16 822, and their paved aprons), and leaves
+ * walls, hedges and fences 5 structures where it left 31; with 8 billboards
+ * and 6 procedural structures in the frame, four wraps (11 160) and all 36
+ * buildings and 6 structures still. `mapped-kit-belt.test.ts` holds the
+ * arithmetic, the selection and each of those figures. What it does to a
+ * tablet's frame is not measured: the frame check is owed (#3334).
  *
  * @test-facing the wraps' share of the worst frame, stated: it is the product of
  * the two constants the product does read, and `mapped-kit-belt.test.ts` holds

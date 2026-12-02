@@ -45,7 +45,7 @@
  * The same stage with a group ride on it in place of a race, through the
  * **real** `game/hud/group-ride-hud.ts` and `GroupRideCue.tsx`: the strip's
  * two fields take a race's two places, and the cue line is the longest
- * sentence a cue has, on the notices cell. Seven stages, each the widest of
+ * sentence a cue has, on the notices cell. Eight stages, each the widest of
  * its kind: `group-wheel` (eighth of eight, a two-digit gap), `group-front`
  * (the pull's countdown at its longest), `group-lost` (no power reading:
  * dashes), and a drop ride's two (#3420): `group-warned` (the countdown to
@@ -53,7 +53,8 @@
  * last wheel: *Off the back*, a four-digit gap and the countdown) and
  * `group-dropped` (*Dropped*, a four-digit gap to the group); and
  * `group-waiting` (#3421: the line held for the rider, *Waiting for you* in
- * place of the group's speed). `?text=` sets the HUD's text size, as it does for
+ * place of the group's speed); and `group-marked` (#3446: `group-wheel` with the
+ * longest quiet mark on the strip). `?text=` sets the HUD's text size, as it does for
  * `?corner=race`.
  *
  * ## `?group=controls` — the pull-off button lit and unlit (#3371)
@@ -88,6 +89,7 @@ import { flushSync } from 'react-dom';
 
 import {
   BOT_PACING_STYLES,
+  CUE_CORRECTION_KINDS,
   CUE_KINDS,
   CUE_LEVEL_KINDS,
   RIDER_ROLES,
@@ -125,6 +127,7 @@ import {
 } from '../src/game/hud/hud-layout-preference';
 import {
   GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_MARK_TEXT,
   GROUP_RIDE_QUIET_CUE_TEXT,
   GROUP_RIDE_ROLE_TEXT,
   type GroupRideHud,
@@ -168,6 +171,14 @@ export interface LapRaceStageMeasurement {
     readonly labelOverflows: boolean;
     readonly outlineStyle: string;
     readonly outlineWidth: number;
+    /** #3446: how far the outline is drawn outside the field's box (negative: inside it). */
+    readonly outlineOffset: number;
+    /**
+     * #3446: the field's own content, its label, value and phrase, each laid
+     * out where it is drawn; so an outline drawn over them, or a mark that
+     * moves them, is caught.
+     */
+    readonly content: readonly { readonly part: string; readonly box: Box }[];
     /** The phrase under the value (`HudReading.detail`), or `undefined` with none. */
     readonly detail: string | undefined;
   }[];
@@ -543,6 +554,11 @@ export const LONGEST_CUE = [...CUE_KINDS]
   .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
   .sort((a, b) => b.length - a.length)[0] as string;
 
+/** #3446: the correction whose quiet mark has the most words: what the strip must hold. */
+const LONGEST_MARK = CUE_CORRECTION_KINDS.reduce((longest, kind) =>
+  GROUP_RIDE_MARK_TEXT[kind].length > GROUP_RIDE_MARK_TEXT[longest].length ? kind : longest,
+);
+
 const GROUP = SEARCH.get('group') === 'ride';
 /** #3371: `?group=controls`. @see the file header */
 const GROUP_CONTROLS = SEARCH.get('group') === 'controls';
@@ -575,6 +591,7 @@ const GROUP_STAGES: readonly { readonly stage: string; readonly group: GroupRide
   },
   { stage: 'group-dropped', group: { ...GROUP_ON_A_WHEEL, droppedMetres: 1_234 } },
   { stage: 'group-waiting', group: { ...GROUP_ON_A_WHEEL, waiting: true } },
+  { stage: 'group-marked', group: { ...GROUP_ON_A_WHEEL, mark: LONGEST_MARK } },
 ];
 
 /** `?group=ride`: a group ride's strip and cue line on the widest ride's stage. @see the file header */
@@ -810,6 +827,11 @@ function measure(): readonly LapRaceStageMeasurement[] {
           labelOverflows: named === null ? false : named.scrollWidth > named.clientWidth,
           outlineStyle: style.outlineStyle,
           outlineWidth: Number.parseFloat(style.outlineWidth) || 0,
+          outlineOffset: Number.parseFloat(style.outlineOffset) || 0,
+          content: (['label', 'value', 'detail'] as const).flatMap((part) => {
+            const element = field.querySelector(`.oyl-hud__${part}`);
+            return element === null ? [] : [{ part, box: boxIn(element, origin) }];
+          }),
           detail: detail === null ? undefined : textOf(detail),
         };
       }),

@@ -18,6 +18,7 @@ import type { JSX } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  CUE_CORRECTION_KINDS,
   CUE_DROP_KINDS,
   CUE_EVENT_KINDS,
   CUE_KINDS,
@@ -35,6 +36,7 @@ import {
   stepCues,
   type CueKind,
   type LineMember,
+  type RotationView,
   type MemberView,
   type RoutePoint,
 } from '@onyourleft/domain';
@@ -57,9 +59,12 @@ import {
 import { DEFAULT_ANNOUNCEMENTS } from './announce-preference';
 import { NO_READING, hudReadings } from './fields';
 import {
+  GROUP_RIDE_AHEAD_SENTENCE,
   GROUP_RIDE_CUE_LABEL,
   GROUP_RIDE_CUE_SHOWN_SECONDS,
   GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_MARK_SHOWN_SECONDS,
+  GROUP_RIDE_MARK_TEXT,
   GROUP_RIDE_QUIET_CUE_TEXT,
   GROUP_RIDE_ROLE_TEXT,
   GROUP_RIDE_TEXT,
@@ -67,12 +72,16 @@ import {
   groupRideCueEvent,
   groupRideCueSelected,
   groupRideCueShowing,
+  groupRideMarkSelected,
+  groupRideMarkShowing,
   groupRideReadings,
   type GroupRideCueShown,
   type GroupRideLineShown,
   type GroupRideHud,
+  type GroupRideMarkShown,
 } from './group-ride-hud';
 import { GROUP_RIDE_CUE_CLASS, groupCueNotice } from './GroupRideCue';
+import { PULL_OFF_AHEAD_SENTENCE } from './GroupRideControls';
 import { GROUP_WALKTHROUGH_OFFER_TEXT } from '../group-ride/choice';
 import { WALKTHROUGH_STEPS } from '../group-ride/walkthrough';
 import { HudPanel } from './HudPanel';
@@ -589,11 +598,220 @@ describe('the role strip on the real HUD — #3305', () => {
     expect(field('Dropped')).toBe('Dropped 84 m behind the group');
   });
 
+  it('says Ahead in place of a seat while the rider is off the front, at every level, and the seat again once back (#3493)', async () => {
+    // Ridden past the whole line: the seat given up, the rider drawn ahead of everyone.
+    const ahead: GroupRideHud = { ...IN_LINE, place: 6, gapMetres: undefined, ahead: true };
+    mounted = await mount(panel(ahead, undefined));
+    expect(field('In line')).toBe('In line Ahead');
+    expect(GROUP_RIDE_ROLE_TEXT['off-the-front']).toBe('Ahead');
+    const [line] = groupRideReadings(ahead, 'metric');
+    expect(line?.word).toBe(true);
+    expect(line?.unit).toBe('');
+    // Quiet: the field is still In line, Ahead; never "Ahead Ahead".
+    await mounted.rerender(
+      panel({ ...ahead, quiet: { role: 'off-the-front', cue: undefined } }, undefined),
+    );
+    expect(field('In line')).toBe('In line Ahead');
+    expect(field('Ahead')).toBeUndefined();
+    // A cue Quiet has a word for still names itself on the label, as at every other time.
+    expect(
+      groupRideReadings({ ...ahead, quiet: { role: 'off-the-front', cue: 'regroup' } }, 'metric')[0]
+        ?.label,
+    ).toBe(GROUP_RIDE_QUIET_CUE_TEXT.regroup);
+    // No power reading: a dash, never a word about a rider the ride cannot read.
+    const [lost] = groupRideReadings({ ...ahead, live: false }, 'metric');
+    expect(lost?.value).toBe(NO_READING);
+    // Back in the line: the seat again, the back of it.
+    await mounted.rerender(panel({ ...ahead, ahead: undefined }, undefined));
+    expect(field('In line')).toBe('In line 6 of 6');
+  });
+
   it('puts nothing on an ordinary ride’s HUD', async () => {
     mounted = await mount(panel(undefined, undefined));
     expect(field('In line')).toBeUndefined();
     expect(field('Group')).toBeUndefined();
     expect(cueLine()).toBeUndefined();
+  });
+});
+
+describe('the cue line while the rider is off the front — #3493', () => {
+  const cue: GroupRideCueShown = { kind: 'next-up', atSeconds: 10 };
+  const walk: GroupRideLineShown = { walkthrough: 'on-front', atSeconds: 10, held: true };
+
+  it('holds "Ahead of the group: ease back in." while the role lasts, at every coaching level', () => {
+    expect(GROUP_RIDE_AHEAD_SENTENCE).toBe('Ahead of the group: ease back in.');
+    for (const level of ['learn', 'remind', 'quiet'] as const) {
+      // With no cue, a cue long past its shown time, a fresh cue and a held walkthrough step.
+      for (const line of [undefined, cue, walk]) {
+        for (const now of [10, 10 + GROUP_RIDE_CUE_SHOWN_SECONDS * 10]) {
+          expect(groupRideCueShowing(line, now, level, 'off-the-front'), level).toBe(
+            GROUP_RIDE_AHEAD_SENTENCE,
+          );
+        }
+      }
+    }
+  });
+
+  it('goes the frame the rider is back in the line: the line is as it was', () => {
+    for (const role of ['last-wheel', 'in-line', 'on-front'] as const) {
+      expect(groupRideCueShowing(undefined, 10, 'learn', role)).toBeUndefined();
+      expect(groupRideCueShowing(cue, 10, 'learn', role)).toBe(GROUP_RIDE_CUE_TEXT['next-up']);
+      expect(groupRideCueShowing(cue, 10, 'quiet', role)).toBeUndefined();
+      expect(groupRideCueShowing(walk, 100, 'learn', role)).toBe(
+        GROUP_RIDE_WALKTHROUGH_TEXT['on-front'],
+      );
+    }
+  });
+
+  it('is drawn on the HUD as the cue line, in Quiet too', async () => {
+    mounted = await mount(
+      panel(
+        {
+          place: 6,
+          of: 6,
+          gapMetres: undefined,
+          pullLeftSeconds: undefined,
+          groupSpeed: 8,
+          targetSpeed: 8,
+          live: true,
+          ahead: true,
+        },
+        groupRideCueShowing(undefined, 0, 'quiet', 'off-the-front'),
+      ),
+    );
+    expect(cueLine()).toBe(GROUP_RIDE_AHEAD_SENTENCE);
+  });
+});
+
+describe('a quiet mark on the role strip — #3446, ADR 0101 D-5.6', () => {
+  const IN_LINE: GroupRideHud = {
+    place: 3,
+    of: 6,
+    gapMetres: 1.24,
+    pullLeftSeconds: undefined,
+    groupSpeed: 31.4 / 3.6,
+    targetSpeed: 30 / 3.6,
+    live: true,
+  };
+
+  /** The *Group* field's element on the HUD. */
+  const groupField = (): Element | undefined =>
+    [...document.querySelectorAll('.oyl-hud__field')].find(
+      (each) => text(each.querySelector('dt')) === 'Group',
+    );
+
+  it('has a few words for every correction, and for nothing else', () => {
+    expect(Object.keys(GROUP_RIDE_MARK_TEXT).sort()).toStrictEqual(
+      [...CUE_CORRECTION_KINDS].sort(),
+    );
+    for (const kind of CUE_CORRECTION_KINDS) {
+      // Never the cue's sentence: a mark is not said.
+      expect(GROUP_RIDE_MARK_TEXT[kind]).not.toBe(GROUP_RIDE_CUE_TEXT[kind]);
+      expect(GROUP_RIDE_MARK_TEXT[kind].length).toBeLessThanOrEqual(19);
+    }
+  });
+
+  it('is drawn on the strip: its words in place of the average chosen, and the dashed outline', async () => {
+    mounted = await mount(panel({ ...IN_LINE, mark: 'past-front' }, undefined));
+    expect(field('Group')).toBe(`Group 31 km/h ${GROUP_RIDE_MARK_TEXT['past-front']}`);
+    expect(groupField()?.classList.contains('oyl-hud__field--alert')).toBe(true);
+    // The place in the line is untouched.
+    expect(field('In line')).toBe('In line 3 of 6 Gap 1.2 m');
+    // With none, the average chosen and no outline.
+    await mounted.rerender(panel(IN_LINE, undefined));
+    expect(field('Group')).toBe('Group 31 km/h Target average 30');
+    expect(groupField()?.classList.contains('oyl-hud__field--alert')).toBe(false);
+  });
+
+  it('is not drawn with no power reading', () => {
+    const [, group] = groupRideReadings({ ...IN_LINE, mark: 'close-gap', live: false }, 'metric');
+    expect(group?.detail).toBe('Target average 30');
+    expect(group?.alert).toBeUndefined();
+  });
+
+  it('is not drawn while the strip already says Ahead (#3493): one fact, once', () => {
+    const [place, group] = groupRideReadings(
+      { ...IN_LINE, ahead: true, mark: 'past-front' },
+      'metric',
+    );
+    expect(place?.value).toBe(GROUP_RIDE_ROLE_TEXT['off-the-front']);
+    expect(group?.detail).toBe('Target average 30');
+    expect(group?.alert).toBeUndefined();
+  });
+
+  it('through a scripted surge: on the strip for its shown time, never on the cue line, never in the live region', async () => {
+    // The rider first in a line of four, over the group's speed for the first 60 s: surging, surging, a mark.
+    const windows = rideLine({
+      line: [{ id: RIDER, kind: 'rider' }, bot('b1'), bot('b2'), bot('b3')],
+      seed: 1,
+      seconds: 90,
+    }).windows;
+    const surge = (window: LineWindow): RotationView =>
+      window.atMs < 60_000
+        ? {
+            ...window.view,
+            members: {
+              ...window.view.members,
+              [RIDER]: {
+                ...(window.view.members[RIDER] as MemberView),
+                speedMps: window.view.groupSpeedMps + 1,
+              },
+            },
+          }
+        : window.view;
+    let cues = startCues(0);
+    let shown: GroupRideCueShown | undefined;
+    let offered: GroupRideLineShown | undefined;
+    let mark: GroupRideMarkShown | undefined;
+    let state: AnnouncerState = INITIAL_ANNOUNCER;
+    let before = '';
+    mounted = await mount(panel(stripOf(windows[0] as LineWindow), undefined));
+    const marked: number[] = [];
+    const lines = new Set<string>();
+    const spoken = new Set<string>();
+    for (const window of windows) {
+      const answer = stepCues(cues, {
+        rotation: window.step,
+        line: surge(window),
+        powerWatts: 200,
+        thresholdWatts: null,
+      });
+      cues = answer.state;
+      const now = window.atMs / 1_000;
+      shown = groupRideCueSelected(shown, answer.cue, now);
+      mark = groupRideMarkSelected(mark, answer.mark, now);
+      const strip = { ...stripOf(window), mark: groupRideMarkShowing(mark, now) };
+      const offer = groupRideCueEvent(shown, offered);
+      offered = offer.offered;
+      const said = announce(state, {
+        now,
+        readings: hudReadings({
+          profile: PROFILE,
+          state: atStartLine(PROFILE),
+          cadence: { value: 88, live: true },
+          heartRate: { value: 150, live: true },
+          groupRide: strip,
+        }),
+        events: offer.event === undefined ? [] : [offer.event],
+        preference: ANNOUNCING,
+      });
+      state = said.state;
+      before = said.sentence ?? before;
+      await mounted.rerender(panel(strip, groupRideCueShowing(shown, now), before));
+      if ((field('Group') ?? '').endsWith(GROUP_RIDE_MARK_TEXT.surging)) marked.push(now);
+      lines.add(cueLine() ?? '');
+      spoken.add(region());
+    }
+    // Said twice, then a mark: on the strip for its shown time, a second at a time.
+    expect(spoken).toContain(GROUP_RIDE_CUE_TEXT.surging);
+    expect(marked).toHaveLength(GROUP_RIDE_MARK_SHOWN_SECONDS);
+    expect(
+      marked.every((at, index) => index === 0 || at === (marked[index - 1] as number) + 1),
+    ).toBe(true);
+    // Never a sentence of its own, on the cue line or in the live region.
+    for (const each of [...lines, ...spoken]) {
+      expect(each).not.toContain(GROUP_RIDE_MARK_TEXT.surging);
+    }
   });
 });
 
@@ -906,11 +1124,17 @@ describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, AD
     // #3422: Quiet's words on the strip.
     ...Object.values(GROUP_RIDE_ROLE_TEXT),
     ...Object.values(GROUP_RIDE_QUIET_CUE_TEXT),
+    // #3493: off the front, the cue line's sentence and the button's reason.
+    GROUP_RIDE_AHEAD_SENTENCE,
+    PULL_OFF_AHEAD_SENTENCE,
+    ...CUE_CORRECTION_KINDS.map((kind) => GROUP_RIDE_MARK_TEXT[kind]),
   ];
   const CUES: readonly string[] = [
     ...CUE_KINDS.map((kind) => GROUP_RIDE_CUE_TEXT[kind]),
     // #3425: said on the cue line as a cue is, so screened as one.
     ...Object.values(GROUP_RIDE_WALKTHROUGH_TEXT),
+    // #3493: held on the cue line, so screened as a cue.
+    GROUP_RIDE_AHEAD_SENTENCE,
   ];
 
   /**

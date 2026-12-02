@@ -298,7 +298,9 @@ function treeAt(
     // a street tree is the same shape of object as any natural item to the
     // engine: a per-frame loop over the scatter that met one shape more read
     // its numbers boxed, allocating every frame (`mapped-blobs.test.ts`).
+    // `exposure` (#3321) follows it, unset: a street tree is not wind-cut.
     setting: 'street',
+    exposure: undefined,
   };
 }
 

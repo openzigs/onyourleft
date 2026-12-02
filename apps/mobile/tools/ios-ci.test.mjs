@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import config from '../capacitor.config.ts';
+import { IOS_KEEP_ALIVE_BACKGROUND_MODES } from '../src/recording/ride-keep-alive.ts';
 import { DEFAULT_THEME_CHOICE, resolveTheme } from '../../web/src/design/theme-selection.ts';
 import { paletteColours } from '../../web/src/design/tokens.ts';
 
@@ -25,6 +26,8 @@ import {
   CONTROL_SIZE,
   EXPECTED,
   RELEASE_ENTITLEMENTS,
+  RESOLVE_ATTEMPTS,
+  RESOLVE_WAIT_S,
   SOURCE_PRIVACY_MANIFEST,
   STILL_RUNNING_AFTER_S,
   XCODE_FLOOR,
@@ -32,16 +35,19 @@ import {
   builtAppProblems,
   builtAssetProblems,
   builtConfigProblems,
+  builtNoticesProblems,
   encryptionProblems,
   withoutIconSize,
   launchedPid,
   parseXcodeVersion,
   privacyManifestProblems,
   recordedNonExemptEncryption,
+  resolveArgs,
   runningPid,
   signedAppProblems,
   signingAuthority,
   simulatorFor,
+  withRetries,
   xcodeProblems,
 } from './ios-ci.mjs';
 
@@ -180,6 +186,15 @@ describe('the built Info.plist', () => {
         JSON.stringify(modes),
       ).toHaveLength(1);
     }
+  });
+
+  // #1765: the one shipped feature that needs a background mode is the ride
+  // keep-alive, and these are its modes, so a key added to EXPECTED that no
+  // feature uses is red here, as is a mechanism the build does not declare.
+  it('expects exactly the background modes the ride keep-alive needs (#1765)', () => {
+    expect([...EXPECTED.backgroundModes].sort()).toEqual(
+      [...IOS_KEEP_ALIVE_BACKGROUND_MODES].sort(),
+    );
   });
 
   it('names every difference at once, and refuses what is not a dictionary', () => {
@@ -526,6 +541,74 @@ describe('the built Assets.car — #1759', () => {
   });
 });
 
+describe('the third-party notices in the built app — #1758', () => {
+  // The committed document is what `vite build` copies into dist and
+  // `cap sync ios` into App/App/public, byte for byte; CI runs the same check
+  // on the copy inside the built .app.
+  const document = read('apps', 'web', 'public', 'licences', 'third-party.txt');
+  const closure = JSON.parse(read('apps', 'mobile', 'ios-native-closure.json'));
+  const embedded = ['Capacitor.framework', 'Cordova.framework'];
+
+  it('passes the document this tree ships, with the frameworks CI saw embedded', () => {
+    expect(builtNoticesProblems(document, closure, embedded)).toEqual([]);
+  });
+
+  it('fails a framework in the app that no listed package accounts for', () => {
+    expect(builtNoticesProblems(document, closure, [...embedded, 'Extra.framework'])).toEqual([
+      'Frameworks/Extra.framework is in the app and no package in ' +
+        'apps/mobile/ios-native-closure.json puts it there: it ships with no notice',
+    ]);
+  });
+
+  it('fails a listed framework the app no longer embeds', () => {
+    expect(builtNoticesProblems(document, closure, ['Capacitor.framework'])).toEqual([
+      'Cordova.framework is listed in apps/mobile/ios-native-closure.json and the app does ' +
+        'not embed it: it no longer ships',
+    ]);
+  });
+
+  it('fails an app with no notices file in it', () => {
+    expect(builtNoticesProblems(null, closure, embedded)).toEqual([
+      'public/licences/third-party.txt is not in the app, so no notice ships with it',
+    ]);
+  });
+
+  it("fails a document missing a package's entry, licence text or contained NOTICE", () => {
+    const [pkg] = closure.packages;
+    const licence = pkg.licenceFile.text.trim();
+    const notice = pkg.contains[0].notice.text.trim();
+    expect(
+      builtNoticesProblems(
+        document.replace(`Name: ${pkg.identity}\n`, 'Name: x\n'),
+        closure,
+        embedded,
+      ),
+    ).toEqual([`the app's notices have no entry for ${pkg.identity} ${pkg.version}`]);
+    expect(builtNoticesProblems(document.replaceAll(licence, '(gone)'), closure, embedded)).toEqual(
+      [`the app's notices do not carry ${pkg.identity}'s licence text`],
+    );
+    expect(builtNoticesProblems(document.replaceAll(notice, '(gone)'), closure, embedded)).toEqual([
+      `the app's notices do not carry the NOTICE of the code inside ${pkg.identity}`,
+    ]);
+  });
+
+  it("fails a document missing a plugin's npm package, whose notice covers its Swift", () => {
+    expect(
+      builtNoticesProblems(
+        document.replace('\nName: @capacitor/splash-screen\n', '\nName: x\n'),
+        closure,
+        embedded,
+      ),
+    ).toEqual([
+      "the app's notices have no entry for @capacitor/splash-screen, which CapacitorSplashScreen is built from",
+    ]);
+  });
+
+  it('reads a document written with CRLF line ends the same', () => {
+    expect(builtNoticesProblems(document.replace(/\n/g, '\r\n'), closure, embedded)).toEqual([]);
+  });
+});
+
 describe('the capacitor.config.json in the built app — #1759', () => {
   it('passes the config this tree syncs, and capacitor.config.ts is it', () => {
     expect(builtConfigProblems(config)).toEqual([]);
@@ -687,6 +770,77 @@ describe('the simulator launch', () => {
   });
 });
 
+describe('resolving the Swift packages — #3565', () => {
+  /**
+   * An attempt that fails `failures` times and then succeeds, recording each
+   * call, and a sleep that records each wait and returns at once.
+   *
+   * @param {number} failures
+   */
+  const scripted = (failures) => {
+    const calls = {
+      attempts: 0,
+      waits: /** @type {number[]} */ ([]),
+      log: /** @type {string[]} */ ([]),
+    };
+    return {
+      calls,
+      attempt: () => {
+        calls.attempts += 1;
+        return calls.attempts > failures
+          ? { ok: true, output: 'Resolved source packages' }
+          : {
+              ok: false,
+              output: `badResponseStatusCode(618) on attempt ${String(calls.attempts)}\n`,
+            };
+      },
+      sleep: async (/** @type {number} */ ms) => {
+        calls.waits.push(ms);
+      },
+      log: (/** @type {string} */ line) => {
+        calls.log.push(line);
+      },
+    };
+  };
+
+  it('asks once, and waits for nothing, when the first resolve succeeds', async () => {
+    const { calls, attempt, sleep, log } = scripted(0);
+    expect(await withRetries(attempt, sleep, log)).toEqual({ ok: true, attempts: 1 });
+    expect(calls).toEqual({ attempts: 1, waits: [], log: [] });
+  });
+
+  it('asks again after a failed download, waiting the stated 30 s, and passes', async () => {
+    const { calls, attempt, sleep, log } = scripted(2);
+    expect(await withRetries(attempt, sleep, log)).toEqual({ ok: true, attempts: 3 });
+    expect(calls.waits).toEqual([30_000, 30_000]);
+    // Each failure is in the log with what xcodebuild printed, not swallowed.
+    expect(calls.log.filter((line) => line.includes('badResponseStatusCode(618)'))).toHaveLength(2);
+    expect(calls.log[0]).toMatch(/^attempt 1 of 3 failed:\n/);
+  });
+
+  it('fails after three attempts, so a pin that does not exist still fails the job', async () => {
+    const { calls, attempt, sleep, log } = scripted(Infinity);
+    expect(await withRetries(attempt, sleep, log)).toEqual({ ok: false, attempts: 3 });
+    expect(calls.attempts).toBe(3);
+    // No wait after the last failure: it would only delay the red.
+    expect(calls.waits).toEqual([30_000, 30_000]);
+  });
+
+  it('is bounded: three attempts, 30 s apart, at most a minute of waiting', () => {
+    expect(RESOLVE_ATTEMPTS).toBe(3);
+    expect(RESOLVE_WAIT_S).toBe(30);
+  });
+
+  it('holds the resolution to the committed pins, for the scheme the build builds', () => {
+    const args = resolveArgs('/repo/App.xcodeproj', '/tmp/ios-packages');
+    expect(args[0]).toBe('-resolvePackageDependencies');
+    expect(args).toContain('-onlyUsePackageVersionsFromResolvedFile');
+    expect(args[args.indexOf('-scheme') + 1]).toBe(config.ios.scheme);
+    expect(args[args.indexOf('-project') + 1]).toBe('/repo/App.xcodeproj');
+    expect(args[args.indexOf('-clonedSourcePackagesDirPath') + 1]).toBe('/tmp/ios-packages');
+  });
+});
+
 // --- The job, read from the workflow -----------------------------------------
 
 const WORKFLOW = read('.github', 'workflows', 'rules.yml');
@@ -771,9 +925,58 @@ function iosJobProblems(workflow) {
       problems.push(`a check reads ${String(product)}, which the build step does not write`);
     }
   }
+  problems.push(...packageProblems(job));
   const rules = jobOf(workflow, 'rules');
   const needs = (/^ {4}needs: \[(.*)\]$/m.exec(rules)?.[1] ?? '').split(',').map((id) => id.trim());
   if (!needs.includes('ios')) problems.push('the required `rules` job does not need `ios`');
+  return problems;
+}
+
+const PACKAGE_RESOLVED =
+  'apps/mobile/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved';
+
+/**
+ * #3565: the Swift packages come from a cache keyed on the pins, or from a
+ * resolve step that retries, and the build fetches none itself.
+ *
+ * @param {string} job
+ * @returns {string[]}
+ */
+function packageProblems(job) {
+  const problems = [];
+  const cacheAt = job.search(/^ +uses: actions\/cache@/m);
+  const resolveAt = job.indexOf('node apps/mobile/tools/ios-ci.mjs resolve ');
+  const buildAt = job.search(/xcodebuild -project /);
+  if (resolveAt === -1)
+    problems.push('the job does not resolve the Swift packages before the build');
+  else if (buildAt !== -1 && resolveAt > buildAt)
+    problems.push('the packages resolve after the build');
+  if (cacheAt === -1) problems.push('the job does not cache the Swift packages');
+  else if (resolveAt !== -1 && cacheAt > resolveAt)
+    problems.push('the cache is restored after the resolve');
+  // One directory, three spellings of it: `${{ runner.temp }}` in the cache's
+  // `with:`, `$RUNNER_TEMP` in the shell.
+  const dirs = {
+    cached: /^ +path: \$\{\{ runner\.temp \}\}(\S+)$/m.exec(job)?.[1],
+    resolved: /ios-ci\.mjs resolve "\$RUNNER_TEMP([^"]+)"/.exec(job)?.[1],
+    built: /-clonedSourcePackagesDirPath "\$RUNNER_TEMP([^"]+)"/.exec(job)?.[1],
+  };
+  if (new Set(Object.values(dirs)).size !== 1 || dirs.built === undefined) {
+    problems.push(
+      `the cache, the resolve and the build name different package directories: ${JSON.stringify(dirs)}`,
+    );
+  }
+  const key = /^ +key: (.+)$/m.exec(job)?.[1] ?? '';
+  if (!key.includes(`hashFiles('${PACKAGE_RESOLVED}'`))
+    problems.push('the cache key does not hash Package.resolved');
+  if (/^ +restore-keys:/m.test(job)) problems.push('the cache restores on a partial key');
+  const build = buildAt === -1 ? '' : job.slice(buildAt);
+  for (const flag of [
+    '-onlyUsePackageVersionsFromResolvedFile',
+    '-disableAutomaticPackageResolution',
+  ]) {
+    if (!build.includes(` ${flag} `)) problems.push(`the build does not pass ${flag}`);
+  }
   return problems;
 }
 
@@ -835,6 +1038,53 @@ describe('the `ios` job of rules.yml — #1756', () => {
     expect(iosJobProblems(elsewhere)).toEqual([
       'a check reads apps/mobile/ios/App/App.app, which the build step does not write',
     ]);
+  });
+
+  it('goes red when the Swift packages are not cached, not resolved first, or fetched by the build — #3565', () => {
+    const uncached = WORKFLOW.replace(/^ +uses: actions\/cache@.*\n/m, '');
+    expect(uncached).not.toBe(WORKFLOW);
+    expect(iosJobProblems(uncached)).toEqual(['the job does not cache the Swift packages']);
+
+    const unresolved = WORKFLOW.replace(
+      /^ +run: node apps\/mobile\/tools\/ios-ci\.mjs resolve .*\n/m,
+      '',
+    );
+    expect(unresolved).not.toBe(WORKFLOW);
+    expect(iosJobProblems(unresolved)).toEqual([
+      'the job does not resolve the Swift packages before the build',
+      'the cache, the resolve and the build name different package directories: {"cached":"/ios-packages","built":"/ios-packages"}',
+    ]);
+
+    for (const flag of [
+      '-disableAutomaticPackageResolution',
+      '-onlyUsePackageVersionsFromResolvedFile',
+    ]) {
+      const fetching = WORKFLOW.replace(new RegExp(`^ +${flag} \\\\\\n`, 'm'), '');
+      expect(fetching, flag).not.toBe(WORKFLOW);
+      expect(iosJobProblems(fetching), flag).toEqual([`the build does not pass ${flag}`]);
+    }
+
+    const elsewhere = WORKFLOW.replace(
+      /(-clonedSourcePackagesDirPath "\$RUNNER_TEMP)[^"]+"/,
+      '$1/other"',
+    );
+    expect(elsewhere).not.toBe(WORKFLOW);
+    expect(iosJobProblems(elsewhere)).toEqual([
+      'the cache, the resolve and the build name different package directories: {"cached":"/ios-packages","resolved":"/ios-packages","built":"/other"}',
+    ]);
+  });
+
+  it('keys the cache on the pins alone, never a partial key — #3565', () => {
+    expect(read(...PACKAGE_RESOLVED.split('/'))).toMatch(/"identity" : "capacitor-swift-pm"/);
+    const unkeyed = WORKFLOW.replace(`hashFiles('${PACKAGE_RESOLVED}', `, 'hashFiles(');
+    expect(unkeyed).not.toBe(WORKFLOW);
+    expect(iosJobProblems(unkeyed)).toEqual(['the cache key does not hash Package.resolved']);
+    const partial = WORKFLOW.replace(
+      /^( +)(key: ios-packages-.*)$/m,
+      '$1$2\n$1restore-keys: ios-packages-',
+    );
+    expect(partial).not.toBe(WORKFLOW);
+    expect(iosJobProblems(partial)).toEqual(['the cache restores on a partial key']);
   });
 
   it('builds the scheme capacitor.config.ts names', () => {

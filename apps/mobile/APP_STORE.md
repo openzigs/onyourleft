@@ -13,6 +13,15 @@ Apple mark breaks Apple's naming rules, when the review notes stop naming every 
 being on the screen they send the reviewer to. A field changed in App Store Connect and not here is
 a field nobody reviewed.
 
+⚠️ **The iOS app hides what does not work there yet** (the owner's ruling of 2026-12-01 on
+[#15](https://github.com/openzigs/onyourleft/issues/15); `apps/web/src/shell/offered.ts`): the side
+camera and the picture sent to the rider's own computer (#1769 to #1771, #1774), and an instance
+with everything that needs one, AI analysis included (#1772, #1773). So no field names either, and
+with no instance the app creates no account, which leaves account deletion (5.1.1(v), #906) out of
+the notes. The test fails if a field names an instance or a camera while iOS hides them, and if iOS
+offers an instance again while the notes do not send the reviewer to *Delete my account on this
+instance*.
+
 The wording checklist of `RELEASE.md` §4 still applies, and a person reads it: the test finds words,
 not claims.
 
@@ -21,8 +30,13 @@ not claims.
 ### Name
 
 ```text
-On Your Left
+On Your Left — Cycling
 ```
+
+The app record in App Store Connect was created under this name, and App Store Connect has used it since the first
+TestFlight upload (0.9.0 (301), 2026-12-01). The owner chose on 2026-12-01 to keep it rather than claim the bare
+*On Your Left* from Apple. The name under the icon on the device is the app's own `CFBundleDisplayName`, and this
+field does not change it.
 
 ### Subtitle
 
@@ -49,7 +63,7 @@ WHAT IT DOES
 - A route planner, and rides that import and export as GPX, TCX or FIT files.
 
 YOUR RIDES STAY YOURS
-There is no account to make and no subscription. Your rides are kept on this device. If you want more, you can run your own instance of the open-source server on a computer of yours: keep a copy of your rides there, ride with friends in private rooms, and ask for a written analysis of a ride. Nothing is sent to an instance unless you connect to one.
+There is no account to make and no subscription. Your rides are kept on this device, and they leave it only when you export them yourself.
 
 WHAT YOU NEED
 A smart trainer or sensors that use Bluetooth Low Energy; trainer control needs a trainer that supports the Fitness Machine Service. With nothing paired you can still preview a route you have drawn or imported, at a steady power you choose. Runs on iPhone and iPad.
@@ -100,7 +114,7 @@ ABOUT THE APP
 On Your Left controls Bluetooth smart trainers and reads Bluetooth cycling sensors (power, cadence, heart rate) through CoreBluetooth, records rides on the device, and draws a 3D world along the route. It needs no account, and its source code is public.
 
 SIGN-IN
-Nothing in the app needs a sign-in. Accounts exist only on an instance: the open-source server a rider runs on a computer of their own, reached from "More" > "Instance". A rider signed in to an instance deletes that account in the app, on the same screen: "Delete my account on this instance".
+Nothing in the app needs a sign-in, and the app has no sign-up or sign-in anywhere: it creates no account. Rides, routes and workouts are kept on the device.
 
 WITHOUT A TRAINER OR SENSORS
 1. "Routes" > "Draw a route on this device": press "Add a waypoint", move the map, press "Add a waypoint" again, type a name and press "Save to your routes".

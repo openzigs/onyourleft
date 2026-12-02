@@ -186,3 +186,52 @@ delivering.
 - **A desktop client becomes the point rather than reach** — a rider who wants Firefox on a laptop
   in a shed with a trainer is a real person, and if that turns out to be most of the demand then D-2
   is answering the wrong question.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-01** — **D-4's measurement has been taken once, on iOS, and D-1's condition held on the
+  device it was taken on.** Spike S1 ([#1753](https://github.com/openzigs/onyourleft/issues/1753))
+  is written up in
+  [`docs/spikes/0044-ios-web-view-ble-notifications-with-the-screen-locked.md`](../spikes/0044-ios-web-view-ble-notifications-with-the-screen-locked.md).
+  The variant that passed is **V1**: the `bluetooth-central` background mode alone, with JavaScript
+  fed through `@capacitor-community/bluetooth-le` 8.3.0's `notifyListeners`, in a Debug build on
+  Capacitor 8.5.3. The tolerance was stated in the write-up's §2.2 on 2026-11-29, before any 2-hour
+  run: **T1** at least 0.98 of the reference's count over the locked window, **T2** no run of more
+  than 10 consecutive missing slots, **T3** no page reload inside the window. The run of 2026-11-30
+  (the write-up's §5 row 2) was made on **a test iPad on iPadOS 18**, unplugged and locked for
+  **7,296 s**, with Low Power Mode off: **7,288 heart-rate notifications reached JavaScript against
+  a nominal 7,296 (99.9 %, against T1's 98 %)**, the longest gap was 2.2 s (T2), and the page never
+  reloaded (T3). So D-1 now rests on a measurement rather than being only *"a direction rather than
+  a shipped claim"*, and D-4's reversal to React Native is not triggered. ⚠️ **What was not
+  measured, and what this entry therefore does not say.** T1 was judged on notification count
+  against the strap's nominal rate, because there was no simultaneous foreground recording: the
+  present-slot count D-4's wording asks for was 6,659 of 7,294 locked slots, and with no reference
+  it could not be judged against the line. Low Power Mode on, the Android reference, an iPhone,
+  any iOS 26 behaviour and the iPad's other states (another app full screen, Split View) were not
+  run; the owner ruled the one run enough to close S1 on 2026-11-30 and those runs skipped, not
+  deferred (write-up §5.3). The run was a measurement build, not a release: it does not show that
+  background recording works in the shipped app, which is the 2-hour validation of
+  [#1767](https://github.com/openzigs/onyourleft/issues/1767), and it does not cover a ride after
+  iOS terminates the app, which is [#1763](https://github.com/openzigs/onyourleft/issues/1763) and
+  [#1766](https://github.com/openzigs/onyourleft/issues/1766). The Bluetooth bridge and the
+  minimum iOS that follow from the run are **the owner's decisions, not this entry's**, and they are
+  recorded where they were made, on #15: the
+  [ruling of 2026-10-27](https://github.com/openzigs/onyourleft/issues/15#issuecomment-6439217385)
+  that D-7 and D-9 wait for S1, and the
+  [ruling of 2026-11-30](https://github.com/openzigs/onyourleft/issues/15#issuecomment-7283737059)
+  that made them. (#1754)
+- **2026-12-01** — **Two of D-5's statements of fact have drifted.** *"There is no Mac, no Xcode"*
+  is no longer true: the project now has a Mac with Xcode 27.2. Membership of the Apple Developer
+  Program is still outstanding ([#1749](https://github.com/openzigs/onyourleft/issues/1749)). And
+  *"`cap add ios` writes an Xcode project, a Podfile and a `.xcworkspace`"* is not what Capacitor 8
+  does: it uses Swift Package Manager, so it writes no Podfile and no standalone `.xcworkspace`,
+  because both plugins in use (`@capacitor-community/bluetooth-le` and `@capacitor/splash-screen`)
+  ship a `Package.swift`. `apps/mobile/ios/` has an `App.xcodeproj` and a `CapApp-SPM` package,
+  and no Podfile. D-5's own rule is unchanged: the iOS platform files landed in the pull request
+  that could build them, [#1756](https://github.com/openzigs/onyourleft/issues/1756), whose `ios`
+  job builds them unsigned for the simulator on `macos-latest` in CI. A local build on that Mac
+  meets *"the pull request that can build them"* as well as CI does. (#1754)
