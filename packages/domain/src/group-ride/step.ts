@@ -418,6 +418,12 @@ export interface GroupRideInput {
   /** Whether the rider has chosen to sit in. */
   readonly riderSittingIn?: boolean;
   /**
+   * The length the rider has chosen for their pull now, ms (#3631,
+   * `rotation.ts` §`RotationView.riderPullMs`): for their pull running and
+   * every one after. Absent, the length the line has.
+   */
+  readonly riderPullMs?: number;
+  /**
    * Whether the rider has stopped pedalling, or has no power reading: the
    * group waits (#3301, ADR 0101 D-4.4 and D-6.11). The caller's word, from
    * the ride's own pause and sensor state; absent, riding.
@@ -745,6 +751,8 @@ export function stepGroupRide(
     riderSignal: input.riderSignal ?? false,
     riderPowerWatts: input.riderPowerWatts ?? null,
     riderSittingIn: input.riderSittingIn ?? false,
+    // #3631: the pull length the rider has chosen, where the ride hands one.
+    ...(input.riderPullMs === undefined ? {} : { riderPullMs: input.riderPullMs }),
   };
   const decision = stepRotation(lineBefore, view);
   // A dropped rider is out of the order, so the rotation gives them no role.

@@ -284,6 +284,17 @@ export const GROUP_RIDE_QUIET_CUE_TEXT: Readonly<Partial<Record<CueKind, string>
  */
 export const GROUP_RIDE_AHEAD_SENTENCE = 'Ahead of the group: ease back in.';
 
+/**
+ * What the announcer is offered when the rider changes their pull's length
+ * (#3631): *Pull length 40 seconds.*, at the cue's rank and through its one
+ * region, so it is dropped behind a higher sentence as a cue is. It is the
+ * rider's own choice read back to them, not a cue: it is not on the cue
+ * line, and has no sound. ⚠️ A draft for the owner's approval.
+ */
+export function groupRidePullLengthEvent(seconds: number): AnnouncementEvent {
+  return { kind: 'group-ride-cue', text: `Pull length ${String(seconds)} seconds.` };
+}
+
 /** The key of the strip's place field. */
 export const GROUP_RIDE_LINE_KEY = 'group-ride-line';
 

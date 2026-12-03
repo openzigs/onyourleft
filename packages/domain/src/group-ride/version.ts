@@ -84,5 +84,13 @@
  *   long. The kept ride lists the two corrections with the others
  *   (`GroupRideFact.corrections`). Nothing a bot rides is changed: the line
  *   decides what it decided under 13.
+ * - **16** (#3631, the owner's request of 2026-12-02; 15 is #3635's): the
+ *   rider may change their pull's length while they ride
+ *   (`RotationView.riderPullMs`), for the pull running and every one after:
+ *   the ask, its repeat and the come-through are measured from the new end.
+ *   The kept ride lists each change with its length
+ *   (`GroupRideFact.presses`, `pull-length`), so a replay hands the line the
+ *   lengths it was ridden with. A ride on which no length is changed is
+ *   ridden as under 14, and no bot's pull is changed.
  */
-export const GROUP_RIDE_CODE_VERSION = 14;
+export const GROUP_RIDE_CODE_VERSION = 16;

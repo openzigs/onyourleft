@@ -76,6 +76,13 @@ const GROUP_READINGS_DRAWN = ['reading: In line', 'reading: Group'];
 /** The group's two controls, drawn whole at every viewport (#3496). */
 const GROUP_CONTROLS_DRAWN = ['control: Pull off left', 'control: Sit in'];
 
+/**
+ * #3631: the pull length's two buttons, as the stage names them by what they
+ * draw. Drawn whole on a tablet, under *Sit in*; **not drawn on a phone**,
+ * where a third row does not fit (`theme.css` §"#3631").
+ */
+const PULL_LENGTH_DRAWN = ['control: −', 'control: +'];
+
 /** A group ride's layout faults, its two controls' whole and unclipped, as failure lines. */
 function groupFaults(seen: Parameters<typeof sizeFaults>[0], viewport: Viewport): string[] {
   const { faults, clipped } = sizeFaults(seen, viewport);
@@ -194,7 +201,18 @@ for (const viewport of OVERLAY_VIEWPORTS) {
       expect(faults, how).toEqual([]);
       // The trainer line gives way on a phone, clipped and still read; on a tablet it is drawn.
       expect(sizeFaults(seen, viewport).clipped.includes('the trainer line'), how).toBe(!tablet);
+      // #3631: the pull length's two buttons, whole on a tablet and not drawn on a phone.
+      const names = seen.items.map((each) => each.name);
+      const clipped = sizeFaults(seen, viewport).clipped;
+      for (const name of PULL_LENGTH_DRAWN) {
+        expect(names.includes(name), `${how}: ${name}`).toBe(tablet);
+        expect(clipped, `${how}: ${name}`).not.toContain(name);
+      }
     }
+    // Not rendered on a phone, so nothing there takes focus that cannot be seen (SC 2.4.7).
+    const steps = page.locator('.oyl-hud__pull-length button');
+    await expect(steps).toHaveCount(2);
+    for (const step of await steps.all()) expect(await step.isVisible()).toBe(tablet);
   });
 }
 
@@ -249,4 +267,23 @@ test('#3495 a group ride with nothing chosen keeps the full arrangement as it wa
   expect(seen.totals).toEqual([]);
   expect(seen.primary).toContain('Power (3 s)');
   expect(seen.secondary).toEqual(expect.arrayContaining(['In line', 'Group']));
+});
+
+/**
+ * #3631: the pull length on a real group ride at the owner's 1280×800, under
+ * *Sit in*, photographed for them. The layout is §"#3496"'s to hold.
+ */
+test('#3631 the pull length under Sit in on a group ride at 1280×800 — photographed for the owner', async ({
+  browser,
+}, testInfo) => {
+  const viewport = OVERLAY_VIEWPORTS.find((each) => each.width === 1280 && each.height === 800);
+  if (viewport === undefined) throw new Error('no 1280×800 viewport');
+  const page = await sharedRide(browser, viewport, '?group=ride');
+  const group = page.locator('.oyl-hud__pull-length');
+  await expect(group).toBeVisible();
+  await expect(group.locator('.oyl-hud__pull-length-now')).toHaveText(/Pull length\s*30 s/);
+  // Written to the test's output too, so a local run leaves the file.
+  const path = testInfo.outputPath('3631-group-ride-1280x800.png');
+  await page.screenshot({ path });
+  await testInfo.attach('3631-group-ride-1280x800', { path, contentType: 'image/png' });
 });

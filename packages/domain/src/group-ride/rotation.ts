@@ -62,6 +62,18 @@
  * second seat where the road has them, and not at the back. A bend or a climb
  * holds it, as it holds every change.
  *
+ * **The rider may change their pull's length while they ride** (#3631, the
+ * owner's request of 2026-12-02): {@link RotationView.riderPullMs} is the
+ * length they have chosen now, read at each window. A change is the target of
+ * every pull of theirs from then on, and **of the pull running**, whose end
+ * is moved ({@link retimed}): the asks, the grace and the come-through are all
+ * measured from that end, so they move with it. A longer pull whose new end
+ * is still to come is asked for afresh at it, whatever was asked before; a
+ * shorter one whose new end is already past ends now, and is asked for in
+ * this window, so a rider is never brought round the moment they shorten it.
+ * **No bot's pull is changed**: a bot's is drawn when it reaches the front,
+ * from its own strength and reserve and the line's seed.
+ *
  * A rider who sits in is never put on the front: the bot behind them pulls
  * through in their place. **A rider never has to signal anything to stay in
  * the group**: one who holds a wheel and does nothing else only ever holds the
@@ -279,6 +291,14 @@ export interface RotationView {
   readonly riderSignal: boolean;
   /** Whether the rider has chosen to sit in. */
   readonly riderSittingIn: boolean;
+  /**
+   * The length the rider has chosen for their pull now, ms (#3631); absent,
+   * the line's own: {@link RotationSetup.riderPullMs}, or
+   * {@link ROTATION_RIDER_PULL_MS}. At least one decision window. Read at each
+   * window: where it is not the length the line has, the line takes it, for
+   * the rider's pull running and for every one after. @see retimed
+   */
+  readonly riderPullMs?: number;
 }
 
 /** A fact for the cue selector (#3302): never a sentence. */
@@ -322,7 +342,12 @@ export interface RotationState {
   readonly phase: LinePhase;
   /** The members as the line was set up: their kinds and capacities. */
   readonly line: readonly LineMember[];
-  /** {@link RotationSetup.riderPullMs}, present only where the setup named one. */
+  /**
+   * The rider's pull's target, ms: {@link RotationSetup.riderPullMs}, or the
+   * length the rider last chose while riding (#3631). Present only where one
+   * of them named a length that is not {@link ROTATION_RIDER_PULL_MS}'s
+   * default at the time.
+   */
   readonly riderPullMs?: number;
   /** The line, front first, without the member aside. */
   readonly order: readonly string[];
@@ -467,6 +492,42 @@ function checkView(state: RotationState, view: RotationView): void {
   if (view.bendRadiusM !== null && !(finite(view.bendRadiusM) && view.bendRadiusM > 0)) {
     throw outOfRange('a bend radius must be finite and above zero, or null');
   }
+  const { riderPullMs } = view;
+  if (riderPullMs !== undefined && !(finite(riderPullMs) && riderPullMs >= ROTATION_WINDOW_MS)) {
+    throw outOfRange("a rider's pull must be a finite number of milliseconds, a window or more");
+  }
+}
+
+/**
+ * `state` with the length the rider has chosen for their pull at `view`
+ * (#3631), where it is not the length the line has. Their pull running is
+ * moved with it:
+ *
+ * - its new end is **still to come**: it ends there, and is asked for there
+ *   afresh, whatever was asked at the old end;
+ * - its new end is **already past** and nothing has been asked: it ends now,
+ *   so the ask is this window's, and the grace and the come-through
+ *   ({@link ROTATION_RIDER_GRACE_MS}, {@link ROTATION_RIDER_THROUGH_MS}) are
+ *   counted from now and not from an end long gone;
+ * - its new end is already past and the rider **has been asked**: nothing
+ *   moves, since the pull is already over and its asks are under way.
+ *
+ * A bot's pull is never touched, and nor is the generator.
+ */
+function retimed(state: RotationState, view: RotationView): RotationState {
+  const chosen = view.riderPullMs;
+  if (chosen === undefined || chosen === (state.riderPullMs ?? ROTATION_RIDER_PULL_MS)) {
+    return state;
+  }
+  const { pull } = state;
+  if (pull === null || pull.by !== riderIdOf(state.line)) return { ...state, riderPullMs: chosen };
+  const endsAtMs = pull.fromMs + chosen;
+  if (endsAtMs > view.atMs) {
+    return { ...state, riderPullMs: chosen, pull: { ...pull, endsAtMs, asked: 0 } };
+  }
+  return pull.asked === 0
+    ? { ...state, riderPullMs: chosen, pull: { ...pull, endsAtMs: view.atMs } }
+    : { ...state, riderPullMs: chosen };
 }
 
 /** A member's odometer in `view`, checked present by {@link checkView}. */
@@ -863,12 +924,14 @@ export function riderSurging(state: RotationState, atMs: number): boolean {
   );
 }
 
-export function stepRotation(state: RotationState, view: RotationView): RotationStep {
-  checkView(state, view);
-  if (view.atMs < state.nextWindowAtMs) {
-    const held = view.riderSignal ? { ...state, signalPending: true } : state;
-    return { state: held, roles: state.roles, demands: state.demands, requests: [] };
+export function stepRotation(before: RotationState, view: RotationView): RotationStep {
+  checkView(before, view);
+  if (view.atMs < before.nextWindowAtMs) {
+    const held = view.riderSignal ? { ...before, signalPending: true } : before;
+    return { state: held, roles: before.roles, demands: before.demands, requests: [] };
   }
+  // #3631: the length the rider has chosen for their pull, before anything is decided on it.
+  const state = retimed(before, view);
   const signal = view.riderSignal || state.signalPending;
   const decided = decide(state, view, signal);
   const riderId = riderIdOf(state.line);

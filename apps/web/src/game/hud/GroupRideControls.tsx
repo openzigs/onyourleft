@@ -35,6 +35,20 @@
  * sees), at the ride-time size. On, the rider is never given the front; off,
  * they take their turn as it comes round. Available at any time in the ride.
  *
+ * ## The pull's length: shorter and longer (#3631)
+ *
+ * Two buttons either side of the length now, *Pull length 30 s*, a group
+ * named {@link PULL_LENGTH_LABEL}: {@link PULL_SHORTER_LABEL} and
+ * {@link PULL_LONGER_LABEL}, a step of 10 s a press from 10 s to 2 min
+ * (`group-ride/rider-input.ts`). Real buttons at the ride-time size, so a
+ * key reaches each through the tab order; a pad's buttons reach the same
+ * press through `GamepadIntents.tsx`. At either end of the range that
+ * button is `aria-disabled`, for the pull-off's reason, and a press asks
+ * nothing. Available at any time in the ride: on the front it moves the pull
+ * running, and the strip's countdown with it. The new length is said through
+ * the HUD's one live region by `GameView` (`group-ride-hud.ts`
+ * §`groupRidePullLengthEvent`); nothing here is live.
+ *
  * ## The touch lock stays whole
  *
  * Rendered inside the HUD's locked region and **none of it carries
@@ -58,6 +72,8 @@ import { Button, RIDE_SIZE_CLASS } from '../../design/Button';
 import {
   asksToPullOff,
   GROUP_RIDE_PULL_OFF_SIDE,
+  pullSecondsAfter,
+  type GroupPullChange,
   type GroupRideRiderInput,
 } from '../group-ride/rider-input';
 import type { ItemInputPort } from '../lap-race/item-input-port';
@@ -98,6 +114,20 @@ export const PULL_OFF_BY_KEY_SENTENCE =
  * wording, for the owner's approval in #3307's pull request.
  */
 export const SIT_IN_BUTTON_LABEL = 'Sit in';
+
+/** The name of the pull-length group, and the words before the length it shows. ⚠️ For the owner's approval (#3631). */
+export const PULL_LENGTH_LABEL = 'Pull length';
+
+/** The accessible name of the button that shortens the pull; it draws a minus sign. ⚠️ For the owner's approval. */
+export const PULL_SHORTER_LABEL = 'Shorter pull';
+
+/** The accessible name of the button that lengthens it; it draws a plus sign. ⚠️ For the owner's approval. */
+export const PULL_LONGER_LABEL = 'Longer pull';
+
+/** The length as the control shows it: *30 s*. */
+export function pullLengthText(seconds: number): string {
+  return `${String(seconds)} s`;
+}
 
 /** The id the button's `aria-describedby` names while the lock is on. One HUD per page. */
 const NOTE_ID = 'oyl-hud-pull-off-note';
@@ -195,6 +225,39 @@ export function GroupRideControls(props: GroupRideControlsProps): JSX.Element {
       >
         {SIT_IN_BUTTON_LABEL}
       </Button>
+      {/* #3631: the pull's length, a step shorter or longer. */}
+      <div className="oyl-hud__pull-length" role="group" aria-label={PULL_LENGTH_LABEL}>
+        <PullStep input={input} change="shorter" />
+        <p className="oyl-hud__pull-length-now">
+          <span className="oyl-hud__pull-length-label">{PULL_LENGTH_LABEL}</span>{' '}
+          <span className="oyl-hud__pull-length-value">{pullLengthText(input.pullSeconds)}</span>
+        </p>
+        <PullStep input={input} change="longer" />
+      </div>
     </div>
+  );
+}
+
+/** One of the pull length's two buttons: unavailable, and saying so, at its end of the range. */
+function PullStep(props: {
+  readonly input: GroupRideRiderInput;
+  readonly change: GroupPullChange;
+}): JSX.Element {
+  const { input, change } = props;
+  const atEnd = pullSecondsAfter(input.pullSeconds, change) === input.pullSeconds;
+  return (
+    <button
+      type="button"
+      className={`oyl-button oyl-button--secondary oyl-hud__control oyl-hud__pull-step ${RIDE_SIZE_CLASS}`}
+      aria-label={change === 'shorter' ? PULL_SHORTER_LABEL : PULL_LONGER_LABEL}
+      aria-disabled={atEnd ? true : undefined}
+      onClick={() => {
+        // `aria-disabled` stops no click: the refusal is here.
+        if (atEnd) return;
+        input.pullLength(change);
+      }}
+    >
+      <span aria-hidden="true">{change === 'shorter' ? '−' : '+'}</span>
+    </button>
   );
 }

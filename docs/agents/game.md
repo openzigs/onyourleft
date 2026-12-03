@@ -1226,7 +1226,22 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         *Sit in* (the design toggle at the 48 px ride size)
                         in the actions panel, inside the touch lock, held
                         drawn while the rider is on the front
-                        (`controlsHeld`). Three inputs, one press: the lane
+                        (`controlsHeld`). **The pull's length** (#3631):
+                        *Shorter pull* and *Longer pull* either side of
+                        *Pull length 30 s*, under *Sit in*, 10 s to 2 min
+                        by 10 s (`pullSecondsAfter`), and a pad's D-pad
+                        up/down and shoulders, or the shell's numbered 5
+                        and 6 (`readPullLengthPads`, through
+                        `GamepadIntents`). `ride-group.ts`
+                        §`changeGroupPullLength` holds it
+                        (`riderPullSeconds`), hands it to the rotation each
+                        step (`riderPullMs`: the pull RUNNING moves, its
+                        asks with it) and keeps it (`presses`,
+                        `pull-length`); `GameView` says the new length once
+                        through the live region
+                        (`groupRidePullLengthEvent`). ⚠️ NOT DRAWN ON A
+                        PHONE, where a third row does not fit (`theme.css`
+                        §"#3631"; a pad still steps it). Three inputs, one press: the lane
                         key toward `GROUP_RIDE_PULL_OFF_SIDE` (**A**, left,
                         one fixed side), the button, and a pad through
                         `GamepadIntents` (`pullOffPadPorts`: a lane change
@@ -1923,7 +1938,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         countdown ONLY while the rider is on the front, else
                         the gap to the wheel ahead; **or the rider's seat,
                         *Your place 4 of 8*, where the rules' seat is not
-                        the place shown**, #3622) and *Group* (the group's
+                        the place shown**, #3622; the countdown follows a
+                        pull length the rider changes, #3631) and *Group* (the group's
                         speed now; under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain

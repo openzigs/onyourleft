@@ -412,6 +412,7 @@ import {
   groupRideLineOf,
   groupRideTimed,
   groupRideStrip,
+  changeGroupPullLength,
   pressGroupPullOff,
   setGroupSitIn,
   startGroupRideSession,
@@ -432,6 +433,7 @@ import { lapRaceInView } from './lap-race/in-view';
 import {
   groupRideCueEvent,
   groupRideCueShowing,
+  groupRidePullLengthEvent,
   type GroupRideLineShown,
 } from './hud/group-ride-hud';
 import { groupCueNotice } from './hud/GroupRideCue';
@@ -2756,6 +2758,12 @@ function GameScreen({
   const groupCueRef = useRef<string | undefined>(undefined);
   const groupCueOfferedRef = useRef<GroupRideLineShown | undefined>(undefined);
   /**
+   * The pull length the announcer last said, or the one the ride began with
+   * (#3631); `undefined` on a ride with no group. A length that differs is
+   * owed to the HUD's live region until it is said.
+   */
+  const groupPullSaidRef = useRef<number | undefined>(undefined);
+  /**
    * The lap race this ride runs IN A ROOM, while it runs one — #1911: from
    * the room's first frame of a room whose welcome says it is a lap race, to
    * the end of the ride. The room decides it (`lap-race/room-race.ts`); this
@@ -3694,6 +3702,8 @@ function GameScreen({
       junctionSaidRef.current = NO_JUNCTION_ANNOUNCED;
       // #3422: the last ride's offered cue is not this ride's; the strip reads it.
       groupCueOfferedRef.current = undefined;
+      // #3631: nor is the last ride's pull length this ride's.
+      groupPullSaidRef.current = undefined;
       // #2712, ADR 0072: the AI pacer, on a solo ride with a pacer whose
       // rider switched it on and consented — never in a room, a race or a
       // simulated ride. Every ask is logged with the recording under the ride.
@@ -5120,6 +5130,19 @@ function GameScreen({
           ? undefined
           : groupRideLineSound(groupCueOffer.offered);
       if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
+      // #3631: the pull length the rider chose, read back through the same
+      // region at the cue's rank. Owed until it is said: several presses in
+      // one window are one sentence, the length they ended on, never a
+      // stale one. The length a ride starts with is not news.
+      const groupPull = groupCued?.riderPullSeconds;
+      if (groupPull === undefined || groupPullSaidRef.current === undefined) {
+        groupPullSaidRef.current = groupPull;
+      }
+      const groupPullOwed =
+        groupPull === undefined || groupPull === groupPullSaidRef.current
+          ? undefined
+          : groupRidePullLengthEvent(groupPull);
+      if (groupPullOwed !== undefined) events.push(groupPullOwed);
       // #2546: no power on its cadence while the rider is held on a race's
       // line, in a room's lobby or a countdown, as on `main` where this clock
       // stood still there: a reading would also close the window "Go." needs.
@@ -5136,6 +5159,10 @@ function GameScreen({
       announcerRef.current = heard.state;
       if (heard.sentence !== undefined) {
         setAnnouncement(heard.sentence);
+      }
+      // #3631: the pull length is said, and owed no longer.
+      if (groupPullOwed !== undefined && heard.sentence === groupPullOwed.text) {
+        groupPullSaidRef.current = groupPull;
       }
       if (heard.kind === 'screen-off-risk') {
         mayStopSaidRef.current = true;
@@ -6700,6 +6727,14 @@ function GameScreen({
                   if (now === undefined) return;
                   groupRideRef.current = setGroupSitIn(now, sittingIn);
                   // Drawn at once, without waiting for the loop's next frame.
+                  setGroupChoices((choices) => choices + 1);
+                },
+                // #3631: the pull's length, a step a press, from a tap or a pad.
+                pullSeconds: grouped.riderPullSeconds,
+                pullLength: (change) => {
+                  const now = groupRideRef.current;
+                  if (now === undefined) return;
+                  groupRideRef.current = changeGroupPullLength(now, change);
                   setGroupChoices((choices) => choices + 1);
                 },
               };
