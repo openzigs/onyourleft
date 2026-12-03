@@ -1153,8 +1153,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   3. **No bot's pull is changed** (D-3.4): a bot's is drawn when it reaches the front, from its
      own strength, its reserve and the line's seed.
   4. **The new length is said**, *Pull length 40 seconds.*, through the HUD's one live region at
-     the cue's rank (D-5.5), and owed until it is said: several presses inside the announcer's
-     window are one sentence, the length they ended on. It is the rider's own choice read
+     the cue's rank (D-5.5): several presses inside the announcer's window are one sentence,
+     the length they ended on, and a cue selected after it is said in its place. It is the
+     rider's own choice read
      back, not a cue: it is not on the cue line and has no sound. D-5.4's "no cue carries a
      number" is about a figure for the rider to reach, and is kept.
   5. **The ride keeps each change** with its ride time and its length

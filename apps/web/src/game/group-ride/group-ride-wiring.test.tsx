@@ -1308,7 +1308,13 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
         climbLeadMetres: 'never',
       }),
     );
-    await open({ group: true, size: '3', port: ridePort(), read: holding });
+    let paused = false;
+    await open({
+      group: true,
+      size: '3',
+      port: ridePort({ autoPaused: () => paused }),
+      read: holding,
+    });
     await clickThrough(rideButton());
     for (let frame = 0; frame < 8; frame += 1) await pump();
     expect(seen.session?.riderPullSeconds).toBe(30);
@@ -1319,18 +1325,23 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     await clickThrough(pullStep(PULL_LONGER_LABEL));
     // Drawn at once, before the ride's next frame.
     expect(pullShown()).toBe('Pull length 40 s');
-    for (let frame = 0; frame < 8; frame += 1) await pump();
-    // The session holds it, the rotation has taken it, and the region said it.
-    expect(seen.session?.riderPullSeconds).toBe(40);
-    expect(seen.session?.state.rotation.riderPullMs).toBe(40_000);
+    // The region says it on the ride's next frame.
+    await pump();
     expect(heard()).toBe('Pull length 40 seconds.');
+    expect(seen.session?.riderPullSeconds).toBe(40);
 
-    // Three presses inside the announcer's window: one sentence, the length they ended on.
+    // Three presses on the frames after, inside the announcer's window: each waits for
+    // the window and the newest takes its place. One sentence, the length they ended on.
     await clickThrough(pullStep(PULL_SHORTER_LABEL));
+    await pump();
     await clickThrough(pullStep(PULL_SHORTER_LABEL));
+    await pump();
     await clickThrough(pullStep(PULL_SHORTER_LABEL));
     expect(pullShown()).toBe('Pull length 10 s');
     expect(pullStep(PULL_SHORTER_LABEL)?.getAttribute('aria-disabled')).toBe('true');
+    await pump();
+    // Not said yet: the last sentence was three frames ago.
+    expect(heard()).toBe('Pull length 40 seconds.');
     const said = new Set<string>();
     for (let frame = 0; frame < 24; frame += 1) {
       await pump();
@@ -1338,15 +1349,22 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     }
     expect(heard()).toBe('Pull length 10 seconds.');
     expect([...said].filter((sentence) => /Pull length (20|30)/.test(sentence))).toEqual([]);
+    // The session holds it, and the rotation has taken it.
+    expect(seen.session?.riderPullSeconds).toBe(10);
     expect(seen.session?.state.rotation.riderPullMs).toBe(10_000);
 
     // Every length chosen is kept with the ride, in order, each at its ride time.
     expect(facts.at(-1)?.presses).toStrictEqual([
       { at: 1.75, press: 'pull-length', seconds: 40 },
-      { at: 3.75, press: 'pull-length', seconds: 30 },
-      { at: 3.75, press: 'pull-length', seconds: 20 },
-      { at: 3.75, press: 'pull-length', seconds: 10 },
+      { at: 2, press: 'pull-length', seconds: 30 },
+      { at: 2.25, press: 'pull-length', seconds: 20 },
+      { at: 2.5, press: 'pull-length', seconds: 10 },
     ]);
+
+    // Offered once: a cue selected later is said, and the length does not come back over it.
+    paused = true;
+    for (let frame = 0; frame < 24; frame += 1) await pump();
+    expect(heard()).toBe('The group is waiting for you.');
   });
 
   it('#3631: a pad’s D-pad steps the pull length through the ride', async () => {

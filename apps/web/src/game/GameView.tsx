@@ -2758,9 +2758,8 @@ function GameScreen({
   const groupCueRef = useRef<string | undefined>(undefined);
   const groupCueOfferedRef = useRef<GroupRideLineShown | undefined>(undefined);
   /**
-   * The pull length the announcer last said, or the one the ride began with
-   * (#3631); `undefined` on a ride with no group. A length that differs is
-   * owed to the HUD's live region until it is said.
+   * The pull length the last frame read (#3631); `undefined` on a ride with
+   * no group. A length that differs is offered to the HUD's live region, once.
    */
   const groupPullSaidRef = useRef<number | undefined>(undefined);
   /**
@@ -5117,6 +5116,22 @@ function GameScreen({
         groupCueRef.current = groupCueNow;
         setGroupCue(groupCueNow);
       }
+      // #3631: the pull length the rider chose, read back through the same
+      // region at the cue's rank, offered once for each change. The announcer
+      // holds one event of a rank for its window and the newest takes its
+      // place (`announce.ts` §`pending`), so several presses in one window
+      // are one sentence, the length they ended on. Offered before the cue: a
+      // cue selected on the same frame, or after, is the one that is said.
+      // The length a ride starts with is not news.
+      const groupPull = groupCued?.riderPullSeconds;
+      if (
+        groupPull !== undefined &&
+        groupPullSaidRef.current !== undefined &&
+        groupPull !== groupPullSaidRef.current
+      ) {
+        events.push(groupRidePullLengthEvent(groupPull));
+      }
+      groupPullSaidRef.current = groupPull;
       const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
       groupCueOfferedRef.current = groupCueOffer.offered;
       if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
@@ -5130,19 +5145,7 @@ function GameScreen({
           ? undefined
           : groupRideLineSound(groupCueOffer.offered);
       if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
-      // #3631: the pull length the rider chose, read back through the same
-      // region at the cue's rank. Owed until it is said: several presses in
-      // one window are one sentence, the length they ended on, never a
-      // stale one. The length a ride starts with is not news.
-      const groupPull = groupCued?.riderPullSeconds;
-      if (groupPull === undefined || groupPullSaidRef.current === undefined) {
-        groupPullSaidRef.current = groupPull;
-      }
-      const groupPullOwed =
-        groupPull === undefined || groupPull === groupPullSaidRef.current
-          ? undefined
-          : groupRidePullLengthEvent(groupPull);
-      if (groupPullOwed !== undefined) events.push(groupPullOwed);
+
       // #2546: no power on its cadence while the rider is held on a race's
       // line, in a room's lobby or a countdown, as on `main` where this clock
       // stood still there: a reading would also close the window "Go." needs.
@@ -5159,10 +5162,6 @@ function GameScreen({
       announcerRef.current = heard.state;
       if (heard.sentence !== undefined) {
         setAnnouncement(heard.sentence);
-      }
-      // #3631: the pull length is said, and owed no longer.
-      if (groupPullOwed !== undefined && heard.sentence === groupPullOwed.text) {
-        groupPullSaidRef.current = groupPull;
       }
       if (heard.kind === 'screen-off-risk') {
         mayStopSaidRef.current = true;

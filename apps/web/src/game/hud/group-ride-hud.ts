@@ -287,9 +287,10 @@ export const GROUP_RIDE_AHEAD_SENTENCE = 'Ahead of the group: ease back in.';
 /**
  * What the announcer is offered when the rider changes their pull's length
  * (#3631): *Pull length 40 seconds.*, at the cue's rank and through its one
- * region, so it is dropped behind a higher sentence as a cue is. It is the
- * rider's own choice read back to them, not a cue: it is not on the cue
- * line, and has no sound. ⚠️ A draft for the owner's approval.
+ * region, so it waits for the announcer's window as a cue does, the newest
+ * length in place of an older one, and gives way to a cue selected after it.
+ * It is the rider's own choice read back to them, not a cue: it is not on
+ * the cue line, and has no sound. ⚠️ A draft for the owner's approval.
  */
 export function groupRidePullLengthEvent(seconds: number): AnnouncementEvent {
   return { kind: 'group-ride-cue', text: `Pull length ${String(seconds)} seconds.` };
