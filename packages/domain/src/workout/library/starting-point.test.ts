@@ -259,6 +259,13 @@ describe('lowerStartingPoint', () => {
     }
   });
 
+  it('never goes above a typed starting point that is under the floor', () => {
+    for (let from = STARTING_POINT_TYPED_MINIMUM; from < STARTING_POINT_FLOOR; from += 5) {
+      expect(lowerStartingPoint(watts(from))).toBeLessThanOrEqual(from);
+    }
+    expect(lowerStartingPoint(watts(60))).toBe(60);
+  });
+
   it('does not throw on a value that is not a finite number', () => {
     expect(lowerStartingPoint(raw(Number.NaN))).toBe(STARTING_POINT_FLOOR);
   });

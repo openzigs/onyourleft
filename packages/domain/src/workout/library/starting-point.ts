@@ -161,14 +161,16 @@ export function startingPoint(input: StartingPointInput): StartingPoint {
 
 /**
  * A lower one, for "start again lower": 0.75 of it, on the same grid and
- * floor. Strictly less than `from` unless `from` is already at the floor.
+ * floor. Strictly less than `from` unless `from` is already at or under the
+ * floor, where it is `from` itself (a typed 60 W is never raised to 80).
  * Total: a `from` that is not a finite number gives the floor.
  */
 export function lowerStartingPoint(from: Watts): Watts {
   if (!Number.isFinite(from)) {
     return watts(STARTING_POINT_FLOOR);
   }
-  return watts(Math.max(STARTING_POINT_FLOOR, onGrid(from * LOWER_SHARE)));
+  // A typed point can sit under the floor; never offer more than `from`.
+  return watts(Math.max(Math.min(STARTING_POINT_FLOOR, from), onGrid(from * LOWER_SHARE)));
 }
 
 /** To the nearest {@link STARTING_POINT_STEP}, a half rounded away from zero. */
