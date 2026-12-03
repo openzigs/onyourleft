@@ -5639,6 +5639,74 @@ select.oyl-input {
   content: '▾' / '';
 }
 
+/*
+ * THE ADVANCED DISCLOSURE — #3641 (`design/AdvancedOptions.tsx`).
+ *
+ * A page's rarely changed options behind one row. It holds CONTROLS, not
+ * help, so it is a full-width row of words with `.oyl-details`' marker — the
+ * same `▸` in `accentText` — and not an ⓘ; nor is it filled like a button,
+ * so the view keeps its one primary (`button-hierarchy.browser.spec.ts`).
+ * Ink on whatever it sits on, and a `border` line above it: existing pairs.
+ *
+ * - **48 px** tall at least (the owner's ruling for a gloved or sweaty hand;
+ *   SC 2.5.5 asks 44), declared as `min-block-size` in `rem`, so at twice
+ *   the text size the row grows and its words wrap rather than clip. A block
+ *   whose content is centred (`align-content`), so one line sits in the
+ *   middle of the row and a wrapped sentence still reads as one.
+ * - The marker turns a quarter between closed and open on the motion tokens,
+ *   which the `prefers-reduced-motion` and `update: slow` blocks collapse.
+ * - `scroll-margin-block-start` keeps a summary reached by Shift+Tab clear of
+ *   the sticky header with room to spare, on top of the document's own
+ *   `scroll-padding-top` (#990).
+ *
+ * `controls.browser.spec.ts` §"#3641" measures all of it, the floor and the
+ * margin each with its declaration stripped as the control.
+ */
+.oyl-advanced {
+  margin-block: var(--oyl-space-md);
+}
+
+.oyl-advanced > summary {
+  display: block;
+  align-content: center;
+  min-block-size: 3rem;
+  padding-block: var(--oyl-space-xs);
+  border-block-start: 1px solid var(--oyl-color-border);
+  box-sizing: border-box;
+  cursor: pointer;
+  scroll-margin-block-start: var(--oyl-space-md);
+}
+
+.oyl-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.oyl-advanced > summary::before {
+  content: '▸';
+  content: '▸' / '';
+  display: inline-block;
+  margin-inline-end: var(--oyl-space-xs);
+  /* One and a half times the words, as #2331 found the circuits' 16 px `▸`
+     too faint to read as a control; `line-height: 1` so the line keeps its
+     height. */
+  font-size: 1.5em;
+  line-height: 1;
+  color: var(--oyl-color-accent-text);
+  transition: transform var(--oyl-motion-short) var(--oyl-motion-ease-standard);
+}
+
+.oyl-advanced[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.oyl-advanced__label {
+  font-weight: 700;
+}
+
+.oyl-advanced__panel {
+  padding-block: var(--oyl-space-sm);
+}
+
 /* --- The activity library (#62) and the ride detail view (#50) ------------- */
 
 /*
