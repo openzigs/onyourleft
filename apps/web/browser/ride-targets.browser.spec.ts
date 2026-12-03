@@ -225,10 +225,15 @@ async function open(page: Page, scene: Scene): Promise<void> {
   expect(published?.ready).toBe(true);
   // #3647: the chooser's *Preview without a trainer* is inside *Your ride*'s
   // Advanced, closed on a new device: opened as a rider opens it, so its
-  // controls are laid out to be measured.
+  // controls are laid out to be measured. Opened only when closed: one test
+  // visits several scenes in one page, and a second chooser scene finds it
+  // open from the device's memory, where a click would close it.
   if (scene.surfaces.includes('stage-chooser')) {
-    await page.locator('details.oyl-advanced > summary').click();
-    await expect(page.locator('details.oyl-advanced')).toHaveAttribute('open', '');
+    const advanced = page.locator('details.oyl-advanced');
+    if (!(await advanced.evaluate((each) => (each as HTMLDetailsElement).open))) {
+      await advanced.locator(':scope > summary').click();
+    }
+    await expect(advanced).toHaveAttribute('open', '');
   }
 }
 
