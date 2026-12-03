@@ -242,11 +242,47 @@ let facts: GroupRideFact[];
 /** Every solo draft the game handed the recording, frame by frame. */
 let drafts: SoloDraftState[];
 
+/**
+ * A recording under the ride as the ride controller's is to the HUD's *Pause*
+ * (#2656): paused at the press, and resumed only once the case lets the
+ * controller's own `resume()` answer, as its checkpoint write does on a
+ * device, frames after the press.
+ */
+interface PausableRecording {
+  readonly paused: () => boolean;
+  readonly pause: () => Promise<boolean>;
+  readonly resume: () => Promise<void>;
+  /** Let a resume asked for answer. */
+  readonly answerResume: () => void;
+}
+
+function pausableRecording(): PausableRecording {
+  let paused = false;
+  let answer: (() => void) | undefined;
+  return {
+    paused: () => paused,
+    pause: () => {
+      paused = true;
+      return Promise.resolve(true);
+    },
+    resume: () =>
+      new Promise<void>((resolve) => {
+        answer = () => {
+          paused = false;
+          resolve();
+        };
+      }),
+    answerResume: () => answer?.(),
+  };
+}
+
 /** The game's port to the ride, keeping what it is handed. */
 function ridePort(
   options: {
     readonly workout?: boolean;
     readonly autoPaused?: () => boolean;
+    /** A recording the HUD's own *Pause* pauses and its *Resume* resumes (#2656). */
+    readonly recording?: PausableRecording;
     /** Whether the ride may stop with the screen off (#647); never unless said. */
     readonly mayStop?: () => boolean;
   } = {},
@@ -265,6 +301,13 @@ function ridePort(
       facts.push(fact);
     },
     ...(options.autoPaused === undefined ? {} : { recordingPaused: options.autoPaused }),
+    ...(options.recording === undefined
+      ? {}
+      : {
+          recordingPaused: options.recording.paused,
+          pauseRecording: options.recording.pause,
+          resumeRecording: options.recording.resume,
+        }),
     rideMovingSeconds: () => undefined,
     // A recording begun at the press, as a game ride's is: the group's clock is tied to it.
     rideElapsedSeconds: () => 0,
@@ -550,14 +593,20 @@ describe('the line waits for a rider who has stopped — ADR 0101 D-4.4, D-6.11'
     const before = seen.session as GroupRideSession;
     const logged = facts.at(-1)?.log.length;
     const ridden = facts.at(-1)?.ridden;
+    const riderBefore = seen.simulations.at(-1)?.state.ride;
+    const clockBefore = seen.simulations.at(-1)?.state.elapsed as number;
     paused = true;
-    // Ten seconds of frames, the simulation stepping all the while.
+    // Ten seconds of frames, the rider pedalling 120 W all the while.
     const drawn: (typeof seen.frames)[number]['raceBots'][] = [];
     for (let frame = 0; frame < 40; frame += 1) {
       await frames(1);
       drawn.push(lastFrame()?.raceBots);
     }
     const held = seen.session as GroupRideSession;
+    // The rider stands with the group (the owner's ride of 2026-12-03): the
+    // road and the speed they had, and the ride's wall clock ten seconds on.
+    expect(seen.simulations.at(-1)?.state.ride).toBe(riderBefore);
+    expect(seen.simulations.at(-1)?.state.elapsed).toBe(clockBefore + 10);
     // The rules' whole state is the object it was: the clock, every bot, the pull, the ledger.
     expect(held.state).toBe(before.state);
     expect(held.cues).toBe(before.cues);
@@ -581,6 +630,110 @@ describe('the line waits for a rider who has stopped — ADR 0101 D-4.4, D-6.11'
     expect(resumed.held).toBe(false);
     expect(phaseNow()).not.toBe('waiting');
     expect(resumed.cue).toBe(before.cue);
+  });
+
+  /** How far up the road of the rider each bot is, metres, front of the line first. */
+  const aheadOfRider = (): number[] => {
+    const session = seen.session as GroupRideSession;
+    const rider = seen.simulations.at(-1)?.state.ride.distance ?? Number.NaN;
+    return session.botIds.map((id) => (session.state.bots[id]?.distanceM ?? Number.NaN) - rider);
+  };
+  /** The rider's place on the road, counted from the odometers: one more than the bots ahead. */
+  const roadPlace = (): number => 1 + aheadOfRider().filter((gap) => gap > 0).length;
+  /** The rider's seat as the HUD's *In line* reads it. */
+  const seat = (): number => Number(/^(\d+) of \d+/.exec(field('In line') ?? '')?.[1]);
+  const button = (label: string): HTMLButtonElement | undefined =>
+    queryAll<HTMLButtonElement>(root(), 'button').find((each) => each.textContent === label);
+
+  it('holds the rider where they are in the line through the HUD’s Pause and Resume, the trainer reporting all the while (#3621, the owner’s ride of 2026-12-03)', async () => {
+    const recording = pausableRecording();
+    await ride({ group: true, port: ridePort({ recording }) }, 40);
+    const simulation = seen.simulations.at(-1);
+    const before = seen.session as GroupRideSession;
+    const riderBefore = simulation?.state.ride.distance as number;
+    const speedBefore = simulation?.state.ride.speed as number;
+    const gapsBefore = aheadOfRider();
+    const seatBefore = seat();
+    expect(seatBefore).toBe(roadPlace());
+
+    await clickThrough(button('Pause'));
+    expect(recording.paused()).toBe(true);
+    // What a browser's `cancelAnimationFrame` does: no frame comes while paused.
+    pending = [];
+    // Thirty seconds, the sensors reading 120 W throughout.
+    nowMs += 30_000;
+    await clickThrough(button('Resume'));
+    // The loop runs again before the recording has resumed: nobody has moved.
+    await frames(2);
+    expect(recording.paused()).toBe(true);
+    expect(simulation?.state.ride.distance).toBe(riderBefore);
+    expect(simulation?.state.ride.speed).toBe(speedBefore);
+    expect((seen.session as GroupRideSession).state).toBe(before.state);
+    expect(aheadOfRider()).toStrictEqual(gapsBefore);
+    expect(seat()).toBe(seatBefore);
+
+    // The recording resumed: one frame on, everyone has ridden one frame.
+    recording.answerResume();
+    await settle();
+    await frames(1);
+    const resumed = seen.session as GroupRideSession;
+    expect(recording.paused()).toBe(false);
+    expect(resumed.state.atMs).toBe(before.state.atMs + FRAME_MS);
+    const covered = (simulation?.state.ride.distance as number) - riderBefore;
+    expect(covered).toBeGreaterThan(0);
+    expect(covered).toBeLessThan(speedBefore * (FRAME_MS / 1000) * 1.1);
+    // Each bot is where it was from the rider, to what one frame's riding changes.
+    aheadOfRider().forEach((gap, bot) => {
+      expect(Math.abs(gap - (gapsBefore[bot] as number))).toBeLessThan(0.25);
+    });
+    // And the seat the HUD reads is the place on the road, the one it was.
+    await frames(1);
+    expect(seat()).toBe(seatBefore);
+    expect(roadPlace()).toBe(seatBefore);
+    expect(resumed.role).toBe(before.role);
+    expect(phaseNow()).not.toBe('waiting');
+  });
+
+  it('rides none of the HUD’s Pause on a ride with no recording under it to pause: rider and group one frame on at Resume', async () => {
+    // A simulated ride: no trainer port, so nothing says the ride is paused but the stopped loop.
+    await ride({ group: true }, 40);
+    const simulation = seen.simulations.at(-1);
+    const before = seen.session as GroupRideSession;
+    const riderBefore = simulation?.state.ride.distance as number;
+    const speedBefore = simulation?.state.ride.speed as number;
+    const clockBefore = simulation?.state.elapsed as number;
+    const gapsBefore = aheadOfRider();
+
+    await clickThrough(button('Pause'));
+    pending = [];
+    nowMs += 30_000;
+    await clickThrough(button('Resume'));
+    await frames(1);
+    const resumed = seen.session as GroupRideSession;
+    expect(resumed.state.atMs).toBe(before.state.atMs + FRAME_MS);
+    const covered = (simulation?.state.ride.distance as number) - riderBefore;
+    expect(covered).toBeGreaterThan(0);
+    expect(covered).toBeLessThan(speedBefore * (FRAME_MS / 1000) * 1.1);
+    aheadOfRider().forEach((gap, bot) => {
+      expect(Math.abs(gap - (gapsBefore[bot] as number))).toBeLessThan(0.25);
+    });
+    // The ride's clock is the wall clock, as on every ride: it counts the pause.
+    expect(simulation?.state.elapsed).toBeCloseTo(clockBefore + 30 + FRAME_MS / 1000, 9);
+  });
+
+  it('leaves the same press without the group as it was: its Resume still rides ten seconds of the pause in one frame', async () => {
+    // Not this issue's to change: `simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE`, on every ride with no group.
+    await ride({}, 40);
+    const simulation = seen.simulations.at(-1);
+    const riderBefore = simulation?.state.ride.distance as number;
+    const riddenBefore = simulation?.state.ridden as number;
+    await clickThrough(button('Pause'));
+    pending = [];
+    nowMs += 30_000;
+    await clickThrough(button('Resume'));
+    await frames(1);
+    expect(simulation?.state.ridden).toBeCloseTo(riddenBefore + 10, 9);
+    expect(simulation?.state.ride.distance).toBeGreaterThan(riderBefore + 30);
   });
 
   it('waits for a rider who stops pedalling with the ride not paused, and tells them', async () => {

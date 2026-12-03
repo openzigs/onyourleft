@@ -1721,6 +1721,32 @@ describe('a paused ride freezes the whole group — #3621, the owner’s ruling 
     expect(before.held).toBe(false);
   });
 
+  it('is held by a paused frame on which the simulation ran no step: the game holds the rider too', () => {
+    const before = onTheWheel(started(), 40);
+    const held = stepGroupRideSession(before, {
+      ticks: 0,
+      rider: before.rider,
+      riderStopped: false,
+      paused: true,
+      powerWatts: 150,
+      thresholdWatts: null,
+    });
+    expect(held.held).toBe(true);
+    expect(held.riderDraft).toBe(1);
+    expect(held.state).toBe(before.state);
+    // Not paused, a frame with no step is still nothing at all.
+    expect(
+      stepGroupRideSession(before, {
+        ticks: 0,
+        rider: before.rider,
+        riderStopped: false,
+        paused: false,
+        powerWatts: 150,
+        thresholdWatts: null,
+      }),
+    ).toBe(before);
+  });
+
   it('on resume carries on from the tick it stopped at: the same ride as one that never paused, tick for tick', () => {
     const before = onTheWheel(started(), 40);
     const paused = onTheWheel(pausedFor(before, 60), 30);
