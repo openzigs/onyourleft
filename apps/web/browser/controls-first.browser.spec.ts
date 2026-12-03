@@ -313,9 +313,7 @@ const KEPT_BEFORE_CONTROL_STOPS: readonly string[] = ['transfer/erase'];
  * of Settings' groups and each of Files' jobs, at its own address, with the
  * sections it pins.
  */
-function stopsOf(
-  route: RouteDefinition,
-): readonly {
+function stopsOf(route: RouteDefinition): readonly {
   readonly label: string;
   readonly hash: string;
   readonly pinned: readonly string[];

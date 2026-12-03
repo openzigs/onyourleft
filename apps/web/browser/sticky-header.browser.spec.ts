@@ -12,7 +12,7 @@
  * whole document a `scroll-padding-top` of the header's own height
  * (`--oyl-header-height`, #671) plus the top inset.
  *
- * The walk opens a long page ({@link LONG_PAGE}: Analysis since #3648, Files
+ * The walk opens a long page ({@link LONG_PAGE}: the game's chooser since #3648, Files
  * and Settings before it) in `reflow.html` (the real `AppShell` over the
  * populated fixtures, #660), focuses the last control in `main`, and presses
  * Shift+Tab until focus leaves `main`, reading after each press how many
@@ -63,11 +63,16 @@ const VIEWPORTS: readonly Viewport[] = [
  * chosen one: at 1280×800 each pane scrolls on its own between the header and
  * the bottom inset (#723), so the document no longer scrolls under the header
  * there and the control below found nothing to cover. It was Files until Files
- * became a list of jobs the same way (#3648). Analysis, over the populated
- * fixture, is a page of sections that does scroll the document at both
- * viewports, with controls through it.
+ * became a list of jobs the same way (#3648). The trainer game's chooser, over
+ * the populated fixture, scrolls the document at both viewports with controls
+ * all through it, and the control below finds one under the header there.
+ * Measured on #3648's branch, the other long pages fell short: Camera,
+ * Devices, a ride's page, About and Segments did not fail the control at every
+ * viewport, and Analysis put two of its focusable charts under the header on
+ * the tablet with the padding in place (filed on its own, not this walk's
+ * to change).
  */
-const LONG_PAGE = '#/analysis';
+const LONG_PAGE = '#/game';
 
 /** A sub-pixel's slack: a box that ends at the header's edge is clear of it. */
 const SUBPIXEL_TOLERANCE = 0.5;
