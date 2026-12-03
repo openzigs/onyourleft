@@ -1140,3 +1140,28 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   (D-6.1): the grade sent is the grade of the road where the rider stands. Built in
   `apps/web/src/game/simulation.ts` (`skipTo`) and `GameView.tsx`; no rule of the line is
   changed, so `GROUP_RIDE_CODE_VERSION` stays 15. (#3621)
+- **2026-12-03** — **A group ride standing under the rider's own pause says so, and offers the
+  resume.** The owner's ruling of 2026-12-03 on choice (b) of the entry above: *a group ride
+  started over an already-paused recording shows a notice, with a Resume control, following
+  the room ride's recording-paused notice; it is not shown during an auto-pause, which
+  pedalling clears.*
+  1. **Which pause.** The rider's own: one they made with *Pause* on the Ride screen before
+     the game, which only a resume ends. The recorder's automatic pause is not said: the
+     rider's pedalling ends it. A recovered ride comes back under an automatic pause, so it
+     too sets off at the first pedal stroke and is not said.
+  2. **What is shown.** On the HUD's notices, *Ride paused: Resume it to set off.*, and under
+     it a button, *Resume ride*, at the ride's control size. Said once through the HUD's one
+     live region as it appears. Pressing it resumes the recording, as the Ride screen's
+     *Resume* does: it is the rider's own press, so #516 (a pause is never resumed for the
+     rider) holds.
+  3. **When it is not shown.** While the HUD's own *Pause* holds the ride, whose *Resume* is in
+     view; through the frames a resume pressed in the game takes to answer; and on a ride
+     with no group, which is not held by a paused recording.
+  4. **The speed shown** (the re-review's finding): while the rider stands with a held group
+     the HUD reads no speed. The simulation keeps the speed they had and rides on from it.
+  **Draft wording, for the owner:** the three strings in item 2
+  (`hud/group-ride-hud.ts` §`GROUP_RIDE_PAUSED_TEXT`). Solo rides after *Pause* and *Resume*
+  (choice (a) above) are the owner's separate issue and are not changed here. Nothing here
+  sets, moves or reads a trainer target (D-6.1). Built in `GameView.tsx`,
+  `game/trainer-port.ts` (`recordingPausedByRider`) and `ride/controller.ts`
+  (`pausedByRider`). (#3621)

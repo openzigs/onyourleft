@@ -621,6 +621,16 @@ const DELIVERY = new URLSearchParams(window.location.search).get('delivery') ===
  */
 const GROUP_RIDE = new URLSearchParams(window.location.search).get('group') === 'ride';
 
+/**
+ * `ride.html?group=ride&recording=paused` — #3621, the owner's ruling of
+ * 2026-12-03: the group ride begun over a recording the rider paused on the
+ * Ride screen (`GameTrainerPort.recordingPausedByRider`). Rider and group
+ * stand, and the HUD's notices carry *Ride paused* with *Resume ride* under
+ * it, which `ride-targets.browser.spec.ts` measures. This double resumes
+ * nothing, so the notice stays for the page to be measured.
+ */
+const RECORDING_PAUSED = new URLSearchParams(window.location.search).get('recording') === 'paused';
+
 /** #2079: `?text=large` or `?text=extra-large`, the HUD's text size. */
 const HUD_TEXT_ASKED = new URLSearchParams(window.location.search).get('text');
 const HUD_TEXT = HUD_TEXT_SIZES.find((size) => size === HUD_TEXT_ASKED);
@@ -1254,7 +1264,9 @@ const TRAINER: GameTrainerPort = {
   workoutRescue: () => RESCUE,
   recordingMayStop: () => MAY_STOP,
   // #1360's re-review (R3). @see ROOM_NOTICE
-  recordingPaused: () => ROOM_NOTICE === 'paused',
+  recordingPaused: () => ROOM_NOTICE === 'paused' || RECORDING_PAUSED,
+  // #3621. @see RECORDING_PAUSED
+  recordingPausedByRider: () => RECORDING_PAUSED,
   gameRideEnded: () => undefined,
   // #1221, #2381: the tallest chooser has nothing recording under it, so the
   // line under *Ride* saying the press records is laid out and measured with

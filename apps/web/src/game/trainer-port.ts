@@ -492,6 +492,17 @@ export interface GameTrainerPort {
    */
   recordingPaused?(): boolean;
   /**
+   * Whether that pause is the rider's own, and not the recorder's automatic
+   * pause — #3621, the owner's ruling of 2026-12-03. A paused group ride
+   * stands still, rider and group. Pedalling ends an automatic pause, a
+   * recovered ride's included, so nothing need be said of one; the rider's
+   * own, made on the Ride screen before the game, ends only at a resume, so
+   * the game says it is paused and offers {@link resumeRecording}. Read
+   * through {@link watchRide}. Optional, as {@link recordingPaused} is;
+   * `gameTrainerPortOver` always says.
+   */
+  recordingPausedByRider?(): boolean;
+  /**
    * The HUD's *Pause* pausing the recording under the ride — #2656. The ride
    * controller's own `pause()`, the one the Ride screen's *Pause* calls, so a
    * pause in the game is the same pause: *Moving* stops, the engine takes no
@@ -522,7 +533,9 @@ export interface GameTrainerPort {
    * The HUD's *Resume* resuming the recording that {@link pauseRecording}
    * paused — #2656. The controller's own `resume()`; nothing when the
    * recording is not paused. `GameView` calls it only for a pause its own
-   * *Pause* made.
+   * *Pause* made, and, since #3621, for the rider's press of *Resume* on a
+   * group ride's paused notice ({@link recordingPausedByRider}): the rider's
+   * own press, so #516 holds.
    */
   resumeRecording?(): Promise<void>;
   /**
@@ -768,6 +781,8 @@ interface GameTrainerSource {
    */
   pause?(): Promise<void>;
   resume?(): Promise<void>;
+  /** #3621. @see GameTrainerPort.recordingPausedByRider. Optional as {@link pause} is. */
+  pausedByRider?(): boolean;
   /**
    * #1312. @see GameTrainerPort.courseLine. Optional for
    * {@link GameTrainerSource.getSnapshot}'s `keepAliveFailed` reason: a source
@@ -951,6 +966,7 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
       controller?.noteLapRace?.(race);
     },
     recordingPaused: () => controller?.getSnapshot().phase === 'paused',
+    recordingPausedByRider: () => controller?.pausedByRider?.() ?? false,
     pauseRecording: async () => {
       // Only a recording that is recording: one already paused is left as
       // whoever paused it left it. @see GameTrainerPort.pauseRecording
