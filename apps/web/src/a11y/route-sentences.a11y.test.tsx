@@ -292,6 +292,20 @@
  * "Your workout goals" is "Workout goals"; "Connect and keep" is "Server and
  * storage"). The list adds the groups' labels and lines, its heading
  * "Settings groups", and each group its "All settings" back link.
+ *
+ * ⚠️ **Re-recorded by #3645, awaiting the owner's approval of its wording**,
+ * on Settings → You and → Games and world, both walks. You adds its last
+ * section: "Your thresholds", "Threshold power and threshold heart rate are
+ * set on the Analysis screen." and the link "Set your thresholds on
+ * Analysis". Games and world merges its two draft sections into one: the
+ * heading "Draft on your own" and its ⓘ's name "Help with Draft on your own"
+ * are gone, and "On a ride on your own:" leads in that part of the one Draft
+ * ⓘ, every one of its six paragraphs kept, in their order; "Show my draft"
+ * moves to after them, beside the second switch. Two headings are REWORDED,
+ * "Delivery" to "Help in Delivery" and "Lap race" to "Help in a lap race",
+ * and their ⓘs' names with them ("Help with Help in Delivery", "Help with
+ * Help in a lap race"). The four gone lines are named in
+ * {@link REWORDED_SINCE_3642}.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -548,6 +562,22 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'Connect and keep': 'Server and storage',
   };
 
+  /** Words reworded on Settings after #3642, each by the issue named beside it. */
+  const REWORDED_SINCE_3642: Readonly<Record<string, string>> = {
+    // #3645: one Draft section, its second part led in where its heading was.
+    'Draft on your own': 'On a ride on your own:',
+    'Help with Draft on your own': 'Help with Draft',
+    // #3645: the two assist sections named as help.
+    Delivery: 'Help in Delivery',
+    'Help with Delivery': 'Help with Help in Delivery',
+    'Lap race': 'Help in a lap race',
+    'Help with Lap race': 'Help with Help in a lap race',
+  };
+  const REWORDED: Readonly<Record<string, string>> = {
+    ...REWORDED_BY_3642,
+    ...REWORDED_SINCE_3642,
+  };
+
   for (const data of ['empty', 'populated'] as const) {
     it(`settings, ${data}: every sentence of the one page before #3642 renders in the list or a group`, () => {
       const before = (
@@ -561,11 +591,11 @@ describe('#666 — every sentence a route rendered on main still renders on it',
         ),
       ]);
       const lost = (before ?? []).filter(
-        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED_BY_3642),
+        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED),
       );
       expect(lost, 'sentences Settings rendered before #3642 and no longer does').toEqual([]);
       // Each rewording names a line that really is gone, or it excuses nothing.
-      for (const old of Object.keys(REWORDED_BY_3642)) {
+      for (const old of Object.keys(REWORDED)) {
         expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
       }
     });

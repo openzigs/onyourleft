@@ -317,14 +317,13 @@ const SETTINGS_GROUP_TUCKING: Readonly<Record<SettingsGroupId, readonly string[]
   'games-and-world': [
     'Game world',
     // #787: what the draft indicator shows and says, and that it is not the
-    // room's own switch.
+    // room's own switch; since #3645 also #2425's, what drafting on your own
+    // does, which had a section of its own.
     'Draft',
-    // #2425: what drafting on your own does, and that it is not a room's.
-    'Draft on your own',
     // #1813: what Delivery is and what each of its assists changes.
-    'Delivery',
+    'Help in Delivery',
     // #1905: and the lap race's, the same way.
-    'Lap race',
+    'Help in a lap race',
   ],
   maps: [],
   // #839: 'Words to mask' tucks what is masked and what masking cannot do
