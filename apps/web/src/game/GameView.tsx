@@ -431,6 +431,7 @@ import { lapRaceInView } from './lap-race/in-view';
 import {
   groupRideCueEvent,
   groupRideCueShowing,
+  GROUP_RIDE_PAUSED_TEXT,
   type GroupRideLineShown,
 } from './hud/group-ride-hud';
 import { groupCueNotice } from './hud/GroupRideCue';
@@ -471,6 +472,7 @@ import {
   ghostDistanceAt,
   gradePercent,
   metres,
+  metresPerSecond,
   pacerGap,
   type BeatsPerMinute,
   type BotPacerPlan,
@@ -1263,6 +1265,24 @@ function useRecordingPaused(trainer: GameTrainerPort | undefined): boolean {
     [trainer],
   );
   const read = useCallback(() => trainer?.recordingPaused?.() ?? false, [trainer]);
+  return useSyncExternalStore(watch, read);
+}
+
+/** `state` as the HUD shows a rider who is `standing` with a held group: at no speed. */
+function standingStill(state: GameState, standing: boolean): GameState {
+  return standing ? { ...state, ride: { ...state.ride, speed: metresPerSecond(0) } } : state;
+}
+
+/**
+ * Whether that pause is the rider's own, kept current as
+ * {@link useRecordingPaused} is — #3621. @see GameTrainerPort.recordingPausedByRider
+ */
+function useRecordingPausedByRider(trainer: GameTrainerPort | undefined): boolean {
+  const watch = useCallback(
+    (listener: () => void) => trainer?.watchRide(listener) ?? watchNothing(),
+    [trainer],
+  );
+  const read = useCallback(() => trainer?.recordingPausedByRider?.() ?? false, [trainer]);
   return useSyncExternalStore(watch, read);
 }
 
@@ -2468,6 +2488,28 @@ function GameScreen({
    * paused game. Each press waits for the one before it.
    */
   const recordingWorkRef = useRef<Promise<unknown>>(Promise.resolve());
+  /** @see useRecordingPausedByRider */
+  const recordingPausedByRider = useRecordingPausedByRider(props.trainer);
+  /**
+   * Whether a resume of the recording asked for on this screen has not
+   * answered yet — #3621. The recording reads paused for some frames after
+   * the press, and a group ride is held through them: nothing says *paused*
+   * of a ride the rider has just resumed.
+   */
+  const [resumingRecording, setResumingRecording] = useState(false);
+  /** Resume the recording after the work before it, and say when it has answered. */
+  const resumeRecordingHere = (after: Promise<unknown>, only?: (paused: unknown) => boolean) => {
+    const trainer = props.trainer;
+    setResumingRecording(true);
+    recordingWorkRef.current = after
+      .then((paused) =>
+        only === undefined || only(paused) ? trainer?.resumeRecording?.() : undefined,
+      )
+      .catch(() => undefined)
+      .finally(() => {
+        setResumingRecording(false);
+      });
+  };
   const sidePairingRef = useRef(props.sidePairing);
   sidePairingRef.current = props.sidePairing;
   const sideLostRef = useRef(false);
@@ -2742,6 +2784,34 @@ function GameScreen({
    * `undefined` on every other ride. @see GroupRideSession
    */
   const groupRideRef = useRef<GroupRideSession | undefined>(undefined);
+  /**
+   * Whether a group ride is standing still under a pause the rider made
+   * themselves, on the Ride screen before the game, which only a resume ends
+   * — #3621, the owner's ruling of 2026-12-03: said, with a control that
+   * resumes it. Not for the recorder's automatic pause, which pedalling ends;
+   * not while the HUD's own *Pause* holds the ride, whose *Resume* is in
+   * view; and not while a resume pressed here is still on its way.
+   */
+  const groupPausedNotice =
+    phase === 'riding' &&
+    groupRideRef.current !== undefined &&
+    recordingPausedByRider &&
+    !resumingRecording;
+  useEffect(() => {
+    // Through the HUD's one region, once, as it appears (#445).
+    if (groupPausedNotice) {
+      setAnnouncement(`${GROUP_RIDE_PAUSED_TEXT.label}: ${GROUP_RIDE_PAUSED_TEXT.sentence}`);
+    }
+  }, [groupPausedNotice]);
+  /**
+   * Whether the HUD shows the rider standing — #3621's re-review: a rider
+   * standing with a held group reads no speed. The simulation keeps the speed
+   * they had, which the frames after a resume ride on from; shown, it was a
+   * rider standing still at their coasting speed through an auto-pause. Not
+   * through the frames a resume pressed here takes to answer: the speed
+   * would blink. @see standingStill
+   */
+  const shownStanding = groupRideRef.current?.held === true && !resumingRecording;
   /** #3307: counts the sit-in choices, so one is drawn at once and not on the loop's next frame. */
   const [, setGroupChoices] = useState(0);
   /**
@@ -6694,7 +6764,10 @@ function GameScreen({
         // distance — the profile and the odometer every reader in the loop read.
         profile={rideRoad?.profile ?? chosen.profile}
         announcement={announcement}
-        state={rideRoad === undefined ? state : alongRoad(state, rideRoad.origin)}
+        state={standingStill(
+          rideRoad === undefined ? state : alongRoad(state, rideRoad.origin),
+          shownStanding,
+        )}
         // #2990: and no "to go" or route length on it, which a view's end is not.
         openEnded={rideRoad?.follower !== undefined}
         // #3013, ADR 0088: an open-world ride's next junction, as the rider
@@ -7062,9 +7135,7 @@ function GameScreen({
             const pausedHere = recordingPausedHereRef.current;
             recordingPausedHereRef.current = undefined;
             if (pausedHere !== undefined) {
-              recordingWorkRef.current = pausedHere
-                .then((paused) => (paused ? trainer?.resumeRecording?.() : undefined))
-                .catch(() => undefined);
+              resumeRecordingHere(pausedHere, (paused) => paused === true);
             }
             return;
           }
@@ -7207,6 +7278,27 @@ function GameScreen({
               {roomRideNotice(roomRef.current?.status(), recordingPaused && phase !== 'paused')}
             </StatusMessage>
           ),
+          // #3621, the owner's ruling of 2026-12-03: a group ride standing
+          // still under a pause the rider made on the Ride screen, said, with
+          // the control that resumes it. Not `live`: the HUD's one region
+          // said it as it appeared.
+          groupPausedNotice ? (
+            <div key="group-paused" className="oyl-hud__race">
+              <StatusMessage tone="warning" label={GROUP_RIDE_PAUSED_TEXT.label}>
+                {GROUP_RIDE_PAUSED_TEXT.sentence}
+              </StatusMessage>
+              <div className="oyl-hud__race-actions">
+                <Button
+                  size="ride"
+                  onClick={() => {
+                    resumeRecordingHere(recordingWorkRef.current);
+                  }}
+                >
+                  {GROUP_RIDE_PAUSED_TEXT.resume}
+                </Button>
+              </div>
+            </div>
+          ) : undefined,
           // #785: a race held on its line, counting down, or over — the room's
           // word; the standings are a panel of their own (#1347), and nothing
           // here orders anybody. *Start the race* is offered to the rider who made the

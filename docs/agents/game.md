@@ -1170,7 +1170,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         with it**: on such a frame `GameView` runs no
                         simulation step (`GameSimulation.skipTo`), and at
                         the HUD's *Resume* a group ride rides none of the
-                        time the loop was stopped. The bots are drawn through the lap race's
+                        time the loop was stopped. Held under the rider's own
+                        pause (`GameTrainerPort.recordingPausedByRider`, not
+                        the recorder's automatic one) the HUD says *Ride
+                        paused* with a *Resume ride* button, and while held
+                        it reads no speed. The bots are drawn through the lap race's
                         pack layout **in single file** (#3304:
                         `stepPackLayout`'s `singleFile`, a row to each
                         member, a bike length and the wheel gap apart, in

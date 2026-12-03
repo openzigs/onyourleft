@@ -42,6 +42,7 @@ import { endRideAnswer } from '../end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
 import type { PadSnapshot } from '../gamepad-port';
+import { GROUP_RIDE_PAUSED_TEXT } from '../hud/group-ride-hud';
 import {
   PULL_OFF_AHEAD_SENTENCE,
   PULL_OFF_BUTTON_LABEL,
@@ -254,25 +255,37 @@ interface PausableRecording {
   readonly resume: () => Promise<void>;
   /** Let a resume asked for answer. */
   readonly answerResume: () => void;
+  /** Told of each pause and resume, as the controller's subscribers are. */
+  readonly watch: (listener: () => void) => () => void;
 }
 
 function pausableRecording(): PausableRecording {
   let paused = false;
   let answer: (() => void) | undefined;
+  const listeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const listener of [...listeners]) listener();
+  };
   return {
     paused: () => paused,
     pause: () => {
       paused = true;
+      changed();
       return Promise.resolve(true);
     },
     resume: () =>
       new Promise<void>((resolve) => {
         answer = () => {
           paused = false;
+          changed();
           resolve();
         };
       }),
     answerResume: () => answer?.(),
+    watch: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
 }
 
@@ -305,13 +318,15 @@ function ridePort(
       ? {}
       : {
           recordingPaused: options.recording.paused,
+          // The HUD's *Pause* is the controller's own `pause()`: the rider's.
+          recordingPausedByRider: options.recording.paused,
           pauseRecording: options.recording.pause,
           resumeRecording: options.recording.resume,
         }),
     rideMovingSeconds: () => undefined,
     // A recording begun at the press, as a game ride's is: the group's clock is tied to it.
     rideElapsedSeconds: () => 0,
-    watchRide: () => () => undefined,
+    watchRide: options.recording?.watch ?? (() => () => undefined),
   };
 }
 
@@ -645,6 +660,115 @@ describe('the line waits for a rider who has stopped — ADR 0101 D-4.4, D-6.11'
   const button = (label: string): HTMLButtonElement | undefined =>
     queryAll<HTMLButtonElement>(root(), 'button').find((each) => each.textContent === label);
 
+  /** The paused notice as the HUD draws it, leading words and sentence; `undefined` with none drawn. */
+  const pausedNotice = (): string | undefined =>
+    queryAll(root(), '.oyl-status')
+      .map((each) => (each.textContent ?? '').replace(/\s+/g, ' ').trim())
+      .find((text) => text.includes(GROUP_RIDE_PAUSED_TEXT.label));
+  const PAUSED_SAID = `${GROUP_RIDE_PAUSED_TEXT.label}: ${GROUP_RIDE_PAUSED_TEXT.sentence}`;
+  /** Every live region now holding the paused sentence: the HUD's one, or none. */
+  const sayingPaused = (): Element[] =>
+    queryAll(root(), '[role="status"], [role="alert"], [aria-live]').filter((each) =>
+      (each.textContent ?? '').includes(GROUP_RIDE_PAUSED_TEXT.sentence),
+    );
+  /** A recording paused by the rider on the Ride screen before the game, or by the recorder. */
+  function pausedRecording(by: 'rider' | 'recorder'): {
+    readonly port: GameTrainerPort;
+    readonly resumes: () => number;
+    readonly wake: () => void;
+  } {
+    let paused = true;
+    let resumes = 0;
+    return {
+      port: {
+        ...ridePort({ autoPaused: () => paused }),
+        recordingPausedByRider: () => paused && by === 'rider',
+        resumeRecording: () => {
+          resumes += 1;
+          paused = false;
+          return Promise.resolve();
+        },
+      },
+      resumes: () => resumes,
+      wake: () => {
+        paused = false;
+      },
+    };
+  }
+
+  it('says a group ride begun over a recording the rider paused is paused, once, and its Resume ride resumes it (#3621, the owner’s ruling of 2026-12-03)', async () => {
+    const recording = pausedRecording('rider');
+    await ride({ group: true, port: recording.port }, 8);
+    const simulation = seen.simulations.at(-1);
+    // Rider and group stand, the rider pedalling 120 W, and the HUD reads no speed.
+    expect(simulation?.state.ride.distance).toBe(0);
+    expect((seen.session as GroupRideSession).held).toBe(true);
+    expect(field('Speed')).toMatch(/^0(\.0)? /);
+    // Said in words on the HUD, and once: by the HUD's one region, the notice itself not live.
+    expect(pausedNotice()).toContain(PAUSED_SAID);
+    expect(sayingPaused()).toHaveLength(1);
+    expect(sayingPaused()[0]?.getAttribute('data-oyl-announcer')).toBe('hud');
+    expect(sayingPaused()[0]?.textContent).toContain(PAUSED_SAID);
+    // The control: a button a keyboard reaches, at the ride's 48 px size (the class *Start the race* has).
+    const resume = button(GROUP_RIDE_PAUSED_TEXT.resume);
+    expect(resume?.disabled).toBe(false);
+    expect(resume?.tabIndex).toBe(0);
+    expect(resume?.className).toContain('oyl-button--ride');
+    await frames(4);
+    expect(recording.resumes()).toBe(0);
+
+    await clickThrough(resume);
+    expect(recording.resumes()).toBe(1);
+    await frames(2);
+    expect(pausedNotice()).toBeUndefined();
+    expect(button(GROUP_RIDE_PAUSED_TEXT.resume)).toBeUndefined();
+    expect((seen.session as GroupRideSession).held).toBe(false);
+    expect(simulation?.state.ride.distance).toBeGreaterThan(0);
+    expect(field('Speed')).not.toMatch(/^0(\.0)? /);
+  });
+
+  it('says nothing of the recorder’s auto-pause, which pedalling ends, and reads no speed while the rider stands in it', async () => {
+    const recording = pausedRecording('recorder');
+    await ride({ group: true, port: recording.port }, 8);
+    expect((seen.session as GroupRideSession).held).toBe(true);
+    expect(pausedNotice()).toBeUndefined();
+    expect(button(GROUP_RIDE_PAUSED_TEXT.resume)).toBeUndefined();
+    expect(sayingPaused()).toHaveLength(0);
+    expect(field('Speed')).toMatch(/^0(\.0)? /);
+    // The recorder wakes at the rider's pedalling: they set off, and the HUD reads their speed.
+    recording.wake();
+    await frames(8);
+    expect(recording.resumes()).toBe(0);
+    expect((seen.session as GroupRideSession).held).toBe(false);
+    expect(field('Speed')).not.toMatch(/^0(\.0)? /);
+  });
+
+  it('through an auto-pause mid-ride the HUD reads no speed, and the simulation keeps the speed the rider had', async () => {
+    let paused = false;
+    await ride({ group: true, port: ridePort({ autoPaused: () => paused }) }, 40);
+    const simulation = seen.simulations.at(-1);
+    const speed = simulation?.state.ride.speed as number;
+    const shown = field('Speed');
+    expect(speed).toBeGreaterThan(3);
+    expect(shown).not.toMatch(/^0(\.0)? /);
+    paused = true;
+    await frames(4);
+    expect(field('Speed')).toMatch(/^0(\.0)? /);
+    expect(simulation?.state.ride.speed).toBe(speed);
+    paused = false;
+    await frames(2);
+    expect(field('Speed')).not.toMatch(/^0(\.0)? /);
+  });
+
+  it('says nothing on the same press without the group: a ride over a paused recording rides as it did', async () => {
+    const recording = pausedRecording('rider');
+    await ride({ port: recording.port }, 8);
+    expect(pausedNotice()).toBeUndefined();
+    expect(button(GROUP_RIDE_PAUSED_TEXT.resume)).toBeUndefined();
+    expect(seen.simulations.at(-1)?.state.ride.distance).toBeGreaterThan(0);
+    expect(field('Speed')).not.toMatch(/^0(\.0)? /);
+  });
+
   it('holds the rider where they are in the line through the HUD’s Pause and Resume, the trainer reporting all the while (#3621, the owner’s ride of 2026-12-03)', async () => {
     const recording = pausableRecording();
     await ride({ group: true, port: ridePort({ recording }) }, 40);
@@ -654,10 +778,13 @@ describe('the line waits for a rider who has stopped — ADR 0101 D-4.4, D-6.11'
     const speedBefore = simulation?.state.ride.speed as number;
     const gapsBefore = aheadOfRider();
     const seatBefore = seat();
+    const speedShownBefore = field('Speed');
     expect(seatBefore).toBe(roadPlace());
 
     await clickThrough(button('Pause'));
     expect(recording.paused()).toBe(true);
+    // The HUD's own Resume is in view: nothing else says the ride is paused.
+    expect(pausedNotice()).toBeUndefined();
     // What a browser's `cancelAnimationFrame` does: no frame comes while paused.
     pending = [];
     // Thirty seconds, the sensors reading 120 W throughout.
@@ -666,6 +793,10 @@ describe('the line waits for a rider who has stopped — ADR 0101 D-4.4, D-6.11'
     // The loop runs again before the recording has resumed: nobody has moved.
     await frames(2);
     expect(recording.paused()).toBe(true);
+    // Resumed a moment ago and not yet answered: not said to be paused, and the speed not blanked.
+    expect(pausedNotice()).toBeUndefined();
+    expect(button(GROUP_RIDE_PAUSED_TEXT.resume)).toBeUndefined();
+    expect(field('Speed')).toBe(speedShownBefore);
     expect(simulation?.state.ride.distance).toBe(riderBefore);
     expect(simulation?.state.ride.speed).toBe(speedBefore);
     expect((seen.session as GroupRideSession).state).toBe(before.state);
@@ -673,7 +804,10 @@ describe('the line waits for a rider who has stopped — ADR 0101 D-4.4, D-6.11'
     expect(seat()).toBe(seatBefore);
 
     // The recording resumed: one frame on, everyone has ridden one frame.
-    recording.answerResume();
+    await act(async () => {
+      recording.answerResume();
+      await Promise.resolve();
+    });
     await settle();
     await frames(1);
     const resumed = seen.session as GroupRideSession;

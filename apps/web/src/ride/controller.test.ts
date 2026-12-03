@@ -7812,6 +7812,36 @@ describe('#2349 — ending a ride asks: Save ride, Discard ride or Keep riding',
 });
 
 describe('#1111 — the game HUD’s moving time is the recorder’s, and the saved ride’s', () => {
+  it('tells the game a pause the rider made from the recorder’s own, which pedalling ends (#3621)', async () => {
+    let presence: RiderPresence = 'present';
+    const rig = benchWith({
+      rideSave: storeSavePort(),
+      presence: { riderPresence: () => presence },
+    });
+    const hud = gameTrainerPortOver(rig.controller);
+    await rig.controller.pair('trainer');
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+    await rig.controller.start();
+    await ride(rig, 5);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+
+    // The rider's Pause.
+    await rig.controller.pause();
+    await ride(rig, 3);
+    expect(hud.recordingPaused?.()).toBe(true);
+    expect(hud.recordingPausedByRider?.()).toBe(true);
+    await rig.controller.resume();
+    await ride(rig, 3);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+
+    // The recorder's own auto-pause: paused, and not by the rider.
+    presence = 'absent';
+    await ride(rig, DEFAULT_AUTO_PAUSE_AFTER_SECONDS + 3);
+    expect(hud.recordingPaused?.()).toBe(true);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+    rig.controller.dispose();
+  });
+
   it('climbs while riding, holds through a pause and an auto-pause, and is what the activity saves', async () => {
     // The port `main.tsx` builds over this controller — the HUD's ONLY source
     // for the figure (`GameView` reads `rideMovingSeconds()` every frame).
