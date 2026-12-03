@@ -41,6 +41,7 @@ function disk(): PreferenceStorage {
 async function settings(store: PreferenceStorage) {
   return mount(
     <SettingsView
+      selection="games-and-world"
       units="metric"
       onUnitsChange={() => undefined}
       onRiderMassChange={() => undefined}

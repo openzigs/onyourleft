@@ -142,6 +142,7 @@ export function RiderTextBox({
         <p className="oyl-muted">{RIDER_TEXT_READING}</p>
       ) : (
         <form
+          aria-labelledby={headingId}
           className="oyl-rider-text__form"
           onSubmit={(event) => {
             event.preventDefault();

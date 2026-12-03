@@ -37,7 +37,10 @@
 
 import { COLLAPSE_RPM, STALLING_CADENCE, STOPPED_CADENCE } from '@onyourleft/domain';
 
-import { heldNow, leftInBlock, type WorkoutGraphInput } from './workout-graph';
+import { formatDuration } from '../format';
+
+import { nowNext } from './now-next';
+import { heldNow, type WorkoutGraphInput } from './workout-graph';
 
 /** How far back the rider's power is averaged for the marker: three seconds. */
 export const SMOOTHING_SECONDS = 3;
@@ -151,10 +154,9 @@ export function targetBand(input: TargetBandInput): TargetBand | undefined {
   if (input.hold !== undefined && input.hold.reason !== 'ineligible') {
     return undefined;
   }
-  const segment = input.timeline.segments.find(
-    (each) => each.startsAt <= input.elapsedSeconds && input.elapsedSeconds < each.endsAt,
-  );
-  if (segment === undefined || segment.from === undefined) {
+  // The step and its time left are `now-next.ts`'s (#3657), as the graph's are.
+  const now = nowNext(input);
+  if (now.current === undefined || now.current.fromShare === undefined) {
     return undefined;
   }
   const half = Math.max(BAND_MINIMUM_WATTS, Math.round(target * BAND_SHARE));
@@ -182,7 +184,7 @@ export function targetBand(input: TargetBandInput): TargetBand | undefined {
     smoothed,
     average,
     standing: standingOf(smoothed, low, high),
-    left: leftInBlock(input),
+    left: now.leftInStepSeconds === undefined ? undefined : formatDuration(now.leftInStepSeconds),
     lowCadence,
     at: {
       low: place(low),

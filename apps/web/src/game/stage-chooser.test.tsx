@@ -37,6 +37,7 @@ import {
   typeInto,
   type Mounted,
 } from '../testing/mount';
+import { pressSettingsLink } from '../testing/settings-link';
 import { DEFAULT_LAP_RACE_CHOICE } from './lap-race/choice';
 import { pacerChoice } from './pacer-choice';
 import { DEFAULT_RIDING_POSITION, type RidingPosition } from './rider';
@@ -475,10 +476,12 @@ describe('#1011 — tiles, the loadout behind an ⓘ, and the realistic world in
     expect(line?.classList.contains('oyl-status')).toBe(false);
     const link = line?.querySelector('a');
     expect(link?.textContent).toBe('Change in Settings');
-    expect(link?.getAttribute('href')).toBe('#/settings');
+    expect(link?.getAttribute('href')).toBe('#/settings/selected/games-and-world');
     const more = line?.querySelector<HTMLDetailsElement>('details');
     expect(more?.open).toBe(false);
     expect(more?.textContent).toContain('the ride is in the standard world instead');
+    // #3642: pressed, it opens the group that holds the world's switch.
+    expect(await pressSettingsLink(link ?? undefined)).toBe('Games and world');
   });
 });
 

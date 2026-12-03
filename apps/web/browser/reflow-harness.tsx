@@ -45,7 +45,8 @@
  * without them, a page that rendered nothing would pass.
  *
  * `?control=advanced` is not a fault: it puts #3641's `AdvancedOptions` at the
- * top of `.oyl-main`, alone, for `controls.browser.spec.ts` to measure.
+ * top of `.oyl-main`, alone, for `controls.browser.spec.ts` to measure — in
+ * the detail pane on a `list-detail` route at two panes, such as Settings.
  *
  * ## The list–detail layout — #670
  *
@@ -1143,8 +1144,15 @@ function applyControl(control: string | null): void {
  * a link in its third paragraph has no control, not a late one. A `<summary>`
  * is not a control here either, and nor is anything inside one: a disclosure
  * is where the explanation went.
+ *
+ * ⚠️ **A list–detail row's link IS a control** (#3642): choosing an item is
+ * what a rider came to a list to do, and the link carries
+ * `shell/ListDetail.tsx` §`SELECT_ATTRIBUTE` to say so. Settings opens on a
+ * list of groups whose rows are its only controls; without this its arrival
+ * read as a page with no control, its notes as kept text above none.
  */
-const CONTROL_SELECTOR = 'button, input:not([type="hidden"]), select, textarea, a[href].oyl-button';
+const CONTROL_SELECTOR =
+  'button, input:not([type="hidden"]), select, textarea, a[href].oyl-button, a[href][data-oyl-select]';
 
 /**
  * Whether an element is drawn — one in a closed `<details>` is not.

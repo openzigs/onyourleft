@@ -68,7 +68,7 @@ function panel(): HTMLElement {
 
 describe('the lap race’s assisted setting passes the accessibility gate — #1905', () => {
   it('names and describes every switch, each reachable by keyboard, and the screen passes the audit', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/games-and-world';
     mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} />);
     await settle();
 
@@ -92,7 +92,7 @@ describe('the lap race’s assisted setting passes the accessibility gate — #1
   });
 
   it('is operable by keyboard, and what the keyboard chose is what the race reads', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/games-and-world';
     mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} />);
     await settle();
 

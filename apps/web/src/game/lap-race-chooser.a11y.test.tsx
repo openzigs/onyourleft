@@ -33,6 +33,7 @@ import {
   settle,
   type Mounted,
 } from '../testing/mount';
+import { pressSettingsLink } from '../testing/settings-link';
 
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import { BOT_STYLE_TEXT, BOT_TIER_TEXT } from './hud/lap-race-hud';
@@ -310,7 +311,7 @@ describe('#1907 — the lap race in the chooser', () => {
     // The assisted setting: how it stands, and the way to Settings.
     const settings = queryAll<HTMLAnchorElement>(document.body, '.oyl-game__lap-race a');
     expect(settings.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
-      [LAP_RACE_CHOICE_TEXT.assistedLink, '#/settings'],
+      [LAP_RACE_CHOICE_TEXT.assistedLink, '#/settings/selected/games-and-world'],
     ]);
     expect(document.querySelector('.oyl-game__lap-race')?.textContent).toContain(
       LAP_RACE_CHOICE_TEXT.assistedOff,
@@ -328,6 +329,8 @@ describe('#1907 — the lap race in the chooser', () => {
       expect(document.activeElement).toBe(control);
     }
     expect(formatViolations(auditAccessibility(document))).toBe('');
+    // #3642: pressed, the way to Settings opens the group that holds the setting.
+    expect(await pressSettingsLink(settings[0])).toBe('Games and world');
   });
 
   it('says nothing about the world when Settings chose the realistic one: a race rides it (#1971)', async () => {
