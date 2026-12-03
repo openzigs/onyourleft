@@ -1661,12 +1661,15 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
         climbLeadMetres: 'never',
       }),
     );
-    let paused = false;
+    // Holding the wheel, until the end of the case, where the rider stops pedalling
+    // so that the line waits for them. Not a pause: since #3635 a paused ride
+    // freezes the group, and a frozen group says nothing.
+    let easing = false;
     await open({
       group: true,
       size: '3',
-      port: ridePort({ autoPaused: () => paused }),
-      read: holding,
+      port: ridePort(),
+      read: () => (easing ? sensors(true, 0) : holding()),
     });
     await clickThrough(rideButton());
     for (let frame = 0; frame < 8; frame += 1) await pump();
@@ -1715,8 +1718,12 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     ]);
 
     // Offered once: a cue selected later is said, and the length does not come back over it.
-    paused = true;
-    for (let frame = 0; frame < 24; frame += 1) await pump();
+    easing = true;
+    for (let frame = 0; frame < 160 && seen.session?.cue?.kind !== 'regroup'; frame += 1) {
+      await pump();
+    }
+    expect(seen.session?.cue?.kind).toBe('regroup');
+    for (let frame = 0; frame < 4; frame += 1) await pump();
     expect(heard()).toBe('The group is waiting for you.');
   });
 
