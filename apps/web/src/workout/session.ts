@@ -370,6 +370,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
   let heartRate: HeartRateSample[] = [];
   let lastFault: string | undefined;
   /**
+   * A target of this workout was held back while the iOS app was in the
+   * background — #1764. Cleared by the next one to land, which says so.
+   */
+  let missedInBackground = false;
+  /**
    * Whether the trainer has been eased to its floor since this session last
    * set a target.
    *
@@ -662,7 +667,10 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       const current = ask === asks;
       switch (outcome.kind) {
         case 'written':
-          lastFault = undefined;
+          // #1764: the first target to land after the iOS app was in the
+          // background says what the rider missed, in place of nothing.
+          lastFault = missedInBackground ? MISSED_IN_BACKGROUND : undefined;
+          missedInBackground = false;
           offered.landed = outcome.quantised;
           // ⚠️ #579. An older write answered late is not an answer to the
           // player's current ask: acknowledging it cleared the newer target
@@ -675,6 +683,9 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
           break;
         case 'failed':
           lastFault = faultText(outcome.error);
+          if (outcome.error instanceof TargetHeldBack && outcome.error.hold === 'in-background') {
+            missedInBackground = true;
+          }
           if (current) {
             lastOffered = undefined;
             player.writeFailed();
@@ -917,6 +928,23 @@ const HELD_AFTER_DISCONNECT =
   'No more targets are being sent: this trainer is not connected to this app any more.';
 
 /**
+ * A target held back while the iOS app was in the background — #1764, the
+ * owner's D-15 on #15: trainer control runs only in the foreground. Said of
+ * what is happening, while it is. ⚠️ **Draft wording for the owner.**
+ */
+const HELD_IN_BACKGROUND =
+  'Targets are not sent while On Your Left is in the background. The current step is sent when you come back.';
+
+/**
+ * Said when the first target lands after the app was in the background —
+ * #1764's third criterion. The steps that ran meanwhile were never on the
+ * trainer: the trainer held what it had, and they are not replayed.
+ * ⚠️ **Draft wording for the owner.**
+ */
+export const MISSED_IN_BACKGROUND =
+  'While On Your Left was in the background, this workout’s steps were not applied to the trainer. It is on the current step now.';
+
+/**
  * What a rider is told about a refused write.
  *
  * Deliberately not the raw error: a `SensorError` message names a GATT
@@ -950,6 +978,8 @@ function faultText(error: unknown): string {
         return HELD_AFTER_LETTING_GO;
       case 'disconnected':
         return HELD_AFTER_DISCONNECT;
+      case 'in-background':
+        return HELD_IN_BACKGROUND;
     }
   }
   const message = error instanceof Error ? error.message : String(error);

@@ -36,7 +36,10 @@
 #            browser answers
 #   ios      since #1756, the one job on `macos-latest`: the iOS app built
 #            unsigned for the simulator, its built Info.plist read back, and
-#            the app launched in a booted simulator and still running 30 s on
+#            the app launched in a booted simulator and still running 30 s on;
+#            since #3615 only when the change can affect the app
+#   changes  since #3615, the filter that decides whether `ios` runs: a
+#            diff and scripts/ios-affected.sh, seconds on `ubuntu-latest`
 #
 # ⚠️ A new gate goes INSIDE one of those shards. A new job is a new shard, and
 # a shard the `rules` job does not `needs` is a gate that cannot block a merge:
@@ -330,6 +333,11 @@ jobs:
       #   whole verdict. Its cases are the passes that job must not give --
       #   a shard skipped, cancelled, or not there at all.
       #
+      #   ios-affected.test.sh -- #3615. The suite of the filter the `changes`
+      #   job runs: the rule path by path, every workspace package the app
+      #   depends on read from the manifests, and each event's decision
+      #   against a throwaway repository, where what it cannot read builds.
+      #
       #   instance image -- #767/#771. Builds apps/instance/Dockerfile, waits
       #   for the image's own healthcheck to answer /health INSIDE the
       #   container, and requires /source to name the commit (AGPL-3.0 s13).
@@ -405,6 +413,7 @@ jobs:
           'valhalla build script tests' 'bash apps/web/tools/valhalla/build-graph.test.sh'
           'valhalla upload script tests' 'bash apps/web/tools/valhalla/upload.test.sh'
           'shard results checker tests' 'bash scripts/check-shard-results.test.sh'
+          'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
@@ -1227,16 +1236,67 @@ jobs:
         timeout-minutes: 14
         run: timeout --verbose --kill-after=10s 825s pnpm run test:browser:shard-5
 
+  # --- The iOS change filter (#3615) ---------------------------------------------
+  #
+  # Decides whether `ios` below runs. On 2026-12-01 the `macos-latest` pool
+  # left `ios` unassigned until GitHub gave up on it after about fifteen
+  # minutes ("The job was not acquired by Runner of type hosted even after
+  # multiple attempts"), again and again, and each time the required check
+  # went red on a change that could not touch the app. The owner's decision on
+  # #3615: build the iOS app only when the change CAN affect it.
+  #
+  # scripts/ios-affected.sh is the rule and says why each path is in it:
+  # apps/mobile, apps/web and packages/ (less Markdown outside apps/mobile),
+  # the install's manifests and lockfile, the root tsconfigs, ASSETS.toml,
+  # this file, ios-release.yml and the script itself. It diffs against the
+  # test merge's first parent on a pull request, the queue's base on a merge
+  # group and the commit before the push on `main`, and anything it cannot
+  # read builds. Its suite runs in the `checks` shard.
+  #
+  # It is a shard like the others, in `rules`'s `needs:`, so a filter that
+  # failed fails the required check rather than allowing a skip. It reads
+  # `github.event.before` and the queue's `base_sha` and nothing from the
+  # pull_request payload: a pull request's base is the test merge's own parent.
+  # It installs nothing, and fetches the base commit's trees and not its blobs.
+  changes:
+    name: iOS change filter
+    runs-on: ubuntu-latest
+    # A checkout, one fetch and a diff: seconds. Five minutes is a stop.
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The test merge and its first parent, the base a pull request is
+          # read against.
+          fetch-depth: 2
+
+      # Writes `ios=true` or `ios=false`, and the reason to this job's summary.
+      - name: Can this change affect the iOS app
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: bash scripts/ios-affected.sh
+
   # --- Shard 12 of 12: the iOS app, built and launched in a simulator (#1756) ---
   #
   # ADR 0018 D-5 puts the platform files in the pull request that can build
   # them, and an UNSIGNED simulator build needs no Apple account, so this job
-  # builds `apps/mobile/ios/` on every pull request, every merge-queue entry and
-  # every push to `main`, like every other shard: no path filter, because a
-  # change to the web build, a Capacitor plugin or the lockfile changes the app
-  # as surely as a change under `ios/` does, and this file admits no step-level
-  # `if:` that could skip it (nightly-split.test.ts). It is a shard, so it can
-  # block a merge only through `rules` below, which `needs` it.
+  # builds `apps/mobile/ios/` on every pull request, merge-queue entry and push
+  # to `main` that can affect the app -- since #3615 not on the others: the
+  # `changes` job above decides, and when it says no this job is SKIPPED and
+  # `rules` below passes it as allowed. The filter is wide on purpose, because
+  # a change to the web build, a Capacitor plugin or the lockfile changes the
+  # app as surely as a change under `ios/` does. The nightly workflow and
+  # ios-release.yml build the app on every run, whatever changed. The job-level
+  # `if:` is the one this file admits beside `rules`'s (nightly-split.test.ts);
+  # no step-level `if:` may skip a step of it. It is a shard, so it can block a
+  # merge only through `rules` below, which `needs` it.
   #
   # ⚠️ This departs from apps/mobile/CLAUDE.md's "CI builds no Android" on
   # purpose, and that line is still true: Android's build needs the Android SDK
@@ -1255,6 +1315,10 @@ jobs:
   # (ios-ci.test.mjs) runs in `tests-2`.
   ios:
     name: iOS simulator build
+    needs: changes
+    # Exactly 'true': an output the filter did not write is a skip that
+    # `rules` then refuses, because it allows one only on 'false'.
+    if: needs.changes.outputs.ios == 'true'
     # ⚠️ The ONE job in this file that is not `ubuntu-latest`, and exactly
     # `macos-latest`: a standard GitHub-hosted runner, free on this public
     # repository. `macos-latest-large`, `macos-latest-xlarge`, `macos-26-xlarge`
@@ -1393,6 +1457,15 @@ jobs:
         timeout-minutes: 10
         run: node apps/mobile/tools/ios-ci.mjs launch "$RUNNER_TEMP/ios-build/Build/Products/Debug-iphonesimulator/App.app"
 
+      # #1763: CoreBluetooth state restoration's decisions — what to re-adopt
+      # from `willRestoreState`, what to connect and what to cancel — as XCTest
+      # in the simulator booted above. A run that tested fewer cases than were
+      # written fails, as well as one with a failure. The package is ours and
+      # has no dependency, so nothing is fetched.
+      - name: Swift unit tests in the simulator
+        timeout-minutes: 8
+        run: node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration
+
   # --- The required check ---------------------------------------------------------
   #
   # ⚠️ THE NAME IS LOAD-BEARING. `main` requires a status check whose context is
@@ -1419,11 +1492,18 @@ jobs:
   #   rather than naming each result is deliberate: a shard added to `needs:`
   #   is in the verdict without a second edit.
   #
+  #   ONE skip is a pass, since #3615: SKIP_ALLOWED names `ios` only when the
+  #   `changes` job succeeded AND wrote exactly 'false'. Then a skipped `ios`
+  #   passes, and the log of this job says it was skipped as allowed. A failed
+  #   or cancelled `ios` still fails; so does a skipped one on any other
+  #   answer, an empty one included; and every other shard is as strict as
+  #   before.
+  #
   # No `continue-on-error` anywhere in this file, for the same reason: on a job
   # it reports a failure here as `success`.
   rules:
     name: Repository rules
-    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, ios]
+    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, changes, ios]
     if: always()
     runs-on: ubuntu-latest
     # A checkout and one bash script: seconds. Five minutes is a stop.
@@ -1437,4 +1517,5 @@ jobs:
       - name: Every shard succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SKIP_ALLOWED: ${{ needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '' }}
         run: bash scripts/check-shard-results.sh

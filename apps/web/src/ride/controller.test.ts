@@ -4585,6 +4585,7 @@ describe('a forget Bluetooth does not confirm, inside the Android shell — #718
     };
     const deadlines: Array<() => void> = [];
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [heartRateProfile],
       now: () => unixSeconds(1),
@@ -14873,7 +14874,12 @@ describe('#1435 — a failed pairing says which state it is and what to do', () 
       connectRejectsWith: new Error('Connection timeout.'),
     });
     const controller = over(
-      createCapacitorTransport({ plugin, profiles: [heartRateProfile], now: () => unixSeconds(1) }),
+      createCapacitorTransport({
+        platform: 'android',
+        plugin,
+        profiles: [heartRateProfile],
+        now: () => unixSeconds(1),
+      }),
     );
 
     await controller.pair('heart-rate');

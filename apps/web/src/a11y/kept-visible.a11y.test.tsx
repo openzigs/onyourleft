@@ -769,7 +769,7 @@ describe('#666 — safety and privacy sentences are never in a closed disclosure
   it('Devices in the Android shell, where it can pair: the one-gesture sentence and the phone’s limit stay out of its disclosure (#1048)', async () => {
     const shell = capacitorShellSupport({
       availability: async () => Promise.resolve({ kind: 'available' }),
-      notice: permissionNotice,
+      notice: (availability) => permissionNotice(availability, 'android'),
       mayShowDeviceList,
     });
     mounted = await mount(

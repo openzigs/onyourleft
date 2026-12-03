@@ -106,6 +106,7 @@ async function openPort(): Promise<TransferPort> {
     instanceAnalysis: { forget: () => forgotten.push('instance-analysis') },
     trainerTargets: { forget: () => forgotten.push('trainer-targets') },
     rememberedSensors: { forget: () => forgotten.push('remembered-sensors') },
+    restorationHold: { forget: () => forgotten.push('restoration-hold') },
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
   };
 }
@@ -1031,6 +1032,8 @@ describe('TransferView — what it may say about another platform', () => {
       'instance-analysis',
       // #2669: the sensors the shell remembers go through the same port.
       'remembered-sensors',
+      // #1763: the iOS restoration hold, and the recording id it names.
+      'restoration-hold',
       'retired-hosted-key',
       'theme',
       'trainer-targets',

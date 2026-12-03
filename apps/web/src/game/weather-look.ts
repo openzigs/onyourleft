@@ -372,6 +372,36 @@ export function windowGlowIn(weather?: DeliveryWeatherFrame): readonly [number, 
   return weather?.dusk === true ? DUSK_WINDOW_GLOW : NO_WINDOW_GLOW;
 }
 
+/**
+ * The light a street lamp's lantern gives at dusk, linear — #3408: a warm
+ * white, brighter than a lit room's window ({@link DUSK_WINDOW_GLOW}) because a
+ * lamp is the light and a window is a room lit behind glass. Added after the
+ * light, so it is the same at any sun. This project's own number, for the
+ * owner's approval in #3408's pull request.
+ */
+export const DUSK_LAMP_GLOW: readonly [number, number, number] = [1.2, 0.9, 0.55];
+
+/**
+ * The light a bicycle's rear light gives at dusk, linear — #3408: a red, as
+ * a rear light must be. This project's own number, for the owner's approval in
+ * #3408's pull request.
+ */
+export const DUSK_TAIL_LAMP_GLOW: readonly [number, number, number] = [1.1, 0.03, 0.02];
+
+/**
+ * The light a lamp's lantern gives under `weather`, linear —
+ * {@link DUSK_LAMP_GLOW} at dusk, nought otherwise: nothing is lit in clear
+ * daylight, overcast or rain (#3408), so a frame with no weather adds nought.
+ */
+export function lampGlowIn(weather?: DeliveryWeatherFrame): readonly [number, number, number] {
+  return weather?.dusk === true ? DUSK_LAMP_GLOW : NO_WINDOW_GLOW;
+}
+
+/** The light a bicycle's rear light gives under `weather`, linear: {@link DUSK_TAIL_LAMP_GLOW} at dusk, nought otherwise. */
+export function tailLampGlowIn(weather?: DeliveryWeatherFrame): readonly [number, number, number] {
+  return weather?.dusk === true ? DUSK_TAIL_LAMP_GLOW : NO_WINDOW_GLOW;
+}
+
 /** The colour the sun's lamp is lit in, under `weather`: warm at dusk, white otherwise. */
 export function sunColourIn(weather?: DeliveryWeatherFrame): number {
   return weather?.dusk === true ? DUSK_SUN_COLOUR : DAY_SUN_COLOUR;

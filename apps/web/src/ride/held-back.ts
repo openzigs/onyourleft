@@ -4,7 +4,7 @@
  * A setpoint the ride controller held back rather than sent — #721, #722's
  * review, #724, #728.
  *
- * Three holds throw it, each named by {@link TargetHeldBack.hold}:
+ * Five holds throw it, each named by {@link TargetHeldBack.hold}:
  *
  * - `ride/controller.ts` §`mustWaitForForget` (`'forget-running'`) refuses an
  *   ERG target, a workout's target or a game's gradient while a trainer's
@@ -15,7 +15,9 @@
  * - once the controller has been disposed (`'let-go'`, #695),
  * - and once its trainer has been detached — forgotten, or its pairing
  *   undone — so the client it wrote through is closed (`'disconnected'`,
- *   #732).
+ *   #732),
+ * - and, in the iOS app, while it is in the background
+ *   (`'in-background'`, #1764, `ride/foreground-trainer.ts`).
  *
  * The machine refused nothing in any of them, so the loop that wrote it must
  * not tell the rider "the trainer refused that target" — and it tells this
@@ -70,13 +72,19 @@ export class TargetHeldBack extends Error {
    *   client, and a new handle. Before it, the closed client's own
    *   `not-connected` error reached the rider as "The trainer refused that
    *   gradient. The next one will be sent again.", and both halves were false.
+   * - `'in-background'` — #1764: the iOS app is not on screen, and the owner
+   *   ruled (D-15 on #15) that trainer control runs only in the foreground.
+   *   Thrown by `ride/foreground-trainer.ts`, not by the controller. Lifts by
+   *   itself when the app comes back, and the next write is the one that
+   *   describes the ride then — never a replay of what was held.
    *
    * `game/gradient.ts` §`faultText` words each one for the road;
    * `workout/session.ts` §`faultText` says a `'forget-running'` message
    * verbatim and words the other two itself, though it only ever receives
    * `'forget-running'` today.
    */
-  readonly hold: 'forget-running' | 'letting-go-to-forget' | 'let-go' | 'disconnected';
+  readonly hold:
+    'forget-running' | 'letting-go-to-forget' | 'let-go' | 'disconnected' | 'in-background';
 
   constructor(hold: TargetHeldBack['hold'], reason: string) {
     super(reason);

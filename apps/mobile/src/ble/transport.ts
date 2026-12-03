@@ -34,6 +34,7 @@
 
 import {
   ANDROID_BLE,
+  CORE_BLUETOOTH,
   createDeviceSession,
   deviceId as toDeviceId,
   ForgetUnconfirmedError,
@@ -142,6 +143,14 @@ function defaultSchedule(callback: () => void, after: Seconds): () => void {
  */
 export interface CapacitorTransportOptions {
   readonly plugin: CapacitorBlePort;
+  /**
+   * Which shell this transport runs in, and so which traits it declares —
+   * #1762. **Required, with no default**, because the wrong default is a lie
+   * about the rider's ride: Android's traits say connections survive the app
+   * being backgrounded, which on iOS is not yet true (@see IOS_TRAITS). A
+   * caller that forgot to say is a type error, not an iPhone that claims it.
+   */
+  readonly platform: CapacitorPlatform;
   readonly profiles: readonly GattProfile[];
   /**
    * The clock, injected.
@@ -196,7 +205,7 @@ export interface CapacitorRememberedDevice {
  * `TransportTraits` exists: a caller branches on these and never on which
  * platform it believes it is running on.
  */
-const ANDROID_TRAITS: TransportTraits = {
+export const ANDROID_TRAITS: TransportTraits = {
   id: ANDROID_BLE,
   // No `requestDevice()` user-activation rule on Android. A shell may offer
   // "scan when the ride screen opens", which the browser may not.
@@ -219,6 +228,54 @@ const ANDROID_TRAITS: TransportTraits = {
   // have already spent part of it, and nothing inside this app can see that.
   maxConcurrentConnections: MAX_RECOMMENDED_CONCURRENT_CONNECTIONS,
 };
+
+/** The two native shells this transport runs in — #1762. */
+export type CapacitorPlatform = 'android' | 'ios';
+
+/**
+ * What the iOS and iPadOS app can do — #1762. The same plugin as Android, over
+ * CoreBluetooth, so `packages/sensors` is untouched (#15's first criterion):
+ * only the declaration differs.
+ */
+export const IOS_TRAITS: TransportTraits = {
+  // ⚠️ Not `ANDROID_BLE`: the ids this transport issues on iOS are
+  // **CBPeripheral UUIDs**, which CoreBluetooth makes up for each phone. The
+  // same strap has a different id on a rider's iPad and on their iPhone, and
+  // one that came over in a backup names nothing on the new device. The
+  // plugin's `getDevices` (`retrievePeripherals(withIdentifiers:)`) answers
+  // such an id with nothing, and `knownDevices` then hands out nothing for it,
+  // so the rider pairs again through the chooser (`transport.test.ts` §"#1762").
+  id: CORE_BLUETOOTH,
+  // No user-activation rule in CoreBluetooth: a scan may start on its own.
+  requiresUserGestureToDiscover: false,
+  // `retrievePeripherals(withIdentifiers:)` hands back a peripheral this
+  // device has seen before, and `connect` reaches it with no chooser.
+  canReconnectWithoutUserGesture: true,
+  // ⚠️ TRUE since #1763, and Android's comment applies word for word: it would
+  // be a lie without the thing that makes it true. Spike 0044 measured that
+  // links and JavaScript keep running with the screen locked
+  // (`bluetooth-central`); for when iOS TERMINATES the app to reclaim memory,
+  // the plugin (8.3.0) has no restore identifier and no `willRestoreState`
+  // (ADR 0003's amendment of 2026-11-26), so #1763 added our own:
+  // `ios/App/App/RideRestorationCentral.swift`, a central with a constant
+  // restore identifier, re-created in `AppDelegate`, holding the ride's
+  // sensors while the ride is kept alive (`ride/shell-ride-controller.ts`
+  // §`holdingSensors`, which reads THIS trait). `src/ios/ride-restoration-
+  // source.test.ts` pins the trait to that code path, and #1763's device check
+  // is what shows it on an iPad. Never for a rider's force-quit, which iOS
+  // does not restore; the Devices screen says so.
+  canRestoreConnectionsInBackground: true,
+  // Three, as on Android, for Android's reason: the budget is the device's,
+  // shared with the rider's earbuds and watch, and CoreBluetooth states no
+  // number at all. The steering controller (#1826) and the remembered sensors
+  // (#2669) draw on this same figure through `traits` (`main.tsx`).
+  maxConcurrentConnections: MAX_RECOMMENDED_CONCURRENT_CONNECTIONS,
+};
+
+/** The traits for `platform`. */
+function traitsFor(platform: CapacitorPlatform): TransportTraits {
+  return platform === 'ios' ? IOS_TRAITS : ANDROID_TRAITS;
+}
 
 /** Per-device bookkeeping. The plugin owns the link; this owns what it means. */
 interface Link {
@@ -259,6 +316,7 @@ interface Link {
  */
 export function createCapacitorTransport(options: CapacitorTransportOptions): SensorTransport {
   const { plugin, profiles, now } = options;
+  const traits = traitsFor(options.platform);
   const answerWindow = options.initializeAnswerWindow ?? INITIALIZE_ANSWER_WINDOW;
   const schedule = options.schedule ?? defaultSchedule;
   const forgetDeadline = options.forgetDeadline ?? FORGET_DEADLINE;
@@ -410,7 +468,7 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
       }
     }
     return {
-      identity: { transport: ANDROID_BLE, id },
+      identity: { transport: traits.id, id },
       ...(found.name === undefined ? {} : { name: found.name }),
       capabilities,
       undeclared: new Set<SensorCapability>(),
@@ -435,7 +493,7 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
   };
 
   return {
-    traits: ANDROID_TRAITS,
+    traits,
 
     async availability(): Promise<TransportAvailability> {
       try {
@@ -539,10 +597,10 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
       if (link.session.state === 'connected') {
         return;
       }
-      if (links.size > ANDROID_TRAITS.maxConcurrentConnections) {
+      if (links.size > traits.maxConcurrentConnections) {
         throw new SensorError(
           'connection-budget-exceeded',
-          `this transport holds at most ${String(ANDROID_TRAITS.maxConcurrentConnections)} devices`,
+          `this transport holds at most ${String(traits.maxConcurrentConnections)} devices`,
           { deviceId: id },
         );
       }

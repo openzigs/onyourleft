@@ -141,6 +141,7 @@ export function idleSnapshot(): RideSnapshot {
     leftover: false,
     recoverable: [],
     unreadableRecordings: [],
+    recordingSession: undefined,
     connectionsRemaining: 3,
     notificationNotice: undefined,
     keepAliveFailed: false,

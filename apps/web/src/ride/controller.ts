@@ -782,6 +782,13 @@ export interface RideSnapshot {
    * {@link recoverable}'s reason.
    */
   readonly unreadableRecordings: readonly RecordingSessionId[];
+  /**
+   * #1763: the recording this controller is writing, or last wrote until a
+   * new ride or a dismissal replaces it; `undefined` before any. The iOS
+   * restoration hold names it, so that a relaunch carries on that ride and
+   * no other (`shell-ride-controller.ts`).
+   */
+  readonly recordingSession: RecordingSessionId | undefined;
   /** The last pairing attempt's failure, in words a rider can act on. */
   readonly pairingError: string | undefined;
   /** How many more devices this transport will connect. */
@@ -3071,6 +3078,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       leftover,
       recoverable,
       unreadableRecordings: unreadable,
+      recordingSession: recorder?.sessionId,
       pairingError,
       connectionsRemaining: Math.max(
         0,

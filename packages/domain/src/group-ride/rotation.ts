@@ -180,6 +180,28 @@ export const ROTATION_SURGE_JUMP_SHARE = 0.2;
  */
 export const ROTATION_RIDER_CHANGE_MOST_MS = 30_000;
 
+/**
+ * How long after their grace a rider aside whom the front is not passing is
+ * given before they are seated, ms: **5 s** (#3593). The front comes past a
+ * rider who has not eased at a small margin over the speed asked
+ * (`step.ts` §`GROUP_COME_PAST_SHARE`), which until #3593 was the catch-up
+ * share: it took the line 5 % over its pace to pass a rider who held its
+ * speed in its shelter, after every pull of theirs. A rider it is not
+ * passing at that margin cannot be passed without the other, so they are
+ * counted off now and not at {@link ROTATION_RIDER_CHANGE_MOST_MS}, and the
+ * road seats them from there (`no-drop.ts` §1). One who eases as they are
+ * asked is behind the line long before.
+ */
+export const ROTATION_RIDER_UNPASSED_MS = 5_000;
+
+/**
+ * A rider aside within this share of the front's speed is not being passed:
+ * **3 %** (#3593), a little over the margin the front comes past at. At
+ * that margin a rider who holds the line's own speed is passed by a line of
+ * seven in about half a minute, which is the bound itself.
+ */
+export const ROTATION_RIDER_UNPASSED_SHARE = 0.03;
+
 /** A rider on the front this far under the group's speed is fading, m/s: **1.5 km/h**. */
 export const ROTATION_FADE_MARGIN_MPS = 1.5 / 3.6;
 
@@ -759,11 +781,20 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
       const surge = riderFront(turned(state.pull));
       const last = latchWheelOf(order, view.members, riderId);
       if (distanceOf(view, aside) < distanceOf(view, last)) return same('latching', surge);
-      // The rider aside who has not come back by the bound is seated last.
+      // The rider aside who has not come back by the bound is seated last,
+      // and so is one the front is not passing once it has had the time to
+      // (#3593): within a few per cent of its speed, they cannot be passed
+      // at its margin in the time the change has.
+      const sinceMs = state.pull === null ? 0 : view.atMs - state.pull.fromMs;
+      const unpassed =
+        sinceMs >= ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_UNPASSED_MS &&
+        (view.members[aside] as MemberView).speedMps >=
+          (view.members[order[0] as string] as MemberView).speedMps *
+            (1 - ROTATION_RIDER_UNPASSED_SHARE);
       if (
         aside === riderIdOf(state.line) &&
         state.pull !== null &&
-        view.atMs - state.pull.fromMs >= ROTATION_RIDER_CHANGE_MOST_MS
+        (sinceMs >= ROTATION_RIDER_CHANGE_MOST_MS || unpassed)
       ) {
         return { ...same('steady', surge), order: [...order, aside], aside: null };
       }
@@ -806,6 +837,22 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
  *   ride's, `instant-out-of-order` for one before the last decision, and
  *   `unknown-value` for a phase this module does not name.
  */
+/**
+ * Whether `watts`, the rider's power now, is a jump over their own recent
+ * average ({@link ROTATION_SURGE_JUMP_SHARE}, #3498), as a surge begins with
+ * one. `false` with no reading, or none yet to average. For `no-drop.ts`,
+ * which reads a break from it (#3593).
+ */
+export function riderLifting(state: RotationState, watts: number | null): boolean {
+  const mean = state.riderPowerMeanWatts;
+  return (
+    watts !== null &&
+    mean !== undefined &&
+    finite(watts) &&
+    watts >= mean * (1 + ROTATION_SURGE_JUMP_SHARE)
+  );
+}
+
 /** Whether the rider on their pull has been surging for the dwell (#3499). @see ROTATION_FRONT_FOLLOW_MPS */
 export function riderSurging(state: RotationState, atMs: number): boolean {
   const { pull } = state;

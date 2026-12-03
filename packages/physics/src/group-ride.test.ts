@@ -429,7 +429,13 @@ describe('#3499: a rider who overstays the front is brought round by the next ri
   });
 });
 
-describe('#3500: after a press, the new front comes past even if the rider has not eased', () => {
+describe('#3500: after a press, the change ends in a bounded time even if the rider has not eased', () => {
+  // What this holds is the bound, not the come-past. Since #3593 the front
+  // comes past at 2 % over the speed asked, which does not pass a rider who
+  // holds its speed in its shelter, and the rotation counts such a rider off
+  // 15 s into the change: with the come-past taken out, these cases are
+  // still green. The come-past itself is held in `@onyourleft/domain`
+  // §`step.test.ts` ("comes past a rider who has not eased at 2 % …").
   // A rider who presses at 20 s and keeps the power that holds 30 km/h in the
   // open air: aside, they never ease. Before #3500 the line stayed in
   // `changing` for the rest of the ride, the new front held in their shelter.
@@ -453,9 +459,11 @@ describe('#3500: after a press, the new front comes past even if the rider has n
     expect(back).toBeGreaterThan(from);
     const took = ((frames[back] as Frame).atMs - (frames[from] as Frame).atMs) / 1_000;
     expect(took).toBeLessThanOrEqual(30);
-    // The line passing the rider ends the change in about 20 s. The count-off
-    // at 30 s would also pass the bound above, so this is what only the
-    // come-past rule can meet.
+    // Well inside the count-off at 30 s, which would also pass the bound above.
+    // Until #3593 the line passing the rider ended the change in about 20 s, at
+    // 12 % over the speed asked. It comes past at 2 % now, which does not pass a
+    // rider who holds its speed in its shelter, and such a rider is counted off
+    // 15 s into the change (`ROTATION_RIDER_UNPASSED_MS`).
     expect(took).toBeLessThan(25);
     expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
   });
