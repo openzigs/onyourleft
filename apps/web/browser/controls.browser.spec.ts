@@ -904,3 +904,200 @@ test.describe('#2305 — the tailor pane after the owner’s ruling of 2026-11-0
     expect(widths.shape).toBeGreaterThanOrEqual(widths.facts - 1);
   });
 });
+
+/**
+ * #3641's `AdvancedOptions`, alone at the top of Settings
+ * (`reflow-harness.tsx` `?control=advanced`), before any product screen uses
+ * it: the 48 px row the #316 three ways, the wrap at twice the text size, the
+ * keyboard, the marker's motion and the sticky header — each layout claim with
+ * its declaration stripped as the control.
+ */
+test.describe('#3641 — the Advanced disclosure', () => {
+  const ROW = 48;
+  const SUMMARY = '.oyl-advanced > summary';
+
+  async function openAdvanced(
+    page: Page,
+    viewport: { width: number; height: number },
+  ): Promise<void> {
+    await page.setViewportSize(viewport);
+    const response = await page.goto('/reflow.html?data=populated&control=advanced');
+    expect(response?.status(), 'reflow.html did not load').toBe(200);
+    await page.waitForFunction(() => window.__oylReflow?.ready === true);
+    await visit(page, 'settings');
+    await expect(page.locator(SUMMARY)).toHaveCount(1);
+  }
+
+  for (const viewport of [PHONE, TABLET]) {
+    test(`is a full-width row at least 48 px tall, measured three ways, at ${String(viewport.width)}×${String(viewport.height)}`, async ({
+      page,
+    }) => {
+      await openAdvanced(page, viewport);
+      const asShipped = await page.locator(SUMMARY).boundingBox();
+      expect(asShipped?.height ?? 0).toBeGreaterThanOrEqual(ROW);
+      // One line, where the floor and not the words holds the row up: the
+      // issue's sentence takes two lines on a phone, which stand 48 px tall
+      // with no floor at all.
+      await page.evaluate((selector) => {
+        const words = document.querySelector(`${selector} > span:nth-of-type(2)`);
+        if (words === null) throw new Error('no words in the summary');
+        words.textContent = ': wind';
+      }, SUMMARY);
+      const row = await threeWays(page, SUMMARY, { height: 'min-block-size' });
+      expect(row.count).toBe(1);
+      for (const box of row.shipped) expect(box.height).toBeGreaterThanOrEqual(ROW);
+      expect(row.declared).toEqual([`${String(ROW)}px`]);
+      for (const height of row.stripped) expect(height).toBeLessThan(ROW);
+      const widths = await page.evaluate((selector) => {
+        const summary = document.querySelector(selector);
+        const details = summary?.parentElement;
+        if (summary == null || details == null) throw new Error('no Advanced disclosure');
+        return {
+          summary: summary.getBoundingClientRect().width,
+          details: details.getBoundingClientRect().width,
+        };
+      }, SUMMARY);
+      expect(widths.summary).toBeGreaterThan(0);
+      expect(Math.abs(widths.summary - widths.details)).toBeLessThan(0.5);
+    });
+  }
+
+  test('at twice the text size the row grows and wraps, and nothing is clipped or wider than the page', async ({
+    page,
+  }) => {
+    await openAdvanced(page, PHONE);
+    const read = () =>
+      page.evaluate((selector) => {
+        const summary = document.querySelector<HTMLElement>(selector);
+        const words = summary?.querySelector(':scope > span:nth-of-type(2)');
+        if (summary == null || words == null) throw new Error('no Advanced disclosure');
+        return {
+          height: summary.getBoundingClientRect().height,
+          clipped: summary.scrollHeight - summary.clientHeight,
+          lines: words.getClientRects().length,
+          sideways: summary.scrollWidth - summary.clientWidth,
+          right: Math.max(
+            summary.getBoundingClientRect().right,
+            summary.parentElement?.getBoundingClientRect().right ?? 0,
+          ),
+          pageWidth: document.documentElement.clientWidth,
+        };
+      }, SUMMARY);
+    const normal = await read();
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const twice = await read();
+    expect(twice.height).toBeGreaterThan(normal.height);
+    expect(twice.lines, 'the summary did not wrap at twice the size').toBeGreaterThan(1);
+    expect(twice.clipped).toBeLessThanOrEqual(0);
+    expect(twice.sideways).toBeLessThanOrEqual(0);
+    expect(twice.right).toBeLessThanOrEqual(twice.pageWidth);
+  });
+
+  test('Enter and Space both toggle it, focus stays on the summary, and Tab goes inside', async ({
+    page,
+  }) => {
+    await openAdvanced(page, TABLET);
+    const open = () =>
+      page.evaluate(() => document.querySelector<HTMLDetailsElement>('.oyl-advanced')?.open);
+    const focused = () =>
+      page.evaluate(
+        (selector) => document.activeElement === document.querySelector(selector),
+        SUMMARY,
+      );
+    await page.locator(SUMMARY).focus();
+    expect(await open()).toBe(false);
+    await page.keyboard.press('Enter');
+    await expect.poll(open).toBe(true);
+    expect(await focused()).toBe(true);
+    await page.keyboard.press('Space');
+    await expect.poll(open).toBe(false);
+    expect(await focused()).toBe(true);
+    await page.keyboard.press('Space');
+    await expect.poll(open).toBe(true);
+    await page.keyboard.press('Tab');
+    expect(
+      await page.evaluate(
+        () => document.activeElement === document.querySelector('.oyl-advanced__panel input'),
+      ),
+    ).toBe(true);
+  });
+
+  test('turns its marker on the motion tokens, and not at all under reduced motion', async ({
+    page,
+  }) => {
+    const marker = () =>
+      page.evaluate((selector) => {
+        const summary = document.querySelector(selector);
+        if (summary === null) throw new Error('no Advanced disclosure');
+        const style = getComputedStyle(summary, '::before');
+        return {
+          duration: style.transitionDuration,
+          property: style.transitionProperty,
+          turned: style.transform !== 'none',
+        };
+      }, SUMMARY);
+    await openAdvanced(page, TABLET);
+    expect(await marker()).toEqual({ duration: '0.12s', property: 'transform', turned: false });
+    await page.locator(SUMMARY).click();
+    await expect.poll(async () => (await marker()).turned).toBe(true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(Number.parseFloat((await marker()).duration)).toBeLessThan(0.001);
+  });
+
+  /**
+   * #990's walk, for this one summary: the page scrolled until the summary's
+   * top is 10 px above the viewport and the rest of it under the header,
+   * focus on the next control without scrolling, and Shift+Tab back. Chromium
+   * aligns a control it can partly see to the nearest edge — the top, less the
+   * document's scroll padding and the summary's own margin — where it would
+   * centre one it cannot see at all, which no margin moves. Returns how far
+   * the summary's top is below the sticky header's bottom.
+   */
+  async function shiftTabBack(page: Page): Promise<number> {
+    await page.evaluate((selector) => {
+      const summary = document.querySelector<HTMLElement>(selector);
+      if (summary === null) throw new Error('no Advanced disclosure');
+      const controls = [
+        ...document.querySelectorAll<HTMLElement>(
+          'main input, main select, main textarea, main button, main a[href], main summary',
+        ),
+      ].filter((each) => each.tabIndex >= 0 && each.checkVisibility());
+      const next = controls[controls.indexOf(summary) + 1];
+      if (next === undefined) throw new Error('nothing after the summary');
+      window.scrollTo(0, summary.getBoundingClientRect().top + window.scrollY + 10);
+      if (Math.abs(summary.getBoundingClientRect().top + 10) > 0.5) {
+        throw new Error('the page did not scroll');
+      }
+      next.focus({ preventScroll: true });
+    }, SUMMARY);
+    await page.keyboard.press('Shift+Tab');
+    return page.evaluate((selector) => {
+      const summary = document.querySelector(selector);
+      const header = document.querySelector('.oyl-header');
+      if (summary === null || header === null) throw new Error('no summary or no header');
+      if (document.activeElement !== summary) throw new Error('Shift+Tab did not reach it');
+      if (getComputedStyle(header).position !== 'sticky') throw new Error('no sticky header');
+      return summary.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+    }, SUMMARY);
+  }
+
+  test('reached by Shift+Tab with the page scrolled, it stands clear below the sticky header', async ({
+    page,
+  }) => {
+    await openAdvanced(page, TABLET);
+    // The margin is a rem; under that, it is not the margin doing it.
+    expect(await shiftTabBack(page)).toBeGreaterThanOrEqual(15);
+  });
+
+  test('the control — with its scroll margin stripped, it is no longer clear of the header', async ({
+    page,
+  }) => {
+    await openAdvanced(page, TABLET);
+    await page.evaluate((selector) => {
+      document
+        .querySelector<HTMLElement>(selector)
+        ?.style.setProperty('scroll-margin-block-start', '0');
+    }, SUMMARY);
+    expect(await shiftTabBack(page)).toBeLessThan(1);
+  });
+});
