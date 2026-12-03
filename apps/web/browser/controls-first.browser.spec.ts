@@ -678,7 +678,9 @@ async function walk(
         expect.soft(groupSeen.settledWithinPatience, `${label} did not settle`).toBe(true);
         if (reflow !== undefined) {
           reflow.faults.push(
-            ...reflowFaults(route, groupSeen, reflow.populated).map((fault) => `${label}: ${fault}`),
+            ...reflowFaults(route, groupSeen, reflow.populated).map(
+              (fault) => `${label}: ${fault}`,
+            ),
           );
           reflow.margins.push(`${label}: ${reflowMargin(route, groupSeen)}`);
         }
