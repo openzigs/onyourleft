@@ -69,8 +69,7 @@ const VIEWPORTS: readonly Viewport[] = [
  * Measured on #3648's branch, the other long pages fell short: Camera,
  * Devices, a ride's page, About and Segments did not fail the control at every
  * viewport, and Analysis put two of its focusable charts under the header on
- * the tablet with the padding in place (filed on its own, not this walk's
- * to change).
+ * the tablet with the padding in place (#3706, not this walk's to change).
  */
 const LONG_PAGE = '#/game';
 
