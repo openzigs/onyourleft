@@ -74,7 +74,7 @@ function panel(): HTMLElement {
 
 describe('the assisted Delivery setting passes the accessibility gate — #1813', () => {
   it('names and describes every control, and the screen passes the audit', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/games-and-world';
     mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} />);
     await settle();
 
@@ -108,7 +108,7 @@ describe('the assisted Delivery setting passes the accessibility gate — #1813'
   });
 
   it('is operable by keyboard, and what the keyboard chose is what the round reads', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/games-and-world';
     mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} />);
     await settle();
 

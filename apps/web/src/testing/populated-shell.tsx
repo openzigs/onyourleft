@@ -158,6 +158,9 @@ export const SELECTIONS: Partial<Record<RouteId, string>> = {
   activities: RIDE_ID,
   workouts: 'workout-1',
   routes: 'route-1',
+  // #3642: Settings' groups are the same in both walks; AI analysis is the
+  // one whose sections read the fixture — the rider's words to mask.
+  settings: 'ai-analysis',
 };
 
 /**
@@ -220,8 +223,15 @@ export const POPULATED: Record<RouteId, PopulatedExpectation> = {
     reason:
       'the camera this page hands it opens nothing, and its side-camera pairing is offered and never made, so it is the same in both walks',
   },
-  // #839: the rider's words to mask are the one list the screen renders.
-  settings: { kind: 'fixture', marker: '.oyl-main .oyl-masked-words li' },
+  // #3642: the list of groups. The rider's words to mask (#839), the one list
+  // a group renders from the fixture, are in AI analysis, which is
+  // `SELECTIONS`' and is walked group by group by the sentence record.
+  settings: {
+    kind: 'constant',
+    marker: '.oyl-main a[data-oyl-select]',
+    reason:
+      'the list of groups is the same in both walks; the words to mask are in the AI analysis group, the fixture’s selection',
+  },
   about: { kind: 'none', reason: 'static prose' },
   // #690: its waypoint list and legs table come from the draft in local
   // storage, which `PopulatedShell` writes for the populated walk and clears

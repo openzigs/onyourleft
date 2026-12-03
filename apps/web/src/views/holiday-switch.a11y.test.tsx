@@ -44,7 +44,7 @@ function expectClean(where: string): void {
 describe('Settings — the holiday decorations switch (#1622)', () => {
   it('is named, on by default, reachable and operable by keyboard, and the screen passes the audit', async () => {
     localStorage.clear();
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/games-and-world';
     mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} />);
     await settle();
 

@@ -1741,12 +1741,6 @@ ul.oyl-sections.oyl-game-courses__list {
   grid-column: 1 / -1;
 }
 
-/* A Settings card of many boxes (#1237's workout goals): across every column,
-   its boxes side by side, rather than one column three times its neighbour. */
-.oyl-sections > .oyl-settings-card--wide {
-  grid-column: 1 / -1;
-}
-
 @container oyl-pane (min-width: 40rem) {
   .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) {
     display: grid;
@@ -1848,30 +1842,6 @@ ul.oyl-sections.oyl-game-courses__list {
   /* Both classes: as specific as the full-width rule's `:not()` (#2195), and later. */
   .oyl-sections.oyl-sections--pair > :has(.oyl-scroll-region) {
     grid-column: auto;
-  }
-}
-
-/*
- * Broad sections: Settings' cards, whose segmented controls (#668) are held
- * to ONE row on any window from 600 px (`button-hierarchy.browser.spec.ts`
- * §"Settings' appearance choice"). *Match this device*, *Light* and *Dark*
- * need about 26rem of card, which a third of a landscape tablet (23rem) and
- * half of an upright one (20.5rem) do not give, so these are two columns from
- * two such cards' width and never three; an upright tablet keeps one.
- */
-@container oyl-pane (min-width: 54rem) {
-  .oyl-sections--broad {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--oyl-space-md) var(--oyl-space-lg);
-    align-items: start;
-  }
-
-  /* `.oyl-settings-card + .oyl-settings-card` stacks the cards with a margin;
-     in the grid the gap does that. */
-  .oyl-sections--broad > *,
-  .oyl-sections--broad > .oyl-settings-card + .oyl-settings-card {
-    margin-block: 0;
   }
 }
 
@@ -3598,18 +3568,15 @@ a.oyl-button {
 }
 
 /*
- * Settings' titled cards — #942, epic #935. The card's own box is `tw:`
- * utilities over `surface` (`views/SettingsView.tsx` §`SettingsCard`); what is
- * here is what utilities cannot say without an arbitrary variant, which ADR
- * 0042 D-5 refuses. Inside a card, a section keeps its markup and loses its
- * panel's own chrome — it is already on the card's `surface`, the surface it
- * sat on before, so nothing it paints meets a new background — and a rule in
- * `border` divides one section from the next.
+ * Settings' titled card — #942, epic #935, and since #3642 the one card that
+ * holds the chosen group. The card's own box is `tw:` utilities over `surface`
+ * (`views/SettingsView.tsx` §`SettingsCard`); what is here is what utilities
+ * cannot say without an arbitrary variant, which ADR 0042 D-5 refuses. Inside
+ * the card, a section keeps its markup and loses its panel's own chrome — it
+ * is already on the card's `surface`, the surface it sat on before, so nothing
+ * it paints meets a new background — and a rule in `border` divides one
+ * section from the next.
  */
-.oyl-settings-card + .oyl-settings-card {
-  margin-top: var(--oyl-space-lg);
-}
-
 .oyl-settings-card .oyl-panel {
   background: none;
   border: 0;
@@ -3625,6 +3592,18 @@ a.oyl-button {
 
 .oyl-settings-card > section > h3:first-child {
   margin-top: 0;
+}
+
+/*
+ * #3642: a section's name breaks inside a word, hyphenated where the language
+ * allows, rather than push its card past a phone's edge. At 390 px with the
+ * text twice its size, "Announcements" was wider than Look and sound's card on
+ * the CI runner's fonts, and the page was 427 px wide
+ * (`list-detail.browser.spec.ts` §"#3642").
+ */
+.oyl-settings-card .oyl-section-head > :is(h2, h3, h4) {
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 
 /*
@@ -5290,8 +5269,16 @@ input[type='checkbox'][role='switch']:disabled {
   max-width: 100%;
 }
 
+/*
+ * #3642: 6rem where there is room, and less where there is not. A box of a
+ * fixed 6rem held the stepper's narrowest at 6rem and two 2.75rem steps, so at
+ * 390 px with the text twice its size Settings' weight box ran 58 px past the
+ * screen (`list-detail.browser.spec.ts` §"#3642"). A percentage makes the box
+ * compressible: a form control sized by one gives up its width to its row
+ * (CSS Sizing 3 §5.2.2), and the steps keep theirs.
+ */
 .oyl-stepper > input {
-  inline-size: 6rem;
+  inline-size: min(6rem, 100%);
   min-inline-size: 0;
   text-align: center;
 }
@@ -5637,6 +5624,74 @@ select.oyl-input {
 .oyl-details[open] > summary::before {
   content: '▾';
   content: '▾' / '';
+}
+
+/*
+ * THE ADVANCED DISCLOSURE — #3641 (`design/AdvancedOptions.tsx`).
+ *
+ * A page's rarely changed options behind one row. It holds CONTROLS, not
+ * help, so it is a full-width row of words with `.oyl-details`' marker — the
+ * same `▸` in `accentText` — and not an ⓘ; nor is it filled like a button,
+ * so the view keeps its one primary (`button-hierarchy.browser.spec.ts`).
+ * Ink on whatever it sits on, and a `border` line above it: existing pairs.
+ *
+ * - **48 px** tall at least (the owner's ruling for a gloved or sweaty hand;
+ *   SC 2.5.5 asks 44), declared as `min-block-size` in `rem`, so at twice
+ *   the text size the row grows and its words wrap rather than clip. A block
+ *   whose content is centred (`align-content`), so one line sits in the
+ *   middle of the row and a wrapped sentence still reads as one.
+ * - The marker turns a quarter between closed and open on the motion tokens,
+ *   which the `prefers-reduced-motion` and `update: slow` blocks collapse.
+ * - `scroll-margin-block-start` keeps a summary reached by Shift+Tab clear of
+ *   the sticky header with room to spare, on top of the document's own
+ *   `scroll-padding-top` (#990).
+ *
+ * `controls.browser.spec.ts` §"#3641" measures all of it, the floor and the
+ * margin each with its declaration stripped as the control.
+ */
+.oyl-advanced {
+  margin-block: var(--oyl-space-md);
+}
+
+.oyl-advanced > summary {
+  display: block;
+  align-content: center;
+  min-block-size: 3rem;
+  padding-block: var(--oyl-space-xs);
+  border-block-start: 1px solid var(--oyl-color-border);
+  box-sizing: border-box;
+  cursor: pointer;
+  scroll-margin-block-start: var(--oyl-space-md);
+}
+
+.oyl-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.oyl-advanced > summary::before {
+  content: '▸';
+  content: '▸' / '';
+  display: inline-block;
+  margin-inline-end: var(--oyl-space-xs);
+  /* One and a half times the words, as #2331 found the circuits' 16 px `▸`
+     too faint to read as a control; `line-height: 1` so the line keeps its
+     height. */
+  font-size: 1.5em;
+  line-height: 1;
+  color: var(--oyl-color-accent-text);
+  transition: transform var(--oyl-motion-short) var(--oyl-motion-ease-standard);
+}
+
+.oyl-advanced[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.oyl-advanced__label {
+  font-weight: 700;
+}
+
+.oyl-advanced__panel {
+  padding-block: var(--oyl-space-sm);
 }
 
 /*

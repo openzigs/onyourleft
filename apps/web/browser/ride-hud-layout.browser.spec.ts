@@ -200,7 +200,7 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await page.goto('/reflow.html?data=populated');
     await page.waitForFunction(() => window.__oylReflow?.ready === true);
-    await page.evaluate(async () => window.__oylReflow?.visit('#/settings'));
+    await page.evaluate(async () => window.__oylReflow?.visit('#/settings/selected/ride-screen'));
     const choices = await page.evaluate(() =>
       [...document.querySelectorAll('.oyl-hud-layout__choice')].map((each) => {
         const box = each.getBoundingClientRect();
