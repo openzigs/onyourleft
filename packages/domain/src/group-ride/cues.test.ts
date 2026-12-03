@@ -479,8 +479,8 @@ function scenario(
     case 'ease':
     case 'last-wheel':
     case 'back-in-line':
-    // #3655: after their pull the clean rider is at the back, and the line moves up under them.
     case 'line-up':
+      // #3655, `line-up`: after their pull the clean rider is at the back, and the line moves up under them.
       return { windows: clean, alter: {} };
     case 'coming-through':
       // #3499: a rider on the front from the start who never presses and holds the group's speed.
@@ -704,6 +704,8 @@ describe('#3501: a queued event whose moment has passed is dropped, not said lat
     ['next-up', 'second-wheel', 'steady', 'on-front', 'steady'],
     ['ease', 'drifting-back', 'steady', 'in-line', 'steady'],
     ['coming-through', 'second-wheel', 'steady', 'in-line', 'steady'],
+    // #3655: a rider who is next by the window it would be said in is told so by `next-up`.
+    ['line-up', 'in-line', 'steady', 'second-wheel', 'steady'],
   ])('%s: said while it is still so, dropped once it is not', (kind, role, phase, gone, held) => {
     expect(queuedIn(role, phase, kind).cue?.kind).toBe(kind);
     const dropped = queuedIn(gone, held, kind);

@@ -1486,6 +1486,55 @@ describe('when the rider’s turn is coming, on the real HUD — #3655', () => {
     expect(groupRideStrip(setGroupSitIn(session, false), true).frontIn?.riders).toBe(5);
   });
 
+  it('reads each bot’s reserve as it is now: one that has spent half of it is planned a shorter pull', () => {
+    const { session } = frames.find(
+      (frame) => seatOf(frame.session) >= 3 && frame.session.phase === 'steady',
+    ) as LineFrame;
+    // The bot on the second wheel: its pull is still to come, and is planned from its reserve.
+    const id = session.state.rotation.order[1] as string;
+    const bot = session.state.bots[id];
+    if (bot === undefined) throw new Error('the second wheel is a bot of the session');
+    const spent: GroupRideSession = {
+      ...session,
+      state: {
+        ...session.state,
+        bots: {
+          ...session.state.bots,
+          [id]: { ...bot, energy: { ...bot.energy, wbalJoules: bot.energy.wbalJoules / 2 } },
+        },
+      },
+    };
+    const full = groupRideStrip(session, true).frontIn?.seconds ?? Number.NaN;
+    const less = groupRideStrip(spent, true).frontIn?.seconds ?? Number.NaN;
+    // Half a reserve is a quarter off the pull: some seconds, and no more than a quarter of the longest.
+    expect(full - less).toBeGreaterThan(3);
+    expect(full - less).toBeLessThan(12.5);
+  });
+
+  it('off the wheel, and with the line held for them, there is no look-ahead', () => {
+    // A rider who follows 10 m back is gapped: the strip's business is the gap.
+    const gapped = rideSession({ bots: 5, seconds: 40, powerWatts: 180, wheelGapMetres: 10 })
+      .map(({ session }) => session)
+      .filter((session) => session.role === 'gapped');
+    expect(gapped.length).toBeGreaterThan(0);
+    for (const session of gapped) {
+      // They still have a seat in the order, and riders ahead of it.
+      expect(seatOf(session)).toBeGreaterThan(0);
+      expect(groupRideStrip(session, true).frontIn).toBeUndefined();
+    }
+    // A rider who stops: the line waits, and the strip says so and nothing of a turn.
+    const stopped = rideSession({
+      bots: 5,
+      seconds: 60,
+      powerWatts: 180,
+      stopped: (at) => at >= 20,
+    }).map(({ session }) => groupRideStrip(session, true));
+    const waiting = stopped.filter((strip) => strip.waiting === true);
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(waiting.every((strip) => strip.frontIn === undefined)).toBe(true);
+    expect(stopped.some((strip) => strip.frontIn !== undefined)).toBe(true);
+  });
+
   it('on the HUD: Front in N riders under the place, heard in words, and not a live region', async () => {
     // A frame with riders ahead and the rider on the wheel, in a steady line.
     const frame = frames.find(

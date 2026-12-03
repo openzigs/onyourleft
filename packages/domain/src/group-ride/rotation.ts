@@ -580,7 +580,7 @@ function startPull(
   }
   const { value, next } = nextUnit(random);
   const variation = 1 + ROTATION_PULL_VARIATION * (2 * value - 1);
-  const length = botPullPlannedMs(state.line, front, view.energy[front] as BotEnergy) * variation;
+  const length = botPullPlannedMs(state.line, front, view.energy[front]) * variation;
   return {
     pull: {
       by: front,
