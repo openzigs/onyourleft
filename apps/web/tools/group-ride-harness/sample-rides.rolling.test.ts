@@ -14,6 +14,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { PART_SECONDS } from './marked-rides-testing';
+import { PLACE_GRACE_SECONDS } from './marks';
 import {
   measureSample,
   rideSampleOn,
@@ -74,6 +75,49 @@ describe.each([180, 200])('a steady %i W over the rollers, 15 minutes — #3593'
     expect(measured.flatMostChangeIn10sMph).toBeLessThanOrEqual(watts === 200 ? 2 : 2.3);
   });
 });
+
+describe.each([180, 200])(
+  'the hand-over from the middle of the line, at a steady %i W — #3622',
+  (watts) => {
+    const ride = ridden(sampleSteady(watts), 420);
+
+    it('takes the front by rolling up the line, as the owner’s ride of 2026-12-02 did', () => {
+      // The ride that showed it: from the last wheel to the front and a pull, several times.
+      expect(measureSample(ride()).pullSeconds).toBeGreaterThan(60);
+    });
+
+    it('is not shown their pull with riders of the line still drawn ahead of them, past the grace', () => {
+      // Before: 53 s at 180 W and 55 s at 200 W in one spell, "In line 7 of 8" and "8 of 8"
+      // with the pull's countdown under it, as on the tablet. The picture now follows the
+      // rules: the line is drawn back past the rider as they come up it.
+      const measured = measureSample(ride());
+      expect(measured.pullBehindMostSeconds).toBeLessThanOrEqual(PLACE_GRACE_SECONDS);
+      // And never from the middle of the line: at most the bots still drawing past them.
+      expect(measured.pullBehindMostAhead).toBeLessThanOrEqual(3);
+    });
+
+    it('is drawn back into the line only once it has drawn them a bike length of room', () => {
+      // Out to the side as the line is drawn back past them, each time they come up it; and
+      // never back across onto a bot still drawn beside them.
+      const going = ride();
+      expect(going.cameBack).toBeGreaterThan(2);
+      expect(going.cutIn).toBe(0);
+    });
+
+    it('has the draft follow the road as it is drawn: never out of the wind’s shelter with two of the line drawn ahead, past the grace', () => {
+      // Before: Draft 1 % for the whole of each pull, 53 s at 180 W, with three and four
+      // riders drawn ahead. What is left is the second or two the line takes to be drawn
+      // back past a rider who has just come level with its front.
+      let exposed = 0;
+      let most = 0;
+      for (const row of ride().rows) {
+        exposed = row.lineDrawnAhead >= 2 && row.shelter < 0.2 ? exposed + 1 : 0;
+        most = Math.max(most, exposed);
+      }
+      expect(most).toBeLessThanOrEqual(PLACE_GRACE_SECONDS);
+    });
+  },
+);
 
 describe('a turn on the front at 200 W, pressing when the pull is up — #3593', () => {
   const ride = ridden(SAMPLE_TURN_ON_THE_FRONT, 900);
