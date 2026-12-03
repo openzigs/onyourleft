@@ -67,6 +67,7 @@ function snapshotWith(states: Partial<Record<string, MetricState>>): RideSnapsho
     leftover: false,
     recoverable: [],
     unreadableRecordings: [],
+    recordingSession: undefined,
     connectionsRemaining: 3,
     notificationNotice: undefined,
     keepAliveFailed: false,

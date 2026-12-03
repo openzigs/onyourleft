@@ -1053,12 +1053,17 @@ export type {
   GroupPlan,
   GroupPlanInput,
   GroupPlanRefusal,
+  GroupPlanSolution,
   GroupSpeedModel,
 } from './group-ride/plan';
 export {
   GROUP_LEDGER_BAND,
   GROUP_LEDGER_FULL_BAND_SECONDS,
   GROUP_LEDGER_START,
+  GROUP_MAKEUP_BAND,
+  GROUP_MAKEUP_FACTOR_CEILING,
+  GROUP_MAKEUP_FULL_SECONDS,
+  GROUP_MAKEUP_GRADE_PERCENT,
   GROUP_PLAN_DEFAULT_CAPACITY_WATTS,
   GROUP_PLAN_EASE_BEFORE_CLIMB,
   GROUP_PLAN_FACTOR_CEILING,
@@ -1066,6 +1071,8 @@ export {
   GROUP_PLAN_MAXIMUM_UPLIFT,
   GROUP_PLAN_SOLVE_STEPS,
   groupGradeFactor,
+  groupPlanOf,
   planGroupRide,
+  solveGroupPlan,
   stepGroupLedger,
 } from './group-ride/plan';

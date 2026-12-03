@@ -2893,6 +2893,13 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   (closed unmerged) pinned `capacitor-swift-pm` to revision `000…0`, and run
   [46548329654](https://github.com/openzigs/onyourleft/actions/runs/46548329654) failed at
   `Resolve the Swift packages` after three attempts.
+- **Swift unit tests run in the simulator** ([#1763](https://github.com/openzigs/onyourleft/issues/1763)).
+  After the launch, `ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration` runs that local
+  package's XCTest suite (CoreBluetooth state restoration's decisions) with `xcodebuild test` on the
+  same iPad simulator. It fails on a non-zero exit, on a missing `** TEST SUCCEEDED **`, and on a
+  summary that names any failure or fewer cases than `SWIFT_TESTS_MINIMUM`, which
+  `ios-ci.test.mjs` holds to the number of `func test…()` the suite writes, so a run that found no
+  test is red. The package has no dependency, so the step fetches nothing.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).

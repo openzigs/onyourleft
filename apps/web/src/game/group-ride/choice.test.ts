@@ -23,8 +23,10 @@ import {
   GROUP_WALKTHROUGH_BOTS,
   GROUP_WALKTHROUGH_FALLBACK_SPEED,
   GROUP_WALKTHROUGH_REACH_MARGIN,
+  GROUP_WALKTHROUGH_SPEED_SHARE,
   groupRideAsked,
   groupRidePlan,
+  groupRideSetup,
   groupRideSuggested,
   groupRideUnavailable,
   groupWalkthroughChoice,
@@ -32,7 +34,10 @@ import {
   groupSpeedTyped,
   readGroupRideKept,
   writeGroupRideKept,
+  type GroupPlanRead,
+  type GroupRideSetup,
 } from './choice';
+import { groupPlanner, solveGroupPlanAnswer } from './plan-solve';
 
 const FLAT = northRoute(5_000, () => 0);
 
@@ -453,5 +458,107 @@ describe('the speed suggested from the rider’s own solo pace — #3423', () =>
     expect(
       groupRideAsked(true, String((suggested ?? 0) - 1), 5, 'metric', descent).ride,
     ).toBeUndefined();
+  });
+});
+
+describe('the setup from the plans known so far — #3614', () => {
+  const course = northRoute(2_000, () => 0);
+  const input = {
+    on: true,
+    speed: '30',
+    bots: 5,
+    units: 'metric',
+    course,
+    level: 'learn',
+    fade: true,
+    kind: 'no-drop',
+    pace: undefined,
+  } as const;
+  /** A reader that knows the answers for `speeds`, solved here, and no other. */
+  const knowing =
+    (...speeds: number[]): GroupPlanRead =>
+    (asked, targetSpeed) =>
+      speeds.includes(targetSpeed) ? solveGroupPlanAnswer(asked, targetSpeed) : undefined;
+  const KMH_30 = speedFrom(30, 'metric');
+  const speedsOf = (setup: GroupRideSetup): number[] => setup.wants.map((want) => want.targetSpeed);
+
+  it('knowing nothing, is planning, and wants the group asked for', () => {
+    const setup = groupRideSetup(input, knowing());
+    expect(setup.asked).toStrictEqual({ ride: undefined, problem: undefined, planning: true });
+    expect(setup.suggested).toBeUndefined();
+    expect(setup.walkthrough).toBeUndefined();
+    // The walkthrough's own, slower group after it: Ride waits for the first only.
+    expect(speedsOf(setup)).toStrictEqual([KMH_30, GROUP_WALKTHROUGH_FALLBACK_SPEED]);
+    expect(setup.wants.every((want) => want.course === course)).toBe(true);
+  });
+
+  it('knowing everything, is what the three make at once, and wants nothing', () => {
+    const setup = groupRideSetup(input, knowing(KMH_30, GROUP_WALKTHROUGH_FALLBACK_SPEED));
+    expect(setup.asked).toStrictEqual(
+      groupRideAsked(true, '30', 5, 'metric', course, { level: 'learn', fade: true }),
+    );
+    expect(setup.asked.planning).toBeUndefined();
+    expect(setup.walkthrough).toStrictEqual(groupWalkthroughChoice(course, undefined));
+    expect(setup.wants).toStrictEqual([]);
+  });
+
+  it('wants the same answers whatever the size, the kind and the coaching: the plan reads none', () => {
+    const plain = speedsOf(groupRideSetup(input, knowing()));
+    const other = groupRideSetup(
+      { ...input, bots: 7, kind: 'drop', level: 'quiet', fade: false },
+      knowing(),
+    );
+    expect(speedsOf(other)).toStrictEqual(plain);
+  });
+
+  it('with the switch off, or before a route is chosen, wants nothing and offers nothing', () => {
+    for (const none of [
+      { ...input, on: false, pace: 8 },
+      { ...input, course: undefined, pace: 8 },
+    ]) {
+      expect(groupRideSetup(none, knowing())).toStrictEqual({
+        asked: { ride: undefined, problem: undefined },
+        suggested: undefined,
+        walkthrough: undefined,
+        wants: [],
+      });
+    }
+  });
+
+  it('does not ask for the walkthrough until the speed it is a share of is known', () => {
+    // A solo pace of 8 m/s suggests 25 km/h, and the walkthrough rides at 85 % of that.
+    const paced = { ...input, pace: 8 };
+    const suggestedAt = speedFrom(25, 'metric');
+    const before = groupRideSetup(paced, knowing(KMH_30));
+    expect(before.asked.ride).toBeDefined();
+    expect(before.suggested).toBeUndefined();
+    expect(before.walkthrough).toBeUndefined();
+    expect(speedsOf(before)).toStrictEqual([suggestedAt]);
+
+    const after = groupRideSetup(paced, knowing(KMH_30, suggestedAt));
+    expect(after.suggested).toBe(25);
+    expect(speedsOf(after)).toStrictEqual([GROUP_WALKTHROUGH_SPEED_SHARE * suggestedAt]);
+  });
+
+  it('says a typed speed that is no speed at once, and asks nothing for it', () => {
+    const setup = groupRideSetup({ ...input, speed: '' }, knowing());
+    expect(setup.asked.problem).toBe('Choose an average speed for the group.');
+    expect(setup.asked.planning).toBeUndefined();
+    expect(speedsOf(setup)).toStrictEqual([GROUP_WALKTHROUGH_FALLBACK_SPEED]);
+  });
+});
+
+describe('the plan the ride is ridden by — #3614', () => {
+  it('is made from the answer kept for the route and the speed, and solved once however often it is read', () => {
+    const course = northRoute(1_000, () => 0);
+    const choice = { targetSpeed: speedFrom(30, 'metric'), bots: 5 };
+    const kept = groupPlanner().now(course, choice.targetSpeed);
+    const first = groupRidePlan(choice, course);
+    const second = groupRidePlan({ ...choice, bots: 3, kind: 'drop' }, course);
+    if ('error' in first || 'error' in second) throw new Error('30 km/h was refused');
+    // The same answer object throughout: nothing was solved again.
+    expect(groupPlanner().peek(course, choice.targetSpeed)).toBe(kept);
+    expect(second.basePower).toBe(first.basePower);
+    expect(second.plannedSecondsAt(500)).toBe(first.plannedSecondsAt(500));
   });
 });

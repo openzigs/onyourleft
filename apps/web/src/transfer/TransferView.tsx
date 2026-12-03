@@ -1138,6 +1138,7 @@ function ErasePanel({
         instanceAnalysis: port.instanceAnalysis,
         trainerTargets: port.trainerTargets,
         rememberedSensors: port.rememberedSensors,
+        restorationHold: port.restorationHold,
         athlete: port.athleteRow,
       });
       setDone(eraseSentence(outcome));

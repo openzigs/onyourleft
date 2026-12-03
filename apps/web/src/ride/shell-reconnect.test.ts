@@ -148,6 +148,7 @@ function openApp(
   }
   const remembered = createRememberedSensors(device);
   const transport = createCapacitorTransport({
+    platform: 'android',
     plugin,
     profiles: [createIndoorBikeDataProfile()],
     now: () => clock,

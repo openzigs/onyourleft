@@ -26,6 +26,7 @@
 
 export { createCapacitorTransport, INITIALIZE_ANSWER_WINDOW, systemClock } from './ble/transport';
 export type {
+  CapacitorPlatform,
   CapacitorRememberedDevice,
   CapacitorTransportOptions,
   Schedule,
@@ -102,4 +103,6 @@ export {
   rideKeepAlive,
 } from './recording/ride-keep-alive';
 export type { RideKeepAlivePlugin } from './recording/ride-keep-alive';
+export { capacitorRideRestorationPlugin, rideRestoration } from './ble/restoration';
+export type { RideRestoration, RideRestorationPlugin } from './ble/restoration';
 export type { PermissionAction, PermissionNotice } from './permission/notice';

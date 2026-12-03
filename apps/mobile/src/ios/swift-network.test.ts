@@ -127,8 +127,23 @@ describe('the scan', () => {
       'let reconnect = true',
       'func disconnect() {}',
       'let url = URL(fileURLWithPath: path)',
+      // #1763: CoreBluetooth's method of that name opens no socket.
+      'manager.connect(peripheral, options: nil)',
+      'central.connect (peripheral)',
     ]) {
       expect(networkUses(clean), clean).toEqual([]);
+    }
+  });
+
+  it('still finds a BSD call named through its C module, or with no receiver — #1763', () => {
+    for (const call of [
+      'let r = connect(fd, &addr, len)',
+      'let r = Darwin.connect(fd, &addr, len)',
+      'let fd = Glibc.socket(AF_INET, SOCK_STREAM, 0)',
+      '_ = sendto(fd, buffer, count, 0, &addr, len)',
+      '  connect(fd, &addr, len)',
+    ]) {
+      expect(networkUses(call), call).toEqual([{ api: 'BSD socket', line: 1 }]);
     }
   });
 });

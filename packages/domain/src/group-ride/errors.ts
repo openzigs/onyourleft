@@ -27,6 +27,8 @@ export type GroupRideErrorCode =
   | 'capacity-out-of-range'
   /** A speed model that answered something other than a finite speed above zero. */
   | 'speed-out-of-range'
+  /** A plan's solution that is not the one solved for the course it is handed with (#3614). */
+  | 'solution-invalid'
   /** An odometer that is not a finite number of metres. */
   | 'odometer-not-finite'
   /** A ledger step that is not a finite number of seconds of at least zero. */

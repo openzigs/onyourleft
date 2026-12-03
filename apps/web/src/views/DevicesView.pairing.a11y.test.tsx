@@ -75,7 +75,7 @@ describe('the Devices screen, pairing', () => {
     const stub = busyController();
     const shell = capacitorShellSupport({
       availability: async () => Promise.resolve({ kind: 'available' }),
-      notice: permissionNotice,
+      notice: (availability) => permissionNotice(availability, 'android'),
       mayShowDeviceList,
     });
     mounted = await mount(

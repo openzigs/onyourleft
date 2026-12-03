@@ -51,14 +51,13 @@ apps/mobile/android/app/src/main/res/xml/file_paths.xml
 
 # --- iOS: the Swift `cap add ios` wrote (#1756) -------------------------------
 #
-# `@capacitor/cli` 8.5.2's MIT iOS template, verbatim: the app delegate, and
-# the local Swift package that hosts the plugins. The scene delegate left this
-# list in #1765, which edited it, and carries the header. Package.swift
+# `@capacitor/cli` 8.5.2's MIT iOS template, verbatim: the local Swift
+# package that hosts the plugins. The scene delegate left this list in #1765
+# and the app delegate in #1763, each edited there, and both carry the header. Package.swift
 # carries Capacitor's own "DO NOT MODIFY THIS FILE" banner and is rewritten by
 # every `cap sync ios`; its first line must be `swift-tools-version`, so it
 # could not hold a header on line 1 in any case. Info.plist and the Xcode
 # project are ours to maintain (they name this application and its keys) but
 # carry no extension the header rules scan.
-apps/mobile/ios/App/App/AppDelegate.swift
 apps/mobile/ios/App/CapApp-SPM/Package.swift
 apps/mobile/ios/App/CapApp-SPM/Sources/CapApp-SPM/CapApp-SPM.swift
