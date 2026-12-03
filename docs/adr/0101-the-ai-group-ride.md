@@ -1108,3 +1108,35 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's physics is not
   touched (D-4.5). Built in `apps/web/src/game/group-ride/ride-group.ts`
   (`GroupRideSessionStep.paused`) and `GameView.tsx`, `GROUP_RIDE_CODE_VERSION` 15. (#3621)
+- **2026-12-03** — **A paused ride holds the rider too: item 2 of the entry of 2026-12-02 is
+  narrowed.** From the owner's tablet ride of 2026-12-03 on that entry's build: paused with
+  the HUD's *Pause* at seat 5 of 8, three feet off the wheel, and resumed thirty seconds
+  later first on the road with the whole line behind and no draft. The group had been held
+  and the rider had not. The HUD's *Pause* stops the game's loop, and the first frame after
+  *Resume* owed the rider's simulation the whole pause: it rode up to ten seconds of it at
+  the rider's power in that one frame (its bound on a stall), while the group was still
+  held, because the recording under the ride resumes some frames after the press. The same
+  was owed at an auto-pause, more slowly: the rider's simulation went on coasting through a
+  line that stood.
+  1. **While a group ride is paused the rider stands with the group.** The rider's
+     simulation runs no step while the recording under the ride is paused, by the rider or
+     by the recorder's auto-pause: their place on the road and their speed are held. So
+     item 2's *"only where the rider is has moved, if they rolled on while it was paused"*
+     no longer happens in the game; the session still reads the rider it is handed.
+  2. **None of the HUD's *Pause* is ridden on a group ride.** At *Resume* the time the loop
+     was stopped is passed with nobody riding it, and the first frame rides one frame, from
+     the speed the rider had. On a ride with no recording under it too.
+  3. **The ride's own clock is the wall clock still**: it counts the pause, as on every
+     ride. The group's clock does not, as on 2026-12-02.
+  **The maintainer's choices, for the owner to rule on.** (a) Every ride with no group
+  resumes as it did: its first frame after *Resume* still rides up to ten seconds of the
+  pause at once, the bot or the race beside it riding the same. Whether that should go the
+  same way is the owner's. (b) A group ride begun over a recording that is already paused
+  (a recovered ride, or one paused on the Ride screen) stands still, rider and group, until
+  that recording is resumed on the Ride screen, and nothing on the game's screen says why.
+  Before this entry the group alone stood for the whole ride. A notice needs wording.
+  D-4.5 holds as it is worded: the group reads the rider and writes nothing of theirs; it is
+  the game that does not step them. Nothing here sets, moves or reads a trainer target
+  (D-6.1): the grade sent is the grade of the road where the rider stands. Built in
+  `apps/web/src/game/simulation.ts` (`skipTo`) and `GameView.tsx`; no rule of the line is
+  changed, so `GROUP_RIDE_CODE_VERSION` stays 15. (#3621)

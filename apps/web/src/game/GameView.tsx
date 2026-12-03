@@ -4304,6 +4304,14 @@ function GameScreen({
     const wallClock = props.frameNow ?? clock;
     let frame = 0;
     let lastFrameAt = clock();
+    // #3621, the owner's ride of 2026-12-03: a group ride's rider rides none
+    // of the time this loop was stopped by the HUD's *Pause*. Without this the
+    // first frame after *Resume* owed the simulation the whole pause, it rode
+    // up to ten seconds of it at the rider's power in one frame
+    // (`simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE`), and the group, held
+    // until the recording has resumed, was left that far behind. Nothing
+    // before a ride's first frame. Every other ride resumes as it did.
+    if (groupRideRef.current !== undefined) simulationRef.current?.skipTo(lastFrameAt);
     loopRunningRef.current = true;
     // #476: which animation frames are drawn under the rung's cap, and what the
     // ladder is told about them. @see FramePacer
@@ -4521,10 +4529,20 @@ function GameScreen({
         roomRaceNow ??
         (counted === undefined ? undefined : countdownRace(counted.ride.countdownLeftMs, at));
       let stepsRun = 0;
+      // #3621: a group ride whose recording is paused, by the rider or by the
+      // recorder's auto-pause, stands still, and the rider with it: the group
+      // is held below, and a rider stepped meanwhile would ride through it.
+      // The frames between the HUD's *Resume* and the recording's own resume
+      // are such frames.
+      const groupPaused =
+        groupRideRef.current !== undefined && trainerPortRef.current?.recordingPaused?.() === true;
       if (heldOnTheLine(race)) {
         // The reading kept for the HUD's Power, and no step run with it.
         simulation.holdAt(at, sensors.rider);
         heldOnLineMsRef.current += Math.max(0, at - lastFrameAt);
+      } else if (groupPaused) {
+        // The reading kept for the HUD's Power, and no step run with it.
+        simulation.skipTo(at, sensors.rider);
       } else {
         // Go's own frame: held to the instant of Go, and ridden from it.
         if (counted?.heldToMs !== undefined) {
@@ -5361,9 +5379,11 @@ function GameScreen({
       // is not live (D-4.4, D-6.11). And while the recording under the ride is
       // paused, by the rider or by the recorder's auto-pause, the whole group
       // stands still (#3621, the owner's ruling of 2026-12-01): its clock, its
-      // bots and its cues, until the ride resumes.
+      // bots and its cues, until the ride resumes. The simulation ran no step
+      // on such a frame (`groupPaused`, above), and the session is still told
+      // of it, once a frame, so that it is drawn held.
       const grouped = groupRideRef.current;
-      if (grouped !== undefined && stepsRun > 0) {
+      if (grouped !== undefined && (stepsRun > 0 || groupPaused)) {
         const ridden = stepGroupRideSession(grouped, {
           ticks: stepsRun,
           rider: {
@@ -5371,7 +5391,7 @@ function GameScreen({
             speedMps: simulation.state.ride.speed,
           },
           riderStopped: !sensors.rider.live,
-          paused: trainerPortRef.current?.recordingPaused?.() === true,
+          paused: groupPaused,
           // #3305: what the cue selector reads. No live reading, no cue (D-6.11).
           powerWatts: sensors.rider.live ? sensors.rider.power : null,
           thresholdWatts: ownThresholdsRef.current.power ?? null,

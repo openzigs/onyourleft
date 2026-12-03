@@ -57,6 +57,11 @@
  * {@link GroupRideSession.held} says the last step was one, and the drawing
  * then draws each bot where it stands.
  *
+ * **In the game the rider stands too** (the owner's ride of 2026-12-03):
+ * `GameView` runs no simulation step on a paused frame, so the rider a paused
+ * step is handed is the rider the pause found, and it hands one each frame
+ * with no ticks. A rider left to ride on rode through a line that stood.
+ *
  * ## The rider is read and never written
  *
  * Nothing here returns a speed, a power or a place for the rider: their
@@ -718,14 +723,17 @@ export function stepGroupRideSession(
   if (!Number.isInteger(ticks) || ticks < 0) {
     throw new RangeError('a group ride step runs a whole number of ticks, 0 or more');
   }
-  if (ticks === 0) return session;
   // #3621: paused, the group stands still. Only where the rider is moves on,
   // so the first step after it reads them from there and not across the pause.
   // And they have no shelter from a group that stands: the draft is from the
   // last tick's places, and a rider who rolled on down a descent while the
   // ride was paused would coast away from it sheltered by riders who are not
   // moving. None while it is held; the first step after it reads their own.
+  // Whatever the count of ticks: the game holds the rider too while the ride
+  // is paused (`GameView`, the owner's ride of 2026-12-03), so its simulation
+  // runs none, and a paused frame is still one the group is drawn held on.
   if (step.paused === true) return { ...session, rider: step.rider, held: true, riderDraft: 1 };
+  if (ticks === 0) return session;
   const from = session.rider;
   const to = step.rider;
   let { state, pack, riderDraft, groupSpeedMps, phase, role, logCut, cues, cue, mark } = session;

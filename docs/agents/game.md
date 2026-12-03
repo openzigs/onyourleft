@@ -1166,7 +1166,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         group's clock, its bots, the cues and the ledger
                         stand still and carry on from there, and
                         `groupRideDrawing` draws each bot where it stands
-                        (`GroupRideSession.held`). The bots are drawn through the lap race's
+                        (`GroupRideSession.held`). **And the rider stands
+                        with it**: on such a frame `GameView` runs no
+                        simulation step (`GameSimulation.skipTo`), and at
+                        the HUD's *Resume* a group ride rides none of the
+                        time the loop was stopped. The bots are drawn through the lap race's
                         pack layout **in single file** (#3304:
                         `stepPackLayout`'s `singleFile`, a row to each
                         member, a bike length and the wheel gap apart, in
