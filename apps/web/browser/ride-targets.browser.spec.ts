@@ -223,6 +223,13 @@ async function open(page: Page, scene: Scene): Promise<void> {
   );
   expect(published?.errors, `the ${scene.page} harness reported an error`).toEqual([]);
   expect(published?.ready).toBe(true);
+  // #3647: the chooser's *Preview without a trainer* is inside *Your ride*'s
+  // Advanced, closed on a new device: opened as a rider opens it, so its
+  // controls are laid out to be measured.
+  if (scene.surfaces.includes('stage-chooser')) {
+    await page.locator('details.oyl-advanced > summary').click();
+    await expect(page.locator('details.oyl-advanced')).toHaveAttribute('open', '');
+  }
 }
 
 /**

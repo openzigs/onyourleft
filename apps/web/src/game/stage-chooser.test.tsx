@@ -28,9 +28,20 @@ import type { UnitSystem } from '@onyourleft/store';
 
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
 import { auditAccessibility, formatViolations } from '../a11y/audit';
-import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { readAdvancedOpen } from '../design/advanced-preference';
+import {
+  activateWithKeyboard,
+  mount,
+  queryAll,
+  settle,
+  typeInto,
+  type Mounted,
+} from '../testing/mount';
+import { DEFAULT_LAP_RACE_CHOICE } from './lap-race/choice';
 import { pacerChoice } from './pacer-choice';
 import { DEFAULT_RIDING_POSITION, type RidingPosition } from './rider';
+import { RIDE_SKY_CHOICES, type RideSkyChoice } from './ride-sky';
+import { circuitRoute } from './route-fixtures-testing';
 import {
   DELIVERY_CHOICE_TEXT,
   DELIVERY_COURSE_TEXT,
@@ -38,6 +49,7 @@ import {
   deliveryCoursesText,
   deliveryWeekText,
   type DeliveryCourse,
+  LAP_RACE_CHOICE_TEXT,
   LOADOUT_HELP,
   RoutePicker,
   steepestClimbPercent,
@@ -687,5 +699,293 @@ describe('#2294 — what each route card says it holds for a Delivery round', ()
     expect(Object.values(DELIVERY_COURSE_TEXT).join(' ')).not.toMatch(
       /paper|subscriber|newspaper/i,
     );
+  });
+});
+
+/**
+ * #3647: the riding position, the wind and *Preview without a trainer* behind
+ * one remembered *Advanced* row at the end of *Your ride*, and the bot
+ * paragraph behind the panel's ⓘ. The chooser here holds the position and the
+ * wind as `GameView` does, and every ride is read off what `onStart` — the
+ * consumer — is handed, never off the chooser's own state.
+ */
+describe('#3647 — Advanced in Your ride', () => {
+  /** A saved route that is a loop, so the race, the group and the preview are all offered. */
+  const OWN_LOOP: RidableRoute = {
+    id: 'own-loop',
+    name: 'Park loop',
+    profile: circuitRoute(60),
+    attempts: 1,
+  };
+  const CIRCUIT: RidableRoute = {
+    id: 'circuit:one',
+    name: 'Circuit one',
+    profile: circuitRoute(40, () => 0),
+    attempts: 0,
+  };
+  type Started = Parameters<Parameters<typeof RoutePicker>[0]['onStart']>;
+
+  interface FullOptions {
+    readonly picked?: string;
+    readonly withWind?: boolean;
+    readonly windSpeed?: string;
+    readonly position?: RidingPosition;
+    readonly raceOn?: boolean;
+    readonly onStart?: (...started: Started) => void;
+  }
+
+  function Full(options: FullOptions): JSX.Element {
+    const [picked, setPicked] = useState(options.picked);
+    const [position, setPosition] = useState<RidingPosition>(
+      options.position ?? DEFAULT_RIDING_POSITION,
+    );
+    const [withWind, setWithWind] = useState(options.withWind ?? false);
+    const [windSpeed, setWindSpeed] = useState(options.windSpeed ?? '10');
+    const [sky, setSky] = useState<RideSkyChoice>(RIDE_SKY_CHOICES[0]);
+    const [raceOn, setRaceOn] = useState(options.raceOn ?? false);
+    return (
+      <main>
+        <h1>Trainer game</h1>
+        <RoutePicker
+          routes={[OWN_LOOP]}
+          picked={picked}
+          onPick={setPicked}
+          units="metric"
+          withGhost={false}
+          onGhost={() => undefined}
+          withPacer={false}
+          onPacer={() => undefined}
+          intensity="2.5"
+          onIntensity={() => undefined}
+          choice={pacerChoice(false, '2.5')}
+          draft={{ on: true, onChange: () => undefined, onDevice: true }}
+          withWind={withWind}
+          onWind={setWithWind}
+          windSpeed={windSpeed}
+          onWindSpeed={setWindSpeed}
+          windFrom="270"
+          onWindFrom={() => undefined}
+          air={windChoice(withWind, windSpeed, '270', 'metric')}
+          windUnit="km/h"
+          trainerNotice={undefined}
+          trainerPromise={undefined}
+          asking={false}
+          releaseNotice={undefined}
+          position={position}
+          onPosition={setPosition}
+          worldChosen
+          delivery={{ chosen: false, onChoose: () => undefined, week: { day: 1, houses: 5 } }}
+          sky={{ chosen: sky, onChoose: setSky }}
+          circuits={{ circuits: [CIRCUIT], credit: 'Map data credit' }}
+          lapRace={{
+            chosen: raceOn,
+            onChoose: setRaceOn,
+            choice: DEFAULT_LAP_RACE_CHOICE,
+            onChoice: () => undefined,
+            assisted: false,
+          }}
+          groupRide={{
+            chosen: false,
+            onChoose: () => undefined,
+            speed: '28.8',
+            onSpeed: () => undefined,
+            speedUnit: 'km/h',
+            bots: 4,
+            onBots: () => undefined,
+            kind: 'no-drop',
+            onKind: () => undefined,
+            coaching: 'learn',
+            onCoaching: () => undefined,
+            fade: true,
+            onFade: () => undefined,
+            loop: true,
+            asked: { ride: undefined, problem: undefined },
+            unavailable: undefined,
+          }}
+          onPreview={() => undefined}
+          onStart={(...started) => {
+            options.onStart?.(...started);
+            return Promise.resolve();
+          }}
+        />
+      </main>
+    );
+  }
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  async function full(options: FullOptions = {}): Promise<Mounted> {
+    mounted = await mount(<Full {...options} />);
+    await settle();
+    return mounted;
+  }
+
+  function advanced(): HTMLDetailsElement {
+    const found = document.querySelectorAll<HTMLDetailsElement>('details.oyl-advanced');
+    expect(found, 'one Advanced on the chooser').toHaveLength(1);
+    return found[0] as HTMLDetailsElement;
+  }
+
+  function summaryText(): string {
+    return (advanced().querySelector('summary')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  async function toggleAdvanced(): Promise<void> {
+    await activateWithKeyboard(advanced().querySelector('summary') as HTMLElement);
+    await settle();
+  }
+
+  function rideButtonHere(): HTMLButtonElement {
+    return queryAll<HTMLButtonElement>(
+      document.body,
+      '.oyl-chooser__go button',
+    )[0] as HTMLButtonElement;
+  }
+
+  it('tucks the position, the wind and the preview, and nothing that says what kind of ride this is', async () => {
+    await full();
+    const loadout = document.querySelector('.oyl-chooser__loadout') as Element;
+    expect(advanced().open, 'closed on a new device').toBe(false);
+    expect(summaryText()).toBe('Advanced: riding position, wind and a preview with no trainer');
+    // Inside the loadout, and its last part.
+    expect(loadout.lastElementChild).toBe(advanced());
+    for (const tucked of ['.oyl-game__position', '.oyl-game__wind', '.oyl-chooser__preview']) {
+      const element = loadout.querySelector(tucked);
+      expect(element, tucked).not.toBeNull();
+      expect(element?.closest('details.oyl-advanced'), tucked).toBe(advanced());
+    }
+    for (const shown of [
+      '.oyl-game__ghost',
+      '.oyl-game__pacer',
+      '.oyl-game__draft',
+      '.oyl-game__group-ride',
+      '.oyl-game__sky',
+      '.oyl-game__delivery',
+      '.oyl-game__lap-race',
+    ]) {
+      const element = loadout.querySelector(shown);
+      expect(element, shown).not.toBeNull();
+      expect(element?.closest('details'), shown).toBeNull();
+    }
+    // Light and weather straight before the Delivery switch.
+    expect(loadout.querySelector('.oyl-game__sky')?.nextElementSibling?.className).toContain(
+      'oyl-game__delivery',
+    );
+    // h2 → h3 "Your ride" → h4 "Preview without a trainer".
+    const previewHeading = advanced().querySelector('.oyl-chooser__preview > :first-child');
+    expect(previewHeading?.tagName).toBe('H4');
+    expect(previewHeading?.textContent).toBe('Preview without a trainer');
+    expect(loadout.querySelector('h3')?.textContent).toBe('Your ride');
+    expect(formatViolations(auditAccessibility(document)), 'closed').toBe('');
+    await toggleAdvanced();
+    expect(advanced().open).toBe(true);
+    expect(formatViolations(auditAccessibility(document)), 'open').toBe('');
+  });
+
+  it('keeps every sentence about the trainer outside it', async () => {
+    await full({ raceOn: true });
+    const loadout = document.querySelector('.oyl-chooser__loadout') as Element;
+    const help = loadout.querySelector('details.oyl-chooser__help') as Element;
+    const aboutTheTrainer = [...loadout.querySelectorAll('p, label, h4, legend')].filter(
+      (each) => /trainer/i.test(each.textContent ?? '') && !help.contains(each),
+    );
+    expect(aboutTheTrainer.length).toBeGreaterThan(2);
+    const tucked = aboutTheTrainer.filter((each) => advanced().contains(each));
+    // The preview's own heading, beside the control it describes, and nothing else.
+    expect(tucked.map((each) => each.textContent)).toEqual(['Preview without a trainer']);
+  });
+
+  it('hands the position chosen inside it to the ride started next, closed again', async () => {
+    const started: Started[] = [];
+    await full({ onStart: (...ride) => started.push(ride) });
+    await toggleAdvanced();
+    const drops = document.querySelector<HTMLInputElement>('#oyl-position-drops');
+    await activateWithKeyboard(drops as HTMLInputElement);
+    await settle();
+    await toggleAdvanced();
+    expect(advanced().open).toBe(false);
+    expect(summaryText()).toMatch(/ · 1 changed$/);
+    await activateWithKeyboard(rideButtonHere());
+    expect(started).toHaveLength(1);
+    expect(started[0]?.[4]).toBe('drops');
+  });
+
+  it('counts what is not at its default, off what the ride is started with, while closed', async () => {
+    const started: Started[] = [];
+    await full({ withWind: true, onStart: (...ride) => started.push(ride) });
+    expect(advanced().open).toBe(false);
+    expect(summaryText()).toBe(
+      'Advanced: riding position, wind and a preview with no trainer · 1 changed',
+    );
+    // A ride started with it closed still has the wind.
+    await activateWithKeyboard(rideButtonHere());
+    expect(started[0]?.[3]).toBeDefined();
+    expect(started[0]?.[4]).toBe(DEFAULT_RIDING_POSITION);
+    mounted?.unmount();
+    await full({ withWind: true, position: 'drops' });
+    expect(advanced().open).toBe(false);
+    expect(summaryText()).toMatch(/ · 2 changed$/);
+    mounted?.unmount();
+    await full();
+    expect(summaryText()).not.toContain('changed');
+  });
+
+  it('is open on the next visit once opened', async () => {
+    await full();
+    await toggleAdvanced();
+    expect(advanced().open).toBe(true);
+    mounted?.unmount();
+    await full();
+    expect(advanced().open, 'the open state did not survive a remount').toBe(true);
+  });
+
+  it('opens over a wind that refuses Ride, says why, and writes nothing', async () => {
+    expect(readAdvancedOpen(localStorage, 'pre-ride')).toBe(false);
+    await full({ withWind: true, windSpeed: '' });
+    expect(advanced().open, 'a refusal hidden in a closed Advanced').toBe(true);
+    const problem = advanced().querySelector('.oyl-game__wind [role="alert"]');
+    expect(problem?.textContent ?? '').not.toBe('');
+    expect(rideButtonHere().getAttribute('aria-disabled')).toBe('true');
+    expect(readAdvancedOpen(localStorage, 'pre-ride')).toBe(false);
+    // Fixed, it stays open under the rider's hands, and still nothing is written.
+    const box = document.querySelector<HTMLInputElement>('.oyl-game__wind input[type="number"]');
+    await typeInto(box as HTMLInputElement, '12');
+    await settle();
+    expect(advanced().querySelector('.oyl-game__wind [role="alert"]')).toBeNull();
+    expect(advanced().open).toBe(true);
+    expect(readAdvancedOpen(localStorage, 'pre-ride')).toBe(false);
+  });
+
+  it('on a circuit, holds the position and the wind and no preview, and the bot paragraph is behind the ⓘ', async () => {
+    await full({ picked: CIRCUIT.id });
+    expect(summaryText()).toBe('Advanced: riding position and wind');
+    expect(document.querySelector('.oyl-chooser__preview')).toBeNull();
+    const help = document.querySelector('.oyl-chooser__loadout details.oyl-chooser__help');
+    expect([...(help?.querySelectorAll('p') ?? [])].map((each) => each.textContent)).toEqual([
+      ...LOADOUT_HELP,
+      LAP_RACE_CHOICE_TEXT.tierLive,
+    ]);
+    const race = document.querySelector('.oyl-game__lap-race');
+    expect(race?.textContent).not.toContain(LAP_RACE_CHOICE_TEXT.tierLive);
+    // What the four chips mean stays beside them.
+    expect(race?.textContent).toContain(LAP_RACE_CHOICE_TEXT.tierHint());
+  });
+
+  it('adds the bot paragraph to the ⓘ only while the race’s paces are on the panel', async () => {
+    await full();
+    const helpParagraphs = (): (string | null)[] =>
+      [...document.querySelectorAll('.oyl-chooser__loadout details.oyl-chooser__help p')].map(
+        (each) => each.textContent,
+      );
+    expect(helpParagraphs()).toEqual(LOADOUT_HELP);
+    const raceSwitch = queryAll<HTMLInputElement>(
+      document.body,
+      '.oyl-game__lap-race input[role="switch"]',
+    )[0];
+    await activateWithKeyboard(raceSwitch as HTMLInputElement);
+    await settle();
+    expect(helpParagraphs()).toEqual([...LOADOUT_HELP, LAP_RACE_CHOICE_TEXT.tierLive]);
   });
 });
