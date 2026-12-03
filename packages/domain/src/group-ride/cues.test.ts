@@ -25,6 +25,7 @@ import {
   CUE_KINDS,
   CUE_LEVEL_KINDS,
   CUE_LEVELS,
+  CUE_LINE_UP_SEAT,
   CUE_NEXT_UP_AHEAD_MS,
   CUE_PAST_FRONT_DWELL_MS,
   CUE_PAST_FRONT_METRES,
@@ -188,10 +189,9 @@ describe('the next rotation cues the same events again', () => {
       (each, at) => at > firstBack && each.cue?.kind === 'back-in-line',
     );
     expect(secondBack).toBeGreaterThan(firstBack);
-    // #3655: from the back of a line of six the line moves up under them three times first.
+    // #3655: from the back of a line of six the line moves up under them three times, and the
+    // one that makes them third is said.
     expect(kinds(said.slice(firstBack + 1, secondBack + 1))).toEqual([
-      'line-up',
-      'line-up',
       'line-up',
       'next-up',
       'your-pull',
@@ -1058,18 +1058,11 @@ describe('no cue urges more effort, and none carries a power', () => {
   it('a cue is a kind and a family, and its type names no power and no target', () => {
     const declared = /export type Cue =([\s\S]*?);\n/.exec(cuesSource)?.[1] ?? '';
     expect(declared).toContain('kind');
-    // #3655: `line-up` carries the rider's place, where they are; it is the one figure a cue has.
-    expect(declared.match(/number/g)).toHaveLength(1);
-    expect(declared.replace('readonly place?: number', '')).not.toMatch(
-      /watt|power|target|speed|metres|number/i,
-    );
+    expect(declared).not.toMatch(/watt|power|target|speed|metres|number/i);
     for (const kind of CUE_KINDS) {
       const { windows, alter } = scenario(kind);
       for (const each of cuesOver(windows, alter).said) {
-        if (each.cue === null) continue;
-        expect(Object.keys(each.cue).sort()).toEqual(
-          each.cue.kind === 'line-up' ? ['family', 'kind', 'place'] : ['family', 'kind'],
-        );
+        if (each.cue !== null) expect(Object.keys(each.cue).sort()).toEqual(['family', 'kind']);
       }
     }
   });
@@ -1455,28 +1448,31 @@ describe('#3655: when the rider’s turn on the front is coming', () => {
     expect(selectedAt(said, 'next-up')[0]).toBe(reached.atMs);
   });
 
-  it('line-up is said once for each pull change that moves the rider up, with their place', () => {
+  it('line-up is said once a turn: for the pull change that makes the rider third, and no other', () => {
     const windows = ride({ rider: CLEAN, seconds: 450 });
     const { said } = cuesOver(windows);
     const back = selectedAt(said, 'back-in-line')[0] as number;
     const next = selectedAt(said, 'next-up').find((at) => at > back) as number;
+    // From the back of six the line moves up under them four times before `next-up` is said:
+    // to fifth, to fourth, to third, and to the second wheel, where they are next.
+    const movedUp = windows.filter(
+      (window, at) =>
+        window.atMs > back &&
+        window.atMs < next &&
+        window.order[0] !== (windows[at - 1] as LineWindow).order[0] &&
+        window.order.indexOf('you') < (windows[at - 1] as LineWindow).order.indexOf('you'),
+    );
+    expect(movedUp.map((window) => window.order.indexOf('you'))).toEqual([4, 3, 2, 1]);
+    // One is said: the change that makes them third, in its own window.
     const ups = saidAt(windows, said, 'line-up').filter((each) => each.atMs < next);
-    // From the back of six: fifth, fourth, third, and then they are next, which `next-up` says.
-    expect(ups.map((each) => each.cue)).toEqual([
-      { family: 'event', kind: 'line-up', place: 5 },
-      { family: 'event', kind: 'line-up', place: 4 },
-      { family: 'event', kind: 'line-up', place: 3 },
-    ]);
-    for (const each of ups) {
-      // Said in the window the front changed, and the place is the seat they have in it.
-      const at = windows.findIndex((window) => window.atMs === each.atMs);
-      expect((windows[at] as LineWindow).order[0]).not.toBe(
-        (windows[at - 1] as LineWindow).order[0],
-      );
-      expect(each.cue).toHaveProperty('place', each.seat + 1);
-    }
-    // Never for the change that makes them next.
-    expect(saidAt(windows, said, 'line-up').every((each) => each.seat >= 2)).toBe(true);
+    expect(ups).toHaveLength(1);
+    expect(ups[0]?.cue).toEqual({ family: 'event', kind: 'line-up' });
+    expect(ups[0]?.seat).toBe(CUE_LINE_UP_SEAT);
+    expect(ups[0]?.atMs).toBe(movedUp[2]?.atMs);
+    // And over the whole ride it is never said at any other seat, nor twice between two turns.
+    const all = saidAt(windows, said, 'line-up');
+    expect(all.every((each) => each.seat === CUE_LINE_UP_SEAT)).toBe(true);
+    expect(all.length).toBeLessThanOrEqual(selectedAt(said, 'your-pull').length);
   });
 
   it('line-up is not said to a rider who sits in: no turn is coming', () => {
@@ -1492,11 +1488,12 @@ describe('#3655: when the rider’s turn on the front is coming', () => {
 
   it('a seat gained along the road, with the same front, is no line-up', () => {
     const windows = ride({ rider: CLEAN, seconds: 200 });
-    // A window with the rider on the last wheel and the same front in the next.
+    // A window with the rider fourth (one seat off the one `line-up` is said at) and the same
+    // front in the next.
     const at = windows.findIndex(
       (window, index) =>
         window.atMs >= 100_000 &&
-        window.roles['you'] === 'last-wheel' &&
+        window.order.indexOf('you') === CUE_LINE_UP_SEAT + 1 &&
         (windows[index + 1] as LineWindow).order[0] === window.order[0],
     );
     const from = (windows[at] as LineWindow).atMs;

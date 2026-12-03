@@ -44,7 +44,6 @@ import {
   GROUP_RIDE_CUE_TEXT,
   GROUP_RIDE_MARK_TEXT,
   GROUP_RIDE_WALKTHROUGH_TEXT,
-  groupRideLineUpText,
   type GroupRideHud,
   type WalkthroughLine,
 } from './group-ride-hud';
@@ -238,13 +237,13 @@ describe('the role strip, as a screen reader reads it — #3305', () => {
         of: 8,
         frontIn: { riders: 7, seconds: 115 },
       };
-      const cue = groupRideLineUpText(7);
+      const cue = GROUP_RIDE_CUE_TEXT['line-up'];
       mounted = await mount(panel(ahead, cue, size, cue));
       expect(text(reading('In line')?.querySelector('.oyl-hud__detail'))).toBe(
         'Front in 7 riders · ~115 s',
       );
       expect(text(document.querySelector(`.${GROUP_RIDE_CUE_CLASS}`))).toContain(
-        'Line moving up: you are seventh.',
+        'Line moving up: you are third.',
       );
       // Said by the announcer's one region, and by nothing else.
       const live = [...document.querySelectorAll('[role="status"], [aria-live]')];

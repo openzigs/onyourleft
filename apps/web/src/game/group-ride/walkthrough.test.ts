@@ -21,8 +21,6 @@ import { SIMULATION_STEP_SECONDS } from '../simulation';
 import {
   GROUP_RIDE_CUE_SHOWN_SECONDS,
   GROUP_RIDE_CUE_TEXT,
-  GROUP_RIDE_PLACE_WORD,
-  groupRideLineUpText,
   GROUP_RIDE_WALKTHROUGH_TEXT,
   groupRideCueShowing,
 } from '../hud/group-ride-hud';
@@ -261,11 +259,7 @@ describe('a rider who holds the wheel and presses pull off at the target — #34
     const doneAt = frames[frameOf('done')]?.session.state.atMs ?? Number.NaN;
     const after = said.filter(({ frame }) => frame > frameOf('done'));
     expect(after.length).toBeGreaterThan(0);
-    // #3655: `line-up` is said with the rider's place.
-    const cues = [
-      ...Object.values(GROUP_RIDE_CUE_TEXT),
-      ...Object.keys(GROUP_RIDE_PLACE_WORD).map((place) => groupRideLineUpText(Number(place))),
-    ];
+    const cues = Object.values(GROUP_RIDE_CUE_TEXT);
     for (const { text, frame } of after) {
       expect(cues, text).toContain(text);
       expect((frames[frame]?.session.state.atMs ?? 0) - doneAt).toBeGreaterThanOrEqual(

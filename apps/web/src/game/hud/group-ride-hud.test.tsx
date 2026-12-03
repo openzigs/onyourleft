@@ -24,6 +24,7 @@ import {
   CUE_GAP_METRES,
   CUE_KINDS,
   CUE_LEVEL_KINDS,
+  CUE_LINE_UP_SEAT,
   CUE_NEXT_UP_AHEAD_MS,
   CUE_PLACE_GRACE_MS,
   RIDER_ROLES,
@@ -80,7 +81,6 @@ import {
   GROUP_RIDE_CUE_TEXT,
   GROUP_RIDE_MARK_SHOWN_SECONDS,
   GROUP_RIDE_MARK_TEXT,
-  GROUP_RIDE_PLACE_WORD,
   GROUP_RIDE_QUIET_CUE_TEXT,
   GROUP_RIDE_ROLE_TEXT,
   GROUP_RIDE_TEXT,
@@ -88,7 +88,6 @@ import {
   groupRideCueEvent,
   groupRideCueSelected,
   groupRideCueShowing,
-  groupRideLineUpText,
   groupRideMarkSelected,
   groupRideMarkShowing,
   groupRideReadings,
@@ -315,10 +314,7 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
     let cues = startCues(0);
     let shown: GroupRideCueShown | undefined;
     // The test's own account of what should be on the line.
-    let last: { kind: CueKind; atMs: number; place?: number | undefined } | undefined;
-    // #3655: `line-up` is shown with the rider's place; every other kind has its one sentence.
-    const sentenceOf = (cue: { kind: CueKind; place?: number | undefined }): string =>
-      cue.kind === 'line-up' ? groupRideLineUpText(cue.place) : GROUP_RIDE_CUE_TEXT[cue.kind];
+    let last: { kind: CueKind; atMs: number } | undefined;
     const selected: CueKind[] = [];
     const cleared = new Set<CueKind>();
     mounted = await mount(panel(stripOf(windows[0] as LineWindow), undefined));
@@ -335,18 +331,18 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
       shown = groupRideCueSelected(shown, answer.cue, now);
       await mounted.rerender(panel(stripOf(window), groupRideCueShowing(shown, now)));
       if (answer.cue !== null) {
-        last = {
-          kind: answer.cue.kind,
-          atMs: window.atMs,
-          place: 'place' in answer.cue ? answer.cue.place : undefined,
-        };
+        last = { kind: answer.cue.kind, atMs: window.atMs };
         selected.push(answer.cue.kind);
         // On the HUD in the window it was selected in.
-        expect(cueLine(), `${answer.cue.kind} at ${String(now)} s`).toBe(sentenceOf(last));
+        expect(cueLine(), `${answer.cue.kind} at ${String(now)} s`).toBe(
+          GROUP_RIDE_CUE_TEXT[answer.cue.kind],
+        );
       } else if (last === undefined) {
         expect(cueLine()).toBeUndefined();
       } else if (window.atMs - last.atMs < GROUP_RIDE_CUE_SHOWN_SECONDS * 1_000) {
-        expect(cueLine(), `${last.kind} still showing at ${String(now)} s`).toBe(sentenceOf(last));
+        expect(cueLine(), `${last.kind} still showing at ${String(now)} s`).toBe(
+          GROUP_RIDE_CUE_TEXT[last.kind],
+        );
       } else {
         expect(cueLine(), `${last.kind} cleared by ${String(now)} s`).toBeUndefined();
         cleared.add(last.kind);
@@ -1633,28 +1629,28 @@ describe('when the rider’s turn is coming, on the real HUD — #3655', () => {
     });
   });
 
-  it('Line moving up: shown and said once for each change that moves the rider up, with their place', async () => {
+  it('Line moving up: shown and said once a turn, for the change that makes the rider third', async () => {
     const seen = await ridden();
     const ups = seen.filter(({ frame }) => frame.session.cue?.kind === 'line-up');
-    // Behind five bots: fifth, fourth, third on the way to the first turn, and the same again
-    // from the back after it; the change that makes them next is `next-up`'s.
-    expect(ups.slice(0, 3).map(({ frame }) => frame.session.cue?.place)).toEqual([5, 4, 3]);
-    expect(ups.length).toBeGreaterThanOrEqual(5);
-    const fronts = new Set<string>();
+    const pulls = selectedIn('your-pull');
+    // Behind five bots the line moves up under the rider four times a turn; one is said.
+    expect(ups).toHaveLength(pulls.length);
+    expect(ups.length).toBeGreaterThanOrEqual(2);
     for (const { frame, line, said } of ups) {
       const { session } = frame;
-      const place = seatOf(session) + 1;
-      expect(session.cue?.place).toBe(place);
-      expect(place).toBeGreaterThanOrEqual(3);
-      const sentence = `Line moving up: you are ${GROUP_RIDE_PLACE_WORD[place] ?? ''}.`;
-      expect(line).toBe(sentence);
-      expect(said).toBe(sentence);
-      // Once a change: each is for a front of its own turn at the front.
-      const front = `${session.state.rotation.order[0] ?? ''}@${String(session.state.rotation.pull?.fromMs)}`;
-      expect(fronts.has(front)).toBe(false);
-      fronts.add(front);
+      // Third in the line as it is said, with two riders ahead on the strip beside it.
+      expect(seatOf(session)).toBe(CUE_LINE_UP_SEAT);
+      expect(groupRideStrip(session, true).frontIn?.riders).toBe(2);
+      expect(line).toBe('Line moving up: you are third.');
+      expect(said).toBe('Line moving up: you are third.');
+      // In the window the front changed.
+      const index = frames.indexOf(frame);
+      const before = frames
+        .slice(Math.max(0, index - 25), index + 1)
+        .map((each) => each.session.state.rotation.order[0]);
+      expect(new Set(before).size).toBe(2);
     }
-    // Every change that moved the rider up to third or further back was said.
+    // The other changes that moved the rider up were not said: there are more of them than cues.
     let changes = 0;
     frames.forEach(({ session }, index) => {
       const before = frames[index - 1]?.session;
@@ -1670,38 +1666,9 @@ describe('when the rider’s turn is coming, on the real HUD — #3655', () => {
         changes += 1;
       }
     });
-    expect(ups).toHaveLength(changes);
-  });
-
-  it('line-up’s sentence names the place in a word, and has a plain one where it has none', () => {
-    expect(groupRideLineUpText(4)).toBe('Line moving up: you are fourth.');
-    expect(groupRideLineUpText(8)).toBe('Line moving up: you are eighth.');
-    for (const place of [undefined, 1, 2, 9]) {
-      expect(groupRideLineUpText(place)).toBe(GROUP_RIDE_CUE_TEXT['line-up']);
-    }
-    // The cue kept for the line carries the place it was selected with, and no other kind has one.
-    expect(groupRideCueSelected(undefined, { kind: 'line-up', place: 4 }, 12)).toEqual({
-      kind: 'line-up',
-      place: 4,
-      atSeconds: 12,
-    });
-    expect(groupRideCueSelected(undefined, { kind: 'next-up' }, 12)).toEqual({
-      kind: 'next-up',
-      atSeconds: 12,
-    });
-    expect(groupRideCueShowing({ kind: 'line-up', place: 4, atSeconds: 12 }, 13)).toBe(
-      'Line moving up: you are fourth.',
-    );
-    expect(
-      groupRideCueEvent({ kind: 'line-up', place: 5, atSeconds: 12 }, undefined).event,
-    ).toEqual({ kind: 'group-ride-cue', text: 'Line moving up: you are fifth.' });
+    expect(changes).toBeGreaterThanOrEqual(3 * ups.length);
   });
 });
-
-/** `line-up` as it is said for each place a line of eight can have it at (#3655). */
-const LINE_UP_SENTENCES: readonly string[] = Object.keys(GROUP_RIDE_PLACE_WORD).map((place) =>
-  groupRideLineUpText(Number(place)),
-);
 
 describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, ADR 0101 D-5.4)', () => {
   /** Every word the group ride puts on the HUD or says: the cues, the label and the strip's. */
@@ -1734,7 +1701,6 @@ describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, AD
     GROUP_RIDE_TEXT.frontInSaid(7, 115),
     GROUP_RIDE_TEXT.frontInSaid(7, 230),
     GROUP_RIDE_TEXT.frontInSaid(1, 20),
-    ...LINE_UP_SENTENCES,
   ];
   const CUES: readonly string[] = [
     ...CUE_KINDS.map((kind) => GROUP_RIDE_CUE_TEXT[kind]),
@@ -1742,8 +1708,6 @@ describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, AD
     ...Object.values(GROUP_RIDE_WALKTHROUGH_TEXT),
     // #3493: held on the cue line, so screened as a cue.
     GROUP_RIDE_AHEAD_SENTENCE,
-    // #3655: `line-up` as it is said, a place in words.
-    ...LINE_UP_SENTENCES,
   ];
 
   /**

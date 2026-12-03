@@ -150,10 +150,11 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   // #3622: a rider who has pulled off is still beside the rider, or, with the rider on the
   // front, still ahead of them: so it names neither side. A draft for the owner's approval.
   'hold-place': 'Hold your place: the rider who pulled off is dropping back.',
-  // #3655: the line has moved up under the rider. Shown and said with their place,
-  // {@link groupRideLineUpText}; this is the sentence where no place is known. Drafts
-  // for the owner's approval.
-  'line-up': 'The line is moving up.',
+  // #3655: the line has moved up under the rider, who is now third: said for that one change
+  // (`@onyourleft/domain` §`CUE_LINE_UP_SEAT`), so the place is the sentence's own and in a
+  // word, as no cue carries a digit. A draft for the owner's approval; the issue's was
+  // "Line moving up: you're 4th."
+  'line-up': 'Line moving up: you are third.',
   climb: 'Climb ahead. The group holds a steady effort and the speed will drop.',
   // #3421, combo-1128c: "easing" read as broken beside a group standing at
   // 0 mph over the top. A draft for the owner's approval.
@@ -173,34 +174,6 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   // #3422: said once, when learn fades to remind. Not an ADR 0101 D-5.2 draft: this build's.
   'coaching-fades': 'You have the rotation now. Fewer cues from here.',
 };
-
-/**
- * A place in the line as `line-up` says it (#3655), 1 on the front: a word,
- * so the sentence carries no digit, as no cue's does. The line holds eight at
- * most (`@onyourleft/domain` §`ROTATION_LINE_MOST`), and the cue is never said
- * to a rider who is next or on the front.
- */
-export const GROUP_RIDE_PLACE_WORD: Readonly<Record<number, string>> = {
-  3: 'third',
-  4: 'fourth',
-  5: 'fifth',
-  6: 'sixth',
-  7: 'seventh',
-  8: 'eighth',
-};
-
-/**
- * `line-up`'s sentence for a rider now in `place` (#3655): *Line moving up:
- * you are fourth.* ⚠️ A draft for the owner's approval; the issue's own was
- * *"you're 4th"*, and the place is a word here because no cue carries a
- * digit (`group-ride-hud.test.tsx` screens every sentence). It is where the
- * rider is, never a place to reach. With no place this module has a word
- * for, the kind's plain sentence.
- */
-export function groupRideLineUpText(place: number | undefined): string {
-  const word = place === undefined ? undefined : GROUP_RIDE_PLACE_WORD[place];
-  return word === undefined ? GROUP_RIDE_CUE_TEXT['line-up'] : `Line moving up: you are ${word}.`;
-}
 
 /** A line of the first-ride walkthrough (#3425): one of its steps, or the sentence that ends it when the rider sits in. */
 export type WalkthroughLine = WalkthroughStep | 'sat-in';
@@ -569,8 +542,6 @@ export function groupRideReadings(
  */
 export interface GroupRideCueShown {
   readonly kind: CueKind;
-  /** `line-up`'s place (#3655), 1 on the front: the rider's when it was selected. Absent on every other kind. */
-  readonly place?: number;
   /** When it was selected, seconds of the group's clock. */
   readonly atSeconds: number;
 }
@@ -594,9 +565,9 @@ export type GroupRideLineShown = GroupRideCueShown | GroupRideWalkthroughShown;
 
 /** The sentence of whatever is on the line. */
 function lineText(line: GroupRideLineShown): string {
-  if ('walkthrough' in line) return GROUP_RIDE_WALKTHROUGH_TEXT[line.walkthrough];
-  // #3655: `line-up` says the place the rider had when it was selected.
-  return line.kind === 'line-up' ? groupRideLineUpText(line.place) : GROUP_RIDE_CUE_TEXT[line.kind];
+  return 'walkthrough' in line
+    ? GROUP_RIDE_WALKTHROUGH_TEXT[line.walkthrough]
+    : GROUP_RIDE_CUE_TEXT[line.kind];
 }
 
 /**
@@ -605,13 +576,10 @@ function lineText(line: GroupRideLineShown): string {
  */
 export function groupRideCueSelected(
   previous: GroupRideCueShown | undefined,
-  selected: { readonly kind: CueKind; readonly place?: number } | null,
+  selected: { readonly kind: CueKind } | null,
   atSeconds: number,
 ): GroupRideCueShown | undefined {
-  if (selected === null) return previous;
-  return selected.place === undefined
-    ? { kind: selected.kind, atSeconds }
-    : { kind: selected.kind, place: selected.place, atSeconds };
+  return selected === null ? previous : { kind: selected.kind, atSeconds };
 }
 
 /**

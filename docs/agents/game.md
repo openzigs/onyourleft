@@ -1937,9 +1937,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         kind without one is a type error; ⚠️ every sentence
                         is the owner's to approve), a labelled notice drawn
                         as the AI pacer's line, on the HUD for 8 s of the
-                        group's clock. `line-up` (#3655) is the one kind
-                        shown with a figure, the rider's place as a word
-                        (`groupRideLineUpText`, `Cue.place`). `ride-group.ts` steps domain
+                        group's clock. `line-up` (#3655) is said for one
+                        pull change a turn, the one that makes the rider
+                        third (domain `CUE_LINE_UP_SEAT`), which keeps the
+                        ride under `CUE_CEILING_PER_MINUTE`. `ride-group.ts` steps domain
                         `stepCues` on each tick's rotation and the view it
                         read (`GroupRideTick.line`) with the rider's power
                         (no reading, no cue) and keeps the last cue;

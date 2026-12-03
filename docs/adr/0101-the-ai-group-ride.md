@@ -1130,7 +1130,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   and `packages/domain/src/group-ride/cues.ts`, `GROUP_RIDE_CODE_VERSION` 14. (#3622)
 - **2026-12-03** — **D-3.6's strip says how far off the rider's turn on the front is, and D-5's
   cues say when the line has moved up and when the turn is about to begin.** *Proposed, for the
-  owner's ruling on the four questions below.* The owner's tablet ride of 2026-12-03, with the
+  owner's ruling on the three questions below.* The owner's tablet ride of 2026-12-03, with the
   entry above installed: *"How do I know where I am supposed to be in line. I can see where I
   am but I don't know when I should be moving up."* In a rotating line the rider holds the
   wheel ahead and the line moves up under them each time the front pulls off, so *In line N of
@@ -1151,35 +1151,31 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      seconds*, in the place's own definition. **It is not a live region** (D-5.3): no second
      of it reaches the announcer.
   2. **`line-up`, a new event** (D-5.2's list grows by one): in the window the front pulls
-     off and the rider, on a wheel, is a seat nearer it: *Line moving up: you are fourth.*
-     Once for that change. Not for the change that makes the rider next, which is `next-up`'s;
-     not for a rider who sits in; not for a seat gained along the road with the same front,
-     which is `move-up`'s and the strip's (the entry of 2026-12-02). `learn` only, as
-     `next-up` is, and never during a hard effort.
+     off and the rider, on a wheel, becomes **third** in the line: *Line moving up: you are
+     third.* It is the last change before the one that makes them next, so it is said once a
+     turn. The other changes that move the rider up are on the strip and are not said (the
+     coordinator's decision of 2026-12-03: said for every change, the clean rider's fixture
+     ride measured 2.67 cues a minute against D-5's stated ceiling of 2.5, and the owner had
+     found the sounds busy; said for this one it measures 2.13, where it was 1.87). Not for a
+     rider who sits in; not for a seat gained along the road with the same front, which is
+     `move-up`'s and the strip's (the entry of 2026-12-02). `learn` only, as `next-up` is, and
+     never during a hard effort.
   3. **`next-up` is said about ten seconds before the rider's turn**, once a turn, where it
      was said the moment they reached the second wheel, a whole pull (some 30 s) before it. A
      rider who reaches the second wheel with less than ten seconds of the pull ahead left is
      told at once. Its sentence is D-5.2's draft, unchanged: *You are next on the front.*
-  **D-5.4, "no cue carries a number", is kept in its sense and amended in its letter.**
-  `line-up` carries the rider's place (the selector's `Cue.place`), and its sentence says it
-  as a word. It is where the rider is, never a figure to reach, and no sentence carries a
-  digit: the test that screens every sentence screens these.
+  **D-5.4, "no cue carries a number", is kept.** `line-up` is said at one place only, so its
+  sentence names that place in a word and the cue carries nothing but its kind; and the
+  ceiling of 2.5 cues a minute is as it was.
   **For the owner to rule on:**
   1. **The wording.** *Front in N riders · ~X s*, *You're next · ~X s*, *Line moving up: you
-     are fourth.* (the issue drafted *"you're 4th"*; a word keeps every cue free of digits),
-     and *You are next on the front.* kept as it was (the issue drafted *"You're next on the
-     front"*). **Recommended:** as built.
-  2. **The cue ceiling.** `line-up` is said for every pull change that moves the rider up, as
-     the issue asks: three more a rotation in the fixture's line of six, and five in a line of
-     eight. The clean rider's fixture ride went from under the stated ceiling of 2.5 cues a
-     minute to 2.67, so `CUE_CEILING_PER_MINUTE` is raised to 3. **Recommended:** accept it
-     for `learn`, which fades to `remind` after three clean rotations and says neither there;
-     the alternative is to say `line-up` only for the change that makes the rider third, one a
-     rotation, which holds 2.5.
-  3. **The levels.** Both cues are `learn`'s. A rider at `remind` or `quiet` has the strip's
+     are third.* (the issue drafted *"Line moving up: you're 4th."*, said for each change; a
+     word keeps every cue free of digits), and *You are next on the front.* kept as it was
+     (the issue drafted *"You're next on the front"*). **Recommended:** as built.
+  2. **The levels.** Both cues are `learn`'s. A rider at `remind` or `quiet` has the strip's
      look-ahead and `your-pull`, and no ten-second warning. **Recommended:** as built, until
      the owner has ridden it; adding `next-up` to `remind` is one line.
-  4. **The gap gives way to the look-ahead.** The strip's detail holds one phrase. On a wheel
+  3. **The gap gives way to the look-ahead.** The strip's detail holds one phrase. On a wheel
      and within the 2 m band of `close-gap`, it is now the look-ahead where it was *Gap 0.6
      m*; past the band it is the gap, as before. **Recommended:** as built.
   **The recorded ride is not changed, and the version is not raised.** Nothing the line
