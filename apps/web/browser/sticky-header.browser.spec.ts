@@ -12,8 +12,8 @@
  * whole document a `scroll-padding-top` of the header's own height
  * (`--oyl-header-height`, #671) plus the top inset.
  *
- * The walk opens a long page ({@link LONG_PAGE}: Files since #3642, Settings
- * before it) in `reflow.html` (the real `AppShell` over the
+ * The walk opens a long page ({@link LONG_PAGE}: Analysis since #3648, Files
+ * and Settings before it) in `reflow.html` (the real `AppShell` over the
  * populated fixtures, #660), focuses the last control in `main`, and presses
  * Shift+Tab until focus leaves `main`, reading after each press how many
  * pixels of the focused control lie under the header. Every one must be
@@ -62,11 +62,12 @@ const VIEWPORTS: readonly Viewport[] = [
  * review saw this on, until Settings became a list of groups beside the
  * chosen one: at 1280×800 each pane scrolls on its own between the header and
  * the bottom inset (#723), so the document no longer scrolls under the header
- * there and the control below found nothing to cover. Files is a page of
- * sections that does scroll the document at both viewports, with a control in
- * each section.
+ * there and the control below found nothing to cover. It was Files until Files
+ * became a list of jobs the same way (#3648). Analysis, over the populated
+ * fixture, is a page of sections that does scroll the document at both
+ * viewports, with controls through it.
  */
-const LONG_PAGE = '#/transfer';
+const LONG_PAGE = '#/analysis';
 
 /** A sub-pixel's slack: a box that ends at the header's edge is clear of it. */
 const SUBPIXEL_TOLERANCE = 0.5;
