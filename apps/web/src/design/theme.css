@@ -3595,6 +3595,18 @@ a.oyl-button {
 }
 
 /*
+ * #3642: a section's name breaks inside a word, hyphenated where the language
+ * allows, rather than push its card past a phone's edge. At 390 px with the
+ * text twice its size, "Announcements" was wider than Look and sound's card on
+ * the CI runner's fonts, and the page was 427 px wide
+ * (`list-detail.browser.spec.ts` §"#3642").
+ */
+.oyl-settings-card .oyl-section-head > :is(h2, h3, h4) {
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+
+/*
  * The card's picture: the kit's parts stacked in one small box, the furthest
  * first, each filling it (a scene layer crops itself, a figure fits). A fixed
  * size, so a title that wraps on a narrow phone does not stretch it, and it
