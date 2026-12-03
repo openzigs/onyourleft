@@ -459,12 +459,19 @@ export {
 // `analysis/threshold-estimate.ts`; an unfinished test is refused, not guessed.
 
 export type {
+  EstimateCaveat,
+  RefusalWhy,
   ThresholdEstimate,
   ThresholdTestKind,
   ThresholdTestRecording,
   ThresholdTestRule,
 } from './analysis/threshold-estimate';
-export { estimateThreshold, THRESHOLD_TEST_RULES } from './analysis/threshold-estimate';
+export {
+  estimateThreshold,
+  RAMP_STEP_SHARE_LARGE,
+  RAMP_STEP_SHARE_SMALL,
+  THRESHOLD_TEST_RULES,
+} from './analysis/threshold-estimate';
 
 // A ride's calorie estimate (#2431, epic #2430): from its work at an assumed
 // gross efficiency, else from its heart rate by Keytel 2005, else none. The

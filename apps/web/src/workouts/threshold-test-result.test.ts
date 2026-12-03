@@ -156,10 +156,49 @@ describe('the estimate from a ride — #2307', () => {
       sampleInterval: 1,
       power: series,
     });
+    // Every step from the second has a row ridden to its end, so the ramp
+    // reached its top (#3679): the same number, said as "at least".
     expect(result.estimate).toEqual(
-      estimateThreshold('ramp', { power: series, effortStartsAt: 0, effortEndsAt: 600 }),
+      estimateThreshold('ramp', {
+        power: series,
+        effortStartsAt: 0,
+        effortEndsAt: 600,
+        reachedTop: true,
+      }),
     );
-    expect(result.estimate.kind === 'estimate' && result.estimate.thresholdPower).toBe(225);
+    expect(result.estimate.kind === 'at-least' && result.estimate.thresholdPower).toBe(225);
+  });
+
+  it('is not at-least when the rider stopped inside the last step — #3679', () => {
+    // Every step ridden, the last for 30 of its 60 seconds, and the cool-down
+    // never came up: the top was reached but not ridden to its end.
+    const warmUp = RAMP_TEST.template.warmUp[0] as WorkoutBlock;
+    const steps = RAMP_TEST.template.mainSet.blocks as readonly WorkoutBlock[];
+    const cool = RAMP_TEST.template.coolDown[0] as WorkoutBlock;
+    const last = steps.length - 1;
+    const rows: WorkoutBlockFact[] = [
+      ridden(warmUp, 0, 480),
+      ...steps.map((block, index): WorkoutBlockFact =>
+        index < last
+          ? ridden(block, 480 + index * 60, 60)
+          : {
+              outcome: 'cut-short',
+              block,
+              startedAt: unixSeconds(START + 480 + index * 60),
+              elapsedTime: seconds(30),
+              movingTime: seconds(30),
+            },
+      ),
+      { outcome: 'skipped', block: cool },
+    ];
+    const result = estimateFromRide(RAMP_TEST, {
+      blocks: rows,
+      firstBlock: 0,
+      startedAt: unixSeconds(START),
+      sampleInterval: 1,
+      power: power([480, 100], [last * 60 + 30, 200]).map((value) => watts(value)),
+    });
+    expect(result.estimate.kind).toBe('estimate');
   });
 
   it('refuses a ramp given up in its first steps, with the domain’s reason and no number', () => {
@@ -202,6 +241,8 @@ describe('what the offer says — #2307', () => {
       basis: watts(329),
       windowSeconds: 60,
       multiplier: 0.75,
+      range: { low: watts(230), high: watts(264) },
+      caveats: [],
     },
   } as const;
 
@@ -217,7 +258,15 @@ describe('what the offer says — #2307', () => {
   it('says why a refused test made none', () => {
     expect(
       suggestionText(
-        { test: 'twenty-minute', estimate: { kind: 'refused', reason: 'Too short.' } },
+        {
+          test: 'twenty-minute',
+          estimate: {
+            kind: 'refused',
+            why: 'effort-too-short',
+            riddenSeconds: 600,
+            reason: 'Too short.',
+          },
+        },
         watts(230),
       ),
     ).toBe('Your 20-minute test made no threshold estimate. Too short.');

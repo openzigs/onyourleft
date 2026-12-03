@@ -80,7 +80,8 @@ export function ThresholdOffer({
    */
   const [before, setBefore] = useState<Watts | undefined>(undefined);
   const shownCurrent = answer === undefined ? current : before;
-  const estimate = offer.estimate.kind === 'estimate' ? offer.estimate.thresholdPower : undefined;
+  // An 'at-least' result (#3679) is offered as an estimate until #3687 words it.
+  const estimate = offer.estimate.kind === 'refused' ? undefined : offer.estimate.thresholdPower;
 
   async function accept(power: Watts): Promise<void> {
     if (analysis === undefined || busy.current) return;
