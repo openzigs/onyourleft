@@ -1250,3 +1250,69 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   sets, moves or reads a trainer target (D-6.1). Built in `GameView.tsx`,
   `game/trainer-port.ts` (`recordingPausedByRider`) and `ride/controller.ts`
   (`pausedByRider`). (#3621)
+- **2026-12-03** — **D-3.6's strip says how far off the rider's turn on the front is, and D-5's
+  cues say when the line has moved up and when the turn is about to begin.** *Proposed, for the
+  owner's ruling on the three questions below.* The owner's tablet ride of 2026-12-03, with the
+  entry above installed: *"How do I know where I am supposed to be in line. I can see where I
+  am but I don't know when I should be moving up."* In a rotating line the rider holds the
+  wheel ahead and the line moves up under them each time the front pulls off, so *In line N of
+  8* counts down by itself; nothing said when their turn was coming.
+  **What is added, none of it a rule of the line:**
+  1. **The strip's look-ahead.** Under the place, for a rider on a wheel with a turn coming:
+     *Front in 2 riders · ~50 s*, and *You're next · ~20 s* with one rider ahead. The count is
+     the members ahead of the rider in the line's order. The time is what is left of the pull
+     running and, for each bot after it, the pull the rotation plans for it (D-3.4: its
+     strength and what is left of its reserve now), without the ±10 % it is drawn with when it
+     reaches the front; so it is an estimate, drawn to the nearest five seconds, and to the
+     nearest minute from two minutes. A tired bot pulls off early and the reading falls with
+     it. It never reads nought or less: a pull that is overdue (a bend, a climb, a line that
+     waits) has nothing left, and with under three seconds to count the time is not drawn. It
+     is hidden while the rider pulls (the pull's own countdown is the reading, D-3.6), for a
+     rider who sits in (no turn is coming), for one off the line, beside *Waiting for you* and
+     on a drop ride's warning. A screen reader hears it in words, *Front in 2 riders, about 50
+     seconds*, in the place's own definition. **It is not a live region** (D-5.3): no second
+     of it reaches the announcer.
+  2. **`line-up`, a new event** (D-5.2's list grows by one): in the window the front pulls
+     off and the rider, on a wheel, becomes **third** in the line: *Line moving up: you are
+     third.* It is the last change before the one that makes them next, so it is said once a
+     turn. The other changes that move the rider up are on the strip and are not said (the
+     coordinator's decision of 2026-12-03: said for every change, the clean rider's fixture
+     ride measured 2.67 cues a minute against D-5's stated ceiling of 2.5, and the owner had
+     found the sounds busy; said for this one it measures 2.13, where it was 1.87). Not for a
+     rider who sits in; not for a seat gained along the road with the same front, which is
+     `move-up`'s and the strip's (the entry of 2026-12-02). `learn` only, as `next-up` is, and
+     never during a hard effort.
+  3. **`next-up` is said about ten seconds before the rider's turn**, once a turn, where it
+     was said the moment they reached the second wheel, a whole pull (some 30 s) before it. A
+     rider who reaches the second wheel with less than ten seconds of the pull ahead left is
+     told at once. Its sentence is D-5.2's draft, unchanged: *You are next on the front.*
+  **D-5.4, "no cue carries a number", is kept.** `line-up` is said at one place only, so its
+  sentence names that place in a word and the cue carries nothing but its kind; and the
+  ceiling of 2.5 cues a minute is as it was.
+  **For the owner to rule on:**
+  1. **The wording.** *Front in N riders · ~X s*, *You're next · ~X s*, *Line moving up: you
+     are third.* (the issue drafted *"Line moving up: you're 4th."*, said for each change; a
+     word keeps every cue free of digits), and *You are next on the front.* kept as it was
+     (the issue drafted *"You're next on the front"*). **Recommended:** as built.
+  2. **The levels.** Both cues are `learn`'s. A rider at `remind` or `quiet` has the strip's
+     look-ahead and `your-pull`, and no ten-second warning. **Recommended:** as built, until
+     the owner has ridden it; adding `next-up` to `remind` is one line.
+  3. **The gap gives way to the look-ahead.** The strip's detail holds one phrase. On a wheel
+     and within the 2 m band of `close-gap`, it is now the look-ahead where it was *Gap 0.6
+     m*; past the band it is the gap, as before. **Recommended:** as built.
+  **The version is raised, to 17** (15 is #3635's and 16 is #3631's; the coordinator's
+  decision of 2026-12-03 on the review of PR 3673). Nothing the line decides or a bot rides is
+  changed, no input to the rules is added, and the look-ahead is read from the rotation and
+  written nowhere. But a replay must say the cues the ride was ridden with, which is why 8 was
+  raised (#3501): `next-up` is said some 20 s later than it was, `line-up` is new, and a
+  correction kept with the ride (`GroupRideFact.corrections`) is kept a window later where
+  one of them is said in the window it would have been.
+  **`line-up` is not said in a line of fewer than six** (five bots and the rider): in a
+  smaller one the rider is third one or two pulls after their own, so it would be said every
+  turn, on the smallest groups and on the first ride's line of three bots. Measured on the
+  ceiling test's road with three bots: 2.93 cues a minute with it, 2.5 without. And
+  `next-up` is once for the pull it announces the end of, so a role that flickers off the
+  second wheel and back in those ten seconds does not say it twice; and the look-ahead
+  counts nothing for a bot that is tired already, which pulls off in its first window.
+  Built in `packages/domain/src/group-ride/turn-ahead.ts` and `cues.ts`, and
+  `apps/web/src/game/hud/group-ride-hud.ts`, `GROUP_RIDE_CODE_VERSION` 17. (#3655)

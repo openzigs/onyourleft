@@ -18,7 +18,11 @@
  * time** (D-3.6), or else the gap to the wheel ahead. **Where the rules have
  * the rider in another seat than the place shown, the seat is under it in
  * their place**: *Your place 4 of 8* (#3622, the owner's ruling of
- * 2026-12-01). *Group* — the group's
+ * 2026-12-01). **On a wheel with a turn on the front coming, it is how far
+ * off that turn is**: *Front in 2 riders · ~50 s*, and *You're next · ~20 s*
+ * with one rider ahead (#3655, the owner's ride of 2026-12-03:
+ * {@link GroupRideHud.frontIn}), in place of a gap the rider is holding;
+ * a gap past the wheel's band is still the gap. *Group* — the group's
  * speed now, and under it the average the rider chose for the ride (D-2.7:
  * two speeds, because the group rides faster than the average on the flat
  * and slower on a climb). Two fields, in a lap race's two places and under
@@ -120,6 +124,7 @@
  */
 
 import {
+  CUE_GAP_METRES,
   metresPerSecond,
   type CueCorrectionKind,
   type CueKind,
@@ -139,6 +144,7 @@ import { NO_READING, type HudReading } from './fields';
  * ADR 0101 D-5.2's drafts, unchanged.
  */
 export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
+  // Said about ten seconds before the rider's turn since #3655; the sentence is the draft's.
   'next-up': 'You are next on the front.',
   'your-pull': "Your pull. Hold the group's speed, no faster.",
   'pull-off': 'Pull off now.',
@@ -150,6 +156,11 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   // #3622: a rider who has pulled off is still beside the rider, or, with the rider on the
   // front, still ahead of them: so it names neither side. A draft for the owner's approval.
   'hold-place': 'Hold your place: the rider who pulled off is dropping back.',
+  // #3655: the line has moved up under the rider, who is now third: said for that one change
+  // (`@onyourleft/domain` §`CUE_LINE_UP_SEAT`), so the place is the sentence's own and in a
+  // word, as no cue carries a digit. A draft for the owner's approval; the issue's was
+  // "Line moving up: you're 4th."
+  'line-up': 'Line moving up: you are third.',
   climb: 'Climb ahead. The group holds a steady effort and the speed will drop.',
   // #3421, combo-1128c: "easing" read as broken beside a group standing at
   // 0 mph over the top. A draft for the owner's approval.
@@ -236,6 +247,38 @@ export const GROUP_RIDE_MARK_TEXT: Readonly<Record<CueCorrectionKind, string>> =
 /** How long a quiet mark stays on the strip, seconds of the group's clock: the cue line's **8**. */
 export const GROUP_RIDE_MARK_SHOWN_SECONDS = GROUP_RIDE_CUE_SHOWN_SECONDS;
 
+/** A count of seconds to the nearest five, for a reading that says "about" (#3655). */
+function aboutSeconds(seconds: number): number {
+  return Math.round(Math.max(0, seconds) / 5) * 5;
+}
+
+/**
+ * How far off the rider's turn is, as the strip draws it and as a screen
+ * reader hears it (#3655). The time is to the nearest five seconds, and to
+ * the nearest minute from two minutes: an estimate is not counted down a
+ * second at a time. With under three seconds left there is no time to say,
+ * and it never reads nought or less.
+ */
+function turnText(
+  riders: number,
+  seconds: number,
+): { readonly drawn: string; readonly said: string } {
+  const who = riders === 1 ? "You're next" : `Front in ${String(riders)} riders`;
+  const about = aboutSeconds(seconds);
+  if (about === 0) return { drawn: who, said: who };
+  if (about < 120) {
+    return {
+      drawn: `${who} · ~${String(about)} s`,
+      said: `${who}, about ${String(about)} seconds`,
+    };
+  }
+  const minutes = Math.round(about / 60);
+  return {
+    drawn: `${who} · ~${String(minutes)} min`,
+    said: `${who}, about ${String(minutes)} minutes`,
+  };
+}
+
 /** The strip's words. ⚠️ For the owner's approval. */
 export const GROUP_RIDE_TEXT = {
   line: 'In line',
@@ -252,6 +295,9 @@ export const GROUP_RIDE_TEXT = {
   seat: (seat: number, of: number): string => `Your place ${String(seat)} of ${String(of)}`,
   // #3632: the line held for a rider who is on its wheel, under its speed.
   atYourPace: 'Riding at your pace',
+  // #3655: how far off the rider's turn on the front is, drawn and said.
+  frontIn: (riders: number, seconds: number): string => turnText(riders, seconds).drawn,
+  frontInSaid: (riders: number, seconds: number): string => turnText(riders, seconds).said,
   // #3421: the line held for the rider, in place of its speed.
   waiting: 'Waiting',
   forYou: 'for you',
@@ -376,6 +422,15 @@ export interface GroupRideHud {
    */
   readonly seat?: number | undefined;
   /**
+   * How far off the rider's turn on the front is (#3655, the owner's ride of
+   * 2026-12-03: "I don't know when I should be moving up"): how many riders
+   * pull before them, and about how many seconds that takes
+   * (`@onyourleft/domain` §`riderTurnAhead`). Under the place the strip reads
+   * *Front in 2 riders · ~50 s*, or *You're next · ~20 s*. Absent while the
+   * rider pulls, sits in, is off the line, or the line is held for them.
+   */
+  readonly frontIn?: { readonly riders: number; readonly seconds: number } | undefined;
+  /**
    * In Quiet with a live reading (#3422): the rider's role, and the kind of
    * the cue for its shown time, which label the place field in place of *In
    * line*. Absent at every other level, whose strip is as it was.
@@ -412,6 +467,14 @@ export function groupRideReadings(
   // #3622: where the rider's seat is not the place shown, the seat, in place
   // of the pull's countdown or the gap: where to be comes first. A drop
   // ride's countdown is never given up for it.
+  const front =
+    hud.warningLeftSeconds !== undefined ||
+    hud.seat !== undefined ||
+    hud.pullLeftSeconds !== undefined ||
+    // #3655: a gap past the wheel's band is the rider's first business, and stays the reading.
+    (hud.gapMetres !== undefined && hud.gapMetres > CUE_GAP_METRES)
+      ? undefined
+      : hud.frontIn;
   const under =
     hud.warningLeftSeconds !== undefined && hud.pullLeftSeconds === undefined
       ? GROUP_RIDE_TEXT.warning(hud.warningLeftSeconds)
@@ -419,9 +482,16 @@ export function groupRideReadings(
         ? GROUP_RIDE_TEXT.seat(hud.seat, hud.of)
         : hud.pullLeftSeconds !== undefined
           ? GROUP_RIDE_TEXT.pull(hud.pullLeftSeconds)
-          : hud.gapMetres !== undefined && hud.gapMetres > 0
-            ? GROUP_RIDE_TEXT.gap(gapText(hud.gapMetres, units))
-            : undefined;
+          : front !== undefined
+            ? GROUP_RIDE_TEXT.frontIn(front.riders, front.seconds)
+            : hud.gapMetres !== undefined && hud.gapMetres > 0
+              ? GROUP_RIDE_TEXT.gap(gapText(hud.gapMetres, units))
+              : undefined;
+  // #3655: heard in words where it is drawn in symbols. Only on the place field itself.
+  const underSaid =
+    front === undefined
+      ? {}
+      : { detailSaid: GROUP_RIDE_TEXT.frontInSaid(front.riders, front.seconds) };
   const speed = formatSpeed(metresPerSecond(Math.max(0, hud.groupSpeed)), units, 0);
   const target = formatSpeed(metresPerSecond(Math.max(0, hud.targetSpeed)), units, 0);
   // #3446: the quiet mark, none while the strip already says *Ahead* (#3493): one fact, one place.
@@ -464,7 +534,7 @@ export function groupRideReadings(
               value: hud.live ? String(hud.place) : NO_READING,
               unit: `of ${String(hud.of)}`,
               stale: !hud.live,
-              ...(hud.live && under !== undefined ? { detail: under } : {}),
+              ...(hud.live && under !== undefined ? { detail: under, ...underSaid } : {}),
             }
           : {
               key: GROUP_RIDE_LINE_KEY,

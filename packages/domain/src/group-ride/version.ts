@@ -93,5 +93,15 @@
  *   on, waited and booked it. A rider with no live power reading is still
  *   waited for, as under 13. (14 is #3622's, which changes the cues and no
  *   rule of the line.)
+ * - **17** (#3655, the owner's ride of 2026-12-03; 15 is #3635's and 16 is
+ *   #3631's): the cue selector says when the rider's turn is coming.
+ *   `next-up` is said about ten seconds before the pull ahead of the rider
+ *   ends, once for that pull, where it was said as they reached the second
+ *   wheel; and a new event, `line-up`, is said for the pull change that
+ *   makes the rider third, in a line of six or more. Raised as 8 was, so a
+ *   replay says the cues it was ridden with: an event said in another window
+ *   moves a correction kept beside it (`GroupRideFact.corrections`) a window
+ *   on. Nothing a bot rides is changed: the line decides what it decided
+ *   under 14.
  */
-export const GROUP_RIDE_CODE_VERSION = 15;
+export const GROUP_RIDE_CODE_VERSION = 17;
