@@ -976,6 +976,8 @@ function viewFor(
     case 'settings':
       return (
         <SettingsView
+          // #3642: the chosen group, from `#/settings/selected/<group>`.
+          selection={match.parameter}
           port={props.settings}
           units={units}
           onUnitsChange={onUnitsChange}

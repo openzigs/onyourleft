@@ -84,7 +84,7 @@ import { ProfileShape } from '../design/illustration/ProfileShape';
 import { StatusMessage } from '../design/StatusMessage';
 import { Stepper } from '../design/Stepper';
 import { NO_ROUTES_YET } from '../routes/two-importers';
-import { hrefFor, routeById, ROUTE_BUILDER_ROUTE } from '../shell/routes';
+import { hrefFor, hrefForSettingsGroup, routeById, ROUTE_BUILDER_ROUTE } from '../shell/routes';
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
 import type { PacerStatus } from '../instance/pacer-port';
@@ -1691,7 +1691,7 @@ function RealisticWorldLine(): JSX.Element {
       <p className="tw:m-0 tw:flex-1">
         <span className="oyl-chooser__world-label">Realistic world</span>
         {' · '}
-        <a href={hrefFor(routeById('settings'))}>Change in Settings</a>
+        <a href={hrefForSettingsGroup('games-and-world')}>Change in Settings</a>
       </p>
       <details className="oyl-chooser__world-more">
         <summary>
@@ -2283,7 +2283,9 @@ function LapRaceControl(props: {
           )}
           <p className="tw:m-0">
             {offer.assisted ? LAP_RACE_CHOICE_TEXT.assistedOn : LAP_RACE_CHOICE_TEXT.assistedOff}{' '}
-            <a href={hrefFor(routeById('settings'))}>{LAP_RACE_CHOICE_TEXT.assistedLink}</a>
+            <a href={hrefForSettingsGroup('games-and-world')}>
+              {LAP_RACE_CHOICE_TEXT.assistedLink}
+            </a>
           </p>
         </>
       ) : null}

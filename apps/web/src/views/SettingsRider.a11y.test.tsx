@@ -85,7 +85,7 @@ async function choose(value: string): Promise<void> {
 
 describe('Settings with a rider-body port — #2839', () => {
   it('renders the two named options in a named group, and passes the audit before and after a save', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} athleteRider={riderPort()} />);
     await settle();
 
@@ -113,7 +113,7 @@ describe('Settings with a rider-body port — #2839', () => {
   });
 
   it('shows a stored choice as selected', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell capabilities={NO_BLUETOOTH} athleteRider={riderPort()} riderBody="male" />,
     );
@@ -124,7 +124,7 @@ describe('Settings with a rider-body port — #2839', () => {
   });
 
   it('is the only Female / Male control on Settings, and says on the screen it is both (2026-11-20)', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell
         capabilities={NO_BLUETOOTH}
@@ -151,7 +151,7 @@ describe('Settings with a rider-body port — #2839', () => {
   });
 
   it('says so, and keeps the rider they had, when the row is not there to write to', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell
         capabilities={NO_BLUETOOTH}
@@ -171,7 +171,7 @@ describe('Settings with a rider-body port — #2839', () => {
   });
 
   it('names the failure when the write throws', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell
         capabilities={NO_BLUETOOTH}
