@@ -45,7 +45,9 @@ import {
   KIT_NO_STORE,
   KIT_SAVED,
   APPEARANCE_STAYS_HERE,
+  BLOCK_NOTES_LABEL,
   SETTINGS_CARD_TITLES,
+  TONE_LABEL,
   assumedWeightStart,
 } from './SettingsView';
 import type { AthleteKitColourPort } from '../athlete/kit-colour-port';
@@ -993,6 +995,56 @@ describe('sounds — #400', () => {
       ),
     ).toBe(false);
     mounted.unmount();
+  });
+});
+
+describe('the workout sounds’ own switches — #3663', () => {
+  it('keeps each switch on this device: a fresh view over the same storage shows the new state', async () => {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const view = () =>
+      mount(
+        <SettingsView
+          units="metric"
+          onUnitsChange={() => undefined}
+          onRiderMassChange={() => undefined}
+          announcements={store}
+        />,
+      );
+    const named = (root: HTMLElement, name: string) =>
+      [...root.querySelectorAll<HTMLInputElement>('.oyl-sounds input[role="switch"]')].find(
+        (each) => (each.closest('label')?.textContent ?? '').trim() === name,
+      );
+
+    const first = await view();
+    expect(named(first.container, BLOCK_NOTES_LABEL)?.checked).toBe(true);
+    expect(named(first.container, TONE_LABEL)?.checked).toBe(false);
+    await act(async () => {
+      named(first.container, BLOCK_NOTES_LABEL)?.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      named(first.container, TONE_LABEL)?.click();
+      await Promise.resolve();
+    });
+    expect(first.container.textContent).toContain(ANNOUNCEMENTS_SAVED);
+    first.unmount();
+
+    const second = await view();
+    expect(named(second.container, BLOCK_NOTES_LABEL)?.checked).toBe(false);
+    expect(named(second.container, TONE_LABEL)?.checked).toBe(true);
+    // The master was not touched by either.
+    expect(readCuePreference(store)).toEqual({
+      ...DEFAULT_CUES,
+      tone: true,
+      blockNotes: false,
+    });
+    second.unmount();
   });
 });
 

@@ -1382,6 +1382,14 @@ function AnnouncementsPanel({
   );
 }
 
+/** #3663: the words of the Sounds section's two workout switches. */
+export const BLOCK_NOTES_LABEL = 'Two notes when a workout block changes';
+export const TONE_LABEL = 'Steady power tone during a workout';
+export const TONE_DESCRIPTION =
+  'A continuous tone that rises when your power is over the target and falls when it is ' +
+  'under. Silent with no power reading.';
+export const SOUND_SWITCHES_NEED_MASTER = 'These play only while Play sounds during a ride is on.';
+
 /**
  * Sounds during a ride — #400. Off by default, kept on this device beside the
  * announcements.
@@ -1393,6 +1401,18 @@ function AnnouncementsPanel({
  *
  * ⚠️ Nothing here claims a sound is better than the screen — the research does
  * not establish that. The claim is only what each sound means.
+ *
+ * ## Each workout sound its own switch — #3663
+ *
+ * Under the master, the block-change notes (on by default) and the steady
+ * power tone (off by default) each have a switch. Both are ALWAYS drawn and
+ * always operable, whatever the master says — a control that appears under a
+ * finger is worse than one that stays put — and with the master off one
+ * sentence under them says when they play. That sentence and the tone's own
+ * are the switches' descriptions (`aria-describedby`), so each is read with
+ * its switch. ⚠️ The tone's switch belongs inside the page's one Advanced
+ * disclosure, which #3644 adds; until it does, it is the section's last
+ * control, visible. `game/audio-cues.ts` does the gating, not this panel.
  */
 function SoundsPanel({
   storage,
@@ -1422,12 +1442,14 @@ function SoundsPanel({
         id="oyl-sounds-heading"
         help={
           <p className="oyl-muted">
-            Short sounds during a ride, as well as anything your screen reader says: a steady tone
-            during a workout that rises when your power is over the target and falls when it is
-            under, two rising notes when a workout block changes, and one low note as each
-            distance-to-go mark passes in the game. That note plays only with its spoken sentence,
-            so it needs announcements turned on above, with &ldquo;Say the distance to go&rdquo; set
-            to a distance. The tone is silent whenever there is no power reading.
+            Three sounds during a ride, as well as anything your screen reader says, each switched
+            on its own under Play sounds during a ride. Two rising notes when a workout block
+            changes, on unless you turn them off. A steady tone during a workout that rises when
+            your power is over the target and falls when it is under, off unless you turn it on. And
+            one low note as each distance-to-go mark passes in the game. That note plays only with
+            its spoken sentence, so it needs announcements turned on above, with &ldquo;Say the
+            distance to go&rdquo; set to a distance. The tone is silent whenever there is no power
+            reading.
           </p>
         }
       >
@@ -1465,6 +1487,44 @@ function SoundsPanel({
           }}
         />
       </p>
+      <div className="oyl-sounds__each">
+        <label className="oyl-announce__switch oyl-sounds__switch oyl-sounds__switch--under">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={preference.blockNotes}
+            aria-describedby={preference.enabled ? undefined : 'oyl-sounds-need-master'}
+            onChange={(event) => {
+              save({ ...preference, blockNotes: event.currentTarget.checked });
+            }}
+          />{' '}
+          {BLOCK_NOTES_LABEL}
+        </label>
+        <label className="oyl-announce__switch oyl-sounds__switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={preference.tone}
+            aria-describedby={
+              preference.enabled
+                ? 'oyl-sounds-tone-description'
+                : 'oyl-sounds-tone-description oyl-sounds-need-master'
+            }
+            onChange={(event) => {
+              save({ ...preference, tone: event.currentTarget.checked });
+            }}
+          />{' '}
+          {TONE_LABEL}
+        </label>
+        <p id="oyl-sounds-tone-description" className="oyl-muted">
+          {TONE_DESCRIPTION}
+        </p>
+        {preference.enabled ? null : (
+          <p id="oyl-sounds-need-master" className="oyl-muted">
+            {SOUND_SWITCHES_NEED_MASTER}
+          </p>
+        )}
+      </div>
       {message === undefined ? null : (
         <StatusMessage tone={message.tone} live>
           {message.text}

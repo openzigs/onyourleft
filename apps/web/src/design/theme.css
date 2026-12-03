@@ -10005,6 +10005,22 @@ html:has(.oyl-open-world__go) {
   gap: var(--oyl-space-sm);
 }
 
+/* #3663: the Sounds section's two workout switches — each a full-width row at
+   least 48 px tall (the owner's ruling; SC 2.5.5 asks 44), declared in `rem`
+   so at twice the text size the row grows and its words wrap rather than
+   clip. The block notes sit indented under the master; the indent is padding,
+   so the row keeps the section's full width. `controls.browser.spec.ts`
+   §"#3663" measures both, with the floor stripped as the control. */
+.oyl-sounds .oyl-sounds__switch {
+  display: flex;
+  min-block-size: 3rem;
+  box-sizing: border-box;
+}
+
+.oyl-sounds .oyl-sounds__switch--under {
+  padding-inline-start: var(--oyl-space-lg);
+}
+
 .oyl-sound input[type='range'],
 .oyl-sounds input[type='range'],
 .oyl-menu-sounds input[type='range'],

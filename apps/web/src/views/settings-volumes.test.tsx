@@ -146,7 +146,13 @@ describe('Settings — music, effects and cues, heard from the graph — #2056',
 
   it('cues: the ride’s volume reaches the cue bus at once', async () => {
     const store = disk();
-    writeCuePreference(store, { enabled: true, volume: 0.5, muted: false });
+    writeCuePreference(store, {
+      enabled: true,
+      volume: 0.5,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     const { fake, output } = await settings(store);
     const cues = busOf(fake, output, 'interval');
     expect(cues.gain.value).toBe(0.5);
