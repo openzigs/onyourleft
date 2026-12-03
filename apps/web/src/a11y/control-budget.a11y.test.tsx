@@ -39,8 +39,10 @@ import { settingsGroups, type SettingsGroupId } from '../views/settings/groups';
  */
 const BUDGET: Readonly<Record<SettingsGroupId, number>> = {
   you: 10,
-  // #3644 lowers this to 16 or fewer.
-  'look-and-sound': 31,
+  // #3644: Appearance (3), Menu sounds (1, its volume hidden until it is on),
+  // Music (2), Ride sounds (2) and the Announcements switch (1); the 22
+  // interval radios are under its Advanced disclosure. 31 on #3642's branch.
+  'look-and-sound': 9,
   // #3643 lowers this to 16 or fewer.
   'ride-screen': 31,
   'games-and-world': 13,
