@@ -190,6 +190,38 @@ describe('a bot pulling off early, a rider sitting in, and a pause — #3655', (
     expect(front).toEqual(full);
   });
 
+  it('a bot that is tired already pulls off in its first window: its pull counts for nothing', () => {
+    const { windows } = rideLine({ line: SEVEN, seed: 7, seconds: 5, rider: CLEAN });
+    const window = windows[2] as LineWindow;
+    const view = { atMs: window.atMs, sittingIn: false };
+    const full = riderTurnAhead(window.step.state, view);
+    // b3, to come: under a quarter of its 18 kJ, and exhausted with more than that left.
+    for (const energy of [
+      { wbalJoules: 0.2 * 18_000, exhausted: false },
+      { wbalJoules: 9_000, exhausted: true },
+    ]) {
+      const tired = riderTurnAhead(window.step.state, { ...view, energy: { b3: energy } });
+      expect(tired?.riders).toBe(5);
+      expect((full?.ms as number) - (tired?.ms as number)).toBeCloseTo(ROTATION_BOT_PULL_MS, 6);
+    }
+    // At the threshold itself it is not tired, and is planned from its reserve.
+    const at = riderTurnAhead(window.step.state, {
+      ...view,
+      energy: { b3: { wbalJoules: 0.25 * 18_000, exhausted: false } },
+    });
+    expect((full?.ms as number) - (at?.ms as number)).toBeCloseTo(
+      ROTATION_BOT_PULL_MS * (1 - (0.5 + 0.5 * 0.25)),
+      6,
+    );
+    // The front itself, tired: what is left of its pull is not waited for either.
+    const left = (window.step.state.pull?.endsAtMs as number) - window.atMs;
+    const front = riderTurnAhead(window.step.state, {
+      ...view,
+      energy: { b1: { wbalJoules: 1_000, exhausted: false } },
+    });
+    expect((full?.ms as number) - (front?.ms as number)).toBeCloseTo(left, 6);
+  });
+
   it('a rider who sits in has no turn coming: no reading, wherever they are in the line', () => {
     const { windows } = rideLine({
       line: SEVEN,

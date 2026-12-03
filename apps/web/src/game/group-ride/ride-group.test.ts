@@ -627,16 +627,8 @@ describe("the rider's cue and the role strip — #3305", () => {
     return newCues(held).map(({ session }) => session.cue?.kind ?? '');
   }
 
-  // #3655: from the last of four the line moves up once under the rider before they are next.
-  const TURN = [
-    'line-up',
-    'next-up',
-    'your-pull',
-    'pull-off',
-    'ease',
-    'last-wheel',
-    'back-in-line',
-  ];
+  // #3655: no `line-up` behind three bots: a line of four is under `CUE_LINE_UP_LINE_LEAST`.
+  const TURN = ['next-up', 'your-pull', 'pull-off', 'ease', 'last-wheel', 'back-in-line'];
   /** Long enough for three turns, the fade and the next pull: each case rides one ride (#1688). */
   const FADE_SECONDS = 480;
   /** Long enough for three turns and a window past the third. */

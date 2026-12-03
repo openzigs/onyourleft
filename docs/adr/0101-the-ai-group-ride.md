@@ -1178,10 +1178,19 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   3. **The gap gives way to the look-ahead.** The strip's detail holds one phrase. On a wheel
      and within the 2 m band of `close-gap`, it is now the look-ahead where it was *Gap 0.6
      m*; past the band it is the gap, as before. **Recommended:** as built.
-  **The recorded ride is not changed, and the version is not raised.** Nothing the line
-  decides or a bot rides is changed, no input to the rules is added, and the look-ahead is
-  read from the rotation and written nowhere. The kept ride lists corrections, not events
-  (`GroupRideFact.corrections`): one of them is kept a window later where a `line-up` or a
-  later `next-up` is said in the window it would have been.
+  **The version is raised, to 17** (15 is #3635's and 16 is #3631's; the coordinator's
+  decision of 2026-12-03 on the review of PR 3673). Nothing the line decides or a bot rides is
+  changed, no input to the rules is added, and the look-ahead is read from the rotation and
+  written nowhere. But a replay must say the cues the ride was ridden with, which is why 8 was
+  raised (#3501): `next-up` is said some 20 s later than it was, `line-up` is new, and a
+  correction kept with the ride (`GroupRideFact.corrections`) is kept a window later where
+  one of them is said in the window it would have been.
+  **`line-up` is not said in a line of fewer than six** (five bots and the rider): in a
+  smaller one the rider is third one or two pulls after their own, so it would be said every
+  turn, on the smallest groups and on the first ride's line of three bots. Measured on the
+  ceiling test's road with three bots: 2.93 cues a minute with it, 2.5 without. And
+  `next-up` is once for the pull it announces the end of, so a role that flickers off the
+  second wheel and back in those ten seconds does not say it twice; and the look-ahead
+  counts nothing for a bot that is tired already, which pulls off in its first window.
   Built in `packages/domain/src/group-ride/turn-ahead.ts` and `cues.ts`, and
-  `apps/web/src/game/hud/group-ride-hud.ts`, `GROUP_RIDE_CODE_VERSION` unchanged. (#3655)
+  `apps/web/src/game/hud/group-ride-hud.ts`, `GROUP_RIDE_CODE_VERSION` 17. (#3655)

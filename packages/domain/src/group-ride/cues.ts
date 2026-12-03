@@ -46,12 +46,17 @@
  *   moves them up is the strip's to show and is not said: said for each, a
  *   clean rider's ride went over {@link CUE_CEILING_PER_MINUTE} (2.67 a
  *   minute against 2.5 on the fixture ride), and the owner had found the
- *   sounds busy already. Not for a rider who is now next, whose cue is
+ *   sounds busy already. **Not in a line of fewer than
+ *   {@link CUE_LINE_UP_LINE_LEAST}** members: there the rider is put third as
+ *   they come back from their pull, so it would be said on every turn, two
+ *   pulls apart, on the smallest groups and the first ride. Not for a rider who is now next, whose cue is
  *   `next-up`; not for one who sits in, who has no turn coming; and not for
  *   a seat gained along the road with the same front, which is `move-up`'s
  *   business and the strip's.
  * - **`next-up`** {@link CUE_NEXT_UP_AHEAD_MS} before the pull ahead of the
- *   rider ends, **once a turn** ({@link CueState.nextUpSaid}): until #3655 it
+ *   rider ends, **once for that pull** ({@link CueState.nextUpSaidFor}), so a
+ *   rider whose role flickers off the second wheel and back in those ten
+ *   seconds is not told twice: until #3655 it
  *   was said the moment the rider reached the second wheel, a whole pull
  *   before their turn. A rider who reaches the second wheel with less than
  *   that left of the pull ahead is told at once. Where the bot ahead pulls
@@ -439,6 +444,16 @@ export const CUE_CEILING_PER_MINUTE = 2.5;
  */
 export const CUE_LINE_UP_SEAT = 2;
 
+/**
+ * The fewest members a line has for `line-up` to be said in it (#3655, the
+ * review of PR 3673): **6**, five bots and the rider. In a smaller line the
+ * change that makes the rider third is one or two pulls after their own, so
+ * the cue would be said every turn with little between: measured on the
+ * ceiling test's road with three bots, 2.93 cues a minute with it against
+ * 2.5 without. The first ride's line is three bots.
+ */
+export const CUE_LINE_UP_LINE_LEAST = 6;
+
 /** What the selector reads, once per decision window. */
 export interface CueView {
   /** The rotation's answer for this instant. */
@@ -497,8 +512,12 @@ export interface CueState {
    * told again.
    */
   readonly placeSaidSeat: number | null;
-  /** Whether `next-up` has been said in this stay on the second wheel (#3655): once a turn. */
-  readonly nextUpSaid: boolean;
+  /**
+   * When the pull `next-up` was last said for began (`RotationPull.fromMs`),
+   * or `null` before any (#3655): once for a pull, whatever the rider's role
+   * does in its last ten seconds.
+   */
+  readonly nextUpSaidFor: number | null;
   /** The front member and the rider's seat, front nought, at the last window; `null` before it, and the seat for a rider out of the order (#3655). */
   readonly front: string | null;
   readonly seat: number | null;
@@ -609,7 +628,7 @@ export function startCues(atMs: number, coaching: CueCoaching = {}): CueState {
     marks: noMarks,
     climbing: false,
     placeSaidSeat: null,
-    nextUpSaid: false,
+    nextUpSaidFor: null,
     front: null,
     seat: null,
     besideSinceMs: null,
@@ -738,10 +757,10 @@ function eventsNow(
     // #3655: once a turn, about ten seconds before the pull ahead of them ends.
     'next-up':
       role === 'second-wheel' &&
-      !state.nextUpSaid &&
       !through &&
       pull !== null &&
       pull.by === front &&
+      state.nextUpSaidFor !== pull.fromMs &&
       line.atMs >= pull.endsAtMs - CUE_NEXT_UP_AHEAD_MS,
     'your-pull': role === 'on-front' && was !== 'on-front',
     'pull-off': rotation.requests.some(
@@ -765,7 +784,8 @@ function eventsNow(
       state.front !== front &&
       state.seat !== null &&
       seat < state.seat &&
-      seat === CUE_LINE_UP_SEAT,
+      seat === CUE_LINE_UP_SEAT &&
+      rotation.state.line.length >= CUE_LINE_UP_LINE_LEAST,
     climb: climbing && !state.climbing,
     // Once a wait the rider is told of: a soft wait that becomes a real one says it then.
     regroup: waitTold && !state.waitTold,
@@ -974,11 +994,11 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     climbing,
     // #3622: another seat is another place to be told of.
     placeSaidSeat: state.placeSaidSeat === seat ? seat : null,
-    // #3655: said or queued with a reading, once for a stay on the second wheel.
-    nextUpSaid:
-      role === 'second-wheel'
-        ? state.nextUpSaid || (view.powerWatts !== null && detected.includes('next-up'))
-        : false,
+    // #3655: said or queued with a reading, once for the pull it announces the end of.
+    nextUpSaidFor:
+      view.powerWatts !== null && detected.includes('next-up')
+        ? (view.rotation.state.pull?.fromMs ?? state.nextUpSaidFor)
+        : state.nextUpSaidFor,
     front: order[0] ?? null,
     seat: seat < 0 ? null : seat,
     besideSinceMs,

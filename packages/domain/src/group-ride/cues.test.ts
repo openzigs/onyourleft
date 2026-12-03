@@ -25,6 +25,7 @@ import {
   CUE_KINDS,
   CUE_LEVEL_KINDS,
   CUE_LEVELS,
+  CUE_LINE_UP_LINE_LEAST,
   CUE_LINE_UP_SEAT,
   CUE_NEXT_UP_AHEAD_MS,
   CUE_PAST_FRONT_DWELL_MS,
@@ -1090,6 +1091,50 @@ describe('the clean rider is not nagged: cues a minute under the stated ceiling'
   });
 });
 
+/**
+ * The ceiling at the smallest groups (#3655, the review of PR 3673). `line-up` is said from five
+ * bots up, so five is the smallest group it can add to; four is the smallest that holds the
+ * ceiling on every road here.
+ *
+ * ⚠️ **Three bots do not hold it, and did not before #3655**: with the rider on the last wheel,
+ * as the game sets a line up, a clean rider hears 2.50 a minute on the ceiling test's road and
+ * 2.80 on a flat one, with no `line-up` at all, because their turn comes round every two
+ * minutes and each turn is six events. #3655 says as many `next-up`s as before and adds none
+ * there. That is issue 3702's, not a case here: a case at three bots would be red on the base.
+ */
+describe('the smallest groups are under the ceiling too — #3655, the review of PR 3673', () => {
+  const climbAheadM = (frontM: number): number | null => {
+    const into = frontM % 4_000;
+    return into < 3_000 ? 3_000 - into : into < 3_400 ? 0 : 4_000 - into + 3_000;
+  };
+  const cases = [4, 5].flatMap((bots) =>
+    (['last', 'third'] as const).flatMap((seat) =>
+      (['climbs', 'flat'] as const).map((road) => [bots, seat, road] as const),
+    ),
+  );
+  it.each(cases)(
+    '%i bots, the rider %s in the line, %s: at most 2.5 a minute',
+    (bots, seat, road) => {
+      const others = Array.from({ length: bots }, (_, index) => bot(`b${String(index + 1)}`));
+      const line =
+        seat === 'last' ? [...others, RIDER] : [...others.slice(0, 2), RIDER, ...others.slice(2)];
+      const windows = rideLine({
+        line,
+        seed: 7,
+        seconds: 1_800,
+        rider: CLEAN,
+        ...(road === 'climbs' ? { climbAheadM } : {}),
+      }).windows;
+      const spoken = kinds(cuesOver(windows).said);
+      // `line-up` is in the count from five bots, and not said under that.
+      expect(spoken.includes('line-up')).toBe(line.length >= CUE_LINE_UP_LINE_LEAST);
+      const perMinute = spoken.length / 30;
+      expect(perMinute).toBeGreaterThan(0.5);
+      expect(perMinute).toBeLessThanOrEqual(CUE_CEILING_PER_MINUTE);
+    },
+  );
+});
+
 describe('deterministic, once per window, and only for a line with a rider', () => {
   it('the same inputs give the same cues', () => {
     const windows = ride({ rider: CLEAN });
@@ -1353,6 +1398,14 @@ function butTheTurn(selections: readonly MainSelection[]): MainSelection[] {
   return selections.filter(([, kind]) => !TURN_KINDS.includes(kind));
 }
 
+/**
+ * The `next-up`s of `fixtures/cues-main.ts` that are no longer said, by fixture (#3655):
+ * each was said on main as the rider reached the second wheel, before a climb's hold
+ * began, and its ten seconds before the turn now fall inside that hard effort, where
+ * nothing is said but what the line's safety needs. Every other fixture says as many as main.
+ */
+const NEXT_UPS_LOST: Readonly<Record<string, number>> = { climb: 1 };
+
 describe('learn is what main selected, window for window — #3422', () => {
   it.each(Object.keys(CUES_ON_MAIN))(
     '%s: learn, named or not, replays main’s cue sequence',
@@ -1369,9 +1422,10 @@ describe('learn is what main selected, window for window — #3422', () => {
       // ten seconds before the `your-pull` it announces, to within the window either side.
       const nextUps = now.filter(([, kind]) => kind === 'e:next-up').map(([at]) => at);
       const pulls = now.filter(([, kind]) => kind === 'e:your-pull').map(([at]) => at);
-      expect(nextUps.length).toBeLessThanOrEqual(
-        main.filter(([, kind]) => kind === 'e:next-up').length,
-      );
+      const LOST = NEXT_UPS_LOST[name] ?? 0;
+      // Finding 5 of the review of PR 3673: as many as on main, so the kind whose timing
+      // changed is still required of every fixture that had it.
+      expect(nextUps.length).toBe(main.filter(([, kind]) => kind === 'e:next-up').length - LOST);
       for (const at of nextUps) {
         const pull = pulls.find((each) => each > at);
         // A ride that ends, or a script that takes the rider off the line, before the pull has none.
@@ -1473,6 +1527,40 @@ describe('#3655: when the rider’s turn on the front is coming', () => {
     const all = saidAt(windows, said, 'line-up');
     expect(all.every((each) => each.seat === CUE_LINE_UP_SEAT)).toBe(true);
     expect(all.length).toBeLessThanOrEqual(selectedAt(said, 'your-pull').length);
+  });
+
+  it('line-up is not said in a line of fewer than six: there it would be every turn, two pulls apart', () => {
+    // Four bots and the rider: back from their pull they are fifth, and third two changes on.
+    const five = [bot('b1'), bot('b2'), RIDER, bot('b3'), bot('b4')];
+    expect(five.length).toBe(CUE_LINE_UP_LINE_LEAST - 1);
+    const windows = ride({ line: five, rider: CLEAN, seconds: 450 });
+    // The change that makes them third happens, on the way round after a pull.
+    const thirds = windows.filter(
+      (window, at) =>
+        at > 0 &&
+        window.order.indexOf('you') === CUE_LINE_UP_SEAT &&
+        (windows[at - 1] as LineWindow).order.indexOf('you') === CUE_LINE_UP_SEAT + 1,
+    );
+    expect(thirds.length).toBeGreaterThan(0);
+    const spoken = kinds(cuesOver(windows).said);
+    expect(spoken).not.toContain('line-up');
+    expect(spoken).toContain('next-up');
+    // And in a line of six, the same rider is told.
+    expect(SIX.length).toBe(CUE_LINE_UP_LINE_LEAST);
+    expect(kinds(cuesOver(ride({ rider: CLEAN, seconds: 450 })).said)).toContain('line-up');
+  });
+
+  it('next-up is once for the pull: a role that flickers off the second wheel for a window does not say it again', () => {
+    const windows = ride({ rider: CLEAN, seconds: 120 });
+    const plain = selectedAt(cuesOver(windows).said, 'next-up');
+    expect(plain).toHaveLength(1);
+    const first = plain[0] as number;
+    // Two seconds after it is said, the rider is `gapped` for one window, then back.
+    const flickered = cuesOver(windows, {
+      step: roleFrom('gapped', first + 2_000, first + 3_000),
+    }).said;
+    expect(selectedAt(flickered, 'next-up')).toEqual([first]);
+    expect(selectedAt(flickered, 'your-pull')).toHaveLength(1);
   });
 
   it('line-up is not said to a rider who sits in: no turn is coming', () => {

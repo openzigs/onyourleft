@@ -15,7 +15,11 @@
  *   climb, or by a line that waits) has nothing left, **never less**;
  * - **every pull after it**, as planned: `rotation.ts` §`botPullPlannedMs`,
  *   the bot's strength and what is left of its reserve now, without the seeded
- *   variation it is drawn with when it reaches the front (±10 %).
+ *   variation it is drawn with when it reaches the front (±10 %);
+ * - **a bot that is tired already has none**: exhausted, or under
+ *   {@link ROTATION_TIRED_WBAL_SHARE} of its W′, it comes round in the first
+ *   window it could (`rotation.ts` §`tired`), so its pull, running or to
+ *   come, counts for nothing here.
  *
  * So it is an estimate, for a reading that says "about": a tired bot pulls off
  * early and the answer falls by what was left of its pull, in the window the
@@ -36,7 +40,7 @@
  */
 
 import type { BotEnergy } from '../lap-race/wbal';
-import { botPullPlannedMs, type RotationState } from './rotation';
+import { botPullPlannedMs, ROTATION_TIRED_WBAL_SHARE, type RotationState } from './rotation';
 
 /** What {@link riderTurnAhead} reads beside the rotation. */
 export interface TurnAheadView {
@@ -66,10 +70,21 @@ export function riderTurnAhead(state: RotationState, view: TurnAheadView): TurnA
   const { pull } = state;
   let ms = 0;
   ahead.forEach((id, at) => {
+    const member = state.line.find((each) => each.id === id);
+    const energy = view.energy?.[id];
+    // Tired already, as the rotation reads it: it pulls off in its first window.
+    if (
+      member?.kind === 'bot' &&
+      energy !== undefined &&
+      (energy.exhausted ||
+        energy.wbalJoules < ROTATION_TIRED_WBAL_SHARE * member.capacity.wPrimeJoules)
+    ) {
+      return;
+    }
     ms +=
       at === 0 && pull !== null && pull.by === id
         ? Math.max(0, pull.endsAtMs - view.atMs)
-        : botPullPlannedMs(state.line, id, view.energy?.[id]);
+        : botPullPlannedMs(state.line, id, energy);
   });
   return { riders: ahead.length, ms };
 }
