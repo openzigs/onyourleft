@@ -1923,7 +1923,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         countdown ONLY while the rider is on the front, else
                         the gap to the wheel ahead; **or the rider's seat,
                         *Your place 4 of 8*, where the rules' seat is not
-                        the place shown**, #3622) and *Group* (the group's
+                        the place shown**, #3622; **or how far off the
+                        rider's turn is, *Front in 2 riders · ~50 s* and
+                        *You're next · ~20 s***, #3655: domain
+                        `riderTurnAhead` through `GroupRideHud.frontIn`, for
+                        a rider on a wheel inside the 2 m gap band who has
+                        not sat in, heard in words through
+                        `HudReading.detailSaid`, and never live) and *Group* (the group's
                         speed now; under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain
@@ -1931,7 +1937,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         kind without one is a type error; ⚠️ every sentence
                         is the owner's to approve), a labelled notice drawn
                         as the AI pacer's line, on the HUD for 8 s of the
-                        group's clock. `ride-group.ts` steps domain
+                        group's clock. `line-up` (#3655) is the one kind
+                        shown with a figure, the rider's place as a word
+                        (`groupRideLineUpText`, `Cue.place`). `ride-group.ts` steps domain
                         `stepCues` on each tick's rotation and the view it
                         read (`GroupRideTick.line`) with the rider's power
                         (no reading, no cue) and keeps the last cue;

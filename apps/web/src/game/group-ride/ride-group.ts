@@ -154,10 +154,12 @@ import {
   nextUnit,
   noDropWaitTold,
   raceRandom,
+  riderTurnAhead,
   startCues,
   startGroupRide,
   stepCues,
   stepGroupRide,
+  type BotEnergy,
   type CueState,
   type GroupRideState,
   type GroupRoad,
@@ -972,6 +974,12 @@ function drawnPlace(session: GroupRideSession): number {
  * strip reads it under the place, so a rider who is not where the line has
  * them is told where that is.
  *
+ * **The turn ahead** (#3655, the owner's ride of 2026-12-03): `frontIn`, how
+ * many riders pull before the rider and about how long that takes
+ * (`@onyourleft/domain` §`riderTurnAhead`), for a rider of the line who is not
+ * on the front and has not sat in. Read from the rotation and written
+ * nowhere: the ride is the same ride with and without it.
+ *
  * In Quiet (#3422) the strip also carries the cue: `carrying.cue` is the one
  * to carry, none included, and the session's last where `carrying` is absent.
  * `GameView` names the cue it has offered the announcer, so the strip changes
@@ -1042,6 +1050,15 @@ export function groupRideStrip(
         : rotation.aside === GROUP_RIDE_RIDER_ID
           ? order.length + 1
           : undefined;
+  // #3655: how far off the rider's turn on the front is: the pulls still
+  // ahead of them, at each bot's reserve now. For a rider of the line who is
+  // not on the front; never beside *Waiting for you*, a warning or *Dropped*.
+  const energy: Record<string, BotEnergy> = {};
+  for (const [id, bot] of Object.entries(bots)) energy[id] = bot.energy;
+  const turn =
+    warned || dropped || !isLineRole(session.role) || noDropWaitTold(session.state.noDrop)
+      ? null
+      : riderTurnAhead(rotation, { atMs, sittingIn: session.sittingIn, energy });
   const front = order[0];
   const lineSpeed =
     front === GROUP_RIDE_RIDER_ID
@@ -1070,6 +1087,8 @@ export function groupRideStrip(
     ...(session.role === 'off-the-front' ? { ahead: true } : {}),
     // #3622: the seat the rules have the rider in, where it is not the place shown.
     ...(seat === undefined || seat === place ? {} : { seat }),
+    // #3655: the riders who pull before them, and about how long that takes.
+    ...(turn === null ? {} : { frontIn: { riders: turn.riders, seconds: turn.ms / 1_000 } }),
     ...(quiet === undefined ? {} : { quiet }),
     mark: groupRideMarkShowing(session.mark, atMs / 1_000),
   };

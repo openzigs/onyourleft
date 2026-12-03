@@ -25,6 +25,7 @@ import {
   CUE_KINDS,
   CUE_LEVEL_KINDS,
   CUE_LEVELS,
+  CUE_NEXT_UP_AHEAD_MS,
   CUE_PAST_FRONT_DWELL_MS,
   CUE_PAST_FRONT_METRES,
   CUE_PLACE_GRACE_MS,
@@ -187,7 +188,11 @@ describe('the next rotation cues the same events again', () => {
       (each, at) => at > firstBack && each.cue?.kind === 'back-in-line',
     );
     expect(secondBack).toBeGreaterThan(firstBack);
+    // #3655: from the back of a line of six the line moves up under them three times first.
     expect(kinds(said.slice(firstBack + 1, secondBack + 1))).toEqual([
+      'line-up',
+      'line-up',
+      'line-up',
       'next-up',
       'your-pull',
       'pull-off',
@@ -474,6 +479,8 @@ function scenario(
     case 'ease':
     case 'last-wheel':
     case 'back-in-line':
+    // #3655: after their pull the clean rider is at the back, and the line moves up under them.
+    case 'line-up':
       return { windows: clean, alter: {} };
     case 'coming-through':
       // #3499: a rider on the front from the start who never presses and holds the group's speed.
@@ -1049,11 +1056,18 @@ describe('no cue urges more effort, and none carries a power', () => {
   it('a cue is a kind and a family, and its type names no power and no target', () => {
     const declared = /export type Cue =([\s\S]*?);\n/.exec(cuesSource)?.[1] ?? '';
     expect(declared).toContain('kind');
-    expect(declared).not.toMatch(/watt|power|target|speed|metres|number/i);
+    // #3655: `line-up` carries the rider's place, where they are; it is the one figure a cue has.
+    expect(declared.match(/number/g)).toHaveLength(1);
+    expect(declared.replace('readonly place?: number', '')).not.toMatch(
+      /watt|power|target|speed|metres|number/i,
+    );
     for (const kind of CUE_KINDS) {
       const { windows, alter } = scenario(kind);
       for (const each of cuesOver(windows, alter).said) {
-        if (each.cue !== null) expect(Object.keys(each.cue).sort()).toEqual(['family', 'kind']);
+        if (each.cue === null) continue;
+        expect(Object.keys(each.cue).sort()).toEqual(
+          each.cue.kind === 'line-up' ? ['family', 'kind', 'place'] : ['family', 'kind'],
+        );
       }
     }
   });
@@ -1332,6 +1346,18 @@ describe('coaching levels: which kinds each level can select — #3422', () => {
   });
 });
 
+/**
+ * The two kinds #3655 changed since `fixtures/cues-main.ts` was captured: `line-up` is new,
+ * and `next-up` is said ten seconds before the rider's turn where `main` said it as they
+ * reached the second wheel. Every other selection is `main`'s, window for window.
+ */
+const TURN_KINDS = ['e:next-up', 'e:line-up'];
+
+/** `selections` without #3655's two kinds. */
+function butTheTurn(selections: readonly MainSelection[]): MainSelection[] {
+  return selections.filter(([, kind]) => !TURN_KINDS.includes(kind));
+}
+
 describe('learn is what main selected, window for window — #3422', () => {
   it.each(Object.keys(CUES_ON_MAIN))(
     '%s: learn, named or not, replays main’s cue sequence',
@@ -1339,18 +1365,167 @@ describe('learn is what main selected, window for window — #3422', () => {
       const { windows, alter } = mainRide(name);
       const main = CUES_ON_MAIN[name] as readonly MainSelection[];
       expect(main.length).toBeGreaterThan(0);
-      expect(packed(cuesOver(windows, alter).said)).toEqual(main);
+      const now = packed(cuesOver(windows, alter).said);
+      expect(butTheTurn(now)).toEqual(butTheTurn(main));
       expect(packed(cuesOver(windows, { ...alter, coaching: { level: 'learn' } }).said)).toEqual(
-        main,
+        now,
       );
+      // #3655: `next-up` is never said more often than on main, and each one said is the
+      // ten seconds before the `your-pull` it announces, to within the window either side.
+      const nextUps = now.filter(([, kind]) => kind === 'e:next-up').map(([at]) => at);
+      const pulls = now.filter(([, kind]) => kind === 'e:your-pull').map(([at]) => at);
+      expect(nextUps.length).toBeLessThanOrEqual(
+        main.filter(([, kind]) => kind === 'e:next-up').length,
+      );
+      for (const at of nextUps) {
+        const pull = pulls.find((each) => each > at);
+        // A ride that ends, or a script that takes the rider off the line, before the pull has none.
+        if (pull === undefined) continue;
+        expect(pull - at).toBeGreaterThanOrEqual(CUE_NEXT_UP_AHEAD_MS);
+        expect(pull - at).toBeLessThanOrEqual(CUE_NEXT_UP_AHEAD_MS + 2 * ROTATION_WINDOW_MS);
+      }
       // With fading on, it is main's until the fade.
       const fading = cuesOver(windows, { ...alter, coaching: FADING }).said;
       const fadeAt = selectedAt(fading, 'coaching-fades')[0] ?? Number.POSITIVE_INFINITY;
-      expect(packed(fading).filter(([at]) => at < fadeAt)).toEqual(
-        main.filter(([at]) => at < fadeAt),
+      expect(butTheTurn(packed(fading).filter(([at]) => at < fadeAt))).toEqual(
+        butTheTurn(main.filter(([at]) => at < fadeAt)),
       );
     },
   );
+});
+
+describe('#3655: when the rider’s turn on the front is coming', () => {
+  /** Each window that said `kind`, with the rider's seat (front nought) in it. */
+  const saidAt = (
+    windows: readonly LineWindow[],
+    said: readonly Said[],
+    kind: CueKind,
+  ): { atMs: number; seat: number; cue: Cue }[] =>
+    said.flatMap((each, at) =>
+      each.cue?.kind === kind
+        ? [
+            {
+              atMs: each.atMs,
+              seat: (windows[at] as LineWindow).order.indexOf('you'),
+              cue: each.cue,
+            },
+          ]
+        : [],
+    );
+
+  it('next-up is said once a turn, ten seconds before the pull ahead of the rider ends', () => {
+    const windows = ride({ rider: CLEAN, seconds: 450 });
+    const { said } = cuesOver(windows);
+    const nextUps = saidAt(windows, said, 'next-up');
+    const pulls = selectedAt(said, 'your-pull');
+    // One for each turn the rider took, and never two for one.
+    expect(nextUps).toHaveLength(pulls.length);
+    expect(pulls.length).toBeGreaterThanOrEqual(2);
+    nextUps.forEach((each, turn) => {
+      const window = windows.find((one) => one.atMs === each.atMs) as LineWindow;
+      const endsAtMs = window.step.state.pull?.endsAtMs as number;
+      // In the first window inside the ten seconds, and not the window they reached the wheel.
+      expect(each.seat).toBe(1);
+      expect(endsAtMs - each.atMs).toBeLessThanOrEqual(CUE_NEXT_UP_AHEAD_MS);
+      expect(endsAtMs - each.atMs).toBeGreaterThan(CUE_NEXT_UP_AHEAD_MS - ROTATION_WINDOW_MS);
+      expect(each.atMs).toBeLessThan(pulls[turn] as number);
+      const reached = windows.find(
+        (one) => one.atMs > (pulls[turn - 1] ?? -1) && one.roles['you'] === 'second-wheel',
+      ) as LineWindow;
+      expect(each.atMs - reached.atMs).toBeGreaterThan(CUE_NEXT_UP_AHEAD_MS);
+    });
+  });
+
+  it('a rider who reaches the second wheel inside the ten seconds is told at once', () => {
+    const windows = ride({ rider: CLEAN });
+    const reached = windows.find((window) => window.roles['you'] === 'second-wheel') as LineWindow;
+    // The pull ahead of them has five seconds left from the window they reach the wheel.
+    const short = (window: LineWindow): RotationStep => {
+      const { pull } = window.step.state;
+      return window.roles['you'] === 'second-wheel' && pull !== null
+        ? {
+            ...window.step,
+            state: { ...window.step.state, pull: { ...pull, endsAtMs: reached.atMs + 5_000 } },
+          }
+        : window.step;
+    };
+    const { said } = cuesOver(windows, { step: short });
+    expect(selectedAt(said, 'next-up')[0]).toBe(reached.atMs);
+  });
+
+  it('line-up is said once for each pull change that moves the rider up, with their place', () => {
+    const windows = ride({ rider: CLEAN, seconds: 450 });
+    const { said } = cuesOver(windows);
+    const back = selectedAt(said, 'back-in-line')[0] as number;
+    const next = selectedAt(said, 'next-up').find((at) => at > back) as number;
+    const ups = saidAt(windows, said, 'line-up').filter((each) => each.atMs < next);
+    // From the back of six: fifth, fourth, third, and then they are next, which `next-up` says.
+    expect(ups.map((each) => each.cue)).toEqual([
+      { family: 'event', kind: 'line-up', place: 5 },
+      { family: 'event', kind: 'line-up', place: 4 },
+      { family: 'event', kind: 'line-up', place: 3 },
+    ]);
+    for (const each of ups) {
+      // Said in the window the front changed, and the place is the seat they have in it.
+      const at = windows.findIndex((window) => window.atMs === each.atMs);
+      expect((windows[at] as LineWindow).order[0]).not.toBe(
+        (windows[at - 1] as LineWindow).order[0],
+      );
+      expect(each.cue).toHaveProperty('place', each.seat + 1);
+    }
+    // Never for the change that makes them next.
+    expect(saidAt(windows, said, 'line-up').every((each) => each.seat >= 2)).toBe(true);
+  });
+
+  it('line-up is not said to a rider who sits in: no turn is coming', () => {
+    const line = [bot('b1'), bot('b2'), bot('b3'), bot('b4'), RIDER, bot('b5')];
+    const windows = ride({ line, rider: { sittingInFromMs: 0 }, seconds: 300 });
+    // The line still moves up under them.
+    const seats = new Set(windows.map((window) => window.order.indexOf('you')));
+    expect(seats.size).toBeGreaterThan(2);
+    const { said } = cuesOver(windows);
+    expect(kinds(said)).not.toContain('line-up');
+    expect(kinds(said)).not.toContain('next-up');
+  });
+
+  it('a seat gained along the road, with the same front, is no line-up', () => {
+    const windows = ride({ rider: CLEAN, seconds: 200 });
+    // A window with the rider on the last wheel and the same front in the next.
+    const at = windows.findIndex(
+      (window, index) =>
+        window.atMs >= 100_000 &&
+        window.roles['you'] === 'last-wheel' &&
+        (windows[index + 1] as LineWindow).order[0] === window.order[0],
+    );
+    const from = (windows[at] as LineWindow).atMs;
+    // From the next window the rider is seated one nearer the front than the script has them.
+    const swapped = (window: LineWindow): RotationStep => {
+      const order = [...window.step.state.order];
+      const seat = order.indexOf('you');
+      if (window.atMs <= from) return window.step;
+      [order[seat - 1], order[seat]] = [order[seat] as string, order[seat - 1] as string];
+      return {
+        ...window.step,
+        state: { ...window.step.state, order },
+        roles: { ...window.step.roles, you: 'in-line' },
+      };
+    };
+    const few = windows.slice(0, at + 2);
+    const { said, state } = cuesOver(few, { step: swapped });
+    // The seat was gained, and the selector saw it.
+    expect(state.seat).toBe((few[at] as LineWindow).order.indexOf('you') - 1);
+    expect(selectedAt(said, 'line-up').filter((each) => each > from)).toEqual([]);
+  });
+
+  it('both are learn’s: remind and quiet say neither', () => {
+    const windows = ride({ rider: CLEAN, seconds: 450 });
+    for (const level of ['remind', 'quiet'] as const) {
+      const spoken = kinds(cuesOver(windows, { coaching: { level } }).said);
+      expect(spoken).not.toContain('line-up');
+      expect(spoken).not.toContain('next-up');
+      expect(spoken).toContain('your-pull');
+    }
+  });
 });
 
 describe('learn fades to remind after three clean rotations — #3422', () => {

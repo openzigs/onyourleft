@@ -526,6 +526,37 @@ function seated(order: readonly string[], riderId: string | null, sittingIn: boo
   return seats;
 }
 
+/**
+ * How long a bot's pull is planned to be before its seeded variation, ms:
+ * {@link ROTATION_BOT_PULL_MS} times its strength (its critical power over the
+ * bots' mean, held to {@link ROTATION_PULL_STRENGTH_LEAST} –
+ * {@link ROTATION_PULL_STRENGTH_MOST}) times what is left of its reserve.
+ * {@link startPull} draws the pull from it; `turn-ahead.ts` (#3655) reads it
+ * for the pulls still ahead of the rider. With no `energy`, a full reserve.
+ * `0` for an id that is not a bot of `line`.
+ */
+export function botPullPlannedMs(
+  line: readonly LineMember[],
+  id: string,
+  energy?: BotEnergy,
+): number {
+  const member = line.find((each) => each.id === id);
+  if (member?.kind !== 'bot') return 0;
+  let total = 0;
+  let bots = 0;
+  for (const each of line) {
+    if (each.kind !== 'bot') continue;
+    total += each.capacity.cpWatts;
+    bots += 1;
+  }
+  const strength = Math.min(
+    ROTATION_PULL_STRENGTH_MOST,
+    Math.max(ROTATION_PULL_STRENGTH_LEAST, member.capacity.cpWatts / (total / bots)),
+  );
+  const reserve = energy === undefined ? 1 : energy.wbalJoules / member.capacity.wPrimeJoules;
+  return ROTATION_BOT_PULL_MS * strength * (0.5 + 0.5 * reserve);
+}
+
 /** A pull for whoever is at the front of `order` from `atMs`, with the generator after any draw. */
 function startPull(
   state: RotationState,
@@ -547,21 +578,9 @@ function startPull(
       random,
     };
   }
-  let total = 0;
-  let bots = 0;
-  for (const each of state.line) {
-    if (each.kind !== 'bot') continue;
-    total += each.capacity.cpWatts;
-    bots += 1;
-  }
-  const strength = Math.min(
-    ROTATION_PULL_STRENGTH_MOST,
-    Math.max(ROTATION_PULL_STRENGTH_LEAST, member.capacity.cpWatts / (total / bots)),
-  );
-  const reserve = (view.energy[front] as BotEnergy).wbalJoules / member.capacity.wPrimeJoules;
   const { value, next } = nextUnit(random);
   const variation = 1 + ROTATION_PULL_VARIATION * (2 * value - 1);
-  const length = ROTATION_BOT_PULL_MS * strength * (0.5 + 0.5 * reserve) * variation;
+  const length = botPullPlannedMs(state.line, front, view.energy[front] as BotEnergy) * variation;
   return {
     pull: {
       by: front,

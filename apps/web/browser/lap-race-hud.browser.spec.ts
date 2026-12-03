@@ -1093,6 +1093,7 @@ const GROUP_STAGES = [
   'group-dropped',
   'group-waiting',
   'group-placed',
+  'group-turn',
   'group-marked',
 ] as const;
 /** #3420: dropped, or warned off the back, the strip's first field says so, with the gap to the group in place of a place. */
@@ -1233,6 +1234,10 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(field(stageOf(measured, 'group-waiting'), 'Group').detail).toBe('for you');
     // #3622: the rules' seat, where it is not the place shown.
     expect(field(stageOf(measured, 'group-placed'), 'In line').detail).toBe('Your place 8 of 8');
+    // #3655: how far off the rider's turn is, at its widest.
+    expect(field(stageOf(measured, 'group-turn'), 'In line').detail).toBe(
+      'Front in 7 riders · ~115 s',
+    );
     expect(field(stageOf(measured, 'group-dropped'), 'Dropped').detail).toBe('behind the group');
     // #3446: the longest quiet mark, on the strip in place of the average chosen.
     expect(field(stageOf(measured, 'group-marked'), 'Group').detail).toBe(LONGEST_MARK);
@@ -1372,6 +1377,18 @@ test('#3420 a drop ride’s countdown and the gap to the group at 1280×800 — 
     await page.locator(`[data-oyl-lap-race-stage="${stage}"]`).screenshot({ path });
     await testInfo.attach(`3420-${stage}-1280x800`, { path, contentType: 'image/png' });
   }
+});
+
+test('#3655 how far off the rider’s turn is at 1280×800 — photographed for the owner', async ({
+  page,
+}, testInfo) => {
+  const viewport = tablet('1280×800');
+  const measured = await open(page, viewport, '?group=ride');
+  expect(groupFaults(stageOf(measured, 'group-turn'), viewport)).toEqual([]);
+  // Written to the test's output too, so a local run leaves the file.
+  const path = testInfo.outputPath('3655-group-turn-1280x800.png');
+  await page.locator('[data-oyl-lap-race-stage="group-turn"]').screenshot({ path });
+  await testInfo.attach('3655-group-turn-1280x800', { path, contentType: 'image/png' });
 });
 
 test('#3305 the group ride measurement can fail: with the give-way rule undone, the strip adds a row on a phone', async ({
