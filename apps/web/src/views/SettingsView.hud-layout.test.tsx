@@ -33,6 +33,7 @@ async function settings(store: Pick<Storage, 'getItem' | 'setItem'> = localStora
   mounted?.unmount();
   mounted = await mount(
     <SettingsView
+      selection="ride-screen"
       units="metric"
       onUnitsChange={() => undefined}
       onRiderMassChange={() => undefined}

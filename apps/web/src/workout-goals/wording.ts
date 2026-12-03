@@ -14,9 +14,6 @@
 
 import type { WorkoutSessionType } from '@onyourleft/domain';
 
-/** The card's title in Settings. */
-export const WORKOUT_GOALS_CARD_TITLE = 'Your workout goals';
-
 /** The section's heading. */
 export const WORKOUT_GOALS_HEADING = 'Workout goals';
 

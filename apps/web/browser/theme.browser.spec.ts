@@ -222,7 +222,7 @@ test.describe('#672 — a choice made in Settings survives a reload', () => {
     context,
   }) => {
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.goto(`${PRODUCT_ORIGIN}/#/settings`);
+    await page.goto(`${PRODUCT_ORIGIN}/#/settings/selected/look-and-sound`);
     const group = page.getByRole('group', { name: 'Light or dark?' });
     await expect(group).toBeVisible();
     const radios = group.getByRole('radio');
@@ -249,7 +249,7 @@ test.describe('#672 — a choice made in Settings survives a reload', () => {
     const next = await context.newPage();
     await next.emulateMedia({ colorScheme: 'dark' });
     await probeFirstFrame(next);
-    await next.goto(`${PRODUCT_ORIGIN}/#/settings`);
+    await next.goto(`${PRODUCT_ORIGIN}/#/settings/selected/look-and-sound`);
     expect((await firstFrame(next)).theme).toBe('light');
     await expect(
       next.getByRole('group', { name: 'Light or dark?' }).getByRole('radio', { name: 'Light' }),

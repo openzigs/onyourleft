@@ -58,7 +58,7 @@ import type {
   RoomsPort,
   RoomsRefusal,
 } from '../net/rooms-port';
-import { hrefFor, routeById } from '../shell/routes';
+import { hrefForSettingsGroup } from '../shell/routes';
 import { NoticePageLink } from '../views/InstancePages';
 import { PUBLIC_ROOMS_TEXT, PublicRooms, publicRoomStartText } from './PublicRooms';
 import { ROOM_ROUTE_REFUSAL_TEXT, type RoomRouteRefusal } from './share';
@@ -247,7 +247,6 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
   const [busy, setBusy] = useState<Busy>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
 
-  const settings = hrefFor(routeById('settings'));
   // #1013: what a room is held on is the section's help; each state keeps its
   // one line of what to do.
   const heading = (
@@ -265,7 +264,9 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
       <section className="oyl-rooms" aria-labelledby="oyl-rooms-heading">
         {heading}
         <p>
-          <a href={settings}>Connect this device to one in Settings</a>
+          <a href={hrefForSettingsGroup('server-and-storage')}>
+            Connect this device to one in Settings
+          </a>
           {ROOM_LAP_RACE_TEXT.noInstance}
         </p>
       </section>
@@ -277,7 +278,8 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
         {heading}
         <p>
           A room rides you at the weight you declare, and never at a guess.{' '}
-          <a href={settings}>Set your weight in Settings</a> to make a room or join one.
+          <a href={hrefForSettingsGroup('you')}>Set your weight in Settings</a> to make a room or
+          join one.
         </p>
       </section>
     );
