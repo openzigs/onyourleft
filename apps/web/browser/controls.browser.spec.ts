@@ -910,7 +910,9 @@ test.describe('#2305 — the tailor pane after the owner’s ruling of 2026-11-0
  * (`reflow-harness.tsx` `?control=advanced`), before any product screen uses
  * it: the 48 px row the #316 three ways, the wrap at twice the text size, the
  * keyboard, the marker's motion and the sticky header — each layout claim with
- * its declaration stripped as the control.
+ * its declaration stripped as the control. The sticky-header walk runs twice:
+ * on About, where the document scrolls, and in Settings' detail pane, which
+ * scrolls on its own at two panes (#3642).
  */
 test.describe('#3641 — the Advanced disclosure', () => {
   const ROW = 48;
@@ -919,12 +921,13 @@ test.describe('#3641 — the Advanced disclosure', () => {
   async function openAdvanced(
     page: Page,
     viewport: { width: number; height: number },
+    route: Parameters<typeof routeById>[0] = 'settings',
   ): Promise<void> {
     await page.setViewportSize(viewport);
     const response = await page.goto('/reflow.html?data=populated&control=advanced');
     expect(response?.status(), 'reflow.html did not load').toBe(200);
     await page.waitForFunction(() => window.__oylReflow?.ready === true);
-    await visit(page, 'settings');
+    await visit(page, route);
     await expect(page.locator(SUMMARY)).toHaveCount(1);
   }
 
@@ -1046,12 +1049,15 @@ test.describe('#3641 — the Advanced disclosure', () => {
 
   /**
    * #990's walk, for this one summary: the page scrolled until the summary's
-   * top is 10 px above the viewport and the rest of it under the header,
-   * focus on the next control without scrolling, and Shift+Tab back. Chromium
-   * aligns a control it can partly see to the nearest edge — the top, less the
-   * document's scroll padding and the summary's own margin — where it would
-   * centre one it cannot see at all, which no margin moves. Returns how far
-   * the summary's top is below the sticky header's bottom.
+   * top is 10 px under the sticky header's bottom edge and the rest of it
+   * showing below it, focus on the next control without scrolling, and
+   * Shift+Tab back. Chromium aligns a control it can partly see to the
+   * nearest edge — the top, less the document's scroll padding and the
+   * summary's own margin — where it would centre one it cannot see at all,
+   * which no margin moves. The 48 px header covers a 48 px summary whose top
+   * is above the viewport entirely, so the start is measured from the
+   * header's edge, not the viewport's. Returns how far the summary's top is
+   * below the sticky header's bottom.
    */
   async function shiftTabBack(page: Page): Promise<number> {
     await page.evaluate((selector) => {
@@ -1064,10 +1070,12 @@ test.describe('#3641 — the Advanced disclosure', () => {
       ].filter((each) => each.tabIndex >= 0 && each.checkVisibility());
       const next = controls[controls.indexOf(summary) + 1];
       if (next === undefined) throw new Error('nothing after the summary');
-      window.scrollTo(0, summary.getBoundingClientRect().top + window.scrollY + 10);
-      if (Math.abs(summary.getBoundingClientRect().top + 10) > 0.5) {
-        throw new Error('the page did not scroll');
-      }
+      const header = document.querySelector('.oyl-header');
+      if (header === null) throw new Error('no header');
+      const under = () =>
+        header.getBoundingClientRect().bottom - summary.getBoundingClientRect().top;
+      window.scrollTo(0, window.scrollY + 10 - under());
+      if (Math.abs(under() - 10) > 0.5) throw new Error('the page did not scroll');
       next.focus({ preventScroll: true });
     }, SUMMARY);
     await page.keyboard.press('Shift+Tab');
@@ -1081,10 +1089,18 @@ test.describe('#3641 — the Advanced disclosure', () => {
     }, SUMMARY);
   }
 
+  /**
+   * The document walk runs on About: since #3642 Settings is a list–detail
+   * route whose detail pane scrolls on its own at this width, so its document
+   * barely moves. About is a page of sections, the harness puts the
+   * disclosure at its top (`?control=advanced`), and the page under it is
+   * taller than the viewport — so the claim measured is the component's,
+   * against the document's own `scroll-padding-top`.
+   */
   test('reached by Shift+Tab with the page scrolled, it stands clear below the sticky header', async ({
     page,
   }) => {
-    await openAdvanced(page, TABLET);
+    await openAdvanced(page, TABLET, 'about');
     // The margin is a rem; under that, it is not the margin doing it.
     expect(await shiftTabBack(page)).toBeGreaterThanOrEqual(15);
   });
@@ -1092,12 +1108,83 @@ test.describe('#3641 — the Advanced disclosure', () => {
   test('the control — with its scroll margin stripped, it is no longer clear of the header', async ({
     page,
   }) => {
-    await openAdvanced(page, TABLET);
+    await openAdvanced(page, TABLET, 'about');
+    await stripScrollMargin(page);
+    expect(await shiftTabBack(page)).toBeLessThan(1);
+  });
+
+  async function stripScrollMargin(page: Page): Promise<void> {
     await page.evaluate((selector) => {
       document
         .querySelector<HTMLElement>(selector)
         ?.style.setProperty('scroll-margin-block-start', '0');
     }, SUMMARY);
-    expect(await shiftTabBack(page)).toBeLessThan(1);
+  }
+
+  /**
+   * The same walk inside Settings' detail pane, which is where a disclosure on
+   * a list–detail route scrolls at this width (#3642): the pane scrolled until
+   * the summary's top is 10 px above the pane's, focus on the next control
+   * without scrolling, and Shift+Tab back. Settings has no `AdvancedOptions`
+   * of its own yet (#3643 places one); the harness's is the real component,
+   * and at this width it lands inside the detail pane. Returns where the
+   * summary ended up against the pane and against the sticky header.
+   */
+  async function shiftTabBackInPane(
+    page: Page,
+  ): Promise<{ belowPaneTop: number; abovePaneBottom: number; belowHeader: number }> {
+    await page.evaluate((selector) => {
+      const summary = document.querySelector<HTMLElement>(selector);
+      if (summary === null) throw new Error('no Advanced disclosure');
+      const pane = summary.closest<HTMLElement>('.oyl-list-detail__detail');
+      if (pane === null) throw new Error('the summary is not in the detail pane');
+      const controls = [
+        ...pane.querySelectorAll<HTMLElement>('input, select, textarea, button, a[href], summary'),
+      ].filter((each) => each.tabIndex >= 0 && each.checkVisibility());
+      const next = controls[controls.indexOf(summary) + 1];
+      if (next === undefined) throw new Error('nothing after the summary');
+      const above = () => pane.getBoundingClientRect().top - summary.getBoundingClientRect().top;
+      pane.scrollTop += 10 - above();
+      if (Math.abs(above() - 10) > 0.5) throw new Error('the pane did not scroll');
+      next.focus({ preventScroll: true });
+    }, SUMMARY);
+    await page.keyboard.press('Shift+Tab');
+    return page.evaluate((selector) => {
+      const summary = document.querySelector(selector);
+      const pane = summary?.closest('.oyl-list-detail__detail');
+      const header = document.querySelector('.oyl-header');
+      if (summary == null || pane == null || header === null) {
+        throw new Error('no summary, no pane or no header');
+      }
+      if (document.activeElement !== summary) throw new Error('Shift+Tab did not reach it');
+      if (getComputedStyle(header).position !== 'sticky') throw new Error('no sticky header');
+      const box = summary.getBoundingClientRect();
+      const paneBox = pane.getBoundingClientRect();
+      return {
+        belowPaneTop: box.top - paneBox.top,
+        abovePaneBottom: paneBox.bottom - box.bottom,
+        belowHeader: box.top - header.getBoundingClientRect().bottom,
+      };
+    }, SUMMARY);
+  }
+
+  test('on Settings at two panes, reached by Shift+Tab in the scrolled detail pane, it is wholly in the pane and clear of the header', async ({
+    page,
+  }) => {
+    await openAdvanced(page, TABLET);
+    const at = await shiftTabBackInPane(page);
+    // The pane's own edge is where Chromium aligns it; the rem of margin is
+    // what keeps it clear of that edge, and so of the header above the pane.
+    expect(at.belowPaneTop).toBeGreaterThanOrEqual(15);
+    expect(at.abovePaneBottom).toBeGreaterThanOrEqual(0);
+    expect(at.belowHeader).toBeGreaterThanOrEqual(15);
+  });
+
+  test('the control — in the detail pane with its scroll margin stripped, it sits on the pane edge', async ({
+    page,
+  }) => {
+    await openAdvanced(page, TABLET);
+    await stripScrollMargin(page);
+    expect((await shiftTabBackInPane(page)).belowPaneTop).toBeLessThan(1);
   });
 });

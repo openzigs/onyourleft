@@ -45,7 +45,8 @@
  * without them, a page that rendered nothing would pass.
  *
  * `?control=advanced` is not a fault: it puts #3641's `AdvancedOptions` at the
- * top of `.oyl-main`, alone, for `controls.browser.spec.ts` to measure.
+ * top of `.oyl-main`, alone, for `controls.browser.spec.ts` to measure — in
+ * the detail pane on a `list-detail` route at two panes, such as Settings.
  *
  * ## The list–detail layout — #670
  *
