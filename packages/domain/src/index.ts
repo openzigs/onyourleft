@@ -466,6 +466,16 @@ export type {
 } from './analysis/threshold-estimate';
 export { estimateThreshold, THRESHOLD_TEST_RULES } from './analysis/threshold-estimate';
 
+// A threshold starting point from the last six weeks of rides (#3680): 0.95 of
+// the best 20 minutes, offered and never set.
+export type { HistoryThreshold, RideBest } from './analysis/history-threshold';
+export {
+  HISTORY_MULTIPLIER,
+  HISTORY_WINDOW_DAYS,
+  HISTORY_WINDOW_SECONDS,
+  historyThreshold,
+} from './analysis/history-threshold';
+
 // A ride's calorie estimate (#2431, epic #2430): from its work at an assumed
 // gross efficiency, else from its heart rate by Keytel 2005, else none. The
 // sources, the efficiency ruling and the per-sample rules are in
