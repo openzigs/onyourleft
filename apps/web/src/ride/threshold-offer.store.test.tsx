@@ -287,6 +287,17 @@ describe('after a ramp test, the estimate is offered — #2307', () => {
     );
   });
 
+  it('sizes the ramp’s steps from the threshold it was ridden against — #3679', async () => {
+    // Three and a half steps against 230 W: a best minute near 0.72 × 230 W,
+    // an estimate near 124 W, and steps of round(230 × 0.06) = 14 W, over 8 %
+    // of it. The controller is what hands the domain that 230 W.
+    const controller = await rideBuiltIn('ramp-test', 480 + 210);
+    const offer = controller.getSnapshot().savedRide?.thresholdTest;
+    if (offer?.estimate.kind !== 'estimate') throw new Error('no estimate was made');
+    expect(offer.estimate.caveats).toEqual(['steps-large']);
+    controller.dispose();
+  });
+
   it('a ramp given up in its warm-up says why, and offers nothing to accept', async () => {
     const controller = await rideBuiltIn('ramp-test', 120);
     const offer = controller.getSnapshot().savedRide?.thresholdTest;
