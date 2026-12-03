@@ -3383,12 +3383,14 @@ for (const [viewport, twice] of [
  * move on with the clock. (That they are not even BUILT again is
  * `WorkoutGraph.memo.test.tsx`'s; this is the page a rider has.)
  */
+const TICK_WATCH_MS = 2600;
+
 test(`#3660 — a tick moves now and the rail, and writes no band again — ${TABLET_IN_THE_SHELL.name}`, async ({
   page,
 }) => {
   await open(page, TABLET_IN_THE_SHELL, '?workout=stepped&tick');
   const seen = await page.evaluate(
-    () =>
+    (watched) =>
       new Promise<{
         readonly bandWrites: number;
         readonly nowWrites: number;
@@ -3424,7 +3426,7 @@ test(`#3660 — a tick moves now and the rail, and writes no band again — ${TA
           }
         });
         observer.observe(lane, { attributes: true, childList: true, subtree: true });
-        window.setTimeout(() => {
+        const finish = (): void => {
           observer.disconnect();
           resolve({
             bandWrites,
@@ -3433,8 +3435,11 @@ test(`#3660 — a tick moves now and the rail, and writes no band again — ${TA
             from,
             to: lane.querySelector('.oyl-workout-graph__now')?.getAttribute('d') ?? '',
           });
-        }, 2600);
+        };
+        // Watched in the page for two ticks and a half: a window, not a test timeout.
+        window.setTimeout(finish, watched);
       }),
+    TICK_WATCH_MS,
   );
   console.log(
     `#3660 a tick — over 2.6 s: ${String(seen.nowWrites)} writes of now, ${String(seen.railWrites)} of the rail, ${String(seen.bandWrites)} of a band`,
