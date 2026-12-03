@@ -7842,6 +7842,57 @@ describe('#1111 — the game HUD’s moving time is the recorder’s, and the sa
     rig.controller.dispose();
   });
 
+  it('a recovered ride comes back paused and not by the rider, and the rider’s pedalling resumes it (#3621)', async () => {
+    const first = benchWith();
+    await first.controller.pair('trainer');
+    await first.controller.start();
+    await ride(first, 4);
+    first.controller.dispose();
+    const id = recordingSessionId(first.sessionIds[0] ?? '');
+
+    const next = benchWith();
+    const hud = gameTrainerPortOver(next.controller);
+    await next.controller.refreshRecoverable();
+    expect(await next.controller.continueRecovered(id)).toBe(true);
+    // The crash gap is the recorder's own pause: nobody asked for it.
+    expect(next.controller.getSnapshot().phase).toBe('paused');
+    expect(hud.recordingPaused?.()).toBe(true);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+    // So the game says nothing of it, and the first readings of a rider pedalling end it.
+    await next.controller.pair('trainer');
+    await ride(next, 3);
+    expect(next.controller.getSnapshot().phase).toBe('recording');
+    expect(hud.recordingPaused?.()).toBe(false);
+    next.controller.dispose();
+  });
+
+  it('a ride that crashed while the rider had it paused comes back paused by the rider, and pedalling does not resume it (#3621)', async () => {
+    const first = benchWith();
+    await first.controller.pair('trainer');
+    await first.controller.start();
+    await ride(first, 4);
+    await first.controller.pause();
+    await ride(first, 2);
+    first.controller.dispose();
+    const id = recordingSessionId(first.sessionIds[0] ?? '');
+
+    const next = benchWith();
+    const hud = gameTrainerPortOver(next.controller);
+    await next.controller.refreshRecoverable();
+    expect(await next.controller.continueRecovered(id)).toBe(true);
+    expect(hud.recordingPaused?.()).toBe(true);
+    expect(hud.recordingPausedByRider?.()).toBe(true);
+    // The rider's pause is the rider's to end: pedalling leaves it, their Resume ends it.
+    await next.controller.pair('trainer');
+    await ride(next, 3);
+    expect(next.controller.getSnapshot().phase).toBe('paused');
+    expect(hud.recordingPausedByRider?.()).toBe(true);
+    await next.controller.resume();
+    expect(hud.recordingPaused?.()).toBe(false);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+    next.controller.dispose();
+  });
+
   it('climbs while riding, holds through a pause and an auto-pause, and is what the activity saves', async () => {
     // The port `main.tsx` builds over this controller — the HUD's ONLY source
     // for the figure (`GameView` reads `rideMovingSeconds()` every frame).
