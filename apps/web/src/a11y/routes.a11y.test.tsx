@@ -386,6 +386,25 @@ describe('criterion 4 — every route passes the automated audit', () => {
     expectClean('settings with a refused weight');
   });
 
+  it('the You and Games and world groups pass with #3645’s sections on screen', async () => {
+    // #3645: the loop above audits only the list of groups. You ends with a
+    // section that is a link and nothing else, and Games and world draws two
+    // switches under one Draft heading: both are where a name or a reference
+    // goes missing, so each group is audited with them on screen.
+    await open('/settings/selected/you');
+    const thresholds = document.querySelector('#oyl-thresholds-pointer-heading');
+    expect(thresholds?.tagName).toBe('H3');
+    expect(thresholds?.closest('section')?.querySelector('a')).not.toBeNull();
+    expectClean('settings, the You group');
+    mounted?.unmount();
+
+    await open('/settings/selected/games-and-world');
+    expect(
+      queryAll(document, 'main h3').map((heading) => (heading.textContent ?? '').trim()),
+    ).toEqual(['Game world', 'Draft', 'Help in Delivery', 'Help in a lap race']);
+    expectClean('settings, the Games and world group');
+  });
+
   it('the devices route passes in a browser with no Bluetooth at all', async () => {
     // The Safari and Firefox branch renders different markup — a different
     // status tone, a paragraph instead of a list. Auditing only the happy path
