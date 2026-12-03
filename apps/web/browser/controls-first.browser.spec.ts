@@ -103,10 +103,12 @@ import { SCRIPTED_STATUS } from '../src/instance/testing';
 import {
   ALL_ROUTES,
   hrefFor,
+  hrefForSettingsGroup,
   routeById,
   type RouteDefinition,
   type RouteId,
 } from '../src/shell/routes';
+import { SETTINGS_GROUP_IDS, type SettingsGroupId } from '../src/views/settings/group-ids';
 
 import {
   applyInsets,
@@ -272,48 +274,66 @@ const TUCKING_SECTIONS: Partial<Record<RouteId, readonly string[]>> = {
   // #1030 (PR #1032): the share note went behind its own ⓘ. #1442: and that
   // section is said beside a chosen route only, which this walk does not choose.
   routes: ['Saved routes', 'Import a route'],
+  segments: ['Make a segment', 'Find your efforts'],
+  transfer: ['Import', 'Erase this device', 'Why this is a file and not a connection'],
+  workouts: ['Add a block', 'Import a workout'],
+};
+
+/**
+ * Settings' sections that tuck their explanation, by group — #3642. Settings
+ * opens on its list of groups, so the walk visits each group at its own
+ * address as a stop of its own and pins its sections here, in page order:
+ * every section `TUCKING_SECTIONS.settings` pinned on the one page before
+ * #3642, none dropped. On arrival Settings shows its list alone on one pane,
+ * and the list with You beside it on two, so the arrival pins You's there.
+ */
+const SETTINGS_GROUP_TUCKING: Readonly<Record<SettingsGroupId, readonly string[]>> = {
   // #623: 'Your kit' is not here. The walk renders Settings with no kit port,
   // where the owner's ruling of 2026-09-28 leaves the kit control ABSENT and
   // with it the ⓘ that explained the choice.
-  // #839: 'Words to mask' tucks what is masked and what masking cannot do
-  // behind its ⓘ; where it is kept stays above the form.
-  // #992: 'Appearance' tucks what each choice means, and that a device that
-  // has not chosen starts dark.
-  settings: [
+  you: [
     'Units',
     'Your weight',
     // #2432: what the heart-rate estimate is fitted on, and that a ride with
     // power needs neither input; where they are kept stays above the form.
     'Calorie estimate from heart rate',
-    // #1813: what Delivery is and what each of its assists changes.
-    'Delivery',
-    // #1905: and the lap race's, the same way.
-    'Lap race',
+  ],
+  // #992: 'Appearance' tucks what each choice means, and that a device that
+  // has not chosen starts dark.
+  'look-and-sound': [
+    'Appearance',
     'Menu sounds',
     // #2056: what the music is and that the header's mute silences it.
     'Music',
-    'Appearance',
-    'Announcements',
     'Sounds',
+    'Announcements',
+  ],
+  'ride-screen': [
     // #2079: which panels the ride HUD shows, and that a larger size is drawn on a tablet.
     'Ride HUD',
     // #1433: what the order is for — the zoom keeps the top two.
     'Ride screen readings',
+  ],
+  'games-and-world': [
     'Game world',
     // #787: what the draft indicator shows and says, and that it is not the
     // room's own switch.
     'Draft',
     // #2425: what drafting on your own does, and that it is not a room's.
     'Draft on your own',
-    'Words to mask',
-    'Documents for the analysis',
-    // #1237: what the typed goals are not, and why thresholds are checked
-    // later; where they are kept stays above the form.
-    'Workout goals',
+    // #1813: what Delivery is and what each of its assists changes.
+    'Delivery',
+    // #1905: and the lap race's, the same way.
+    'Lap race',
   ],
-  segments: ['Make a segment', 'Find your efforts'],
-  transfer: ['Import', 'Erase this device', 'Why this is a file and not a connection'],
-  workouts: ['Add a block', 'Import a workout'],
+  maps: [],
+  // #839: 'Words to mask' tucks what is masked and what masking cannot do
+  // behind its ⓘ; where it is kept stays above the form.
+  'ai-analysis': ['Words to mask', 'Documents for the analysis'],
+  // #1237: what the typed goals are not, and why thresholds are checked
+  // later; where they are kept stays above the form.
+  'workout-goals': ['Workout goals'],
+  'server-and-storage': [],
 };
 
 /**
@@ -453,7 +473,20 @@ const SECTION_PROSE_BUDGET_PIXELS = 130;
  *   declares help, the ⓘ is a 44 × 44 target named "Help with …" whose panel
  *   holds the route's words while it is closed (in the page, so offline).
  */
-function lineFaults(route: RouteDefinition, seen: ReflowMeasurement, viewport: Viewport): string[] {
+function lineFaults(
+  route: RouteDefinition,
+  seen: ReflowMeasurement,
+  viewport: Viewport,
+  /**
+   * #3642: a Settings group, opened at its address. Its sections keep the
+   * text they always kept above their own controls — the map tiles' host, what
+   * masking cannot do, where the goals go — which stood above THEIR controls on
+   * the one page too, where #993 never read it because Units came first. #993's
+   * rule is about the top of a SCREEN, so in a group it holds the route's own
+   * notes alone, and only where the group has a control to hold them below.
+   */
+  group = false,
+): string[] {
   const faults: string[] = [];
   if (seen.summary === null) {
     faults.push(`${route.id}: no line under the title was laid out`);
@@ -465,10 +498,13 @@ function lineFaults(route: RouteDefinition, seen: ReflowMeasurement, viewport: V
   }
   const readFirst = READ_BEFORE_ACTING[route.id];
   const safety = SAFETY_NOTICE_ABOVE_CONTROL[route.id];
+  const isNote = (text: string): boolean =>
+    (route.notes ?? []).some((note) => note.startsWith(text) || text.startsWith(note));
   const keptAbove = seen.keptBeforeFirstControl.filter(
     (text) =>
       (readFirst === undefined || !text.startsWith(readFirst)) &&
-      (safety === undefined || !spoken(text).startsWith(safety.opening)),
+      (safety === undefined || !spoken(text).startsWith(safety.opening)) &&
+      (!group || (seen.firstControl !== null && isNote(text))),
   );
   if (keptAbove.length > 0 && !CONSENT_BEFORE_CONTROL.includes(route.id)) {
     faults.push(
@@ -513,6 +549,8 @@ function judge(
   seen: ReflowMeasurement,
   viewport: Viewport,
   populated = false,
+  /** #3642: a stop of the walk that is not a route's own address — a Settings group. */
+  stop?: { readonly label: string; readonly pinned: readonly string[]; readonly group?: boolean },
 ): {
   readonly line: string;
   readonly faults: readonly string[];
@@ -520,7 +558,8 @@ function judge(
   readonly exempted: boolean;
 } {
   const margin = viewport.margin;
-  const faults: string[] = [...lineFaults(route, seen, viewport)];
+  const at = stop?.label ?? route.id;
+  const faults: string[] = [...lineFaults(route, seen, viewport, stop?.group === true)];
   const control = seen.firstControl;
   const sections = seen.sections
     .map(
@@ -531,13 +570,13 @@ function judge(
     .join(', ');
   const sectionNote = sections === '' ? '' : `; prose above a section’s control: ${sections}`;
   const measured = seen.sections.map((section) => section.heading);
-  const pinned = [
+  const pinned = stop?.pinned ?? [
     ...(TUCKING_SECTIONS[route.id] ?? []),
     ...(populated ? (TUCKING_WHEN_POPULATED[route.id] ?? []) : []),
   ];
   if (measured.join('|') !== pinned.join('|')) {
     faults.push(
-      `${route.id}: the sections measured as tucking are [${measured.join(', ')}], ` +
+      `${at}: the sections measured as tucking are [${measured.join(', ')}], ` +
         `and TUCKING_SECTIONS pins [${pinned.join(', ')}] — a pinned section with no ` +
         `ⓘ beside its heading is one whose explanation was put back above its control`,
     );
@@ -547,18 +586,18 @@ function judge(
     // put first; its explanation is tucked for the page's length alone.
     if (section.controlled && section.proseHeight > SECTION_PROSE_BUDGET_PIXELS) {
       faults.push(
-        `${route.id}: “${section.heading}” lays out ${section.proseHeight.toFixed(0)} px of prose ` +
+        `${at}: “${section.heading}” lays out ${section.proseHeight.toFixed(0)} px of prose ` +
           `before its first control — more than ${String(SECTION_PROSE_BUDGET_PIXELS)}`,
       );
     }
   }
   if (control === null) {
-    return { line: `${route.id}: no control${sectionNote}`, faults, exempted: false };
+    return { line: `${at}: no control${sectionNote}`, faults, exempted: false };
   }
   const clearance = seen.fold - control.top;
   const onlyKept = seen.proseBeforeFirstControl.length === 0;
   const line =
-    `${route.id}: first control at y = ${control.top.toFixed(0)} (${control.description} ` +
+    `${at}: first control at y = ${control.top.toFixed(0)} (${control.description} ` +
     `“${control.text}”), fold ${seen.fold.toFixed(0)}, margin ${clearance.toFixed(0)} px` +
     `, line under the title on ${String(seen.summary?.lines ?? 0)}` +
     (clearance > margin ? '' : onlyKept ? ' — below it, behind kept-visible text only' : '') +
@@ -610,13 +649,55 @@ async function walk(
       expect.soft(seen.h1, `${route.id} did not render its own page`).toBe(route.title);
       expect.soft(seen.settledWithinPatience, `${route.id} did not settle`).toBe(true);
     }
-    const verdict = judge(route, seen, viewport, !empty);
+    const verdict = judge(
+      route,
+      seen,
+      viewport,
+      !empty,
+      route.id === 'settings'
+        ? { label: route.id, pinned: await settingsArrivalPins(page) }
+        : undefined,
+    );
     lines.push(verdict.line);
     if (verdict.faults.length > 0) {
       faults.set(route.id, verdict.faults);
     }
     if (verdict.exempted) {
       exempted.push(route.id);
+    }
+    if (route.id === 'settings') {
+      // #3642: each group at its own address, a stop of the walk of its own.
+      for (const group of SETTINGS_GROUP_IDS) {
+        const label = `settings/${group}`;
+        const groupSeen = await page.evaluate(
+          async (target) => window.__oylReflow?.visit(target),
+          hrefForSettingsGroup(group),
+        );
+        if (groupSeen === undefined) throw new Error('the reflow harness published no measurement');
+        expect.soft(groupSeen.h1, `${label} did not render Settings`).toBe(route.title);
+        expect.soft(groupSeen.settledWithinPatience, `${label} did not settle`).toBe(true);
+        if (reflow !== undefined) {
+          reflow.faults.push(
+            ...reflowFaults(route, groupSeen, reflow.populated).map(
+              (fault) => `${label}: ${fault}`,
+            ),
+          );
+          reflow.margins.push(`${label}: ${reflowMargin(route, groupSeen)}`);
+        }
+        const groupVerdict = judge(route, groupSeen, viewport, !empty, {
+          label,
+          pinned: SETTINGS_GROUP_TUCKING[group],
+          group: true,
+        });
+        lines.push(groupVerdict.line);
+        if (groupVerdict.faults.length > 0) faults.set(label, groupVerdict.faults);
+        if (groupVerdict.exempted) {
+          faults.set(label, [
+            ...groupVerdict.faults,
+            `${label}: its first control waits behind kept-visible text, which no group may`,
+          ]);
+        }
+      }
     }
     if (empty) {
       const declared = await emptyStateDeclared(page, route.id);
@@ -628,6 +709,17 @@ async function walk(
   const unvisited = await page.evaluate(() => window.__oylReflow?.unvisited());
   expect(unvisited, 'routes in ALL_ROUTES the walk never opened').toEqual([]);
   return { lines, faults, exempted, emptyLines, emptyFaults };
+}
+
+/**
+ * What Settings pins on arrival — #3642: nothing on one pane, where the list of
+ * groups is the page, and You's sections on two, where You is beside it.
+ */
+async function settingsArrivalPins(page: Page): Promise<readonly string[]> {
+  const panes = await page.evaluate(
+    () => document.querySelector('main [data-oyl-panes]')?.getAttribute('data-oyl-panes') ?? '1',
+  );
+  return panes === '2' ? SETTINGS_GROUP_TUCKING.you : [];
 }
 
 /**
@@ -902,13 +994,22 @@ test.describe('#666 — the first control is above the fold on every route', () 
       `controls first, CONTROL (explanation put back), ${PHONE.name}\n  ${lines.join('\n  ')}`,
     );
     for (const id of MUST_FAIL_INLINE) {
-      expect(faults.get(id), `${id} passed with its explanation put back`).toBeDefined();
+      // #3642: Settings' sections are in its groups, each a stop of the walk.
+      const failed =
+        id === 'settings'
+          ? SETTINGS_GROUP_IDS.some((group) => faults.has(`settings/${group}`))
+          : faults.has(id);
+      expect(failed, `${id} passed with its explanation put back`).toBe(true);
     }
   });
 });
 
-/** The route the tab-order cases drive: Settings tucks links in its disclosures. */
+/**
+ * The route the tab-order cases drive: Settings tucks links in its
+ * disclosures — since #3642 in its You group, beside the units radio group.
+ */
 const TUCKED_LINK_ROUTE = 'settings';
+const TUCKED_LINK_GROUP: SettingsGroupId = 'you';
 
 /** A summary to open whose disclosure holds at least one link, and that link. */
 async function tuckedLink(page: Page): Promise<{ summary: string; link: string }> {
@@ -968,7 +1069,11 @@ test.describe('#666 — a tucked link is not in the tab order until its summary 
     page,
   }) => {
     await open(page, PHONE, 'data=empty');
-    await visit(page, routeById(TUCKED_LINK_ROUTE));
+    const seen = await page.evaluate(
+      async (target) => window.__oylReflow?.visit(target),
+      hrefForSettingsGroup(TUCKED_LINK_GROUP),
+    );
+    expect(seen?.routeId).toBe(TUCKED_LINK_ROUTE);
     const tucked = await tuckedLink(page);
 
     const closed = await tabThroughMain(page);

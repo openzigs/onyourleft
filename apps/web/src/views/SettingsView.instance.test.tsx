@@ -113,6 +113,7 @@ function realPort(
 function Settings({ instance }: { readonly instance?: InstancePort }): JSX.Element {
   return (
     <SettingsView
+      selection="server-and-storage"
       units="metric"
       onUnitsChange={() => undefined}
       onRiderMassChange={() => undefined}

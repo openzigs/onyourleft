@@ -45,10 +45,11 @@ import {
   KIT_NO_STORE,
   KIT_SAVED,
   APPEARANCE_STAYS_HERE,
-  SETTINGS_CARD_TITLES,
   assumedWeightStart,
 } from './SettingsView';
 import type { AthleteKitColourPort } from '../athlete/kit-colour-port';
+import { EVERYTHING_OFFERED } from '../shell/offered';
+import { SETTINGS_GROUP_IDS, SETTINGS_GROUPS, type SettingsGroupId } from './settings/groups';
 import { KIT_PALETTE } from '../game/bicycle';
 import {
   THEME_OVERRIDE_ATTRIBUTE,
@@ -113,6 +114,7 @@ describe('SettingsView', () => {
     const { port } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => undefined}
@@ -130,6 +132,7 @@ describe('SettingsView', () => {
     const { port } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="imperial"
         onUnitsChange={() => undefined}
@@ -145,6 +148,7 @@ describe('SettingsView', () => {
     const { port } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => undefined}
@@ -162,6 +166,7 @@ describe('SettingsView', () => {
     const { port } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="imperial"
         onUnitsChange={() => undefined}
@@ -191,6 +196,7 @@ describe('SettingsView', () => {
     const { port, writes } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => undefined}
@@ -227,6 +233,7 @@ describe('SettingsView', () => {
     };
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => {
@@ -250,6 +257,7 @@ describe('SettingsView', () => {
     let told = 0;
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => {
@@ -284,6 +292,7 @@ describe('SettingsView', () => {
     };
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => {
@@ -309,6 +318,7 @@ describe('SettingsView', () => {
     const { port } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => undefined}
@@ -329,6 +339,7 @@ describe('SettingsView', () => {
     const { port, writes } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => undefined}
@@ -350,6 +361,7 @@ describe('SettingsView', () => {
     // so a keyboard user never reaches it and never hears why.
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -368,6 +380,7 @@ describe('SettingsView', () => {
     const { port } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         port={port}
         units="metric"
         onUnitsChange={() => undefined}
@@ -449,6 +462,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -473,6 +487,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -491,6 +506,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port, writes } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -514,6 +530,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port, writes } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="imperial"
         onUnitsChange={() => undefined}
         mass={port}
@@ -537,6 +554,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="imperial"
         onUnitsChange={() => undefined}
         mass={port}
@@ -558,6 +576,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -569,6 +588,7 @@ describe('SettingsView — your weight (#325)', () => {
 
     await mounted.rerender(
       <SettingsView
+        selection="you"
         units="imperial"
         onUnitsChange={() => undefined}
         mass={port}
@@ -590,6 +610,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -605,6 +626,7 @@ describe('SettingsView — your weight (#325)', () => {
 
     await mounted.rerender(
       <SettingsView
+        selection="you"
         units="imperial"
         onUnitsChange={() => undefined}
         mass={port}
@@ -621,6 +643,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port, writes } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -642,6 +665,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port, writes } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -667,6 +691,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -694,6 +719,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort({ answer: 'none' });
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -719,6 +745,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort({ answer: 'throw' });
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -744,6 +771,7 @@ describe('SettingsView — your weight (#325)', () => {
     const { port } = massPort();
     const assumed = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -756,6 +784,7 @@ describe('SettingsView — your weight (#325)', () => {
 
     const entered = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -771,6 +800,7 @@ describe('SettingsView — your weight (#325)', () => {
   it('offers no box at all where there is nothing to write to, and explains', async () => {
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -801,13 +831,16 @@ describe('announcements — #397', () => {
     const { store, values } = disk();
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
         announcements={store}
       />,
     );
-    const toggle = mounted.container.querySelector<HTMLInputElement>('.oyl-announce input');
+    const toggle = mounted.container.querySelector<HTMLInputElement>(
+      'section[aria-labelledby="oyl-announce-heading"] input',
+    );
     expect(toggle?.checked).toBe(false);
 
     await act(async () => {
@@ -830,6 +863,7 @@ describe('announcements — #397', () => {
     };
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -837,7 +871,9 @@ describe('announcements — #397', () => {
       />,
     );
     await act(async () => {
-      mounted.container.querySelector<HTMLInputElement>('.oyl-announce input')?.click();
+      mounted.container
+        .querySelector<HTMLInputElement>('section[aria-labelledby="oyl-announce-heading"] input')
+        ?.click();
       await Promise.resolve();
     });
     expect(mounted.container.textContent).toContain(ANNOUNCEMENTS_NOT_KEPT);
@@ -847,6 +883,7 @@ describe('announcements — #397', () => {
   it('offers "never" on every row', async () => {
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="imperial"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -855,11 +892,15 @@ describe('announcements — #397', () => {
     );
     // #1031: chips — a fieldset of native radios each — where they were selects.
     const groups = [
-      ...mounted.container.querySelectorAll<HTMLFieldSetElement>('.oyl-announce fieldset'),
+      ...mounted.container.querySelectorAll<HTMLFieldSetElement>(
+        'section[aria-labelledby="oyl-announce-heading"] fieldset',
+      ),
     ];
     // Four since #399: power, distance to go, the next block, a climb ahead.
     expect(groups).toHaveLength(4);
-    expect(mounted.container.querySelectorAll('.oyl-announce select')).toHaveLength(0);
+    expect(
+      mounted.container.querySelectorAll('section[aria-labelledby="oyl-announce-heading"] select'),
+    ).toHaveLength(0);
     for (const group of groups) {
       expect(group.classList.contains('oyl-chips')).toBe(true);
       const radios = [...group.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
@@ -883,6 +924,7 @@ describe('announcements — #397', () => {
     const { store } = disk();
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="imperial"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -931,6 +973,7 @@ describe('announcements — #397', () => {
   it('gives every chip an id a selector can name, and its label points at it — #1031', async () => {
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="imperial"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -962,6 +1005,7 @@ describe('sounds — #400', () => {
     };
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1007,9 +1051,13 @@ describe('the game world — #475', () => {
     };
   }
 
-  async function settings(store: PreferenceStorage) {
+  async function settings(
+    store: PreferenceStorage,
+    group: SettingsGroupId = 'games-and-world',
+  ): Promise<Awaited<ReturnType<typeof mount>>> {
     return mount(
       <SettingsView
+        selection={group}
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1019,14 +1067,20 @@ describe('the game world — #475', () => {
   }
 
   it('draws every on/off setting on the screen as a switch, still a checkbox (#994)', async () => {
-    const mounted = await settings(disk());
-    for (const panel of ['.oyl-announce', '.oyl-sounds', '.oyl-menu-sounds', '.oyl-world']) {
-      const box = mounted.container.querySelector<HTMLInputElement>(
-        `${panel} input[role="switch"]`,
-      );
-      expect(box?.type, panel).toBe('checkbox');
+    // #3642: the four are in two groups now, each opened in turn.
+    for (const [group, panels] of [
+      ['look-and-sound', ['.oyl-announce', '.oyl-sounds', '.oyl-menu-sounds']],
+      ['games-and-world', ['.oyl-world']],
+    ] as const) {
+      const mounted = await settings(disk(), group);
+      for (const panel of panels) {
+        const box = mounted.container.querySelector<HTMLInputElement>(
+          `${panel} input[role="switch"]`,
+        );
+        expect(box?.type, panel).toBe('checkbox');
+      }
+      mounted.unmount();
     }
-    mounted.unmount();
   });
 
   it('is the realistic world until the rider chooses otherwise, and keeps the choice on this device — #3523', async () => {
@@ -1179,6 +1233,7 @@ describe('drafting on your own — #2425, ADR 0066 D-6', () => {
   const settings = (store: PreferenceStorage) =>
     mount(
       <SettingsView
+        selection="games-and-world"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1241,6 +1296,7 @@ describe('the draft indicator — #787, ADR 0038 D-5', () => {
   async function settings(store: PreferenceStorage) {
     return mount(
       <SettingsView
+        selection="games-and-world"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1325,6 +1381,7 @@ describe('the ride map’s tiles — the owner’s decision of 2026-09-25', () =
   async function settings(store: PreferenceStorage, basemap: BasemapConfig | undefined) {
     return mount(
       <SettingsView
+        selection="maps"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1407,6 +1464,7 @@ describe('the ride map’s tiles — the owner’s decision of 2026-09-25', () =
   it('says the switch governs a drawn route’s heights too, and names the terrain archive’s host — #2013', async () => {
     const withTerrain = await mount(
       <SettingsView
+        selection="maps"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1493,6 +1551,7 @@ describe('the kit colour — #623', () => {
   ) {
     return mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1662,6 +1721,7 @@ describe('appearance — #672', () => {
     }
     return mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1789,47 +1849,52 @@ describe('appearance — #672', () => {
   });
 });
 
-describe('the cards — #1026', () => {
-  /** Each card's title, and the `h3` of every section inside it, in order. */
-  function cards(container: HTMLElement): { title: string; sections: string[] }[] {
-    return queryAll<HTMLElement>(container, '.oyl-settings-card').map((card) => ({
-      title: card.querySelector('h2')?.textContent ?? '',
-      sections: queryAll<HTMLElement>(card, 'h3').map((heading) => heading.textContent ?? ''),
-    }));
-  }
-
-  it('gives the words to mask, the goals and the documents a card each, in their order', async () => {
-    // ⚠️ #942 put the three in one card, 1959 px tall at half a landscape
-    // tablet; `browser/sections.browser.spec.ts` §"#1026" measures the rows
-    // this makes, and this is the structure it measures.
+describe('the groups — #3642', () => {
+  /** The chosen group's title, and the `h3` of every section inside it, in order. */
+  async function group(id: SettingsGroupId): Promise<{ title: string; sections: string[] }> {
     const { port } = recordingPort();
     const mounted = await mount(
       <SettingsView
+        selection={id}
         port={port}
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
       />,
     );
-
-    const seen = cards(mounted.container);
-    expect(seen.map((card) => card.title)).toEqual([
-      SETTINGS_CARD_TITLES.you,
-      SETTINGS_CARD_TITLES.look,
-      SETTINGS_CARD_TITLES.ride,
-      SETTINGS_CARD_TITLES.words,
-      SETTINGS_CARD_TITLES.goals,
-      SETTINGS_CARD_TITLES.documents,
-      SETTINGS_CARD_TITLES.workoutGoals,
-      SETTINGS_CARD_TITLES.device,
-    ]);
-    const sectionsOf = (title: string): string[] | undefined =>
-      seen.find((card) => card.title === title)?.sections;
-    expect(sectionsOf(SETTINGS_CARD_TITLES.words)).toEqual(['Words to mask']);
-    expect(sectionsOf(SETTINGS_CARD_TITLES.goals)).toEqual(['Goals and notes']);
-    expect(sectionsOf(SETTINGS_CARD_TITLES.documents)).toEqual(['Documents for the analysis']);
-    expect(sectionsOf(SETTINGS_CARD_TITLES.workoutGoals)).toEqual(['Workout goals']);
+    const cards = queryAll<HTMLElement>(mounted.container, '.oyl-settings-card');
+    expect(cards, `${id}: one card, the chosen group's`).toHaveLength(1);
+    const card = cards[0];
+    const seen = {
+      // The group's `h2`, at the head of the pane over its card.
+      title: document.getElementById('oyl-selected-heading')?.textContent ?? '',
+      sections: queryAll<HTMLElement>(card ?? mounted.container, 'h3').map(
+        (heading) => heading.textContent ?? '',
+      ),
+    };
     mounted.unmount();
+    return seen;
+  }
+
+  it('puts every section in the group #3642 names, in its order, under the group’s label', async () => {
+    const expected: Readonly<Record<SettingsGroupId, readonly string[]>> = {
+      you: ['Units', 'Your weight', 'Your rider', 'Calorie estimate from heart rate', 'Your kit'],
+      'look-and-sound': ['Appearance', 'Menu sounds', 'Music', 'Sounds', 'Announcements'],
+      'ride-screen': ['Ride HUD', 'Ride screen readings'],
+      'games-and-world': ['Game world', 'Draft', 'Draft on your own', 'Delivery', 'Lap race'],
+      maps: ['Ride map'],
+      'ai-analysis': ['Words to mask', 'Goals and notes', 'Documents for the analysis'],
+      'workout-goals': ['Workout goals'],
+      'server-and-storage': ['Instance', 'Storage'],
+    };
+    for (const id of SETTINGS_GROUP_IDS) {
+      const seen = await group(id);
+      const label = SETTINGS_GROUPS.find((candidate) => candidate.id === id)?.label(
+        EVERYTHING_OFFERED,
+      );
+      expect(seen.title, id).toBe(label);
+      expect(seen.sections, id).toEqual(expected[id]);
+    }
   });
 });
 
@@ -1855,6 +1920,7 @@ describe('#1440 — each unit system reads in its own round numbers', () => {
   it('offers an imperial rider 500 ft, 1000 ft, 0.25 mi and 0.5 mi ahead of a climb', async () => {
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="imperial"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1874,6 +1940,7 @@ describe('#1440 — each unit system reads in its own round numbers', () => {
   it('offers a metric rider 100, 250, 500 and 1000 m, as before', async () => {
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1898,6 +1965,7 @@ describe('#1440 — each unit system reads in its own round numbers', () => {
     });
     const mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -1915,6 +1983,7 @@ describe('#1440 — each unit system reads in its own round numbers', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="imperial"
         onUnitsChange={() => undefined}
         mass={port}
@@ -1937,6 +2006,7 @@ describe('#1440 — each unit system reads in its own round numbers', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         mass={port}
@@ -1957,6 +2027,7 @@ describe('#1440 — each unit system reads in its own round numbers', () => {
     const { port } = massPort();
     const mounted = await mount(
       <SettingsView
+        selection="you"
         units="imperial"
         onUnitsChange={() => undefined}
         mass={port}
