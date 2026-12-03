@@ -788,7 +788,13 @@ test.describe('a cold start with the network off', () => {
       await expect(page.locator('h1')).toHaveText('Settings');
       await expect(page.locator('main')).not.toContainText('Could not load this page');
       await expect(page.locator('main [data-oyl-view-loading]')).toHaveCount(0);
-      expect(await page.locator('main > :not(.oyl-view-head)').count()).toBeGreaterThan(1);
+      // The view itself, not only the shell's title block. It was "more than
+      // one element under main" — a page of sections and its notes — until
+      // #3642 made Settings a list of groups beside the chosen one, whose notes
+      // sit inside its list pane at two panes; so the view's own rows are
+      // what is read, all eight of them.
+      expect(await page.locator('main > :not(.oyl-view-head)').count()).toBeGreaterThan(0);
+      await expect(page.locator('main [data-oyl-pane="list"] a[data-oyl-select]')).toHaveCount(8);
     } finally {
       await context.close();
       rmSync(blocked, { recursive: true, force: true });
@@ -867,7 +873,7 @@ test.describe('a cold start with the network off', () => {
       expect(await fresh.page.evaluate(async () => navigator.storage.persisted())).toBe(false);
       await fresh.page.goto(`${PRODUCT_ORIGIN}/#/settings/selected/server-and-storage`);
       await expect(fresh.page.locator('h1')).toHaveText('Settings');
-      await expect(fresh.page.getByRole('heading', { name: 'Storage' })).toBeVisible();
+      await expect(fresh.page.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible();
       await expect(fresh.page.locator('main')).toContainText('may remove them automatically');
       await expect(fresh.page.locator('main')).toContainText('Clearing this browser');
     } finally {
