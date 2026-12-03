@@ -1765,6 +1765,7 @@ test.describe('#1072 — a card carried into its detail', { tag: NIGHTLY }, () =
       expect(LIST_DETAIL.map((route) => route.id).sort()).toEqual([
         'activities',
         'routes',
+        'settings',
         'workouts',
       ]);
       for (const route of LIST_DETAIL) {
