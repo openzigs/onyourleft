@@ -6609,6 +6609,25 @@ select.oyl-input {
 }
 
 /*
+ * #3614: the line straight under *Ride* that says the group's plan is being
+ * made (`StageChooser.tsx` §`usePlanningSaid`). Words in `ink` on `canvas`, no
+ * new colour pair. Empty and no taller than nothing with the group's switch
+ * off; with it on (`--held`) it keeps ONE line's height with or without its
+ * words, so the sentence coming and going moves none of the controls below it
+ * under a thumb. Under *Ride*, so it moves nothing #940 measures above it.
+ * `browser/ride-hud-group.browser.spec.ts` §"#3614 the line beside Ride".
+ */
+.oyl-chooser__planning {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.oyl-chooser__planning--held {
+  margin-top: var(--oyl-space-sm);
+  min-block-size: 1lh;
+}
+
+/*
  * #1221, #2381: the line under *Ride* saying whether the press records the
  * ride. Words in `ink` on `canvas`, so nothing here is a new colour pair.
  * Under *Ride*, so it moves nothing #940 measures above it.

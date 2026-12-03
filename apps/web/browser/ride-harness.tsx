@@ -380,22 +380,35 @@ declare global {
 
 const errors: string[] = [];
 
-/** A rolling route, so the gradient field and the trainer line carry a sign. */
-function route(): RouteProfile {
+/**
+ * A rolling route, so the gradient field and the trainer line carry a sign:
+ * 40 km, or its first `count` hundred metres.
+ */
+function route(count = 400): RouteProfile {
   const points: RoutePoint[] = [];
   const spacing = 100;
-  const count = 400;
   for (let index = 0; index <= count; index += 1) {
     points.push({
       position: geographicPosition(
         degreesLatitude(51.5 + (index * spacing) / 111_320),
         degreesLongitude(-0.12),
       ),
-      elevation: altitudeMetres(60 + 40 * Math.sin((index / count) * 6 * Math.PI)),
+      elevation: altitudeMetres(60 + 40 * Math.sin((index / 400) * 6 * Math.PI)),
     });
   }
   return routeProfile(points);
 }
+
+/**
+ * `ride.html?picker=chooser&plan=short` — #3614: the chooser's first route is
+ * the first **4 km** of {@link route}, the same road and so the same
+ * gradients, a tenth as long. The group's plan costs what the route is long
+ * (`group-ride/plan-solve.ts`): for the 40 km it is two seconds of one core on
+ * a desk, and on the merge queue's runner, where three browsers share two
+ * cores, it was over fifteen (run 46886737605). A case that only needs *a*
+ * plan to land asks for this one, which is a tenth of that everywhere.
+ */
+const SHORT_PLAN = new URLSearchParams(window.location.search).get('plan') === 'short';
 
 /**
  * `ride.html?climb=ahead` / `?climb=on` — #2593: the same 40 km as
@@ -727,7 +740,7 @@ const GAME: GamePort = {
                 ? lapCircuit()
                 : CLIMB_AT !== undefined
                   ? climbRoute(CLIMB_AT)
-                  : route(),
+                  : route(SHORT_PLAN ? 40 : 400),
         attempts: 1,
       },
       ...(AT_THE_PICKER ? chooserRoutes() : []),

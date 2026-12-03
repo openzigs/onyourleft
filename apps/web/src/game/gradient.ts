@@ -587,6 +587,14 @@ const HELD_AFTER_DISCONNECT =
   'The hills are no longer being sent: this trainer is not connected to this app any more.';
 
 /**
+ * The iOS app was in the background, where no gradient or draft reaches the
+ * trainer — #1764, D-15 on #15. Lifts by itself on return, when the road the
+ * rider is on then is sent. ⚠️ **Draft wording for the owner.**
+ */
+const HELD_IN_BACKGROUND_ROAD =
+  'The hills were not sent while On Your Left was in the background. The road you are on now is sent when you come back.';
+
+/**
  * What a rider is told about a refused gradient.
  *
  * Deliberately not the raw error: a `SensorError` message names a GATT
@@ -618,6 +626,8 @@ function faultText(error: unknown, grade?: number): string {
         return HELD_AFTER_LETTING_GO;
       case 'disconnected':
         return HELD_AFTER_DISCONNECT;
+      case 'in-background':
+        return HELD_IN_BACKGROUND_ROAD;
     }
   }
   const message = error instanceof Error ? error.message : String(error);

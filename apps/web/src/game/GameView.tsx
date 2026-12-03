@@ -209,7 +209,7 @@ import {
   SimulatedRiderSensors,
   type SimulatedRider,
 } from './simulated-rider';
-import { speedFrom, speedUnit, spokenDistanceUnit } from '../units/format';
+import { speedUnit, spokenDistanceUnit } from '../units/format';
 import {
   EASED_SPOKEN_PREFIX,
   isEasedAnnouncement,
@@ -393,10 +393,8 @@ import { raceLapToKeep } from './lap-race/best-lap';
 import { DEFAULT_LAP_RACE_CHOICE, type LapRaceChoice } from './lap-race/choice';
 import {
   GROUP_RIDE_UNAVAILABLE_TEXT,
-  groupRideAsked,
-  groupRideSuggested,
+  groupRideSetup,
   groupRideUnavailable,
-  groupWalkthroughChoice,
   groupSpeedText,
   groupSpeedTyped,
   readGroupRideKept,
@@ -404,6 +402,7 @@ import {
   type GroupRideChoice,
   type GroupRideUnavailable,
 } from './group-ride/choice';
+import { groupPlanner } from './group-ride/plan-solve';
 import type { GroupRideSuggestPort } from './group-ride/suggest-port';
 import {
   groupRideDrawing,
@@ -3249,48 +3248,68 @@ function GameScreen({
         routes[0] ??
         circuits[0]);
   // #3303: the group asked for on the route chosen, or why it cannot be made
-  // there. The plan is solved here, once per choice, and never in a press.
+  // there; #3423: a speed to suggest from the rider's own solo pace, held to
+  // what the group can make there, shown and never put in the box by itself;
+  // #3425: the first-ride walkthrough on the same route.
+  //
+  // #3614: each from the plan's answers as they are KNOWN (`plan-solve.ts`),
+  // and never by solving one here: a render asks the speed model nothing.
+  // What is not known yet is solved in a worker, one answer per route and
+  // speed for as long as the route is held, and each landing renders this
+  // again. A change of the size, the kind or the coaching asks nothing, and a
+  // newer change stops a solve that is no longer wanted.
   const groupCourse = corridorRoute?.profile;
-  const groupAsked = useMemo(
+  const groupPlans = groupPlanner();
+  const groupPlansKnown = useSyncExternalStore(
+    groupPlans.subscribe,
+    groupPlans.version,
+    groupPlans.version,
+  );
+  const groupMade = useMemo(
     () =>
-      groupRideAsked(
-        groupSetup.on,
-        groupSetup.speed,
-        groupSetup.bots,
-        units,
-        groupCourse,
-        { level: groupSetup.level, fade: groupSetup.fade },
-        groupSetup.kind,
+      groupRideSetup(
+        {
+          on: groupSetup.on,
+          speed: groupSetup.speed,
+          bots: groupSetup.bots,
+          units,
+          course: groupCourse,
+          level: groupSetup.level,
+          fade: groupSetup.fade,
+          kind: groupSetup.kind,
+          pace: groupSoloPace,
+        },
+        groupPlans.peek,
       ),
+    // `groupPlansKnown` is what `peek` reads from: it moves as an answer lands.
     [
       groupSetup.on,
       groupSetup.speed,
       groupSetup.bots,
       groupSetup.level,
       groupSetup.fade,
+      groupSetup.kind,
       units,
       groupCourse,
-      groupSetup.kind,
+      groupSoloPace,
+      groupPlans,
+      groupPlansKnown,
     ],
   );
-  // #3423: a speed to suggest from the rider's own solo pace, held to what the
-  // group can make on the route chosen. Shown, never put in the box by itself.
-  const groupSuggested = useMemo(
-    () => groupRideSuggested(groupSoloPace, units, groupCourse),
-    [groupSoloPace, units, groupCourse],
-  );
-  // #3425: the first-ride walkthrough on the same route, solved here once per
-  // route, as the group is. It rides at a share of the speed suggested (#3423),
-  // which is in the rider's units, so it is brought back to metres a second.
-  const groupWalkthrough = useMemo(
-    () =>
-      groupSetup.on && groupCourse !== undefined
-        ? groupWalkthroughChoice(
-            groupCourse,
-            groupSuggested === undefined ? undefined : speedFrom(groupSuggested, units),
-          )
-        : undefined,
-    [groupSetup.on, groupCourse, groupSuggested, units],
+  const groupAsked = groupMade.asked;
+  const groupSuggested = groupMade.suggested;
+  const groupWalkthrough = groupMade.walkthrough;
+  useEffect(() => {
+    // Off the chooser nothing waits for a plan: a solve under way is stopped
+    // and the worker ended, for the ride's length. What is known is kept.
+    if (choosing) groupPlans.want(groupMade.wants);
+    else groupPlans.stop();
+  }, [groupPlans, groupMade, choosing]);
+  useEffect(
+    () => () => {
+      groupPlans.stop();
+    },
+    [groupPlans],
   );
   useEffect(() => {
     corridorStateRef.current = undefined;
