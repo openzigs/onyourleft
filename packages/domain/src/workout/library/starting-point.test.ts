@@ -133,6 +133,40 @@ describe('startingPoint, from the rider’s rides', () => {
       ).toEqual({ kind: 'starting-point', watts: 200, from: 'mass' });
     }
   });
+
+  // The owner's ruling on trainer safety, #3678, 2026-12-03: ignored, not clamped.
+  it.each([501, 5000, Number.POSITIVE_INFINITY, Number.NaN])(
+    'ignores fromHistory %s, above the typed maximum or not a number, and falls through to mass',
+    (fromHistory) => {
+      expect(
+        startingPoint({
+          ridingLately: 'most-weeks',
+          mass: kilograms(80),
+          fromHistory: raw(fromHistory),
+        }),
+      ).toEqual({ kind: 'starting-point', watts: 200, from: 'mass' });
+    },
+  );
+
+  it.each([501, 5000, Number.POSITIVE_INFINITY, Number.NaN])(
+    'ignores fromHistory %s with no mass, and falls through to the answer',
+    (fromHistory) => {
+      expect(startingPoint({ ridingLately: 'most-weeks', fromHistory: raw(fromHistory) })).toEqual({
+        kind: 'starting-point',
+        watts: STARTING_WATTS_WITHOUT_MASS['most-weeks'],
+        from: 'answer',
+      });
+    },
+  );
+
+  it('takes a fromHistory of exactly the typed maximum', () => {
+    expect(
+      startingPoint({
+        ridingLately: 'most-weeks',
+        fromHistory: watts(STARTING_POINT_TYPED_MAXIMUM),
+      }),
+    ).toEqual({ kind: 'starting-point', watts: STARTING_POINT_TYPED_MAXIMUM, from: 'history' });
+  });
 });
 
 describe('startingPoint, from a number the rider typed', () => {
@@ -266,8 +300,16 @@ describe('lowerStartingPoint', () => {
     expect(lowerStartingPoint(watts(60))).toBe(60);
   });
 
-  it('does not throw on a value that is not a finite number', () => {
-    expect(lowerStartingPoint(raw(Number.NaN))).toBe(STARTING_POINT_FLOOR);
+  it('does not throw on a value that is negative or not a finite number, and gives the floor', () => {
+    for (const from of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1, -200]) {
+      expect(lowerStartingPoint(raw(from))).toBe(STARTING_POINT_FLOOR);
+    }
+  });
+
+  it('returns from unchanged from the typed minimum to the floor, so a screen can hide the button', () => {
+    for (let from = STARTING_POINT_TYPED_MINIMUM; from <= STARTING_POINT_FLOOR; from += 5) {
+      expect(lowerStartingPoint(watts(from))).toBe(from);
+    }
   });
 });
 

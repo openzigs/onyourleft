@@ -34,10 +34,25 @@
  *    {@link STARTING_POINT_TYPED_MINIMUM} to {@link STARTING_POINT_TYPED_MAXIMUM}.
  * 2. An estimate from the rider's own **rides** (#3680): as it is, on the
  *    grid, never under {@link STARTING_POINT_FLOOR}. It is their riding, so the
- *    guess ceiling does not apply.
+ *    guess ceiling does not apply. One above
+ *    {@link STARTING_POINT_TYPED_MAXIMUM} is **ignored, not clamped**, and the
+ *    order falls through to mass, then the answer: no source the rider did not
+ *    type may start a ramp above what they could type (the owner's ruling on
+ *    trainer safety, #3678, 2026-12-03). A clamp would turn a broken estimate
+ *    into a 500 W ramp; falling through errs low.
  * 3. Their own recorded **mass** × the watts per kilogram for their answer,
  *    clamped to the floor and {@link STARTING_POINT_GUESS_CEILING}.
  * 4. Their **answer** alone.
+ *
+ * ## "Start again lower" can return the same number
+ *
+ * {@link lowerStartingPoint} never offers more than it is given, and never
+ * offers less than the floor unless given less. So for a `from` from
+ * {@link STARTING_POINT_TYPED_MINIMUM} to {@link STARTING_POINT_FLOOR} W (only
+ * a typed point can be there) it returns `from` unchanged: rule 7 of #3678,
+ * read under the floor. A screen should hide "start again lower" when the
+ * result equals `from`, since the button would do nothing (review of PR #3694,
+ * noted on #3678, 2026-12-03).
  *
  * ## The numbers are picks, not literature
  *
@@ -114,7 +129,8 @@ export type StartingPoint =
  *
  * Total: it never throws. A `fromHistory` or `mass` that is not a finite
  * positive number is treated as absent, since neither is the rider's own
- * typing; a `typed` one is refused with a reason.
+ * typing, and so is a `fromHistory` above {@link STARTING_POINT_TYPED_MAXIMUM}
+ * (the owner's ruling, 2026-12-03); a `typed` one is refused with a reason.
  */
 export function startingPoint(input: StartingPointInput): StartingPoint {
   if (input.typed !== undefined) {
@@ -135,7 +151,7 @@ export function startingPoint(input: StartingPointInput): StartingPoint {
     return { kind: 'starting-point', watts: watts(onGrid(typed)), from: 'typed' };
   }
 
-  if (isPositive(input.fromHistory)) {
+  if (isPositive(input.fromHistory) && input.fromHistory <= STARTING_POINT_TYPED_MAXIMUM) {
     return {
       kind: 'starting-point',
       watts: watts(Math.max(STARTING_POINT_FLOOR, onGrid(input.fromHistory))),
@@ -162,11 +178,13 @@ export function startingPoint(input: StartingPointInput): StartingPoint {
 /**
  * A lower one, for "start again lower": 0.75 of it, on the same grid and
  * floor. Strictly less than `from` unless `from` is already at or under the
- * floor, where it is `from` itself (a typed 60 W is never raised to 80).
- * Total: a `from` that is not a finite number gives the floor.
+ * floor, where it is `from` itself (a typed 60 W is never raised to 80), so a
+ * screen hides "start again lower" when the result equals `from`.
+ * Total: it never throws; a `from` that is negative or not a finite number
+ * gives the floor.
  */
 export function lowerStartingPoint(from: Watts): Watts {
-  if (!Number.isFinite(from)) {
+  if (!Number.isFinite(from) || from < 0) {
     return watts(STARTING_POINT_FLOOR);
   }
   // A typed point can sit under the floor; never offer more than `from`.
