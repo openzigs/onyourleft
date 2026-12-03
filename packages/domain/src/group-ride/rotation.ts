@@ -344,9 +344,10 @@ export interface RotationState {
   readonly line: readonly LineMember[];
   /**
    * The rider's pull's target, ms: {@link RotationSetup.riderPullMs}, or the
-   * length the rider last chose while riding (#3631). Present only where one
-   * of them named a length that is not {@link ROTATION_RIDER_PULL_MS}'s
-   * default at the time.
+   * length the rider last chose while riding (#3631). Absent until one of
+   * them names a length; absent, it is {@link ROTATION_RIDER_PULL_MS}. Once
+   * the rider has changed it, it stays present, a change back to the default
+   * included: read it through `?? ROTATION_RIDER_PULL_MS`, never by presence.
    */
   readonly riderPullMs?: number;
   /** The line, front first, without the member aside. */

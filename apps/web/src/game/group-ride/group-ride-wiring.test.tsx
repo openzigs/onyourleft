@@ -1367,6 +1367,45 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     expect(heard()).toBe('The group is waiting for you.');
   });
 
+  it('#3631: a second ride in the same mount begins at 30 s and says nothing of it', async () => {
+    localStorage.setItem(
+      ANNOUNCEMENTS_STORAGE_KEY,
+      JSON.stringify({
+        enabled: true,
+        powerEverySeconds: 'never',
+        distanceEvery: 'never',
+        intervalLeadSeconds: 'never',
+        climbLeadMetres: 'never',
+      }),
+    );
+    await open({ group: true, size: '3', port: ridePort(), read: holding });
+    await clickThrough(rideButton());
+    for (let frame = 0; frame < 8; frame += 1) await pump();
+    // The first ride ends on 60 s, said.
+    for (let press = 0; press < 3; press += 1) await clickThrough(pullStep(PULL_LONGER_LABEL));
+    for (let frame = 0; frame < 16; frame += 1) await pump();
+    expect(seen.session?.riderPullSeconds).toBe(60);
+    expect(heard()).toBe('Pull length 60 seconds.');
+    // End it, and ride again without leaving the screen.
+    await clickThrough(
+      queryAll<HTMLButtonElement>(root(), 'button').find((button) =>
+        (button.textContent ?? '').startsWith('End ride'),
+      ),
+    );
+    await clickThrough(endRideAnswer(document, 'End ride'));
+    await settle();
+    await clickThrough(rideButton());
+    const said = new Set<string>();
+    for (let frame = 0; frame < 24; frame += 1) {
+      await pump();
+      said.add(heard());
+    }
+    // The new ride's own length, drawn, and not read out as if the rider had chosen it.
+    expect(seen.session?.riderPullSeconds).toBe(30);
+    expect(pullShown()).toBe('Pull length 30 s');
+    expect([...said].filter((sentence) => sentence.includes('Pull length 30'))).toEqual([]);
+  });
+
   it('#3631: a pad’s D-pad steps the pull length through the ride', async () => {
     await open({ group: true, size: '3', port: ridePort(), read: holding });
     await clickThrough(rideButton());

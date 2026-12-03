@@ -721,7 +721,10 @@ export const GROUP_RIDE_PULL_SECONDS_MOST = 3_600;
  *
  * **`pull-length`** (#3631): the rider changed how long their pull is, and
  * `seconds` is the length they chose, from then on. It is on that press and
- * on no other, and the line replays from it as it does from the rest. The
+ * on no other. ⚠️ Nothing replays a kept ride yet: the presses are kept so
+ * that a replay could hand the line what it was ridden with, and one would
+ * have to know that a press kept at a ride time is taken by the rotation at
+ * its **next** decision window. The
  * ride offers 10 s to 2 min in steps of 10 s (`apps/web`
  * §`group-ride/rider-input.ts`); what is kept is held only to
  * {@link GROUP_RIDE_PULL_SECONDS_LEAST} – {@link GROUP_RIDE_PULL_SECONDS_MOST},

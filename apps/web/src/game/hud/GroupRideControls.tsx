@@ -47,7 +47,9 @@
  * nothing. Available at any time in the ride: on the front it moves the pull
  * running, and the strip's countdown with it. The new length is said through
  * the HUD's one live region by `GameView` (`group-ride-hud.ts`
- * §`groupRidePullLengthEvent`); nothing here is live.
+ * §`groupRidePullLengthEvent`); nothing here is live. That sentence gives way
+ * to a cue, so each button is also **described by the length**
+ * (`aria-describedby`): focus on either reads it.
  *
  * ## The touch lock stays whole
  *
@@ -128,6 +130,14 @@ export const PULL_LONGER_LABEL = 'Longer pull';
 export function pullLengthText(seconds: number): string {
   return `${String(seconds)} s`;
 }
+
+/**
+ * The id of the length the control shows: each of its two buttons is described
+ * by it, so a screen reader that lands on *Longer pull* hears the length now,
+ * whether or not the announcer's sentence had its frame (the review of PR
+ * 3696). One HUD per page.
+ */
+const PULL_LENGTH_VALUE_ID = 'oyl-hud-pull-length-value';
 
 /** The id the button's `aria-describedby` names while the lock is on. One HUD per page. */
 const NOTE_ID = 'oyl-hud-pull-off-note';
@@ -230,7 +240,9 @@ export function GroupRideControls(props: GroupRideControlsProps): JSX.Element {
         <PullStep input={input} change="shorter" />
         <p className="oyl-hud__pull-length-now">
           <span className="oyl-hud__pull-length-label">{PULL_LENGTH_LABEL}</span>{' '}
-          <span className="oyl-hud__pull-length-value">{pullLengthText(input.pullSeconds)}</span>
+          <span id={PULL_LENGTH_VALUE_ID} className="oyl-hud__pull-length-value">
+            {pullLengthText(input.pullSeconds)}
+          </span>
         </p>
         <PullStep input={input} change="longer" />
       </div>
@@ -251,6 +263,7 @@ function PullStep(props: {
       className={`oyl-button oyl-button--secondary oyl-hud__control oyl-hud__pull-step ${RIDE_SIZE_CLASS}`}
       aria-label={change === 'shorter' ? PULL_SHORTER_LABEL : PULL_LONGER_LABEL}
       aria-disabled={atEnd ? true : undefined}
+      aria-describedby={PULL_LENGTH_VALUE_ID}
       onClick={() => {
         // `aria-disabled` stops no click: the refusal is here.
         if (atEnd) return;

@@ -246,6 +246,10 @@ describe('the group-ride controls on the HUD — #3307', () => {
         expect(step.getAttribute('type')).toBe('button');
         // The sign it draws is not its name.
         expect(step.querySelector('[aria-hidden="true"]')?.textContent).toMatch(/^[−+]$/);
+        // Described by the length now, so focus on it reads the value (the review of PR 3696).
+        const described = document.getElementById(step.getAttribute('aria-describedby') ?? '');
+        expect(described?.textContent).toBe(`${String(seconds)} s`);
+        expect(described?.closest('.oyl-hud__pull-length')).toBe(group);
         // At its end of the range it says so, and stays in the tab order.
         expect(step.getAttribute('aria-disabled')).toBe(
           step.getAttribute('aria-label') === unavailable ? 'true' : null,

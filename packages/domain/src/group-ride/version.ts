@@ -89,8 +89,9 @@
  *   (`RotationView.riderPullMs`), for the pull running and every one after:
  *   the ask, its repeat and the come-through are measured from the new end.
  *   The kept ride lists each change with its length
- *   (`GroupRideFact.presses`, `pull-length`), so a replay hands the line the
- *   lengths it was ridden with. A ride on which no length is changed is
+ *   (`GroupRideFact.presses`, `pull-length`), so a replay could hand the
+ *   line the lengths it was ridden with (none exists yet; a kept press is
+ *   taken at the next decision window). A ride on which no length is changed is
  *   ridden as under 14, and no bot's pull is changed.
  */
 export const GROUP_RIDE_CODE_VERSION = 16;

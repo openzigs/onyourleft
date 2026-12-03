@@ -719,7 +719,8 @@ export function setGroupSitIn(session: GroupRideSession, sittingIn: boolean): Gr
  * The session with the rider's pull a step shorter or longer (#3631): read by
  * every step from the next on, which hands it to the rotation. At either end
  * of the range, the same session: nothing is kept and nothing moves. The
- * length chosen is kept with its ride time, so the line replays from it.
+ * length chosen is kept with its ride time, for a replay to hand the line
+ * (none exists yet): the rotation takes it at its next decision window.
  */
 export function changeGroupPullLength(
   session: GroupRideSession,
