@@ -1166,6 +1166,11 @@ test.describe('#3663 — the workout sounds’ own switches', () => {
           }),
         ROWS,
       );
+    // A wide face on every machine: the system face differs by platform, and
+    // the CI runner's wider one overflowed a row a Mac's did not.
+    await page.addStyleTag({
+      content: `.oyl-sounds { font-family: Verdana, 'DejaVu Sans', monospace !important; }`,
+    });
     const normal = await read();
     await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
     const twice = await read();
