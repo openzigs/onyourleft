@@ -313,7 +313,8 @@ const TUCKING_SECTIONS: Partial<Record<RouteId, readonly string[]>> = {
   ],
   segments: ['Make a segment', 'Find your efforts'],
   transfer: ['Import', 'Erase this device', 'Why this is a file and not a connection'],
-  workouts: ['Add a block', 'Import a workout'],
+  // #3649: the import is a closed disclosure now, with no heading and no ⓘ.
+  workouts: ['Add a block'],
 };
 
 /**

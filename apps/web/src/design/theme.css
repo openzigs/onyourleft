@@ -5639,6 +5639,17 @@ select.oyl-input {
   content: '▾' / '';
 }
 
+/*
+ * #3649: Workouts' *Import a workout file* row is a 48 px target, the issue's
+ * own floor, four over the 44 px above, as Workouts' filters are (§"THE
+ * BUILT-IN WORKOUTS' FILTERS"). Two classes, so it outranks the 44 px floor
+ * wherever either rule sits. `controls.browser.spec.ts` §"#3649" measures it
+ * three ways (#316).
+ */
+.oyl-details.oyl-workout-import > summary {
+  min-block-size: 3rem;
+}
+
 /* --- The activity library (#62) and the ride detail view (#50) ------------- */
 
 /*
