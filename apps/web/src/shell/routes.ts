@@ -32,6 +32,7 @@
  */
 
 import { TURN_LIMITS_HELP } from '../game/open-world/turn-limits';
+import type { SettingsGroupId } from '../views/settings/group-ids';
 
 import { EVERYTHING_OFFERED, routeOffered, type Offered } from './offered';
 
@@ -451,11 +452,14 @@ export const ROUTES: readonly RouteDefinition[] = [
   {
     id: 'settings',
     group: 'more',
-    layout: 'sections',
+    // #3642: a list of groups beside the chosen one, each group a selection of
+    // this same route (`views/settings/groups.ts`).
+    layout: 'list-detail',
+    selection: '/settings/selected/:group',
     path: '/settings',
     navLabel: 'Settings',
     title: 'Settings',
-    summary: 'How this device shows your numbers.',
+    summary: 'Your details, how rides look and sound, and what this device keeps.',
     notes: [
       'Each setting that sends something says so beside it, and nothing here changes what a ride recorded.',
     ],
@@ -1091,6 +1095,14 @@ export function hrefForSelection(route: RouteDefinition, id: string): string {
     return hrefFor(route);
   }
   return hrefFor({ ...route, path: route.selection }, id);
+}
+
+/**
+ * The link to one group of Settings — #3642: `#/settings/selected/<group>`.
+ * A link that points at a setting goes to the group that holds it.
+ */
+export function hrefForSettingsGroup(group: SettingsGroupId): string {
+  return hrefForSelection(routeById('settings'), group);
 }
 
 /** The link to one ride's detail view. */

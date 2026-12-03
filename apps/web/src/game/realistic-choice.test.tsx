@@ -276,7 +276,7 @@ describe('which world a ride draws — #475', () => {
     const link = queryAll<HTMLAnchorElement>(mounted?.container ?? document, 'a').find(
       (each) => each.textContent === 'Change in Settings',
     );
-    expect(link?.getAttribute('href')).toBe('#/settings');
+    expect(link?.getAttribute('href')).toBe('#/settings/selected/games-and-world');
   });
 
   it('loads it once and draws the ride in it, for a device that chose it', async () => {

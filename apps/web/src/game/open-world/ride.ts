@@ -104,7 +104,7 @@ export function describeOpenWorldRefusal(refusal: OpenWorldRefusal, units: UnitS
       return `There is no street a bike can ride within ${reach} of that start, so the open-world ride cannot begin there. Choose a start on a street or nearer one.`;
     }
     case 'map-tiles-off':
-      return 'Map tiles are off in Settings, so an open-world ride has no streets to follow. Turn on map tiles in Settings → Ride map to ride one.';
+      return 'Map tiles are off in Settings, so an open-world ride has no streets to follow. Turn on map tiles in Settings → Maps to ride one.';
     case 'no-map':
       return 'This copy of the app has no map to read, so it cannot start an open-world ride.';
     case 'wrong-schema':

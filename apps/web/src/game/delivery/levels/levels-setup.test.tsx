@@ -275,7 +275,7 @@ describe('the setup on a built-in level — #2362, round 2', () => {
 
   it('says the download’s size from one constant, in Settings and on a level’s setup alike', () => {
     const SOURCE = join(HERE, '..', '..', '..');
-    for (const file of ['game/StageChooser.tsx', 'views/SettingsView.tsx']) {
+    for (const file of ['game/StageChooser.tsx', 'views/settings/GamesAndWorldGroup.tsx']) {
       const code = stripComments(readFileSync(join(SOURCE, file), 'utf8'));
       expect(code, file).toContain('REALISTIC_DOWNLOAD_SIZE_TEXT');
       expect(code, file).not.toMatch(/\d+\s*MB/);

@@ -80,8 +80,16 @@ import { LOSS_REASON } from '../ride/TrainerPanel';
 import { workoutRescueHeadline } from '../workout/rescue-text';
 import { HOLD_LABEL, holdReading, holdSentence, type WorkoutHold } from '../workout/hold-text';
 import { RELEASE_INCOMPLETE } from '../workout/session';
-import { ALL_ROUTES, routeById, type RouteDefinition, type RouteId } from '../shell/routes';
-import { openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
+import {
+  ALL_ROUTES,
+  hrefForSettingsGroup,
+  routeById,
+  type RouteDefinition,
+  type RouteId,
+} from '../shell/routes';
+import { EVERYTHING_OFFERED } from '../shell/offered';
+import { SELECTED_HEADING_ID } from '../shell/ListDetail';
+import { goToHash, openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { capacitorShellSupport } from '../support/shell-support';
@@ -111,6 +119,7 @@ import { ANALYSIS_KEPT_VISIBLE } from '../views/AnalysisView';
 import { RideView } from '../views/RideView';
 import { ROUTES_KEPT_VISIBLE } from '../views/RoutesView';
 import { SETTINGS_KEPT_VISIBLE } from '../views/SettingsView';
+import { SETTINGS_GROUPS, settingsGroups } from '../views/settings/groups';
 import { INSTANCE_CONNECTED_KEPT_VISIBLE, INSTANCE_KEPT_VISIBLE } from '../views/InstanceView';
 import { hostedKeptVisible } from '../ride-analysis/hosted-consent';
 import { SCRIPTED_HOSTED_KEY } from '../ride-analysis/hosted-settings-testing';
@@ -232,7 +241,14 @@ const GAME_RIDING_KEPT_VISIBLE: readonly string[] = [
 
 /** Every route in the table, and what on it must stay on the screen. */
 const KEPT: Record<RouteId, Kept> = {
-  settings: { sentences: SETTINGS_KEPT_VISIBLE },
+  // #3642: the route opens on its list of groups; each group's own sentences
+  // are checked in that group, on both walks, by the case below.
+  settings: {
+    sentences: [],
+    elsewhere: SETTINGS_KEPT_VISIBLE,
+    reason:
+      'Settings opens on its list of groups; each group’s kept sentences are checked in the group that holds their control, by the walk of every group below',
+  },
   camera: {
     sentences: [
       ...CAMERA_KEPT_VISIBLE.filter((sentence) => !CAMERA_AGREED_KEPT_VISIBLE.includes(sentence)),
@@ -708,6 +724,35 @@ describe('#666 — safety and privacy sentences are never in a closed disclosure
           ...(data === 'populated' ? (kept.populated ?? []) : []),
         ];
         expect(allFaults(main, sentences, everyListed(kept))).toEqual([]);
+      });
+    }
+  }
+
+  /*
+   * #3642: Settings is a list of groups, each a selection of the same route.
+   * Every group is opened on both walks, and each group's own sentences
+   * (`settings/groups.ts` §`keptVisible`) must be in THAT group — the one that
+   * holds their control — with no closed `<details>` above them. The lists
+   * together are exactly what `SETTINGS_KEPT_VISIBLE` exports.
+   */
+  it('Settings: the groups’ lists are exactly the screen’s kept sentences (#3642)', () => {
+    expect(SETTINGS_GROUPS.flatMap((group) => group.keptVisible)).toEqual(SETTINGS_KEPT_VISIBLE);
+    expect(SETTINGS_KEPT_VISIBLE.length).toBeGreaterThan(10);
+  });
+
+  for (const data of ['empty', 'populated'] as const) {
+    for (const group of settingsGroups(EVERYTHING_OFFERED)) {
+      it(`Settings → ${group.id}, ${data}: its kept sentences are in it, never tucked (#3642)`, async () => {
+        const route = routeById('settings');
+        const main = await open(route, data === 'populated');
+        await goToHash(hrefForSettingsGroup(group.id));
+        expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(
+          group.label(EVERYTHING_OFFERED),
+        );
+        const kept = withNotes(route);
+        expect(
+          allFaults(main, [...kept.sentences, ...group.keptVisible], everyListed(kept)),
+        ).toEqual([]);
       });
     }
   }
