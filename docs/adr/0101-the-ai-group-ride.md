@@ -1316,3 +1316,61 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   counts nothing for a bot that is tired already, which pulls off in its first window.
   Built in `packages/domain/src/group-ride/turn-ahead.ts` and `cues.ts`, and
   `apps/web/src/game/hud/group-ride-hud.ts`, `GROUP_RIDE_CODE_VERSION` 17. (#3655)
+- **2026-12-03** — **D-3.5's rider's pull has a length the rider sets while they ride, and
+  D-3.7's inputs grow by one.** *Proposed, for the owner's ruling on the five questions below.*
+  The owner's request on the tablet ride of 2026-12-02: *"should be able to dynamically set
+  pull length while riding"*. Until now the rider's pull was 30 s (15 s on the first ride), the
+  pull-off was asked for at it and once more 10 s later, and the next rider came through 15 s
+  after that; the rider could only end a pull (*Pull off left*) or take none (*Sit in*).
+  **What is changed:**
+  1. **The rider's pull is as long as they choose, from 10 s to 2 min in steps of 10 s.** Two
+     buttons on the ride screen, either side of the length now (*Pull length 30 s*), under
+     *Sit in*: *Shorter pull* and *Longer pull*, each the ride-time 48 px, reached by the tab
+     order, and unavailable (and saying so) at its end of the range. A pad steps it too: the
+     D-pad's up and the right shoulder longer, its down and the left shoulder shorter, and the
+     Android shell's numbered buttons 6 and 5. Under the touch lock a tap is refused, as a tap
+     on *Pause* is, and a pad still steps it.
+  2. **It takes effect on the pull running.** On the front, the pull's end moves: the strip's
+     countdown, the pull-off ask, its one repeat and the next rider coming through are all
+     measured from the new end. A longer pull whose new end is still to come is asked for
+     afresh there, whatever was asked at the old end. A shorter one whose new end is already
+     past ends now: it is asked for at once, and the 10 s and the 15 s are counted from then,
+     so a rider is never brought round the second they shorten it. Where the pull is over
+     already and its asks are under way, nothing moves. Off the front, it is the length of
+     the rider's next pull.
+  3. **No bot's pull is changed** (D-3.4): a bot's is drawn when it reaches the front, from its
+     own strength, its reserve and the line's seed.
+  4. **The new length is said**, *Pull length 40 seconds.*, through the HUD's one live region at
+     the cue's rank (D-5.5): several presses inside the announcer's window are one sentence,
+     the length they ended on, and a cue selected after it is said in its place. It is the
+     rider's own choice read
+     back, not a cue: it is not on the cue line and has no sound. D-5.4's "no cue carries a
+     number" is about a figure for the rider to reach, and is kept.
+  5. **The ride keeps each change** with its ride time and its length
+     (`GroupRideFact.presses`, `pull-length`), so a replay hands the line the lengths it was
+     ridden with. `GROUP_RIDE_CODE_VERSION` is 16 (15 is #3635's): a ride on which no length
+     is changed is ridden as under 14.
+  It reaches no trainer (D-6.5): a press is an input to the rotation and to nothing else, and
+  `group-ride-cannot-reach-trainer.test.tsx` presses it through a ride and holds every write
+  to the same ride's without a group.
+  **For the owner to rule on:**
+  1. **On a phone the control is not drawn.** A third row under *Pull off left* and *Sit in*
+     does not fit: measured, the actions panel ran 24 px below an 844×390 stage and 31 px
+     or more below 736×360, losing both of the control's own buttons, and stood over the rider at
+     360×800 and 360×752; and beside the pair there is no room in a panel 256 px wide. The
+     trainer line already gave way there to the pair (#3496). On a phone a pad still steps
+     the length; a rider with no pad rides at 30 s, as before. On the tablet it is drawn.
+     **Recommended:** accept it for now, and take question 2.
+  2. **A default in the setup is not built.** The issue has it as optional. It is what would
+     give a phone's rider the choice by touch, before the ride, and spare every rider the same
+     presses each ride. **Recommended:** a follow-up issue: a *Your pull* stepper beside the
+     group's size, kept on the device with the rest of the choice.
+  3. **The range and the step**, 10 s to 2 min by 10 s, the issue's own example.
+     **Recommended:** as built.
+  4. **The pad's buttons**, above. None is read by anything else on a group ride.
+     **Recommended:** as built, until the owner has ridden with a pad.
+  5. **The wording:** *Pull length*, *Shorter pull*, *Longer pull*, *30 s*, and *Pull length 40
+     seconds.* **Recommended:** as built.
+  Built in `packages/domain/src/group-ride/rotation.ts` (`RotationView.riderPullMs`),
+  `apps/web/src/game/group-ride/rider-input.ts` and `ride-group.ts`, and
+  `apps/web/src/game/hud/GroupRideControls.tsx`. (#3631)
