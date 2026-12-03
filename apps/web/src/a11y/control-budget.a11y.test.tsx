@@ -8,7 +8,8 @@
  * every section unchanged, so each group's count is what it is; this file
  * writes those counts down as a BUDGET, measured, so a group cannot grow
  * without someone changing a number here in a diff. #3643 and #3644 bring two
- * of them down to 16 or fewer, and lower their entries when they do.
+ * of them down to 16 or fewer, and lower their entries when they do (#3643
+ * took Ride screen from 31 to 6).
  *
  * A control counts when it is an `input`, `select`, `textarea` or `button`
  * with no closed `<details>` above it — what a rider meets without opening
@@ -41,8 +42,9 @@ const BUDGET: Readonly<Record<SettingsGroupId, number>> = {
   you: 10,
   // #3644 lowers this to 16 or fewer.
   'look-and-sound': 31,
-  // #3643 lowers this to 16 or fewer.
-  'ride-screen': 31,
+  // #3643: Layout (2), Size of the numbers (3) and Ride controls (1); the
+  // other 25 are under its Advanced disclosure. 31 on #3642's branch.
+  'ride-screen': 6,
   'games-and-world': 13,
   maps: 1,
   'ai-analysis': 10,

@@ -1188,3 +1188,72 @@ test.describe('#3641 — the Advanced disclosure', () => {
     expect((await shiftTabBackInPane(page)).belowPaneTop).toBeLessThan(1);
   });
 });
+
+/**
+ * #3643: the Ride screen group with its *Advanced* disclosure closed, as a new
+ * device opens it. On a phone the group's first control stands above the fold
+ * by `controls-first.browser.spec.ts` §`FOLD_MARGIN_PIXELS` and comes before
+ * the disclosure; on the tablet the disclosure's summary is on the first
+ * screen of the detail pane, so a rider sees there is more without scrolling.
+ */
+test.describe('#3643 — the Ride screen group with its Advanced disclosure', () => {
+  const FOLD_MARGIN_PIXELS = 50;
+  const SUMMARY = 'main details[data-oyl-advanced="settings-ride-screen"] > summary';
+
+  test('on a phone its first control is above the fold, before the disclosure', async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    const seen = await page.evaluate(
+      async (target) => window.__oylReflow?.visit(target),
+      hrefForSettingsGroup('ride-screen'),
+    );
+    expect(seen?.routeId).toBe('settings');
+    const control = seen?.firstControl ?? null;
+    if (control === null || seen === undefined) throw new Error('no first control');
+    console.log(
+      `[#3643] 390×844 ride-screen: first control ${control.description} at ${control.top.toFixed(0)}, ` +
+        `fold ${seen.fold.toFixed(0)}, margin ${(seen.fold - control.top).toFixed(0)} px`,
+    );
+    expect(seen.fold - control.top).toBeGreaterThan(FOLD_MARGIN_PIXELS);
+    const order = await page.evaluate((selector) => {
+      const summary = document.querySelector(selector);
+      const first = [
+        ...document.querySelectorAll<HTMLElement>(
+          'main [data-oyl-pane="detail"] :is(input, select, textarea, button)',
+        ),
+      ].find((each) => each.checkVisibility());
+      if (summary === null || first === undefined) throw new Error('no summary or no control');
+      return {
+        closed: !(summary.parentElement as HTMLDetailsElement).open,
+        legend: first.closest('fieldset')?.querySelector('legend')?.textContent ?? '',
+        controlTop: first.getBoundingClientRect().top,
+        summaryTop: summary.getBoundingClientRect().top,
+      };
+    }, SUMMARY);
+    expect(order.closed).toBe(true);
+    expect(order.legend).toBe('Layout');
+    expect(order.controlTop).toBeLessThan(order.summaryTop);
+  });
+
+  test('on the tablet the summary is on the first screen of the detail pane', async ({ page }) => {
+    await open(page, TABLET);
+    await visitGroup(page, 'ride-screen');
+    const at = await page.evaluate((selector) => {
+      const summary = document.querySelector(selector);
+      const pane = summary?.closest('[data-oyl-pane="detail"]');
+      if (summary == null || pane == null) throw new Error('no summary in the detail pane');
+      return {
+        bottom: summary.getBoundingClientRect().bottom,
+        paneBottom: Math.min(pane.getBoundingClientRect().bottom, window.innerHeight),
+        scrolled: pane.scrollTop,
+      };
+    }, SUMMARY);
+    console.log(
+      `[#3643] 1280×800 ride-screen: summary bottom ${at.bottom.toFixed(0)}, ` +
+        `pane bottom ${at.paneBottom.toFixed(0)}`,
+    );
+    expect(at.scrolled).toBe(0);
+    expect(at.bottom).toBeLessThanOrEqual(at.paneBottom);
+  });
+});
