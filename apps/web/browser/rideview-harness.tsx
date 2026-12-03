@@ -102,7 +102,7 @@ import type { WorkoutBlock } from '@onyourleft/domain';
 import type { WorkoutHold } from '../src/workout/hold-text';
 import { replanSentence } from '../src/workout/replan-text';
 import { raiseRefusedText } from '../src/workout/session';
-import type { WorkoutTraceSample } from '../src/workout/workout-graph';
+import { withTraceSample, type WorkoutTraceSample } from '../src/workout/workout-graph';
 import { workoutStub } from '../src/workouts/testing';
 
 // The shipping stylesheet, which is the whole point — see this file's header.
@@ -518,6 +518,48 @@ function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workou
 }
 
 const GRAPH_FIXTURE = WORKOUT_STATE === null ? undefined : GRAPH_FIXTURES[WORKOUT_STATE];
+
+/**
+ * `rideview.html?workout=…&tick` — #3660: the graph's snapshot moves as a
+ * ride's does. The controller hands over a new snapshot four times a second
+ * — a power or heart-rate notification, the same values in a new object —
+ * and once a second the workout's clock moves on and the trace takes a
+ * sample. `rideview.browser.spec.ts` §"#3660" reads that the plan's bands are
+ * not written again on a tick while the now line moves.
+ */
+const TICKING =
+  GRAPH_FIXTURE !== undefined && new URLSearchParams(window.location.search).has('tick');
+
+/** Notifications a second, as a trainer's and a heart-rate strap's arrive. */
+const TICK_NOTIFICATIONS_A_SECOND = 4;
+
+function tick(set: (next: Partial<RideSnapshot>) => void): void {
+  const first = snapshot().workout;
+  if (first === undefined || first === null) return;
+  let workout = first;
+  let notification = 0;
+  window.setInterval(() => {
+    notification += 1;
+    if (notification % TICK_NOTIFICATIONS_A_SECOND === 0) {
+      const at = workout.elapsedSeconds + 1;
+      const last = workout.trace?.at(-1);
+      workout = {
+        ...workout,
+        elapsedSeconds: at,
+        trace: withTraceSample(workout.trace ?? [], {
+          at,
+          target: last?.target,
+          power: last?.power,
+          heartRate: last?.heartRate,
+          range: last?.range,
+        }),
+      };
+    } else {
+      workout = { ...workout };
+    }
+    set({ workout });
+  }, 1000 / TICK_NOTIFICATIONS_A_SECOND);
+}
 
 const FLOOR: WorkoutRescue = {
   kind: 'floor',
@@ -1819,7 +1861,8 @@ async function run(): Promise<void> {
       ]
     : [WORKOUT];
   const root = createRoot(host);
-  const { controller } = stubRideController(snapshot(), REPLANS_AVAILABLE);
+  const stub = stubRideController(snapshot(), REPLANS_AVAILABLE);
+  const { controller } = stub;
   const analysis = stubAnalysis(ATHLETE, [], RIDER);
   const render = (workouts: ReturnType<typeof workoutStub>): void => {
     flushSync(() => {
@@ -1917,6 +1960,11 @@ async function run(): Promise<void> {
     );
   }
   await document.fonts.ready;
+  if (TICKING) {
+    tick((next) => {
+      stub.set(next);
+    });
+  }
 
   window.__oylRideView = {
     ready: true,
