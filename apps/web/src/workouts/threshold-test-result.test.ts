@@ -201,6 +201,38 @@ describe('the estimate from a ride — #2307', () => {
     expect(result.estimate.kind).toBe('estimate');
   });
 
+  it('is not at-least when the last step spans its length in wall time but was paused — #3679', () => {
+    // 30 s ridden, then a pause before End workout: the row spans 75 s of
+    // wall time, yet only 30 s were moving.
+    const warmUp = RAMP_TEST.template.warmUp[0] as WorkoutBlock;
+    const steps = RAMP_TEST.template.mainSet.blocks as readonly WorkoutBlock[];
+    const cool = RAMP_TEST.template.coolDown[0] as WorkoutBlock;
+    const last = steps.length - 1;
+    const rows: WorkoutBlockFact[] = [
+      ridden(warmUp, 0, 480),
+      ...steps.map((block, index): WorkoutBlockFact =>
+        index < last
+          ? ridden(block, 480 + index * 60, 60)
+          : {
+              outcome: 'cut-short',
+              block,
+              startedAt: unixSeconds(START + 480 + index * 60),
+              elapsedTime: seconds(75),
+              movingTime: seconds(30),
+            },
+      ),
+      { outcome: 'skipped', block: cool },
+    ];
+    const result = estimateFromRide(RAMP_TEST, {
+      blocks: rows,
+      firstBlock: 0,
+      startedAt: unixSeconds(START),
+      sampleInterval: 1,
+      power: power([480, 100], [last * 60 + 30, 200]).map((value) => watts(value)),
+    });
+    expect(result.estimate.kind).toBe('estimate');
+  });
+
   it('refuses a ramp given up in its first steps, with the domain’s reason and no number', () => {
     const result = estimateFromRide(RAMP_TEST, {
       blocks: rampRide(2),

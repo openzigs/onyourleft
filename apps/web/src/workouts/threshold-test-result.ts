@@ -131,17 +131,12 @@ export function estimateFromRide(test: ThresholdTest, ride: RideOfTest): TestRid
 }
 
 /**
- * Whether the ramp's last step was ridden to its end: its row is not
- * skipped, it ran its full length (`ridden`, or a late-opened row at least as
- * long as the step), and the stall rescue never eased it.
+ * Whether the ramp's last step was ridden to its end: its row is `ridden`
+ * (a `cut-short` row's elapsed time is wall time, which a pause inflates) and
+ * the stall rescue never eased it.
  */
 function reachedTop(row: WorkoutBlockFact | undefined): boolean {
-  if (row === undefined || row.outcome === 'skipped' || row.eased === true) {
-    return false;
-  }
-  // The step as the plan said it when it came up: a ramp's steps are steady.
-  const length = 'seconds' in row.block ? row.block.seconds : undefined;
-  return row.outcome === 'ridden' || (length !== undefined && row.elapsedTime >= length);
+  return row !== undefined && row.outcome === 'ridden' && row.eased !== true;
 }
 
 /** What each test is called in a sentence. */
