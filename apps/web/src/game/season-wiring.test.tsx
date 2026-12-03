@@ -104,6 +104,7 @@ afterEach(() => {
 async function flipTheSwitch(): Promise<void> {
   const screen = await mount(
     <SettingsView
+      selection="games-and-world"
       units="metric"
       onUnitsChange={() => undefined}
       onRiderMassChange={() => undefined}

@@ -865,7 +865,7 @@ test.describe('a cold start with the network off', () => {
       // this is also #409's "a denied request is handled and the app is fully
       // usable afterwards", in the shipped build rather than against a stub.
       expect(await fresh.page.evaluate(async () => navigator.storage.persisted())).toBe(false);
-      await fresh.page.goto(`${PRODUCT_ORIGIN}/#/settings`);
+      await fresh.page.goto(`${PRODUCT_ORIGIN}/#/settings/selected/server-and-storage`);
       await expect(fresh.page.locator('h1')).toHaveText('Settings');
       await expect(fresh.page.getByRole('heading', { name: 'Storage' })).toBeVisible();
       await expect(fresh.page.locator('main')).toContainText('may remove them automatically');

@@ -143,7 +143,7 @@ describe('the stored preference reaches the first paint', () => {
 describe('changing the setting changes another screen, with no reload', () => {
   it('takes the library from kilometres to miles', async () => {
     const written: string[] = [];
-    await open('/settings', {
+    await open('/settings/selected/you', {
       capabilities: NO_BLUETOOTH,
       library: library(),
       settings: settings(written),
@@ -165,7 +165,7 @@ describe('changing the setting changes another screen, with no reload', () => {
 
   it('takes it back again, so the choice is not one-way', async () => {
     const written: string[] = [];
-    await open('/settings', {
+    await open('/settings/selected/you', {
       capabilities: NO_BLUETOOTH,
       library: library(),
       settings: settings(written),

@@ -2330,3 +2330,134 @@ test.describe('#2125 — the import heading stays whole while the builder scroll
     expect(read.headingTop).toBeLessThan(read.paneTop - 0.5);
   });
 });
+
+/**
+ * Settings as a list of groups beside the chosen one — #3642.
+ *
+ * - **An address is a group.** `#/settings/selected/ride-screen` opened
+ *   directly, reloaded, and reached with the browser's Back shows the Ride
+ *   screen group each time, on one pane — the real shell page, not the
+ *   harness, so the reload and the history are the browser's own.
+ * - **The rows are thumb targets**: every row of the list at least 48 px tall,
+ *   measured, on the phone and the tablet.
+ * - **Nothing scrolls sideways** at 390 px with the text twice its size — the
+ *   root's `font-size` at 200 %, as a phone's largest text setting scales a
+ *   page — on the list and in every group (#3628 found a setup screen that
+ *   did).
+ * - **Each group's height is published** at 1280×800 (its pane's scroll
+ *   height), at 390×844 and at 390×844 with the text twice its size (the
+ *   page's), beside the one page's before-figures #3642 measured on `main`:
+ *   6,357 px, 12,614 px and 21,040 px.
+ */
+const SETTINGS_GROUPS_3642 = [
+  'you',
+  'look-and-sound',
+  'ride-screen',
+  'games-and-world',
+  'maps',
+  'ai-analysis',
+  'workout-goals',
+  'server-and-storage',
+] as const;
+
+/** The smallest row #3642 allows in Settings' list of groups. */
+const SETTINGS_ROW_FLOOR_PIXELS = 48;
+
+test.describe('#3642 — Settings’ groups', () => {
+  test('a group’s address opened directly, reloaded, and reached with Back shows that group', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: PHONE.width, height: PHONE.height });
+    const heading = page.locator('main #oyl-selected-heading');
+    await page.goto('/shell.html#/settings/selected/ride-screen');
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+
+    await page.reload();
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+
+    await page.evaluate(() => {
+      window.location.hash = '#/settings/selected/maps';
+    });
+    await expect(heading).toHaveText('Maps');
+    await page.goBack();
+    expect(new URL(page.url()).hash).toBe('#/settings/selected/ride-screen');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+  });
+
+  for (const viewport of [PHONE, TABLET_IN_THE_SHELL]) {
+    test(`every row of the list is at least ${String(SETTINGS_ROW_FLOOR_PIXELS)} px tall at ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await visit(page, routeById('settings'), hrefFor(routeById('settings')));
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll('main .oyl-settings-groups > li')].map((row) => ({
+          text: row.querySelector('a')?.textContent ?? '',
+          height: row.getBoundingClientRect().height,
+        })),
+      );
+      console.log(
+        `[#3642] rows at ${viewport.name}: ` +
+          rows.map((row) => `${row.text} ${row.height.toFixed(0)}`).join(', '),
+      );
+      expect(rows).toHaveLength(SETTINGS_GROUPS_3642.length);
+      for (const row of rows) {
+        expect(row.height, row.text).toBeGreaterThanOrEqual(SETTINGS_ROW_FLOOR_PIXELS);
+      }
+    });
+  }
+
+  test('nothing scrolls sideways at 390 px with the text twice its size, and each group’s height is published', async ({
+    page,
+  }) => {
+    const heights: string[] = [];
+    const sideways: string[] = [];
+    for (const [name, viewport, large] of [
+      ['1280×800', TABLET_IN_THE_SHELL, false],
+      ['390×844', PHONE, false],
+      ['390×844, text 200 %', PHONE, true],
+    ] as const) {
+      await open(page, viewport);
+      if (large) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+        });
+      }
+      const settings = routeById('settings');
+      for (const hash of [
+        hrefFor(settings),
+        ...SETTINGS_GROUPS_3642.map((group) => hrefForSelection(settings, group)),
+      ]) {
+        await visit(page, settings, hash);
+        const read = await page.evaluate(() => {
+          const detail = document.querySelector<HTMLElement>(
+            'main [data-oyl-pane="detail"]:not([hidden])',
+          );
+          return {
+            two: document.querySelector('[data-oyl-panes="2"]') !== null,
+            pane: detail?.scrollHeight ?? 0,
+            page: document.documentElement.scrollHeight,
+            wide: document.documentElement.scrollWidth,
+            width: document.documentElement.clientWidth,
+          };
+        });
+        const height = read.two ? read.pane : read.page;
+        heights.push(`${name} ${hash}: ${String(Math.round(height))} px`);
+        if (viewport === PHONE && read.wide > read.width + 0.5) {
+          sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+      }
+    }
+    console.log(
+      '[#3642] Settings, before: 6,357 px at 1280×800, 12,614 px at 390×844, 21,040 px at ' +
+        `twice the text size. After, each group:\n  ${heights.join('\n  ')}`,
+    );
+    test.info().annotations.push({ type: 'settings-heights', description: heights.join('; ') });
+    expect(sideways, 'Settings scrolls sideways at 390 px').toEqual([]);
+  });
+});

@@ -245,6 +245,7 @@ describe('#670 — one primary per pane on a list–detail route', () => {
     expect(listDetail.map((route) => route.id).sort()).toEqual([
       'activities',
       'routes',
+      'settings',
       'workouts',
     ]);
   });

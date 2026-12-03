@@ -191,6 +191,7 @@ export function WorkoutGoalsPanel({
         <p className="oyl-muted">{GOALS_READING}</p>
       ) : (
         <form
+          aria-labelledby={headingId}
           className="oyl-workout-goals__form"
           noValidate
           onSubmit={(event) => {

@@ -358,13 +358,18 @@ describe('criterion 4 — every route passes the automated audit', () => {
     // audit had something to look at. #238's radio group and #325's weight box
     // are both gone the moment a port is missing, and the file header records
     // that this has already happened once.
-    await open('/settings');
-    expect(queryAll(document, 'input[type="radio"]').length).toBeGreaterThan(0);
-    expect(document.querySelector('#oyl-rider-mass')).not.toBeNull();
+    // #3642: each in its group, opened at its own address.
+    await open('/settings/selected/maps');
     // The map-tiles switch (the owner's decision of 2026-09-25) renders only
     // for a build with a basemap, so `open` hands the shell the published one
     // and this says the audit had the switch to look at.
     expect(document.querySelector('.oyl-map-tiles input[type="checkbox"]')).not.toBeNull();
+    expectClean('settings, the Maps group');
+    mounted?.unmount();
+
+    await open('/settings/selected/you');
+    expect(queryAll(document, 'input[type="radio"]').length).toBeGreaterThan(0);
+    expect(document.querySelector('#oyl-rider-mass')).not.toBeNull();
 
     // And the state the loop cannot reach: a refusal, which is a live region
     // beside a labelled input and is where an `aria-describedby` goes dangling.
@@ -543,7 +548,7 @@ describe('criterion 3 — everything interactive is reachable by keyboard', () =
     // The jsdom half of #666's fourth criterion; `controls-first.browser.spec.ts`
     // presses Tab through the same route in a real Chromium. Since #1031 the
     // disclosure is a section's ⓘ, which is where Settings' links are tucked.
-    await open('/settings');
+    await open('/settings/selected/you');
     const tucked = queryAll(document, 'details.oyl-section-help').find(
       (details) => details.querySelector('a[href]') !== null,
     );

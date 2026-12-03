@@ -32,7 +32,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { hrefFor, routeById } from '../src/shell/routes';
+import { hrefFor, hrefForSettingsGroup, routeById } from '../src/shell/routes';
+import { SETTINGS_GROUP_IDS, type SettingsGroupId } from '../src/views/settings/group-ids';
 
 const TARGET = 44;
 const PHONE = { width: 390, height: 844 };
@@ -49,6 +50,13 @@ async function visit(page: Page, id: Parameters<typeof routeById>[0]): Promise<v
   const hash = hrefFor(routeById(id));
   const seen = await page.evaluate(async (target) => window.__oylReflow?.visit(target), hash);
   expect(seen?.routeId, `${id} did not render`).toBe(id);
+}
+
+/** #3642: one group of Settings, at its own address — where its controls are now. */
+async function visitGroup(page: Page, group: SettingsGroupId): Promise<void> {
+  const hash = hrefForSettingsGroup(group);
+  const seen = await page.evaluate(async (target) => window.__oylReflow?.visit(target), hash);
+  expect(seen?.routeId, `settings → ${group} did not render`).toBe('settings');
 }
 
 /**
@@ -210,7 +218,7 @@ test.describe('#994 — switches', () => {
     // populated harness has a store for both panels, so a second control
     // would be drawn here rather than a "no local store" notice.
     await open(page, TABLET);
-    await visit(page, 'settings');
+    await visitGroup(page, 'you');
     await expect(
       page.getByRole('group', { name: 'Are you a female or a male rider?' }),
     ).toHaveCount(1);
@@ -230,8 +238,12 @@ test.describe('#994 — switches', () => {
 
   test('every switch on Settings is a 44 × 24 track in a 44 px row', async ({ page }) => {
     await open(page, PHONE);
-    await visit(page, 'settings');
-    const seen = await switches(page);
+    // #3642: Settings' switches are in its groups, each visited in turn.
+    const seen = [];
+    for (const group of SETTINGS_GROUP_IDS) {
+      await visitGroup(page, group);
+      seen.push(...(await switches(page)));
+    }
     expect(seen.length, 'no switch on Settings').toBeGreaterThanOrEqual(3);
     for (const each of seen) {
       expect(each.type).toBe('checkbox');
@@ -241,6 +253,7 @@ test.describe('#994 — switches', () => {
       expect(each.row).toBeGreaterThanOrEqual(TARGET);
     }
     // The engine's own accessibility tree says "switch", which is the point.
+    await visitGroup(page, 'look-and-sound');
     await expect(
       page.getByRole('switch', { name: 'Announce the ride to a screen reader' }),
     ).toHaveCount(1);
@@ -250,7 +263,7 @@ test.describe('#994 — switches', () => {
     page,
   }) => {
     await open(page, PHONE);
-    await visit(page, 'settings');
+    await visitGroup(page, 'look-and-sound');
     const control = page.getByRole('switch', { name: 'Announce the ride to a screen reader' });
     const before = await control.evaluate((each) => getComputedStyle(each).backgroundImage);
     await control.click();
@@ -262,8 +275,15 @@ test.describe('#994 — switches', () => {
   test('is handed back to the platform under forced colours', async ({ page }) => {
     await open(page, PHONE);
     await page.emulateMedia({ forcedColors: 'active' });
-    await visit(page, 'settings');
-    for (const each of await switches(page)) expect(each.appearance).toBe('auto');
+    let seen = 0;
+    for (const group of SETTINGS_GROUP_IDS) {
+      await visitGroup(page, group);
+      for (const each of await switches(page)) {
+        expect(each.appearance).toBe('auto');
+        seen += 1;
+      }
+    }
+    expect(seen, 'no switch on Settings').toBeGreaterThanOrEqual(3);
   });
 
   test('control: without the forced-colours rule the switch stays drawn by us', async ({
@@ -271,7 +291,7 @@ test.describe('#994 — switches', () => {
   }) => {
     await open(page, PHONE);
     await page.emulateMedia({ forcedColors: 'active' });
-    await visit(page, 'settings');
+    await visitGroup(page, 'look-and-sound');
     const deleted = await page.evaluate(() => {
       let count = 0;
       for (const sheet of document.styleSheets) {
@@ -298,7 +318,7 @@ test.describe('#994 — switches', () => {
 test.describe('#946 — the menu sounds’ switch and volume', () => {
   test('each row is a 44 px target, measured three ways', async ({ page }) => {
     await open(page, PHONE);
-    await visit(page, 'settings');
+    await visitGroup(page, 'look-and-sound');
     const toggle = page.getByRole('switch', { name: 'Play sounds in the menus' });
     await expect(toggle).toHaveCount(1);
     // The volume is offered once the sounds are on.
@@ -337,7 +357,7 @@ test.describe('#2234 — the Settings volume labels sit beside or above their sl
   for (const viewport of [TABLET, UPRIGHT_PHONE]) {
     test(`at ${String(viewport.width)}×${String(viewport.height)}`, async ({ page }) => {
       await open(page, viewport);
-      await visit(page, 'settings');
+      await visitGroup(page, 'look-and-sound');
       // The menu sounds' volume is offered once they are on (#946).
       await page.getByRole('switch', { name: 'Play sounds in the menus' }).click();
       for (const name of SLIDERS) {
@@ -377,7 +397,7 @@ test.describe('#994 — steppers', () => {
     page,
   }) => {
     await open(page, PHONE);
-    await visit(page, 'settings');
+    await visitGroup(page, 'you');
     const steps = await threeWays(page, '.oyl-stepper__step', {
       height: 'min-block-size',
       width: 'min-inline-size',
@@ -393,7 +413,7 @@ test.describe('#994 — steppers', () => {
 
   test('a press on + moves the weight box, which still takes typing', async ({ page }) => {
     await open(page, PHONE);
-    await visit(page, 'settings');
+    await visitGroup(page, 'you');
     const box = page.locator('#oyl-rider-mass');
     await box.fill('62');
     await page.getByRole('button', { name: 'Increase weight' }).click();

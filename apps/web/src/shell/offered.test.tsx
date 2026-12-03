@@ -21,10 +21,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RACE_CONSENT_LABEL } from '../detail/RaceConsentSection';
 import { WRITE_UP_HEADING } from '../detail/write-up';
 import { isNativeShell, platformCapacitor, shellKind } from '../support/capacitor';
-import { openRoute } from '../testing/hierarchy-walk';
+import { goToHash as go, openRoute } from '../testing/hierarchy-walk';
 import type { Mounted } from '../testing/mount';
 import type { PopulatedShellExtras } from '../testing/populated-shell';
-import { SETTINGS_CARD_TITLES } from '../views/SettingsView';
+import { NO_SETTINGS_GROUP_TEXT } from '../views/SettingsView';
 import { NO_ROUTING_NO_HEIGHTS_TEXT } from '../views/RouteBuilderView';
 
 import { withoutUnoffered, type AppShellProps } from './AppShell';
@@ -38,6 +38,7 @@ import {
 import {
   ALL_ROUTES,
   hrefFor,
+  hrefForSettingsGroup,
   moreMenuRoutes,
   MORE_ROUTE,
   routeById,
@@ -209,19 +210,31 @@ describe.each(PLATFORMS)('#1780 — on %s', (platform) => {
     }
   });
 
-  it('Settings draws the Instance line and the analysis’ three cards only where offered', async () => {
+  it('Settings lists AI analysis and draws the Instance line only where offered — #3642', async () => {
     await open('settings', platform);
-    const shown = headings();
-    for (const title of [
-      SETTINGS_CARD_TITLES.words,
-      SETTINGS_CARD_TITLES.goals,
-      SETTINGS_CARD_TITLES.documents,
-      'Instance',
-    ]) {
-      expect(shown.includes(title), title).toBe(!hidden);
+    const rows = (): string[] =>
+      [...document.querySelectorAll('main [data-oyl-pane="list"] a[data-oyl-select]')].map((link) =>
+        link.textContent.trim(),
+      );
+    expect(rows().includes('AI analysis')).toBe(!hidden);
+    // The last row is named for what it holds: no server where none is offered.
+    expect(rows().at(-1)).toBe(hidden ? 'Storage' : 'Server and storage');
+    // The groups that are not about a hidden feature stay.
+    expect(rows()).toContain('Workout goals');
+    expect(rows()).toHaveLength(hidden ? 7 : 8);
+
+    await go(hrefForSettingsGroup('ai-analysis'));
+    const analysis = headings();
+    for (const title of ['Words to mask', 'Goals and notes', 'Documents for the analysis']) {
+      expect(analysis.includes(title), title).toBe(!hidden);
     }
-    // The cards that are not about a hidden feature stay.
-    expect(shown).toContain(SETTINGS_CARD_TITLES.workoutGoals);
+    // #3627's reasoning: App Review must not meet a "coming later" line here.
+    expect(text().includes(NO_SETTINGS_GROUP_TEXT)).toBe(hidden);
+    expect(text()).not.toContain(NOT_ON_IOS_YET_TEXT);
+
+    await go(hrefForSettingsGroup('server-and-storage'));
+    expect(headings().includes('Instance')).toBe(!hidden);
+    expect(headings()).toContain('Storage');
   });
 
   it('About links to an instance only where one is offered', async () => {

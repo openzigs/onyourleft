@@ -19,7 +19,14 @@ import {
   type ViewButtons,
 } from '../a11y/button-hierarchy';
 import type { RideController } from '../ride/controller';
-import { hrefFor, hrefForSelection, type RouteDefinition } from '../shell/routes';
+import { EVERYTHING_OFFERED } from '../shell/offered';
+import {
+  hrefFor,
+  hrefForSelection,
+  hrefForSettingsGroup,
+  type RouteDefinition,
+} from '../shell/routes';
+import { settingsGroups, type SettingsGroupId } from '../views/settings/groups';
 
 import { mount, settle, type Mounted } from './mount';
 import {
@@ -59,6 +66,8 @@ export async function openRoute(
   populated: boolean,
   rideController?: RideController,
   extras: Omit<PopulatedShellExtras, 'rideController'> = {},
+  /** #3642: an address on `route` to open instead of its own, e.g. a selection. */
+  hash?: string,
 ): Promise<Mounted> {
   // #1439: a ride's chart is a `React.lazy` chunk whose axes are TEXT, so a
   // walk that settled before the chunk arrived recorded the page without
@@ -66,7 +75,7 @@ export async function openRoute(
   // record then depended on which test in the worker loaded it first. Loaded
   // here, before any route renders, every walk sees the chart.
   await import('../detail/TraceChart');
-  globalThis.location.hash = hashFor(route);
+  globalThis.location.hash = hash ?? hashFor(route);
   const mounted = await mount(
     <PopulatedShell
       populated={populated}
@@ -100,10 +109,33 @@ export async function selectFixtureItem(route: RouteDefinition): Promise<boolean
   if (route.selection === undefined || id === undefined) {
     return false;
   }
-  globalThis.location.hash = hrefForSelection(route, id);
+  await goToHash(hrefForSelection(route, id));
+  return true;
+}
+
+/**
+ * Open each of Settings' groups in turn on the shell already open at
+ * `#/settings` — #3642 — and call `visit` with each. Settings is a list of
+ * groups, so a walk that read only its list, or only the fixture's one
+ * selection, would read one group of eight.
+ */
+export async function visitSettingsGroups(
+  visit: (group: SettingsGroupId) => void | Promise<void>,
+): Promise<void> {
+  for (const group of settingsGroups(EVERYTHING_OFFERED)) {
+    await goToHash(hrefForSettingsGroup(group.id));
+    await visit(group.id);
+  }
+}
+
+/**
+ * Move the open shell to `hash`, as a link would, and settle — #3642, for a
+ * walk that opens every group of Settings over one mount.
+ */
+export async function goToHash(hash: string): Promise<void> {
+  globalThis.location.hash = hash;
   globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
   await settled();
-  return true;
 }
 
 /** What one route of the walk found. */
