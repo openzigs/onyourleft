@@ -4334,6 +4334,20 @@ a.oyl-button {
     margin-top: 0;
   }
 
+  /* Side by side the plan's caption is the lanes' small size: at body size
+     "Paused · 13:50 of 30:00 · block 6 of 12" took two lines on the CI
+     runner's fonts in a lane this wide. */
+  .oyl-ride__group--graph [data-oyl-lane='plan'] .oyl-workout-graph__caption {
+    font-size: var(--oyl-font-size-sm);
+  }
+
+  /* In a hold the right-hand column carries the two captions of a paused
+     hold, the longest there are ("Paused · Target 50 W · You 0 W"): 55/45,
+     so each stays on one line on wider fonts (§"on wider fonts"). */
+  .oyl-ride__group--graph .oyl-workout-graph__lanes:has([data-oyl-lane='heart-rate']) {
+    grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
+  }
+
   .oyl-ride__group--graph .oyl-workout-graph__svg--plan,
   .oyl-ride__group--graph .oyl-workout-graph__svg--trace {
     height: 6rem;
@@ -8111,7 +8125,8 @@ html:has(.oyl-open-world__go) {
   height: 4.5rem;
 }
 
-/* The plan's caption is at body size: it is the one a rider reads first. */
+/* The plan's caption is at body size, the one a rider reads first — where
+   the lanes stand one above another; side by side it is small (below). */
 [data-oyl-lane='plan'] .oyl-workout-graph__caption {
   font-size: var(--oyl-font-size-md);
 }
@@ -8209,7 +8224,7 @@ html:has(.oyl-open-world__go) {
 
   [data-oyl-lane='plan'] .oyl-workout-graph__well,
   .oyl-workout-graph__timeline {
-    padding-left: calc(var(--oyl-font-size-sm) * 2.75);
+    padding-left: calc(var(--oyl-font-size-sm) * 3);
   }
 }
 
