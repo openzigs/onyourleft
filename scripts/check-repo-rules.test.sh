@@ -1723,11 +1723,10 @@ track_in_fixture() {
 
 # The list cannot be emptied or thinned without a case going red here: the loop
 # below passes vacuously over an empty list, so pin the paths the issue names.
-secret_count="$(secret_entries | wc -l | tr -d ' ')"
 for required in '.mcp.json' '*.pem' '*.ppk' 'id_rsa' 'id_ed25519' '*_ed25519' '*.env' \
   'apps/instance/deploy/vps/secrets/*' 'apps/instance/deploy/vps/.deployed' \
   'restic-password*' 'rclone.conf' '.b2_account_info' '*.tfstate*' '*.tfvars'; do
-  if secret_entries | awk '{print $1}' | grep -qxF -- "${required}"; then
+  if grep -qxF -- "${required}" <<< "$(secret_entries | awk '{print $1}')"; then
     pass=$((pass + 1))
     printf 'ok   %s\n' "hosted-secret-paths.txt names ${required}"
   else

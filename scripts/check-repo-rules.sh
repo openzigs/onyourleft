@@ -999,14 +999,14 @@ check_no_key_material
 HOSTED_SECRET_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hosted-secret-paths.txt"
 
 check_no_hosted_secrets_tracked() {
-  local globs=() line glob sample tracked base matched
+  local globs=() line glob tracked base matched
   if [ ! -f "${HOSTED_SECRET_LIST}" ]; then
     report REL003 "scripts/hosted-secret-paths.txt: not found, so no tracked path was checked against it (#3724)"
     return 0
   fi
   while IFS= read -r line; do
     case "${line}" in '' | '#'*) continue ;; esac
-    read -r glob sample <<< "${line}"
+    read -r glob _ <<< "${line}"
     globs+=("${glob}")
   done < "${HOSTED_SECRET_LIST}"
   if [ "${#globs[@]}" -eq 0 ]; then
@@ -1022,9 +1022,12 @@ check_no_hosted_secrets_tracked() {
     case "${base}" in *.example) continue ;; esac
     matched=""
     for glob in "${globs[@]}"; do
+      # The glob is a PATTERN here on purpose: it comes from the list, and
+      # quoting it would compare literally. `*` crosses `/` in a `case` pattern.
+      # shellcheck disable=SC2254
       case "${glob}" in
-        */*) [[ "${tracked}" == ${glob} ]] && matched="${glob}" ;;
-        *) [[ "${base}" == ${glob} ]] && matched="${glob}" ;;
+        */*) case "${tracked}" in ${glob}) matched="${glob}" ;; esac ;;
+        *) case "${base}" in ${glob}) matched="${glob}" ;; esac ;;
       esac
       [ -z "${matched}" ] || break
     done
