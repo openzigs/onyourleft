@@ -10,6 +10,7 @@ import { useState, type JSX } from 'react';
 
 import { type UnitSystem } from '@onyourleft/store';
 
+import { AdvancedOptions } from '../../design/AdvancedOptions';
 import { KeptVisible } from '../../design/KeptVisible';
 import { SectionHeading } from '../../design/SectionHelp';
 import {
@@ -23,6 +24,7 @@ import {
 import { StatusMessage } from '../../design/StatusMessage';
 import { distanceUnit } from '../../units/format';
 import {
+  DEFAULT_ANNOUNCEMENTS,
   DISTANCE_EVERY_CHOICES,
   climbLeadChoices,
   climbLeadIn,
@@ -181,30 +183,21 @@ function AppearancePanel({ storage }: { readonly storage: ThemeStorage | undefin
  *
  * ⚠️ Not a speech engine: the sentences go into a live region in the ride
  * HUD, and the rider's own screen reader speaks them.
+ *
+ * Since #3644 this section is the switch, where the choice is kept, and the
+ * status message; {@link AnnouncementIntervals} draws the four rows under the
+ * group's *Advanced* disclosure. The preference is held once, in
+ * {@link LookAndSoundGroup}.
  */
 function AnnouncementsPanel({
-  units,
-  storage,
+  preference,
+  save,
+  message,
 }: {
-  readonly units: UnitSystem;
-  readonly storage: PreferenceStorage | undefined;
+  readonly preference: AnnouncementPreference;
+  readonly save: (next: AnnouncementPreference) => void;
+  readonly message: PanelMessage | undefined;
 }): JSX.Element {
-  const [preference, setPreference] = useState<AnnouncementPreference>(() =>
-    readAnnouncementPreference(storage),
-  );
-  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
-
-  function save(next: AnnouncementPreference): void {
-    setPreference(next);
-    const kept = writeAnnouncementPreference(storage, next);
-    setMessage(
-      kept
-        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
-        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
-    );
-  }
-
-  const unit = distanceUnit(units);
   return (
     <section className="oyl-panel oyl-announce" aria-labelledby="oyl-announce-heading">
       <SectionHeading
@@ -233,6 +226,52 @@ function AnnouncementsPanel({
           Announce the ride to a screen reader
         </label>
       </p>
+      {/*
+        #699's review (N9): where the choice is kept stays on the screen, as
+        "Your weight" keeps WEIGHT_WHERE_IT_GOES there; how the announcements behave
+        is what is tucked. Since #3644 it is directly under the switch, outside
+        the group's Advanced disclosure, where the intervals went.
+      */}
+      <KeptVisible>
+        <p className="oyl-muted">{ANNOUNCEMENTS_STAY_HERE}</p>
+      </KeptVisible>
+      {/* #3644: outside the disclosure, so a change made inside it is still announced. */}
+      {message === undefined ? null : (
+        <StatusMessage tone={message.tone} live>
+          {message.text}
+        </StatusMessage>
+      )}
+    </section>
+  );
+}
+
+/**
+ * How often each announcement is spoken — #397's four rows, which #3644 moved
+ * from under the switch to the group's *Advanced* disclosure: a rider who does
+ * not use a screen reader met 22 radios that did nothing for them. Drawn from
+ * the same preference and the same `save` as {@link AnnouncementsPanel}, and
+ * drawn whether the switch is on or off, as before: a control that appeared
+ * under a rider's finger would be worse than one that stays put. A group with
+ * a name, so a screen reader meets what the four rows are for before their
+ * legends; `.oyl-announce` as the section is, so the announcement rows'
+ * target rule (`shell.browser.spec.ts` §"#397") still finds them.
+ */
+function AnnouncementIntervals({
+  units,
+  preference,
+  save,
+}: {
+  readonly units: UnitSystem;
+  readonly preference: AnnouncementPreference;
+  readonly save: (next: AnnouncementPreference) => void;
+}): JSX.Element {
+  const unit = distanceUnit(units);
+  return (
+    <div
+      className="oyl-announce oyl-announce__intervals"
+      role="group"
+      aria-label={ANNOUNCEMENT_INTERVALS_NAME}
+    >
       <EveryChoice
         id="oyl-announce-power"
         label="Say your power"
@@ -277,20 +316,7 @@ function AnnouncementsPanel({
           save({ ...preference, climbLeadMetres });
         }}
       />
-      {message === undefined ? null : (
-        <StatusMessage tone={message.tone} live>
-          {message.text}
-        </StatusMessage>
-      )}
-      {/*
-        #699's review (N9): where the choice is kept stays on the screen, as
-        "Your weight" keeps WEIGHT_WHERE_IT_GOES there; how the announcements behave
-        is what is tucked.
-      */}
-      <KeptVisible>
-        <p className="oyl-muted">{ANNOUNCEMENTS_STAY_HERE}</p>
-      </KeptVisible>
-    </section>
+    </div>
   );
 }
 
@@ -343,7 +369,7 @@ function SoundsPanel({
           </p>
         }
       >
-        Sounds
+        Ride sounds
       </SectionHeading>
       <p className="oyl-muted">
         Off unless you turn it on; while riding, a Mute sounds button and a volume slider are on the
@@ -619,13 +645,53 @@ export type LookAndSoundGroupProps = Pick<
   'units' | 'announcements' | 'themeStorage' | 'soundOutput'
 >;
 
-/** Settings → Look and sound: Appearance, Menu sounds, Music, Sounds, Announcements. */
+/** What the *Advanced* summary says it holds — #3644. ⚠️ Draft wording for the owner. */
+export const LOOK_AND_SOUND_ADVANCED_CONTAINS = 'how often each announcement is spoken';
+
+/** The name of the group of four rows inside the disclosure — #3644. */
+const ANNOUNCEMENT_INTERVALS_NAME = 'How often each announcement is spoken';
+
+/**
+ * How many of the four intervals differ from `DEFAULT_ANNOUNCEMENTS` — #3644,
+ * 0 to 4. The values stored, which are what a ride reads: the climb row's
+ * metres, though it is labelled in the rider's unit. The switch is not under
+ * the disclosure and is not counted.
+ */
+export function announcementIntervalsChanged(preference: AnnouncementPreference): number {
+  return (
+    ['powerEverySeconds', 'distanceEvery', 'intervalLeadSeconds', 'climbLeadMetres'] as const
+  ).filter((key) => preference[key] !== DEFAULT_ANNOUNCEMENTS[key]).length;
+}
+
+/**
+ * Settings → Look and sound: Appearance, Menu sounds, Music, Ride sounds,
+ * Announcements, and since #3644 how often each announcement is spoken under
+ * one remembered *Advanced* disclosure, last. The announcement preference is
+ * held here, once, so the switch, the four rows and the summary's count read
+ * one value and write through one `save`.
+ */
 export function LookAndSoundGroup({
   units,
   announcements,
   themeStorage,
   soundOutput,
 }: LookAndSoundGroupProps): JSX.Element {
+  const [storage] = useState(() => (announcements === undefined ? deviceStorage() : announcements));
+  const [preference, setPreference] = useState<AnnouncementPreference>(() =>
+    readAnnouncementPreference(storage),
+  );
+  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
+
+  function save(next: AnnouncementPreference): void {
+    setPreference(next);
+    const kept = writeAnnouncementPreference(storage, next);
+    setMessage(
+      kept
+        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
+        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
+    );
+  }
+
   return (
     <>
       <AppearancePanel storage={themeStorage === undefined ? deviceThemeStorage() : themeStorage} />
@@ -634,29 +700,27 @@ export function LookAndSoundGroup({
         #946: the menus' own switch and volume — how the app answers the
         rider's own presses, apart from the ride's sounds below.
       */}
-      <MenuSoundsPanel
-        storage={announcements === undefined ? deviceStorage() : announcements}
-        output={soundOutput}
-      />
+      <MenuSoundsPanel storage={storage} output={soundOutput} />
 
       {/*
           #2056: the music's own switch and volume, beside the menus' sounds —
           music plays in the menus and nowhere else (#2058).
         */}
-      <MusicPanel
-        storage={announcements === undefined ? deviceStorage() : announcements}
-        output={soundOutput}
-      />
+      <MusicPanel storage={storage} output={soundOutput} />
 
-      <SoundsPanel
-        storage={announcements === undefined ? deviceStorage() : announcements}
-        output={soundOutput}
-      />
+      <SoundsPanel storage={storage} output={soundOutput} />
 
-      <AnnouncementsPanel
-        units={units}
-        storage={announcements === undefined ? deviceStorage() : announcements}
-      />
+      <AnnouncementsPanel preference={preference} save={save} message={message} />
+
+      {/* #3644: the four intervals, under one remembered disclosure, last. */}
+      <AdvancedOptions
+        id="settings-look-and-sound"
+        contains={LOOK_AND_SOUND_ADVANCED_CONTAINS}
+        changed={announcementIntervalsChanged(preference)}
+        storage={storage}
+      >
+        <AnnouncementIntervals units={units} preference={preference} save={save} />
+      </AdvancedOptions>
     </>
   );
 }
