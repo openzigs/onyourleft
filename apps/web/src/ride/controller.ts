@@ -1362,6 +1362,14 @@ export interface RideController {
   pause(): Promise<void>;
   resume(): Promise<void>;
   /**
+   * Whether the ride is paused by the rider's own {@link pause}, and not by
+   * the engine's automatic pause — #3621. An automatic pause, a recovered
+   * ride's included, ends when the rider moves; the rider's own ends only at
+   * {@link resume}, so a screen that stands still for a pause says so for
+   * this one. `false` with nothing paused.
+   */
+  pausedByRider(): boolean;
+  /**
    * First press of Stop, or of the game's *End ride*: opens the end-of-ride
    * question (#2349) — *Save ride*, *Discard ride* or *Keep riding*. Changes
    * nothing else: the ride records on and the trainer is sent nothing.
@@ -4822,6 +4830,10 @@ export function createRideController(options: RideControllerOptions): RideContro
       phase = 'paused';
       await recording().pause(now());
       changed();
+    },
+
+    pausedByRider(): boolean {
+      return phase === 'paused' && recorder?.session.pauseReason === 'manual';
     },
 
     async resume(): Promise<void> {

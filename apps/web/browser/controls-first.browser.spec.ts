@@ -276,7 +276,8 @@ const TUCKING_SECTIONS: Partial<Record<RouteId, readonly string[]>> = {
   routes: ['Saved routes', 'Import a route'],
   segments: ['Make a segment', 'Find your efforts'],
   transfer: ['Import', 'Erase this device', 'Why this is a file and not a connection'],
-  workouts: ['Add a block', 'Import a workout'],
+  // #3649: the import is a closed disclosure now, with no heading and no ⓘ.
+  workouts: ['Add a block'],
 };
 
 /**
@@ -305,14 +306,16 @@ const SETTINGS_GROUP_TUCKING: Readonly<Record<SettingsGroupId, readonly string[]
     'Menu sounds',
     // #2056: what the music is and that the header's mute silences it.
     'Music',
-    'Sounds',
+    // #3644: "Sounds" until then.
+    'Ride sounds',
     'Announcements',
   ],
   'ride-screen': [
     // #2079: which panels the ride HUD shows, and that a larger size is drawn on a tablet.
     'Ride HUD',
-    // #1433: what the order is for — the zoom keeps the top two.
-    'Ride screen readings',
+    // #1433's 'Ride screen readings' is not here: since #3643 the section is
+    // under the group's Advanced disclosure, which a new device draws closed,
+    // so its heading and its ⓘ are not laid out on the walk.
   ],
   'games-and-world': [
     'Game world',
