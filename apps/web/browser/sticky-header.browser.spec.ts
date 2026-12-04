@@ -12,7 +12,8 @@
  * whole document a `scroll-padding-top` of the header's own height
  * (`--oyl-header-height`, #671) plus the top inset.
  *
- * The walk opens Settings in `reflow.html` (the real `AppShell` over the
+ * The walk opens a long page ({@link LONG_PAGE}: Files since #3642, Settings
+ * before it) in `reflow.html` (the real `AppShell` over the
  * populated fixtures, #660), focuses the last control in `main`, and presses
  * Shift+Tab until focus leaves `main`, reading after each press how many
  * pixels of the focused control lie under the header. Every one must be
@@ -25,8 +26,8 @@
  *
  * ## What it does NOT prove
  *
- * A real tablet's fonts, or any route but Settings: the padding is the
- * document's, so it applies to every route by construction, and Settings is
+ * A real tablet’s fonts, or any route but {@link LONG_PAGE}: the padding is the
+ * document’s, so it applies to every route by construction, and Settings was
  * the one #983's review saw it on.
  */
 
@@ -56,6 +57,17 @@ const VIEWPORTS: readonly Viewport[] = [
   },
 ];
 
+/**
+ * The long page the walk drives — #3642. It was Settings, the page #983's
+ * review saw this on, until Settings became a list of groups beside the
+ * chosen one: at 1280×800 each pane scrolls on its own between the header and
+ * the bottom inset (#723), so the document no longer scrolls under the header
+ * there and the control below found nothing to cover. Files is a page of
+ * sections that does scroll the document at both viewports, with a control in
+ * each section.
+ */
+const LONG_PAGE = '#/transfer';
+
 /** A sub-pixel's slack: a box that ends at the header's edge is clear of it. */
 const SUBPIXEL_TOLERANCE = 0.5;
 
@@ -77,9 +89,9 @@ async function open(page: Page, viewport: Viewport): Promise<void> {
   expect(await page.evaluate(() => window.__oylReflow?.errors)).toEqual([]);
   expect(await page.evaluate(() => window.__oylReflow?.ready)).toBe(true);
   expect(await resolvedInsets(page)).toEqual(viewport.insets);
-  const seen = await page.evaluate(async () => window.__oylReflow?.visit('#/settings'));
-  expect(seen?.settledWithinPatience, '#/settings did not settle').toBe(true);
-  expect(seen?.errors, '#/settings raised an error').toEqual([]);
+  const seen = await page.evaluate(async (hash) => window.__oylReflow?.visit(hash), LONG_PAGE);
+  expect(seen?.settledWithinPatience, `${LONG_PAGE} did not settle`).toBe(true);
+  expect(seen?.errors, `${LONG_PAGE} raised an error`).toEqual([]);
 }
 
 /** Focus the last control in `main`, then Shift+Tab back through every one. */
@@ -97,7 +109,7 @@ async function backwardsWalk(page: Page): Promise<readonly Focused[]> {
         each.getBoundingClientRect().height > 0,
     );
     const last = controls.at(-1);
-    if (last === undefined) throw new Error('Settings has no controls');
+    if (last === undefined) throw new Error('the long page has no controls');
     window.scrollTo(0, document.documentElement.scrollHeight);
     last.focus();
   });
@@ -142,7 +154,7 @@ async function backwardsWalk(page: Page): Promise<readonly Focused[]> {
 
 for (const viewport of VIEWPORTS) {
   test.describe(`#990 — ${viewport.name}`, () => {
-    test('no control reached by Shift+Tab on Settings is under the sticky header', async ({
+    test('no control reached by Shift+Tab on a long page is under the sticky header', async ({
       page,
     }) => {
       await open(page, viewport);

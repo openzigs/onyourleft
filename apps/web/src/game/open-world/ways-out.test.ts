@@ -753,8 +753,10 @@ describe('the scenery along a way out — #3051', () => {
     // Nothing grows on the ground a way's village takes, as none does on the road's.
     const ground = ways.flatMap((way) => structuresOnWay(way, origin, seed).footprints);
     expect(ground.length).toBeGreaterThan(10);
+    // #3319: but a street tree, which stands beside a village's pavement by design.
     const grows = (item: ScatterItem): boolean =>
-      ['tree-broadleaf', 'tree-conifer', 'shrub', 'rock'].includes(item.kind);
+      ['tree-broadleaf', 'tree-conifer', 'shrub', 'rock'].includes(item.kind) &&
+      item.setting !== 'street';
     expect(
       frame.scatter.filter(
         (item) => grows(item) && ground.some((piece) => onSettlementGround(item, piece)),

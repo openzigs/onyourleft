@@ -397,7 +397,9 @@ describe('the setting a frame’s items carry, read off synthetic land — #3252
       riderMetres: 1_500,
     });
     expect(bare.length).toBeGreaterThan(50);
-    expect(bare.every((item) => !('setting' in item))).toBe(true);
+    // ⚠️ Since #3319 every natural item carries the key (`scatter.ts`, one
+    // shape of object to the engine), `undefined` where nothing planted it.
+    expect(bare.every((item) => item.setting === undefined)).toBe(true);
   });
 });
 

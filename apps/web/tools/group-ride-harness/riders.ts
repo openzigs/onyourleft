@@ -277,7 +277,12 @@ export interface RiderAction {
   readonly wanted: number;
   /** Whether a `wanted` under zero is braked off; otherwise it is pedalling nothing. */
   readonly brakes: boolean;
-  /** Whether they have stopped: what `GameView` says while the recording is paused. */
+  /**
+   * Whether they have stopped, with the ride not paused: what `GameView` says
+   * while the power reading is not live, and until #3621 while the recording
+   * was paused too. The line waits. A paused ride is not ridden here: it
+   * steps nothing of the group (`ride-group.test.ts` §"a paused ride").
+   */
   readonly stopped: boolean;
   /** Whether they press pull off in this tick. */
   readonly press: boolean;

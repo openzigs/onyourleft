@@ -80,8 +80,16 @@ import { LOSS_REASON } from '../ride/TrainerPanel';
 import { workoutRescueHeadline } from '../workout/rescue-text';
 import { HOLD_LABEL, holdReading, holdSentence, type WorkoutHold } from '../workout/hold-text';
 import { RELEASE_INCOMPLETE } from '../workout/session';
-import { ALL_ROUTES, routeById, type RouteDefinition, type RouteId } from '../shell/routes';
-import { openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
+import {
+  ALL_ROUTES,
+  hrefForSettingsGroup,
+  routeById,
+  type RouteDefinition,
+  type RouteId,
+} from '../shell/routes';
+import { EVERYTHING_OFFERED } from '../shell/offered';
+import { SELECTED_HEADING_ID } from '../shell/ListDetail';
+import { goToHash, openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { capacitorShellSupport } from '../support/shell-support';
@@ -111,6 +119,7 @@ import { ANALYSIS_KEPT_VISIBLE } from '../views/AnalysisView';
 import { RideView } from '../views/RideView';
 import { ROUTES_KEPT_VISIBLE } from '../views/RoutesView';
 import { SETTINGS_KEPT_VISIBLE } from '../views/SettingsView';
+import { SETTINGS_GROUPS, settingsGroups } from '../views/settings/groups';
 import { INSTANCE_CONNECTED_KEPT_VISIBLE, INSTANCE_KEPT_VISIBLE } from '../views/InstanceView';
 import { hostedKeptVisible } from '../ride-analysis/hosted-consent';
 import { SCRIPTED_HOSTED_KEY } from '../ride-analysis/hosted-settings-testing';
@@ -199,11 +208,14 @@ const RIDE_HOLD_KEPT_VISIBLE: readonly string[] = [
 const RIDE_UNCONTROLLED_KEPT_VISIBLE: readonly string[] = [
   'This app does not have control of the trainer.',
   // #1013: the rest of the control sentence, now marked kept.
-  'Ask for it to ride a workout or set ERG; the trainer game asks when you press Ride.',
+  // #3616: a workout's Ride asks for control itself, so the button is for ERG.
+  'Ask for it to set ERG; a workout or the trainer game asks when you press Ride.',
   'Control lost',
   LOSS_REASON['link-lost'],
-  'Ask the trainer for control first.',
-  'A workout sets targets on the trainer, and it will refuse every one until control is granted.',
+  // #3616: no "Ask the trainer for control first" any more — the workout's
+  // Ride asks — so what this walk's workout panel keeps is the threshold's.
+  'Set your threshold power on the Analysis screen first.',
+  'A workout’s targets are a share of it, so there is no number to send without one.',
 ];
 
 /**
@@ -232,7 +244,14 @@ const GAME_RIDING_KEPT_VISIBLE: readonly string[] = [
 
 /** Every route in the table, and what on it must stay on the screen. */
 const KEPT: Record<RouteId, Kept> = {
-  settings: { sentences: SETTINGS_KEPT_VISIBLE },
+  // #3642: the route opens on its list of groups; each group's own sentences
+  // are checked in that group, on both walks, by the case below.
+  settings: {
+    sentences: [],
+    elsewhere: SETTINGS_KEPT_VISIBLE,
+    reason:
+      'Settings opens on its list of groups; each group’s kept sentences are checked in the group that holds their control, by the walk of every group below',
+  },
   camera: {
     sentences: [
       ...CAMERA_KEPT_VISIBLE.filter((sentence) => !CAMERA_AGREED_KEPT_VISIBLE.includes(sentence)),
@@ -283,7 +302,11 @@ const KEPT: Record<RouteId, Kept> = {
     reason:
       'what it tucks (#1011) is how the loadout works and where the realistic world goes when it cannot load; every trainer notice and #503’s promise stay boxes above Ride. Its safety notices render only in states the walk does not reach; two mounted cases below cover them',
   },
-  workouts: { sentences: [], reason: NOTHING_TUCKED },
+  workouts: {
+    sentences: [],
+    reason:
+      'it tucks the import form (#3649), a rarely used action, in a closed disclosure under the builder; its one privacy sentence, that the file is read on this device and never sent, is about the file picker beside it and is on screen whenever that picker is, so none is kept-visible. Nothing that changes a trainer is tucked',
+  },
   activities: { sentences: ACTIVITIES_KEPT_VISIBLE },
   analysis: { sentences: ANALYSIS_KEPT_VISIBLE },
   // #1442: who can see a shared route is said beside a CHOSEN route, where
@@ -708,6 +731,35 @@ describe('#666 — safety and privacy sentences are never in a closed disclosure
           ...(data === 'populated' ? (kept.populated ?? []) : []),
         ];
         expect(allFaults(main, sentences, everyListed(kept))).toEqual([]);
+      });
+    }
+  }
+
+  /*
+   * #3642: Settings is a list of groups, each a selection of the same route.
+   * Every group is opened on both walks, and each group's own sentences
+   * (`settings/groups.ts` §`keptVisible`) must be in THAT group — the one that
+   * holds their control — with no closed `<details>` above them. The lists
+   * together are exactly what `SETTINGS_KEPT_VISIBLE` exports.
+   */
+  it('Settings: the groups’ lists are exactly the screen’s kept sentences (#3642)', () => {
+    expect(SETTINGS_GROUPS.flatMap((group) => group.keptVisible)).toEqual(SETTINGS_KEPT_VISIBLE);
+    expect(SETTINGS_KEPT_VISIBLE.length).toBeGreaterThan(10);
+  });
+
+  for (const data of ['empty', 'populated'] as const) {
+    for (const group of settingsGroups(EVERYTHING_OFFERED)) {
+      it(`Settings → ${group.id}, ${data}: its kept sentences are in it, never tucked (#3642)`, async () => {
+        const route = routeById('settings');
+        const main = await open(route, data === 'populated');
+        await goToHash(hrefForSettingsGroup(group.id));
+        expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(
+          group.label(EVERYTHING_OFFERED),
+        );
+        const kept = withNotes(route);
+        expect(
+          allFaults(main, [...kept.sentences, ...group.keptVisible], everyListed(kept)),
+        ).toEqual([]);
       });
     }
   }

@@ -919,7 +919,8 @@ export interface DraftSpan {
  * - `cut-short`: the block was begun and not finished — the workout was ended
  *   in it, the recording ended or died in it, or the recording began after it
  *   had started. Its figures are over what was ridden of it.
- * - `skipped`: the workout ended before this block came up.
+ * - `skipped`: the workout ended before this block came up, or the rider
+ *   started the workout after it (#3616).
  */
 export type WorkoutBlockOutcome = 'ridden' | 'cut-short' | 'skipped';
 
@@ -952,6 +953,13 @@ export type WorkoutBlockFact =
        * Present only as `true`: such a block is not a block ridden badly.
        */
       readonly eased?: true;
+      /**
+       * #3616: the rider started the workout in this block, this many seconds
+       * into its plan — a step they picked, *Skip warm-up*, or a time. Present
+       * only on that block, and only for a start after the plan's beginning;
+       * the blocks before it are `skipped`.
+       */
+      readonly startOffset?: Seconds;
       readonly startedAt: UnixSeconds;
       readonly elapsedTime: Seconds;
       readonly movingTime: Seconds;

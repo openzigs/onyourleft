@@ -52,6 +52,12 @@
  * 2026-12-01; `@onyourleft/domain` §`noDropWaitTold`): past 15 m, a rider who
  * has stopped, or a regroup. The soft ease for a gap that keeps opening inside
  * 15 m shows nothing here and says no cue, and nor does a line setting off.
+ * **And only while the line is waiting for the rider**, off the wheel behind
+ * it or stopped (#3632, the owner's ride of 2026-12-02: *Waiting for you* at
+ * "In line 6 of 8", a gap of two feet; `@onyourleft/domain`
+ * §`noDropWaitingForRider`). A rider on the wheel of a line that is still
+ * held for them reads the group's speed, with *Riding at your pace* under it
+ * in place of the average chosen: the group is with them, and slows if they do.
  *
  * ⚠️ **With no power reading both values are a dash, never a zero** (the
  * epic's safety rule 11, ADR 0101 D-6.11): the cues have stopped and the line
@@ -189,6 +195,21 @@ export const GROUP_RIDE_WALKTHROUGH_TEXT: Readonly<Record<WalkthroughLine, strin
 export const GROUP_RIDE_CUE_LABEL = 'Group ride';
 
 /**
+ * A group ride standing still under a pause the rider made themselves and
+ * only a resume ends (#3621, the owner's ruling of 2026-12-03): a ride begun
+ * over a recording paused on the Ride screen. The notice's leading words, its
+ * sentence, and the control that resumes the recording. Never said for the
+ * recorder's automatic pause, which pedalling ends, nor while the HUD's own
+ * *Pause* holds the ride, whose *Resume* is in view.
+ * ⚠️ Draft wording awaiting the owner's approval.
+ */
+export const GROUP_RIDE_PAUSED_TEXT = {
+  label: 'Ride paused',
+  sentence: 'Resume it to set off.',
+  resume: 'Resume ride',
+} as const;
+
+/**
  * How long a cue stays on the HUD line, seconds of the group's clock: **8**,
  * the AI pacer's line's time (`@onyourleft/domain` §`MODEL_PACER_SAY_SHOWN_S`).
  * A feel parameter for the owner's ride.
@@ -229,6 +250,8 @@ export const GROUP_RIDE_TEXT = {
   behind: 'behind the group',
   // #3622: the rider's seat in the line, where it is not the place shown.
   seat: (seat: number, of: number): string => `Your place ${String(seat)} of ${String(of)}`,
+  // #3632: the line held for a rider who is on its wheel, under its speed.
+  atYourPace: 'Riding at your pace',
   // #3421: the line held for the rider, in place of its speed.
   waiting: 'Waiting',
   forYou: 'for you',
@@ -341,6 +364,13 @@ export interface GroupRideHud {
    * *Group* field says so in place of a speed that may be 0. Absent, it is not.
    */
   readonly waiting?: boolean | undefined;
+  /**
+   * Whether the line is held for the rider in a way they are told of and the
+   * rider is with it, on a wheel or on its front (#3632): the *Group* field
+   * shows its speed, and under it *Riding at your pace* in place of the
+   * average chosen. Never with {@link waiting}. Absent, it is not.
+   */
+  readonly pacing?: boolean | undefined;
   /**
    * Whether the rider has ridden off the front of the line (#3493, role
    * `off-the-front`): they have given up their seat, so the place field says
@@ -466,10 +496,13 @@ export function groupRideReadings(
             value: hud.live ? speed.value : NO_READING,
             unit: speed.unit,
             // #3446: a quiet mark, in place of the average, with the dashed outline.
+            // #3632: or, held for a rider who is on the wheel, that it rides at their pace.
             detail:
-              mark === undefined
-                ? GROUP_RIDE_TEXT.target(target.value)
-                : GROUP_RIDE_MARK_TEXT[mark],
+              mark !== undefined
+                ? GROUP_RIDE_MARK_TEXT[mark]
+                : hud.live && hud.pacing === true
+                  ? GROUP_RIDE_TEXT.atYourPace
+                  : GROUP_RIDE_TEXT.target(target.value),
             ...(mark === undefined ? {} : { alert: true }),
           }),
       stale: !hud.live,

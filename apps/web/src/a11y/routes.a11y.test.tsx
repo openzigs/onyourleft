@@ -358,13 +358,18 @@ describe('criterion 4 — every route passes the automated audit', () => {
     // audit had something to look at. #238's radio group and #325's weight box
     // are both gone the moment a port is missing, and the file header records
     // that this has already happened once.
-    await open('/settings');
-    expect(queryAll(document, 'input[type="radio"]').length).toBeGreaterThan(0);
-    expect(document.querySelector('#oyl-rider-mass')).not.toBeNull();
+    // #3642: each in its group, opened at its own address.
+    await open('/settings/selected/maps');
     // The map-tiles switch (the owner's decision of 2026-09-25) renders only
     // for a build with a basemap, so `open` hands the shell the published one
     // and this says the audit had the switch to look at.
     expect(document.querySelector('.oyl-map-tiles input[type="checkbox"]')).not.toBeNull();
+    expectClean('settings, the Maps group');
+    mounted?.unmount();
+
+    await open('/settings/selected/you');
+    expect(queryAll(document, 'input[type="radio"]').length).toBeGreaterThan(0);
+    expect(document.querySelector('#oyl-rider-mass')).not.toBeNull();
 
     // And the state the loop cannot reach: a refusal, which is a live region
     // beside a labelled input and is where an `aria-describedby` goes dangling.
@@ -379,6 +384,21 @@ describe('criterion 4 — every route passes the automated audit', () => {
 
     expect(document.body.textContent).toContain('Your weight must be a number');
     expectClean('settings with a refused weight');
+  });
+
+  it('the Ride screen group passes with its Advanced disclosure closed and open — #3643', async () => {
+    await open('/settings/selected/ride-screen');
+    const details = document.querySelector<HTMLDetailsElement>(
+      'details[data-oyl-advanced="settings-ride-screen"]',
+    );
+    expect(details, 'no Advanced disclosure in the Ride screen group').not.toBeNull();
+    expect(details?.open).toBe(false);
+    expectClean('settings, the Ride screen group, Advanced closed');
+    if (details !== null) details.open = true;
+    await settle();
+    // The readings' own heading is now laid out, under the HUD's.
+    expect(details?.querySelector('h3')?.textContent).toBe('Ride screen readings');
+    expectClean('settings, the Ride screen group, Advanced open');
   });
 
   it('the devices route passes in a browser with no Bluetooth at all', async () => {
@@ -422,6 +442,32 @@ describe('criterion 4 — every route passes the automated audit', () => {
     ).not.toBeNull();
     expect(section?.querySelector('button'), 'no ask control is on the page').not.toBeNull();
     expectClean('activity-detail with a write-up');
+  });
+
+  it('the workouts route passes with its import closed and open, and no heading in the summary — #3649', async () => {
+    // The import is a closed disclosure under the builder. Its `h2` went with
+    // it: a heading may not sit in a summary, and the outline runs on from the
+    // builder's sections with no gap where it stood.
+    mounted = await openRoute(routeById('workouts'), true);
+    const details = document.querySelector('#workout-file')?.closest('details');
+    expect(details, 'the workout file picker is not in a disclosure').not.toBeNull();
+    expect(details?.open).toBe(false);
+    const summary = details?.querySelector(':scope > summary');
+    expect(summary?.textContent).toBe('Import a workout file');
+    expect(summary?.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+    expect(
+      queryAll(document, 'main [data-oyl-pane="detail"] :is(h2, h3)').map((heading) => [
+        heading.tagName,
+        heading.textContent,
+      ]),
+    ).toEqual([
+      ['H2', 'Build a workout'],
+      ['H3', 'This workout'],
+      ['H3', 'Add a block'],
+    ]);
+    expectClean('workouts, the import closed');
+    details?.setAttribute('open', '');
+    expectClean('workouts, the import open');
   });
 
   it('the ride route passes with no controller, which is what Safari and Firefox get', async () => {
@@ -543,7 +589,7 @@ describe('criterion 3 — everything interactive is reachable by keyboard', () =
     // The jsdom half of #666's fourth criterion; `controls-first.browser.spec.ts`
     // presses Tab through the same route in a real Chromium. Since #1031 the
     // disclosure is a section's ⓘ, which is where Settings' links are tucked.
-    await open('/settings');
+    await open('/settings/selected/you');
     const tucked = queryAll(document, 'details.oyl-section-help').find(
       (details) => details.querySelector('a[href]') !== null,
     );

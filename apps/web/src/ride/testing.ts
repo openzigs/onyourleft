@@ -137,6 +137,7 @@ export function idleSnapshot(): RideSnapshot {
     savedActivityId: undefined,
     savedRide: undefined,
     resultAnnounced: false,
+    thresholdOffer: undefined,
     leftover: false,
     recoverable: [],
     unreadableRecordings: [],
@@ -296,6 +297,8 @@ export function stubRideController(
       calls.resume += 1;
       return Promise.resolve();
     },
+    // #3621: a stub pauses nothing, so no pause is the rider's.
+    pausedByRider: () => false,
     armStop: () => {
       calls.armStop += 1;
     },
@@ -355,6 +358,12 @@ export function stubRideController(
       snapshot = { ...snapshot, resultAnnounced: true };
       notify();
     },
+    noteThresholdOfferAnswered: (activityId) => {
+      const open = snapshot.thresholdOffer;
+      if (open?.activityId !== activityId) return;
+      snapshot = { ...snapshot, thresholdOffer: { ...open, answered: true } };
+      notify();
+    },
     confirmStop: async () => {
       calls.confirmStop += 1;
       return Promise.resolve();
@@ -396,6 +405,11 @@ export function stubRideController(
       // `startWorkout` exists to enforce.
       return true;
     },
+    // #3616: the rider's press. Recorded as the start it ends in, with what
+    // it was started with; asking for control and starting the recording are
+    // the real controller's, and `controller.test.ts` §"#3616" drives them.
+    rideWorkout: async (record, thresholdPower, heartRateHold, choices) =>
+      Promise.resolve(controller.startWorkout(record, thresholdPower, heartRateHold, choices)),
     endWorkout: () => {
       calls.endWorkout += 1;
     },

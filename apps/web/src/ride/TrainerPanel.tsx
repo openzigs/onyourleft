@@ -460,9 +460,12 @@ function controlSentence(trainer: TrainerSnapshot): string {
   // is said by what follows it — *ERG, optional* and *Ride a workout*.
   // #509: shortened. It used to run on "…here to ride a workout or hold a
   // fixed power — the trainer game asks for it itself when you press Ride."
+  // #3616: a workout's Ride asks as the game's does, so the button below is
+  // for ERG and for taking control back; it used to say "Ask for it to ride a
+  // workout or set ERG".
   return trainer.hasControl
     ? 'This app has control of the trainer.'
-    : 'This app does not have control of the trainer. Ask for it to ride a workout or set ERG; the trainer game asks when you press Ride.';
+    : 'This app does not have control of the trainer. Ask for it to set ERG; a workout or the trainer game asks when you press Ride.';
 }
 
 /**

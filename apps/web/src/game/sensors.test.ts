@@ -64,6 +64,7 @@ function snapshotWith(states: Partial<Record<string, MetricState>>): RideSnapsho
     savedActivityId: undefined,
     savedRide: undefined,
     resultAnnounced: false,
+    thresholdOffer: undefined,
     leftover: false,
     recoverable: [],
     unreadableRecordings: [],

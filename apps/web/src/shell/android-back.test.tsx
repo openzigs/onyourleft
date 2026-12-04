@@ -33,7 +33,8 @@ import { mount, settle, type Mounted } from '../testing/mount';
 
 import { ANDROID_BACK_GLOBAL, answerBack, pressBack, type BackWindow } from './android-back';
 import { AppShell } from './AppShell';
-import { hrefFor, routeById } from './routes';
+import { SELECTED_HEADING_ID } from './ListDetail';
+import { hrefFor, hrefForSettingsGroup, routeById } from './routes';
 
 describe('answerBack (#1512)', () => {
   it('stays put while a ride is on, on every screen and whatever the history', () => {
@@ -203,6 +204,32 @@ describe('the shell answers MainActivity’s back press (#1512)', () => {
   it('leaves from Home', async () => {
     await openShell(hrefFor(routeById('home')));
     expect(press(true)).toBe(false);
+  });
+
+  it('returns from a Settings group to the list of groups, on one pane — #3642', async () => {
+    await openShell(hrefFor(routeById('settings')));
+    const row = document.querySelector<HTMLAnchorElement>('a[data-oyl-select="look-and-sound"]');
+    expect(row, 'the list has no Look and sound row').not.toBeNull();
+    await act(async () => {
+      row?.click();
+      await Promise.resolve();
+    });
+    for (let round = 0; round < 6; round += 1) await settle();
+    expect(globalThis.location.hash).toBe(hrefForSettingsGroup('look-and-sound'));
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Look and sound');
+
+    // The WebView has the list behind the group, so the press goes back to it.
+    expect(press(true)).toBe(true);
+    for (let round = 0; round < 10 && globalThis.location.hash !== '#/settings'; round += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await settle();
+    }
+    expect(globalThis.location.hash).toBe(hrefFor(routeById('settings')));
+    const list = document.querySelector<HTMLElement>('[data-oyl-pane="list"]');
+    expect(list?.hidden).toBe(false);
+    expect(document.getElementById(SELECTED_HEADING_ID)).toBeNull();
+    // ListDetail's own rule: focus returns to the row that was chosen.
+    expect(document.activeElement?.getAttribute('data-oyl-select')).toBe('look-and-sound');
   });
 
   for (const [name, snapshot] of [
