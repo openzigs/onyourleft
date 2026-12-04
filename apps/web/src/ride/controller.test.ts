@@ -216,6 +216,7 @@ import {
   NOT_PERMITTED,
   ONE_CONTROLLER_AT_A_TIME,
   POWER_BUT_NO_CONTROL,
+  servicesNotRead,
 } from './pairing-words';
 import {
   int16,
@@ -14888,6 +14889,29 @@ describe('#1435 — a failed pairing says which state it is and what to do', () 
     // radio found the device a moment before.
     expect(controller.getSnapshot().pairingError).toBe(linkNotMade('HRM 04B1'));
     expect(controller.getSnapshot().pairingError).not.toContain('Connection timeout');
+    expect(controller.getSnapshot().sensors).toEqual([]);
+    controller.dispose();
+  });
+
+  it('says what to try, never "Characteristic not found.", when Android cannot list the services — #3713', async () => {
+    const plugin = scriptedPort({
+      chooses: { deviceId: 'AA:BB:CC:DD:EE:01', name: 'KICKR 1F2A' },
+      // Discovery fails, and so does the one silent retry.
+      discoveryFailures: 2,
+    });
+    const controller = over(
+      createCapacitorTransport({
+        platform: 'android',
+        plugin,
+        profiles: [heartRateProfile],
+        now: () => unixSeconds(1),
+      }),
+    );
+
+    await controller.pair('heart-rate');
+
+    expect(controller.getSnapshot().pairingError).toBe(servicesNotRead('KICKR 1F2A'));
+    expect(controller.getSnapshot().pairingError).not.toMatch(/characteristic|discovery/i);
     expect(controller.getSnapshot().sensors).toEqual([]);
     controller.dispose();
   });

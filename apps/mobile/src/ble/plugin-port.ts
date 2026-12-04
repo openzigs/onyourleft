@@ -80,8 +80,9 @@ export interface PluginService {
 }
 
 /**
- * The plugin calls this adapter makes: twelve, and since #1825 a thirteenth,
- * {@link CapacitorBlePort.requestConnectionPriority}.
+ * The plugin calls this adapter makes: twelve, since #1825 a thirteenth,
+ * {@link CapacitorBlePort.requestConnectionPriority}, and since #3713 a
+ * fourteenth, {@link CapacitorBlePort.discoverServices}.
  *
  * Every one returns a promise, including the ones the plugin documents as
  * fire-and-forget, because `SensorTransport`'s contract is that nothing throws
@@ -147,6 +148,26 @@ export interface CapacitorBlePort {
   getDevices(ids: readonly string[]): Promise<readonly PluginDevice[]>;
 
   connect(deviceId: string, onDisconnect: (deviceId: string) => void): Promise<void>;
+
+  /**
+   * Discover the device's services again, and answer once the table is filled
+   * — #3713.
+   *
+   * ⚠️ **On Android, `connect` resolving does NOT mean the table is there.**
+   * Read from `@capacitor-community/bluetooth-le` 8.3.0, `Device.kt`:
+   * `connect` answers *"Already connected."* as soon as `connectionState` is
+   * `STATE_CONNECTED`, and `onConnectionStateChange` sets that BEFORE it calls
+   * `discoverServices()`. So a link the stack brought back by itself (a cached
+   * GATT handle, as the tablet's logcat in #3713 shows) resolves `connect`
+   * while discovery is still running, and the first read meets an empty table:
+   * `Characteristic not found.`. This call resolves only from
+   * `onServicesDiscovered`, after it has cleared the stack's cached table
+   * (`refreshDeviceCache`); the plugin bounds it at five seconds.
+   *
+   * On iOS `connect` already resolves only after every characteristic is
+   * discovered (`Device.swift`), so `transport.ts` asks this on Android only.
+   */
+  discoverServices(deviceId: string): Promise<void>;
 
   /**
    * Everything the link resolved: services, and the characteristics in each.
