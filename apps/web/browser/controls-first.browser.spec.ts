@@ -103,11 +103,13 @@ import { SCRIPTED_STATUS } from '../src/instance/testing';
 import {
   ALL_ROUTES,
   hrefFor,
+  hrefForFileJob,
   hrefForSettingsGroup,
   routeById,
   type RouteDefinition,
   type RouteId,
 } from '../src/shell/routes';
+import { FILE_JOB_IDS, type FileJobId } from '../src/transfer/file-jobs';
 import { SETTINGS_GROUP_IDS, type SettingsGroupId } from '../src/views/settings/group-ids';
 
 import {
@@ -189,6 +191,8 @@ const TABLETS: readonly Viewport[] = [
  * with every disclosure put back is the page as shipped, and cannot fail. The
  * before-and-after figure for Camera is in the pull request, read on `main`.
  * Files is here in its place: it is the other route #654 measured by height.
+ * Settings (#3642) and Files (#3648) fail in their parts, each a stop of the
+ * walk ({@link stopsOf}).
  */
 const MUST_FAIL_INLINE = ['segments', 'settings', 'transfer'] as const;
 
@@ -275,9 +279,61 @@ const TUCKING_SECTIONS: Partial<Record<RouteId, readonly string[]>> = {
   // section is said beside a chosen route only, which this walk does not choose.
   routes: ['Saved routes', 'Import a route'],
   segments: ['Make a segment', 'Find your efforts'],
-  transfer: ['Import', 'Erase this device', 'Why this is a file and not a connection'],
+  // #3648: Files' sections are in its jobs, pinned in FILE_JOB_TUCKING.
   workouts: ['Add a block', 'Import a workout'],
 };
+
+/**
+ * Files' sections that tuck their explanation, by job — #3648, as
+ * {@link SETTINGS_GROUP_TUCKING} is by group: every section
+ * `TUCKING_SECTIONS.transfer` pinned on the one page before #3648, none
+ * dropped. "Why this is a file and not a connection" is at the end of the
+ * Import job, where the claim is made.
+ */
+const FILE_JOB_TUCKING: Readonly<Record<FileJobId, readonly string[]>> = {
+  import: ['Import', 'Why this is a file and not a connection'],
+  export: [],
+  everything: [],
+  erase: ['Erase this device'],
+};
+
+/**
+ * The one stop of the walk whose first control may wait behind kept-visible
+ * text — #3648: the Erase job. What an erase cannot reach and that the
+ * signing key cannot come back are kept on the screen above the box and the
+ * button (#1013, ADR 0014 D-7), as they were above them on the one page,
+ * where the walk met Import's picker first and never measured them. On a
+ * phone they are taller than the fold. No other job, and no Settings group,
+ * may.
+ */
+const KEPT_BEFORE_CONTROL_STOPS: readonly string[] = ['transfer/erase'];
+
+/**
+ * The stops a route's walk makes besides its own address — #3642, #3648: each
+ * of Settings' groups and each of Files' jobs, at its own address, with the
+ * sections it pins.
+ */
+function stopsOf(route: RouteDefinition): readonly {
+  readonly label: string;
+  readonly hash: string;
+  readonly pinned: readonly string[];
+}[] {
+  if (route.id === 'settings') {
+    return SETTINGS_GROUP_IDS.map((group) => ({
+      label: `settings/${group}`,
+      hash: hrefForSettingsGroup(group),
+      pinned: SETTINGS_GROUP_TUCKING[group],
+    }));
+  }
+  if (route.id === 'transfer') {
+    return FILE_JOB_IDS.map((job) => ({
+      label: `transfer/${job}`,
+      hash: hrefForFileJob(job),
+      pinned: FILE_JOB_TUCKING[job],
+    }));
+  }
+  return [];
+}
 
 /**
  * Settings' sections that tuck their explanation, by group — #3642. Settings
@@ -610,7 +666,11 @@ function judge(
     );
   }
   const exempted = clearance <= margin && onlyKept;
-  if (exempted && !CONSENT_BEFORE_CONTROL.includes(route.id)) {
+  if (
+    exempted &&
+    !CONSENT_BEFORE_CONTROL.includes(route.id) &&
+    !KEPT_BEFORE_CONTROL_STOPS.includes(at)
+  ) {
     faults.push(
       `${line} — and ${route.id} is not in CONSENT_BEFORE_CONTROL, the only routes whose ` +
         'first control may wait behind kept-visible text',
@@ -655,8 +715,8 @@ async function walk(
       seen,
       viewport,
       !empty,
-      route.id === 'settings'
-        ? { label: route.id, pinned: await settingsArrivalPins(page) }
+      route.id === 'settings' || route.id === 'transfer'
+        ? { label: route.id, pinned: await arrivalPins(page, route.id) }
         : undefined,
     );
     lines.push(verdict.line);
@@ -666,38 +726,34 @@ async function walk(
     if (verdict.exempted) {
       exempted.push(route.id);
     }
-    if (route.id === 'settings') {
-      // #3642: each group at its own address, a stop of the walk of its own.
-      for (const group of SETTINGS_GROUP_IDS) {
-        const label = `settings/${group}`;
-        const groupSeen = await page.evaluate(
-          async (target) => window.__oylReflow?.visit(target),
-          hrefForSettingsGroup(group),
+    // #3642, #3648: each Settings group and each Files job at its own
+    // address, a stop of the walk of its own.
+    for (const { label, hash, pinned } of stopsOf(route)) {
+      const groupSeen = await page.evaluate(
+        async (target) => window.__oylReflow?.visit(target),
+        hash,
+      );
+      if (groupSeen === undefined) throw new Error('the reflow harness published no measurement');
+      expect.soft(groupSeen.h1, `${label} did not render ${route.title}`).toBe(route.title);
+      expect.soft(groupSeen.settledWithinPatience, `${label} did not settle`).toBe(true);
+      if (reflow !== undefined) {
+        reflow.faults.push(
+          ...reflowFaults(route, groupSeen, reflow.populated).map((fault) => `${label}: ${fault}`),
         );
-        if (groupSeen === undefined) throw new Error('the reflow harness published no measurement');
-        expect.soft(groupSeen.h1, `${label} did not render Settings`).toBe(route.title);
-        expect.soft(groupSeen.settledWithinPatience, `${label} did not settle`).toBe(true);
-        if (reflow !== undefined) {
-          reflow.faults.push(
-            ...reflowFaults(route, groupSeen, reflow.populated).map(
-              (fault) => `${label}: ${fault}`,
-            ),
-          );
-          reflow.margins.push(`${label}: ${reflowMargin(route, groupSeen)}`);
-        }
-        const groupVerdict = judge(route, groupSeen, viewport, !empty, {
-          label,
-          pinned: SETTINGS_GROUP_TUCKING[group],
-          group: true,
-        });
-        lines.push(groupVerdict.line);
-        if (groupVerdict.faults.length > 0) faults.set(label, groupVerdict.faults);
-        if (groupVerdict.exempted) {
-          faults.set(label, [
-            ...groupVerdict.faults,
-            `${label}: its first control waits behind kept-visible text, which no group may`,
-          ]);
-        }
+        reflow.margins.push(`${label}: ${reflowMargin(route, groupSeen)}`);
+      }
+      const groupVerdict = judge(route, groupSeen, viewport, !empty, {
+        label,
+        pinned,
+        group: true,
+      });
+      lines.push(groupVerdict.line);
+      if (groupVerdict.faults.length > 0) faults.set(label, groupVerdict.faults);
+      if (groupVerdict.exempted && !KEPT_BEFORE_CONTROL_STOPS.includes(label)) {
+        faults.set(label, [
+          ...groupVerdict.faults,
+          `${label}: its first control waits behind kept-visible text, which no group or job may but those KEPT_BEFORE_CONTROL_STOPS names`,
+        ]);
       }
     }
     if (empty) {
@@ -713,14 +769,16 @@ async function walk(
 }
 
 /**
- * What Settings pins on arrival — #3642: nothing on one pane, where the list of
- * groups is the page, and You's sections on two, where You is beside it.
+ * What Settings and Files pin on arrival — #3642, #3648: nothing on one pane,
+ * where the list is the page, and the first part's sections on two, where it
+ * is beside the list — Settings' You, Files' Import.
  */
-async function settingsArrivalPins(page: Page): Promise<readonly string[]> {
+async function arrivalPins(page: Page, route: 'settings' | 'transfer'): Promise<readonly string[]> {
   const panes = await page.evaluate(
     () => document.querySelector('main [data-oyl-panes]')?.getAttribute('data-oyl-panes') ?? '1',
   );
-  return panes === '2' ? SETTINGS_GROUP_TUCKING.you : [];
+  if (panes !== '2') return [];
+  return route === 'settings' ? SETTINGS_GROUP_TUCKING.you : FILE_JOB_TUCKING.import;
 }
 
 /**
@@ -995,11 +1053,11 @@ test.describe('#666 — the first control is above the fold on every route', () 
       `controls first, CONTROL (explanation put back), ${PHONE.name}\n  ${lines.join('\n  ')}`,
     );
     for (const id of MUST_FAIL_INLINE) {
-      // #3642: Settings' sections are in its groups, each a stop of the walk.
+      // #3642, #3648: Settings' sections are in its groups and Files' in its
+      // jobs, each a stop of the walk.
+      const stops = stopsOf(routeById(id));
       const failed =
-        id === 'settings'
-          ? SETTINGS_GROUP_IDS.some((group) => faults.has(`settings/${group}`))
-          : faults.has(id);
+        stops.length > 0 ? stops.some((stop) => faults.has(stop.label)) : faults.has(id);
       expect(failed, `${id} passed with its explanation put back`).toBe(true);
     }
   });

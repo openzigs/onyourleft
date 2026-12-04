@@ -258,6 +258,18 @@
     "Bring rides in from a file, and take your own rides out.",
     "Help with Import and export",
     "Bring rides in from a FIT, GPX or TCX file, and take your own rides out in any of the three.",
+    "File jobs",
+    "Import",
+    "Bring rides in from FIT, GPX or TCX files.",
+    "Export a ride",
+    "One ride as a FIT, GPX or TCX file.",
+    "Take everything with you",
+    "Every ride and your account, in one archive.",
+    "Erase this device",
+    "Remove everything this device holds about you."
+  ],
+  "transfer empty/import": [
+    "All file jobs",
     "Import",
     "Help with Import",
     "Choose as many as you like; each one is reported on its own, and one file that cannot be read does not stop the rest.",
@@ -272,9 +284,22 @@
     "What happened to each file.",
     "Nothing imported yet.",
     "Choose files above and every one of them is listed here by name.",
-    "Export",
+    "Why this is a file and not a connection",
+    "Help with Why this is a file and not a connection",
+    "This project integrates with no other platform’s API.",
+    "Moving rides in and out is something you do with files, which needs no account, no paid tier and nobody’s permission.",
+    "The reasoning is recorded in ADR 0009, the clean-room posture.",
+    "Imports activity files exported from Strava.",
+    "On Your Left is not affiliated with, endorsed by, or derived from Strava or Zwift."
+  ],
+  "transfer empty/export": [
+    "All file jobs",
+    "Export a ride",
     "There are no rides on this device yet.",
-    "Record one, or import one above, and it can be exported from here.",
+    "Record one, or import one, and it can be exported from here."
+  ],
+  "transfer empty/everything": [
+    "All file jobs",
     "Take everything with you",
     "One file per ride plus on-your-left-account.json, which carries your thresholds, privacy zones, routes, workouts and the public half of this device’s signing key.",
     "The archive holds your real tracks and the centres of your privacy zones.",
@@ -284,7 +309,10 @@
     "FIT — carries everything stored",
     "GPX 1.1",
     "TCX v2",
-    "Export everything",
+    "Export everything"
+  ],
+  "transfer empty/erase": [
+    "All file jobs",
     "Erase this device",
     "Help with Erase this device",
     "What goes:",
@@ -326,14 +354,7 @@
     "Erasing the signing key cannot be undone, and it cannot be recreated.",
     "Rides you have already exported go on verifying forever, but after this the device signs as a new identity.",
     "Type “erase everything” to confirm",
-    "Erase everything",
-    "Why this is a file and not a connection",
-    "Help with Why this is a file and not a connection",
-    "This project integrates with no other platform’s API.",
-    "Moving rides in and out is something you do with files, which needs no account, no paid tier and nobody’s permission.",
-    "The reasoning is recorded in ADR 0009, the clean-room posture.",
-    "Imports activity files exported from Strava.",
-    "On Your Left is not affiliated with, endorsed by, or derived from Strava or Zwift."
+    "Erase everything"
   ],
   "camera empty": [
     "Camera",
@@ -2359,6 +2380,18 @@
     "Bring rides in from a file, and take your own rides out.",
     "Help with Import and export",
     "Bring rides in from a FIT, GPX or TCX file, and take your own rides out in any of the three.",
+    "File jobs",
+    "Import",
+    "Bring rides in from FIT, GPX or TCX files.",
+    "Export a ride",
+    "One ride as a FIT, GPX or TCX file.",
+    "Take everything with you",
+    "Every ride and your account, in one archive.",
+    "Erase this device",
+    "Remove everything this device holds about you."
+  ],
+  "transfer populated/import": [
+    "All file jobs",
     "Import",
     "Help with Import",
     "Choose as many as you like; each one is reported on its own, and one file that cannot be read does not stop the rest.",
@@ -2373,9 +2406,22 @@
     "What happened to each file.",
     "Nothing imported yet.",
     "Choose files above and every one of them is listed here by name.",
-    "Export",
+    "Why this is a file and not a connection",
+    "Help with Why this is a file and not a connection",
+    "This project integrates with no other platform’s API.",
+    "Moving rides in and out is something you do with files, which needs no account, no paid tier and nobody’s permission.",
+    "The reasoning is recorded in ADR 0009, the clean-room posture.",
+    "Imports activity files exported from Strava.",
+    "On Your Left is not affiliated with, endorsed by, or derived from Strava or Zwift."
+  ],
+  "transfer populated/export": [
+    "All file jobs",
+    "Export a ride",
     "There are no rides on this device yet.",
-    "Record one, or import one above, and it can be exported from here.",
+    "Record one, or import one, and it can be exported from here."
+  ],
+  "transfer populated/everything": [
+    "All file jobs",
     "Take everything with you",
     "One file per ride plus on-your-left-account.json, which carries your thresholds, privacy zones, routes, workouts and the public half of this device’s signing key.",
     "The archive holds your real tracks and the centres of your privacy zones.",
@@ -2385,7 +2431,10 @@
     "FIT — carries everything stored",
     "GPX 1.1",
     "TCX v2",
-    "Export everything",
+    "Export everything"
+  ],
+  "transfer populated/erase": [
+    "All file jobs",
     "Erase this device",
     "Help with Erase this device",
     "What goes:",
@@ -2427,14 +2476,7 @@
     "Erasing the signing key cannot be undone, and it cannot be recreated.",
     "Rides you have already exported go on verifying forever, but after this the device signs as a new identity.",
     "Type “erase everything” to confirm",
-    "Erase everything",
-    "Why this is a file and not a connection",
-    "Help with Why this is a file and not a connection",
-    "This project integrates with no other platform’s API.",
-    "Moving rides in and out is something you do with files, which needs no account, no paid tier and nobody’s permission.",
-    "The reasoning is recorded in ADR 0009, the clean-room posture.",
-    "Imports activity files exported from Strava.",
-    "On Your Left is not affiliated with, endorsed by, or derived from Strava or Zwift."
+    "Erase everything"
   ],
   "camera populated": [
     "Camera",

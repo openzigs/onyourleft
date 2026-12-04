@@ -31,6 +31,7 @@ import {
 
 import { auditAccessibility, formatViolations, tabbableElements } from '../a11y/audit';
 import { AppShell } from '../shell/AppShell';
+import { hrefForFileJob } from '../shell/routes';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 
@@ -42,6 +43,7 @@ import type {
   TransferPort,
   TransferStore,
 } from './store-port';
+import type { FileJobId } from './file-jobs';
 import { syntheticGpx } from './testing';
 
 const NO_BLUETOOTH: CapabilityProbe = { bluetooth: undefined, secureContext: true };
@@ -97,7 +99,7 @@ async function openBusyScreen(): Promise<void> {
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
   };
 
-  globalThis.location.hash = '#/transfer';
+  globalThis.location.hash = hrefForFileJob('import');
   mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} transfer={port} />);
   await settle();
 
@@ -134,6 +136,13 @@ async function openBusyScreen(): Promise<void> {
   }
 }
 
+/** Follow a link to another of Files' jobs, as the list's row would (#3648). */
+async function openJob(job: FileJobId): Promise<void> {
+  globalThis.location.hash = hrefForFileJob(job);
+  globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
+  for (let turn = 0; turn < 10; turn += 1) await settle();
+}
+
 describe('the transfer screen, mid-work', () => {
   it('has no accessibility violation with a report and both choosers on screen', async () => {
     await openBusyScreen();
@@ -141,27 +150,35 @@ describe('the transfer screen, mid-work', () => {
     // The state is the point: a table of results including a failure, a ride
     // chooser, a format chooser and an export button are all rendered here and
     // none of them exists on the empty screen `routes.a11y.test.tsx` audits.
+    // Since #3648 the report is on the Import job and the choosers on the
+    // Export job, each audited where it is drawn.
     expect(document.querySelector('table')).not.toBeNull();
-    expect(document.querySelector('#oyl-export-format')).not.toBeNull();
+    const onImport = auditAccessibility(document);
+    expect(onImport, formatViolations(onImport)).toEqual([]);
 
-    const violations = auditAccessibility(document);
-    expect(violations, formatViolations(violations)).toEqual([]);
+    await openJob('export');
+    expect(document.querySelector('#oyl-export-format')).not.toBeNull();
+    const onExport = auditAccessibility(document);
+    expect(onExport, formatViolations(onExport)).toEqual([]);
   });
 
   it('leaves every control on it reachable by keyboard', async () => {
     await openBusyScreen();
 
-    const main = document.querySelector('main');
-    if (main === null) {
-      throw new Error('the shell rendered no main landmark');
-    }
-    const controls = tabbableElements(main);
-    // Not a smoke test on a count: each one is focused, and a control that
-    // cannot take focus is one only a pointer can reach.
-    expect(controls.length).toBeGreaterThan(3);
-    for (const control of controls) {
-      control.focus();
-      expect(document.activeElement).toBe(control);
+    for (const job of ['import', 'export'] as const) {
+      await openJob(job);
+      const main = document.querySelector('main');
+      if (main === null) {
+        throw new Error('the shell rendered no main landmark');
+      }
+      const controls = tabbableElements(main);
+      // Not a smoke test on a count: each one is focused, and a control that
+      // cannot take focus is one only a pointer can reach.
+      expect(controls.length, job).toBeGreaterThan(3);
+      for (const control of controls) {
+        control.focus();
+        expect(document.activeElement).toBe(control);
+      }
     }
   });
 });

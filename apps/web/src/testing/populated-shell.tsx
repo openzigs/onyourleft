@@ -161,6 +161,8 @@ export const SELECTIONS: Partial<Record<RouteId, string>> = {
   // #3642: Settings' groups are the same in both walks; AI analysis is the
   // one whose sections read the fixture — the rider's words to mask.
   settings: 'ai-analysis',
+  // #3648: Files' jobs; Import is the one every in-app link to Files opens.
+  transfer: 'import',
 };
 
 /**
