@@ -44,6 +44,7 @@ import {
 } from './DocumentsPanel';
 import type { RiderTextPort } from './rider-text-port';
 import { RIDER_TEXT_NO_STORE } from './RiderTextBox';
+import { RIDER_TEXT_DISCLOSURE_ID, RiderTextDisclosure } from './RiderTextDisclosure';
 import { memoryRiderText } from './testing';
 
 let harness: StoreHarness;
@@ -292,5 +293,41 @@ describe('the documents panel (#836)', () => {
     });
     expect(document.body.textContent).toContain(DOCUMENTS_NOT_READ);
     expect(document.body.textContent).not.toContain(DOCUMENTS_EMPTY);
+  });
+});
+
+describe('where the disclosure is drawn — #3646', () => {
+  function warnings(root: Element | null | undefined): number {
+    return (root?.textContent ?? '').split(RIDER_TEXT_MODEL_WARNING).length - 1;
+  }
+
+  it('with disclosure="above", draws none and names the page’s one as the picker’s description', async () => {
+    document.documentElement.lang = 'en';
+    mounted = await mount(
+      <main>
+        <h1>Settings</h1>
+        <h2>AI analysis</h2>
+        <RiderTextDisclosure id={RIDER_TEXT_DISCLOSURE_ID} />
+        <DocumentsPanel port={portOver(writer)} disclosure="above" />
+      </main>,
+    );
+    await until(() => !panelSays(DOCUMENTS_READING), 'the documents were read');
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(warnings(input?.closest('section'))).toBe(0);
+    expect(warnings(document.querySelector('main'))).toBe(1);
+    const describedBy = (input?.getAttribute('aria-describedby') ?? '').split(' ');
+    expect(describedBy).toContain(RIDER_TEXT_DISCLOSURE_ID);
+    expect(document.getElementById(RIDER_TEXT_DISCLOSURE_ID)?.textContent).toContain(
+      RIDER_TEXT_MODEL_WARNING,
+    );
+    const violations = auditAccessibility(document);
+    expect(violations.length === 0 ? '' : formatViolations(violations)).toBe('');
+  });
+
+  it('by default draws it under itself and names no other', async () => {
+    await open(portOver(writer));
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(warnings(input?.closest('section'))).toBe(1);
+    expect(input?.getAttribute('aria-describedby') ?? '').not.toContain(RIDER_TEXT_DISCLOSURE_ID);
   });
 });

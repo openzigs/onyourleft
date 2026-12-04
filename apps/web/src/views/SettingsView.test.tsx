@@ -25,7 +25,22 @@ import { kilograms, KILOGRAMS_PER_POUND } from '@onyourleft/domain';
 
 import { DEFAULT_RIDER_MASS_KILOGRAMS, MASS_REFUSAL } from '../athlete/mass';
 import type { AthleteMassPort } from '../athlete/store-port';
-import { activateWithKeyboard, mount, queryAll, settle, typeInto } from '../testing/mount';
+import {
+  activateWithKeyboard,
+  mount,
+  queryAll,
+  settle,
+  submitForm,
+  typeInto,
+  typeIntoTextArea,
+} from '../testing/mount';
+import { GOALS_KEY } from '@onyourleft/store';
+import { unixSeconds } from '@onyourleft/domain';
+import type { MaskedWordsPort } from '../athlete/masked-words-port';
+import { RIDER_TEXT_KEPT_VISIBLE } from '../rider-text/disclosure';
+import { RIDER_TEXT_DISCLOSURE_ID } from '../rider-text/RiderTextDisclosure';
+import type { RiderTextPort } from '../rider-text/rider-text-port';
+import { memoryRiderText } from '../rider-text/testing';
 import type { UnitsPort } from '../units/store-port';
 
 import {
@@ -1513,6 +1528,193 @@ describe('the ride map’s tiles — the owner’s decision of 2026-09-25', () =
     });
     expect(mounted.container.textContent).toContain(ANNOUNCEMENTS_NOT_KEPT);
     mounted.unmount();
+  });
+
+  /**
+   * #3646: the one paragraph as it was on `main` before the list, word for
+   * word from its JSX, for a host, a terrain host or none, and the retention
+   * sentences only for our host. The list must say exactly this, sentence
+   * for sentence and in this order.
+   */
+  function paragraphBefore3646(host: string, terrain: string | undefined, ours: boolean): string {
+    return (
+      `When this is on, opening a ride that has GPS asks ${host} for the map around where you rode. ` +
+      `That sends the map area and your device’s IP address to ${host}. It sends no ride data. ` +
+      `With the realistic world chosen, choosing or saving a route also asks ${host}, once for that route, for the map along it, so the game can place towns where the map has them — but never for the map near your privacy zones.` +
+      (terrain === undefined
+        ? ''
+        : ` Drawing or redrawing a route also asks ${terrain} for the heights of the ground along it, in squares several kilometres across.`) +
+      (ours
+        ? ` Cloudflare, which runs ${host} for us, keeps a record of each map request — your IP address, the time, and your device or browser type, not which part of the map — that our Cloudflare account can see for up to 7 days. We don’t use it or share it.`
+        : '') +
+      ` When it is off, the app asks ${host} for nothing and draws your route on a plain background.`
+    );
+  }
+
+  const sentences = (text: string): string[] =>
+    text
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(/(?<=\.) (?=[A-Z])/);
+
+  for (const ours of [true, false]) {
+    for (const terrain of [undefined, 'heights.example.net']) {
+      it(`lays the same sentences out as a lead, a list and a closing line — ${ours ? 'our host' : 'another host'}, ${terrain === undefined ? 'no terrain' : 'terrain'} (#3646)`, async () => {
+        const basemap: BasemapConfig | undefined = ours
+          ? PUBLISHED
+          : { archiveUrl: 'https://maps.example.net/a.pmtiles', attribution: OSM_ATTRIBUTION };
+        if (basemap === undefined) throw new Error('this build publishes no basemap');
+        const host = new URL(basemap.archiveUrl).host;
+        const mounted = await mount(
+          <SettingsView
+            selection="maps"
+            units="metric"
+            onUnitsChange={() => undefined}
+            onRiderMassChange={() => undefined}
+            announcements={disk()}
+            basemap={basemap}
+            {...(terrain === undefined
+              ? {}
+              : { terrain: { archiveUrl: `https://${terrain}/terrain.pmtiles` } })}
+          />,
+        );
+        const kept = mounted.container.querySelectorAll('.oyl-map-tiles [data-oyl-kept-visible]');
+        expect(kept).toHaveLength(1);
+        const block = kept[0];
+        // A lead, a real list, and a closing line, in that order.
+        expect([...(block?.children ?? [])].map((each) => each.tagName)).toEqual(['P', 'UL', 'P']);
+        const parts = [...(block?.querySelectorAll(':scope > p, :scope > ul > li') ?? [])];
+        expect(parts.map((each) => each.tagName)).toEqual([
+          'P',
+          'LI',
+          'LI',
+          'LI',
+          ...(terrain === undefined ? [] : ['LI']),
+          ...(ours ? ['LI'] : []),
+          'P',
+        ]);
+        const said = parts.map((each) => each.textContent ?? '').join(' ');
+        expect(sentences(said)).toEqual(sentences(paragraphBefore3646(host, terrain, ours)));
+        // The switch is still after the text.
+        const toggle = toggleIn(mounted);
+        expect(
+          block !== undefined &&
+            toggle !== null &&
+            (block.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        ).toBe(true);
+        mounted.unmount();
+      });
+    }
+  }
+});
+
+/**
+ * The AI analysis group — #3646: ADR 0040 D-11's disclosure once, above every
+ * control it governs, and each control naming it as its description.
+ */
+describe('the AI analysis group says where the text goes once — #3646', () => {
+  function maskedWordsOver(kept: Map<string, readonly string[]>): MaskedWordsPort {
+    const rider = athleteId('ai-rider');
+    const row = (words: readonly string[]): AthleteRecord => ({
+      id: rider,
+      displayName: 'You',
+      createdAt: unixSeconds(1_790_000_000),
+      maskedWords: words,
+    });
+    return {
+      athleteId: rider,
+      store: {
+        getAthlete: () => Promise.resolve(row(kept.get('words') ?? [])),
+        setAthleteMaskedWords: (_id, words) => {
+          kept.set('words', words);
+          return Promise.resolve(row(words));
+        },
+      },
+    };
+  }
+
+  async function aiGroup(
+    riderText: RiderTextPort,
+    maskedWords: MaskedWordsPort,
+  ): Promise<Awaited<ReturnType<typeof mount>>> {
+    const mounted = await mount(
+      <SettingsView
+        selection="ai-analysis"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        riderText={riderText}
+        maskedWords={maskedWords}
+      />,
+    );
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      if (
+        mounted.container.querySelector('textarea') !== null &&
+        mounted.container.querySelector('input[type="file"]') !== null &&
+        mounted.container.querySelector('.oyl-masked-words input') !== null
+      ) {
+        break;
+      }
+      await settle();
+    }
+    return mounted;
+  }
+
+  it('says each of its three sentences exactly once, before the first control', async () => {
+    const mounted = await aiGroup(memoryRiderText().port, maskedWordsOver(new Map()));
+    const text = mounted.container.textContent ?? '';
+    for (const sentence of RIDER_TEXT_KEPT_VISIBLE) {
+      expect(text.split(sentence).length - 1, sentence).toBe(1);
+    }
+    const disclosure = mounted.container.querySelector(`#${RIDER_TEXT_DISCLOSURE_ID}`);
+    expect(disclosure?.hasAttribute('data-oyl-kept-visible')).toBe(true);
+    const first = mounted.container.querySelector('input, textarea, select');
+    expect(first, 'the group drew no control').not.toBeNull();
+    expect(
+      disclosure !== null &&
+        first !== null &&
+        (disclosure.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    ).toBe(true);
+    // The goals box and the document picker each name it as their description.
+    for (const control of [
+      mounted.container.querySelector('textarea'),
+      mounted.container.querySelector('input[type="file"]'),
+    ]) {
+      expect((control?.getAttribute('aria-describedby') ?? '').split(' ')).toContain(
+        RIDER_TEXT_DISCLOSURE_ID,
+      );
+    }
+    mounted.unmount();
+  });
+
+  it('still keeps goals and a masked word, read back through their ports after a remount', async () => {
+    const riderText = memoryRiderText();
+    const words = new Map<string, readonly string[]>();
+    const first = await aiGroup(riderText.port, maskedWordsOver(words));
+    const area = first.container.querySelector('textarea');
+    if (area === null) throw new Error('no goals box');
+    await typeIntoTextArea(area, 'A century in June.');
+    if (area.form === null) throw new Error('no goals form');
+    await submitForm(area.form);
+    await settle();
+    const input = first.container.querySelector<HTMLInputElement>('.oyl-masked-words input');
+    const form = first.container.querySelector<HTMLFormElement>('.oyl-masked-words form');
+    if (input === null || form === null) throw new Error('no masked words form');
+    await typeInto(input, 'Kestrel Farm');
+    await submitForm(form);
+    await settle();
+    first.unmount();
+
+    const second = await aiGroup(riderText.port, maskedWordsOver(words));
+    expect(second.container.querySelector('textarea')?.value).toBe('A century in June.');
+    expect(
+      (await riderText.port.store.getRiderText(riderText.port.athleteId, 'goal', GOALS_KEY))?.text,
+    ).toBe('A century in June.');
+    expect(
+      (await maskedWordsOver(words).store.getAthlete(athleteId('ai-rider')))?.maskedWords,
+    ).toEqual(['Kestrel Farm']);
+    expect(second.container.textContent).toContain('Kestrel Farm');
+    second.unmount();
   });
 });
 

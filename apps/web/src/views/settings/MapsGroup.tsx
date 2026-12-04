@@ -74,19 +74,37 @@ function MapTilesPanel({
             is the privacy sentence #534's review and #558 put beside this
             switch, and a closed disclosure is one press from hidden.
           */}
+          {/*
+            #3646: the same sentences, in the same order and the same words,
+            laid out as a lead, a list and a closing line instead of one
+            168-word paragraph: split only at sentence ends, and the
+            conditional ones on the same values as before.
+          */}
           <KeptVisible>
             <p className="oyl-muted">
               When this is on, opening a ride that has GPS asks {host} for the map around where you
-              rode. That sends the map area and your device’s IP address to {host}. It sends no ride
-              data. With the realistic world chosen, choosing or saving a route also asks {host},
-              once for that route, for the map along it, so the game can place towns where the map
-              has them — but never for the map near your privacy zones.
-              {terrain === undefined
-                ? ''
-                : ` Drawing or redrawing a route also asks ${new URL(terrain.archiveUrl).host} for the heights of the ground along it, in squares several kilometres across.`}
-              {ours
-                ? ` Cloudflare, which runs ${host} for us, keeps a record of each map request — your IP address, the time, and your device or browser type, not which part of the map — that our Cloudflare account can see for up to 7 days. We don’t use it or share it.`
-                : ''}{' '}
+              rode.
+            </p>
+            <ul className="oyl-muted">
+              <li>That sends the map area and your device’s IP address to {host}.</li>
+              <li>It sends no ride data.</li>
+              <li>
+                With the realistic world chosen, choosing or saving a route also asks {host}, once
+                for that route, for the map along it, so the game can place towns where the map has
+                them — but never for the map near your privacy zones.
+              </li>
+              {terrain === undefined ? null : (
+                <li>
+                  {`Drawing or redrawing a route also asks ${new URL(terrain.archiveUrl).host} for the heights of the ground along it, in squares several kilometres across.`}
+                </li>
+              )}
+              {ours ? (
+                <li>
+                  {`Cloudflare, which runs ${host} for us, keeps a record of each map request — your IP address, the time, and your device or browser type, not which part of the map — that our Cloudflare account can see for up to 7 days. We don’t use it or share it.`}
+                </li>
+              ) : null}
+            </ul>
+            <p className="oyl-muted">
               When it is off, the app asks {host} for nothing and draws your route on a plain
               background.
             </p>

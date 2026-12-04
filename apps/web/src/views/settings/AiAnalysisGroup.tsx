@@ -6,6 +6,11 @@
  * only where an instance is (#1780): AI analysis runs only on one (ADR 0046
  * D-1), so where none is offered `./groups.ts` lists no such group and its
  * address says there is no settings group there.
+ *
+ * #3646: ADR 0040 D-11's disclosure is drawn **once**, under the group's
+ * heading and above every control it governs, where the goals box and the
+ * documents panel each drew it under themselves. Both are told
+ * `disclosure="above"`, so each names that one as its control's description.
  */
 
 import type { JSX } from 'react';
@@ -15,16 +20,44 @@ import { GOALS_KEY, MAXIMUM_GOALS_CHARACTERS } from '@onyourleft/store';
 import { MaskedWordsPanel } from '../../athlete/MaskedWordsPanel';
 import { DocumentsPanel } from '../../rider-text/DocumentsPanel';
 import { RiderTextBox } from '../../rider-text/RiderTextBox';
+import {
+  RIDER_TEXT_DISCLOSURE_ID,
+  RiderTextDisclosure,
+} from '../../rider-text/RiderTextDisclosure';
 import { GOALS_WORDS } from '../../rider-text/words';
 import type { SettingsViewProps } from '../SettingsView';
+import { useInstanceState } from './ServerAndStorageGroup';
+
+/**
+ * Said under the group's heading while no server is connected — #3646: what
+ * the group is for, and where the analysis it feeds runs. ⚠️ Draft wording for
+ * the owner.
+ */
+export const AI_ANALYSIS_NEEDS_A_SERVER =
+  'Used by the ride analysis, which runs on a server you connect to.';
 
 /** What the AI analysis group is handed. */
-export type AiAnalysisGroupProps = Pick<SettingsViewProps, 'maskedWords' | 'riderText'>;
+export type AiAnalysisGroupProps = Pick<
+  SettingsViewProps,
+  'maskedWords' | 'riderText' | 'instance'
+>;
 
 /** Settings → AI analysis: Words to mask, Goals and notes, Documents for the analysis. */
-export function AiAnalysisGroup({ maskedWords, riderText }: AiAnalysisGroupProps): JSX.Element {
+export function AiAnalysisGroup({
+  maskedWords,
+  riderText,
+  instance,
+}: AiAnalysisGroupProps): JSX.Element {
+  const state = useInstanceState(instance);
   return (
     <>
+      {state?.kind === 'not-connected' ? (
+        <p className="oyl-muted">{AI_ANALYSIS_NEEDS_A_SERVER}</p>
+      ) : null}
+
+      {/* #3646: once, above every control it governs, and visible. */}
+      <RiderTextDisclosure id={RIDER_TEXT_DISCLOSURE_ID} />
+
       <MaskedWordsPanel port={maskedWords} />
 
       <RiderTextBox
@@ -34,9 +67,10 @@ export function AiAnalysisGroup({ maskedWords, riderText }: AiAnalysisGroupProps
         maximum={MAXIMUM_GOALS_CHARACTERS}
         words={GOALS_WORDS}
         headingLevel={3}
+        disclosure="above"
       />
 
-      <DocumentsPanel port={riderText} />
+      <DocumentsPanel port={riderText} disclosure="above" />
     </>
   );
 }
