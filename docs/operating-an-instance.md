@@ -657,13 +657,17 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   `drill-*.txt`, `*.check.log`), `*.token`,
   `grafana-*.json` exports, the deploy's `known_hosts`, `ssh_config` and `*.pub`, Caddy's
   `caddy_data/` and `caddy_config/`, `tailscaled.state` and exported Tailscale policy files.
-- **No value from the real deployment goes in a template.** `apps/instance/deploy/` and
-  `docs/self-hosting/` are host-neutral: rule `REL004` fails on a public IP address, a healthchecks
+- **No value from the real deployment goes in a template.** `apps/instance/deploy/`,
+  `docs/self-hosting/`, this guide, `docs/agents/`, `.github/` and the files directly inside
+  `apps/instance/` are host-neutral: rule `REL004` fails on a public IP address, a healthchecks
   ping URL, an ntfy.sh topic, a `*.ts.net` or `*.grafana.net` name, a Backblaze or Resend key, or
-  the project's real hostname there, and on that hostname anywhere in source and tests. Write a
+  the project's real hostname there, and on that hostname anywhere in source and tests. A file
+  there that is not plain UTF-8 text (UTF-16, as a PowerShell `>` writes it, or any file with a NUL
+  byte) is refused too, because no pattern can read it. Write a
   placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text
-  through the same patterns with `gh pr view N --json body,comments,reviews | bash scripts/check-pr-text.sh`
-  (reviews are as public as the body); inline review comments come from
+  through the same patterns with
+  `gh pr view N --json title,body,comments,reviews,commits | bash scripts/check-pr-text.sh`
+  (the title, reviews and commit messages are as public as the body); inline review comments come from
   `gh api repos/openzigs/onyourleft/pulls/N/comments --jq '.[].body'`, piped the same way
   (`.body` only: each comment's `diff_hunk` quotes the diff, which `REL004` already reads).
 - **One key-shaped item may be committed: the public release-signing key's fingerprint**, the trust

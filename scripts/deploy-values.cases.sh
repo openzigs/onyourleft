@@ -7,9 +7,10 @@
 # check-pr-text.test.sh (the same text on stdin). One table, so a case added
 # here is proved on both paths.
 #
-# Every value is SYNTHETIC. The public addresses are well-known public
-# resolvers' and nobody's deployment; every label, topic, UUID and key is made
-# up, and none is a label any real deployment of this project has used. The
+# Every value is SYNTHETIC. The first public addresses are well-known public
+# resolvers' and nobody's deployment; the ones added in #3737 are made up, in
+# public ranges no deployment of this project uses; every label, topic, UUID
+# and key is made up, and none is a label any real deployment of this project has used. The
 # key-shaped ones and the project hostname are assembled from pieces, so this
 # file does not itself carry the shape REL004 refuses (scripts/ is in its
 # hostname scope) or a string a push-protection scanner would stop.
@@ -28,29 +29,46 @@
 
 _dv_host_label='not-a-host'
 _dv_project_host="${_dv_host_label}.openzigs"'.com'
+_dv_project_host_upper='NOT-A-HOST.OPENZIGS'".COM"
 _dv_b2_key_id='00123456789'"00000000000001"
 _dv_b2_key='K00'"1aBcDeFgHiJkLmNoPqRsTuVwXyZ01"
 _dv_resend_secret='ThisIsNotA'"RealKey000000"
 _dv_resend_key='re_'"AbCdEf12_${_dv_resend_secret}"
 _dv_uuid='0b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3'
+_dv_uuid_upper='0B0C1D2E-3F40-4A5B-8C6D-7E8F90A1B2C3'
 
 DEPLOY_VALUE_RED=(
   "ipv4|8.8.8.8|OYL_PUBLIC_ADDRESS=8.8.8.8"
   "ipv4|100.101.102.103|a tailnet machine at 100.101.102.103"
   "ipv4|172.32.0.1|just outside RFC 1918: 172.32.0.1"
   "ipv4|100.64.0.0|the range written as one address: 100.64.0.0/24"
+  "ipv4|203.0.114.7|first octet 200-223, just past a documentation range: 203.0.114.7"
+  "ipv4|172.15.255.1|just below RFC 1918: 172.15.255.1"
+  "ipv4|192.0.3.1|just past the 192.0.2.0/24 documentation range: 192.0.3.1"
   "ipv6|2606:4700:4700::1111|AAAA 2606:4700:4700::1111"
   "ipv6|2001:4860:4860::8888|listen [2001:4860:4860::8888]:443"
+  "ipv6|2a0b:4e07:1:0:0:0:0:7|written out in full: 2a0b:4e07:1:0:0:0:0:7"
+  "ipv6|3a0b:4e07:1::7|in 3000::/4, the top of global unicast: 3a0b:4e07:1::7"
+  "ipv6|2a0b:4e07:1::7|an SPF record: v=spf1 ip6:2a0b:4e07:1::7 -all"
+  "ipv6|2a0b:4e07:1::7|a word ending in hex letters: iface:2a0b:4e07:1::7"
+  "ipv6|2a0b:4e07:1:0:0:0:0:7|written in full after a word: addr:2a0b:4e07:1:0:0:0:0:7"
+  "ipv6|2a0b:4e07:1::7|at the end of a clause: the box is 2a0b:4e07:1::7: check it"
   "healthchecks|${_dv_uuid}|curl -fsS https://hc-ping.com/${_dv_uuid}"
   "healthchecks|${_dv_uuid}|a self-hosted one: https://hc.example.org/ping/${_dv_uuid}"
+  "healthchecks|${_dv_uuid_upper}|upper case: HTTPS://HC-PING.COM/${_dv_uuid_upper}"
   "ntfy|oyl-alerts-x7q2|OYL_ALERT_URL=https://ntfy.sh/oyl-alerts-x7q2"
   "ntfy|OYL-ALERTS-X7Q2|upper case: HTTPS://NTFY.SH/OYL-ALERTS-X7Q2"
+  "ntfy|yours-alerts-x7q2|a topic that only starts like a placeholder: https://ntfy.sh/yours-alerts-x7q2"
   "tailnet|tail0a1b2c|OYL_INSTANCE_ORIGIN=https://${_dv_host_label}.tail0a1b2c.ts.net"
+  "tailnet|TAIL0A1B2C|upper case: HTTPS://NOT-A-HOST.TAIL0A1B2C.TS.NET"
+  "tailnet|examples|a label that only starts like a placeholder: https://${_dv_host_label}.examples.ts.net"
   "grafana|oylstack|remote_write: https://oylstack.grafana.net/api/prom/push"
+  "grafana|OYLSTACK|upper case: HTTPS://OYLSTACK.GRAFANA.NET/api/prom/push"
   "backblaze|${_dv_b2_key_id}|B2_ACCOUNT_ID=${_dv_b2_key_id}"
   "backblaze|${_dv_b2_key}|B2_ACCOUNT_KEY=${_dv_b2_key}"
   "resend|${_dv_resend_secret}|RESEND_API_KEY=${_dv_resend_key}"
   "hostname|${_dv_host_label}|OYL_INSTANCE_ORIGIN=https://${_dv_project_host}"
+  "hostname|NOT-A-HOST|upper case: HTTPS://${_dv_project_host_upper}"
 )
 
 DEPLOY_VALUE_NEAR_MISS=(
@@ -61,6 +79,7 @@ DEPLOY_VALUE_NEAR_MISS=(
   "ipv4|a version and two non-addresses: 1.2.3.4.5 300.1.1.1 8.8.8.256"
   "ipv6|documentation, link-local, ULA, loopback: 2001:db8::1 fe80::1 fd12:3456::1 ::1"
   "ipv6|a time, a MAC address, a port mapping, an EXIF date: 12:30:45 aa:bb:cc:dd:ee:ff 127.0.0.1:8787:8787 2026:12:04"
+  "ipv6|a ULA and a documentation address whose next group looks global: fd00:2a0b::1 2001:db8:2a0b::1 fd00:2a0b::1: done"
   "healthchecks|https://hc-ping.com/<your-check-uuid> and https://healthchecks.io/docs/"
   "ntfy|https://ntfy.sh/<topic>, https://ntfy.sh/your-topic and https://docs.ntfy.sh/publish/"
   "tailnet|https://onyourleft.your-tailnet.ts.net and https://<machine>.<tailnet>.ts.net"

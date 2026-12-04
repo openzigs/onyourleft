@@ -102,6 +102,27 @@ else
 ${out}"
 fi
 
+# The other escapes `gh` writes: a tab, a `&` (gh escapes `&`, `<` and
+# `>`), each glued to a key that needs a boundary before `re_`, and `\/`, which
+# must decode to a slash and not split an ntfy URL in two.
+for json_case in 'tab|{"body":"key:\t' 'unicode|{"body":"a\u0026'; do
+  json_text="$(printf '%s%s"}' "${json_case#*|}" "${_dv_resend_key}")"
+  run_checker "${json_text}"
+  if [ "${status}" -eq 1 ] && grep -qF -- ": $(deploy_value_describe resend);" <<< "${out}"; then
+    ok "decodes gh's JSON: a key after an escaped ${json_case%%|*} is found"
+  else
+    not_ok "decodes gh's JSON: a key after an escaped ${json_case%%|*} is found" "     exit ${status}
+${out}"
+  fi
+done
+run_checker '{"body":"alerts go to https:\/\/ntfy.sh\/oyl-alerts-x7q2"}'
+if [ "${status}" -eq 1 ] && grep -qF -- "line 1: $(deploy_value_describe ntfy)" <<< "${out}"; then
+  ok "decodes gh's JSON: an escaped slash is a slash"
+else
+  not_ok "decodes gh's JSON: an escaped slash is a slash" "     exit ${status}
+${out}"
+fi
+
 # Several findings: every one reported, in line order.
 run_checker "$(printf 'clean line\n%s\n%s\n' "${DEPLOY_VALUE_RED[0]##*|}" "${DEPLOY_VALUE_RED[8]##*|}")"
 if [ "${status}" -eq 1 ] \
@@ -122,6 +143,48 @@ else
   not_ok "an empty stdin exits 2, not clean" "     exit ${status}
 ${out}"
 fi
+
+# Input that is not text cannot be read whole: a NUL byte ends awk's line, and
+# UTF-16 puts one beside every ASCII character. Exit 2, never clean, and never
+# the value. (#3737)
+for nontext in nul utf16; do
+  if [ "${nontext}" = nul ]; then
+    out="$(printf 'notes\000 and then OYL_PUBLIC_ADDRESS=203.0.114.7\n' | bash "${CHECKER}" 2>&1)"
+  else
+    out="$(printf 'OYL_PUBLIC_ADDRESS=203.0.114.7\n' | iconv -f UTF-8 -t UTF-16 | bash "${CHECKER}" 2>&1)"
+  fi
+  status=$?
+  if [ "${status}" -eq 2 ] && grep -qF 'holds a NUL byte' <<< "${out}" \
+    && ! grep -qF 'clean' <<< "${out}" && ! grep -qF '203.0.114.7' <<< "${out}"; then
+    ok "stdin with a NUL byte (${nontext}) exits 2, not clean"
+  else
+    not_ok "stdin with a NUL byte (${nontext}) exits 2, not clean" "     exit ${status}
+${out}"
+  fi
+done
+
+# A pattern library that does not load, or fails, must not read as clean: a
+# copy of the script beside no library, then beside one missing a kind.
+scratch="$(mktemp -d)"
+cp "${CHECKER}" "${scratch}/check-pr-text.sh"
+out="$(printf 'OYL_PUBLIC_ADDRESS=203.0.114.7\n' | bash "${scratch}/check-pr-text.sh" 2>&1)"
+status=$?
+if [ "${status}" -eq 2 ] && grep -qF 'did not load' <<< "${out}" && ! grep -qF 'clean' <<< "${out}"; then
+  ok "a pattern library that does not load exits 2, not clean"
+else
+  not_ok "a pattern library that does not load exits 2, not clean" "     exit ${status}
+${out}"
+fi
+sed 's/^_dv_resend() {/_dv_resend_renamed() {/' "${SCRIPT_DIR}/deploy-values.sh" > "${scratch}/deploy-values.sh"
+out="$(printf 'nothing to find here\n' | bash "${scratch}/check-pr-text.sh" 2>&1)"
+status=$?
+if [ "${status}" -eq 2 ] && grep -qF 'failed; nothing was checked' <<< "${out}" && ! grep -qF 'clean' <<< "${out}"; then
+  ok "a pattern library that fails exits 2, not clean"
+else
+  not_ok "a pattern library that fails exits 2, not clean" "     exit ${status}
+${out}"
+fi
+rm -rf "${scratch}"
 
 printf '\n%s passed, %s failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

@@ -4,10 +4,12 @@
 # deploy-values.sh -- what a REAL deployment value looks like (#3726, epic #3504).
 #
 # Sourced, never run. Two things read it, so the patterns are written once:
-#   * scripts/check-repo-rules.sh rule REL004, over apps/instance/deploy/ and
-#     docs/self-hosting/ (every kind) and over source and tests (the hostname);
-#   * scripts/check-pr-text.sh, over text on stdin -- a pull request's body,
-#     comments and reviews, piped from `gh pr view N --json body,comments,reviews`.
+#   * scripts/check-repo-rules.sh rule REL004, over the hosted deploy, the
+#     self-hosting and operator's guides, the agent docs and the workflows
+#     (every kind) and over source and tests (the hostname);
+#   * scripts/check-pr-text.sh, over text on stdin -- a pull request's title,
+#     body, comments, reviews and commit messages, piped from
+#     `gh pr view N --json title,body,comments,reviews,commits`.
 #
 # The security review of 2026-12-04 ruled that the server build-out may be
 # public only as HOST-NEUTRAL templates that carry no value from the real
@@ -33,6 +35,20 @@
 #
 # ⚠️ A finding names the line and the KIND, never the value. CI logs are public,
 # and a gate that echoes the value it refused publishes it a second time.
+#
+# ⚠️ Every grep here reads a file as text (`-a`), so a stray byte cannot make
+# grep call the file binary and skip it. A file that is not text at all -- one
+# NUL byte, or UTF-16, which is what a PowerShell `>` writes -- hides every
+# pattern, so deploy_value_nontext names it and REL004 reports it (#3737).
+#
+# What no pattern here can see, so nobody over-trusts it:
+#   * an ntfy topic or a ping key kept in a variable of its own
+#     (`NTFY_TOPIC=...`) and joined to the host elsewhere;
+#   * an address written in decimal or hex, or as a provider's reverse-DNS name
+#     with dashes, and the provider's default host name for the box;
+#   * an address followed directly by `.` and more digits (`<address>.1`):
+#     five dotted parts read as a version, not an address;
+#   * a value in a file's NAME, not its content.
 
 # The project's own domain. Hosts under it are the real deployment's names and
 # may appear in ADRs and issues, never in source, tests or the self-hosting
@@ -110,7 +126,7 @@ _dv_ipv4() {
     if _dv_ipv4_public "$((10#${a}))" "$((10#${b}))" "$((10#${c}))" "$((10#${d}))" "${token}"; then
       printf '%s\tipv4\n' "${n}"
     fi
-  done < <(grep -nEo '[0-9]+(\.[0-9]+)+(/[0-9]+)?' "$1" 2> /dev/null)
+  done < <(grep -anEo '[0-9]+(\.[0-9]+)+(/[0-9]+)?' "$1" 2> /dev/null)
 }
 
 # _dv_ipv6_groups <side>: echo how many groups a `:`-separated run holds, or
@@ -130,12 +146,13 @@ _dv_ipv6_groups() {
   printf '%s' "${#parts[@]}"
 }
 
-# _dv_ipv6_public <token>: true when the token is a valid IPv6 address in global
-# unicast (2000::/3) and outside the documentation prefix 2001:db8::/32. A time
-# (`10:20:30`), a MAC address or a port mapping (`:8787:8787`) is not a valid
-# address, so it never gets as far as the range test.
-_dv_ipv6_public() {
-  local token="$1" left right left_count right_count first second compressed=0
+# _dv_ipv6_parse <token>: true when the token is a valid IPv6 address whose
+# first group is not zero; sets _dv_v6_first and _dv_v6_second to its first two
+# groups. A time (`10:20:30`), a MAC address or a port mapping (`:8787:8787`) is
+# not a valid address. `::1`, `::` and `::ffff:...` start with a zero group, so
+# they are never public and never parsed further.
+_dv_ipv6_parse() {
+  local token="$1" left right left_count right_count compressed=0
   case "${token}" in *:::* | *::*::*) return 1 ;; esac
   case "${token}" in
     *::*)
@@ -155,30 +172,68 @@ _dv_ipv6_public() {
   else
     [ "${left_count}" -eq 8 ] || return 1
   fi
-  # `::1`, `::` and `::ffff:...` start with a zero group: never public.
   [ "${left_count}" -gt 0 ] || return 1
-  first="$((16#${left%%:*}))"
-  second=0
+  _dv_v6_first="$((16#${left%%:*}))"
+  _dv_v6_second=0
   case "${left}" in *:*)
-    second="${left#*:}"
-    second="$((16#${second%%:*}))"
+    _dv_v6_second="${left#*:}"
+    _dv_v6_second="$((16#${_dv_v6_second%%:*}))"
     ;;
   esac
-  [ "${first}" -ge "$((16#2000))" ] && [ "${first}" -le "$((16#3fff))" ] || return 1
-  if [ "${first}" -eq "$((16#2001))" ] && [ "${second}" -eq "$((16#0db8))" ]; then
+  return 0
+}
+
+# _dv_ipv6_public <token>: true when the token is a valid IPv6 address in global
+# unicast (2000::/3) and outside the documentation prefix 2001:db8::/32.
+_dv_ipv6_public() {
+  _dv_ipv6_parse "$1" || return 1
+  [ "${_dv_v6_first}" -ge "$((16#2000))" ] && [ "${_dv_v6_first}" -le "$((16#3fff))" ] || return 1
+  if [ "${_dv_v6_first}" -eq "$((16#2001))" ] && [ "${_dv_v6_second}" -eq "$((16#0db8))" ]; then
     return 1
   fi
   return 0
+}
+
+# _dv_ipv6_allowed <token>: true when the token is a valid address in a range a
+# template may name: ULA fc00::/7, link-local fe80::/10, documentation
+# 2001:db8::/32.
+_dv_ipv6_allowed() {
+  _dv_ipv6_parse "$1" || return 1
+  [ "${_dv_v6_first}" -ge "$((16#fc00))" ] && [ "${_dv_v6_first}" -le "$((16#febf))" ] \
+    && ! { [ "${_dv_v6_first}" -ge "$((16#fe00))" ] && [ "${_dv_v6_first}" -lt "$((16#fe80))" ]; } \
+    && return 0
+  [ "${_dv_v6_first}" -eq "$((16#2001))" ] && [ "${_dv_v6_second}" -eq "$((16#0db8))" ]
+}
+
+# _dv_ipv6_candidate <token>: true when the token, or the token with one group
+# dropped from either end, is a public address. The run grep finds starts at the
+# leftmost hex digit or colon, so a word glued on with a colon becomes part of
+# it: `ip6:<address>` (SPF) is read as `6:<address>`, `addr:<address>` as
+# `:<address>`, `iface:<address>` as `face:<address>`; and an address that ends
+# a clause (`<address>:`) or carries a port with no brackets gains a group at
+# the right. A token that is a valid address in an allowed range is that
+# address, not a word glued to one, so it is never shortened: a ULA such as
+# `fd00:<group>::1` cannot turn into a public-looking `<group>::1`. Only one
+# group is dropped on each side.
+_dv_ipv6_candidate() {
+  local token="$1" left
+  for left in "${token}" "${token#*:}"; do
+    _dv_ipv6_public "${left}" && return 0
+    _dv_ipv6_public "${left%:*}" && return 0
+    { _dv_ipv6_allowed "${left}" || _dv_ipv6_allowed "${left%:*}"; } && return 1
+  done
+  return 1
 }
 
 _dv_ipv6() {
   local hit n
   while IFS= read -r hit; do
     n="${hit%%:*}"
-    if _dv_ipv6_public "${hit#*:}"; then
+    if _dv_ipv6_candidate "${hit#*:}"; then
       printf '%s\tipv6\n' "${n}"
     fi
-  done < <(grep -nEo '[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}' "$1" 2> /dev/null)
+    # Up to ten groups: eight, a glued word on the left and a port on the right.
+  done < <(grep -anEo '[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,9}' "$1" 2> /dev/null)
 }
 
 # hc-ping.com/<uuid>, or a self-hosted healthchecks' /ping/<uuid>.
@@ -186,7 +241,7 @@ _dv_healthchecks() {
   local hit
   while IFS= read -r hit; do
     printf '%s\thealthchecks\n' "${hit%%:*}"
-  done < <(grep -nEoi \
+  done < <(grep -anEoi \
     '(hc-ping\.com|/ping)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' \
     "$1" 2> /dev/null)
 }
@@ -198,7 +253,7 @@ _dv_ntfy() {
   while IFS= read -r hit; do
     _dv_placeholder "${hit##*[Nn][Tt][Ff][Yy].[Ss][Hh]/}" && continue
     printf '%s\tntfy\n' "${hit%%:*}"
-  done < <(grep -nEoi '(^|[^A-Za-z0-9.-])ntfy\.sh/[A-Za-z0-9_-]+' "$1" 2> /dev/null)
+  done < <(grep -anEoi '(^|[^A-Za-z0-9.-])ntfy\.sh/[A-Za-z0-9_-]+' "$1" 2> /dev/null)
 }
 
 # The label right before `.ts.net` is the tailnet's name (or a machine's, on
@@ -209,7 +264,7 @@ _dv_tailnet() {
     match="${hit#*:}"
     _dv_placeholder "${match:0:${#match}-7}" && continue
     printf '%s\ttailnet\n' "${hit%%:*}"
-  done < <(grep -nEoi '[A-Za-z0-9-]+\.ts\.net' "$1" 2> /dev/null)
+  done < <(grep -anEoi '[A-Za-z0-9-]+\.ts\.net' "$1" 2> /dev/null)
 }
 
 # Every *.grafana.net host is one stack or one region's endpoint for it.
@@ -219,7 +274,7 @@ _dv_grafana() {
     match="${hit#*:}"
     _dv_placeholder "${match:0:${#match}-12}" && continue
     printf '%s\tgrafana\n' "${hit%%:*}"
-  done < <(grep -nEoi '[A-Za-z0-9-]+\.grafana\.net' "$1" 2> /dev/null)
+  done < <(grep -anEoi '[A-Za-z0-9-]+\.grafana\.net' "$1" 2> /dev/null)
 }
 
 # A B2 application key ID is 25 hex digits starting `00`; an application key
@@ -228,7 +283,7 @@ _dv_backblaze() {
   local hit
   while IFS= read -r hit; do
     printf '%s\tbackblaze\n' "${hit%%:*}"
-  done < <(grep -nEo \
+  done < <(grep -anEo \
     '(^|[^0-9A-Za-z])(00[0-9a-f]{23}([^0-9A-Za-z]|$)|K00[0-9A-Za-z+/]{20,})' \
     "$1" 2> /dev/null)
 }
@@ -239,7 +294,7 @@ _dv_resend() {
   local hit
   while IFS= read -r hit; do
     printf '%s\tresend\n' "${hit%%:*}"
-  done < <(grep -nEo '(^|[^A-Za-z0-9_])re_[A-Za-z0-9]{6,}_[A-Za-z0-9]{16,}' "$1" 2> /dev/null)
+  done < <(grep -anEo '(^|[^A-Za-z0-9_])re_[A-Za-z0-9]{6,}_[A-Za-z0-9]{16,}' "$1" 2> /dev/null)
 }
 
 _dv_hostname() {
@@ -249,19 +304,30 @@ _dv_hostname() {
     label="${match%%.*}"
     case "${label}" in "${DEPLOY_VALUE_PUBLIC_HOST}" | TILES | Tiles) continue ;; esac
     printf '%s\thostname\n' "${hit%%:*}"
-  done < <(grep -nEoi "${DEPLOY_VALUE_HOSTNAME_PATTERN}" "$1" 2> /dev/null)
+  done < <(grep -anEoi "${DEPLOY_VALUE_HOSTNAME_PATTERN}" "$1" 2> /dev/null)
+}
+
+# deploy_value_nontext <file>: true when the file holds a NUL byte, so it is not
+# plain text -- UTF-16 or UTF-32 (every ASCII character carries a zero byte),
+# or a binary. A pattern cannot see an address spelled one zero byte apart, so
+# a caller that expects text reports such a file instead of passing it.
+deploy_value_nontext() {
+  local nuls
+  nuls="$(LC_ALL=C tr -dc '\000' < "$1" 2> /dev/null | wc -c)"
+  [ "$((${nuls:-0}))" -ne 0 ]
 }
 
 # deploy_value_findings <file> [kind...]: one `LINE<TAB>KIND` per finding in
 # the file, for every kind or the ones named. Prints nothing for a clean file.
-# Never prints the value.
+# Never prints the value. Fails (status 2) when the file cannot be read or a
+# kind's function is missing, so a caller never takes an error for "clean".
 deploy_value_findings() {
-  local file="$1" kind
+  local file="$1" kind status=0
   shift
   [ "$#" -gt 0 ] || set -- "${DEPLOY_VALUE_KINDS[@]}"
-  # A binary file holds no template text, and grep would only say "matches".
-  grep -qI '' "${file}" 2> /dev/null || return 0
+  [ -f "${file}" ] && [ -r "${file}" ] || return 2
   for kind in "$@"; do
-    "_dv_${kind}" "${file}"
+    "_dv_${kind}" "${file}" || status=2
   done
+  return "${status}"
 }
