@@ -1332,7 +1332,9 @@ test.describe('#723 — two panes scroll on their own', () => {
  *   it.
  * - **The card's one link is a 44 × 44 target**, #316's three ways: the box,
  *   the declared `min-height`, and the box with that floor stripped, which
- *   must fall under 44 on one line — so the target is the floor's doing.
+ *   must fall under 44 on one line — so the target is the floor's doing. On
+ *   Workouts since #3665 the card itself is its link's target, measured with
+ *   and without the cover that makes it so, and its drawing is 4rem tall.
  */
 const SHAPE_ROUTES = LIST_DETAIL.filter(
   (route) => route.id === 'routes' || route.id === 'workouts',
@@ -1340,6 +1342,9 @@ const SHAPE_ROUTES = LIST_DETAIL.filter(
 
 /** The drawing's declared height, `theme.css` §`.oyl-shape-card` (3rem). */
 const SHAPE_ART_PIXELS = 48;
+
+/** A workout card's drawing since #3665, `theme.css` §`.oyl-workout-card` (4rem). */
+const WORKOUT_ART_PIXELS = 64;
 
 /**
  * What one card's drawing costs the page below it: its height, less the facts
@@ -1524,7 +1529,10 @@ test.describe('#941 — cards with their shape drawn on them', () => {
           expect(card.hidden).toBe('true');
           expect(card.text).toBe('');
           expect(card.width).toBeGreaterThan(0);
-          expect(card.height, `${route.id}: the drawing's height`).toBeCloseTo(SHAPE_ART_PIXELS, 0);
+          expect(card.height, `${route.id}: the drawing's height`).toBeCloseTo(
+            route.id === 'workouts' ? WORKOUT_ART_PIXELS : SHAPE_ART_PIXELS,
+            0,
+          );
           expect(card.fills.length).toBeGreaterThan(0);
           for (const fill of card.fills) {
             expect(allowed, `${route.id} in ${theme}: ${fill}`).toContain(fill);
@@ -1539,7 +1547,7 @@ test.describe('#941 — cards with their shape drawn on them', () => {
 
   test('the card’s link is a 44 × 44 target, measured three ways', async ({ page }) => {
     await open(page, PHONE);
-    for (const route of SHAPE_ROUTES) {
+    for (const route of SHAPE_ROUTES.filter(({ id }) => id === 'routes')) {
       await visit(page, route, hrefFor(route));
       const link = page.locator('.oyl-main .oyl-shape-card a[data-oyl-select]').first();
       const shipped = await link.boundingBox();
@@ -1560,6 +1568,52 @@ test.describe('#941 — cards with their shape drawn on them', () => {
       });
       expect(stripped, `${route.id}: the floor is what makes the target`).toBeLessThan(44);
     }
+  });
+
+  /*
+   * #3665: a workout's card is its link's target — the name's `::after` covers
+   * it (`theme.css` §`.oyl-workout-card`) — so the target is the card's box,
+   * and a press at each of its corners lands on the link. Measured with the
+   * cover stripped too, where the same presses must miss: the cover is what
+   * makes the target, not the name's own line.
+   */
+  test('a workout card is its link’s target, at least 44 × 44, measured with its cover and without', async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    const workouts = routeById('workouts');
+    const corners = async (): Promise<{ width: number; height: number; hits: number }> =>
+      page.evaluate(() => {
+        const card = document.querySelector<HTMLElement>('.oyl-main .oyl-workout-card');
+        const link = card?.querySelector('a[data-oyl-select]');
+        if (card === null || card === undefined || link === null || link === undefined) {
+          return { width: 0, height: 0, hits: -1 };
+        }
+        card.scrollIntoView({ block: 'center' });
+        const box = card.getBoundingClientRect();
+        const inset = 3;
+        const hits = [
+          [box.left + inset, box.top + inset],
+          [box.right - inset, box.top + inset],
+          [box.left + inset, box.bottom - inset],
+          [box.right - inset, box.bottom - inset],
+        ].filter(([x = 0, y = 0]) => {
+          const hit = document.elementFromPoint(x, y);
+          return hit !== null && link.contains(hit);
+        }).length;
+        return { width: box.width, height: box.height, hits };
+      });
+    for (const hash of [hrefFor(workouts), '#/workouts?list=built-in']) {
+      await visit(page, workouts, hash);
+      const shipped = await corners();
+      expect(shipped.width, `${hash}: the card's width`).toBeGreaterThanOrEqual(44);
+      expect(shipped.height, `${hash}: the card's height`).toBeGreaterThanOrEqual(44);
+      expect(shipped.hits, `${hash}: a corner of the card misses its link`).toBe(4);
+    }
+    await page.addStyleTag({
+      content: '.oyl-workout-card a[data-oyl-select]::after { content: none !important; }',
+    });
+    expect((await corners()).hits, 'the cover is not what makes the target').toBe(0);
   });
 });
 
@@ -2464,4 +2518,166 @@ test.describe('#3642 — Settings’ groups', () => {
     test.info().annotations.push({ type: 'settings-heights', description: heights.join('; ') });
     expect(sideways, 'Settings scrolls sideways at 390 px').toEqual([]);
   });
+});
+
+/**
+ * #3665 — the Workouts lists' compact cards, measured.
+ *
+ * - **The first built-in clears the tablet's first screen**: at 1280×800 its
+ *   card starts above y = {@link FIRST_BUILT_IN_ABOVE} (it was at y = 700 with
+ *   the filters on three rows and the zone key over the list), with the three
+ *   filters on one row.
+ * - **The 56 built-ins are under eight screens on a phone** (22 before):
+ *   the list's height, published with the page's.
+ * - **The profile is 4rem on its own `surface` well**, not the card's
+ *   `surfaceRaised`, which two band fills fall under 3:1 against, and the
+ *   "100%" label's foot is at the threshold rule's height.
+ * - **The card is the link's target**: a press on the facts line or on the
+ *   drawing lands on the name's link. The control strips the `::after` that
+ *   makes it so, and the same presses must then miss.
+ * - **Nothing scrolls sideways** at 320 px or at twice the text size, where
+ *   the profile keeps its 4rem.
+ */
+const FIRST_BUILT_IN_ABOVE = 480;
+const BUILT_INS = '#/workouts?list=built-in';
+
+/** Everything about the built-in list the cases below read, in one pass. */
+async function builtInList(page: Page) {
+  return page.evaluate(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>('main [data-oyl-built-in]')];
+    const list = cards[0]?.parentElement ?? null;
+    const first = cards[0];
+    const art = first?.querySelector<HTMLElement>('.oyl-shape-card__art');
+    const svg = art?.querySelector('svg');
+    const rule = svg?.querySelector('.oyl-block-chart__rule');
+    const label = art?.querySelector('.oyl-shape-card__rule-label');
+    const filters = [...document.querySelectorAll('main .oyl-filters > p')].map(
+      (row) => row.getBoundingClientRect().bottom,
+    );
+    return {
+      cards: cards.length,
+      firstTop: first?.getBoundingClientRect().top ?? Number.NaN,
+      listHeight: list?.getBoundingClientRect().height ?? Number.NaN,
+      tallestCard: Math.max(...cards.map((card) => card.getBoundingClientRect().height)),
+      page: document.documentElement.scrollHeight,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      filterRows: new Set(filters.map((bottom) => Math.round(bottom))).size,
+      rootFont: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+      artHeight: art?.getBoundingClientRect().height ?? Number.NaN,
+      well: svg === null || svg === undefined ? '' : getComputedStyle(svg).backgroundColor,
+      card: first === undefined ? '' : getComputedStyle(first).backgroundColor,
+      ruleY: rule?.getBoundingClientRect().top ?? Number.NaN,
+      svgTop: svg?.getBoundingClientRect().top ?? Number.NaN,
+      svgHeight: svg?.getBoundingClientRect().height ?? Number.NaN,
+      labelBottom: label?.getBoundingClientRect().bottom ?? Number.NaN,
+      labelText: label?.textContent ?? '',
+    };
+  });
+}
+
+/** Whether a press on the first card's facts line, and on its drawing, lands on its link. */
+async function pressesOnFirstCard(page: Page): Promise<{ facts: boolean; art: boolean }> {
+  return page.evaluate(() => {
+    const card = document.querySelector<HTMLElement>('main [data-oyl-built-in]');
+    card?.scrollIntoView({ block: 'center' });
+    const link = card?.querySelector('a[data-oyl-select]');
+    const at = (element: Element | null | undefined): boolean => {
+      if (element === null || element === undefined || link === null || link === undefined) {
+        return false;
+      }
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width * 0.75, box.top + box.height / 2);
+      return hit !== null && link.contains(hit);
+    };
+    return {
+      facts: at(card?.querySelector('.oyl-workout-card__facts')),
+      art: at(card?.querySelector('.oyl-shape-card__art')),
+    };
+  });
+}
+
+test.describe('#3665 — the Workouts lists’ compact cards', () => {
+  test('the first built-in starts on the tablet’s first screen, the filters on one row', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    await visit(page, routeById('workouts'), BUILT_INS);
+    const read = await builtInList(page);
+    console.log(
+      `[#3665] 1280×800: first built-in at y ${read.firstTop.toFixed(0)} (700 before), ` +
+        `filters on ${String(read.filterRows)} row(s)`,
+    );
+    expect(read.cards).toBeGreaterThan(50);
+    expect(read.filterRows, 'the filters are not on one row').toBe(1);
+    expect(read.firstTop).toBeLessThan(FIRST_BUILT_IN_ABOVE);
+  });
+
+  test('the built-ins are under eight screens on a phone, published', async ({ page }) => {
+    await open(page, PHONE);
+    await visit(page, routeById('workouts'), BUILT_INS);
+    const read = await builtInList(page);
+    const screens = read.listHeight / PHONE.height;
+    console.log(
+      `[#3665] 390×844: ${String(read.cards)} built-ins, list ${read.listHeight.toFixed(0)} px ` +
+        `(${screens.toFixed(2)} screens; 18,660 px and 22 before), tallest card ` +
+        `${read.tallestCard.toFixed(1)} px, page ${String(read.page)} px, first card at y ` +
+        `${read.firstTop.toFixed(0)}`,
+    );
+    test.info().annotations.push({
+      type: 'built-in-list-height',
+      description: `${read.listHeight.toFixed(0)} px at 390×844, ${screens.toFixed(2)} screens`,
+    });
+    expect(read.listHeight).toBeLessThan(8 * PHONE.height);
+  });
+
+  for (const theme of THEMES) {
+    test(`the profile is 4rem on its own surface well, its rule labelled, in the ${theme} palette`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await open(page, PHONE);
+      await visit(page, routeById('workouts'), BUILT_INS);
+      const colours = paletteColours(theme);
+      const read = await builtInList(page);
+      expect(read.artHeight).toBeCloseTo(4 * read.rootFont, 0);
+      expect(read.well).toBe(rgbOf(colours.surface));
+      expect(read.card).toBe(rgbOf(colours.surfaceRaised));
+      expect(read.well).not.toBe(read.card);
+      expect(read.labelText).toBe('100%');
+      // The rule is a third of the drawing down from its top (100 % of 150 %),
+      // and the label's foot sits on it.
+      expect(Math.abs(read.ruleY - read.svgTop - read.svgHeight / 3)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(read.labelBottom - read.ruleY)).toBeLessThanOrEqual(2);
+    });
+  }
+
+  test('a press anywhere on the card opens it; without the link’s cover it would not', async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    await visit(page, routeById('workouts'), BUILT_INS);
+    expect(await pressesOnFirstCard(page)).toEqual({ facts: true, art: true });
+    await page.addStyleTag({
+      content: '.oyl-workout-card a[data-oyl-select]::after { content: none !important; }',
+    });
+    expect(await pressesOnFirstCard(page)).toEqual({ facts: false, art: false });
+  });
+
+  for (const [name, viewport, large] of [
+    ['at 320 px', REFLOW, false],
+    ['at twice the text size on a phone', PHONE, true],
+  ] as const) {
+    test(`nothing scrolls sideways ${name}`, async ({ page }) => {
+      await open(page, viewport);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      for (const hash of [BUILT_INS, hrefFor(routeById('workouts'))]) {
+        await visit(page, routeById('workouts'), hash);
+        const read = await builtInList(page);
+        expect(read.overflow, `${hash} scrolls sideways ${name}`).toBeLessThanOrEqual(0);
+        if (hash === BUILT_INS) {
+          expect(read.artHeight).toBeCloseTo(4 * read.rootFont, 0);
+        }
+      }
+    });
+  }
 });

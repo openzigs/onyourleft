@@ -106,29 +106,47 @@ describe('the two lists are a named choice — #2304', () => {
   });
 });
 
-describe('every card’s shape is readable as text — #2304', () => {
-  it('carries the shape sentence, with the drawing hidden and silent', async () => {
+describe('every card says its workout in words, its drawing hidden — #2304, #3665', () => {
+  it('carries its name, its length and its facts as text, with the drawing and its label hidden', async () => {
     await screen();
     const cards = queryAll(builtIns(), '[data-oyl-built-in]');
     expect(cards).toHaveLength(BUILT_IN_CARDS.length);
     for (const [index, card] of cards.entries()) {
       const expected = BUILT_IN_CARDS[index];
-      expect(card.textContent).toContain(expected?.shape);
+      expect(card.querySelector('a')?.textContent).toBe(expected?.name);
+      // The length's reading reads as the length in words: "1 h 5 min".
+      expect(card.querySelector('.oyl-workout-card__length')?.textContent).toBe(expected?.duration);
+      expect(card.querySelector('.oyl-workout-card__facts')?.textContent).toContain(
+        expected?.categoryName,
+      );
       const drawings = queryAll(card, 'svg');
       expect(drawings).toHaveLength(1);
       expect(drawings[0]?.getAttribute('aria-hidden')).toBe('true');
       expect(drawings[0]?.textContent).toBe('');
+      // The rule's "100%" is inside the hidden wrapper, so it is not read.
+      const label = card.querySelector('.oyl-shape-card__rule-label');
+      expect(label?.textContent).toBe('100%');
+      expect(label?.closest('[aria-hidden="true"]')).not.toBeNull();
       // One control a card: its name, which opens it.
       expect(queryAll(card, 'a, button, input, select')).toHaveLength(1);
     }
   });
 
-  it('names the zones the cards paint once, by number and name, outside the cards', async () => {
+  it('names the zones the cards paint once, by number and name, after the last card', async () => {
     await screen();
     const keys = queryAll(builtIns(), '[data-oyl-zone-key]');
     expect(keys).toHaveLength(1);
     expect(keys[0]?.closest('[data-oyl-built-in]')).toBeNull();
-    for (const entry of queryAll(keys[0] as HTMLElement, '[data-oyl-zone]')) {
+    const list = builtIns().querySelector('ul.oyl-pane-list');
+    expect(list?.nextElementSibling, 'the key is not right after the list').toBe(keys[0]);
+    const painted = new Set(
+      queryAll(list as HTMLElement, 'svg path[class^="oyl-block-chart__band-"]').map(
+        (path) => path.getAttribute('class') ?? '',
+      ),
+    );
+    const named = queryAll(keys[0] as HTMLElement, '[data-oyl-zone]');
+    expect(named).toHaveLength(painted.size);
+    for (const entry of named) {
       expect(entry.textContent?.trim()).toMatch(/^\d [A-Z]/);
     }
   });
@@ -146,7 +164,7 @@ describe('every filter is a labelled 48 px control — #2304', () => {
       ),
     ).toEqual(['Category', 'Length']);
     const box = (form as HTMLElement).querySelector('input[type="checkbox"]');
-    expect(box?.closest('label')?.textContent).toBe('Has a heart-rate target');
+    expect(box?.closest('label')?.textContent).toBe('Heart-rate target');
     // Nothing in the form but those three.
     expect(queryAll(form as HTMLElement, 'input, select, button, a')).toHaveLength(3);
   });

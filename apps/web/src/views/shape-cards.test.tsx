@@ -270,7 +270,7 @@ describe('#941 — the Workouts list', () => {
     expect(calls).toEqual(['listWorkouts']);
   });
 
-  it('adds no number to a card: its words are what they were, and its drawing has none', async () => {
+  it('adds no number to a card beyond its words and its rule’s label, and its drawing has none', async () => {
     mounted = await mount(<WorkoutsView port={workoutStub(ATHLETE, WORKOUTS)} />);
     await settle();
     const shown = cards(saved(mounted.container));
@@ -281,14 +281,20 @@ describe('#941 — the Workouts list', () => {
       const record = WORKOUTS.find((candidate) => candidate.id === id);
       if (record === undefined) throw new Error(`no fixture for the card ${String(id)}`);
       const row = workoutRow(record);
-      // The card's text before #941, word for word: the name, the duration and
-      // the hardest target as a share. Nothing the drawing could add.
+      // The card's words: the name, the duration as a reading and the hardest
+      // target as a share (#3665's layout of #941's words), then the "100%"
+      // the threshold rule is labelled with, inside the drawing's hidden
+      // wrapper. Nothing else the drawing could add.
       const before =
-        `${row.name}${row.duration} · hardest: ` +
+        `${row.name}${row.duration}` +
         (row.hardestPercent === undefined
           ? 'No target'
-          : `${String(row.hardestPercent)}% of threshold`);
+          : `Hardest ${String(row.hardestPercent)}% of threshold`) +
+        '100%';
       expect(card.textContent).toBe(before);
+      expect(card.querySelector('.oyl-shape-card__rule-label')?.closest('[aria-hidden]')).not.toBe(
+        null,
+      );
       // Outside the drawing's path data and coordinate system, and once the
       // card's own id (#980) and its named layout utilities (#982) are taken
       // out, no attribute on the card holds a
@@ -349,8 +355,9 @@ describe('#941 — the Workouts list', () => {
  * The owner's ruling of 2026-11-04 on #2125: a saved workout's card is drawn
  * in the zone colours, as the builder's block chart is, and not all in one
  * accent. ADR 0063 D-4 (#2039) then asks that every zone painted is named by
- * its number and name, so the list carries ONE key above its cards, naming
- * every zone any card paints, and the cards' own words stay what #941 held.
+ * its number and name, so the list carries ONE key — after its cards since
+ * #3665, above them before — naming every zone any card paints, and the
+ * cards' own words stay what #941 held.
  */
 describe('the Workouts list draws its cards in zone colours, and names them once', () => {
   /** The band classes a card's drawing paints, sorted. */
@@ -400,7 +407,7 @@ describe('the Workouts list draws its cards in zone colours, and names them once
     }
   });
 
-  it('names every zone any card paints, once, outside the cards', async () => {
+  it('names every zone any card paints, once, after the cards — #3665', async () => {
     mounted = await mount(<WorkoutsView port={workoutStub(ATHLETE, WORKOUTS)} />);
     await settle();
     const keys = queryAll(saved(mounted.container), '[data-oyl-zone-key]');
@@ -408,11 +415,13 @@ describe('the Workouts list draws its cards in zone colours, and names them once
     const [key] = keys;
     if (key === undefined) throw new Error('no zone key');
     expect(key.closest('.oyl-pane-list__item'), 'the key is on a card').toBeNull();
-    // Above the cards, so a rider reads it before the colours it names.
+    // After the last card since #3665, so it pushes no card down on every
+    // visit: the list's next sibling.
     const list = saved(mounted.container).querySelector('.oyl-pane-list');
     expect(list).not.toBeNull();
+    expect(list?.nextElementSibling).toBe(key);
     expect(
-      key.compareDocumentPosition(list as Element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      key.compareDocumentPosition(list as Element) & Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeTruthy();
     // Zones 2 and 3 from one card, 1, 2 and 6 from another: each named once.
     expect(

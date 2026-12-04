@@ -21,7 +21,8 @@ import {
   type BuiltInFilter,
   type LengthChoice,
 } from '../workouts/built-in';
-import { WorkoutCardArt } from '../workouts/WorkoutCardArt';
+import { hardestFact } from '../workouts/library';
+import { WorkoutCard } from '../workouts/WorkoutCard';
 import { TailorBuiltIn } from './TailorBuiltIn';
 
 /**
@@ -52,10 +53,20 @@ import { TailorBuiltIn } from './TailorBuiltIn';
  *
  * ## What a card says
  *
- * The length, the category, the shape in words and the hardest target as a
+ * The length as a reading, the category and the hardest target as a
  * percentage of threshold (`workouts/library.ts` says why no watts), with the
- * drawing as decoration and the zones it paints named once over the list
- * (#2039: a zone by number and name, never by colour alone).
+ * drawing as decoration and the zones it paints named once after the list
+ * (#2039: a zone by number and name, never by colour alone). Since #3665 the
+ * shape in words is on the workout's detail (`TailorBuiltIn.tsx`'s preview),
+ * not on the card, which `workouts/WorkoutCard.tsx` draws for both lists.
+ *
+ * ## The filters are one row
+ *
+ * Since #3665 each filter's label is above its control and the three sit on
+ * one row that wraps where the pane is narrow (`theme.css` §`.oyl-filters`):
+ * three rows of them took a third of the tablet's first screen before the
+ * first workout. Their words are the issue's: "All", "Any" and "Heart-rate
+ * target", the label above each select saying what it is all or any of.
  */
 export interface BuiltInWorkoutsProps {
   /** The filter in the address. A new object only when the address changes. */
@@ -64,16 +75,26 @@ export interface BuiltInWorkoutsProps {
   readonly selected: string | undefined;
 }
 
+/**
+ * What the built-ins are, said once, after the list since #3665: over it, it
+ * and the filters' three rows put the tablet's first workout at y = 700 of
+ * 800. Said with no list too, under "No built-in workout matches".
+ */
+const INTRODUCTION =
+  'Sessions that come with the app, so they work with no connection. Choosing one saves nothing.';
+
 /** A filter's change, as the address it navigates to. */
 function navigate(filter: BuiltInFilter, selected: string | undefined): void {
   globalThis.location.hash = hrefForWorkouts(filter, selected);
 }
 
-/** The hardest target in words, or that there is none. */
-function hardestText(card: BuiltInCard): string {
-  return card.hardestPercent === undefined
-    ? 'No target'
-    : `${String(card.hardestPercent)}% of threshold`;
+/** A card's muted line: its category, its hardest target and any heart-rate target. */
+function factsOf(card: BuiltInCard): string {
+  return [
+    card.categoryName,
+    hardestFact(card.hardestPercent, 'hardest'),
+    ...(card.heartRate ? ['heart-rate target'] : []),
+  ].join(' · ');
 }
 
 /**
@@ -98,10 +119,6 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
   return (
     // Under the list pane's own heading, "Built-in workouts" (`WorkoutsView.tsx`).
     <div data-oyl-built-ins="">
-      <p>
-        Sessions that come with the app, so they work with no connection. Choosing one saves
-        nothing.
-      </p>
       <form
         aria-label="Filter the built-in workouts"
         className="oyl-filters"
@@ -122,7 +139,7 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
               navigate({ ...filter, category: chosen }, selected);
             }}
           >
-            <option value="">All categories</option>
+            <option value="">All</option>
             {BUILT_IN_CATEGORIES.map((category) => (
               <option key={category} value={category}>
                 {CATEGORY_NAMES[category]}
@@ -143,7 +160,7 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
               navigate({ ...filter, length: chosen }, selected);
             }}
           >
-            <option value="">Any length</option>
+            <option value="">Any</option>
             {LENGTH_CHOICES.map((length) => (
               <option key={length} value={String(length)}>
                 {lengthChoiceText(length)}
@@ -161,7 +178,7 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
                 navigate({ ...filter, heartRate: event.target.checked }, selected);
               }}
             />
-            Has a heart-rate target
+            Heart-rate target
           </label>
         </p>
       </form>
@@ -179,34 +196,28 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
         <p>No built-in workout matches these filters.</p>
       ) : (
         <>
-          {/* The cards' zones, each by number and name, once for the list. */}
-          <ZoneKey zones={zones} />
           <ul className="oyl-pane-list" aria-labelledby={captionId}>
             {shown.map((card) => (
-              <li
+              <WorkoutCard
                 key={card.id}
-                className="oyl-pane-list__item oyl-shape-card tw:grid tw:grid-cols-1"
-                data-oyl-built-in={card.template.id}
-              >
-                <a
-                  className="tw:justify-self-start"
-                  href={hrefForWorkouts(filter, card.id)}
-                  data-oyl-select={card.id}
-                  aria-current={card.id === selected ? 'true' : undefined}
-                >
-                  {card.name}
-                </a>
-                <p className="oyl-muted tw:mb-0">
-                  {card.duration} · {card.categoryName} · hardest: {hardestText(card)}
-                  {card.heartRate ? ' · heart-rate target' : ''}
-                </p>
-                <p className="tw:mb-0">{card.shape}</p>
-                <WorkoutCardArt chart={card.chart} />
-              </li>
+                id={card.id}
+                name={card.name}
+                href={hrefForWorkouts(filter, card.id)}
+                current={card.id === selected}
+                totalSeconds={card.totalSeconds}
+                facts={factsOf(card)}
+                chart={card.chart}
+                builtIn={card.template.id}
+              />
             ))}
           </ul>
+          {/* The cards' zones, each by number and name, once for the list —
+              after its last card since #3665, so the first is not pushed down. */}
+          <ZoneKey zones={zones} />
         </>
       )}
+      {/* #3665: after the list rather than over it, for the zone key's reason. */}
+      <p>{INTRODUCTION}</p>
     </div>
   );
 });

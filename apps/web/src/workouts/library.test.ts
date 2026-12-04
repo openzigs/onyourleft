@@ -4,7 +4,14 @@ import { seconds, thresholdShare, unixSeconds, type WorkoutBlock } from '@onyour
 import { athleteId, workoutId, type WorkoutRecord } from '@onyourleft/store';
 import { describe, expect, it } from 'vitest';
 
-import { blockText, durationText, hardestShare, percentOf, workoutRow } from './library';
+import {
+  blockText,
+  durationReadings,
+  durationText,
+  hardestShare,
+  percentOf,
+  workoutRow,
+} from './library';
 
 const OWNER = athleteId('rider');
 
@@ -40,6 +47,30 @@ describe('a length is written the way a rider says it', () => {
   it('never writes "1 h 0 min"', () => {
     expect(durationText(3599)).toBe('1 h');
     expect(durationText(3600)).toBe('1 h');
+  });
+});
+
+describe('a length as value-unit pairs, for a card’s reading — #3665', () => {
+  it('is two pairs for an hour and some minutes, one otherwise', () => {
+    expect(durationReadings(3900)).toEqual([
+      { value: '1', unit: 'h' },
+      { value: '5', unit: 'min' },
+    ]);
+    expect(durationReadings(7200)).toEqual([{ value: '2', unit: 'h' }]);
+    expect(durationReadings(1800)).toEqual([{ value: '30', unit: 'min' }]);
+    expect(durationReadings(45)).toEqual([{ value: '45', unit: 's' }]);
+  });
+
+  it('says exactly the words of the length in words, at every second up to ten hours', () => {
+    for (let total = 0; total <= 36_000; total += 1) {
+      const said = durationReadings(total)
+        .map(({ value, unit }) => `${value} ${unit}`)
+        .join(' ');
+      if (said !== durationText(total)) {
+        expect(said, `${String(total)} s`).toBe(durationText(total));
+      }
+    }
+    expect(durationReadings(-5)).toEqual([{ value: '0', unit: 's' }]);
   });
 });
 
