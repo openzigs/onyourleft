@@ -4231,7 +4231,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       (status === 'finished' ? undefined : segmentAt(timeline, seconds(elapsed))?.block);
     const stage =
       block !== undefined
-        ? testStageOfBlock(test, block)
+        ? testStageOfBlock(test, block, timeline.workout.blocks.length)
         : status === 'finished'
           ? 'cool-down'
           : 'warm-up';

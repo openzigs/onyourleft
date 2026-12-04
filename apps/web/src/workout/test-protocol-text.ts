@@ -43,16 +43,27 @@ export type TestStage = 'before' | 'warm-up' | 'effort' | 'cool-down';
 export type RiddenTestStage = Exclude<TestStage, 'before'>;
 
 /**
- * The stage the block at `block` is in: the warm-up's blocks, then the
- * effort's (the main set), then the cool-down's — the order
- * `workouts/threshold-test-result.ts` §`estimateFromRide` counts them in.
+ * The stage the block at `block` is in, of a plan `planBlocks` blocks long:
+ * the cool-down's blocks are counted **back from the end of the plan**, as
+ * `workouts/threshold-test-result.ts` §`estimateFromRide` counts them, and the
+ * warm-up's forward from its start; every block between is the effort.
+ *
+ * ⚠️ From the end, not from the template: a plan can be shorter than its
+ * template. A re-plan's `end-main-set` (`replan.ts` §`applyMove`) keeps the
+ * blocks up to the one being ridden and the cool-down, so counted forward
+ * the cool-down's index falls inside the main set, and a ramp's free-ride
+ * cool-down would be told to ride +15 W each minute.
  */
-export function testStageOfBlock(test: ThresholdTest, block: number): RiddenTestStage {
+export function testStageOfBlock(
+  test: ThresholdTest,
+  block: number,
+  planBlocks: number,
+): RiddenTestStage {
   const { template } = test;
-  if (block < template.warmUp.length) {
-    return 'warm-up';
+  if (block >= planBlocks - template.coolDown.length) {
+    return 'cool-down';
   }
-  return block < template.warmUp.length + template.mainSet.blocks.length ? 'effort' : 'cool-down';
+  return block < template.warmUp.length ? 'warm-up' : 'effort';
 }
 
 /** The ramp's step in words: "15 W", or "about 14 W" when the steps are not all the same. */

@@ -52,6 +52,8 @@ import {
   type Watts,
   type WorkoutBlock,
   REPLAN_MOVE_INTERVAL_SECONDS,
+  RAMP_TEST,
+  tailorWorkout,
 } from '@onyourleft/domain';
 import {
   type DeviceId,
@@ -12481,6 +12483,40 @@ describe('#1244 — re-plans during the ride, read from the simulated trainer', 
       .length;
 
   const replanOf = (rig: Bench) => rig.controller.getSnapshot().workout?.replan;
+
+  describe('a threshold test cut short by a re-plan — #3681', () => {
+    it('says the cool-down once an end-main-set move has shortened the ramp', async () => {
+      // The ramp as *Ride it* sends it: the built-in's id is what makes it a test.
+      const ramp: WorkoutRecord = {
+        id: workoutId(`built-in:${RAMP_TEST.template.id}`),
+        createdBy: ATHLETE_A,
+        name: RAMP_TEST.template.name,
+        workout: tailorWorkout(RAMP_TEST.template, {}),
+        createdAt: unixSeconds(1),
+        updatedAt: unixSeconds(1),
+      };
+      const { rig, scripted } = await riding({ replans: true, workout: ramp });
+      const warmUp = RAMP_TEST.template.warmUp.length;
+      // Into the ramp's first step, and asked for a move there.
+      await rideTo(rig, 480 + 2);
+      expect(rig.controller.getSnapshot().workout?.test).toEqual({ kind: 'ramp', stage: 'effort' });
+      expect(scripted.starts().length).toBeGreaterThan(0);
+
+      scripted.answer(proposal({ kind: 'end-main-set' }));
+      await flushMicrotasks(20);
+      expect(replanOf(rig)?.waiting).toBeDefined();
+      // The step being ridden ends, and what is left is the cool-down.
+      await rideTo(rig, 480 + 60 + 3);
+      const workout = rig.controller.getSnapshot().workout;
+      expect(replanOf(rig)?.waiting).toBeUndefined();
+      expect(workout?.timeline?.workout.blocks).toHaveLength(warmUp + 1 + 1);
+      // The cool-down, the ramp's free ride, is the block being ridden.
+      expect(workout?.nowRiding).toBe('10 min free riding');
+      // Counted from the start, this block is the ramp's second step.
+      expect(workout?.test).toEqual({ kind: 'ramp', stage: 'cool-down' });
+      rig.controller.dispose();
+    });
+  });
 
   describe('the instance cannot change the current block', () => {
     it('writes nothing for an accepted move until the block being ridden has ended', async () => {
