@@ -928,15 +928,26 @@ describe('what may not stand on a mapped side road — #1565', () => {
     const village = villagesOf()[0] as Site;
     for (const distance of [500, village.centre, 3_000]) {
       const state = { ...start, ride: { ...start.ride, distance: metres(distance) } };
-      const none = sceneFrame({ profile: FARMLAND, origin: ORIGIN, state });
+      // #3319: with no scatter budget to bind, for the reason below.
+      const scatterItems = Number.POSITIVE_INFINITY;
+      const none = sceneFrame({ profile: FARMLAND, origin: ORIGIN, state, scatterItems });
       const empty = sceneFrame({
         profile: FARMLAND,
         origin: ORIGIN,
         state,
         worldCorridor: corridorOf([]),
+        scatterItems,
       });
       expect(empty.sideRoads).toEqual(none.sideRoads);
-      expect(empty.scatter).toEqual(none.scatter);
+      // #3319: a village's street trees stand beside its pavements, and a
+      // corridor that maps no footway lays none (#1551) — so they are not
+      // this case's, nor is the share of a binding budget they would take
+      // from the natural scenery: every other item is unchanged.
+      const unplanted = (frame: typeof none) =>
+        frame.scatter.filter((item) => item.setting !== 'street');
+      expect(unplanted(empty)).toEqual(unplanted(none));
+      expect(empty.streets).toEqual([]);
+      expect(empty.scatter.some((item) => item.setting === 'street')).toBe(false);
     }
   });
 });

@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { RIDE_READINGS_STORAGE_KEY } from '../ride/reading-choice';
+import { RIDE_READINGS_STORAGE_KEY, readRideReadings } from '../ride/reading-choice';
 import { ridingSnapshot, stubRideController } from '../ride/testing';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 
@@ -29,6 +29,7 @@ async function settings(store: Pick<Storage, 'getItem' | 'setItem'> = localStora
   mounted?.unmount();
   mounted = await mount(
     <SettingsView
+      selection="ride-screen"
       units="metric"
       onUnitsChange={() => undefined}
       onRiderMassChange={() => undefined}
@@ -151,5 +152,48 @@ describe('Ride screen readings, on Settings', () => {
     await settings(refusing);
     await activateWithKeyboard(button('Move Power Down'));
     expect(document.body.textContent).toContain(ANNOUNCEMENTS_NOT_KEPT);
+  });
+
+  it('changed under the Advanced disclosure, Up, Down and each checkbox are kept and read back after a remount — #3643', async () => {
+    await settings();
+    const details = document.querySelector('details[data-oyl-advanced="settings-ride-screen"]');
+    expect(details).not.toBeNull();
+    expect(document.querySelector('.oyl-ride-readings')?.closest('details')).toBe(details);
+    const summary = (): string =>
+      (details?.querySelector('summary')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    expect(summary()).not.toMatch(/changed/);
+
+    await activateWithKeyboard(button('Move Power Down'));
+    // The summary counts the readings from the choice the panel draws.
+    expect(summary()).toMatch(/ · 1 changed$/);
+    await activateWithKeyboard(button('Move Speed Up'));
+    await activateWithKeyboard(checkbox('Cadence'));
+
+    // What the Ride screen reads, over the same storage.
+    expect(readRideReadings(localStorage)).toEqual({
+      order: ['cadence', 'power', 'speed', 'heartRate'],
+      hidden: ['cadence'],
+      zoomed: false,
+    });
+    // And Settings, mounted again, draws it and still counts it.
+    await settings();
+    expect(rows()).toEqual(['[ ] Cadence', '[x] Power', '[x] Speed', '[x] Heart rate']);
+    expect(
+      (
+        document.querySelector('details[data-oyl-advanced="settings-ride-screen"] summary')
+          ?.textContent ?? ''
+      ).replace(/\s+/g, ' '),
+    ).toMatch(/ · 1 changed$/);
+
+    // Ticked again, and moved back, it is the default and counts for nothing.
+    await activateWithKeyboard(checkbox('Cadence'));
+    await activateWithKeyboard(button('Move Speed Down'));
+    await activateWithKeyboard(button('Move Cadence Down'));
+    expect(readRideReadings(localStorage).hidden).toEqual([]);
+    expect(rows()).toEqual(['[x] Power', '[x] Cadence', '[x] Heart rate', '[x] Speed']);
+    expect(
+      document.querySelector('details[data-oyl-advanced="settings-ride-screen"] summary')
+        ?.textContent,
+    ).not.toMatch(/changed/);
   });
 });

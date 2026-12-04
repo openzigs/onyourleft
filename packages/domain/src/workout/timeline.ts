@@ -183,8 +183,15 @@ function expandBlock(
  * Binary search rather than a scan: a two-hour workout with 30-second intervals
  * is a few hundred segments, and a player asking at 1 Hz would otherwise walk
  * the array 7 200 times.
+ *
+ * Generic over the segment so that a screen holding only part of a segment
+ * (`apps/web`'s graph input, #3657) looks a moment up with this search rather
+ * than a second one; a {@link WorkoutTimeline} gets a {@link WorkoutSegment}.
  */
-export function segmentAt(timeline: WorkoutTimeline, offset: Seconds): WorkoutSegment | undefined {
+export function segmentAt<S extends Pick<WorkoutSegment, 'startsAt' | 'endsAt'>>(
+  timeline: { readonly segments: readonly S[] },
+  offset: Seconds,
+): S | undefined {
   // ⚠️ No early return for an out-of-range offset, deliberately. The search
   // below already answers both ends correctly — past the end, `low` climbs
   // past `high`; before the start, `high` falls below `low` — so a guard here

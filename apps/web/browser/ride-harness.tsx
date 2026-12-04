@@ -380,22 +380,35 @@ declare global {
 
 const errors: string[] = [];
 
-/** A rolling route, so the gradient field and the trainer line carry a sign. */
-function route(): RouteProfile {
+/**
+ * A rolling route, so the gradient field and the trainer line carry a sign:
+ * 40 km, or its first `count` hundred metres.
+ */
+function route(count = 400): RouteProfile {
   const points: RoutePoint[] = [];
   const spacing = 100;
-  const count = 400;
   for (let index = 0; index <= count; index += 1) {
     points.push({
       position: geographicPosition(
         degreesLatitude(51.5 + (index * spacing) / 111_320),
         degreesLongitude(-0.12),
       ),
-      elevation: altitudeMetres(60 + 40 * Math.sin((index / count) * 6 * Math.PI)),
+      elevation: altitudeMetres(60 + 40 * Math.sin((index / 400) * 6 * Math.PI)),
     });
   }
   return routeProfile(points);
 }
+
+/**
+ * `ride.html?picker=chooser&plan=short` — #3614: the chooser's first route is
+ * the first **4 km** of {@link route}, the same road and so the same
+ * gradients, a tenth as long. The group's plan costs what the route is long
+ * (`group-ride/plan-solve.ts`): for the 40 km it is two seconds of one core on
+ * a desk, and on the merge queue's runner, where three browsers share two
+ * cores, it was over fifteen (run 46886737605). A case that only needs *a*
+ * plan to land asks for this one, which is a tenth of that everywhere.
+ */
+const SHORT_PLAN = new URLSearchParams(window.location.search).get('plan') === 'short';
 
 /**
  * `ride.html?climb=ahead` / `?climb=on` — #2593: the same 40 km as
@@ -621,6 +634,16 @@ const DELIVERY = new URLSearchParams(window.location.search).get('delivery') ===
  */
 const GROUP_RIDE = new URLSearchParams(window.location.search).get('group') === 'ride';
 
+/**
+ * `ride.html?group=ride&recording=paused` — #3621, the owner's ruling of
+ * 2026-12-03: the group ride begun over a recording the rider paused on the
+ * Ride screen (`GameTrainerPort.recordingPausedByRider`). Rider and group
+ * stand, and the HUD's notices carry *Ride paused* with *Resume ride* under
+ * it, which `ride-targets.browser.spec.ts` measures. This double resumes
+ * nothing, so the notice stays for the page to be measured.
+ */
+const RECORDING_PAUSED = new URLSearchParams(window.location.search).get('recording') === 'paused';
+
 /** #2079: `?text=large` or `?text=extra-large`, the HUD's text size. */
 const HUD_TEXT_ASKED = new URLSearchParams(window.location.search).get('text');
 const HUD_TEXT = HUD_TEXT_SIZES.find((size) => size === HUD_TEXT_ASKED);
@@ -727,7 +750,7 @@ const GAME: GamePort = {
                 ? lapCircuit()
                 : CLIMB_AT !== undefined
                   ? climbRoute(CLIMB_AT)
-                  : route(),
+                  : route(SHORT_PLAN ? 40 : 400),
         attempts: 1,
       },
       ...(AT_THE_PICKER ? chooserRoutes() : []),
@@ -1254,7 +1277,9 @@ const TRAINER: GameTrainerPort = {
   workoutRescue: () => RESCUE,
   recordingMayStop: () => MAY_STOP,
   // #1360's re-review (R3). @see ROOM_NOTICE
-  recordingPaused: () => ROOM_NOTICE === 'paused',
+  recordingPaused: () => ROOM_NOTICE === 'paused' || RECORDING_PAUSED,
+  // #3621. @see RECORDING_PAUSED
+  recordingPausedByRider: () => RECORDING_PAUSED,
   gameRideEnded: () => undefined,
   // #1221, #2381: the tallest chooser has nothing recording under it, so the
   // line under *Ride* saying the press records is laid out and measured with
@@ -1437,6 +1462,13 @@ function measure(): StageMeasurement {
     // LOOP'S LAP SPLITS"). There it has given way, and is said so.
     const box = control.getBoundingClientRect();
     if (control.classList.contains('oyl-hud__swap') && box.width * box.height === 0) {
+      givenWay.push(`control: ${textOf(control)}`);
+      continue;
+    }
+    // #3631: a group ride's pull length is not displayed on a phone, where a
+    // third row under *Pull off left* does not fit (`theme.css` §"#3631").
+    // There its two buttons have given way, and are said so.
+    if (control.classList.contains('oyl-hud__pull-step') && box.width * box.height === 0) {
       givenWay.push(`control: ${textOf(control)}`);
       continue;
     }

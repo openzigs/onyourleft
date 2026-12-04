@@ -125,6 +125,8 @@ import {
 import { formatDuration } from '../format';
 import { durationText } from '../workouts/library';
 
+import { nowNext } from './now-next';
+
 /** How far back the third lane reaches: five minutes. */
 export const TRACE_WINDOW_SECONDS = 300;
 
@@ -1105,12 +1107,14 @@ function readingsNow(input: WorkoutGraphInput): {
   return { power: last?.power, heartRate: last?.heartRate };
 }
 
-/** How long is left of the block being ridden, as a clock, or `undefined` outside one. */
+/**
+ * How long is left of the block being ridden, as a clock, or `undefined`
+ * outside one. ⚠️ The seconds are `now-next.ts`'s (#3657), so the band, the
+ * graph and the Now card cannot disagree about them.
+ */
 export function leftInBlock(input: WorkoutGraphInput): string | undefined {
-  const segment = segmentNow(input.timeline.segments, input.elapsedSeconds);
-  return segment === undefined
-    ? undefined
-    : formatDuration(Math.ceil(segment.endsAt - input.elapsedSeconds));
+  const left = nowNext(input).leftInStepSeconds;
+  return left === undefined ? undefined : formatDuration(left);
 }
 
 /** A lane's caption: what the lane is, and the numbers that matter in it now. */

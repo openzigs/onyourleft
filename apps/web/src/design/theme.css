@@ -1741,12 +1741,6 @@ ul.oyl-sections.oyl-game-courses__list {
   grid-column: 1 / -1;
 }
 
-/* A Settings card of many boxes (#1237's workout goals): across every column,
-   its boxes side by side, rather than one column three times its neighbour. */
-.oyl-sections > .oyl-settings-card--wide {
-  grid-column: 1 / -1;
-}
-
 @container oyl-pane (min-width: 40rem) {
   .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) {
     display: grid;
@@ -1848,30 +1842,6 @@ ul.oyl-sections.oyl-game-courses__list {
   /* Both classes: as specific as the full-width rule's `:not()` (#2195), and later. */
   .oyl-sections.oyl-sections--pair > :has(.oyl-scroll-region) {
     grid-column: auto;
-  }
-}
-
-/*
- * Broad sections: Settings' cards, whose segmented controls (#668) are held
- * to ONE row on any window from 600 px (`button-hierarchy.browser.spec.ts`
- * §"Settings' appearance choice"). *Match this device*, *Light* and *Dark*
- * need about 26rem of card, which a third of a landscape tablet (23rem) and
- * half of an upright one (20.5rem) do not give, so these are two columns from
- * two such cards' width and never three; an upright tablet keeps one.
- */
-@container oyl-pane (min-width: 54rem) {
-  .oyl-sections--broad {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--oyl-space-md) var(--oyl-space-lg);
-    align-items: start;
-  }
-
-  /* `.oyl-settings-card + .oyl-settings-card` stacks the cards with a margin;
-     in the grid the gap does that. */
-  .oyl-sections--broad > *,
-  .oyl-sections--broad > .oyl-settings-card + .oyl-settings-card {
-    margin-block: 0;
   }
 }
 
@@ -3598,18 +3568,15 @@ a.oyl-button {
 }
 
 /*
- * Settings' titled cards — #942, epic #935. The card's own box is `tw:`
- * utilities over `surface` (`views/SettingsView.tsx` §`SettingsCard`); what is
- * here is what utilities cannot say without an arbitrary variant, which ADR
- * 0042 D-5 refuses. Inside a card, a section keeps its markup and loses its
- * panel's own chrome — it is already on the card's `surface`, the surface it
- * sat on before, so nothing it paints meets a new background — and a rule in
- * `border` divides one section from the next.
+ * Settings' titled card — #942, epic #935, and since #3642 the one card that
+ * holds the chosen group. The card's own box is `tw:` utilities over `surface`
+ * (`views/SettingsView.tsx` §`SettingsCard`); what is here is what utilities
+ * cannot say without an arbitrary variant, which ADR 0042 D-5 refuses. Inside
+ * the card, a section keeps its markup and loses its panel's own chrome — it
+ * is already on the card's `surface`, the surface it sat on before, so nothing
+ * it paints meets a new background — and a rule in `border` divides one
+ * section from the next.
  */
-.oyl-settings-card + .oyl-settings-card {
-  margin-top: var(--oyl-space-lg);
-}
-
 .oyl-settings-card .oyl-panel {
   background: none;
   border: 0;
@@ -3625,6 +3592,18 @@ a.oyl-button {
 
 .oyl-settings-card > section > h3:first-child {
   margin-top: 0;
+}
+
+/*
+ * #3642: a section's name breaks inside a word, hyphenated where the language
+ * allows, rather than push its card past a phone's edge. At 390 px with the
+ * text twice its size, "Announcements" was wider than Look and sound's card on
+ * the CI runner's fonts, and the page was 427 px wide
+ * (`list-detail.browser.spec.ts` §"#3642").
+ */
+.oyl-settings-card .oyl-section-head > :is(h2, h3, h4) {
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 
 /*
@@ -5290,8 +5269,16 @@ input[type='checkbox'][role='switch']:disabled {
   max-width: 100%;
 }
 
+/*
+ * #3642: 6rem where there is room, and less where there is not. A box of a
+ * fixed 6rem held the stepper's narrowest at 6rem and two 2.75rem steps, so at
+ * 390 px with the text twice its size Settings' weight box ran 58 px past the
+ * screen (`list-detail.browser.spec.ts` §"#3642"). A percentage makes the box
+ * compressible: a form control sized by one gives up its width to its row
+ * (CSS Sizing 3 §5.2.2), and the steps keep theirs.
+ */
 .oyl-stepper > input {
-  inline-size: 6rem;
+  inline-size: min(6rem, 100%);
   min-inline-size: 0;
   text-align: center;
 }
@@ -5637,6 +5624,85 @@ select.oyl-input {
 .oyl-details[open] > summary::before {
   content: '▾';
   content: '▾' / '';
+}
+
+/*
+ * THE ADVANCED DISCLOSURE — #3641 (`design/AdvancedOptions.tsx`).
+ *
+ * A page's rarely changed options behind one row. It holds CONTROLS, not
+ * help, so it is a full-width row of words with `.oyl-details`' marker — the
+ * same `▸` in `accentText` — and not an ⓘ; nor is it filled like a button,
+ * so the view keeps its one primary (`button-hierarchy.browser.spec.ts`).
+ * Ink on whatever it sits on, and a `border` line above it: existing pairs.
+ *
+ * - **48 px** tall at least (the owner's ruling for a gloved or sweaty hand;
+ *   SC 2.5.5 asks 44), declared as `min-block-size` in `rem`, so at twice
+ *   the text size the row grows and its words wrap rather than clip. A block
+ *   whose content is centred (`align-content`), so one line sits in the
+ *   middle of the row and a wrapped sentence still reads as one.
+ * - The marker turns a quarter between closed and open on the motion tokens,
+ *   which the `prefers-reduced-motion` and `update: slow` blocks collapse.
+ * - `scroll-margin-block-start` keeps a summary reached by Shift+Tab clear of
+ *   the sticky header with room to spare, on top of the document's own
+ *   `scroll-padding-top` (#990).
+ *
+ * `controls.browser.spec.ts` §"#3641" measures all of it, the floor and the
+ * margin each with its declaration stripped as the control.
+ */
+.oyl-advanced {
+  margin-block: var(--oyl-space-md);
+}
+
+.oyl-advanced > summary {
+  display: block;
+  align-content: center;
+  min-block-size: 3rem;
+  padding-block: var(--oyl-space-xs);
+  border-block-start: 1px solid var(--oyl-color-border);
+  box-sizing: border-box;
+  cursor: pointer;
+  scroll-margin-block-start: var(--oyl-space-md);
+}
+
+.oyl-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.oyl-advanced > summary::before {
+  content: '▸';
+  content: '▸' / '';
+  display: inline-block;
+  margin-inline-end: var(--oyl-space-xs);
+  /* One and a half times the words, as #2331 found the circuits' 16 px `▸`
+     too faint to read as a control; `line-height: 1` so the line keeps its
+     height. */
+  font-size: 1.5em;
+  line-height: 1;
+  color: var(--oyl-color-accent-text);
+  transition: transform var(--oyl-motion-short) var(--oyl-motion-ease-standard);
+}
+
+.oyl-advanced[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.oyl-advanced__label {
+  font-weight: 700;
+}
+
+.oyl-advanced__panel {
+  padding-block: var(--oyl-space-sm);
+}
+
+/*
+ * #3649: Workouts' *Import a workout file* row is a 48 px target, the issue's
+ * own floor, four over the 44 px above, as Workouts' filters are (§"THE
+ * BUILT-IN WORKOUTS' FILTERS"). Two classes, so it outranks the 44 px floor
+ * wherever either rule sits. `controls.browser.spec.ts` §"#3649" measures it
+ * three ways (#316).
+ */
+.oyl-details.oyl-workout-import > summary {
+  min-block-size: 3rem;
 }
 
 /* --- The activity library (#62) and the ride detail view (#50) ------------- */
@@ -6606,6 +6672,25 @@ select.oyl-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * #3614: the line straight under *Ride* that says the group's plan is being
+ * made (`StageChooser.tsx` §`usePlanningSaid`). Words in `ink` on `canvas`, no
+ * new colour pair. Empty and no taller than nothing with the group's switch
+ * off; with it on (`--held`) it keeps ONE line's height with or without its
+ * words, so the sentence coming and going moves none of the controls below it
+ * under a thumb. Under *Ride*, so it moves nothing #940 measures above it.
+ * `browser/ride-hud-group.browser.spec.ts` §"#3614 the line beside Ride".
+ */
+.oyl-chooser__planning {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.oyl-chooser__planning--held {
+  margin-top: var(--oyl-space-sm);
+  min-block-size: 1lh;
 }
 
 /*
@@ -9208,6 +9293,52 @@ html:has(.oyl-open-world__go) {
   border-style: dashed;
 }
 
+/* #3631: A GROUP RIDE'S PULL LENGTH, under *Sit in*: a button either side of
+   the length now, each at the ride-time 48 px (`.oyl-button--ride`), and
+   between them two short lines, the words and the length. One row that does
+   not wrap: the pair of buttons and the length are one control. The length
+   keeps its width as it changes (tabular figures, and room for *120 s*), so
+   the *+* does not move under a thumb that is pressing it. At an end of the
+   range that button is `aria-disabled`: muted, by the rule above, and
+   dashed, as *Pull off left* is off the front. The margin and the item's own
+   gap put it Android's 8 dp under *Sit in*
+   (`lap-race-hud.browser.spec.ts` §"#3631" measures it). */
+.oyl-hud__pull-length {
+  display: flex;
+  align-items: center;
+  gap: var(--oyl-space-xs);
+  margin-block-start: var(--oyl-space-xs);
+}
+
+.oyl-hud__pull-length-now {
+  display: grid;
+  justify-items: center;
+  min-inline-size: 5.5em;
+  margin: 0;
+  color: var(--oyl-color-hud-ink);
+  font-size: var(--oyl-font-size-md);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.oyl-hud__pull-length-label {
+  color: var(--oyl-color-hud-ink-muted);
+}
+
+.oyl-hud__pull-length-value {
+  font-weight: 700;
+}
+
+.oyl-hud__pull-length .oyl-hud__pull-step {
+  font-size: var(--oyl-font-size-lg);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.oyl-hud__pull-length .oyl-hud__pull-step[aria-disabled='true'] {
+  border-style: dashed;
+}
+
 /* #2898: AN OPEN-WORLD RIDE'S JUNCTION PROMPT: every way on from the next
    junction as a ride-time control at #94's 72 px floor (set inline from
    CONTROL_MINIMUM_PIXELS), each with an arrow pointing the way's own
@@ -11102,6 +11233,26 @@ html:has(.oyl-open-world__go) {
     > .oyl-hud__item-note {
     flex-basis: 100%;
     order: 1;
+  }
+
+  /*
+   * #3631: and THE PULL LENGTH IS NOT DRAWN ON A PHONE. Recorded as #419
+   * asks, and ⚠️ for the owner's ruling. A third row under *Pull off left*
+   * and *Sit in* does not fit: measured in the pinned Chromium
+   * (`ride-hud-group.browser.spec.ts` §"#3496"), the actions panel ran 24 px
+   * below an 844×390 stage and 31 px or more below 736×360, taking the route panel
+   * and the plan view with it and losing both of its own buttons, and stood
+   * over the leaning rider at 360×800 and 360×752. Nor do its two buttons
+   * fit beside the pair: the panel is 256 px wide on a phone on its side.
+   * The trainer line has already given way to the pair (above), so nothing
+   * is left to give. Not visually hidden but not rendered: a control nobody
+   * can see must not take focus (SC 2.4.7). The length is still the
+   * rider's: a pad's buttons step it on a phone as on a tablet
+   * (`group-ride/rider-input.ts` §`readPullLengthPads`), and it is said
+   * when they do. On a tablet it is drawn, under *Sit in*.
+   */
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__pull-length {
+    display: none;
   }
 }
 
@@ -14060,8 +14211,10 @@ html:has(.oyl-open-world__go) {
 }
 
 /* Two classes, to outrank the design system's `label:has(> input)` row
-   (2.75 rem): these are set from the bars, where 48 px is the floor. */
-.oyl-hud-layout .oyl-hud-layout__choice {
+   (2.75 rem): these are set from the bars, where 48 px is the floor. Since
+   #3643 four of the groups are drawn under the Ride screen group's Advanced
+   disclosure, outside the section, in `.oyl-hud-layout-more`. */
+:is(.oyl-hud-layout, .oyl-hud-layout-more) .oyl-hud-layout__choice {
   display: flex;
   align-items: center;
   gap: var(--oyl-space-sm);

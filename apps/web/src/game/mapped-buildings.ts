@@ -946,7 +946,7 @@ function walkMappedBuildings(
 }
 
 /** Whether `(x, z)` is inside `ring` (`(x, z)` pairs), by the even-odd rule. */
-function insideRing(ring: Float32Array, x: number, z: number): boolean {
+export function insideRing(ring: Float32Array, x: number, z: number): boolean {
   let inside = false;
   const n = ring.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
@@ -960,7 +960,7 @@ function insideRing(ring: Float32Array, x: number, z: number): boolean {
 }
 
 /** The squared distance from `(x, z)` to `ring`'s nearest edge. */
-function squaredToRing(ring: Float32Array, x: number, z: number): number {
+export function squaredToRing(ring: Float32Array, x: number, z: number): number {
   let nearest = Number.POSITIVE_INFINITY;
   const n = ring.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
@@ -975,6 +975,34 @@ function squaredToRing(ring: Float32Array, x: number, z: number): number {
     nearest = Math.min(nearest, ex * ex + ez * ez);
   }
   return nearest;
+}
+
+/**
+ * Calls `visit` with the index of every plan listed in a cell of the clearing
+ * grid that lies within `reach` of `(x, z)` — #3319's town trees, which look
+ * for the houses beside a stretch of road. A plan is listed in every cell its
+ * outline reaches with #1534's margin, so every plan whose centroid is within
+ * `reach` is visited; one may be visited more than once, and one a little
+ * further out may be too. Allocates nothing.
+ */
+export function plansNear(
+  buildings: MappedBuildings,
+  x: number,
+  z: number,
+  reach: number,
+  visit: (index: number) => void,
+): void {
+  const fromX = Math.floor((x - reach) / CELL_METRES);
+  const toX = Math.floor((x + reach) / CELL_METRES);
+  const fromZ = Math.floor((z - reach) / CELL_METRES);
+  const toZ = Math.floor((z + reach) / CELL_METRES);
+  for (let ix = fromX; ix <= toX; ix += 1) {
+    for (let iz = fromZ; iz <= toZ; iz += 1) {
+      const list = buildings.cells.get(cellKey(ix, iz));
+      if (list === undefined) continue;
+      for (const index of list) visit(index);
+    }
+  }
 }
 
 /**

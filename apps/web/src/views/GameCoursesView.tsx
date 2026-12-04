@@ -59,7 +59,13 @@ import {
 } from '../game/StageChooser';
 import { readRealisticWorldChoice } from '../game/world-preference';
 import { OSM_ATTRIBUTION } from '../map/basemap';
-import { hrefFor, hrefForGamePlay, routeById, type GameMode } from '../shell/routes';
+import {
+  hrefFor,
+  hrefForGamePlay,
+  hrefForSettingsGroup,
+  routeById,
+  type GameMode,
+} from '../shell/routes';
 import { useUnits } from '../units/context';
 import { formatDistance, measurementText } from '../units/format';
 
@@ -193,7 +199,7 @@ export function GameCoursesView(props: GameCoursesViewProps): JSX.Element {
           {GAME_COURSES_TEXT.deliveryNeedsWorld}
         </StatusMessage>
         <p>
-          <ButtonLink href={hrefFor(routeById('settings'))}>
+          <ButtonLink href={hrefForSettingsGroup('games-and-world')}>
             {GAME_COURSES_TEXT.changeWorld}
           </ButtonLink>
         </p>

@@ -196,6 +196,8 @@ export {
   NO_DROP_SWEEP_TOW_REST_MS,
   NO_DROP_SWEEP_TOW_SHARE,
   noDropRole,
+  noDropPacedToRider,
+  noDropWaitingForRider,
   noDropWaitTold,
   RIDER_STANDINGS,
   startNoDrop,

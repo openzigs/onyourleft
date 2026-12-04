@@ -20,10 +20,9 @@
  *   sections lie in at least two columns, and Devices' garage (#942) holds at
  *   least three cards in a row — two was all the measure left it.
  * - **Upright, two columns where content allows.** Every `sections` route but
- *   these: Settings, whose broad cards keep one column there so a segmented
- *   choice keeps its one row (`theme.css` §"Broad sections"), Devices,
- *   whose garage was already two cards wide upright, and the screens #2190
- *   made a pair ({@link PAIRED_BY_2190}), one column upright by design.
+ *   these: Devices, whose garage was already two cards wide upright, and the
+ *   screens #2190 made a pair ({@link PAIRED_BY_2190}), one column upright by
+ *   design. (Settings was one until #3642 made it a list–detail route.)
  * - **The line under the title keeps the reading measure** wherever `main`
  *   dropped it, and in landscape so does every paragraph and notice outside
  *   the sections (#2335: a Games course picker's ran 1160 px wide).
@@ -46,11 +45,13 @@
  *   ({@link REALISTIC_WORLD_FOR}), because in the standard world it lists no
  *   course at all: it says a round needs the realistic world.
  *
- * - **No section dwarfs its row** (#1026). On Settings and Files in landscape,
- *   in every row of two or more sections, the tallest is at most
+ * - **No section dwarfs its row** (#1026). On Files in landscape, in every
+ *   row of two or more sections, the tallest is at most
  *   {@link ROW_BALANCE_LIMIT} times the shortest. #1025 measured one card of
  *   Settings at 1959 px beside one of 500 (3.9×) and Files' erase panel at
  *   1822 px beside 421 (4.3×). Every route's rows are published both ways up.
+ *   Settings is no longer held here: since #3642 it is a list of groups beside
+ *   the chosen one, one card at a time, so it has no row of cards to balance.
  *
  * What is NOT held here, because other gates already hold it unchanged by
  * #1014: the first control above the fold with the 50 px floor both ways up
@@ -138,7 +139,7 @@ const PAIRED_BY_2190: readonly string[] = ['route-builder', 'activity-detail'];
 const HALVES: readonly string[] = ['analysis', 'credits', 'games', 'segments'];
 
 /** Upright, these keep one column of sections — and why is in the file header. */
-const ONE_COLUMN_UPRIGHT: readonly string[] = ['settings', 'devices', ...PAIRED_BY_2190];
+const ONE_COLUMN_UPRIGHT: readonly string[] = ['devices', ...PAIRED_BY_2190];
 
 /** Within this of the viewport's right edge counts as reaching it: `main`'s own padding. */
 const EDGE_SLACK_PIXELS = 32;
@@ -511,7 +512,6 @@ test.describe('#1014 — a screen of sections uses a tablet’s width', { tag: N
       'more',
       'route-builder',
       'segments',
-      'settings',
       'transfer',
     ]);
   });
@@ -797,8 +797,13 @@ test.describe('#1014 — a detail pane decides its own columns', () => {
  */
 const ROW_BALANCE_LIMIT = 2;
 
-/** The routes #1026 split sections on, and so holds to {@link ROW_BALANCE_LIMIT}. */
-const BALANCED_ROUTES: readonly string[] = ['settings', 'transfer'];
+/**
+ * The routes #1026 split sections on, and so holds to {@link ROW_BALANCE_LIMIT}.
+ * Settings was the other until #3642: it is a list of groups beside the chosen
+ * one now, one card at a time with no row of cards beside it, and so it is a
+ * `list-detail` route that this file's `sections` walk no longer opens.
+ */
+const BALANCED_ROUTES: readonly string[] = ['transfer'];
 
 /** Each row of two or more sections, as its tallest height over its shortest. */
 function rowBalances(seen: SectionsLayout): number[] {

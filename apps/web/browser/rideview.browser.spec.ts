@@ -106,6 +106,12 @@ const UNSTYLED = 'rgba(0, 0, 0, 0)';
 /** The control the owner could not see. @see rideview-harness.tsx §WORKOUT */
 const STARTS_A_WORKOUT = 'Ride Sweet spot, three by twelve';
 /**
+ * #3616: the same workout's *Start later in it* — a step or a time into it —
+ * which is the row's own control under its *Ride*, and so the lowest ride
+ * control where the chooser is the last thing in the trainer group.
+ */
+const STARTS_LATER = 'Start later in it: Sweet spot, three by twelve';
+/**
  * #1329, the owner's ruling of 2026-11-05: the same control while the re-plan
  * switch is on. It reads "Ride, with re-plans"; the workout's name is after
  * that in its accessible name, off the screen (`ride/WorkoutPanel.tsx`).
@@ -1807,8 +1813,11 @@ test(`#1329 — saved workouts could not be read — the switch, its headline an
   // under the fold. It is not held to the floor in this state (see above).
   expect(seen.pageOverflow, note).toBeGreaterThanOrEqual(-startsMargin);
   // Every other ride control is on the screen: the warning moved none of them.
+  // #3616: the workout row's *Start later in it* is under its *Ride*, so it is
+  // a scroll away with it, for the same reason.
   const during = seen.controls.filter(
-    (each) => each.group !== 'sensors' && !each.name.startsWith('Ride '),
+    (each) =>
+      each.group !== 'sensors' && !each.name.startsWith('Ride ') && each.name !== STARTS_LATER,
   );
   expect(during.filter((each) => !onScreen(each, viewport)).map(describeControl)).toEqual([]);
 });
@@ -2008,10 +2017,15 @@ test.describe(`#669 — the workout chooser — ${TABLET_UPRIGHT_IN_THE_SHELL.na
     expect(seen.scrollY).toBe(0);
     const during = seen.controls.filter((each) => each.group !== 'sensors');
     expect(during.filter((each) => !onScreen(each, viewport)).map(describeControl)).toEqual([]);
-    // The apparatus: Ride is the lowest ride control upright, so this is the
-    // screen's own fold margin and not a margin over a control higher up.
+    // The apparatus: the workout's row is the lowest ride control upright, so
+    // this is the screen's own fold margin and not a margin over a control
+    // higher up. #3616: its lowest control is *Start later in it*, under
+    // *Ride*, and it is held to the same floor.
     const lowest = during.reduce((low, each) => (each.box.bottom > low.box.bottom ? each : low));
-    expect(lowest.name).toBe(STARTS_A_WORKOUT);
+    expect(lowest.name).toBe(STARTS_LATER);
+    expect(foldMargin(lowest.box.bottom, viewport), describeControl(lowest)).toBeGreaterThanOrEqual(
+      FOLD_MARGIN_PIXELS,
+    );
 
     const margin = await rideMargin(page);
     const note = `${margin.toFixed(1)} px under ${describeControl(lowest)} at ${String(viewport.width)}×${String(viewport.height)}`;
@@ -3496,3 +3510,32 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
   expect(seen.tops[1] ?? 0).toBeGreaterThan(seen.tops[0] ?? 0);
   expect(set).toBeGreaterThanOrEqual(seen.row - 1);
 });
+
+/*
+ * #3626, the owner's ruling of 2026-12-02: a stopped ramp test whose estimate
+ * is not answered keeps its card and offer when a workout is opened over it,
+ * so the workout list stands beside them. The first *Ride* must still clear
+ * the fold floor (#669, #1329) at the owner's tablet, bare and in the shell,
+ * and the estimate is drawn once — under its card, not again beside it.
+ */
+for (const viewport of [TABLET, TABLET_IN_THE_SHELL]) {
+  test(`#3626 — a saved ramp test with its offer open, and the workout list — the first Ride clears the fold — ${viewport.name}`, async ({
+    page,
+  }, testInfo) => {
+    await open(page, viewport, '?ride=saved&test=ramp');
+    await expect(page.getByRole('button', { name: STARTS_A_WORKOUT })).toBeVisible();
+    const seen = await measure(page);
+    expect(seen.resultCard, 'the result card did not render').toBeDefined();
+    expect(await page.locator('[data-oyl-threshold-offer]').count()).toBe(1);
+    const first = seen.controls.find((each) => each.group === 'trainer' && startsAWorkout(each));
+    if (first === undefined) throw new Error('no Ride control on the page');
+    expect(first.name).toBe(STARTS_A_WORKOUT);
+    const margin = foldMargin(first.box.bottom, viewport);
+    const note = `the first Ride ${margin.toFixed(1)} px above the fold beside a saved ramp test and its open offer`;
+    testInfo.annotations.push({ type: '#3626', description: note });
+    console.log(`#3626 — ${viewport.name} — ${note}`);
+    expect(seen.scrollY).toBe(0);
+    expect(onScreen(first, viewport), describeControl(first)).toBe(true);
+    expect(margin, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
+  });
+}
