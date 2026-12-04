@@ -57,6 +57,18 @@
  * `requestTrainerControl`, never a second path to the control point
  * ({@link gameTrainerPortOver}).
  *
+ * ⚠️ **And since [#3616](https://github.com/openzigs/onyourleft/issues/3616)
+ * the workout path is the same, so the quotation above no longer holds for
+ * it either.** The owner's ruling of 2026-12-01: a workout's *Ride*, pressed
+ * on a screen that says a workout asks for control when Ride is pressed
+ * (`ride/TrainerPanel.tsx` §`controlSentence`) and that the trainer will
+ * follow the workout's power (`ride/WorkoutPanel.tsx`
+ * §`WORKOUT_TRAINER_PROMISE`), is the rider's
+ * request for resistance as this press is, so `RideController.rideWorkout`
+ * asks for control through the same `requestTrainerControl` and then starts
+ * the workout. A press covers both paths now; `RideController.startWorkout`
+ * still refuses without control, for any caller that is not a press.
+ *
  * Every refusal that makes this safe is unchanged: a running workout keeps the
  * control point and is never asked over (`workout` is decided first, and
  * {@link gameTrainerPortOver} refuses as well); a machine without simulation
