@@ -709,13 +709,29 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      instance only. **Self-hosted instances are unaffected.** This adds a line to the cost table
      in Context, which prices write-ups only: real-time AI, $0.10 to $0.20 per riding hour,
      estimated.
+  9. **AI bike fit: 2 fit checks per rider a month, with consent at every check** (a third owner
+     ruling of 2026-12-04, in its own
+     [comment on #3504](https://github.com/openzigs/onyourleft/issues/3504#issuecomment-7414360715)).
+     The fit check's hosted picture path (ADR 0050, ADR 0095; proven against a vision model in
+     #3039) sends side-camera pictures to a vision model, **estimated at $0.001 to $0.003 a
+     picture, or 1 to 3 cents a fit check, not measured**. On the hosted beta each rider gets **2
+     fit checks a month** to start, under the same per-rider quota and the same $20 ceiling as
+     write-ups and point 8's minutes. **Explicit consent each time pictures are sent**, never a
+     standing setting; the provider is called with **zero data retention**; the pictures are
+     **never stored** on the instance, and the app shows exactly what was sent (#1741); pose and
+     measurements stay on the device, and only the pictures the rider chooses leave it. **Pictures
+     of the rider's body are consumer health data** under point 3's Washington My Health My Data
+     Act compliance. This adds a second line to the cost table in Context: AI bike fit, 1 to 3
+     cents a check, estimated.
   - **What follows for the build issues**: #3507 (the VPS variant) builds points 4 to 7; #3508
-    point 6's mail; #3513 points 1 and 8 (the minutes quota, the fallback and its notice, and
-    this spend in the alarms); #3512 names the pacer and the bots in the hosted model's consent;
-    #3516 measures prompt and response sizes and the cost per riding hour of both features;
-    #3515 points 2 and 3; #3518 waits on point 2's risk acceptance instead of counsel; #3519
-    re-prices `docs/cost-model.md` from point 4 and adds point 8's line. **The free write-ups and
-    point 8's minutes are all hosted AI a beta rider gets before phase 3**: the paid entitlement
+    point 6's mail; #3513 points 1, 8 and 9 (the minutes and fit-check quotas, the fallback and
+    its notice, and this spend in the alarms); #3512 names the pacer, the bots and the fit
+    check in the hosted model's consent, with point 9's consent at every check; #3516 measures
+    prompt and response sizes and the cost per riding hour of the pacer and bots, and the cost
+    per fit check; #3515 points 2, 3 and 9's policy text; #3518 waits on point 2's risk
+    acceptance instead of counsel; #3519 re-prices `docs/cost-model.md` from point 4 and adds
+    the lines of points 8 and 9. **The free write-ups, point 8's minutes and point 9's fit checks
+    are all hosted AI a beta rider gets before phase 3**: the paid entitlement
     (ADR 0106 D-4) does not exist while checkout is closed, so D-6.3's *"a rider whose account
     carries the paid entitlement"* names nobody until then.
   - **Still open**: Q1's model provider, Q3, Q4(b), the rest of Q5, Q8 and Q9.
