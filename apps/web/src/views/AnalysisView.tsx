@@ -30,7 +30,8 @@ import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { formatDuration, formatPowerValue, formatStartedAt, POWER_UNIT } from '../format';
-import { hrefFor, routeById } from '../shell/routes';
+import { FIND_THRESHOLD_ROUTE, hrefFor, routeById } from '../shell/routes';
+import { FIND_YOURS_BEFORE } from '../workouts/find-threshold/text';
 import { ScrollTable } from '../design/ScrollTable';
 
 /**
@@ -443,6 +444,12 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
                   setSaved(undefined);
                 }}
               />
+            </p>
+            {/* #3688: a link, never a button, so it cannot save the form; its
+              words are the title of the screen it opens. */}
+            <p data-oyl-find-threshold-link="">
+              {FIND_YOURS_BEFORE}{' '}
+              <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_THRESHOLD_ROUTE.title}</a>
             </p>
             <p>
               <label htmlFor="oyl-threshold-heart-rate">Threshold heart rate (bpm)</label>{' '}
