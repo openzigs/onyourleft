@@ -320,6 +320,8 @@ const KEPT: Record<RouteId, Kept> = {
   about: { sentences: [], reason: `${NOTHING_TUCKED}: it is the page of prose` },
   credits: { sentences: [], reason: `${NOTHING_TUCKED}: it is the page of prose` },
   more: { sentences: [], reason: `${NOTHING_TUCKED}: it is a list of links (#1429)` },
+  // #3683: three questions and a suggestion; nothing on it is in a disclosure.
+  'find-threshold': { sentences: [], reason: `${NOTHING_TUCKED}: it asks three questions` },
   // #2292: two cards, and each game's list of courses.
   games: { sentences: [], reason: `${NOTHING_TUCKED}: it is a card for each game` },
   'delivery-courses': { sentences: [], reason: `${NOTHING_TUCKED}: it is a list of courses` },

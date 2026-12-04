@@ -259,6 +259,14 @@ export const POPULATED: Record<RouteId, PopulatedExpectation> = {
   // #2603: the owner's operator log; empty, an account that owns nothing.
   operate: { kind: 'fixture', marker: '.oyl-main .oyl-operate__log li' },
   more: { kind: 'none', reason: 'static: a list of the More pages (#1429)' },
+  // #3683: the questions come from no fixture; the "From your rides" card
+  // does, but only from rides in the six weeks before the clock, so it is
+  // not the marker.
+  'find-threshold': {
+    kind: 'constant',
+    marker: '.oyl-main fieldset[data-oyl-question]',
+    reason: 'three questions, the same whatever is stored',
+  },
   // #2292: the fixture's routes are not loops and its week is a fresh one,
   // so both cards say the same in both walks.
   games: {
@@ -339,6 +347,7 @@ export const EMPTY_STATES: Record<RouteId, EmptyStateExpectation> = {
     reason: 'three ways to choose a start, each saying so when it has nothing (#2889)',
   },
   more: { kind: 'none', reason: 'a list of pages, never empty (#1429)' },
+  'find-threshold': { kind: 'none', reason: 'three questions, never empty (#3683)' },
   games: { kind: 'none', reason: 'a card for each game, never empty (#2292)' },
   // #3523: the realistic world is the default, so with no routes the Delivery
   // page says what the lap race's does.

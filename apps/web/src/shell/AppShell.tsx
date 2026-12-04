@@ -186,6 +186,7 @@ export const VIEW_GROUPS: readonly ViewGroup<unknown>[] = [
 const RideView = lazyView(RIDE_GROUP, (group) => group.RideView);
 const GameView = lazyView(RIDE_GROUP, (group) => group.GameView);
 const WorkoutsView = lazyView(RIDE_GROUP, (group) => group.WorkoutsView);
+const FindThresholdView = lazyView(RIDE_GROUP, (group) => group.FindThresholdView);
 const GamesView = lazyView(GAMES_GROUP, (group) => group.GamesView);
 const GameCoursesView = lazyView(GAMES_GROUP, (group) => group.GameCoursesView);
 const ActivitiesView = lazyView(HISTORY_GROUP, (group) => group.ActivitiesView);
@@ -858,6 +859,9 @@ function viewFor(
           analysis={props.analysis}
         />
       );
+    case 'find-threshold':
+      // #3683: the answers are the address; the rider's threshold and rides are read.
+      return <FindThresholdView analysis={props.analysis} query={match.query} />;
     case 'game':
       return (
         <GameView

@@ -4994,6 +4994,18 @@ label > input[type='radio'] {
 }
 
 /*
+ * Find your threshold — #3683: every answer and every button at least 48 ×
+ * 48 CSS px, which the issue asks of this screen above the 44 px floor
+ * (`find-threshold.browser.spec.ts` measures it). A rider answers it on the
+ * tablet on the bars as often as at a desk.
+ */
+.oyl-find-threshold label:has(> input[type='radio']),
+.oyl-find-threshold .oyl-button {
+  min-height: 3rem;
+  min-width: 3rem;
+}
+
+/*
  * The file input's button, drawn as `.oyl-button--secondary` — #667. Until then
  * it was the platform's own grey button butted against its label ("GPX
  * fileChoose File"). The same tokens as the secondary button — tonal since
