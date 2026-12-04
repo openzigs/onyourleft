@@ -154,7 +154,7 @@ import {
   testControl,
 } from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
-import { shownCue, testGuidance } from '../workout/test-guidance';
+import { shownCue, TEST_CUES, testGuidance } from '../workout/test-guidance';
 import { Reading } from '../design/Reading';
 import {
   REPLAN_KEEP_BUTTON,
@@ -344,6 +344,9 @@ const STARTING_POINT_LINE_ID = 'oyl-starting-point-line';
 
 /** "or find it with a test": the built-in threshold tests, on the Workouts screen — #3682. */
 const FIND_IT_WITH_A_TEST_HREF = hrefForWorkouts({ category: 'test' });
+
+/** Every cue a test can show, to hold the cue line's height — #3685. */
+const CUE_ROOM: readonly string[] = Object.values(TEST_CUES).map((each) => each.text);
 
 /** The id of the line under a threshold test's control, which describes it — #3677. */
 const TEST_CONTROL_LINE_ID = 'oyl-test-control-line';
@@ -787,12 +790,20 @@ export function WorkoutPanel({
         )}
         {guidanceInput === undefined ? null : (
           // #3685: the test's cue, directly under the protocol sentence, for
-          // 10 s or until the next. Its height is RESERVED (`theme.css`
-          // §`.oyl-test-cue`), so nothing under it moves when a cue appears
-          // or clears. Plain text, not `live`: `RideAnnouncer` offers the
-          // spoken ones to the screen's one region (#445).
+          // 10 s or until the next. Its height is RESERVED by construction:
+          // every cue on the list is stacked, hidden, in the same grid cell
+          // (`theme.css` §`.oyl-test-cue`), so the line is always as tall as
+          // the tallest cue wraps to at this width and text size, and nothing
+          // under it moves when a cue appears or clears. Plain text, not
+          // `live`: `RideAnnouncer` offers the spoken ones to the screen's one
+          // region (#445).
           <p className="oyl-test-cue" data-oyl-test-cue="">
-            {cue?.cue.text ?? ''}
+            <span data-oyl-test-cue-text="">{cue?.cue.text ?? ''}</span>
+            {CUE_ROOM.map((text) => (
+              <span key={text} className="oyl-test-cue__room" aria-hidden="true">
+                {text}
+              </span>
+            ))}
           </p>
         )}
         {guidance?.timeLeftSeconds === undefined ? null : (

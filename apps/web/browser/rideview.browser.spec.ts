@@ -3745,7 +3745,7 @@ test.describe('a threshold test’s cue line — #3685', () => {
         return {
           stop: stop.y,
           left: left.y,
-          cue: (await line.textContent()) ?? '',
+          cue: (await page.locator('[data-oyl-test-cue-text]').textContent()) ?? '',
           clipped: await line.evaluate(
             (element) =>
               element.scrollHeight > element.clientHeight + 1 ||

@@ -8294,13 +8294,23 @@ html:has(.oyl-open-world__go) {
 }
 
 /*
- * A threshold test's cue line — #3685: its height is RESERVED, two lines of
- * its own text, so a cue appearing or clearing moves nothing under it on the
- * Ride screen. Two, because at 200 % text the longest cue on the list wraps
- * once in the trainer column; `rideview.browser.spec.ts` §"#3685" measures it.
+ * A threshold test's cue line — #3685: its height is RESERVED, so a cue
+ * appearing or clearing moves nothing under it on the Ride screen. Every cue
+ * on the list is stacked, hidden, in the line's one grid cell, so the line is
+ * as tall as the tallest of them wraps to at this width, font and text size —
+ * a reserved number of lines was one short at 200 % text on CI's fonts.
+ * `rideview.browser.spec.ts` §"#3685" measures it.
  */
 .oyl-test-cue {
-  min-block-size: 2lh;
+  display: grid;
+}
+
+.oyl-test-cue > * {
+  grid-area: 1 / 1;
+}
+
+.oyl-test-cue__room {
+  visibility: hidden;
 }
 
 /*

@@ -24,6 +24,7 @@ import { ATHLETE_A } from '@onyourleft/store/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { mount, settle, type Mounted } from '../testing/mount';
+import { TEST_CUES } from '../workout/test-guidance';
 import { workoutStub } from '../workouts/testing';
 
 import type { RideWorkoutSnapshot, TrainerSnapshot } from './controller';
@@ -147,8 +148,17 @@ describe('the 20-minute effort — #3685', () => {
     const protocol = panel.querySelector('[data-oyl-test-protocol]');
     const cue = panel.querySelector('[data-oyl-test-cue]');
     expect(protocol?.nextElementSibling).toBe(cue);
-    expect(cue?.textContent).toBe('Five minutes done.');
+    expect(cue?.querySelector('[data-oyl-test-cue-text]')?.textContent).toBe('Five minutes done.');
     expect(cue?.classList.contains('oyl-test-cue')).toBe(true);
+    // The room: every cue on the list, hidden from sight and from the
+    // accessibility tree, holding the line's height.
+    const room = [...(cue?.querySelectorAll('.oyl-test-cue__room') ?? [])];
+    expect(room.map((each) => each.textContent).sort()).toEqual(
+      Object.values(TEST_CUES)
+        .map((each) => each.text)
+        .sort(),
+    );
+    expect(room.every((each) => each.getAttribute('aria-hidden') === 'true')).toBe(true);
   });
 });
 

@@ -84,7 +84,9 @@ describe('a threshold test’s cue line is not a second voice — #3685', () => 
     mounted = await mount(<RideView controller={stub.controller} />);
     await settle();
     const line = document.querySelector('[data-oyl-test-cue]');
-    expect(line?.textContent).toBe('The ramp starts now.');
+    expect(line?.querySelector('[data-oyl-test-cue-text]')?.textContent).toBe(
+      'The ramp starts now.',
+    );
     expect(line?.closest('[aria-live], [role="status"], [role="alert"], [role="log"]')).toBeNull();
     expect(line?.hasAttribute('aria-live')).toBe(false);
     expect(document.querySelectorAll('[data-oyl-announcer="ride"]')).toHaveLength(1);

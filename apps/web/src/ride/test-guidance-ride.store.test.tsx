@@ -207,7 +207,7 @@ describe('the guidance sends nothing — #3685', () => {
         await settle();
       },
       read: () => {
-        const cue = document.querySelector('[data-oyl-test-cue]')?.textContent ?? '';
+        const cue = document.querySelector('[data-oyl-test-cue-text]')?.textContent ?? '';
         if (cue !== '') shown.add(cue);
       },
     });

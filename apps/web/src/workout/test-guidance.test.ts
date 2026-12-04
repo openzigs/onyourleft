@@ -294,7 +294,8 @@ describe('the words — #3685, ADR 0048 D-12 and the ruling on #3676 Q3', () => 
 describe('the longest cue — #3685', () => {
   it('is the one the browser gate measures the reserved line with', () => {
     // `rideview.browser.spec.ts` §"#3685" shows `twenty-start` on the cue
-    // line: a longer cue added here would wrap past the two lines reserved.
+    // line, as the cue most likely to wrap furthest: a longer one added here
+    // belongs in the harness's `twenty-test-cue` state in its place.
     const longest = Object.values(TEST_CUES).reduce((best, each) =>
       each.text.length > best.text.length ? each : best,
     );

@@ -112,7 +112,7 @@ afterEach(() => {
 
 const region = (): string =>
   document.querySelector('[data-oyl-announcer="ride"]')?.textContent ?? '<no region>';
-const cueLine = (): HTMLElement | null => document.querySelector('[data-oyl-test-cue]');
+const cueLine = (): HTMLElement | null => document.querySelector('[data-oyl-test-cue-text]');
 
 /**
  * Ride the panel through instants of the announcer's (wall) clock, each with a
@@ -244,7 +244,7 @@ describe('a threshold test’s cue, on the screen and in the one region — #368
 
   it('is shown on a line that is plain text, never a second live region', async () => {
     await ride([[0, inTheEffort(300)]], storageWith(true));
-    const line = cueLine();
+    const line = document.querySelector('[data-oyl-test-cue]');
     expect(line).not.toBeNull();
     expect(line?.closest('[aria-live], [role="status"], [role="alert"], [role="log"]')).toBeNull();
     expect(document.querySelectorAll('[aria-live], [role="status"], [role="alert"]')).toHaveLength(
