@@ -378,7 +378,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   3. **The spend ceiling this ADR's free write-ups count against is $20 a month during the beta**,
      not ADR 0105 D-6.4's $50 (ADR 0105, 2026-12-04, point 1). While checkout is closed no rider
      holds the entitlement of D-4, so **a beta rider's hosted AI is D-2's three free write-ups
-     and no more** until the paid tier opens.
+     and the monthly AI-pacer and AI-bot minutes of ADR 0105's entry (point 8; starting at 30
+     minutes a month), and no more** until the paid tier opens. A ride that has used them
+     carries on with the built-in rules. What a paying rider's allowance is, once the paid tier
+     opens, is not ruled.
   4. **The cost-model work of D-8** (the revenue side in `docs/cost-model.md`) is unchanged, and
      is done with the hosted box's re-pricing in
      [#3519](https://github.com/openzigs/onyourleft/issues/3519): the box is OVHcloud US VPS-1 at

@@ -691,10 +691,31 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      and never writes it to a log or its database**, and that the app has no crash reporting. A
      tool that reads or keeps addresses from logs would make that promise false, so adding one
      needs a privacy-policy change first. Caddy's access log stays off for the same reason.
+  8. **Real-time AI: a monthly allowance of AI-pacer and AI-bot minutes per rider** (a second
+     owner ruling of 2026-12-04, in its own
+     [comment on #3504](https://github.com/openzigs/onyourleft/issues/3504#issuecomment-7414230671)).
+     The AI pacer and the AI-bot race call the model throughout a ride, not once after it: the
+     pacer decides every 5 s (`MODEL_PACER_DECIDE_EVERY_S`, about 720 calls a riding hour), and
+     the bots ask every second with one call out at a time (`MODEL_TACTICS_ASK_EVERY_MS`, about
+     900 calls an hour at a round trip of about 4 s). **Estimated at $0.10 to $0.20 per riding
+     hour on a cheap model, not measured.** On the hosted beta each rider gets a small monthly
+     allowance of these minutes, **starting at 30 minutes a month** and set from #3516's
+     measurement before the beta opens (at the estimate, 100 riders using all of it is about $5
+     to $10, inside the $20 with the box and the write-ups). It runs **under the same per-rider
+     quota and the same spend ceiling as write-ups** (D-6.4; the alarm of point 1 counts this
+     spend). When a rider's allowance is used, or the ceiling is reached, **the ride carries on
+     with the built-in rules** (the device-rule pacer, seeded bot tactics) and says so plainly; a
+     ride never stops for it. D-6.3's *"Who may use it"* is widened by these minutes on the hosted
+     instance only. **Self-hosted instances are unaffected.** This adds a line to the cost table
+     in Context, which prices write-ups only: real-time AI, $0.10 to $0.20 per riding hour,
+     estimated.
   - **What follows for the build issues**: #3507 (the VPS variant) builds points 4 to 7; #3508
-    point 6's mail; #3513 point 1; #3515 points 2 and 3; #3518 waits on point 2's risk
-    acceptance instead of counsel; #3519 re-prices `docs/cost-model.md` from point 4. **The free
-    write-ups are all hosted AI a beta rider gets before phase 3**: the paid entitlement (ADR
-    0106 D-4) does not exist while checkout is closed, so D-6.3's *"a rider whose account carries
-    the paid entitlement"* names nobody until then.
+    point 6's mail; #3513 points 1 and 8 (the minutes quota, the fallback and its notice, and
+    this spend in the alarms); #3512 names the pacer and the bots in the hosted model's consent;
+    #3516 measures prompt and response sizes and the cost per riding hour of both features;
+    #3515 points 2 and 3; #3518 waits on point 2's risk acceptance instead of counsel; #3519
+    re-prices `docs/cost-model.md` from point 4 and adds point 8's line. **The free write-ups and
+    point 8's minutes are all hosted AI a beta rider gets before phase 3**: the paid entitlement
+    (ADR 0106 D-4) does not exist while checkout is closed, so D-6.3's *"a rider whose account
+    carries the paid entitlement"* names nobody until then.
   - **Still open**: Q1's model provider, Q3, Q4(b), the rest of Q5, Q8 and Q9.
