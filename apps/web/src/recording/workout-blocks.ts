@@ -272,7 +272,40 @@ export function logTick(log: BlockLog, tick: BlockTick): BlockLog {
       return extended(opened(next, timeline, reached, mark, late), mark, tick.eased);
     }
   }
-  if (next.open !== undefined && reached > next.open) {
+  if (
+    next.open !== undefined &&
+    reached > next.open &&
+    tick.status === 'running' &&
+    blockStart(timeline, reached) > elapsed
+  ) {
+    // #3677: the workout JUMPED to a later block before the plan's clock
+    // reached it — a threshold test whose effort a stall or *Stop the test*
+    // ended goes straight to its cool-down (`library/test-player.ts`). The
+    // block being ridden was cut short where it stood, the blocks between
+    // were never ridden, and the one jumped to starts now. Walked as the
+    // ordinary case below, every block between would be closed as ridden at
+    // the plan's boundary — and a ramp's last step "ridden" is a ramp that
+    // reached the top (`threshold-test-result.ts` §`reachedTop`).
+    const open = next.open;
+    const last = next.blocks.at(-1);
+    const cut: BlockLog =
+      last === undefined || last.outcome === 'skipped'
+        ? next
+        : {
+            ...next,
+            blocks: [...next.blocks.slice(0, -1), { ...last, to: mark, outcome: 'cut-short' }],
+          };
+    const between: RecordedWorkoutBlock[] = timeline.workout.blocks
+      .slice(open + 1, reached)
+      .map((block) => ({ outcome: 'skipped', block }));
+    next = opened(
+      { ...cut, blocks: [...cut.blocks, ...between], open: undefined, openLate: false },
+      timeline,
+      reached,
+      mark,
+      false,
+    );
+  } else if (next.open !== undefined && reached > next.open) {
     for (let index = next.open + 1; index <= reached; index += 1) {
       const boundary = backDated(mark, elapsed, blockStart(timeline, index), openFrom(next, mark));
       next = closed(next, boundary);

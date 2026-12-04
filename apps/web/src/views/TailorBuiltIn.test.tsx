@@ -440,3 +440,44 @@ describe('Save a copy — #2305', () => {
     expect(fact('Shape')).toBe(workoutShapeText(tailorWorkout(template('sweet-spot-4x10'), {})));
   });
 });
+
+describe('a test’s preview says what the test asks — #3681', () => {
+  const protocol = (): string | undefined =>
+    pane().querySelector('[data-oyl-test-protocol]')?.textContent ?? undefined;
+
+  async function untilPowerShown(): Promise<void> {
+    for (let turn = 0; !(pane().textContent ?? '').includes('In watts from'); turn += 1) {
+      if (turn > 50) throw new Error('the threshold never arrived');
+      await settle();
+    }
+  }
+
+  it('in the rider’s own watts, under the summary', async () => {
+    await open('ramp-test', { analysis: thresholds(237) });
+    await untilPowerShown();
+    expect(protocol()).toBe(
+      'Ramp test: after the warm-up the target goes up by about 14 W each minute, from 142 W. ' +
+        "Ride until you can't hold it, then press Stop the test.",
+    );
+    const line = pane().querySelector('[data-oyl-test-protocol]');
+    expect(line?.previousElementSibling?.textContent).toBe(template('ramp-test').summary);
+  });
+
+  it('as the rule without watts for a rider with no threshold', async () => {
+    await open('ramp-test', { analysis: thresholds() });
+    expect(protocol()).toBe(
+      'Ramp test: after the warm-up the target goes up a little each minute. ' +
+        "Ride until you can't hold it, then press Stop the test.",
+    );
+  });
+
+  it('for the 20-minute test, its own rule', async () => {
+    await open('twenty-minute-test', { analysis: thresholds(250) });
+    expect(protocol()).toMatch(/^20-minute test: after the warm-up/);
+  });
+
+  it('and nothing for a workout that is not a test', async () => {
+    await open('sweet-spot-3x12', { analysis: thresholds(250) });
+    expect(protocol()).toBeUndefined();
+  });
+});

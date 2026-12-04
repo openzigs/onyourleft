@@ -14,6 +14,8 @@ import { BlockChart } from '../workouts/BlockChart';
 import type { BuiltInCard } from '../workouts/built-in';
 import { hrefForRidingBuiltIn } from '../workouts/built-in-ride';
 import { hardestShare, percentOf } from '../workouts/library';
+import { thresholdTestOf } from '../workouts/threshold-test-result';
+import { protocolSentence } from '../workout/test-protocol-text';
 import {
   copyName,
   initialTailorDraft,
@@ -82,6 +84,7 @@ function signed(percent: number): string {
 }
 
 export function TailorBuiltIn({ card, thresholds, onSaveCopy }: TailorBuiltInProps): JSX.Element {
+  const test = thresholdTestOf(card.id);
   const offer = useMemo(() => tailorOffer(card.template), [card.template]);
   // The ruling of 2026-11-07 (d): the template's repeats and recovery are in
   // their boxes as values from the start, not grey placeholders.
@@ -195,6 +198,11 @@ export function TailorBuiltIn({ card, thresholds, onSaveCopy }: TailorBuiltInPro
         {card.name}
       </h2>
       <p>{card.summary}</p>
+      {test === undefined ? null : (
+        // #3681: what the test asks, in the rider's own watts when they have
+        // a threshold; the rule without watts when they have none.
+        <p data-oyl-test-protocol="">{protocolSentence(test.kind, 'before', thresholds.power)}</p>
+      )}
 
       <form
         aria-label={`Tailor ${card.name}`}

@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment jsdom
+
+/**
+ * **A threshold test ridden from a starting point, with no threshold set** —
+ * #3682, ADR 0048's amendment of 2026-12-03 (#3676 Q5).
+ *
+ * The REAL Ride screen over the REAL controller and the #44 simulator's
+ * trainer, the rider's thresholds read from the real store, and the address
+ * built by *Ride it*'s own `hrefForRidingBuiltIn`. What is asserted is what
+ * reached the trainer's control point, as `0x05` octets, what the screen
+ * offers, and what a fresh store reads back — never what a stub was handed.
+ */
+
+import {
+  BUILT_IN_WORKOUTS,
+  beatsPerMinute,
+  lowerStartingPoint,
+  seconds,
+  watts,
+  type Watts,
+  type WorkoutTemplate,
+} from '@onyourleft/domain';
+import { createSimulator, ftmsTrainer, type SimulatorBench } from '@onyourleft/sensors/simulator';
+import {
+  activityId,
+  lapId,
+  openActivityStore,
+  recordingSessionId,
+  type ActivityStore,
+} from '@onyourleft/store';
+import {
+  ATHLETE_A,
+  createStoreHarness,
+  seedAthletes,
+  type StoreHarness,
+} from '@onyourleft/store/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { matchHash } from '../shell/routes';
+import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { RideView } from '../views/RideView';
+import {
+  hrefForRidingBuiltIn,
+  startingPointAboveCeiling,
+  STARTING_POINT_NOT_A_TEST,
+  STARTING_POINT_OUT_OF_RANGE,
+} from '../workouts/built-in-ride';
+import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
+import { workoutStub } from '../workouts/testing';
+import { scriptedReplanPort, scriptedReplans } from '../workout/replan-testing';
+import { REPLAN_SWITCH_LABEL } from '../workout/replan-disclosure';
+import { createRideController, type RideController } from './controller';
+import { simulatedOpenTrainer } from './simulated-trainer-testing';
+import { START_AGAIN_LOWER } from './WorkoutPanel';
+
+const SET_TARGET_POWER = 0x05;
+/** The machine's own minimum: under the warm-up's first target, so the target is the workout's. */
+const FLOOR = 50;
+/** The ramp's warm-up, and where its kth step (from 0) begins. */
+const WARM_UP = 480;
+
+let harness: StoreHarness;
+let mounted: Mounted | undefined;
+const opened: ActivityStore[] = [];
+
+beforeEach(async () => {
+  harness = createStoreHarness();
+  await seedAthletes(harness);
+  globalThis.location.hash = '';
+});
+
+afterEach(async () => {
+  mounted?.unmount();
+  mounted = undefined;
+  for (const store of opened.splice(0)) store.close();
+  await harness.destroy();
+});
+
+/**
+ * Take the Ride screen away, as leaving it does: the controller rides on. A
+ * function, so the type checker does not narrow `mounted` to `undefined`
+ * across the awaits that mount it again.
+ */
+function putAway(): void {
+  mounted?.unmount();
+  mounted = undefined;
+}
+
+function template(id: string): WorkoutTemplate {
+  const found = BUILT_IN_WORKOUTS.find((each) => each.id === id);
+  if (found === undefined) throw new Error(`no built-in ${id}`);
+  return found;
+}
+
+/** A store on a connection of its own, as a page opens one. */
+function freshStore(): ActivityStore {
+  const store = openActivityStore(harness.databaseName);
+  opened.push(store);
+  return store;
+}
+
+/** The Ride screen's query for built-in `id`, from `from` when given. */
+const queryFor = (id: string, from?: number): string =>
+  matchHash(
+    hrefForRidingBuiltIn(
+      template(id),
+      EMPTY_TAILOR_DRAFT,
+      from === undefined ? undefined : watts(from),
+    ),
+  ).query ?? '';
+
+interface Screen {
+  readonly controller: RideController;
+  readonly bench: SimulatorBench;
+  readonly written: number[][];
+  readonly targets: (from?: number) => number[];
+  readonly ride: (count: number) => Promise<void>;
+  readonly open: (query: string) => Promise<void>;
+  readonly replanCalls: () => number;
+}
+
+async function onTheScreen(query: string): Promise<Screen> {
+  const { transport, bench } = createSimulator({
+    devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A', minTargetPower: watts(FLOOR) })],
+  });
+  const written: number[][] = [];
+  const { port, calls } = scriptedReplanPort(scriptedReplans());
+  const controller = createRideController({
+    transport,
+    store: {
+      putRecordingSession: async (record) =>
+        harness.write(async (store) => store.putRecordingSession(record)),
+      appendRecordingChunk: async (chunk) =>
+        harness.write(async (store) => store.appendRecordingChunk(chunk)),
+      readRecordingSessions: async (owner) =>
+        harness.write(async (store) => store.readRecordingSessions(owner)),
+      recoverRecording: async (owner, recording) =>
+        harness.write(async (store) => store.recoverRecording(owner, recording)),
+      deleteRecordingSession: async (owner, recording) =>
+        harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
+    },
+    athleteId: ATHLETE_A,
+    newSessionId: () => recordingSessionId('from-a-starting-point'),
+    now: () => bench.now,
+    openTrainer: simulatedOpenTrainer(bench, { written }),
+    replan: port,
+    rideSave: {
+      newActivityId: () => activityId('the-ramp'),
+      newLapId: () => lapId('the-lap'),
+      timeZone: 'Europe/London',
+      store: {
+        putFinishedRide: (saved) => harness.write(async (store) => store.putFinishedRide(saved)),
+      },
+    },
+  });
+  await controller.pair('trainer');
+  const open = async (at: string): Promise<void> => {
+    putAway();
+    mounted = await mount(
+      <RideView
+        controller={controller}
+        workouts={workoutStub(ATHLETE_A, [])}
+        analysis={{ athleteId: ATHLETE_A, store: freshStore() }}
+        query={at}
+      />,
+    );
+    // The rider's thresholds are read from the store after the first render.
+    for (let turn = 0; turn < 20; turn += 1) await settle();
+  };
+  await open(query);
+  return {
+    controller,
+    bench,
+    written,
+    targets: (from = 0) =>
+      written
+        .slice(from)
+        .filter((octets) => octets[0] === SET_TARGET_POWER)
+        .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8)),
+    ride: async (count) => {
+      for (let each = 0; each < count; each += 1) {
+        bench.advance(seconds(1));
+        await controller.tick(bench.now);
+      }
+      await settle();
+    },
+    open,
+    replanCalls: () => calls.replanGoals + calls.replanLibrary + calls.replanSession,
+  };
+}
+
+function buttonSaying(text: string): HTMLButtonElement | undefined {
+  return queryAll<HTMLButtonElement>(document, 'button').find((each) => each.textContent === text);
+}
+
+const rides = (): HTMLButtonElement[] =>
+  queryAll<HTMLButtonElement>(document, 'button').filter((each) =>
+    (each.textContent ?? '').startsWith('Ride '),
+  );
+
+async function until(done: () => boolean, what: string): Promise<void> {
+  for (let turn = 0; !done(); turn += 1) {
+    if (turn > 100) throw new Error(`never: ${what}`);
+    await settle();
+  }
+}
+
+/** Press the test's *Ride* and wait for the workout to run. */
+async function pressRide(screen: Screen): Promise<void> {
+  const ride = buttonSaying('Ride Ramp test');
+  if (ride === undefined) throw new Error('no Ride for the ramp test');
+  await activateWithKeyboard(ride);
+  await until(
+    () => screen.controller.getSnapshot().workout?.status === 'running',
+    'the workout running',
+  );
+}
+
+/**
+ * Ride until the workout's clock reads `at`: a tick a second, with the screen
+ * settled once a minute at most, so a whole ramp stays well inside the
+ * default case time under a loaded run.
+ */
+async function rideTo(screen: Screen, at: number): Promise<void> {
+  for (let guard = 0; ;) {
+    const elapsed = screen.controller.getSnapshot().workout?.elapsedSeconds ?? 0;
+    if (elapsed >= at) return;
+    if ((guard += 1) > at * 3) throw new Error('the workout did not move on');
+    await screen.ride(Math.max(1, Math.min(60, Math.ceil(at - elapsed))));
+  }
+}
+
+const setThreshold = async (power: Watts | undefined, heartRate?: number): Promise<void> => {
+  await harness.write((store) =>
+    store.setAthleteThresholds(ATHLETE_A, {
+      thresholdPower: power,
+      thresholdHeartRate: heartRate === undefined ? undefined : beatsPerMinute(heartRate),
+    }),
+  );
+};
+
+describe('no threshold, a starting point of 150 W, the ramp test — #3682', () => {
+  it('is offered alone, says the number above its Ride, and rides shares of it and nothing over 297 W', async () => {
+    const screen = await onTheScreen(queryFor('ramp-test', 150));
+    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    const line = document.querySelector('[data-oyl-starting-point]');
+    expect(line?.textContent).toBe(
+      'This test will be ridden from a starting point of 150 W, which you chose. ' +
+        'It sizes the warm-up and the steps. It is not saved as your threshold.',
+    );
+
+    await pressRide(screen);
+    expect(screen.controller.getSnapshot().workout?.against).toBe('starting-point');
+    await screen.ride(2);
+    // The warm-up's first target: round(0.45 × 150).
+    expect(screen.targets()[0]).toBe(Math.max(FLOOR, Math.round(0.45 * 150)));
+
+    // The rest is the trainer's: the screen is put away, as leaving the Ride
+    // screen does, so twenty-odd minutes of ticks do not each re-render it.
+    putAway();
+    await rideTo(screen, WARM_UP + 24 * 60 + 5);
+    const all = screen.targets();
+    expect(Math.max(...all)).toBeLessThanOrEqual(Math.round(1.98 * 150));
+    // Every step written is a share of 150, the player's rounding.
+    const steps = Array.from({ length: 24 }, (_, k) => Math.round(150 * (0.6 + 0.06 * k)));
+    for (const step of steps) expect(all).toContain(step);
+    screen.controller.dispose();
+  });
+
+  it('writes nothing to the athlete: a fresh store has no threshold after the ride is saved', async () => {
+    const screen = await onTheScreen(queryFor('ramp-test', 150));
+    await pressRide(screen);
+    putAway();
+    await rideTo(screen, WARM_UP + 3 * 60);
+    screen.controller.endWorkout();
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    expect(screen.controller.getSnapshot().saveState).toBe('saved');
+    screen.controller.dispose();
+    putAway();
+
+    await harness.discard();
+    const athlete = await freshStore().getAthlete(ATHLETE_A);
+    expect(athlete).toBeDefined();
+    expect(athlete?.thresholdPower).toBeUndefined();
+  });
+
+  it('is the state of the address: opened again before Ride, the same test at the same point', async () => {
+    const screen = await onTheScreen(queryFor('ramp-test', 150));
+    await screen.open(queryFor('ramp-test', 150));
+    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(document.querySelector('[data-oyl-starting-point]')?.textContent).toContain('150 W');
+    expect(screen.targets()).toEqual([]);
+    screen.controller.dispose();
+  });
+});
+
+describe('what stays refused — #3682', () => {
+  it('no threshold and no starting point: no Ride, and nothing is written', async () => {
+    const screen = await onTheScreen(queryFor('ramp-test'));
+    expect(rides()).toEqual([]);
+    expect(document.body.textContent).toContain(
+      'Set your threshold power on the Analysis screen first',
+    );
+    const link = queryAll<HTMLAnchorElement>(document, 'a').find(
+      (each) => each.textContent === 'or find it with a test',
+    );
+    expect(link?.getAttribute('href')).toContain('category=test');
+    await screen.ride(5);
+    expect(screen.controller.getSnapshot().workout).toBeUndefined();
+    expect(screen.targets()).toEqual([]);
+    screen.controller.dispose();
+  });
+
+  it('a starting point on a workout that is not a test is refused, and nothing is written', async () => {
+    const screen = await onTheScreen('workout=built-in%3Asweet-spot-3x12&from=150');
+    expect(rides()).toEqual([]);
+    expect(document.body.textContent).toContain(STARTING_POINT_NOT_A_TEST);
+    await screen.ride(5);
+    expect(screen.targets()).toEqual([]);
+    screen.controller.dispose();
+  });
+
+  it('a starting point out of range or not whole is refused, and nothing is written', async () => {
+    for (const from of ['49', '501', 'abc', '150.5']) {
+      const screen = await onTheScreen(`workout=built-in%3Aramp-test&from=${from}`);
+      expect(rides(), `from=${from}`).toEqual([]);
+      expect(document.body.textContent).toContain(STARTING_POINT_OUT_OF_RANGE);
+      await screen.ride(2);
+      expect(screen.targets()).toEqual([]);
+      screen.controller.dispose();
+    }
+  });
+});
+
+describe('a link’s starting point over the ceiling is refused — the owner’s trainer-safety ruling of 2026-12-04', () => {
+  /** Ride on the screen at `query` for a while, and say what reached the trainer. */
+  async function refusedOn(query: string, sentence: string): Promise<void> {
+    const screen = await onTheScreen(query);
+    expect(rides(), query).toEqual([]);
+    expect(document.body.textContent).toContain(sentence);
+    await screen.ride(30);
+    expect(screen.controller.getSnapshot().workout).toBeUndefined();
+    expect(screen.targets(), query).toEqual([]);
+    screen.controller.dispose();
+    putAway();
+  }
+
+  it('with a threshold of 200 W: 221 W is refused and nothing is written; 220 W is offered', async () => {
+    await setThreshold(watts(200));
+    await refusedOn(queryFor('ramp-test', 221), startingPointAboveCeiling(200));
+    expect(startingPointAboveCeiling(200)).toContain('at most 220 W');
+
+    // The control: at the ceiling itself the test is offered, and rides from it.
+    const screen = await onTheScreen(queryFor('ramp-test', 220));
+    await pressRide(screen);
+    await screen.ride(2);
+    expect(screen.targets()[0]).toBe(Math.round(0.45 * 220));
+    expect(screen.controller.getSnapshot().workout?.thresholdWatts).toBe(220);
+    screen.controller.dispose();
+  });
+
+  it('with no threshold: 201 W is refused and nothing is written; 200 W is offered', async () => {
+    await refusedOn(queryFor('ramp-test', 201), startingPointAboveCeiling(undefined));
+
+    const screen = await onTheScreen(queryFor('ramp-test', 200));
+    await pressRide(screen);
+    await screen.ride(2);
+    expect(screen.targets()[0]).toBe(Math.round(0.45 * 200));
+    screen.controller.dispose();
+  });
+});
+
+describe('a rider with their own threshold and a starting point — #3682', () => {
+  it('rides the test from the starting point, and offers no re-plan and no hold', async () => {
+    await setThreshold(watts(240), 170);
+    const screen = await onTheScreen(queryFor('ramp-test', 180));
+    // Their own threshold heart rate and an instance (re-plans available) —
+    // yet no switch: a starting point is an assumed threshold.
+    expect(document.body.textContent).not.toContain(REPLAN_SWITCH_LABEL);
+    await pressRide(screen);
+    await screen.ride(70);
+    expect(screen.targets()[0]).toBe(Math.round(0.45 * 180));
+    expect(screen.controller.getSnapshot().workout?.thresholdWatts).toBe(180);
+    expect(screen.controller.getSnapshot().workout?.hold).toBeUndefined();
+    expect(screen.replanCalls()).toBe(0);
+    screen.controller.dispose();
+  });
+});
+
+describe('Too hard already? Start again lower — #3682', () => {
+  it('in the warm-up: the release endWorkout writes, nothing after it, and the test offered again at 115 W', async () => {
+    // The control: what `endWorkout()` writes at the same point, on its own.
+    const control = await onTheScreen(queryFor('ramp-test', 150));
+    await pressRide(control);
+    await rideTo(control, 60);
+    const controlMark = control.written.length;
+    control.controller.endWorkout();
+    await control.ride(5);
+    const release = control.written.slice(controlMark);
+    control.controller.dispose();
+    putAway();
+
+    const screen = await onTheScreen(queryFor('ramp-test', 150));
+    await pressRide(screen);
+    await rideTo(screen, 60);
+    const lower = buttonSaying(START_AGAIN_LOWER);
+    if (lower === undefined) throw new Error('no Start again lower in the warm-up');
+    const mark = screen.written.length;
+    await activateWithKeyboard(lower);
+    await screen.ride(5);
+    expect(screen.written.slice(mark)).toEqual(release);
+    expect(screen.controller.getSnapshot().workout).toBeUndefined();
+    await screen.ride(30);
+    expect(screen.targets(mark + release.length)).toEqual([]);
+
+    // The address now offers the same test lower; nothing has started.
+    expect(globalThis.location.hash).toContain('from=115');
+    expect(lowerStartingPoint(watts(150))).toBe(115);
+    await screen.open(matchHash(globalThis.location.hash).query ?? '');
+    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(document.querySelector('[data-oyl-starting-point]')?.textContent).toContain('115 W');
+    expect(screen.controller.getSnapshot().workout).toBeUndefined();
+    screen.controller.dispose();
+  });
+
+  it('is not offered at the floor, where a lower starting point is the same number', async () => {
+    // `lowerStartingPoint` returns 80 W for 80 W (and 60 W for 60 W): the
+    // press would end the test and offer it again at the same number.
+    for (const from of [80, 60]) {
+      expect(lowerStartingPoint(watts(from))).toBe(from);
+      const screen = await onTheScreen(queryFor('ramp-test', from));
+      await pressRide(screen);
+      await rideTo(screen, 60);
+      expect(screen.controller.getSnapshot().workout?.test?.stage).toBe('warm-up');
+      expect(buttonSaying(START_AGAIN_LOWER), `from=${String(from)}`).toBeUndefined();
+      screen.controller.dispose();
+      putAway();
+    }
+  });
+
+  it('is not offered after the warm-up, nor for a test ridden from the rider’s own threshold', async () => {
+    const screen = await onTheScreen(queryFor('ramp-test', 150));
+    await pressRide(screen);
+    // Shown in the warm-up, so its absence after is the warm-up's end.
+    expect(buttonSaying(START_AGAIN_LOWER)).toBeDefined();
+    putAway();
+    await rideTo(screen, WARM_UP + 30);
+    // Back on the Ride screen, at the same address, in the ramp's first step.
+    await screen.open(queryFor('ramp-test', 150));
+    expect(screen.controller.getSnapshot().workout?.test?.stage).toBe('effort');
+    expect(buttonSaying(START_AGAIN_LOWER)).toBeUndefined();
+    screen.controller.dispose();
+    putAway();
+
+    await setThreshold(watts(240));
+    const own = await onTheScreen(queryFor('ramp-test'));
+    await pressRide(own);
+    await rideTo(own, 60);
+    expect(buttonSaying(START_AGAIN_LOWER)).toBeUndefined();
+    own.controller.dispose();
+  });
+});
