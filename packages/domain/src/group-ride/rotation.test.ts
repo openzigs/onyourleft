@@ -1321,3 +1321,190 @@ describe('#3498: the member who comes through is marked coming past the rider un
     expect(past.state.pull).not.toHaveProperty('comingPast');
   });
 });
+
+describe('#3631: the rider changes their pull’s length while they ride', () => {
+  /** The rider on the front from the first window, who never presses and holds the group's speed. */
+  const FRONT: readonly LineMember[] = [RIDER, bot('b1'), bot('b2')];
+  /** Every request of a ride, with its window. */
+  const asksOf = (windows: readonly LineWindow[]): [number, string][] =>
+    windows.flatMap((window) =>
+      window.requests.map((request): [number, string] => [window.atMs, request.kind]),
+    );
+  /** A ride of `FRONT` with the rider's choice at each instant. */
+  const chosen = (
+    chosenPullMs: (atMs: number) => number | undefined,
+    seconds = 120,
+  ): readonly LineWindow[] => rideLine({ line: FRONT, seed: 1, seconds, chosenPullMs }).windows;
+  const GRACE = ROTATION_RIDER_GRACE_MS;
+  const THROUGH = ROTATION_RIDER_GRACE_MS + ROTATION_RIDER_THROUGH_MS;
+
+  it('the length the line has, handed at every window, changes nothing at all', () => {
+    const plain = rideLine({ line: SIX, seed: 7, seconds: 300, rider: { signalAfterMs: 31_000 } });
+    const handed = rideLine({
+      line: SIX,
+      seed: 7,
+      seconds: 300,
+      rider: { signalAfterMs: 31_000 },
+      chosenPullMs: () => ROTATION_RIDER_PULL_MS,
+    });
+    expect(handed.windows.map((window) => window.step)).toStrictEqual(
+      plain.windows.map((window) => window.step),
+    );
+    expect('riderPullMs' in handed.state).toBe(false);
+  });
+
+  it('a longer pull chosen before the turn: the ask, its repeat and the come-through are from the new end', () => {
+    const windows = chosen(() => 60_000);
+    expect(windows[1]?.step.state.pull).toMatchObject({ by: 'you', fromMs: 0, endsAtMs: 60_000 });
+    expect(asksOf(windows).slice(0, 3)).toEqual([
+      [60_000, 'pull-off-due'],
+      [60_000 + GRACE, 'pull-off-repeat'],
+      [60_000 + THROUGH, 'coming-through'],
+    ]);
+  });
+
+  it('lengthened during the pull: its end moves, and so do the ask, the grace and the come-through', () => {
+    const windows = chosen((atMs) => (atMs >= 20_000 ? 50_000 : undefined));
+    expect(windowAt(windows, 19_000).step.state.pull?.endsAtMs).toBe(ROTATION_RIDER_PULL_MS);
+    expect(windowAt(windows, 20_000).step.state.pull).toMatchObject({
+      by: 'you',
+      fromMs: 0,
+      endsAtMs: 50_000,
+      asked: 0,
+    });
+    expect(asksOf(windows).slice(0, 3)).toEqual([
+      [50_000, 'pull-off-due'],
+      [50_000 + GRACE, 'pull-off-repeat'],
+      [50_000 + THROUGH, 'coming-through'],
+    ]);
+  });
+
+  it('shortened during the pull to an end still to come: asked there', () => {
+    const windows = chosen((atMs) => (atMs >= 5_000 ? 20_000 : undefined));
+    expect(windowAt(windows, 5_000).step.state.pull?.endsAtMs).toBe(20_000);
+    expect(asksOf(windows).slice(0, 3)).toEqual([
+      [20_000, 'pull-off-due'],
+      [20_000 + GRACE, 'pull-off-repeat'],
+      [20_000 + THROUGH, 'coming-through'],
+    ]);
+  });
+
+  it('shortened to an end already past: the pull ends now, and the grace and the come-through are counted from now', () => {
+    // 25 s into a 30 s pull, the rider chooses 10 s.
+    const windows = chosen((atMs) => (atMs >= 25_000 ? 10_000 : undefined));
+    expect(windowAt(windows, 25_000).step.state.pull).toMatchObject({ endsAtMs: 25_000, asked: 1 });
+    // Not 26 s and 27 s, which an end at 10 s would have made the repeat and the hand-over.
+    expect(asksOf(windows).slice(0, 3)).toEqual([
+      [25_000, 'pull-off-due'],
+      [25_000 + GRACE, 'pull-off-repeat'],
+      [25_000 + THROUGH, 'coming-through'],
+    ]);
+  });
+
+  it('lengthened after the ask: asked afresh at the new end, and not brought round at the old one', () => {
+    // Asked at 30 s; at 35 s the rider chooses 60 s.
+    const windows = chosen((atMs) => (atMs >= 35_000 ? 60_000 : undefined));
+    expect(windowAt(windows, 34_000).step.state.pull?.asked).toBe(1);
+    expect(windowAt(windows, 35_000).step.state.pull).toMatchObject({ endsAtMs: 60_000, asked: 0 });
+    expect(asksOf(windows).slice(0, 4)).toEqual([
+      [ROTATION_RIDER_PULL_MS, 'pull-off-due'],
+      [60_000, 'pull-off-due'],
+      [60_000 + GRACE, 'pull-off-repeat'],
+      [60_000 + THROUGH, 'coming-through'],
+    ]);
+    // Still on the front where the old come-through would have been.
+    expect(windowAt(windows, ROTATION_RIDER_PULL_MS + THROUGH).order[0]).toBe('you');
+  });
+
+  it('shortened after the ask: the pull is over already, and its asks run on as they were', () => {
+    const windows = chosen((atMs) => (atMs >= 35_000 ? 10_000 : undefined));
+    expect(windowAt(windows, 35_000).step.state.pull).toMatchObject({ endsAtMs: 30_000, asked: 1 });
+    expect(asksOf(windows).slice(0, 3)).toEqual([
+      [ROTATION_RIDER_PULL_MS, 'pull-off-due'],
+      [ROTATION_RIDER_PULL_MS + GRACE, 'pull-off-repeat'],
+      [ROTATION_RIDER_PULL_MS + THROUGH, 'coming-through'],
+    ]);
+    // And the choice is the line's from the rider's next pull.
+    expect(windows.at(-1)?.step.state.riderPullMs).toBe(10_000);
+  });
+
+  it('chosen while on a wheel: from the next pull, and no bot’s pull is changed', () => {
+    const script = { line: SIX, seed: 7, seconds: 400 } as const;
+    const plain = rideLine(script).windows;
+    const windows = rideLine({
+      ...script,
+      chosenPullMs: (atMs) => (atMs >= 10_000 ? 50_000 : undefined),
+    }).windows;
+    const turn = windows.find((window) => window.order[0] === 'you') as LineWindow;
+    // Their turn comes when it did, and every window before it is the plain ride's but for the field.
+    expect(turn.atMs).toBe(plain.find((window) => window.order[0] === 'you')?.atMs);
+    const before = windows.findIndex((window) => window === turn);
+    for (let at = 0; at < before; at += 1) {
+      const { riderPullMs, ...state } = (windows[at] as LineWindow).step.state;
+      expect(riderPullMs).toBe(at >= 10 ? 50_000 : undefined);
+      expect(state).toStrictEqual((plain[at] as LineWindow).step.state);
+    }
+    // The rider's pull is the length chosen.
+    const pull = turn.step.state.pull as RotationPull;
+    expect(pull.by).toBe('you');
+    expect(pull.endsAtMs - pull.fromMs).toBe(50_000);
+    // Every bot's pull, in the order they took the front, is the length the plain ride drew.
+    const botPulls = (ridden: readonly LineWindow[]): number[] => {
+      const lengths: number[] = [];
+      let last: RotationPull | null = null;
+      for (const window of ridden) {
+        const now = window.step.state.pull;
+        if (now !== null && now.by !== 'you' && now.fromMs !== last?.fromMs) {
+          lengths.push(now.endsAtMs - now.fromMs);
+        }
+        last = now;
+      }
+      return lengths;
+    };
+    const drawn = botPulls(windows);
+    expect(drawn.length).toBeGreaterThanOrEqual(4);
+    expect(drawn).toStrictEqual(botPulls(plain).slice(0, drawn.length));
+  });
+
+  it('a press still brings the rider round at once, whatever length they chose', () => {
+    const windows = rideLine({
+      line: FRONT,
+      seed: 1,
+      seconds: 60,
+      rider: { signalAfterMs: 12_000 },
+      chosenPullMs: () => 120_000,
+    }).windows;
+    expect(windowAt(windows, 12_000).phase).toBe('changing');
+    expect(windowAt(windows, 12_000).order[0]).toBe('b1');
+    expect(asksOf(windows)).toEqual([]);
+  });
+
+  it.each([
+    ['not a number', Number.NaN],
+    ['infinite', Number.POSITIVE_INFINITY],
+    ['shorter than a window', ROTATION_WINDOW_MS - 1],
+    ['below nought', -30_000],
+  ])('refuses a chosen pull that is %s, inside a window too', (_, riderPullMs) => {
+    const state = startRotation({ line: FRONT, seed: 1, atMs: 0 });
+    expect(codeOf(() => stepRotation(state, viewOf(state, 0, { riderPullMs })))).toBe(
+      'view-out-of-range',
+    );
+    const stepped = stepRotation(state, viewOf(state, 0)).state;
+    expect(codeOf(() => stepRotation(stepped, viewOf(stepped, 500, { riderPullMs })))).toBe(
+      'view-out-of-range',
+    );
+    expect(
+      codeOf(() => stepRotation(state, viewOf(state, 0, { riderPullMs: ROTATION_WINDOW_MS }))),
+    ).toBeUndefined();
+  });
+
+  it('a choice made inside a window is taken at the next one, and decides nothing before it', () => {
+    const state = startRotation({ line: FRONT, seed: 1, atMs: 0 });
+    const first = stepRotation(state, viewOf(state, 0)).state;
+    const inside = stepRotation(first, viewOf(first, 400, { riderPullMs: 60_000 }));
+    expect(inside.state).toBe(first);
+    const next = stepRotation(inside.state, viewOf(first, 1_000, { riderPullMs: 60_000 }));
+    expect(next.state.riderPullMs).toBe(60_000);
+    expect(next.state.pull?.endsAtMs).toBe(60_000);
+  });
+});

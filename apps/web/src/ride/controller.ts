@@ -1407,6 +1407,14 @@ export interface RideController {
   pause(): Promise<void>;
   resume(): Promise<void>;
   /**
+   * Whether the ride is paused by the rider's own {@link pause}, and not by
+   * the engine's automatic pause — #3621. An automatic pause, a recovered
+   * ride's included, ends when the rider moves; the rider's own ends only at
+   * {@link resume}, so a screen that stands still for a pause says so for
+   * this one. `false` with nothing paused.
+   */
+  pausedByRider(): boolean;
+  /**
    * First press of Stop, or of the game's *End ride*: opens the end-of-ride
    * question (#2349) — *Save ride*, *Discard ride* or *Keep riding*. Changes
    * nothing else: the ride records on and the trainer is sent nothing.
@@ -4288,7 +4296,12 @@ export function createRideController(options: RideControllerOptions): RideContro
         : elapsed >= effortStartsAt
           ? 'effort'
           : 'warm-up';
-    const over = endedBy === 'stalled' || endedBy === 'done' ? TEST_OVER_REASON : undefined;
+    // ⚠️ "The trainer has been released" is true only where the test's
+    // cool-down is a free ride (the ramp's). The 20-minute test's is an ERG
+    // ramp: the trainer holds a target, so saying it is released is false.
+    const releases = test.template.coolDown[0]?.kind === 'free-ride';
+    const over =
+      (endedBy === 'stalled' || endedBy === 'done') && releases ? TEST_OVER_REASON : undefined;
     return {
       kind: test.kind,
       stage,
@@ -4898,6 +4911,10 @@ export function createRideController(options: RideControllerOptions): RideContro
       phase = 'paused';
       await recording().pause(now());
       changed();
+    },
+
+    pausedByRider(): boolean {
+      return phase === 'paused' && recorder?.session.pauseReason === 'manual';
     },
 
     async resume(): Promise<void> {

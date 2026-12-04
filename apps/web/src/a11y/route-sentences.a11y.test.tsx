@@ -292,6 +292,15 @@
  * "Your workout goals" is "Workout goals"; "Connect and keep" is "Server and
  * storage"). The list adds the groups' labels and lines, its heading
  * "Settings groups", and each group its "All settings" back link.
+ *
+ * ⚠️ **Re-recorded by #3644, awaiting the owner's approval of its wording**,
+ * on Settings → Look and sound's two walks only. One line added on each, the
+ * Advanced disclosure's summary, "Advanced: how often each announcement is
+ * spoken"; one heading REWORDED, "Sounds" to "Ride sounds", and with it its ⓘ's
+ * hidden name, "Help with Sounds" to "Help with Ride sounds" — both named in
+ * {@link REWORDED_SINCE_3642}; and "Off unless you turn it on, and kept on
+ * this device only." moved up, from after the four interval rows to directly
+ * under the switch. No sentence is dropped.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -548,6 +557,17 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'Connect and keep': 'Server and storage',
   };
 
+  /** Words reworded on Settings after #3642, each by the issue named beside it. */
+  const REWORDED_SINCE_3642: Readonly<Record<string, string>> = {
+    // #3644: so the ride's sounds are not read as the menus'.
+    Sounds: 'Ride sounds',
+    'Help with Sounds': 'Help with Ride sounds',
+  };
+  const REWORDED: Readonly<Record<string, string>> = {
+    ...REWORDED_BY_3642,
+    ...REWORDED_SINCE_3642,
+  };
+
   for (const data of ['empty', 'populated'] as const) {
     it(`settings, ${data}: every sentence of the one page before #3642 renders in the list or a group`, () => {
       const before = (
@@ -561,11 +581,11 @@ describe('#666 — every sentence a route rendered on main still renders on it',
         ),
       ]);
       const lost = (before ?? []).filter(
-        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED_BY_3642),
+        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED),
       );
       expect(lost, 'sentences Settings rendered before #3642 and no longer does').toEqual([]);
       // Each rewording names a line that really is gone, or it excuses nothing.
-      for (const old of Object.keys(REWORDED_BY_3642)) {
+      for (const old of Object.keys(REWORDED)) {
         expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
       }
     });

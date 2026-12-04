@@ -211,6 +211,52 @@ describe('Stop the test writes nothing where there is no effort to end — #3677
   });
 });
 
+describe('Stop the test pressed while the ride is paused or the trainer is lost — #3677', () => {
+  it('paused: the press ends the effort, and after Resume nothing above the floor is written', async () => {
+    const { trainer, session } = await rig();
+    session.start(seconds(0));
+    await ride(session, 0, stepStarts(7) + 30);
+    session.pause(seconds(stepStarts(7) + 31));
+    await flush(session);
+    session.finishEffort(seconds(stepStarts(7) + 40));
+    await flush(session);
+    expect(session.state().test?.endedBy).toBe('done');
+
+    const mark = trainer.wire.length;
+    session.resume(seconds(stepStarts(7) + 50));
+    await ride(session, stepStarts(7) + 51, THE_END + 60);
+    await flush(session);
+    const after = targetsWritten(trainer.wire, mark);
+    expect(
+      after.filter((target) => target > FLOOR),
+      `written: ${after.join(', ')}`,
+    ).toEqual([]);
+    // The effort ended where the pause kept the clock.
+    expect(session.state().test?.effortEndsAt).toBe(stepStarts(7) + 31);
+  });
+
+  it('link lost: the press ends the effort, and after Carry on nothing above the floor is written', async () => {
+    const { trainer, session } = await rig();
+    session.start(seconds(0));
+    await ride(session, 0, stepStarts(7) + 30);
+    session.linkLost(seconds(stepStarts(7) + 31));
+    await flush(session);
+    session.finishEffort(seconds(stepStarts(7) + 40));
+    await flush(session);
+    expect(session.state().test?.endedBy).toBe('done');
+
+    const mark = trainer.wire.length;
+    session.carryOn(seconds(stepStarts(7) + 50));
+    await ride(session, stepStarts(7) + 51, THE_END + 60);
+    await flush(session);
+    const after = targetsWritten(trainer.wire, mark);
+    expect(
+      after.filter((target) => target > FLOOR),
+      `written: ${after.join(', ')}`,
+    ).toEqual([]);
+  });
+});
+
 describe('the test rule is the effort’s only — #3677', () => {
   it('a stall in the warm-up is the ordinary rescue: relief, then the target back', async () => {
     const { trainer, session } = await rig();

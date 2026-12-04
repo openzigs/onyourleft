@@ -15,7 +15,12 @@ import Dexie from 'dexie';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { groupRideOf } from './persisted';
-import { GROUP_RIDE_LOG_MOST, type GroupRideFact } from './records';
+import {
+  GROUP_RIDE_LOG_MOST,
+  GROUP_RIDE_PULL_SECONDS_LEAST,
+  GROUP_RIDE_PULL_SECONDS_MOST,
+  type GroupRideFact,
+} from './records';
 import { SCHEMA_VERSIONS, TABLE } from './schema';
 import {
   ATHLETE_A,
@@ -117,6 +122,15 @@ const BAD: readonly unknown[] = [
     ...FACT,
     presses: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({ at: 1, press: 'pull-off' })),
   },
+  // #3631: a pull length the rider chose, which the line replays from: its seconds, in range.
+  { ...FACT, presses: [{ at: 20, press: 'pull-length' }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: '40' }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: Number.NaN }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: 0 }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: -40 }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: 3_601 }] },
+  // And no other press carries any.
+  { ...FACT, presses: [{ at: 20, press: 'pull-off', seconds: 40 }] },
   // #3420: a kind of ride from outside the list, or not a word.
   { ...FACT, kind: 'race' },
   { ...FACT, kind: 'Drop' },
@@ -308,6 +322,46 @@ describe('the group ride kept with its ride — #3303', () => {
     );
     expect(read.pressed?.rideFacts?.groupRide).toStrictEqual(pressed);
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
+  });
+
+  it('keeps each pull length the rider chose with its seconds, among the other presses (#3631)', async () => {
+    const open = await opened();
+    const chosen: GroupRideFact = {
+      ...FACT,
+      version: 16,
+      presses: [
+        { at: 12, press: 'pull-length', seconds: 40 },
+        { at: 12.5, press: 'pull-length', seconds: 50 },
+        { at: 71, press: 'pull-off' },
+        { at: 90, press: 'pull-length', seconds: 10 },
+        { at: 95, press: 'sit-in' },
+        { at: 140, press: 'pull-length', seconds: 120 },
+      ],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: chosen } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+      },
+      async (store) => store.getActivity(ATHLETE_A, ride.id),
+    );
+    expect(read?.rideFacts?.groupRide).toStrictEqual(chosen);
+    // The bounds themselves are kept: a window's second, and an hour.
+    const edges: GroupRideFact = {
+      ...FACT,
+      presses: [
+        { at: 1, press: 'pull-length', seconds: GROUP_RIDE_PULL_SECONDS_LEAST },
+        { at: 2, press: 'pull-length', seconds: GROUP_RIDE_PULL_SECONDS_MOST },
+      ],
+    };
+    const edge = rideFor(ATHLETE_A, { rideFacts: { groupRide: edges } });
+    const kept = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(edge);
+      },
+      async (store) => store.getActivity(ATHLETE_A, edge.id),
+    );
+    expect(kept?.rideFacts?.groupRide).toStrictEqual(edges);
   });
 
   it('keeps a drop ride with its kind and its dropped entries, read on a fresh connection (#3420)', async () => {

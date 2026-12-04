@@ -67,12 +67,17 @@ function template(id: string): WorkoutTemplate {
 }
 
 /** Ride built-in `id` from *Ride it*'s address for `forSeconds`, and open the Ride screen on it. */
-async function riding(id: string, forSeconds: number): Promise<RideController> {
+async function riding(
+  id: string,
+  forSeconds: number,
+  between?: (controller: RideController, tickOnce: () => Promise<void>) => Promise<void>,
+  untilFinished = false,
+): Promise<RideController> {
   const ride = builtInRideFromQuery(
     matchHash(hrefForRidingBuiltIn(template(id), EMPTY_TAILOR_DRAFT)).query,
   );
   if (ride === undefined) throw new Error('the address asks for no built-in');
-  const offered = offeredWorkout(ride, ATHLETE_A, undefined, 1_800_000_000);
+  const offered = offeredWorkout(ride, ATHLETE_A, undefined, 1_800_000_000, undefined);
   if (offered.status !== 'offered') throw new Error(offered.message);
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A' })],
@@ -106,11 +111,21 @@ async function riding(id: string, forSeconds: number): Promise<RideController> {
   await controller.requestTrainerControl();
   await controller.start();
   expect(controller.startWorkout(offered.record, watts(THRESHOLD))).toBe(true);
-  for (let guard = 0; (controller.getSnapshot().workout?.elapsedSeconds ?? 0) < forSeconds;) {
-    if ((guard += 1) > forSeconds * 3) throw new Error('the workout did not move on');
+  const done = (): boolean => {
+    const ridden = controller.getSnapshot().workout;
+    return untilFinished
+      ? ridden?.status === 'finished'
+      : (ridden?.elapsedSeconds ?? 0) >= forSeconds;
+  };
+  for (let guard = 0; !done();) {
+    if ((guard += 1) > 4000) throw new Error('the workout did not move on');
     bench.advance(seconds(1));
     await controller.tick(bench.now);
   }
+  await between?.(controller, async () => {
+    bench.advance(seconds(1));
+    await controller.tick(bench.now);
+  });
   mounted = await mount(
     <RideView
       controller={controller}
@@ -171,6 +186,41 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
     const cooling = await riding('ramp-test', RAMP_WARM_UP + 24 * 60 + 30);
     expect(cooling.getSnapshot().workout?.test?.stage).toBe('cool-down');
     expect(protocolLines()[0]?.textContent).toBe('The ramp is over. Spin easy.');
+  });
+
+  it('keeps saying the effort while the ramp is paused in it — where a ramp ends', async () => {
+    const controller = await riding(
+      'ramp-test',
+      RAMP_WARM_UP + 10 * 60 + 30,
+      async (each, tickOnce) => {
+        await each.pause();
+        await tickOnce();
+      },
+    );
+    const workout = controller.getSnapshot().workout;
+    expect(workout?.status).toBe('paused');
+    expect(workout?.test).toMatchObject({ kind: 'ramp', stage: 'effort' });
+    expect(protocolLines()[0]?.textContent).toBe(
+      "Ramp: +15 W each minute. Ride until you can't hold it.",
+    );
+  });
+
+  it('keeps saying the warm-up while the ramp is paused in it', async () => {
+    const controller = await riding('ramp-test', 60, async (each, tickOnce) => {
+      await each.pause();
+      await tickOnce();
+    });
+    expect(controller.getSnapshot().workout?.status).toBe('paused');
+    expect(controller.getSnapshot().workout?.test?.stage).toBe('warm-up');
+  });
+
+  it('says the ramp is over once the workout has finished', async () => {
+    const controller = await riding('ramp-test', 0, undefined, true);
+    expect(controller.getSnapshot().workout?.status).toBe('finished');
+    expect(controller.getSnapshot().workout?.test).toMatchObject({
+      kind: 'ramp',
+      stage: 'cool-down',
+    });
   });
 
   it('says nothing new for a workout that is not a test', async () => {

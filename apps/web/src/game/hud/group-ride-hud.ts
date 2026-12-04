@@ -195,6 +195,21 @@ export const GROUP_RIDE_WALKTHROUGH_TEXT: Readonly<Record<WalkthroughLine, strin
 export const GROUP_RIDE_CUE_LABEL = 'Group ride';
 
 /**
+ * A group ride standing still under a pause the rider made themselves and
+ * only a resume ends (#3621, the owner's ruling of 2026-12-03): a ride begun
+ * over a recording paused on the Ride screen. The notice's leading words, its
+ * sentence, and the control that resumes the recording. Never said for the
+ * recorder's automatic pause, which pedalling ends, nor while the HUD's own
+ * *Pause* holds the ride, whose *Resume* is in view.
+ * ⚠️ Draft wording awaiting the owner's approval.
+ */
+export const GROUP_RIDE_PAUSED_TEXT = {
+  label: 'Ride paused',
+  sentence: 'Resume it to set off.',
+  resume: 'Resume ride',
+} as const;
+
+/**
  * How long a cue stays on the HUD line, seconds of the group's clock: **8**,
  * the AI pacer's line's time (`@onyourleft/domain` §`MODEL_PACER_SAY_SHOWN_S`).
  * A feel parameter for the owner's ride.
@@ -291,6 +306,18 @@ export const GROUP_RIDE_QUIET_CUE_TEXT: Readonly<Partial<Record<CueKind, string>
  * pull request.
  */
 export const GROUP_RIDE_AHEAD_SENTENCE = 'Ahead of the group: ease back in.';
+
+/**
+ * What the announcer is offered when the rider changes their pull's length
+ * (#3631): *Pull length 40 seconds.*, at the cue's rank and through its one
+ * region, so it waits for the announcer's window as a cue does, the newest
+ * length in place of an older one, and gives way to a cue selected after it.
+ * It is the rider's own choice read back to them, not a cue: it is not on
+ * the cue line, and has no sound. ⚠️ A draft for the owner's approval.
+ */
+export function groupRidePullLengthEvent(seconds: number): AnnouncementEvent {
+  return { kind: 'group-ride-cue', text: `Pull length ${String(seconds)} seconds.` };
+}
 
 /** The key of the strip's place field. */
 export const GROUP_RIDE_LINE_KEY = 'group-ride-line';

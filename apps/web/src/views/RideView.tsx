@@ -231,8 +231,10 @@ function LiveRide({
             workouts?.athleteId ?? analysis?.athleteId ?? LOCAL_ATHLETE,
             own.heartRate,
             Date.now() / 1000,
+            // #3682: the ceiling on a link's starting point is the rider's own.
+            thresholdPower,
           ),
-    [ride, workouts, analysis, own.heartRate],
+    [ride, workouts, analysis, own.heartRate, thresholdPower],
   );
   /*
    * The owner's tablet check of 2026-12-02: *"When going into a workout not
