@@ -42,6 +42,7 @@ import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../
 import { RideView } from '../views/RideView';
 import {
   hrefForRidingBuiltIn,
+  startingPointAboveCeiling,
   STARTING_POINT_NOT_A_TEST,
   STARTING_POINT_OUT_OF_RANGE,
 } from '../workouts/built-in-ride';
@@ -333,6 +334,44 @@ describe('what stays refused — #3682', () => {
   });
 });
 
+describe('a link’s starting point over the ceiling is refused — the owner’s trainer-safety ruling of 2026-12-04', () => {
+  /** Ride on the screen at `query` for a while, and say what reached the trainer. */
+  async function refusedOn(query: string, sentence: string): Promise<void> {
+    const screen = await onTheScreen(query);
+    expect(rides(), query).toEqual([]);
+    expect(document.body.textContent).toContain(sentence);
+    await screen.ride(30);
+    expect(screen.controller.getSnapshot().workout).toBeUndefined();
+    expect(screen.targets(), query).toEqual([]);
+    screen.controller.dispose();
+    putAway();
+  }
+
+  it('with a threshold of 200 W: 221 W is refused and nothing is written; 220 W is offered', async () => {
+    await setThreshold(watts(200));
+    await refusedOn(queryFor('ramp-test', 221), startingPointAboveCeiling(200));
+    expect(startingPointAboveCeiling(200)).toContain('at most 220 W');
+
+    // The control: at the ceiling itself the test is offered, and rides from it.
+    const screen = await onTheScreen(queryFor('ramp-test', 220));
+    await pressRide(screen);
+    await screen.ride(2);
+    expect(screen.targets()[0]).toBe(Math.round(0.45 * 220));
+    expect(screen.controller.getSnapshot().workout?.thresholdWatts).toBe(220);
+    screen.controller.dispose();
+  });
+
+  it('with no threshold: 201 W is refused and nothing is written; 200 W is offered', async () => {
+    await refusedOn(queryFor('ramp-test', 201), startingPointAboveCeiling(undefined));
+
+    const screen = await onTheScreen(queryFor('ramp-test', 200));
+    await pressRide(screen);
+    await screen.ride(2);
+    expect(screen.targets()[0]).toBe(Math.round(0.45 * 200));
+    screen.controller.dispose();
+  });
+});
+
 describe('a rider with their own threshold and a starting point — #3682', () => {
   it('rides the test from the starting point, and offers no re-plan and no hold', async () => {
     await setThreshold(watts(240), 170);
@@ -384,6 +423,21 @@ describe('Too hard already? Start again lower — #3682', () => {
     expect(document.querySelector('[data-oyl-starting-point]')?.textContent).toContain('115 W');
     expect(screen.controller.getSnapshot().workout).toBeUndefined();
     screen.controller.dispose();
+  });
+
+  it('is not offered at the floor, where a lower starting point is the same number', async () => {
+    // `lowerStartingPoint` returns 80 W for 80 W (and 60 W for 60 W): the
+    // press would end the test and offer it again at the same number.
+    for (const from of [80, 60]) {
+      expect(lowerStartingPoint(watts(from))).toBe(from);
+      const screen = await onTheScreen(queryFor('ramp-test', from));
+      await pressRide(screen);
+      await rideTo(screen, 60);
+      expect(screen.controller.getSnapshot().workout?.test?.stage).toBe('warm-up');
+      expect(buttonSaying(START_AGAIN_LOWER), `from=${String(from)}`).toBeUndefined();
+      screen.controller.dispose();
+      putAway();
+    }
   });
 
   it('is not offered after the warm-up, nor for a test ridden from the rider’s own threshold', async () => {
