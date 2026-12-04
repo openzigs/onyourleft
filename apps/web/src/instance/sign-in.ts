@@ -2,8 +2,8 @@
 
 /**
  * The client half of signing in to an instance with the device key (#772),
- * and of adding this device to an athlete another device already signed in as
- * (#773).
+ * of adding this device to an athlete another device already signed in as
+ * (#773), and of adding it with a recovery code when no device is left (#3742).
  *
  * ## What this module does NOT do: talk to the network
  *
@@ -37,6 +37,7 @@ import {
   base32UnpaddedDecode,
   deviceStatementBytes,
   LINK_PURPOSE,
+  RECOVER_PURPOSE,
   toHex,
   unixSeconds,
   type DevicePurpose,
@@ -380,4 +381,57 @@ export async function linkThisDevice(
   const answer = await dependencies.sealed.post('/v1/auth/link', { ...statement, linkCode });
   if (answer.status !== 200) throw new InstanceSignInError(codeOf(answer.body));
   return signInToInstance(dependencies);
+}
+
+/**
+ * What a recovery that added this device's key came to (#3742): signed in, or
+ * — the key added but the sign-in after it refused — the error, with the new
+ * codes a reset answered all the same, so they are never lost to a sign-in
+ * that failed after the instance had already replaced the old ones.
+ */
+export type Recovered =
+  | { readonly kind: 'signed-in'; readonly signedIn: SignedIn }
+  | {
+      readonly kind: 'key-added';
+      readonly error: unknown;
+      readonly recoveryCodes?: readonly string[];
+    };
+
+/**
+ * Add THIS device's key to the athlete whose recovery code the rider typed
+ * (#3742, `POST /v1/auth/recover`), then sign in as that athlete. Signed with
+ * this device's own key for `oyl-recover-v1`, and sealed-only: the code
+ * crosses the edge only as ciphertext. With `reset`, the instance replaces the
+ * recovery codes and answers the new ones once, here — they are carried on
+ * the result whether or not the sign-in after it worked. Throws
+ * {@link InstanceSignInError} with the instance's code when nothing was added.
+ */
+export async function recoverThisDevice(
+  dependencies: SignInDependencies & { readonly sealed: InstanceTransport },
+  recoveryCode: string,
+  options: { readonly reset: boolean },
+): Promise<Recovered> {
+  refuseUnconfirmedPin(dependencies);
+  await dependencies.ensureLocalAthlete();
+  const key = await dependencies.signingKey();
+  const statement = await signedStatement(dependencies, key, RECOVER_PURPOSE);
+  const answer = await dependencies.sealed.post('/v1/auth/recover', {
+    ...statement,
+    recoveryCode,
+    ...(options.reset ? { reset: true } : {}),
+  });
+  if (answer.status !== 200) throw new InstanceSignInError(codeOf(answer.body));
+  const said = (answer.body as { recoveryCodes?: unknown } | null)?.recoveryCodes;
+  const recoveryCodes = Array.isArray(said)
+    ? said.filter((code): code is string => typeof code === 'string')
+    : undefined;
+  try {
+    const signedIn = await signInToInstance(dependencies);
+    return {
+      kind: 'signed-in',
+      signedIn: recoveryCodes === undefined ? signedIn : { ...signedIn, recoveryCodes },
+    };
+  } catch (error) {
+    return { kind: 'key-added', error, ...(recoveryCodes === undefined ? {} : { recoveryCodes }) };
+  }
 }

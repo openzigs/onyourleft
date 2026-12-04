@@ -95,12 +95,19 @@ import {
   linkThisDevice,
   PIN_DIFFERS,
   readInstanceAccount,
+  recoverThisDevice,
   signInToInstance,
   writeInstanceAccount,
   type InstanceAccount,
   type InstanceTransport,
   type SignInDependencies,
 } from './sign-in';
+import {
+  EMPTY_CODE_TEXT,
+  NOT_A_LINK_TEXT,
+  RECOVERY_REFUSAL_TEXT,
+  typedCode,
+} from './recovery-review';
 
 /**
  * Where this device keeps its session token for the instance it is connected
@@ -249,9 +256,43 @@ export type LinkCodeOutcome =
     }
   | { readonly kind: 'unavailable'; readonly text: string };
 
+/** One of this athlete's recovery addresses, as `GET /v1/auth/devices` lists it (#3742). */
+export interface RecoveryAddress {
+  readonly address: string;
+  /** Unix seconds; `null` for one not confirmed. */
+  readonly confirmedAt: number | null;
+  /** When its first week ends, Unix seconds; `null` once it recovers. */
+  readonly heldUntil: number | null;
+  /** The device key that gave it, or `null`. */
+  readonly boundByKey: string | null;
+}
+
 export type DevicesOutcome =
-  | { readonly kind: 'listed'; readonly devices: readonly InstanceDevice[] }
+  | {
+      readonly kind: 'listed';
+      readonly devices: readonly InstanceDevice[];
+      /** The recovery addresses beside them (#3742): the same answer lists both. */
+      readonly addresses: readonly RecoveryAddress[];
+    }
   | { readonly kind: 'unavailable'; readonly text: string };
+
+/**
+ * What a recovery came to (#3742): signed in — with the new codes when the
+ * rider asked for the full reset — or refused. A refusal may carry new codes
+ * too: the instance replaced them and added the key, and only the sign-in
+ * after it failed, so the screen must still show them once.
+ */
+export type RecoverOutcome =
+  | { readonly kind: 'connected'; readonly recoveryCodes?: readonly string[] }
+  | {
+      readonly kind: 'refused';
+      readonly text: string;
+      readonly recoveryCodes?: readonly string[];
+    };
+
+/** A recovery address given, confirmed or cleared (#3742) — or why not. */
+export type AddressOutcome =
+  { readonly kind: 'done' } | { readonly kind: 'refused'; readonly text: string };
 
 /**
  * This athlete's account-change log, as this device reads it (#1208, ADR 0047
@@ -333,6 +374,33 @@ export interface InstancePort {
   offerCard(card: string): Promise<CardOutcome>;
   /** The rider confirmed a card that differs from the pin: check it again, and replace the pin. */
   confirmCard(card: string): Promise<CardOutcome>;
+  /**
+   * Add THIS device to the athlete one of whose recovery codes the rider typed
+   * (#3742), with the instance's card — `POST /v1/auth/recover`, sealed-only,
+   * signed by this device's key — then sign in as that athlete. The card is
+   * checked against the instance's keys BEFORE anything is sent, and pinned.
+   * With `reset`, the instance replaces every recovery code and the outcome
+   * carries the new ones.
+   */
+  recover(card: string, recoveryCode: string, reset: boolean): Promise<RecoverOutcome>;
+  /**
+   * Give a recovery address (#3742, `POST /v1/auth/recovery-email`, sealed):
+   * the instance mails a code to it, and it recovers nothing until that code
+   * is typed into {@link confirmRecoveryAddress}.
+   */
+  addRecoveryAddress(address: string): Promise<AddressOutcome>;
+  /** Type the code mailed to a recovery address just given (#3742), sealed. */
+  confirmRecoveryAddress(code: string): Promise<AddressOutcome>;
+  /**
+   * Clear one of this athlete's recovery addresses (#3742), sealed. One past
+   * its first week needs `recoveryCode`, one of the rider's codes (checked by
+   * the instance, not spent); one in its first week is cleared without.
+   */
+  clearRecoveryAddress(address: string, recoveryCode: string): Promise<AddressOutcome>;
+  /** Whether the rider set aside the one-device nudge for this account on this device (#3742). */
+  recoveryNudgeDismissed(): boolean;
+  /** Set the one-device nudge aside for this account, on this device (#3742). */
+  dismissRecoveryNudge(): void;
   /** A link code for another device, shown with this device's card (#773, D-6). */
   linkCode(): Promise<LinkCodeOutcome>;
   /** This athlete's devices on the instance (#773). */
@@ -549,6 +617,53 @@ export const RENAME_REFUSAL_TEXT = {
   'no-answer': 'The instance did not answer, so your name there is not changed. Try again.',
 } as const;
 
+/**
+ * What the rider is told when a recovery code did not add this device (#3742).
+ * ⚠️ Draft wording for the owner to approve.
+ */
+export const RECOVER_REFUSAL_TEXT = {
+  empty: 'Type one of your recovery codes.',
+  link: 'That is a link, not a recovery code. Type one of the codes you were shown when you joined.',
+  code_unknown:
+    'That is not one of your recovery codes on this server. Check it, and type it again.',
+  code_used: 'That recovery code has been used already. Each one works once, so type another.',
+  code_expired: 'That code has expired. Type one of your recovery codes.',
+  key_in_use:
+    'This device is already on an account on this server, so a recovery code cannot add it. ' +
+    'Connect with the server’s card instead.',
+  /** The key was added, and only the sign-in after it did not work. */
+  'not-signed-in':
+    'This device was added to your account, but signing in afterwards did not work. Connect ' +
+    'with the server’s card to sign in.',
+} as const;
+
+/**
+ * What the rider is told when a recovery address was not given, confirmed or
+ * cleared (#3742). ⚠️ Draft wording for the owner to approve.
+ */
+export const RECOVERY_ADDRESS_REFUSAL_TEXT = {
+  ...RECOVERY_REFUSAL_TEXT,
+  not_found:
+    'This server does not send mail, so it cannot keep a recovery address. Keep your recovery ' +
+    'codes safe, or add another of your devices.',
+  validation_failed: 'That is not an email address this server takes. Check it, and try again.',
+  rate_limited:
+    'Addresses have been given from this account too often in the last hour, so nothing was ' +
+    'sent. Try again later.',
+  internal: 'The server could not send the mail, so nothing was kept. Try again later.',
+  step_up_required:
+    'That address is past its first week, so clearing it needs one of your recovery codes.',
+  code_unknown: 'That is not the code that was mailed. Check it, and type it again.',
+  code_used: 'That code has been used already.',
+  code_expired: 'That code has expired. Give the address again for a new one.',
+  address_in_use: 'Another account on this server already has that address.',
+  empty: EMPTY_CODE_TEXT,
+  link: NOT_A_LINK_TEXT,
+  'signed-out':
+    'The instance no longer accepts this device’s sign-in. Disconnect and connect again.',
+  'no-answer': 'The server did not answer, so nothing changed. Try again.',
+} as const;
+
 /** The longest recovery address this app will show: RFC 5321's 254. */
 const MAXIMUM_SHOWN_ADDRESS = 254;
 
@@ -624,6 +739,29 @@ function deviceFrom(value: unknown): InstanceDevice | undefined {
     return undefined;
   }
   return { publicKey: row.publicKey, addedAt, lastUsedAt, revokedAt, thisDevice: row.thisDevice };
+}
+
+/** One recovery address as the instance listed it, or `undefined` for one this app will not show. */
+function recoveryAddressFrom(value: unknown): RecoveryAddress | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const row = value as Record<string, unknown>;
+  const time = (field: unknown): number | null | undefined =>
+    field === null ? null : typeof field === 'number' && Number.isFinite(field) ? field : undefined;
+  const address = showable(row.address, MAXIMUM_SHOWN_ADDRESS);
+  const confirmedAt = time(row.confirmedAt);
+  const heldUntil = time(row.heldUntil);
+  if (
+    address === null ||
+    confirmedAt === undefined ||
+    heldUntil === undefined ||
+    !(
+      row.boundByKey === null ||
+      (typeof row.boundByKey === 'string' && DEVICE_KEY.test(row.boundByKey))
+    )
+  ) {
+    return undefined;
+  }
+  return { address, confirmedAt, heldUntil, boundByKey: row.boundByKey };
 }
 
 const ACCOUNT_CHANGE_KINDS: readonly AccountChangeEntry['kind'][] = [
@@ -730,7 +868,13 @@ export const INSTANCE_AGREEMENT_STORAGE_KEYS = [
   // efforts on, by their identifiers (`leaderboard-port.ts` §`HELD_STORAGE_KEY`),
   // so the rider can still take them off once the device would no longer send them.
   'oyl.instance-leaderboards.v1',
+  // #3742: the one-device nudge, set aside for one account on one instance
+  // ({@link RECOVERY_NUDGE_STORAGE_KEY}), so the next account meets it again.
+  'oyl.instance-recovery-nudge.v1',
 ] as const;
+
+/** Where the one-device nudge's dismissal is kept (#3742): `{ origin, athleteId }`. */
+export const RECOVERY_NUDGE_STORAGE_KEY = INSTANCE_AGREEMENT_STORAGE_KEYS[5];
 
 /** Where the terms this device last marked read are kept (#909): `{ origin, version }`. */
 export const TERMS_READ_STORAGE_KEY = INSTANCE_AGREEMENT_STORAGE_KEYS[3];
@@ -1410,6 +1554,36 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
     }
   }
 
+  /**
+   * One sealed call on the rider's recovery addresses (#3742): a 204 is done,
+   * and anything else is the instance's refusal in the rider's words —
+   * `codes` first, for a code whose refusal means something else here.
+   */
+  async function addressCall(
+    path: string,
+    body: Readonly<Record<string, unknown>>,
+    codes: Readonly<Record<string, string>> = {},
+  ): Promise<AddressOutcome> {
+    const said = RECOVERY_ADDRESS_REFUSAL_TEXT;
+    try {
+      const session = await sealedSessionOf(dependencies, kit);
+      if (session.kind === 'closed') return { kind: 'refused', text: session.text };
+      const answer = await session.sealed.call('POST', path, { token: session.token, body });
+      if (answer.status === 204) return { kind: 'done' };
+      const code = (answer.body as { error?: { code?: unknown } } | null)?.error?.code;
+      // Own keys only: an answer naming `constructor` reads no prototype's.
+      const own = (table: Readonly<Record<string, string>>): string | undefined =>
+        typeof code === 'string' && Object.hasOwn(table, code) ? table[code] : undefined;
+      // ⚠️ The code before the status: a wrong code is a 401 too (`code_unknown`),
+      // and it is not a sign-in that ended.
+      const text =
+        own(codes) ?? own(said) ?? (answer.status === 401 ? said['signed-out'] : said['no-answer']);
+      return { kind: 'refused', text };
+    } catch {
+      return { kind: 'refused', text: said['no-answer'] };
+    }
+  }
+
   return {
     current: async () => {
       const connection = held();
@@ -1512,6 +1686,124 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       } catch (error) {
         return { kind: 'refused', text: refusalFor(error) };
       }
+    },
+
+    recover: async (card, recoveryCode, reset) => {
+      const typed = typedCode(recoveryCode);
+      if (!typed.ok) return { kind: 'refused', text: RECOVER_REFUSAL_TEXT[typed.problem] };
+      const cardText = card.trim();
+      const parsed = parseInstanceCard(cardText);
+      if (!parsed.ok) return { kind: 'refused', text: cardRefusalText(parsed.problem) };
+      const decision = instanceAddress(parsed.card.origin);
+      if (decision.kind === 'refused') {
+        return { kind: 'refused', text: addressRefusalText(decision.why) };
+      }
+      if (decision.origin !== parsed.card.origin) {
+        return { kind: 'refused', text: cardRefusalText('not-a-card') };
+      }
+      // Recovering is sealed-only (#1194): a copy of the app that may not seal sends nothing.
+      if (!sealedBuildOffered(dependencies.loadedFrom)) {
+        return { kind: 'refused', text: WEB_BUILD_TEXT };
+      }
+      try {
+        const http = instanceHttp(decision.origin, dependencies.send);
+        // The card first (D-6): a card the served keys do not verify under sends nothing more.
+        const checked = await checkCard(cardText, decision.origin, servedKeysAt(http), crypto);
+        if (checked.kind === 'refused') return checked;
+        if (checked.instanceKey === undefined) {
+          return { kind: 'refused', text: checked.sealingText ?? INSTANCE_KEY_TEXT.unreachable };
+        }
+        const recovered = await recoverThisDevice(
+          {
+            ...signIn(decision.origin, http),
+            pin: { fingerprint: checked.fingerprint, keyTrust: checked.keyTrust },
+            sealed: sealedFor(decision.origin, checked.instanceKey),
+          },
+          typed.code,
+          { reset },
+        );
+        if (recovered.kind === 'key-added') {
+          return {
+            kind: 'refused',
+            text: RECOVER_REFUSAL_TEXT['not-signed-in'],
+            ...(recovered.recoveryCodes === undefined
+              ? {}
+              : { recoveryCodes: recovered.recoveryCodes }),
+          };
+        }
+        const { signedIn } = recovered;
+        storage.setItem(
+          INSTANCE_SESSION_STORAGE_KEY,
+          JSON.stringify({ origin: decision.origin, token: signedIn.sessionToken }),
+        );
+        return {
+          kind: 'connected',
+          ...(signedIn.recoveryCodes === undefined
+            ? {}
+            : { recoveryCodes: signedIn.recoveryCodes }),
+        };
+      } catch (error) {
+        if (error instanceof InstanceSignInError) {
+          switch (error.code) {
+            case 'code_unknown':
+            case 'code_used':
+            case 'code_expired':
+            case 'key_in_use':
+              return { kind: 'refused', text: RECOVER_REFUSAL_TEXT[error.code] };
+            default:
+              break;
+          }
+        }
+        return { kind: 'refused', text: refusalFor(error) };
+      }
+    },
+
+    addRecoveryAddress: (address) =>
+      addressCall('/v1/auth/recovery-email', { address: address.trim() }),
+
+    confirmRecoveryAddress: async (code) => {
+      const typed = typedCode(code);
+      if (!typed.ok) return { kind: 'refused', text: RECOVERY_ADDRESS_REFUSAL_TEXT[typed.problem] };
+      return addressCall('/v1/auth/recovery-email/confirm', { token: typed.code });
+    },
+
+    clearRecoveryAddress: async (address, recoveryCode) => {
+      let stepUp: { recoveryCode?: string } = {};
+      if (recoveryCode.trim() !== '') {
+        const typed = typedCode(recoveryCode);
+        if (!typed.ok) return { kind: 'refused', text: RECOVER_REFUSAL_TEXT[typed.problem] };
+        stepUp = { recoveryCode: typed.code };
+      }
+      // A code the rider typed here is one of their recovery codes, so its
+      // refusals are the recovery code's, not a mailed code's.
+      return addressCall(
+        '/v1/auth/recovery-email/clear',
+        { address, ...stepUp },
+        stepUp.recoveryCode === undefined ? {} : RECOVER_REFUSAL_TEXT,
+      );
+    },
+
+    recoveryNudgeDismissed: () => {
+      const account = readInstanceAccount(storage);
+      if (account === undefined) return false;
+      try {
+        const held = JSON.parse(storage.getItem(RECOVERY_NUDGE_STORAGE_KEY) ?? 'null') as {
+          origin?: unknown;
+          athleteId?: unknown;
+        } | null;
+        return held?.origin === account.origin && held.athleteId === account.instanceAthleteId;
+      } catch {
+        return false;
+      }
+    },
+
+    dismissRecoveryNudge: () => {
+      const account = readInstanceAccount(storage);
+      if (account === undefined) return;
+      storage.setItem(
+        RECOVERY_NUDGE_STORAGE_KEY,
+        JSON.stringify({ origin: account.origin, athleteId: account.instanceAthleteId }),
+      );
     },
 
     claimOwner: async (line) => {
@@ -1729,10 +2021,23 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           return { kind: 'unavailable', text: DEVICES_UNAVAILABLE_TEXT['no-answer'] };
         }
         const devices = rows.map(deviceFrom);
-        if (devices.some((device) => device === undefined)) {
+        const listedAddresses = (answer.body as { recoveryAddresses?: unknown } | null)
+          ?.recoveryAddresses;
+        // #3742: an instance before #1194 lists no addresses; it holds none.
+        const addresses = Array.isArray(listedAddresses)
+          ? listedAddresses.map(recoveryAddressFrom)
+          : [];
+        if (
+          devices.some((device) => device === undefined) ||
+          addresses.some((address) => address === undefined)
+        ) {
           return { kind: 'unavailable', text: DEVICES_UNAVAILABLE_TEXT['no-answer'] };
         }
-        return { kind: 'listed', devices: devices as InstanceDevice[] };
+        return {
+          kind: 'listed',
+          devices: devices as InstanceDevice[],
+          addresses: addresses as RecoveryAddress[],
+        };
       } catch {
         return { kind: 'unavailable', text: DEVICES_UNAVAILABLE_TEXT['no-answer'] };
       }
