@@ -2091,13 +2091,15 @@ ul.oyl-sections.oyl-game-courses__list {
 
 /*
  * A WORKOUT'S CARD — #3665 (`workouts/WorkoutCard.tsx`), on both Workouts
- * lists. The name (the link) and the length (a Reading) on one row, a muted
- * line of facts under the name, and the profile across the foot at 4rem —
- * taller than a route's, so a 60 % block and a 90 % block differ by more than
- * their colour.
+ * lists. The name (the link) and a muted line of facts, each the card's whole
+ * width, then the profile at 4rem — taller than a route's, so a 60 % block and
+ * a 90 % block differ by more than their colour — with the length (a Reading)
+ * beside it, in a column at least 6.5rem wide so every card's profile is the
+ * same width. Beside the name, the reading wrapped most names and facts on
+ * the CI runner's font: 8.4 phone screens of built-ins, over the issue's 8.
  *
  * ⚠️ **The card is the link's target.** The name's `::after` covers the card,
- * so the name needs no 44 px row of its own and a card is about 112 px tall:
+ * so the name needs no 44 px row of its own and a card is about 108 px tall:
  * a phone's 56 built-ins are under eight screens where they were 22. The card
  * is the containing block; the drawing takes no press, so a press on it falls
  * through to the link. `list-detail.browser.spec.ts` §"#3665" measures both.
@@ -2106,11 +2108,11 @@ ul.oyl-sections.oyl-game-courses__list {
   --oyl-shape-card-art-height: 4rem;
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(6.5rem, auto);
   grid-template-areas:
-    'name length'
-    'facts length'
-    'art art';
+    'name name'
+    'facts facts'
+    'art length';
   align-items: center;
   column-gap: var(--oyl-space-sm);
   padding: var(--oyl-space-xs) var(--oyl-space-sm);
@@ -2137,6 +2139,7 @@ ul.oyl-sections.oyl-game-courses__list {
 
 .oyl-workout-card__length {
   grid-area: length;
+  justify-self: end;
   margin: 0;
   white-space: nowrap;
 }

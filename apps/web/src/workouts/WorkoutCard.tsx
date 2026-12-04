@@ -13,21 +13,25 @@ import { WorkoutCardArt } from './WorkoutCardArt';
  * and the built-ins (`BuiltInWorkouts.tsx`) draw the same card.
  *
  * ```
- *  Easy spin                            30 min    name (the link); length, a Reading
+ *  Easy spin                                      the name, the link, the whole width
  *  Recovery · hardest 50% of threshold            one muted line of facts
- *  100%┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈       the profile, 4rem, on one scale
+ *  100%┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈   30 min    the profile, 4rem, on one scale; the length
  * ```
  *
  * The length is what a rider picks a workout by, so it is a {@link Reading},
  * one value-unit pair per unit ("1 h 5 min" is two: #1000), whose text is the
- * length in words. The shape sentence is on the workout's detail, not here:
+ * length in words. It is beside the profile rather than beside the name, as
+ * #3665's sketch drew it: on the CI runner's wider font a name and its facts
+ * wrapped beside the reading on most cards, and 56 built-ins came to 8.4
+ * phone screens where the issue's bound is 8. Beside the profile, nothing
+ * shares the name's row and the card is about 108 px. The shape sentence is on the workout's detail, not here:
  * the drawing says it at a glance and the detail says it in words.
  *
  * ⚠️ **The card is the link's target, and the link is still the name.** The
  * name's `::after` covers the card (`theme.css` §`.oyl-workout-card`), so a
  * thumb anywhere on the card opens it, and the card can be as short as its
- * words: a 44 px row for the name alone made 56 built-ins more than eight
- * screens on a phone. The drawing takes no press (`pointer-events: none`).
+ * words: a 44 px row for the name alone would make 56 built-ins more than
+ * eight screens on a phone. The drawing takes no press (`pointer-events: none`).
  *
  * Its zones are named once, after the list, by the list (#2039).
  */
