@@ -1128,3 +1128,36 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   (D-6.1), no bot rides differently, and the rider's physics is not touched (D-4.5). Built in
   `apps/web/src/game/group-ride/ride-group.ts`, `apps/web/src/game/lap-race/pack-layout.ts`
   and `packages/domain/src/group-ride/cues.ts`, `GROUP_RIDE_CODE_VERSION` 14. (#3622)
+- **2026-12-02** — **The entry of 2026-12-01 on what the rider is told of a wait, narrowed: the
+  line is *waiting for you* only while the rider is off the back.** The owner's tablet ride of
+  2026-12-02, on a no-drop ride: the *Group* field read *Waiting for you* with the rider on the
+  wheel, a gap of two feet, "In line 6 of 8". *"I understand that the group is waiting on me
+  and will slow if I do not show the correct power to hold the speed. It is confusing
+  though."* A hold outlasts the rider's return: a wait until they have sat inside the 1 m
+  wheel band for 3 s or have stopped closing for 5 s, and a regroup for 10 s after they are
+  inside the reach. Through that the strip said the line was waiting for a rider who was
+  on it.
+  1. ***Waiting for you*, on the strip, only while the line is waiting for the rider**: a hold
+     they are told of, with them `gapped`, `off-the-back` or `dropped`, or stopped. A rider who
+     has stopped is waited for wherever they are in the line, as the entry of 2026-12-01 has
+     it. Once the strip has said it, it says it until the rider is inside 3.5 m of the wheel
+     or the hold ends, so a rider who sits at the edge of the 5 m band does not read the one
+     and then the other every second (the review of the build).
+  2. **With the line, on a wheel or on its front, while it is still held for them: *Riding at
+     your pace***, under the group's speed, in place of the average chosen. The speed is
+     shown, as it is whenever the line rides.
+  3. **The cue already follows this, and is not changed**: *The group is waiting for you* is
+     said once, in the window a hold the rider is told of begins, and every such hold begins
+     with the rider off the wheel behind the line (past 15 m, or `gapped` or `off-the-back`
+     over a crest) or stopped. It was the strip that went on saying it. A rider back on the
+     wheel and off it again while the line still holds is not told a second time; the strip
+     says it again, which is silent.
+  **The maintainer's choices, for the owner to rule on:** the words *Riding at your pace* (the
+  issue's own suggestion); that the rider's 5 m band and not the 1 m wheel band is "on the
+  wheel" here, as it is for the rider's role; and that a stopped rider on the wheel still
+  reads *Waiting for you*.
+  No rule of the line is changed: when it holds, how fast, and when the hold ends are as they
+  were. Nothing here sets, moves or reads a trainer target (D-6.1). Built in
+  `packages/domain/src/group-ride/no-drop.ts` (`noDropWaitingForRider`, `noDropPacedToRider`)
+  and `apps/web/src/game/` `group-ride/ride-group.ts` and `hud/group-ride-hud.ts`. What a ride
+  keeps is unchanged, so `GROUP_RIDE_CODE_VERSION` is not raised for it. (#3632)

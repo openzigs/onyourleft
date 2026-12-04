@@ -18,6 +18,7 @@ import {
   LINE_PHASES,
   RIDER_ROLES,
   GROUP_DROP_WARNING_MS,
+  noDropWaitTold,
   watts,
   type GroupRideKind,
   type CueLevel,
@@ -42,6 +43,7 @@ import {
   GROUP_BOT_STRENGTH_SPREAD,
   GROUP_MOVE_LANE,
   GROUP_PULL_OFF_LANE,
+  GROUP_WAITING_BACK_METRES,
   GROUP_RIDE_RIDER_ID,
   groupLine,
   groupRideDrawing,
@@ -1184,8 +1186,16 @@ describe('the line held for the rider on the strip — #3421', () => {
   it('says the line is waiting while it waits or regroups, and nothing while it rides', () => {
     const session = started();
     expect(groupRideStrip(session, true).waiting).toBeUndefined();
-    /** `session` with the line in `phase`, held so for the rider or not, told of or not (#3593). */
-    const inPhase = (phase: GroupRideSession['phase'], told: boolean): GroupRideSession => ({
+    /**
+     * `session` with the line in `phase`, held so for the rider or not, told of
+     * or not (#3593), and the rider standing off the wheel behind it unless
+     * said (#3632).
+     */
+    const inPhase = (
+      phase: GroupRideSession['phase'],
+      told: boolean,
+      standing: GroupRideSession['state']['noDrop']['standing'] = 'gapped',
+    ): GroupRideSession => ({
       ...session,
       phase,
       state: {
@@ -1194,12 +1204,29 @@ describe('the line held for the rider on the strip — #3421', () => {
           ...session.state.noDrop,
           hold: phase === 'waiting' || phase === 'regrouping' ? phase : null,
           told,
+          standing,
         },
       },
     });
     for (const phase of ['waiting', 'regrouping'] as const) {
-      expect(groupRideStrip(inPhase(phase, true), true).waiting).toBe(true);
+      for (const standing of ['gapped', 'off-the-back', 'dropped'] as const) {
+        const strip = groupRideStrip(inPhase(phase, true, standing), true);
+        expect(strip.waiting, `${phase}, ${standing}`).toBe(true);
+        expect(strip.pacing, `${phase}, ${standing}`).toBeUndefined();
+      }
+      // #3632: with the line, on a wheel or its front, it is not waiting for them.
+      const withIt = groupRideStrip(inPhase(phase, true, 'with'), true);
+      expect(withIt.waiting, phase).toBeUndefined();
+      expect(withIt.pacing, phase).toBe(true);
+      // Stopped, they are waited for wherever they are.
+      const stopped = groupRideStrip({ ...inPhase(phase, true, 'with'), stopped: true }, true);
+      expect(stopped.waiting, phase).toBe(true);
+      expect(stopped.pacing, phase).toBeUndefined();
+      // Off the front the strip says Ahead, and neither.
+      const ahead = groupRideStrip(inPhase(phase, true, 'off-the-front'), true);
+      expect([ahead.waiting, ahead.pacing]).toStrictEqual([undefined, undefined]);
     }
+    expect(groupRideStrip(inPhase('waiting', false, 'with'), true).pacing).toBeUndefined();
     // A wait the rider is not told of, a soft wait or a set-off, says nothing (#3593).
     expect(groupRideStrip(inPhase('waiting', false), true).waiting).toBeUndefined();
     for (const phase of ['steady', 'changing', 'latching'] as const) {
@@ -1447,6 +1474,150 @@ describe('what the rider is told of a wait — #3593, the owner’s ruling of 20
     const regroups = cuesOf(frames).filter((each) => each.kind === 'regroup');
     expect(regroups).toHaveLength(1);
     expect(regroups[0]?.seconds).toBeLessThanOrEqual(42);
+  });
+
+  /** {@link lost} to 70 s; then back toward the line, to sit three metres off its wheel. */
+  const backOnTheWheel = (seconds: number): number =>
+    seconds <= 70 ? lost(seconds) : Math.max(3, 20 - (seconds - 70) * 2);
+
+  it('#3632: on the wheel of a line still held for them, reads its speed and Riding at your pace, never Waiting for you', () => {
+    const frames = placed(backOnTheWheel, 110);
+    // Waited for past 15 m, and told so, as before.
+    const waited = frames.filter(({ strip }) => strip.waiting === true);
+    expect(waited.length).toBeGreaterThan(20);
+    expect(waited[0]?.session.state.noDrop.behindM).toBeGreaterThan(15);
+    // Every frame that says it has them off the wheel, or not yet back inside the 3.5 m it
+    // is held to once said (the review of #3637): never on the wheel itself.
+    for (const { session, seconds } of waited) {
+      expect(session.state.noDrop.behindM, `${String(seconds)} s`).toBeGreaterThan(
+        GROUP_WAITING_BACK_METRES,
+      );
+    }
+    // Back three metres off the wheel, the line is still held for them: a wait ends only
+    // once they have sat inside its 1 m band for 3 s, or have stopped closing for 5 s.
+    const back = frames.filter(
+      ({ seconds, session }) =>
+        seconds > 70 &&
+        session.state.noDrop.behindM <= GROUP_WAITING_BACK_METRES &&
+        session.state.noDrop.hold === 'waiting',
+    );
+    // Two seconds of it here: this rider stops closing as they arrive, and the wait lets go.
+    expect(back.length).toBeGreaterThanOrEqual(8);
+    for (const { strip, group, seconds } of back) {
+      expect(strip.waiting, `${String(seconds)} s`).toBeUndefined();
+      expect(strip.pacing, `${String(seconds)} s`).toBe(true);
+      expect(group?.value, `${String(seconds)} s`).not.toBe(GROUP_RIDE_TEXT.waiting);
+      expect(group?.value).toMatch(/^\d+$/);
+      expect(group?.unit).toBe('mph');
+      expect(group?.detail).toBe(GROUP_RIDE_TEXT.atYourPace);
+    }
+    // The gap the strip reads there is inside the wheel band, as on the tablet (2 ft).
+    expect(last(back).strip.gapMetres).toBeLessThanOrEqual(5);
+    // Said once, when the line began to wait for them past 15 m, and not again as they came
+    // back: the cue was never the strip's fault, and is unchanged.
+    const regroups = cuesOf(frames).filter((each) => each.kind === 'regroup');
+    expect(regroups).toHaveLength(1);
+    expect(regroups[0]?.seconds).toBeLessThanOrEqual(64);
+  });
+
+  it('#3632: says it once for the hold: back on the wheel and off it again while the line still holds, nothing more', () => {
+    // Off to 20 m, back to three, out to 4.6 m for a second, and then out to nine, all in the
+    // one hold. Measured: 8 frames of Riding at your pace, 4 of them out past 4 m, and 20
+    // frames off the wheel after.
+    const yoyo = (seconds: number): number =>
+      seconds <= 79.75
+        ? backOnTheWheel(seconds)
+        : seconds <= 80.9
+          ? 4.6
+          : Math.min(9, 4.6 + (seconds - 80.9) * 4);
+    const frames = placed(yoyo, 90);
+    const onIt = frames.filter(({ strip }) => strip.pacing === true);
+    expect(onIt.length).toBeGreaterThanOrEqual(7);
+    // Once it has read Riding at your pace, it reads that for as long as the line holds and
+    // the rider is within the 5 m band: out past the 3.5 m it came back at is not Waiting
+    // again (the re-review of #3637: the reading is held both ways).
+    const within = frames.filter(
+      ({ seconds, session }) =>
+        seconds >= (onIt[0]?.seconds ?? Number.POSITIVE_INFINITY) &&
+        session.state.noDrop.hold === 'waiting' &&
+        session.state.noDrop.behindM <= 5,
+    );
+    const outPast = within.filter(
+      ({ session }) => session.state.noDrop.behindM > GROUP_WAITING_BACK_METRES + 0.5,
+    );
+    expect(within.length).toBeGreaterThanOrEqual(7);
+    expect(outPast.length).toBeGreaterThanOrEqual(3);
+    expect(within.every(({ strip }) => strip.pacing === true && strip.waiting === undefined)).toBe(
+      true,
+    );
+    // Off the wheel again, the line still holding for them: the strip follows the road.
+    const after = frames.filter(
+      ({ seconds, session }) =>
+        seconds > last(onIt).seconds &&
+        session.state.noDrop.hold === 'waiting' &&
+        session.state.noDrop.behindM > 5,
+    );
+    expect(after.length).toBeGreaterThanOrEqual(18);
+    expect(after.every(({ strip }) => strip.waiting === true)).toBe(true);
+    expect(cuesOf(frames).filter((each) => each.kind === 'regroup')).toHaveLength(1);
+  });
+
+  it('#3632: does not flip at the band’s edge: a rider alternating 4.6 m and 5.4 m off the wheel reads one thing', () => {
+    // Off to 20 m and waited for; back to the edge of the 5 m band, a second either side of it.
+    const atTheEdge = (seconds: number): number =>
+      seconds <= 77 ? backOnTheWheel(seconds) : Math.floor(seconds) % 2 === 0 ? 4.6 : 5.4;
+    const frames = placed(atTheEdge, 130);
+    const edge = frames.filter(
+      ({ seconds, session }) => seconds > 78 && noDropWaitTold(session.state.noDrop),
+    );
+    // The line holds for them through it, and their standing does alternate.
+    expect(edge.length).toBeGreaterThan(100);
+    const standings = edge.map(({ session }) => session.state.noDrop.standing);
+    expect(
+      standings.filter((each, at) => at > 0 && each !== standings[at - 1]).length,
+    ).toBeGreaterThan(20);
+    // The reading does not: Waiting for you throughout, with at most one change.
+    const readings = edge.map(({ strip }) => (strip.waiting === true ? 'waiting' : 'pacing'));
+    expect(
+      readings.filter((each, at) => at > 0 && each !== readings[at - 1]).length,
+    ).toBeLessThanOrEqual(1);
+    expect(readings[0]).toBe('waiting');
+    expect(edge.every(({ strip }) => strip.waiting !== true || strip.pacing === undefined)).toBe(
+      true,
+    );
+  });
+
+  it('#3632: comes back to Riding at your pace once the rider is inside 3.5 m, and not at 4.6 m', () => {
+    expect(GROUP_WAITING_BACK_METRES).toBe(3.5);
+    // Waited for, then two seconds at 4.6 m, then in to 3 m.
+    const closing = (seconds: number): number =>
+      seconds <= 77 ? backOnTheWheel(seconds) : seconds <= 79.5 ? 4.6 : 3;
+    const frames = placed(closing, 84);
+    const held = frames.filter(
+      ({ seconds, session }) => seconds > 78 && noDropWaitTold(session.state.noDrop),
+    );
+    const at46 = held.filter(({ seconds }) => seconds <= 79.5);
+    const at3 = held.filter(({ seconds }) => seconds > 80.25);
+    expect(at46.length).toBeGreaterThanOrEqual(4);
+    expect(at46.every(({ strip }) => strip.waiting === true)).toBe(true);
+    expect(at3.length).toBeGreaterThanOrEqual(2);
+    expect(at3.every(({ strip }) => strip.pacing === true && strip.waiting === undefined)).toBe(
+      true,
+    );
+  });
+
+  it('#3632: holds the reading only while the line holds: sat at 4.6 m until the wait lets go, the strip says neither', () => {
+    const frames = placed((seconds) => (seconds <= 77 ? backOnTheWheel(seconds) : 4.6), 95);
+    const end = last(frames);
+    expect(noDropWaitTold(end.session.state.noDrop)).toBe(false);
+    expect(end.session.state.noDrop.behindM).toBeGreaterThan(GROUP_WAITING_BACK_METRES);
+    expect([end.strip.waiting, end.strip.pacing]).toStrictEqual([undefined, undefined]);
+    // And it was Waiting for you there for as long as the line did hold.
+    const held = frames.filter(
+      ({ seconds, session }) => seconds > 78.5 && noDropWaitTold(session.state.noDrop),
+    );
+    expect(held.length).toBeGreaterThanOrEqual(4);
+    expect(held.every(({ strip }) => strip.waiting === true)).toBe(true);
   });
 
   it('reads the gap to the line, not to the sweep sat with the rider, so the two fields agree', () => {

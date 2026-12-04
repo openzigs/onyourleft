@@ -556,6 +556,32 @@ describe('the role strip on the real HUD — #3305', () => {
     expect(lost?.value).toBe(NO_READING);
   });
 
+  it('#3632: held for a rider who is on its wheel, shows the group’s speed and Riding at your pace, never Waiting for you', async () => {
+    const paced: GroupRideHud = { ...IN_LINE, pacing: true };
+    mounted = await mount(panel(paced, undefined));
+    expect(field('Group')).toBe(`Group 31 km/h ${GROUP_RIDE_TEXT.atYourPace}`);
+    expect(GROUP_RIDE_TEXT.atYourPace).toBe('Riding at your pace');
+    const [, group] = groupRideReadings(paced, 'imperial');
+    expect(group?.value).not.toBe(GROUP_RIDE_TEXT.waiting);
+    expect(group?.word).toBeUndefined();
+    expect(group?.unit).toBe('mph');
+    expect(group?.detail).toBe(GROUP_RIDE_TEXT.atYourPace);
+    // Not held for them, the average chosen is under the speed as it was.
+    const [, riding] = groupRideReadings({ ...paced, pacing: undefined }, 'metric');
+    expect(riding?.detail).toBe('Target average 30');
+    // Off the wheel, it is waiting for them, and says so in place of the speed.
+    const [, waiting] = groupRideReadings({ ...IN_LINE, waiting: true }, 'metric');
+    expect(`${waiting?.value ?? ''} ${waiting?.detail ?? ''}`).toBe('Waiting for you');
+    // A quiet mark is drawn over it for its shown time (#3446), and no reading draws neither.
+    const [, marked] = groupRideReadings({ ...paced, mark: 'close-gap' }, 'metric');
+    expect(marked?.detail).toBe(GROUP_RIDE_MARK_TEXT['close-gap']);
+    const [, lost] = groupRideReadings({ ...paced, live: false }, 'metric');
+    expect(lost?.value).toBe(NO_READING);
+    expect(lost?.detail).toBe('Target average 30');
+    // As long as the widest the average chosen is drawn at, and no longer.
+    expect(GROUP_RIDE_TEXT.atYourPace.length).toBeLessThanOrEqual(19);
+  });
+
   it('says "waiting" in the regroup cue, never "easing" (#3421)', () => {
     expect(GROUP_RIDE_CUE_TEXT.regroup).toBe('The group is waiting for you.');
     expect(GROUP_RIDE_CUE_TEXT.regroup).not.toMatch(/eas/i);
