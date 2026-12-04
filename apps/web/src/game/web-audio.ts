@@ -188,6 +188,13 @@ const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
     { hz: 392, at: 0, seconds: 0.08 },
     { hz: 392, at: 0.12, seconds: 0.3 },
   ],
+  // #3655: the line has moved up under the rider. News, and nothing to do:
+  // two quick notes a tone apart, rising, shorter than `your-pull`'s rising
+  // fourth and an octave above it. A draft for the owner's ear.
+  'group-line-up': [
+    { hz: 783.99, at: 0, seconds: 0.06 },
+    { hz: 880, at: 0.08, seconds: 0.08 },
+  ],
   'group-climb': [
     { hz: 261.63, at: 0, seconds: 0.12 },
     { hz: 329.63, at: 0.15, seconds: 0.12 },
@@ -233,6 +240,7 @@ const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues'>> = {
   'group-last-wheel': 'cues',
   'group-back-in-line': 'cues',
   'group-hold-place': 'cues',
+  'group-line-up': 'cues',
   'group-climb': 'cues',
   'group-regroup': 'cues',
   'group-drop-warning': 'cues',

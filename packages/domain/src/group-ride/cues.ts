@@ -14,7 +14,7 @@
  *
  * | Kind | When |
  * |---|---|
- * | `next-up` | the rider's role becomes `second-wheel` |
+ * | `next-up` | on the second wheel, {@link CUE_NEXT_UP_AHEAD_MS} before the pull ahead of them ends: once a turn (#3655) |
  * | `your-pull` | the rider's role becomes `on-front` |
  * | `pull-off` | the rotation asks for it (`pull-off-due`, and its one `pull-off-repeat`) |
  * | `coming-through` | the rider overstayed, and the member on their wheel takes the front past them (#3499) |
@@ -22,6 +22,7 @@
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching`, or from `dropped` (#3420), to a wheel |
  * | `hold-place` | a bot that has pulled off has been beside the rider, or beside the wheel ahead of them, for {@link CUE_PLACE_GRACE_MS} (#3622). Once a pull-off |
+ * | `line-up` | the front has pulled off and the rider, on a wheel, is now third in the line: one more change and they are next (#3655). Once a turn |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
  * | `regroup` | the line's `waiting` or `regrouping` begins (#3301), where it is a wait the rider is told of: never a soft wait, nor a set-off (`no-drop.ts` §`noDropWaitTold`, #3593) |
  * | `drop-warning` | a drop ride's warning begins (#3420): the rider has left the draft's reach. Once a departure |
@@ -32,6 +33,39 @@
  * said a window apart, in the order of the table; one whose role or phase
  * has passed by the window it would be said in is dropped, never said late
  * (#3501).
+ *
+ * ## When the rider's turn is coming (#3655, the owner's ride of 2026-12-03)
+ *
+ * *"I can see where I am but I don't know when I should be moving up."* The
+ * line moves up under a rider who holds their wheel, so they are told when it
+ * has, and when their turn is about to begin:
+ *
+ * - **`line-up`** in the window the front pulls off and the rider's seat
+ *   becomes the **third** ({@link CUE_LINE_UP_SEAT}): the last change before
+ *   the one that makes them next, so once a turn. Every other change that
+ *   moves them up is the strip's to show and is not said: said for each, a
+ *   clean rider's ride went over {@link CUE_CEILING_PER_MINUTE} (2.67 a
+ *   minute against 2.5 on the fixture ride), and the owner had found the
+ *   sounds busy already. **Not in a line of fewer than
+ *   {@link CUE_LINE_UP_LINE_LEAST}** members: there the rider is put third as
+ *   they come back from their pull, so it would be said on every turn, two
+ *   pulls apart, on the smallest groups and the first ride. Not for a rider who is now next, whose cue is
+ *   `next-up`; not for one who sits in, who has no turn coming; and not for
+ *   a seat gained along the road with the same front, which is `move-up`'s
+ *   business and the strip's.
+ * - **`next-up`** {@link CUE_NEXT_UP_AHEAD_MS} before the pull ahead of the
+ *   rider ends, **once for that pull** ({@link CueState.nextUpSaidFor}), so a
+ *   rider whose role flickers off the second wheel and back in those ten
+ *   seconds is not told twice: until #3655 it
+ *   was said the moment the rider reached the second wheel, a whole pull
+ *   before their turn. A rider who reaches the second wheel with less than
+ *   that left of the pull ahead is told at once. Where the bot ahead pulls
+ *   off early the rider is on the front before it is due, and `your-pull` is
+ *   the cue.
+ *
+ * Both are `learn`'s, as `next-up` always was, and neither is said during a
+ * hard effort. How many riders and about how long is the HUD's strip
+ * (`turn-ahead.ts`), at every level.
  *
  * ## A dropped rider (#3420)
  *
@@ -176,6 +210,7 @@ export const CUE_EVENT_KINDS = [
   'last-wheel',
   'back-in-line',
   'hold-place',
+  'line-up',
   'climb',
   'regroup',
   'drop-warning',
@@ -231,6 +266,7 @@ export const CUE_ASK: Readonly<Record<CueKind, CueAsk>> = {
   'last-wheel': 'position',
   'back-in-line': 'ease',
   'hold-place': 'hold',
+  'line-up': 'inform',
   climb: 'inform',
   regroup: 'inform',
   'drop-warning': 'position',
@@ -324,6 +360,13 @@ function levelSays(level: CueLevel, kind: CueEventKind): boolean {
  */
 export const CUE_EASE_REPEAT_MS = 6_000;
 
+/**
+ * `next-up` is said this long before the pull ahead of the rider ends, ms:
+ * **10 s** (#3655, "about 10 s before the rider's turn"). A feel parameter for
+ * the owner's ride.
+ */
+export const CUE_NEXT_UP_AHEAD_MS = 10_000;
+
 /** One bike length, odometer metres: drifting back this close to level with the last wheel, `last-wheel`. **1.8**. */
 export const CUE_LAST_WHEEL_METRES = 1.8;
 
@@ -393,6 +436,24 @@ export const CUE_RUN_QUIET_MS = 120_000;
  */
 export const CUE_CEILING_PER_MINUTE = 2.5;
 
+/**
+ * The seat, front nought, at which `line-up` is said (#3655): **2**, third in
+ * the line, one change before the rider is next. One seat and not every
+ * seat, so the cue is once a turn and the ride stays under
+ * {@link CUE_CEILING_PER_MINUTE}.
+ */
+export const CUE_LINE_UP_SEAT = 2;
+
+/**
+ * The fewest members a line has for `line-up` to be said in it (#3655, the
+ * review of PR 3673): **6**, five bots and the rider. In a smaller line the
+ * change that makes the rider third is one or two pulls after their own, so
+ * the cue would be said every turn with little between: measured on the
+ * ceiling test's road with three bots, 2.93 cues a minute with it against
+ * 2.5 without. The first ride's line is three bots.
+ */
+export const CUE_LINE_UP_LINE_LEAST = 6;
+
 /** What the selector reads, once per decision window. */
 export interface CueView {
   /** The rotation's answer for this instant. */
@@ -451,6 +512,15 @@ export interface CueState {
    * told again.
    */
   readonly placeSaidSeat: number | null;
+  /**
+   * When the pull `next-up` was last said for began (`RotationPull.fromMs`),
+   * or `null` before any (#3655): once for a pull, whatever the rider's role
+   * does in its last ten seconds.
+   */
+  readonly nextUpSaidFor: number | null;
+  /** The front member and the rider's seat, front nought, at the last window; `null` before it, and the seat for a rider out of the order (#3655). */
+  readonly front: string | null;
+  readonly seat: number | null;
   /** Since when a bot that has pulled off has been beside the rider or the wheel ahead of them, or `null` (#3622). */
   readonly besideSinceMs: number | null;
   /** The bot `hold-place` was said for, until nobody is aside (#3622): once a pull-off. */
@@ -558,6 +628,9 @@ export function startCues(atMs: number, coaching: CueCoaching = {}): CueState {
     marks: noMarks,
     climbing: false,
     placeSaidSeat: null,
+    nextUpSaidFor: null,
+    front: null,
+    seat: null,
     besideSinceMs: null,
     holdSaidFor: null,
     lastWheelSaid: false,
@@ -640,6 +713,10 @@ function stillSo(
     // #3622: for as long as a bot is aside and the rider is in a seat to hold.
     case 'hold-place':
       return pulledOff && (role === 'on-front' || onWheel(role));
+    // #3655: while they are on a wheel with a turn coming and are not yet next. (A queued
+    // one is said a window on, and the line does not change twice in two windows.)
+    case 'line-up':
+      return role === 'in-line' || role === 'last-wheel';
     case 'regroup':
       return waitTold;
     // A drop ride's `dropped` (#3420) is past once the rider is back on a wheel.
@@ -672,9 +749,19 @@ function eventsNow(
   const levelM = member(line, rider).distanceM - member(line, last).distanceM;
   const through = rotation.requests.some((each) => each.kind === 'coming-through');
   const warning = view.warningEndsAtMs ?? null;
+  const front = order[0] as string;
+  const seat = order.indexOf(rider);
+  const { pull } = rotation.state;
   const happened: Record<CueEventKind, boolean> = {
     // Not as the next rider comes through them: that cue says where they go (#3499).
-    'next-up': role === 'second-wheel' && was !== 'second-wheel' && !through,
+    // #3655: once a turn, about ten seconds before the pull ahead of them ends.
+    'next-up':
+      role === 'second-wheel' &&
+      !through &&
+      pull !== null &&
+      pull.by === front &&
+      state.nextUpSaidFor !== pull.fromMs &&
+      line.atMs >= pull.endsAtMs - CUE_NEXT_UP_AHEAD_MS,
     'your-pull': role === 'on-front' && was !== 'on-front',
     'pull-off': rotation.requests.some(
       (each) => each.kind === 'pull-off-due' || each.kind === 'pull-off-repeat',
@@ -690,6 +777,15 @@ function eventsNow(
       role === 'drifting-back' && !state.lastWheelSaid && levelM <= CUE_LAST_WHEEL_METRES,
     'back-in-line': (was === 'latching' || was === 'dropped') && onWheel(role),
     'hold-place': holdDue,
+    // #3655: the front has pulled off and the line has moved up under the rider.
+    'line-up':
+      (role === 'in-line' || role === 'last-wheel') &&
+      state.front !== null &&
+      state.front !== front &&
+      state.seat !== null &&
+      seat < state.seat &&
+      seat === CUE_LINE_UP_SEAT &&
+      rotation.state.line.length >= CUE_LINE_UP_LINE_LEAST,
     climb: climbing && !state.climbing,
     // Once a wait the rider is told of: a soft wait that becomes a real one says it then.
     regroup: waitTold && !state.waitTold,
@@ -898,6 +994,13 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     climbing,
     // #3622: another seat is another place to be told of.
     placeSaidSeat: state.placeSaidSeat === seat ? seat : null,
+    // #3655: said or queued with a reading, once for the pull it announces the end of.
+    nextUpSaidFor:
+      view.powerWatts !== null && detected.includes('next-up')
+        ? (view.rotation.state.pull?.fromMs ?? state.nextUpSaidFor)
+        : state.nextUpSaidFor,
+    front: order[0] ?? null,
+    seat: seat < 0 ? null : seat,
     besideSinceMs,
     // Said or queued with a reading, as `last-wheel` is; kept until nobody is aside.
     holdSaidFor: !pulledOff
