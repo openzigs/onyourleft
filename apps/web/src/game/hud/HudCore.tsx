@@ -766,6 +766,8 @@ export function HudCore(props: HudCoreProps): JSX.Element {
             steering={props.steering ?? groupPad?.steering}
             items={props.items ?? groupPad?.items}
             turning={props.junction?.press}
+            // #3631: and a group ride's pull length, on the buttons nothing else reads.
+            pullLength={props.groupRideInput?.pullLength}
             onPadInUse={setPadInUse}
             // #2600: a pad's press brings the hidden controls back.
             onPress={reveal}
