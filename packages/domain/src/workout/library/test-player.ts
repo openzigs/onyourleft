@@ -110,7 +110,9 @@ export interface ThresholdTestPlayer {
   stop(): ThresholdTestState;
   /**
    * The rider's *I'm done*: end the effort now and go to the cool-down.
-   * Acts only while running and before the effort has ended.
+   * Acts while running or paused (a lost link pauses the player too), and
+   * only before the effort has ended; a press while paused starts the
+   * cool-down paused.
    */
   done(now: Seconds): ThresholdTestState;
 }
