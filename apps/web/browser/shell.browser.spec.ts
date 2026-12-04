@@ -2319,6 +2319,23 @@ test.describe('#2066 — the app’s mark heads the rail', () => {
  */
 const MINIMUM_TARGET_PIXELS = 24;
 
+/**
+ * #3642: Settings' groups that hold a control drawn as an announcement row
+ * (`.oyl-announce`) — the announcements and sounds in Look and sound; the
+ * world, the draft and drafting on your own in Games and world; the map-tile
+ * switch in Maps. Each is opened at its own address in the shell.
+ */
+const ANNOUNCE_GROUPS = ['look-and-sound', 'games-and-world', 'maps'] as const;
+
+async function openSettingsGroup(
+  page: Page,
+  group: (typeof ANNOUNCE_GROUPS)[number],
+): Promise<void> {
+  await page.goto(`/shell.html#/settings/selected/${group}`);
+  await page.waitForSelector('html[data-oyl-shell-ready]');
+  await page.waitForSelector('main #oyl-selected-heading');
+}
+
 test.describe('#397 — the announcement controls', () => {
   test.use({ viewport: { width: 375, height: 667 } });
 
@@ -2338,9 +2355,12 @@ test.describe('#397 — the announcement controls', () => {
   }
 
   test('every control is at least 24×24', async ({ page }) => {
-    await page.goto('/shell.html#/settings');
-    await page.waitForSelector('html[data-oyl-shell-ready]');
-    const seen = await controls(page);
+    // #3642: the rows are in three of Settings' groups, each opened in turn.
+    const seen = [];
+    for (const group of ANNOUNCE_GROUPS) {
+      await openSettingsGroup(page, group);
+      seen.push(...(await controls(page)));
+    }
     // Twenty-six since #1031, and every one is measured below: the
     // announcements' switch and four rows (power, distance, next block, and
     // #399's climb ahead) — chips since #1031, six, six, five and five of them,
@@ -2367,8 +2387,7 @@ test.describe('#397 — the announcement controls', () => {
   });
 
   test('the control — without the declared size the switch is under 24', async ({ page }) => {
-    await page.goto('/shell.html#/settings');
-    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await openSettingsGroup(page, 'look-and-sound');
     await page.evaluate(() => {
       const box = document.querySelector<HTMLInputElement>('.oyl-announce input');
       if (box !== null) {
@@ -2848,17 +2867,22 @@ for (const viewport of VIEWPORTS) {
       // stylesheet (24 px), which is the box a flex row can squeeze — #667's
       // first CI run found one at 22.6 px through §"#397" below. Read on the
       // real route, not a specimen, at every viewport including 320 px.
-      await page.goto('/shell.html#/settings');
-      await page.waitForSelector('html[data-oyl-shell-ready]');
-      const boxes = await page.evaluate(() =>
-        [...document.querySelectorAll('.oyl-announce label > input[type="checkbox"]')].map(
-          (input) => {
-            const box = input.getBoundingClientRect();
-            const row = input.parentElement?.getBoundingClientRect();
-            return { width: box.width, height: box.height, row: row?.height ?? 0 };
-          },
-        ),
-      );
+      // #3642: in each of Settings' groups that draws one, opened in turn.
+      const boxes = [];
+      for (const group of ANNOUNCE_GROUPS) {
+        await openSettingsGroup(page, group);
+        boxes.push(
+          ...(await page.evaluate(() =>
+            [...document.querySelectorAll('.oyl-announce label > input[type="checkbox"]')].map(
+              (input) => {
+                const box = input.getBoundingClientRect();
+                const row = input.parentElement?.getBoundingClientRect();
+                return { width: box.width, height: box.height, row: row?.height ?? 0 };
+              },
+            ),
+          )),
+        );
+      }
       expect(boxes.length, 'no announcement switch on Settings to measure').toBeGreaterThan(0);
       for (const box of boxes) {
         expect(box.row).toBeGreaterThanOrEqual(TOUCH_TARGET_PIXELS);

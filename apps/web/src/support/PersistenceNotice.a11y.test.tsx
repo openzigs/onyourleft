@@ -11,11 +11,12 @@
  * both exist to close.
  */
 
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { AppShell } from '../shell/AppShell';
-import { routeById } from '../shell/routes';
+import { hrefForSettingsGroup } from '../shell/routes';
 import { mount, settle, type Mounted } from '../testing/mount';
 
 import {
@@ -38,7 +39,7 @@ afterEach(() => {
 });
 
 async function settings(storage: StorageManagerLike | undefined): Promise<Mounted> {
-  globalThis.location.hash = `#${routeById('settings').path}`;
+  globalThis.location.hash = hrefForSettingsGroup('server-and-storage');
   mounted = await mount(
     <AppShell capabilities={NO_BLUETOOTH} {...(storage === undefined ? {} : { storage })} />,
   );
@@ -81,12 +82,18 @@ describe('what the rider is told', () => {
     // fully usable afterwards".
     const view = await settings(DENIED);
     expect(view.container.querySelector('h1')?.textContent).toBe('Settings');
-    const headings = [...view.container.querySelectorAll('h2, h3')].map(
-      (heading) => heading.textContent ?? '',
-    );
-    expect(headings).toContain('Units');
-    expect(headings).toContain('Your weight');
-    expect(headings).toContain('Storage');
+    const headings = (): string[] =>
+      [...view.container.querySelectorAll('h2, h3')].map((heading) => heading.textContent ?? '');
+    expect(headings()).toContain('Storage');
+    // #3642: the rest of Settings is in its other groups; the You group opens.
+    await act(async () => {
+      globalThis.location.hash = hrefForSettingsGroup('you');
+      globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(headings()).toContain('Units');
+    expect(headings()).toContain('Your weight');
   });
 
   it('survives a browser whose persisted() throws', async () => {

@@ -1076,6 +1076,58 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   them, waiting for the owner's ruling; the bot that rides through a rider counted off while
   still up the road is [#3629](https://github.com/openzigs/onyourleft/issues/3629). Built in
   `packages/domain/src/group-ride/no-drop.ts`, `GROUP_RIDE_CODE_VERSION` 13. (#3593)
+- **2026-12-02** — **D-3.3's *"where they are drawn is a drawing only"* holds, and the drawing
+  now follows the rules through a change of the rider's place; and D-5's cues tell the rider
+  where to be.** The owner's ruling of 2026-12-01 (*"if I am supposed to be in a different
+  position than I am, it should say"*) and tablet ride of 2026-12-02: three times the rider was
+  told *Your pull* with three or four riders drawn ahead of them, the strip read *In line 4 of
+  8* and *5 of 8*, and Draft read 1 % for the whole pull.
+  **The cause.** The rules place the line a wheel gap a rider along the road (0.65 m of
+  odometer each, D-3.2), and the screen draws it a bicycle and a wheel gap a rider (2.4 m). The
+  rider's seat follows the road (the entry of 2026-11-30), so a steady effort a little over the
+  wheel's need gained a seat for every 0.65 m and had the front by the rules, in the wind, in
+  some 40 s. The drawing owed them a bike length for each seat, and in the line's lane nothing
+  can be drawn through the rider: the bots they had passed stayed drawn ahead for the whole of
+  the pull. The draft was the road's, as D-3.2 has it; the picture was not.
+  **What is changed, none of it a rule of the line:**
+  1. **The rider is drawn out of the line's lane while the line is drawn past them**, one lane
+     to the right, the side nobody pulls off to, and back across once the line has drawn them a
+     bike length of room, as a rider who has pulled off comes back. The line is drawn back a
+     row at 1.2 m/s, so it moves as one, and a pass the rules have seated is drawn at once. A
+     drawing only, as D-3.3 has it: nothing reads it back.
+  2. **Three cues say where to be** (D-5.2's list grows by three; sentences for the owner's
+     approval, Q16). `move-up` and `drop-back`, corrections, for a rider on a wheel whose
+     place on the road has not been their seat for 3 s, at most once for a seat and under
+     every limit a correction has; and `hold-place`, an event, once for a pull-off whose bot
+     has stayed beside the rider, or beside the wheel ahead of them, for 3 s. In their seat,
+     and inside the 3 s, nothing is said. No cue carries a number (D-5.4), so the seat itself
+     is on the strip.
+  3. **The strip reads the rider's seat where it is not the place shown**: *Your place 4 of 8*
+     under *In line 5 of 8*, in place of the gap or the pull's countdown, and the back of the
+     line for a rider who has pulled off. The place is still the road's as it is drawn (#3501).
+  **The maintainer's choices, for the owner to rule on:** the side (right); that the rider's
+  lane moves without a key, as it does when they pull off; that `move-up` is never said on the
+  front, where the line comes past a rider who fades or has been asked to pull off; and the
+  three sentences.
+  **What is not changed, and is still wrong:** how fast the rules let a rider move through the
+  line. A rider still gains a seat for every 0.65 m, 3.7 times faster than a line of real
+  length allows; the picture now shows it as it happens. Riding the line at its real length,
+  or leaving a rider no free shelter inside the wheel gap, is a change to D-3.2 and to the
+  entry of 2026-11-30 and is the owner's to rule on:
+  [#3633](https://github.com/openzigs/onyourleft/issues/3633).
+  **Measured** (`apps/web/tools/group-ride-harness/sample-rides.rolling.test.ts`): at a steady
+  180 W and 200 W the strip showed the pull with riders of the line drawn ahead for 53 s and
+  55 s in one spell; now for 3 s at most. **A harness gate went red with it**, and is
+  written red in `marks.ts`: `never-ahead` for the rider who steers by the screen, on the
+  rolling course, 149 s off the front where it was 0. That rider comes back to a waiting line
+  faster than it rides. The picture had kept the bots they had passed drawn ahead, so they
+  braked behind a wheel the rules did not have there, and rode the course off the back
+  (cohesion 0.066, 3 952 s beyond the reach, one pull). Drawn as the rules have it they are
+  with the line (cohesion 0.601, five pulls), take its front, and ride off it as that rider
+  does on the hilly course ([#3543](https://github.com/openzigs/onyourleft/issues/3543)). Nothing here sets, moves or reads a trainer target
+  (D-6.1), no bot rides differently, and the rider's physics is not touched (D-4.5). Built in
+  `apps/web/src/game/group-ride/ride-group.ts`, `apps/web/src/game/lap-race/pack-layout.ts`
+  and `packages/domain/src/group-ride/cues.ts`, `GROUP_RIDE_CODE_VERSION` 14. (#3622)
 - **2026-12-02** — **D-4.4's and D-6.11's *"the group waits"* is no longer what a paused ride
   does: pausing the ride freezes the whole group.** The owner's ruling of 2026-12-01, from a
   tablet ride: *pausing the ride freezes the whole group ride, the bots included; nothing
@@ -1108,6 +1160,39 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's physics is not
   touched (D-4.5). Built in `apps/web/src/game/group-ride/ride-group.ts`
   (`GroupRideSessionStep.paused`) and `GameView.tsx`, `GROUP_RIDE_CODE_VERSION` 15. (#3621)
+- **2026-12-02** — **The entry of 2026-12-01 on what the rider is told of a wait, narrowed: the
+  line is *waiting for you* only while the rider is off the back.** The owner's tablet ride of
+  2026-12-02, on a no-drop ride: the *Group* field read *Waiting for you* with the rider on the
+  wheel, a gap of two feet, "In line 6 of 8". *"I understand that the group is waiting on me
+  and will slow if I do not show the correct power to hold the speed. It is confusing
+  though."* A hold outlasts the rider's return: a wait until they have sat inside the 1 m
+  wheel band for 3 s or have stopped closing for 5 s, and a regroup for 10 s after they are
+  inside the reach. Through that the strip said the line was waiting for a rider who was
+  on it.
+  1. ***Waiting for you*, on the strip, only while the line is waiting for the rider**: a hold
+     they are told of, with them `gapped`, `off-the-back` or `dropped`, or stopped. A rider who
+     has stopped is waited for wherever they are in the line, as the entry of 2026-12-01 has
+     it. Once the strip has said it, it says it until the rider is inside 3.5 m of the wheel
+     or the hold ends, so a rider who sits at the edge of the 5 m band does not read the one
+     and then the other every second (the review of the build).
+  2. **With the line, on a wheel or on its front, while it is still held for them: *Riding at
+     your pace***, under the group's speed, in place of the average chosen. The speed is
+     shown, as it is whenever the line rides.
+  3. **The cue already follows this, and is not changed**: *The group is waiting for you* is
+     said once, in the window a hold the rider is told of begins, and every such hold begins
+     with the rider off the wheel behind the line (past 15 m, or `gapped` or `off-the-back`
+     over a crest) or stopped. It was the strip that went on saying it. A rider back on the
+     wheel and off it again while the line still holds is not told a second time; the strip
+     says it again, which is silent.
+  **The maintainer's choices, for the owner to rule on:** the words *Riding at your pace* (the
+  issue's own suggestion); that the rider's 5 m band and not the 1 m wheel band is "on the
+  wheel" here, as it is for the rider's role; and that a stopped rider on the wheel still
+  reads *Waiting for you*.
+  No rule of the line is changed: when it holds, how fast, and when the hold ends are as they
+  were. Nothing here sets, moves or reads a trainer target (D-6.1). Built in
+  `packages/domain/src/group-ride/no-drop.ts` (`noDropWaitingForRider`, `noDropPacedToRider`)
+  and `apps/web/src/game/` `group-ride/ride-group.ts` and `hud/group-ride-hud.ts`. What a ride
+  keeps is unchanged, so `GROUP_RIDE_CODE_VERSION` is not raised for it. (#3632)
 - **2026-12-03** — **A paused ride holds the rider too: item 2 of the entry of 2026-12-02 is
   narrowed.** From the owner's tablet ride of 2026-12-03 on that entry's build: paused with
   the HUD's *Pause* at seat 5 of 8, three feet off the wheel, and resumed thirty seconds

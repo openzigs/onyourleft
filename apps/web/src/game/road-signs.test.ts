@@ -255,7 +255,7 @@ describe('the signs a route carries — #3279', () => {
   });
 
   it('puts none on the owner’s village road, and only the descent on the realistic road', () => {
-    // What keeps the frozen village frame's 50 calls and the wooded frame's
+    // What keeps the frozen village frame's 46 calls and the wooded frame's
     // count where they were: no sign in reach of either hold.
     const village = villageRoute();
     expect(routeSigns(village, corridorOrigin(village))).toEqual([]);

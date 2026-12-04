@@ -207,6 +207,12 @@ export function referenceShapeMeets(
     readonly z: number;
     readonly rotation: number;
     readonly scale: number;
+    /**
+     * How tall it is drawn, of its fitted size, where that is not `scale` —
+     * `scenery-plan.ts` §`drawnScale`'s `up` for an item in a setting, whose
+     * `across` the caller hands as `scale` (#3319).
+     */
+    readonly up?: number;
   },
   shape: ShapeTriangles,
   rig: {
@@ -234,11 +240,12 @@ export function referenceShapeMeets(
   const cos = Math.cos(item.rotation);
   const sin = Math.sin(item.rotation);
   const s = item.scale;
+  const tall = item.up ?? s;
   const camera = new Float64Array(9);
   for (let at = 0; at + 8 < shape.length; at += 9) {
     for (let corner = 0; corner < 3; corner += 1) {
       const x = (shape[at + corner * 3] as number) * s;
-      const y = (shape[at + corner * 3 + 1] as number) * s;
+      const y = (shape[at + corner * 3 + 1] as number) * tall;
       const z = (shape[at + corner * 3 + 2] as number) * s;
       const wx = item.x + x * cos + z * sin - rig.eye.x;
       const wy = item.y + y - rig.eye.y;

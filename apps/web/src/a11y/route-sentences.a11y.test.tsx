@@ -276,6 +276,22 @@
  * lines added on each and none dropped. They are the summary strip above the
  * map (`RouteBuilderView.tsx` §"The numbers beside the map"): "Distance" and
  * "Climbing" and their two figures.
+ *
+ * ⚠️ **Re-recorded by #3642, awaiting the owner's approval of the groups'
+ * wording**, when Settings became a list of eight groups beside the chosen
+ * one. Its record is now the list (`settings empty`) and one record per group
+ * (`settings empty/you` and so on), each group read in the detail pane where
+ * it is drawn. Every sentence of every section is recorded in the same words,
+ * in its group. Eight lines are REWORDED, and the test "every sentence of the
+ * one page before #3642" names each: the route's summary, "How this device
+ * shows your numbers.", is "Your details, how rides look and sound, and what
+ * this device keeps." — on Settings, More and the not-found page's list of
+ * routes — and seven card titles are the groups' labels ("You and your bike"
+ * is "You"; "The ride" is split into "Ride screen", "Games and world" and
+ * "Maps"; "Your words", "Your goals" and "Your documents" are "AI analysis";
+ * "Your workout goals" is "Workout goals"; "Connect and keep" is "Server and
+ * storage"). The list adds the groups' labels and lines, its heading
+ * "Settings groups", and each group its "All settings" back link.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -286,11 +302,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import type { StoreHarness } from '@onyourleft/store/testing';
 
-import { ALL_ROUTES, type RouteDefinition } from '../shell/routes';
-import { openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
+import { EVERYTHING_OFFERED } from '../shell/offered';
+import { ALL_ROUTES, hrefForSettingsGroup, routeById, type RouteDefinition } from '../shell/routes';
+import { goToHash, openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
 import type { Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { emptyTransferPort } from '../testing/transfer-port';
+import { settingsGroups, type SettingsGroupId } from '../views/settings/groups';
 
 /** `{ "<route id> <empty|populated>": [sentence, …] }`, in first-seen order. */
 type Record_ = Record<string, readonly string[]>;
@@ -312,6 +330,11 @@ vi.hoisted(() => {
 });
 
 const SNAPSHOT = join(dirname(fileURLToPath(import.meta.url)), 'route-sentences.snapshot.json');
+/** #3642: Settings' two records as they stood on `main` at `a31498e60`, before the move. */
+const BEFORE_3642 = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'route-sentences.settings-before-3642.json',
+);
 const RECORDING = process.env['OYL_RECORD_ROUTE_SENTENCES'] === '1';
 
 let mounted: Mounted | undefined;
@@ -380,6 +403,9 @@ async function sentencesFor(
 ): Promise<string[]> {
   const main = await open(route, data === 'populated');
   const sentences = sentencesIn(main);
+  // #3642: Settings' groups are every one walked by `settingsGroupSentences`,
+  // each under its own key, so the fixture's one selection is not added here.
+  if (route.id === 'settings') return sentences;
   // #670: on a list–detail route an item's own sentences — its facts, its
   // actions — render on the SAME route once it is selected, where they used
   // to be columns of the list. The union is what the route renders.
@@ -391,16 +417,52 @@ async function sentencesFor(
   return sentences;
 }
 
+/**
+ * The key of one Settings group's record — #3642: `settings empty/you`. The
+ * list's own sentences stay under the route's key.
+ */
+function groupKey(data: 'empty' | 'populated', group: SettingsGroupId): string {
+  return `${key(routeById('settings'), data)}/${group}`;
+}
+
+/**
+ * Every sentence each Settings group says, in the detail pane where the group
+ * is drawn — #3642. Settings became a list of groups, each a selection of the
+ * same route, so "the list plus the selected item" (#670) would record one
+ * group of eight: every group is opened in turn instead, over one mount.
+ */
+async function settingsGroupSentences(
+  data: 'empty' | 'populated',
+): Promise<Record<string, string[]>> {
+  const record: Record<string, string[]> = {};
+  const main = await open(routeById('settings'), data === 'populated');
+  for (const group of settingsGroups(EVERYTHING_OFFERED)) {
+    await goToHash(hrefForSettingsGroup(group.id));
+    const detail = main.querySelector('[data-oyl-pane="detail"]');
+    if (detail === null) throw new Error(`settings → ${group.id}: no detail pane`);
+    record[groupKey(data, group.id)] = sentencesIn(detail);
+  }
+  return record;
+}
+
 /** Every route over both fixtures, collected by {@link sentencesFor}. */
 async function recordNow(): Promise<Record<string, string[]>> {
   const record: Record<string, string[]> = {};
+  const unmount = async (): Promise<void> => {
+    mounted?.unmount();
+    mounted = undefined;
+    await harness?.destroy();
+    harness = undefined;
+    globalThis.location.hash = '';
+  };
   for (const data of ['empty', 'populated'] as const) {
     for (const route of ALL_ROUTES) {
       record[key(route, data)] = await sentencesFor(route, data);
-      mounted?.unmount();
-      mounted = undefined;
-      await harness?.destroy();
-      harness = undefined;
+      await unmount();
+      if (route.id === 'settings') {
+        Object.assign(record, await settingsGroupSentences(data));
+        await unmount();
+      }
     }
   }
   return record;
@@ -424,7 +486,13 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   it('the record covers every route in the table, both ways, and holds sentences', () => {
     // #142: a route added to the table after the record was taken is not
     // silently unchecked — it has to be recorded.
-    const expected = ALL_ROUTES.flatMap((route) => [key(route, 'empty'), key(route, 'populated')]);
+    const expected = [
+      ...ALL_ROUTES.flatMap((route) => [key(route, 'empty'), key(route, 'populated')]),
+      // #3642: and every Settings group, both ways.
+      ...(['empty', 'populated'] as const).flatMap((data) =>
+        settingsGroups(EVERYTHING_OFFERED).map((group) => groupKey(data, group.id)),
+      ),
+    ];
     expect(Object.keys(record).sort()).toEqual([...expected].sort());
     const total = Object.values(record).reduce((sum, sentences) => sum + sentences.length, 0);
     expect(total, 'the record is empty, so this file checks nothing').toBeGreaterThan(200);
@@ -441,6 +509,66 @@ describe('#666 — every sentence a route rendered on main still renders on it',
         ).toEqual([]);
       });
     }
+  }
+
+  // #3642: each Settings group, held to its own record as a route is.
+  for (const data of ['empty', 'populated'] as const) {
+    for (const group of settingsGroups(EVERYTHING_OFFERED)) {
+      it(`settings → ${group.id}, ${data}`, () => {
+        const rendered = new Set(now[groupKey(data, group.id)]);
+        const lost = (record[groupKey(data, group.id)] ?? []).filter(
+          (sentence) => !rendered.has(sentence),
+        );
+        expect(lost, `sentences settings → ${group.id} no longer renders`).toEqual([]);
+      });
+    }
+  }
+
+  /*
+   * #3642's move, held for good: every sentence Settings rendered as one page
+   * of cards on `main` at `a31498e60` — `route-sentences.settings-before-3642.json`,
+   * that commit's two records copied unchanged — renders on Settings now, in
+   * its list or in some group. Written before the move, and kept.
+   *
+   * The only exceptions are the words #3642 reworded, named one by one: the
+   * route's summary and six of the eight cards' titles, which are the groups'
+   * labels now. "Look and sound" is a group's label in the same words, and
+   * "Your workout goals" is "Workout goals", the words of its section's own
+   * heading.
+   */
+  const REWORDED_BY_3642: Readonly<Record<string, string>> = {
+    'How this device shows your numbers.':
+      'Your details, how rides look and sound, and what this device keeps.',
+    'You and your bike': 'You',
+    'The ride': 'Ride screen, Games and world, Maps',
+    'Your words': 'AI analysis',
+    'Your goals': 'AI analysis',
+    'Your documents': 'AI analysis',
+    'Your workout goals': 'Workout goals',
+    'Connect and keep': 'Server and storage',
+  };
+
+  for (const data of ['empty', 'populated'] as const) {
+    it(`settings, ${data}: every sentence of the one page before #3642 renders in the list or a group`, () => {
+      const before = (
+        JSON.parse(readFileSync(BEFORE_3642, 'utf8')) as Record<string, readonly string[]>
+      )[key(routeById('settings'), data)];
+      expect(before?.length, 'the record before #3642 is empty').toBeGreaterThan(300);
+      const rendered = new Set([
+        ...(now[key(routeById('settings'), data)] ?? []),
+        ...settingsGroups(EVERYTHING_OFFERED).flatMap(
+          (group) => now[groupKey(data, group.id)] ?? [],
+        ),
+      ]);
+      const lost = (before ?? []).filter(
+        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED_BY_3642),
+      );
+      expect(lost, 'sentences Settings rendered before #3642 and no longer does').toEqual([]);
+      // Each rewording names a line that really is gone, or it excuses nothing.
+      for (const old of Object.keys(REWORDED_BY_3642)) {
+        expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
+      }
+    });
   }
 
   // #746: the recorder and the reader are one collection, so a re-record

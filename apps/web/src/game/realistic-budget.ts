@@ -619,6 +619,18 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * triangles are (about 9 700 more on the hold, inside the structure term),
  * and that is validation 0002 Part AH's row.
  *
+ * ⚠️ **50 → 46 with #3319**, the owner's ruling of 2026-12-01 on PR #3578
+ * that a village's pavement is planted with street trees too
+ * (`street-trees.ts`). Measured 2026-12-01 in the pinned Chromium on one
+ * build: 46 calls and 162 834 triangles on the hold, and 50 and 166 374 on
+ * the same build with no street tree handed to the scenery. Fewer, not more:
+ * the lime and the hornbeam are the trees nearest the rider, so they take the
+ * vegetation belt's near and middle slots, which are given by rank over every
+ * kind (`tree-levels.ts`), and the shapes that held them — each a mesh at
+ * that level, a fir's with its depth pre-pass (#1523) — are drawn further
+ * out or not at all. The ruling has the number follow a saving down in the
+ * same pull request.
+ *
  * ⚠️ **Not the village's real ceiling.** The tablet pair (#733 / #1537)
  * decides that when the device checks resume; the call count does not depend
  * on the GPU, so the pinned Chromium counts what the tablet would.
@@ -626,7 +638,7 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * @test-facing held by `realistic-town.browser.spec.ts` §"#1689", which counts the
  * frame at the WebGL entry points
  */
-export const REALISTIC_VILLAGE_DRAW_CALLS = 50;
+export const REALISTIC_VILLAGE_DRAW_CALLS = 46;
 
 /**
  * The most draw calls the owner's page may make on its village frame **while
@@ -639,7 +651,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 50;
  * ⚠️ **It applies only while Delivery runs** — owner ruling DL6b of
  * 2026-10-27 on the epic #1803, recorded as ADR 0059 D-3. A frame carrying no
  * round (`port.ts` §`SceneFrame.delivery` absent, every ordinary ride) is held
- * to the frozen 50, which this does not raise and does not replace:
+ * to the frozen 46, which this does not raise and does not replace:
  * {@link villageDrawCallCeiling} is the one place the choice is made. The
  * owner accepts the cost in dropped frames on the tablet for Delivery only,
  * while #1523 holds its GPU at its ceiling; that is why this is a second
@@ -660,6 +672,11 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 50;
  * with no round, in every one of five loads of each — three in SwiftShader
  * and two on a Mac's own GPU.
  *
+ * ⚠️ **53 → 49 with #3319**: the frozen frame's own 50 → 46
+ * ({@link REALISTIC_VILLAGE_DRAW_CALLS}, the village's street trees), and the
+ * belt's three on top, unmoved. Measured 2026-12-01 in the pinned Chromium:
+ * 49 calls and 199 894 triangles with 20 of each piece.
+ *
  * ⚠️ **The call count is the desktop half.** It does not depend on the GPU,
  * so the pinned Chromium counts what the tablet would; what the three calls
  * COST there — frames over 20 ms, the GPU's frequency — is #1815's tablet
@@ -670,7 +687,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 50;
  * `realistic-budget-village.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const DELIVERY_VILLAGE_DRAW_CALLS = 53;
+export const DELIVERY_VILLAGE_DRAW_CALLS = 49;
 
 /**
  * The most triangles a Delivery village frame may submit — #2362, round 6 of
@@ -720,8 +737,14 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * GPU mean 736 MHz, against the same frame with no race at 50 calls, p99
  * 16.74 ms, 0.27 %, 736 MHz — the race costs nothing the tablet can measure.
  *
+ * ⚠️ **58 → 54 with #3319**: the frozen frame's own 50 → 46
+ * ({@link REALISTIC_VILLAGE_DRAW_CALLS}, the village's street trees), and the
+ * race's eight on top, unmoved. Measured 2026-12-01 in the pinned Chromium:
+ * 54 calls and 184 912 triangles. The tablet's reading above is the 58
+ * frame's.
+ *
  * ⚠️ **A third village ceiling, not a reuse.** {@link REALISTIC_VILLAGE_DRAW_CALLS}
- * stays frozen at 50 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 53;
+ * stays frozen at 46 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 49;
  * this neither reuses nor changes either, and it is never the stylised
  * world's {@link LAP_RACE_SCENE_DRAW_CALLS}. It applies only while a
  * realistic frame carries a lap race (`port.ts` §`SceneFrame.lapRace`);
@@ -756,7 +779,7 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * `realistic-budget-lap-race.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const LAP_RACE_VILLAGE_DRAW_CALLS = 58;
+export const LAP_RACE_VILLAGE_DRAW_CALLS = 54;
 
 /**
  * Which village ceiling a frame is held to — #1815, DL6b: the Delivery
@@ -769,7 +792,7 @@ export const LAP_RACE_VILLAGE_DRAW_CALLS = 58;
  * (`realistic-harness.ts`), and `realistic-delivery.browser.spec.ts` and
  * `realistic-lap-race.browser.spec.ts` §"#1971" hold that frame to it;
  * `realistic-budget-village.test.ts` holds an ordinary frame one call over
- * 50 to be over it
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} to be over it
  */
 export function villageDrawCallCeiling(frame: Pick<SceneFrame, 'delivery' | 'lapRace'>): number {
   if (frame.lapRace !== undefined) return LAP_RACE_VILLAGE_DRAW_CALLS;
@@ -798,8 +821,8 @@ export const STYLISED_SCENE_DRAW_CALLS = 11;
  * ⚠️ **The stylised world's, not the village's.** ADR 0060 D-14 Q5 chose the
  * stylised world first, so the ceiling sits beside that world's own budget,
  * {@link STYLISED_SCENE_DRAW_CALLS}, as Delivery's sits beside the village's.
- * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 50 and
- * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 53: this neither reuses nor
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 46 and
+ * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 49: this neither reuses nor
  * changes either, and {@link villageDrawCallCeiling} never returns it.
  *
  * ⚠️ **It applies only while a frame carries a lap race**

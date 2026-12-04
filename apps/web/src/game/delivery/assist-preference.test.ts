@@ -253,9 +253,9 @@ describe('the setting changes nothing on an ordinary ride — #1813', () => {
         relativeImports(path).some((name) => name === target || name === THIS_MODULE),
       )
       .map((path) => relative(SOURCE_ROOT, path).split('\\').join('/'));
-    expect(readers).toContain('views/SettingsView.tsx');
+    expect(readers).toContain('views/settings/GamesAndWorldGroup.tsx');
     expect(readers.filter((path) => !path.startsWith('game/delivery/'))).toEqual([
-      'views/SettingsView.tsx',
+      'views/settings/GamesAndWorldGroup.tsx',
     ]);
   });
 

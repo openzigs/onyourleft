@@ -73,7 +73,11 @@ import {
 } from '@onyourleft/domain';
 import type { GroupRidePhysics } from '@onyourleft/physics';
 
-import { GROUP_LINE_LANE, GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
+import {
+  GROUP_LINE_LANE,
+  GROUP_PULL_OFF_LANE,
+  GROUP_RIDE_RIDER_ID,
+} from '../../src/game/group-ride/ride-group';
 import type { GroupRideCueShown, GroupRideHud } from '../../src/game/hud/group-ride-hud';
 import { LANE_OFFSETS_METRES } from '../../src/game/lanes';
 import { BIKE_LENGTH_METRES } from '../../src/game/lap-race/pack-layout';
@@ -215,6 +219,9 @@ const SAME_LANE_METRES = 0.875;
 
 /** Where the line's lane is across the road, metres (`ride-group.ts` §`GROUP_LINE_LANE`). */
 const LINE_LATERAL_M = LANE_OFFSETS_METRES[GROUP_LINE_LANE] as number;
+
+/** Where the pull-off lane is across the road, metres (`ride-group.ts` §`GROUP_PULL_OFF_LANE`). */
+const PULL_OFF_LATERAL_M = LANE_OFFSETS_METRES[GROUP_PULL_OFF_LANE] as number;
 
 /** Where a bot is drawn, as a frame draws the newest tick. */
 export interface DrawnMember {
@@ -456,12 +463,19 @@ function lineDrawnBehind(group: GroupNow, riderM: number): boolean {
  * the drawing spaces a line; with none drawn ahead, the *Group* speed the HUD
  * shows; pull off pressed when the HUD's pull countdown reads nought. Drawn
  * out in the pull-off lane, they ease while the line is still drawn beside
- * and ahead of them, as a rider who watches it go past does.
+ * and ahead of them, as a rider who watches it go past does. Drawn out on the
+ * other side, where a rider changing places in the line is drawn (#3622,
+ * `ride-group.ts` §`GROUP_MOVE_LANE`), they ride on as they were, nobody
+ * having pulled off; unless the strip reads *Your place* further back than
+ * where they are, and then they ease back to it as it says.
  */
 function screenSteerer(moment: RiderMoment): RiderAction {
   const { group, rider, grade, own } = moment;
   const riding = { stopped: false, press: group.strip.pullLeftSeconds === 0 };
-  const out = Math.abs(group.riderLateralM - LINE_LATERAL_M) >= SAME_LANE_METRES;
+  const aside = Math.abs(group.riderLateralM - LINE_LATERAL_M) >= SAME_LANE_METRES;
+  const pulledOff = Math.abs(group.riderLateralM - PULL_OFF_LATERAL_M) < SAME_LANE_METRES;
+  const placedBack = group.strip.seat !== undefined && group.strip.seat > group.strip.place;
+  const out = aside && (pulledOff || placedBack);
   if (out && lineDrawnBehind(group, rider.distanceM)) {
     return {
       ...riding,

@@ -76,6 +76,14 @@
  *   than when first so) is on no break and has the front; and a climbing
  *   share already read goes for a rider gapped on the climb, no lower than
  *   8 % under their own speed.
+ * - **14** (#3622, the owner's ruling of 2026-12-01 and ride of 2026-12-02):
+ *   the cue selector tells the rider where to be. Two corrections,
+ *   `move-up` and `drop-back`, for a rider on a wheel whose place on the
+ *   road is not their seat for 3 s, at most once for a seat; and an event,
+ *   `hold-place`, once for a pull-off whose bot stays beside the rider that
+ *   long. The kept ride lists the two corrections with the others
+ *   (`GroupRideFact.corrections`). Nothing a bot rides is changed: the line
+ *   decides what it decided under 13.
  * - **15** (#3621, the owner's ruling of 2026-12-01): a paused ride freezes
  *   the whole group. While the recording under the ride is paused, by the
  *   rider or by the recorder's auto-pause, the line is not stepped: its

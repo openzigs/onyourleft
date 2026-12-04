@@ -10534,6 +10534,12 @@ export interface SettlementClearingMeasurement {
   /** The same, with the ground left wooded. */
   readonly woodedDrawn: number;
   readonly woodedOnGround: number;
+  /**
+   * #3319: the street trees drawn on that ground with the rule — a village's
+   * pavement is planted, on its ground by design, so they are counted here and
+   * not in {@link onGround}.
+   */
+  readonly streetOnGround: number;
 }
 
 const NO_SETTLEMENT_CLEARING: SettlementClearingMeasurement = {
@@ -10543,6 +10549,7 @@ const NO_SETTLEMENT_CLEARING: SettlementClearingMeasurement = {
   onGround: 0,
   woodedDrawn: 0,
   woodedOnGround: 0,
+  streetOnGround: 0,
 };
 
 /**
@@ -10571,16 +10578,24 @@ function settlementClearingProbe(
     0,
     profile.totalDistance,
   );
-  const read = (build: FrameBuild): { drawn: number; onGround: number } => {
+  const read = (build: FrameBuild): { drawn: number; onGround: number; streetOnGround: number } => {
     const frame = riding(profile, SETTLEMENT_PROBE_DISTANCE, build);
     // Twice, so the trees' hand-over between levels has settled.
     view.render(frame);
     view.render(frame);
     const places = realisticVegetationPlacesOf(view);
+    // #3319: a drawn instance standing where one of the frame's street trees
+    // does is that tree, read back off its matrix to well inside 5 cm.
+    const streetTrees = frame.scatter.filter((item) => item.setting === 'street');
+    const isStreetTree = (place: { readonly x: number; readonly z: number }): boolean =>
+      streetTrees.some((tree) => Math.hypot(tree.x - place.x, tree.z - place.z) < 0.05);
+    const onGround = places.filter((place) =>
+      pieces.some((piece) => onSettlementGround(place, piece)),
+    );
     return {
       drawn: places.length,
-      onGround: places.filter((place) => pieces.some((piece) => onSettlementGround(place, piece)))
-        .length,
+      onGround: onGround.filter((place) => !isStreetTree(place)).length,
+      streetOnGround: onGround.filter(isStreetTree).length,
     };
   };
   const cleared = read(sceneFrame);
@@ -10592,6 +10607,7 @@ function settlementClearingProbe(
     onGround: cleared.onGround,
     woodedDrawn: wooded.drawn,
     woodedOnGround: wooded.onGround,
+    streetOnGround: cleared.streetOnGround,
   };
 }
 
