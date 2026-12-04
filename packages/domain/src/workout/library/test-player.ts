@@ -190,13 +190,26 @@ export function createThresholdTestPlayer(
     };
   };
 
-  /** End the effort at `at`, and start the cool-down at `now`. */
-  const end = (now: Seconds, at: Seconds, by: ThresholdTestEnd, sample?: RiderSample): void => {
+  /**
+   * End the effort at `at`, and start the cool-down at `now` — held paused
+   * when the ride is, so it begins on the rider's Resume and not before.
+   */
+  const end = (
+    now: Seconds,
+    at: Seconds,
+    by: ThresholdTestEnd,
+    sample?: RiderSample,
+    paused = false,
+  ): void => {
     during.stop();
     ended = { at, by };
     const player = playerFor(coolDownTimeline);
     coolDown = { player, offset: at };
     player.start(now);
+    if (paused) {
+      player.pause(now);
+      return;
+    }
     player.tick(now, sample);
   };
 
@@ -226,18 +239,29 @@ export function createThresholdTestPlayer(
       if (
         coolDown !== undefined ||
         ended !== undefined ||
-        last.status !== 'running' ||
-        (last.segment?.block ?? after) >= after
+        (last.status !== 'running' && last.status !== 'paused')
       ) {
-        // Not riding, already ended, or past the effort: the test ran its
-        // course and the rider is in the cool-down, so there is nothing to end.
+        // Not riding, or already ended: there is nothing to end.
+        return snapshot();
+      }
+      // A paused ride (or a lost link, which pauses the player) still has an
+      // effort to end: a press that did nothing there left the ramp to climb
+      // on Resume. A paused player reports no segment, so where it was is
+      // read from the clock it kept: the effort ends at `writtenEnd`.
+      const past =
+        last.status === 'running'
+          ? (last.segment?.block ?? after) >= after
+          : last.elapsed >= writtenEnd;
+      if (past) {
+        // Past the effort: the test ran its course and the rider is in the
+        // cool-down, so there is nothing to end.
         return snapshot();
       }
       // `pause` reads the player's clock at `now` without asking for a
       // target; what it says is discarded with the player. Never past the
       // written end, for a tick that crossed it since the one above.
       const at = during.pause(now).elapsed;
-      end(now, seconds(Math.min(at, writtenEnd)), 'done');
+      end(now, seconds(Math.min(at, writtenEnd)), 'done', undefined, last.status === 'paused');
       return snapshot();
     },
 

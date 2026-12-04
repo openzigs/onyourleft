@@ -4247,7 +4247,12 @@ export function createRideController(options: RideControllerOptions): RideContro
         : elapsed >= effortStartsAt
           ? 'effort'
           : 'warm-up';
-    const over = endedBy === 'stalled' || endedBy === 'done' ? TEST_OVER_REASON : undefined;
+    // ⚠️ "The trainer has been released" is true only where the test's
+    // cool-down is a free ride (the ramp's). The 20-minute test's is an ERG
+    // ramp: the trainer holds a target, so saying it is released is false.
+    const releases = test.template.coolDown[0]?.kind === 'free-ride';
+    const over =
+      (endedBy === 'stalled' || endedBy === 'done') && releases ? TEST_OVER_REASON : undefined;
     return { kind: test.kind, stage, endedBy, over };
   };
 

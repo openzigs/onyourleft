@@ -389,6 +389,32 @@ describe('the estimate of a ramp ended early reads back — #3677', () => {
   });
 });
 
+describe('the trainer is said to be released only where it is — #3677', () => {
+  it('the ramp: Stop the test says so', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(5));
+    on.controller.finishTestEffort();
+    await on.ride(2);
+    expect(on.controller.getSnapshot().workout?.test?.over).toBe(TEST_OVER_REASON);
+    on.controller.dispose();
+  });
+
+  it('the 20-minute test rides its cool-down in ERG, so Stop the test does not say the trainer is released', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('twenty-minute-test'), watts(THRESHOLD));
+    await rideTo(on, 1260 + 120);
+    on.controller.finishTestEffort();
+    await on.ride(3);
+    expect(on.controller.getSnapshot().workout?.test).toMatchObject({
+      stage: 'cool-down',
+      endedBy: 'done',
+      over: undefined,
+    });
+    on.controller.dispose();
+  });
+});
+
 describe('the end is said once — #3677', () => {
   it('the test-over sentence is on the screen in the rescue notice’s place', async () => {
     const on = await rig();
