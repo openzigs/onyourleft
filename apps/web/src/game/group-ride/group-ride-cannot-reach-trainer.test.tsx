@@ -1896,12 +1896,15 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
     // road within a window, so they need a line that waits for a rider who then rides
     // through it, or a rider who drops behind the wheel on theirs. They write nothing
     // either, and `hud/group-ride-hud.test.tsx` rides both through the session.
+    // Nor `line-up` (#3655), said only in a line of six or more: this ride's line is
+    // smaller. `hud/group-ride-hud.test.tsx` rides it behind five bots.
     const noDropKinds = CUE_KINDS.filter(
       (kind) =>
         kind !== 'coaching-fades' &&
         kind !== 'coming-through' &&
         kind !== 'move-up' &&
         kind !== 'drop-back' &&
+        kind !== 'line-up' &&
         !(CUE_DROP_KINDS as CueKind[]).includes(kind),
     );
     expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));
