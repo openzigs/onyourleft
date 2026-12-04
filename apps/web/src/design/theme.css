@@ -3584,7 +3584,15 @@ a.oyl-button {
   padding: 0;
 }
 
-.oyl-settings-card > section + section {
+/*
+ * #3646: AI analysis draws ADR 0040 D-11's disclosure once, a kept-visible
+ * `div`, between two sections. It is not a section, so `section + section`
+ * stopped matching the section after it and Goals and notes lost its rule; the
+ * divider is drawn after the disclosure too, so the text reads as the
+ * preface to what follows rather than as part of the section above.
+ */
+.oyl-settings-card > section + section,
+.oyl-settings-card > [data-oyl-kept-visible] + section {
   border-top: 1px solid var(--oyl-color-border);
   margin-top: var(--oyl-space-md);
   padding-top: var(--oyl-space-md);

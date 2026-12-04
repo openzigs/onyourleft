@@ -35,6 +35,7 @@ export type {
   RotationView,
 } from './rotation';
 export {
+  botPullPlannedMs,
   latchWheelOf,
   riderLifting,
   riderSurging,
@@ -65,6 +66,11 @@ export {
   startRotation,
   stepRotation,
 } from './rotation';
+
+// How far off the rider's turn on the front is (#3655): the pulls still ahead
+// of them, counted and added up. Read, never written.
+export type { TurnAhead, TurnAheadView } from './turn-ahead';
+export { riderTurnAhead } from './turn-ahead';
 
 // The climb the front is told of (#3348): 0 from a climb's start to its crest,
 // which `courseHillsAhead` alone stops reporting 200 m before the top.
@@ -105,6 +111,9 @@ export {
   CUE_LAST_WHEEL_METRES,
   CUE_LEVEL_KINDS,
   CUE_LEVELS,
+  CUE_LINE_UP_LINE_LEAST,
+  CUE_LINE_UP_SEAT,
+  CUE_NEXT_UP_AHEAD_MS,
   CUE_PAST_FRONT_DWELL_MS,
   CUE_PAST_FRONT_METRES,
   CUE_PLACE_GRACE_MS,

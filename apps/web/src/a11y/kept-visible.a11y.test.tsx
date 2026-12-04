@@ -118,7 +118,7 @@ import { ACTIVITIES_KEPT_VISIBLE } from '../views/ActivitiesView';
 import { ANALYSIS_KEPT_VISIBLE } from '../views/AnalysisView';
 import { RideView } from '../views/RideView';
 import { ROUTES_KEPT_VISIBLE } from '../views/RoutesView';
-import { SETTINGS_KEPT_VISIBLE } from '../views/SettingsView';
+import { DELIVERY_ASSIST_STAYS_HERE, SETTINGS_KEPT_VISIBLE } from '../views/SettingsView';
 import { SETTINGS_GROUPS, settingsGroups } from '../views/settings/groups';
 import { INSTANCE_CONNECTED_KEPT_VISIBLE, INSTANCE_KEPT_VISIBLE } from '../views/InstanceView';
 import { hostedKeptVisible } from '../ride-analysis/hosted-consent';
@@ -764,6 +764,24 @@ describe('#666 — safety and privacy sentences are never in a closed disclosure
         ).toEqual([]);
       });
     }
+  }
+
+  /*
+   * #3645: the assist sections, renamed as help, each still say under their
+   * own switches that they change nothing else — the sentence twice in Games
+   * and world, once in each section, neither under a closed disclosure. The
+   * per-group case above finds the sentence once and stops.
+   */
+  for (const data of ['empty', 'populated'] as const) {
+    it(`Settings → games-and-world, ${data}: the assists’ sentence is under each of them, visible (#3645)`, async () => {
+      const main = await open(routeById('settings'), data === 'populated');
+      await goToHash(hrefForSettingsGroup('games-and-world'));
+      const found = holders(main, DELIVERY_ASSIST_STAYS_HERE);
+      expect(
+        found.map((each) => each.closest('section')?.querySelector('h3')?.textContent),
+      ).toEqual(['Help in Delivery', 'Help in a lap race']);
+      for (const each of found) expect(closedAbove(each)).toBeUndefined();
+    });
   }
 
   it('Routes, with a route chosen: who can see a shared route stays out of its ⓘ (#1442)', async () => {

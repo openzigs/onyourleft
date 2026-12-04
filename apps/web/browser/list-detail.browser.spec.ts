@@ -2416,6 +2416,24 @@ test.describe('#3642 — Settings’ groups', () => {
     });
   }
 
+  test('#3646: AI analysis keeps the rule above Goals and notes, which now follows the disclosure', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    const settings = routeById('settings');
+    await visit(page, settings, hrefForSelection(settings, 'ai-analysis'));
+    const rules = await page.evaluate(() =>
+      [...document.querySelectorAll('main .oyl-settings-card > section')].map((section) => ({
+        heading: section.querySelector('h3')?.textContent ?? '',
+        top: Number.parseFloat(getComputedStyle(section).borderTopWidth),
+        after: section.previousElementSibling?.hasAttribute('data-oyl-kept-visible') ?? false,
+      })),
+    );
+    const goals = rules.find((rule) => rule.heading.startsWith('Goals'));
+    expect(goals?.after, 'the disclosure stands directly above Goals and notes').toBe(true);
+    expect(goals?.top, 'Goals and notes keeps its rule').toBeGreaterThan(0);
+  });
+
   test('nothing scrolls sideways at 390 px with the text twice its size, and each group’s height is published', async ({
     page,
   }) => {
