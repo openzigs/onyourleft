@@ -325,6 +325,16 @@
  * "Used by the ride analysis, which runs on a server you connect to." Maps'
  * paragraph is laid out as a list in the same sentences and the same order,
  * so its record does not change.
+ *
+ * ⚠️ **Re-recorded by #3647, awaiting the owner's approval of the words**, on
+ * the game route's populated walk only: one line added and none dropped. The
+ * riding position and the wind moved under one *Advanced* row at the end of
+ * *Your ride*, with *Preview without a trainer*, so their five lines ("How
+ * you are riding", its three options, "Ride in a wind") now come after the
+ * lap race's line, and the row's own words are added before them: "Advanced:
+ * riding position, wind and a preview with no trainer". The bot paragraph
+ * under a race's pace chips moved behind the panel's ⓘ, which neither walk
+ * records: `lap-race-chooser.a11y.test.tsx` reads it there.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

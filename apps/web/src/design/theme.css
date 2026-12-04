@@ -3546,7 +3546,6 @@ a.oyl-button {
 .oyl-pairing__row,
 .oyl-gamepads__row,
 .oyl-chooser__loadout,
-.oyl-chooser__preview,
 .oyl-ride-card__body {
   padding: var(--oyl-space-lg);
 }
@@ -3557,7 +3556,6 @@ a.oyl-button {
   .oyl-pairing__row,
   .oyl-gamepads__row,
   .oyl-chooser__loadout,
-  .oyl-chooser__preview,
   .oyl-ride-card__body {
     padding: var(--oyl-space-md);
   }
@@ -6857,8 +6855,10 @@ select.oyl-input {
 }
 
 /*
- * #1992, PR #2113's ruling: *Preview without a trainer*, its own tile after
- * the loadout (`StageChooser.tsx` §`PreviewControl`). Every control in it is a
+ * #1992, PR #2113's ruling: *Preview without a trainer*, since #3647 the last
+ * section inside the loadout's *Advanced* (`StageChooser.tsx`
+ * §`PreviewControl`; its own tile after the loadout until then, so it takes
+ * the panel's padding and no longer has its own). Every control in it is a
  * 48 px target, the ride-time size (#669), declared here for the stepper's two
  * buttons, the power box and the four speed-ups; the button wears
  * `oyl-button--ride` and is on `RIDE_TIME_CONTROLS`. The button is the tile's
@@ -6932,9 +6932,8 @@ select.oyl-input {
     grid-template-areas:
       'lead lead'
       'heading loadout'
-      'cards loadout'
-      'cards preview';
-    grid-template-rows: auto auto auto 1fr;
+      'cards loadout';
+    grid-template-rows: auto auto 1fr;
     column-gap: var(--oyl-space-lg);
     align-items: start;
   }
@@ -6955,24 +6954,22 @@ select.oyl-input {
     grid-area: loadout;
   }
 
-  .oyl-chooser > .oyl-chooser__preview {
-    grid-area: preview;
-  }
-
   /*
    * Two boxes to a row in the loadout's column: a pacer's box beside its
-   * switch, and the wind's speed beside its direction.
+   * switch, and the wind's speed beside its direction (inside *Advanced*
+   * since #3647).
    */
   .oyl-chooser__loadout > .oyl-game__pacer,
-  .oyl-chooser__loadout > .oyl-game__wind {
+  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: var(--oyl-space-md);
     align-items: end;
   }
 
-  .oyl-chooser__loadout > .oyl-game__wind > label:first-child,
-  .oyl-chooser__loadout > div > .oyl-game__problem {
+  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > label:first-child,
+  .oyl-chooser__loadout > div > .oyl-game__problem,
+  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > .oyl-game__problem {
     grid-column: 1 / -1;
   }
 
@@ -14386,8 +14383,7 @@ html:has(.oyl-open-world__go) {
   .oyl-next-up,
   .oyl-pairing__row,
   .oyl-gamepads__row,
-  .oyl-chooser__loadout,
-  .oyl-chooser__preview {
+  .oyl-chooser__loadout {
     border: 1px solid;
   }
 
