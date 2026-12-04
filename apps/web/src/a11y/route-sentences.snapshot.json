@@ -484,8 +484,8 @@
     "It never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.",
     "Play music in the menus",
     "Music volume",
-    "Sounds",
-    "Help with Sounds",
+    "Ride sounds",
+    "Help with Ride sounds",
     "Short sounds during a ride, as well as anything your screen reader says: a steady tone during a workout that rises when your power is over the target and falls when it is under, two rising notes when a workout block changes, and one low note as each distance-to-go mark passes in the game.",
     "That note plays only with its spoken sentence, so it needs announcements turned on above, with “Say the distance to go” set to a distance.",
     "The tone is silent whenever there is no power reading.",
@@ -497,6 +497,8 @@
     "During a ride in the trainer game, your screen reader is given a short sentence now and then — never more than one every few seconds, and nothing you have not chosen below.",
     "For riding with a screen reader.",
     "Announce the ride to a screen reader",
+    "Off unless you turn it on, and kept on this device only.",
+    "Advanced: how often each announcement is spoken",
     "Say your power",
     "never",
     "every 15 seconds",
@@ -519,8 +521,7 @@
     "100 m before it starts",
     "250 m before it starts",
     "500 m before it starts",
-    "1000 m before it starts",
-    "Off unless you turn it on, and kept on this device only."
+    "1000 m before it starts"
   ],
   "settings empty/ride-screen": [
     "All settings",
@@ -2578,8 +2579,8 @@
     "It never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.",
     "Play music in the menus",
     "Music volume",
-    "Sounds",
-    "Help with Sounds",
+    "Ride sounds",
+    "Help with Ride sounds",
     "Short sounds during a ride, as well as anything your screen reader says: a steady tone during a workout that rises when your power is over the target and falls when it is under, two rising notes when a workout block changes, and one low note as each distance-to-go mark passes in the game.",
     "That note plays only with its spoken sentence, so it needs announcements turned on above, with “Say the distance to go” set to a distance.",
     "The tone is silent whenever there is no power reading.",
@@ -2591,6 +2592,8 @@
     "During a ride in the trainer game, your screen reader is given a short sentence now and then — never more than one every few seconds, and nothing you have not chosen below.",
     "For riding with a screen reader.",
     "Announce the ride to a screen reader",
+    "Off unless you turn it on, and kept on this device only.",
+    "Advanced: how often each announcement is spoken",
     "Say your power",
     "never",
     "every 15 seconds",
@@ -2613,8 +2616,7 @@
     "100 m before it starts",
     "250 m before it starts",
     "500 m before it starts",
-    "1000 m before it starts",
-    "Off unless you turn it on, and kept on this device only."
+    "1000 m before it starts"
   ],
   "settings populated/ride-screen": [
     "All settings",

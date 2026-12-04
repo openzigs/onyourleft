@@ -1257,3 +1257,60 @@ test.describe('#3643 — the Ride screen group with its Advanced disclosure', ()
     expect(at.bottom).toBeLessThanOrEqual(at.paneBottom);
   });
 });
+
+/**
+ * #3644: the announcements' four interval rows under the Look and sound group's
+ * *Advanced* disclosure, opened. Every chip still meets the target rule
+ * `shell.browser.spec.ts` §"#397" holds Settings' chips to — a 44 px row
+ * (#667), at least 24 wide — at 390×844, and at twice the text size nothing
+ * in the open disclosure is wider than the page.
+ */
+test.describe('#3644 — the announcement intervals under Advanced', () => {
+  const DETAILS = 'main details[data-oyl-advanced="settings-look-and-sound"]';
+
+  async function openIntervals(page: Page): Promise<void> {
+    await open(page, PHONE);
+    await visitGroup(page, 'look-and-sound');
+    await page.locator(`${DETAILS} > summary`).click();
+    await expect(page.locator(DETAILS)).toHaveAttribute('open', '');
+  }
+
+  test('every chip in the open disclosure is a 44 px row at least 24 wide, at 390×844', async ({
+    page,
+  }) => {
+    await openIntervals(page);
+    const chips = await page.evaluate(
+      (selector) =>
+        [...document.querySelectorAll(`${selector} .oyl-chips label`)].map((each) => {
+          const box = each.getBoundingClientRect();
+          return { text: (each.textContent ?? '').trim(), width: box.width, height: box.height };
+        }),
+      DETAILS,
+    );
+    expect(chips).toHaveLength(22);
+    for (const chip of chips) {
+      expect(chip.height, chip.text).toBeGreaterThanOrEqual(TARGET);
+      expect(chip.width, chip.text).toBeGreaterThanOrEqual(24);
+    }
+  });
+
+  test('at twice the text size nothing in the open disclosure is wider than the page', async ({
+    page,
+  }) => {
+    await openIntervals(page);
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const read = await page.evaluate((selector) => {
+      const details = document.querySelector(selector);
+      if (details === null) throw new Error('no Advanced disclosure');
+      const width = document.documentElement.clientWidth;
+      return {
+        sideways: document.documentElement.scrollWidth - width,
+        wider: [...details.querySelectorAll('*')]
+          .filter((each) => each.getBoundingClientRect().right > width + 0.5)
+          .map((each) => `${each.tagName}.${each.className}`),
+      };
+    }, DETAILS);
+    expect(read.wider).toEqual([]);
+    expect(read.sideways).toBeLessThanOrEqual(0);
+  });
+});

@@ -305,7 +305,8 @@ const SETTINGS_GROUP_TUCKING: Readonly<Record<SettingsGroupId, readonly string[]
     'Menu sounds',
     // #2056: what the music is and that the header's mute silences it.
     'Music',
-    'Sounds',
+    // #3644: "Sounds" until then.
+    'Ride sounds',
     'Announcements',
   ],
   'ride-screen': [
