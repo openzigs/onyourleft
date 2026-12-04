@@ -386,6 +386,21 @@ describe('criterion 4 — every route passes the automated audit', () => {
     expectClean('settings with a refused weight');
   });
 
+  it('the Ride screen group passes with its Advanced disclosure closed and open — #3643', async () => {
+    await open('/settings/selected/ride-screen');
+    const details = document.querySelector<HTMLDetailsElement>(
+      'details[data-oyl-advanced="settings-ride-screen"]',
+    );
+    expect(details, 'no Advanced disclosure in the Ride screen group').not.toBeNull();
+    expect(details?.open).toBe(false);
+    expectClean('settings, the Ride screen group, Advanced closed');
+    if (details !== null) details.open = true;
+    await settle();
+    // The readings' own heading is now laid out, under the HUD's.
+    expect(details?.querySelector('h3')?.textContent).toBe('Ride screen readings');
+    expectClean('settings, the Ride screen group, Advanced open');
+  });
+
   it('the Look and sound group passes with its Advanced disclosure closed and open — #3644', async () => {
     await open('/settings/selected/look-and-sound');
     const details = document.querySelector<HTMLDetailsElement>(
@@ -446,6 +461,32 @@ describe('criterion 4 — every route passes the automated audit', () => {
     ).not.toBeNull();
     expect(section?.querySelector('button'), 'no ask control is on the page').not.toBeNull();
     expectClean('activity-detail with a write-up');
+  });
+
+  it('the workouts route passes with its import closed and open, and no heading in the summary — #3649', async () => {
+    // The import is a closed disclosure under the builder. Its `h2` went with
+    // it: a heading may not sit in a summary, and the outline runs on from the
+    // builder's sections with no gap where it stood.
+    mounted = await openRoute(routeById('workouts'), true);
+    const details = document.querySelector('#workout-file')?.closest('details');
+    expect(details, 'the workout file picker is not in a disclosure').not.toBeNull();
+    expect(details?.open).toBe(false);
+    const summary = details?.querySelector(':scope > summary');
+    expect(summary?.textContent).toBe('Import a workout file');
+    expect(summary?.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+    expect(
+      queryAll(document, 'main [data-oyl-pane="detail"] :is(h2, h3)').map((heading) => [
+        heading.tagName,
+        heading.textContent,
+      ]),
+    ).toEqual([
+      ['H2', 'Build a workout'],
+      ['H3', 'This workout'],
+      ['H3', 'Add a block'],
+    ]);
+    expectClean('workouts, the import closed');
+    details?.setAttribute('open', '');
+    expectClean('workouts, the import open');
   });
 
   it('the ride route passes with no controller, which is what Safari and Firefox get', async () => {

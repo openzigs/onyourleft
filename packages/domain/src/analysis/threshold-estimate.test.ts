@@ -10,6 +10,8 @@ import { RAMP_TEST } from '../workout/library/test';
 import type { PowerSeries } from './power-duration';
 import {
   estimateThreshold,
+  RAMP_STEP_SHARE_LARGE,
+  RAMP_STEP_SHARE_SMALL,
   THRESHOLD_TEST_RULES,
   type ThresholdEstimate,
   type ThresholdTestRecording,
@@ -95,6 +97,8 @@ describe('estimateThreshold, from a ramp test', () => {
       basis: 300,
       windowSeconds: 60,
       multiplier: 0.75,
+      range: { low: 210, high: 240 },
+      caveats: [],
     });
   });
 
@@ -215,6 +219,8 @@ describe('estimateThreshold, from a 20-minute test', () => {
       basis: 240,
       windowSeconds: 1200,
       multiplier: 0.95,
+      range: { low: 216, high: 233 },
+      caveats: [],
     });
   });
 
@@ -256,5 +262,245 @@ describe('the estimate never uses a load-metric mark', () => {
   it('in the estimate it returns', () => {
     const estimate = estimateThreshold('ramp', recording(rampFixture));
     expect(Object.keys(estimate).join(' ')).not.toMatch(/ftp|tss|np\b/i);
+  });
+});
+
+// --- #3679: a range, "at least", step caveats and refusal codes -------------
+
+/** A ramp effort from 480 s whose best minute is `best` W, after `minutes` of the steps. */
+const rampAt = (
+  best: number,
+  extra: Partial<ThresholdTestRecording> = {},
+  minutes = 10,
+): ThresholdTestRecording => ({
+  power: [
+    ...flat(150, 480),
+    ...flat(Math.max(0, best - 40), (minutes - 1) * 60),
+    ...flat(best, 60),
+  ],
+  effortStartsAt: 480,
+  effortEndsAt: 480 + minutes * 60,
+  ...extra,
+});
+
+const START_TWENTY = 1260;
+const twentyAt = (
+  average: number,
+  extra: Partial<ThresholdTestRecording> = {},
+): ThresholdTestRecording => ({
+  power: [...flat(150, START_TWENTY), ...flat(average, 1200), ...flat(120, 600)],
+  effortStartsAt: START_TWENTY,
+  effortEndsAt: START_TWENTY + 1200,
+  ...extra,
+});
+
+const why = (estimate: ThresholdEstimate) =>
+  estimate.kind === 'refused'
+    ? { why: estimate.why, riddenSeconds: estimate.riddenSeconds }
+    : { estimate: estimate.thresholdPower };
+
+describe('the range — #3679', () => {
+  it('ramp, best minute 312 W: estimate 234 W, range 218 to 250 W, rounded outward', () => {
+    // 312 × 0.70 = 218.4, floored; 312 × 0.80 = 249.6, ceiled.
+    expect(estimateThreshold('ramp', rampAt(312))).toMatchObject({
+      kind: 'estimate',
+      thresholdPower: 234,
+      basis: 312,
+      range: { low: 218, high: 250 },
+    });
+  });
+
+  it('20-minute average 250 W: estimate 238 W, range 225 to 243 W', () => {
+    // 250 × 0.97 = 242.5, ceiled.
+    expect(estimateThreshold('twenty-minute', twentyAt(250))).toMatchObject({
+      kind: 'estimate',
+      thresholdPower: 238,
+      basis: 250,
+      range: { low: 225, high: 243 },
+    });
+  });
+
+  it('does not widen a whole-watt bound by a watt of floating-point dust', () => {
+    // 90 × 0.7 is 62.99999999999999 in floating point: the bound is 63 W, not 62.
+    expect(estimateThreshold('ramp', rampAt(90))).toMatchObject({
+      thresholdPower: 68,
+      range: { low: 63, high: 72 },
+    });
+  });
+
+  it('holds low <= estimate <= high, in whole watts, for every best average from 1 W to 600 W', () => {
+    for (let best = 1; best <= 600; best += 1) {
+      for (const estimate of [
+        estimateThreshold('ramp', rampAt(best)),
+        estimateThreshold('twenty-minute', twentyAt(best)),
+      ]) {
+        if (estimate.kind === 'refused' || estimate.range.high === undefined) {
+          throw new Error(`expected an estimate with a high bound at ${String(best)} W`);
+        }
+        expect(estimate.range.low).toBeLessThanOrEqual(estimate.thresholdPower);
+        expect(estimate.range.high).toBeGreaterThanOrEqual(estimate.thresholdPower);
+        expect(Number.isInteger(estimate.range.low)).toBe(true);
+        expect(Number.isInteger(estimate.range.high)).toBe(true);
+      }
+    }
+  });
+
+  it('states its bounds in the rules, beside the multiplier', () => {
+    expect(THRESHOLD_TEST_RULES.ramp).toMatchObject({ rangeLow: 0.7, rangeHigh: 0.8 });
+    expect(THRESHOLD_TEST_RULES['twenty-minute']).toMatchObject({
+      rangeLow: 0.9,
+      rangeHigh: 0.97,
+    });
+  });
+});
+
+describe('a ramp ridden to its top is "at least" — #3679', () => {
+  it('is at-least, with no high bound, and the same number as without the flag', () => {
+    const without = estimateThreshold('ramp', rampAt(312));
+    const atTop = estimateThreshold('ramp', rampAt(312, { reachedTop: true }));
+    expect(atTop).toMatchObject({
+      kind: 'at-least',
+      thresholdPower: 234,
+      range: { low: 218, high: undefined },
+    });
+    expect(without.kind === 'estimate' && without.thresholdPower).toBe(
+      atTop.kind === 'at-least' && atTop.thresholdPower,
+    );
+  });
+
+  it('is an estimate when the flag is false', () => {
+    expect(estimateThreshold('ramp', rampAt(312, { reachedTop: false })).kind).toBe('estimate');
+  });
+
+  it('ignores the flag on a 20-minute recording', () => {
+    expect(estimateThreshold('twenty-minute', twentyAt(250, { reachedTop: true }))).toMatchObject({
+      kind: 'estimate',
+      range: { low: 225, high: 243 },
+    });
+  });
+});
+
+describe('a ramp whose steps were the wrong size for the rider — #3679', () => {
+  const caveats = (stepWatts: number | undefined, best = 312) => {
+    const estimate = estimateThreshold('ramp', rampAt(best, { stepWatts }));
+    if (estimate.kind === 'refused') throw new Error('expected an estimate');
+    return estimate.caveats;
+  };
+
+  it('estimate 234 W: 8 W steps (3.4 %) are small, 14 W (6.0 %) none, 20 W (8.5 %) large', () => {
+    expect(caveats(8)).toEqual(['steps-small']);
+    expect(caveats(14)).toEqual([]);
+    expect(caveats(20)).toEqual(['steps-large']);
+  });
+
+  it('gives no caveat at exactly 4.5 % or exactly 8 %', () => {
+    // Best minute 267 W: estimate 200 W, so 9 W is 4.5 % and 16 W is 8 %.
+    expect(estimateThreshold('ramp', rampAt(267))).toMatchObject({ thresholdPower: 200 });
+    expect(9 / 200).toBe(RAMP_STEP_SHARE_SMALL);
+    expect(16 / 200).toBe(RAMP_STEP_SHARE_LARGE);
+    expect(caveats(9, 267)).toEqual([]);
+    expect(caveats(16, 267)).toEqual([]);
+    // …and one watt either side does.
+    expect(caveats(8, 267)).toEqual(['steps-small']);
+    expect(caveats(17, 267)).toEqual(['steps-large']);
+  });
+
+  it('gives none without a step size, or on a 20-minute test', () => {
+    expect(caveats(undefined)).toEqual([]);
+    const twenty = estimateThreshold('twenty-minute', twentyAt(250, { stepWatts: 1 }));
+    expect(twenty.kind !== 'refused' && twenty.caveats).toEqual([]);
+  });
+});
+
+describe('every refusal says why, in a code a screen can branch on — #3679', () => {
+  it('a ramp of 0 s ridden is effort-not-reached', () => {
+    expect(
+      why(
+        estimateThreshold('ramp', {
+          power: flat(130, 300),
+          effortStartsAt: 480,
+          effortEndsAt: 300,
+        }),
+      ),
+    ).toEqual({ why: 'effort-not-reached', riddenSeconds: 0 });
+  });
+
+  it('a ramp of 170 s is effort-too-short, with riddenSeconds 170', () => {
+    expect(
+      why(
+        estimateThreshold('ramp', {
+          power: flat(200, 480 + 170),
+          effortStartsAt: 480,
+          effortEndsAt: 480 + 170,
+        }),
+      ),
+    ).toEqual({ why: 'effort-too-short', riddenSeconds: 170 });
+  });
+
+  it('a 20-minute effort of 700 s is effort-too-short', () => {
+    expect(
+      why(estimateThreshold('twenty-minute', twentyAt(240, { effortEndsAt: START_TWENTY + 700 }))),
+    ).toEqual({ why: 'effort-too-short', riddenSeconds: 700 });
+  });
+
+  it('a ramp whose every minute has a one-second gap is power-dropout', () => {
+    const power: (Watts | undefined)[] = [...flat(200, 480 + 600)];
+    for (let second = 480; second < power.length; second += 30) {
+      power[second] = undefined;
+    }
+    expect(
+      why(estimateThreshold('ramp', { power, effortStartsAt: 480, effortEndsAt: 1080 })),
+    ).toEqual({ why: 'power-dropout', riddenSeconds: 600 });
+  });
+
+  it('an all-zero series is no-power', () => {
+    expect(
+      why(
+        estimateThreshold('ramp', { power: flat(0, 900), effortStartsAt: 480, effortEndsAt: 900 }),
+      ),
+    ).toEqual({ why: 'no-power', riddenSeconds: 420 });
+  });
+});
+
+describe('no claim the estimate cannot make — #3679', () => {
+  // ADR 0030 R6, and the load-metric marks: over every sentence, key and code.
+  const CLAIMS = /validated|accurate|confidence/i;
+
+  it('in anything this module returns or states', () => {
+    const results = [
+      estimateThreshold('ramp', rampAt(312, { stepWatts: 8 })),
+      estimateThreshold('ramp', rampAt(312, { stepWatts: 20, reachedTop: true })),
+      estimateThreshold('twenty-minute', twentyAt(250)),
+      estimateThreshold('ramp', { power: flat(130, 300), effortStartsAt: 480, effortEndsAt: 300 }),
+      estimateThreshold('ramp', { power: flat(200, 650), effortStartsAt: 480, effortEndsAt: 650 }),
+      estimateThreshold('twenty-minute', twentyAt(250, { effortEndsAt: START_TWENTY + 700 })),
+      estimateThreshold('ramp', {
+        power: Array.from({ length: 900 }, () => undefined),
+        effortStartsAt: 0,
+        effortEndsAt: 900,
+      }),
+      estimateThreshold('ramp', { power: flat(0, 900), effortStartsAt: 0, effortEndsAt: 900 }),
+    ];
+    // Every kind and every refusal code is in the scan.
+    expect(
+      new Set(results.map((result) => (result.kind === 'refused' ? result.why : result.kind))),
+    ).toEqual(
+      new Set([
+        'estimate',
+        'at-least',
+        'effort-not-reached',
+        'effort-too-short',
+        'power-dropout',
+        'no-power',
+      ]),
+    );
+    for (const text of [
+      ...results.map((result) => JSON.stringify(result)),
+      JSON.stringify(THRESHOLD_TEST_RULES),
+    ]) {
+      expect(text).not.toMatch(MARKS);
+      expect(text).not.toMatch(LONG_MARKS);
+      expect(text).not.toMatch(CLAIMS);
+    }
   });
 });

@@ -877,7 +877,7 @@ export interface GameViewProps {
    * a race rides the world Settings chose, as Delivery does (ADR 0060 D-10,
    * ADR 0059 D-3): stylised first (D-14 Q5), and now the realistic world
    * too, held there to `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-   * and never to the village's frozen 50 (D-10.3). A race rides without the
+   * and never to the village's frozen 46 (D-10.3). A race rides without the
    * pacer a rider chose. Absent — the product — the chooser's *Ride a lap
    * race* decides (#1907), offered on a loop only. A test sets it.
    *
@@ -3524,7 +3524,7 @@ function GameScreen({
       // #1906: a lap race is asked for on a loop with no Delivery round. Since
       // #1971 it rides the world the rider chose, the realistic one included,
       // where its frame has its own ceiling (`realistic-budget.ts`
-      // §`LAP_RACE_VILLAGE_DRAW_CALLS`, ADR 0060 D-10.2) and the village's 50
+      // §`LAP_RACE_VILLAGE_DRAW_CALLS`, ADR 0060 D-10.2) and the village's 46
       // stays frozen (D-10.3). A ride in a room runs no race (D-7.3, D-8);
       // and nor does a choice that cannot be raced, which is refused
       // HERE, before the trainer is asked or a session made, as an ordinary

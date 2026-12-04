@@ -32,6 +32,9 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { encodeWorkoutFile, seconds, thresholdShare } from '@onyourleft/domain';
+
+import { PRODUCT_ORIGIN } from '../playwright.config';
 import { hrefFor, hrefForSettingsGroup, routeById } from '../src/shell/routes';
 import { SETTINGS_GROUP_IDS, type SettingsGroupId } from '../src/views/settings/group-ids';
 
@@ -1186,6 +1189,170 @@ test.describe('#3641 — the Advanced disclosure', () => {
     await openAdvanced(page, TABLET);
     await stripScrollMargin(page);
     expect((await shiftTabBackInPane(page)).belowPaneTop).toBeLessThan(1);
+  });
+});
+
+/**
+ * #3643: the Ride screen group with its *Advanced* disclosure closed, as a new
+ * device opens it. On a phone the group's first control stands above the fold
+ * by `controls-first.browser.spec.ts` §`FOLD_MARGIN_PIXELS` and comes before
+ * the disclosure; on the tablet the disclosure's summary is on the first
+ * screen of the detail pane, so a rider sees there is more without scrolling.
+ */
+test.describe('#3643 — the Ride screen group with its Advanced disclosure', () => {
+  const FOLD_MARGIN_PIXELS = 50;
+  const SUMMARY = 'main details[data-oyl-advanced="settings-ride-screen"] > summary';
+
+  test('on a phone its first control is above the fold, before the disclosure', async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    const seen = await page.evaluate(
+      async (target) => window.__oylReflow?.visit(target),
+      hrefForSettingsGroup('ride-screen'),
+    );
+    expect(seen?.routeId).toBe('settings');
+    const control = seen?.firstControl ?? null;
+    if (control === null || seen === undefined) throw new Error('no first control');
+    console.log(
+      `[#3643] 390×844 ride-screen: first control ${control.description} at ${control.top.toFixed(0)}, ` +
+        `fold ${seen.fold.toFixed(0)}, margin ${(seen.fold - control.top).toFixed(0)} px`,
+    );
+    expect(seen.fold - control.top).toBeGreaterThan(FOLD_MARGIN_PIXELS);
+    const order = await page.evaluate((selector) => {
+      const summary = document.querySelector(selector);
+      const first = [
+        ...document.querySelectorAll<HTMLElement>(
+          'main [data-oyl-pane="detail"] :is(input, select, textarea, button)',
+        ),
+      ].find((each) => each.checkVisibility());
+      if (summary === null || first === undefined) throw new Error('no summary or no control');
+      return {
+        closed: !(summary.parentElement as HTMLDetailsElement).open,
+        legend: first.closest('fieldset')?.querySelector('legend')?.textContent ?? '',
+        controlTop: first.getBoundingClientRect().top,
+        summaryTop: summary.getBoundingClientRect().top,
+      };
+    }, SUMMARY);
+    expect(order.closed).toBe(true);
+    expect(order.legend).toBe('Layout');
+    expect(order.controlTop).toBeLessThan(order.summaryTop);
+  });
+
+  test('on the tablet the summary is on the first screen of the detail pane', async ({ page }) => {
+    await open(page, TABLET);
+    await visitGroup(page, 'ride-screen');
+    const at = await page.evaluate((selector) => {
+      const summary = document.querySelector(selector);
+      const pane = summary?.closest('[data-oyl-pane="detail"]');
+      if (summary == null || pane == null) throw new Error('no summary in the detail pane');
+      return {
+        bottom: summary.getBoundingClientRect().bottom,
+        paneBottom: Math.min(pane.getBoundingClientRect().bottom, window.innerHeight),
+        scrolled: pane.scrollTop,
+      };
+    }, SUMMARY);
+    console.log(
+      `[#3643] 1280×800 ride-screen: summary bottom ${at.bottom.toFixed(0)}, ` +
+        `pane bottom ${at.paneBottom.toFixed(0)}`,
+    );
+    expect(at.scrolled).toBe(0);
+    expect(at.bottom).toBeLessThanOrEqual(at.paneBottom);
+  });
+});
+
+/*
+ * #3649: Workouts' import is a closed disclosure under the builder, a rarely
+ * used action folded rather than drawn open on every visit. Its summary is a
+ * 48 px row, the issue's floor (`theme.css` §"#3649"), measured #316's three
+ * ways; opened at twice the text size on a phone, the page does not scroll
+ * sideways; and on the PRODUCTION build, with this browser's own IndexedDB, a
+ * workout file chosen in it is imported and read back through the list a
+ * reload draws. jsdom cannot put a file in a picker (`testing/mount.tsx`
+ * §`submitForm`), so that read is here.
+ */
+test.describe('#3649 — the workout import, behind a closed disclosure', () => {
+  const ROW_TARGET = 48;
+  const DISCLOSURE = 'main details.oyl-workout-import';
+  const SUMMARY = `${DISCLOSURE} > summary`;
+
+  for (const viewport of [PHONE, TABLET]) {
+    test(`its summary is a 48 px row at ${String(viewport.width)}×${String(viewport.height)}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await visit(page, 'workouts');
+      await expect(page.locator(DISCLOSURE)).not.toHaveAttribute('open');
+      const rows = await threeWays(page, SUMMARY, { height: 'min-block-size' });
+      expect(rows.count, 'no import summary on Workouts').toBe(1);
+      for (const box of rows.shipped) expect(box.height).toBeGreaterThanOrEqual(ROW_TARGET);
+      expect(rows.declared).toEqual([`${String(ROW_TARGET)}px`]);
+      for (const height of rows.stripped) expect(height).toBeLessThan(ROW_TARGET);
+    });
+  }
+
+  test('opened at twice the text size on a phone, the page does not scroll sideways', async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    await visit(page, 'workouts');
+    await page.locator(SUMMARY).click();
+    await expect(page.locator(DISCLOSURE)).toHaveAttribute('open', '');
+    await expect(page.getByRole('button', { name: 'Import workout' })).toBeVisible();
+    const sideways = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(sideways.client).toBe(PHONE.width);
+    expect(sideways.scroll).toBeLessThanOrEqual(sideways.client);
+  });
+
+  test('a chosen workout file is imported, and read back through a fresh mount of the list', async ({
+    page,
+  }) => {
+    const file = encodeWorkoutFile({
+      name: 'Imported tempo',
+      blocks: [{ kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) }],
+    });
+    await page.setViewportSize(TABLET);
+    await page.goto(`${PRODUCT_ORIGIN}/#/workouts`);
+    const details = page.locator(DISCLOSURE);
+    await expect(details).not.toHaveAttribute('open');
+    await expect(page.getByRole('button', { name: 'Import workout' })).toBeHidden();
+    await page.locator(SUMMARY).click();
+    await expect(details).toHaveAttribute('open', '');
+    await page.locator('main #workout-file').setInputFiles({
+      name: 'Imported tempo.oylworkout.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(file),
+    });
+    await page.getByRole('button', { name: 'Import workout' }).click();
+    await expect(details.getByRole('status')).toHaveText(/Imported “Imported tempo”\./u);
+
+    // A fresh mount reads the store, not the screen's state.
+    await page.reload();
+    await expect(page.locator('main [data-oyl-select]', { hasText: 'Imported tempo' })).toHaveCount(
+      1,
+    );
+    await expect(page.locator(DISCLOSURE)).not.toHaveAttribute('open');
+  });
+
+  test('a file that cannot be read leaves it open, with the reason inside', async ({ page }) => {
+    await page.setViewportSize(PHONE);
+    await page.goto(`${PRODUCT_ORIGIN}/#/workouts`);
+    await page.locator(SUMMARY).click();
+    await page.locator('main #workout-file').setInputFiles({
+      name: 'broken.oylworkout.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('this is not a workout'),
+    });
+    await page.getByRole('button', { name: 'Import workout' }).click();
+    const details = page.locator(DISCLOSURE);
+    const said = details.getByRole('status');
+    await expect(said).toBeVisible();
+    await expect(said).not.toHaveText(/Imported/u);
+    await expect(details).toHaveAttribute('open', '');
   });
 });
 

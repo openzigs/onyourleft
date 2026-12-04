@@ -15,9 +15,29 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { watts } from '@onyourleft/domain';
+import { unixSeconds, watts } from '@onyourleft/domain';
 
-import { formatDuration, formatTimeOfDay, POWER_UNIT, shownAveragePower } from './format';
+import {
+  formatDuration,
+  formatRideDay,
+  formatTimeOfDay,
+  POWER_UNIT,
+  shownAveragePower,
+} from './format';
+
+describe('the day a ride started, in a sentence — #3680', () => {
+  // 2026-11-14 23:30 UTC: still the 14th in London, already the 15th in Tokyo.
+  const late = unixSeconds(Date.UTC(2026, 10, 14, 23, 30) / 1000);
+
+  it('names the day and month in the zone the ride was ridden in', () => {
+    expect(formatRideDay(late, 'Europe/London')).toBe('14 November');
+    expect(formatRideDay(late, 'Asia/Tokyo')).toBe('15 November');
+  });
+
+  it('falls back to UTC for a zone it cannot read, rather than throwing', () => {
+    expect(formatRideDay(late, 'Not/A_Zone')).toBe('14 November');
+  });
+});
 
 describe('what is left here is not a unit a rider chooses', () => {
   it('renders a duration the same way whichever units the rider reads in', () => {
