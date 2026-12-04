@@ -199,7 +199,12 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
     );
     const workout = controller.getSnapshot().workout;
     expect(workout?.status).toBe('paused');
-    expect(workout?.test).toMatchObject({ kind: 'ramp', stage: 'effort' });
+    expect(workout?.test).toMatchObject({
+      kind: 'ramp',
+      stage: 'effort',
+      endedBy: undefined,
+      over: undefined,
+    });
     expect(protocolLines()[0]?.textContent).toBe(
       "Ramp: +15 W each minute. Ride until you can't hold it.",
     );
@@ -217,9 +222,12 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
   it('says the ramp is over once the workout has finished', async () => {
     const controller = await riding('ramp-test', 0, undefined, true);
     expect(controller.getSnapshot().workout?.status).toBe('finished');
+    // Ridden to its end, not stopped: no early end, and no "the test is over" notice.
     expect(controller.getSnapshot().workout?.test).toMatchObject({
       kind: 'ramp',
       stage: 'cool-down',
+      endedBy: undefined,
+      over: undefined,
     });
   });
 
