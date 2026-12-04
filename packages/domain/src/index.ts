@@ -459,12 +459,19 @@ export {
 // `analysis/threshold-estimate.ts`; an unfinished test is refused, not guessed.
 
 export type {
+  EstimateCaveat,
+  RefusalWhy,
   ThresholdEstimate,
   ThresholdTestKind,
   ThresholdTestRecording,
   ThresholdTestRule,
 } from './analysis/threshold-estimate';
-export { estimateThreshold, THRESHOLD_TEST_RULES } from './analysis/threshold-estimate';
+export {
+  estimateThreshold,
+  RAMP_STEP_SHARE_LARGE,
+  RAMP_STEP_SHARE_SMALL,
+  THRESHOLD_TEST_RULES,
+} from './analysis/threshold-estimate';
 
 // A threshold starting point from the last six weeks of rides (#3680): 0.95 of
 // the best 20 minutes, offered and never set.
