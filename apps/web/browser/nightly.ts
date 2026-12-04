@@ -212,7 +212,7 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
     why:
       'the lap race’s own village ceiling (#1971, ADR 0060 D-10.2): the decorated village ' +
       'hold with a race’s worst case drawn inside `LAP_RACE_VILLAGE_DRAW_CALLS`, and the same ' +
-      'frame with no race at the frozen 50. Cost, in a world a rider chooses, read off a page ' +
+      'frame with no race at the frozen 46. Cost, in a world a rider chooses, read off a page ' +
       'that ships in no build. Still required: that a frame carrying no race is never held to ' +
       'it (`realistic-budget-lap-race.test.ts`), that the realistic world draws a race’s bots ' +
       'by #783’s split (`three-renderer.test.ts`), and the belt’s three calls whatever the ' +

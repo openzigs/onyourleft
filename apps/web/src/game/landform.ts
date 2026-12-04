@@ -1713,6 +1713,11 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * below it. `settlements.ts` §`lotsAt` keeps a lot off ground that falls
  * away under it before this is asked.
  *
+ * ⚠️ **But not an item `onItsOwn` says stands on a surface of its own — #3319**:
+ * a city's street tree on a pavement's top, which is laid over this ground and
+ * stands above it. It is kept or dropped as any other item is, and keeps its
+ * own `y`, the same object.
+ *
  * Lent storage, like {@link terrainCorridor}'s: valid for the mesh it was
  * asked about, and asked about in the same frame it was built in.
  */
@@ -1727,6 +1732,7 @@ export function standingOnGround<
   items: readonly T[],
   mesh: TerrainMesh,
   footprintOf?: (item: T) => GroundedFootprint | undefined,
+  onItsOwn?: (item: T) => boolean,
 ): readonly T[] {
   const across = rowCrossings(mesh);
   const fanned = fannedPairs(mesh);
@@ -1735,6 +1741,10 @@ export function standingOnGround<
   for (const item of items) {
     const y = groundTop(mesh, across, fanned, bounds, item.x, item.z);
     if (Number.isNaN(y)) continue;
+    if (onItsOwn?.(item) === true) {
+      kept.push(item);
+      continue;
+    }
     let stands = y;
     const footprint = footprintOf?.(item);
     if (footprint !== undefined) {

@@ -498,6 +498,12 @@ export interface VillageStreet {
    */
   readonly walkWidths: readonly number[];
   /**
+   * #3319: the odometer of each point of each of {@link walks}, unwrapped, one
+   * a point — the road's measure the furniture is spaced by (`furnish`), which
+   * a walk's own length is not on a bend: longer outside it, shorter inside.
+   */
+  readonly walkAlongs: readonly Float64Array[];
+  /**
    * #1624: where a holiday's decorations may stand in this village — its
    * lamp posts, doorsteps, eaves and crossroads green, never its church
    * plot (`decorations.ts` §`villageAnchors`). Built with the street, once.
@@ -756,7 +762,7 @@ function cityStreetOf(
   if (!any) return null;
   const mesh = new MeshBuilder();
   const furniture: FurnitureItem[] = [];
-  const walks: Walks = { lines: [], widths: [] };
+  const walks: Walks = { lines: [], widths: [], alongs: [] };
   for (const side of [1, -1] as const) {
     const mouths: { readonly from: number; readonly to: number }[] = [];
     for (const junction of junctions) {
@@ -795,6 +801,7 @@ function cityStreetOf(
     doorPaths: [],
     walks: walks.lines,
     walkWidths: walks.widths,
+    walkAlongs: walks.alongs,
     anchors: [],
   };
 }
@@ -824,7 +831,7 @@ function streetOf(
   const plots = villagePlots(seed, site);
   const mesh = new MeshBuilder();
   const furniture: FurnitureItem[] = [];
-  const walks: Walks = { lines: [], widths: [] };
+  const walks: Walks = { lines: [], widths: [], alongs: [] };
   let from = Number.POSITIVE_INFINITY;
   let to = Number.NEGATIVE_INFINITY;
   const spans = ([1, -1] as const).map((side) => {
@@ -937,6 +944,7 @@ function streetOf(
     doorPaths,
     walks: walks.lines,
     walkWidths: walks.widths,
+    walkAlongs: walks.alongs,
     anchors,
   };
 }
@@ -1180,7 +1188,7 @@ export function furnitureAlong(
     end,
     undefined,
     [],
-    { lines: [], widths: [] },
+    { lines: [], widths: [], alongs: [] },
     urban,
   );
   return furniture;
@@ -1190,6 +1198,7 @@ export function furnitureAlong(
 interface Walks {
   readonly lines: Float32Array[];
   readonly widths: number[];
+  readonly alongs: Float64Array[];
 }
 
 /** One cross-section of a pavement: where its three edges are, and which way is along. */
@@ -1233,7 +1242,7 @@ function lay(
   end: number,
   allowed: (along: number) => boolean = () => true,
   mouths: readonly { readonly from: number; readonly to: number }[] = [],
-  walks: Walks = { lines: [], widths: [] },
+  walks: Walks = { lines: [], widths: [], alongs: [] },
   urban?: UrbanClassMap,
   cuts: readonly number[] = [],
 ): boolean {
@@ -1259,6 +1268,7 @@ function lay(
       furnish(run, furniture, rule, cut(first), cut(last));
       walks.lines.push(walkOf(run));
       walks.widths.push(rule.width);
+      walks.alongs.push(Float64Array.from(run, (section) => section.along));
     }
     run = [];
   };
