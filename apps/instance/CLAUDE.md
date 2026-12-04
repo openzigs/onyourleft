@@ -21,6 +21,25 @@ Claude Code loads this file whenever a session works on files under `apps/instan
 - [`docs/agents/commands.md`](../../docs/agents/commands.md) §4a — the instance's commands (tests, `test:workerd`, the operator CLI, the image).
 - [`docs/agents/ci.md`](../../docs/agents/ci.md) §4c — what CI runs of the instance, and why `test:workerd` is local only.
 
+## Hosted deploy rules
+
+The project runs one public instance (ADR 0105). These bind every agent and PR that touches
+`apps/instance/deploy/vps/`, `docs/self-hosting/` or the hosted runbooks. Full text:
+[`docs/agents/instance.md`](../../docs/agents/instance.md), "Hosted deploy rules".
+
+- The deploy is **host-neutral templates**; no value from the real deployment is in the repository.
+- **Never in the repo, an issue or a PR:** addresses, tailnet names, account and key IDs, ping URLs,
+  ntfy topics, contact points, bucket names, the ACME account URI, raw check or drill output, the setup
+  log, drill athlete keys.
+- Secrets live only in `OYL_INSTANCE_SECRETS_DIR` on the box and the owner's password manager. `.env`
+  holds no secret. MCP credentials go in user-scope config, never `.mcp.json`.
+- **No IP address is written to any log** (the privacy policy). No request-capturing error tracker, no
+  fail2ban or CrowdSec.
+- No workflow gains a secret, a deploy step or a hostname. Deploys build only owner-signed tags.
+- Evidence in a PR is PASS/FAIL lines and timings only. Fixtures are synthetic.
+- A leaked value in an issue or PR comment is deleted, not edited, and the secret is rotated.
+- Such a PR needs a Fable 5.2 security review before merge: an owner gate, never claimed.
+
 ## Its row of the packages table
 
 | Package | What it is | Must not depend on |

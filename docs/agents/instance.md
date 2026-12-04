@@ -501,3 +501,76 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         and disconnect wait for #877
 
 ```
+
+---
+
+## Hosted deploy rules (#3727, epic #3504)
+
+The project runs one public instance of `apps/instance` for riders who do not run their own (ADR 0105,
+ADR 0106). The deploy that builds it lives in the repository **as host-neutral templates**; the real
+deployment lives on the box and in the owner's password manager. The owner ruled on 2026-12-04 that
+these rules bind **every agent and every pull request**, because an issue comment never reaches a
+dispatched agent. The short form is in [`apps/instance/CLAUDE.md`](../../apps/instance/CLAUDE.md); this
+is the full text, and `.claude/delivery.md` and the pull request template carry the checklist.
+
+**Applies to** anything under `apps/instance/deploy/vps/`, `docs/self-hosting/`, the hosted runbooks,
+and any change that names the hosted deployment.
+
+### 1. Templates only, no value from the real deployment
+
+A deploy file is a template with placeholders (`example.invalid`, `<your-domain>`, `${VAR}`). A reader
+must not be able to tell from the repository where the hosted instance runs or who runs it.
+
+### 2. What never goes in the repository, an issue, a PR, a commit message or a comment
+
+- addresses: IP addresses, hostnames and domain names of the real deployment;
+- tailnet names and node names;
+- account IDs and key IDs of any provider (cloud, DNS, mail, storage, payment, monitoring);
+- ping and heartbeat URLs;
+- ntfy topics;
+- contact points: the operator's email address, phone number or chat handle;
+- bucket names;
+- the ACME account URI;
+- raw output of a check or a drill (it carries the values above);
+- the setup log;
+- drill athlete keys (a drill uses a key it generated and discards).
+
+Use a placeholder, or say "the box". If a number or name is needed to explain a defect, say what kind of
+value it is, not the value.
+
+### 3. Where secrets live
+
+- Secrets live **only** in `OYL_INSTANCE_SECRETS_DIR` on the box and in the owner's password manager.
+- `.env` holds **no secret**. `.env.example` holds placeholders (root `CLAUDE.md` §7 on ignore rules).
+- MCP credentials go in **user-scope** configuration, never in a committed `.mcp.json`.
+
+### 4. What the server does not collect
+
+- **No IP address is written to any log**, by the instance, the proxy or any helper (the privacy policy
+  says so, and a log line that breaks it is a defect, not a convenience).
+- **No request-capturing error tracker** (one that stores request bodies, headers or addresses).
+- **No fail2ban, no CrowdSec**: both work by reading addresses out of logs, which the no-IP-in-logs rule
+  above forbids. Abuse controls are the instance's own, in code (#3514).
+
+### 5. Workflows
+
+- **No workflow gains a secret, a deploy step or a hostname.** A workflow builds; it does not deploy.
+- Deploys build **only owner-signed tags**.
+- Root `CLAUDE.md` §8 still applies: standard runner labels, SHA-pinned actions, no `pull_request_target`.
+
+### 6. Evidence in a pull request
+
+Evidence is **PASS/FAIL lines and timings only**. Fixtures are synthetic. Do not paste raw command
+output from the real box, a drill, a restore or a TLS check; write what it proved.
+
+### 7. A leaked value
+
+A leaked value in an issue or PR comment is **deleted, not edited** (an edit keeps the old text in the
+history), and **the secret is rotated** whether or not anyone is thought to have seen it. Tell the owner;
+do not decide a leak was harmless.
+
+### 8. The security review gate
+
+A PR touching `apps/instance/deploy/vps/`, `docs/self-hosting/` or the hosted runbooks also needs a
+**Fable 5.2 security review before merge** (owner ruling 2026-12-04). It is an owner-arranged gate: list
+it under "Waiting on the owner" and never claim it.

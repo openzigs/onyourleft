@@ -59,6 +59,23 @@ drop it from the list.
 - [ ] `pnpm run check:licences` (if any dependency changed)
 - [ ] `pnpm run test:browser` (if `apps/web/src/map/` or the harness changed)
 
+## Hosted deploy (only if this PR touches the hosted deploy)
+
+<!--
+Only for a PR touching apps/instance/deploy/vps/, docs/self-hosting/, the hosted runbooks or their
+workflows. Delete the section otherwise. Rules: apps/instance/CLAUDE.md, "Hosted deploy rules".
+Copy this list into the body under "Hosted checklist" and tick what is true.
+-->
+
+- [ ] Host-neutral templates only; no value from the real deployment is in the diff or this body
+- [ ] No address, tailnet name, account or key ID, ping URL, ntfy topic, contact point, bucket name or
+      ACME account URI; no raw check or drill output, setup log or drill athlete key
+- [ ] Secrets only in `OYL_INSTANCE_SECRETS_DIR`; `.env` holds none; MCP credentials not in `.mcp.json`
+- [ ] No IP address in any log; no request-capturing error tracker, fail2ban or CrowdSec
+- [ ] No workflow gains a secret, a deploy step or a hostname; deploys build only owner-signed tags
+- [ ] Evidence is PASS/FAIL lines and timings only; fixtures are synthetic
+- [ ] Fable 5.2 security review before merge: listed under "Waiting on the owner", not claimed
+
 ## What is NOT discharged
 
 <!--
