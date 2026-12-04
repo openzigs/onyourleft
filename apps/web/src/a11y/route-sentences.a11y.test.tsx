@@ -293,6 +293,15 @@
  * storage"). The list adds the groups' labels and lines, its heading
  * "Settings groups", and each group its "All settings" back link.
  *
+ * ⚠️ **Re-recorded by #3644, awaiting the owner's approval of its wording**,
+ * on Settings → Look and sound's two walks only. One line added on each, the
+ * Advanced disclosure's summary, "Advanced: how often each announcement is
+ * spoken"; one heading REWORDED, "Sounds" to "Ride sounds", and with it its ⓘ's
+ * hidden name, "Help with Sounds" to "Help with Ride sounds" — both named in
+ * {@link REWORDED_SINCE_3642}; and "Off unless you turn it on, and kept on
+ * this device only." moved up, from after the four interval rows to directly
+ * under the switch. No sentence is dropped.
+ *
  * ⚠️ **Re-recorded by #3645, awaiting the owner's approval of its wording**,
  * on Settings → You and → Games and world, both walks. You adds its last
  * section: "Your thresholds", "Threshold power and threshold heart rate are
@@ -564,6 +573,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
 
   /** Words reworded on Settings after #3642, each by the issue named beside it. */
   const REWORDED_SINCE_3642: Readonly<Record<string, string>> = {
+    // #3644: so the ride's sounds are not read as the menus'.
+    Sounds: 'Ride sounds',
+    'Help with Sounds': 'Help with Ride sounds',
     // #3645: one Draft section, its second part led in where its heading was.
     'Draft on your own': 'On a ride on your own:',
     'Help with Draft on your own': 'Help with Draft',

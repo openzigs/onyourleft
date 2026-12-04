@@ -272,3 +272,68 @@ describe('the workout blocks on a recording’s header — #1319', () => {
     expect(read.recovered?.workoutBlocks).toBeUndefined();
   });
 });
+
+describe('where the rider started the workout, kept on the block they started it in — #3616', () => {
+  const STARTED: WorkoutBlockFact = { ...CUT_SHORT, startOffset: seconds(750) };
+  const BAD_OFFSETS: readonly unknown[] = [-1, 0, Number.NaN, '750', null];
+
+  it('is written by putActivity and read back on a fresh connection, beside the skipped block before it', async () => {
+    const open = await opened();
+    const ride = rideFor(ATHLETE_A, {
+      rideFacts: { workoutBlocks: [{ outcome: 'skipped', block: WARM_UP }, STARTED, SKIPPED] },
+    });
+    const read = await open.roundTrip(
+      async (store) => store.putActivity(ride),
+      async (store) => store.getActivity(ATHLETE_A, ride.id),
+    );
+    expect(read?.rideFacts?.workoutBlocks).toEqual([
+      { outcome: 'skipped', block: WARM_UP },
+      STARTED,
+      SKIPPED,
+    ]);
+  });
+
+  it('comes back on a recording’s header, and on the recovered recording', async () => {
+    const open = await opened();
+    const opened3616: RecordedWorkoutBlock = {
+      outcome: 'cut-short',
+      block: EFFORTS,
+      startOffset: seconds(750),
+      from: { at: unixSeconds(1_700_000_010), movingTime: seconds(10) },
+      to: { at: unixSeconds(1_700_000_090), movingTime: seconds(90) },
+    };
+    const blocks: RecordedWorkoutBlock[] = [{ outcome: 'skipped', block: WARM_UP }, opened3616];
+    const record = recordingFor(ATHLETE_A, {
+      startedAt: unixSeconds(1_700_000_000),
+      updatedAt: unixSeconds(1_700_000_100),
+      workoutBlocks: blocks,
+    });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putRecordingSession(record);
+      },
+      async (store) => ({
+        header: await store.getRecordingSession(ATHLETE_A, record.id),
+        recovered: await store.recoverRecording(ATHLETE_A, record.id),
+      }),
+    );
+    expect(read.header?.workoutBlocks).toEqual(blocks);
+    expect(read.recovered?.workoutBlocks).toEqual(blocks);
+  });
+
+  it('takes the list with it when it does not read, and never the ride', async () => {
+    const open = await opened();
+    for (const offset of BAD_OFFSETS) {
+      const ride = rideFor(ATHLETE_A, {
+        rideFacts: {
+          workoutFinished: true,
+          workoutBlocks: [{ ...CUT_SHORT, startOffset: offset }] as never,
+        },
+      });
+      await open.write(async (store) => store.putActivity(ride));
+      const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+      expect(read?.id, String(offset)).toBe(ride.id);
+      expect(read?.rideFacts, String(offset)).toEqual({ workoutFinished: true });
+    }
+  });
+});

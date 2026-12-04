@@ -45,6 +45,7 @@ import {
   KIT_NO_STORE,
   KIT_SAVED,
   APPEARANCE_STAYS_HERE,
+  ANNOUNCEMENTS_STAY_HERE,
   SOLO_DRAFT_LEAD_IN,
   THRESHOLDS_ARE_ON_ANALYSIS,
   THRESHOLDS_LINK_TEXT,
@@ -895,15 +896,16 @@ describe('announcements — #397', () => {
       />,
     );
     // #1031: chips — a fieldset of native radios each — where they were selects.
+    // #3644: under the group's Advanced disclosure, no longer in the section.
     const groups = [
       ...mounted.container.querySelectorAll<HTMLFieldSetElement>(
-        'section[aria-labelledby="oyl-announce-heading"] fieldset',
+        '[data-oyl-advanced="settings-look-and-sound"] fieldset',
       ),
     ];
     // Four since #399: power, distance to go, the next block, a climb ahead.
     expect(groups).toHaveLength(4);
     expect(
-      mounted.container.querySelectorAll('section[aria-labelledby="oyl-announce-heading"] select'),
+      mounted.container.querySelectorAll('[data-oyl-advanced="settings-look-and-sound"] select'),
     ).toHaveLength(0);
     for (const group of groups) {
       expect(group.classList.contains('oyl-chips')).toBe(true);
@@ -995,6 +997,189 @@ describe('announcements — #397', () => {
       expect(radio.closest('label')?.htmlFor).toBe(radio.id);
     }
     mounted.unmount();
+  });
+});
+
+describe('announcements under the Look and sound group’s Advanced disclosure — #3644', () => {
+  function disk(): PreferenceStorage {
+    const values = new Map<string, string>();
+    return {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+  }
+
+  async function lookAndSound(
+    store: PreferenceStorage,
+  ): Promise<Awaited<ReturnType<typeof mount>>> {
+    return mount(
+      <SettingsView
+        selection="look-and-sound"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        announcements={store}
+      />,
+    );
+  }
+
+  function advanced(root: ParentNode): HTMLDetailsElement {
+    const found = root.querySelector('details[data-oyl-advanced="settings-look-and-sound"]');
+    if (!(found instanceof HTMLDetailsElement)) throw new Error('no Advanced disclosure');
+    return found;
+  }
+
+  function summaryText(root: ParentNode): string {
+    return (advanced(root).querySelector('summary')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  function chip(root: ParentNode, group: string, text: string): HTMLInputElement {
+    const label = [...root.querySelectorAll<HTMLLabelElement>(`#${group} label`)].find(
+      (each) => each.textContent?.trim() === text,
+    );
+    const input = label?.querySelector<HTMLInputElement>('input[type="radio"]');
+    if (input === null || input === undefined) throw new Error(`no chip “${text}” in ${group}`);
+    return input;
+  }
+
+  async function press(input: HTMLInputElement): Promise<void> {
+    await act(async () => {
+      input.click();
+      await Promise.resolve();
+    });
+  }
+
+  function theSwitch(root: ParentNode): HTMLInputElement {
+    const found = root.querySelector<HTMLInputElement>(
+      'section[aria-labelledby="oyl-announce-heading"] input[role="switch"]',
+    );
+    if (found === null) throw new Error('no announcements switch');
+    return found;
+  }
+
+  it('keeps the switch and where it is kept in front, and the four rows in a named group under Advanced', async () => {
+    const mounted = await lookAndSound(disk());
+    const details = advanced(mounted.container);
+    expect(details.open).toBe(false);
+    // The disclosure is the last thing in the group.
+    expect(details.nextElementSibling).toBeNull();
+    expect(summaryText(mounted.container)).toBe('Advanced: how often each announcement is spoken');
+
+    const toggle = theSwitch(mounted.container);
+    expect(toggle.closest('details')).toBeNull();
+    // Where the choice is kept is the very next thing after the switch's paragraph.
+    const next = toggle.closest('p')?.nextElementSibling;
+    expect(next?.textContent).toBe(ANNOUNCEMENTS_STAY_HERE);
+    expect(next?.closest('details')).toBeNull();
+
+    const group = details.querySelector('.oyl-advanced__panel [role="group"]');
+    expect(group?.getAttribute('aria-label')).toBe('How often each announcement is spoken');
+    expect(
+      [...(group?.querySelectorAll('fieldset > legend') ?? [])].map((each) => each.textContent),
+    ).toEqual([
+      'Say your power',
+      'Say the distance to go',
+      "Say a workout's next block",
+      'Say a climb ahead',
+    ]);
+    expect(group?.querySelectorAll('input[type="radio"]')).toHaveLength(22);
+    // None of the 22 is anywhere else.
+    expect(
+      [...mounted.container.querySelectorAll('.oyl-chips input[type="radio"]')].filter(
+        (each) => each.closest('details') !== details,
+      ),
+    ).toHaveLength(0);
+    mounted.unmount();
+  });
+
+  it('turning the switch on and off moves, opens and closes nothing', async () => {
+    const mounted = await lookAndSound(disk());
+    const order = (): string[] =>
+      [...mounted.container.querySelectorAll('input, select, textarea, button, summary')].map(
+        (each) =>
+          `${each.tagName}#${each.id}${each.getAttribute('name') ?? ''}:${each.closest('details[open]') === null ? 'shut' : 'open'}`,
+      );
+    const before = order();
+    await press(theSwitch(mounted.container));
+    expect(theSwitch(mounted.container).checked).toBe(true);
+    expect(advanced(mounted.container).open).toBe(false);
+    expect(order()).toEqual(before);
+    await press(theSwitch(mounted.container));
+    expect(theSwitch(mounted.container).checked).toBe(false);
+    expect(order()).toEqual(before);
+    mounted.unmount();
+  });
+
+  it('says “1 changed” with power said every 30 seconds, and nothing with every row at its default', async () => {
+    const store = disk();
+    const mounted = await lookAndSound(store);
+    expect(summaryText(mounted.container)).not.toMatch(/changed/);
+    await press(chip(mounted.container, 'oyl-announce-power', 'every 30 seconds'));
+    // Counted from the preference the rows draw, as the rider changes it.
+    expect(summaryText(mounted.container)).toMatch(/ · 1 changed$/);
+    // The switch is not under Advanced, and is not counted.
+    await press(theSwitch(mounted.container));
+    expect(summaryText(mounted.container)).toMatch(/ · 1 changed$/);
+    await press(chip(mounted.container, 'oyl-announce-power', 'every 1 min'));
+    expect(summaryText(mounted.container)).not.toMatch(/changed/);
+    // One preference: a row changed after the switch keeps the switch on.
+    expect(theSwitch(mounted.container).checked).toBe(true);
+    expect(readAnnouncementPreference(store)).toEqual({ ...DEFAULT_ANNOUNCEMENTS, enabled: true });
+    mounted.unmount();
+  });
+
+  it('keeps each of the four rows, changed inside the disclosure, and reads them back after a remount', async () => {
+    const store = disk();
+    const first = await lookAndSound(store);
+    await press(chip(first.container, 'oyl-announce-power', 'every 2 min'));
+    await press(chip(first.container, 'oyl-announce-distance', 'every 5 km'));
+    await press(chip(first.container, 'oyl-announce-interval', '30 seconds before it starts'));
+    await press(chip(first.container, 'oyl-announce-climb', '1000 m before it starts'));
+    // The status message, outside the disclosure, said each was kept.
+    const status = [...first.container.querySelectorAll('[role="status"]')].find((each) =>
+      (each.textContent ?? '').includes(ANNOUNCEMENTS_SAVED),
+    );
+    expect(status?.closest('section[aria-labelledby="oyl-announce-heading"]')).not.toBeNull();
+    expect(status?.closest('details')).toBeNull();
+    first.unmount();
+
+    // What a ride reads, over the same storage.
+    expect(readAnnouncementPreference(store)).toEqual({
+      ...DEFAULT_ANNOUNCEMENTS,
+      powerEverySeconds: 120,
+      distanceEvery: 5,
+      intervalLeadSeconds: 30,
+      climbLeadMetres: 1000,
+    });
+    // And Settings, mounted again, draws and counts it.
+    const second = await lookAndSound(store);
+    expect(chip(second.container, 'oyl-announce-power', 'every 2 min').checked).toBe(true);
+    expect(chip(second.container, 'oyl-announce-distance', 'every 5 km').checked).toBe(true);
+    expect(
+      chip(second.container, 'oyl-announce-interval', '30 seconds before it starts').checked,
+    ).toBe(true);
+    expect(chip(second.container, 'oyl-announce-climb', '1000 m before it starts').checked).toBe(
+      true,
+    );
+    expect(summaryText(second.container)).toMatch(/ · 4 changed$/);
+    second.unmount();
+  });
+
+  it('is closed on a new device, and stays open after a reload once opened', async () => {
+    const store = disk();
+    const first = await lookAndSound(store);
+    expect(advanced(first.container).open).toBe(false);
+    await act(async () => {
+      advanced(first.container).open = true;
+      advanced(first.container).dispatchEvent(new Event('toggle'));
+      await Promise.resolve();
+    });
+    first.unmount();
+    const second = await lookAndSound(store);
+    expect(advanced(second.container).open).toBe(true);
+    second.unmount();
   });
 });
 
@@ -2016,7 +2201,8 @@ describe('the groups — #3642', () => {
         'Your kit',
         'Your thresholds',
       ],
-      'look-and-sound': ['Appearance', 'Menu sounds', 'Music', 'Sounds', 'Announcements'],
+      // #3644: "Sounds" is "Ride sounds", not to be read as the menus'.
+      'look-and-sound': ['Appearance', 'Menu sounds', 'Music', 'Ride sounds', 'Announcements'],
       'ride-screen': ['Ride HUD', 'Ride screen readings'],
       // #3645: one Draft section, and the assists named as help.
       'games-and-world': ['Game world', 'Draft', 'Help in Delivery', 'Help in a lap race'],

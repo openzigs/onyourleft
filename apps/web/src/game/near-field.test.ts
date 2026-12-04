@@ -801,8 +801,12 @@ function cutBy(
   if (shapes === undefined) return 'geometry';
   const spread = horizontalSpread(aspect);
   const rise = verticalHalfTangent(aspect);
+  // #3319: at the size it is DRAWN, as `shapeMeets` reads it since #3252 —
+  // a street tree's setting ages and builds it.
+  const { across, up } = drawnScale(subject);
+  const drawn = { ...subject, scale: across, up };
   return shapes.some((shape) =>
-    referenceShapeMeets(subject, shape, rig, spread, rise, NEAR_PLANE_METRES),
+    referenceShapeMeets(drawn, shape, rig, spread, rise, NEAR_PLANE_METRES),
   )
     ? 'geometry'
     : 'box only';

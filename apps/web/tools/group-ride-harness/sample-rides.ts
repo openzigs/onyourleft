@@ -17,6 +17,12 @@
  * - **A drop ride left from rest at its whole pace**, and the rider was
  *   dropped in half a minute.
  *
+ * And #3622's, from the owner's ride of 2026-12-02: **the pull handed to a
+ * rider drawn in the middle of the line**. A steady effort rolls up through
+ * the line and has the front by the rules while the picture still had the
+ * bots it had passed drawn ahead: *Your pull* at "In line 5 of 8", for as
+ * long as the pull lasted ({@link SampleMeasure.pullBehindMostSeconds}).
+ *
  * **The ride**: seven bots, 22 mph, the harness's seed, a rider of 83 kg with
  * their bicycle at a power the script names, **from rest**, through the
  * game's own session at the game's tick, as `ride.ts` rides.
@@ -37,6 +43,8 @@ import { courseOf, type Stretch } from '@onyourleft/domain/group-ride-testing';
 import { groupRidePhysics } from '@onyourleft/physics';
 
 import {
+  GROUP_LINE_LANE,
+  GROUP_MOVE_LANE,
   GROUP_RIDE_RIDER_ID,
   groupRideStrip,
   pressGroupPullOff,
@@ -44,6 +52,7 @@ import {
   stepGroupRideSession,
   type GroupRideSession,
 } from '../../src/game/group-ride/ride-group';
+import { BIKE_LENGTH_METRES } from '../../src/game/lap-race/pack-layout';
 import { MPH } from './holds-target';
 import { HARNESS_BOTS, HARNESS_SEED, HARNESS_TICK_SECONDS } from './ride';
 import { RIDER_MASS_KILOGRAMS } from './riders';
@@ -108,6 +117,12 @@ export interface SampleRow {
   readonly behindM: number;
   /** How far the rider is up the road of the furthest bot, metres; under 0 behind it. */
   readonly leadM: number;
+  /** Whether the strip shows the rider's pull (#3622). */
+  readonly pulling: boolean;
+  /** How many bots of the line's order are drawn ahead of the rider along the road (#3622). */
+  readonly lineDrawnAhead: number;
+  /** The rider's shelter: the share of their drag the draft takes off (#3622). */
+  readonly shelter: number;
 }
 
 /** A sample ride under way. */
@@ -120,6 +135,10 @@ export interface SampleRide {
   readonly rows: SampleRow[];
   /** Each cue as it was first said. */
   readonly cues: { readonly kind: string; readonly seconds: number }[];
+  /** How many times the rider was drawn back across into the line's lane from the lane they change places in (#3622). */
+  cameBack: number;
+  /** How many of those began with a bot of the line drawn under a bike length from them along the road. */
+  cutIn: number;
 }
 
 const PROFILE = courseOf(SAMPLE_COURSE);
@@ -141,7 +160,17 @@ export function startSampleRide(script: SampleScript): SampleRide {
     seed: HARNESS_SEED,
   });
   if (session === undefined) throw new Error('the plan refused the ride');
-  return { script, step: 0, session, rider: session.rider, pressing: false, rows: [], cues: [] };
+  return {
+    script,
+    step: 0,
+    session,
+    rider: session.rider,
+    pressing: false,
+    rows: [],
+    cues: [],
+    cameBack: 0,
+    cutIn: 0,
+  };
 }
 
 /** Ride `ride` on to `untilSeconds` of ride time, or its finish. */
@@ -163,6 +192,7 @@ export function rideSampleOn(ride: SampleRide, untilSeconds: number): void {
     ride.pressing = press;
     const rider = OWN.advance(ride.rider, watts, grade, HARNESS_TICK_SECONDS, session.riderDraft);
     const said = session.cue;
+    const laneBefore = session.riderSteer.lane;
     session = stepGroupRideSession(session, {
       ticks: 1,
       rider,
@@ -172,6 +202,17 @@ export function rideSampleOn(ride: SampleRide, untilSeconds: number): void {
     });
     ride.rider = rider;
     ride.session = session;
+    if (laneBefore === GROUP_MOVE_LANE && session.riderSteer.lane === GROUP_LINE_LANE) {
+      ride.cameBack += 1;
+      const { bots, rotation } = session.state;
+      const near = rotation.order.some((id) => {
+        const each = bots[id];
+        if (each === undefined) return false;
+        const by = each.distanceM + (session.pack.get(id)?.shift ?? 0) - rider.distanceM;
+        return Math.abs(by) < BIKE_LENGTH_METRES - 1e-6;
+      });
+      if (near) ride.cutIn += 1;
+    }
     if (session.cue !== undefined && session.cue !== said) {
       ride.cues.push({ kind: session.cue.kind, seconds: session.cue.atSeconds });
     }
@@ -187,6 +228,16 @@ export function rideSampleOn(ride: SampleRide, untilSeconds: number): void {
       ahead: groupRideStrip(session, true).ahead === true,
       behindM: state.noDrop.behindM,
       leadM: rider.distanceM - Math.max(...Object.values(state.bots).map((each) => each.distanceM)),
+      pulling: groupRideStrip(session, true).pullLeftSeconds !== undefined,
+      // As the frame draws them: the odometer and the pack layout's shift.
+      lineDrawnAhead: state.rotation.order.filter((id) => {
+        const each = state.bots[id];
+        return (
+          each !== undefined &&
+          each.distanceM + (session.pack.get(id)?.shift ?? 0) > rider.distanceM
+        );
+      }).length,
+      shelter: 1 - session.riderDraft,
     });
   }
 }
@@ -222,6 +273,16 @@ export interface SampleMeasure {
    * rider who overstays the front (#3499), who is level with it for a moment.
    */
   readonly pastFrontCuesClear: number;
+  /** How long the rider was shown their pull in all, seconds (#3622). */
+  readonly pullSeconds: number;
+  /**
+   * The longest the strip showed the rider's pull with a bot of the line
+   * drawn ahead of them, seconds (#3622): told they are on the front, with a
+   * rider in front of them on the screen.
+   */
+  readonly pullBehindMostSeconds: number;
+  /** The most bots of the line drawn ahead of the rider while the strip showed their pull (#3622). */
+  readonly pullBehindMostAhead: number;
 }
 
 /** The measures of a ride so far. */
@@ -239,7 +300,17 @@ export function measureSample(ride: SampleRide): SampleMeasure {
     }
   });
   const ahead = rows.filter((row) => row.role === 'off-the-front' || row.ahead);
+  let behind = 0;
+  let behindMost = 0;
+  for (const row of rows) {
+    behind = row.pulling && row.lineDrawnAhead > 0 ? behind + 1 : 0;
+    behindMost = Math.max(behindMost, behind);
+  }
+  const pulling = rows.filter((row) => row.pulling);
   return {
+    pullSeconds: pulling.length,
+    pullBehindMostSeconds: behindMost,
+    pullBehindMostAhead: Math.max(0, ...pulling.map((row) => row.lineDrawnAhead)),
     flatMostMph: Math.max(...settled.filter(onTheFlat).map((row) => row.frontMph)),
     flatMostChangeIn10sMph: flatMostChange,
     mostChangeIn10sMph: mostChange,

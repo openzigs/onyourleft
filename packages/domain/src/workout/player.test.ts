@@ -86,6 +86,56 @@ describe('a workout does not run until it is started', () => {
   });
 });
 
+describe('a workout can start part way into its plan — #3616', () => {
+  it('starts its clock at the chosen offset, and asks for that point’s target first', () => {
+    // The second block, 60 s in: 1.0 of 250 W. Started at nought, the first
+    // write would be the first block's 150 W.
+    const subject = player();
+    const started = subject.start(seconds(500), seconds(60));
+    expect(started.elapsed).toBe(60);
+    expect(started.segment?.block).toBe(1);
+    const state = subject.tick(seconds(501));
+    expect(state.elapsed).toBe(61);
+    expect(wroteWatts(state.intent)).toBe(250);
+  });
+
+  it('asks for the target at a time inside a ramp, not the ramp’s start', () => {
+    // 0.4 → 0.8 over 100 s; at 50 s that is 0.6 of 250 W.
+    const ramp = expandWorkout(
+      workout([
+        {
+          kind: 'ramp',
+          seconds: seconds(100),
+          from: thresholdShare(0.4),
+          to: thresholdShare(0.8),
+        },
+      ]),
+    );
+    const subject = player(ramp);
+    subject.start(seconds(0), seconds(50));
+    expect(wroteWatts(subject.tick(seconds(0)).intent)).toBe(150);
+  });
+
+  it('keeps the offset through a pause and a resume', () => {
+    const subject = player();
+    subject.start(seconds(0), seconds(60));
+    subject.tick(seconds(10));
+    subject.pause(seconds(10));
+    subject.resume(seconds(100));
+    expect(subject.tick(seconds(105)).elapsed).toBe(75);
+  });
+
+  it('refuses a start at or past the end, before the start, or not a number, and stays idle', () => {
+    const subject = player();
+    for (const at of [120, 500, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => subject.start(seconds(0), at as Seconds)).toThrow(RangeError);
+      expect(subject.state().status).toBe('idle');
+    }
+    // The last second of the plan is a start.
+    expect(subject.start(seconds(0), seconds(119)).elapsed).toBe(119);
+  });
+});
+
 describe('an interval has not begun until its target is acknowledged', () => {
   it('asks for the target of the segment it is in', () => {
     const subject = player();
