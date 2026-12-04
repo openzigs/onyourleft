@@ -73,6 +73,7 @@ import {
   type WorkoutTimeline,
   powerZones,
   seconds,
+  segmentAt,
   unixSeconds,
   type PacerDecisionRecord,
   type PlayerStatus,
@@ -4189,7 +4190,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       rescue: state.rescue,
       hold: holdOf(workout, segment),
       thresholdWatts: workout.thresholdWatts,
-      test: testOf(workout, segment, state.player.status),
+      test: testOf(workout, shown, segment, state.player.status, state.player.elapsed),
       trace: workout.trace,
       replaced: replan?.replaced,
       replan:
@@ -4209,19 +4210,28 @@ export function createRideController(options: RideControllerOptions): RideContro
    * Which threshold test the workout is, and the part of it being ridden —
    * #3681. Before the first block that is the warm-up; after the last, the
    * cool-down.
+   *
+   * ⚠️ The player reports no segment while it is idle, paused or finished, so
+   * a paused test is placed by its elapsed time on the timeline: a pause in the
+   * effort, which is how a ramp ends, is still the effort.
    */
   const testOf = (
     current: WorkoutInProgress,
+    timeline: WorkoutTimeline,
     segment: { readonly block: number } | undefined,
     status: PlayerStatus,
+    elapsed: number,
   ): RideTestSnapshot | undefined => {
     const test = thresholdTestOf(current.record.id);
     if (test === undefined) {
       return undefined;
     }
+    const block =
+      segment?.block ??
+      (status === 'finished' ? undefined : segmentAt(timeline, seconds(elapsed))?.block);
     const stage =
-      segment !== undefined
-        ? testStageOfBlock(test, segment.block)
+      block !== undefined
+        ? testStageOfBlock(test, block)
         : status === 'finished'
           ? 'cool-down'
           : 'warm-up';
