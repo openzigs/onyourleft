@@ -73,9 +73,14 @@ otherwise. Rules: docs/agents/instance.md, "Hosted deploy rules". Tick what is t
 - [ ] Secrets only in `OYL_INSTANCE_SECRETS_DIR`; `.env` holds none; MCP credentials go in user-scope
       config, never `.mcp.json`
 - [ ] No IP address in any log; no request-capturing error tracker, fail2ban or CrowdSec
-- [ ] No workflow gains a secret, a deploy step or a hostname; deploys build only owner-signed tags
+- [ ] No workflow gains a deploy credential of any kind (secret, variable, OIDC trust, deploy key,
+      self-hosted runner, webhook, an image the box pulls), a deploy step or a hostname
+- [ ] Deploys build only owner-signed tags, verified on the box with no bypass; no agent created or
+      moved a tag
 - [ ] Evidence is PASS/FAIL lines and timings only; fixtures are synthetic
-- [ ] Fable 5.2 security review before merge: listed under "Waiting on the owner", not claimed
+- [ ] No agent session ran on the hosted box after the first invite was sent
+- [ ] Fable 5.2 security review of the final head before merge: listed under "Waiting on the owner",
+      not claimed
 
 ## What is NOT discharged
 

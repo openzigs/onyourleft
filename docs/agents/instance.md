@@ -516,18 +516,26 @@ is the full text, and `.claude/delivery.md` and the pull request template carry 
 ### Which changes these rules cover
 
 This is the one statement of the scope. `apps/instance/CLAUDE.md`, `.claude/delivery.md` and the pull
-request template point here rather than restating it. A change is a **hosted deploy change** when it
-touches any of:
+request template point here rather than restating it. A change is a **hosted deploy change**, and needs
+the checklist and the review gate (section 8), when it touches any of:
 
 - `apps/instance/deploy/vps/`;
-- the hosted guide and the hosted runbooks under `docs/self-hosting/`, **but not**
-  `docs/self-hosting/home-machine.md`, which is the riders' own home guide (maintainer decision
-  2026-12-04);
+- everything under `docs/self-hosting/` **except** `docs/self-hosting/home-machine.md`, which is the
+  riders' own home guide (maintainer decision 2026-12-04);
 - any workflow under `.github/workflows/` that would touch the hosted deployment;
-- the mailer adapter: the `RecoveryMailer` implementation (`apps/instance/src/auth/identity.ts`) that
-  sends through the hosted deployment's mail provider.
+- the mailer adapter: any implementation of `RecoveryMailer` (declared in
+  `apps/instance/src/auth/identity.ts`) and its configuration;
+- **the server's own code where section 4 applies**: a change under `apps/instance/src/` that touches
+  logging, request handling (what the instance logs, stores or sends about a request), error reporting
+  or telemetry, or that adds a dependency;
+- **the gates and the rule texts themselves**: `REL003` and `REL004` in `scripts/check-repo-rules.sh`,
+  `scripts/hosted-secret-paths.txt`, `scripts/deploy-values.sh`, `scripts/check-pr-text.sh` and their
+  suites, the hosted-secret sections of `.gitignore`, this section, the "Hosted deploy rules" of
+  `apps/instance/CLAUDE.md`, and the hosted checklist in `.claude/delivery.md` and the pull request
+  template. A change that weakens one of them needs the review most.
 
-A change that names the hosted deployment anywhere else still follows sections 2 and 7.
+Sections 2 to 5, 7 and 9 bind **every** change, in scope or not; the scope decides only who carries the
+checklist and the review gate.
 
 ### 1. Templates only, no value from the real deployment
 
@@ -560,15 +568,24 @@ value it is, not the value.
 ### 4. What the server does not collect
 
 - **No IP address is written to any log**, by the instance, the proxy or any helper (the privacy policy
-  says so, and a log line that breaks it is a defect, not a convenience).
+  says so, and a log line that breaks it is a defect, not a convenience). "Log" includes the proxy's
+  access **and error** logs, application error messages, metrics labels, traces, database rows and
+  rate-limit state that outlive the request, and backups of any of those.
 - **No request-capturing error tracker** (one that stores request bodies, headers or addresses).
 - **No fail2ban, no CrowdSec**: both work by reading addresses out of logs, which the no-IP-in-logs rule
   above forbids. Abuse controls are the instance's own, in code (#3514).
 
 ### 5. Workflows
 
-- **No workflow gains a secret, a deploy step or a hostname.** A workflow builds; it does not deploy.
-- Deploys build **only owner-signed tags**.
+- **No workflow gains a deploy credential of any kind**, a deploy step or a hostname: no secret, no
+  repository or environment variable naming the deployment, no OIDC trust to a cloud, registry or DNS
+  account, no deploy key, no self-hosted runner on the box, no webhook the box listens to, and no image
+  or artefact a workflow builds that the box then pulls. A workflow builds and tests; the box builds
+  from the tag it has verified. A workflow change that names or reaches the hosted deployment is
+  refused, not reviewed.
+- Deploys build **only owner-signed tags**. The box verifies the tag's signature (`git verify-tag`,
+  against the committed fingerprint) before it builds, and **no flag, variable or fallback skips that
+  check**. **An agent never creates, signs, moves or deletes a release tag.**
 - Root `CLAUDE.md` §8 still applies: standard runner labels, SHA-pinned actions, no `pull_request_target`.
 
 ### 6. Evidence in a pull request
@@ -580,10 +597,32 @@ output from the real box, a drill, a restore or a TLS check; write what it prove
 
 A leaked value in an issue or PR comment is **deleted, not edited** (an edit keeps the old text in the
 history), and **the secret is rotated** whether or not anyone is thought to have seen it. Tell the owner;
-do not decide a leak was harmless.
+do not decide a leak was harmless. **Never repeat the value when reporting it**: name the place and the
+kind of value ("the PR body, line 12: an ntfy topic"), or the report publishes it a second time.
+
+Once `scripts/check-pr-text.sh` is on `main` (#3737), run it over a PR's title, body, comments and
+commit messages, and over your own review or comment **before** you post it.
 
 ### 8. The security review gate
 
 A hosted deploy change ([scope](#which-changes-these-rules-cover)) also needs a
 **Fable 5.2 security review before merge** (owner ruling 2026-12-04). It is an owner-arranged gate: list
-it under "Waiting on the owner" and never claim it.
+it under "Waiting on the owner" and never claim it. **The review must cover the head that merges**: a
+push after it, even one that fixes its findings, needs the review again. The session that merges checks
+that a Fable review exists for the head SHA, recommending merge.
+
+### 9. No agent on the box after the first invite
+
+Owner ruling 2026-12-04 (#3507). **Setup only; after that, the owner acts by hand.**
+
+- During setup an agent may run commands on the box, only by the routes the owner set up (pinned
+  official MCP servers, SSH over the tailnet), with least privilege, and **only while the box holds no
+  rider data**. Agents never change account settings, billing, 2FA or recovery options.
+- **Once the first invite is sent, no agent session runs on the box** or connects to it by any route:
+  SSH, the tailnet, a remote tool, an MCP server, a runner. Every change then arrives as a pull request,
+  and the owner deploys it from a signed tag.
+- Every MCP connection and API token an agent used for setup is **revoked when the first invite is
+  sent**. That is an owner step: list it under "Waiting on the owner". Afterwards an agent may be given
+  only a read-only connection to read alerts.
+- An agent that cannot tell whether the first invite has been sent **treats it as sent** and asks the
+  owner.

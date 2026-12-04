@@ -23,8 +23,10 @@ Claude Code loads this file whenever a session works on files under `apps/instan
 
 ## Hosted deploy rules
 
-The project runs one public instance (ADR 0105). These bind every agent and PR that makes a hosted
-deploy change. Which changes those are is stated once, in
+The project runs one public instance (ADR 0105). These bind every agent and PR. A hosted deploy
+change also carries the checklist and the review gate; which changes those are (including logging,
+request handling, error reporting or a new dependency under `src/`, and the hosted gates and these
+rules themselves) is stated once, in
 [`docs/agents/instance.md`, "Which changes these rules cover"](../../docs/agents/instance.md#which-changes-these-rules-cover)
 (`home-machine.md` is not one of them); the full rules are in the same file, "Hosted deploy rules".
 
@@ -36,10 +38,16 @@ deploy change. Which changes those are is stated once, in
   holds no secret. MCP credentials go in user-scope config, never `.mcp.json`.
 - **No IP address is written to any log** (the privacy policy). No request-capturing error tracker, no
   fail2ban or CrowdSec.
-- No workflow gains a secret, a deploy step or a hostname. Deploys build only owner-signed tags.
+- No workflow gains a deploy credential of any kind, a deploy step or a hostname. Deploys build only
+  owner-signed tags, verified on the box with no bypass; an agent never creates or moves a tag.
 - Evidence in a PR is PASS/FAIL lines and timings only. Fixtures are synthetic.
-- A leaked value in an issue or PR comment is deleted, not edited, and the secret is rotated.
-- Such a PR needs a Fable 5.2 security review before merge: an owner gate, never claimed.
+- A leaked value in an issue or PR comment is deleted, not edited, and the secret is rotated. Never
+  repeat the value when reporting it: name the place and the kind.
+- Such a PR needs a Fable 5.2 security review of its final head before merge: an owner gate, never
+  claimed.
+- **No agent session runs on the hosted box once the first invite is sent.** Agents work on it during
+  setup only, while it holds no rider data; after that the owner acts by hand. Unsure whether the
+  invite was sent: treat it as sent and ask the owner.
 
 ## Its row of the packages table
 
