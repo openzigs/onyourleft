@@ -266,6 +266,24 @@ const TRAINER_COMMAND_SEAM = [
 ];
 
 /**
+ * Modules in `packages/` that are watched as a seam is — every export and
+ * every interface method needs a production reader — without being part of
+ * {@link TRAINER_COMMAND_SEAM}: they decide *when* the trainer is let go, but
+ * write nothing to it, so the demo may bundle them (#1645) and the AI group
+ * ride is not sealed from them.
+ *
+ * - `test-player.ts` (#3677): ends a threshold test's effort on the first
+ *   stall verdict or *Stop the test*. It shipped in #2303 and nothing under
+ *   `apps/` imported it until #3677: every test was ridden by the ordinary
+ *   player, which answers a stall in a ramp with the full, higher target back.
+ *
+ * ⚠️ Asserted to exist wherever its directory does
+ * ({@link missingWatchedPackageModules}): a renamed file would otherwise drop
+ * out of the watched set silently, which is #142's shape.
+ */
+const WATCHED_PACKAGE_MODULES = ['packages/domain/src/workout/library/test-player.ts'];
+
+/**
  * Directories whose modules may not import the trainer: `WIRE005` (#3308).
  *
  * The AI group ride (ADR 0101 D-6.1, the owner's ruling 4 of 2026-11-26):
@@ -748,7 +766,8 @@ export function isWatched(relativePath) {
     WATCHED_PREFIXES.some((prefix) => relativePath.startsWith(prefix)) ||
     (PORT_ROOTS.some((root) => relativePath.startsWith(root)) &&
       WATCHED_SUFFIX.test(relativePath)) ||
-    TRAINER_COMMAND_SEAM.includes(relativePath)
+    TRAINER_COMMAND_SEAM.includes(relativePath) ||
+    WATCHED_PACKAGE_MODULES.includes(relativePath)
   );
 }
 
@@ -764,7 +783,11 @@ export function isWatched(relativePath) {
  * one that asks whether each declared **method** has a caller.
  */
 function hasPortMethods(relativePath) {
-  return WATCHED_SUFFIX.test(relativePath) || TRAINER_COMMAND_SEAM.includes(relativePath);
+  return (
+    WATCHED_SUFFIX.test(relativePath) ||
+    TRAINER_COMMAND_SEAM.includes(relativePath) ||
+    WATCHED_PACKAGE_MODULES.includes(relativePath)
+  );
 }
 
 /**
@@ -828,6 +851,19 @@ export function missingSeamFiles(root) {
   return TRAINER_COMMAND_SEAM.filter((relative) => {
     const file = join(root, ...relative.split('/'));
     return !existsSync(file) || !statSync(file).isFile();
+  });
+}
+
+/**
+ * The entries of {@link WATCHED_PACKAGE_MODULES} whose directory is in `root`
+ * and whose file is not — a module moved or renamed inside a directory that is
+ * still there. A tree without the directory has no such package, which is what
+ * almost every fixture in `check-wiring.test.sh` is.
+ */
+export function missingWatchedPackageModules(root) {
+  return WATCHED_PACKAGE_MODULES.filter((relative) => {
+    const file = join(root, ...relative.split('/'));
+    return existsSync(dirname(file)) && (!existsSync(file) || !statSync(file).isFile());
   });
 }
 
@@ -1216,6 +1252,14 @@ export function wiringProblems(root) {
       `trainer-command seam missing: ${missingSeam.join(', ')}. TRAINER_COMMAND_SEAM names it ` +
         'and nothing on disk does, so the one gate that can see #362 would pass over an absent ' +
         'population. Move the path with the file.',
+    );
+  }
+  const missingWatched = missingWatchedPackageModules(root);
+  if (missingWatched.length > 0) {
+    throw new Error(
+      `watched package module missing: ${missingWatched.join(', ')}. WATCHED_PACKAGE_MODULES ` +
+        'names it and its directory is there, so a module that moved would drop out of the ' +
+        'watched set silently. Move the path with the file.',
     );
   }
   const missingSealed = missingSealedPrefixes(root);

@@ -1243,6 +1243,103 @@ assert_says 'the ERG writer is watched' 'ErgWriter.offerTarget'
 assert_says 'the gradient driver factory is watched' 'createSimulationDriver'
 assert_says 'the control-point choice is watched' 'chooseTrainerControl'
 
+# --- #3677: the threshold test player, watched both ways ----------------------
+#
+# `createThresholdTestPlayer` shipped in #2303 and nothing under `apps/` imported
+# it until #3677: every test was ridden by the ordinary player, which answers a
+# stall in a ramp with the full, higher target back. WATCHED_PACKAGE_MODULES
+# watches it since. The red case is that shape -- the module in the tree and
+# imported by nothing -- and the green one is the same module with a
+# production caller of what it exports and of the method it declares.
+new_fixture
+write packages/domain/src/workout/library/test-player.ts <<'TS'
+export interface ThresholdTestPlayer {
+  done(now: number): void;
+}
+export function createThresholdTestPlayer(): ThresholdTestPlayer {
+  return { done: () => undefined };
+}
+TS
+write apps/web/src/main.tsx <<'TS'
+import { startRide } from './ride/controller';
+startRide();
+TS
+write apps/web/src/ride/controller.ts <<'TS'
+export function startRide(): void {}
+TS
+run_check
+assert_red 'a threshold test player nothing imports is reported (#3677)'
+assert_says 'and it is named' 'WIRE001 packages/domain/src/workout/library/test-player.ts'
+
+new_fixture
+write packages/domain/src/workout/library/test-player.ts <<'TS'
+export interface ThresholdTestPlayer {
+  done(now: number): void;
+}
+export function createThresholdTestPlayer(): ThresholdTestPlayer {
+  return { done: () => undefined };
+}
+TS
+write apps/web/src/main.tsx <<'TS'
+import { startRide } from './ride/controller';
+startRide();
+TS
+write apps/web/src/ride/controller.ts <<'TS'
+import {
+  createThresholdTestPlayer,
+  type ThresholdTestPlayer,
+} from '../../../../packages/domain/src/workout/library/test-player';
+export function startRide(): void {
+  const player: ThresholdTestPlayer = createThresholdTestPlayer();
+  player.done(0);
+}
+TS
+run_check
+assert_green 'a threshold test player the ride builds and finishes is not reported (#3677)'
+
+# Imported, and its one method never called: the method-level rule sees it.
+new_fixture
+write packages/domain/src/workout/library/test-player.ts <<'TS'
+export interface ThresholdTestPlayer {
+  done(now: number): void;
+}
+export function createThresholdTestPlayer(): ThresholdTestPlayer {
+  return { done: () => undefined };
+}
+TS
+write apps/web/src/main.tsx <<'TS'
+import { startRide } from './ride/controller';
+startRide();
+TS
+write apps/web/src/ride/controller.ts <<'TS'
+import {
+  createThresholdTestPlayer,
+  type ThresholdTestPlayer,
+} from '../../../../packages/domain/src/workout/library/test-player';
+export function startRide(): ThresholdTestPlayer {
+  return createThresholdTestPlayer();
+}
+TS
+run_check
+assert_red 'a threshold test player whose done() nothing calls is reported (#3677)'
+assert_says 'and the method is named' 'ThresholdTestPlayer.done'
+
+# Moved inside a directory that is still there: a hard failure, not a quiet pass.
+new_fixture
+write packages/domain/src/workout/library/renamed-player.ts <<'TS'
+export {};
+TS
+write apps/web/src/main.tsx <<'TS'
+import { startRide } from './ride/controller';
+startRide();
+TS
+write apps/web/src/ride/controller.ts <<'TS'
+export function startRide(): void {}
+TS
+run_check
+assert_red 'a watched package module that moved is a hard failure (#3677)'
+assert_says 'and it names the path' 'WATCHED_PACKAGE_MODULES'
+
 # --- #438: `@test-facing`, the verified exemption ------------------------------
 #
 # Arithmetic stated so that a test can hold the product to it — `camera.ts`'s

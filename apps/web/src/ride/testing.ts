@@ -81,6 +81,8 @@ export interface RecordedCalls {
   requestControl: number;
   clearTarget: number;
   endWorkout: number;
+  /** #3677 — *Stop the test* in a threshold test's effort. */
+  finishTestEffort: number;
   /** #1244 — *Keep the plan*. */
   keepThePlan: number;
   /** #1244 — *Switch re-plans off*. */
@@ -238,6 +240,7 @@ export function stubRideController(
     requestControl: 0,
     clearTarget: 0,
     endWorkout: 0,
+    finishTestEffort: 0,
     keepThePlan: 0,
     switchReplansOff: 0,
     tick: 0,
@@ -412,6 +415,9 @@ export function stubRideController(
       Promise.resolve(controller.startWorkout(record, thresholdPower, heartRateHold, choices)),
     endWorkout: () => {
       calls.endWorkout += 1;
+    },
+    finishTestEffort: () => {
+      calls.finishTestEffort += 1;
     },
     // #1244: what the stub was told a screen may offer; `controller.test.ts`
     // §"#1244" drives the real controller's.

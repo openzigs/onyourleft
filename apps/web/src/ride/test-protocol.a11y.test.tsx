@@ -64,7 +64,7 @@ const IN_THE_EFFORT: RideWorkoutSnapshot = {
   rescue: undefined,
   timeline: expandWorkout(workout),
   thresholdWatts: 250,
-  test: { kind: 'ramp', stage: 'effort' },
+  test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
 };
 
 let mounted: Mounted | undefined;
