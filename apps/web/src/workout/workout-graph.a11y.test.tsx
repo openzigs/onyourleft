@@ -13,6 +13,10 @@
  * `WorkoutGraph.test.tsx`), and `contrast.a11y.test.ts` walks the pairs.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import {
   altitudeMetres,
   beatsPerMinute,
@@ -29,7 +33,8 @@ import { athleteId } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
-import { CONTRAST_REQUIREMENTS } from '../design/tokens';
+import { AA_LARGE_TEXT_OR_NON_TEXT, contrastRatio } from '../design/contrast';
+import { BAND_TOKENS, CONTRAST_REQUIREMENTS, paletteColours, THEMES } from '../design/tokens';
 import { HudPanel } from '../game/hud/HudPanel';
 import { atStartLine } from '../game/simulation';
 import type { RideWorkoutSnapshot } from '../ride/controller';
@@ -39,7 +44,7 @@ import { mount, settle, type Mounted } from '../testing/mount';
 import { workoutStub } from '../workouts/testing';
 
 import { HOLD_LABEL, holdSentence, type WorkoutHold } from './hold-text';
-import { workoutGraphText, type WorkoutTraceSample } from './workout-graph';
+import { workoutGraphText, workoutStripName, type WorkoutTraceSample } from './workout-graph';
 import { WORKOUT_GRAPH_PAINTS, WORKOUT_STRIP_PAINTS } from './WorkoutGraph';
 
 const ATHLETE = athleteId('athlete-a');
@@ -171,6 +176,9 @@ describe.each([
     expect(name).toContain('5:00 left in this block');
     expect(name).toContain(`Target the trainer last confirmed: ${String(held ? 142 : 150)} W`);
     expect(name).toContain('Your power: 148 W');
+    // #3660: the plan lane's caption writes the block, and its scale the rider's watts.
+    expect(name).toContain('Riding block 1 of 3.');
+    expect(name).toContain('a share of threshold, 250 W.');
     if (held) {
       expect(name).toContain('Heart rate: 142 bpm, with a chosen range of 130–140 bpm');
     }
@@ -197,7 +205,8 @@ describe.each([
     mounted = await mount(hud(workout(held)));
     expect(formatViolations(auditAccessibility(document))).toBe('');
     const named = images().map((image) => image.getAttribute('aria-label'));
-    expect(named).toContain(workoutGraphText(workout(held)));
+    // The strip's name: the graph's, without the plan's scale it does not draw (#3660).
+    expect(named).toContain(workoutStripName(workout(held)));
     // The strip's one line is inside the image, and the image's name says its numbers.
     const strip = document.querySelector('[data-oyl-workout-graph="hud"]');
     expect(strip?.querySelector('p')?.getAttribute('aria-hidden')).toBe('true');
@@ -213,8 +222,16 @@ describe.each([
 describe('the graph’s marks are declared contrast pairs — #1307', () => {
   // What each mark is drawn OVER: the graph's own frame, or a shaded step.
   const OVER: Readonly<Record<string, readonly string[]>> = {
-    'oyl-workout-graph__done': ['surface'],
     'oyl-workout-graph__replaced': ['surface'],
+    // #3660: the scale's rules, the rail and its ticks, on the frame.
+    'oyl-workout-graph__rule': ['surface'],
+    'oyl-workout-graph__threshold': ['surface'],
+    'oyl-workout-graph__rail': ['surface'],
+    'oyl-workout-graph__rail-fill': ['surface'],
+    'oyl-workout-graph__ticks': ['surface'],
+    // #3660: CASED — whatever zone they cross, they touch only their `surface`
+    // casing. @see the "cased" case below, which walks every zone.
+    'oyl-workout-graph__current': ['surface'],
     // The plan's outline where the trainer holds something else: over the
     // frame when it holds less, and over the shaded step when it holds more.
     'oyl-workout-graph__asked': ['surface', 'surfaceRaised'],
@@ -227,11 +244,67 @@ describe('the graph’s marks are declared contrast pairs — #1307', () => {
     'oyl-workout-graph__power': ['surface', 'surfaceRaised'],
   };
 
-  it('says what every mark that is not a shaded area is drawn over', () => {
-    const marks = WORKOUT_GRAPH_PAINTS.filter(({ token }) => token !== 'surfaceRaised').map(
-      ({ className }) => className,
-    );
+  it('says what every mark that is not a shaded area or a casing is drawn over', () => {
+    const marks = WORKOUT_GRAPH_PAINTS.filter(
+      ({ token }) => token !== 'surfaceRaised' && token !== 'surface',
+    ).map(({ className }) => className);
     expect(Object.keys(OVER).sort()).toEqual([...marks].sort());
+  });
+
+  /**
+   * #3660, SC 1.4.11: now, its cap and the current block's outline cross the
+   * zone fills, and `ink` on the light zones is under 3:1 (1.15:1 on
+   * `bandThreshold` in the dark palette). Each is drawn over a `surface`
+   * casing of the same path, wider by 1.5 px each side, so what it touches
+   * on both sides is `surface` whatever zone is under it: the pair that
+   * counts is `ink` on `surface`, for every zone, in both palettes.
+   */
+  describe('the cased marks hold 3:1 on every zone, in both palettes — #3660', () => {
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', 'design', 'theme.css'),
+      'utf8',
+    );
+    const width = (className: string): number => {
+      const body = new RegExp(`\\.${className}\\s*\\{([^{}]*)\\}`).exec(css)?.[1] ?? '';
+      return Number(/stroke-width:\s*([\d.]+)/.exec(body)?.[1] ?? Number.NaN);
+    };
+    const paint = (className: string): string | undefined =>
+      WORKOUT_GRAPH_PAINTS.find((each) => each.className === className)?.token;
+
+    for (const mark of ['now', 'now-cap', 'current'] as const) {
+      it(`${mark}: an ink mark over a surface casing 1.5 px wider each side`, () => {
+        expect(paint(`oyl-workout-graph__${mark}`)).toBe('ink');
+        expect(paint(`oyl-workout-graph__${mark}-casing`)).toBe('surface');
+        // The cap is a filled triangle: its casing's stroke is centred on the
+        // edge, so half of it — 1.5 px — stands outside the fill.
+        const line = mark === 'now-cap' ? 0 : width(`oyl-workout-graph__${mark}`);
+        expect(width(`oyl-workout-graph__${mark}-casing`) - line).toBeGreaterThanOrEqual(3);
+      });
+    }
+
+    for (const theme of THEMES) {
+      const colours = paletteColours(theme);
+      for (const band of BAND_TOKENS) {
+        it(`${theme}, ${band}: the mark touches surface, at ${contrastRatio(colours.ink, colours.surface).toFixed(2)}:1`, () => {
+          expect(contrastRatio(colours.ink, colours.surface)).toBeGreaterThanOrEqual(
+            AA_LARGE_TEXT_OR_NON_TEXT,
+          );
+          // The casing is the well's own colour: a ridden zone and a zone to
+          // come meet it the same way, which the zone pairs already hold.
+          expect(contrastRatio(colours[band], colours.surface)).toBeGreaterThan(1);
+        });
+      }
+    }
+
+    it('is needed: uncased, ink would fall under 3:1 on some zone', () => {
+      const lowest = Math.min(
+        ...THEMES.flatMap((theme) => {
+          const colours = paletteColours(theme);
+          return BAND_TOKENS.map((band) => contrastRatio(colours.ink, colours[band]));
+        }),
+      );
+      expect(lowest).toBeLessThan(AA_LARGE_TEXT_OR_NON_TEXT);
+    });
   });
 
   for (const { className, token } of WORKOUT_GRAPH_PAINTS) {

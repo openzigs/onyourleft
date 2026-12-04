@@ -114,6 +114,23 @@ describe('the workout-block table — #1319', () => {
     expect(rows[3]?.slice(2)).toEqual(Array.from({ length: 7 }, () => '—'));
   });
 
+  it('says how far into the workout it was started, on the block it was started in — #3616', async () => {
+    const { rows } = await tableOf([
+      { outcome: 'skipped', block: WARM_UP },
+      ridden({ block: EFFORTS, startOffset: seconds(600) }),
+      ridden({ outcome: 'cut-short', block: EFFORTS, startOffset: seconds(750) }),
+      ridden({ outcome: 'cut-short', block: EFFORTS, eased: true, startOffset: seconds(3725) }),
+      ridden({ block: COOL_DOWN }),
+    ]);
+    expect(rows.map((row) => row[0])).toEqual([
+      '1 · Skipped',
+      '2 · Started 10:00 in',
+      '3 · Cut short · Started 12:30 in',
+      '4 · Cut short, eased · Started 1:02:05 in',
+      '5',
+    ]);
+  });
+
   it('draws a figure’s column only where some block has it, average power always', async () => {
     const bare = ridden({
       averagePower: undefined,

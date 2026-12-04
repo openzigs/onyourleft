@@ -187,6 +187,7 @@ export function MaskedWordsPanel({
       ) : (
         <>
           <form
+            aria-labelledby="oyl-masked-words-heading"
             className="oyl-trainer__form"
             onSubmit={(event) => {
               event.preventDefault();

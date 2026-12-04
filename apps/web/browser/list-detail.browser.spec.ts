@@ -1765,6 +1765,8 @@ test.describe('#1072 — a card carried into its detail', { tag: NIGHTLY }, () =
       expect(LIST_DETAIL.map((route) => route.id).sort()).toEqual([
         'activities',
         'routes',
+        'settings',
+        'transfer',
         'workouts',
       ]);
       for (const route of LIST_DETAIL) {
@@ -2252,6 +2254,9 @@ test.describe('#1442 — choosing a row does not move the list', () => {
  * heading must lie wholly inside the pane, at every offset. **Control:** the
  * pinned rule deleted through the CSSOM, after which the 34 px read must find
  * the heading cut by the pane's top edge — the owner's picture.
+ *
+ * Since #3649 the import is a closed disclosure and its heading is the
+ * disclosure's summary, *Import a workout file*: that row is what is read.
  */
 test.describe('#2125 — the import heading stays whole while the builder scrolls', () => {
   /** Scroll the detail pane to `offset` (or its end) and read the import heading against it. */
@@ -2261,11 +2266,11 @@ test.describe('#2125 — the import heading stays whole while the builder scroll
   ): Promise<{ scrolled: number; travel: number; paneTop: number; headingTop: number }> {
     return page.evaluate((to) => {
       const pane = document.querySelector<HTMLElement>('[data-oyl-pane="detail"]');
-      const heading = [...(pane?.querySelectorAll('h2') ?? [])].find(
-        (candidate) => candidate.textContent?.trim() === 'Import a workout',
+      const heading = [...(pane?.querySelectorAll('details > summary') ?? [])].find(
+        (candidate) => candidate.textContent?.trim() === 'Import a workout file',
       );
       if (pane === null || heading === undefined) {
-        throw new Error('no detail pane, or no "Import a workout" heading in it');
+        throw new Error('no detail pane, or no "Import a workout file" summary in it');
       }
       const travel = pane.scrollHeight - pane.clientHeight;
       pane.scrollTop = to === 'end' ? travel : to === 'half' ? travel / 2 : to;
@@ -2328,5 +2333,334 @@ test.describe('#2125 — the import heading stays whole while the builder scroll
     const read = await importHeadingAt(page, 34);
     expect(read.scrolled).toBeGreaterThan(0);
     expect(read.headingTop).toBeLessThan(read.paneTop - 0.5);
+  });
+});
+
+/**
+ * Settings as a list of groups beside the chosen one — #3642.
+ *
+ * - **An address is a group.** `#/settings/selected/ride-screen` opened
+ *   directly, reloaded, and reached with the browser's Back shows the Ride
+ *   screen group each time, on one pane — the real shell page, not the
+ *   harness, so the reload and the history are the browser's own.
+ * - **The rows are thumb targets**: every row of the list at least 48 px tall,
+ *   measured, on the phone and the tablet.
+ * - **Nothing scrolls sideways** at 390 px with the text twice its size — the
+ *   root's `font-size` at 200 %, as a phone's largest text setting scales a
+ *   page — on the list and in every group (#3628 found a setup screen that
+ *   did).
+ * - **Each group's height is published** at 1280×800 (its pane's scroll
+ *   height), at 390×844 and at 390×844 with the text twice its size (the
+ *   page's), beside the one page's before-figures #3642 measured on `main`:
+ *   6,357 px, 12,614 px and 21,040 px.
+ */
+const SETTINGS_GROUPS_3642 = [
+  'you',
+  'look-and-sound',
+  'ride-screen',
+  'games-and-world',
+  'maps',
+  'ai-analysis',
+  'workout-goals',
+  'server-and-storage',
+] as const;
+
+/** The smallest row #3642 allows in Settings' list of groups. */
+const SETTINGS_ROW_FLOOR_PIXELS = 48;
+
+test.describe('#3642 — Settings’ groups', () => {
+  test('a group’s address opened directly, reloaded, and reached with Back shows that group', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: PHONE.width, height: PHONE.height });
+    const heading = page.locator('main #oyl-selected-heading');
+    await page.goto('/shell.html#/settings/selected/ride-screen');
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+
+    await page.reload();
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+
+    await page.evaluate(() => {
+      window.location.hash = '#/settings/selected/maps';
+    });
+    await expect(heading).toHaveText('Maps');
+    await page.goBack();
+    expect(new URL(page.url()).hash).toBe('#/settings/selected/ride-screen');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+  });
+
+  for (const viewport of [PHONE, TABLET_IN_THE_SHELL]) {
+    test(`every row of the list is at least ${String(SETTINGS_ROW_FLOOR_PIXELS)} px tall at ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await visit(page, routeById('settings'), hrefFor(routeById('settings')));
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll('main .oyl-settings-groups > li')].map((row) => ({
+          text: row.querySelector('a')?.textContent ?? '',
+          height: row.getBoundingClientRect().height,
+        })),
+      );
+      console.log(
+        `[#3642] rows at ${viewport.name}: ` +
+          rows.map((row) => `${row.text} ${row.height.toFixed(0)}`).join(', '),
+      );
+      expect(rows).toHaveLength(SETTINGS_GROUPS_3642.length);
+      for (const row of rows) {
+        expect(row.height, row.text).toBeGreaterThanOrEqual(SETTINGS_ROW_FLOOR_PIXELS);
+      }
+    });
+  }
+
+  test('#3646: AI analysis keeps the rule above Goals and notes, which now follows the disclosure', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    const settings = routeById('settings');
+    await visit(page, settings, hrefForSelection(settings, 'ai-analysis'));
+    const rules = await page.evaluate(() =>
+      [...document.querySelectorAll('main .oyl-settings-card > section')].map((section) => ({
+        heading: section.querySelector('h3')?.textContent ?? '',
+        top: Number.parseFloat(getComputedStyle(section).borderTopWidth),
+        after: section.previousElementSibling?.hasAttribute('data-oyl-kept-visible') ?? false,
+      })),
+    );
+    const goals = rules.find((rule) => rule.heading.startsWith('Goals'));
+    expect(goals?.after, 'the disclosure stands directly above Goals and notes').toBe(true);
+    expect(goals?.top, 'Goals and notes keeps its rule').toBeGreaterThan(0);
+  });
+
+  test('nothing scrolls sideways at 390 px with the text twice its size, and each group’s height is published', async ({
+    page,
+  }) => {
+    const heights: string[] = [];
+    const sideways: string[] = [];
+    for (const [name, viewport, large] of [
+      ['1280×800', TABLET_IN_THE_SHELL, false],
+      ['390×844', PHONE, false],
+      ['390×844, text 200 %', PHONE, true],
+    ] as const) {
+      await open(page, viewport);
+      if (large) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+        });
+      }
+      const settings = routeById('settings');
+      for (const hash of [
+        hrefFor(settings),
+        ...SETTINGS_GROUPS_3642.map((group) => hrefForSelection(settings, group)),
+      ]) {
+        await visit(page, settings, hash);
+        const read = await page.evaluate(() => {
+          const detail = document.querySelector<HTMLElement>(
+            'main [data-oyl-pane="detail"]:not([hidden])',
+          );
+          return {
+            two: document.querySelector('[data-oyl-panes="2"]') !== null,
+            pane: detail?.scrollHeight ?? 0,
+            page: document.documentElement.scrollHeight,
+            wide: document.documentElement.scrollWidth,
+            width: document.documentElement.clientWidth,
+          };
+        });
+        const height = read.two ? read.pane : read.page;
+        heights.push(`${name} ${hash}: ${String(Math.round(height))} px`);
+        if (viewport === PHONE && read.wide > read.width + 0.5) {
+          sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+        // #3643, #3644: a group with an Advanced disclosure is read again with
+        // it open, and closed after, as a new device draws it.
+        const summary = page.locator('main details.oyl-advanced > summary');
+        if ((await summary.count()) === 1) {
+          await summary.click();
+          const opened = await page.evaluate(() => {
+            const detail = document.querySelector<HTMLElement>(
+              'main [data-oyl-pane="detail"]:not([hidden])',
+            );
+            return {
+              pane: detail?.scrollHeight ?? 0,
+              page: document.documentElement.scrollHeight,
+              wide: document.documentElement.scrollWidth,
+              width: document.documentElement.clientWidth,
+            };
+          });
+          const openHeight = read.two ? opened.pane : opened.page;
+          heights.push(`${name} ${hash}, Advanced open: ${String(Math.round(openHeight))} px`);
+          if (viewport === PHONE && opened.wide > opened.width + 0.5) {
+            sideways.push(
+              `${name} ${hash}, Advanced open: ${String(opened.wide)} px wide in ` +
+                String(opened.width),
+            );
+          }
+          await summary.click();
+        }
+      }
+    }
+    console.log(
+      '[#3642] Settings, before: 6,357 px at 1280×800, 12,614 px at 390×844, 21,040 px at ' +
+        `twice the text size. After, each group:\n  ${heights.join('\n  ')}`,
+    );
+    test.info().annotations.push({ type: 'settings-heights', description: heights.join('; ') });
+    expect(sideways, 'Settings scrolls sideways at 390 px').toEqual([]);
+  });
+});
+
+/**
+ * Files as a list of four jobs beside the chosen one — #3648, as Settings is
+ * a list of groups (#3642, above).
+ *
+ * - **Two panes on the tablet, one on the phone**, and Back from a job on the
+ *   phone is the list again — the real shell page, so the history is the
+ *   browser's own.
+ * - **An address is a job**: `#/transfer/selected/erase` opened directly and
+ *   reloaded shows the Erase job, whose box and button are on it and on no
+ *   other job.
+ * - **The rows are thumb targets**: every row at least 48 px tall, measured.
+ * - **Nothing scrolls sideways** at 390 px with the text twice its size, on
+ *   the list and in every job.
+ * - **Each job's height is published** at 1280×800 (its pane's scroll
+ *   height), 390×844 and 390×844 with the text twice its size (the page's),
+ *   beside the one page's before-figures #3648 measured on `main` at
+ *   `a31498e60` with an empty device: 2.1 tablet screens, 3.3 phone screens
+ *   and 5.7 at twice the text size.
+ */
+const FILE_JOBS_3648 = ['import', 'export', 'everything', 'erase'] as const;
+
+/** The smallest row #3648 allows in Files' list of jobs. */
+const FILES_ROW_FLOOR_PIXELS = 48;
+
+test.describe('#3648 — Files’ jobs', () => {
+  for (const [viewport, panes] of [
+    [TABLET_IN_THE_SHELL, '2'],
+    [PHONE, '1'],
+  ] as const) {
+    test(`${panes === '2' ? 'two panes' : 'one pane'} at ${viewport.name}`, async ({ page }) => {
+      await open(page, viewport);
+      const files = routeById('transfer');
+      await visit(page, files, hrefFor(files));
+      const read = await page.evaluate(() => ({
+        panes: document.querySelector('main [data-oyl-panes]')?.getAttribute('data-oyl-panes'),
+        rows: document.querySelectorAll('main .oyl-file-jobs > li').length,
+        heading: document.querySelector('main #oyl-selected-heading')?.textContent ?? null,
+        controls: [
+          ...document.querySelectorAll('main input, main select, main textarea, main button'),
+        ].filter((control) => control.closest('[hidden]') === null).length,
+      }));
+      expect(read.panes).toBe(panes);
+      expect(read.rows).toBe(FILE_JOBS_3648.length);
+      // On the tablet Import is beside the list; on the phone the list is the
+      // page, with no form control on it.
+      if (panes === '2') {
+        expect(read.heading).toBe('Import');
+      } else {
+        expect(read.heading).toBeNull();
+        expect(read.controls).toBe(0);
+      }
+    });
+  }
+
+  test('Back from a job on the phone is the list, and a job’s address survives a reload', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: PHONE.width, height: PHONE.height });
+    const heading = page.locator('main #oyl-selected-heading');
+    await page.goto('/shell.html#/transfer');
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(page.locator('main .oyl-file-jobs > li')).toHaveCount(FILE_JOBS_3648.length);
+    await page.locator('main a[data-oyl-select="erase"]').click();
+    await expect(heading).toHaveText('Erase this device');
+    expect(new URL(page.url()).hash).toBe('#/transfer/selected/erase');
+
+    await page.reload();
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(heading).toHaveText('Erase this device');
+
+    await page.goBack();
+    expect(new URL(page.url()).hash).toBe('#/transfer');
+    await expect(page.locator('main .oyl-file-jobs > li')).toHaveCount(FILE_JOBS_3648.length);
+    await expect(heading).toHaveCount(0);
+    await expect(page.locator('main a[data-oyl-select="erase"]')).toBeVisible();
+  });
+
+  for (const viewport of [PHONE, TABLET_IN_THE_SHELL]) {
+    test(`every row of the list is at least ${String(FILES_ROW_FLOOR_PIXELS)} px tall at ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await visit(page, routeById('transfer'), hrefFor(routeById('transfer')));
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll('main .oyl-file-jobs > li')].map((row) => ({
+          text: row.querySelector('a')?.textContent ?? '',
+          height: row.getBoundingClientRect().height,
+        })),
+      );
+      console.log(
+        `[#3648] rows at ${viewport.name}: ` +
+          rows.map((row) => `${row.text} ${row.height.toFixed(0)}`).join(', '),
+      );
+      expect(rows).toHaveLength(FILE_JOBS_3648.length);
+      for (const row of rows) {
+        expect(row.height, row.text).toBeGreaterThanOrEqual(FILES_ROW_FLOOR_PIXELS);
+      }
+    });
+  }
+
+  test('nothing scrolls sideways at 390 px with the text twice its size, and each job’s height is published', async ({
+    page,
+  }) => {
+    const heights: string[] = [];
+    const sideways: string[] = [];
+    for (const [name, viewport, large] of [
+      ['1280×800', TABLET_IN_THE_SHELL, false],
+      ['390×844', PHONE, false],
+      ['390×844, text 200 %', PHONE, true],
+    ] as const) {
+      await open(page, viewport);
+      if (large) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+        });
+      }
+      const files = routeById('transfer');
+      for (const hash of [
+        hrefFor(files),
+        ...FILE_JOBS_3648.map((job) => hrefForSelection(files, job)),
+      ]) {
+        await visit(page, files, hash);
+        const read = await page.evaluate(() => {
+          const detail = document.querySelector<HTMLElement>(
+            'main [data-oyl-pane="detail"]:not([hidden])',
+          );
+          return {
+            two: document.querySelector('[data-oyl-panes="2"]') !== null,
+            pane: detail?.scrollHeight ?? 0,
+            page: document.documentElement.scrollHeight,
+            wide: document.documentElement.scrollWidth,
+            width: document.documentElement.clientWidth,
+            screen: window.innerHeight,
+          };
+        });
+        const height = read.two ? read.pane : read.page;
+        heights.push(
+          `${name} ${hash}: ${String(Math.round(height))} px, ` +
+            `${(height / read.screen).toFixed(1)} screens`,
+        );
+        if (viewport === PHONE && read.wide > read.width + 0.5) {
+          sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+      }
+    }
+    console.log(
+      '[#3648] Files, before (one page, an empty device): 2.1 screens at 1280×800, 3.3 at ' +
+        `390×844, 5.7 at twice the text size. After, each job:\n  ${heights.join('\n  ')}`,
+    );
+    test.info().annotations.push({ type: 'files-heights', description: heights.join('; ') });
+    expect(sideways, 'Files scrolls sideways at 390 px').toEqual([]);
   });
 });

@@ -152,7 +152,7 @@ describe('the menus’ sounds — #946', () => {
     for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'focusin']) {
       link.dispatchEvent(new Event(type, { bubbles: true }));
     }
-    window.location.hash = '#/settings';
+    window.location.hash = '#/settings/selected/look-and-sound';
     await settle();
     window.location.hash = '#/';
     await settle();
@@ -288,6 +288,7 @@ describe('Settings — the menus’ own switch and volume', () => {
     const { store, values } = disk();
     mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}

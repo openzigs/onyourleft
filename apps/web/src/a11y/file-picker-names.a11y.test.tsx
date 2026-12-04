@@ -22,7 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { StoreHarness } from '@onyourleft/store/testing';
 
 import { ALL_ROUTES, type RouteId } from '../shell/routes';
-import { openRoute } from '../testing/hierarchy-walk';
+import { openRoute, visitEverySelection } from '../testing/hierarchy-walk';
 import type { Mounted } from '../testing/mount';
 import { emptyTransferPort } from '../testing/transfer-port';
 
@@ -55,22 +55,29 @@ describe('#1038 — every file picker is named with the words on its button', ()
           transfer: transfer.port,
         });
         const faults: string[] = [];
-        for (const input of document.querySelectorAll<HTMLInputElement>('input[type="file"]')) {
-          seen[data].add(route.id);
-          const words = input.parentElement
-            ?.querySelector('.oyl-file__button')
-            ?.textContent?.trim();
-          const label = input.labels?.[0]?.textContent?.trim();
-          const name = accessibleName(input);
-          if (words === undefined || words === '') {
-            faults.push(`#${input.id} is not drawn by FilePicker`);
-          } else if (!name.includes(words)) {
-            faults.push(`#${input.id} is named "${name}", without "${words}"`);
+        /** Every picker on the page as it is drawn now. */
+        const check = (): void => {
+          for (const input of document.querySelectorAll<HTMLInputElement>('input[type="file"]')) {
+            seen[data].add(route.id);
+            const words = input.parentElement
+              ?.querySelector('.oyl-file__button')
+              ?.textContent?.trim();
+            const label = input.labels?.[0]?.textContent?.trim();
+            const name = accessibleName(input);
+            if (words === undefined || words === '') {
+              faults.push(`#${input.id} is not drawn by FilePicker`);
+            } else if (!name.includes(words)) {
+              faults.push(`#${input.id} is named "${name}", without "${words}"`);
+            }
+            if (label === undefined || label === '' || !name.includes(label)) {
+              faults.push(`#${input.id} is named "${name}", without its label`);
+            }
           }
-          if (label === undefined || label === '' || !name.includes(label)) {
-            faults.push(`#${input.id} is named "${name}", without its label`);
-          }
-        }
+        };
+        check();
+        // #3642, #3648: Settings' pickers are in its groups and Files' in its
+        // Import job, each checked while it is open.
+        await visitEverySelection(route, check);
         expect(faults).toEqual([]);
       });
     }

@@ -897,3 +897,55 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   re-plans and post-ride write-ups on it. A hosted model's use for a rider's re-plan or analysis still needs that rider's consent
   naming the endpoint, with every input and tool result masked. On every other instance D-11 stands
   as written. This entry only points there. The body above is not edited.
+- **2026-12-03** — **A threshold test may carry a caution and a line on when to stop before it
+  starts, speak time cues above threshold power, and be ridden from a starting point when no
+  threshold is set.** The owner ruled on [#3676](https://github.com/openzigs/onyourleft/issues/3676)
+  ([comment](https://github.com/openzigs/onyourleft/issues/3676#issuecomment-7380022200)) on
+  2026-12-03, on eight questions the guided threshold test of
+  [#3675](https://github.com/openzigs/onyourleft/issues/3675) raises, *"all as recommended"*. Four
+  of them touch this ADR, and each is recorded here with what it does **not** license. A threshold
+  test is a workout whose template's `category` is `'test'`; nothing below reaches any other workout.
+  - **Q1, the caution.** The *Before you start* step of a threshold test
+    ([#3684](https://github.com/openzigs/onyourleft/issues/3684)) carries, in these words:
+    *"A threshold test is as hard as you can ride. If you are not sure that riding that hard is
+    right for you, ask a doctor before you try it."* It names no condition, makes no claim, and
+    passes `BANNED_WORDS` as the list stands.
+  - **Q2, when to stop.** The same step, and no other screen, carries one plain instruction, the
+    recommended sentence the owner approved: *"Stop at once if you feel pain in your chest, feel
+    faint or dizzy, or feel unwell in any way that is not ordinary hard breathing. Stopping is
+    always fine: no estimate is made and nothing is lost."* D-12's *"about the workout, never about
+    the body"* binds the sentences a workout says while it is ridden, and
+    [ADR 0030](0030-what-the-app-may-say-about-a-body.md) R5 and R7 were written for a feature that
+    reads the rider's body. These two sentences are a fixed text shown before anything is ridden,
+    and they read nothing: no sensor value, heart rate included, chooses them or decides when they
+    are shown. **This does not license** an alert, an announcement or a notification during a
+    ride; a sentence chosen by a reading or about one, heart rate included; a symptom named on any
+    other screen or in any other string; or a claim that the test, the app or stopping prevents,
+    treats or reduces the risk of anything (D-12, and R5 with its negative form). ADR 0030 is not
+    amended by this entry.
+  - **Q3, time cues above threshold power.** D-12's *"never spoken inside the last 30 s of a hard
+    interval or above threshold power"* binds `hold-changed` and `plan-changed`, a hold or a plan
+    changing under a rider, and not a new kind, `test-cue`
+    ([#3685](https://github.com/openzigs/onyourleft/issues/3685)), which a test's effort, above
+    threshold by design, may speak. A `test-cue` is a fact about the test only (time gone, time
+    left, that a step is half done), from a fixed list; at most one a minute; ranked below every
+    safety kind in `apps/web/src/game/hud/announce.ts`'s rank table; spoken only with announcements
+    on; and every cue spoken is also shown on screen. **This does not license** a cue that names
+    the body or a heart rate, a cue chosen by a heart-rate reading, or `hold-changed` or
+    `plan-changed` in the window D-12 keeps silent.
+  - **Q5, a starting point instead of a threshold.** It answers the comment in
+    `apps/web/src/ride/WorkoutPanel.tsx` that opens *"Refused rather than defaulted"*, whose
+    objection is a substituted threshold, a made-up number put on a trainer. A threshold test, and
+    only a threshold test, may be ridden by a rider with no threshold set, from a starting point,
+    under four conditions: the rider is shown the number and what it does before they start, and
+    can change it; it comes from their own ride history or from their answers and weight, and errs
+    low; it is never saved as their threshold; and everywhere else it counts as an assumed
+    threshold, so no heart-rate hold runs against it and no re-plan is offered on it (D-3, D-11).
+    Every other workout stays refused with no threshold set
+    ([#3682](https://github.com/openzigs/onyourleft/issues/3682)).
+  - **The other four answers change nothing here.** Q4 keeps D-12's name: the flow and every link to
+    it are *Find your threshold*, and no string uses the three-letter name. Q6 (the 20-minute test's
+    five hard minutes and free-ride cool-down), Q7 (no 2 × 8-minute or long test in that epic) and
+    Q8 (the starting points and ranges, approved as picks to revisit after the owner's test ride)
+    are recorded on #3676. **`BANNED_WORDS` is unchanged**, and so is the rest of D-12. The body
+    above is not edited. (#3676)

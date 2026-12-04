@@ -947,6 +947,8 @@ function viewFor(
     case 'transfer':
       return (
         <TransferView
+          // #3648: the chosen job, from `#/transfer/selected/<job>`.
+          selection={match.parameter}
           port={props.transfer}
           // ⚠️ An erase takes the unit preference with everything else — it is
           // athlete data (ADR 0020 D-2). Without this the shell goes on
@@ -976,6 +978,8 @@ function viewFor(
     case 'settings':
       return (
         <SettingsView
+          // #3642: the chosen group, from `#/settings/selected/<group>`.
+          selection={match.parameter}
           port={props.settings}
           units={units}
           onUnitsChange={onUnitsChange}

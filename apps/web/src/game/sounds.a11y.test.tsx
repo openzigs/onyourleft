@@ -903,6 +903,7 @@ describe('the workout sounds’ own switches on Settings — #3663', () => {
   async function settings(): Promise<void> {
     mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}
@@ -911,15 +912,22 @@ describe('the workout sounds’ own switches on Settings — #3663', () => {
     await settle();
   }
 
-  it('draws both, named and operable, with the master off, and says when they play', async () => {
+  it('draws both, named and operable, the tone’s under Advanced, with the master off, and says when they play', async () => {
     await settings();
     expect(switchNamed('Play sounds during a ride')?.checked).toBe(false);
     const notes = switchNamed(BLOCK_NOTES_LABEL);
     const tone = switchNamed(TONE_LABEL);
     expect(notes?.type).toBe('checkbox');
     expect(tone?.type).toBe('checkbox');
-    // Drawn, not merely mounted: no `hidden` and no closed disclosure above either.
+    // Drawn, not merely mounted: no `hidden` and no closed disclosure above the
+    // notes. The tone's switch is under the group's Advanced disclosure, closed
+    // on a new device, and drawn once the rider opens it.
     expect(notes !== undefined && drawn(notes)).toBe(true);
+    const advanced = tone?.closest('details');
+    expect(advanced?.getAttribute('data-oyl-advanced')).toBe('settings-look-and-sound');
+    expect(tone !== undefined && drawn(tone)).toBe(false);
+    if (advanced !== null && advanced !== undefined) advanced.open = true;
+    await settle();
     expect(tone !== undefined && drawn(tone)).toBe(true);
     expect(notes?.disabled).toBe(false);
     expect(tone?.disabled).toBe(false);

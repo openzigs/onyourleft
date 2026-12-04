@@ -1025,17 +1025,26 @@ export function WorkoutsView({
               </form>
             </div>
 
-            <div>
-              <SectionHeading
-                level={2}
-                help={<p>Files from other training apps are not read yet.</p>}
-              >
-                Import a workout
-              </SectionHeading>
+            {/*
+              #3649: a rarely used action, so a closed disclosure under the
+              builder rather than a section beside it. Closed on every visit
+              and not remembered. Its summary is plain text, since a heading
+              may not sit in one, and the ⓘ's sentence is a paragraph inside,
+              since a disclosure may not sit in a disclosure. The sentence that
+              the file stays on this device goes with the picker it is about,
+              so it is on screen whenever the picker is. Open while an import's
+              result is shown, so that result and its live region are drawn.
+            */}
+            <details
+              className="oyl-details oyl-workout-import"
+              open={fileFault !== undefined || fileNote !== undefined}
+            >
+              <summary>Import a workout file</summary>
               <p>
                 A workout file written by On Your Left. The file is read on this device and never
                 sent anywhere.
               </p>
+              <p>Files from other training apps are not read yet.</p>
               <form aria-label="Import a workout" onSubmit={(event) => void onImport(event)}>
                 <p>
                   <label htmlFor="workout-file" id="workout-file-label">
@@ -1065,7 +1074,7 @@ export function WorkoutsView({
                   {fileNote}
                 </StatusMessage>
               )}
-            </div>
+            </details>
           </div>
         )
       }

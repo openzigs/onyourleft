@@ -57,6 +57,7 @@ async function settings(
   output.setMusicOn(true);
   mounted = await mount(
     <SettingsView
+      selection="look-and-sound"
       units="metric"
       onUnitsChange={() => undefined}
       onRiderMassChange={() => undefined}

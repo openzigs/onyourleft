@@ -10,14 +10,31 @@
  * all — so a screen that mixed them would be offering two things that write to
  * the same control point without saying which is in charge.
  *
+ * ## One press — #3616
+ *
+ * ⚠️ **This panel used to offer no *Ride* until control had been granted, and
+ * a reviewer who remembers "Ask the trainer for control first" here is
+ * reading the old file.** The owner's ruling of 2026-12-01: a workout's
+ * *Ride* asks the trainer for control itself, as the trainer game's *Ride*
+ * has since #503, and starts the recording if it is not running — one press
+ * (`RideController.rideWorkout`). So the list is offered whenever the trainer
+ * can be controlled and a threshold is set, with one kept sentence saying
+ * what *Ride* does to the trainer ({@link WORKOUT_TRAINER_PROMISE}) — under
+ * the list, where the measured fold has room for it — and the trainer card
+ * above saying that a workout asks for control when *Ride* is pressed. Those
+ * two are what make the press the rider's own request for resistance. While
+ * the trainer is being asked the panel says so, and a second press is
+ * ignored; a refusal is `TrainerPanel`'s *Refused* sentence, and nothing
+ * starts.
+ *
+ * The rider may also choose where it starts (#3616): *Skip warm-up* when the
+ * first step is one, and under *Start later in it*, a step or a time
+ * (`workout/start-at.ts`). Every one of them is the same press.
+ *
  * ## What it will not offer
  *
- * ⚠️ **No Start button until control has been granted.** `startWorkout` refuses
- * without it — a trainer that has not granted control answers every setpoint
- * `0x05 Control Not Permitted`, so a workout started there would run its clock
- * and control nothing, which is #14's revision block's named silent failure.
- * The panel says so in a sentence instead of rendering a control that would
- * fail, which is `TrainerPanel.tsx`'s rule about disabled buttons applied here.
+ * ⚠️ **No *Ride* without the rider's own threshold.** A workout's targets are
+ * shares of it, so a default would put a made-up number on a trainer.
  *
  * ## What is announced, and when — #394, #445
  *
@@ -99,7 +116,7 @@
 
 import { useEffect, useRef, useState, type JSX } from 'react';
 
-import { workoutCadenceText, type Watts } from '@onyourleft/domain';
+import type { Seconds, Watts } from '@onyourleft/domain';
 import type { WorkoutRecord } from '@onyourleft/store';
 
 import type { SideControlState } from '../camera/side-pairing-port';
@@ -122,6 +139,7 @@ import {
 } from '../workout/rescue-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
 import { TargetBand } from '../workout/TargetBand';
+import { WorkoutNow } from '../workout/WorkoutNow';
 import {
   REPLAN_KEEP_BUTTON,
   REPLAN_SWITCH_LABEL,
@@ -138,7 +156,9 @@ import {
   RIDE_WITH_REPLANS,
 } from '../workout/replan-text';
 import type { OfferedWorkout } from '../workouts/built-in-ride';
-import { durationText, workoutRow } from '../workouts/library';
+import { workoutRow } from '../workouts/library';
+import { formatDuration } from '../format';
+import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
 
 import { RideAnnouncer } from './RideAnnouncer';
 import { carryOnSentence } from '../workout/carry-on-text';
@@ -146,35 +166,18 @@ import { WORKOUT_LIST_LIMIT, type WorkoutPort } from '../workouts/store-port';
 
 import type { RideWorkoutSnapshot, TrainerSnapshot, WorkoutChoices } from './controller';
 
-/** What each player status says to a rider. */
-const STATUS_TEXT: Readonly<Record<RideWorkoutSnapshot['status'], string>> = {
-  idle: 'Ready',
-  running: 'Riding',
-  // ⚠️ Not "Stopped". A paused workout keeps every offset and resumes where it
-  // left off, and telling a rider it stopped would invite them to restart a
-  // session they have not lost.
-  paused: 'Paused — it will pick up where you left off',
-  finished: 'Finished',
-};
-
 /**
- * Why the trainer holds more than the block asks, after "Holding … W."
- * (#1305): the session raised the block's target to the trainer's minimum
- * (#1297), and "Now: …" still words the block as the workout wrote it.
+ * The one sentence with the workouts — #3616: what *Ride* does to the
+ * trainer, as the game says its trainer will follow the hills
+ * (`game/trainer-port.ts` §`trainerRoadPromise`). It is part of what makes
+ * the press the rider's own request for resistance, so it is kept on the
+ * screen; it stands under the list for the fold's sake (see the chooser).
  */
-function raisedText(workout: RideWorkoutSnapshot): string {
-  return workout.raisedFromWatts === undefined
-    ? ''
-    : ` This block asks for ${String(workout.raisedFromWatts)} W, which is less than the lowest target this trainer accepts.`;
-}
+export const WORKOUT_TRAINER_PROMISE =
+  'Your trainer will follow the workout’s power: Ride takes control of it, starts recording and sets every target.';
 
-/**
- * The cadence cue line (#2302): `"Cadence cue: 60–65 rpm"`. A cue, said as
- * one: the rider is asked, the trainer is not told.
- */
-function cadenceCueLine(cue: NonNullable<RideWorkoutSnapshot['cadence']>): string {
-  return `Cadence cue: ${workoutCadenceText(cue)}`;
-}
+/** Said while a *Ride* press waits for the trainer to grant control — #3616. */
+export const ASKING_FOR_CONTROL = 'Asking the trainer for control…';
 
 export interface WorkoutPanelProps {
   readonly trainer: TrainerSnapshot;
@@ -194,10 +197,13 @@ export interface WorkoutPanelProps {
   readonly offered?: OfferedWorkout | undefined;
   /**
    * Start `record`, with what the rider chose for it in the chooser — #1244:
-   * whether re-plans are on for this ride. `{}` wherever the switch was not
-   * offered, which is off.
+   * whether re-plans are on for this ride, `{}` wherever the switch was not
+   * offered, which is off; and #3616, where it starts (`startAt`), absent for
+   * the beginning. #3616: the press, answered — `RideController.rideWorkout`,
+   * which may first ask the trainer for control. The panel says it is asking
+   * until the answer comes, and ignores another press meanwhile.
    */
-  readonly onStart: (record: WorkoutRecord, choices: WorkoutChoices) => void;
+  readonly onStart: (record: WorkoutRecord, choices: WorkoutChoices) => Promise<unknown> | void;
   readonly onEnd: () => void;
   /**
    * Whether a re-plan could happen for a workout started now — #1244: the
@@ -287,6 +293,18 @@ export function WorkoutPanel({
 }: WorkoutPanelProps): JSX.Element {
   const [saved, setSaved] = useState<readonly WorkoutRecord[]>([]);
   const [loadFault, setLoadFault] = useState<string | undefined>(undefined);
+  /** #3616: a *Ride* press waiting for the trainer to grant control. */
+  const [asking, setAsking] = useState(false);
+  /** #3616: a press being answered; another meanwhile is ignored. */
+  const pressing = useRef(false);
+  /** Whether this panel is still mounted when a press is answered. */
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   /**
    * The per-ride switch (#1244, ADR 0048 P7). ⚠️ Off whenever a workout is
    * loaded, so it is off again the next time the chooser is shown: a choice
@@ -347,6 +365,35 @@ export function WorkoutPanel({
     if (wasActive.current && !active) cues.release();
     wasActive.current = active;
   }, [cues, active]);
+
+  /**
+   * A workout's *Ride*, *Skip warm-up* or *Ride from …* — #3616: one press,
+   * which asks the trainer for control when it is not held, starts the
+   * recording and starts the workout (`RideController.rideWorkout`).
+   */
+  function ride(record: WorkoutRecord, choices: WorkoutChoices): void {
+    if (pressing.current) {
+      return;
+    }
+    pressing.current = true;
+    // ⚠️ #400: inside the press and before anything else — the one place the
+    // audio context may be resumed. The choice is re-read so one made on
+    // Settings since this panel mounted is the one this workout sounds with.
+    const choice = readCuePreference(storage);
+    setSound(choice);
+    cues.set(choice);
+    cues.begin();
+    if (!trainer.hasControl) setAsking(true);
+    const answered = (): void => {
+      pressing.current = false;
+      if (live.current) setAsking(false);
+    };
+    try {
+      void Promise.resolve(onStart(record, choices)).then(answered, answered);
+    } catch {
+      answered();
+    }
+  }
 
   function changeSound(next: CuePreference): void {
     setSound(next);
@@ -585,42 +632,21 @@ export function WorkoutPanel({
         {sound.enabled ? (
           <SoundControls preference={sound} onChange={changeSound} storage={storage} />
         ) : null}
-        <p>
-          {STATUS_TEXT[workout.status]} — {durationText(workout.elapsedSeconds)} of{' '}
-          {durationText(workout.totalSeconds)}
-        </p>
-        {workout.nowRiding === undefined ? null : <p>Now: {workout.nowRiding}</p>}
         {/*
-          #2302: the stretch's advisory cadence cue, under the block it is part
-          of — an interval's hard or easy half each say their own. A line only
-          for a block that names one, so a workout with no cue lays out exactly
-          as before. Never a target: the trainer is told power and nothing
-          else, which is why the line says "cue".
+          #3658: what is READ, as one card under everything above (#605's
+          order): the target the trainer confirmed and the time left in the
+          block as large readings, then "Now: …", the cadence cue, what the
+          trainer holds, what comes next and the clock — every sentence this
+          section said before, word for word (`workout/WorkoutNow.tsx`).
         */}
-        {workout.cadence === undefined ? null : (
-          <p data-oyl-cadence-cue="">{cadenceCueLine(workout.cadence)}</p>
-        )}
-        {/*
-          ⚠️ #605's review: `holdingWatts` is the writer's last ACKNOWLEDGED
-          write, and it outlives a lost link — the workout does too
-          (`controller.ts` §`onControlLost`). Once control is gone this app
-          cannot say what the machine holds, so the line says what was last set
-          rather than "Holding", and `TrainerPanel`'s "may still be holding …
-          can no longer tell" beside it is the statement about the machine.
-        */}
-        <p>
-          {workout.holdingWatts === undefined
-            ? 'The trainer has not confirmed a target yet.'
-            : trainer.hasControl
-              ? `Holding ${String(workout.holdingWatts)} W.${raisedText(workout)}`
-              : `The trainer was last set to ${String(workout.holdingWatts)} W.`}
-        </p>
+        <WorkoutNow workout={workout} hasControl={trainer.hasControl} />
         {/*
           #1434: the block being ridden against the target the trainer
           confirmed — the band, the rider's 3 s power and the block's average,
-          the time left, and in ERG who holds what. Read, so after every
-          sentence above (#605's order). Draws nothing paused, in a free ride,
-          a running heart-rate hold or with no confirmed target.
+          and in ERG who holds what. The time left is the card's reading since
+          #3658. Read, so after every sentence above (#605's order). Draws
+          nothing paused, in a free ride, a running heart-rate hold or with no
+          confirmed target.
         */}
         <TargetBand workout={workout} />
         {/*
@@ -637,11 +663,9 @@ export function WorkoutPanel({
     // #2306: the built-in sent from Workouts first, then the saved ones. One
     // list, so one *Ride* and one `onStart` for both.
     const ridable = offered?.status === 'offered' ? [offered.record, ...saved] : saved;
+    // #3616: no longer behind control — the press asks for it.
     const offerReplans =
-      replansAvailable === true &&
-      trainer.hasControl &&
-      thresholdPower !== undefined &&
-      ridable.length > 0;
+      replansAvailable === true && thresholdPower !== undefined && ridable.length > 0;
     // #1329: one answer for what the badge, every Ride button and the press
     // itself say, so a button can never read "with re-plans" and start
     // without them. Inside the list it is the same as the old
@@ -706,17 +730,7 @@ export function WorkoutPanel({
             {loadFault}
           </StatusMessage>
         )}
-        {!trainer.hasControl ? (
-          // #1013: trainer-control text, kept on the screen (the mark, not a
-          // wrapper, so the measured layout does not move).
-          <>
-            <p data-oyl-kept-visible="">
-              Ask the trainer for control first. A workout sets targets on the trainer, and it will
-              refuse every one until control is granted.
-            </p>
-            {offeredLine()}
-          </>
-        ) : thresholdPower === undefined ? (
+        {thresholdPower === undefined ? (
           // ⚠️ Refused rather than defaulted. A workout's targets are shares of
           // threshold, so a substituted threshold would put a made-up number on a
           // trainer — and `analysis/thresholds.ts` is the one place in this
@@ -740,6 +754,11 @@ export function WorkoutPanel({
             <ul>
               {ridable.map((record) => {
                 const row = workoutRow(record);
+                const replanChoice: WorkoutChoices = withReplans ? { replans: true } : {};
+                const rideFrom = (startAt: Seconds): void => {
+                  ride(record, { ...replanChoice, startAt });
+                };
+                const skip = skipWarmUpAt(record.workout);
                 return (
                   <li key={record.id}>
                     {row.name} — {row.duration}, {row.shape}{' '}
@@ -748,15 +767,7 @@ export function WorkoutPanel({
                       size="ride"
                       type="button"
                       onClick={() => {
-                        // ⚠️ #400: inside the press and before anything else — the
-                        // one place the audio context may be resumed. The choice is
-                        // re-read so one made on Settings since this panel mounted
-                        // is the one this workout sounds with.
-                        const choice = readCuePreference(storage);
-                        setSound(choice);
-                        cues.set(choice);
-                        cues.begin();
-                        onStart(record, withReplans ? { replans: true } : {});
+                        ride(record, replanChoice);
                       }}
                     >
                       {/*
@@ -783,10 +794,48 @@ export function WorkoutPanel({
                         <>Ride {row.name}</>
                       )}
                     </Button>
+                    {skip === undefined ? null : (
+                      // #3616: the shortcut the ruling names, beside *Ride*.
+                      <>
+                        {' '}
+                        <Button
+                          variant="secondary"
+                          size="ride"
+                          type="button"
+                          onClick={() => {
+                            rideFrom(skip);
+                          }}
+                        >
+                          Skip warm-up
+                          <span className="oyl-visually-hidden">: {row.name}</span>
+                        </Button>
+                      </>
+                    )}
+                    <StartLater record={record} name={row.name} onRide={rideFrom} />
                   </li>
                 );
               })}
             </ul>
+            {/*
+              #3616: trainer-control text, kept on the screen (the mark, not a
+              wrapper, so the measured layout does not move): what a press
+              above does to the trainer. ⚠️ UNDER the list, and that is
+              measured, as #1329 put the re-plan disclosure's sentences under
+              it: two lines above it put the first Ride under the fold floor
+              in the Android shell (`rideview.browser.spec.ts` §"#1329"). The
+              trainer card above the list already says that a workout asks
+              for control when Ride is pressed (`TrainerPanel.tsx`
+              §`controlSentence`), before the press.
+            */}
+            <p data-oyl-kept-visible="">{WORKOUT_TRAINER_PROMISE}</p>
+            {asking ? (
+              // The answer to the rider's own press, so it is `live` (#445).
+              // Under the list too, so nothing moves under the finger that
+              // has just pressed.
+              <StatusMessage tone="info" live>
+                {ASKING_FOR_CONTROL}
+              </StatusMessage>
+            ) : null}
           </>
         )}
         {!offerReplans ? null : (
@@ -804,4 +853,143 @@ export function WorkoutPanel({
       </section>
     );
   }
+}
+
+/** The *Start at* choice that means "a time into it" rather than a step. */
+const TIME = 'time';
+
+/**
+ * *Start later in it* — #3616: a step of the workout, or a time into it, and
+ * the one press that rides from there. Closed until the rider opens it, so a
+ * workout ridden from its beginning costs one line here and nothing more.
+ *
+ * ⚠️ **What is inside is rendered only while it is open.** A closed
+ * `<details>` still has its controls in the document, and
+ * `rideview.browser.spec.ts` counts every control in the trainer group as a
+ * ride control that must be on screen: two hidden ones under the fold failed
+ * it. Open, they are where the rider just looked.
+ *
+ * ⚠️ **No *Ride from …* for a time that is not in the workout** — a sentence
+ * saying what may be typed instead, which is `TrainerPanel.tsx`'s rule about
+ * disabled buttons.
+ */
+function StartLater({
+  record,
+  name,
+  onRide,
+}: {
+  readonly record: WorkoutRecord;
+  readonly name: string;
+  readonly onRide: (startAt: Seconds) => void;
+}): JSX.Element {
+  const steps = startSteps(record.workout);
+  const [open, setOpen] = useState(false);
+  const [choice, setChoice] = useState<string>(steps[0] === undefined ? TIME : String(steps[0].at));
+  const [minutes, setMinutes] = useState('');
+  const stepAt = steps.find((step) => String(step.at) === choice)?.at;
+  const at = choice === TIME ? startAtMinutes(minutes, record.workout) : stepAt;
+  const lastMinute = Math.ceil(workoutRow(record).totalSeconds / 60) - 1;
+  return (
+    <details
+      className="oyl-details oyl-workout-start-at"
+      data-oyl-start-at=""
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>
+        Start later in it<span className="oyl-visually-hidden">: {name}</span>
+      </summary>
+      {open ? (
+        <StartLaterChoice
+          steps={steps}
+          choice={choice}
+          onChoice={setChoice}
+          minutes={minutes}
+          onMinutes={setMinutes}
+          at={at}
+          lastMinute={lastMinute}
+          name={name}
+          onRide={onRide}
+        />
+      ) : null}
+    </details>
+  );
+}
+
+/** What *Start later in it* holds, open. @see StartLater */
+function StartLaterChoice({
+  steps,
+  choice,
+  onChoice,
+  minutes,
+  onMinutes,
+  at,
+  lastMinute,
+  name,
+  onRide,
+}: {
+  readonly steps: ReturnType<typeof startSteps>;
+  readonly choice: string;
+  readonly onChoice: (choice: string) => void;
+  readonly minutes: string;
+  readonly onMinutes: (minutes: string) => void;
+  readonly at: Seconds | undefined;
+  readonly lastMinute: number;
+  readonly name: string;
+  readonly onRide: (startAt: Seconds) => void;
+}): JSX.Element {
+  return (
+    <>
+      <label>
+        Start at{' '}
+        <select
+          className="oyl-input"
+          value={choice}
+          onChange={(event) => {
+            onChoice(event.target.value);
+          }}
+        >
+          {steps.map((step) => (
+            <option key={step.number} value={String(step.at)}>
+              {step.text}
+            </option>
+          ))}
+          <option value={TIME}>A time into it</option>
+        </select>
+      </label>
+      {choice !== TIME ? null : (
+        <label>
+          Minutes in{' '}
+          <input
+            className="oyl-input"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={lastMinute}
+            step={1}
+            value={minutes}
+            onChange={(event) => {
+              onMinutes(event.target.value);
+            }}
+          />
+        </label>
+      )}
+      {at === undefined ? (
+        <p>Type whole minutes, from 0 to {String(lastMinute)}.</p>
+      ) : (
+        <Button
+          variant="secondary"
+          size="ride"
+          type="button"
+          onClick={() => {
+            onRide(at);
+          }}
+        >
+          Ride from {formatDuration(at)}
+          <span className="oyl-visually-hidden">: {name}</span>
+        </Button>
+      )}
+    </>
+  );
 }
