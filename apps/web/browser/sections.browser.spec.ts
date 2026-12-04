@@ -20,10 +20,9 @@
  *   sections lie in at least two columns, and Devices' garage (#942) holds at
  *   least three cards in a row — two was all the measure left it.
  * - **Upright, two columns where content allows.** Every `sections` route but
- *   these: Settings, whose broad cards keep one column there so a segmented
- *   choice keeps its one row (`theme.css` §"Broad sections"), Devices,
- *   whose garage was already two cards wide upright, and the screens #2190
- *   made a pair ({@link PAIRED_BY_2190}), one column upright by design.
+ *   these: Devices, whose garage was already two cards wide upright, and the
+ *   screens #2190 made a pair ({@link PAIRED_BY_2190}), one column upright by
+ *   design. (Settings was one until #3642 made it a list–detail route.)
  * - **The line under the title keeps the reading measure** wherever `main`
  *   dropped it, and in landscape so does every paragraph and notice outside
  *   the sections (#2335: a Games course picker's ran 1160 px wide).
@@ -46,11 +45,14 @@
  *   ({@link REALISTIC_WORLD_FOR}), because in the standard world it lists no
  *   course at all: it says a round needs the realistic world.
  *
- * - **No section dwarfs its row** (#1026). On Settings and Files in landscape,
- *   in every row of two or more sections, the tallest is at most
- *   {@link ROW_BALANCE_LIMIT} times the shortest. #1025 measured one card of
+ * - **No section dwarfs its row** (#1026). #1025 measured one card of
  *   Settings at 1959 px beside one of 500 (3.9×) and Files' erase panel at
- *   1822 px beside 421 (4.3×). Every route's rows are published both ways up.
+ *   1822 px beside 421 (4.3×), and #1026 split both and held Files' rows in
+ *   landscape to twice the shortest. Every route's rows are still published
+ *   both ways up, and none is held: the two screens #1026 split are each a
+ *   list beside one chosen part now — Settings' groups since #3642, Files'
+ *   jobs since #3648 — so neither has a row of sections to balance, and the
+ *   limit went with Files, its last route, and so did its control.
  *
  * What is NOT held here, because other gates already hold it unchanged by
  * #1014: the first control above the fold with the 50 px floor both ways up
@@ -71,9 +73,6 @@
  * - `?sections=columns` deletes the grid through the CSSOM and puts back
  *   #1014's first cut, CSS columns. Every route the grid lays in two or more
  *   rows of two or more columns must then fail the rows check.
- * - Files with its erase section's ⓘ opened puts the list of what an erase
- *   removes back in the section, which is what #1026 took out of it, and its
- *   row must then fail the balance check.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -138,7 +137,7 @@ const PAIRED_BY_2190: readonly string[] = ['route-builder', 'activity-detail'];
 const HALVES: readonly string[] = ['analysis', 'credits', 'games', 'segments'];
 
 /** Upright, these keep one column of sections — and why is in the file header. */
-const ONE_COLUMN_UPRIGHT: readonly string[] = ['settings', 'devices', ...PAIRED_BY_2190];
+const ONE_COLUMN_UPRIGHT: readonly string[] = ['devices', ...PAIRED_BY_2190];
 
 /** Within this of the viewport's right edge counts as reaching it: `main`'s own padding. */
 const EDGE_SLACK_PIXELS = 32;
@@ -511,8 +510,6 @@ test.describe('#1014 — a screen of sections uses a tablet’s width', { tag: N
       'more',
       'route-builder',
       'segments',
-      'settings',
-      'transfer',
     ]);
   });
 
@@ -788,17 +785,16 @@ test.describe('#1014 — a detail pane decides its own columns', () => {
 });
 
 /**
- * The most the tallest section of a row may be, as a multiple of the shortest
- * — #1026. Its goal was "about 1.5×"; the rows it leaves on Settings and Files
- * in landscape measure 1.45 and 1.61, and the one above that is Files'
- * *Confirm the erase* beside *Why this is a file and not a connection*, a
- * 166 px note no section here is as short as (1.83). Before #1026 they were
- * 3.9 and 4.3.
+ * #1026's rows, published and no longer held. It held Settings' and Files'
+ * rows in landscape to twice the shortest, with a control that put Files'
+ * erase list back and watched the check fail. Settings left the walk in
+ * #3642 and Files in #3648: Files is a list of four jobs beside the chosen
+ * one (`transfer/file-jobs.ts`), a `list-detail` route this file's `sections`
+ * walk no longer opens, and its erase is one job drawn alone, beside no other
+ * section. A limit held on no route, and a control for it, would be a gate
+ * that cannot fail, so both went with Files; the rows of every route that is
+ * still a screen of sections are still read and published below.
  */
-const ROW_BALANCE_LIMIT = 2;
-
-/** The routes #1026 split sections on, and so holds to {@link ROW_BALANCE_LIMIT}. */
-const BALANCED_ROUTES: readonly string[] = ['settings', 'transfer'];
 
 /** Each row of two or more sections, as its tallest height over its shortest. */
 function rowBalances(seen: SectionsLayout): number[] {
@@ -810,7 +806,7 @@ function rowBalances(seen: SectionsLayout): number[] {
     });
 }
 
-test.describe('#1026 — no section dwarfs its row', () => {
+test.describe('#1026 — the rows of each screen of sections, published', () => {
   for (const viewport of [TABLET_IN_THE_SHELL, TABLET_UPRIGHT]) {
     test(`the rows at ${viewport.name}`, async ({ page }) => {
       await open(page, viewport);
@@ -824,42 +820,10 @@ test.describe('#1026 — no section dwarfs its row', () => {
             seen.boxes.map((box) => String(Math.round(box.bottom - box.top))).join(' / ') +
             `, rows ${balances.map((each) => `${each.toFixed(2)}×`).join(', ') || 'none side by side'}`,
         );
-        // Upright, Settings is one column and Files' last two rows hold a
-        // short note: the rows are published, and held in landscape, where
-        // #1025 measured the two giants.
-        if (viewport === TABLET_IN_THE_SHELL && BALANCED_ROUTES.includes(route.id)) {
-          expect(balances.length, `${route.id}: no row of sections side by side`).toBeGreaterThan(
-            0,
-          );
-          for (const balance of balances) {
-            expect(
-              balance,
-              `${route.id}: a section is ${balance.toFixed(2)}× the shortest in its row`,
-            ).toBeLessThanOrEqual(ROW_BALANCE_LIMIT);
-          }
-        }
       }
       console.log(`[#1026] row balance at ${viewport.name}\n${report.join('\n')}`);
     });
   }
-
-  test('the control — the erase list put back by its ⓘ, Files fails', async ({ page }) => {
-    await open(page, TABLET_IN_THE_SHELL);
-    const closed = await layoutAt(page, '#/transfer', 'main');
-    expect(Math.max(...rowBalances(closed))).toBeLessThanOrEqual(ROW_BALANCE_LIMIT);
-    const help = page.locator('details.oyl-section-help', {
-      hasText: 'Help with Erase this device',
-    });
-    await help.locator('summary').click();
-    await expect(help.getByText('What goes:')).toBeVisible();
-    const opened = await readLayout(page, 'main');
-    const worst = Math.max(...rowBalances(opened));
-    console.log(`[#1026] control: Files with the erase list shown, worst row ${worst.toFixed(2)}×`);
-    expect(
-      worst,
-      'the balance check passed with the erase list back in its section',
-    ).toBeGreaterThan(ROW_BALANCE_LIMIT);
-  });
 });
 
 /**

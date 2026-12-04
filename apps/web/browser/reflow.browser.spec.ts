@@ -482,6 +482,76 @@ test.describe('the route planner at tablet width — #2006', () => {
   }
 });
 
+/**
+ * #3647: the trainer game's chooser with *Your ride*'s Advanced OPEN — the
+ * riding position, the wind with its boxes, and *Preview without a trainer* —
+ * on a phone upright, at the default text size and at twice it
+ * (`html { font-size: 200% }`, as `ride-hud-group.browser.spec.ts` §"#3614"
+ * doubles it). The walks above meet it closed. The case first holds that the
+ * panel's controls are laid out, so a disclosure that never opened cannot
+ * pass it; then that nothing in the panel reaches past the screen.
+ *
+ * ⚠️ **But a `Stepper` at twice the size**: its 8 rem box between two 3 rem
+ * buttons is 384 px, which a 390 px phone's panel cannot hold, so the wind's
+ * two steppers and the preview's reach 448 px and the page is 448 px wide —
+ * #3628's own width and its own cause (the group setup's stepper), on `main`
+ * before this change as well, where the wind was in the panel and the
+ * preview a tile beside it. That part is #3628's to fix: at twice the size
+ * the steppers and their labels are exempt here and the page's width is
+ * printed, and every other thing in the panel must be inside the screen.
+ */
+test.describe('the game chooser with Advanced open reflows — #3647', () => {
+  const game = ALL_ROUTES.find((each) => each.id === 'game');
+  if (game === undefined) {
+    throw new Error('the route table has no game route');
+  }
+  for (const scale of [1, 2] as const) {
+    test(`at 390×844, ${scale === 1 ? 'the default' : 'twice the'} text size`, async ({ page }) => {
+      await open(page, 390, 844, 'data=populated');
+      await visit(page, hrefFor(game));
+      if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await page.locator('details.oyl-advanced > summary').click();
+      await page.getByRole('switch', { name: 'Ride in a wind' }).click();
+      const read = await page.evaluate((exemptSteppers) => {
+        const panel = document.querySelector('details.oyl-advanced[open] .oyl-advanced__panel');
+        // #3628: a stepper, its parts, the boxes that hold one, and its own
+        // label, which wraps to the width the stepper gives their box.
+        const exempt = (each: Element): boolean =>
+          exemptSteppers &&
+          (each.closest('.oyl-stepper') !== null ||
+            each.querySelector('.oyl-stepper') !== null ||
+            (each instanceof HTMLLabelElement &&
+              (each.control?.closest('.oyl-stepper') ?? null) !== null));
+        const laidOut = [...(panel?.querySelectorAll('input, button') ?? [])].filter((each) => {
+          const box = each.getBoundingClientRect();
+          return box.width > 0 && box.height > 0;
+        });
+        return {
+          open: panel !== null,
+          laidOut: laidOut.length,
+          widest: Math.max(
+            0,
+            ...[...(panel?.querySelectorAll('*') ?? [])]
+              .filter((each) => !exempt(each))
+              .map((each) => each.getBoundingClientRect().right),
+          ),
+          pageWidth: document.documentElement.scrollWidth,
+          viewport: document.documentElement.clientWidth,
+        };
+      }, scale === 2);
+      console.log(
+        `#3647 Advanced open at 390×844, ${String(scale)}× text: ${String(read.laidOut)} controls laid out, the panel's rightmost edge${scale === 2 ? ' but the steppers (#3628)' : ''} at ${read.widest.toFixed(1)} px, the page ${String(read.pageWidth)} px wide in ${String(read.viewport)}`,
+      );
+      expect(read.open, 'Advanced did not open').toBe(true);
+      // The position's three, the wind's switch and its two steppers' boxes and
+      // buttons, and the preview's stepper, box, four speed-ups and button.
+      expect(read.laidOut).toBeGreaterThanOrEqual(10);
+      expect(read.widest).toBeLessThanOrEqual(read.viewport + 0.5);
+      if (scale === 1) expect(read.pageWidth).toBeLessThanOrEqual(read.viewport);
+    });
+  }
+});
+
 test.describe('the controls', () => {
   const route = ALL_ROUTES[0];
   if (route === undefined) {

@@ -41,8 +41,14 @@
  *   recording ended or died in it (the block being ridden is held as cut short
  *   until it ends, so a recovered ride says so), or it had begun before the
  *   recording saw it. Its figures are over what was ridden of it.
- * - **Skipped** — the workout ended before the block came up. It has no times
- *   and no figures, so it can never read as a block ridden badly.
+ * - **Skipped** — the workout ended before the block came up, or (#3616) the
+ *   rider started the workout after it. It has no times and no figures, so it
+ *   can never read as a block ridden badly.
+ * - **Started here** — #3616: the block the rider chose to start the workout
+ *   in carries how far into the plan that was (`startOffset`). Started at the
+ *   block's own beginning (a step, or *Skip warm-up*) it can be ridden whole;
+ *   started part way into it (a time), it is cut short, because the part
+ *   before the start was not ridden.
  * - **Eased** — beside either of the first two: the stall rescue (#441)
  *   eased the trainer at some point in the block, so its power is not the
  *   target's.
@@ -52,7 +58,7 @@
  */
 
 import type { PlayerStatus, Seconds, WorkoutTimeline } from '@onyourleft/domain';
-import { seconds, unixSeconds } from '@onyourleft/domain';
+import { seconds, segmentAt, unixSeconds } from '@onyourleft/domain';
 import type { RecordedWorkoutBlock, WorkoutBlockFact } from '@onyourleft/store';
 
 import { heldToTheRide, stretchFigures, type LapMark, type LapSeries } from './laps';
@@ -81,6 +87,13 @@ export interface BlockLog {
   readonly floor: LapMark | undefined;
   /** The workout has ended: nothing more is logged. */
   readonly ended: boolean;
+  /**
+   * Where in the plan the rider started the workout — #3616. Nought for the
+   * beginning. Only a workout begun while the recording runs ({@link floor})
+   * reads it: the blocks before it are skipped, and the one it falls in is
+   * opened from it.
+   */
+  readonly startAt: Seconds;
 }
 
 /** A log for a workout that has not been seen yet. */
@@ -90,11 +103,15 @@ export const NO_BLOCKS: BlockLog = {
   openLate: false,
   floor: undefined,
   ended: false,
+  startAt: seconds(0),
 };
 
-/** A log for a workout begun at `mark` while the recording runs. */
-export function blockLogFrom(mark: LapMark): BlockLog {
-  return { ...NO_BLOCKS, floor: mark };
+/**
+ * A log for a workout begun at `mark` while the recording runs, `startAt`
+ * seconds into its plan (#3616; the beginning unless said).
+ */
+export function blockLogFrom(mark: LapMark, startAt: Seconds = seconds(0)): BlockLog {
+  return { ...NO_BLOCKS, floor: mark, startAt };
 }
 
 /** What one tick of the workout says, read after the session's own tick. */
@@ -148,13 +165,18 @@ function closed(log: BlockLog, to: LapMark): BlockLog {
   };
 }
 
-/** The log with block `index` of `timeline` opened at `from`. Held as cut short until it ends. */
+/**
+ * The log with block `index` of `timeline` opened at `from`. Held as cut short
+ * until it ends. `startOffset` marks the block the rider started the workout
+ * in (#3616).
+ */
 function opened(
   log: BlockLog,
   timeline: WorkoutTimeline,
   index: number,
   from: LapMark,
   late: boolean,
+  startOffset?: Seconds,
 ): BlockLog {
   const block = timeline.workout.blocks[index];
   if (block === undefined) {
@@ -162,7 +184,16 @@ function opened(
   }
   return {
     ...log,
-    blocks: [...log.blocks, { outcome: 'cut-short', block, from, to: from }],
+    blocks: [
+      ...log.blocks,
+      {
+        outcome: 'cut-short',
+        block,
+        from,
+        to: from,
+        ...(startOffset === undefined ? {} : { startOffset }),
+      },
+    ],
     open: index,
     openLate: late,
   };
@@ -216,7 +247,21 @@ export function logTick(log: BlockLog, tick: BlockTick): BlockLog {
     if (next.floor !== undefined) {
       // Begun while recording: its first block from its own start, and every
       // block up to the one now ridden from theirs, below.
-      next = opened(next, timeline, 0, backDated(mark, elapsed, seconds(0), next.floor), false);
+      // #3616: begun part way into the plan, every block before the start is
+      // skipped and the first opened is the one the start falls in — from
+      // the start, and late when that is past the block's own beginning.
+      const first = segmentAt(timeline, next.startAt)?.block ?? 0;
+      const skipped: RecordedWorkoutBlock[] = timeline.workout.blocks
+        .slice(0, first)
+        .map((block) => ({ outcome: 'skipped', block }));
+      next = opened(
+        { ...next, blocks: skipped },
+        timeline,
+        first,
+        backDated(mark, elapsed, next.startAt, next.floor),
+        next.startAt > blockStart(timeline, first),
+        next.startAt > 0 ? next.startAt : undefined,
+      );
     } else {
       if (tick.status === 'finished') {
         return next;
@@ -294,6 +339,7 @@ export function workoutBlocksToSave(
       outcome: entry.outcome,
       block: entry.block,
       ...(entry.eased === true ? { eased: true as const } : {}),
+      ...(entry.startOffset === undefined ? {} : { startOffset: entry.startOffset }),
       ...stretchFigures(series, stretch.from, stretch.to),
     };
   });

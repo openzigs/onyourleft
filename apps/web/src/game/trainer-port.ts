@@ -57,6 +57,18 @@
  * `requestTrainerControl`, never a second path to the control point
  * ({@link gameTrainerPortOver}).
  *
+ * ⚠️ **And since [#3616](https://github.com/openzigs/onyourleft/issues/3616)
+ * the workout path is the same, so the quotation above no longer holds for
+ * it either.** The owner's ruling of 2026-12-01: a workout's *Ride*, pressed
+ * on a screen that says a workout asks for control when Ride is pressed
+ * (`ride/TrainerPanel.tsx` §`controlSentence`) and that the trainer will
+ * follow the workout's power (`ride/WorkoutPanel.tsx`
+ * §`WORKOUT_TRAINER_PROMISE`), is the rider's
+ * request for resistance as this press is, so `RideController.rideWorkout`
+ * asks for control through the same `requestTrainerControl` and then starts
+ * the workout. A press covers both paths now; `RideController.startWorkout`
+ * still refuses without control, for any caller that is not a press.
+ *
  * Every refusal that makes this safe is unchanged: a running workout keeps the
  * control point and is never asked over (`workout` is decided first, and
  * {@link gameTrainerPortOver} refuses as well); a machine without simulation
@@ -492,6 +504,17 @@ export interface GameTrainerPort {
    */
   recordingPaused?(): boolean;
   /**
+   * Whether that pause is the rider's own, and not the recorder's automatic
+   * pause — #3621, the owner's ruling of 2026-12-03. A paused group ride
+   * stands still, rider and group. Pedalling ends an automatic pause, a
+   * recovered ride's included, so nothing need be said of one; the rider's
+   * own, made on the Ride screen before the game, ends only at a resume, so
+   * the game says it is paused and offers {@link resumeRecording}. Read
+   * through {@link watchRide}. Optional, as {@link recordingPaused} is;
+   * `gameTrainerPortOver` always says.
+   */
+  recordingPausedByRider?(): boolean;
+  /**
    * The HUD's *Pause* pausing the recording under the ride — #2656. The ride
    * controller's own `pause()`, the one the Ride screen's *Pause* calls, so a
    * pause in the game is the same pause: *Moving* stops, the engine takes no
@@ -522,7 +545,9 @@ export interface GameTrainerPort {
    * The HUD's *Resume* resuming the recording that {@link pauseRecording}
    * paused — #2656. The controller's own `resume()`; nothing when the
    * recording is not paused. `GameView` calls it only for a pause its own
-   * *Pause* made.
+   * *Pause* made, and, since #3621, for the rider's press of *Resume* on a
+   * group ride's paused notice ({@link recordingPausedByRider}): the rider's
+   * own press, so #516 holds.
    */
   resumeRecording?(): Promise<void>;
   /**
@@ -768,6 +793,8 @@ interface GameTrainerSource {
    */
   pause?(): Promise<void>;
   resume?(): Promise<void>;
+  /** #3621. @see GameTrainerPort.recordingPausedByRider. Optional as {@link pause} is. */
+  pausedByRider?(): boolean;
   /**
    * #1312. @see GameTrainerPort.courseLine. Optional for
    * {@link GameTrainerSource.getSnapshot}'s `keepAliveFailed` reason: a source
@@ -951,6 +978,7 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
       controller?.noteLapRace?.(race);
     },
     recordingPaused: () => controller?.getSnapshot().phase === 'paused',
+    recordingPausedByRider: () => controller?.pausedByRider?.() ?? false,
     pauseRecording: async () => {
       // Only a recording that is recording: one already paused is left as
       // whoever paused it left it. @see GameTrainerPort.pauseRecording

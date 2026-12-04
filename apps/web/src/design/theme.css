@@ -1741,12 +1741,6 @@ ul.oyl-sections.oyl-game-courses__list {
   grid-column: 1 / -1;
 }
 
-/* A Settings card of many boxes (#1237's workout goals): across every column,
-   its boxes side by side, rather than one column three times its neighbour. */
-.oyl-sections > .oyl-settings-card--wide {
-  grid-column: 1 / -1;
-}
-
 @container oyl-pane (min-width: 40rem) {
   .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) {
     display: grid;
@@ -1848,30 +1842,6 @@ ul.oyl-sections.oyl-game-courses__list {
   /* Both classes: as specific as the full-width rule's `:not()` (#2195), and later. */
   .oyl-sections.oyl-sections--pair > :has(.oyl-scroll-region) {
     grid-column: auto;
-  }
-}
-
-/*
- * Broad sections: Settings' cards, whose segmented controls (#668) are held
- * to ONE row on any window from 600 px (`button-hierarchy.browser.spec.ts`
- * §"Settings' appearance choice"). *Match this device*, *Light* and *Dark*
- * need about 26rem of card, which a third of a landscape tablet (23rem) and
- * half of an upright one (20.5rem) do not give, so these are two columns from
- * two such cards' width and never three; an upright tablet keeps one.
- */
-@container oyl-pane (min-width: 54rem) {
-  .oyl-sections--broad {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--oyl-space-md) var(--oyl-space-lg);
-    align-items: start;
-  }
-
-  /* `.oyl-settings-card + .oyl-settings-card` stacks the cards with a margin;
-     in the grid the gap does that. */
-  .oyl-sections--broad > *,
-  .oyl-sections--broad > .oyl-settings-card + .oyl-settings-card {
-    margin-block: 0;
   }
 }
 
@@ -3576,7 +3546,6 @@ a.oyl-button {
 .oyl-pairing__row,
 .oyl-gamepads__row,
 .oyl-chooser__loadout,
-.oyl-chooser__preview,
 .oyl-ride-card__body {
   padding: var(--oyl-space-lg);
 }
@@ -3587,7 +3556,6 @@ a.oyl-button {
   .oyl-pairing__row,
   .oyl-gamepads__row,
   .oyl-chooser__loadout,
-  .oyl-chooser__preview,
   .oyl-ride-card__body {
     padding: var(--oyl-space-md);
   }
@@ -3598,18 +3566,15 @@ a.oyl-button {
 }
 
 /*
- * Settings' titled cards — #942, epic #935. The card's own box is `tw:`
- * utilities over `surface` (`views/SettingsView.tsx` §`SettingsCard`); what is
- * here is what utilities cannot say without an arbitrary variant, which ADR
- * 0042 D-5 refuses. Inside a card, a section keeps its markup and loses its
- * panel's own chrome — it is already on the card's `surface`, the surface it
- * sat on before, so nothing it paints meets a new background — and a rule in
- * `border` divides one section from the next.
+ * Settings' titled card — #942, epic #935, and since #3642 the one card that
+ * holds the chosen group. The card's own box is `tw:` utilities over `surface`
+ * (`views/SettingsView.tsx` §`SettingsCard`); what is here is what utilities
+ * cannot say without an arbitrary variant, which ADR 0042 D-5 refuses. Inside
+ * the card, a section keeps its markup and loses its panel's own chrome — it
+ * is already on the card's `surface`, the surface it sat on before, so nothing
+ * it paints meets a new background — and a rule in `border` divides one
+ * section from the next.
  */
-.oyl-settings-card + .oyl-settings-card {
-  margin-top: var(--oyl-space-lg);
-}
-
 .oyl-settings-card .oyl-panel {
   background: none;
   border: 0;
@@ -3617,7 +3582,15 @@ a.oyl-button {
   padding: 0;
 }
 
-.oyl-settings-card > section + section {
+/*
+ * #3646: AI analysis draws ADR 0040 D-11's disclosure once, a kept-visible
+ * `div`, between two sections. It is not a section, so `section + section`
+ * stopped matching the section after it and Goals and notes lost its rule; the
+ * divider is drawn after the disclosure too, so the text reads as the
+ * preface to what follows rather than as part of the section above.
+ */
+.oyl-settings-card > section + section,
+.oyl-settings-card > [data-oyl-kept-visible] + section {
   border-top: 1px solid var(--oyl-color-border);
   margin-top: var(--oyl-space-md);
   padding-top: var(--oyl-space-md);
@@ -3625,6 +3598,18 @@ a.oyl-button {
 
 .oyl-settings-card > section > h3:first-child {
   margin-top: 0;
+}
+
+/*
+ * #3642: a section's name breaks inside a word, hyphenated where the language
+ * allows, rather than push its card past a phone's edge. At 390 px with the
+ * text twice its size, "Announcements" was wider than Look and sound's card on
+ * the CI runner's fonts, and the page was 427 px wide
+ * (`list-detail.browser.spec.ts` §"#3642").
+ */
+.oyl-settings-card .oyl-section-head > :is(h2, h3, h4) {
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 
 /*
@@ -5340,8 +5325,16 @@ input[type='checkbox'][role='switch']:disabled {
   max-width: 100%;
 }
 
+/*
+ * #3642: 6rem where there is room, and less where there is not. A box of a
+ * fixed 6rem held the stepper's narrowest at 6rem and two 2.75rem steps, so at
+ * 390 px with the text twice its size Settings' weight box ran 58 px past the
+ * screen (`list-detail.browser.spec.ts` §"#3642"). A percentage makes the box
+ * compressible: a form control sized by one gives up its width to its row
+ * (CSS Sizing 3 §5.2.2), and the steps keep theirs.
+ */
 .oyl-stepper > input {
-  inline-size: 6rem;
+  inline-size: min(6rem, 100%);
   min-inline-size: 0;
   text-align: center;
 }
@@ -5755,6 +5748,17 @@ select.oyl-input {
 
 .oyl-advanced__panel {
   padding-block: var(--oyl-space-sm);
+}
+
+/*
+ * #3649: Workouts' *Import a workout file* row is a 48 px target, the issue's
+ * own floor, four over the 44 px above, as Workouts' filters are (§"THE
+ * BUILT-IN WORKOUTS' FILTERS"). Two classes, so it outranks the 44 px floor
+ * wherever either rule sits. `controls.browser.spec.ts` §"#3649" measures it
+ * three ways (#316).
+ */
+.oyl-details.oyl-workout-import > summary {
+  min-block-size: 3rem;
 }
 
 /* --- The activity library (#62) and the ride detail view (#50) ------------- */
@@ -6912,8 +6916,10 @@ select.oyl-input {
 }
 
 /*
- * #1992, PR #2113's ruling: *Preview without a trainer*, its own tile after
- * the loadout (`StageChooser.tsx` §`PreviewControl`). Every control in it is a
+ * #1992, PR #2113's ruling: *Preview without a trainer*, since #3647 the last
+ * section inside the loadout's *Advanced* (`StageChooser.tsx`
+ * §`PreviewControl`; its own tile after the loadout until then, so it takes
+ * the panel's padding and no longer has its own). Every control in it is a
  * 48 px target, the ride-time size (#669), declared here for the stepper's two
  * buttons, the power box and the four speed-ups; the button wears
  * `oyl-button--ride` and is on `RIDE_TIME_CONTROLS`. The button is the tile's
@@ -6987,9 +6993,8 @@ select.oyl-input {
     grid-template-areas:
       'lead lead'
       'heading loadout'
-      'cards loadout'
-      'cards preview';
-    grid-template-rows: auto auto auto 1fr;
+      'cards loadout';
+    grid-template-rows: auto auto 1fr;
     column-gap: var(--oyl-space-lg);
     align-items: start;
   }
@@ -7010,24 +7015,22 @@ select.oyl-input {
     grid-area: loadout;
   }
 
-  .oyl-chooser > .oyl-chooser__preview {
-    grid-area: preview;
-  }
-
   /*
    * Two boxes to a row in the loadout's column: a pacer's box beside its
-   * switch, and the wind's speed beside its direction.
+   * switch, and the wind's speed beside its direction (inside *Advanced*
+   * since #3647).
    */
   .oyl-chooser__loadout > .oyl-game__pacer,
-  .oyl-chooser__loadout > .oyl-game__wind {
+  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: var(--oyl-space-md);
     align-items: end;
   }
 
-  .oyl-chooser__loadout > .oyl-game__wind > label:first-child,
-  .oyl-chooser__loadout > div > .oyl-game__problem {
+  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > label:first-child,
+  .oyl-chooser__loadout > div > .oyl-game__problem,
+  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > .oyl-game__problem {
     grid-column: 1 / -1;
   }
 
@@ -8439,6 +8442,80 @@ html:has(.oyl-open-world__go) {
   stroke-linejoin: round;
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
+}
+
+/*
+ * THE BLOCK BEING RIDDEN (#3658) — `workout/WorkoutNow.tsx`: the target the
+ * trainer confirmed and the time left in the block as two `metric` readings,
+ * then the section's sentences at the body size and the clock, muted, last.
+ *
+ * A card on the frame's own `surface` with a `border` edge, as the target band
+ * under it paints its well; body lines `ink`, the clock `inkMuted`, both
+ * declared pairs on `surface`. Nothing in it is told by colour (SC 1.4.1). Its
+ * padding is the live metric cards' (`.oyl-metric-grid--live > .oyl-metric`).
+ *
+ * The two readings stack, and sit side by side where the CARD is wide enough
+ * for two — a container query, not a viewport one, so a phone at twice the
+ * text size stacks them (20rem moves with the text). Side by side they still
+ * wrap onto two rows rather than overlap when their values are wider than
+ * the card (an hour-long block's `1:39:59` beside `1888 W`): each is at least
+ * as wide as its value. A value never breaks inside its digits.
+ *
+ * ⚠️ The one size rule here is a CAP, not a second scale: the value is the
+ * `metric` step wherever the card is wider than about four metric digits,
+ * which at the ordinary text size is every screen from 320 px up, and only a
+ * card narrower than that — a phone at twice the text size — draws it at
+ * 24 % of the card's width, so `10:00` and `1888 W` stay inside it
+ * (SC 1.4.10). `rideview.browser.spec.ts` §"#3658" measures both. No fixed
+ * height anywhere: the card grows with its text (SC 1.4.4).
+ */
+.oyl-workout-now {
+  background: var(--oyl-color-surface);
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  color: var(--oyl-color-ink);
+  container: oyl-workout-now / inline-size;
+  margin-top: var(--oyl-space-sm);
+  padding: var(--oyl-space-sm);
+}
+
+.oyl-workout-now__readings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oyl-space-xs) var(--oyl-space-md);
+}
+
+@container oyl-workout-now (min-width: 20rem) {
+  .oyl-workout-now__readings {
+    flex-flow: row wrap;
+  }
+
+  .oyl-workout-now__reading {
+    flex: 1 1 0;
+    min-width: max-content;
+  }
+}
+
+.oyl-workout-now__value {
+  display: block;
+  white-space: nowrap;
+}
+
+.oyl-workout-now__value .oyl-reading__value {
+  font-size: min(var(--oyl-font-size-metric), 24cqi);
+}
+
+.oyl-workout-now > p {
+  margin: var(--oyl-space-xs) 0 0;
+}
+
+/* The label beside "Next" is the readings' label, on the sentence's line. */
+.oyl-workout-now__next > .oyl-metric__label {
+  display: inline;
+}
+
+.oyl-workout-now__status {
+  color: var(--oyl-color-ink-muted);
 }
 
 /*
@@ -14377,8 +14454,10 @@ html:has(.oyl-open-world__go) {
 }
 
 /* Two classes, to outrank the design system's `label:has(> input)` row
-   (2.75 rem): these are set from the bars, where 48 px is the floor. */
-.oyl-hud-layout .oyl-hud-layout__choice {
+   (2.75 rem): these are set from the bars, where 48 px is the floor. Since
+   #3643 four of the groups are drawn under the Ride screen group's Advanced
+   disclosure, outside the section, in `.oyl-hud-layout-more`. */
+:is(.oyl-hud-layout, .oyl-hud-layout-more) .oyl-hud-layout__choice {
   display: flex;
   align-items: center;
   gap: var(--oyl-space-sm);
@@ -14619,8 +14698,7 @@ html:has(.oyl-open-world__go) {
   .oyl-next-up,
   .oyl-pairing__row,
   .oyl-gamepads__row,
-  .oyl-chooser__loadout,
-  .oyl-chooser__preview {
+  .oyl-chooser__loadout {
     border: 1px solid;
   }
 

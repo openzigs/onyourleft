@@ -142,6 +142,12 @@ export type RecordedWorkoutBlock =
       readonly to: RecordedLapMark;
       /** The stall rescue eased the trainer in this block. */
       readonly eased?: true | undefined;
+      /**
+       * #3616: the rider started the workout in this block, this many seconds
+       * into the plan. Present only on that block, and only when the start
+       * was not the plan's beginning; every block before it is `skipped`.
+       */
+      readonly startOffset?: Seconds | undefined;
     }
   | { readonly outcome: 'skipped'; readonly block: WorkoutBlock };
 

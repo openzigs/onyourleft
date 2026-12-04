@@ -11,9 +11,28 @@ import {
   RIDER_TEXT_MODEL_WARNING,
 } from './disclosure';
 
-export function RiderTextDisclosure(): JSX.Element {
+/**
+ * The id of Settings → AI analysis's one disclosure — #3646. The group draws
+ * it once above the goals box and the documents panel, which are told
+ * `disclosure="above"` and name it as their control's description.
+ */
+export const RIDER_TEXT_DISCLOSURE_ID = 'oyl-rider-text-disclosure';
+
+/**
+ * Where a box or panel's disclosure is (#3646): `'here'`, under it, as a
+ * ride's page draws its note's; or `'above'`, drawn once by the page at
+ * {@link RIDER_TEXT_DISCLOSURE_ID}, which the control names as its description.
+ */
+export type RiderTextDisclosurePlace = 'here' | 'above';
+
+export function RiderTextDisclosure({
+  id,
+}: {
+  /** Set where a control elsewhere names this disclosure as its description (#3646). */
+  readonly id?: string | undefined;
+}): JSX.Element {
   return (
-    <KeptVisible>
+    <KeptVisible id={id}>
       <p className="oyl-muted">
         <strong>{RIDER_TEXT_DISCLOSURE_LEAD}</strong> {RIDER_TEXT_DISCLOSURE_DETAIL}
       </p>
