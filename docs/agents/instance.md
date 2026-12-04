@@ -2,7 +2,7 @@
 
 Part of the agent instructions. The root [`CLAUDE.md`](../../CLAUDE.md) is the index; this file
 carries the `apps/instance` part of the §2 layout tree, moved out of it verbatim on 2026-10-05 so that it is read when it is needed
-rather than loaded into every session. **Read it when you work in `apps/instance` — the server, its store, identity, sync, the history index, the room core and its adapters, or a rider's rooms.**
+rather than loaded into every session. **Read it when you work in `apps/instance` — the server, its store, identity, sync, the history index, the room core and its adapters, or a rider's rooms — and, from anywhere in the repository, when a change touches the hosted deployment: its [Hosted deploy rules](#hosted-deploy-rules-3727-epic-3504) bind every agent, and [their scope](#which-changes-these-rules-cover) is stated once, there.**
 
 It has the same authority as the root file. Where the text below says "this file" or
 "CLAUDE.md", it means the root index and the files under `docs/agents/` together; a bare
@@ -513,8 +513,21 @@ these rules bind **every agent and every pull request**, because an issue commen
 dispatched agent. The short form is in [`apps/instance/CLAUDE.md`](../../apps/instance/CLAUDE.md); this
 is the full text, and `.claude/delivery.md` and the pull request template carry the checklist.
 
-**Applies to** anything under `apps/instance/deploy/vps/`, `docs/self-hosting/`, the hosted runbooks,
-and any change that names the hosted deployment.
+### Which changes these rules cover
+
+This is the one statement of the scope. `apps/instance/CLAUDE.md`, `.claude/delivery.md` and the pull
+request template point here rather than restating it. A change is a **hosted deploy change** when it
+touches any of:
+
+- `apps/instance/deploy/vps/`;
+- the hosted guide and the hosted runbooks under `docs/self-hosting/`, **but not**
+  `docs/self-hosting/home-machine.md`, which is the riders' own home guide (maintainer decision
+  2026-12-04);
+- any workflow under `.github/workflows/` that would touch the hosted deployment;
+- the mailer adapter: the `RecoveryMailer` implementation (`apps/instance/src/auth/identity.ts`) that
+  sends through the hosted deployment's mail provider.
+
+A change that names the hosted deployment anywhere else still follows sections 2 and 7.
 
 ### 1. Templates only, no value from the real deployment
 
@@ -571,6 +584,6 @@ do not decide a leak was harmless.
 
 ### 8. The security review gate
 
-A PR touching `apps/instance/deploy/vps/`, `docs/self-hosting/` or the hosted runbooks also needs a
+A hosted deploy change ([scope](#which-changes-these-rules-cover)) also needs a
 **Fable 5.2 security review before merge** (owner ruling 2026-12-04). It is an owner-arranged gate: list
 it under "Waiting on the owner" and never claim it.

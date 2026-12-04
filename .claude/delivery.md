@@ -33,19 +33,21 @@ did not: no screenshots taken, wording not listed, the questions not written dow
 
 **Nobody dispatched by a workflow merges.** The session that ran the workflow asks the owner.
 
-## Hosted deploy PRs
+## Hosted checklist
 
-Applies to any PR that touches `apps/instance/deploy/vps/`, `docs/self-hosting/`, the hosted runbooks
-or the hosted deployment's workflows. The rules are in `apps/instance/CLAUDE.md` ("Hosted deploy
-rules") and `docs/agents/instance.md`; the owner ruled on 2026-12-04 that every agent adheres to them.
+Applies to a hosted deploy change: the scope is stated once, in `docs/agents/instance.md`, "Which
+changes these rules cover" (it excludes `docs/self-hosting/home-machine.md`). The rules are in the same
+file, "Hosted deploy rules", and in short in `apps/instance/CLAUDE.md`; the owner ruled on 2026-12-04
+that every agent adheres to them.
 
 - **Implementer:** apply the checklist and list it, ticked, in the PR body under **"Hosted checklist"**:
   host-neutral templates only; nothing from the real deployment (addresses, tailnet names, account and
   key IDs, ping URLs, ntfy topics, contact points, bucket names, the ACME account URI, raw check or drill
   output, the setup log, drill athlete keys); secrets only in `OYL_INSTANCE_SECRETS_DIR` and `.env`
-  holds none; no IP address in any log; no request-capturing error tracker, fail2ban or CrowdSec; no
-  workflow gains a secret, a deploy step or a hostname, and deploys build only owner-signed tags;
-  evidence is PASS/FAIL lines and timings only, with synthetic fixtures.
+  holds none; MCP credentials go in user-scope config, never `.mcp.json`; no IP address in any log;
+  no request-capturing error tracker, fail2ban or CrowdSec; no workflow gains a secret, a deploy step
+  or a hostname, and deploys build only owner-signed tags; evidence is PASS/FAIL lines and timings
+  only, with synthetic fixtures.
 - **Reviewer:** check the checklist against the diff and the PR body. Any item failed is a
   **blocking** finding. A leaked value is blocking even if the PR is otherwise sound: say to delete it
   (not edit it) and rotate the secret.

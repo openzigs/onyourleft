@@ -23,9 +23,10 @@ Claude Code loads this file whenever a session works on files under `apps/instan
 
 ## Hosted deploy rules
 
-The project runs one public instance (ADR 0105). These bind every agent and PR that touches
-`apps/instance/deploy/vps/`, `docs/self-hosting/` or the hosted runbooks. Full text:
-[`docs/agents/instance.md`](../../docs/agents/instance.md), "Hosted deploy rules".
+The project runs one public instance (ADR 0105). These bind every agent and PR that makes a hosted
+deploy change. Which changes those are is stated once, in
+[`docs/agents/instance.md`, "Which changes these rules cover"](../../docs/agents/instance.md#which-changes-these-rules-cover)
+(`home-machine.md` is not one of them); the full rules are in the same file, "Hosted deploy rules".
 
 - The deploy is **host-neutral templates**; no value from the real deployment is in the repository.
 - **Never in the repo, an issue or a PR:** addresses, tailnet names, account and key IDs, ping URLs,
