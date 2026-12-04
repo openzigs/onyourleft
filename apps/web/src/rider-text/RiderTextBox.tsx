@@ -4,8 +4,8 @@
  * One box of the rider's own text for the analysis (#836): the goals on the
  * Settings screen, or a ride's note on its page. Both are the same control —
  * a labelled text area, how many characters it holds against its limit,
- * *Save*, and ADR 0040 D-11's disclosure under it — so they are one
- * component.
+ * *Save*, and ADR 0040 D-11's disclosure under it (or, since #3646, once
+ * above it where the page draws it) — so they are one component.
  *
  * The saved text is read from the store when the box opens and every save
  * shows what the store answered it wrote (`save.ts`). ⚠️ **Absent, not
@@ -17,7 +17,11 @@ import { useEffect, useId, useState, type JSX } from 'react';
 
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
-import { RiderTextDisclosure } from './RiderTextDisclosure';
+import {
+  RIDER_TEXT_DISCLOSURE_ID,
+  RiderTextDisclosure,
+  type RiderTextDisclosurePlace,
+} from './RiderTextDisclosure';
 import type { RiderTextPort } from './rider-text-port';
 import { riderTextLength, saveRiderText } from './save';
 
@@ -67,6 +71,7 @@ export function RiderTextBox({
   maximum,
   words,
   headingLevel,
+  disclosure = 'here',
 }: {
   readonly port?: RiderTextPort | undefined;
   readonly kind: 'goal' | 'note';
@@ -75,6 +80,12 @@ export function RiderTextBox({
   readonly maximum: number;
   readonly words: RiderTextBoxWords;
   readonly headingLevel: 2 | 3;
+  /**
+   * #3646: `'above'` where the page draws the disclosure once above this box
+   * (Settings → AI analysis); the box then draws none and its text area names
+   * that one as its description. A ride's page passes nothing.
+   */
+  readonly disclosure?: RiderTextDisclosurePlace;
 }): JSX.Element {
   const [typed, setTyped] = useState<string | undefined>(undefined);
   const [unreadable, setUnreadable] = useState(false);
@@ -155,7 +166,9 @@ export function RiderTextBox({
             className="oyl-input oyl-rider-text__box"
             rows={kind === 'goal' ? 6 : 4}
             value={typed}
-            aria-describedby={countId}
+            aria-describedby={
+              disclosure === 'above' ? `${countId} ${RIDER_TEXT_DISCLOSURE_ID}` : countId
+            }
             onChange={(event) => {
               setTyped(event.target.value);
               setMessage(undefined);
@@ -174,7 +187,7 @@ export function RiderTextBox({
           {message.text}
         </StatusMessage>
       )}
-      <RiderTextDisclosure />
+      {disclosure === 'here' ? <RiderTextDisclosure /> : null}
     </section>
   );
 }

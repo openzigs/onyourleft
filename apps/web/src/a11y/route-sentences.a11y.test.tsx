@@ -315,6 +315,16 @@
  * and their ⓘs' names with them ("Help with Help in Delivery", "Help with
  * Help in a lap race"). The four gone lines are named in
  * {@link REWORDED_SINCE_3642}.
+ *
+ * ⚠️ **Re-recorded by #3646, awaiting the owner's approval of one line**, on
+ * Settings → AI analysis, both walks. The rider-text disclosure's seven
+ * sentences are drawn once, after Words to mask and above the goals box, where
+ * the goals box and the documents panel each drew them under themselves; the
+ * record lists a sentence once, so they move from after "Save goals" to before
+ * "Goals and notes", none dropped. The empty walk, which has no server connected, adds
+ * "Used by the ride analysis, which runs on a server you connect to." Maps'
+ * paragraph is laid out as a list in the same sentences and the same order,
+ * so its record does not change.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
