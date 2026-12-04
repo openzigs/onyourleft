@@ -74,6 +74,7 @@ import {
   expandWorkout,
   kilocalories,
   metres,
+  RAMP_TEST,
   seconds,
   tailorWorkout,
   thresholdShare,
@@ -872,6 +873,9 @@ function snapshot(): RideSnapshot {
   if (WORKOUT_STATE === 'cadence') {
     return { ...riding, workout: cadenceWorkout() };
   }
+  if (WORKOUT_STATE === 'ramp-test') {
+    return { ...riding, workout: rampTestWorkout() };
+  }
   if (WORKOUT_STATE !== 'eased' && WORKOUT_STATE !== 'running') {
     return riding;
   }
@@ -890,6 +894,32 @@ function snapshot(): RideSnapshot {
       thresholdWatts: 250,
       trace: graphTrace(WORKOUT_STATE === 'eased' ? 0 : 225),
     },
+  };
+}
+
+/**
+ * `rideview.html?workout=ramp-test` — #3681: the ramp test in its fifth step,
+ * so the protocol sentence (`workout/test-protocol-text.ts`) stands above
+ * *"Now: …"* in the running workout's section. Against 237 W, whose sentence
+ * says "about", the longer of the two the effort can say. Through the stub's
+ * snapshot, for {@link WORKOUT_STATE}'s reason: which stage the sentence is
+ * chosen by is `ride/test-protocol.test.tsx`'s to assert.
+ */
+function rampTestWorkout(): NonNullable<RideSnapshot['workout']> {
+  const workout = tailorWorkout(RAMP_TEST.template, {});
+  return {
+    name: workout.name,
+    status: 'running',
+    elapsedSeconds: 480 + 4 * 60 + 30,
+    totalSeconds: 480 + 24 * 60 + 600,
+    holdingWatts: 199,
+    nowRiding: '1 min at 84%',
+    fault: undefined,
+    rescue: undefined,
+    timeline: expandWorkout(workout),
+    thresholdWatts: 237,
+    test: { kind: 'ramp', stage: 'effort' },
+    trace: graphTrace(199),
   };
 }
 
@@ -1891,6 +1921,7 @@ async function run(): Promise<void> {
   } else if (
     WORKOUT_STATE === 'eased' ||
     WORKOUT_STATE === 'running' ||
+    WORKOUT_STATE === 'ramp-test' ||
     GRAPH_FIXTURE !== undefined
   ) {
     await until('the running workout', () =>

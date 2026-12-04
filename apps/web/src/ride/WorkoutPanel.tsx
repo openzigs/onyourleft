@@ -116,7 +116,7 @@
 
 import { useEffect, useRef, useState, type JSX } from 'react';
 
-import { workoutCadenceText, type Seconds, type Watts } from '@onyourleft/domain';
+import { watts, workoutCadenceText, type Seconds, type Watts } from '@onyourleft/domain';
 import type { WorkoutRecord } from '@onyourleft/store';
 
 import type { SideControlState } from '../camera/side-pairing-port';
@@ -138,6 +138,7 @@ import {
   workoutRescueHeadline,
 } from '../workout/rescue-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
+import { protocolSentence } from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
 import {
   REPLAN_KEEP_BUTTON,
@@ -665,6 +666,19 @@ export function WorkoutPanel({
           {STATUS_TEXT[workout.status]} — {durationText(workout.elapsedSeconds)} of{' '}
           {durationText(workout.totalSeconds)}
         </p>
+        {workout.test === undefined ? null : (
+          // #3681: what the test asks of the rider, with the watts the trainer
+          // is sent. Kept on the screen: it says what the trainer will do.
+          // Not `live`: the block change is already announced by the one
+          // announcer (#445), and a second writer is what #445 removed.
+          <p data-oyl-kept-visible="" data-oyl-test-protocol="">
+            {protocolSentence(
+              workout.test.kind,
+              workout.test.stage,
+              workout.thresholdWatts === undefined ? undefined : watts(workout.thresholdWatts),
+            )}
+          </p>
+        )}
         {workout.nowRiding === undefined ? null : <p>Now: {workout.nowRiding}</p>}
         {/*
           #2302: the stretch's advisory cadence cue, under the block it is part
