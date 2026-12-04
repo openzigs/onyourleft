@@ -3539,3 +3539,228 @@ for (const viewport of [TABLET, TABLET_IN_THE_SHELL]) {
     expect(margin, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
   });
 }
+
+/**
+ * #3658 — the block being ridden as a card of large readings (the Now card,
+ * `workout/WorkoutNow.tsx`): the target the trainer confirmed and the time
+ * left in the block at the `metric` size, under *End workout* and the
+ * notices (#605's order).
+ *
+ * Three things are held, each with a control that must fail:
+ *
+ * - **The fold.** In every `?workout=` state of this harness, at the owner's
+ *   tablet in the shell and the 4:3 one, *End workout* is exactly where it is
+ *   with the section drawn as `main` drew it (`nowCardAsBefore`, measured in
+ *   the same page) — the card is AFTER it, so it cannot move it — and clears
+ *   {@link FOLD_MARGIN_PIXELS}. Both margins are published.
+ * - **The digit.** Both readings' digits are as tall as the live Power
+ *   reading's beside them — the `metric` step, measured in the font the page
+ *   loaded (`digitHeightOf`, as #1433's glance floor is) — on one line each,
+ *   side by side, inside the card. The control draws them at a menu fact's
+ *   size and must fall under it.
+ *
+ *   ⚠️ **Not 48 px.** #3658 asked for `metric` readings AND digits at least
+ *   48 px tall at 1280×800; the `metric` step (3.815 rem, 61 px) draws an `8`
+ *   43.5 px tall in the bundled display face in the pinned Chromium, so the
+ *   two cannot both hold. The size the issue named is kept, the digit is
+ *   published, and the floor is the Power reading's own digit, which is the
+ *   issue's complaint (a quarter of the power reading's height) answered.
+ * - **Reflow** (SC 1.4.4, 1.4.10). At 390×844, at the ordinary text size and
+ *   at twice it, with the widest values (`?workout=widest`: `1888 W` and
+ *   `1:39:59`), the card spills nothing, no value wraps, and the card stays
+ *   inside its column. The page itself scrolls sideways at twice the text
+ *   size on `main` already (the wordmark and the navigation), which is not
+ *   this card's and is not held here. The control takes the container query
+ *   out (two readings side by side at any width, not allowed to wrap) and
+ *   must spill at twice the text size.
+ */
+
+/** Every `?workout=` state this harness draws a running workout in. */
+const NOW_WORKOUT_STATES = [
+  'running',
+  'eased',
+  'hold',
+  'cadence',
+  'holding',
+  'raised',
+  'paused',
+  'paused-hold',
+  'refused',
+  'lost',
+  'stepped',
+  'widest',
+  'replan',
+  'replan-applied',
+  'replan-kept',
+  'replan-discarded',
+  'replan-on',
+  'replan-off',
+] as const;
+
+/** The live Power reading's digit, measured as the Now card's are. */
+async function powerDigit(page: Page): Promise<number> {
+  const power = (await measure(page)).readings.find((each) => each.label === 'Power');
+  if (power === undefined) throw new Error('no Power reading on the Ride screen');
+  return power.digitHeight;
+}
+
+for (const viewport of [TABLET_IN_THE_SHELL, SMALL_TABLET_IN_THE_SHELL]) {
+  test(`#3658 — End workout is where main put it, in every workout state, and clears the fold — ${viewport.name}`, async ({
+    page,
+  }, testInfo) => {
+    const notes: string[] = [];
+    for (const state of NOW_WORKOUT_STATES) {
+      await open(page, viewport, `?workout=${state}`);
+      const seen = await measure(page);
+      const end = seen.controls.find((each) => each.name === 'End workout');
+      expect(end, `?workout=${state}`).toBeDefined();
+      expect(seen.workoutNow, `?workout=${state} drew no Now card`).toBeDefined();
+      // The card is under the control, never beside or over it.
+      expect(seen.workoutNow?.box.top ?? -Infinity).toBeGreaterThanOrEqual(
+        (end?.box.bottom ?? Infinity) - SUBPIXEL_TOLERANCE,
+      );
+      await page.evaluate(() => {
+        window.__oylRideView?.nowCardAsBefore();
+      });
+      const before = await measure(page);
+      const was = before.controls.find((each) => each.name === 'End workout');
+      expect(before.workoutNow, 'the control left a Now card').toBeUndefined();
+      const margin = foldMargin(end?.box.bottom ?? Infinity, viewport);
+      const mainMargin = foldMargin(was?.box.bottom ?? Infinity, viewport);
+      notes.push(`${state} ${margin.toFixed(1)} px (as main ${mainMargin.toFixed(1)})`);
+      expect(end?.box.bottom, `?workout=${state}`).toBeCloseTo(was?.box.bottom ?? -1, 1);
+      expect(margin, `?workout=${state}`).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
+    }
+    const note = `End workout above the fold — ${notes.join('; ')}`;
+    testInfo.annotations.push({ type: '#3658 End workout margins', description: note });
+    console.log(`#3658 — ${viewport.name} — ${note}`);
+  });
+
+  for (const state of ['stepped', 'widest'] as const) {
+    test(`#3658 — the target and the time left are drawn as large as the Power reading, side by side — ?workout=${state} — ${viewport.name}`, async ({
+      browser,
+    }, testInfo) => {
+      const page = await sharedRideView(browser, viewport, `?workout=${state}`);
+      const now = (await measure(page)).workoutNow;
+      if (now === undefined) throw new Error(`no Now card at ?workout=${state}`);
+      const floor = await powerDigit(page);
+      const note =
+        now.readings
+          .map(
+            (each) =>
+              `${each.label} "${each.value}": digit ${each.digitHeight.toFixed(1)} px, ` +
+              `${each.box.width.toFixed(0)} px wide, ${String(each.lines)} line(s)`,
+          )
+          .join('; ') +
+        `; Power's digit ${floor.toFixed(1)} px; card ${now.box.width.toFixed(0)} px`;
+      testInfo.annotations.push({ type: '#3658 Now readings', description: note });
+      console.log(`#3658 — ${viewport.name} — ?workout=${state} — ${note}`);
+
+      expect(now.readings.map((each) => [each.label, each.value])).toEqual(
+        state === 'stepped'
+          ? [
+              ['Target', '263'],
+              ['Left in this block', '1:10'],
+            ]
+          : [
+              ['Target', '1888'],
+              ['Left in this block', '1:39:59'],
+            ],
+      );
+      expect(floor, note).toBeGreaterThan(0);
+      for (const each of now.readings) {
+        expect(each.digitHeight, note).toBeGreaterThanOrEqual(floor - 0.1);
+        expect(each.lines, note).toBe(1);
+        expect(each.box.right, note).toBeLessThanOrEqual(now.contentRight + SUBPIXEL_TOLERANCE);
+      }
+      expect(now.spill, note).toBeLessThanOrEqual(0);
+      if (state === 'stepped') {
+        // The trainer column's width holds two: one row.
+        const [target, left] = now.readings;
+        expect(Math.abs((target?.box.top ?? 0) - (left?.box.top ?? Infinity)), note).toBeLessThan(
+          2,
+        );
+      }
+    });
+  }
+}
+
+test(`#3658 — the control — at a menu fact's size the readings' digits are under the Power reading's — ${TABLET_IN_THE_SHELL.name}`, async ({
+  page,
+}) => {
+  await open(page, TABLET_IN_THE_SHELL, '?workout=stepped');
+  await page.evaluate(() => {
+    window.__oylRideView?.nowReadingsAtFactSize();
+  });
+  const now = (await measure(page)).workoutNow;
+  const floor = await powerDigit(page);
+  expect(now?.readings).toHaveLength(2);
+  for (const each of now?.readings ?? []) {
+    expect(each.digitHeight).toBeGreaterThan(0);
+    expect(each.digitHeight).toBeLessThan(floor - 0.1);
+  }
+});
+
+const PHONE_390: Viewport = { name: 'a phone — 390×844', width: 390, height: 844 };
+
+for (const scale of [1, 2] as const) {
+  for (const state of ['stepped', 'widest'] as const) {
+    test(`#3658 — the Now card reflows at ${String(scale * 100)} % text: nothing spills, no value wraps — ?workout=${state} — ${PHONE_390.name}`, async ({
+      page,
+    }, testInfo) => {
+      await open(page, PHONE_390, `?workout=${state}`);
+      if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      const seen = await measure(page);
+      const now = seen.workoutNow;
+      if (now === undefined) throw new Error(`no Now card at ?workout=${state}`);
+      const column = seen.groups.trainer;
+      const note =
+        now.readings
+          .map(
+            (each) =>
+              `${each.label} "${each.value}": ${each.box.width.toFixed(0)} px, ` +
+              `right ${each.box.right.toFixed(0)}, digit ${each.digitHeight.toFixed(1)} px, ` +
+              `${String(each.lines)} line(s)`,
+          )
+          .join('; ') +
+        `; card ${now.box.left.toFixed(0)}–${now.box.right.toFixed(0)}, content right ` +
+        `${now.contentRight.toFixed(0)}; column ${column?.left.toFixed(0) ?? '?'}–${column?.right.toFixed(0) ?? '?'}`;
+      testInfo.annotations.push({
+        type: `#3658 Now card at ${String(scale * 100)} %`,
+        description: note,
+      });
+      console.log(
+        `#3658 — ${PHONE_390.name} at ${String(scale * 100)} % — ?workout=${state} — ${note}`,
+      );
+
+      expect(column, 'no trainer column').toBeDefined();
+      expect(now.spill, note).toBeLessThanOrEqual(0);
+      expect(now.box.left, note).toBeGreaterThanOrEqual(
+        (column?.left ?? Infinity) - SUBPIXEL_TOLERANCE,
+      );
+      expect(now.box.right, note).toBeLessThanOrEqual(
+        (column?.right ?? -Infinity) + SUBPIXEL_TOLERANCE,
+      );
+      for (const each of now.readings) {
+        expect(each.lines, note).toBe(1);
+        expect(each.box.right, note).toBeLessThanOrEqual(now.contentRight + SUBPIXEL_TOLERANCE);
+      }
+    });
+  }
+}
+
+test(`#3658 — the control — with the readings side by side at any width, one passes the card's edge at 200 % text — ${PHONE_390.name}`, async ({
+  page,
+}) => {
+  await open(page, PHONE_390, '?workout=widest');
+  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  await page.evaluate(() => {
+    window.__oylRideView?.nowReadingsSideBySide();
+  });
+  const now = (await measure(page)).workoutNow;
+  if (now === undefined) throw new Error('no Now card at ?workout=widest');
+  const past = now.readings.filter(
+    (each) => each.box.right > now.contentRight + SUBPIXEL_TOLERANCE || each.lines > 1,
+  );
+  expect(past.length + Math.max(0, now.spill)).toBeGreaterThan(0);
+});

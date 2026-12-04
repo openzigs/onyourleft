@@ -67,8 +67,11 @@ describe('the target band on the Ride screen — #1434', () => {
       standing,
     );
     expect(root.textContent).toContain(words);
-    expect(root.textContent).toContain('Target 200 W, ride 190–210 W');
-    expect(root.textContent).toContain('8:20 left in this block');
+    // #3658: the range only — the target and the time left are the Now
+    // card's large readings, above the band, and are not written twice.
+    expect(root.querySelector('.oyl-target-band__heading')?.textContent).toBe('Ride 190–210 W');
+    expect(root.textContent).not.toContain('Target 200 W');
+    expect(root.textContent).not.toContain('left in this block');
     expect(root.textContent).toContain('Block average 195 W');
     expect(root.textContent).toContain(ERG_CUE);
   });

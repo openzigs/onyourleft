@@ -25,6 +25,8 @@ import {
 import { athleteId as toAthleteId, workoutId, type WorkoutRecord } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { recordingOutput } from '../game/audio-testing';
+import { writeCuePreference } from '../game/cue-preference';
 import { workoutStub } from '../workouts/testing';
 import {
   activateWithKeyboard,
@@ -598,6 +600,59 @@ describe('what a stalled rider sees first — #605', () => {
       (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(end, notice)).toBe(true);
     expect(follows(notice, holding)).toBe(true);
+  });
+});
+
+describe('the Now card, in #605’s order — #3658', () => {
+  it('comes after End workout, the notices and the sounds, and before the band', async () => {
+    const storage = new Map<string, string>();
+    const announcements = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+    };
+    writeCuePreference(announcements, { enabled: true, volume: 0.5, muted: false });
+    const view = await render({
+      announcements,
+      sounds: recordingOutput(),
+      workout: running({
+        fault: 'The trainer did not accept the last target.',
+        thresholdWatts: 250,
+        hasControl: true,
+        targetConfirmed: true,
+        live: { power: 150, heartRate: undefined, cadence: 90 },
+      }),
+    });
+    const section = view.container.querySelector('section');
+    const end = buttonSaying(section ?? view.container, 'End workout');
+    const notice = section?.querySelector('.oyl-status');
+    const sounds = section?.querySelector('[role="group"][aria-label="Sounds"]');
+    const card = section?.querySelector('[data-oyl-workout-now]');
+    const band = section?.querySelector('[data-oyl-target-band]');
+    if (
+      end === undefined ||
+      notice === null ||
+      notice === undefined ||
+      sounds === null ||
+      sounds === undefined ||
+      card === null ||
+      card === undefined ||
+      band === null ||
+      band === undefined
+    ) {
+      throw new Error('the running section is missing a part');
+    }
+    const follows = (a: Node, b: Node): boolean =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(end, notice)).toBe(true);
+    expect(follows(notice, sounds)).toBe(true);
+    expect(follows(sounds, card)).toBe(true);
+    expect(follows(card, band)).toBe(true);
+    // Every sentence the section read before is in the card.
+    expect(card.textContent).toContain('Now: 10 min at 60%');
+    expect(card.textContent).toContain('Holding 150 W.');
+    expect(card.textContent).toContain('Riding — 2 min of 10 min');
   });
 });
 
