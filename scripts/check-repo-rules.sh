@@ -41,7 +41,14 @@
 #   REL002  the Android build targets at least API 36 (#95)
 #   REL003  no hosted-setup secret path is TRACKED by git: .mcp.json, SSH and TLS
 #           keys, *.env, the VPS deploy's secrets, restic/rclone/B2 credential
-#           files, Terraform state (#3724). Derived from `git ls-files`
+#           files, Terraform state (#3724). Derived from `git ls-files`.
+#           Since #3726 also MCP and Claude configs at any depth, check and
+#           drill logs, tokens, Grafana exports, the deploy's SSH files, Caddy's
+#           state and Tailscale's state and access-control exports
+#   REL004  no real deployment value (a public address, a ping URL, an ntfy
+#           topic, a tailnet name, a Grafana stack, a B2 or Resend key, the
+#           project's hostname) in apps/instance/deploy/ or docs/self-hosting/,
+#           and no real hostname in source or tests (#3726)
 #   XML001  no "--" inside an XML comment (#225)
 #   XML002  no XML comment left unclosed (#225)
 #   XML003  no CDATA section left unclosed -- the construct that used to switch
@@ -1038,6 +1045,77 @@ check_no_hosted_secrets_tracked() {
 }
 
 check_no_hosted_secrets_tracked
+
+# --- REL004: no real deployment value in a host-neutral template (#3726) ------
+# The security review of 2026-12-04 let the hosted server build-out be public
+# only as HOST-NEUTRAL templates carrying no value from the real deployment.
+# REL003 refuses the paths secrets are written to; a value pasted into a script
+# or a guide has an innocent path, so this reads content:
+#
+#   * every kind in scripts/deploy-values.sh -- a public IPv4 or IPv6 address,
+#     a healthchecks ping URL with a UUID, an ntfy.sh topic, a *.ts.net name, a
+#     *.grafana.net stack, a Backblaze key ID or key, a Resend key, the
+#     project's real hostname -- over DEPLOY_VALUE_TREES;
+#   * the project's real hostname alone over HOSTNAME_TREES, source and tests,
+#     which stay host-neutral for self-hosters. ADRs and issues may name it,
+#     and docs/ outside the self-hosting guide is not read.
+#
+# The patterns, the placeholders that pass and the addresses that are allowed
+# are in scripts/deploy-values.sh, which scripts/check-pr-text.sh reads too, so
+# a pull request's text is checked by the same list.
+#
+# ⚠️ A finding names the file, the line and the kind, never the value: these
+# lines are printed in a public CI log.
+#
+# ⚠️ Both DEPLOY_VALUE_TREES are asserted present. A rule that walks a path
+# which is not there reports clean for ever (SPIKE003's reason), and renaming
+# docs/self-hosting/ would otherwise switch this off without a word.
+# shellcheck source=scripts/deploy-values.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy-values.sh"
+
+DEPLOY_VALUE_TREES=(apps/instance/deploy docs/self-hosting)
+HOSTNAME_TREES=(apps packages scripts .github)
+
+check_no_deployment_values() {
+  local tree file relative line kind roots=() candidates
+  for tree in "${DEPLOY_VALUE_TREES[@]}"; do
+    if [ ! -d "${ROOT}/${tree}" ]; then
+      report REL004 "${tree}/: not found, so no deployment value there was checked; if it moved, move DEPLOY_VALUE_TREES with it (#3726)"
+      continue
+    fi
+    while IFS= read -r file; do
+      relative="${file#"${ROOT}"/}"
+      while IFS=$'\t' read -r line kind; do
+        [ -n "${line}" ] || continue
+        report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); the hosted deploy and the self-hosting guide are host-neutral templates, so write a placeholder (<...>, \${...} or your-...) in its place, and treat a real value that reached a pushed commit as leaked (#3726)"
+      done < <(deploy_value_findings "${file}" | LC_ALL=C sort -n -k1,1)
+    done < <(find "${ROOT}/${tree}" \( "${GENERATED[@]}" \) -prune -o -type f -print | LC_ALL=C sort)
+  done
+
+  for tree in "${HOSTNAME_TREES[@]}"; do
+    [ -d "${ROOT}/${tree}" ] && roots+=("${ROOT}/${tree}")
+  done
+  [ "${#roots[@]}" -gt 0 ] || return 0
+  # One grep over the whole walk picks the files worth asking about; the guard
+  # on an empty walk is REL001's, for the same two `xargs`.
+  candidates="$(find "${roots[@]}" \( "${GENERATED[@]}" \) -prune -o -type f -print)"
+  [ -n "${candidates}" ] || return 0
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    relative="${file#"${ROOT}"/}"
+    # Already read above, with every kind.
+    for tree in "${DEPLOY_VALUE_TREES[@]}"; do
+      case "${relative}" in "${tree}"/*) continue 2 ;; esac
+    done
+    while IFS=$'\t' read -r line kind; do
+      [ -n "${line}" ] || continue
+      report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); source and tests stay host-neutral for self-hosters, so read the origin from configuration or use example.org, and name the real host only in an ADR or an issue (#3726)"
+    done < <(deploy_value_findings "${file}" hostname)
+  done < <(find "${roots[@]}" \( "${GENERATED[@]}" \) -prune -o -type f -print0 \
+    | xargs -0 grep -lIiE -- "${DEPLOY_VALUE_HOSTNAME_PATTERN}" 2> /dev/null | LC_ALL=C sort)
+}
+
+check_no_deployment_values
 
 # --- REL002: the Android build targets a current API level --------------------
 # #95: *"The app targets API 36 and the build fails if the target level regresses

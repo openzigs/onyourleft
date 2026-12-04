@@ -77,3 +77,21 @@ rclone.conf
 !.mcp.json.example
 !restic-password*.example
 !*.tfstate*.example
+
+# More of what a hosted setup leaves on disk (#3726): the same list,
+# `scripts/hosted-secret-paths.txt`, and the same rule REL003.
+.claude.json
+*.check.log
+drill-*.txt
+setup-log*
+*.token
+grafana-*.json
+apps/instance/deploy/**/known_hosts
+apps/instance/deploy/**/ssh_config
+apps/instance/deploy/**/*.pub
+caddy_data/
+caddy_config/
+tailscaled.state
+*.hujson
+tailscale-acl*.json
+!setup-log*.example
