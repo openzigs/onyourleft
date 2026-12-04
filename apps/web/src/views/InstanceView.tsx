@@ -367,7 +367,7 @@ export function InstanceView({
           onConnected={(outcome, byClaim) => {
             setErased(false);
             setClaimed(byClaim);
-            setRecoveryCodes(outcome.recoveryCodes);
+            setRecoveryCodes((shown) => outcome.recoveryCodes ?? shown);
             // ⚠️ What the screen now shows is READ BACK from the instance, not the form.
             void read();
           }}
@@ -380,7 +380,7 @@ export function InstanceView({
             setClaimed(false);
             // New codes from a full reset are shown even when the sign-in
             // after it failed: the instance has already replaced the old ones.
-            setRecoveryCodes(outcome.recoveryCodes);
+            setRecoveryCodes((shown) => outcome.recoveryCodes ?? shown);
             if (outcome.kind === 'connected') void read();
           }}
         />

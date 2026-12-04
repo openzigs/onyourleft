@@ -24,6 +24,7 @@ import {
   typeIntoTextArea,
   type Mounted,
 } from '../testing/mount';
+import { CONNECT_FLOW_TEXT } from './ConnectFlow';
 import { InstanceView } from './InstanceView';
 import { RECOVER_TEXT } from './RecoverAccount';
 import { RECOVERY_ADDRESSES_TEXT, RECOVERY_NUDGE_TEXT } from './RecoveryAddresses';
@@ -151,6 +152,26 @@ describe('Recover my account, on the Connect screen — #3742', () => {
     await recoverWith('aaaa-bbbb', true);
     expect(saidUnder(RECOVER_TEXT.button)).toContain('Not signed in afterwards.');
     expect(mounted.container.querySelector('#oyl-instance-recovery')).not.toBeNull();
+    expect(text()).toContain(CODES[0]);
+  });
+
+  it('keeps those new codes when the rider then connects with the card, which brings none', async () => {
+    const scripted = scriptedInstance({
+      recoverAnswer: { kind: 'refused', text: 'Not signed in afterwards.', recoveryCodes: CODES },
+      connectAnswer: { kind: 'connected' },
+    });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    await recoverWith('aaaa-bbbb', true);
+    await typeInto(fieldLabelled<HTMLInputElement>(CONNECT_FLOW_TEXT.addressLabel), CARD);
+    const form = mounted.container.querySelector<HTMLFormElement>(
+      `form[aria-label="${CONNECT_FLOW_TEXT.expert}"]`,
+    );
+    if (form === null) throw new Error('no connect form');
+    await submitForm(form);
+    await settle();
+    expect(mounted.container.querySelector('#oyl-instance-connected')).not.toBeNull();
+    // Still there: the old codes are void, and no code has been typed back.
     expect(text()).toContain(CODES[0]);
   });
 });
