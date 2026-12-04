@@ -200,3 +200,124 @@ test.describe('#1028 — the ride chooser shows a ride’s name on one line', ()
     });
   }
 });
+
+/**
+ * #3682 — a threshold test offered from a starting point to a rider with no
+ * threshold (`rideview.html?threshold=none&from=150`): the test's *Ride* is
+ * the one in the panel, described by its starting-point line. At the
+ * landscape tablet in the Android shell it clears the fold floor by 50 px
+ * (68.6 on a Mac). At an upright phone and at 200 % text the trainer group
+ * is under the live group and below the fold on `main` already, for every
+ * workout's *Ride*; there the margin is published, and the control is held
+ * reachable and uncovered once scrolled to — see the pull request's
+ * "Deferred". With no `from` there is no *Ride* in the panel at all.
+ */
+const STARTING_POINT_SIZES: readonly { readonly viewport: Viewport; readonly text200: boolean }[] =
+  [
+    {
+      viewport: {
+        name: 'tablet in the shell 1280×800, insets 36/32',
+        width: 1280,
+        height: 800,
+        insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+      },
+      text200: false,
+    },
+    {
+      viewport: { name: 'phone 390×844', width: 390, height: 844, insets: NO_INSETS },
+      text200: false,
+    },
+    {
+      viewport: {
+        name: 'tablet in the shell 1280×800, insets 36/32',
+        width: 1280,
+        height: 800,
+        insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+      },
+      text200: true,
+    },
+  ];
+
+async function openRideView(
+  page: Page,
+  viewport: Viewport,
+  query: string,
+  text200: boolean,
+): Promise<void> {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await applyInsets(page, viewport.insets);
+  const response = await page.goto(`/rideview.html${query}`);
+  expect(response?.status()).toBe(200);
+  // The harness's own handle (`rideview-harness.tsx` §`Window`), read by shape:
+  // importing the harness's types would bring its page into this file.
+  await page.waitForFunction(
+    () => (window as unknown as { readonly __oylRideView?: unknown }).__oylRideView !== undefined,
+  );
+  const published = await page.evaluate(() => {
+    const handle = (
+      window as unknown as {
+        readonly __oylRideView?: { readonly ready?: boolean; readonly errors?: readonly string[] };
+      }
+    ).__oylRideView;
+    return { ready: handle?.ready, errors: handle?.errors };
+  });
+  expect(published.errors).toEqual([]);
+  expect(published.ready).toBe(true);
+  if (text200) {
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+  }
+}
+
+test.describe('a threshold test from a starting point, with no threshold set — #3682', () => {
+  for (const { viewport, text200 } of STARTING_POINT_SIZES) {
+    const size = `${viewport.name}${text200 ? ', text 200 %' : ''}`;
+    test(`the test’s Ride is in view above the fold floor — ${size}`, async ({
+      page,
+    }, testInfo) => {
+      await openRideView(page, viewport, '?threshold=none&from=150', text200);
+      const panel = page.locator('.oyl-ride__group--trainer');
+      const rides = panel.getByRole('button', { name: /^Ride / });
+      await expect(rides).toHaveCount(1);
+      const ride = rides.first();
+      await expect(ride).toHaveAccessibleName('Ride Ramp test');
+      await expect(ride).toHaveAccessibleDescription(
+        'This test will be ridden from a starting point of 150 W, which you chose. ' +
+          'It sizes the warm-up and the steps. It is not saved as your threshold.',
+      );
+      const box = await ride.boundingBox();
+      if (box === null) throw new Error('the Ride has no box');
+      const floor = viewport.height - (await resolvedInsets(page)).bottom;
+      const margin = floor - (box.y + box.height);
+      const note = `Ride Ramp test ends ${margin.toFixed(1)} px above the fold floor`;
+      testInfo.annotations.push({ type: 'margin to the fold', description: note });
+      console.log(`#3682 — ${size}: ${note}`);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      if (!text200 && viewport.insets !== NO_INSETS) {
+        // The tablet in the shell: on the screen, clear of the fold floor by
+        // the Ride screen's own margin (`rideview.browser.spec.ts`
+        // §`FOLD_MARGIN_PIXELS`).
+        expect(margin, note).toBeGreaterThanOrEqual(50);
+      }
+      // Everywhere: reachable, and nothing drawn over it once it is on screen.
+      await ride.scrollIntoViewIfNeeded();
+      const onTop = await ride.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2,
+        );
+        return hit !== null && (hit === button || button.contains(hit));
+      });
+      expect(onTop, note).toBe(true);
+    });
+
+    test(`with no starting point there is no Ride in the panel — ${size}`, async ({ page }) => {
+      await openRideView(page, viewport, '?threshold=none', text200);
+      const panel = page.locator('.oyl-ride__group--trainer');
+      await expect(panel.getByRole('button', { name: /^Ride / })).toHaveCount(0);
+      await expect(panel.getByRole('link', { name: 'or find it with a test' })).toHaveCount(1);
+    });
+  }
+});

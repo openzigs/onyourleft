@@ -11,14 +11,16 @@
  * drawn, and the links in it.
  */
 
-import { RAMP_TEST, unixSeconds, watts } from '@onyourleft/domain';
+import { kilograms, RAMP_TEST, unixSeconds, watts } from '@onyourleft/domain';
 import { athleteId, type AthleteRecord } from '@onyourleft/store';
 import type { JSX } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { stubAnalysis, type StubAnalysis } from '../analysis/testing';
-import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
+import type { RideController } from '../ride/controller';
+import { ridingSnapshot, stubRideController } from '../ride/testing';
+import { FIND_THRESHOLD_ROUTE, hrefFor, matchHash } from '../shell/routes';
 import { useRoute } from '../shell/useRoute';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { hrefForRidingBuiltIn } from '../workouts/built-in-ride';
@@ -36,6 +38,7 @@ import {
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { workoutStub } from '../workouts/testing';
 import { FindThresholdView } from './FindThresholdView';
+import { RideView } from './RideView';
 import { WorkoutsView } from './WorkoutsView';
 
 const OWNER = athleteId('athlete-a');
@@ -129,8 +132,10 @@ describe('Find your threshold — #3683', () => {
     const links = queryAll<HTMLAnchorElement>(shown ?? document, 'a');
     expect(links.map((each) => each.textContent)).toEqual([GO_TO_RIDE]);
     expect(links.map((each) => each.textContent)).not.toContain(CHOOSE_OTHER);
+    // No threshold set, so the address carries a starting point (#3682): the
+    // answer's own, with no mass recorded and no rides.
     expect(links[0]?.getAttribute('href')).toBe(
-      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT),
+      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(160)),
     );
     // The screen's one primary, in every state (#668's rule).
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toEqual([links[0]]);
@@ -155,8 +160,9 @@ describe('Find your threshold — #3683', () => {
     const choose = queryAll<HTMLAnchorElement>(shown ?? document, 'a').find(
       (each) => each.textContent === CHOOSE_OTHER,
     );
+    // No store, so no threshold: the answer's starting point, 200 W.
     expect(choose?.getAttribute('href')).toBe(
-      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT),
+      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(200)),
     );
     // A secondary: the screen still has one primary, the suggested test's.
     expect(choose?.className).toContain('oyl-button--secondary');
@@ -199,6 +205,118 @@ describe('Find your threshold — #3683', () => {
     globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
     const analysis = await open();
     expect(analysis?.thresholdWrites).toEqual([]);
+  });
+});
+
+describe('the primary leads to a Ride, never back here — #3683 with #3682', () => {
+  /** This screen and the Ride screen, each drawn from the address as the shell draws them. */
+  function Shell({
+    analysis,
+    controller,
+  }: {
+    readonly analysis: StubAnalysis;
+    readonly controller: RideController;
+  }): JSX.Element {
+    const match = useRoute();
+    return match.route.id === 'ride' ? (
+      <RideView
+        controller={controller}
+        workouts={workoutStub(OWNER)}
+        analysis={analysis}
+        query={match.query}
+      />
+    ) : (
+      <FindThresholdView analysis={analysis} query={match.query} now={() => 1_800_000_000} />
+    );
+  }
+
+  const primary = (): HTMLAnchorElement | undefined =>
+    queryAll<HTMLAnchorElement>(document, PRIMARY_BUTTON_SELECTOR).find(
+      (each) => each.textContent === GO_TO_RIDE,
+    );
+  const rideTest = (): HTMLButtonElement | undefined =>
+    queryAll<HTMLButtonElement>(document, 'button').find(
+      (each) => each.textContent === 'Ride Ramp test',
+    );
+
+  async function follow(record: AthleteRecord) {
+    globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
+    // A controllable trainer, as `RideBuiltIn.test.tsx` gives the Ride screen,
+    // so its *Ride* is drawn for whatever the address offers.
+    const stub = stubRideController(ridingSnapshot());
+    const analysis = stubAnalysis(OWNER, [], record);
+    mounted = await mount(<Shell analysis={analysis} controller={stub.controller} />);
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+    const link = primary();
+    if (link === undefined) throw new Error('no primary');
+    await activateWithKeyboard(link);
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+    return { stub, analysis };
+  }
+
+  it('with no threshold: the Ride screen offers the suggested test from its starting point, and Ride rides it', async () => {
+    const { stub } = await follow(athlete());
+    expect(matchHash(globalThis.location.hash).route.id).toBe('ride');
+    expect(globalThis.location.hash).toContain('from=160');
+    // Not the refusal that links back to this screen.
+    expect(document.querySelector('[data-oyl-starting-point]')?.textContent).toContain('160 W');
+    const ride = rideTest();
+    expect(ride).toBeDefined();
+    await activateWithKeyboard(ride as HTMLButtonElement);
+    await settle();
+    expect(stub.calls.startWorkout).toEqual(['Ramp test']);
+    expect(stub.calls.startWorkoutWith[0]?.thresholdPower).toBe(160);
+    expect(stub.calls.startWorkoutWith[0]?.choices).toMatchObject({ against: 'starting-point' });
+  });
+
+  it('with a threshold: no starting point, and the test is ridden from the rider’s own', async () => {
+    const { stub } = await follow(athlete(230));
+    expect(globalThis.location.hash).not.toContain('from=');
+    const ride = rideTest();
+    expect(ride).toBeDefined();
+    await activateWithKeyboard(ride as HTMLButtonElement);
+    await settle();
+    expect(stub.calls.startWorkoutWith[0]?.thresholdPower).toBe(230);
+  });
+
+  it('carries no starting point until the rider’s record is read, then the one it gives', async () => {
+    // A rider with a threshold must not be sent one while it is still being read.
+    let answer: (record: AthleteRecord) => void = () => undefined;
+    const base = stubAnalysis(OWNER, [], athlete());
+    const slow: StubAnalysis = {
+      ...base,
+      store: {
+        ...base.store,
+        getAthlete: () =>
+          new Promise<AthleteRecord | undefined>((resolve) => {
+            answer = resolve;
+          }),
+      },
+    };
+    globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
+    mounted = await mount(<Routed analysis={slow} />);
+    await settle();
+    expect(primary()?.getAttribute('href')).toBe(
+      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT),
+    );
+    answer(athlete());
+    for (let turn = 0; turn < 3; turn += 1) await settle();
+    expect(primary()?.getAttribute('href')).toBe(
+      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(160)),
+    );
+  });
+
+  it('a starting point from mass over the Ride screen’s 200 W ceiling falls through to the answer’s, never clamped', async () => {
+    // 90 kg × 2.5 W/kg is 225 W, which the Ride screen would refuse with no
+    // threshold set: the answer's own 160 W is sent instead, and offered.
+    await follow({ ...athlete(), mass: kilograms(90) });
+    expect(globalThis.location.hash).toContain('from=160');
+    expect(rideTest()).toBeDefined();
+    mounted?.unmount();
+    // Under it, the mass's own: 70 kg × 2.5 is 175 W.
+    await follow({ ...athlete(), mass: kilograms(70) });
+    expect(globalThis.location.hash).toContain('from=175');
+    expect(rideTest()).toBeDefined();
   });
 });
 

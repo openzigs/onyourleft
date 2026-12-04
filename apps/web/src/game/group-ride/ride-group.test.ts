@@ -1399,7 +1399,9 @@ describe('what the rider is told of a wait — #3593, the owner’s ruling of 20
           ? { distanceM: stoodAt as number, speedMps: 0 }
           : { distanceM: riding, speedMps: tail.speedMps },
         riderStopped: stopped,
-        // Stopped as a pause is, the reading still live: with none the cue line is silent (D-6.11).
+        // Stopped, the reading still live, as a pause was until #3621: with none the cue
+        // line is silent (D-6.11). The rules still take the word; `GameView` now says it only
+        // with no reading.
         powerWatts: stopped ? 0 : 150,
         thresholdWatts: null,
       });
@@ -1633,6 +1635,272 @@ describe('what the rider is told of a wait — #3593, the owner’s ruling of 20
       expect(strip.gapMetres).toBeGreaterThan(10);
       expect(Math.abs((strip.gapMetres ?? 0) - session.state.noDrop.behindM)).toBeLessThan(2);
     }
+  });
+});
+
+describe('a paused ride freezes the whole group — #3621, the owner’s ruling of 2026-12-01', () => {
+  /** A rider on rails at `speedMps` from where `session` has them: one frame's step. */
+  const framed = (
+    session: GroupRideSession,
+    speedMps: number,
+    more: { readonly paused?: boolean; readonly stopped?: boolean; readonly watts?: number | null },
+  ): GroupRideSession =>
+    stepGroupRideSession(session, {
+      ticks: FRAME_MS / 1_000 / SIMULATION_STEP_SECONDS,
+      rider: {
+        distanceM: session.rider.distanceM + speedMps * (FRAME_MS / 1_000),
+        speedMps,
+      },
+      riderStopped: more.stopped ?? false,
+      paused: more.paused ?? false,
+      powerWatts: more.watts === undefined ? 150 : more.watts,
+      thresholdWatts: null,
+    });
+
+  /** `seconds` of frames from `session`, the rider holding the wheel ahead of their seat. */
+  function onTheWheel(session: GroupRideSession, seconds: number): GroupRideSession {
+    let riding = session;
+    for (let at = FRAME_MS; at <= seconds * 1_000; at += FRAME_MS) {
+      const { order } = riding.state.rotation;
+      const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
+      const wheel = riding.state.bots[order[seat - 1] ?? ''];
+      const speedMps =
+        wheel === undefined
+          ? riding.groupSpeedMps
+          : (wheel.distanceM +
+              wheel.speedMps * (FRAME_MS / 1_000) -
+              BOT_TACTIC_WHEEL_GAP_METRES -
+              riding.rider.distanceM) /
+            (FRAME_MS / 1_000);
+      riding = framed(riding, Math.max(0, speedMps), {});
+    }
+    return riding;
+  }
+
+  /** The session after `seconds` of paused frames, the rider as the pause found them. */
+  function pausedFor(session: GroupRideSession, seconds: number): GroupRideSession {
+    let held = session;
+    for (let at = FRAME_MS; at <= seconds * 1_000; at += FRAME_MS) {
+      held = stepGroupRideSession(held, {
+        ticks: FRAME_MS / 1_000 / SIMULATION_STEP_SECONDS,
+        rider: held.rider,
+        riderStopped: false,
+        paused: true,
+        powerWatts: 150,
+        thresholdWatts: null,
+      });
+    }
+    return held;
+  }
+
+  it('across a 60 s pause: every bot’s odometer, the plan’s elapsed, the pull’s timer and the cue clock are as they were', () => {
+    // Forty seconds in: the line rotating, a bot on the front with its pull's timer running.
+    const before = onTheWheel(started(), 40);
+    expect(before.state.rotation.pull).not.toBeNull();
+    const after = pausedFor(before, 60);
+    // The whole of the rules' state, the object it was: the clock, every bot, the rotation
+    // and its pull, no-drop, and the ledger the plan's elapsed time is read from.
+    expect(after.state).toBe(before.state);
+    expect(after.state.atMs).toBe(40_000);
+    for (const id of before.botIds) {
+      expect(after.state.bots[id]?.distanceM, id).toBe(before.state.bots[id]?.distanceM);
+    }
+    expect(after.state.ledger).toBe(before.state.ledger);
+    expect(after.state.rotation.pull).toBe(before.state.rotation.pull);
+    // The cue selector, its clock and its timers; the last cue; the log; the drawing.
+    expect(after.cues).toBe(before.cues);
+    expect(after.cue).toBe(before.cue);
+    expect(after.log).toBe(before.log);
+    expect(after.pack).toBe(before.pack);
+    expect(after.groupSpeedMps).toBe(before.groupSpeedMps);
+    // And what the HUD and the kept ride read of it.
+    expect(groupRideStrip(after, true)).toStrictEqual(groupRideStrip(before, true));
+    const timed = groupRideTimed(before, 0);
+    expect(groupRideFact(pausedFor(timed, 60))).toStrictEqual(groupRideFact(timed));
+    expect(after.held).toBe(true);
+    expect(before.held).toBe(false);
+  });
+
+  it('is held by a paused frame on which the simulation ran no step: the game holds the rider too', () => {
+    const before = onTheWheel(started(), 40);
+    const held = stepGroupRideSession(before, {
+      ticks: 0,
+      rider: before.rider,
+      riderStopped: false,
+      paused: true,
+      powerWatts: 150,
+      thresholdWatts: null,
+    });
+    expect(held.held).toBe(true);
+    expect(held.riderDraft).toBe(1);
+    expect(held.state).toBe(before.state);
+    // Not paused, a frame with no step is still nothing at all.
+    expect(
+      stepGroupRideSession(before, {
+        ticks: 0,
+        rider: before.rider,
+        riderStopped: false,
+        paused: false,
+        powerWatts: 150,
+        thresholdWatts: null,
+      }),
+    ).toBe(before);
+  });
+
+  it('on resume carries on from the tick it stopped at: the same ride as one that never paused, tick for tick', () => {
+    const before = onTheWheel(started(), 40);
+    const paused = onTheWheel(pausedFor(before, 60), 30);
+    const never = onTheWheel(before, 30);
+    // No catch-up, no wait booked, nothing said for the pause: the two rides are one.
+    expect(paused.state).toStrictEqual(never.state);
+    expect(paused.cues).toStrictEqual(never.cues);
+    expect(paused.cue).toStrictEqual(never.cue);
+    expect(paused.log).toStrictEqual(never.log);
+    expect(paused.held).toBe(false);
+    // The first tick after it moves each bot one tick on, and says no cue.
+    const first = stepGroupRideSession(pausedFor(before, 60), {
+      ticks: 1,
+      rider: before.rider,
+      riderStopped: false,
+      powerWatts: 150,
+      thresholdWatts: null,
+    });
+    for (const id of before.botIds) {
+      const was = before.state.bots[id] as {
+        readonly distanceM: number;
+        readonly speedMps: number;
+      };
+      const moved = (first.state.bots[id]?.distanceM ?? 0) - was.distanceM;
+      expect(moved, id).toBeGreaterThan(0);
+      expect(moved, id).toBeLessThan(2 * was.speedMps * SIMULATION_STEP_SECONDS + 0.01);
+    }
+    expect(first.state.atMs).toBe(before.state.atMs + SIMULATION_STEP_SECONDS * 1_000);
+    expect(first.cue).toBe(before.cue);
+    expect(first.phase).not.toBe('waiting');
+  });
+
+  it('says nothing and waits for nobody through the pause: no waiting, no regroup, whatever the rider’s power reads', () => {
+    const before = onTheWheel(started(), 40);
+    for (const watts of [150, 0, null]) {
+      let held = before;
+      for (let at = FRAME_MS; at <= 60_000; at += FRAME_MS) {
+        held = framed(held, 0, { paused: true, stopped: watts === null, watts });
+        expect(held.phase).toBe(before.phase);
+        expect(held.cue).toBe(before.cue);
+        expect(groupRideStrip(held, watts !== null).waiting).toBeUndefined();
+      }
+      expect(held.state).toBe(before.state);
+    }
+  });
+
+  it('reads the rider from where the pause left them: a rider who rolled on while it was paused is not read across it', () => {
+    const before = onTheWheel(started(), 40);
+    // Three metres on while paused, in twelve frames.
+    let held = before;
+    for (let frame = 0; frame < 12; frame += 1) held = framed(held, 1, { paused: true });
+    expect(held.rider.distanceM).toBeCloseTo(before.rider.distanceM + 3, 6);
+    expect(held.state).toBe(before.state);
+    // The next step is the one a session with the rider put there would take.
+    const next = {
+      ticks: 5,
+      rider: { distanceM: held.rider.distanceM + 2, speedMps: 8 },
+      riderStopped: false,
+      powerWatts: 150,
+      thresholdWatts: null,
+    };
+    expect(stepGroupRideSession(held, next).state).toStrictEqual(
+      stepGroupRideSession({ ...before, rider: held.rider }, next).state,
+    );
+  });
+
+  it('a power reading that is not live, with the ride not paused, still has the line wait as it did', () => {
+    const before = onTheWheel(started(), 40);
+    let waiting = before;
+    for (let at = FRAME_MS; at <= 20_000; at += FRAME_MS) {
+      waiting = framed(waiting, 0, { stopped: true, watts: null });
+    }
+    // The group's clock ran, the line waits, and it has slowed for the rider who stopped.
+    expect(waiting.state.atMs).toBe(60_000);
+    expect(waiting.phase).toBe('waiting');
+    expect(waiting.held).toBe(false);
+    const front = waiting.state.rotation.order[0] as string;
+    expect(waiting.state.bots[front]?.speedMps).toBeLessThan(
+      (before.state.bots[front]?.speedMps ?? 0) * 0.7,
+    );
+    expect(waiting.state.bots[front]?.distanceM).toBeGreaterThan(
+      before.state.bots[front]?.distanceM ?? 0,
+    );
+  });
+
+  it('draws the group standing: each bot where the newest tick left it, at no speed, whatever part of a step the frame is', () => {
+    const before = onTheWheel(started(), 40);
+    const held = pausedFor(before, 5);
+    const at = held.rider.distanceM;
+    const standing = groupRideDrawing(held, at, 0);
+    for (const behindSeconds of [SIMULATION_STEP_SECONDS / 4, SIMULATION_STEP_SECONDS / 2, 0.04]) {
+      expect(groupRideDrawing(held, at, behindSeconds)).toStrictEqual(standing);
+    }
+    expect(standing.raceBots.every((bot) => bot.speedMetresPerSecond === 0)).toBe(true);
+    expect(standing.raceBots.every((bot) => bot.swayMetresPerSecond === 0)).toBe(true);
+    held.botIds.forEach((id, index) => {
+      const bot = held.state.bots[id] as { readonly distanceM: number };
+      expect(standing.raceBots[index]?.distanceMetres).toBeCloseTo(
+        bot.distanceM + (held.pack.get(id)?.shift ?? 0),
+        9,
+      );
+    });
+    // Riding, a frame part of a step behind draws each bot that far back along its speed.
+    const riding = groupRideDrawing(before, at, SIMULATION_STEP_SECONDS / 2);
+    expect(riding.raceBots[0]?.distanceMetres).toBeLessThan(
+      standing.raceBots[0]?.distanceMetres ?? 0,
+    );
+    expect(riding.raceBots[0]?.speedMetresPerSecond).toBeGreaterThan(0);
+  });
+
+  it('gives the rider no shelter from a group that stands, and their own again on the first step after', () => {
+    const before = onTheWheel(started(), 40);
+    // Sheltered on the wheel as the pause begins.
+    expect(before.riderDraft).toBeLessThan(0.75);
+    // Paused, and rolling on at speed as down a descent: no draft, from the first paused step.
+    let held = before;
+    for (let frame = 0; frame < 20; frame += 1) {
+      held = framed(held, before.rider.speedMps, { paused: true });
+      expect(held.riderDraft).toBe(1);
+    }
+    expect(pausedFor(before, 60).riderDraft).toBe(1);
+    // Resumed where the pause found them, the next step reads the draft the line gives them.
+    const resumed = stepGroupRideSession(pausedFor(before, 60), {
+      ticks: 1,
+      rider: before.rider,
+      riderStopped: false,
+      powerWatts: 150,
+      thresholdWatts: null,
+    });
+    expect(resumed.riderDraft).toBeLessThan(0.75);
+  });
+
+  it('keeps a pull-off pressed just before the pause for the tick the ride resumes on', () => {
+    // On the front, the press taken, and the ride paused before the next step.
+    let session = onTheWheel(started({ bots: 3 }), 20);
+    const steadyOnFront = (now: GroupRideSession): boolean =>
+      now.role === 'on-front' && now.phase === 'steady';
+    for (let at = 0; at < 600 && !steadyOnFront(session); at += 1) {
+      session = onTheWheel(session, FRAME_MS / 1_000);
+    }
+    expect(steadyOnFront(session)).toBe(true);
+    const pressed = pressGroupPullOff(session);
+    expect(pressed.pullOffPressed).toBe(true);
+    const held = pausedFor(pressed, 10);
+    expect(held.pullOffPressed).toBe(true);
+    expect(held.presses).toBe(pressed.presses);
+    // Resumed, the rotation is handed it: the rider is aside within two windows.
+    const resumed = onTheWheel(held, 2);
+    expect(resumed.pullOffPressed).toBe(false);
+    expect(resumed.state.rotation.aside).toBe(GROUP_RIDE_RIDER_ID);
+  });
+
+  it('the rules’ version is raised for it', () => {
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(15);
   });
 });
 

@@ -150,6 +150,14 @@ const SCENES: readonly Scene[] = [
     query: '?room=race',
     surfaces: ['game-hud'],
   },
+  // #3621: a group ride standing under the rider's own pause of the recording,
+  // the only state that puts *Resume ride* on the HUD.
+  {
+    name: 'the game, a group ride over a paused recording',
+    page: 'ride',
+    query: '?group=ride&recording=paused',
+    surfaces: ['game-hud'],
+  },
   // #788: a room's running race with the rider following another, which puts
   // #789's *Report* on the HUD.
   {

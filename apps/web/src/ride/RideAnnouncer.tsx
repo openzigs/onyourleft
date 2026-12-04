@@ -27,6 +27,7 @@
  * | `RideWorkoutSnapshot.carryOn`, when it appears or changes (#2669) | `trainer-lost` | `workout/carry-on-text.ts`, the words `WorkoutPanel` shows |
  * | `RideWorkoutSnapshot.rescue`, when it appears or its reason changes (#585) | `workout-fault` | "Eased: …", the words `WorkoutPanel` shows |
  * | `TrainerSnapshot.ergRescue`, when it appears or its reason changes (#598) | `workout-fault` | "Eased: …", the words `TrainerPanel` shows |
+ * | `RideWorkoutSnapshot.test.over`, when a stall or *Stop the test* ends a test's effort (#3677) | `workout-fault` | `TEST_OVER_REASON`, the words `WorkoutPanel` shows |
  * | `RideWorkoutSnapshot.nowRiding`, when it changes | `interval-now` | "Now: …" (#394) |
  * | the next block, `lead` seconds before it | `interval-ahead` | #398's sentence |
  * | the side camera's link, when it goes (#551) | `side-camera-lost` | `side-camera.ts` §`SIDE_CAMERA_LOST_SENTENCE` |
@@ -216,6 +217,8 @@ interface Seen {
   readonly manualReason: string | undefined;
   readonly manualEased: string | undefined;
   readonly nowRiding: string | undefined;
+  /** #3677: the sentence saying a test's effort is over, once it ended early. */
+  readonly testOver: string | undefined;
   readonly sideCamera: SideControlState | undefined;
   readonly keepAliveFailed: boolean;
   /**
@@ -242,6 +245,7 @@ function seenIn(
     manualReason: trainer.ergRescue?.reason,
     manualEased: trainer.ergRescue === undefined ? undefined : rescueSentence(trainer.ergRescue),
     nowRiding: workout?.nowRiding,
+    testOver: workout?.test?.over,
     sideCamera,
     keepAliveFailed,
     heldPress: trainer.ergHeld?.press,
@@ -269,6 +273,12 @@ function changes(before: Seen, now: Seen): AnnouncementEvent[] {
   }
   if (now.fault !== before.fault && now.fault !== undefined) {
     events.push({ kind: 'workout-fault', text: `Heads up: ${now.fault}` });
+  }
+  // #3677: a test's effort ended by a stall or the rider's press — the
+  // trainer has just been released under them, so `workout-fault`'s rank, as
+  // the rescue has, and it wins the window over the cool-down's "Now: …".
+  if (now.testOver !== before.testOver && now.testOver !== undefined) {
+    events.push({ kind: 'workout-fault', text: now.testOver });
   }
   // #585: the stall rescue, as `workout-fault` — rank 2 and spoken with
   // announcements off, because it is the machine under the rider holding a
@@ -452,6 +462,8 @@ export function RideAnnouncer({
   const lead = preference.intervalLeadSeconds;
   const timeline = workout?.timeline;
   const elapsedSeconds = workout?.elapsedSeconds;
+  // #3682: a test ridden from a starting point is never "your threshold".
+  const against = workout?.against ?? 'own';
   const status = workout?.status;
   const holdText = workout?.hold === undefined ? undefined : holdSentence(workout.hold);
   const waitingPlan = workout?.replan?.waiting;
@@ -467,6 +479,7 @@ export function RideAnnouncer({
     manualReason,
     manualEased,
     nowRiding,
+    testOver,
     heldPress,
     heldText,
   } = seenIn(trainer, workout, sideCamera, keepAliveFailed);
@@ -481,6 +494,7 @@ export function RideAnnouncer({
       manualReason,
       manualEased,
       nowRiding,
+      testOver,
       sideCamera,
       keepAliveFailed,
       heldPress,
@@ -536,6 +550,7 @@ export function RideAnnouncer({
       manualReason,
       manualEased,
       nowRiding,
+      testOver,
       sideCamera,
       keepAliveFailed,
       heldPress,
@@ -593,7 +608,7 @@ export function RideAnnouncer({
       timeline !== undefined &&
       elapsedSeconds !== undefined
     ) {
-      const ahead = upcomingBlock(timeline, elapsedSeconds, lead);
+      const ahead = upcomingBlock(timeline, elapsedSeconds, lead, against);
       if (ahead !== undefined && ahead.boundary !== offered.current) {
         offered.current = ahead.boundary;
         events.push({ kind: 'interval-ahead', text: ahead.sentence });
@@ -609,6 +624,7 @@ export function RideAnnouncer({
     manualReason,
     manualEased,
     nowRiding,
+    testOver,
     sideCamera,
     keepAliveFailed,
     heldPress,
@@ -617,6 +633,7 @@ export function RideAnnouncer({
     lead,
     timeline,
     elapsedSeconds,
+    against,
     status,
     holdText,
     waitingPlan,

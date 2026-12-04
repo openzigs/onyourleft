@@ -87,3 +87,13 @@ describe('the lookahead — #398', () => {
     );
   });
 });
+
+describe('the lookahead on a test ridden from a starting point — #3682', () => {
+  it('says "your starting point", never a threshold the rider does not have', () => {
+    const sentence = upcomingBlock(TIMELINE, 600 - LEAD, LEAD, 'starting-point')?.sentence;
+    expect(sentence).toBe(
+      'In 10 seconds: harder — 5 minutes at 95 percent of your starting point.',
+    );
+    expect(sentence).not.toMatch(/threshold/);
+  });
+});

@@ -89,7 +89,7 @@ import {
   resolvedInsets,
   type Insets,
 } from './insets';
-import type { RideViewControl, RideViewMeasurement, RideViewNotice } from './rideview-harness';
+import type { Box, RideViewControl, RideViewMeasurement, RideViewNotice } from './rideview-harness';
 import { attachSharedPageOnFailure, releaseSharedPage, sharedPage } from './shared-load';
 
 import { AA_TEXT, contrastRatio } from '../src/design/contrast';
@@ -3539,3 +3539,173 @@ for (const viewport of [TABLET, TABLET_IN_THE_SHELL]) {
     expect(margin, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
   });
 }
+
+/**
+ * #3681 — a threshold test's protocol sentence, above *"Now: …"* in the
+ * running workout's section (`rideview.html?workout=ramp-test`, the ramp's
+ * effort against 237 W, whose "about" sentence is the longer of the two).
+ *
+ * Held at the three sizes the issue names: the landscape tablet inside the
+ * Android shell, an upright phone, and that tablet with the root text size at
+ * 200 %. At each, the sentence wraps inside its own box and is not clipped,
+ * and every ride control on the screen (Pause, Stop, End workout and the
+ * rest outside the sensors group) ends no closer to the fold than
+ * {@link FOLD_MARGIN_PIXELS} wherever it did so with the sentence absent
+ * (`?workout=running`, the same section with no test): the sentence may not
+ * push a control that cleared the fold past it.
+ */
+const PROTOCOL_SIZES: readonly { readonly viewport: Viewport; readonly text200: boolean }[] = [
+  { viewport: TABLET_IN_THE_SHELL, text200: false },
+  { viewport: { name: 'a phone upright — 390×844', width: 390, height: 844 }, text200: false },
+  { viewport: TABLET_IN_THE_SHELL, text200: true },
+];
+
+interface ProtocolSeen {
+  readonly text: string;
+  readonly box: Box | undefined;
+  readonly clipped: boolean;
+  readonly lines: number;
+  readonly nextText: string;
+}
+
+async function protocolLine(page: Page): Promise<ProtocolSeen> {
+  return page.evaluate(() => {
+    const line = document.querySelector<HTMLElement>('[data-oyl-test-protocol]');
+    if (line === null) return { text: '', box: undefined, clipped: false, lines: 0, nextText: '' };
+    const rect = line.getBoundingClientRect();
+    const height = Number.parseFloat(getComputedStyle(line).lineHeight);
+    return {
+      text: line.textContent ?? '',
+      box: {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      },
+      clipped: line.scrollWidth > line.clientWidth + 1 || line.scrollHeight > line.clientHeight + 1,
+      lines: Number.isFinite(height) && height > 0 ? Math.round(rect.height / height) : 0,
+      nextText: line.nextElementSibling?.textContent ?? '',
+    };
+  });
+}
+
+/** Each ride control by name, with its margin to the fold. */
+function controlMargins(seen: RideViewMeasurement, viewport: Viewport): Map<string, number> {
+  return new Map(
+    seen.controls
+      .filter((each) => each.group !== 'sensors')
+      .map((each) => [each.name, foldMargin(each.box.bottom, viewport)]),
+  );
+}
+
+test.describe('a threshold test’s protocol sentence — #3681', () => {
+  for (const { viewport, text200 } of PROTOCOL_SIZES) {
+    const size = `${viewport.name}${text200 ? ', text 200 %' : ''}`;
+    test(`wraps whole above “Now:”, and pushes no ride control past the fold — ${size}`, async ({
+      page,
+    }, testInfo) => {
+      const load = async (query: string): Promise<RideViewMeasurement> => {
+        await open(page, viewport, query);
+        if (text200) {
+          await page.evaluate(() => {
+            document.documentElement.style.fontSize = '200%';
+          });
+        }
+        return measure(page);
+      };
+
+      const without = controlMargins(await load('?workout=running'), viewport);
+      const seen = await load('?workout=ramp-test');
+      const line = await protocolLine(page);
+      const withIt = controlMargins(seen, viewport);
+
+      // The apparatus: the sentence is there, and so are the controls measured.
+      expect(line.text).toBe("Ramp: about +14 W each minute. Ride until you can't hold it.");
+      expect([...withIt.keys()]).toEqual(expect.arrayContaining(['Pause', 'Stop']));
+      expect(line.nextText).toMatch(/^Now: /);
+
+      // Whole: inside the viewport across, and nothing cut off.
+      expect(line.clipped).toBe(false);
+      expect(line.box?.left ?? -1).toBeGreaterThanOrEqual(0);
+      expect(line.box?.right ?? Infinity).toBeLessThanOrEqual(viewport.width + SUBPIXEL_TOLERANCE);
+
+      const pushed = [...withIt].filter(
+        ([name, margin]) =>
+          (without.get(name) ?? -Infinity) >= FOLD_MARGIN_PIXELS && margin < FOLD_MARGIN_PIXELS,
+      );
+      const note =
+        `the sentence ${(line.box?.height ?? 0).toFixed(0)} px, ${String(line.lines)} line(s); ` +
+        [...withIt]
+          .map(
+            ([name, margin]) =>
+              `${name} ${margin.toFixed(1)} px (${(without.get(name) ?? Number.NaN).toFixed(1)} without)`,
+          )
+          .join(', ');
+      testInfo.annotations.push({
+        type: 'protocol sentence, margins to the fold',
+        description: note,
+      });
+      console.log(`#3681 protocol sentence — ${size}: ${note}`);
+      expect(
+        pushed.map(([name, margin]) => `${name} ${margin.toFixed(1)} px`),
+        note,
+      ).toEqual([]);
+    });
+  }
+});
+
+/**
+ * #3677 — *Stop the test*, the one control a threshold test has, in the ramp's
+ * effort (`rideview.html?workout=ramp-test`). At each size: a 48 × 48 CSS px
+ * target, nothing this screen draws over it, and its margin to the fold
+ * published. At the landscape tablet in the Android shell it clears the fold
+ * by {@link FOLD_MARGIN_PIXELS}; at an upright phone and at 200 % text the
+ * running workout's section is below the fold on `main` already (*End
+ * workout* there: −174.9 and −358.1 px on a Mac), so the margin is published
+ * and the control is held to be reachable and uncovered once scrolled to, and
+ * no further — see the pull request's "Deferred".
+ */
+test.describe('Stop the test — #3677', () => {
+  for (const { viewport, text200 } of PROTOCOL_SIZES) {
+    const size = `${viewport.name}${text200 ? ', text 200 %' : ''}`;
+    test(`a 48 px target nothing covers, and its margin to the fold — ${size}`, async ({
+      page,
+    }, testInfo) => {
+      await open(page, viewport, '?workout=ramp-test');
+      if (text200) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+        });
+      }
+      const stop = page.getByRole('button', { name: 'Stop the test', exact: true });
+      await expect(stop).toHaveCount(1);
+      await expect(stop).toHaveAccessibleDescription(
+        'Press when you cannot hold the target. A ramp ends when you stop, so your result counts.',
+      );
+      const before = await stop.boundingBox();
+      if (before === null) throw new Error('Stop the test has no box');
+      const margin = foldMargin(before.y + before.height, viewport);
+      const note = `Stop the test ends ${margin.toFixed(1)} px above the fold, ${before.width.toFixed(0)} × ${before.height.toFixed(0)} px`;
+      testInfo.annotations.push({ type: 'Stop the test, margin to the fold', description: note });
+      console.log(`#3677 Stop the test — ${size}: ${note}`);
+
+      expect(before.width).toBeGreaterThanOrEqual(RIDE_TIME_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+      expect(before.height).toBeGreaterThanOrEqual(RIDE_TIME_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+      if (viewport === TABLET_IN_THE_SHELL && !text200) {
+        expect(margin, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
+      }
+
+      // Nothing this screen can show is over it: the topmost element at its
+      // centre is the control, once it is on the screen.
+      await stop.scrollIntoViewIfNeeded();
+      const onTop = await stop.evaluate((button) => {
+        const box = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return hit !== null && (hit === button || button.contains(hit));
+      });
+      expect(onTop, note).toBe(true);
+    });
+  }
+});

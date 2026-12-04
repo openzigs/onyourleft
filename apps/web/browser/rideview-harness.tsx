@@ -74,6 +74,7 @@ import {
   expandWorkout,
   kilocalories,
   metres,
+  RAMP_TEST,
   seconds,
   tailorWorkout,
   thresholdShare,
@@ -128,11 +129,19 @@ const PATIENCE_MS = 10_000;
 const REPLANS_AVAILABLE =
   new URLSearchParams(window.location.search).get('replans') === 'available';
 
+/**
+ * `rideview.html?threshold=none` — #3682: a rider with no threshold power, so
+ * the chooser refuses every workout. With `&from=150` the address offers the
+ * ramp test from a starting point of 150 W, which is the one *Ride* then.
+ */
+const NO_THRESHOLD = new URLSearchParams(window.location.search).get('threshold') === 'none';
+const STARTING_POINT = new URLSearchParams(window.location.search).get('from');
+
 const RIDER: AthleteRecord = {
   id: ATHLETE,
   displayName: 'Harness',
   createdAt: unixSeconds(1),
-  thresholdPower: watts(250),
+  ...(NO_THRESHOLD ? {} : { thresholdPower: watts(250) }),
   ...(REPLANS_AVAILABLE ? { thresholdHeartRate: beatsPerMinute(170) } : {}),
 };
 
@@ -872,6 +881,9 @@ function snapshot(): RideSnapshot {
   if (WORKOUT_STATE === 'cadence') {
     return { ...riding, workout: cadenceWorkout() };
   }
+  if (WORKOUT_STATE === 'ramp-test') {
+    return { ...riding, workout: rampTestWorkout() };
+  }
   if (WORKOUT_STATE !== 'eased' && WORKOUT_STATE !== 'running') {
     return riding;
   }
@@ -890,6 +902,32 @@ function snapshot(): RideSnapshot {
       thresholdWatts: 250,
       trace: graphTrace(WORKOUT_STATE === 'eased' ? 0 : 225),
     },
+  };
+}
+
+/**
+ * `rideview.html?workout=ramp-test` — #3681: the ramp test in its fifth step,
+ * so the protocol sentence (`workout/test-protocol-text.ts`) stands above
+ * *"Now: …"* in the running workout's section. Against 237 W, whose sentence
+ * says "about", the longer of the two the effort can say. Through the stub's
+ * snapshot, for {@link WORKOUT_STATE}'s reason: which stage the sentence is
+ * chosen by is `ride/test-protocol.test.tsx`'s to assert.
+ */
+function rampTestWorkout(): NonNullable<RideSnapshot['workout']> {
+  const workout = tailorWorkout(RAMP_TEST.template, {});
+  return {
+    name: workout.name,
+    status: 'running',
+    elapsedSeconds: 480 + 4 * 60 + 30,
+    totalSeconds: 480 + 24 * 60 + 600,
+    holdingWatts: 199,
+    nowRiding: '1 min at 84%',
+    fault: undefined,
+    rescue: undefined,
+    timeline: expandWorkout(workout),
+    thresholdWatts: 237,
+    test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
+    trace: graphTrace(199),
   };
 }
 
@@ -1809,7 +1847,10 @@ async function run(): Promise<void> {
   if (host === null) {
     throw new Error('rideview harness: #shell is missing from rideview.html');
   }
-  window.location.hash = '#/ride';
+  window.location.hash =
+    STARTING_POINT === null
+      ? '#/ride'
+      : `#/ride?workout=built-in%3Aramp-test&from=${encodeURIComponent(STARTING_POINT)}`;
   if (ZOOMED) {
     localStorage.setItem(RIDE_READINGS_STORAGE_KEY, JSON.stringify({ zoomed: true }));
   } else {
@@ -1891,20 +1932,32 @@ async function run(): Promise<void> {
   } else if (
     WORKOUT_STATE === 'eased' ||
     WORKOUT_STATE === 'running' ||
+    WORKOUT_STATE === 'ramp-test' ||
     GRAPH_FIXTURE !== undefined
   ) {
+    // #3677: a threshold test's one control says *Stop the test* in its place.
+    const ends = WORKOUT_STATE === 'ramp-test' ? 'Stop the test' : 'End workout';
     await until('the running workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
-        (each) => textOf(each) === 'End workout',
+        (each) => textOf(each) === ends,
       ),
     );
     if (WORKOUT_STATE === 'eased') {
       await until('the Eased notice', easedElement);
     }
+  } else if (NO_THRESHOLD && STARTING_POINT === null) {
+    // #3682: no threshold and no starting point: the sentence, and no *Ride*.
+    await until('the refusal with no threshold', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer p')].find((each) =>
+        textOf(each).startsWith('Set your threshold power'),
+      ),
+    );
   } else {
+    // #3682: from a starting point, the offered test is the one to ride.
+    const name = STARTING_POINT === null ? WORKOUT.name : 'Ramp test';
     await until('the control that starts a workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
-        (each) => textOf(each) === `Ride ${WORKOUT.name}`,
+        (each) => textOf(each) === `Ride ${name}`,
       ),
     );
   }
