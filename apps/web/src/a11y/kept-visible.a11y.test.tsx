@@ -302,7 +302,11 @@ const KEPT: Record<RouteId, Kept> = {
     reason:
       'what it tucks (#1011) is how the loadout works and where the realistic world goes when it cannot load; every trainer notice and #503’s promise stay boxes above Ride. Its safety notices render only in states the walk does not reach; two mounted cases below cover them',
   },
-  workouts: { sentences: [], reason: NOTHING_TUCKED },
+  workouts: {
+    sentences: [],
+    reason:
+      'it tucks the import form (#3649), a rarely used action, in a closed disclosure under the builder; its one privacy sentence, that the file is read on this device and never sent, is about the file picker beside it and is on screen whenever that picker is, so none is kept-visible. Nothing that changes a trainer is tucked',
+  },
   activities: { sentences: ACTIVITIES_KEPT_VISIBLE },
   analysis: { sentences: ANALYSIS_KEPT_VISIBLE },
   // #1442: who can see a shared route is said beside a CHOSEN route, where
