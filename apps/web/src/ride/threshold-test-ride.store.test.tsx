@@ -262,6 +262,11 @@ describe('Stop the test through the controller — #3677', () => {
 
     const mark = on.written.length;
     await activateWithKeyboard(stop);
+    // The rest is the trainer's: the screen is put away, as leaving the Ride
+    // screen does, so twenty minutes of ticks do not each re-render it. With
+    // it up, this case ran past the 5 s case time on a loaded CI shard.
+    mounted.unmount();
+    mounted = undefined;
     await on.ride(60 * 20);
     await settle();
 
