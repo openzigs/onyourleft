@@ -73,6 +73,7 @@ import {
   type WorkoutTimeline,
   powerZones,
   seconds,
+  segmentAt,
   unixSeconds,
   type PacerDecisionRecord,
   type PlayerStatus,
@@ -81,6 +82,7 @@ import {
   type Seconds,
   type GeographicPosition,
   type ThresholdTest,
+  type ThresholdTestKind,
   type TimeInZones,
   type UnixSeconds,
   type Watts,
@@ -204,6 +206,7 @@ import {
   type TestRideEstimate,
 } from '../workouts/threshold-test-result';
 import type { HoldOff, WorkoutHold } from '../workout/hold-text';
+import { testStageOfBlock, type RiddenTestStage } from '../workout/test-protocol-text';
 import type { ReplanPort } from '../workout/replan-port';
 import { warmReplan } from '../workout/replan-job';
 import { createReplanSession, type ReplanSession } from '../workout/replan-session';
@@ -413,6 +416,12 @@ function startsInside(timeline: WorkoutTimeline, at: Seconds): boolean {
   return Number.isFinite(at) && at >= 0 && at < timeline.totalSeconds;
 }
 
+/** A threshold test being ridden: which, and where in it the rider is — #3681. */
+export interface RideTestSnapshot {
+  readonly kind: ThresholdTestKind;
+  readonly stage: RiddenTestStage;
+}
+
 /**
  * A structured workout being ridden, as the screen reads it (#14).
  *
@@ -471,6 +480,13 @@ export interface RideWorkoutSnapshot {
    * so a fixture with no graph in it need not say.
    */
   readonly thresholdWatts?: number | undefined;
+  /**
+   * The threshold test being ridden, when this workout is one — #3681: which
+   * test, and which part of it the block being ridden is in, counted by the
+   * template's blocks as the estimate counts them. `undefined` for any other
+   * workout, which is how a screen knows to say nothing about a test.
+   */
+  readonly test?: RideTestSnapshot | undefined;
   /**
    * The last few minutes, one sample a second of the workout's own clock —
    * #1307: the target the trainer ACKNOWLEDGED, the rider's power and heart
@@ -4182,6 +4198,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       rescue: state.rescue,
       hold: holdOf(workout, segment),
       thresholdWatts: workout.thresholdWatts,
+      test: testOf(workout, shown, segment, state.player.status, state.player.elapsed),
       trace: workout.trace,
       replaced: replan?.replaced,
       replan:
@@ -4195,6 +4212,38 @@ export function createRideController(options: RideControllerOptions): RideContro
               off: replan.off,
             },
     };
+  };
+
+  /**
+   * Which threshold test the workout is, and the part of it being ridden —
+   * #3681. Before the first block that is the warm-up; after the last, the
+   * cool-down.
+   *
+   * ⚠️ The player reports no segment while it is idle, paused or finished, so
+   * a paused test is placed by its elapsed time on the timeline: a pause in the
+   * effort, which is how a ramp ends, is still the effort.
+   */
+  const testOf = (
+    current: WorkoutInProgress,
+    timeline: WorkoutTimeline,
+    segment: { readonly block: number } | undefined,
+    status: PlayerStatus,
+    elapsed: number,
+  ): RideTestSnapshot | undefined => {
+    const test = thresholdTestOf(current.record.id);
+    if (test === undefined) {
+      return undefined;
+    }
+    const block =
+      segment?.block ??
+      (status === 'finished' ? undefined : segmentAt(timeline, seconds(elapsed))?.block);
+    const stage =
+      block !== undefined
+        ? testStageOfBlock(test, block, timeline.workout.blocks.length)
+        : status === 'finished'
+          ? 'cool-down'
+          : 'warm-up';
+    return { kind: test.kind, stage };
   };
 
   /**

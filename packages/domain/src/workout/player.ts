@@ -373,6 +373,18 @@ function sameSegment(a: WorkoutSegment, b: WorkoutSegment): boolean {
   );
 }
 
+/**
+ * The watts a share of threshold asks the trainer for: rounded to a whole
+ * watt, as every target this player writes is — #3681.
+ *
+ * One function, so a sentence that states a target in watts
+ * (`library/test.ts` §`rampInWatts`) and the target the trainer is sent
+ * cannot round differently.
+ */
+export function targetWattsOf(thresholdPower: number, share: number): Watts {
+  return watts(Math.round(thresholdPower * share));
+}
+
 export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
   const { thresholdPower } = options;
   /** The plan being ridden. Replaced only by a waiting revision, at its boundary. */
@@ -592,7 +604,7 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       let holdReason: HoldReason | undefined;
       if (hold === undefined) {
         const effective = step.kind === 'relief' ? share * step.share : share;
-        target = watts(Math.round(thresholdPower * effective));
+        target = targetWattsOf(thresholdPower, effective);
       } else if (step.kind === 'relief') {
         // H9 again: the relief applies to what the hold holds now, and the
         // hold takes the eased number as its own. No heart-rate decision is

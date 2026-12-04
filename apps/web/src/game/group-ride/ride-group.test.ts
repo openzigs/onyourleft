@@ -629,6 +629,7 @@ describe("the rider's cue and the role strip — #3305", () => {
     return newCues(held).map(({ session }) => session.cue?.kind ?? '');
   }
 
+  // #3655: no `line-up` behind three bots: a line of four is under `CUE_LINE_UP_LINE_LEAST`.
   const TURN = ['next-up', 'your-pull', 'pull-off', 'ease', 'last-wheel', 'back-in-line'];
   /** Long enough for three turns, the fade and the next pull: each case rides one ride (#1688). */
   const FADE_SECONDS = 480;
@@ -639,7 +640,7 @@ describe("the rider's cue and the role strip — #3305", () => {
     const held = holdTheWheel(400, 180);
     const kinds = cuesOf(held);
     // Three turns in 400 s behind three bots: no correction for a rider who holds the wheel.
-    expect(kinds.slice(0, 18)).toStrictEqual([...TURN, ...TURN, ...TURN]);
+    expect(kinds.slice(0, 3 * TURN.length)).toStrictEqual([...TURN, ...TURN, ...TURN]);
     // Each is kept with the instant it was selected at.
     const firsts = newCues(held);
     expect(firsts).toHaveLength(kinds.length);
@@ -657,12 +658,19 @@ describe("the rider's cue and the role strip — #3305", () => {
     const held = holdTheWheel(FADE_SECONDS, 180, { level: 'learn', fade: true });
     const kinds = cuesOf(held);
     // Three turns as before, then the fade, said once.
-    expect(kinds.slice(0, 19)).toStrictEqual([...TURN, ...TURN, ...TURN, 'coaching-fades']);
+    expect(kinds.slice(0, 3 * TURN.length + 1)).toStrictEqual([
+      ...TURN,
+      ...TURN,
+      ...TURN,
+      'coaching-fades',
+    ]);
     expect(kinds.filter((kind) => kind === 'coaching-fades')).toHaveLength(1);
-    // After it, remind's events only: no next-up, no ease, no back-in-line.
-    const after = kinds.slice(19);
+    // After it, remind's events only: no line-up, no next-up, no ease, no back-in-line.
+    const after = kinds.slice(3 * TURN.length + 1);
     expect(after).toContain('your-pull');
-    expect(after.filter((kind) => ['next-up', 'ease', 'back-in-line'].includes(kind))).toEqual([]);
+    expect(
+      after.filter((kind) => ['line-up', 'next-up', 'ease', 'back-in-line'].includes(kind)),
+    ).toEqual([]);
     const fade = newCues(held).find(({ session }) => session.cue?.kind === 'coaching-fades');
     const end = last(held).session;
     expect(end.cues.level).toBe('remind');
