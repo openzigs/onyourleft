@@ -57,7 +57,7 @@
  */
 
 import { Check, Info } from 'lucide-react';
-import { useId, useState, type JSX } from 'react';
+import { useEffect, useId, useState, type JSX } from 'react';
 
 import {
   BOT_TIER_WATTS_PER_KILOGRAM,
@@ -84,7 +84,7 @@ import { ProfileShape } from '../design/illustration/ProfileShape';
 import { StatusMessage } from '../design/StatusMessage';
 import { Stepper } from '../design/Stepper';
 import { NO_ROUTES_YET } from '../routes/two-importers';
-import { hrefFor, routeById, ROUTE_BUILDER_ROUTE } from '../shell/routes';
+import { hrefFor, hrefForSettingsGroup, routeById, ROUTE_BUILDER_ROUTE } from '../shell/routes';
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
 import type { PacerStatus } from '../instance/pacer-port';
@@ -101,6 +101,8 @@ import {
   GROUP_RIDE_AVERAGE_TEXT,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
+  GROUP_RIDE_PLANNING_DELAY_MS,
+  GROUP_RIDE_PLANNING_TEXT,
   GROUP_WALKTHROUGH_OFFER_TEXT,
   type GroupRideAsked,
   type GroupRideChoice,
@@ -192,6 +194,55 @@ const GROUP_SUGGEST_ID = 'oyl-game-group-suggest';
 
 /** What the average is, over the route or each lap (#3447): what the speed box is described by. */
 const GROUP_AVERAGE_ID = 'oyl-game-group-average';
+
+/** The id of the line that says the group's plan is being made, which *Ride* is described by then (#3614). */
+const GROUP_PLANNING_ID = 'oyl-game-group-planning';
+
+/**
+ * Whether to SAY that the group's plan is being made — #3614, the owner's
+ * ruling of 2026-12-01: only once it has been in the making for
+ * {@link GROUP_RIDE_PLANNING_DELAY_MS}, so a short route's plan, which lands
+ * inside that, does not flash a sentence nobody can read. *Ride* is busy for
+ * the whole of the making either way; this holds back the words alone.
+ *
+ * One wait for one stretch of planning: a newer change that supersedes the
+ * solve under way keeps `planning` true, so the wait is not begun again and a
+ * rider stepping the pace is told once. The plan landing ends the stretch,
+ * and the next one waits afresh.
+ */
+function usePlanningSaid(planning: boolean): boolean {
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (!planning) return undefined;
+    const timer = setTimeout(() => {
+      setWaited(true);
+    }, GROUP_RIDE_PLANNING_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setWaited(false);
+    };
+  }, [planning]);
+  return planning && waited;
+}
+
+/** The line beside *Ride* that says the group's plan is being made (#3614): where and why is at its one use. */
+function GroupPlanningLine(props: { readonly offer: GroupRideOffer }): JSX.Element {
+  const { offer } = props;
+  const said = usePlanningSaid(offer.asked.planning === true);
+  return (
+    <p
+      id={GROUP_PLANNING_ID}
+      role="status"
+      className={
+        offer.unavailable === undefined && offer.chosen
+          ? 'oyl-chooser__planning oyl-chooser__planning--held'
+          : 'oyl-chooser__planning'
+      }
+    >
+      {said ? GROUP_RIDE_PLANNING_TEXT : ''}
+    </p>
+  );
+}
 
 /**
  * The three number boxes' ids — #994. Each box is labelled by a `<label for>`
@@ -850,12 +901,17 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // in it would be #237's defect again.
   const groupRide = onCircuit || onOpenWorld || onLevel ? undefined : props.groupRide;
   const groupRefused = groupRide?.asked.problem !== undefined;
+  // #3614: the group's plan is being made. *Ride* is busy, described by the
+  // line that says so, and a press is ignored until the plan is known: a ride
+  // started now would have no group in it, or would stop to solve one.
+  const groupPlanning = groupRide?.asked.planning === true;
   const refused = pacerRefused || windRefused || groupRefused;
   const describedBy =
     [
       pacerRefused ? PACER_PROBLEM_ID : undefined,
       windRefused ? WIND_PROBLEM_ID : undefined,
       groupRefused ? GROUP_PROBLEM_ID : undefined,
+      groupPlanning ? GROUP_PLANNING_ID : undefined,
     ]
       .filter((id) => id !== undefined)
       .join(' ') || undefined;
@@ -1016,10 +1072,12 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
             // as while a box refuses. The click is not guarded on `asking`
             // here — `GameView` §`startingRef` refuses it, so the refusal
             // holds for a press that lands before this re-renders.
-            unavailable={refused || props.asking}
+            // #3614: and busy while the group's plan is being made.
+            unavailable={refused || props.asking || groupPlanning}
+            busy={groupPlanning}
             describedBy={describedBy}
             onClick={() => {
-              if (refused) {
+              if (refused || groupPlanning) {
                 return;
               }
               if (onCircuit) {
@@ -1064,6 +1122,26 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
           has, and a rider with no recording running — most riders, at this
           screen — would otherwise have one more above it on every phone.
         */}
+        {/*
+          #3614, the owner's rulings of 2026-12-01: the app says when the
+          group's plan is being made, BESIDE *Ride* — the control that waits
+          for it — straight after it in the reading order and under it on the
+          screen, so it moves nothing #940 measures above. Its words wait
+          `GROUP_RIDE_PLANNING_DELAY_MS` (`usePlanningSaid`).
+
+          ⚠️ A live region that is THERE before it has words in it: one that
+          arrives with its words is not announced. So it is mounted wherever
+          the group's control is, with the switch off too (the PR's review:
+          under the switch's own `on` it arrived with the first plan's words,
+          and the switch being turned on was the one change said to nobody).
+          Polite, so it does not interrupt, and empty once the plan is known.
+          *Ride* is described by it while the plan is being made.
+
+          With the switch on it holds a line's height whether or not it has
+          words (`theme.css` §`.oyl-chooser__planning`), so the words coming
+          and going move no control under a rider who is stepping the pace.
+        */}
+        {groupRide === undefined ? null : <GroupPlanningLine offer={groupRide} />}
         {props.recording === undefined ? undefined : <RecordingLine offer={props.recording} />}
       </div>
       <h2 id={headingId}>Choose a route</h2>
@@ -1613,7 +1691,7 @@ function RealisticWorldLine(): JSX.Element {
       <p className="tw:m-0 tw:flex-1">
         <span className="oyl-chooser__world-label">Realistic world</span>
         {' · '}
-        <a href={hrefFor(routeById('settings'))}>Change in Settings</a>
+        <a href={hrefForSettingsGroup('games-and-world')}>Change in Settings</a>
       </p>
       <details className="oyl-chooser__world-more">
         <summary>
@@ -2205,7 +2283,9 @@ function LapRaceControl(props: {
           )}
           <p className="tw:m-0">
             {offer.assisted ? LAP_RACE_CHOICE_TEXT.assistedOn : LAP_RACE_CHOICE_TEXT.assistedOff}{' '}
-            <a href={hrefFor(routeById('settings'))}>{LAP_RACE_CHOICE_TEXT.assistedLink}</a>
+            <a href={hrefForSettingsGroup('games-and-world')}>
+              {LAP_RACE_CHOICE_TEXT.assistedLink}
+            </a>
           </p>
         </>
       ) : null}

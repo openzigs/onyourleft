@@ -644,7 +644,7 @@ describe('what the rider weighs (#325)', () => {
   }
 
   it('shows the settings screen the stored weight, in the stored units', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell
         capabilities={NO_BLUETOOTH}
@@ -661,7 +661,7 @@ describe('what the rider weighs (#325)', () => {
     // The port is what makes the control exist, so its absence is what the
     // accessibility suite would otherwise audit instead of the control —
     // `routes.a11y.test.tsx` §`settingsPort` records that trap.
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} />);
     await settle();
 
@@ -674,7 +674,7 @@ describe('what the rider weighs (#325)', () => {
     // `props.riderMass` would show the rider their old weight the moment they
     // saved a new one, and would ride them at it.
     const writes: (number | undefined)[] = [];
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell
         capabilities={NO_BLUETOOTH}
@@ -711,7 +711,7 @@ describe('what the rider weighs (#325)', () => {
    * is not cosmetic.
    */
   it('confirms a saved weight, which is the only announcement of the write', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell capabilities={NO_BLUETOOTH} athleteMass={massPort([])} riderMass={kilograms(70)} />,
     );
@@ -729,7 +729,7 @@ describe('what the rider weighs (#325)', () => {
   });
 
   it('confirms a cleared weight, on the branch that returns the rider to the default', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell capabilities={NO_BLUETOOTH} athleteMass={massPort([])} riderMass={kilograms(70)} />,
     );
@@ -754,7 +754,7 @@ describe('what the rider weighs (#325)', () => {
    * exactly when nothing had changed.
    */
   it('confirms a re-save of the weight already on the row', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(
       <AppShell capabilities={NO_BLUETOOTH} athleteMass={massPort([])} riderMass={kilograms(70)} />,
     );
@@ -953,7 +953,7 @@ describe('the kit colour reaches the ride (#623)', () => {
       }),
     };
 
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     const shell = await mount(
       <AppShell
         capabilities={NO_BLUETOOTH}
@@ -1080,7 +1080,7 @@ describe('the chosen rider reaches the ride (#2839)', () => {
       },
     };
 
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     const shell = await mount(
       <AppShell
         capabilities={NO_BLUETOOTH}
@@ -1144,7 +1144,7 @@ describe('the chosen rider reaches the ride (#2839)', () => {
 
     // A reload: a fresh shell given the row as `main.tsx` reads it.
     shell.unmount();
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     const reloaded = await mount(
       <AppShell
         capabilities={NO_BLUETOOTH}
@@ -1162,7 +1162,7 @@ describe('the chosen rider reaches the ride (#2839)', () => {
   });
 
   it('offers no choice where there is no store to keep it in, and says which rider is drawn', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     const shell = await mount(<AppShell capabilities={NO_BLUETOOTH} />);
     await settle();
 

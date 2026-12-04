@@ -698,6 +698,8 @@ const SAVED_TEST =
             basis: watts(359),
             windowSeconds: 60,
             multiplier: 0.75,
+            range: { low: watts(251), high: watts(288) },
+            caveats: [],
           },
         },
       }

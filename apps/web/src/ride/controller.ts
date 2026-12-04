@@ -3750,6 +3750,8 @@ export function createRideController(options: RideControllerOptions): RideContro
                     startedAt: finished.streams.startedAt,
                     sampleInterval: finished.streams.sampleInterval,
                     power: finished.streams.channels.power,
+                    // #3679: the number its steps were shares of.
+                    thresholdWatts: testInRide.workout.thresholdWatts,
                   }),
                 }),
           }

@@ -15,7 +15,10 @@
  *
  * *In line* — the rider's place in the line and the line's size, and under
  * it **the pull's countdown while the rider is on the front and at no other
- * time** (D-3.6), or else the gap to the wheel ahead. *Group* — the group's
+ * time** (D-3.6), or else the gap to the wheel ahead. **Where the rules have
+ * the rider in another seat than the place shown, the seat is under it in
+ * their place**: *Your place 4 of 8* (#3622, the owner's ruling of
+ * 2026-12-01). *Group* — the group's
  * speed now, and under it the average the rider chose for the ride (D-2.7:
  * two speeds, because the group rides faster than the average on the flat
  * and slower on a climb). Two fields, in a lap race's two places and under
@@ -144,6 +147,9 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   ease: 'Ease a little and let the line pass.',
   'last-wheel': 'The last wheel is coming. Slot in behind it.',
   'back-in-line': 'Back in the line. Recover.',
+  // #3622: a rider who has pulled off is still beside the rider, or, with the rider on the
+  // front, still ahead of them: so it names neither side. A draft for the owner's approval.
+  'hold-place': 'Hold your place: the rider who pulled off is dropping back.',
   climb: 'Climb ahead. The group holds a steady effort and the speed will drop.',
   // #3421, combo-1128c: "easing" read as broken beside a group standing at
   // 0 mph over the top. A draft for the owner's approval.
@@ -155,6 +161,10 @@ export const GROUP_RIDE_CUE_TEXT: Readonly<Record<CueKind, string>> = {
   surging: "You are above the group's speed. Ease back to it.",
   'past-front': 'You are past the front. Ease and drop back into the line.',
   'eased-too-much': 'You have drifted past the last wheel. Come back to it smoothly.',
+  // #3622, the owner's ruling of 2026-12-01: where to be, when it is not where the rider is.
+  // Drafts for the owner's approval; the seat itself is on the strip, since no cue carries a number.
+  'move-up': 'Your place is further up the line. Move up to it smoothly.',
+  'drop-back': 'Your place is further back in the line. Ease back into it.',
   'shorter-pull': 'Next time, try a shorter pull.',
   // #3422: said once, when learn fades to remind. Not an ADR 0101 D-5.2 draft: this build's.
   'coaching-fades': 'You have the rotation now. Fewer cues from here.',
@@ -202,6 +212,9 @@ export const GROUP_RIDE_MARK_TEXT: Readonly<Record<CueCorrectionKind, string>> =
   surging: 'Above group speed',
   'past-front': 'Past the front',
   'eased-too-much': 'Past the last wheel',
+  // #3622: where to be, said once for a seat and marked after.
+  'move-up': 'Place further up',
+  'drop-back': 'Place further back',
   'shorter-pull': 'Try a shorter pull',
 };
 
@@ -220,6 +233,8 @@ export const GROUP_RIDE_TEXT = {
   dropped: 'Dropped',
   offTheBack: 'Off the back',
   behind: 'behind the group',
+  // #3622: the rider's seat in the line, where it is not the place shown.
+  seat: (seat: number, of: number): string => `Your place ${String(seat)} of ${String(of)}`,
   // #3632: the line held for a rider who is on its wheel, under its speed.
   atYourPace: 'Riding at your pace',
   // #3421: the line held for the rider, in place of its speed.
@@ -337,6 +352,15 @@ export interface GroupRideHud {
    */
   readonly ahead?: boolean | undefined;
   /**
+   * The rider's seat in the line as the rules have it, 1 on the front, **only
+   * where it is not {@link place}** (#3622, the owner's ruling of 2026-12-01:
+   * "if I am supposed to be in a different position than I am, it should
+   * say"): under the place the strip reads *Your place 4 of 8*. For a rider
+   * who has pulled off it is the back of the line. Absent where the two
+   * agree, and for a rider off the line.
+   */
+  readonly seat?: number | undefined;
+  /**
    * In Quiet with a live reading (#3422): the rider's role, and the kind of
    * the cue for its shown time, which label the place field in place of *In
    * line*. Absent at every other level, whose strip is as it was.
@@ -370,14 +394,19 @@ export function groupRideReadings(
   units: UnitSystem,
 ): readonly HudReading[] {
   if (hud === undefined) return [];
+  // #3622: where the rider's seat is not the place shown, the seat, in place
+  // of the pull's countdown or the gap: where to be comes first. A drop
+  // ride's countdown is never given up for it.
   const under =
-    hud.pullLeftSeconds !== undefined
-      ? GROUP_RIDE_TEXT.pull(hud.pullLeftSeconds)
-      : hud.warningLeftSeconds !== undefined
-        ? GROUP_RIDE_TEXT.warning(hud.warningLeftSeconds)
-        : hud.gapMetres !== undefined && hud.gapMetres > 0
-          ? GROUP_RIDE_TEXT.gap(gapText(hud.gapMetres, units))
-          : undefined;
+    hud.warningLeftSeconds !== undefined && hud.pullLeftSeconds === undefined
+      ? GROUP_RIDE_TEXT.warning(hud.warningLeftSeconds)
+      : hud.seat !== undefined
+        ? GROUP_RIDE_TEXT.seat(hud.seat, hud.of)
+        : hud.pullLeftSeconds !== undefined
+          ? GROUP_RIDE_TEXT.pull(hud.pullLeftSeconds)
+          : hud.gapMetres !== undefined && hud.gapMetres > 0
+            ? GROUP_RIDE_TEXT.gap(gapText(hud.gapMetres, units))
+            : undefined;
   const speed = formatSpeed(metresPerSecond(Math.max(0, hud.groupSpeed)), units, 0);
   const target = formatSpeed(metresPerSecond(Math.max(0, hud.targetSpeed)), units, 0);
   // #3446: the quiet mark, none while the strip already says *Ahead* (#3493): one fact, one place.

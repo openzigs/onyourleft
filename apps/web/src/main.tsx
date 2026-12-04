@@ -60,6 +60,7 @@ import { gameSensors } from './game/sensors';
 import { fastestAttempt, ghostFromSpeed } from './game/ghost-source';
 import { ownThresholdHeartRateFrom, ownThresholdPowerFrom } from './game/own-threshold';
 import { bluetoothShell, isNativeShell, platformCapacitor, shellKind } from './support/capacitor';
+import { documentInForeground, trainerForShell } from './ride/foreground-trainer';
 import { platformServiceWorkerContainer, registerServiceWorker } from './offline/register';
 import {
   createUpdateWatcher,
@@ -490,14 +491,20 @@ async function buildPlatform(
       // subscriptions and its own view of which links are up, and the first
       // symptom would be a setpoint written to a device the transport had
       // already seen disconnect.
-      openTrainer: openCapacitorTrainer({
-        readMachine: async (deviceId) => mobile.readCapacitorFitnessMachine(plugin, deviceId),
-        openChannel: (deviceId) => mobile.createCapacitorFitnessMachineChannel(plugin, deviceId),
-        // #370. The same `plugin`, for the reason the comment above gives:
-        // asking a second one what the link resolved would be asking about a
-        // link this object does not hold.
-        resolvedUuids: async (deviceId) => mobile.readCapacitorResolvedUuids(plugin, deviceId),
-      }),
+      // #1764: in the iOS app no setpoint, grade or draft is sent while the
+      // app is in the background (D-15 on #15); Android's is unchanged.
+      openTrainer: trainerForShell(
+        openCapacitorTrainer({
+          readMachine: async (deviceId) => mobile.readCapacitorFitnessMachine(plugin, deviceId),
+          openChannel: (deviceId) => mobile.createCapacitorFitnessMachineChannel(plugin, deviceId),
+          // #370. The same `plugin`, for the reason the comment above gives:
+          // asking a second one what the link resolved would be asking about a
+          // link this object does not hold.
+          resolvedUuids: async (deviceId) => mobile.readCapacitorResolvedUuids(plugin, deviceId),
+        }),
+        bluetooth,
+        documentInForeground(globalThis.document),
+      ),
     });
     // #1435. The same `plugin`, for the reason `openTrainer` above gives: the
     // link whose signal is read is the one this object holds.
