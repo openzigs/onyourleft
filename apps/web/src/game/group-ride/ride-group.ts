@@ -1125,6 +1125,7 @@ function drawnPlace(session: GroupRideSession): number {
  * for them. The `regroup` cue needs no such rule: it is said once, in the
  * window a told hold begins, and every told hold begins with the rider off
  * the wheel behind the line or stopped (`no-drop.ts` §3).
+ *
  * **The turn ahead** (#3655, the owner's ride of 2026-12-03): `frontIn`, how
  * many riders pull before the rider and about how long that takes
  * (`@onyourleft/domain` §`riderTurnAhead`), for a rider of the line who is not

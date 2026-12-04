@@ -80,6 +80,7 @@ async function openSettings(
     <main>
       <h1>Settings</h1>
       <SettingsView
+        selection="you"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}

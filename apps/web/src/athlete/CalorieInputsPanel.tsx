@@ -215,6 +215,7 @@ export function CalorieInputsPanel({
         <p className="oyl-muted">{CALORIE_INPUTS_READING}</p>
       ) : (
         <form
+          aria-labelledby="oyl-calorie-inputs-heading"
           className="oyl-trainer__form"
           onSubmit={(event) => {
             event.preventDefault();
