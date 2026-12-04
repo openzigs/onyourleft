@@ -122,6 +122,20 @@ export type {
 } from './library/test-player';
 export { createThresholdTestPlayer, TEST_OVER_REASON } from './library/test-player';
 
+// A starting point for a test ridden with no threshold set (#3678).
+export type { RidingLately, StartingPoint, StartingPointInput } from './library/starting-point';
+export {
+  lowerStartingPoint,
+  STARTING_POINT_FLOOR,
+  STARTING_POINT_GUESS_CEILING,
+  STARTING_POINT_STEP,
+  STARTING_POINT_TYPED_MAXIMUM,
+  STARTING_POINT_TYPED_MINIMUM,
+  STARTING_WATTS_PER_KILOGRAM,
+  STARTING_WATTS_WITHOUT_MASS,
+  startingPoint,
+} from './library/starting-point';
+
 export type { WorkoutSegment, WorkoutTimeline } from './timeline';
 export { expandWorkout, segmentAt, targetAt } from './timeline';
 
