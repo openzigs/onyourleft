@@ -226,15 +226,22 @@ function LiveRide({
     () =>
       ride === undefined
         ? undefined
-        : offeredWorkout(
-            ride,
-            workouts?.athleteId ?? analysis?.athleteId ?? LOCAL_ATHLETE,
-            own.heartRate,
-            Date.now() / 1000,
-            // #3682: the ceiling on a link's starting point is the rider's own.
-            thresholdPower,
-          ),
-    [ride, workouts, analysis, own.heartRate, thresholdPower],
+        : // #3714, the owner's ruling of 2026-12-04: a link's starting point
+          // is checked against the rider's own threshold, so until that has
+          // been read the address offers nothing and refuses nothing. Before
+          // the read, `thresholdPower` is `undefined` and the 200 W ceiling
+          // for a rider with none would let a 150 W rider be offered 190 W.
+          ride.from !== undefined && !own.read
+          ? undefined
+          : offeredWorkout(
+              ride,
+              workouts?.athleteId ?? analysis?.athleteId ?? LOCAL_ATHLETE,
+              own.heartRate,
+              Date.now() / 1000,
+              // #3682: the ceiling on a link's starting point is the rider's own.
+              thresholdPower,
+            ),
+    [ride, workouts, analysis, own.heartRate, own.read, thresholdPower],
   );
   /*
    * The owner's tablet check of 2026-12-02: *"When going into a workout not

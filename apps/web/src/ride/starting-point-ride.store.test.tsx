@@ -100,6 +100,23 @@ function freshStore(): ActivityStore {
   return store;
 }
 
+function analysisFor(records: Records) {
+  if (records === 'no store') return undefined;
+  const store = freshStore();
+  return {
+    athleteId: ATHLETE_A,
+    store:
+      records === 'store'
+        ? store
+        : new Proxy(store, {
+            get: (target, key, receiver): unknown =>
+              key === 'getAthlete'
+                ? () => Promise.reject(new Error('the store is closed'))
+                : (Reflect.get(target, key, receiver) as unknown),
+          }),
+  };
+}
+
 /** The Ride screen's query for built-in `id`, from `from` when given. */
 const queryFor = (id: string, from?: number): string =>
   matchHash(
@@ -120,7 +137,10 @@ interface Screen {
   readonly replanCalls: () => number;
 }
 
-async function onTheScreen(query: string): Promise<Screen> {
+/** The rider's record: from the store, no store at all, or a store whose read fails. */
+type Records = 'store' | 'no store' | 'unreadable';
+
+async function onTheScreen(query: string, records: Records = 'store'): Promise<Screen> {
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A', minTargetPower: watts(FLOOR) })],
   });
@@ -161,7 +181,7 @@ async function onTheScreen(query: string): Promise<Screen> {
       <RideView
         controller={controller}
         workouts={workoutStub(ATHLETE_A, [])}
-        analysis={{ athleteId: ATHLETE_A, store: freshStore() }}
+        analysis={analysisFor(records)}
         query={at}
       />,
     );
@@ -359,6 +379,56 @@ describe('a link’s starting point over the ceiling is refused — the owner’
     expect(screen.targets()[0]).toBe(Math.round(0.45 * 220));
     expect(screen.controller.getSnapshot().workout?.thresholdWatts).toBe(220);
     screen.controller.dispose();
+  });
+
+  it('with a threshold of 150 W, 190 W is never offered, not even before the threshold is read', async () => {
+    await setThreshold(watts(150));
+    // Every node the screen ever adds, from its first render on: an offer
+    // drawn for one render and gone by the next is still an offer.
+    const offeredAtSomePoint: string[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          const found = [node, ...node.querySelectorAll('button, [data-oyl-starting-point]')];
+          for (const each of found) {
+            if (
+              each.matches('[data-oyl-starting-point]') ||
+              each.textContent === 'Ride Ramp test'
+            ) {
+              offeredAtSomePoint.push(each.textContent ?? '');
+            }
+          }
+        }
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    try {
+      const screen = await onTheScreen(queryFor('ramp-test', 190));
+      watch.takeRecords();
+      expect(offeredAtSomePoint).toEqual([]);
+      // Once read, the rider's own ceiling refuses it: 110 % of 150 W is 165 W.
+      expect(rides()).toEqual([]);
+      expect(document.body.textContent).toContain(startingPointAboveCeiling(150));
+      await screen.ride(30);
+      expect(screen.controller.getSnapshot().workout).toBeUndefined();
+      expect(screen.targets()).toEqual([]);
+      screen.controller.dispose();
+    } finally {
+      watch.disconnect();
+    }
+  });
+
+  it('is offered once there is nothing to wait for: no store, or a record that cannot be read', async () => {
+    for (const records of ['no store', 'unreadable'] as const) {
+      const screen = await onTheScreen(queryFor('ramp-test', 150), records);
+      expect(
+        rides().map((each) => each.textContent),
+        records,
+      ).toEqual(['Ride Ramp test']);
+      screen.controller.dispose();
+      putAway();
+    }
   });
 
   it('with no threshold: 201 W is refused and nothing is written; 200 W is offered', async () => {
