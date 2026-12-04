@@ -347,3 +347,42 @@ the rest are kept, so that references to them still hold.
   one. Then D-7 is false.
 - **A lapsed payment deletes data** or blocks export. Then D-6.4 is false.
 - **A store rejects the app for lacking in-app purchase.** Then D-5.3 needs its own ADR.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-04** — **The owner ruled on the hosted beta on 2026-12-04**, in a comment on the epic
+  [#3504](https://github.com/openzigs/onyourleft/issues/3504); the rulings are recorded in full in
+  [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md)'s amendment entry of the
+  same date. Those that change this ADR, in the author's words:
+  1. **No counsel, and the paid tier stays closed until the owner accepts the risk.** The project
+     will not have counsel for the hosted service (#1750 is closed). D-5.2's *"ADR 0105 D-8.1
+     holds: no checkout takes money until counsel has reviewed the privacy policy and the legal
+     duties"*, D-8's *"Counsel's questions in ADR 0105 D-8.1 include this"* and the *Constraints*
+     row's *"no live charge before counsel"* are replaced: **no checkout takes money, and the
+     provider's live mode is not switched on, until the owner explicitly accepts the risk of
+     taking money without counsel in a recorded decision** (an amendment entry or a superseding
+     ADR). **This narrows D-5.2 and D-8**: the gate changes from counsel's review to the owner's
+     recorded risk acceptance, and until it is recorded nothing in this ADR takes money. D-1 to
+     D-7 otherwise stand, and the integration may be built and run in the provider's test mode.
+  2. **The beta is invite-only, US-only, adults only (18+), with no public user content**, on the
+     project's own pages adapted from open-licensed templates. D-8's DSA point (whether a fee makes
+     the service *"normally provided for remuneration"*) is therefore not answered, only kept out
+     of scope while the service is not offered in the EU; it comes back before the paid tier
+     opens to anyone outside the US. D-8's consumer-law duties (pricing with tax, the withdrawal
+     right, easy cancellation, terms of sale) still apply before the first charge, and the terms
+     of sale are drafted but **not published until the risk acceptance is recorded**.
+  3. **The spend ceiling this ADR's free write-ups count against is $20 a month during the beta**,
+     not ADR 0105 D-6.4's $50 (ADR 0105, 2026-12-04, point 1). While checkout is closed no rider
+     holds the entitlement of D-4, so **a beta rider's hosted AI is D-2's three free write-ups,
+     the monthly AI-pacer and AI-bot minutes of ADR 0105's entry (point 8; starting at 30
+     minutes a month) and its 2 AI bike-fit checks a month (point 9), and no more** until the
+     paid tier opens. A ride that has used its minutes carries on with the built-in rules. What
+     a paying rider's allowances are, once the paid tier opens, is not ruled.
+  4. **The cost-model work of D-8** (the revenue side in `docs/cost-model.md`) is unchanged, and
+     is done with the hosted box's re-pricing in
+     [#3519](https://github.com/openzigs/onyourleft/issues/3519): the box is OVHcloud US VPS-1 at
+     $5.35 a month with no commitment, not the Hetzner figure the model inherits.

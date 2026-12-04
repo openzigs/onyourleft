@@ -618,3 +618,120 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   - **Still open**: Q1 (model provider and EU routing), Q3 (Share mode for self-hosters), Q4(b)
     (the history index on a CPU), the rest of Q5 (ride and room limits, the re-plan quota, and a
     paying rider's storage), Q8 (the named choice in the app) and Q9 (keeping ADR 0002 A true).
+- **2026-12-04** — **The owner ruled on the hosted beta on 2026-12-04**, after a second hosting
+  research pass, in a comment on the epic
+  [#3504](https://github.com/openzigs/onyourleft/issues/3504) (the research itself is kept off the
+  repository; its findings are restated on each sub-issue). Recorded here in the author's words.
+  **Two of these rulings narrow decisions of this ADR, D-6.4 and D-8.1, and do not merely correct a
+  fact.** They are entered as an amendment at the owner's direction; ADR 0013 D-3 sends a changed
+  decision to a superseding ADR, and if the owner prefers that form, a superseding ADR replaces
+  this entry's points 1 and 2 and nothing else moves.
+  1. **The ceiling is $20 a month, all in, for the beta.** D-6.4's *"monthly spend ceiling of $50
+     in total, hosting plus model"* is narrowed to **$20** while the hosted instance is in its
+     beta; everything else in D-6.4 holds (the hosting bill as a setting, the remainder as AI's
+     budget, the refusal before a key is read, the worst-case reservation, the prepaid balance as
+     a second, hard cap). The expected bill is about $8 to $10. Q5's *"below the $50 ceiling"*
+     now reads *below the $20 ceiling*. Raising it is a new owner ruling. D-6.5's alarm fires at
+     **50%, 80% and 100%** of the $20, from off the box (point 6), and **prepaid provider credit
+     is the hard cap**.
+  2. **No counsel; the paid tier stays closed until the owner accepts the risk.** The owner said
+     on 2026-12-04 that the project will not have counsel for the hosted beta (#1750 is closed).
+     D-8.1's *"Counsel reviews the privacy policy and the legal duties before the paid plan takes
+     any money"* and *"no checkout opens … until counsel has"* are replaced: **no checkout opens
+     until the owner explicitly accepts the risk of taking money without counsel, in a recorded
+     decision** (an amendment entry here or a superseding ADR, not an issue edit). In exchange,
+     **the beta is narrowed**: it launches **invite-only** (D-4.2's `invite` or `approval`, never
+     `open`), **US-only** (invitations go to riders in the United States, and the terms say the
+     service is not offered in the EU or the UK), **adults only (18+)**, as D-4.4 already says,
+     and **with no public user content**. Its legal pages are the project's own, adapted from
+     open-licensed policy templates. D-4.5's GDPR paragraph and D-8.1's questions about the DSA,
+     the Online Safety Act and Art. 27 are not answered by this: they are kept out of scope by not
+     offering the service in the EU or the UK, and **they come back before registration opens**
+     (D-8.2) or before any rider outside the US is invited. Everywhere D-8 and the *Constraints*
+     table say *counsel*, read *the owner's recorded risk acceptance*. **This narrows D-4 and
+     D-8.1**: less is offered, to fewer people, and one gate changes owner.
+  3. **Washington's My Health My Data Act: comply.** The hosted instance asks for a **separate
+     opt-in consent for consumer health data** (D-4.5's explicit health-data consent is that
+     consent, and its wording names the Act's terms), publishes a **Consumer Health Data privacy
+     page** apart from the privacy policy, offers a **rights and deletion request path**, and
+     **never sells consumer health data**. A breach is handled under a written runbook that meets
+     the FTC Health Breach Notification Rule's notice to riders and the FTC within 60 days.
+  4. **The box (Q1's host half, and the cost table).** **OVHcloud US VPS-1 in US East** (2 vCPU,
+     4 GB, 40 GB NVMe, unmetered traffic, DDoS protection and a daily provider backup included),
+     at **$5.35 a month with no commitment** ($4.54 is its 12-month rate). **DigitalOcean's 2 GB
+     droplet** is the fallback. **Hetzner US is out.** The cost table in Context is corrected
+     here, not in the body: its first row's *"Hetzner CAX11 / CAX21"* is wrong for a US box,
+     because the CAX line is sold in the EU only, and Hetzner's US prices rose on 2026-06-15, so
+     its smallest US server (CPX11) is about $21.09 a month with IPv4 (secondary price trackers
+     read 2026-12-04; Hetzner's own page renders its prices client-side). The row's *"about $5 to
+     $8 a month"* still holds for 100 riders on the OVH box. The mail row's *"Amazon SES $0.10
+     per 1,000"* no longer holds for a new account: SES has had no free tier for new accounts
+     since 2026-07-21 and its Essentials plan is $0.16 per 1,000. D-4.1's *"the host is the
+     owner's to pick (Q1) and is not named here"* is answered for the host; **Q1's model provider
+     and EU routing stay open** (EU routing is moot while the beta is US-only).
+  5. **The hostname is `ride.openzigs.com`.** Its DNS is on Cloudflare in **DNS-only mode, never
+     proxied**, because a proxied record ends TLS at an edge and D-2.3 then stops every mail link.
+     The zone carries **DNSSEC** and a **CAA** record naming the certificate authority the box
+     uses, and the domain is under **registrar lock**. The hostname is chosen once: the compiled
+     card (D-2.5) and the App Links pin it.
+  6. **TLS, mail, hardening, backups and alerting.** **Caddy terminates TLS on the box**, which
+     is D-2.3's *"TLS ends on the project's own box"*, with no CDN or proxy in front. **Mail is
+     Resend's free tier with click and open tracking off** (tracking would rewrite a link through
+     the mail provider's domain); Amazon SES is the fallback. **SSH is reached over Tailscale
+     only, with keys only**; the box runs unattended upgrades and a default-deny firewall, and
+     every container port is bound to localhost. **Backups**: restic, encrypted, to Backblaze B2
+     (S3-compatible storage, as D-4.1 says), with **a restore performed every month**; the OVH
+     daily backup is a second, provider-side copy. **Alerting is all off the box**: Grafana Cloud
+     Free (alert rules on the instance's own metrics), healthchecks.io (a dead-man switch for the
+     backups and the spend job), Better Stack Free (uptime and certificate expiry), delivered by
+     ntfy and by email to the owner.
+  7. **What the beta does not run, and why.** **No error tracker that captures request data** and
+     **no IP-logging ban tool (fail2ban, CrowdSec)**, because the privacy policy promises that the
+     project's instance holds a rider's internet address **in memory only, for at most an hour,
+     and never writes it to a log or its database**, and that the app has no crash reporting. A
+     tool that reads or keeps addresses from logs would make that promise false, so adding one
+     needs a privacy-policy change first. Caddy's access log stays off for the same reason.
+  8. **Real-time AI: a monthly allowance of AI-pacer and AI-bot minutes per rider** (a second
+     owner ruling of 2026-12-04, in its own
+     [comment on #3504](https://github.com/openzigs/onyourleft/issues/3504#issuecomment-7414230671)).
+     The AI pacer and the AI-bot race call the model throughout a ride, not once after it: the
+     pacer decides every 5 s (`MODEL_PACER_DECIDE_EVERY_S`, about 720 calls a riding hour), and
+     the bots ask every second with one call out at a time (`MODEL_TACTICS_ASK_EVERY_MS`, about
+     900 calls an hour at a round trip of about 4 s). **Estimated at $0.10 to $0.20 per riding
+     hour on a cheap model, not measured.** On the hosted beta each rider gets a small monthly
+     allowance of these minutes, **starting at 30 minutes a month** and set from #3516's
+     measurement before the beta opens (at the estimate, 100 riders using all of it is about $5
+     to $10, inside the $20 with the box and the write-ups). It runs **under the same per-rider
+     quota and the same spend ceiling as write-ups** (D-6.4; the alarm of point 1 counts this
+     spend). When a rider's allowance is used, or the ceiling is reached, **the ride carries on
+     with the built-in rules** (the device-rule pacer, seeded bot tactics) and says so plainly; a
+     ride never stops for it. D-6.3's *"Who may use it"* is widened by these minutes on the hosted
+     instance only. **Self-hosted instances are unaffected.** This adds a line to the cost table
+     in Context, which prices write-ups only: real-time AI, $0.10 to $0.20 per riding hour,
+     estimated.
+  9. **AI bike fit: 2 fit checks per rider a month, with consent at every check** (a third owner
+     ruling of 2026-12-04, in its own
+     [comment on #3504](https://github.com/openzigs/onyourleft/issues/3504#issuecomment-7414360715)).
+     The fit check's hosted picture path (ADR 0050, ADR 0095; proven against a vision model in
+     #3039) sends side-camera pictures to a vision model, **estimated at $0.001 to $0.003 a
+     picture, or 1 to 3 cents a fit check, not measured**. On the hosted beta each rider gets **2
+     fit checks a month** to start, under the same per-rider quota and the same $20 ceiling as
+     write-ups and point 8's minutes. **Explicit consent each time pictures are sent**, never a
+     standing setting; the provider is called with **zero data retention**; the pictures are
+     **never stored** on the instance, and the app shows exactly what was sent (#1741); pose and
+     measurements stay on the device, and only the pictures the rider chooses leave it. **Pictures
+     of the rider's body are consumer health data** under point 3's Washington My Health My Data
+     Act compliance. This adds a second line to the cost table in Context: AI bike fit, 1 to 3
+     cents a check, estimated.
+  - **What follows for the build issues**: #3507 (the VPS variant) builds points 4 to 7; #3508
+    point 6's mail; #3513 points 1, 8 and 9 (the minutes and fit-check quotas, the fallback and
+    its notice, and this spend in the alarms); #3512 names the pacer, the bots and the fit
+    check in the hosted model's consent, with point 9's consent at every check; #3516 measures
+    prompt and response sizes and the cost per riding hour of the pacer and bots, and the cost
+    per fit check; #3515 points 2, 3 and 9's policy text; #3518 waits on point 2's risk
+    acceptance instead of counsel; #3519 re-prices `docs/cost-model.md` from point 4 and adds
+    the lines of points 8 and 9. **The free write-ups, point 8's minutes and point 9's fit checks
+    are all hosted AI a beta rider gets before phase 3**: the paid entitlement
+    (ADR 0106 D-4) does not exist while checkout is closed, so D-6.3's *"a rider whose account
+    carries the paid entitlement"* names nobody until then.
+  - **Still open**: Q1's model provider, Q3, Q4(b), the rest of Q5, Q8 and Q9.
