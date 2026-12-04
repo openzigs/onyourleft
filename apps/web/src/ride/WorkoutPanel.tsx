@@ -157,6 +157,7 @@ import {
 } from '../workout/replan-text';
 import type { OfferedWorkout } from '../workouts/built-in-ride';
 import { durationText, workoutRow } from '../workouts/library';
+import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
 import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
 
@@ -852,7 +853,12 @@ export function WorkoutPanel({
                 const rideFrom = (startAt: Seconds): void => {
                   ride(record, { ...replanChoice, startAt });
                 };
-                const skip = skipWarmUpAt(record.workout);
+                // #3677: a threshold test is ridden from its start or not at
+                // all (`RideController.startWorkout` refuses any other), so
+                // it is offered no other start: a control that would fail is
+                // not offered (#48).
+                const isTest = thresholdTestOf(record.id) !== undefined;
+                const skip = isTest ? undefined : skipWarmUpAt(record.workout);
                 return (
                   <li key={record.id}>
                     {row.name} — {row.duration}, {row.shape}{' '}
@@ -905,7 +911,9 @@ export function WorkoutPanel({
                         </Button>
                       </>
                     )}
-                    <StartLater record={record} name={row.name} onRide={rideFrom} />
+                    {isTest ? null : (
+                      <StartLater record={record} name={row.name} onRide={rideFrom} />
+                    )}
                   </li>
                 );
               })}

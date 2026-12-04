@@ -226,3 +226,23 @@ describe('how the test ended, through the Ride screen’s one region — #3677',
     expect(region()).not.toContain(TEST_OVER_REASON);
   });
 });
+
+describe('a threshold test is offered no start but its own — #3677', () => {
+  it('has no Skip warm-up and no Start later in it, which the controller would refuse', async () => {
+    mounted = await mount(
+      <WorkoutPanel
+        trainer={trainer}
+        workout={undefined}
+        port={workoutStub(ATHLETE_A, [record])}
+        thresholdPower={watts(250)}
+        onStart={() => undefined}
+        onEnd={() => undefined}
+      />,
+    );
+    await settle();
+    const buttons = queryAll(document, 'button').map((each) => each.textContent ?? '');
+    expect(buttons.some((each) => each.startsWith('Ride Ramp test'))).toBe(true);
+    expect(buttons.some((each) => each.startsWith('Skip warm-up'))).toBe(false);
+    expect(document.querySelector('[data-oyl-start-at]')).toBeNull();
+  });
+});
