@@ -13,6 +13,7 @@
 
 import {
   expandWorkout,
+  RAMP_TEST,
   tailorWorkout,
   TWENTY_MINUTE_TEST,
   unixSeconds,
@@ -250,5 +251,67 @@ describe('a threshold test’s cue, on the screen and in the one region — #368
     expect(document.querySelectorAll('[aria-live], [role="status"], [role="alert"]')).toHaveLength(
       1,
     );
+  });
+});
+
+describe('a ramp’s half-step cues, a minute apart — #3685', () => {
+  const rampWorkout = tailorWorkout(RAMP_TEST.template, {});
+  const rampTimeline = expandWorkout(rampWorkout);
+  const rampStarts = 60;
+
+  /** The ramp `second`s (fractional, as a ticking clock gives) into its effort. */
+  const inTheRamp = (second: number): RideWorkoutSnapshot => ({
+    name: rampWorkout.name,
+    status: 'running',
+    elapsedSeconds: rampStarts + second,
+    totalSeconds: rampTimeline.totalSeconds,
+    holdingWatts: undefined,
+    nowRiding: '1 min at 108%',
+    fault: undefined,
+    rescue: undefined,
+    timeline: rampTimeline,
+    thresholdWatts: 250,
+    test: {
+      kind: 'ramp',
+      stage: 'effort',
+      endedBy: undefined,
+      over: undefined,
+      effort: { startsAt: rampStarts, endsAt: rampStarts + 24 * 60, power: [] },
+    },
+  });
+
+  // Half-steps are due at effort seconds 570 and 630, exactly 60 s apart. The
+  // render that first sees each is a jittered tick: 59.998 s or 60.002 s
+  // apart in either order must both be offered, never one silently lost.
+  it.each([
+    ['the second render earlier in its second', 570.004, 630.002],
+    ['the second render later in its second', 570.002, 630.004],
+  ])('offers both of two consecutive half-steps, %s', async (_name, first, second) => {
+    // Count the writes into the region, not only its text: the second
+    // sentence is the same words, so a dropped one leaves the text unchanged.
+    let writes = 0;
+    const watch = new MutationObserver((records) => {
+      for (const record of records) {
+        const target =
+          record.target instanceof Element ? record.target : record.target.parentElement;
+        if (target?.closest('[data-oyl-announcer="ride"]') && record.addedNodes.length > 0) {
+          writes += 1;
+        }
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    const heard = await ride(
+      [
+        [0, inTheRamp(569.5)],
+        [1, inTheRamp(first)],
+        [2, inTheRamp(629.5)],
+        [60, inTheRamp(second)],
+      ],
+      storageWith(true),
+    );
+    watch.disconnect();
+    expect(heard[1]).toBe('Half a step done.');
+    expect(writes).toBe(2);
+    expect(cueLine()?.textContent).toBe('Half a step done.');
   });
 });

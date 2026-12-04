@@ -498,6 +498,7 @@ export function RideAnnouncer({
   const spokenCue = spokenCueOf(workout);
   const cueKey = spokenCue?.key;
   const cueText = spokenCue?.cue.text;
+  const cueSecondsAgo = spokenCue?.secondsAgo;
   const discardedPlan = workout?.replan?.discarded;
   const {
     lost,
@@ -639,7 +640,10 @@ export function RideAnnouncer({
     if (cueKey !== cueSeen.current) {
       cueSeen.current = cueKey;
       const last = cueOfferedAt.current;
-      const at = elapsedSeconds ?? 0;
+      // The cue's DUE second on the workout's clock, not the render's
+      // fractional time: ramp half-steps are due exactly a minute apart, and
+      // a 59.99 s gap between two jittered renders must not drop the second.
+      const at = Math.floor(elapsedSeconds ?? 0) - (cueSecondsAgo ?? 0);
       if (
         cueKey !== undefined &&
         cueText !== undefined &&
@@ -690,6 +694,7 @@ export function RideAnnouncer({
     lapSentence,
     cueKey,
     cueText,
+    cueSecondsAgo,
   ]);
 
   return (

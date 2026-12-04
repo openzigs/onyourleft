@@ -279,6 +279,12 @@ export interface ShownCue {
    * (the ramp's half-step, once a minute): `effort:570`, `cool-down:0`.
    */
   readonly key: string;
+  /**
+   * Whole seconds between the cue's due second and the one now (0 to
+   * {@link CUE_SHOWN_SECONDS} minus 1): lets a caller place the cue on its own
+   * clock at the second it was due, not at the render that first saw it.
+   */
+  readonly secondsAgo: number;
 }
 
 /**
@@ -307,7 +313,7 @@ export function shownCue(input: TestGuidanceInput): ShownCue | undefined {
           },
     );
     if (cue !== undefined) {
-      return { cue, key: `${input.stage}:${String(second)}` };
+      return { cue, key: `${input.stage}:${String(second)}`, secondsAgo: now - second };
     }
   }
   return undefined;
