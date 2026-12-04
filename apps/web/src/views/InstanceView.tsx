@@ -544,18 +544,19 @@ export function InstanceView({
               void port.accountChanges().then(setChanges);
             }}
           />
+          {/* #3742: the other ways back in, beside the devices — give, confirm and
+              clear a recovery address; the list is read back. Inside this
+              section rather than a card of its own: on a tablet a card more
+              made a row of the screen's grid taller than one column
+              (`sections.browser.spec.ts`, #2067). */}
+          <RecoveryAddressesPanel
+            port={port}
+            devices={devices}
+            onChange={() => {
+              void read();
+            }}
+          />
         </section>
-      ) : null}
-
-      {/* #3742: give, confirm and clear a recovery address; the list is read back. */}
-      {state.kind === 'connected' ? (
-        <RecoveryAddressesPanel
-          port={port}
-          devices={devices}
-          onChange={() => {
-            void read();
-          }}
-        />
       ) : null}
 
       {/* #906: only for a device signed in; a suspended rider is offered it

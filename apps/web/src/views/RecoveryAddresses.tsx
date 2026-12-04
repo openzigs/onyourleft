@@ -17,7 +17,8 @@ import { LOSING_THE_KEY_TEXT } from './RecoveryCodes';
 
 /**
  * **Recovery addresses, and the one-device nudge** — #3742, on the Instance
- * screen once signed in.
+ * screen once signed in: the addresses as a part of *Your devices on this
+ * instance*, under its own `h3`, since both are the ways into the account.
  *
  * An address is given, confirmed with the code mailed to it, and cleared,
  * through the instance's existing routes (ADR 0047 D-8), each sealed. The list
@@ -199,8 +200,8 @@ export function RecoveryAddressesPanel({
   const addresses = devices?.kind === 'listed' ? devices.addresses : undefined;
 
   return (
-    <section className="oyl-panel oyl-recovery-addresses" aria-labelledby={headingId}>
-      <h2 id={headingId}>{RECOVERY_ADDRESSES_TEXT.heading}</h2>
+    <section className="oyl-recovery-addresses" aria-labelledby={headingId}>
+      <h3 id={headingId}>{RECOVERY_ADDRESSES_TEXT.heading}</h3>
       {/* #3742: what uninstalling costs is never tucked away. */}
       <KeptVisible>
         <p>{LOSING_THE_KEY_TEXT}</p>
