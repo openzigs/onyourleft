@@ -89,6 +89,9 @@ export const RIDE_TIME_CONTROLS: readonly RideTimeControl[] = [
   // #1244's review, ADR 0048 D-7: the mid-workout switch-off, beside *End
   // workout* while a workout runs with re-plans on.
   { surface: 'workout-panel', name: 'Switch re-plans off', match: 'exact' },
+  // #3619: the rider's ERG switch, beside *End workout* on a trainer that can
+  // ride a flat road — *Switch ERG off* and *Switch ERG back on*. Mid-interval.
+  { surface: 'workout-panel', name: 'Switch ERG ', match: 'prefix' },
   // `game/hud/HudPanel.tsx` and `game/SoundControls.tsx`.
   { surface: 'game-hud', name: 'Pause', match: 'exact' },
   // The same HUD control while the ride is paused (#710's review).

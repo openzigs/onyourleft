@@ -4752,10 +4752,13 @@ a.oyl-button {
 
 /* #1244: *End workout* and, while re-plans are on, *Switch re-plans off*, on
    one row, 8 px apart (#669's spacing between two ride-time controls), and
-   wrapping to two rows where the column is too narrow for both. */
+   wrapping to two rows where the column is too narrow for both. #3619: and the
+   ERG switch. Not stretched to the row: each control holds its own 48 px, so
+   #669's stripped-floor check reads that control and not its neighbour. */
 .oyl-workout-controls {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: var(--oyl-space-sm);
 }
 

@@ -88,6 +88,8 @@ function states(): readonly RideSnapshot[] {
         fault: undefined,
         rescue: undefined,
         timeline: expandWorkout(WORKOUT.workout),
+        // #3619: on a trainer that can ride a flat road, the ERG switch.
+        ergSwitch: 'on',
       },
     },
     // #1244: an accepted re-plan waiting for the next block, which is the
