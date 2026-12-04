@@ -76,6 +76,16 @@ afterEach(async () => {
   await harness.destroy();
 });
 
+/**
+ * Take the Ride screen away, as leaving it does: the controller rides on. A
+ * function, so the type checker does not narrow `mounted` to `undefined`
+ * across the awaits that mount it again.
+ */
+function putAway(): void {
+  mounted?.unmount();
+  mounted = undefined;
+}
+
 function template(id: string): WorkoutTemplate {
   const found = BUILT_IN_WORKOUTS.find((each) => each.id === id);
   if (found === undefined) throw new Error(`no built-in ${id}`);
@@ -145,7 +155,7 @@ async function onTheScreen(query: string): Promise<Screen> {
   });
   await controller.pair('trainer');
   const open = async (at: string): Promise<void> => {
-    mounted?.unmount();
+    putAway();
     mounted = await mount(
       <RideView
         controller={controller}
@@ -247,8 +257,7 @@ describe('no threshold, a starting point of 150 W, the ramp test — #3682', () 
 
     // The rest is the trainer's: the screen is put away, as leaving the Ride
     // screen does, so twenty-odd minutes of ticks do not each re-render it.
-    mounted?.unmount();
-    mounted = undefined;
+    putAway();
     await rideTo(screen, WARM_UP + 24 * 60 + 5);
     const all = screen.targets();
     expect(Math.max(...all)).toBeLessThanOrEqual(Math.round(1.98 * 150));
@@ -261,16 +270,14 @@ describe('no threshold, a starting point of 150 W, the ramp test — #3682', () 
   it('writes nothing to the athlete: a fresh store has no threshold after the ride is saved', async () => {
     const screen = await onTheScreen(queryFor('ramp-test', 150));
     await pressRide(screen);
-    mounted?.unmount();
-    mounted = undefined;
+    putAway();
     await rideTo(screen, WARM_UP + 3 * 60);
     screen.controller.endWorkout();
     screen.controller.armStop();
     await screen.controller.confirmStop();
     expect(screen.controller.getSnapshot().saveState).toBe('saved');
     screen.controller.dispose();
-    mounted?.unmount();
-    mounted = undefined;
+    putAway();
 
     await harness.discard();
     const athlete = await freshStore().getAthlete(ATHLETE_A);
@@ -354,7 +361,7 @@ describe('Too hard already? Start again lower — #3682', () => {
     await control.ride(5);
     const release = control.written.slice(controlMark);
     control.controller.dispose();
-    mounted?.unmount();
+    putAway();
 
     const screen = await onTheScreen(queryFor('ramp-test', 150));
     await pressRide(screen);
@@ -384,15 +391,14 @@ describe('Too hard already? Start again lower — #3682', () => {
     await pressRide(screen);
     // Shown in the warm-up, so its absence after is the warm-up's end.
     expect(buttonSaying(START_AGAIN_LOWER)).toBeDefined();
-    mounted?.unmount();
-    mounted = undefined;
+    putAway();
     await rideTo(screen, WARM_UP + 30);
     // Back on the Ride screen, at the same address, in the ramp's first step.
     await screen.open(queryFor('ramp-test', 150));
     expect(screen.controller.getSnapshot().workout?.test?.stage).toBe('effort');
     expect(buttonSaying(START_AGAIN_LOWER)).toBeUndefined();
     screen.controller.dispose();
-    mounted?.unmount();
+    putAway();
 
     await setThreshold(watts(240));
     const own = await onTheScreen(queryFor('ramp-test'));
