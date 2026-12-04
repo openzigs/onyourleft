@@ -401,6 +401,25 @@ describe('criterion 4 — every route passes the automated audit', () => {
     expectClean('settings, the Ride screen group, Advanced open');
   });
 
+  it('the Look and sound group passes with its Advanced disclosure closed and open — #3644', async () => {
+    await open('/settings/selected/look-and-sound');
+    const details = document.querySelector<HTMLDetailsElement>(
+      'details[data-oyl-advanced="settings-look-and-sound"]',
+    );
+    expect(details, 'no Advanced disclosure in the Look and sound group').not.toBeNull();
+    expect(details?.open).toBe(false);
+    expectClean('settings, the Look and sound group, Advanced closed');
+    if (details !== null) details.open = true;
+    await settle();
+    // The four rows are inside a group with a name a screen reader meets first.
+    const group = details?.querySelector('[role="group"]');
+    expect(group === null || group === undefined ? '' : accessibleName(group)).toBe(
+      'How often each announcement is spoken',
+    );
+    expect(group?.querySelectorAll('fieldset')).toHaveLength(4);
+    expectClean('settings, the Look and sound group, Advanced open');
+  });
+
   it('the devices route passes in a browser with no Bluetooth at all', async () => {
     // The Safari and Firefox branch renders different markup — a different
     // status tone, a paragraph instead of a list. Auditing only the happy path
