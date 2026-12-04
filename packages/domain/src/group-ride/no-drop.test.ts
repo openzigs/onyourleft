@@ -46,6 +46,8 @@ import {
   NO_DROP_SET_OFF_REACHED_MPS,
   NO_DROP_SET_OFF_WHEEL_METRES,
   noDropRole,
+  noDropPacedToRider,
+  noDropWaitingForRider,
   noDropWaitTold,
   RIDER_STANDINGS,
   startNoDrop,
@@ -1569,6 +1571,50 @@ describe('a wait the rider is told of (the owner’s ruling of 2026-12-01, #3593
       ...Array.from({ length: 6 }, () => true),
       false,
     ]);
+  });
+
+  it('#3632: is waiting for the rider only while they are off the wheel behind it, and paced to them once they are back', () => {
+    // Soft from the sixth window, past 15 m in the ninth, then closing to the wheel.
+    const seen = through(START, gaps(0.65, 6, 7, 8, 9, 10, 12, 14, 16, 12, 8, 4, 2, 0.65, 0.65));
+    // Told for six windows: at 16, 12 and 8 m they are off the wheel; at 4, 2 and 0.65 m on it.
+    expect(seen.map((each) => noDropWaitingForRider(each, false))).toEqual([
+      ...Array.from({ length: 8 }, () => false),
+      ...[true, true, true],
+      ...[false, false, false],
+      false,
+    ]);
+    expect(seen.map((each) => noDropPacedToRider(each, false))).toEqual([
+      ...Array.from({ length: 8 }, () => false),
+      ...[false, false, false],
+      ...[true, true, true],
+      false,
+    ]);
+    // The two are never both so, and neither is so outside a hold the rider is told of.
+    for (const each of seen) {
+      const both = noDropWaitingForRider(each, false) && noDropPacedToRider(each, false);
+      expect(both).toBe(false);
+      if (!noDropWaitTold(each)) {
+        expect(noDropWaitingForRider(each, true)).toBe(false);
+        expect(noDropPacedToRider(each, false)).toBe(false);
+      }
+    }
+  });
+
+  it('#3632: a rider who has stopped is waited for wherever they are, and one off the front is neither', () => {
+    const onTheWheel = decide(riderBehind(0.65, 0), { riderStopped: true }).state;
+    expect(onTheWheel.standing).toBe('with');
+    expect(noDropWaitingForRider(onTheWheel, true)).toBe(true);
+    expect(noDropPacedToRider(onTheWheel, true)).toBe(false);
+    // The same state with the rider riding again: with the line, at their pace.
+    expect(noDropWaitingForRider(onTheWheel, false)).toBe(false);
+    expect(noDropPacedToRider(onTheWheel, false)).toBe(true);
+    const ahead: NoDropState = { ...onTheWheel, standing: 'off-the-front' };
+    expect(noDropWaitingForRider(ahead, false)).toBe(false);
+    expect(noDropPacedToRider(ahead, false)).toBe(false);
+    for (const standing of ['gapped', 'off-the-back', 'dropped'] as const) {
+      expect(noDropWaitingForRider({ ...onTheWheel, standing }, false), standing).toBe(true);
+      expect(noDropPacedToRider({ ...onTheWheel, standing }, false), standing).toBe(false);
+    }
   });
 
   it('is a wait for a rider who has stopped, on the wheel or off it', () => {

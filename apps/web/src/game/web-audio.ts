@@ -180,6 +180,14 @@ const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
     { hz: 523.25, at: 0, seconds: 0.2 },
     { hz: 523.25, at: 0.35, seconds: 0.2 },
   ],
+  // #3622: hold your place while the rider beside you pulls off. One pitch, a
+  // short note and then a held one: nothing rises or falls, as nothing is to
+  // change. `back-in-line` is two even notes a third higher. A draft for the
+  // owner's ear.
+  'group-hold-place': [
+    { hz: 392, at: 0, seconds: 0.08 },
+    { hz: 392, at: 0.12, seconds: 0.3 },
+  ],
   'group-climb': [
     { hz: 261.63, at: 0, seconds: 0.12 },
     { hz: 329.63, at: 0.15, seconds: 0.12 },
@@ -224,6 +232,7 @@ const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues'>> = {
   'group-ease': 'cues',
   'group-last-wheel': 'cues',
   'group-back-in-line': 'cues',
+  'group-hold-place': 'cues',
   'group-climb': 'cues',
   'group-regroup': 'cues',
   'group-drop-warning': 'cues',

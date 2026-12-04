@@ -214,6 +214,23 @@ describe('what stands past a junction stays through a choice — #3095', () => {
     );
   });
 
+  it('plants every village’s street trees along every way out, where they stood — #3319', () => {
+    // Each street planted against its own way's road: against the route's,
+    // a way's street turns its trees by a road it does not stand beside.
+    let compared = 0;
+    for (const pressed of [press(3, 110), press(4, 110), press(5, 110)]) {
+      const trees = (frame: SceneFrame) =>
+        frame.scatter.filter((item) => item.setting === 'street');
+      const before = pastTheCorner(pressed, trees(pressed.before));
+      compared += before.length;
+      expect(changed(before, pastTheCorner(pressed, trees(pressed.after)))).toStrictEqual({
+        gone: [],
+        added: [],
+      });
+    }
+    expect(compared).toBeGreaterThan(10);
+  });
+
   it('draws every village’s crossroads along every way out, where it stood', () => {
     const pressed = press(3, 110);
     const before = pastTheCorner(pressed, crossroads(pressed.before));

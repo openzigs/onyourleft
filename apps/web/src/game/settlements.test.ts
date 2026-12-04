@@ -495,6 +495,10 @@ describe('nothing stands on the road, whichever stretch of it — #468 review B1
 
 describe('no tree, shrub or rock stands on a settlement’s ground — #1534', () => {
   const CLEARED = new Set(['tree-broadleaf', 'tree-conifer', 'shrub', 'rock']);
+  // #3319: a street tree stands on a settlement's ground by design, beside its
+  // pavement (`street-trees.ts`), so #1534's rule is not its.
+  const clearable = (item: ScatterItem): boolean =>
+    CLEARED.has(item.kind) && item.setting !== 'street';
   const origin = corridorOrigin(farmland);
   const seed = scatterSeed(farmland);
   const start = atStartLine(farmland);
@@ -519,12 +523,12 @@ describe('no tree, shrub or rock stands on a settlement’s ground — #1534', (
     let cleared = 0;
     let wooded = 0;
     for (let at = 0; at < 8_000; at += 230) {
-      const drawn = frameAt(at, false).filter((item) => CLEARED.has(item.kind));
+      const drawn = frameAt(at, false).filter((item) => clearable(item));
       for (const item of drawn) {
         expect(onGround(item), `${key(item)} at ${String(at)} m`).toBe(false);
       }
       cleared += drawn.length;
-      wooded += frameAt(at, true).filter((item) => CLEARED.has(item.kind) && onGround(item)).length;
+      wooded += frameAt(at, true).filter((item) => clearable(item) && onGround(item)).length;
     }
     // Non-vacuity both ways: the frames carry scenery, and the rule off leaves
     // some of it on a settlement's ground.
@@ -540,7 +544,7 @@ describe('no tree, shrub or rock stands on a settlement’s ground — #1534', (
       for (const item of before) {
         const kept = after.has(key(item));
         if (!kept) taken += 1;
-        expect(kept, key(item)).toBe(!(CLEARED.has(item.kind) && onGround(item)));
+        expect(kept, key(item)).toBe(!(clearable(item) && onGround(item)));
       }
     }
     expect(taken).toBeGreaterThan(0);

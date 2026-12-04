@@ -291,8 +291,18 @@ export interface RiderSample {
 
 export interface WorkoutPlayer {
   state(): PlayerState;
-  /** Begin, at this instant. */
-  start(now: Seconds): PlayerState;
+  /**
+   * Begin, at this instant — and, since #3616, `at` seconds into the plan:
+   * the rider chose where the workout starts (a step, or a time into it). The
+   * elapsed clock begins there, so the first target asked for is the one at
+   * `at`, and nothing before it is ridden.
+   *
+   * @throws {RangeError} for an `at` that is not a finite number of seconds
+   * from nought up to, and not including, the plan's end. A workout started
+   * at its end would have nothing to ride, and a negative or `NaN` start
+   * would put the player before its own plan.
+   */
+  start(now: Seconds, at?: Seconds): PlayerState;
   /**
    * Advance to `now` and decide what to do.
    *
@@ -470,10 +480,17 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
   return {
     state: snapshot,
 
-    start(now: Seconds): PlayerState {
+    start(now: Seconds, at: Seconds = seconds(0)): PlayerState {
+      // #3616: refused before anything changes, so a bad start leaves an idle
+      // player idle rather than half-started.
+      if (!Number.isFinite(at) || at < 0 || at >= timeline.totalSeconds) {
+        throw new RangeError(
+          `A workout starts from 0 s up to before its end at ${String(timeline.totalSeconds)} s.`,
+        );
+      }
       status = 'running';
-      elapsed = 0;
-      elapsedAtResume = 0;
+      elapsed = at;
+      elapsedAtResume = at;
       runningSince = now;
       pending = undefined;
       held = undefined;

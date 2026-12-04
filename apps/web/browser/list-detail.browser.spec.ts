@@ -2253,6 +2253,9 @@ test.describe('#1442 — choosing a row does not move the list', () => {
  * heading must lie wholly inside the pane, at every offset. **Control:** the
  * pinned rule deleted through the CSSOM, after which the 34 px read must find
  * the heading cut by the pane's top edge — the owner's picture.
+ *
+ * Since #3649 the import is a closed disclosure and its heading is the
+ * disclosure's summary, *Import a workout file*: that row is what is read.
  */
 test.describe('#2125 — the import heading stays whole while the builder scrolls', () => {
   /** Scroll the detail pane to `offset` (or its end) and read the import heading against it. */
@@ -2262,11 +2265,11 @@ test.describe('#2125 — the import heading stays whole while the builder scroll
   ): Promise<{ scrolled: number; travel: number; paneTop: number; headingTop: number }> {
     return page.evaluate((to) => {
       const pane = document.querySelector<HTMLElement>('[data-oyl-pane="detail"]');
-      const heading = [...(pane?.querySelectorAll('h2') ?? [])].find(
-        (candidate) => candidate.textContent?.trim() === 'Import a workout',
+      const heading = [...(pane?.querySelectorAll('details > summary') ?? [])].find(
+        (candidate) => candidate.textContent?.trim() === 'Import a workout file',
       );
       if (pane === null || heading === undefined) {
-        throw new Error('no detail pane, or no "Import a workout" heading in it');
+        throw new Error('no detail pane, or no "Import a workout file" summary in it');
       }
       const travel = pane.scrollHeight - pane.clientHeight;
       pane.scrollTop = to === 'end' ? travel : to === 'half' ? travel / 2 : to;

@@ -30,6 +30,7 @@ import {
   type MarkResult,
   ON_TIME_PULL_SECONDS,
   OVERSTAY_MOST_SECONDS,
+  PLACE_GRACE_SECONDS,
   RECOVERY_SECONDS,
   STUCK_ON_FRONT_SECONDS,
 } from './marks';
@@ -50,6 +51,8 @@ const NO_MARKS = {
   surging: 0,
   'eased-too-much': 0,
   'close-gap': 0,
+  'move-up': 0,
+  'drop-back': 0,
   'shorter-pull': 0,
 } as const;
 
@@ -74,6 +77,8 @@ function window(seconds: number, over: Partial<WindowSample> = {}): WindowSample
     shownPlace: 4,
     drawnPlace: 4,
     lineSpeedMps: 30 / 3.6,
+    pullBehind: false,
+    exposedOnWheel: false,
     ...over,
   };
 }
@@ -275,6 +280,8 @@ describe('the marks', () => {
       'no-pass-through',
       'place-agrees',
       'change-bounded',
+      'pulls-from-the-front',
+      'sheltered-on-a-wheel',
       'cue-ceiling',
     ]);
     const nagged = scoreRide(
@@ -457,6 +464,41 @@ describe("#3502's scores", () => {
     // #3498: a rider who rides up the line has the front when they ride past it, from any
     // seat, out of the order the line set off in, and nobody is passed over.
     expect(fronts(['bot-3', GROUP_RIDE_RIDER_ID, 'bot-3'], ['bot-5'])).toBe(0);
+  });
+
+  it('#3622: the longest the pull is shown with a rider of the line drawn ahead, and the longest on a wheel with no shelter', () => {
+    // Two spells of each, two and four windows long: the longer one is the score.
+    const spells = (at: number): boolean => (at >= 2 && at < 4) || (at >= 10 && at < 14);
+    const score = scoreRide(
+      record(seconds(20, (at) => ({ pullBehind: spells(at), exposedOnWheel: spells(at + 1) }))),
+    );
+    expect(score.pullBehindMostSeconds).toBe(4);
+    expect(score.exposedOnWheelMostSeconds).toBe(4);
+    const clean = scoreRide(record(seconds(20)));
+    expect(clean.pullBehindMostSeconds).toBe(0);
+    expect(clean.exposedOnWheelMostSeconds).toBe(0);
+  });
+
+  it('#3622: both are held to the grace a change of place has, 3 s, for the riders who roll up the line', () => {
+    expect(PLACE_GRACE_SECONDS).toBe(3);
+    const held = (rider: 'effort-180' | 'screen', over: Partial<WindowSample>) =>
+      only(markRide(rider, 'flat', scoreRide(record(seconds(20, (at) => (at < 4 ? over : {}))))), [
+        'pulls-from-the-front',
+        'sheltered-on-a-wheel',
+      ]).map((each) => [each.mark, each.passed]);
+    expect(held('effort-180', {})).toEqual([
+      ['pulls-from-the-front', true],
+      ['sheltered-on-a-wheel', true],
+    ]);
+    // Four windows of either is past the grace.
+    expect(held('effort-180', { pullBehind: true })).toEqual([
+      ['pulls-from-the-front', false],
+      ['sheltered-on-a-wheel', true],
+    ]);
+    expect(held('screen', { exposedOnWheel: true })).toEqual([
+      ['pulls-from-the-front', true],
+      ['sheltered-on-a-wheel', false],
+    ]);
   });
 
   it('the place agrees in the windows where In line reads the place drawn', () => {

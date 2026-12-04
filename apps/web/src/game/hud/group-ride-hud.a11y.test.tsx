@@ -196,6 +196,18 @@ describe('the role strip, as a screen reader reads it — #3305', () => {
     },
   );
 
+  it('held for the rider (#3421, #3632): Waiting for you off the back and Riding at your pace on the wheel, each in the Group reading’s own definition, not live, and the HUD audits clean', async () => {
+    mounted = await mount(panel({ ...ON_A_WHEEL, waiting: true }, undefined));
+    expect(heard('Group')).toBe('Group Waiting for you');
+    expect(reading('Group')?.closest('[role="status"], [aria-live]')).toBeNull();
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    mounted.unmount();
+    mounted = await mount(panel({ ...ON_A_WHEEL, pacing: true }, undefined));
+    expect(heard('Group')).toBe('Group 31 km/h Riding at your pace');
+    expect(reading('Group')?.closest('[role="status"], [aria-live]')).toBeNull();
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
   it('says the sensor is lost in words, beside the dash, with no power reading', async () => {
     mounted = await mount(panel(NO_POWER, undefined));
     expect(heard('In line')).toBe('In line — of 6 Sensor lost');
