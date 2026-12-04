@@ -1474,6 +1474,13 @@ function measure(): StageMeasurement {
       givenWay.push(`control: ${textOf(control)}`);
       continue;
     }
+    // #3631: a group ride's pull length is not displayed on a phone, where a
+    // third row under *Pull off left* does not fit (`theme.css` §"#3631").
+    // There its two buttons have given way, and are said so.
+    if (control.classList.contains('oyl-hud__pull-step') && box.width * box.height === 0) {
+      givenWay.push(`control: ${textOf(control)}`);
+      continue;
+    }
     items.push(item(`control: ${textOf(control)}`, control));
   }
   // #3495: a group ride's *Sit in*, the design system's toggle beside *Pull

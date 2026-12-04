@@ -1477,6 +1477,90 @@ test.describe('#3371 the pull-off button says whether it can be used', () => {
   });
 });
 
+/**
+ * #3631 — a group ride's pull length on the tablet (`lap-race-hud.html?group=controls`,
+ * the control at *120 s*, its widest, with *Longer pull* at its end): each of
+ * its two buttons the ride-time 48 px each way and 8 px from its neighbours,
+ * the length between them on one line, and the group inside the actions
+ * panel. The owner's photograph is a real ride's
+ * (`ride-hud-group.browser.spec.ts` §"#3631").
+ */
+test('#3631 the pull length is two 48 px buttons either side of the length, at 1280×800', async ({
+  page,
+}) => {
+  await open(page, tablet('1280×800'), '?group=controls');
+  const measured = await page
+    .locator('[data-oyl-lap-race-stage="pull-off-off-front"]')
+    .evaluate((stage) => {
+      const box = (element: Element | null): DOMRect => {
+        if (element === null) throw new Error('the pull length is not drawn');
+        return element.getBoundingClientRect();
+      };
+      const group = stage.querySelector('.oyl-hud__pull-length');
+      const [shorter, longer] = [...(group?.querySelectorAll('button') ?? [])];
+      const now = group?.querySelector('.oyl-hud__pull-length-now') ?? null;
+      const value = group?.querySelector('.oyl-hud__pull-length-value') ?? null;
+      const plain = (
+        rect: DOMRect,
+      ): {
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+        width: number;
+        height: number;
+      } => ({
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      });
+      return {
+        shorter: plain(box(shorter ?? null)),
+        longer: plain(box(longer ?? null)),
+        now: plain(box(now)),
+        valueLines: value === null ? 0 : value.getClientRects().length,
+        text: (now?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        group: plain(box(group)),
+        sitIn: plain(
+          box(
+            [...stage.querySelectorAll('button')].find((b) => b.textContent === 'Sit in') ?? null,
+          ),
+        ),
+        panel: plain(box(stage.querySelector('.oyl-hud__actions'))),
+        stage: plain(stage.getBoundingClientRect()),
+        disabled: [shorter, longer].map((each) => each?.getAttribute('aria-disabled') ?? null),
+        edges: [shorter, longer].map((each) =>
+          each === undefined ? '' : getComputedStyle(each).borderTopStyle,
+        ),
+      };
+    });
+  console.log(`#3631 the pull length at 1280×800: ${JSON.stringify(measured)}`);
+  expect(measured.text).toBe('Pull length 120 s');
+  expect(measured.valueLines).toBe(1);
+  // The ride-time target, 48 px at the least each way.
+  for (const step of [measured.shorter, measured.longer]) {
+    expect(step.width).toBeGreaterThanOrEqual(48);
+    expect(step.height).toBeGreaterThanOrEqual(48);
+  }
+  // Shorter, the length, longer, left to right, none on another, and Android's 8 dp from Sit in.
+  expect(measured.shorter.right).toBeLessThanOrEqual(measured.now.left);
+  expect(measured.now.right).toBeLessThanOrEqual(measured.longer.left);
+  expect(measured.longer.left - measured.shorter.right).toBeGreaterThanOrEqual(8);
+  expect(measured.group.top - measured.sitIn.bottom).toBeGreaterThanOrEqual(8 - 0.5);
+  // Inside the actions panel, which holds it whole.
+  expect(measured.group.left).toBeGreaterThanOrEqual(measured.panel.left);
+  expect(measured.group.right).toBeLessThanOrEqual(measured.panel.right + 0.5);
+  expect(measured.group.bottom).toBeLessThanOrEqual(measured.panel.bottom + 0.5);
+  // And the panel inside the stage: nothing of it is below the screen's edge.
+  expect(measured.panel.bottom).toBeLessThanOrEqual(measured.stage.bottom + 0.5);
+  // At its end of the range the button says so by shape as well as ink.
+  expect(measured.disabled).toEqual([null, 'true']);
+  expect(measured.edges).toEqual(['solid', 'dashed']);
+});
+
 test('#3446 the quiet mark measurement can fail: with the outline drawn inside the field, it is over the content', async ({
   page,
 }) => {

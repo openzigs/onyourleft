@@ -61,6 +61,11 @@ import type { ItemInputPort } from '../lap-race/item-input-port';
 import type { SteerInputPort } from '../steer-port';
 import type { TurnPress } from '../open-world/junction-choice';
 import { NO_TURN_PADS_HELD, readTurnPads } from '../open-world/turn-input';
+import {
+  NO_PULL_LENGTH_PADS_HELD,
+  readPullLengthPads,
+  type GroupPullChange,
+} from '../group-ride/rider-input';
 
 export interface GamepadIntentsProps {
   readonly throwing?: ThrowInputPort | undefined;
@@ -74,6 +79,13 @@ export interface GamepadIntentsProps {
    * is one press, handed here. Absent, no pad turns.
    */
   readonly turning?: ((press: TurnPress) => void) | undefined;
+  /**
+   * A group ride's pull length — #3631: each pull-length button that goes
+   * down (`group-ride/rider-input.ts` §`readPullLengthPads`: the D-pad's up
+   * and down and the two shoulders, and the shell's numbered 5 and 6) is one
+   * step, handed here. Absent, no pad changes it.
+   */
+  readonly pullLength?: ((change: GroupPullChange) => void) | undefined;
   /** The pads to poll. Absent is the platform's, through `window`. */
   readonly pads?: GamepadPort | undefined;
   /**
@@ -91,9 +103,11 @@ const isThrow = (intent: string): intent is ThrowIntent =>
 
 /** @see the module header */
 export function GamepadIntents(props: GamepadIntentsProps): null {
-  const { throwing, steering, items, turning, pads, onPadInUse, onPress } = props;
+  const { throwing, steering, items, turning, pullLength, pads, onPadInUse, onPress } = props;
   const held = useRef(NO_PADS_HELD);
   const turnsHeld = useRef(NO_TURN_PADS_HELD);
+  const pullsHeld = useRef(NO_PULL_LENGTH_PADS_HELD);
+  const pullLengthRef = useRef(pullLength);
   const turningRef = useRef(turning);
   const throwingRef = useRef(throwing);
   const steeringRef = useRef(steering);
@@ -107,6 +121,7 @@ export function GamepadIntents(props: GamepadIntentsProps): null {
     steeringRef.current = steering;
     itemsRef.current = items;
     turningRef.current = turning;
+    pullLengthRef.current = pullLength;
     padsRef.current = pads;
     inUseRef.current = onPadInUse;
   });
@@ -122,9 +137,14 @@ export function GamepadIntents(props: GamepadIntentsProps): null {
       // #2898: the turn buttons, read beside the round's, each press once.
       const turns = readTurnPads(turnsHeld.current, now);
       turnsHeld.current = turns.state;
-      const pressed = read.intents.length > 0 || turns.presses.length > 0;
+      // #3631: a group ride's pull length, read beside them, each press one step.
+      const pulls = readPullLengthPads(pullsHeld.current, now);
+      pullsHeld.current = pulls.state;
+      const lengths = pullLengthRef.current === undefined ? [] : pulls.changes;
+      const pressed = read.intents.length > 0 || turns.presses.length > 0 || lengths.length > 0;
       if (pressed) pressRef.current?.();
       for (const turn of turns.presses) turningRef.current?.(turn);
+      for (const change of lengths) pullLengthRef.current?.(change);
       for (const intent of read.intents) {
         if (isThrow(intent)) {
           throwingRef.current?.throwParcel(intent);

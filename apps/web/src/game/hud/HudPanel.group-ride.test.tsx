@@ -36,9 +36,18 @@ import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../
 import { FORWARDED_BUTTON_GLOBAL, type PadSnapshot } from '../gamepad-port';
 import { atStartLine } from '../simulation';
 import {
+  GROUP_PULL_SECONDS_LEAST,
+  GROUP_PULL_SECONDS_MOST,
+  pullSecondsAfter,
+  type GroupPullChange,
+} from '../group-ride/rider-input';
+import {
+  PULL_LENGTH_LABEL,
+  PULL_LONGER_LABEL,
   PULL_OFF_BUTTON_LABEL,
   PULL_OFF_BY_KEY_SENTENCE,
   PULL_OFF_NOT_ON_FRONT_SENTENCE,
+  PULL_SHORTER_LABEL,
   SIT_IN_BUTTON_LABEL,
 } from './GroupRideControls';
 import { HudPanel } from './HudPanel';
@@ -48,11 +57,14 @@ let mounted: Mounted | undefined;
 let pulls = 0;
 /** Every sit-in choice the HUD handed the ride, in order. */
 let choices: boolean[] = [];
+/** Every pull-length change the HUD handed the ride, in order (#3631). */
+let lengths: GroupPullChange[] = [];
 let listed: (PadSnapshot | null)[] = [];
 
 beforeEach(() => {
   pulls = 0;
   choices = [];
+  lengths = [];
   listed = [];
   Object.defineProperty(window.navigator, 'getGamepads', {
     configurable: true,
@@ -84,9 +96,14 @@ function route(): ReturnType<typeof routeProfile> {
   return routeProfile(points);
 }
 
-function GroupRide(props: { readonly onFront: boolean; readonly group?: boolean }): JSX.Element {
+function GroupRide(props: {
+  readonly onFront: boolean;
+  readonly group?: boolean;
+  readonly pullSeconds?: number;
+}): JSX.Element {
   const profile = useMemo(route, []);
   const [sittingIn, setSittingIn] = useState(false);
+  const [pullSeconds, setPullSeconds] = useState(props.pullSeconds ?? 30);
   return (
     <HudPanel
       profile={profile}
@@ -110,16 +127,41 @@ function GroupRide(props: { readonly onFront: boolean; readonly group?: boolean 
                 choices.push(on);
                 setSittingIn(on);
               },
+              pullSeconds,
+              // As the ride does it (`ride-group.ts` §`changeGroupPullLength`).
+              pullLength: (change: GroupPullChange) => {
+                lengths.push(change);
+                setPullSeconds((seconds) => pullSecondsAfter(seconds, change));
+              },
             },
           })}
     />
   );
 }
 
-async function ride(onFront = true, group = true): Promise<void> {
-  mounted = await mount(<GroupRide onFront={onFront} group={group} />);
+async function ride(onFront = true, group = true, pullSeconds?: number): Promise<void> {
+  mounted = await mount(
+    <GroupRide
+      onFront={onFront}
+      group={group}
+      {...(pullSeconds === undefined ? {} : { pullSeconds })}
+    />,
+  );
   await settle();
 }
+
+/** The pull-length button named `name`: its name is its `aria-label`, since it draws a sign. */
+function step(name: string): HTMLButtonElement {
+  const found = buttons().find((each) => each.getAttribute('aria-label') === name);
+  if (found === undefined) throw new Error(`no button named "${name}" on the HUD`);
+  return found;
+}
+
+/** The pull length as the control shows it. */
+const shownLength = (): string =>
+  (document.querySelector('.oyl-hud__pull-length-now')?.textContent ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 const buttons = (): HTMLButtonElement[] =>
   queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button');
@@ -310,6 +352,147 @@ describe('the sit-in choice on the HUD — #3307', () => {
     expect(button(SIT_IN_BUTTON_LABEL).getAttribute('aria-pressed')).toBe('false');
     // A choice, never a pull-off.
     expect(pulls).toBe(0);
+  });
+});
+
+describe('the pull length on the HUD — #3631, the owner’s request of 2026-12-02', () => {
+  it('shows the length now, and a tap makes it a step longer or shorter', async () => {
+    await ride();
+    expect(shownLength()).toBe(`${PULL_LENGTH_LABEL} 30 s`);
+
+    tap(step(PULL_LONGER_LABEL));
+    expect(shownLength()).toBe(`${PULL_LENGTH_LABEL} 40 s`);
+    tap(step(PULL_LONGER_LABEL));
+    tap(step(PULL_SHORTER_LABEL));
+    tap(step(PULL_SHORTER_LABEL));
+    tap(step(PULL_SHORTER_LABEL));
+
+    expect(lengths).toStrictEqual(['longer', 'longer', 'shorter', 'shorter', 'shorter']);
+    expect(shownLength()).toBe(`${PULL_LENGTH_LABEL} 20 s`);
+    // Neither is a pull-off, nor a sit-in.
+    expect(pulls).toBe(0);
+    expect(choices).toStrictEqual([]);
+  });
+
+  it('is available off the front too: the length is the next pull’s', async () => {
+    await ride(false);
+
+    tap(step(PULL_LONGER_LABEL));
+
+    expect(lengths).toStrictEqual(['longer']);
+    expect(step(PULL_LONGER_LABEL).hasAttribute('aria-disabled')).toBe(false);
+  });
+
+  it('is reached by keyboard: each button takes focus and a key press on it is one step', async () => {
+    await ride();
+
+    await activateWithKeyboard(step(PULL_LONGER_LABEL));
+    expect(document.activeElement).toBe(step(PULL_LONGER_LABEL));
+    await activateWithKeyboard(step(PULL_SHORTER_LABEL));
+    await activateWithKeyboard(step(PULL_SHORTER_LABEL));
+
+    expect(lengths).toStrictEqual(['longer', 'shorter', 'shorter']);
+    expect(shownLength()).toBe(`${PULL_LENGTH_LABEL} 20 s`);
+  });
+
+  it.each([
+    ['the shortest', GROUP_PULL_SECONDS_LEAST, PULL_SHORTER_LABEL, PULL_LONGER_LABEL],
+    ['the longest', GROUP_PULL_SECONDS_MOST, PULL_LONGER_LABEL, PULL_SHORTER_LABEL],
+  ])(
+    'at %s, that button is unavailable and a press asks nothing; the other still steps',
+    async (_s, seconds, ended, open) => {
+      await ride(true, true, seconds);
+      expect(shownLength()).toBe(`${PULL_LENGTH_LABEL} ${String(seconds)} s`);
+      expect(step(ended).getAttribute('aria-disabled')).toBe('true');
+      expect(step(open).hasAttribute('aria-disabled')).toBe(false);
+
+      tap(step(ended));
+      await activateWithKeyboard(step(ended));
+      expect(lengths).toStrictEqual([]);
+
+      tap(step(open));
+      expect(lengths).toHaveLength(1);
+      // A step in from the end, both are available again.
+      expect(step(ended).hasAttribute('aria-disabled')).toBe(false);
+    },
+  );
+
+  it('a pad steps it: the D-pad’s up and the right shoulder longer, its down and the left shoulder shorter', async () => {
+    await ride();
+
+    padPress([12]);
+    padPress([5]);
+    expect(lengths).toStrictEqual(['longer', 'longer']);
+    padPress([13]);
+    padPress([4]);
+    expect(lengths).toStrictEqual(['longer', 'longer', 'shorter', 'shorter']);
+    expect(shownLength()).toBe(`${PULL_LENGTH_LABEL} 30 s`);
+    // None of them pulls off, and the buttons that pull off change no length.
+    expect(pulls).toBe(0);
+    padPress([0]);
+    padPress([14]);
+    expect(pulls).toBe(2);
+    expect(lengths).toHaveLength(4);
+  });
+
+  it('is one step for a pad button held for a second of frames', async () => {
+    await ride();
+
+    padPress([12], 0, 60);
+
+    expect(lengths).toStrictEqual(['longer']);
+  });
+
+  it.each([
+    [5, 'shorter'],
+    [6, 'longer'],
+  ] as const)('steps on the shell’s forwarded button %i: %s', async (number, change) => {
+    Object.defineProperty(globalThis, 'Capacitor', {
+      configurable: true,
+      value: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    });
+    await ride();
+    listed = [{ connected: true, mapping: '', axes: [0, 0, 0, 0], buttons: [] }];
+    act(() => {
+      window.dispatchEvent(new Event('gamepadconnected'));
+      for (let frame = 0; frame < 3; frame += 1) vi.advanceTimersToNextFrame();
+      const handler = Reflect.get(window, FORWARDED_BUTTON_GLOBAL) as (
+        b: number,
+        p: boolean,
+      ) => void;
+      handler(number, true);
+      for (let frame = 0; frame < 3; frame += 1) vi.advanceTimersToNextFrame();
+      handler(number, false);
+      for (let frame = 0; frame < 3; frame += 1) vi.advanceTimersToNextFrame();
+    });
+
+    expect(lengths).toStrictEqual([change]);
+    expect(pulls).toBe(0);
+  });
+
+  it('with the touch lock on, a tap is refused like a tap on Pause, and a pad still steps it', async () => {
+    await ride();
+    tap(button(TOUCH_LOCK_NAME));
+
+    tap(step(PULL_LONGER_LABEL));
+    tap(step(PULL_SHORTER_LABEL));
+    expect(lengths).toStrictEqual([]);
+
+    padPress([12]);
+    expect(lengths).toStrictEqual(['longer']);
+    for (const name of [PULL_SHORTER_LABEL, PULL_LONGER_LABEL]) {
+      expect(step(name).hasAttribute(TOUCH_LOCK_EXEMPT)).toBe(false);
+      expect(step(name).closest(`[${TOUCH_LOCK_EXEMPT}]`)).toBeNull();
+    }
+  });
+
+  it('is not drawn, and no pad changes anything, on a ride with no group', async () => {
+    await ride(true, false);
+
+    expect(document.querySelector('.oyl-hud__pull-length')).toBeNull();
+    padPress([12]);
+    padPress([13]);
+    expect(lengths).toStrictEqual([]);
   });
 });
 
