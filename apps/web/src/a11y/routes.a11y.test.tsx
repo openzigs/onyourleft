@@ -386,6 +386,21 @@ describe('criterion 4 — every route passes the automated audit', () => {
     expectClean('settings with a refused weight');
   });
 
+  it('the Ride screen group passes with its Advanced disclosure closed and open — #3643', async () => {
+    await open('/settings/selected/ride-screen');
+    const details = document.querySelector<HTMLDetailsElement>(
+      'details[data-oyl-advanced="settings-ride-screen"]',
+    );
+    expect(details, 'no Advanced disclosure in the Ride screen group').not.toBeNull();
+    expect(details?.open).toBe(false);
+    expectClean('settings, the Ride screen group, Advanced closed');
+    if (details !== null) details.open = true;
+    await settle();
+    // The readings' own heading is now laid out, under the HUD's.
+    expect(details?.querySelector('h3')?.textContent).toBe('Ride screen readings');
+    expectClean('settings, the Ride screen group, Advanced open');
+  });
+
   it('the devices route passes in a browser with no Bluetooth at all', async () => {
     // The Safari and Firefox branch renders different markup — a different
     // status tone, a paragraph instead of a list. Auditing only the happy path
