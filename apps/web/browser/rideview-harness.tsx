@@ -78,6 +78,7 @@ import {
   seconds,
   tailorWorkout,
   thresholdShare,
+  TWENTY_MINUTE_TEST,
   unixSeconds,
   watts,
   type WorkoutRescue,
@@ -884,6 +885,9 @@ function snapshot(): RideSnapshot {
   if (WORKOUT_STATE === 'ramp-test') {
     return { ...riding, workout: rampTestWorkout() };
   }
+  if (WORKOUT_STATE === 'twenty-test' || WORKOUT_STATE === 'twenty-test-cue') {
+    return { ...riding, workout: twentyTestWorkout(WORKOUT_STATE === 'twenty-test-cue') };
+  }
   if (WORKOUT_STATE !== 'eased' && WORKOUT_STATE !== 'running') {
     return riding;
   }
@@ -928,6 +932,48 @@ function rampTestWorkout(): NonNullable<RideSnapshot['workout']> {
     thresholdWatts: 237,
     test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
     trace: graphTrace(199),
+  };
+}
+
+/**
+ * `rideview.html?workout=twenty-test-cue` and `?workout=twenty-test` — #3685:
+ * the 20-minute test's effort against 250 W, with its pace guide and time
+ * left. With `-cue`, 0:05 in, so the cue line holds the longest cue on the
+ * list ("Twenty minutes start now, at your pace."); without, 3:20
+ * in, where no cue is on the line. `rideview.browser.spec.ts` §"#3685"
+ * measures that nothing under the line moves between the two.
+ */
+function twentyTestWorkout(withCue: boolean): NonNullable<RideSnapshot['workout']> {
+  const workout = tailorWorkout(TWENTY_MINUTE_TEST.template, {});
+  const timeline = expandWorkout(workout);
+  const effort = timeline.segments.find(
+    (segment) => segment.endsAt - segment.startsAt === 1200 && segment.from === undefined,
+  );
+  if (effort === undefined) throw new Error('rideview harness: the 20-minute test has no effort');
+  const second = withCue ? 5 : 200;
+  return {
+    name: workout.name,
+    status: 'running',
+    elapsedSeconds: effort.startsAt + second,
+    totalSeconds: timeline.totalSeconds,
+    holdingWatts: 50,
+    nowRiding: '20 min free ride',
+    fault: undefined,
+    rescue: undefined,
+    timeline,
+    thresholdWatts: 250,
+    test: {
+      kind: 'twenty-minute',
+      stage: 'effort',
+      endedBy: undefined,
+      over: undefined,
+      effort: {
+        startsAt: effort.startsAt,
+        endsAt: effort.startsAt + 1200,
+        power: Array.from({ length: second + 1 }, () => 255),
+      },
+    },
+    trace: graphTrace(50),
   };
 }
 
@@ -1933,10 +1979,17 @@ async function run(): Promise<void> {
     WORKOUT_STATE === 'eased' ||
     WORKOUT_STATE === 'running' ||
     WORKOUT_STATE === 'ramp-test' ||
+    WORKOUT_STATE === 'twenty-test' ||
+    WORKOUT_STATE === 'twenty-test-cue' ||
     GRAPH_FIXTURE !== undefined
   ) {
     // #3677: a threshold test's one control says *Stop the test* in its place.
-    const ends = WORKOUT_STATE === 'ramp-test' ? 'Stop the test' : 'End workout';
+    const ends =
+      WORKOUT_STATE === 'ramp-test' ||
+      WORKOUT_STATE === 'twenty-test' ||
+      WORKOUT_STATE === 'twenty-test-cue'
+        ? 'Stop the test'
+        : 'End workout';
     await until('the running workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
         (each) => textOf(each) === ends,

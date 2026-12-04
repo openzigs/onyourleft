@@ -154,6 +154,8 @@ import {
   testControl,
 } from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
+import { shownCue, testGuidance } from '../workout/test-guidance';
+import { Reading } from '../design/Reading';
 import {
   REPLAN_KEEP_BUTTON,
   REPLAN_SWITCH_LABEL,
@@ -177,6 +179,7 @@ import { formatDuration } from '../format';
 import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
 
 import { RideAnnouncer } from './RideAnnouncer';
+import { testGuidanceInputOf } from './test-guidance-input';
 import { carryOnSentence } from '../workout/carry-on-text';
 import { WORKOUT_LIST_LIMIT, type WorkoutPort } from '../workouts/store-port';
 
@@ -591,6 +594,10 @@ export function WorkoutPanel({
       lower !== undefined && workout.thresholdWatts !== undefined && lower < workout.thresholdWatts
         ? lower
         : undefined;
+    // #3685: a test's time left, pace guide and cues — `workout/test-guidance.ts`.
+    const guidanceInput = testGuidanceInputOf(workout);
+    const guidance = guidanceInput === undefined ? undefined : testGuidance(guidanceInput);
+    const cue = guidanceInput === undefined ? undefined : shownCue(guidanceInput);
     return (
       <section>
         <h3>Workout: {workout.name}</h3>
@@ -778,6 +785,28 @@ export function WorkoutPanel({
             )}
           </p>
         )}
+        {guidanceInput === undefined ? null : (
+          // #3685: the test's cue, directly under the protocol sentence, for
+          // 10 s or until the next. Its height is RESERVED (`theme.css`
+          // §`.oyl-test-cue`), so nothing under it moves when a cue appears
+          // or clears. Plain text, not `live`: `RideAnnouncer` offers the
+          // spoken ones to the screen's one region (#445).
+          <p className="oyl-test-cue" data-oyl-test-cue="">
+            {cue?.cue.text ?? ''}
+          </p>
+        )}
+        {guidance?.timeLeftSeconds === undefined ? null : (
+          // #3685: the 20-minute effort's time left, large. #3658's now card
+          // is not on `main` yet, so it is a paragraph of its own here.
+          <p data-oyl-test-left="">
+            Left in the test{' '}
+            <Reading value={formatDuration(guidance.timeLeftSeconds)} size="metric" />
+          </p>
+        )}
+        {guidanceInput?.rampStep === undefined ? null : (
+          // #3685: the ramp's step, in words; the band says its time left.
+          <p data-oyl-ramp-step="">Step {guidanceInput.rampStep.number}</p>
+        )}
         {workout.nowRiding === undefined ? null : <p>Now: {workout.nowRiding}</p>}
         {/*
           #2302: the stretch's advisory cadence cue, under the block it is part
@@ -811,7 +840,13 @@ export function WorkoutPanel({
           sentence above (#605's order). Draws nothing paused, in a free ride,
           a running heart-rate hold or with no confirmed target.
         */}
-        <TargetBand workout={workout} />
+        {guidance?.pace === undefined ? (
+          <TargetBand workout={workout} />
+        ) : (
+          // #3685: the 20-minute effort's pace guide, in the band's place.
+          // Never "Target" and never "ERG": the trainer is sent no target.
+          <TargetBand workout={workout} mode="pace-guide" pace={guidance.pace} />
+        )}
         {/*
           #1307: the same workout as a picture is NOT drawn here. It is the
           Ride screen's own group, after this one (`views/RideView.tsx`), so a

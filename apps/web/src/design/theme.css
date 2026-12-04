@@ -8294,6 +8294,16 @@ html:has(.oyl-open-world__go) {
 }
 
 /*
+ * A threshold test's cue line — #3685: its height is RESERVED, two lines of
+ * its own text, so a cue appearing or clearing moves nothing under it on the
+ * Ride screen. Two, because at 200 % text the longest cue on the list wraps
+ * once in the trainer column; `rideview.browser.spec.ts` §"#3685" measures it.
+ */
+.oyl-test-cue {
+  min-block-size: 2lh;
+}
+
+/*
  * The ride HUD (#94).
  *
  * Sized for a phone clamped to a handlebar and read at about 60 cm, by a rider

@@ -36,6 +36,7 @@
  * | `RideWorkoutSnapshot.hold`, when its sentence changes, announcements ON only, at most once a minute (#1240) | `hold-changed` | "Heart-rate hold: …", `workout/hold-text.ts` |
  * | `RideWorkoutSnapshot.replan.waiting`, once for each accepted re-plan, announcements ON only, never above threshold power (#1244) | `plan-changed` | "Plan change: …", `workout/replan-text.ts` |
  * | {@link RideAnnouncerProps.lap}, once for each lap taken by hand, announcements ON only (#1318) | `lap-ended` | "Lap 2: …", `ride/manual-lap-text.ts` |
+ * | a threshold test's spoken cue, when a new one is on the screen, announcements ON only, at most one a minute, never owed (#3685) | `test-cue` | "Five minutes left.", `workout/test-guidance.ts` §`TEST_CUES` |
  *
  * **When something APPEARS or CHANGES, never when it is first rendered** —
  * #394's rule, kept: a screen a rider navigates back to, with control already
@@ -115,6 +116,8 @@ import { carryOnSentence } from '../workout/carry-on-text';
 
 import { RIDE_MAY_STOP_SPOKEN, type RideWorkoutSnapshot, type TrainerSnapshot } from './controller';
 import { upcomingBlock } from './lookahead';
+import { testGuidanceInputOf } from './test-guidance-input';
+import { shownCue } from '../workout/test-guidance';
 import { sideCameraLost, sideCameraLostEvent } from './side-camera';
 import { HELD_LABEL, heldSentence, LOSS_REASON, rescueSentence } from './TrainerPanel';
 
@@ -256,6 +259,21 @@ function seenIn(
   };
 }
 
+/** A test's spoken cues are offered at most this often, on the workout's clock (#3676 Q3). */
+export const TEST_CUE_SPOKEN_EVERY_SECONDS = 60;
+
+/**
+ * The threshold test's cue on the screen now, when it is one that may be
+ * spoken — #3685. The fast start is shown only (`workout/test-guidance.ts`).
+ */
+function spokenCueOf(
+  workout: RideWorkoutSnapshot | undefined,
+): ReturnType<typeof shownCue> | undefined {
+  const input = testGuidanceInputOf(workout);
+  const shown = input === undefined ? undefined : shownCue(input);
+  return shown?.cue.spoken === true ? shown : undefined;
+}
+
 /** The events one render carries: whatever APPEARED or CHANGED since the last. */
 function changes(before: Seen, now: Seen): AnnouncementEvent[] {
   const events: AnnouncementEvent[] = [];
@@ -388,6 +406,14 @@ export function RideAnnouncer({
    * announced again (#394's rule).
    */
   const planOffered = useRef<number | undefined>(workout?.replan?.waiting?.revision);
+  /**
+   * A threshold test's spoken cue as last seen, by its key — #3685. Seeded
+   * from the first render, so a cue already on the screen when the rider
+   * comes back to it is not announced again (#394's rule).
+   */
+  const cueSeen = useRef<string | undefined>(spokenCueOf(workout)?.key);
+  /** The workout clock at the last cue offered: at most one a minute (#3676 Q3). */
+  const cueOfferedAt = useRef<number | undefined>(undefined);
   /** The discarded re-plan last said to have been discarded — #1244. Seeded the same way. */
   const planDiscardedSaid = useRef<number | undefined>(workout?.replan?.discarded);
 
@@ -469,6 +495,9 @@ export function RideAnnouncer({
   const waitingPlan = workout?.replan?.waiting;
   const lapNumber = lap?.number;
   const lapSentence = lap?.sentence;
+  const spokenCue = spokenCueOf(workout);
+  const cueKey = spokenCue?.key;
+  const cueText = spokenCue?.cue.text;
   const discardedPlan = workout?.replan?.discarded;
   const {
     lost,
@@ -601,6 +630,25 @@ export function RideAnnouncer({
     if (dropped.event !== undefined) {
       events.push(dropped.event);
     }
+    // #3685: a threshold test's cue, when a new one is on the screen — once,
+    // at most one a minute on the workout's clock, and never owed: a higher
+    // sentence in the same window drops it, not queues it (the ruling on
+    // #3676 Q3). Offered whatever the preference: `test-cue` is not in
+    // `announce.ts` §`ALWAYS_SPOKEN`, so with announcements off the core
+    // drops it.
+    if (cueKey !== cueSeen.current) {
+      cueSeen.current = cueKey;
+      const last = cueOfferedAt.current;
+      const at = elapsedSeconds ?? 0;
+      if (
+        cueKey !== undefined &&
+        cueText !== undefined &&
+        (last === undefined || at < last || at - last >= TEST_CUE_SPOKEN_EVERY_SECONDS)
+      ) {
+        cueOfferedAt.current = at;
+        events.push({ kind: 'test-cue', text: cueText });
+      }
+    }
     if (
       preference.enabled &&
       lead !== 'never' &&
@@ -640,6 +688,8 @@ export function RideAnnouncer({
     discardedPlan,
     lapNumber,
     lapSentence,
+    cueKey,
+    cueText,
   ]);
 
   return (

@@ -36,6 +36,7 @@
  * | 5c | a *Set* the stall rescue held, answered | event (#655) | #445's press answer | no — the form's own `live` answer says it instead |
  * | 5c′ | an open-world ride's next junction: its ways and default, a choice made, and the lock | event (#2898) | ADR 0088 D-3 | **yes** — #2898, the module note says why |
  * | 5d | the heart-rate hold, as its sentence changes | event (#1240) | ADR 0048 D-12 | no |
+ * | 5d″ | a threshold test's time cue, as it is due | event (#3685) | ADR 0048's amendment of 2026-12-03 (#3676 Q3) | no |
  * | 5d′ | a group ride's cue, as it is selected | event (#3305) | ADR 0101 D-5.5 | no |
  * | 5e | a lap of the course, as it ends | event (#1312) | #1312's criterion | no |
  * | 5f | into and out of a room's draft | event (#787) | #327's indicator criteria | no — and only with the draft indicator on |
@@ -72,6 +73,7 @@
  * | `junction` | `GameView`, on an open-world ride (#3013) | `hud/junction-text.ts` §`junctionEvent` (#2898) |
  * | `hold-changed` | `ride/RideAnnouncer.tsx` and `GameView` | `RideWorkoutSnapshot.hold`, through `workout/hold-text.ts` §`holdAnnouncement` (#1240) |
  * | `plan-changed` | `ride/RideAnnouncer.tsx` and `GameView` | `RideWorkoutSnapshot.replan`, through `workout/replan-text.ts` §`planChangeAnnouncement` (#1244) |
+ * | `test-cue` | `ride/RideAnnouncer.tsx` | `RideWorkoutSnapshot.test`, through `workout/test-guidance.ts` §`shownCue` (#3685) |
  * | `lap-ended` | `GameView` | `hud/lap-text.ts` §`lapSummary`, over the laps `GameTrainerPort.courseLine` answers (#1312) |
  * | `room-draft` | `GameView` | `game/room-ride.ts` §`draftEvent`, from the room's own frame for this rider (#787) |
  * | `delivery-*` | `GameView`, on a ride running a round (#1816) | `hud/delivery-announce.ts` §`deliveryEvents` (#1812) |
@@ -180,6 +182,18 @@
  * nowhere else, and a gradient ends a hand-set target (`ride/controller.ts`
  * §`simulationControl`). ⚠️ **Not in {@link ALWAYS_SPOKEN}**: with
  * announcements off the form speaks it, and this region says nothing new.
+ *
+ * ⚠️ **Rank 5d″ is #3685's**: a threshold test's time cue — "Five minutes
+ * left.", "Half a step done." — on the terms of the owner's ruling on #3676
+ * question 3 (ADR 0048's amendment of 2026-12-03): facts about the test only,
+ * from a fixed list (`workout/test-guidance.ts` §`TEST_CUES`), at most one a
+ * minute, ranked below every safety kind, with announcements ON only, and
+ * shown on the screen too. BELOW the heart-rate hold and an accepted re-plan,
+ * which say what the trainer is being told; a test has neither (#3677), so
+ * they never meet. Above a group ride's cue, a lap and every reading. **Offered
+ * once and never owed**: a cue a block change or a safety sentence took the
+ * window from is dropped, not queued, and stays on the screen's cue line.
+ * ⚠️ **Not in {@link ALWAYS_SPOKEN}**: the ruling says ON only.
  *
  * ⚠️ **Rank 5d′ is #3305's**: an AI group ride's cue (ADR 0101 D-5.5), one
  * rank for every kind — "You are next on the front", "Pull off now". BELOW
@@ -345,6 +359,7 @@ export type AnnouncementEvent =
   | { readonly kind: 'junction'; readonly text: string }
   | { readonly kind: 'hold-changed'; readonly text: string }
   | { readonly kind: 'plan-changed'; readonly text: string }
+  | { readonly kind: 'test-cue'; readonly text: string }
   | { readonly kind: 'group-ride-cue'; readonly text: string }
   | { readonly kind: 'lap-ended'; readonly text: string }
   | { readonly kind: 'room-draft'; readonly text: string }
@@ -400,6 +415,13 @@ export const PRIORITY: readonly AnnouncementKind[] = [
   // segment above threshold power — `workout/replan-text.ts`
   // §`planChangeAnnouncement`.
   'plan-changed',
+  // #3685: a threshold test's time cue (ADR 0048's amendment of 2026-12-03,
+  // #3676 Q3). Rank 5d″: below every safety and workout sentence, the hold's
+  // and an accepted re-plan's included, and above a group ride's cue, a lap
+  // and every reading. Facts about the test only, at most one a minute,
+  // announcements ON only, offered once and never owed: behind a higher
+  // sentence it is dropped, not queued. Every cue is on the screen too.
+  'test-cue',
   // #3305, ADR 0101 D-5.5: an AI group ride's cue. Rank 5d′: below every
   // safety and workout sentence, above a lap and every reading. Offered once
   // and never owed, so behind a higher sentence it is dropped, not queued.

@@ -14,6 +14,7 @@
  * both; this counts the reads, through the real module, so a second one is red.
  */
 
+import { expandWorkout, RAMP_TEST, tailorWorkout } from '@onyourleft/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mount, settle, type Mounted } from '../testing/mount';
@@ -50,5 +51,42 @@ describe('the Ride screen and its announcement choice — #740', () => {
     // neither voice.
     expect(document.querySelector('[data-oyl-announcer="ride"]')).not.toBeNull();
     expect(reads.count).toBe(1);
+  });
+});
+
+describe('a threshold test’s cue line is not a second voice — #3685', () => {
+  it('is plain text, outside every live region, with the ride’s one region beside it', async () => {
+    const workout = tailorWorkout(RAMP_TEST.template, {});
+    const timeline = expandWorkout(workout);
+    const stub = stubRideController({
+      ...ridingSnapshot(),
+      workout: {
+        name: workout.name,
+        status: 'running',
+        // The ramp's effort, 0:04 in: "The ramp starts now." is on the line.
+        elapsedSeconds: 484,
+        totalSeconds: timeline.totalSeconds,
+        holdingWatts: 150,
+        nowRiding: '1 min at 60%',
+        fault: undefined,
+        rescue: undefined,
+        timeline,
+        thresholdWatts: 250,
+        test: {
+          kind: 'ramp',
+          stage: 'effort',
+          endedBy: undefined,
+          over: undefined,
+          effort: { startsAt: 480, endsAt: 480 + 24 * 60, power: [] },
+        },
+      },
+    });
+    mounted = await mount(<RideView controller={stub.controller} />);
+    await settle();
+    const line = document.querySelector('[data-oyl-test-cue]');
+    expect(line?.textContent).toBe('The ramp starts now.');
+    expect(line?.closest('[aria-live], [role="status"], [role="alert"], [role="log"]')).toBeNull();
+    expect(line?.hasAttribute('aria-live')).toBe(false);
+    expect(document.querySelectorAll('[data-oyl-announcer="ride"]')).toHaveLength(1);
   });
 });
