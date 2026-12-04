@@ -65,6 +65,7 @@
 import {
   expandWorkout,
   holdEligible,
+  TEST_OVER_REASON,
   MODEL_PACER_CODE_VERSION,
   MODEL_PACER_LOG_MOST,
   type CadenceCue,
@@ -81,6 +82,7 @@ import {
   type Seconds,
   type GeographicPosition,
   type ThresholdTest,
+  type ThresholdTestEnd,
   type ThresholdTestKind,
   type TimeInZones,
   type UnixSeconds,
@@ -205,7 +207,7 @@ import {
   type TestRideEstimate,
 } from '../workouts/threshold-test-result';
 import type { HoldOff, WorkoutHold } from '../workout/hold-text';
-import { testStageOfBlock, type RiddenTestStage } from '../workout/test-protocol-text';
+import type { RiddenTestStage } from '../workout/test-protocol-text';
 import type { ReplanPort } from '../workout/replan-port';
 import { warmReplan } from '../workout/replan-job';
 import { createReplanSession, type ReplanSession } from '../workout/replan-session';
@@ -418,7 +420,21 @@ function startsInside(timeline: WorkoutTimeline, at: Seconds): boolean {
 /** A threshold test being ridden: which, and where in it the rider is — #3681. */
 export interface RideTestSnapshot {
   readonly kind: ThresholdTestKind;
+  /**
+   * Where the rider is: before the effort, in it, or after it. Since #3677
+   * from the test player's own progress, so an effort ended early by a stall
+   * or *Stop the test* is the cool-down from that instant.
+   */
   readonly stage: RiddenTestStage;
+  /** What ended the effort early, when something did — #3677. */
+  readonly endedBy: ThresholdTestEnd | undefined;
+  /**
+   * What the rider is told when a stall or *Stop the test* ended the effort:
+   * the domain's `TEST_OVER_REASON`, carried here so a screen says it without
+   * importing the test player (the demo may not bundle it, #1645). `undefined`
+   * while the effort has not ended early.
+   */
+  readonly over: string | undefined;
 }
 
 /**
@@ -1655,6 +1671,12 @@ export interface RideController {
   discardRecovered(id: RecordingSessionId): Promise<boolean>;
   /** End the workout and release the trainer. The recording is untouched. */
   endWorkout(): void;
+  /**
+   * *Stop the test* in a threshold test's effort — #3677: the effort ends
+   * here, the trainer is released and the cool-down starts
+   * (`WorkoutSession.finishEffort`). Changes nothing outside a test's effort.
+   */
+  finishTestEffort(): void;
   /**
    * Ask the trainer for control — always the rider's act, from one of two
    * presses: *Ask the trainer for control* on the Ride screen, and since #503
@@ -4189,7 +4211,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       rescue: state.rescue,
       hold: holdOf(workout, segment),
       thresholdWatts: workout.thresholdWatts,
-      test: testOf(workout, segment, state.player.status),
+      test: testOf(workout),
       trace: workout.trace,
       replaced: replan?.replaced,
       replan:
@@ -4206,26 +4228,27 @@ export function createRideController(options: RideControllerOptions): RideContro
   };
 
   /**
-   * Which threshold test the workout is, and the part of it being ridden —
-   * #3681. Before the first block that is the warm-up; after the last, the
-   * cool-down.
+   * Which threshold test the workout is, where in it the rider is and how its
+   * effort ended — #3681, and since #3677 from the test player's own
+   * progress: the effort is from its start to where it ended, whether as
+   * written or early.
    */
-  const testOf = (
-    current: WorkoutInProgress,
-    segment: { readonly block: number } | undefined,
-    status: PlayerStatus,
-  ): RideTestSnapshot | undefined => {
+  const testOf = (current: WorkoutInProgress): RideTestSnapshot | undefined => {
     const test = thresholdTestOf(current.record.id);
-    if (test === undefined) {
+    const state = current.session.state();
+    if (test === undefined || state.test === undefined) {
       return undefined;
     }
+    const { effortStartsAt, effortEndsAt, endedBy } = state.test;
+    const elapsed = state.player.elapsed;
     const stage =
-      segment !== undefined
-        ? testStageOfBlock(test, segment.block)
-        : status === 'finished'
-          ? 'cool-down'
+      endedBy !== undefined || elapsed >= effortEndsAt
+        ? 'cool-down'
+        : elapsed >= effortStartsAt
+          ? 'effort'
           : 'warm-up';
-    return { kind: test.kind, stage };
+    const over = endedBy === 'stalled' || endedBy === 'done' ? TEST_OVER_REASON : undefined;
+    return { kind: test.kind, stage, endedBy, over };
   };
 
   /**
@@ -5436,6 +5459,14 @@ export function createRideController(options: RideControllerOptions): RideContro
       if (!startsInside(timeline, startAt)) {
         return false;
       }
+      // #3677: a threshold test is ridden from its start, or not at all — a
+      // test begun part way in is not the test its estimate assumes.
+      const test = thresholdTestOf(record.id);
+      if (test !== undefined && startAt !== 0) {
+        return false;
+      }
+      // #3677: and with no heart-rate hold, and so no re-plan (which needs one).
+      const holdContext = test === undefined ? heartRateHold : undefined;
       endWorkoutSession('replace');
       // #2348: the last workout's "eased off and released" is about to stop being true.
       easedOffTo = undefined;
@@ -5493,9 +5524,12 @@ export function createRideController(options: RideControllerOptions): RideContro
         powerFloor: connection.powerRange.minimum,
         // #1240: H3's ceiling is never above the machine's own maximum.
         powerCeiling: connection.powerRange.maximum,
-        heartRateHold,
+        heartRateHold: holdContext,
         heartRateStrap: heartRateStrapPaired,
         onChange: changed,
+        // #3677: a threshold test is ridden by the test player, which ends
+        // the effort on the first stall verdict or *Stop the test*.
+        test,
       });
       const started: WorkoutInProgress = {
         record,
@@ -5504,7 +5538,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         trainer: bound,
         carryOn: undefined,
         replan: undefined,
-        heartRateHold,
+        heartRateHold: holdContext,
         thresholdWatts: thresholdPower,
         trace: [],
         // #1319: begun while recording, its first block is from now; begun
@@ -5518,18 +5552,13 @@ export function createRideController(options: RideControllerOptions): RideContro
       };
       workout = started;
       // #2307: a threshold test, to estimate from once the ride is saved.
-      const test = thresholdTestOf(record.id);
       if (test !== undefined) {
         testInRide = { test, workout: started };
       }
       // #1244, P7: only when the rider switched re-plans on for THIS workout,
       // and only with their own two thresholds (H1): `heartRateHold` is absent
       // without them. Off, the port is not asked for anything.
-      if (
-        choices?.replans === true &&
-        options.replan !== undefined &&
-        heartRateHold !== undefined
-      ) {
+      if (choices?.replans === true && options.replan !== undefined && holdContext !== undefined) {
         // ⚠️ Caught: anything `beginReplans` throws after its two reads — a
         // plan the session cannot load, a port that throws where it should
         // answer — is "no re-plans for this ride", never an unhandled
@@ -5539,8 +5568,8 @@ export function createRideController(options: RideControllerOptions): RideContro
           options.replan,
           {
             thresholdPower,
-            thresholdHeartRate: heartRateHold.thresholdHeartRate,
-            assumed: heartRateHold.assumed,
+            thresholdHeartRate: holdContext.thresholdHeartRate,
+            assumed: holdContext.assumed,
           },
           connection.powerRange,
         ).catch(() => {
@@ -5620,6 +5649,11 @@ export function createRideController(options: RideControllerOptions): RideContro
 
     endWorkout(): void {
       endWorkoutSession();
+      changed();
+    },
+
+    finishTestEffort(): void {
+      workout?.session.finishEffort(rideSeconds(now()));
       changed();
     },
 

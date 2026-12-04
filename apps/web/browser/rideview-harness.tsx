@@ -918,7 +918,7 @@ function rampTestWorkout(): NonNullable<RideSnapshot['workout']> {
     rescue: undefined,
     timeline: expandWorkout(workout),
     thresholdWatts: 237,
-    test: { kind: 'ramp', stage: 'effort' },
+    test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
     trace: graphTrace(199),
   };
 }
@@ -1924,9 +1924,11 @@ async function run(): Promise<void> {
     WORKOUT_STATE === 'ramp-test' ||
     GRAPH_FIXTURE !== undefined
   ) {
+    // #3677: a threshold test's one control says *Stop the test* in its place.
+    const ends = WORKOUT_STATE === 'ramp-test' ? 'Stop the test' : 'End workout';
     await until('the running workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
-        (each) => textOf(each) === 'End workout',
+        (each) => textOf(each) === ends,
       ),
     );
     if (WORKOUT_STATE === 'eased') {
