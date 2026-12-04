@@ -131,6 +131,15 @@ export interface HudReading {
    */
   readonly detail?: string | undefined;
   /**
+   * What a screen reader hears **in place of** {@link detail} — #3655: a
+   * group ride's *Front in 2 riders · ~50 s* is drawn short, with a middle dot
+   * and a tilde a screen reader reads as symbols or not at all, and is heard
+   * as *Front in 2 riders, about 50 seconds*. `HudCore.tsx` hides the drawn
+   * phrase from the accessibility tree and puts this, visually hidden, in the
+   * same `dd`. Absent on every other field, whose phrase is read as drawn.
+   */
+  readonly detailSaid?: string | undefined;
+  /**
    * That {@link value} is a **word** rather than a magnitude, so it is set
    * smaller — #259.
    *

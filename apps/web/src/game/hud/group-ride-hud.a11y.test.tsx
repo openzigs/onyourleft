@@ -208,6 +208,63 @@ describe('the role strip, as a screen reader reads it — #3305', () => {
     expect(formatViolations(auditAccessibility(document))).toBe('');
   });
 
+  it('#3655: the turn ahead is heard in words in the place’s own definition, not live, and audits clean', async () => {
+    const ahead: GroupRideHud = {
+      ...ON_A_WHEEL,
+      place: 4,
+      of: 8,
+      frontIn: { riders: 3, seconds: 82 },
+    };
+    mounted = await mount(panel(ahead, undefined));
+    const found = reading('In line');
+    // What is drawn is hidden from the accessibility tree; the words are in the same `dd`.
+    const drawn = found?.querySelector('.oyl-hud__detail');
+    expect(text(drawn)).toBe('Front in 3 riders · ~80 s');
+    expect(drawn?.getAttribute('aria-hidden')).toBe('true');
+    const said = [...(found?.querySelectorAll('dd .oyl-visually-hidden') ?? [])].map(text);
+    expect(said).toEqual(['Front in 3 riders, about 80 seconds']);
+    const tree = found?.querySelector('dd')?.cloneNode(true) as Element;
+    for (const hidden of tree.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+    expect(text(tree)).toBe('4 of 8 Front in 3 riders, about 80 seconds');
+    expect(found?.closest('[role="status"], [aria-live]')).toBeNull();
+    expect(document.querySelectorAll('[role="status"], [aria-live]')).toHaveLength(1);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    // With one rider ahead.
+    await mounted.rerender(
+      panel({ ...ahead, place: 2, frontIn: { riders: 1, seconds: 21 } }, undefined),
+    );
+    expect(text(reading('In line')?.querySelector('.oyl-hud__detail'))).toBe("You're next · ~20 s");
+    expect(text(reading('In line')?.querySelector('dd .oyl-visually-hidden'))).toBe(
+      "You're next, about 20 seconds",
+    );
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it.each(HUD_TEXT_SIZES)(
+    '#3655: at %s text the turn ahead and the line-up cue read the same, and audit clean',
+    async (size) => {
+      const ahead: GroupRideHud = {
+        ...ON_A_WHEEL,
+        place: 8,
+        of: 8,
+        frontIn: { riders: 7, seconds: 115 },
+      };
+      const cue = GROUP_RIDE_CUE_TEXT['line-up'];
+      mounted = await mount(panel(ahead, cue, size, cue));
+      expect(text(reading('In line')?.querySelector('.oyl-hud__detail'))).toBe(
+        'Front in 7 riders · ~115 s',
+      );
+      expect(text(document.querySelector(`.${GROUP_RIDE_CUE_CLASS}`))).toContain(
+        'Line moving up: you are third.',
+      );
+      // Said by the announcer's one region, and by nothing else.
+      const live = [...document.querySelectorAll('[role="status"], [aria-live]')];
+      expect(live).toHaveLength(1);
+      expect(text(live[0])).toBe(cue);
+      expect(formatViolations(auditAccessibility(document))).toBe('');
+    },
+  );
+
   it('says the sensor is lost in words, beside the dash, with no power reading', async () => {
     mounted = await mount(panel(NO_POWER, undefined));
     expect(heard('In line')).toBe('In line — of 6 Sensor lost');
