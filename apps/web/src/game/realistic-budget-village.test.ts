@@ -3,7 +3,7 @@
 /**
  * The two village ceilings — #1815, on the owner's ruling DL6b of 2026-10-27
  * (ADR 0059 D-3): Delivery's applies only to a frame that carries a round, and
- * every other frame is held to the frozen 50. The browser gate counts the
+ * every other frame is held to the frozen 46. The browser gate counts the
  * frames (`realistic-town.browser.spec.ts` §"#1689" for the ordinary one,
  * `realistic-delivery.browser.spec.ts` for Delivery's); this is the choice
  * between them, which a single-ceiling mistake would pass in both.
@@ -32,7 +32,7 @@ const within = (calls: number, frame: Pick<SceneFrame, 'delivery'>): boolean =>
 
 describe('the village frame’s two ceilings — #1815', () => {
   it('keeps the ordinary ride’s freeze at 50, and gives Delivery a ceiling above it', () => {
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
     expect(DELIVERY_VILLAGE_DRAW_CALLS).toBeGreaterThan(REALISTIC_VILLAGE_DRAW_CALLS);
   });
 

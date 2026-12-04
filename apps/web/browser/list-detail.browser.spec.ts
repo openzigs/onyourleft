@@ -2253,6 +2253,9 @@ test.describe('#1442 — choosing a row does not move the list', () => {
  * heading must lie wholly inside the pane, at every offset. **Control:** the
  * pinned rule deleted through the CSSOM, after which the 34 px read must find
  * the heading cut by the pane's top edge — the owner's picture.
+ *
+ * Since #3649 the import is a closed disclosure and its heading is the
+ * disclosure's summary, *Import a workout file*: that row is what is read.
  */
 test.describe('#2125 — the import heading stays whole while the builder scrolls', () => {
   /** Scroll the detail pane to `offset` (or its end) and read the import heading against it. */
@@ -2262,11 +2265,11 @@ test.describe('#2125 — the import heading stays whole while the builder scroll
   ): Promise<{ scrolled: number; travel: number; paneTop: number; headingTop: number }> {
     return page.evaluate((to) => {
       const pane = document.querySelector<HTMLElement>('[data-oyl-pane="detail"]');
-      const heading = [...(pane?.querySelectorAll('h2') ?? [])].find(
-        (candidate) => candidate.textContent?.trim() === 'Import a workout',
+      const heading = [...(pane?.querySelectorAll('details > summary') ?? [])].find(
+        (candidate) => candidate.textContent?.trim() === 'Import a workout file',
       );
       if (pane === null || heading === undefined) {
-        throw new Error('no detail pane, or no "Import a workout" heading in it');
+        throw new Error('no detail pane, or no "Import a workout file" summary in it');
       }
       const travel = pane.scrollHeight - pane.clientHeight;
       pane.scrollTop = to === 'end' ? travel : to === 'half' ? travel / 2 : to;
@@ -2469,6 +2472,32 @@ test.describe('#3642 — Settings’ groups', () => {
         heights.push(`${name} ${hash}: ${String(Math.round(height))} px`);
         if (viewport === PHONE && read.wide > read.width + 0.5) {
           sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+        // #3643, #3644: a group with an Advanced disclosure is read again with
+        // it open, and closed after, as a new device draws it.
+        const summary = page.locator('main details.oyl-advanced > summary');
+        if ((await summary.count()) === 1) {
+          await summary.click();
+          const opened = await page.evaluate(() => {
+            const detail = document.querySelector<HTMLElement>(
+              'main [data-oyl-pane="detail"]:not([hidden])',
+            );
+            return {
+              pane: detail?.scrollHeight ?? 0,
+              page: document.documentElement.scrollHeight,
+              wide: document.documentElement.scrollWidth,
+              width: document.documentElement.clientWidth,
+            };
+          });
+          const openHeight = read.two ? opened.pane : opened.page;
+          heights.push(`${name} ${hash}, Advanced open: ${String(Math.round(openHeight))} px`);
+          if (viewport === PHONE && opened.wide > opened.width + 0.5) {
+            sideways.push(
+              `${name} ${hash}, Advanced open: ${String(opened.wide)} px wide in ` +
+                String(opened.width),
+            );
+          }
+          await summary.click();
         }
       }
     }

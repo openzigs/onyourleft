@@ -5702,6 +5702,17 @@ select.oyl-input {
   padding-block: var(--oyl-space-sm);
 }
 
+/*
+ * #3649: Workouts' *Import a workout file* row is a 48 px target, the issue's
+ * own floor, four over the 44 px above, as Workouts' filters are (§"THE
+ * BUILT-IN WORKOUTS' FILTERS"). Two classes, so it outranks the 44 px floor
+ * wherever either rule sits. `controls.browser.spec.ts` §"#3649" measures it
+ * three ways (#316).
+ */
+.oyl-details.oyl-workout-import > summary {
+  min-block-size: 3rem;
+}
+
 /* --- The activity library (#62) and the ride detail view (#50) ------------- */
 
 /*
@@ -14142,8 +14153,10 @@ html:has(.oyl-open-world__go) {
 }
 
 /* Two classes, to outrank the design system's `label:has(> input)` row
-   (2.75 rem): these are set from the bars, where 48 px is the floor. */
-.oyl-hud-layout .oyl-hud-layout__choice {
+   (2.75 rem): these are set from the bars, where 48 px is the floor. Since
+   #3643 four of the groups are drawn under the Ride screen group's Advanced
+   disclosure, outside the section, in `.oyl-hud-layout-more`. */
+:is(.oyl-hud-layout, .oyl-hud-layout-more) .oyl-hud-layout__choice {
   display: flex;
   align-items: center;
   gap: var(--oyl-space-sm);

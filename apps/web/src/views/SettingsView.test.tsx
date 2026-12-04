@@ -60,8 +60,13 @@ import {
   KIT_NO_STORE,
   KIT_SAVED,
   APPEARANCE_STAYS_HERE,
+  ANNOUNCEMENTS_STAY_HERE,
+  SOLO_DRAFT_LEAD_IN,
+  THRESHOLDS_ARE_ON_ANALYSIS,
+  THRESHOLDS_LINK_TEXT,
   assumedWeightStart,
 } from './SettingsView';
+import { hrefFor, routeById } from '../shell/routes';
 import type { AthleteKitColourPort } from '../athlete/kit-colour-port';
 import { EVERYTHING_OFFERED } from '../shell/offered';
 import { SETTINGS_GROUP_IDS, SETTINGS_GROUPS, type SettingsGroupId } from './settings/groups';
@@ -906,15 +911,16 @@ describe('announcements — #397', () => {
       />,
     );
     // #1031: chips — a fieldset of native radios each — where they were selects.
+    // #3644: under the group's Advanced disclosure, no longer in the section.
     const groups = [
       ...mounted.container.querySelectorAll<HTMLFieldSetElement>(
-        'section[aria-labelledby="oyl-announce-heading"] fieldset',
+        '[data-oyl-advanced="settings-look-and-sound"] fieldset',
       ),
     ];
     // Four since #399: power, distance to go, the next block, a climb ahead.
     expect(groups).toHaveLength(4);
     expect(
-      mounted.container.querySelectorAll('section[aria-labelledby="oyl-announce-heading"] select'),
+      mounted.container.querySelectorAll('[data-oyl-advanced="settings-look-and-sound"] select'),
     ).toHaveLength(0);
     for (const group of groups) {
       expect(group.classList.contains('oyl-chips')).toBe(true);
@@ -1006,6 +1012,189 @@ describe('announcements — #397', () => {
       expect(radio.closest('label')?.htmlFor).toBe(radio.id);
     }
     mounted.unmount();
+  });
+});
+
+describe('announcements under the Look and sound group’s Advanced disclosure — #3644', () => {
+  function disk(): PreferenceStorage {
+    const values = new Map<string, string>();
+    return {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+  }
+
+  async function lookAndSound(
+    store: PreferenceStorage,
+  ): Promise<Awaited<ReturnType<typeof mount>>> {
+    return mount(
+      <SettingsView
+        selection="look-and-sound"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        announcements={store}
+      />,
+    );
+  }
+
+  function advanced(root: ParentNode): HTMLDetailsElement {
+    const found = root.querySelector('details[data-oyl-advanced="settings-look-and-sound"]');
+    if (!(found instanceof HTMLDetailsElement)) throw new Error('no Advanced disclosure');
+    return found;
+  }
+
+  function summaryText(root: ParentNode): string {
+    return (advanced(root).querySelector('summary')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  function chip(root: ParentNode, group: string, text: string): HTMLInputElement {
+    const label = [...root.querySelectorAll<HTMLLabelElement>(`#${group} label`)].find(
+      (each) => each.textContent?.trim() === text,
+    );
+    const input = label?.querySelector<HTMLInputElement>('input[type="radio"]');
+    if (input === null || input === undefined) throw new Error(`no chip “${text}” in ${group}`);
+    return input;
+  }
+
+  async function press(input: HTMLInputElement): Promise<void> {
+    await act(async () => {
+      input.click();
+      await Promise.resolve();
+    });
+  }
+
+  function theSwitch(root: ParentNode): HTMLInputElement {
+    const found = root.querySelector<HTMLInputElement>(
+      'section[aria-labelledby="oyl-announce-heading"] input[role="switch"]',
+    );
+    if (found === null) throw new Error('no announcements switch');
+    return found;
+  }
+
+  it('keeps the switch and where it is kept in front, and the four rows in a named group under Advanced', async () => {
+    const mounted = await lookAndSound(disk());
+    const details = advanced(mounted.container);
+    expect(details.open).toBe(false);
+    // The disclosure is the last thing in the group.
+    expect(details.nextElementSibling).toBeNull();
+    expect(summaryText(mounted.container)).toBe('Advanced: how often each announcement is spoken');
+
+    const toggle = theSwitch(mounted.container);
+    expect(toggle.closest('details')).toBeNull();
+    // Where the choice is kept is the very next thing after the switch's paragraph.
+    const next = toggle.closest('p')?.nextElementSibling;
+    expect(next?.textContent).toBe(ANNOUNCEMENTS_STAY_HERE);
+    expect(next?.closest('details')).toBeNull();
+
+    const group = details.querySelector('.oyl-advanced__panel [role="group"]');
+    expect(group?.getAttribute('aria-label')).toBe('How often each announcement is spoken');
+    expect(
+      [...(group?.querySelectorAll('fieldset > legend') ?? [])].map((each) => each.textContent),
+    ).toEqual([
+      'Say your power',
+      'Say the distance to go',
+      "Say a workout's next block",
+      'Say a climb ahead',
+    ]);
+    expect(group?.querySelectorAll('input[type="radio"]')).toHaveLength(22);
+    // None of the 22 is anywhere else.
+    expect(
+      [...mounted.container.querySelectorAll('.oyl-chips input[type="radio"]')].filter(
+        (each) => each.closest('details') !== details,
+      ),
+    ).toHaveLength(0);
+    mounted.unmount();
+  });
+
+  it('turning the switch on and off moves, opens and closes nothing', async () => {
+    const mounted = await lookAndSound(disk());
+    const order = (): string[] =>
+      [...mounted.container.querySelectorAll('input, select, textarea, button, summary')].map(
+        (each) =>
+          `${each.tagName}#${each.id}${each.getAttribute('name') ?? ''}:${each.closest('details[open]') === null ? 'shut' : 'open'}`,
+      );
+    const before = order();
+    await press(theSwitch(mounted.container));
+    expect(theSwitch(mounted.container).checked).toBe(true);
+    expect(advanced(mounted.container).open).toBe(false);
+    expect(order()).toEqual(before);
+    await press(theSwitch(mounted.container));
+    expect(theSwitch(mounted.container).checked).toBe(false);
+    expect(order()).toEqual(before);
+    mounted.unmount();
+  });
+
+  it('says “1 changed” with power said every 30 seconds, and nothing with every row at its default', async () => {
+    const store = disk();
+    const mounted = await lookAndSound(store);
+    expect(summaryText(mounted.container)).not.toMatch(/changed/);
+    await press(chip(mounted.container, 'oyl-announce-power', 'every 30 seconds'));
+    // Counted from the preference the rows draw, as the rider changes it.
+    expect(summaryText(mounted.container)).toMatch(/ · 1 changed$/);
+    // The switch is not under Advanced, and is not counted.
+    await press(theSwitch(mounted.container));
+    expect(summaryText(mounted.container)).toMatch(/ · 1 changed$/);
+    await press(chip(mounted.container, 'oyl-announce-power', 'every 1 min'));
+    expect(summaryText(mounted.container)).not.toMatch(/changed/);
+    // One preference: a row changed after the switch keeps the switch on.
+    expect(theSwitch(mounted.container).checked).toBe(true);
+    expect(readAnnouncementPreference(store)).toEqual({ ...DEFAULT_ANNOUNCEMENTS, enabled: true });
+    mounted.unmount();
+  });
+
+  it('keeps each of the four rows, changed inside the disclosure, and reads them back after a remount', async () => {
+    const store = disk();
+    const first = await lookAndSound(store);
+    await press(chip(first.container, 'oyl-announce-power', 'every 2 min'));
+    await press(chip(first.container, 'oyl-announce-distance', 'every 5 km'));
+    await press(chip(first.container, 'oyl-announce-interval', '30 seconds before it starts'));
+    await press(chip(first.container, 'oyl-announce-climb', '1000 m before it starts'));
+    // The status message, outside the disclosure, said each was kept.
+    const status = [...first.container.querySelectorAll('[role="status"]')].find((each) =>
+      (each.textContent ?? '').includes(ANNOUNCEMENTS_SAVED),
+    );
+    expect(status?.closest('section[aria-labelledby="oyl-announce-heading"]')).not.toBeNull();
+    expect(status?.closest('details')).toBeNull();
+    first.unmount();
+
+    // What a ride reads, over the same storage.
+    expect(readAnnouncementPreference(store)).toEqual({
+      ...DEFAULT_ANNOUNCEMENTS,
+      powerEverySeconds: 120,
+      distanceEvery: 5,
+      intervalLeadSeconds: 30,
+      climbLeadMetres: 1000,
+    });
+    // And Settings, mounted again, draws and counts it.
+    const second = await lookAndSound(store);
+    expect(chip(second.container, 'oyl-announce-power', 'every 2 min').checked).toBe(true);
+    expect(chip(second.container, 'oyl-announce-distance', 'every 5 km').checked).toBe(true);
+    expect(
+      chip(second.container, 'oyl-announce-interval', '30 seconds before it starts').checked,
+    ).toBe(true);
+    expect(chip(second.container, 'oyl-announce-climb', '1000 m before it starts').checked).toBe(
+      true,
+    );
+    expect(summaryText(second.container)).toMatch(/ · 4 changed$/);
+    second.unmount();
+  });
+
+  it('is closed on a new device, and stays open after a reload once opened', async () => {
+    const store = disk();
+    const first = await lookAndSound(store);
+    expect(advanced(first.container).open).toBe(false);
+    await act(async () => {
+      advanced(first.container).open = true;
+      advanced(first.container).dispatchEvent(new Event('toggle'));
+      await Promise.resolve();
+    });
+    first.unmount();
+    const second = await lookAndSound(store);
+    expect(advanced(second.container).open).toBe(true);
+    second.unmount();
   });
 });
 
@@ -1284,15 +1473,140 @@ describe('drafting on your own — #2425, ADR 0066 D-6', () => {
 
   it('says it changes nothing in a room, that it reaches a lap race (#2461), and never in watts', async () => {
     const mounted = await settings(disk());
-    const copy = (mounted.container.querySelector('.oyl-solo-draft')?.textContent ?? '').replace(
-      /\s+/g,
-      ' ',
-    );
+    // #3645: its help is the second part of the one Draft section's ⓘ.
+    const copy = (
+      mounted.container.querySelector('section[aria-labelledby="oyl-draft-reading-heading"]')
+        ?.textContent ?? ''
+    ).replace(/\s+/g, ' ');
     expect(copy).toContain('It changes nothing in a room.');
     // ADR 0067 D-3.4: the switch reaches the lap race, for every racer.
     expect(copy).toContain('turning this off turns the draft off for every racer');
     expect(copy).not.toContain('in a room or a race');
     expect(copy).not.toMatch(/\bW\b|watt/i);
+    mounted.unmount();
+  });
+});
+
+describe('the You and Games and world groups tidied — #3645', () => {
+  function disk(): { readonly store: PreferenceStorage; readonly values: Map<string, string> } {
+    const values = new Map<string, string>();
+    return {
+      values,
+      store: {
+        getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => {
+          values.set(key, value);
+        },
+      },
+    };
+  }
+
+  const games = (store: PreferenceStorage) =>
+    mount(
+      <SettingsView
+        selection="games-and-world"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        announcements={store}
+      />,
+    );
+
+  it('ends You with where thresholds are set, one sentence and a link to Analysis', async () => {
+    const mounted = await mount(
+      <SettingsView
+        selection="you"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+      />,
+    );
+    const headings = [...mounted.container.querySelectorAll('h3')];
+    const last = headings.at(-1);
+    expect(last?.textContent).toBe('Your thresholds');
+    const section = last?.closest('section');
+    expect(section?.getAttribute('aria-labelledby')).toBe(last?.id);
+    expect(section?.nextElementSibling ?? null).toBeNull();
+    expect(section?.querySelector('p.oyl-muted')?.textContent).toBe(THRESHOLDS_ARE_ON_ANALYSIS);
+    const links = [...(section?.querySelectorAll('a') ?? [])];
+    expect(links.map((each) => each.textContent)).toEqual([THRESHOLDS_LINK_TEXT]);
+    expect(links[0]?.getAttribute('href')).toBe(hrefFor(routeById('analysis')));
+    // A link and nothing else: no control, no button.
+    expect(section?.querySelectorAll('input, select, textarea, button')).toHaveLength(0);
+    mounted.unmount();
+  });
+
+  it('draws one Draft section with both switches, each kept under its own key and read back after a remount', async () => {
+    const { store, values } = disk();
+    const first = await games(store);
+    const section = first.container.querySelector(
+      'section[aria-labelledby="oyl-draft-reading-heading"]',
+    );
+    expect(section?.querySelector('h3')?.textContent).toBe('Draft');
+    const switches = (root: ParentNode) => [
+      ...(root
+        .querySelector('section[aria-labelledby="oyl-draft-reading-heading"]')
+        ?.querySelectorAll<HTMLInputElement>('input[role="switch"]') ?? []),
+    ];
+    expect(
+      switches(first.container).map((each) => each.closest('label')?.textContent?.trim()),
+    ).toEqual(['Show my draft', 'Draft behind the pacer and your best']);
+    // Four h3 sections, in order.
+    expect([...first.container.querySelectorAll('h3')].map((each) => each.textContent)).toEqual([
+      'Game world',
+      'Draft',
+      'Help in Delivery',
+      'Help in a lap race',
+    ]);
+
+    // The first switch off: its key alone is written.
+    await act(async () => {
+      switches(first.container)[0]?.click();
+      await Promise.resolve();
+    });
+    expect(readDraftReadingChoice(store)).toBe(false);
+    expect(readSoloDraftChoice(store)).toBe(true);
+    const soloKeyBefore = [...values.keys()].filter((key) => key !== DRAFT_READING_STORAGE_KEY);
+    expect(soloKeyBefore).toEqual([]);
+    first.unmount();
+
+    const second = await games(store);
+    expect(switches(second.container).map((each) => each.checked)).toEqual([false, true]);
+    // The second switch off: the first one's stored value is untouched.
+    const readingStored = values.get(DRAFT_READING_STORAGE_KEY);
+    await act(async () => {
+      switches(second.container)[1]?.click();
+      await Promise.resolve();
+    });
+    expect(readSoloDraftChoice(store)).toBe(false);
+    expect(values.get(DRAFT_READING_STORAGE_KEY)).toBe(readingStored);
+    expect(readDraftReadingChoice(store)).toBe(false);
+    expect(values.size).toBe(2);
+    second.unmount();
+
+    const third = await games(store);
+    expect(switches(third.container).map((each) => each.checked)).toEqual([false, false]);
+    third.unmount();
+  });
+
+  it('keeps all six draft help paragraphs behind the one ⓘ, in their old order, the second part led in', async () => {
+    const mounted = await games(disk().store);
+    const section = mounted.container.querySelector(
+      'section[aria-labelledby="oyl-draft-reading-heading"]',
+    );
+    const helps = section?.querySelectorAll('.oyl-section-help') ?? [];
+    expect(helps).toHaveLength(1);
+    const paragraphs = [...(helps[0]?.querySelectorAll('.oyl-section-help__panel > p') ?? [])].map(
+      (each) => (each.textContent ?? '').replace(/\s+/g, ' ').trim(),
+    );
+    expect(paragraphs).toHaveLength(7);
+    expect(paragraphs[0]).toMatch(/^Riding close behind another rider in a room/);
+    expect(paragraphs[1]).toMatch(/^If spoken announcements are on/);
+    expect(paragraphs[2]).toMatch(/^On a ride on your own, this also shows the draft/);
+    expect(paragraphs[3]).toBe(SOLO_DRAFT_LEAD_IN);
+    expect(paragraphs[4]).toMatch(/^On a ride on your own, riding close behind the pacer/);
+    expect(paragraphs[5]).toMatch(/^In a lap race against bots/);
+    expect(paragraphs[6]).toMatch(/^Turn this off to ride on your own with no draft at all/);
     mounted.unmount();
   });
 });
@@ -2086,10 +2400,20 @@ describe('the groups — #3642', () => {
 
   it('puts every section in the group #3642 names, in its order, under the group’s label', async () => {
     const expected: Readonly<Record<SettingsGroupId, readonly string[]>> = {
-      you: ['Units', 'Your weight', 'Your rider', 'Calorie estimate from heart rate', 'Your kit'],
-      'look-and-sound': ['Appearance', 'Menu sounds', 'Music', 'Sounds', 'Announcements'],
+      // #3645: and where thresholds are set, last.
+      you: [
+        'Units',
+        'Your weight',
+        'Your rider',
+        'Calorie estimate from heart rate',
+        'Your kit',
+        'Your thresholds',
+      ],
+      // #3644: "Sounds" is "Ride sounds", not to be read as the menus'.
+      'look-and-sound': ['Appearance', 'Menu sounds', 'Music', 'Ride sounds', 'Announcements'],
       'ride-screen': ['Ride HUD', 'Ride screen readings'],
-      'games-and-world': ['Game world', 'Draft', 'Draft on your own', 'Delivery', 'Lap race'],
+      // #3645: one Draft section, and the assists named as help.
+      'games-and-world': ['Game world', 'Draft', 'Help in Delivery', 'Help in a lap race'],
       maps: ['Ride map'],
       'ai-analysis': ['Words to mask', 'Goals and notes', 'Documents for the analysis'],
       'workout-goals': ['Workout goals'],
