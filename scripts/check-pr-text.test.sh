@@ -56,15 +56,19 @@ for kind in "${DEPLOY_VALUE_KINDS[@]}"; do
   fi
 done
 
-# Each red case: exit 1, a line naming the kind, and never the value.
+# Each red case: exit 1, a line naming the kind, and never the value. The
+# value asserted absent is the case's TOKEN, the secret part itself (the
+# topic, the UUID, the label, the key), not the whole URL around it: a message
+# that printed only what the pattern matched must go red here too.
 for entry in "${DEPLOY_VALUE_RED[@]}"; do
   kind="${entry%%|*}"
-  text="${entry#*|}"
-  value="${text##*[ =]}"
+  rest="${entry#*|}"
+  token="${rest%%|*}"
+  text="${rest#*|}"
   run_checker "${text}"
   if [ "${status}" -eq 1 ] \
     && grep -qF -- "line 1: $(deploy_value_describe "${kind}")" <<< "${out}" \
-    && ! grep -qF -- "${value}" <<< "${out}"; then
+    && ! grep -qF -- "${token}" <<< "${out}"; then
     ok "refuses ${kind}: ${text:0:48}"
   else
     not_ok "refuses ${kind}: ${text:0:48}" "     exit ${status}
@@ -85,8 +89,8 @@ ${out}"
   fi
 done
 
-# The documented way in is `gh pr view N --json body,comments`, whose JSON puts
-# a value at the start of a line right after the `n` of `\n`. A Resend key
+# The documented way in is `gh pr view N --json body,comments,reviews`, whose
+# JSON puts a value at the start of a line right after the `n` of `\n`. A Resend key
 # needs a boundary before `re_`, so without the decoding this is missed.
 json_text="$(printf '{"body":"Setup notes\\n%s","comments":[{"body":"see \\u003chere\\u003e"}]}' \
   "${_dv_resend_key}")"
@@ -99,7 +103,7 @@ ${out}"
 fi
 
 # Several findings: every one reported, in line order.
-run_checker "$(printf 'clean line\n%s\n%s\n' "${DEPLOY_VALUE_RED[0]#*|}" "${DEPLOY_VALUE_RED[8]#*|}")"
+run_checker "$(printf 'clean line\n%s\n%s\n' "${DEPLOY_VALUE_RED[0]##*|}" "${DEPLOY_VALUE_RED[8]##*|}")"
 if [ "${status}" -eq 1 ] \
   && [ "$(grep -c '^check-pr-text: line ' <<< "${out}")" -eq 2 ] \
   && [ "$(grep -m1 '^check-pr-text: line ' <<< "${out}" | cut -d' ' -f3)" = '2:' ]; then

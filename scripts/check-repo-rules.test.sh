@@ -1806,7 +1806,8 @@ assert_clean "REL003 does not flag id_rsa.pub, environment.txt or secrets-readme
 #
 # The loop above already proves every entry red and ignored, from the list. This
 # pins that the list still NAMES them, as the block above pins #3724's.
-for required in '.claude.json' '*.check.log' 'drill-*.txt' 'setup-log*' '*.token' \
+for required in '.claude.json' '*.check.log' 'drill-*.txt' 'setup-log.txt' 'setup-log-*.txt' \
+  'setup-log-*.md' '*.setup-log' '*.token' \
   'grafana-*.json' 'apps/instance/deploy/*known_hosts' 'apps/instance/deploy/*ssh_config' \
   'apps/instance/deploy/*.pub' 'caddy_data/*' '*/caddy_data/*' 'caddy_config/*' \
   '*/caddy_config/*' 'tailscaled.state' '*.hujson' 'tailscale-acl*.json'; do
@@ -1836,20 +1837,41 @@ done
 
 # Near misses for #3726's globs: a public key outside the deploy, a directory
 # whose name merely ends in caddy_data, a Grafana file not named as an export,
-# a name that contains "token" without being `*.token`.
+# a name that contains "token" without being `*.token`, and source and docs
+# whose names merely start like the setup log's.
 new_fixture
 track_in_fixture "docs/release-signing.pub"
 track_in_fixture "notcaddy_data/readme.md"
 track_in_fixture "dashboards/grafana.json"
 track_in_fixture "docs/tokens.md"
-assert_clean "REL003 does not flag a .pub outside the deploy, notcaddy_data/, grafana.json or tokens.md"
+track_in_fixture "apps/web/src/setup-logger.ts"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nexport {};\n' \
+  > "${fixture_root}/apps/web/src/setup-logger.ts"
+track_in_fixture "docs/setup-logging.md"
+assert_clean "REL003 does not flag a .pub outside the deploy, notcaddy_data/, grafana.json, tokens.md, setup-logger.ts or setup-logging.md"
+
+# The same names are not dropped by the real .gitignore either: a source file
+# an ignore line silently swallows is never added, and `git add` only hints.
+for sample in 'apps/web/src/setup-logger.ts' 'docs/setup-logging.md' 'notcaddy_data/readme.md' \
+  'docs/tokens.md' 'dashboards/grafana.json'; do
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}"; then
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' ".gitignore leaves ${sample} committable"
+  else
+    pass=$((pass + 1))
+    printf 'ok   %s\n' ".gitignore leaves ${sample} committable"
+  fi
+done
 
 # --- REL004: no real deployment value in a host-neutral template (#3726) -----
 #
 # The cases are scripts/deploy-values.cases.sh, the table check-pr-text.test.sh
 # reads as well. Each red case is written into one of the two template trees,
 # alternately, and must be reported as its kind on its line -- WITHOUT the
-# value, which would otherwise be printed into a public CI log.
+# value, which would otherwise be printed into a public CI log. The value
+# asserted absent is the case's TOKEN, the secret part itself (the topic, the
+# UUID, the label, the key), so a message that printed only the matched token
+# goes red as well as one that quoted the whole line.
 # shellcheck source=scripts/deploy-values.sh
 . "${SCRIPT_DIR}/deploy-values.sh"
 # shellcheck source=scripts/deploy-values.cases.sh
@@ -1866,8 +1888,9 @@ template_path() {
 case_index=0
 for entry in "${DEPLOY_VALUE_RED[@]}"; do
   kind="${entry%%|*}"
-  text="${entry#*|}"
-  value="${text##*[ =]}"
+  rest="${entry#*|}"
+  token="${rest%%|*}"
+  text="${rest#*|}"
   target="$(template_path "${case_index}")"
   case_index=$((case_index + 1))
   name="REL004 refuses ${kind} in ${target%%/*}/: ${text:0:40}"
@@ -1878,12 +1901,12 @@ for entry in "${DEPLOY_VALUE_RED[@]}"; do
   status=$?
   if [ "${status}" -ne 0 ] \
     && grep -qF -- "REL004: ${target}:3: $(deploy_value_describe "${kind}");" <<< "${out}" \
-    && ! grep -qF -- "${value}" <<< "${out}"; then
+    && ! grep -qF -- "${token}" <<< "${out}"; then
     pass=$((pass + 1))
     printf 'ok   %s\n' "${name}"
   else
     fail=$((fail + 1))
-    printf 'FAIL %s\n     expected a REL004 line for %s:3 that does not quote the value; got exit %s\n%s\n' \
+    printf 'FAIL %s\n     expected a REL004 line for %s:3 that does not print the token; got exit %s\n%s\n' \
       "${name}" "${target}" "${status}" "${out}"
   fi
   cleanup_fixture

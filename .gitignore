@@ -83,7 +83,10 @@ rclone.conf
 .claude.json
 *.check.log
 drill-*.txt
-setup-log*
+setup-log.txt
+setup-log-*.txt
+setup-log-*.md
+*.setup-log
 *.token
 grafana-*.json
 apps/instance/deploy/**/known_hosts
@@ -94,4 +97,3 @@ caddy_config/
 tailscaled.state
 *.hujson
 tailscale-acl*.json
-!setup-log*.example

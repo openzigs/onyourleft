@@ -6,8 +6,8 @@
 # Sourced, never run. Two things read it, so the patterns are written once:
 #   * scripts/check-repo-rules.sh rule REL004, over apps/instance/deploy/ and
 #     docs/self-hosting/ (every kind) and over source and tests (the hostname);
-#   * scripts/check-pr-text.sh, over text on stdin -- a pull request's body and
-#     comments, piped from `gh pr view N --json body,comments`.
+#   * scripts/check-pr-text.sh, over text on stdin -- a pull request's body,
+#     comments and reviews, piped from `gh pr view N --json body,comments,reviews`.
 #
 # The security review of 2026-12-04 ruled that the server build-out may be
 # public only as HOST-NEUTRAL templates that carry no value from the real
@@ -15,12 +15,15 @@
 # value pasted into a script or a guide has an innocent path, so this is the
 # content half.
 #
-# A placeholder always passes: `<machine>`, `${TS_CERT_DOMAIN}`, or a label that
-# starts `your-` (`your-tailnet.ts.net`, `ntfy.sh/your-topic`). So does every
+# A placeholder always passes: `<machine>`, `${TS_CERT_DOMAIN}`, a label that
+# starts `your-` (`your-tailnet.ts.net`, `ntfy.sh/your-topic`), or the label
+# `example` (`ntfy.sh/example`). So does every
 # address the issue allows: RFC 1918, the RFC 5737 documentation ranges,
 # loopback, link-local, 0.0.0.0/8 (what a bind to every interface is written
 # as), 224.0.0.0/3 (multicast, reserved, and a netmask such as 255.255.255.0),
-# the tailnet CGNAT range written as exactly `100.64.0.0/10`, and for IPv6
+# the tailnet CGNAT range written as exactly `100.64.0.0/10`, Tailscale's
+# MagicDNS resolver `100.100.100.100` (the same address on every tailnet, so it
+# names no machine), and for IPv6
 # everything outside global unicast 2000::/3 plus the documentation 2001:db8::/32.
 #
 # ⚠️ The one key-shaped item that MAY be committed is the public release-signing
@@ -85,6 +88,9 @@ _dv_ipv4_public() {
   # one address in it is one machine on the real tailnet.
   if [ "${a}" -eq 100 ] && [ "${b}" -ge 64 ] && [ "${b}" -le 127 ]; then
     [ "${token}" = '100.64.0.0/10' ] && return 1
+    # Tailscale's MagicDNS resolver is the one fixed address in the range: it is
+    # the same on every tailnet, so it names no machine and no tailnet.
+    [ "${token}" = '100.100.100.100' ] && return 1
   fi
   return 0
 }
@@ -186,13 +192,13 @@ _dv_healthchecks() {
 }
 
 # ntfy.sh itself, not docs.ntfy.sh: the character before the host is not part
-# of a host name.
+# of a host name. Case-insensitive, like every other host kind: a host name is.
 _dv_ntfy() {
   local hit
   while IFS= read -r hit; do
-    _dv_placeholder "${hit##*ntfy.sh/}" && continue
+    _dv_placeholder "${hit##*[Nn][Tt][Ff][Yy].[Ss][Hh]/}" && continue
     printf '%s\tntfy\n' "${hit%%:*}"
-  done < <(grep -nEo '(^|[^A-Za-z0-9.-])ntfy\.sh/[A-Za-z0-9_-]+' "$1" 2> /dev/null)
+  done < <(grep -nEoi '(^|[^A-Za-z0-9.-])ntfy\.sh/[A-Za-z0-9_-]+' "$1" 2> /dev/null)
 }
 
 # The label right before `.ts.net` is the tailnet's name (or a machine's, on

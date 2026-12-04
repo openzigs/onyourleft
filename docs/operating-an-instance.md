@@ -653,7 +653,8 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   build if any such path is **tracked**, so a `git add -f` past the ignore is still caught. If one
   reaches a pushed commit, treat the credential as leaked and rotate it. Since
   [#3726](https://github.com/openzigs/onyourleft/issues/3726) the list also names `.claude.json`,
-  setup, drill and check logs (`setup-log*`, `drill-*.txt`, `*.check.log`), `*.token`,
+  setup, drill and check logs (`setup-log.txt`, `setup-log-*.txt`, `setup-log-*.md`, `*.setup-log`,
+  `drill-*.txt`, `*.check.log`), `*.token`,
   `grafana-*.json` exports, the deploy's `known_hosts`, `ssh_config` and `*.pub`, Caddy's
   `caddy_data/` and `caddy_config/`, `tailscaled.state` and exported Tailscale policy files.
 - **No value from the real deployment goes in a template.** `apps/instance/deploy/` and
@@ -661,7 +662,9 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   ping URL, an ntfy.sh topic, a `*.ts.net` or `*.grafana.net` name, a Backblaze or Resend key, or
   the project's real hostname there, and on that hostname anywhere in source and tests. Write a
   placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text
-  through the same patterns with `gh pr view N --json body,comments | bash scripts/check-pr-text.sh`.
+  through the same patterns with `gh pr view N --json body,comments,reviews | bash scripts/check-pr-text.sh`
+  (reviews are as public as the body); inline review comments come from
+  `gh api repos/openzigs/onyourleft/pulls/N/comments`, piped the same way.
 - **One key-shaped item may be committed: the public release-signing key's fingerprint**, the trust
   anchor a self-hoster checks a release with (`git verify-tag`). It is public by design, and no
   `REL004` pattern matches it. The key itself, as a `*.pub` file under the deploy, is still refused.
