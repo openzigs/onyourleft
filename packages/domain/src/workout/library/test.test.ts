@@ -214,7 +214,8 @@ describe('the ramp in watts — #3681', () => {
   });
 
   it('reports what the player asks the trainer for, rounded the player’s way', () => {
-    for (const against of [237, 250, 199]) {
+    // 241 W: 0.6 × 241 is 144.6, which a floor and a round disagree on.
+    for (const against of [237, 250, 199, 241, 263]) {
       const asked = rampTargetsFromThePlayer(watts(against));
       const ramp = rampInWatts(watts(against));
       expect(asked).toHaveLength(ramp.steps);
