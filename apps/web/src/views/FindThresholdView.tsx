@@ -4,8 +4,11 @@ import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
 
 import {
   RAMP_TEST,
+  startingPoint,
   TWENTY_MINUTE_TEST,
   unixSeconds,
+  type Kilograms,
+  type RidingLately,
   type ThresholdTestKind,
   type Watts,
 } from '@onyourleft/domain';
@@ -21,7 +24,10 @@ import { Button, ButtonLink } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
 import { THRESHOLD_OFFER_TEXT } from '../ride/ThresholdOffer';
 import { hrefFor, routeById } from '../shell/routes';
-import { hrefForRidingBuiltIn } from '../workouts/built-in-ride';
+import {
+  hrefForRidingBuiltIn,
+  STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD,
+} from '../workouts/built-in-ride';
 import { answersFromQuery, hrefForAnswers, type Answers } from '../workouts/find-threshold/answers';
 import { recommend, type Context } from '../workouts/find-threshold/recommend';
 import {
@@ -70,6 +76,14 @@ import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
  * (`hrefForRidingBuiltIn`) and says so, and the card's *Ride a test from it*,
  * which links to that step, is not drawn.
  *
+ * ## A rider with no threshold is sent with a starting point
+ *
+ * The Ride screen refuses every workout to a rider with no threshold but a
+ * threshold test whose address carries a starting point (#3682). So for that
+ * rider the links to the Ride screen carry one ({@link startFrom}), or the
+ * primary would lead to the refusal, which links back here. A rider with a
+ * threshold is sent without one, and rides the test from their own.
+ *
  * ## The suggestion is not announced
  *
  * It appears under the questions once all three are answered, as ordinary
@@ -102,9 +116,44 @@ const TEMPLATES: Readonly<Record<ThresholdTestKind, typeof RAMP_TEST.template>> 
   'twenty-minute': TWENTY_MINUTE_TEST.template,
 };
 
-/** The Ride screen's address for a test, as it is today: before #3684 and #3682. */
-function rideHref(test: ThresholdTestKind): string {
-  return hrefForRidingBuiltIn(TEMPLATES[test], EMPTY_TAILOR_DRAFT);
+/** The Ride screen's address for a test, from `from` when the rider has no threshold (#3682). */
+function rideHref(test: ThresholdTestKind, from: Watts | undefined): string {
+  return hrefForRidingBuiltIn(TEMPLATES[test], EMPTY_TAILOR_DRAFT, from);
+}
+
+/**
+ * The starting point the links carry for a rider with no threshold: the
+ * domain's own (`startingPoint`, from their rides, their recorded mass, or
+ * their answer), which errs low.
+ *
+ * ⚠️ Trainer safety: the Ride screen refuses a link's starting point above
+ * {@link STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD} while no threshold is
+ * set (the owner's ruling of 2026-12-04). One from rides or mass above it is
+ * **ignored, not clamped**, as `startingPoint` itself treats a history estimate
+ * above its own ceiling: the order falls through to the answer alone, whose
+ * picks are all at or under it, so the link is never one the Ride screen
+ * refuses and never a number the rider's own data did not give.
+ */
+function startFrom(
+  riding: RidingLately,
+  mass: Kilograms | undefined,
+  fromHistory: Watts | undefined,
+): Watts | undefined {
+  // The sources in `startingPoint`'s own order, each dropped in turn.
+  for (const input of [
+    { ridingLately: riding, mass, fromHistory },
+    { ridingLately: riding, mass },
+    { ridingLately: riding },
+  ]) {
+    const point = startingPoint(input);
+    if (
+      point.kind === 'starting-point' &&
+      point.watts <= STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD
+    ) {
+      return point.watts;
+    }
+  }
+  return undefined;
 }
 
 type HistoryAnswer = 'accepted' | 'failed';
@@ -118,6 +167,11 @@ export function FindThresholdView({
   const answers = useMemo(() => answersFromQuery(query), [query]);
   const suggestion = recommend(answers, context);
   const [threshold, setThreshold] = useState<Watts | undefined>(undefined);
+  const [mass, setMass] = useState<Kilograms | undefined>(undefined);
+  // Whether the rider's own record has been read (or could not be): until it
+  // has, a rider with a threshold would be sent a starting point they do not
+  // need, so the links carry none.
+  const [athleteRead, setAthleteRead] = useState(false);
   const [history, setHistory] = useState<LoadedHistoryThreshold | undefined>(undefined);
   const [answer, setAnswer] = useState<HistoryAnswer | undefined>(undefined);
   // A ref, not state: two presses inside one render both see the same state.
@@ -136,10 +190,15 @@ export function FindThresholdView({
     void analysis.store
       .getAthlete(analysis.athleteId)
       .then((athlete) => {
-        if (live) setThreshold(athlete?.thresholdPower);
+        if (live) {
+          setThreshold(athlete?.thresholdPower);
+          setMass(athlete?.mass);
+          setAthleteRead(true);
+        }
       })
       .catch(() => {
         // Unread is unset: the line saying what it is set to is left out.
+        if (live) setAthleteRead(true);
       });
     void loadHistoryThreshold(analysis, at)
       .then((loaded) => {
@@ -172,6 +231,14 @@ export function FindThresholdView({
   };
 
   const offered = history?.kind === 'starting-point' ? history : undefined;
+  // #3682: no threshold — none set, or no store to hold one — and the
+  // answers given: the Ride screen offers the test from this.
+  const from =
+    (analysis === undefined || athleteRead) &&
+    threshold === undefined &&
+    answers.riding !== undefined
+      ? startFrom(answers.riding, mass, offered?.thresholdPower)
+      : undefined;
 
   return (
     // `data-oyl-rides-read` once the six weeks of rides were read, whatever they held:
@@ -224,14 +291,14 @@ export function FindThresholdView({
             ))}
           </ul>
           <p>
-            <ButtonLink href={rideHref(suggestion.test)}>{GO_TO_RIDE}</ButtonLink>
+            <ButtonLink href={rideHref(suggestion.test, from)}>{GO_TO_RIDE}</ButtonLink>
           </p>
           <p className="oyl-muted">{ON_THE_RIDE_SCREEN}</p>
           <h3>{otherTitle(suggestion.other.test)}</h3>
           <p>{suggestion.other.note}</p>
           {suggestion.other.offered ? (
             <p>
-              <ButtonLink variant="secondary" href={rideHref(suggestion.other.test)}>
+              <ButtonLink variant="secondary" href={rideHref(suggestion.other.test, from)}>
                 {CHOOSE_OTHER}
               </ButtonLink>
             </p>
