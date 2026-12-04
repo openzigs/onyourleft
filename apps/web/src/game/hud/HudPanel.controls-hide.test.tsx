@@ -317,6 +317,41 @@ describe('the ride controls hide until touched — #2600', () => {
     expect(controls()).toBe('shown');
   });
 
+  it('#3631: shows them on a pad’s pull-length press, so the rider sees the length change', async () => {
+    let longer = 0;
+    await hud({
+      groupRideInput: {
+        // Off the front, where a group ride's controls hide as any ride's do.
+        onFront: false,
+        sittingIn: false,
+        pullOff: () => undefined,
+        sitIn: () => undefined,
+        pullSeconds: 30,
+        pullLength: (change) => {
+          if (change === 'longer') longer += 1;
+        },
+      },
+    });
+    idle();
+    expect(controls()).toBe('hidden');
+    // The D-pad's up: a pull-length button, and no lane or pull-off button.
+    listed = [
+      {
+        connected: true,
+        mapping: 'standard',
+        axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 17 }, (_, index) => ({ pressed: index === 12 })),
+      },
+    ];
+    act(() => {
+      window.dispatchEvent(new Event('gamepadconnected'));
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+    });
+    expect(longer).toBe(1);
+    expect(controls()).toBe('shown');
+  });
+
   it('shows them on a paired controller’s press', async () => {
     let send:
       | ((events: Parameters<Parameters<ControllerPort['onControllerEvents']>[0]>[0]) => void)
@@ -498,6 +533,8 @@ describe('the ride controls hide until touched — #2600', () => {
           pulls += 1;
         },
         sitIn: () => undefined,
+        pullSeconds: 30,
+        pullLength: () => undefined,
       },
     });
     await hud(group(true));
