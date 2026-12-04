@@ -462,6 +462,8 @@ export function RideAnnouncer({
   const lead = preference.intervalLeadSeconds;
   const timeline = workout?.timeline;
   const elapsedSeconds = workout?.elapsedSeconds;
+  // #3682: a test ridden from a starting point is never "your threshold".
+  const against = workout?.against ?? 'own';
   const status = workout?.status;
   const holdText = workout?.hold === undefined ? undefined : holdSentence(workout.hold);
   const waitingPlan = workout?.replan?.waiting;
@@ -606,7 +608,7 @@ export function RideAnnouncer({
       timeline !== undefined &&
       elapsedSeconds !== undefined
     ) {
-      const ahead = upcomingBlock(timeline, elapsedSeconds, lead);
+      const ahead = upcomingBlock(timeline, elapsedSeconds, lead, against);
       if (ahead !== undefined && ahead.boundary !== offered.current) {
         offered.current = ahead.boundary;
         events.push({ kind: 'interval-ahead', text: ahead.sentence });
@@ -631,6 +633,7 @@ export function RideAnnouncer({
     lead,
     timeline,
     elapsedSeconds,
+    against,
     status,
     holdText,
     waitingPlan,

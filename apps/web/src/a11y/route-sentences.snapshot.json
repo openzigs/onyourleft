@@ -1433,7 +1433,7 @@
     "This trainer accepts 0 W to 2000 W in steps of 5 W.",
     "A target is quantised to that step before it is written.",
     "Ride a workout",
-    "Set your threshold power on the Analysis screen first.",
+    "Set your threshold power on the Analysis screen first, or find it with a test.",
     "A workout’s targets are a share of it, so there is no number to send without one.",
     "Sensors",
     "KICKR 1F2A: Connected",

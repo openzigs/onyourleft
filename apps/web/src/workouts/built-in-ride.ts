@@ -32,7 +32,15 @@
  * an id with no stored row loses nothing.
  */
 
-import { BUILT_IN_WORKOUTS, unixSeconds, type WorkoutTemplate } from '@onyourleft/domain';
+import {
+  BUILT_IN_WORKOUTS,
+  STARTING_POINT_TYPED_MAXIMUM,
+  STARTING_POINT_TYPED_MINIMUM,
+  unixSeconds,
+  watts,
+  type Watts,
+  type WorkoutTemplate,
+} from '@onyourleft/domain';
 import { workoutId, type AthleteId, type WorkoutRecord } from '@onyourleft/store';
 
 import { hrefFor, routeById } from '../shell/routes';
@@ -56,6 +64,7 @@ const KEYS = {
   intensity: 'intensity',
   repeats: 'repeats',
   recovery: 'recovery',
+  from: 'from',
 } as const;
 
 /**
@@ -63,7 +72,11 @@ const KEYS = {
  * that is not the template's own. Only valid choices are put here — the
  * pane's last valid ones — but the Ride screen tailors them again anyway.
  */
-export function hrefForRidingBuiltIn(template: WorkoutTemplate, draft: TailorDraft): string {
+export function hrefForRidingBuiltIn(
+  template: WorkoutTemplate,
+  draft: TailorDraft,
+  from?: Watts,
+): string {
   const params = new URLSearchParams();
   params.set(KEYS.workout, `${BUILT_IN_RIDE_PREFIX}${template.id}`);
   // The pane opens with the template's repeats and recovery in their boxes
@@ -75,6 +88,10 @@ export function hrefForRidingBuiltIn(template: WorkoutTemplate, draft: TailorDra
       params.set(KEYS[key], value);
     }
   }
+  // #3682: a threshold test's starting point, in whole watts.
+  if (from !== undefined) {
+    params.set(KEYS.from, String(from));
+  }
   return `${hrefFor(routeById('ride'))}?${params.toString()}`;
 }
 
@@ -82,6 +99,12 @@ export function hrefForRidingBuiltIn(template: WorkoutTemplate, draft: TailorDra
 export interface BuiltInRide {
   readonly template: WorkoutTemplate;
   readonly draft: TailorDraft;
+  /**
+   * The address's `from`, as written — #3682: a threshold test's starting
+   * point. Checked by {@link offeredWorkout}, which refuses it on any other
+   * workout and out of range; never ignored and never clamped.
+   */
+  readonly from?: string | undefined;
 }
 
 /**
@@ -104,11 +127,21 @@ export function builtInRideFromQuery(query: string | undefined): BuiltInRide | u
       repeats: choice('repeats') ?? EMPTY_TAILOR_DRAFT.repeats,
       recovery: choice('recovery') ?? EMPTY_TAILOR_DRAFT.recovery,
     },
+    ...(params.has(KEYS.from) ? { from: params.get(KEYS.from) ?? '' } : {}),
   };
 }
 
 export type OfferedWorkout =
-  | { readonly status: 'offered'; readonly record: WorkoutRecord }
+  | {
+      readonly status: 'offered';
+      readonly record: WorkoutRecord;
+      /**
+       * #3682: the starting point the address carries, for a threshold test
+       * only. The test is ridden against it, and it is never saved as the
+       * rider's threshold.
+       */
+      readonly startingPoint?: Watts | undefined;
+    }
   | { readonly status: 'refused'; readonly name: string; readonly message: string };
 
 /**
@@ -125,6 +158,10 @@ export function offeredWorkout(
   thresholdHeartRate: number | undefined,
   now: number,
 ): OfferedWorkout {
+  const from = startingPointIn(ride);
+  if (from.kind === 'refused') {
+    return { status: 'refused', name: ride.template.name, message: from.message };
+  }
   const outcome = tailorFromDraft(ride.template, ride.draft, thresholdHeartRate);
   if (outcome.status === 'refused') {
     return { status: 'refused', name: ride.template.name, message: outcome.message };
@@ -142,5 +179,46 @@ export function offeredWorkout(
       createdAt: at,
       updatedAt: at,
     },
+    ...(from.watts === undefined ? {} : { startingPoint: from.watts }),
   };
+}
+
+/** Said when an address gives a starting point to a workout that is not a threshold test. */
+export const STARTING_POINT_NOT_A_TEST =
+  'A starting point is for a threshold test only. Every other workout is ridden from your own threshold.';
+
+/** Said when an address's starting point is not a whole number of watts in range. */
+export const STARTING_POINT_OUT_OF_RANGE =
+  `A starting point is a whole number of watts from ${String(STARTING_POINT_TYPED_MINIMUM)} ` +
+  `to ${String(STARTING_POINT_TYPED_MAXIMUM)}.`;
+
+/**
+ * The address's starting point — #3682. Read for a template whose `category`
+ * is `'test'` only, and only as a whole number of watts from
+ * `STARTING_POINT_TYPED_MINIMUM` to `_MAXIMUM` (#3678). Anything else is a
+ * refusal with a sentence that says why, through the refused-address path:
+ * a starting point on another workout, or one out of range, would be a
+ * made-up number on a trainer if it were ignored or clamped.
+ */
+function startingPointIn(
+  ride: BuiltInRide,
+):
+  | { readonly kind: 'none'; readonly watts?: undefined }
+  | { readonly kind: 'given'; readonly watts: Watts }
+  | { readonly kind: 'refused'; readonly message: string } {
+  if (ride.from === undefined) {
+    return { kind: 'none' };
+  }
+  if (ride.template.category !== 'test') {
+    return { kind: 'refused', message: STARTING_POINT_NOT_A_TEST };
+  }
+  const value = /^\d+$/.test(ride.from) ? Number(ride.from) : Number.NaN;
+  if (
+    !Number.isInteger(value) ||
+    value < STARTING_POINT_TYPED_MINIMUM ||
+    value > STARTING_POINT_TYPED_MAXIMUM
+  ) {
+    return { kind: 'refused', message: STARTING_POINT_OUT_OF_RANGE };
+  }
+  return { kind: 'given', watts: watts(value) };
 }

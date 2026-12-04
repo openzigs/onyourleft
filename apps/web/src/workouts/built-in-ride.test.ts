@@ -4,6 +4,8 @@ import {
   beatsPerMinute,
   BUILT_IN_WORKOUTS,
   seconds,
+  STARTING_POINT_TYPED_MAXIMUM,
+  STARTING_POINT_TYPED_MINIMUM,
   tailorWorkout,
   unixSeconds,
   validateProposal,
@@ -25,6 +27,8 @@ import {
   builtInRideFromQuery,
   hrefForRidingBuiltIn,
   offeredWorkout,
+  STARTING_POINT_NOT_A_TEST,
+  STARTING_POINT_OUT_OF_RANGE,
 } from './built-in-ride';
 import { EMPTY_TAILOR_DRAFT } from './tailor';
 
@@ -222,5 +226,53 @@ describe('a re-plan decides a tailored built-in as it decides the same blocks sa
     const answers = MOVES.map((move) => decide(tailored, move).ok);
     expect(answers).toContain(true);
     expect(answers).toContain(false);
+  });
+});
+
+describe('a threshold test’s starting point in the address — #3682', () => {
+  const RAMP = template('ramp-test');
+  const offer = (query: string) => {
+    const ride = builtInRideFromQuery(query);
+    if (ride === undefined) throw new Error('the address asks for no built-in');
+    return offeredWorkout(ride, OWNER, undefined, 1_800_000_000);
+  };
+  const queryOf = (href: string): string => matchHash(href).query ?? '';
+
+  it('is carried by Ride it’s address and read back as the test’s starting point', () => {
+    const href = hrefForRidingBuiltIn(RAMP, EMPTY_TAILOR_DRAFT, watts(150));
+    expect(href).toContain('from=150');
+    const offered = offer(queryOf(href));
+    expect(offered.status).toBe('offered');
+    expect(offered.status === 'offered' ? offered.startingPoint : undefined).toBe(150);
+  });
+
+  it('is absent when the address gives none', () => {
+    const offered = offer(queryOf(hrefForRidingBuiltIn(RAMP, EMPTY_TAILOR_DRAFT)));
+    expect(offered.status === 'offered' ? offered.startingPoint : 'refused').toBeUndefined();
+  });
+
+  it('is refused on a workout that is not a test, never ignored', () => {
+    const offered = offer('workout=built-in%3Asweet-spot-3x12&from=150');
+    expect(offered).toEqual({
+      status: 'refused',
+      name: SWEET_SPOT.name,
+      message: STARTING_POINT_NOT_A_TEST,
+    });
+  });
+
+  it('is refused out of range or not a whole number of watts, never clamped', () => {
+    for (const from of ['49', '501', 'abc', '150.5', '', '-150', '1e2', ' 150']) {
+      const offered = offer(`workout=built-in%3Aramp-test&from=${encodeURIComponent(from)}`);
+      expect(offered, `from=${from}`).toEqual({
+        status: 'refused',
+        name: RAMP.name,
+        message: STARTING_POINT_OUT_OF_RANGE,
+      });
+    }
+    // The bounds themselves are in range: they are #3678's, not restated.
+    for (const from of [STARTING_POINT_TYPED_MINIMUM, STARTING_POINT_TYPED_MAXIMUM]) {
+      const offered = offer(`workout=built-in%3Aramp-test&from=${String(from)}`);
+      expect(offered.status === 'offered' ? offered.startingPoint : undefined).toBe(from);
+    }
   });
 });
