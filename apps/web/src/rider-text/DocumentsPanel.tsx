@@ -28,7 +28,11 @@ import { FileDrop } from '../design/FileDrop';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
 import { RIDER_TEXT_NO_STORE } from './RiderTextBox';
-import { RiderTextDisclosure } from './RiderTextDisclosure';
+import {
+  RIDER_TEXT_DISCLOSURE_ID,
+  RiderTextDisclosure,
+  type RiderTextDisclosurePlace,
+} from './RiderTextDisclosure';
 import {
   DOCUMENT_ACCEPT,
   DOCUMENT_REFUSAL_TEXT,
@@ -91,8 +95,15 @@ type Message = { readonly tone: 'success' | 'warning' | 'danger'; readonly text:
 
 export function DocumentsPanel({
   port,
+  disclosure = 'here',
 }: {
   readonly port?: RiderTextPort | undefined;
+  /**
+   * #3646: `'above'` where the page draws the disclosure once above this
+   * panel; the panel then draws none and its file input names that one as
+   * its description.
+   */
+  readonly disclosure?: RiderTextDisclosurePlace;
 }): JSX.Element {
   const [documents, setDocuments] = useState<readonly RiderTextRecord[] | undefined>(undefined);
   const [unreadable, setUnreadable] = useState(false);
@@ -216,7 +227,11 @@ export function DocumentsPanel({
                 className="oyl-input oyl-input--file"
                 type="file"
                 accept={DOCUMENT_ACCEPT}
-                aria-describedby={`${inputId}-lead`}
+                aria-describedby={
+                  disclosure === 'above'
+                    ? `${inputId}-lead ${RIDER_TEXT_DISCLOSURE_ID}`
+                    : `${inputId}-lead`
+                }
                 onChange={(event) => {
                   void add(event);
                 }}
@@ -287,7 +302,7 @@ export function DocumentsPanel({
           {message.text}
         </StatusMessage>
       )}
-      <RiderTextDisclosure />
+      {disclosure === 'here' ? <RiderTextDisclosure /> : null}
     </section>
   );
 }

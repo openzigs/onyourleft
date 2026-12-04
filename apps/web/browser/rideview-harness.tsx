@@ -714,6 +714,8 @@ const SAVED_TEST =
             basis: watts(359),
             windowSeconds: 60,
             multiplier: 0.75,
+            range: { low: watts(251), high: watts(288) },
+            caveats: [],
           },
         },
       }
@@ -784,6 +786,15 @@ function snapshot(): RideSnapshot {
       saveState: 'saved',
       savedActivityId: SAVED_RIDE.activityId,
       savedRide: { ...SAVED_RIDE, ...SAVED_TEST },
+      // #3626: the controller holds an estimate to answer apart from the card.
+      thresholdOffer:
+        SAVED_TEST.thresholdTest === undefined
+          ? undefined
+          : {
+              activityId: SAVED_RIDE.activityId,
+              offer: SAVED_TEST.thresholdTest,
+              answered: false,
+            },
     };
   }
   if (RIDE_STATE === 'armed') {

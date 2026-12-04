@@ -150,6 +150,14 @@ const SCENES: readonly Scene[] = [
     query: '?room=race',
     surfaces: ['game-hud'],
   },
+  // #3621: a group ride standing under the rider's own pause of the recording,
+  // the only state that puts *Resume ride* on the HUD.
+  {
+    name: 'the game, a group ride over a paused recording',
+    page: 'ride',
+    query: '?group=ride&recording=paused',
+    surfaces: ['game-hud'],
+  },
   // #788: a room's running race with the rider following another, which puts
   // #789's *Report* on the HUD.
   {
@@ -223,6 +231,18 @@ async function open(page: Page, scene: Scene): Promise<void> {
   );
   expect(published?.errors, `the ${scene.page} harness reported an error`).toEqual([]);
   expect(published?.ready).toBe(true);
+  // #3647: the chooser's *Preview without a trainer* is inside *Your ride*'s
+  // Advanced, closed on a new device: opened as a rider opens it, so its
+  // controls are laid out to be measured. Opened only when closed: one test
+  // visits several scenes in one page, and a second chooser scene finds it
+  // open from the device's memory, where a click would close it.
+  if (scene.surfaces.includes('stage-chooser')) {
+    const advanced = page.locator('details.oyl-advanced');
+    if (!(await advanced.evaluate((each) => (each as HTMLDetailsElement).open))) {
+      await advanced.locator(':scope > summary').click();
+    }
+    await expect(advanced).toHaveAttribute('open', '');
+  }
 }
 
 /**

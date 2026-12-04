@@ -122,7 +122,7 @@ describe('the Safari and Firefox path keeps its status to one line — #1023', (
       // can do here: a summary is not a control to the browser gate.
       const first = document.querySelector('button, input, select, textarea, a[href].oyl-button');
       expect(first?.textContent).toBe('Import or export files');
-      expect(first?.getAttribute('href')).toBe('#/transfer');
+      expect(first?.getAttribute('href')).toBe('#/transfer/selected/import');
       expect(
         (first as Element).compareDocumentPosition(box as Element) &
           Node.DOCUMENT_POSITION_FOLLOWING,

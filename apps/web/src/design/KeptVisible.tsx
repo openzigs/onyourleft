@@ -29,6 +29,17 @@ import type { JSX, ReactNode } from 'react';
  * and marks them with this, and `a11y/kept-visible.a11y.test.tsx` fails a
  * route that tucks one. A closed `<details>` is one press from hidden.
  */
-export function KeptVisible({ children }: { readonly children: ReactNode }): JSX.Element {
-  return <div data-oyl-kept-visible="">{children}</div>;
+export function KeptVisible({
+  children,
+  id,
+}: {
+  readonly children: ReactNode;
+  /** #3646: an id, for a control elsewhere that names this text as its description. */
+  readonly id?: string | undefined;
+}): JSX.Element {
+  return (
+    <div data-oyl-kept-visible="" id={id}>
+      {children}
+    </div>
+  );
 }

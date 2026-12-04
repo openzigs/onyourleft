@@ -37,6 +37,7 @@ import {
   riderTextSaveFailure,
   riderTextTooLong,
 } from './RiderTextBox';
+import { RIDER_TEXT_DISCLOSURE_ID, RiderTextDisclosure } from './RiderTextDisclosure';
 import { memoryRiderText } from './testing';
 import { GOALS_WORDS, NOTE_WORDS } from './words';
 
@@ -227,6 +228,58 @@ describe('the goals box (#836)', () => {
     });
     expect(document.body.textContent).toContain(RIDER_TEXT_NOT_READ);
     expect(document.querySelector('textarea')).toBeNull();
+  });
+});
+
+describe('where the disclosure is drawn — #3646', () => {
+  function sentencesIn(root: Element | null | undefined): number {
+    const text = root?.textContent ?? '';
+    return [RIDER_TEXT_DISCLOSURE_LEAD, RIDER_TEXT_DISCLOSURE_DETAIL, RIDER_TEXT_MODEL_WARNING]
+      .map((sentence) => text.split(sentence).length - 1)
+      .reduce((sum, count) => sum + count, 0);
+  }
+
+  it('with disclosure="above", draws none and names the page’s one as the text area’s description', async () => {
+    document.documentElement.lang = 'en';
+    mounted = await mount(
+      <main>
+        <h1>Settings</h1>
+        <h2>AI analysis</h2>
+        <RiderTextDisclosure id={RIDER_TEXT_DISCLOSURE_ID} />
+        <RiderTextBox
+          port={portOver(writer)}
+          kind="goal"
+          textKey="goals"
+          maximum={MAXIMUM_GOALS_CHARACTERS}
+          words={GOALS_WORDS}
+          headingLevel={3}
+          disclosure="above"
+        />
+      </main>,
+    );
+    await settle();
+    await settle();
+    expect(sentencesIn(box().closest('section'))).toBe(0);
+    // The page's one, and only it: three sentences once.
+    expect(sentencesIn(document.querySelector('main'))).toBe(3);
+    const describedBy = (box().getAttribute('aria-describedby') ?? '').split(' ');
+    expect(describedBy).toContain(RIDER_TEXT_DISCLOSURE_ID);
+    const described = document.getElementById(RIDER_TEXT_DISCLOSURE_ID);
+    expect(described?.textContent).toContain(RIDER_TEXT_DISCLOSURE_LEAD);
+    expect(described?.hasAttribute('data-oyl-kept-visible')).toBe(true);
+    // The count is still its description too.
+    expect(document.getElementById(describedBy[0] ?? '')?.textContent).toContain(
+      riderTextCount(0, MAXIMUM_GOALS_CHARACTERS),
+    );
+    expectClean('a goals box under the page’s one disclosure');
+  });
+
+  it('by default draws it under itself, as a ride’s page does, and names no other', async () => {
+    const ride = await seedRide(harness, ATHLETE_A);
+    await openNote(portOver(writer), ride.id);
+    expect(sentencesIn(box().closest('section'))).toBe(3);
+    expect(box().getAttribute('aria-describedby') ?? '').not.toContain(RIDER_TEXT_DISCLOSURE_ID);
+    expect(document.getElementById(RIDER_TEXT_DISCLOSURE_ID)).toBeNull();
   });
 });
 

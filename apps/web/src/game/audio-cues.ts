@@ -112,7 +112,7 @@ export const RIDE_CUE_LEVEL = 0.3;
 /**
  * The sound each group ride cue kind plays — #3306, ADR 0101 D-5.2: one of
  * its own for every event (the drop ride's two and the coaching fade's
- * included), and **one shared by all five corrections**, so a
+ * included), and **one shared by every correction**, so a
  * rider hears "you are out of the band" and reads which on the cue line. The
  * record's type makes a kind without a sound a type error, and
  * `group-ride/cue-sounds.test.ts` walks every kind and every sound's notes.
@@ -125,6 +125,7 @@ export const GROUP_RIDE_CUE_SOUND: Readonly<Record<CueKind, GroupRideCueName>> =
   ease: 'group-ease',
   'last-wheel': 'group-last-wheel',
   'back-in-line': 'group-back-in-line',
+  'hold-place': 'group-hold-place',
   climb: 'group-climb',
   regroup: 'group-regroup',
   'drop-warning': 'group-drop-warning',
@@ -134,6 +135,8 @@ export const GROUP_RIDE_CUE_SOUND: Readonly<Record<CueKind, GroupRideCueName>> =
   surging: 'group-correction',
   'past-front': 'group-correction',
   'eased-too-much': 'group-correction',
+  'move-up': 'group-correction',
+  'drop-back': 'group-correction',
   'shorter-pull': 'group-correction',
 };
 

@@ -384,9 +384,15 @@ function surgingRide(): ReturnType<typeof ride> {
 
 /**
  * The kinds main gained after #3306 was written: a drop ride's two (#3420),
- * the fade (#3422) and the next rider coming through an overstaying rider (#3499).
+ * the fade (#3422), the next rider coming through an overstaying rider (#3499),
+ * and holding a place beside a rider who is pulling off (#3622).
  */
-const LATER_KINDS: readonly CueKind[] = [...CUE_DROP_KINDS, 'coaching-fades', 'coming-through'];
+const LATER_KINDS: readonly CueKind[] = [
+  ...CUE_DROP_KINDS,
+  'coaching-fades',
+  'coming-through',
+  'hold-place',
+];
 
 /** The clean rider of the selector's own suite: holds the wheel, presses pull off a window after the ask. */
 const CLEAN = { signalAfterMs: ROTATION_RIDER_PULL_MS + ROTATION_WINDOW_MS };
@@ -463,6 +469,54 @@ describe('a drop ride and a fading one sound their new kinds — #3306, #3420, #
       { kind: 'playCue', cue: 'group-coaching-fades', gain: RIDE_CUE_LEVEL },
     ]);
     expect(played(heard).filter((cue) => cue === 'group-coaching-fades')).toHaveLength(1);
+  });
+});
+
+describe('where to be sounds too — #3306, #3622', () => {
+  /** A clean ride whose first pull-off beside the rider is held for six windows, the bot level with the wheel ahead of them. */
+  function heldBeside(): readonly LineWindow[] {
+    const clean = rideLine({ line: SIX, seed: 7, seconds: 300, rider: CLEAN }).windows;
+    const at = clean.findIndex(
+      (window) =>
+        window.step.state.aside !== null &&
+        window.step.state.aside !== RIDER.id &&
+        window.step.roles[RIDER.id] === 'in-line',
+    );
+    const beside = clean[at] as LineWindow;
+    const { order, aside } = beside.step.state;
+    const wheel = beside.view.members[order[order.indexOf(RIDER.id) - 1] as string] as MemberView;
+    return [
+      ...clean.slice(0, at),
+      ...Array.from({ length: 6 }, (_, n): LineWindow => {
+        const atMs = beside.atMs + n * ROTATION_WINDOW_MS;
+        const members = { ...beside.view.members, [aside as string]: wheel };
+        return { ...beside, atMs, view: { ...beside.view, atMs, members } };
+      }),
+    ];
+  }
+
+  it('hold-place has a sound of its own: one pitch, a short note and then a held one', () => {
+    const notes = notesOfSound('group-hold-place');
+    expect(notes).toHaveLength(2);
+    expect(new Set(notes.map((note) => note.hz)).size).toBe(1);
+    const lasts = notes.map((note) => note.until - note.at);
+    expect(lasts[1]).toBeGreaterThan((lasts[0] as number) * 2);
+    expect(GROUP_RIDE_CUE_SOUND['hold-place']).toBe('group-hold-place');
+  });
+
+  it('a rider with a pulled-off bot held beside them hears it once, in its window', () => {
+    const { heard } = ride({ windows: heldBeside() });
+    const at = heard.filter((each) => each.selected === 'hold-place').map((each) => each.atMs);
+    expect(at).toHaveLength(1);
+    expect(heard.find((each) => each.atMs === at[0])?.calls).toEqual([
+      { kind: 'playCue', cue: 'group-hold-place', gain: RIDE_CUE_LEVEL },
+    ]);
+    expect(played(heard).filter((cue) => cue === 'group-hold-place')).toHaveLength(1);
+  });
+
+  it('move-up and drop-back play the corrections’ one sound', () => {
+    expect(GROUP_RIDE_CUE_SOUND['move-up']).toBe('group-correction');
+    expect(GROUP_RIDE_CUE_SOUND['drop-back']).toBe('group-correction');
   });
 });
 

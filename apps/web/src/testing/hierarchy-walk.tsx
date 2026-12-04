@@ -20,13 +20,9 @@ import {
 } from '../a11y/button-hierarchy';
 import type { RideController } from '../ride/controller';
 import { EVERYTHING_OFFERED } from '../shell/offered';
-import {
-  hrefFor,
-  hrefForSelection,
-  hrefForSettingsGroup,
-  type RouteDefinition,
-} from '../shell/routes';
-import { settingsGroups, type SettingsGroupId } from '../views/settings/groups';
+import { hrefFor, hrefForSelection, type RouteDefinition } from '../shell/routes';
+import { FILE_JOB_IDS } from '../transfer/file-jobs';
+import { settingsGroups } from '../views/settings/groups';
 
 import { mount, settle, type Mounted } from './mount';
 import {
@@ -114,18 +110,39 @@ export async function selectFixtureItem(route: RouteDefinition): Promise<boolean
 }
 
 /**
- * Open each of Settings' groups in turn on the shell already open at
- * `#/settings` — #3642 — and call `visit` with each. Settings is a list of
- * groups, so a walk that read only its list, or only the fixture's one
- * selection, would read one group of eight.
+ * The selections a walk opens one by one on a route whose list is a list of
+ * its own parts rather than of a rider's items — Settings' groups (#3642) and
+ * Files' jobs (#3648) — or `undefined` for any other route, whose walk reads
+ * the list and the fixture's one selection (#670). A walk that read only the
+ * list, or only the fixture's one selection, would read one part of several.
  */
-export async function visitSettingsGroups(
-  visit: (group: SettingsGroupId) => void | Promise<void>,
-): Promise<void> {
-  for (const group of settingsGroups(EVERYTHING_OFFERED)) {
-    await goToHash(hrefForSettingsGroup(group.id));
-    await visit(group.id);
+export function everySelection(route: RouteDefinition): readonly string[] | undefined {
+  switch (route.id) {
+    case 'settings':
+      return settingsGroups(EVERYTHING_OFFERED).map((group) => group.id);
+    case 'transfer':
+      return FILE_JOB_IDS;
+    default:
+      return undefined;
   }
+}
+
+/**
+ * Open each of {@link everySelection}'s selections in turn on the shell
+ * already open at `route`, and call `visit` with each. `false`, having
+ * visited nothing, for a route that has none.
+ */
+export async function visitEverySelection(
+  route: RouteDefinition,
+  visit: (id: string) => void | Promise<void>,
+): Promise<boolean> {
+  const ids = everySelection(route);
+  if (ids === undefined) return false;
+  for (const id of ids) {
+    await goToHash(hrefForSelection(route, id));
+    await visit(id);
+  }
+  return true;
 }
 
 /**

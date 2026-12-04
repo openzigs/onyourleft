@@ -26,6 +26,7 @@ import {
 import type { PreferenceStorage } from '../game/hud/announce-preference';
 import { activateWithKeyboard, mount, settle, type Mounted } from '../testing/mount';
 import { AdvancedOptions } from './AdvancedOptions';
+import { readAdvancedOpen } from './advanced-preference';
 import { ScreenHelp } from './ScreenHelp';
 import { SectionHeading } from './SectionHelp';
 
@@ -51,15 +52,23 @@ afterEach(() => {
 function Page({
   storage,
   changed = 0,
+  forceOpen,
 }: {
   readonly storage: PreferenceStorage;
   readonly changed?: number;
+  readonly forceOpen?: boolean;
 }) {
   return (
     <main>
       <h1>A fixture page</h1>
       <p>What a rider came to do comes first.</p>
-      <AdvancedOptions id="pre-ride" contains={CONTAINS} changed={changed} storage={storage}>
+      <AdvancedOptions
+        id="pre-ride"
+        contains={CONTAINS}
+        changed={changed}
+        storage={storage}
+        forceOpen={forceOpen}
+      >
         <label>
           <input type="checkbox" /> Show a preview with no trainer
         </label>
@@ -190,6 +199,28 @@ describe('the Advanced disclosure (#3641)', () => {
     expect(document.activeElement).toBe(head);
     // Closed, nothing inside is a stop.
     expect(tabbableElements(document).filter((each) => details().contains(each))).toEqual([head]);
+  });
+
+  it('opens while forced, writes nothing, stays open once the force ends, and lets the rider close it (#3647)', async () => {
+    const storage = memoryStorage();
+    mounted = await mount(<Page storage={storage} forceOpen />);
+    expect(details().open, 'forced on first render').toBe(true);
+    expect(readAdvancedOpen(storage, 'pre-ride')).toBe(false);
+    // The problem is fixed: still open for this visit, and nothing written.
+    await mounted.rerender(<Page storage={storage} forceOpen={false} />);
+    expect(details().open).toBe(true);
+    expect(readAdvancedOpen(storage, 'pre-ride')).toBe(false);
+    // The rider closes it, and it stays closed while nothing forces it.
+    await activateWithKeyboard(summary());
+    expect(details().open).toBe(false);
+    expect(readAdvancedOpen(storage, 'pre-ride')).toBe(false);
+    // A new problem opens it again; the rider may close it over the problem.
+    await mounted.rerender(<Page storage={storage} forceOpen />);
+    expect(details().open).toBe(true);
+    await activateWithKeyboard(summary());
+    expect(details().open, 'the rider was overruled').toBe(false);
+    await mounted.rerender(<Page storage={storage} forceOpen />);
+    expect(details().open).toBe(false);
   });
 
   it('passes the audit closed and open', async () => {

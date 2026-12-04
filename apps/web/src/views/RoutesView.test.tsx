@@ -170,7 +170,7 @@ describe('the saved list', () => {
     const targets = queryAll<HTMLAnchorElement>(view.container, 'a').map(
       (anchor) => anchor.getAttribute('href') ?? '',
     );
-    expect(targets).toContain('#/transfer');
+    expect(targets).toContain('#/transfer/selected/import');
   });
 
   it('says there are none rather than rendering an empty table', async () => {

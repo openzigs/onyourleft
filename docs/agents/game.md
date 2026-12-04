@@ -1085,7 +1085,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         round. Since #1971 a race rides the world Settings
                         chose: in the realistic one its frame is held to
                         `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-                        (approved 58), never the village's frozen 50, and its
+                        (approved 58, 54 since #3319), never the village's frozen 46, and its
                         bots are split as a room's riders are (#783), and
                         it rides without the pacer a rider chose. Started at
                         the press (assist read from the device, ONE seed
@@ -1158,9 +1158,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         speed while the line is paced to the rider; and the
                         phase and the rider's role, for the log. **The
                         rider has stopped** (`riderStopped`) while the
-                        recording under the ride is paused, the recorder's
-                        auto-pause included, or the power reading is not
-                        live. The bots are drawn through the lap race's
+                        power reading is not live, and the line waits.
+                        **A paused ride freezes the whole group** (#3621:
+                        `GroupRideSessionStep.paused`, the recording under
+                        the ride paused by the rider or the recorder's
+                        auto-pause): a paused step steps nothing, so the
+                        group's clock, its bots, the cues and the ledger
+                        stand still and carry on from there, and
+                        `groupRideDrawing` draws each bot where it stands
+                        (`GroupRideSession.held`). **And the rider stands
+                        with it**: on such a frame `GameView` runs no
+                        simulation step (`GameSimulation.skipTo`), and at
+                        the HUD's *Resume* a group ride rides none of the
+                        time the loop was stopped. Held under the rider's own
+                        pause (`GameTrainerPort.recordingPausedByRider`, not
+                        the recorder's automatic one) the HUD says *Ride
+                        paused* with a *Resume ride* button, and while held
+                        it reads no speed. The bots are drawn through the lap race's
                         pack layout **in single file** (#3304:
                         `stepPackLayout`'s `singleFile`, a row to each
                         member, a bike length and the wheel gap apart, in
@@ -1174,7 +1188,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         by `lanes.ts` §`stepSteer`, out through
                         `steeredLateral`, and the lane follows the role, so
                         a pull-off press (#3307) needs to reach the rules
-                        only. A drawing only: nothing reads it back
+                        only. **A rider changing places in the line is drawn
+                        one lane to the RIGHT** (#3622: `GROUP_MOVE_LANE`,
+                        `riderOutOfPlace`) while the layout has a bot to
+                        draw past them, and back across once it has drawn
+                        them a bike length of room: the rules' line is a
+                        wheel gap a rider and the drawn one a bicycle and a
+                        wheel gap (#3633), and in the line's lane nothing is
+                        drawn through the rider. The layout is handed each
+                        member's seat (`PackRacer.seat`), so a pass the
+                        rules have seated is drawn at once, and a row steps
+                        back at `LINE_STEP_BACK_METRES_PER_SECOND`.
+                        A drawing only: nothing reads it back
                         (`line-drawing.test.ts`, every step of a scripted
                         rotation from `line-testing.ts`; the browser case
                         is `lap-race.browser.spec.ts` §"#3304"). ⚠️ **The
@@ -1448,7 +1473,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `game.browser.spec.ts` §`SCENE_DRAW_CALLS`) and the
                         belt's three, only while a frame carries a race;
                         §`stylisedSceneDrawCallCeiling` is the one place that
-                        choice is made. The village's 50 and Delivery's 53
+                        choice is made. The village's 46 and Delivery's 49
                         are unchanged, and `villageDrawCallCeiling` never
                         returns 14. `game.browser.spec.ts` §"#1903" counts the
                         race's frame. Since #1972 the owner's realistic page
@@ -1571,12 +1596,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         whatever the count, the obstacles' three shapes sharing
                         one by a vertex-kind collapse, and a view builds the
                         belt only on the first frame that carries a round, so
-                        an ordinary ride's village frame stays at 50.
+                        an ordinary ride's village frame stays at 46 (50 until #3319).
                         ⚠️ **Since #1815 the village frame has TWO ceilings**
                         (`realistic-budget.ts`, owner ruling DL6b, ADR 0059
-                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 50, for
+                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 46 (50 until #3319), for
                         every frame with no round, and
-                        `DELIVERY_VILLAGE_DRAW_CALLS`, 53 (the 50 and the
+                        `DELIVERY_VILLAGE_DRAW_CALLS`, 49 (the 46 and the
                         belt's three), only while a frame carries one;
                         `villageDrawCallCeiling` is the one place that choice
                         is made. A second constant and not a raise of the
@@ -1951,7 +1976,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         places and under its class (a ride runs one mode):
                         *In line* (place of how many; under it the pull's
                         countdown ONLY while the rider is on the front, else
-                        the gap to the wheel ahead) and *Group* (the group's
+                        the gap to the wheel ahead; **or the rider's seat,
+                        *Your place 4 of 8*, where the rules' seat is not
+                        the place shown**, #3622) and *Group* (the group's
                         speed now; under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain

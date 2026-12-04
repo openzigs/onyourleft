@@ -82,6 +82,7 @@ import { HOLD_LABEL, holdReading, holdSentence, type WorkoutHold } from '../work
 import { RELEASE_INCOMPLETE } from '../workout/session';
 import {
   ALL_ROUTES,
+  hrefForFileJob,
   hrefForSettingsGroup,
   routeById,
   type RouteDefinition,
@@ -94,7 +95,9 @@ import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { capacitorShellSupport } from '../support/shell-support';
 import { emptyTransferPort } from '../testing/transfer-port';
-import { FILES_KEPT_VISIBLE } from '../transfer/TransferView';
+import { FILE_JOB_KEPT_VISIBLE, FILES_KEPT_VISIBLE } from '../transfer/TransferView';
+import { ERASE_CANNOT_REACH } from '../transfer/erase-device';
+import { FILE_JOBS } from '../transfer/file-jobs';
 import { CAMERA_AGREED_KEPT_VISIBLE, CAMERA_KEPT_VISIBLE, CameraView } from '../views/CameraView';
 import { OPERATE_AI_KEPT_VISIBLE } from '../views/OperateAnalysisPanel';
 import {
@@ -118,7 +121,7 @@ import { ACTIVITIES_KEPT_VISIBLE } from '../views/ActivitiesView';
 import { ANALYSIS_KEPT_VISIBLE } from '../views/AnalysisView';
 import { RideView } from '../views/RideView';
 import { ROUTES_KEPT_VISIBLE } from '../views/RoutesView';
-import { SETTINGS_KEPT_VISIBLE } from '../views/SettingsView';
+import { DELIVERY_ASSIST_STAYS_HERE, SETTINGS_KEPT_VISIBLE } from '../views/SettingsView';
 import { SETTINGS_GROUPS, settingsGroups } from '../views/settings/groups';
 import { INSTANCE_CONNECTED_KEPT_VISIBLE, INSTANCE_KEPT_VISIBLE } from '../views/InstanceView';
 import { hostedKeptVisible } from '../ride-analysis/hosted-consent';
@@ -208,11 +211,14 @@ const RIDE_HOLD_KEPT_VISIBLE: readonly string[] = [
 const RIDE_UNCONTROLLED_KEPT_VISIBLE: readonly string[] = [
   'This app does not have control of the trainer.',
   // #1013: the rest of the control sentence, now marked kept.
-  'Ask for it to ride a workout or set ERG; the trainer game asks when you press Ride.',
+  // #3616: a workout's Ride asks for control itself, so the button is for ERG.
+  'Ask for it to set ERG; a workout or the trainer game asks when you press Ride.',
   'Control lost',
   LOSS_REASON['link-lost'],
-  'Ask the trainer for control first.',
-  'A workout sets targets on the trainer, and it will refuse every one until control is granted.',
+  // #3616: no "Ask the trainer for control first" any more — the workout's
+  // Ride asks — so what this walk's workout panel keeps is the threshold's.
+  'Set your threshold power on the Analysis screen first.',
+  'A workout’s targets are a share of it, so there is no number to send without one.',
 ];
 
 /**
@@ -262,9 +268,16 @@ const KEPT: Record<RouteId, Kept> = {
       '“Your own computer” and the side camera’s pictures on the instance render only once the camera is agreed to, which the walk never does; it is mounted agreed below',
   },
   'side-camera': { sentences: SIDE_CAMERA_KEPT_VISIBLE },
-  // The walk hands Files a store holding one ride, so its export panel — and
-  // the export's own privacy sentence — is on the page (#699's review, N2).
-  transfer: { sentences: FILES_KEPT_VISIBLE },
+  // #3648: the route opens on its list of jobs; each job's own sentences are
+  // checked in that job, on both walks, by the case below. The walk hands
+  // Files a store holding one ride, so the export job's own privacy sentence
+  // is on it (#699's review, N2).
+  transfer: {
+    sentences: [],
+    elsewhere: FILES_KEPT_VISIBLE,
+    reason:
+      'Files opens on its list of jobs; each job’s kept sentences are checked in the job that holds their control, by the walk of every job below',
+  },
   devices: {
     // #1023: the walk hands Devices a browser with no Bluetooth, whose status
     // is one line with its "more"; where pairing works and what still works
@@ -299,7 +312,11 @@ const KEPT: Record<RouteId, Kept> = {
     reason:
       'what it tucks (#1011) is how the loadout works and where the realistic world goes when it cannot load; every trainer notice and #503’s promise stay boxes above Ride. Its safety notices render only in states the walk does not reach; two mounted cases below cover them',
   },
-  workouts: { sentences: [], reason: NOTHING_TUCKED },
+  workouts: {
+    sentences: [],
+    reason:
+      'it tucks the import form (#3649), a rarely used action, in a closed disclosure under the builder; its one privacy sentence, that the file is read on this device and never sent, is about the file picker beside it and is on screen whenever that picker is, so none is kept-visible. Nothing that changes a trainer is tucked',
+  },
   activities: { sentences: ACTIVITIES_KEPT_VISIBLE },
   analysis: { sentences: ANALYSIS_KEPT_VISIBLE },
   // #1442: who can see a shared route is said beside a CHOSEN route, where
@@ -753,6 +770,55 @@ describe('#666 — safety and privacy sentences are never in a closed disclosure
         expect(
           allFaults(main, [...kept.sentences, ...group.keptVisible], everyListed(kept)),
         ).toEqual([]);
+      });
+    }
+  }
+
+  /*
+   * #3645: the assist sections, renamed as help, each still say under their
+   * own switches that they change nothing else — the sentence twice in Games
+   * and world, once in each section, neither under a closed disclosure. The
+   * per-group case above finds the sentence once and stops.
+   */
+  for (const data of ['empty', 'populated'] as const) {
+    it(`Settings → games-and-world, ${data}: the assists’ sentence is under each of them, visible (#3645)`, async () => {
+      const main = await open(routeById('settings'), data === 'populated');
+      await goToHash(hrefForSettingsGroup('games-and-world'));
+      const found = holders(main, DELIVERY_ASSIST_STAYS_HERE);
+      expect(
+        found.map((each) => each.closest('section')?.querySelector('h3')?.textContent),
+      ).toEqual(['Help in Delivery', 'Help in a lap race']);
+      for (const each of found) expect(closedAbove(each)).toBeUndefined();
+    });
+  }
+
+  /*
+   * #3648: Files is a list of four jobs, each a selection of the same route.
+   * Every job is opened on both walks, over a store holding one ride, and each
+   * job's own sentences (`FILE_JOB_KEPT_VISIBLE`) must be in THAT job, drawn:
+   * no closed `<details>` above them and nothing `hidden` — Files keeps an
+   * import mounted and hidden while another job is chosen, so a sentence found
+   * only there is not on the screen.
+   */
+  it('Files: the jobs’ lists are exactly the screen’s kept sentences (#3648)', () => {
+    expect(FILE_JOBS.flatMap((job) => FILE_JOB_KEPT_VISIBLE[job.id])).toEqual(FILES_KEPT_VISIBLE);
+    expect(FILE_JOB_KEPT_VISIBLE.erase).toEqual(expect.arrayContaining([...ERASE_CANNOT_REACH]));
+  });
+
+  for (const data of ['empty', 'populated'] as const) {
+    for (const job of FILE_JOBS) {
+      it(`Files → ${job.id}, ${data}: its kept sentences are in it, never tucked (#3648)`, async () => {
+        const route = routeById('transfer');
+        const main = await open(route, data === 'populated');
+        await goToHash(hrefForFileJob(job.id));
+        expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(job.label);
+        const kept = withNotes(route);
+        const sentences = [...kept.sentences, ...FILE_JOB_KEPT_VISIBLE[job.id]];
+        expect(allFaults(main, sentences, everyListed(kept))).toEqual([]);
+        const hidden = sentences.filter((sentence) =>
+          holders(main, sentence).every((element) => element.closest('[hidden]') !== null),
+        );
+        expect(hidden, 'kept sentences found only where nothing is drawn').toEqual([]);
       });
     }
   }
