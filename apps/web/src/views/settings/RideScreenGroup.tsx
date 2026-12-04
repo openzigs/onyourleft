@@ -10,6 +10,7 @@ import { useState, type JSX } from 'react';
 
 import { type UnitSystem } from '@onyourleft/store';
 
+import { AdvancedOptions } from '../../design/AdvancedOptions';
 import { Button } from '../../design/Button';
 import { VisuallyHidden } from '../../design/VisuallyHidden';
 
@@ -17,6 +18,7 @@ import { SectionHeading } from '../../design/SectionHelp';
 import { StatusMessage } from '../../design/StatusMessage';
 import { deviceStorage, type PreferenceStorage } from '../../game/hud/announce-preference';
 import {
+  DEFAULT_HUD_LAYOUT,
   HUD_ARRANGEMENTS,
   HUD_DELIVERY_VIEWS,
   HUD_PANELS,
@@ -140,36 +142,27 @@ const HUD_TEXT_SIZE_LABELS: Readonly<Record<HudTextSize, string>> = {
  *
  * Every choice a target of at least 48 px (`theme.css` §".oyl-hud-layout"),
  * as every ride-time control is: it is set from the bars as often as the sofa.
+ *
+ * Since #3643 this section draws the three choices most riders make —
+ * Layout, Size of the numbers and Ride controls — and {@link HudLayoutMore}
+ * draws the other four under the group's *Advanced* disclosure. Both draw
+ * from the ONE preference {@link RideScreenGroup} holds, and this section's
+ * status message, outside the disclosure, says whether a change made in
+ * either was kept.
  */
 function HudLayoutPanel({
-  storage,
+  layout,
+  keep,
+  chrome,
+  keepChrome,
+  message,
 }: {
-  readonly storage: PreferenceStorage | undefined;
+  readonly layout: HudLayoutPreference;
+  readonly keep: (next: HudLayoutPreference) => void;
+  readonly chrome: RideChromePreference;
+  readonly keepChrome: (next: RideChromePreference) => void;
+  readonly message: PanelMessage | undefined;
 }): JSX.Element {
-  const [layout, setLayout] = useState<HudLayoutPreference>(() => readHudLayout(storage));
-  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
-  // #2600: whether the ride controls hide until touched — its own key, which
-  // the ride writes too (`ride-chrome-preference.ts` says why).
-  const [chrome, setChrome] = useState<RideChromePreference>(() => readRideChrome(storage));
-
-  function keepChrome(next: RideChromePreference): void {
-    setChrome(next);
-    setMessage(
-      writeRideChrome(storage, next)
-        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
-        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
-    );
-  }
-
-  function keep(next: HudLayoutPreference): void {
-    setLayout(next);
-    setMessage(
-      writeHudLayout(storage, next)
-        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
-        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
-    );
-  }
-
   return (
     <section className="oyl-panel oyl-hud-layout" aria-labelledby="oyl-hud-layout-heading">
       <SectionHeading
@@ -221,37 +214,60 @@ function HudLayoutPanel({
         ))}
       </fieldset>
       <fieldset className="oyl-hud-layout__group">
-        <legend>Power</legend>
-        {HUD_POWER_VIEWS.map((view) => (
-          <label key={view} className="oyl-hud-layout__choice">
+        <legend>Size of the numbers</legend>
+        {HUD_TEXT_SIZES.map((size) => (
+          <label key={size} className="oyl-hud-layout__choice">
             <input
               type="radio"
-              name="oyl-hud-power-view"
-              checked={powerView(layout) === view}
+              name="oyl-hud-text-size"
+              checked={layout.textSize === size}
               onChange={() => {
-                keep({ ...layout, power: view });
+                keep({ ...layout, textSize: size });
               }}
             />{' '}
-            {HUD_POWER_VIEW_LABELS[view]}
+            {HUD_TEXT_SIZE_LABELS[size]}
           </label>
         ))}
       </fieldset>
       <fieldset className="oyl-hud-layout__group">
-        <legend>During a Delivery round</legend>
-        {HUD_DELIVERY_VIEWS.map((view) => (
-          <label key={view} className="oyl-hud-layout__choice">
-            <input
-              type="radio"
-              name="oyl-hud-delivery-view"
-              checked={(deliveryEverything(layout) ? 'everything' : 'game') === view}
-              onChange={() => {
-                keep({ ...layout, delivery: view });
-              }}
-            />{' '}
-            {HUD_DELIVERY_VIEW_LABELS[view]}
-          </label>
-        ))}
+        <legend>Ride controls</legend>
+        <label className="oyl-hud-layout__choice">
+          <input
+            type="checkbox"
+            checked={chrome.autoHide}
+            onChange={(event) => {
+              keepChrome({ ...chrome, autoHide: event.currentTarget.checked });
+            }}
+          />{' '}
+          {RIDE_CONTROLS_AUTO_HIDE_LABEL}
+        </label>
       </fieldset>
+      {message === undefined ? null : (
+        <StatusMessage tone={message.tone} live>
+          {message.text}
+        </StatusMessage>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The Ride HUD's four rarely changed choices — #3643: which panels it shows,
+ * how power is shown, a Delivery round's layout and how the route panel is
+ * drawn. Drawn inside the group's *Advanced* disclosure from the same
+ * preference and the same `keep` as {@link HudLayoutPanel}, never a copy of
+ * it. A group named by the Ride HUD's heading, because these choices are no
+ * longer inside that section.
+ */
+function HudLayoutMore({
+  layout,
+  keep,
+}: {
+  readonly layout: HudLayoutPreference;
+  readonly keep: (next: HudLayoutPreference) => void;
+}): JSX.Element {
+  return (
+    <div className="oyl-hud-layout-more" role="group" aria-labelledby="oyl-hud-layout-heading">
       <fieldset className="oyl-hud-layout__group">
         <legend>Show</legend>
         {HUD_PANELS.map((panel) => (
@@ -294,6 +310,38 @@ function HudLayoutPanel({
         </label>
       </fieldset>
       <fieldset className="oyl-hud-layout__group">
+        <legend>Power</legend>
+        {HUD_POWER_VIEWS.map((view) => (
+          <label key={view} className="oyl-hud-layout__choice">
+            <input
+              type="radio"
+              name="oyl-hud-power-view"
+              checked={powerView(layout) === view}
+              onChange={() => {
+                keep({ ...layout, power: view });
+              }}
+            />{' '}
+            {HUD_POWER_VIEW_LABELS[view]}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="oyl-hud-layout__group">
+        <legend>During a Delivery round</legend>
+        {HUD_DELIVERY_VIEWS.map((view) => (
+          <label key={view} className="oyl-hud-layout__choice">
+            <input
+              type="radio"
+              name="oyl-hud-delivery-view"
+              checked={(deliveryEverything(layout) ? 'everything' : 'game') === view}
+              onChange={() => {
+                keep({ ...layout, delivery: view });
+              }}
+            />{' '}
+            {HUD_DELIVERY_VIEW_LABELS[view]}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="oyl-hud-layout__group">
         <legend>Route panel</legend>
         {HUD_ROUTE_VIEWS.map((view) => (
           <label key={view} className="oyl-hud-layout__choice">
@@ -309,41 +357,7 @@ function HudLayoutPanel({
           </label>
         ))}
       </fieldset>
-      <fieldset className="oyl-hud-layout__group">
-        <legend>Ride controls</legend>
-        <label className="oyl-hud-layout__choice">
-          <input
-            type="checkbox"
-            checked={chrome.autoHide}
-            onChange={(event) => {
-              keepChrome({ ...chrome, autoHide: event.currentTarget.checked });
-            }}
-          />{' '}
-          {RIDE_CONTROLS_AUTO_HIDE_LABEL}
-        </label>
-      </fieldset>
-      <fieldset className="oyl-hud-layout__group">
-        <legend>Size of the numbers</legend>
-        {HUD_TEXT_SIZES.map((size) => (
-          <label key={size} className="oyl-hud-layout__choice">
-            <input
-              type="radio"
-              name="oyl-hud-text-size"
-              checked={layout.textSize === size}
-              onChange={() => {
-                keep({ ...layout, textSize: size });
-              }}
-            />{' '}
-            {HUD_TEXT_SIZE_LABELS[size]}
-          </label>
-        ))}
-      </fieldset>
-      {message === undefined ? null : (
-        <StatusMessage tone={message.tone} live>
-          {message.text}
-        </StatusMessage>
-      )}
-    </section>
+    </div>
   );
 }
 
@@ -360,15 +374,21 @@ function HudLayoutPanel({
  * keyed by its reading, so the button pressed moves with its row and keeps
  * the focus (React puts it back after the move). The last reading shown
  * cannot be turned off; the panel says so rather than leaving an empty screen.
+ *
+ * Since #3643 the choice is held by {@link RideScreenGroup}, which counts it
+ * in the *Advanced* summary, and this panel draws from it and hands it back.
  */
 function RideReadingsPanel({
   units,
   storage,
+  choice,
+  setChoice,
 }: {
   readonly units: UnitSystem;
   readonly storage: PreferenceStorage | undefined;
+  readonly choice: RideReadingsChoice;
+  readonly setChoice: (next: RideReadingsChoice) => void;
 }): JSX.Element {
-  const [choice, setChoice] = useState(() => readRideReadings(storage));
   const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
   const labels = presentationFor(units);
 
@@ -466,18 +486,105 @@ export const RIDE_READINGS_ONE_STAYS =
 /** What the Ride screen group is handed. */
 export type RideScreenGroupProps = Pick<SettingsViewProps, 'units' | 'announcements'>;
 
-/** Settings → Ride screen: the HUD's layout, then the readings the Ride screen shows. */
+/** What the *Advanced* summary says it holds — #3643. ⚠️ Draft wording for the owner. */
+export const RIDE_SCREEN_ADVANCED_CONTAINS =
+  'panels, power smoothing, the route panel and reading order';
+
+/** The readings a device that never chose shows, in its order. */
+const DEFAULT_READINGS = readRideReadings(undefined);
+
+/**
+ * How many of the choices under the group's *Advanced* differ from their
+ * defaults — #3643, 0 to 5: Power, a Delivery round and the route panel one
+ * each; the seven *Show* boxes one between them, against
+ * `DEFAULT_HUD_LAYOUT`; and the readings one, for which are shown or their
+ * order. The zoom is the Ride screen's own, not set here, and not counted.
+ */
+export function rideScreenAdvancedChanged(
+  layout: HudLayoutPreference,
+  readings: RideReadingsChoice,
+): number {
+  const show =
+    HUD_PANELS.some(
+      (panel) => panelShown(layout, panel) !== panelShown(DEFAULT_HUD_LAYOUT, panel),
+    ) ||
+    totalsStripChosen(layout) !== totalsStripChosen(DEFAULT_HUD_LAYOUT) ||
+    climbCalloutChosen(layout) !== climbCalloutChosen(DEFAULT_HUD_LAYOUT);
+  const readingsChanged =
+    readings.order.join() !== DEFAULT_READINGS.order.join() ||
+    chosenReadings(readings).join() !== chosenReadings(DEFAULT_READINGS).join();
+  return [
+    powerView(layout) !== powerView(DEFAULT_HUD_LAYOUT),
+    deliveryEverything(layout) !== deliveryEverything(DEFAULT_HUD_LAYOUT),
+    (layout.route ?? 'full') !== (DEFAULT_HUD_LAYOUT.route ?? 'full'),
+    show,
+    readingsChanged,
+  ].filter(Boolean).length;
+}
+
+/**
+ * Settings → Ride screen: the HUD's layout, then the readings the Ride screen
+ * shows. Since #3643 the three choices most riders make are drawn first, and
+ * the rest under one remembered *Advanced* disclosure. The HUD preference, the
+ * ride controls' and the readings are each held ONCE, here, so the two halves
+ * and the summary's changed count all read the same value.
+ */
 export function RideScreenGroup({ units, announcements }: RideScreenGroupProps): JSX.Element {
+  const [storage] = useState(() => (announcements === undefined ? deviceStorage() : announcements));
+  const [layout, setLayout] = useState<HudLayoutPreference>(() => readHudLayout(storage));
+  // #2600: whether the ride controls hide until touched — its own key, which
+  // the ride writes too (`ride-chrome-preference.ts` says why).
+  const [chrome, setChrome] = useState<RideChromePreference>(() => readRideChrome(storage));
+  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
+  const [readings, setReadings] = useState(() => readRideReadings(storage));
+
+  function keepChrome(next: RideChromePreference): void {
+    setChrome(next);
+    setMessage(
+      writeRideChrome(storage, next)
+        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
+        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
+    );
+  }
+
+  function keep(next: HudLayoutPreference): void {
+    setLayout(next);
+    setMessage(
+      writeHudLayout(storage, next)
+        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
+        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
+    );
+  }
+
   return (
     <>
-      {/* #2079: the ride HUD's panels and the size of its numbers — how the ride looks. */}
-      <HudLayoutPanel storage={announcements === undefined ? deviceStorage() : announcements} />
-
-      {/* #1433: which readings the Ride screen shows, and in which order. */}
-      <RideReadingsPanel
-        units={units}
-        storage={announcements === undefined ? deviceStorage() : announcements}
+      {/* #2079: the ride HUD's layout, the size of its numbers and its controls. */}
+      <HudLayoutPanel
+        layout={layout}
+        keep={keep}
+        chrome={chrome}
+        keepChrome={keepChrome}
+        message={message}
       />
+
+      {/* #3643: the rest, under one remembered disclosure. */}
+      <AdvancedOptions
+        id="settings-ride-screen"
+        contains={RIDE_SCREEN_ADVANCED_CONTAINS}
+        changed={rideScreenAdvancedChanged(layout, readings)}
+        storage={storage}
+      >
+        {/* #2079: which panels the ride HUD shows, and how. */}
+        <HudLayoutMore layout={layout} keep={keep} />
+
+        {/* #1433: which readings the Ride screen shows, and in which order. */}
+        <RideReadingsPanel
+          units={units}
+          storage={storage}
+          choice={readings}
+          setChoice={setReadings}
+        />
+      </AdvancedOptions>
     </>
   );
 }

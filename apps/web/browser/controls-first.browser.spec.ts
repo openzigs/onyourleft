@@ -311,8 +311,9 @@ const SETTINGS_GROUP_TUCKING: Readonly<Record<SettingsGroupId, readonly string[]
   'ride-screen': [
     // #2079: which panels the ride HUD shows, and that a larger size is drawn on a tablet.
     'Ride HUD',
-    // #1433: what the order is for — the zoom keeps the top two.
-    'Ride screen readings',
+    // #1433's 'Ride screen readings' is not here: since #3643 the section is
+    // under the group's Advanced disclosure, which a new device draws closed,
+    // so its heading and its ⓘ are not laid out on the walk.
   ],
   'games-and-world': [
     'Game world',
