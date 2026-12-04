@@ -6,8 +6,8 @@
  *
  * From the tailor pane to the Ride screen through the address *Ride it*
  * links to, as `AppShell` hands it on (`matchHash` → `RouteMatch.query`), and
- * then through the Ride screen's own *Ride* to `RideController.startWorkout`
- * — the one start path. What is asserted is what the rider sees, what reached
+ * then through the Ride screen's own *Ride* to `RideController.rideWorkout`
+ * (#3616) — the one start path. What is asserted is what the rider sees, what reached
  * the controller, and that nothing was written to the workouts store.
  */
 
@@ -112,12 +112,14 @@ async function rideScreen(
   expect(match.route.id).toBe('ride');
   const stub = stubRideController(options.snapshot ?? ridingSnapshot());
   const started: WorkoutRecord[] = [];
-  const startWorkout = stub.controller.startWorkout.bind(stub.controller);
+  // #3616: the Ride press is `rideWorkout`, which the stub records as the
+  // start it ends in.
+  const rideWorkout = stub.controller.rideWorkout.bind(stub.controller);
   const controller = {
     ...stub.controller,
-    startWorkout: (...args: Parameters<typeof startWorkout>) => {
+    rideWorkout: (...args: Parameters<typeof rideWorkout>) => {
       started.push(args[0]);
-      return startWorkout(...args);
+      return rideWorkout(...args);
     },
   };
   mounted = await mount(
@@ -259,20 +261,26 @@ describe('Ride it opens the Ride screen with the tailored built-in loaded — #2
     expect(panel?.textContent).toContain('you asked for +40%');
   });
 
-  it('names the built-in and asks for control when the trainer has not granted it', async () => {
+  it('offers its Ride when the trainer has not granted control, and the press asks — #3616', async () => {
+    // ⚠️ Until #3616 this case asserted "Ask the trainer for control first"
+    // and no Ride. The owner's ruling of 2026-12-01: the workout's Ride asks
+    // for control itself, so the built-in is offered with its Ride, and the
+    // press goes to `rideWorkout`, which asks before it starts anything
+    // (`controller.test.ts` §"#3616" drives the refusal on the real one).
     const base = ridingSnapshot();
     const href = await rideItAddress();
-    const { stub } = await rideScreen(href, {
+    const { stub, started } = await rideScreen(href, {
       thresholdPower: 250,
       snapshot: { ...base, trainer: { ...base.trainer, hasControl: false } },
     });
     const panel = document.querySelector('.oyl-ride__group--trainer');
-    expect(panel?.textContent).toContain('Ask the trainer for control first');
-    expect(panel?.querySelector('[data-oyl-offered-workout]')?.textContent).toContain(
-      `${NAME} — 47 min,`,
-    );
-    expect(rideButton()).toBeUndefined();
-    expect(stub.calls.startWorkout).toEqual([]);
+    expect(panel?.textContent).not.toContain('Ask the trainer for control first');
+    const ride = rideButton();
+    expect(ride).toBeDefined();
+    await activateWithKeyboard(ride as HTMLButtonElement);
+    await settle();
+    expect(started.map((record) => record.name)).toEqual([NAME]);
+    expect(stub.calls.startWorkout).toEqual([NAME]);
   });
 
   it('names the built-in and asks for a controllable trainer when there is none', async () => {

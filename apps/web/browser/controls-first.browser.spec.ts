@@ -280,7 +280,8 @@ const TUCKING_SECTIONS: Partial<Record<RouteId, readonly string[]>> = {
   routes: ['Saved routes', 'Import a route'],
   segments: ['Make a segment', 'Find your efforts'],
   // #3648: Files' sections are in its jobs, pinned in FILE_JOB_TUCKING.
-  workouts: ['Add a block', 'Import a workout'],
+  // #3649: the import is a closed disclosure now, with no heading and no ⓘ.
+  workouts: ['Add a block'],
 };
 
 /**
@@ -361,26 +362,27 @@ const SETTINGS_GROUP_TUCKING: Readonly<Record<SettingsGroupId, readonly string[]
     'Menu sounds',
     // #2056: what the music is and that the header's mute silences it.
     'Music',
-    'Sounds',
+    // #3644: "Sounds" until then.
+    'Ride sounds',
     'Announcements',
   ],
   'ride-screen': [
     // #2079: which panels the ride HUD shows, and that a larger size is drawn on a tablet.
     'Ride HUD',
-    // #1433: what the order is for — the zoom keeps the top two.
-    'Ride screen readings',
+    // #1433's 'Ride screen readings' is not here: since #3643 the section is
+    // under the group's Advanced disclosure, which a new device draws closed,
+    // so its heading and its ⓘ are not laid out on the walk.
   ],
   'games-and-world': [
     'Game world',
     // #787: what the draft indicator shows and says, and that it is not the
-    // room's own switch.
+    // room's own switch; since #3645 also #2425's, what drafting on your own
+    // does, which had a section of its own.
     'Draft',
-    // #2425: what drafting on your own does, and that it is not a room's.
-    'Draft on your own',
     // #1813: what Delivery is and what each of its assists changes.
-    'Delivery',
+    'Help in Delivery',
     // #1905: and the lap race's, the same way.
-    'Lap race',
+    'Help in a lap race',
   ],
   maps: [],
   // #839: 'Words to mask' tucks what is masked and what masking cannot do

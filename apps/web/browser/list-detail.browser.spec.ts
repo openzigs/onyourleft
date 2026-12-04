@@ -2254,6 +2254,9 @@ test.describe('#1442 — choosing a row does not move the list', () => {
  * heading must lie wholly inside the pane, at every offset. **Control:** the
  * pinned rule deleted through the CSSOM, after which the 34 px read must find
  * the heading cut by the pane's top edge — the owner's picture.
+ *
+ * Since #3649 the import is a closed disclosure and its heading is the
+ * disclosure's summary, *Import a workout file*: that row is what is read.
  */
 test.describe('#2125 — the import heading stays whole while the builder scrolls', () => {
   /** Scroll the detail pane to `offset` (or its end) and read the import heading against it. */
@@ -2263,11 +2266,11 @@ test.describe('#2125 — the import heading stays whole while the builder scroll
   ): Promise<{ scrolled: number; travel: number; paneTop: number; headingTop: number }> {
     return page.evaluate((to) => {
       const pane = document.querySelector<HTMLElement>('[data-oyl-pane="detail"]');
-      const heading = [...(pane?.querySelectorAll('h2') ?? [])].find(
-        (candidate) => candidate.textContent?.trim() === 'Import a workout',
+      const heading = [...(pane?.querySelectorAll('details > summary') ?? [])].find(
+        (candidate) => candidate.textContent?.trim() === 'Import a workout file',
       );
       if (pane === null || heading === undefined) {
-        throw new Error('no detail pane, or no "Import a workout" heading in it');
+        throw new Error('no detail pane, or no "Import a workout file" summary in it');
       }
       const travel = pane.scrollHeight - pane.clientHeight;
       pane.scrollTop = to === 'end' ? travel : to === 'half' ? travel / 2 : to;
@@ -2414,6 +2417,24 @@ test.describe('#3642 — Settings’ groups', () => {
     });
   }
 
+  test('#3646: AI analysis keeps the rule above Goals and notes, which now follows the disclosure', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    const settings = routeById('settings');
+    await visit(page, settings, hrefForSelection(settings, 'ai-analysis'));
+    const rules = await page.evaluate(() =>
+      [...document.querySelectorAll('main .oyl-settings-card > section')].map((section) => ({
+        heading: section.querySelector('h3')?.textContent ?? '',
+        top: Number.parseFloat(getComputedStyle(section).borderTopWidth),
+        after: section.previousElementSibling?.hasAttribute('data-oyl-kept-visible') ?? false,
+      })),
+    );
+    const goals = rules.find((rule) => rule.heading.startsWith('Goals'));
+    expect(goals?.after, 'the disclosure stands directly above Goals and notes').toBe(true);
+    expect(goals?.top, 'Goals and notes keeps its rule').toBeGreaterThan(0);
+  });
+
   test('nothing scrolls sideways at 390 px with the text twice its size, and each group’s height is published', async ({
     page,
   }) => {
@@ -2452,6 +2473,32 @@ test.describe('#3642 — Settings’ groups', () => {
         heights.push(`${name} ${hash}: ${String(Math.round(height))} px`);
         if (viewport === PHONE && read.wide > read.width + 0.5) {
           sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+        // #3643, #3644: a group with an Advanced disclosure is read again with
+        // it open, and closed after, as a new device draws it.
+        const summary = page.locator('main details.oyl-advanced > summary');
+        if ((await summary.count()) === 1) {
+          await summary.click();
+          const opened = await page.evaluate(() => {
+            const detail = document.querySelector<HTMLElement>(
+              'main [data-oyl-pane="detail"]:not([hidden])',
+            );
+            return {
+              pane: detail?.scrollHeight ?? 0,
+              page: document.documentElement.scrollHeight,
+              wide: document.documentElement.scrollWidth,
+              width: document.documentElement.clientWidth,
+            };
+          });
+          const openHeight = read.two ? opened.pane : opened.page;
+          heights.push(`${name} ${hash}, Advanced open: ${String(Math.round(openHeight))} px`);
+          if (viewport === PHONE && opened.wide > opened.width + 0.5) {
+            sideways.push(
+              `${name} ${hash}, Advanced open: ${String(opened.wide)} px wide in ` +
+                String(opened.width),
+            );
+          }
+          await summary.click();
         }
       }
     }

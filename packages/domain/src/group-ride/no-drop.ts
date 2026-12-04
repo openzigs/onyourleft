@@ -170,6 +170,12 @@
  * Not for a rider off the front, nor for one aside after a pull. The pace is
  * not read in it (§5).
  *
+ * **The strip reads *Waiting for you* only while they are off the back**
+ * ({@link noDropWaitingForRider}, #3632): through the rest of such a hold,
+ * with the rider back on the wheel, it reads *Riding at your pace*
+ * ({@link noDropPacedToRider}). Two readings of the strip, and no cue: the
+ * one cue for a hold is `regroup`, where it begins.
+ *
  * **What the rider is told of** ({@link noDropWaitTold}, the owner's ruling
  * of 2026-12-01). A regroup over a crest; a wait for a rider who has
  * stopped; and a wait for one who is, or in this hold has been, more than
@@ -762,6 +768,46 @@ export interface NoDropStep {
  */
 export function noDropWaitTold(state: NoDropState): boolean {
   return state.told;
+}
+
+/**
+ * Whether the line is **waiting for the rider** now (#3632, the owner's ride
+ * of 2026-12-02): the strip's *Waiting for you*. A hold they are told of
+ * ({@link noDropWaitTold}), and they are off the wheel behind it (`gapped`,
+ * `off-the-back` or `dropped`) or have stopped. The `regroup` cue is said in
+ * the window a told hold begins, where this is always so: a regroup begins
+ * with the rider `gapped` or `off-the-back`, and a told wait with them past
+ * {@link NO_DROP_WAIT_METRES} or stopped.
+ *
+ * A hold outlasts the rider's return: a wait until they have been back on
+ * the wheel for {@link NO_DROP_RELEASE_MS}, and a regroup for
+ * {@link NO_DROP_SETTLE_MS} after they are inside the reach. Until #3632 the
+ * rider read *Waiting for you* through that, on the wheel, two feet off it.
+ * There the line is still held for them and is not waiting: it rides at
+ * their pace, and the strip says that ({@link noDropPacedToRider}).
+ *
+ * @param riderStopped - the caller's word that the rider has stopped
+ *   (`NoDropView.riderStopped`): a rider who has stopped is waited for
+ *   wherever they are in the line.
+ */
+export function noDropWaitingForRider(state: NoDropState, riderStopped: boolean): boolean {
+  return (
+    state.told &&
+    (riderStopped ||
+      state.standing === 'gapped' ||
+      state.standing === 'off-the-back' ||
+      state.standing === 'dropped')
+  );
+}
+
+/**
+ * Whether the line is held for the rider in a way they are told of while the
+ * rider is **with it**, on a wheel or on its front, and riding (#3632): the
+ * strip's *Riding at your pace*. Never with {@link noDropWaitingForRider},
+ * and not for a rider off the front, whose strip says *Ahead*.
+ */
+export function noDropPacedToRider(state: NoDropState, riderStopped: boolean): boolean {
+  return state.told && !riderStopped && state.standing === 'with';
 }
 
 /**

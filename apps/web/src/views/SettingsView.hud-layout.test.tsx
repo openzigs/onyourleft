@@ -10,7 +10,12 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { HUD_LAYOUT_STORAGE_KEY, readHudLayout } from '../game/hud/hud-layout-preference';
+import { ADVANCED_OPEN_STORAGE_KEY } from '../design/advanced-preference';
+import {
+  HUD_LAYOUT_STORAGE_KEY,
+  readHudLayout,
+  writeHudLayout,
+} from '../game/hud/hud-layout-preference';
 import {
   RIDE_CHROME_STORAGE_KEY,
   readRideChrome,
@@ -18,7 +23,7 @@ import {
 } from '../game/hud/ride-chrome-preference';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
-import { ANNOUNCEMENTS_NOT_KEPT, SettingsView } from './SettingsView';
+import { ANNOUNCEMENTS_NOT_KEPT, ANNOUNCEMENTS_SAVED, SettingsView } from './SettingsView';
 
 let mounted: Mounted | undefined;
 
@@ -27,6 +32,7 @@ afterEach(() => {
   mounted = undefined;
   localStorage.removeItem(HUD_LAYOUT_STORAGE_KEY);
   localStorage.removeItem(RIDE_CHROME_STORAGE_KEY);
+  localStorage.removeItem(ADVANCED_OPEN_STORAGE_KEY);
 });
 
 async function settings(store: Pick<Storage, 'getItem' | 'setItem'> = localStorage): Promise<void> {
@@ -308,5 +314,114 @@ describe('the Ride HUD panel in Settings — #2079', () => {
     expect(choice('Hide Pause').checked).toBe(false);
     await press(choice('Hide Pause'));
     expect(readRideChrome(localStorage).autoHide).toBe(true);
+  });
+});
+
+/** #3643: the Ride screen group's one *Advanced* disclosure. */
+function advanced(): HTMLDetailsElement {
+  const found = document.querySelector('details[data-oyl-advanced="settings-ride-screen"]');
+  if (!(found instanceof HTMLDetailsElement)) throw new Error('no Advanced disclosure');
+  return found;
+}
+
+/** What the disclosure's summary says, as one line. */
+function summaryText(): string {
+  return (advanced().querySelector('summary')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/** The fieldset whose legend is `legend`. */
+function fieldset(legend: string): HTMLFieldSetElement {
+  const found = queryAll<HTMLFieldSetElement>(document, 'fieldset').find(
+    (each) => each.querySelector(':scope > legend')?.textContent === legend,
+  );
+  if (found === undefined) throw new Error(`no fieldset "${legend}"`);
+  return found;
+}
+
+describe('the Ride screen group’s Advanced disclosure — #3643', () => {
+  it('keeps Layout, Size of the numbers and Ride controls in front, and the rest under Advanced', async () => {
+    await settings();
+    const details = advanced();
+    expect(details.open).toBe(false);
+    for (const legend of ['Layout', 'Size of the numbers', 'Ride controls']) {
+      expect(fieldset(legend).closest('details'), legend).toBeNull();
+    }
+    // In that order, the three the issue names.
+    expect(
+      queryAll(document, 'fieldset > legend')
+        .filter((each) => each.closest('details') === null)
+        .map((each) => each.textContent),
+    ).toEqual(['Layout', 'Size of the numbers', 'Ride controls']);
+    for (const legend of ['Show', 'Power', 'During a Delivery round', 'Route panel']) {
+      expect(fieldset(legend).closest('details'), legend).toBe(details);
+    }
+    expect(document.querySelector('.oyl-ride-readings')?.closest('details')).toBe(details);
+    // The readings keep their own heading inside the panel, never in the summary.
+    expect(details.querySelector('summary h1, summary h2, summary h3, summary h4')).toBeNull();
+    expect(details.querySelector('.oyl-advanced__panel h3')?.textContent).toBe(
+      'Ride screen readings',
+    );
+    expect(summaryText()).toBe(
+      'Advanced: panels, power smoothing, the route panel and reading order',
+    );
+    // The section's status message stays outside the disclosure, so a change
+    // made inside it is announced with the disclosure in any state.
+    await press(choice('Instant'));
+    const status = queryAll(document, '[role="status"]').find((each) =>
+      (each.textContent ?? '').includes(ANNOUNCEMENTS_SAVED),
+    );
+    expect(status?.closest('.oyl-hud-layout')).not.toBeNull();
+    expect(status?.closest('details')).toBeNull();
+  });
+
+  it('says nothing changed with everything at its default, and “1 changed” with power instant', async () => {
+    await settings();
+    expect(summaryText()).not.toMatch(/changed/);
+    await press(choice('Instant'));
+    // Counted from the value the panels draw, as the rider changes it.
+    expect(summaryText()).toMatch(/ · 1 changed$/);
+    await press(choice('3-second average'));
+    expect(summaryText()).not.toMatch(/changed/);
+  });
+
+  it('counts what a fresh mount reads from the device: power instant and one panel off are 2 changed', async () => {
+    writeHudLayout(localStorage, {
+      ...readHudLayout(localStorage),
+      power: 'instant',
+      hidden: ['standings'],
+    });
+    await settings();
+    expect(advanced().open).toBe(false);
+    expect(summaryText()).toMatch(/ · 2 changed$/);
+  });
+
+  it('counts each of the five, and the seven Show boxes as one', async () => {
+    await settings();
+    await press(choice('The route'));
+    await press(choice('A climb callout'));
+    await press(choice('The ride’s totals'));
+    expect(summaryText()).toMatch(/ · 1 changed$/);
+    await press(choice('Everything, as on any ride'));
+    expect(summaryText()).toMatch(/ · 2 changed$/);
+    await press(choice('Compact'));
+    expect(summaryText()).toMatch(/ · 3 changed$/);
+    await press(choice('Instant'));
+    expect(summaryText()).toMatch(/ · 4 changed$/);
+    // The three in front count for nothing: they are not under Advanced.
+    await press(choice('Focus'));
+    await press(choice('Extra large'));
+    await press(choice('Hide Pause'));
+    expect(summaryText()).toMatch(/ · 4 changed$/);
+  });
+
+  it('is closed on a new device, and stays open after a reload once opened', async () => {
+    await settings();
+    expect(advanced().open).toBe(false);
+    advanced().open = true;
+    advanced().dispatchEvent(new Event('toggle'));
+    await settle();
+    // A reload: Settings mounted again over the same storage.
+    await settings();
+    expect(advanced().open).toBe(true);
   });
 });

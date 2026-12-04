@@ -13,6 +13,7 @@ import {
   BIKE_LENGTH_METRES,
   LINE_CLEAR_METRES,
   LINE_PASS_METRES,
+  LINE_STEP_BACK_METRES_PER_SECOND,
   NO_PACK_LAYOUT,
   PACK_ABREAST_METRES,
   stepPackLayout,
@@ -89,6 +90,72 @@ describe('a line in single file', () => {
     });
     // With no drawing before, the road's order is all there is.
     expect(rowsOf(laid(justOver))['b']).toBe(-BIKE_LENGTH_METRES);
+  });
+
+  it('#3622: draws a pass the rules have seated at once, with no wheel gap to wait for', () => {
+    // The rider a hand's width past the bot that was ahead of them: the drawing keeps its
+    // order, until the rules seat the rider ahead of that bot. Then the row is theirs.
+    const before = laid(HELD);
+    const along = 100.65 + LINE_PASS_METRES / 5;
+    const seats = (order: readonly string[]): PackRacer[] =>
+      HELD.map((each) => ({
+        ...(each.id === RIDER ? racer(RIDER, along) : each),
+        seat: order.indexOf(each.id),
+      }));
+    // Seated as they were drawn: `b` is still ahead by the rules.
+    expect(rowsOf(laid(seats(['a', 'b', RIDER, 'c']), before))['b']).toBe(BIKE_LENGTH_METRES);
+    // Seated as the road has them.
+    expect(rowsOf(laid(seats(['a', RIDER, 'b', 'c']), before))).toStrictEqual({
+      a: BIKE_LENGTH_METRES,
+      b: -BIKE_LENGTH_METRES,
+      c: -2 * BIKE_LENGTH_METRES,
+    });
+  });
+
+  it('#3622: a seat never rows a racer against the road: one seated ahead and behind on the road is drawn behind', () => {
+    const before = laid(HELD);
+    const past = HELD.map((each) => ({
+      ...(each.id === RIDER ? racer(RIDER, 100.65 + LINE_PASS_METRES + 0.01) : each),
+      seat: ['a', 'b', RIDER, 'c'].indexOf(each.id),
+    }));
+    expect(rowsOf(laid(past, before))['b']).toBe(-BIKE_LENGTH_METRES);
+  });
+
+  it('#3622: steps a row back at 1.2 m/s, inside the wheel gap for the half second each bot looks ahead, and forward as a race’s row', () => {
+    expect(LINE_STEP_BACK_METRES_PER_SECOND).toBe(1.2);
+    // Half a second of it is inside the 0.65 m a line is drawn apart.
+    expect(LINE_STEP_BACK_METRES_PER_SECOND * 0.5).toBeLessThan(0.65);
+    const tick = 0.05;
+    const settled = (field: readonly PackRacer[], from: PackLayout, ticks: number): PackLayout => {
+      let layout = from;
+      for (let at = 0; at < ticks; at += 1) {
+        layout = stepPackLayout(field, RIDER, layout, tick, undefined, true);
+      }
+      return layout;
+    };
+    // The rider, out of the line's lane, takes the front by the rules: every bot is owed a
+    // row back. After a second each has gone back 1.2 m and no further.
+    const out = (along: number, order: readonly string[]): PackRacer[] =>
+      HELD.map((each) => ({
+        ...(each.id === RIDER ? racer(RIDER, along, { lateral: 1.75 }) : each),
+        seat: order.indexOf(each.id),
+      }));
+    const held = laid(out(100, ['a', 'b', RIDER, 'c']));
+    const front = out(101.4, [RIDER, 'a', 'b', 'c']);
+    const first = settled(front, held, 4);
+    const second = settled(front, first, 20);
+    for (const id of ['a', 'b', 'c']) {
+      const went = (first.get(id)?.shift ?? 0) - (second.get(id)?.shift ?? 0);
+      expect(went, id).toBeGreaterThan(1.1);
+      expect(went, id).toBeLessThanOrEqual(1.2 + 1e-9);
+    }
+    // And the rider back where they were: the same rows forward again, at a race's 2 m/s.
+    const back = out(100, ['a', 'b', RIDER, 'c']);
+    const third = settled(back, second, 4);
+    const fourth = settled(back, third, 10);
+    const came = (fourth.get('a')?.shift ?? 0) - (third.get('a')?.shift ?? 0);
+    // Half a second at 2 m/s, less its first tick's ease; at the step back's 1.2 m/s, 0.6 m.
+    expect(came).toBeGreaterThan(0.8);
   });
 
   it('puts the rider behind a bot they are level with', () => {

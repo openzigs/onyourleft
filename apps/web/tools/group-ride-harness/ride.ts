@@ -46,6 +46,7 @@ import {
 import { groupRidePhysics } from '@onyourleft/physics';
 
 import {
+  GROUP_LINE_LANE,
   GROUP_RIDE_RIDER_ID,
   groupRideDrawing,
   groupRideStrip,
@@ -55,6 +56,8 @@ import {
   stepGroupRideSession,
   type GroupRideSession,
 } from '../../src/game/group-ride/ride-group';
+import { LANE_OFFSETS_METRES } from '../../src/game/lanes';
+import { BIKE_LENGTH_METRES } from '../../src/game/lap-race/pack-layout';
 import { SIMULATION_STEP_SECONDS } from '../../src/game/simulation';
 
 import type { HarnessCourse } from './courses';
@@ -80,6 +83,9 @@ export const HARNESS_TARGET_KMH = 30;
  * where the draft lets a steady effort roll forward through it (#3498).
  */
 export const HARNESS_BOTS = 7;
+
+/** Where the line's lane is across the road, metres. */
+const LINE_LATERAL_METRES = LANE_OFFSETS_METRES[GROUP_LINE_LANE] as number;
 
 /** A tick of a ride, seconds: the game's own step. See the file comment. */
 export const HARNESS_TICK_SECONDS = SIMULATION_STEP_SECONDS;
@@ -109,7 +115,27 @@ export interface WindowSample {
   readonly drawnPlace: number;
   /** How fast the line's bots ride: the first bot in its order, m/s (#3499). */
   readonly lineSpeedMps: number;
+  /**
+   * Whether the strip shows the rider's pull while a bot **of the line** is
+   * drawn ahead of them (#3622): told they are on the front with a rider in
+   * front of them on the screen. The bot that has pulled off is beside the
+   * line and not of it.
+   */
+  readonly pullBehind: boolean;
+  /**
+   * Whether the rider is drawn on a wheel and has none of its shelter
+   * (#3622): in the line's lane, a bot of the line drawn within
+   * {@link DRAWN_WHEEL_METRES} of their front wheel, and their draft worth
+   * under {@link SHELTER_LEAST_SHARE} of their drag.
+   */
+  readonly exposedOnWheel: boolean;
 }
+
+/** A bot drawn this near ahead of the rider's front wheel is a wheel they are on, metres: the rotation's wheel band. */
+export const DRAWN_WHEEL_METRES = 1;
+
+/** On a wheel that near, the draft is worth a third of the rider's drag (ADR 0038 D-3.1); under this share it is not there: **20 %**. */
+export const SHELTER_LEAST_SHARE = 0.2;
 
 /** A change of the rider's role, at the tick it happened. */
 export interface RoleChange {
@@ -211,6 +237,14 @@ function drawnOf(session: GroupRideSession): ReadonlyMap<string, DrawnMember> {
     });
   });
   return drawn;
+}
+
+/** How far ahead of the rider each bot of the line's order is drawn, metres: under 0 behind them. */
+function lineDrawnAhead(session: GroupRideSession, group: GroupNow): readonly number[] {
+  return session.state.rotation.order
+    .filter((id) => id !== GROUP_RIDE_RIDER_ID)
+    .map((id) => (group.drawn.get(id)?.alongM ?? Number.NaN) - session.rider.distanceM)
+    .filter((by) => !Number.isNaN(by));
 }
 
 /** The rider's place on the screen: one more than the bots drawn ahead of them. */
@@ -463,6 +497,8 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
     const now = groupOf(session);
     if (session.state.atMs % 1_000 === 0) {
       const { order } = session.state.rotation;
+      const ahead = lineDrawnAhead(session, now).filter((by) => by > 0);
+      const inLane = Math.abs(session.riderSteer.offset - LINE_LATERAL_METRES) < 1e-6;
       ride.windows.push({
         seconds: atSeconds,
         phase: session.phase,
@@ -477,6 +513,11 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
         lineSpeedMps:
           session.state.bots[order.find((id) => id !== GROUP_RIDE_RIDER_ID) ?? '']?.speedMps ??
           session.groupSpeedMps,
+        pullBehind: now.strip.pullLeftSeconds !== undefined && ahead.length > 0,
+        exposedOnWheel:
+          inLane &&
+          ahead.some((by) => by - BIKE_LENGTH_METRES <= DRAWN_WHEEL_METRES) &&
+          1 - session.riderDraft < SHELTER_LEAST_SHARE,
       });
     }
     if (ride.groupFinishSeconds === null && Math.max(...membersOf(now, rider).values()) >= total) {

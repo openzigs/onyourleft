@@ -32,12 +32,19 @@ const ESTIMATE: TestRideEstimate = {
     basis: watts(329),
     windowSeconds: 60,
     multiplier: 0.75,
+    range: { low: watts(230), high: watts(264) },
+    caveats: [],
   },
 };
 
 const REFUSED: TestRideEstimate = {
   test: 'twenty-minute',
-  estimate: { kind: 'refused', reason: 'The twenty minutes were not all ridden.' },
+  estimate: {
+    kind: 'refused',
+    why: 'effort-too-short',
+    riddenSeconds: 600,
+    reason: 'The twenty minutes were not all ridden.',
+  },
 };
 
 let mounted: Mounted | undefined;
@@ -145,6 +152,23 @@ describe('the threshold-estimate offer — #2307', () => {
       'Your 20-minute test made no threshold estimate. The twenty minutes were not all ridden.',
     );
     expect(queryAll(document, 'button, a, input')).toHaveLength(0);
+    expect(audit()).toBe('');
+  });
+
+  it('offers an at-least result as an estimate, until #3687 words it — #3679', async () => {
+    const analysis = await offer({
+      test: 'ramp',
+      estimate: {
+        ...ESTIMATE.estimate,
+        kind: 'at-least',
+        range: { low: watts(230), high: undefined },
+      } as TestRideEstimate['estimate'],
+    });
+    expect(document.body.textContent).toContain(
+      'Your ramp test suggests a threshold of 247 W (it is 230 W now).',
+    );
+    await press('Set my threshold to 247 W');
+    expect(analysis.thresholdWrites).toHaveLength(1);
     expect(audit()).toBe('');
   });
 
