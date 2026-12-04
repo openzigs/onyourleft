@@ -93,6 +93,8 @@ import type { RideViewControl, RideViewMeasurement, RideViewNotice } from './rid
 import { attachSharedPageOnFailure, releaseSharedPage, sharedPage } from './shared-load';
 
 import { AA_TEXT, contrastRatio } from '../src/design/contrast';
+import { paletteColours, THEMES } from '../src/design/tokens';
+import { decodePng } from '../src/game/model-bytes-testing';
 import { RIDE_TIME_TARGET_PIXELS } from '../src/design/ride-time-controls';
 import { ZOOMED_DIGIT_FLOOR_PIXELS } from '../src/ride/MetricGrid';
 import { RIDE_WITH_REPLANS } from '../src/workout/replan-text';
@@ -2623,7 +2625,15 @@ async function graphOnTheRideScreen(page: Page) {
 type GraphSeen = NonNullable<Awaited<ReturnType<typeof graphOnTheRideScreen>>>;
 
 /** How tall `theme.css` makes each lane's drawing where the lanes are STACKED, in rem. */
-const LANE_REM: Readonly<Record<string, number>> = { plan: 3.5, 'heart-rate': 4, trace: 5.5 };
+const LANE_REM: Readonly<Record<string, number>> = { plan: 4.5, 'heart-rate': 4, trace: 5.5 };
+
+/**
+ * #3660: side by side, the plan's drawing is 6rem — the issue's 60/40
+ * fallback, at least 96 px — and the lanes on the right share the plan
+ * lane's height: one at 6rem, or 5rem beside a sentence; heart rate and the
+ * trace at 2rem and 2.5rem in a hold.
+ */
+const PLAN_SIDE_BY_SIDE_REM = 6;
 
 /** Landscape puts the lanes side by side; `theme.css` draws that line at 60rem. */
 const lanesSideBySide = (viewport: Viewport): boolean => viewport.width >= 960;
@@ -2687,19 +2697,21 @@ function expectGraphLaidOut(seen: GraphSeen, viewport: Viewport): void {
     // Wide enough to read as a drawing, in the narrowest lane of the fullest state.
     expect(lane.svg.width, lane.name).toBeGreaterThan(100);
     if (sideBySide) {
-      // Side by side, left to right, none over another, and every drawing the
-      // same height on one line — whatever a caption wraps to.
-      expect(lane.box.left, lane.name).toBeGreaterThanOrEqual(before - 1);
-      expect(
-        Math.abs(lane.svg.bottom - (seen.lanes[0]?.svg.bottom ?? 0)),
-        lane.name,
-      ).toBeLessThanOrEqual(1);
-      // 4rem where the fold is the owner's tablet's (three columns), 5rem at 1024.
-      expect(
-        Math.abs(lane.svg.height - (viewport.width >= 1216 ? 4 : 5) * seen.rem),
-        lane.name,
-      ).toBeLessThanOrEqual(1);
-      before = lane.box.right;
+      // #3660: the plan on the left, the rest on the right in a column of
+      // their own, none over another and none lower than the plan lane.
+      const plan = seen.lanes[0];
+      if (lane.name === 'plan') {
+        expect(Math.abs(lane.svg.height - PLAN_SIDE_BY_SIDE_REM * seen.rem)).toBeLessThanOrEqual(1);
+        expect(lane.box.left).toBeGreaterThanOrEqual(before - 1);
+        before = lane.box.right;
+      } else {
+        expect(lane.box.left, lane.name).toBeGreaterThanOrEqual(before - 1);
+        expect(lane.box.left, lane.name).toBeGreaterThanOrEqual(plan?.box.right ?? 0);
+        expect(lane.svg.height, lane.name).toBeGreaterThanOrEqual(2 * seen.rem - 1);
+        expect(lane.box.bottom, lane.name).toBeLessThanOrEqual((plan?.box.bottom ?? 0) + 1);
+        expect(lane.box.top, lane.name).toBeGreaterThanOrEqual(above - 1);
+        above = lane.box.bottom;
+      }
     } else {
       // Stacked: one above another, each its own height, sharing a left edge.
       expect(lane.caption.top, lane.name).toBeGreaterThanOrEqual(above - 1);
@@ -2730,7 +2742,9 @@ function expectGraphLaidOut(seen: GraphSeen, viewport: Viewport): void {
     expect(lane.svg.bottom, lane.name).toBeLessThanOrEqual(seen.frame.bottom);
   }
   if (sideBySide) {
-    expect(before).toBeLessThanOrEqual(seen.frame.right + 1);
+    expect(Math.max(...seen.lanes.map((lane) => lane.box.right))).toBeLessThanOrEqual(
+      seen.frame.right + 1,
+    );
   } else {
     // Upright: under the trainer group, in its column, below *End workout*.
     expect(seen.frame.left).toBeGreaterThanOrEqual(seen.trainer.left - 1);
@@ -2781,23 +2795,26 @@ for (const viewport of EASED_VIEWPORTS) {
     expect(seen.name).toContain('Target the trainer last confirmed: 225 W.');
     // Two lanes outside a hold, each with its numbers.
     expect(seen.lanes.map((each) => each.name)).toEqual(['plan', 'trace']);
-    expect(laneOf(seen, 'plan').captionText).toEqual(['Whole workout', '5:12 of 12:00']);
+    expect(laneOf(seen, 'plan').captionText).toEqual(['Workout', '5:12 of 12:00 · block 1 of 1']);
     expect(laneOf(seen, 'trace').captionText[0]).toBe('Last 5 min');
     expect(laneOf(seen, 'trace').captionText[1]).toMatch(/^Target 225 W · You \d+ W$/);
     // Nothing needs explaining, so nothing is said under the graph.
     expect(seen.key).toBeUndefined();
-    // Drawn: the plan ridden and to come, now, the target and the power.
+    // Drawn: the plan, ridden and to come, in its zones; now, the target and the power.
     const plan = laneOf(seen, 'plan');
     const trace = laneOf(seen, 'trace');
-    expect(markOf(plan, 'oyl-workout-graph__done').height).toBeGreaterThan(2);
+    const band = plan.marks.find((mark) => mark.name.startsWith('oyl-block-chart__band-'));
+    expect(band?.box.height ?? 0).toBeGreaterThan(2);
     expect(markOf(plan, 'oyl-workout-graph__now').height).toBeGreaterThan(2);
     expect(markOf(trace, 'oyl-workout-graph__target').height).toBeGreaterThan(2);
     expect(markOf(trace, 'oyl-workout-graph__power').height).toBeGreaterThan(2);
-    // ⚠️ The plan's bars use the lane: this workout's only target is 90 % of
-    // threshold, and it is drawn 85 % of the lane tall — not 72 %, which is
-    // what the block chart's fixed 125 % scale made of it.
-    expect(markOf(plan, 'oyl-workout-graph__done').height / plan.svg.height).toBeGreaterThan(0.8);
-    // No unexplained mark: the threshold rule is not drawn, and nothing is held instead.
+    // #3660: the one block, 90 % of threshold, from the start of the lane —
+    // ridden and to come alike — on a scale whose top is 125 %: 72 % of the lane.
+    expect(band?.box.left ?? Infinity).toBeLessThanOrEqual(plan.svg.left + 1);
+    expect((band?.box.height ?? 0) / plan.svg.height).toBeCloseTo(0.72, 1);
+    expect(namesOf(plan)).not.toContain('oyl-workout-graph__done');
+    // The scale is labelled: 50 %, and 100 % with the rider's watts.
+    expect(plan.chips.map((chip) => chip.text)).toEqual(['50%', '100% · 250\u00a0W']);
     expect(namesOf(plan)).not.toContain('oyl-block-chart__rule');
     expect(namesOf(plan).filter((name) => /asked|held/.test(name))).toEqual([]);
     // The scale's two ends are written beside the last lane, top above bottom.
@@ -2855,8 +2872,11 @@ for (const state of LANDSCAPE_STATES) {
       if (seen.key === undefined) {
         // Every caption on ONE line — in a hold too, where there are three.
         // (Beside a sentence the lanes are narrower and a long caption wraps.)
+        // #3660: but for the last lane's beside the zone key, which may take
+        // two — its column is the plan lane's height whatever it wraps to.
+        const lines = lane.name === 'trace' && seen.lanes.length === 2 ? 2 : 1;
         expect(lane.caption.height, `${lane.name} caption`).toBeLessThanOrEqual(
-          1.7 * lane.captionFontSize,
+          lines * 1.7 * lane.captionFontSize,
         );
       }
     }
@@ -2868,8 +2888,12 @@ for (const state of LANDSCAPE_STATES) {
     expect(seen.group.right).toBeLessThanOrEqual(seen.trainer.left);
     expect(seen.group.top).toBeGreaterThanOrEqual(seen.liveContentBottom);
     expect(seen.overText).toEqual([]);
+    // #3660: the plan's drawing in the issue's 60/40 fallback, at least 96 px
+    // tall — the full-width layout does not clear the fold (theme.css).
+    const plan = laneOf(seen, 'plan');
+    expect(plan.svg.height).toBeGreaterThanOrEqual(96 - SUBPIXEL_TOLERANCE);
     console.log(
-      `#1307 the graph on screen — ?workout=${state} — ${viewport.name}: y = ${seen.group.top.toFixed(1)} to ${seen.group.bottom.toFixed(1)}, ${(fold - seen.group.bottom).toFixed(1)} px clear of the fold at ${String(fold)}`,
+      `#1307 the graph on screen — ?workout=${state} — ${viewport.name}: y = ${seen.group.top.toFixed(1)} to ${seen.group.bottom.toFixed(1)}, ${(fold - seen.group.bottom).toFixed(1)} px clear of the fold at ${String(fold)}; #3660 the plan's drawing ${plan.svg.width.toFixed(1)} × ${plan.svg.height.toFixed(1)} px`,
     );
   });
 }
@@ -3006,10 +3030,13 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       // What the plan asks for the rest of the block: an outline, at the
       // height of the part already ridden, from now to the end.
       const asked = markOf(plan, 'oyl-workout-graph__asked');
-      const done = markOf(plan, 'oyl-workout-graph__done');
+      // #3660: the part of the block already ridden, filled in its zone.
+      const done = plan.marks.find((mark) => mark.name.startsWith('oyl-block-chart__band-'))?.box;
       const now = markOf(plan, 'oyl-workout-graph__now');
-      expect(asked.height).toBeGreaterThan(plan.svg.height * 0.8);
-      expect(Math.abs(asked.top - done.top)).toBeLessThanOrEqual(1.5);
+      // 90 % on a 125 % lane.
+      expect(asked.height).toBeGreaterThan(plan.svg.height * 0.7);
+      expect(Math.abs(asked.top - (done?.top ?? 0))).toBeLessThanOrEqual(1.5);
+      expect(done?.right ?? 0).toBeLessThanOrEqual((now.left + now.right) / 2 + 2);
       expect(asked.left).toBeGreaterThanOrEqual((now.left + now.right) / 2 - 2);
       expect(asked.right).toBeGreaterThan(plan.svg.right - 3);
       // At 0 W there is no step to shade.
@@ -3041,12 +3068,16 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       expect(Math.abs(held.right - asked.right)).toBeLessThanOrEqual(2);
       expect(Math.abs(edge.top - held.top)).toBeLessThanOrEqual(2);
       // The block still to come is filled, as the plan asks, to the lane's end,
-      // and taller than either: 60 % against 30 %.
-      const toCome = plan.marks.filter((mark) => mark.name.startsWith('oyl-block-chart__band-'));
-      expect(toCome).toHaveLength(1);
-      expect(toCome[0]?.box.left ?? 0).toBeGreaterThanOrEqual(asked.right - 2);
-      expect(toCome[0]?.box.right ?? 0).toBeGreaterThan(plan.svg.right - 3);
-      expect(toCome[0]?.box.height ?? 0).toBeGreaterThan(held.height + 4);
+      // and taller than either: 60 % against 30 %. #3660: the first block,
+      // ridden, is filled in the same zone — one band from the lane's start —
+      // and the part of this block ridden in its own, ending at the line.
+      const bands = plan.marks.filter((mark) => mark.name.startsWith('oyl-block-chart__band-'));
+      const sixty = bands.find((mark) => mark.box.right > plan.svg.right - 3);
+      expect(sixty?.box.left ?? Infinity).toBeLessThanOrEqual(plan.svg.left + 1);
+      expect(sixty?.box.height ?? 0).toBeGreaterThan(held.height + 4);
+      const thirty = bands.find((mark) => mark !== sixty);
+      expect(thirty?.box.right ?? Infinity).toBeLessThanOrEqual(asked.left + 2);
+      expect(thirty?.box.height ?? Infinity).toBeLessThan(held.height);
       expect(laneOf(seen, 'trace').captionText[1]).toMatch(
         /^Target 100 W \(plan asks 75 W\) · You \d+ W$/,
       );
@@ -3081,7 +3112,7 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       expect(namesOf(plan).filter((name) => /asked|held/.test(name))).toEqual([]);
       expect(seen.name).not.toContain('asks for');
       expect(seen.key).toBeUndefined();
-      // The hardest interval is 85 % of the lane.
+      // The hardest interval, 105 %, is 84 % of a 125 % lane (#3660).
       const bands = plan.marks.filter((mark) => mark.name.startsWith('oyl-block-chart__band-'));
       expect(Math.max(...bands.map((mark) => mark.box.height)) / plan.svg.height).toBeGreaterThan(
         0.8,
@@ -3190,9 +3221,10 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       expect(laneOf(seen, 'trace').captionText[1]).toMatch(/^No target · You \d+ W$/);
       const plan = laneOf(seen, 'plan');
       expect(namesOf(plan).filter((name) => /asked|held/.test(name))).toEqual([]);
+      // Both blocks, 60 % and 100 %, in their zones (#3660).
       expect(
         plan.marks.filter((mark) => mark.name.startsWith('oyl-block-chart__band-')).length,
-      ).toBe(1);
+      ).toBe(2);
       expect(seen.key).toBeUndefined();
       expect(seen.name).toContain('Target the trainer last confirmed: 150 W.');
       expect(seen.name).not.toContain('asks for');
@@ -3220,11 +3252,264 @@ test('the running workout’s graph in the dark theme: the frame, the numbers an
   expect(paints.get('oyl-workout-graph__heart-rate')).toBe(INK);
   expect(paints.get('oyl-workout-graph__target-edge')).toBe(INK);
   expect(paints.get('oyl-workout-graph__range-edge')).toBe(INK_MUTED);
-  expect(paints.get('oyl-workout-graph__done')).toBe(INK_MUTED);
+  // #3660: the cased marks — ink over the frame's own surface — and the rail.
+  expect(paints.get('oyl-workout-graph__now-casing')).toBe(SURFACE);
+  expect(paints.get('oyl-workout-graph__current')).toBe(INK);
+  expect(paints.get('oyl-workout-graph__current-casing')).toBe(SURFACE);
+  expect(paints.get('oyl-workout-graph__threshold')).toBe(INK);
   expect(paints.get('oyl-workout-graph__power')).toBe('rgb(175, 241, 60)');
   expect(paints.get('oyl-workout-graph__range')).toBe('rgb(51, 54, 57)');
   for (const chip of seen.lanes.flatMap((lane) => lane.chips)) {
     expect(chip.colour, chip.text).toBe(INK_MUTED);
+  }
+});
+
+/*
+ * #3660 — the plan lane's numbers, and its cased marks, read in the browser.
+ *
+ * jsdom lays nothing out, so what the unit tests cannot hold is held here:
+ * that no two numbers on the plan lane overlap — the scale's in the gutter,
+ * the time axis's and now's clock under the rail — at the owner's tablet,
+ * at a phone, and at a phone with twice the text size, where the axis thins
+ * out and the drawing keeps 240 px; and that the now line, cased, touches
+ * the frame's own surface on both sides where it crosses a zone.
+ */
+interface PlanNumbers {
+  readonly drawing: GraphBox;
+  readonly gutter: GraphBox;
+  readonly labels: readonly { readonly text: string; readonly box: GraphBox }[];
+  readonly scale: readonly { readonly text: string; readonly box: GraphBox }[];
+  readonly railFill: GraphBox | undefined;
+  readonly now: GraphBox;
+  readonly groupRight: number;
+  readonly pageWidth: number;
+  readonly frameOverflow: number;
+}
+
+async function planNumbers(page: Page): Promise<PlanNumbers> {
+  return page.evaluate(() => {
+    const boxOf = (element: Element): GraphBox => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      };
+    };
+    const lane = document.querySelector('[data-oyl-lane="plan"]');
+    const drawing = lane?.querySelector('.oyl-workout-graph__svg');
+    const well = lane?.querySelector('.oyl-workout-graph__well');
+    const now = lane?.querySelector('.oyl-workout-graph__now');
+    const frame = document.querySelector('.oyl-workout-graph__frame');
+    const group = document.querySelector('.oyl-ride__group--graph');
+    if (!lane || !drawing || !well || !now || !frame || !group) throw new Error('no plan lane');
+    const shown = (element: Element): boolean => getComputedStyle(element).display !== 'none';
+    const fill = lane.querySelector('.oyl-workout-graph__rail-fill');
+    return {
+      drawing: boxOf(drawing),
+      gutter: boxOf(well),
+      labels: [...lane.querySelectorAll('.oyl-workout-graph__tick, .oyl-workout-graph__elapsed')]
+        .filter(shown)
+        .map((label) => ({ text: label.textContent ?? '', box: boxOf(label) })),
+      scale: [...lane.querySelectorAll('.oyl-workout-graph__scale')].filter(shown).map((chip) => {
+        // What is drawn of it: the watts are hidden where the gutter is narrow.
+        const watts = [...chip.querySelectorAll('.oyl-workout-graph__watts')].filter(shown);
+        const first = chip.firstChild?.textContent ?? '';
+        return {
+          text: watts.length > 0 ? `${first} ${watts[0]?.textContent ?? ''}` : first,
+          box: boxOf(chip),
+        };
+      }),
+      railFill: fill === null ? undefined : boxOf(fill),
+      now: boxOf(now),
+      groupRight: group.getBoundingClientRect().right,
+      pageWidth: document.documentElement.clientWidth,
+      frameOverflow: frame.scrollWidth - frame.clientWidth,
+    };
+  });
+}
+
+const overlaps = (a: GraphBox, b: GraphBox): boolean =>
+  Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+  Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+
+const PHONE_UPRIGHT: Viewport = { name: 'a phone upright — 390×844', width: 390, height: 844 };
+
+for (const [viewport, twice] of [
+  [TABLET_IN_THE_SHELL, false],
+  [TABLET_UPRIGHT_IN_THE_SHELL, false],
+  [PHONE_UPRIGHT, false],
+  [PHONE_UPRIGHT, true],
+] as const) {
+  for (const state of ['stepped', 'running', 'paused']) {
+    test(`#3660 — the plan lane’s numbers overlap nothing, and its drawing keeps its width — ?workout=${state}${twice ? ' — twice the text size' : ''} — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport, `?workout=${state}`);
+      if (twice) {
+        await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      }
+      const seen = await planNumbers(page);
+      // No number over another, nor over now's clock; inside the lane, under the rail.
+      for (const [index, label] of seen.labels.entries()) {
+        for (const other of seen.labels.slice(index + 1)) {
+          expect(overlaps(label.box, other.box), `${label.text} over ${other.text}`).toBe(false);
+        }
+        expect(label.box.left, label.text).toBeGreaterThanOrEqual(seen.drawing.left - 1);
+        expect(label.box.right, label.text).toBeLessThanOrEqual(seen.drawing.right + 1);
+        expect(label.box.top, label.text).toBeGreaterThanOrEqual(seen.drawing.bottom);
+      }
+      // The scale's numbers in the gutter, never over the drawing, and none over another.
+      for (const [index, chip] of seen.scale.entries()) {
+        expect(chip.box.left, chip.text).toBeGreaterThanOrEqual(seen.gutter.left - 1);
+        expect(chip.box.right, chip.text).toBeLessThanOrEqual(seen.drawing.left + 0.5);
+        for (const other of seen.scale.slice(index + 1)) {
+          expect(overlaps(chip.box, other.box), `${chip.text} over ${other.text}`).toBe(false);
+        }
+      }
+      // 100 % is written at every size, and the axis has more than now's clock.
+      expect(seen.scale.map((chip) => chip.text.split(' ')[0])).toContain('100%');
+      expect(seen.labels.length).toBeGreaterThanOrEqual(2);
+      // The rail is filled to now and no further.
+      const middle = (seen.now.left + seen.now.right) / 2;
+      expect(Math.abs((seen.railFill?.right ?? 0) - middle)).toBeLessThanOrEqual(1.5);
+      if (viewport.width < 600) {
+        expect(seen.drawing.width).toBeGreaterThanOrEqual(240);
+      }
+      // The graph adds no sideways scroll: inside the page, and nothing in it wider than it.
+      expect(seen.groupRight).toBeLessThanOrEqual(seen.pageWidth + SUBPIXEL_TOLERANCE);
+      expect(seen.frameOverflow).toBeLessThanOrEqual(0);
+      console.log(
+        `#3660 the plan lane — ?workout=${state}${twice ? ', twice the text size' : ''} — ${viewport.name}: drawing ${seen.drawing.width.toFixed(1)} × ${seen.drawing.height.toFixed(1)} px; numbers ${seen.labels.map((label) => label.text).join(' | ')}; scale ${seen.scale.map((chip) => chip.text).join(' | ')}`,
+      );
+    });
+  }
+}
+
+/**
+ * #3660 — a second's tick moves now, and writes nothing else. With the
+ * snapshot ticking as a ride's does (`rideview-harness.tsx` §`TICKING`: four
+ * notifications a second, the clock once), the plan's bands are not written
+ * again — not one attribute, not one node — while the now line and the rail
+ * move on with the clock. (That they are not even BUILT again is
+ * `WorkoutGraph.memo.test.tsx`'s; this is the page a rider has.)
+ */
+const TICK_WATCH_MS = 2600;
+
+test(`#3660 — a tick moves now and the rail, and writes no band again — ${TABLET_IN_THE_SHELL.name}`, async ({
+  page,
+}) => {
+  await open(page, TABLET_IN_THE_SHELL, '?workout=stepped&tick');
+  const seen = await page.evaluate(
+    (watched) =>
+      new Promise<{
+        readonly bandWrites: number;
+        readonly nowWrites: number;
+        readonly railWrites: number;
+        readonly from: string;
+        readonly to: string;
+      }>((resolve) => {
+        const lane = document.querySelector('[data-oyl-lane="plan"]');
+        const now = lane?.querySelector('.oyl-workout-graph__now');
+        if (!lane || !now) throw new Error('no plan lane');
+        const from = now.getAttribute('d') ?? '';
+        let bandWrites = 0;
+        let nowWrites = 0;
+        let railWrites = 0;
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            const target = record.target as Element;
+            const name = target.getAttribute('class') ?? '';
+            if (record.type === 'childList') {
+              const touched = [...record.addedNodes, ...record.removedNodes].some((node) =>
+                (node instanceof Element ? (node.getAttribute('class') ?? '') : '').startsWith(
+                  'oyl-block-chart__',
+                ),
+              );
+              if (touched) bandWrites += 1;
+            } else if (name.startsWith('oyl-block-chart__')) {
+              bandWrites += 1;
+            } else if (name === 'oyl-workout-graph__now') {
+              nowWrites += 1;
+            } else if (name === 'oyl-workout-graph__rail-fill') {
+              railWrites += 1;
+            }
+          }
+        });
+        observer.observe(lane, { attributes: true, childList: true, subtree: true });
+        const finish = (): void => {
+          observer.disconnect();
+          resolve({
+            bandWrites,
+            nowWrites,
+            railWrites,
+            from,
+            to: lane.querySelector('.oyl-workout-graph__now')?.getAttribute('d') ?? '',
+          });
+        };
+        // Watched in the page for two ticks and a half: a window, not a test timeout.
+        window.setTimeout(finish, watched);
+      }),
+    TICK_WATCH_MS,
+  );
+  console.log(
+    `#3660 a tick — over 2.6 s: ${String(seen.nowWrites)} writes of now, ${String(seen.railWrites)} of the rail, ${String(seen.bandWrites)} of a band`,
+  );
+  expect(seen.bandWrites).toBe(0);
+  expect(seen.nowWrites).toBeGreaterThanOrEqual(2);
+  expect(seen.railWrites).toBeGreaterThanOrEqual(2);
+  expect(seen.to).not.toBe(seen.from);
+});
+
+/**
+ * The cased now line, by pixel (SC 1.4.11). It crosses the threshold-zone
+ * effort being ridden at 13:50 of `?workout=stepped`, and on both sides of
+ * it, beside the `ink` line, is the frame's own `surface` — not the zone's
+ * colour, which against `ink` is 1.15:1 in the dark palette. Read at twice
+ * the pixel density, so a device pixel lies wholly inside the 1.5 px casing.
+ */
+test.describe('#3660 — the now line is cased: surface on both sides of it, over a zone', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  for (const theme of THEMES) {
+    test(`in the ${theme} palette`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await open(page, TABLET, '?workout=stepped');
+      const seen = await planNumbers(page);
+      const x = (seen.now.left + seen.now.right) / 2;
+      // Low in the drawing, inside the effort's bar.
+      const y = Math.round(seen.drawing.bottom - 10);
+      const left = Math.floor(x) - 8;
+      const file = testInfo.outputPath(`now-line-${theme}.png`);
+      await page.screenshot({ path: file, clip: { x: left, y, width: 16, height: 1 } });
+      const png = decodePng(file);
+      const at = (device: number): string => {
+        const offset = (device - 2 * left) * 4;
+        return `#${[0, 1, 2]
+          .map((channel) => (png.data[offset + channel] ?? 0).toString(16).padStart(2, '0'))
+          .join('')}`;
+      };
+      const colours = paletteColours(theme);
+      const near = (found: string, expected: string): boolean =>
+        contrastRatio(found, expected) < 1.05;
+      // The line, and a device pixel wholly inside the casing on either side.
+      const line = at(Math.floor(2 * x));
+      const before = at(Math.floor(2 * x - 5));
+      const after = at(Math.floor(2 * x + 4));
+      expect(near(line, colours.ink), `the line is ${line}`).toBe(true);
+      expect(near(before, colours.surface), `left of the line is ${before}`).toBe(true);
+      expect(near(after, colours.surface), `right of the line is ${after}`).toBe(true);
+      // Beyond the casing, the zone's own fill: the line IS over a block.
+      const zone = at(Math.floor(2 * x + 9));
+      expect(near(zone, colours.surface), `beyond the casing is ${zone}`).toBe(false);
+      expect(contrastRatio(colours.ink, colours.surface)).toBeGreaterThanOrEqual(3);
+      console.log(
+        `#3660 the now line — ${theme}: line ${line}, casing ${before} / ${after}, zone ${zone}`,
+      );
+    });
   }
 });
 
