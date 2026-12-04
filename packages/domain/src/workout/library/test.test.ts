@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { THRESHOLD_TEST_RULES } from '../../analysis/threshold-estimate';
+import { revolutionsPerMinute, seconds, watts, type Watts } from '../../quantities';
 import { WorkoutError } from '../errors';
+import { createWorkoutPlayer } from '../player';
 import { tailorWorkout, type TemplateBlock } from '../template';
 import { expandWorkout } from '../timeline';
 import { MAXIMUM_SHARE } from '../workout';
@@ -14,6 +16,7 @@ import {
   RAMP_STEP_SECONDS,
   RAMP_STEP_SHARE,
   RAMP_TEST,
+  rampInWatts,
   THRESHOLD_TESTS,
   TWENTY_MINUTE_TEST,
 } from './test';
@@ -163,6 +166,66 @@ describe('the tests’ names and words', () => {
   it('call what they make a threshold estimate', () => {
     for (const test of THRESHOLD_TESTS) {
       expect(test.template.summary).toContain('threshold estimate');
+    }
+  });
+});
+
+/**
+ * What the ordinary player asks the trainer for in each step of the ramp,
+ * ridden against `against`: the target written in the middle of each minute.
+ */
+function rampTargetsFromThePlayer(against: Watts): readonly number[] {
+  const timeline = expandWorkout(tailorWorkout(RAMP_TEST.template, {}));
+  const player = createWorkoutPlayer({ timeline, thresholdPower: against });
+  // The ramp's warm-up is one ramp block (`test.ts`): its steps start after it.
+  const warmUp = timeline.segments.find((segment) => segment.block === 1)?.startsAt ?? 0;
+  const targets: number[] = [];
+  player.start(seconds(0));
+  for (let at = 0; at < warmUp + steps().length * RAMP_STEP_SECONDS; at += 1) {
+    // A rider turning steadily, so the stall rescue never eases a step.
+    const cadence = [{ at: seconds(at), cadence: revolutionsPerMinute(90) }];
+    const state = player.tick(seconds(at), { cadence });
+    if (state.intent.kind === 'write-target') {
+      player.acknowledge(state.intent.watts);
+    }
+    if (at >= warmUp && (at - warmUp) % RAMP_STEP_SECONDS === RAMP_STEP_SECONDS / 2) {
+      targets.push(player.state().held ?? Number.NaN);
+    }
+  }
+  return targets;
+}
+
+describe('the ramp in watts — #3681', () => {
+  it('against 250 W: from 150 W, 15 W a step, every step exactly that, 24 steps to 495 W', () => {
+    expect(rampInWatts(watts(250))).toEqual({
+      startWatts: 150,
+      topWatts: 495,
+      steps: 24,
+      stepWatts: 15,
+      exact: true,
+    });
+  });
+
+  it('against 237 W: from 142 W, 14 W a step, and not exactly that, so a sentence says "about"', () => {
+    const ramp = rampInWatts(watts(237));
+    expect(ramp.startWatts).toBe(142);
+    expect(ramp.stepWatts).toBe(14);
+    expect(ramp.exact).toBe(false);
+  });
+
+  it('reports what the player asks the trainer for, rounded the player’s way', () => {
+    for (const against of [237, 250, 199]) {
+      const asked = rampTargetsFromThePlayer(watts(against));
+      const ramp = rampInWatts(watts(against));
+      expect(asked).toHaveLength(ramp.steps);
+      expect(asked[0]).toBe(ramp.startWatts);
+      expect(asked.at(-1)).toBe(ramp.topWatts);
+      // Exact exactly when every written step is one stepWatts above the last.
+      const differences = asked.slice(1).map((target, index) => target - (asked[index] ?? 0));
+      expect(differences.every((each) => each === ramp.stepWatts)).toBe(ramp.exact);
+      if (ramp.exact) {
+        expect(asked).toEqual(asked.map((_, n) => ramp.startWatts + n * ramp.stepWatts));
+      }
     }
   });
 });
