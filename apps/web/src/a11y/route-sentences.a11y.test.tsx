@@ -684,6 +684,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'Help with Delivery': 'Help with Help in Delivery',
     'Lap race': 'Help in a lap race',
     'Help with Lap race': 'Help with Help in a lap race',
+    // #3663: the ride's sounds' ⓘ says each sound is switched on its own.
+    'Short sounds during a ride, as well as anything your screen reader says: a steady tone during a workout that rises when your power is over the target and falls when it is under, two rising notes when a workout block changes, and one low note as each distance-to-go mark passes in the game.':
+      'Three sounds during a ride, as well as anything your screen reader says, each switched on its own under Play sounds during a ride.',
   };
   const REWORDED: Readonly<Record<string, string>> = {
     ...REWORDED_BY_3642,

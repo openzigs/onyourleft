@@ -1258,6 +1258,7 @@ describe('the workout sounds’ own switches — #3663', () => {
     const view = () =>
       mount(
         <SettingsView
+          selection="look-and-sound"
           units="metric"
           onUnitsChange={() => undefined}
           onRiderMassChange={() => undefined}

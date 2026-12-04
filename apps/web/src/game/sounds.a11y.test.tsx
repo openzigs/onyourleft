@@ -903,6 +903,7 @@ describe('the workout sounds’ own switches on Settings — #3663', () => {
   async function settings(): Promise<void> {
     mounted = await mount(
       <SettingsView
+        selection="look-and-sound"
         units="metric"
         onUnitsChange={() => undefined}
         onRiderMassChange={() => undefined}

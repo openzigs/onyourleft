@@ -43,7 +43,8 @@ const BUDGET: Readonly<Record<SettingsGroupId, number>> = {
   // #3644: Appearance (3), Menu sounds (1, its volume hidden until it is on),
   // Music (2), Ride sounds (2) and the Announcements switch (1); the 22
   // interval radios are under its Advanced disclosure. 31 on #3642's branch.
-  'look-and-sound': 9,
+  // #3663: and the workout's two sound switches, block notes and tone (2).
+  'look-and-sound': 11,
   // #3643: Layout (2), Size of the numbers (3) and Ride controls (1); the
   // other 25 are under its Advanced disclosure. 31 on #3642's branch.
   'ride-screen': 6,
