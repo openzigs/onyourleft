@@ -329,8 +329,9 @@ describe('#1907 — the lap race in the chooser', () => {
       expect(document.activeElement).toBe(control);
     }
     expect(formatViolations(auditAccessibility(document))).toBe('');
-    // #3642: pressed, the way to Settings opens the group that holds the setting.
-    expect(await pressSettingsLink(settings[0])).toBe('Games and world');
+    // #3642: pressed, the way to Settings opens the group that holds the setting,
+    // and (#3645) the section that holds it is named as help there.
+    expect(await pressSettingsLink(settings[0], 'Help in a lap race')).toBe('Games and world');
   });
 
   it('says nothing about the world when Settings chose the realistic one: a race rides it (#1971)', async () => {

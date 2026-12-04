@@ -198,7 +198,11 @@ import { TargetHeldBack } from './held-back';
 import { answersHeld, createManualErg, type ManualErg, type ManualErgRescue } from './manual-erg';
 import { controlRefusalWords, pairingFailureWords, type PairingStep } from './pairing-words';
 import { blockText } from '../workouts/library';
-import { estimateFromRide, thresholdTestOf } from '../workouts/threshold-test-result';
+import {
+  estimateFromRide,
+  thresholdTestOf,
+  type TestRideEstimate,
+} from '../workouts/threshold-test-result';
 import type { HoldOff, WorkoutHold } from '../workout/hold-text';
 import type { ReplanPort } from '../workout/replan-port';
 import { warmReplan } from '../workout/replan-job';
@@ -400,6 +404,16 @@ export function rideInProgress(phase: RidePhase): boolean {
 }
 
 /**
+ * Whether a workout may start `at` seconds into `timeline` — #3616: from
+ * nought up to, and not including, its end. The player's own rule
+ * (`@onyourleft/domain` §`WorkoutPlayer.start`), asked first so a pick outside
+ * the plan is a refusal rather than a throw.
+ */
+function startsInside(timeline: WorkoutTimeline, at: Seconds): boolean {
+  return Number.isFinite(at) && at >= 0 && at < timeline.totalSeconds;
+}
+
+/**
  * A structured workout being ridden, as the screen reads it (#14).
  *
  * `undefined` on {@link RideSnapshot} when no workout is loaded, which is the
@@ -596,6 +610,14 @@ export interface WorkoutChoices {
    * nothing about the ride is gathered for the instance and nothing is sent.
    */
   readonly replans?: boolean | undefined;
+  /**
+   * Where in the plan the workout starts, in seconds from its beginning —
+   * #3616: a step the rider picked (*Skip warm-up* is the second), or a time
+   * into it. Absent is the beginning. The first target written is the one at
+   * this point; every block before it is recorded as skipped, and the block it
+   * falls in carries the offset (`@onyourleft/store` §`RecordedWorkoutBlock.startOffset`).
+   */
+  readonly startAt?: Seconds | undefined;
 }
 
 /**
@@ -722,6 +744,20 @@ export interface RideSnapshot {
    * per ride rather than once per visit. `false` again for every new save.
    */
   readonly resultAnnounced: boolean;
+  /**
+   * A threshold test's estimate the rider has not put away — the owner's
+   * ruling of 2026-12-02 on #3626: no offer is lost to a workout.
+   *
+   * Set by a save whose test made an estimate, and kept **after**
+   * {@link RideController.startNewRide}, so a workout's *Ride* pressed over
+   * the saved ride starts a new recording without taking the offer with the
+   * card: the screen shows it beside the new ride until it is answered.
+   * `answered` once the rider set or kept their threshold
+   * ({@link RideController.noteThresholdOfferAnswered}); gone with the
+   * card's *Done*, which writes nothing (`ThresholdOffer.tsx`), and replaced
+   * by the next save that makes one.
+   */
+  readonly thresholdOffer: OpenThresholdOffer | undefined;
   /**
    * The ride saved, and its checkpoint could **not** be removed afterwards.
    *
@@ -1105,6 +1141,15 @@ export interface RideSavePort {
   readonly calorieRider?: ((startedAt: UnixSeconds) => Promise<CalorieRider>) | undefined;
 }
 
+/** A threshold test's estimate still offered to the rider. @see RideSnapshot.thresholdOffer */
+export interface OpenThresholdOffer {
+  /** The saved ride the test was ridden on. */
+  readonly activityId: ActivityId;
+  readonly offer: TestRideEstimate;
+  /** The rider set or kept their threshold. */
+  readonly answered: boolean;
+}
+
 /** Where a finished ride got to. */
 export type RideSaveState =
   /** Nothing has been stopped yet, or this build cannot save. */
@@ -1301,6 +1346,14 @@ export interface RideController {
   pause(): Promise<void>;
   resume(): Promise<void>;
   /**
+   * Whether the ride is paused by the rider's own {@link pause}, and not by
+   * the engine's automatic pause — #3621. An automatic pause, a recovered
+   * ride's included, ends when the rider moves; the rider's own ends only at
+   * {@link resume}, so a screen that stands still for a pause says so for
+   * this one. `false` with nothing paused.
+   */
+  pausedByRider(): boolean;
+  /**
    * First press of Stop, or of the game's *End ride*: opens the end-of-ride
    * question (#2349) — *Save ride*, *Discard ride* or *Keep riding*. Changes
    * nothing else: the ride records on and the trainer is sent nothing.
@@ -1485,6 +1538,14 @@ export interface RideController {
    */
   noteResultAnnounced(): void;
   /**
+   * The rider answered the threshold estimate offered for `activityId` — set
+   * it, or kept theirs (the owner's ruling of 2026-12-02 on #3626). Above the
+   * router, as {@link noteResultAnnounced} is, so a screen mounted again
+   * neither asks again nor holds a saved ride back for an answered offer.
+   * @see RideSnapshot.thresholdOffer
+   */
+  noteThresholdOfferAnswered(activityId: ActivityId): void;
+  /**
    * Put a stopped ride away and return to `idle`, ready to record another —
    * #548. Refused (`false`) unless {@link canStartNewRide} holds.
    *
@@ -1499,14 +1560,17 @@ export interface RideController {
   /**
    * Ride a saved workout against the paired trainer (#14).
    *
-   * ⚠️ **Requires control to have been granted already.** `requestControl` is
-   * a thing the rider does, and a workout that took control on its own would
-   * be the screen deciding to apply resistance to somebody — which the note at
-   * the top of this file rules out for the manual setpoint and rules out here
-   * for the same reason.
+   * ⚠️ **Requires control to have been granted already**, and asks for none.
+   * The rider's press on a workout's *Ride* is {@link rideWorkout}, which asks
+   * for control and then calls this — #3616, the owner's ruling of 2026-12-01.
+   * Nothing else may come here without control: a workout that took control
+   * on its own, with no press, would be the screen deciding to apply
+   * resistance to somebody, which the note at the top of this file rules out
+   * for the manual setpoint and rules out here for the same reason.
    *
    * @returns whether the workout started. `false` when there is no controllable
-   * trainer or control has not been granted; the screen says which.
+   * trainer, control has not been granted, or `choices.startAt` is not inside
+   * the plan; the screen says which.
    */
   startWorkout(
     workout: WorkoutRecord,
@@ -1514,6 +1578,38 @@ export interface RideController {
     heartRateHold?: HeartRateHoldContext,
     choices?: WorkoutChoices,
   ): boolean;
+
+  /**
+   * **The rider's press on a workout's *Ride*** — #3616, the owner's rulings
+   * of 2026-12-01. One press does three things, in this order, and stops at
+   * the first that fails:
+   *
+   * 1. Asks the trainer for control, through {@link requestTrainerControl}
+   *    and its holds, when control is not held. Pressing *Ride* beside a
+   *    sentence saying the trainer will follow the workout's power is the
+   *    rider asking for resistance, as the game's *Ride* has been since #503
+   *    (`game/trainer-port.ts` §"Who asks for control"). A refusal starts
+   *    nothing and writes no target; the refusal is the snapshot's
+   *    `trainer.refusal`, as it is for the Ride screen's own button.
+   * 2. Starts the recording when the ride is not recording yet, so the
+   *    workout's clock and the recording's begin together. A **stopped**
+   *    ride is put away first through {@link startNewRide}, so its saved
+   *    banner and result card go and a new recording starts; where
+   *    {@link canStartNewRide} refuses — a save failed or still going — the
+   *    press does nothing at all, and asks the trainer nothing.
+   * 3. {@link startWorkout}, which checks control again.
+   *
+   * A second press while one is still answering is ignored (`false`), so a
+   * double tap asks the machine once and starts one workout.
+   *
+   * @returns whether the workout started.
+   */
+  rideWorkout(
+    workout: WorkoutRecord,
+    thresholdPower: Watts,
+    heartRateHold?: HeartRateHoldContext,
+    choices?: WorkoutChoices,
+  ): Promise<boolean>;
 
   /**
    * Whether re-plans can be offered for a workout started now: this device
@@ -1732,6 +1828,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   let savedRide: SavedRide | undefined;
   /** @see RideSnapshot.resultAnnounced */
   let resultAnnounced = false;
+  /** @see RideSnapshot.thresholdOffer */
+  let thresholdOffer: OpenThresholdOffer | undefined;
   /** The last game ride's latched outcome, for this recording. @see RideController.noteGameRideEnded */
   let gameOutcome: GhostOutcome | undefined;
   /**
@@ -1792,6 +1890,12 @@ export function createRideController(options: RideControllerOptions): RideContro
    * and cleared with it. The latest test wins: a ride holds one result card.
    */
   let testInRide: { readonly test: ThresholdTest; readonly workout: WorkoutInProgress } | undefined;
+  /**
+   * A workout's *Ride* press is being answered — #3616: control asked for,
+   * the recording starting. A second press meanwhile is ignored.
+   * @see RideController.rideWorkout
+   */
+  let workoutPressAnswering = false;
   /**
    * Every re-plan decision made during this recording — #1244, ADR 0048 P9.
    * Collected when a workout's session ends ({@link endWorkoutSession}), for
@@ -2978,6 +3082,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       savedActivityId,
       savedRide,
       resultAnnounced,
+      thresholdOffer,
       leftover,
       recoverable,
       unreadableRecordings: unreadable,
@@ -3750,10 +3855,22 @@ export function createRideController(options: RideControllerOptions): RideContro
                     startedAt: finished.streams.startedAt,
                     sampleInterval: finished.streams.sampleInterval,
                     power: finished.streams.channels.power,
+                    // #3679: the number its steps were shares of.
+                    thresholdWatts: testInRide.workout.thresholdWatts,
                   }),
                 }),
           }
         : undefined;
+    // The owner's ruling of 2026-12-02 on #3626: an estimate to answer is
+    // held apart from the card, so putting the ride away loses no offer. A
+    // save with none leaves an earlier unanswered one where it was.
+    if (savedRide?.thresholdTest?.estimate.kind === 'estimate') {
+      thresholdOffer = {
+        activityId: savedRide.activityId,
+        offer: savedRide.thresholdTest,
+        answered: false,
+      };
+    }
     if (outcome.status === 'saved' || outcome.status === 'empty') {
       // ⚠️ **Stamp the link BEFORE the checkpoint goes, and read what the
       // discard answered.** Found by review: `discard()` returns `false` when
@@ -3894,6 +4011,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   interface WorkoutInProgress {
     readonly record: WorkoutRecord;
     readonly session: WorkoutSession;
+    /** Where in the plan the rider chose to start it — #3616. @see WorkoutChoices.startAt */
+    readonly startAt: Seconds;
     /**
      * The trainer connection every write of this workout goes to — #2669.
      * `undefined` while a trainer that dropped is being got back, so nothing
@@ -4635,7 +4754,18 @@ export function createRideController(options: RideControllerOptions): RideContro
       phase = 'recording';
       clock = now();
       liveRider = {};
-      await recorder.start(clock);
+      const begun = recorder.start(clock);
+      // #3616: a workout started before the recording — `startWorkout` with
+      // the ride idle — is begun again here, at the chosen point, so its clock
+      // and the recording's start together. Its clock used to run from the
+      // press, and the first recording tick put the rider as far into the
+      // plan as the gap had lasted. Safe to restart: it has written nothing,
+      // because a workout is ticked only while the ride records.
+      if (workout !== undefined && workout.session.state().player.status === 'running') {
+        workout.session.start(rideSeconds(clock), workout.startAt);
+        workout.blocks = blockLogFrom(markOf(recorder), workout.startAt);
+      }
+      await begun;
       // #1318: the first lap taken by hand begins with the recording — or,
       // with a course already under it, where that course ends.
       manualFrom = courseUnder ? undefined : markOf(recorder);
@@ -4651,6 +4781,10 @@ export function createRideController(options: RideControllerOptions): RideContro
       phase = 'paused';
       await recording().pause(now());
       changed();
+    },
+
+    pausedByRider(): boolean {
+      return phase === 'paused' && recorder?.session.pauseReason === 'manual';
     },
 
     async resume(): Promise<void> {
@@ -4870,7 +5004,19 @@ export function createRideController(options: RideControllerOptions): RideContro
       if (savedRide === undefined) {
         return;
       }
+      // *Done* puts the card's offer away with it, writing nothing (#2307).
+      if (thresholdOffer?.activityId === savedRide.activityId) {
+        thresholdOffer = undefined;
+      }
       savedRide = undefined;
+      changed();
+    },
+
+    noteThresholdOfferAnswered(activityId: ActivityId): void {
+      if (thresholdOffer?.activityId !== activityId || thresholdOffer.answered) {
+        return;
+      }
+      thresholdOffer = { ...thresholdOffer, answered: true };
       changed();
     },
 
@@ -5256,13 +5402,19 @@ export function createRideController(options: RideControllerOptions): RideContro
         changed();
         return false;
       }
+      const timeline = expandWorkout(record.workout);
+      // #3616: a start the plan does not have is refused BEFORE anything is
+      // ended or begun, so a bad pick leaves the ride as it was.
+      const startAt = choices?.startAt ?? seconds(0);
+      if (!startsInside(timeline, startAt)) {
+        return false;
+      }
       endWorkoutSession('replace');
       // #2348: the last workout's "eased off and released" is about to stop being true.
       easedOffTo = undefined;
       // #567: the workout owns the target from here. A hand-set target's rescue
       // left running would be a second writer on one control point.
       endManualErg();
-      const timeline = expandWorkout(record.workout);
       // #2669: which connection the session writes to, read on every call.
       // Only `holdWorkoutForReconnect` empties it and only `carryOnWorkout`
       // fills it again, with the reconnected trainer's NEW connection.
@@ -5321,6 +5473,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       const started: WorkoutInProgress = {
         record,
         session,
+        startAt,
         trainer: bound,
         carryOn: undefined,
         replan: undefined,
@@ -5331,7 +5484,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         // before, from wherever the recording first finds it.
         blocks:
           recorder !== undefined && rideInProgress(phase)
-            ? blockLogFrom(markOf(recorder))
+            ? blockLogFrom(markOf(recorder), startAt)
             : NO_BLOCKS,
         blocksAfter: undefined,
         blockPower: undefined,
@@ -5372,9 +5525,70 @@ export function createRideController(options: RideControllerOptions): RideContro
       // — so anchoring there started every workout already seconds old, and the
       // rider was that far into their first interval before they began. Found
       // by the test that asserts the workout clock is the ride clock.
-      session.start(rideSeconds(now()));
+      // #3616: `startAt` into the plan, where the rider chose to begin.
+      session.start(rideSeconds(now()), startAt);
       changed();
       return true;
+    },
+
+    async rideWorkout(
+      record: WorkoutRecord,
+      thresholdPower: Watts,
+      heartRateHold?: HeartRateHoldContext,
+      choices?: WorkoutChoices,
+    ): Promise<boolean> {
+      // A second press while the first is still being answered asks nothing.
+      if (workoutPressAnswering) {
+        return false;
+      }
+      const client = control();
+      if (client === undefined) {
+        return false;
+      }
+      // The tablet check of 2026-12-02: a ride stopped and saved is put away
+      // as *Start a new ride* puts it away (below), so it is checked first.
+      // Where that is refused — a save failed or still going, the recorder
+      // the only copy — nothing is asked of the trainer for a ride that
+      // cannot start, and the stopped ride's warning stays on the screen.
+      if (
+        phase === 'stopped' &&
+        !canStartNewRide({
+          phase,
+          stopping: finishing,
+          storage: recorder?.storageState ?? 'ok',
+          saveState,
+        })
+      ) {
+        return false;
+      }
+      workoutPressAnswering = true;
+      try {
+        // ⚠️ #3616: the rider's press is what asks — the ONE place a workout
+        // asks for control, and only through `requestTrainerControl`, with
+        // its holds (#718, #721). Never on mount and never on a tick.
+        if (!client.hasControl()) {
+          await controller.requestTrainerControl();
+          // Re-read rather than trusted: refused, held back for a forget, or
+          // the trainer gone while it was asked — each leaves no control, and
+          // then nothing is started and nothing is written.
+          if (control()?.hasControl() !== true) {
+            return false;
+          }
+        }
+        // One press: the recording and the workout begin together — from a
+        // stopped ride too, which is put away first, so its banner and result
+        // card go and a NEW recording starts (the tablet check of 2026-12-02:
+        // `idle` alone left a saved ride stopped and the workout at 0 s).
+        if (phase === 'stopped' && !(await controller.startNewRide())) {
+          return false;
+        }
+        if (phase === 'idle') {
+          await controller.start();
+        }
+        return controller.startWorkout(record, thresholdPower, heartRateHold, choices);
+      } finally {
+        workoutPressAnswering = false;
+      }
     },
 
     endWorkout(): void {
@@ -5590,7 +5804,17 @@ export function createRideController(options: RideControllerOptions): RideContro
       } else if (phase === 'paused') {
         workout?.session.pause(rideSeconds(at));
       } else if (phase === 'recording') {
-        if (workout?.session.state().player.status === 'paused') {
+        // ⚠️ #3616: resumed only while the workout's trainer has control.
+        // Control lost (`onControlLost`) pauses it, and this used to resume it
+        // on the very next tick: after a permission loss — another app took
+        // the trainer, or it was reset — the link is still up, so the clock
+        // ran on while every target was refused. It now stays paused, keeping
+        // its place, until the rider's *Ask the trainer for control* is
+        // granted, whatever took control away.
+        if (
+          workout?.session.state().player.status === 'paused' &&
+          workout.trainer.current?.control.hasControl() === true
+        ) {
           workout.session.resume(rideSeconds(at));
         }
         workoutTick(at);

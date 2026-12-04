@@ -293,6 +293,39 @@
  * storage"). The list adds the groups' labels and lines, its heading
  * "Settings groups", and each group its "All settings" back link.
  *
+ * ⚠️ **Re-recorded by #3644, awaiting the owner's approval of its wording**,
+ * on Settings → Look and sound's two walks only. One line added on each, the
+ * Advanced disclosure's summary, "Advanced: how often each announcement is
+ * spoken"; one heading REWORDED, "Sounds" to "Ride sounds", and with it its ⓘ's
+ * hidden name, "Help with Sounds" to "Help with Ride sounds" — both named in
+ * {@link REWORDED_SINCE_3642}; and "Off unless you turn it on, and kept on
+ * this device only." moved up, from after the four interval rows to directly
+ * under the switch. No sentence is dropped.
+ *
+ * ⚠️ **Re-recorded by #3645, awaiting the owner's approval of its wording**,
+ * on Settings → You and → Games and world, both walks. You adds its last
+ * section: "Your thresholds", "Threshold power and threshold heart rate are
+ * set on the Analysis screen." and the link "Set your thresholds on
+ * Analysis". Games and world merges its two draft sections into one: the
+ * heading "Draft on your own" and its ⓘ's name "Help with Draft on your own"
+ * are gone, and "On a ride on your own:" leads in that part of the one Draft
+ * ⓘ, every one of its six paragraphs kept, in their order; "Show my draft"
+ * moves to after them, beside the second switch. Two headings are REWORDED,
+ * "Delivery" to "Help in Delivery" and "Lap race" to "Help in a lap race",
+ * and their ⓘs' names with them ("Help with Help in Delivery", "Help with
+ * Help in a lap race"). The four gone lines are named in
+ * {@link REWORDED_SINCE_3642}.
+ *
+ * ⚠️ **Re-recorded by #3646, awaiting the owner's approval of one line**, on
+ * Settings → AI analysis, both walks. The rider-text disclosure's seven
+ * sentences are drawn once, after Words to mask and above the goals box, where
+ * the goals box and the documents panel each drew them under themselves; the
+ * record lists a sentence once, so they move from after "Save goals" to before
+ * "Goals and notes", none dropped. The empty walk, which has no server connected, adds
+ * "Used by the ride analysis, which runs on a server you connect to." Maps'
+ * paragraph is laid out as a list in the same sentences and the same order,
+ * so its record does not change.
+ *
  * ⚠️ **Re-recorded by #3647, awaiting the owner's approval of the words**, on
  * the game route's populated walk only: one line added and none dropped. The
  * riding position and the wind moved under one *Advanced* row at the end of
@@ -558,6 +591,25 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'Connect and keep': 'Server and storage',
   };
 
+  /** Words reworded on Settings after #3642, each by the issue named beside it. */
+  const REWORDED_SINCE_3642: Readonly<Record<string, string>> = {
+    // #3644: so the ride's sounds are not read as the menus'.
+    Sounds: 'Ride sounds',
+    'Help with Sounds': 'Help with Ride sounds',
+    // #3645: one Draft section, its second part led in where its heading was.
+    'Draft on your own': 'On a ride on your own:',
+    'Help with Draft on your own': 'Help with Draft',
+    // #3645: the two assist sections named as help.
+    Delivery: 'Help in Delivery',
+    'Help with Delivery': 'Help with Help in Delivery',
+    'Lap race': 'Help in a lap race',
+    'Help with Lap race': 'Help with Help in a lap race',
+  };
+  const REWORDED: Readonly<Record<string, string>> = {
+    ...REWORDED_BY_3642,
+    ...REWORDED_SINCE_3642,
+  };
+
   for (const data of ['empty', 'populated'] as const) {
     it(`settings, ${data}: every sentence of the one page before #3642 renders in the list or a group`, () => {
       const before = (
@@ -571,11 +623,11 @@ describe('#666 — every sentence a route rendered on main still renders on it',
         ),
       ]);
       const lost = (before ?? []).filter(
-        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED_BY_3642),
+        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED),
       );
       expect(lost, 'sentences Settings rendered before #3642 and no longer does').toEqual([]);
       // Each rewording names a line that really is gone, or it excuses nothing.
-      for (const old of Object.keys(REWORDED_BY_3642)) {
+      for (const old of Object.keys(REWORDED)) {
         expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
       }
     });

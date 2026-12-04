@@ -177,7 +177,8 @@ function GameWorldPanel({
  * §`OBSTACLE_SPACING_METRES` and §`FEWER_OBSTACLES_KEEP_ONE_IN`.
  */
 export const DELIVERY_ASSIST_TEXT = {
-  heading: 'Delivery',
+  // #3645: named as help, so a rider who wants it finds it.
+  heading: 'Help in Delivery',
   about:
     'Delivery is a round of houses in the trainer game: you throw parcels to doorsteps as you ride past. These choices make a round easier.',
   stays: DELIVERY_ASSIST_STAYS_HERE,
@@ -349,7 +350,8 @@ function DeliveryAssistPanel({
  * is the owner's). Each part's sentence says what it changes.
  */
 export const LAP_RACE_ASSIST_TEXT = {
-  heading: 'Lap race',
+  // #3645: named as help, as Delivery's is.
+  heading: 'Help in a lap race',
   about:
     'A lap race is a race of laps against bots in the trainer game, with items to pick up round the lap. These choices make a race easier.',
   stays: DELIVERY_ASSIST_STAYS_HERE,
@@ -460,20 +462,18 @@ function LapRaceAssistPanel({
 }
 
 /**
- * Whether a ride in a room shows and says this rider's draft — #787,
- * ADR 0038 D-5 binding #327's indicator criteria, as the owner amended them on
- * 2026-10-15: **on by default, one rider setting**. `game/draft-preference.ts`
- * says why it is not the room's switch.
- * The `oyl-announce` class for its switch's 24×24 target, as
- * {@link GameWorldPanel} carries it; `oyl-draft-reading` is the tests' hook.
+ * Settings' one *Draft* section — #3645: two switches under one heading, each
+ * its own preference with its own key and its own status message, and one ⓘ
+ * holding both switches' help in the order the two sections had it, the second
+ * part led in by "On a ride on your own:" where its heading was. The two
+ * preferences are NOT merged: {@link DraftReadingSwitch} is what a ride shows
+ * and says, {@link SoloDraftSwitch} the physics of a solo ride.
+ *
+ * The `oyl-announce` class for the switches' 24×24 target, as
+ * {@link GameWorldPanel} carries it; `oyl-draft-reading` and `oyl-solo-draft`
+ * are the tests' hooks, the section and the second switch's part.
  */
-function DraftReadingPanel({
-  storage,
-}: {
-  readonly storage: PreferenceStorage | undefined;
-}): JSX.Element {
-  const [shown, setShown] = useState(() => readDraftReadingChoice(storage));
-  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
+function DraftPanel({ storage }: { readonly storage: PreferenceStorage | undefined }): JSX.Element {
   return (
     <section
       className="oyl-panel oyl-announce oyl-draft-reading"
@@ -499,11 +499,58 @@ function DraftReadingPanel({
               On a ride on your own, this also shows the draft from the pacer and your best, when
               you ride behind them. That draft is never spoken.
             </p>
+            {/* #3645: where "Draft on your own" was a heading of its own. ⚠️ Draft wording. */}
+            <p className="oyl-muted">
+              <strong>{SOLO_DRAFT_LEAD_IN}</strong>
+            </p>
+            <p className="oyl-muted">
+              On a ride on your own, riding close behind the pacer or your best takes less effort,
+              as behind another rider on the road. Neither of them gets anything from you. A result
+              against your best that you rode partly in its draft says so.
+            </p>
+            <p className="oyl-muted">
+              In a lap race against bots, you and the bots draft each other in the same way, and
+              turning this off turns the draft off for every racer.
+            </p>
+            <p className="oyl-muted">
+              Turn this off to ride on your own with no draft at all, as before. It changes nothing
+              in a room. Your trainer is never sent a draft, only the gradient of the road you are
+              on.
+            </p>
           </>
         }
       >
         Draft
       </SectionHeading>
+
+      {/* #787: whether a ride in a room shows and says this rider's draft. */}
+      <DraftReadingSwitch storage={storage} />
+
+      {/* #2425: whether a solo ride drafts behind the pacer and your own best. */}
+      <SoloDraftSwitch storage={storage} />
+    </section>
+  );
+}
+
+/** #3645: what leads in the second part of the Draft help. ⚠️ Draft wording for the owner. */
+export const SOLO_DRAFT_LEAD_IN = 'On a ride on your own:';
+
+/**
+ * Whether a ride in a room shows and says this rider's draft — #787,
+ * ADR 0038 D-5 binding #327's indicator criteria, as the owner amended them on
+ * 2026-10-15: **on by default, one rider setting**. `game/draft-preference.ts`
+ * says why it is not the room's switch. Its own state, key and message, in
+ * {@link DraftPanel} since #3645.
+ */
+function DraftReadingSwitch({
+  storage,
+}: {
+  readonly storage: PreferenceStorage | undefined;
+}): JSX.Element {
+  const [shown, setShown] = useState(() => readDraftReadingChoice(storage));
+  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
+  return (
+    <>
       <p>
         <label className="oyl-announce__switch">
           <input
@@ -528,18 +575,19 @@ function DraftReadingPanel({
           {message.text}
         </StatusMessage>
       )}
-    </section>
+    </>
   );
 }
 
 /**
  * Whether a solo ride drafts the rider behind the bot pacer and their own best
  * — #2425, ADR 0066 D-6: **the physics**, on by default, one device setting,
- * and not {@link DraftReadingPanel}'s, which decides only what is shown.
- * `game/solo-draft-preference.ts` says why. `oyl-solo-draft` is the tests'
- * hook; the `oyl-announce` class for its switch's 24×24 target.
+ * and not {@link DraftReadingSwitch}'s, which decides only what is shown.
+ * `game/solo-draft-preference.ts` says why. Its own state, key and message,
+ * the second switch of {@link DraftPanel} since #3645; `oyl-solo-draft` is
+ * the tests' hook.
  */
-function SoloDraftPanel({
+function SoloDraftSwitch({
   storage,
 }: {
   readonly storage: PreferenceStorage | undefined;
@@ -547,34 +595,7 @@ function SoloDraftPanel({
   const [drafted, setDrafted] = useState(() => readSoloDraftChoice(storage));
   const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
   return (
-    <section
-      className="oyl-panel oyl-announce oyl-solo-draft"
-      aria-labelledby="oyl-solo-draft-heading"
-    >
-      <SectionHeading
-        level={3}
-        id="oyl-solo-draft-heading"
-        help={
-          <>
-            <p className="oyl-muted">
-              On a ride on your own, riding close behind the pacer or your best takes less effort,
-              as behind another rider on the road. Neither of them gets anything from you. A result
-              against your best that you rode partly in its draft says so.
-            </p>
-            <p className="oyl-muted">
-              In a lap race against bots, you and the bots draft each other in the same way, and
-              turning this off turns the draft off for every racer.
-            </p>
-            <p className="oyl-muted">
-              Turn this off to ride on your own with no draft at all, as before. It changes nothing
-              in a room. Your trainer is never sent a draft, only the gradient of the road you are
-              on.
-            </p>
-          </>
-        }
-      >
-        Draft on your own
-      </SectionHeading>
+    <div className="oyl-solo-draft">
       <p>
         <label className="oyl-announce__switch">
           <input
@@ -599,24 +620,24 @@ function SoloDraftPanel({
           {message.text}
         </StatusMessage>
       )}
-    </section>
+    </div>
   );
 }
 
 /** What the Games and world group is handed. */
 export type GamesAndWorldGroupProps = Pick<SettingsViewProps, 'announcements'>;
 
-/** Settings → Games and world: the world, the draft, drafting on your own, Delivery, the lap race. */
+/**
+ * Settings → Games and world: the world, the draft (since #3645 one section
+ * with both its switches), then help in Delivery and help in a lap race, last.
+ */
 export function GamesAndWorldGroup({ announcements }: GamesAndWorldGroupProps): JSX.Element {
   return (
     <>
       <GameWorldPanel storage={announcements === undefined ? deviceStorage() : announcements} />
 
-      {/* #787: whether a ride in a room shows and says this rider's draft. */}
-      <DraftReadingPanel storage={announcements === undefined ? deviceStorage() : announcements} />
-
-      {/* #2425: whether a solo ride drafts behind the pacer and your own best. */}
-      <SoloDraftPanel storage={announcements === undefined ? deviceStorage() : announcements} />
+      {/* #787 and #2425: what a ride shows of the draft, and whether a solo ride drafts. */}
+      <DraftPanel storage={announcements === undefined ? deviceStorage() : announcements} />
 
       {/* #1813: how the rider plays Delivery. */}
       <DeliveryAssistPanel

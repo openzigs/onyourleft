@@ -19,9 +19,9 @@
  * What comes out is an ordinary `WorkoutRecord`, held in memory and never
  * written to the workouts store, which the Ride screen's `WorkoutPanel`
  * offers beside the saved ones. Its *Ride* goes to `RideController
- * .startWorkout` exactly as a saved workout's does: the same threshold guard,
- * the same heart-rate hold context, the same re-plan choices. Nothing here
- * reaches the trainer.
+ * .rideWorkout` (#3616), and through it to `startWorkout`, exactly as a saved
+ * workout's does: the same threshold guard, the same heart-rate hold context,
+ * the same re-plan and start choices. Nothing here reaches the trainer.
  *
  * ## Its identity
  *

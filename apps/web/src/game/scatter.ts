@@ -1705,9 +1705,16 @@ function fillCell(
             kind === 'tree-conifer'
               ? regionalVariant(kind, setting, variant, place.latitude)
               : variant,
-          ...(setting === undefined ? {} : { setting }),
+          // ⚠️ Always the key, `undefined` where nothing planted it — #3319:
+          // so an item with a setting and one without are ONE shape of object
+          // to the engine, as `street-trees.ts`' street trees are too. A frame
+          // whose scatter met one shape more read every item's numbers boxed
+          // in the per-frame loops over it, allocating every frame
+          // (`mapped-blobs.test.ts` §"allocates nothing filling the casters").
+          setting,
           // #3321: smaller and wind-cut toward the tree line and the far north.
-          ...(setting === undefined || exposure === 0 ? {} : { exposure }),
+          // Always the key too, `undefined` where nought, for `setting`'s reason.
+          exposure: setting === undefined || exposure === 0 ? undefined : exposure,
         },
         rank: uniform(base, STREAM_RANK),
         along,

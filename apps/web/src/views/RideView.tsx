@@ -46,7 +46,7 @@
  * rendering the buttons in the right order.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 
 import type { Watts } from '@onyourleft/domain';
 
@@ -179,6 +179,16 @@ export function RideView({
   );
 }
 
+/**
+ * The saved ride last ridden on a Ride screen opened for a workout, per
+ * controller, or `'recording'` while one is — #3626's review. Module-level
+ * because the screen unmounts on *Open this ride* and the controller is above
+ * the router: Back to the same address must find its own ride's card.
+ * Forgotten when a ride is recorded on the Ride screen with no workout in
+ * its address.
+ */
+const riddenForWorkout = new WeakMap<RideController, string>();
+
 /** #1433: the Ride screen's zoom. ⚠️ Draft wording for the owner. */
 export const RIDE_ZOOM_LABEL = 'Zoom';
 
@@ -220,6 +230,80 @@ function LiveRide({
           ),
     [ride, workouts, analysis, own.heartRate],
   );
+  /*
+   * The owner's tablet check of 2026-12-02: *"When going into a workout not
+   * sure why I see my previous ride."* Opening the Ride screen with a workout
+   * in its address puts a stopped ride away, as *Start a new ride* does, so
+   * the screen is about the workout — its steps, where it starts, the
+   * trainer — and not the last ride's banner and result card. The ride is
+   * saved already; nothing is written to the trainer (`startNewRide`).
+   *
+   * ⚠️ `startNewRide` refuses all but a stopped ride `canStartNewRide`
+   * allows: a ride in progress is left alone, and a save that failed or is
+   * still going stays on the screen, because there the recorder is the only
+   * copy.
+   *
+   * It runs each time the screen mounts with a workout in its address, and
+   * two saved rides are left where they are, because neither is "the previous
+   * ride" (#3626's review and the owner's ruling of 2026-12-02):
+   * - **one ridden on a screen opened for a workout** ({@link riddenForWorkout}):
+   *   *Open this ride* and then Back comes to the same address, and the card
+   *   of the workout just ridden there stays;
+   * - **one whose threshold estimate is not answered yet**
+   *   (`RideSnapshot.thresholdOffer`): the card and its offer stay until the
+   *   rider answers it or presses *Done*.
+   */
+  useEffect(() => {
+    if (rideInProgress(snapshot.phase)) {
+      if (ride === undefined) riddenForWorkout.delete(controller);
+      else riddenForWorkout.set(controller, 'recording');
+    } else if (snapshot.savedRide !== undefined) {
+      if (riddenForWorkout.get(controller) === 'recording') {
+        riddenForWorkout.set(controller, snapshot.savedRide.activityId);
+      }
+    } else if (!snapshot.stopping) {
+      // #3626's re-review: idle, or stopped with nothing saved (discarded,
+      // empty, failed). A mark left here would be handed to the next ride
+      // saved anywhere — a game ride, say — and keep ITS card on opening.
+      riddenForWorkout.delete(controller);
+    }
+  }, [controller, ride, snapshot.phase, snapshot.savedRide, snapshot.stopping]);
+  useEffect(() => {
+    if (ride === undefined) return;
+    const now = controller.getSnapshot();
+    const saved = now.savedRide?.activityId;
+    if (
+      saved !== undefined &&
+      (riddenForWorkout.get(controller) === saved ||
+        (now.thresholdOffer?.activityId === saved && !now.thresholdOffer.answered))
+    ) {
+      return;
+    }
+    void controller.startNewRide();
+  }, [controller, ride]);
+  /*
+   * The owner's ruling of 2026-12-02 on #3626: a workout's *Ride* pressed
+   * over a saved ride whose threshold estimate is unanswered starts a new
+   * recording, and the offer comes with it — drawn beside the new ride,
+   * after its readings, until it is answered. Answered HERE, its answer stays
+   * on this screen; answered under the card before the press, or on a screen
+   * since left, it is not drawn again. *Not now* (#3626's re-review) counts
+   * as an answer and takes the section away at once: it outlives every new
+   * ride otherwise, and the card's *Done* has gone with the card.
+   */
+  const [offerAnsweredHere, setOfferAnsweredHere] = useState<string | undefined>(undefined);
+  const carriedOffer = snapshot.thresholdOffer;
+  const offerBeside =
+    carriedOffer !== undefined &&
+    carriedOffer.activityId !== snapshot.savedRide?.activityId &&
+    (!carriedOffer.answered || offerAnsweredHere === carriedOffer.activityId)
+      ? carriedOffer
+      : undefined;
+  /** Where *Not now* hands focus, in reading order (#3626's re-review). */
+  const recoveryHeading = useRef<HTMLHeadingElement>(null);
+  const trainerHeading = useRef<HTMLHeadingElement>(null);
+  /** The saved ride whose card is up, for its own offer's answer. */
+  const cardRide = snapshot.savedRide;
   const sideCamera = useSideCamera(sidePairing);
   // #655: which of two voices answers a held *Set* — the ERG form's, or the
   // ride's one region. ⚠️ Read ONCE, here, and the same object handed to
@@ -337,14 +421,17 @@ function LiveRide({
         <RideControls
           // #2307: a threshold test's estimate, under the result card.
           thresholdOffer={
-            snapshot.savedRide?.thresholdTest === undefined ? undefined : (
+            cardRide?.thresholdTest === undefined ? undefined : (
               <ThresholdOffer
-                key={snapshot.savedRide.activityId}
-                offer={snapshot.savedRide.thresholdTest}
+                key={cardRide.activityId}
+                offer={cardRide.thresholdTest}
                 current={thresholdPower}
                 analysis={analysis}
                 onAccepted={() => {
                   setThresholdVersion((version) => version + 1);
+                }}
+                onAnswered={() => {
+                  controller.noteThresholdOfferAnswered(cardRide.activityId);
                 }}
               />
             )
@@ -404,11 +491,38 @@ function LiveRide({
           />
         )}
         <RideClock snapshot={snapshot} />
-        <RecoveryOffer controller={controller} snapshot={snapshot} />
+        {offerBeside === undefined ? null : (
+          <ThresholdOffer
+            key={offerBeside.activityId}
+            offer={offerBeside.offer}
+            current={thresholdPower}
+            analysis={analysis}
+            onAccepted={() => {
+              setThresholdVersion((version) => version + 1);
+            }}
+            onAnswered={() => {
+              setOfferAnsweredHere(offerBeside.activityId);
+              controller.noteThresholdOfferAnswered(offerBeside.activityId);
+            }}
+            onNotNow={() => {
+              // #3626's re-review, WCAG 2.2 SC 2.4.3: the section goes with
+              // focus in it, so focus moves first to the next heading in
+              // reading order that is not a control — the recovery offer's,
+              // where it is on the screen, else the trainer group's. Never
+              // Pause or Stop: a press landing there ends or pauses a ride.
+              (recoveryHeading.current ?? trainerHeading.current)?.focus();
+              controller.noteThresholdOfferAnswered(offerBeside.activityId);
+            }}
+          />
+        )}
+        <RecoveryOffer controller={controller} snapshot={snapshot} headingRef={recoveryHeading} />
       </div>
 
       <div className="oyl-ride__group oyl-ride__group--trainer">
-        <h2>Trainer</h2>
+        {/* Focusable by script only (#3626): where *Not now* hands focus. */}
+        <h2 ref={trainerHeading} tabIndex={-1}>
+          Trainer
+        </h2>
         <TrainerPanel
           trainer={snapshot.trainer}
           onRequestControl={() => {
@@ -465,7 +579,7 @@ function LiveRide({
             controller.switchReplansOff();
           }}
           rideInProgress={rideInProgress(snapshot.phase)}
-          onStart={(record, choices) => {
+          onStart={async (record, choices) => {
             // ⚠️ Guarded rather than defaulted. The panel does not render a Start
             // control without a threshold, so this is unreachable through the UI
             // — and a `?? watts(0)` here would make every target in the workout
@@ -474,10 +588,12 @@ function LiveRide({
             if (thresholdPower === undefined) {
               return;
             }
+            // #3616: the rider's ONE press — asks the trainer for control when
+            // it is not held, starts the recording, then the workout.
             // #1240: a heart-rate hold runs only on the rider's OWN two
             // thresholds (ADR 0048 H1). Without their own threshold heart
             // rate there is no context, and every hold block rides steady.
-            controller.startWorkout(
+            await controller.rideWorkout(
               record,
               thresholdPower,
               own.heartRate === undefined
@@ -600,9 +716,12 @@ export const DISCARD_FAILED_TEXT =
 function RecoveryOffer({
   controller,
   snapshot,
+  headingRef,
 }: {
   readonly controller: RideController;
   readonly snapshot: RideSnapshot;
+  /** #3626: the heading, for *Not now* above it to hand focus to. */
+  readonly headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
 }): JSX.Element | null {
   // #1419: every row's controls share one accessible name ("Discard this
   // ride"), so each is DESCRIBED by its own row — its sentence, and where it
@@ -654,7 +773,7 @@ function RecoveryOffer({
   const unreadable = snapshot.unreadableRecordings.length;
   return (
     <section>
-      <h3 id={headingId} tabIndex={-1}>
+      <h3 id={headingId} ref={headingRef} tabIndex={-1}>
         Rides still on this device
       </h3>
       <p>

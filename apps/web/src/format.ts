@@ -181,3 +181,22 @@ export function formatStartedAt(startedAt: UnixSeconds, timeZone: string): strin
     }).format(at);
   }
 }
+
+/**
+ * The day a ride started, as a sentence names it — `14 November` — in the
+ * zone it was ridden in, for {@link formatStartedAt}'s reason (#3680). No year:
+ * a sentence that uses it is about the last few weeks. An invalid zone falls
+ * back to UTC rather than throwing, as there.
+ */
+export function formatRideDay(startedAt: UnixSeconds, timeZone: string): string {
+  const at = new Date(startedAt * 1000);
+  try {
+    return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone }).format(at);
+  } catch {
+    return new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    }).format(at);
+  }
+}

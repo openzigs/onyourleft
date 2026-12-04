@@ -143,6 +143,16 @@ export interface RideScore {
    * (#3499): how far a rider on the front drags the plan. @see frontDragOf
    */
   readonly frontDragKmh: number;
+  /**
+   * The longest the strip showed the rider's pull while a bot of the line
+   * was drawn ahead of them, seconds (#3622). @see WindowSample.pullBehind
+   */
+  readonly pullBehindMostSeconds: number;
+  /**
+   * The longest the rider was drawn on a wheel with none of its shelter,
+   * seconds (#3622). @see WindowSample.exposedOnWheel
+   */
+  readonly exposedOnWheelMostSeconds: number;
 }
 
 const rounded = (value: number): number => {
@@ -307,5 +317,7 @@ export function scoreRide(record: RideRecord): RideScore {
     longestChangeSeconds: rounded(Math.max(0, ...record.changeSeconds)),
     passesThrough: record.passesThrough,
     frontDragKmh: rounded(frontDragOf(windows)),
+    pullBehindMostSeconds: longestRun(windows, (each) => each.pullBehind),
+    exposedOnWheelMostSeconds: longestRun(windows, (each) => each.exposedOnWheel),
   };
 }
