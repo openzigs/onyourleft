@@ -7,10 +7,15 @@
  * D-1), so where none is offered `./groups.ts` lists no such group and its
  * address says there is no settings group there.
  *
- * #3646: ADR 0040 D-11's disclosure is drawn **once**, under the group's
- * heading and above every control it governs, where the goals box and the
- * documents panel each drew it under themselves. Both are told
- * `disclosure="above"`, so each names that one as its control's description.
+ * #3646: ADR 0040 D-11's disclosure is drawn **once**, above every control
+ * it governs, where the goals box and the documents panel each drew it under
+ * themselves. Both are told `disclosure="above"`, so each names that one as
+ * its control's description. It stands after Words to mask, not under the
+ * group's heading as the issue drew it: its 155 words above the masking box
+ * put the group's first control 469 to 534 px below the fold on a phone
+ * (`browser/controls-first.browser.spec.ts`, which no group may pass behind
+ * kept-visible text), and it speaks of what the rider writes in the two boxes
+ * below it. Words to mask keeps its own two kept-visible paragraphs.
  */
 
 import type { JSX } from 'react';
@@ -55,10 +60,10 @@ export function AiAnalysisGroup({
         <p className="oyl-muted">{AI_ANALYSIS_NEEDS_A_SERVER}</p>
       ) : null}
 
-      {/* #3646: once, above every control it governs, and visible. */}
-      <RiderTextDisclosure id={RIDER_TEXT_DISCLOSURE_ID} />
-
       <MaskedWordsPanel port={maskedWords} />
+
+      {/* #3646: once, above the two controls it governs, and visible. */}
+      <RiderTextDisclosure id={RIDER_TEXT_DISCLOSURE_ID} />
 
       <RiderTextBox
         port={riderText}

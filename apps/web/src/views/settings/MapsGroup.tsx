@@ -78,14 +78,18 @@ function MapTilesPanel({
             #3646: the same sentences, in the same order and the same words,
             laid out as a lead, a list and a closing line instead of one
             168-word paragraph: split only at sentence ends, and the
-            conditional ones on the same values as before.
+            conditional ones on the same values as before. The list is
+            spaced tightly and indented by one step, not the browser's 40 px:
+            a bulleted list is taller than the paragraph it was, and the switch
+            below must still clear a phone's fold
+            (`browser/controls-first.browser.spec.ts`).
           */}
           <KeptVisible>
-            <p className="oyl-muted">
+            <p className="oyl-muted tw:mb-xs">
               When this is on, opening a ride that has GPS asks {host} for the map around where you
               rode.
             </p>
-            <ul className="oyl-muted">
+            <ul className="oyl-muted tw:my-xs tw:ps-md">
               <li>That sends the map area and your device’s IP address to {host}.</li>
               <li>It sends no ride data.</li>
               <li>
@@ -104,7 +108,7 @@ function MapTilesPanel({
                 </li>
               ) : null}
             </ul>
-            <p className="oyl-muted">
+            <p className="oyl-muted tw:mt-xs">
               When it is off, the app asks {host} for nothing and draws your route on a plain
               background.
             </p>

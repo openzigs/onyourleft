@@ -1660,7 +1660,7 @@ describe('the AI analysis group says where the text goes once — #3646', () => 
     return mounted;
   }
 
-  it('says each of its three sentences exactly once, before the first control', async () => {
+  it('says each of its three sentences exactly once, before the goals box and the document picker', async () => {
     const mounted = await aiGroup(memoryRiderText().port, maskedWordsOver(new Map()));
     const text = mounted.container.textContent ?? '';
     for (const sentence of RIDER_TEXT_KEPT_VISIBLE) {
@@ -1668,13 +1668,19 @@ describe('the AI analysis group says where the text goes once — #3646', () => 
     }
     const disclosure = mounted.container.querySelector(`#${RIDER_TEXT_DISCLOSURE_ID}`);
     expect(disclosure?.hasAttribute('data-oyl-kept-visible')).toBe(true);
-    const first = mounted.container.querySelector('input, textarea, select');
-    expect(first, 'the group drew no control').not.toBeNull();
-    expect(
+    const follows = (control: Element | null): boolean =>
       disclosure !== null &&
-        first !== null &&
-        (disclosure.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-    ).toBe(true);
+      control !== null &&
+      (disclosure.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    // Above both controls it governs…
+    expect(follows(mounted.container.querySelector('textarea')), 'the goals box').toBe(true);
+    expect(follows(mounted.container.querySelector('input[type="file"]')), 'the picker').toBe(true);
+    // …and after Words to mask, whose box stays the group's first control and
+    // above a phone's fold (`browser/controls-first.browser.spec.ts`).
+    const masking = mounted.container.querySelector('.oyl-masked-words input');
+    expect(masking, 'no masking box').not.toBeNull();
+    expect(mounted.container.querySelector('input, textarea, select')).toBe(masking);
+    expect(follows(masking), 'the masking box').toBe(false);
     // The goals box and the document picker each name it as their description.
     for (const control of [
       mounted.container.querySelector('textarea'),
