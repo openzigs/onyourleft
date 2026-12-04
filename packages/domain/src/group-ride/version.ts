@@ -84,5 +84,14 @@
  *   long. The kept ride lists the two corrections with the others
  *   (`GroupRideFact.corrections`). Nothing a bot rides is changed: the line
  *   decides what it decided under 13.
+ * - **15** (#3621, the owner's ruling of 2026-12-01): a paused ride freezes
+ *   the whole group. While the recording under the ride is paused, by the
+ *   rider or by the recorder's auto-pause, the line is not stepped: its
+ *   clock, its bots, the rotation's and the cues' timers, the ledger and the
+ *   log stand still, and it carries on from there when the ride resumes.
+ *   Until now a paused ride was a rider who had stopped, and the line rode
+ *   on, waited and booked it. A rider with no live power reading is still
+ *   waited for, as under 13. (14 is #3622's, which changes the cues and no
+ *   rule of the line.)
  */
-export const GROUP_RIDE_CODE_VERSION = 14;
+export const GROUP_RIDE_CODE_VERSION = 15;

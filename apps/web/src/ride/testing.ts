@@ -297,6 +297,8 @@ export function stubRideController(
       calls.resume += 1;
       return Promise.resolve();
     },
+    // #3621: a stub pauses nothing, so no pause is the rider's.
+    pausedByRider: () => false,
     armStop: () => {
       calls.armStop += 1;
     },

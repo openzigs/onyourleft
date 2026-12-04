@@ -14263,8 +14263,10 @@ html:has(.oyl-open-world__go) {
 }
 
 /* Two classes, to outrank the design system's `label:has(> input)` row
-   (2.75 rem): these are set from the bars, where 48 px is the floor. */
-.oyl-hud-layout .oyl-hud-layout__choice {
+   (2.75 rem): these are set from the bars, where 48 px is the floor. Since
+   #3643 four of the groups are drawn under the Ride screen group's Advanced
+   disclosure, outside the section, in `.oyl-hud-layout-more`. */
+:is(.oyl-hud-layout, .oyl-hud-layout-more) .oyl-hud-layout__choice {
   display: flex;
   align-items: center;
   gap: var(--oyl-space-sm);

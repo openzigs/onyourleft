@@ -2509,6 +2509,32 @@ test.describe('#3642 — Settings’ groups', () => {
         if (viewport === PHONE && read.wide > read.width + 0.5) {
           sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
         }
+        // #3643, #3644: a group with an Advanced disclosure is read again with
+        // it open, and closed after, as a new device draws it.
+        const summary = page.locator('main details.oyl-advanced > summary');
+        if ((await summary.count()) === 1) {
+          await summary.click();
+          const opened = await page.evaluate(() => {
+            const detail = document.querySelector<HTMLElement>(
+              'main [data-oyl-pane="detail"]:not([hidden])',
+            );
+            return {
+              pane: detail?.scrollHeight ?? 0,
+              page: document.documentElement.scrollHeight,
+              wide: document.documentElement.scrollWidth,
+              width: document.documentElement.clientWidth,
+            };
+          });
+          const openHeight = read.two ? opened.pane : opened.page;
+          heights.push(`${name} ${hash}, Advanced open: ${String(Math.round(openHeight))} px`);
+          if (viewport === PHONE && opened.wide > opened.width + 0.5) {
+            sideways.push(
+              `${name} ${hash}, Advanced open: ${String(opened.wide)} px wide in ` +
+                String(opened.width),
+            );
+          }
+          await summary.click();
+        }
       }
     }
     console.log(
