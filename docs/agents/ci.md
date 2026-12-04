@@ -284,9 +284,40 @@ Locally (an Apple M4 Pro, 4 144 MB limit, run alone), on the same tree: the whol
 died at the limit after 124 s; the split run passed in 107 to 154 s, `apps/web` peaking at
 3 309 MB sampled and **2 740 MB live** (the largest heap left after a mark-compact, from
 `--trace-gc`), `apps/instance` 1 353 MB, every package 200 to 530 MB, the rest 178 MB. Given 8 GB,
-the whole-tree process peaked at 5 357 MB. ⚠️ **`apps/web` is now the margin**: one program, so
-splitting its files across processes would not shrink it. When its line nears the limit, the next
-lever is a smaller program — `apps/web/tsconfig.json` split in two — not a bigger heap.
+the whole-tree process peaked at 5 357 MB.
+
+⚠️ **`apps/web` is seven processes since #3741, and the sentence that stood here, "splitting its
+files across processes would not shrink it", was wrong.** By 2026-12-04 the one `apps/web` process
+peaked at 4 023 MB of its 4 192 MB limit (95 %), and a small change to `main` pushed it into exit
+134. The program is one (`apps/web/tsconfig.json` is the only tsconfig under it, so there is no
+tsconfig to split by), and loading it costs about 1.6 GB before a single file is linted (one file:
+1 643 MB). Past that the heap grows with the files a process lints: `apps/web/src/game`'s 811 files
+alone peaked at 3 222 MB, its `browser/` 173 files at 2 681 MB, `src/camera`'s 133 at 2 080 MB.
+`scripts/lint.sh` therefore gives `apps/web` several processes, chosen by measured peak:
+`slices_of` in that script names them, each takes what its paths name except what an earlier slice
+named, and the last takes the rest of the project, so a file is linted once and a new directory is
+linted by the last process until it is named. The owner's ruling was to split the process and not
+to raise `--max-old-space-size`; the target is a peak of at most about 75 % of the limit (3 144 MB).
+
+Same tree (2 315 `apps/web` files before and after, none twice, the same paths and no message),
+local, an Apple M4 Pro, 4 192 MB limit:
+
+| Process | Files | Peak heap | Peak RSS |
+|---|--:|--:|--:|
+| Before: all of `apps/web` | 2 315 | 4 023 MB | 4 318 MB |
+| slice 1, `src/game/[a-o]*` | 245 | 2 544 MB | 3 297 MB |
+| slice 2, `src/game/[p-z]*` | 245 | 2 763 MB | 3 307 MB |
+| slice 3, the rest of `src/game/` and `src/views/` | 493 | 2 787 MB | 3 763 MB |
+| slice 4, `browser/` and `src/camera/` | 306 | 2 545 MB | 3 365 MB |
+| slice 5, `tools/`, `src/ride`, `design`, `shell` | 409 | 2 647 MB | 3 279 MB |
+| slice 6, ten more `src/` directories | 341 | 2 620 MB | 2 999 MB |
+| slice 7, the rest of `apps/web` | 276 | 2 441 MB | 2 769 MB |
+
+The largest, 2 787 MB, is 66 % of the limit. The seven took about 85 s together, the same as the
+one process (85 s): each pays its program load, and each holds far less garbage. ⚠️ **Re-measure
+before moving a line of `slices_of`, and when a slice's `lint-memory:` line nears 3 144 MB, add a
+slice rather than raise the limit.** The 1.6 GB every slice pays grows with the program, and the
+lever that would shrink it is a second tsconfig under `apps/web`, not a bigger heap.
 
 #### The merge queue — #2198
 
