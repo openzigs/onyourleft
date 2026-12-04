@@ -941,6 +941,36 @@ export function YouGroup({
         {...(kitColour === undefined ? {} : { kitColour })}
         {...(onKitColourChange === undefined ? {} : { onKitColourChange })}
       />
+
+      {/* #3645: riders look for their thresholds here; they are set on Analysis. */}
+      <ThresholdsPointer />
     </>
+  );
+}
+
+/** #3645: the You group's last section's words. ⚠️ Draft wording for the owner. */
+export const THRESHOLDS_ARE_ON_ANALYSIS =
+  'Threshold power and threshold heart rate are set on the Analysis screen.';
+export const THRESHOLDS_LINK_TEXT = 'Set your thresholds on Analysis';
+
+/**
+ * Where threshold power and threshold heart rate are set — #3645. Riders look
+ * for them in *You*, and they are set on Analysis (`AnalysisView.tsx` §"Your
+ * thresholds"), whose kept-visible sentence stays there: moving them would
+ * move sentences to another route. So this is one sentence and a link, and
+ * reads nothing: no port, no store.
+ */
+function ThresholdsPointer(): JSX.Element {
+  return (
+    <section
+      className="oyl-panel oyl-thresholds-pointer"
+      aria-labelledby="oyl-thresholds-pointer-heading"
+    >
+      <h3 id="oyl-thresholds-pointer-heading">Your thresholds</h3>
+      <p className="oyl-muted">{THRESHOLDS_ARE_ON_ANALYSIS}</p>
+      <p>
+        <a href={hrefFor(routeById('analysis'))}>{THRESHOLDS_LINK_TEXT}</a>
+      </p>
+    </section>
   );
 }

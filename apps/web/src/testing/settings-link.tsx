@@ -23,8 +23,15 @@ import { routeById } from '../shell/routes';
 
 import { openRoute } from './hierarchy-walk';
 
-/** Click `link`, open where it led in the shell, and answer the chosen group's heading. */
-export async function pressSettingsLink(link: HTMLAnchorElement | undefined): Promise<string> {
+/**
+ * Click `link`, open where it led in the shell, and answer the chosen group's
+ * heading. #3645: given `holding`, also require that words — a section's
+ * heading — are on the group it opened.
+ */
+export async function pressSettingsLink(
+  link: HTMLAnchorElement | undefined,
+  holding?: string,
+): Promise<string> {
   expect(link, 'no link to press').toBeDefined();
   await act(async () => {
     link?.click();
@@ -35,6 +42,12 @@ export async function pressSettingsLink(link: HTMLAnchorElement | undefined): Pr
   // A fresh shell at that address, as a reload would open it.
   const shell = await openRoute(routeById('settings'), true, undefined, {}, led);
   const heading = shell.container.querySelector(`#${SELECTED_HEADING_ID}`)?.textContent ?? '';
+  const headings = [...shell.container.querySelectorAll('main h3')].map(
+    (each) => each.textContent ?? '',
+  );
   shell.unmount();
+  if (holding !== undefined) {
+    expect(headings, `the group ${led} opened holds no “${holding}”`).toContain(holding);
+  }
   return heading;
 }
