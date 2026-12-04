@@ -889,6 +889,9 @@ function snapshot(): RideSnapshot {
       timeline: expandWorkout(WORKOUT.workout),
       thresholdWatts: 250,
       trace: graphTrace(WORKOUT_STATE === 'eased' ? 0 : 225),
+      // #3619: a trainer that can ride a flat road offers the ERG switch on
+      // the controls row, so every fold measured here is measured with it.
+      ergSwitch: 'on',
     },
   };
 }

@@ -189,10 +189,12 @@ import type { RememberedSensors } from './remembered-sensors';
 import { NO_TRAINER_CONTROL, type OpenTrainer, type TrainerConnection } from './trainer';
 import {
   createWorkoutSession,
+  FLAT_ROAD,
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
   type WorkoutRelease,
   type WorkoutSession,
+  type WorkoutSessionState,
 } from '../workout/session';
 import { TargetHeldBack } from './held-back';
 import { answersHeld, createManualErg, type ManualErg, type ManualErgRescue } from './manual-erg';
@@ -557,6 +559,19 @@ export interface RideWorkoutSnapshot {
    * words each one. @see WorkoutCarryOn
    */
   readonly carryOn?: WorkoutCarryOn | undefined;
+  /**
+   * The rider's ERG switch — #3619. `undefined` where it is not offered: the
+   * workout is not running, or the trainer cannot ride a flat road (Target
+   * Setting bit 13 clear) — #49's "offering a control the trainer will refuse
+   * is worse than not offering it". Otherwise whether ERG is on.
+   */
+  readonly ergSwitch?: 'on' | 'off' | undefined;
+  /**
+   * Whether the trainer confirmed the flat road of a free stretch and holds
+   * no ERG target (#3619) — a free-ride block, a short hard stretch, or ERG
+   * switched off. {@link holdingWatts} is `undefined` while it does.
+   */
+  readonly flatRoad?: boolean | undefined;
 }
 
 /**
@@ -1640,6 +1655,16 @@ export interface RideController {
   discardRecovered(id: RecordingSessionId): Promise<boolean>;
   /** End the workout and release the trainer. The recording is untouched. */
   endWorkout(): void;
+  /**
+   * The rider's ERG switch in a running workout — #3619. Off, the trainer is
+   * put on a flat road and no ERG target is written, while the workout's
+   * clock, blocks and targets carry on; on again, the block's target is
+   * written on the next tick. `false` when it was refused — no workout, or a
+   * trainer that cannot ride a flat road ({@link RideWorkoutSnapshot.ergSwitch})
+   * — and then nothing changed. Through the session, so the one writer of
+   * the workout is the one that obeys it.
+   */
+  setWorkoutErg(on: boolean): boolean;
   /**
    * Ask the trainer for control — always the rider's act, from one of two
    * presses: *Ask the trainer for control* on the Ride screen, and since #503
@@ -4154,6 +4179,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       },
       blockAverageWatts: blockAverage(workout),
       refused: state.raiseRefused,
+      ergSwitch: ergSwitchOf(state),
+      flatRoad: state.flatRoad,
       carryOn:
         workout.carryOn === undefined
           ? undefined
@@ -4187,6 +4214,21 @@ export function createRideController(options: RideControllerOptions): RideContro
               off: replan.off,
             },
     };
+  };
+
+  /**
+   * The ERG switch as offered — #3619, @see RideWorkoutSnapshot.ergSwitch.
+   * Switched off, it stays offered on a trainer that has since lost bit 13,
+   * so the rider can always switch ERG back on.
+   */
+  const ergSwitchOf = (state: WorkoutSessionState): 'on' | 'off' | undefined => {
+    if (state.player.status !== 'running' && state.player.status !== 'paused') {
+      return undefined;
+    }
+    if (state.ergOff) {
+      return 'off';
+    }
+    return workout?.trainer.current?.canSimulate === true ? 'on' : undefined;
   };
 
   /**
@@ -5449,6 +5491,21 @@ export function createRideController(options: RideControllerOptions): RideContro
             bound.current === undefined
               ? { kind: 'none' }
               : workoutsViewOfTheTarget(bound.current.control, trainerId),
+          // #3619: Target Setting bit 13 of the connection being written to,
+          // read live — a reconnect binds a new one.
+          canRideFlat: () => bound.current?.canSimulate === true,
+          // #3619: a free stretch's flat road, through the same rule as every
+          // workout write (#721) — @see mustWaitForForget. Held back, the
+          // session eases to the floor instead, which the rule lets through.
+          rideFlat: () => {
+            const to = bound.current;
+            if (to === undefined) {
+              return Promise.reject(unbound());
+            }
+            return mustWaitForForget(to.control, 'workout')
+              ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
+              : to.control.setSimulationParameters(FLAT_ROAD);
+          },
         },
         // #441: what an ease writes — the machine's own reported minimum.
         powerFloor: connection.powerRange.minimum,
@@ -5582,6 +5639,13 @@ export function createRideController(options: RideControllerOptions): RideContro
     endWorkout(): void {
       endWorkoutSession();
       changed();
+    },
+
+    setWorkoutErg(on: boolean): boolean {
+      // #3619: the session decides, and refuses an off its trainer cannot ride.
+      const done = workout?.session.setErg(on) ?? false;
+      changed();
+      return done;
     },
 
     replansAvailable(): boolean {

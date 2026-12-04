@@ -578,6 +578,10 @@ function LiveRide({
           onReplansOff={() => {
             controller.switchReplansOff();
           }}
+          // #3619: the rider's ERG switch, while the workout offers it.
+          onErgSwitch={(on) => {
+            controller.setWorkoutErg(on);
+          }}
           rideInProgress={rideInProgress(snapshot.phase)}
           onStart={async (record, choices) => {
             // ⚠️ Guarded rather than defaulted. The panel does not render a Start

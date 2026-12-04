@@ -81,6 +81,8 @@ export interface RecordedCalls {
   requestControl: number;
   clearTarget: number;
   endWorkout: number;
+  /** #3619 — the ERG switch, each press as the state it asked for. */
+  setWorkoutErg: boolean[];
   /** #1244 — *Keep the plan*. */
   keepThePlan: number;
   /** #1244 — *Switch re-plans off*. */
@@ -238,6 +240,7 @@ export function stubRideController(
     requestControl: 0,
     clearTarget: 0,
     endWorkout: 0,
+    setWorkoutErg: [],
     keepThePlan: 0,
     switchReplansOff: 0,
     tick: 0,
@@ -410,6 +413,12 @@ export function stubRideController(
       Promise.resolve(controller.startWorkout(record, thresholdPower, heartRateHold, choices)),
     endWorkout: () => {
       calls.endWorkout += 1;
+    },
+    // #3619: recorded, and refused like the real one where the stub's
+    // snapshot offers no switch; `controller.test.ts` §"#3619" drives the real one.
+    setWorkoutErg: (on) => {
+      calls.setWorkoutErg.push(on);
+      return on || snapshot.workout?.ergSwitch !== undefined;
     },
     // #1244: what the stub was told a screen may offer; `controller.test.ts`
     // §"#1244" drives the real controller's.

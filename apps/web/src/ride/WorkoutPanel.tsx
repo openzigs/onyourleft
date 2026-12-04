@@ -137,6 +137,12 @@ import {
   workoutRescueDetail,
   workoutRescueHeadline,
 } from '../workout/rescue-text';
+import {
+  ERG_IS_OFF,
+  ERG_OFF_BUTTON,
+  ERG_ON_BUTTON,
+  ON_A_FLAT_ROAD,
+} from '../workout/erg-switch-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
 import { TargetBand } from '../workout/TargetBand';
 import {
@@ -251,6 +257,12 @@ export interface WorkoutPanelProps {
    */
   readonly onReplansOff?: (() => void) | undefined;
   /**
+   * The rider's ERG switch — #3619, `RideController.setWorkoutErg`. Shown on
+   * the controls row while the snapshot offers it
+   * (`RideWorkoutSnapshot.ergSwitch`); absent, never shown.
+   */
+  readonly onErgSwitch?: ((on: boolean) => void) | undefined;
+  /**
    * Whether a ride is in progress — #1244's review. The per-ride switch goes
    * back to off whenever this changes, so *"off at the start of every ride"*
    * holds for a rider who switched it on and started no workout.
@@ -310,6 +322,7 @@ export function WorkoutPanel({
   replansAvailable,
   onKeepPlan,
   onReplansOff,
+  onErgSwitch,
   rideInProgress,
   announcements,
   announcementPreference,
@@ -568,7 +581,30 @@ export function WorkoutPanel({
               {REPLAN_OFF_BUTTON}
             </Button>
           )}
+          {/*
+            #3619: the ERG switch, on the row of the controls that change
+            what the trainer is doing. Only where the trainer can ride a flat
+            road; the name says what the press does.
+          */}
+          {workout.ergSwitch === undefined || onErgSwitch === undefined ? null : (
+            <Button
+              variant="secondary"
+              size="ride"
+              type="button"
+              onClick={() => {
+                onErgSwitch(workout.ergSwitch === 'off');
+              }}
+            >
+              {workout.ergSwitch === 'off' ? ERG_ON_BUTTON : ERG_OFF_BUTTON}
+            </Button>
+          )}
         </div>
+        {workout.ergSwitch !== 'off' ? null : (
+          // The answer to the rider's own press, so it is `live` (#445).
+          <StatusMessage tone="info" live>
+            {ERG_IS_OFF}
+          </StatusMessage>
+        )}
         {workout.carryOn === undefined ? null : (
           // #2669: a trainer that dropped and is being got back, or is back.
           // Under *End workout*, which is how a rider who does not want to
@@ -685,11 +721,13 @@ export function WorkoutPanel({
           can no longer tell" beside it is the statement about the machine.
         */}
         <p>
-          {workout.holdingWatts === undefined
-            ? 'The trainer has not confirmed a target yet.'
-            : trainer.hasControl
-              ? `Holding ${String(workout.holdingWatts)} W.${raisedText(workout)}`
-              : `The trainer was last set to ${String(workout.holdingWatts)} W.`}
+          {workout.flatRoad === true
+            ? ON_A_FLAT_ROAD
+            : workout.holdingWatts === undefined
+              ? 'The trainer has not confirmed a target yet.'
+              : trainer.hasControl
+                ? `Holding ${String(workout.holdingWatts)} W.${raisedText(workout)}`
+                : `The trainer was last set to ${String(workout.holdingWatts)} W.`}
         </p>
         {/*
           #1434: the block being ridden against the target the trainer
