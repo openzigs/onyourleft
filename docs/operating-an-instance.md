@@ -664,7 +664,8 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text
   through the same patterns with `gh pr view N --json body,comments,reviews | bash scripts/check-pr-text.sh`
   (reviews are as public as the body); inline review comments come from
-  `gh api repos/openzigs/onyourleft/pulls/N/comments`, piped the same way.
+  `gh api repos/openzigs/onyourleft/pulls/N/comments --jq '.[].body'`, piped the same way
+  (`.body` only: each comment's `diff_hunk` quotes the diff, which `REL004` already reads).
 - **One key-shaped item may be committed: the public release-signing key's fingerprint**, the trust
   anchor a self-hoster checks a release with (`git verify-tag`). It is public by design, and no
   `REL004` pattern matches it. The key itself, as a `*.pub` file under the deploy, is still refused.

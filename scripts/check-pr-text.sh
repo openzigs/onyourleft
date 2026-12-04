@@ -10,11 +10,12 @@
 # and no rule reads them, so a reviewer pipes them through this:
 #
 #   gh pr view N --json body,comments,reviews | bash scripts/check-pr-text.sh
-#   gh api repos/openzigs/onyourleft/pulls/N/comments | bash scripts/check-pr-text.sh
+#   gh api repos/openzigs/onyourleft/pulls/N/comments --jq '.[].body' | bash scripts/check-pr-text.sh
 #
 # Name `reviews` as well as `comments`: a review's body is public too, and it is
 # a likely place for a pasted value. Inline review comments are not in
-# `gh pr view` at all; the second line reads them from the REST endpoint.
+# `gh pr view` at all; the second line reads them from the REST endpoint, body
+# only: each comment's `diff_hunk` quotes the diff, which REL004 already reads.
 #
 # The patterns are scripts/deploy-values.sh, the file REL004 reads: one list.
 #

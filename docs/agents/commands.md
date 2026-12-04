@@ -71,9 +71,10 @@ bash scripts/check-doc-links.test.sh
 # the project's hostname. JSON escapes are undone first; a finding names the
 # line and the kind, never the value. Exit 0 clean, 1 found, 2 empty stdin.
 # Read `reviews` too: a review's body is as public as the PR's. Inline review
-# comments are not in `gh pr view`; they come from the REST endpoint below.
+# comments are not in `gh pr view`; they come from the REST endpoint below,
+# body only (a comment's `diff_hunk` quotes the diff, which REL004 reads).
 gh pr view N --json body,comments,reviews | bash scripts/check-pr-text.sh
-gh api repos/openzigs/onyourleft/pulls/N/comments | bash scripts/check-pr-text.sh
+gh api repos/openzigs/onyourleft/pulls/N/comments --jq '.[].body' | bash scripts/check-pr-text.sh
 
 # Its suite: synthetic text only, from scripts/deploy-values.cases.sh, the
 # table REL004's fixtures use too. Part of `check:repo`.
