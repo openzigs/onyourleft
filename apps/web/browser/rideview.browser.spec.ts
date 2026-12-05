@@ -4219,3 +4219,61 @@ test.describe('Stop the test — #3677', () => {
     });
   }
 });
+
+/**
+ * #3685 — a threshold test's cue line has its height RESERVED: the 20-minute
+ * effort with the longest cue on the list (`?workout=twenty-test-cue`,
+ * "Twenty minutes start now, at your pace.") and with none
+ * (`?workout=twenty-test`). *Stop the
+ * test*'s top edge, and the time left under the line, are at the same `y`
+ * both times, and the cue is not clipped. At the three sizes #3681 measures.
+ */
+test.describe('a threshold test’s cue line — #3685', () => {
+  for (const { viewport, text200 } of PROTOCOL_SIZES) {
+    const size = `${viewport.name}${text200 ? ', text 200 %' : ''}`;
+    test(`moves nothing when a cue appears, and is not clipped — ${size}`, async ({ page }) => {
+      const measure = async (
+        query: string,
+      ): Promise<{
+        readonly stop: number;
+        readonly left: number;
+        readonly cue: string;
+        readonly clipped: boolean;
+      }> => {
+        await open(page, viewport, query);
+        if (text200) {
+          await page.evaluate(() => {
+            document.documentElement.style.fontSize = '200%';
+          });
+        }
+        const stop = await page
+          .getByRole('button', { name: 'Stop the test', exact: true })
+          .boundingBox();
+        const left = await page.locator('[data-oyl-test-left]').boundingBox();
+        if (stop === null || left === null) throw new Error('no Stop the test or no time left');
+        const line = page.locator('[data-oyl-test-cue]');
+        return {
+          stop: stop.y,
+          left: left.y,
+          cue: (await page.locator('[data-oyl-test-cue-text]').textContent()) ?? '',
+          clipped: await line.evaluate(
+            (element) =>
+              element.scrollHeight > element.clientHeight + 1 ||
+              element.scrollWidth > element.clientWidth + 1,
+          ),
+        };
+      };
+      const none = await measure('?workout=twenty-test');
+      const cue = await measure('?workout=twenty-test-cue');
+      console.log(
+        `#3685 cue line — ${size}: Stop the test at ${none.stop.toFixed(1)} / ${cue.stop.toFixed(1)}, ` +
+          `time left at ${none.left.toFixed(1)} / ${cue.left.toFixed(1)} (no cue / cue)`,
+      );
+      expect(none.cue).toBe('');
+      expect(cue.cue).toBe('Twenty minutes start now, at your pace.');
+      expect(cue.stop).toBeCloseTo(none.stop, 0);
+      expect(cue.left, 'the line under the cue moved').toBeCloseTo(none.left, 0);
+      expect(cue.clipped).toBe(false);
+    });
+  }
+});

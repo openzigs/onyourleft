@@ -435,6 +435,21 @@ export interface RideTestSnapshot {
    * while the effort has not ended early.
    */
   readonly over: string | undefined;
+  /**
+   * The effort on the workout's clock — #3685: where it begins, where it
+   * ends (as written, or where a stall or *Stop the test* ended it), and the
+   * rider's power through it, one reading a second from its first second,
+   * `undefined` for a second with none. Read by `workout/test-guidance.ts`
+   * for the time left, the pace guide and the cues. Optional, so a fixture
+   * that draws no guidance need not say.
+   */
+  readonly effort?:
+    | {
+        readonly startsAt: number;
+        readonly endsAt: number;
+        readonly power: readonly (number | undefined)[];
+      }
+    | undefined;
 }
 
 /**
@@ -4090,6 +4105,14 @@ export function createRideController(options: RideControllerOptions): RideContro
     readonly against: 'own' | 'starting-point';
     /** The graph's last few minutes (#1307). @see RideWorkoutSnapshot.trace */
     trace: readonly WorkoutTraceSample[];
+    /**
+     * A threshold test's effort, one reading a second from its first second —
+     * #3685: `undefined` for a second with no live reading (a gap is not a
+     * zero). Kept beside the trace, which is five minutes long, because the
+     * 20-minute test's pace guide is the average over the whole effort. Empty
+     * for a workout that is not a test. @see RideTestSnapshot.effort
+     */
+    effortPower: (number | undefined)[];
     /** This workout's blocks so far, for the ride's page (#1319). @see noteWorkoutBlocks */
     blocks: BlockLog;
     /**
@@ -4279,7 +4302,14 @@ export function createRideController(options: RideControllerOptions): RideContro
     const releases = test.template.coolDown[0]?.kind === 'free-ride';
     const over =
       (endedBy === 'stalled' || endedBy === 'done') && releases ? TEST_OVER_REASON : undefined;
-    return { kind: test.kind, stage, endedBy, over };
+    return {
+      kind: test.kind,
+      stage,
+      endedBy,
+      over,
+      // #3685: where the effort is on the workout's clock, and its power.
+      effort: { startsAt: effortStartsAt, endsAt: effortEndsAt, power: current.effortPower },
+    };
   };
 
   /**
@@ -4422,6 +4452,21 @@ export function createRideController(options: RideControllerOptions): RideContro
       };
     }
     current.blockPower = summed;
+    // #3685: a test's effort, one reading a second. The index is the second
+    // of the effort, so a second with no reading stays a gap.
+    const progress = state.test;
+    if (
+      progress !== undefined &&
+      progress.endedBy === undefined &&
+      elapsed >= progress.effortStartsAt &&
+      elapsed < progress.effortEndsAt
+    ) {
+      const second = Math.floor(elapsed - progress.effortStartsAt);
+      if (second >= current.effortPower.length) {
+        current.effortPower.length = second + 1;
+        current.effortPower[second] = power;
+      }
+    }
     current.trace = withTraceSample(current.trace, {
       at: state.player.elapsed,
       // No control, no confirmed target: `holding` outlives a lost link (the
@@ -5580,6 +5625,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         thresholdWatts: thresholdPower,
         against,
         trace: [],
+        effortPower: [],
         // #1319: begun while recording, its first block is from now; begun
         // before, from wherever the recording first finds it.
         blocks:

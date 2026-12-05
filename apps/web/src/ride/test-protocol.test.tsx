@@ -150,7 +150,7 @@ const protocolLines = (): readonly HTMLElement[] => queryAll(document, '[data-oy
 describe('the Ride screen says what a test asks, while it is ridden — #3681', () => {
   it('in the ramp’s fifth step: the effort sentence, once, kept visible, directly above “Now:”', async () => {
     const controller = await riding('ramp-test', RAMP_WARM_UP + 4 * 60 + 30);
-    expect(controller.getSnapshot().workout?.test).toEqual({ kind: 'ramp', stage: 'effort' });
+    expect(controller.getSnapshot().workout?.test).toMatchObject({ kind: 'ramp', stage: 'effort' });
 
     const lines = protocolLines();
     expect(lines).toHaveLength(1);
@@ -161,7 +161,17 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
     expect(line?.hasAttribute('data-oyl-kept-visible')).toBe(true);
     // The step it names is the step the trainer is sent.
     expect(rampInWatts(watts(THRESHOLD)).stepWatts).toBe(15);
-    expect(line?.nextElementSibling?.textContent).toMatch(/^Now: /);
+    // #3685: the test's cue line and the step come between, then "Now:".
+    const now = [...document.querySelectorAll('p')].find((each) =>
+      (each.textContent ?? '').startsWith('Now: '),
+    );
+    expect(line?.nextElementSibling?.hasAttribute('data-oyl-test-cue')).toBe(true);
+    expect(now?.previousElementSibling?.hasAttribute('data-oyl-ramp-step')).toBe(true);
+    expect(
+      line !== undefined && now !== undefined
+        ? line.compareDocumentPosition(now) & Node.DOCUMENT_POSITION_FOLLOWING
+        : 0,
+    ).toBeTruthy();
   });
 
   it('in the ramp’s warm-up, the whole rule, and in its cool-down, that it is over', async () => {
@@ -189,7 +199,12 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
     );
     const workout = controller.getSnapshot().workout;
     expect(workout?.status).toBe('paused');
-    expect(workout?.test).toEqual({ kind: 'ramp', stage: 'effort' });
+    expect(workout?.test).toMatchObject({
+      kind: 'ramp',
+      stage: 'effort',
+      endedBy: undefined,
+      over: undefined,
+    });
     expect(protocolLines()[0]?.textContent).toBe(
       "Ramp: +15 W each minute. Ride until you can't hold it.",
     );
@@ -207,7 +222,13 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
   it('says the ramp is over once the workout has finished', async () => {
     const controller = await riding('ramp-test', 0, undefined, true);
     expect(controller.getSnapshot().workout?.status).toBe('finished');
-    expect(controller.getSnapshot().workout?.test).toEqual({ kind: 'ramp', stage: 'cool-down' });
+    // Ridden to its end, not stopped: no early end, and no "the test is over" notice.
+    expect(controller.getSnapshot().workout?.test).toMatchObject({
+      kind: 'ramp',
+      stage: 'cool-down',
+      endedBy: undefined,
+      over: undefined,
+    });
   });
 
   it('says nothing new for a workout that is not a test', async () => {

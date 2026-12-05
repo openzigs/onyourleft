@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 
 import { watts, workoutCadenceText } from '@onyourleft/domain';
 
@@ -153,6 +153,19 @@ export interface WorkoutNowProps {
   readonly workout: RideWorkoutSnapshot;
   /** Whether this app has control of the trainer: `TrainerSnapshot.hasControl`. */
   readonly hasControl: boolean;
+  /**
+   * #3685: a threshold test's guidance (its cue line, time left and the
+   * ramp's step), drawn directly under the protocol sentence and above
+   * "Now: …". Drawn by the caller; this card adds no voice of its own to it.
+   */
+  readonly testGuidance?: ReactNode;
+  /**
+   * #3685: the 20-minute test's effort, ridden at the rider's own pace with
+   * the pace guide in the band's place. The card then draws no `Target`
+   * reading: the trainer is sent no target to pace by, and the effort's
+   * screen says "Target" nowhere. "Holding … W." still says what it holds.
+   */
+  readonly selfPaced?: boolean;
 }
 
 /**
@@ -192,7 +205,12 @@ function NowReading({
   );
 }
 
-function Drawn({ workout, hasControl }: WorkoutNowProps): JSX.Element {
+function Drawn({
+  workout,
+  hasControl,
+  testGuidance,
+  selfPaced = false,
+}: WorkoutNowProps): JSX.Element {
   const step = workout.status === 'finished' ? undefined : nowNext(workout);
   const now =
     workout.nowRiding === undefined ? null : (
@@ -230,6 +248,7 @@ function Drawn({ workout, hasControl }: WorkoutNowProps): JSX.Element {
       <>
         <p>{statusLine(workout)}</p>
         {protocol}
+        {testGuidance}
         {now}
         {cadence}
         {holding}
@@ -244,12 +263,14 @@ function Drawn({ workout, hasControl }: WorkoutNowProps): JSX.Element {
   return (
     <div className="oyl-workout-now" data-oyl-workout-now="">
       <div className="oyl-workout-now__readings">
-        <NowReading
-          label={TARGET_LABEL}
-          value={target === undefined ? NO_READING : String(target)}
-          unit={target === undefined ? undefined : 'W'}
-          heard={`${TARGET_LABEL}: ${target === undefined ? 'none confirmed' : `${String(target)} W`}`}
-        />
+        {selfPaced ? null : (
+          <NowReading
+            label={TARGET_LABEL}
+            value={target === undefined ? NO_READING : String(target)}
+            unit={target === undefined ? undefined : 'W'}
+            heard={`${TARGET_LABEL}: ${target === undefined ? 'none confirmed' : `${String(target)} W`}`}
+          />
+        )}
         <NowReading
           label={LEFT_LABEL}
           value={left === undefined ? NO_READING : formatDuration(left)}
@@ -258,6 +279,7 @@ function Drawn({ workout, hasControl }: WorkoutNowProps): JSX.Element {
         />
       </div>
       {protocol}
+      {testGuidance}
       {now}
       {cadence}
       {holding}

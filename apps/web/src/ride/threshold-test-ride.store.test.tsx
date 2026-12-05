@@ -233,7 +233,7 @@ describe('Stop the test through the controller — #3677', () => {
     const on = await rig();
     on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
     await rideTo(on, stepStarts(7) + 20);
-    expect(on.controller.getSnapshot().workout?.test).toEqual({
+    expect(on.controller.getSnapshot().workout?.test).toMatchObject({
       kind: 'ramp',
       stage: 'effort',
       endedBy: undefined,

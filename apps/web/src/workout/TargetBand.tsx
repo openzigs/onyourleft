@@ -9,10 +9,12 @@ import type { ColourToken } from '../design/tokens';
 import {
   ERG_CUE,
   LOW_CADENCE_LABEL,
+  smoothedPower,
   targetBand,
   targetBandWords,
   type TargetBandInput,
 } from './target-band';
+import { paceGuideWords, type PaceGuide } from './test-guidance';
 
 /**
  * The class each mark of the band is painted by, and the token it paints
@@ -39,6 +41,15 @@ export const TARGET_BAND_PAINTS: readonly {
 
 export interface TargetBandProps {
   readonly workout: TargetBandInput;
+  /**
+   * `'pace-guide'` — #3685: a threshold test's self-paced effort, drawn with
+   * the same gauge around {@link pace}. It never says "Target" and never says
+   * "ERG": the trainer is sent no target in it, and a band to pace by is not
+   * one. Absent, the block's target band (#1434).
+   */
+  readonly mode?: 'target' | 'pace-guide' | undefined;
+  /** The pace guide to draw, in `'pace-guide'` mode. @see workout/test-guidance.ts */
+  readonly pace?: PaceGuide | undefined;
 }
 
 /**
@@ -62,7 +73,61 @@ export function TargetBand(props: TargetBandProps): JSX.Element {
 
 const percent = (value: number): string => `${value.toFixed(2)}%`;
 
-function Drawn({ workout }: TargetBandProps): JSX.Element | null {
+/** The pace guide's gauge reaches this share of its middle each way, or 50 W. */
+const PACE_SCALE_SHARE = 0.5;
+const PACE_SCALE_MINIMUM_WATTS = 50;
+
+/**
+ * A threshold test's pace guide on the band's gauge — #3685. The band is the
+ * guide, the bar the 3 s power, the ring the average so far; the line above
+ * says each in words, and the line under it once what the guide is.
+ */
+function PaceDrawn({ workout, pace }: TargetBandProps & { readonly pace: PaceGuide }): JSX.Element {
+  const smoothed = smoothedPower(workout);
+  const words = paceGuideWords(pace, smoothed);
+  const middle = (pace.low + pace.high) / 2;
+  const reach = Math.max(PACE_SCALE_MINIMUM_WATTS, middle * PACE_SCALE_SHARE);
+  const bottom = Math.max(0, middle - reach);
+  const top = middle + reach;
+  const place = (value: number): number =>
+    Math.min(100, Math.max(0, ((value - bottom) / (top - bottom)) * 100));
+  return (
+    <div className="oyl-target-band" data-oyl-pace-guide={pace.basis}>
+      <p className="oyl-target-band__heading">
+        <span className="oyl-target-band__reading">{words.line}</span>
+      </p>
+      <div className="oyl-target-band__gauge" role="img" aria-label={`${words.line}.`}>
+        <span
+          className="oyl-target-band__band"
+          style={{
+            left: percent(place(pace.low)),
+            width: percent(place(pace.high) - place(pace.low)),
+          }}
+        />
+        {pace.averageSoFar === undefined ? null : (
+          <span
+            className="oyl-target-band__average"
+            data-oyl-mark="average"
+            style={{ left: percent(place(pace.averageSoFar)) }}
+          />
+        )}
+        {smoothed === undefined ? null : (
+          <span
+            className="oyl-target-band__power"
+            data-oyl-mark="power"
+            style={{ left: percent(place(smoothed)) }}
+          />
+        )}
+      </div>
+      <p className="oyl-target-band__cue">{words.under}</p>
+    </div>
+  );
+}
+
+function Drawn({ workout, mode, pace }: TargetBandProps): JSX.Element | null {
+  if (mode === 'pace-guide') {
+    return pace === undefined ? null : <PaceDrawn workout={workout} pace={pace} />;
+  }
   const band = targetBand(workout);
   if (band === undefined) {
     return null;
