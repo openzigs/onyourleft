@@ -2820,6 +2820,13 @@ export interface SqlStore {
   /** Whether the instance holds any athlete at all (ADR 0080 D-3's unclaimed rule). */
   anyAthlete(): Promise<boolean>;
   /**
+   * Take one send from the UTC `day`'s mail budget of `limit` (#3734): `true`
+   * and counted when there was one left, `false` and nothing written when
+   * there was not. One statement, so two sends racing for the last place
+   * take it once; every earlier day's row is deleted in the same transaction.
+   */
+  reserveMailSend(day: string, limit: number): Promise<boolean>;
+  /**
    * One page of the suspended accounts, most recently suspended first (#961):
    * at most `limit` of them after the (suspendedAt, id) position `after`, in
    * that order, or the first when it is `undefined`.
@@ -8431,6 +8438,21 @@ function storeOver(
         const row = await db.selectFrom('athlete').select('id').limit(1).executeTakeFirst();
         return row !== undefined;
       }),
+
+    reserveMailSend: (day, limit) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          await trx.deleteFrom('mail_send_budget').where('day', '<', day).execute();
+          // Inserted at 1, or 1 added, only while under the limit: no row
+          // returned is a refusal, and nothing was written.
+          const taken = await sql<{ sent: number }>`insert into mail_send_budget (day, sent)
+            select ${day}, 1 where ${limit} > 0
+            on conflict (day) do update set sent = sent + 1
+            where mail_send_budget.sent < ${limit}
+            returning sent`.execute(trx);
+          return taken.rows.length > 0;
+        }),
+      ),
 
     getAnalysisSetting: () =>
       exclusive(async () => {

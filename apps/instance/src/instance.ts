@@ -64,6 +64,7 @@ import {
 } from './setup/setup-code.ts';
 import { isSetupPath } from './setup/setup-routes.ts';
 import { HttpCounters, renderMetrics } from './metrics.ts';
+import { createSmtpMailer, MailCounters } from './mail/smtp-mailer.ts';
 import { errorResponse } from './errors.ts';
 import { listen, sweepOnBoundaries, type Listening, type SweepTimers } from './node-listener.ts';
 import { assessReadiness, type MigrationState } from './readiness.ts';
@@ -400,6 +401,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let startWritten: Promise<void> = Promise.resolve();
   let stopping = false;
   const counters = new HttpCounters();
+  // #3734: the mailer's counters, only where the operator configured one.
+  const mailCounters = server.mail === undefined ? undefined : new MailCounters();
 
   const lookup = async (roomId: string): Promise<RoomLookup> => {
     if (store === undefined) return { kind: 'unknown' };
@@ -535,11 +538,16 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           metrics: async (authorization: string | null) => {
             if (!bearerMatches(authorization, server.metricsToken)) return undefined;
             const workers = await router.metrics();
-            return renderMetrics(workers, counters, {
-              ceilings: router.ceilings(),
-              counts: router.counts(),
-              refusals: router.refusals(),
-            });
+            return renderMetrics(
+              workers,
+              counters,
+              {
+                ceilings: router.ceilings(),
+                counts: router.counts(),
+                refusals: router.refusals(),
+              },
+              mailCounters,
+            );
           },
         }
       : {}),
@@ -771,6 +779,19 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         now,
         // #2784 (ADR 0080 D-3): no stranger's account before the owner claims it.
         refuseWhileUnclaimed: setupOn,
+        // #3734: email recovery, only where the operator configured SMTP;
+        // without it every email-recovery route answers `not_found`.
+        ...(server.mail === undefined || mailCounters === undefined
+          ? {}
+          : {
+              emailRecovery: createSmtpMailer({
+                settings: server.mail,
+                budget: store,
+                log,
+                counters: mailCounters,
+                now,
+              }),
+            }),
       });
       // #1195: sync (#37, #38, #776, #35), and ONLY where the instance holds
       // keys. Every sync route is sealed-only (ADR 0047 D-7, the owner's D-14

@@ -896,6 +896,16 @@ export interface InstanceSettingTable {
   readonly updated_by: 'setup' | 'cli';
 }
 
+/**
+ * The SMTP mailer's sends a UTC day (#3734, migration 0052): today's row
+ * alone, earlier days deleted as a send is counted. No rider is in it.
+ */
+export interface MailSendBudgetTable {
+  /** `2026-12-05`. */
+  readonly day: string;
+  readonly sent: number;
+}
+
 /** The owner key a confirmed claim set (#2782, migration 0047): at most one row, `slot` 1. */
 export interface InstanceOwnerTable {
   readonly slot: number;
@@ -1060,6 +1070,7 @@ export interface InstanceDatabase {
   readonly setup_code: SetupCodeTable;
   readonly setup_session: SetupSessionTable;
   readonly instance_setting: InstanceSettingTable;
+  readonly mail_send_budget: MailSendBudgetTable;
   readonly notice: NoticeTable;
   readonly statement: StatementTable;
   readonly appeal: AppealTable;

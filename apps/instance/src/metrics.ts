@@ -15,6 +15,7 @@
  * | `oyl_instance_room_sockets_ceiling`, `oyl_instance_rooms_running_ceiling`, `oyl_instance_riders_seated_ceiling` | none — #3749's ceilings, each written only when the operator set it |
  * | `oyl_http_requests_total` | `route` (the PATTERN, `/v1/rooms/{roomId}/ticket`), `status` |
  * | `oyl_http_refusals_total` | `route`, `reason` (the error code, `errors.ts`) |
+ * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total` | none — only with a mailer configured (#3734) |
  *
  * ⚠️ **No label is ever an athlete id, a display name, a room id or a
  * coordinate.** A label value is only ever one of: a route PATTERN from the
@@ -89,11 +90,26 @@ function line(name: string, labels: Readonly<Record<string, string | number>>, v
   return `${name}{${rendered}} ${String(value)}`;
 }
 
-/** The whole document. A label value that is not safe throws, and the endpoint answers 500. */
+/**
+ * The SMTP mailer's three counters (#3734, `mail/smtp-mailer.ts`
+ * §`MailCounters`). Written with NO label at all: there is nothing about a
+ * send that could be one without naming a rider or the provider.
+ */
+export interface MailNumbers {
+  readonly sent: number;
+  readonly failed: number;
+  readonly refused: number;
+}
+
+/**
+ * The whole document. A label value that is not safe throws, and the endpoint answers 500.
+ * `mail` is the mailer's counters, only where the operator configured one.
+ */
 export function renderMetrics(
   workers: readonly WorkerNumbers[],
   http: HttpCounters,
   instance?: InstanceNumbers,
+  mail?: MailNumbers,
 ): string {
   const out: string[] = [];
   const gauge = (name: string, help: string) => {
@@ -170,6 +186,17 @@ export function renderMetrics(
   for (const [key, count] of http.refusals()) {
     const [route = 'none', reason = 'unknown'] = key.split(' ');
     out.push(line('oyl_http_refusals_total', { route, reason }, count));
+  }
+  if (mail !== undefined) {
+    counter('oyl_mail_sent_total', 'Mails the SMTP server accepted.');
+    out.push(`oyl_mail_sent_total ${String(mail.sent)}`);
+    counter('oyl_mail_failed_total', 'Mails the SMTP mailer could not send.');
+    out.push(`oyl_mail_failed_total ${String(mail.failed)}`);
+    counter(
+      'oyl_mail_budget_refused_total',
+      'Mails refused before any connection because the day’s send budget was spent.',
+    );
+    out.push(`oyl_mail_budget_refused_total ${String(mail.refused)}`);
   }
   return `${out.join('\n')}\n`;
 }

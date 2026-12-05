@@ -75,7 +75,13 @@ import { createSealed, sha256, type Sealed } from '../sealed/sealed.ts';
 import { sealFor } from '../sealed/sealed-testing.ts';
 import { matchPath } from '../handler.ts';
 import { ROUTES } from '../routes.ts';
-import { createIdentity, DEFAULT_LIMITS, type Identity, type IdentityOptions } from './identity.ts';
+import {
+  createIdentity,
+  DEFAULT_LIMITS,
+  type Identity,
+  type IdentityOptions,
+  type RecoveryMailer,
+} from './identity.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { createRouting } from '../routing/routing.ts';
 import type { RoutingEngine } from '../routing/valhalla.ts';
@@ -253,8 +259,12 @@ export interface IdentityInstance {
 
 export async function startIdentityInstance(
   options: Partial<Omit<IdentityOptions, 'store' | 'origin' | 'now' | 'emailRecovery'>> & {
-    /** `'failing'`: email recovery on, with a mail transport that rejects every send. */
-    emailRecovery?: boolean | 'failing';
+    /**
+     * `'failing'`: email recovery on, with a mail transport that rejects every
+     * send. A function: on, with the mailer it makes over the world's store —
+     * the real SMTP mailer at a test's fake server (#3734).
+     */
+    emailRecovery?: boolean | 'failing' | ((store: SqlStore) => RecoveryMailer);
     /**
      * What the identity sees in place of the real store — for putting a
      * check-then-write race in a known order, which two concurrent calls in
@@ -439,16 +449,21 @@ export async function startIdentityInstance(
       // that limit sets it.
       // And since #1192 every test of a sealed route is a sealed request, so
       // the sealed limits are not what these tests measured either.
+      // And one athlete's daily count of addresses given (the Fable review of
+      // #3769) would be what the hourly confirmation tests measured. A test
+      // of it sets it; a test's own `limits` replaces every one of these.
       limits: {
         ...DEFAULT_LIMITS,
         registrationPerAddress: { limit: 10_000, windowMs: 60_000 },
         sealedPerSession: { limit: 10_000, windowMs: 60_000 },
         sessionlessSealedPerAddress: { limit: 10_000, windowMs: 60_000 },
+        confirmationRequestsPerAthletePerDay: 10_000,
       },
       ...rest,
       store: storeSeenBy === undefined ? store : storeSeenBy(store),
       origin,
       now: () => clock.ms,
+      ...(typeof emailRecovery === 'function' ? { emailRecovery: emailRecovery(store) } : {}),
       ...(emailRecovery === true || emailRecovery === 'failing'
         ? {
             emailRecovery: {

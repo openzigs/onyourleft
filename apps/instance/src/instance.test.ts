@@ -510,6 +510,45 @@ describe('the entry point opens the store — #780 (from #861: every identity ro
   });
 });
 
+describe('the SMTP mailer, wired — #3734', () => {
+  const recoverEmail = (url: string) =>
+    fetch(`${url}/v1/auth/recover/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ address: 'nobody@example.org' }),
+    });
+  const token = 't'.repeat(40);
+  const scrape = async (url: string) =>
+    (await fetch(`${url}/metrics`, { headers: { authorization: `Bearer ${token}` } })).text();
+
+  it('configured, turns email recovery on and counts mail in /metrics; unconfigured, the route is not_found as before', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const mail = {
+      host: 'smtp.example.org',
+      port: 465,
+      tls: 'implicit' as const,
+      user: 'mailer',
+      password: 'synthetic-password-opens-nothing',
+      from: 'recovery@example.org',
+      dailyBudget: 80,
+    };
+    const { instance } = await start(path, { metrics: true, metricsToken: token, mail });
+    expect((await recoverEmail(instance.url)).status).toBe(204);
+    const metrics = await scrape(instance.url);
+    expect(metrics).toContain('\noyl_mail_sent_total 0\n');
+    expect(metrics).toContain('\noyl_mail_failed_total 0\n');
+    expect(metrics).toContain('\noyl_mail_budget_refused_total 0\n');
+    await running?.stop();
+    running = undefined;
+
+    const { instance: plain } = await start(path, { metrics: true, metricsToken: token });
+    const refused = await recoverEmail(plain.url);
+    expect(refused.status).toBe(404);
+    expect(await scrape(plain.url)).not.toContain('oyl_mail_');
+  });
+});
+
 describe('an instance’s ceilings on rooms, on the running instance — #3749', () => {
   /** A real instance with one group ride open, `ride`, and these ceilings. */
   async function ceilinged(overrides: Partial<ServerConfig>, rooms: readonly string[] = ['ride']) {

@@ -44,6 +44,7 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `instance-full`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes). `worker="router"` counts what the main process refused itself, before any worker: a socket or a room past [its ceiling](#ceilings-on-rooms) |
 | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
+| `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, and mails the [daily budget](#email-recovery) refused before connecting. Alert on any failure or budget refusal |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
 only a route pattern, a status, an error code or close reason, a worker's index or a quantile —
@@ -68,7 +69,8 @@ A line is a problem when it is one of a closed list (`log.ts` §`isProblem`): a 
 `analysis-model`, `picture-model` or `history-index` `off` for a reason other than `not-set` (each is
 optional, so one never set is not a problem, #2859), `instance-keys` not `ready`, a
 `hosted-model-key` that is `no-secret` or `unreadable`, `voice` off for a reason other than
-`not-set`, and a `room-socket-closed` for `room-lost`. Every other line, a `200` request included, is
+`not-set`, a `room-socket-closed` for `room-lost`, and a `mail` that `failed` or was `refused` by the
+daily budget (#3734). Every other line, a `200` request included, is
 not kept. They are **gone when the instance restarts**, and are never written to the database or a
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
@@ -890,9 +892,44 @@ plaintext key route exists. `model-key set`, the operator command, is unchanged.
 
 ## Email recovery
 
-Email recovery is off unless the operator hands the instance a mailer; `apps/instance/src/instance.ts`
-hands none today, so every email-recovery route answers `not_found` on a running instance. Whoever
-writes one, read this first (#1194, ADR 0047 D-8).
+Email recovery is off unless you configure SMTP; with `OYL_INSTANCE_SMTP_HOST` empty, every
+email-recovery route answers `not_found` (#1194, ADR 0047 D-8).
+
+**Turning it on (#3734).** Set `OYL_INSTANCE_SMTP_HOST`, `OYL_INSTANCE_SMTP_TLS` (`implicit` or
+`starttls`), `OYL_INSTANCE_SMTP_USER` and `OYL_INSTANCE_SMTP_FROM`, and put the SMTP password, alone,
+in the file `smtp-password` in `OYL_INSTANCE_SECRETS_DIR`: never in `.env`. `.env.example` says what
+each one takes. Anything wrong refuses to start, naming the variable and never its value. The mailer
+(`apps/instance/src/mail/smtp-mailer.ts`, over `nodemailer`):
+
+- **always uses TLS with the certificate verified.** There is no plaintext setting; with `starttls`, a
+  server that does not offer STARTTLS is refused before the password or any address is sent. Connecting,
+  the greeting and a stalled send each time out.
+- **keeps a global daily send budget**, `OYL_INSTANCE_MAIL_DAILY_BUDGET` (80 unless set; keep it under
+  your provider's daily limit). Every mail counts, confirmations and recovery codes alike, per UTC
+  day, in the database, so a restart does not reset it. Over it, a send is refused before any
+  connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
+  does. A send that fails still counts: the provider may have counted it.
+- **keeps the last quarter of that budget for recovery codes.** A confirmation mail goes to an
+  address the caller chose, so confirmations stop a quarter short of the budget (60 of 80): however
+  many go first, a rider who has lost their devices can still be mailed a code. One account may also
+  give at most three addresses a UTC day; over that, or once the confirmations' share is spent, the
+  answer is `rate_limited`, the same as the hourly limit's.
+- **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
+  `connection`, `tls` (a certificate refused is `tls`), `auth`, `refused-by-server`, `protocol` or
+  `other`) or `refused` (`budget`).
+  Never the address, the code, the subject, the body or the server's own words, which quote the
+  address. A recovery request whose mail failed answers as an unknown address does and stores no code.
+
+**On a public instance, leave `OYL_INSTANCE_SMTP_HOST` unset until #3743 merges.** Until then a request
+for an address the instance holds waits for the SMTP round trip (up to about a minute) before its
+`204`, and an unknown address answers at once, so the timing tells an observer whether an address is
+held. #3743 makes the two answer alike. The mailer also refuses, before any send, an address that
+nodemailer's parser would read as a different mailbox (a comma, semicolon, quote or angle bracket
+that changes who receives it). It greets the server (EHLO) with the domain of
+`OYL_INSTANCE_SMTP_FROM`, never the machine's host name, which relays copy into a header every
+recipient can read.
+
+Whoever writes another mailer, read the rest of this section first.
 
 **A mailer sends the text the instance gives it, as it is.** `RecoveryMailer.send` and `.confirm`
 (`apps/instance/src/auth/identity.ts`) receive the address, the token, and a subject and a plain-text
