@@ -1386,11 +1386,12 @@ assert_clean "a .yml under .github/ that is not a workflow is not scanned"
 # shellcheck disable=SC2016
 dhi_job='  dhi:
     if: github.event_name != '"'"'pull_request'"'"' && github.ref == '"'"'refs/heads/main'"'"'
+    environment: dhi-mirror
     runs-on: ubuntu-latest
     steps:
       - env:
           T: ${{ secrets.DOCKERHUB_TOKEN }}
-          U: ${{ vars.DOCKERHUB_USERNAME }}
+          U: ${{ secrets.DOCKERHUB_USERNAME }}
         run: true
 '
 mirror_head='on:
@@ -1519,6 +1520,109 @@ jobs:
       - run: true
 '
 assert_clean "a pull_request trigger on a workflow that never names the credential is not WF002"
+
+# #3803 (owner ruling 2026-12-05): the credential is the dhi-mirror
+# environment's secrets, which only main can deploy to.
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | grep -v 'environment: dhi-mirror')"
+assert_violation "a dhi job outside the dhi-mirror environment is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:10: the dhi job does not run in the dhi-mirror environment"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | sed 's/environment: dhi-mirror/environment: dhi-mirror-2/')"
+assert_violation "a dhi job in another environment is rejected" WF002 \
+  "the dhi job does not run in the dhi-mirror environment"
+
+new_fixture
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | sed 's/U: \${{ secrets.DOCKERHUB_USERNAME }}/U: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}/')"
+assert_violation "a vars. fallback for the username is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:17: reads the Docker Hub credential from vars."
+
+new_fixture
+write_workflow mirror-base-image.yml "$(printf '%s' "${mirror_head}" | sed 's/    runs-on: ubuntu-latest/    environment: dhi-mirror\
+    runs-on: ubuntu-latest/')${dhi_job}"
+assert_violation "another job of mirror-base-image.yml in the dhi-mirror environment is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:7: names the dhi-mirror environment outside the dhi job"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}${dhi_job}"
+write_workflow other.yml 'on:
+  push:
+jobs:
+  x:
+    environment:
+      name: dhi-mirror
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+'
+assert_violation "a job of another workflow in the dhi-mirror environment is rejected, in the name: form too" WF002 \
+  ".github/workflows/other.yml:6: names the dhi-mirror environment outside the dhi job"
+
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+cp "${SCRIPT_DIR}/../.github/workflows/mirror-base-image.yml" "${fixture_root}/.github/workflows/"
+assert_clean "the committed mirror-base-image.yml passes WF002"
+
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+grep -vE '^    environment: dhi-mirror$' "${SCRIPT_DIR}/../.github/workflows/mirror-base-image.yml" \
+  > "${fixture_root}/.github/workflows/mirror-base-image.yml"
+assert_violation "the committed mirror-base-image.yml without its environment line fails" WF002 \
+  "the dhi job does not run in the dhi-mirror environment"
+
+# --- WF003: the DHI pins are verified in the required check (#3778) ---------
+# #3803's review: deleting the `DHI pins` line from rules.yml left every check
+# green, though that line is what makes REL005's and IMG008's trust in
+# ghcr.io/openzigs/dhi/ sound. Read on the committed workflow, so the case
+# moves with it. Each fixture carries a stand-in verify-dhi-pins.sh: WF003
+# holds a repository that has the script.
+dhi_pins_script() {
+  mkdir -p "${fixture_root}/scripts"
+  printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: AGPL-3.0-or-later\n' > "${fixture_root}/scripts/verify-dhi-pins.sh"
+}
+new_fixture
+dhi_pins_script
+mkdir -p "${fixture_root}/.github/workflows"
+cp "${SCRIPT_DIR}/../.github/workflows/rules.yml" "${fixture_root}/.github/workflows/rules.yml"
+assert_clean "the committed rules.yml runs the DHI pins check"
+
+new_fixture
+dhi_pins_script
+mkdir -p "${fixture_root}/.github/workflows"
+grep -vF "'DHI pins' 'bash scripts/verify-dhi-pins.sh'" "${SCRIPT_DIR}/../.github/workflows/rules.yml" \
+  > "${fixture_root}/.github/workflows/rules.yml"
+assert_violation "the committed rules.yml without its DHI pins line fails" WF003 \
+  ".github/workflows/rules.yml: the checks job's 'Checks, concurrently' step does not run 'DHI pins' 'bash scripts/verify-dhi-pins.sh'"
+
+new_fixture
+dhi_pins_script
+write_workflow rules.yml "on:
+  push:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checks, concurrently
+        run: >-
+          bash scripts/run-concurrently.sh
+          'check-repo-rules' 'bash scripts/check-repo-rules.sh'
+      - name: Later
+        run: >-
+          bash scripts/run-concurrently.sh
+          'DHI pins' 'bash scripts/verify-dhi-pins.sh'
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checks, concurrently
+        run: >-
+          bash scripts/run-concurrently.sh
+          'DHI pins' 'bash scripts/verify-dhi-pins.sh'
+"
+assert_violation "the line in another step or another job does not count" WF003 \
+  "does not run 'DHI pins' 'bash scripts/verify-dhi-pins.sh'"
 
 # --- LIC001/LIC002 reach Kotlin, Java, Gradle and Android XML (#87) ----------
 #
@@ -5012,6 +5116,16 @@ new_fixture
 final_from "ghcr.io/openzigs/dhi/node:26.14.0-debian13"
 assert_violation "a DHI by tag alone fails" REL005 "is not pinned by digest"
 
+# #3778: the tag and one path segment are required, the shape the mirror
+# writes and scripts/verify-dhi-pins.sh lists, so every pin REL005 accepts is
+# one that is verified in the required check.
+for unlisted in "ghcr.io/openzigs/dhi/node@${SHA}" "ghcr.io/openzigs/dhi/library/node:26@${SHA}"; do
+  new_fixture
+  final_from "${unlisted}"
+  assert_violation "a DHI pin verify-dhi-pins.sh would not list fails: ${unlisted%%@*}" REL005 \
+    "FROM ${unlisted} is not a Docker Hardened Image from the project's mirror (ghcr.io/openzigs/dhi/<name>:<tag>@sha256:...)"
+done
+
 new_fixture
 final_from scratch
 assert_violation "scratch fails: it is not a DHI either" REL005 "FROM scratch is not pinned by digest"
@@ -5033,6 +5147,213 @@ printf 'FROM %s\nCOPY --chown=1000:1000 --from=busybox:1@%s /bin/sh /bin/sh\n' \
   "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
 assert_violation "COPY --from= an outside image fails" REL005 \
   "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# #3778 (#3779's review, F3): the forms that pull an image and were read as clean.
+new_fixture
+printf 'FROM %s\nCOPY \\\n  --chown=1000:1000 \\\n  # a comment inside the instruction\n  --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "COPY --from= on a continuation line fails, reported at the instruction's first line" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+# The backticks are the Dockerfile's escape character, not this shell's.
+# shellcheck disable=SC2016
+printf '# escape=`\nFROM %s\nCOPY `\n  --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a continuation with the escape character a directive names is joined too" REL005 \
+  "apps/instance/Dockerfile:3: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s\n# a note ending in the escape character \\\nCOPY --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a comment ending in the escape character does not swallow the next instruction" REL005 \
+  "apps/instance/Dockerfile:3: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM \\\n  %s\n' "node:26@${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a FROM continued onto the next line is read" REL005 \
+  "apps/instance/Dockerfile:1: FROM node:26@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s AS install\nRUN --network=none --mount=type=bind,FROM=busybox:1@%s,target=/b true\nFROM %s\n' \
+  "${DHI_DEV}" "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "RUN --mount from= an outside image fails" REL005 \
+  "apps/instance/Dockerfile:2: RUN --mount from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s AS install\nRUN \\\n  --mount=type=cache,target=/c \\\n  --mount=type=bind,from=alpine,target=/a true\nFROM %s\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "RUN --mount from= on a continuation line, by tag, fails" REL005 \
+  "apps/instance/Dockerfile:2: RUN --mount from= alpine is not pinned by digest"
+
+new_fixture
+printf 'FROM %s AS install\nFROM %s\nRUN --mount=type=bind,from=install,target=/i --mount=from=0,target=/z true\nRUN echo --mount=from=busybox\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "RUN --mount from= a stage, by name or index, passes, and a command's own words are not options"
+
+new_fixture
+printf '# syntax=docker/dockerfile:1\nFROM %s\n' "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a # syntax= frontend by tag fails" REL005 \
+  "apps/instance/Dockerfile:1: # syntax= docker/dockerfile:1 is not pinned by digest"
+
+new_fixture
+printf '#SYNTAX = docker/dockerfile:1@%s\nFROM %s\n' "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a # syntax= frontend by digest still fails: it is not a DHI" REL005 \
+  "apps/instance/Dockerfile:1: # syntax= docker/dockerfile:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s\nONBUILD COPY --from=busybox:1@%s /bin/sh /bin/sh\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "an ONBUILD COPY --from= an outside image fails" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# #3803's review: three forms Docker honours that REL005 read as clean. Each
+# was checked against `docker buildx build --check` (Docker 29.5) before its
+# case was written.
+#
+# 1. `// syntax=` on the first line: BuildKit runs that image as the frontend.
+#    Fail closed: a line whose first word is not an instruction is a finding.
+new_fixture
+printf '// syntax=busybox:1@%s\nFROM %s\n' "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a // syntax= line fails: its first word is no instruction" REL005 \
+  "apps/instance/Dockerfile:1: '//' is not a Dockerfile instruction"
+
+new_fixture
+printf '{"syntax": "busybox:1@%s"}\nFROM %s\n' "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a JSON syntax line fails the same way" REL005 \
+  "apps/instance/Dockerfile:1: '{\"syntax\":' is not a Dockerfile instruction"
+
+new_fixture
+printf 'FROM %s\n--from=busybox:1@%s\n' "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "an option on a line of its own, continuing nothing, fails" REL005 \
+  "apps/instance/Dockerfile:2: '--from=busybox:1@${SHA}' is not a Dockerfile instruction"
+
+new_fixture
+printf '# check=skip=all\nFROM %s\n' "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a leading parser directive other than syntax and escape fails" REL005 \
+  "apps/instance/Dockerfile:1: parser directive # check= is not one REL005 reads"
+
+new_fixture
+printf 'FROM %s AS install\nRUN <<EOF\ntrue\nEOF\nFROM %s\n' "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a heredoc fails: its lines are not read" REL005 \
+  "apps/instance/Dockerfile:2: a heredoc (<<EOF) is not read by REL005"
+
+# 2. A blank line inside a continued instruction: Docker skips it and keeps
+#    joining, so the `--from=` after it belongs to the COPY.
+new_fixture
+printf 'FROM %s\nCOPY \\\n\n   \t\n  --from=busybox:1@%s /bin/sh /bin/sh\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "COPY --from= after a blank line inside the continuation fails, as the COPY's" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s\nCOPY --from=busybox:1@%s /bin/sh /bin/sh %s' "${DHI_RUN}" "${SHA}" "\\" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "an instruction still continued at the end of the file is read" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# 3. `# escape=` is honoured only in the leading directives, before the first
+#    instruction, comment or blank line. Docker ignores it anywhere else and
+#    keeps the backslash, so the backslash continuation is still joined.
+for before in 'an instruction' 'a comment' 'a blank line'; do
+  new_fixture
+  {
+    case "${before}" in
+      'an instruction') printf 'FROM %s\n' "${DHI_RUN}" ;;
+      'a comment') printf '# a comment\n' ;;
+      'a blank line') printf '\n' ;;
+    esac
+    # The backtick is the Dockerfile's escape character, not this shell's.
+    # shellcheck disable=SC2016
+    printf '# escape=`\nFROM %s\nCOPY \\\n  --from=busybox:1@%s /bin/sh /bin/sh\n' "${DHI_RUN}" "${SHA}"
+  } > "${fixture_root}/apps/instance/Dockerfile"
+  assert_violation "a # escape= after a ${before} is not honoured: the backslash still continues" REL005 \
+    "apps/instance/Dockerfile:4: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+done
+
+new_fixture
+printf '# syntax=%s\n#escape=\\\nFROM %s\n' "${DHI_RUN}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "leading # syntax= on the mirror and # escape=\\ pass"
+
+# #3803's second review: five more forms Docker honours that REL005 read as
+# clean. Each was checked with a real `docker buildx build` (Docker 29.5)
+# against a name that cannot resolve: Docker went to fetch the image named.
+# REL005 now reads a narrower language rather than chasing BuildKit's parser,
+# and BuildKit's own provenance (IMG012, scripts/check-build-provenance.sh) is
+# the authoritative check in the required job.
+#
+# 1-3. Docker joins a continued line with nothing between the two parts, so a
+#      continuation that splits a word is refused.
+new_fixture
+printf 'FROM %s AS install\nFROM %s\nCOPY --from=install\\\ner.example/x:1@%s /a /b\n' \
+  "${DHI_DEV}" "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a stage name continued mid-word in COPY --from= fails" REL005 \
+  "apps/instance/Dockerfile:4: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s AS install\nFROM install\\\ner.example/x:1@%s\n' "${DHI_DEV}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a stage name continued mid-word in FROM fails" REL005 \
+  "apps/instance/Dockerfile:3: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s\nCOPY --fr\\\n# a comment between\n\nom=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a flag name continued mid-word, past a comment and a blank line, fails" REL005 \
+  "apps/instance/Dockerfile:5: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s\nCOPY --link\\\n  --from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a continuation whose next line is indented is joined, as Docker joins it, and read" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# 4. A quote in a flag: BuildKit reads --mount's value as CSV and drops the
+#    quotes, and unquotes a flag's name too.
+new_fixture
+printf 'FROM %s AS install\nRUN --mount=type=bind,"from=busybox:1@%s",target=/m true\nFROM %s\n' \
+  "${DHI_DEV}" "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a quoted field in --mount fails" REL005 \
+  "apps/instance/Dockerfile:2: the flag --mount=type=bind,\"from=busybox:1@${SHA}\",target=/m is not a plain --name=value"
+
+new_fixture
+printf 'FROM %s\nCOPY --"from"=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a quoted flag name fails" REL005 \
+  "apps/instance/Dockerfile:2: the flag --\"from\"=busybox:1@${SHA} is not a plain --name=value"
+
+# 5. Whitespace other than space and tab: Docker splits flags on any Unicode
+#    space, and this reader on space and tab.
+new_fixture
+printf 'FROM %s\nCOPY --link\f--from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a form feed between two flags fails" REL005 \
+  "apps/instance/Dockerfile:2: a control character"
+
+new_fixture
+printf 'FROM %s\nCOPY --link\xc2\xa0--from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a no-break space between two flags fails" REL005 \
+  "apps/instance/Dockerfile:2: an instruction line that is not printable ASCII"
+
+new_fixture
+printf 'FROM %s AS install\nRUN 1<<EOF\ntrue\nEOF\nFROM %s\n' "${DHI_DEV}" "${DHI_RUN}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a heredoc with a descriptor in front fails as well" REL005 \
+  "apps/instance/Dockerfile:2: a heredoc (1<<EOF) is not read by REL005"
+
+new_fixture
+printf '# A note \xe2\x80\x94 with a dash\nFROM %s AS install\nRUN true \\\n  && true\nFROM %s\nCOPY --from=install \\\n/a /b\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "a continuation between words, and other text in a comment, pass"
+
+for name in Containerfile Containerfile.proxy proxy.Containerfile; do
+  new_fixture
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps/proxy"
+  printf 'FROM caddy:2@%s\n' "${SHA}" > "${fixture_root}/apps/instance/deploy/vps/proxy/${name}"
+  assert_violation "a ${name} under deploy/vps/ is read as a Dockerfile" REL005 \
+    "apps/instance/deploy/vps/proxy/${name}:1: FROM caddy:2@${SHA} is not a Docker Hardened Image"
+done
 
 new_fixture
 rm "${fixture_root}/apps/instance/Dockerfile"

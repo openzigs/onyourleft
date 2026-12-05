@@ -13,14 +13,18 @@
 # changes what goes into the image, on every push to main that does, and
 # every day, so a new CVE shows here within a day.
 #
-# ⚠️ It is red on the image built from Docker Hub's node image, which carries
-# fixable high CVEs (counts in #3776's pull request); the switch to Docker
-# Hardened Images (#3778) is what turns it green, and that pull request then
-# passes the base's VEX document with `--vex`.
+# #3778: the image is built on Docker Hardened Images, and the scan passes the
+# final stage's base's VEX document with `--vex`, so a CVE Docker has marked
+# not_affected in that base is not a red build. The document is fetched by
+# scripts/verify-dhi-image.sh --vex-dir, which verifies the base (signature,
+# signed name and tag, attestations) and the VEX attestation's own signature
+# first, anonymously from the project's public GHCR mirror. A CVE that has a
+# fix and no VEX statement is still red: the remedy is a newer DHI digest,
+# mirrored by the owner (mirror-base-image.yml, `dhi_images`) and pinned.
 #
-# No secret: `contents: read`. Trivy is pinned by version and SHA-256, read on
-# 2026-12-05 from the release's own checksum list. Standard runner label only
-# (CLAUDE.md section 8).
+# No secret: `contents: read`. Trivy, cosign and regctl are pinned by version
+# and SHA-256, read on 2026-12-05 from each release's own checksum list.
+# Standard runner label only (CLAUDE.md section 8).
 
 name: Scan the instance image
 
@@ -32,6 +36,8 @@ on:
       - apps/instance/package.json
       - pnpm-lock.yaml
       - scripts/scan-image-cves.sh
+      - scripts/verify-dhi-image.sh
+      - scripts/dhi/dhi-2.pub
       - .github/workflows/scan-instance-image.yml
   pull_request:
     paths:
@@ -39,6 +45,8 @@ on:
       - apps/instance/package.json
       - pnpm-lock.yaml
       - scripts/scan-image-cves.sh
+      - scripts/verify-dhi-image.sh
+      - scripts/dhi/dhi-2.pub
       - .github/workflows/scan-instance-image.yml
   schedule:
     - cron: '17 6 * * *'
@@ -77,10 +85,40 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/trivy.tgz" -C "${RUNNER_TEMP}/bin" trivy
           printf '%s\n' "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
+      # The versions mirror-base-image.yml's dhi job and rules.yml use.
+      - name: Install cosign and regctl
+        run: |
+          bin="${RUNNER_TEMP}/dhi-bin"
+          mkdir -p "${bin}"
+          curl -fsSL --retry 3 -o "${bin}/cosign" \
+            https://github.com/sigstore/cosign/releases/download/v2.6.6/cosign-linux-amd64
+          curl -fsSL --retry 3 -o "${bin}/regctl" \
+            https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64
+          printf '%s  %s\n' \
+            5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905 "${bin}/cosign" \
+            3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc "${bin}/regctl" |
+            sha256sum --check --strict
+          chmod +x "${bin}/cosign" "${bin}/regctl"
+          printf '%s\n' "${bin}" >> "${GITHUB_PATH}"
+
+      # The final stage's base: the image the scanned one is built on. Its
+      # VEX document is the one that speaks for the packages this image runs.
+      - name: Verify the base image and keep its VEX document
+        run: |
+          base="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { image = $i; break } } END { print image }' apps/instance/Dockerfile)"
+          bash scripts/verify-dhi-image.sh --vex-dir "${RUNNER_TEMP}/vex" "${base}"
+
       - name: Build the image
         run: |
           docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${GITHUB_SHA}" \
             -f apps/instance/Dockerfile -t onyourleft-instance:scan .
 
       - name: Scan
-        run: bash scripts/scan-image-cves.sh onyourleft-instance:scan
+        run: |
+          # nullglob: with no document the glob is empty, not its own
+          # pattern, so the guard below can fire (#3803's review).
+          shopt -s nullglob
+          vex=()
+          for document in "${RUNNER_TEMP}"/vex/*.vex.json; do vex+=(--vex "${document}"); done
+          [ "${#vex[@]}" -gt 0 ] || { echo '::error::No VEX document was kept for the base image.'; exit 1; }
+          bash scripts/scan-image-cves.sh "${vex[@]}" onyourleft-instance:scan
