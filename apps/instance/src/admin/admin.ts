@@ -124,6 +124,7 @@ import { randomHex, randomToken, sha256Hex } from '../auth/crypto.ts';
 import type { Caller } from '../auth/identity.ts';
 import {
   addressKey,
+  clientKey,
   createRateLimiter,
   sweepPeriodMs,
   type RateLimit,
@@ -1194,7 +1195,7 @@ export function createAdmin(options: AdminOptions): Admin {
 
     /** A sign-in attempt counted, per address and in all, BEFORE anything is looked up. */
     function attemptAllowed(client: ClientInfo): boolean {
-      const addressAllowed = perAddress.allow(addressKey(client.address ?? 'unknown'));
+      const addressAllowed = perAddress.allow(clientKey(client.address));
       return addressAllowed && overall.allow('all');
     }
 

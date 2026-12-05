@@ -1635,3 +1635,18 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   as written (the project, as operator, can read what is synced to it), and D-11's web-build rule
   is unchanged. Every other instance keeps D-6 and D-8 as written. This entry only points there.
   The body above is not edited.
+- **2026-12-05** — **Proposed, for the owner: D-8's account-change notice, as #3744 builds it.**
+  (1) D-8 says a device is shown *"every entry made by a key other than its own"*. A key added is
+  the one exception: its entry is shown on **every key but the one it added**, the key whose link
+  code added it included, because the minting key is the entry's actor. Read as written, a rider
+  with one device who linked a second was told on no device. On the minting device the notice
+  reads *"A new key was added to your account on {day}, by a link code from this device."* Every
+  other entry keeps D-8's rule (`apps/instance/src/auth/identity.ts` §`noticedBy`). (2) The notice
+  of a key added **with a link code** carries a one-tap *"Not mine: revoke the key added on
+  {day}"*, draft wording under D-14 Q6, with no confirmation. It is offered only while that key is
+  live, is not the reading device, and **was added after the reading device was**. A device's mark
+  starts at 0, so a newly linked device is also shown the earlier additions, the rider's own older
+  devices among them, and those are revoked from the device list behind its confirmation, as is a
+  key added by recovery (`apps/web/src/instance/account-change-notices.ts` §`newKeyToRevoke`). It
+  adds no authority: a live key could already revoke another with a session alone (R1). The body
+  above is not edited. (#3744)

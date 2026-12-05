@@ -1007,6 +1007,11 @@ address, and a mailed code is refused `address_unbound` at redemption if its add
 cleared. Clearing an established address (`POST /v1/auth/recovery-email/clear`) and the full reset
 (`POST /v1/auth/recovery/reset`) each need a recovery code or a code mailed to an established address.
 
+**A recovery code is twenty-four characters, in six groups of four: 118.9 bits** (#3744). It lives
+until it is used or replaced, and the instance keeps only its SHA-256, which OWASP ASVS 5.0 V6.5.2
+allows for a secret of 112 bits or more. The sixteen-character codes issued before #3744 (79 bits)
+still work as they are; a rider who wants the longer kind replaces their codes with the full reset.
+
 ## Voice on Discord
 
 With `OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE` and `OYL_INSTANCE_DISCORD_GUILD_ID` set, the instance's bot
