@@ -33,6 +33,36 @@ did not: no screenshots taken, wording not listed, the questions not written dow
 
 **Nobody dispatched by a workflow merges.** The session that ran the workflow asks the owner.
 
+## Hosted checklist
+
+Applies to a hosted deploy change: the scope is stated once, in `docs/agents/instance.md`, "Which
+changes these rules cover" (it excludes `docs/self-hosting/home-machine.md`, and includes logging,
+request handling, error reporting or a new dependency in `apps/instance/src/`, and the hosted gates and
+rule texts themselves). The rules are in the same
+file, "Hosted deploy rules", and in short in `apps/instance/CLAUDE.md`; the owner ruled on 2026-12-04
+that every agent adheres to them.
+
+- **Implementer:** apply the checklist and list it, ticked, in the PR body under **"Hosted checklist"**:
+  host-neutral templates only; nothing from the real deployment (addresses, tailnet names, account and
+  key IDs, ping URLs, ntfy topics, contact points, bucket names, the ACME account URI, raw check or drill
+  output, the setup log, drill athlete keys); secrets only in `OYL_INSTANCE_SECRETS_DIR` and `.env`
+  holds none; MCP credentials go in user-scope config, never `.mcp.json`; no IP address in any log;
+  no request-capturing error tracker, fail2ban or CrowdSec; no workflow gains a deploy credential of any
+  kind (secret, variable, OIDC trust, deploy key, self-hosted runner, webhook, an image the box pulls), a
+  deploy step or a hostname; deploys build only owner-signed tags, verified on the box with no bypass,
+  and no agent creates or moves a tag; evidence is PASS/FAIL lines and timings only, with synthetic
+  fixtures. No agent session runs on the hosted box once the first invite is sent. Once
+  `scripts/check-pr-text.sh` is on `main` (#3737), run it over the PR's title, body, comments and
+  commit messages before asking for review.
+- **Reviewer:** check the checklist against the diff and the PR body. Any item failed is a
+  **blocking** finding. A leaked value is blocking even if the PR is otherwise sound: say to delete it
+  (not edit it) and rotate the secret, and never quote it: name the file, line and kind. Once
+  `scripts/check-pr-text.sh` is on `main`, run it over your review before you post it.
+- **Both:** the PR also needs a **Fable 5.2 security review of its final head before merge** (owner
+  ruling 2026-12-04); a push after the review needs it again.
+  It is an owner-arranged gate: list it under "Waiting on the owner" and never claim it. For the
+  reviewer it is not a blocking finding.
+
 ## The machine and the checkout
 
 - **Node 26.** `.nvmrc` says 26 and `engines` refuses anything else. If `node --version` is not 26,
