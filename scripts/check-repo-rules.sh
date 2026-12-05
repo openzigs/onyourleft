@@ -1217,6 +1217,24 @@ check_no_hosted_secrets_tracked() {
 
 check_no_hosted_secrets_tracked
 
+# Not a rule, a notice (#3761): the hooks in `.githooks/` refuse a secret path
+# and a deployment value BEFORE a commit leaves the machine, and they run only
+# once a clone sets `core.hooksPath` to `.githooks`. Nothing else says when a
+# clone has not, so this does, on stderr, without changing the exit status.
+# Only for this script's own checkout (not a fixture the suite points it at),
+# and not in CI, which runs no hooks and checks the range instead.
+notice_hooks_path() {
+  local hooks_path
+  [ -z "${CI:-}" ] || return 0
+  [ "${ROOT}" = "$(cd "${HOSTED_SECRET_DIR}/.." && pwd)" ] || return 0
+  [ -e "${ROOT}/.git" ] && [ -d "${ROOT}/.githooks" ] || return 0
+  hooks_path="$(git -C "${ROOT}" config --get core.hooksPath 2> /dev/null)"
+  case "${hooks_path}" in .githooks | .githooks/ | "${ROOT}/.githooks" | "${ROOT}/.githooks/") return 0 ;; esac
+  printf 'check-repo-rules: note: core.hooksPath is %s, not .githooks, so the hooks that refuse a secret path or a deployment value before a commit leaves this machine (REL003, REL004) do not run. Turn them on: git config core.hooksPath .githooks (CONTRIBUTING.md; git then reads no hook from .git/hooks).\n' \
+    "${hooks_path:-unset}" >&2
+}
+notice_hooks_path
+
 # --- REL004: no real deployment value in a host-neutral template (#3726) ------
 # The security review of 2026-12-04 let the hosted server build-out be public
 # only as HOST-NEUTRAL templates carrying no value from the real deployment.

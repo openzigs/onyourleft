@@ -1994,8 +1994,9 @@ expect_refused "a backup" "${backups[@]}"
 # An editor's or merge tool's copy of a refused name is refused as well (the
 # #3758 security review): it holds the file's content, and `git add -A` while
 # the file is open stages vim's swap file with no force needed. Every sample as
-# vim's `.name.swp` and `.name.swo`, Emacs's `#name#`, a merge tool's `.orig`,
-# nano's `.save`, and a backup of a backup (`.bak~`), which unwraps twice.
+# vim's `.name.swp`, `.name.swo` and `.name.swn`, Emacs's `#name#`, a merge
+# tool's `.orig`, nano's `.save`, `.old`, a rejected hunk's `.rej`, `.tmp`, and
+# a backup of a backup (`.bak~`), which unwraps twice (#3761 added four).
 # `sample_copy <sample> <prefix> <suffix>`: the sample's name wrapped, in the
 # sample's own directory.
 sample_copy() {
@@ -2006,10 +2007,11 @@ sample_copy() {
 editor_copies=()
 for sample in "${refusing_samples[@]}"; do
   editor_copies+=("$(sample_copy "${sample}" . .swp)" "$(sample_copy "${sample}" '#' '#')" \
-    "${sample}.orig")
+    "${sample}.orig" "${sample}.old" "${sample}.tmp")
 done
 for sample in "${refusing_seconds[@]}"; do
-  editor_copies+=("$(sample_copy "${sample}" . .swo)" "${sample}.save" "${sample}.bak~")
+  editor_copies+=("$(sample_copy "${sample}" . .swo)" "$(sample_copy "${sample}" . .swn)" \
+    "${sample}.save" "${sample}.bak~" "${sample}.rej")
 done
 new_fixture
 track_in_fixture "${editor_copies[@]}"
@@ -2075,6 +2077,65 @@ run_fixture
 expect_refused "below an ignored directory, even an allowed name:" "${below_ignored_dir[@]}"
 expect_refused "a key name with a template's suffix:" "${key_templates[@]}"
 
+# A listed NAME used as a directory (#3761): `.gitignore` ignores a directory a
+# glob with no trailing `/` matches, and everything under it, so the rule
+# refuses it too. Each directory is decided as a directory, shallowest first;
+# below one that is refused, no `!` line re-allows even a template name. And a
+# copied directory (`secrets.bak/`, `caddy_data~/`) is a copy like a file's.
+name_as_dir=(id_rsa_keys/notes.txt .env.local/x.txt deploy/id_ed25519_old/readme.md
+  certs/server.pem/notes.txt ops/.netrc/config backup/rclone.conf/remote.txt
+  id_rsa_keys/instance.env.example apps/web/.cursor/mcp.json/notes.txt
+  apps/instance/deploy/vps/.deployed/log.txt)
+copied_dirs=(apps/instance/deploy/vps/secrets.bak/instance-secret-key
+  apps/instance/deploy/home/secrets~/b2/application-key ops/caddy_data.old/caddy/account.json
+  caddy_config.orig/autosave.json deploy/server.pem.tmp/notes.txt)
+new_fixture
+track_in_fixture "${name_as_dir[@]}" "${copied_dirs[@]}"
+run_fixture
+expect_refused "below a directory a name glob matches:" "${name_as_dir[@]}"
+expect_refused "below a copied directory:" "${copied_dirs[@]}"
+# Not a directory that merely contains a listed name, nor one a `!` line
+# re-allows as a directory (`.gitignore` re-includes `id_rsa.pub/` too).
+dir_near_misses=(my_id_rsa/notes.md .envrc.d/notes.md docs/env/readme.md
+  apps/instance/deploy/vps/secrets-docs/readme.md id_rsa.pub/readme.md)
+new_fixture
+track_in_fixture "${dir_near_misses[@]}"
+run_fixture
+expect_allowed "below a directory that is not refused:" "${dir_near_misses[@]}"
+
+# The unwrapping has a bound and checks each form once (#3761). Every form is a
+# piece of the name, but vim's swap file strips a `.` as well as `.swp`, so a
+# name of many dots and many `.swp`s used to unwrap to 2^n forms and run for
+# hours. Three dots and fifteen `.swp`s: 58 distinct forms, under the bound, so
+# the deepest (`...server.pem`) is reached and refused by `*.pem` itself, not
+# by the bound. Thirty of each: hundreds of distinct forms, so the name is
+# refused by the bound, at once, though it is no copy of a secret.
+many_swp() {
+  local n="$1" out=""
+  while [ "${n}" -gt 0 ]; do
+    out="${out}.swp"
+    n=$((n - 1))
+  done
+  printf '%s' "${out}"
+}
+nested_pem="deploy/...server.pem$(many_swp 15)"
+nested_bound="notes/..............................readme$(many_swp 30)"
+new_fixture
+track_in_fixture "${nested_pem}" "${nested_bound}"
+run_fixture
+if grep -qF -- "REL003: ${nested_pem}: tracked, and it matches the hosted-secret path \`*.pem\`" \
+  <<< "${fixture_out}"; then
+  ok "REL003 unwraps a deeply nested swap file once per form, down to *.pem"
+else
+  not_ok "REL003 unwraps a deeply nested swap file once per form, down to *.pem" "${fixture_out}"
+fi
+if grep -qF -- "REL003: ${nested_bound}: tracked, and it matches the hosted-secret path \`more than 64 editor or backup copy forms" \
+  <<< "${fixture_out}"; then
+  ok "REL003 refuses a name with more copy forms than the bound"
+else
+  not_ok "REL003 refuses a name with more copy forms than the bound" "${fixture_out}"
+fi
+
 # `.mcp.json` at the root and deep, side by side in one repository: the pair the
 # review asked for, so a rule that only reads one of them fails here by name.
 new_fixture
@@ -2105,10 +2166,11 @@ check_committable() {
   fi
 }
 for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}" \
-  "${editor_copies[@]}" "${named_copies[@]}" "${below_ignored_dir[@]}" "${key_templates[@]}"; do
+  "${editor_copies[@]}" "${named_copies[@]}" "${below_ignored_dir[@]}" "${key_templates[@]}" \
+  "${name_as_dir[@]}" "${copied_dirs[@]}"; do
   check_ignored "${sample}"
 done
-for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}"; do
+for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}" "${dir_near_misses[@]}"; do
   check_committable "${sample}"
 done
 # A signing key name stays ignored whatever `!` line the section above it gains
@@ -2454,7 +2516,9 @@ git -C "${fixture_root}" add other.md
 fixture_git commit -q -m other
 fixture_git merge -q --no-ff -m merge side
 head="$(fixture_git rev-parse HEAD)"
-run_range() { (cd "${fixture_root}" && bash "${SECRET_PATHS}" range "$@" 2>&1); }
+# With the runner's GITHUB_EVENT_NAME unset, as on a push or by hand: under a
+# pull request a base that is no use is a failure (cases below).
+run_range() { (cd "${fixture_root}" && env -u GITHUB_EVENT_NAME bash "${SECRET_PATHS}" range "$@" 2>&1); }
 out="$(run_range "${base}" "${head}")"
 expect_status "the range check refuses a file added in any commit, behind a merge" 1 $? "${out}" \
   "REL003: .netrc: added in ${added}"
@@ -2502,6 +2566,168 @@ fixture_git commit -q -m delete
 out="$(run_range "${renamed_base}" "$(fixture_git rev-parse HEAD)")"
 expect_status "the range check refuses a secret renamed into place and deleted" 1 $? "${out}" \
   "REL003: .mcp.json: added in ${renamed}"
+# A base that is no use is a failure under a pull request or a merge-queue
+# entry, where the base is always known (#3761); only a push falls back.
+# `GITHUB_EVENT_NAME` is the runner's own variable, so the cases above run with
+# it unset (`run_range`) and these set it.
+range_head="$(fixture_git rev-parse HEAD)"
+for event in pull_request merge_group; do
+  out="$(cd "${fixture_root}" && GITHUB_EVENT_NAME="${event}" bash "${SECRET_PATHS}" range \
+    0000000000000000000000000000000000000000 "${range_head}" 2>&1)"
+  expect_status "the range check fails closed on a zero base under ${event}" 2 $? "${out}" \
+    "a ${event} always has one"
+  out="$(cd "${fixture_root}" && GITHUB_EVENT_NAME="${event}" bash "${SECRET_PATHS}" range \
+    1234567890abcdef1234567890abcdef12345678 "${range_head}" 2>&1)"
+  expect_status "the range check fails closed on a base not in the clone under ${event}" 2 $? \
+    "${out}" "a ${event} always has one"
+done
+out="$(cd "${fixture_root}" && GITHUB_EVENT_NAME=push bash "${SECRET_PATHS}" range \
+  0000000000000000000000000000000000000000 "${range_head}" 2>&1)"
+expect_status "the range check still falls back on a push" 1 $? "${out}" \
+  "REL003: .netrc: added in ${added}"
+
+# A path whose first byte is 0x01 is checked, not read as a commit header
+# (#3761): the walks marked a commit with that byte, so this one was skipped.
+ctl_base="$(fixture_git rev-parse HEAD)"
+ctl_path="$(printf '\001')keys/.mcp.json"
+mkdir -p "${fixture_root}/$(printf '\001')keys"
+printf '{}\n' > "${fixture_root}/${ctl_path}"
+git -C "${fixture_root}" add -f -- "${ctl_path}"
+fixture_git commit -q -m ctl
+ctl_added="$(fixture_git rev-parse --short=12 HEAD)"
+out="$(run_range "${ctl_base}" "$(fixture_git rev-parse HEAD)")"
+expect_status "the range check reads a path that starts with 0x01 as a path" 1 $? "${out}" \
+  "keys/.mcp.json: added in ${ctl_added}"
+# And a secret under a directory called "\n" that is not the commit's first
+# name: only the first name after a header loses a newline, so "\n/.mcp.json"
+# is not read as the header "/.mcp.json". The 0x01 name sorts before it.
+nl_base="$(fixture_git rev-parse HEAD)"
+nl_dir="$(printf '\nx')"
+nl_dir="${nl_dir%x}"
+mkdir -p "${fixture_root}/${nl_dir}"
+printf 'x\n' > "${fixture_root}/$(printf '\001')a"
+printf '{}\n' > "${fixture_root}/${nl_dir}/.mcp.json"
+git -C "${fixture_root}" add -f -- "$(printf '\001')a" "${nl_dir}/.mcp.json"
+fixture_git commit -q -m newline
+nl_added="$(fixture_git rev-parse --short=12 HEAD)"
+out="$(run_range "${nl_base}" "$(fixture_git rev-parse HEAD)")"
+expect_status "the range check reads a name under a directory called newline as a path" 1 $? \
+  "${out}" "/.mcp.json: added in ${nl_added}"
+
+# A shallow clone exits 2 (#3761): a walk stops at its boundary, so the range
+# is not read in full, whatever the base.
+shallow_dir="$(mktemp -d)"
+git clone -q --depth 1 "file://${fixture_root}" "${shallow_dir}/clone" 2> /dev/null
+shallow_head="$(git -C "${shallow_dir}/clone" rev-parse HEAD)"
+out="$(cd "${shallow_dir}/clone" && env -u GITHUB_EVENT_NAME bash "${SECRET_PATHS}" range \
+  "${shallow_head}" "${shallow_head}" 2>&1)"
+expect_status "the range check fails closed in a shallow clone" 2 $? "${out}" "is shallow"
+out="$(cd "${shallow_dir}/clone" && env -u GITHUB_EVENT_NAME bash "${SECRET_PATHS}" range \
+  0000000000000000000000000000000000000000 "${shallow_head}" 2>&1)"
+expect_status "the range check does not fall back in a shallow clone" 2 $? "${out}" "is shallow"
+rm -rf "${shallow_dir}"
+cleanup_fixture
+
+# pre-push reads a path whose first byte is 0x01 as a path, and it no longer
+# turns the commit's other files into unreadable ones (#3761): the 0x01 name
+# was taken for a header, every file after it in that commit was read as
+# `<name>:<file>`, which git could not find, and REL004 passed over a value.
+# The same for a name under a directory called "\n": git puts a newline before
+# a commit's first name only, and taking one off every name made "\n/notes"
+# read as the header "/notes". The 0x01 name sorts first, so "\n/notes" is not.
+new_fixture
+remote_dir="$(mktemp -d)"
+git init -q --bare "${remote_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${remote_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+newline_dir="$(printf '\nx')"
+newline_dir="${newline_dir%x}"
+printf 'x\n' > "${fixture_root}/$(printf '\001')notes"
+mkdir -p "${fixture_root}/${newline_dir}" "${fixture_root}/apps/instance/deploy/vps"
+printf 'x\n' > "${fixture_root}/${newline_dir}/notes"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+git -C "${fixture_root}" add -- "$(printf '\001')notes" "${newline_dir}/notes" \
+  apps/instance/deploy/vps/up.sh
+fixture_git commit -q -m value
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+expect_status "the pre-push hook reads a commit with a 0x01 name in it" 1 $? "${out}" \
+  "REL004: apps/instance/deploy/vps/up.sh:2: in ${added}"
+rm -rf "${remote_dir}"
+cleanup_fixture
+
+# A new branch is checked against the tracking refs of the remote it is pushed
+# to, not every remote's (#3761): a commit another remote already has is still
+# published by this push. The secret goes to `mirror` first, with the hooks
+# off; pushing the same commit to `origin` as a new branch is refused.
+new_fixture
+origin_dir="$(mktemp -d)"
+mirror_dir="$(mktemp -d)"
+git init -q --bare "${origin_dir}"
+git init -q --bare "${mirror_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${origin_dir}"
+git -C "${fixture_root}" remote add mirror "${mirror_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+printf 'x\n' > "${fixture_root}/.netrc"
+git -C "${fixture_root}" add -f .netrc
+fixture_git commit -q -m add
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" -c core.hooksPath=/dev/null push -q mirror main
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main:feature 2>&1)"
+expect_status "the pre-push hook reads a new branch against the remote it is pushed to" 1 $? \
+  "${out}" "REL003: .netrc: added in ${added}"
+if git -C "${origin_dir}" rev-parse -q --verify refs/heads/feature > /dev/null; then
+  not_ok "the refused new branch did not reach the remote"
+else
+  ok "the refused new branch did not reach the remote"
+fi
+# Run by hand with no remote, it says how git runs it rather than guessing.
+out="$(cd "${fixture_root}" && printf '' | bash "${SECRET_PATHS}" pre-push 2>&1)"
+expect_status "pre-push with no remote fails closed" 2 $? "${out}" "usage"
+rm -rf "${origin_dir}" "${mirror_dir}"
+cleanup_fixture
+
+# check-repo-rules.sh says when its own clone has not turned the hooks on
+# (#3761), outside CI, and stays silent once it has. A copy of the checker in
+# a fixture repository's own scripts/, run with no root, so the fixture is its
+# own checkout. The notice is a note and not a finding; the copy's other
+# findings (it has none of the repository's files) are not this case's.
+new_fixture
+git -C "${fixture_root}" init -q
+mkdir -p "${fixture_root}/scripts" "${fixture_root}/.githooks"
+cp "${CHECKER}" "${SECRET_LIB}" "${SECRET_LIST}" "${fixture_root}/scripts/"
+cp "${HOOKS_DIR}/pre-commit" "${HOOKS_DIR}/pre-push" "${fixture_root}/.githooks/"
+hooks_note='check-repo-rules: note: core.hooksPath is unset, not .githooks'
+out="$(env -u CI bash "${fixture_root}/scripts/check-repo-rules.sh" 2>&1)"
+if grep -qF -- "${hooks_note}" <<< "${out}"; then
+  ok "check-repo-rules.sh notes a clone whose hooks are off"
+else
+  not_ok "check-repo-rules.sh notes a clone whose hooks are off" "${out}"
+fi
+out="$(CI=true bash "${fixture_root}/scripts/check-repo-rules.sh" 2>&1)"
+if grep -qF -- 'core.hooksPath' <<< "${out}"; then
+  not_ok "check-repo-rules.sh says nothing of the hooks in CI" "${out}"
+else
+  ok "check-repo-rules.sh says nothing of the hooks in CI"
+fi
+git -C "${fixture_root}" config core.hooksPath .githooks
+out="$(env -u CI bash "${fixture_root}/scripts/check-repo-rules.sh" 2>&1)"
+if grep -qF -- 'core.hooksPath' <<< "${out}"; then
+  not_ok "check-repo-rules.sh says nothing once the hooks are on" "${out}"
+else
+  ok "check-repo-rules.sh says nothing once the hooks are on"
+fi
 cleanup_fixture
 
 # --- REL003: the paths #3726 added ------------------------------------------

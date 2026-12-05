@@ -101,13 +101,18 @@ id_ed25519*.example
 apps/instance/deploy/**/*.pub
 # An editor or backup copy of any of them is ignored as well (REL003 refuses a
 # copy of a refused name), and so is every other: a `.bak`, an editor's `~`, a
-# merge tool's `.orig`, nano's `.save`, vim's swap files and Emacs's autosave.
+# merge tool's `.orig`, nano's `.save`, vim's swap files and Emacs's autosave,
+# and since #3761 `.old`, a rejected patch hunk's `.rej` and `.tmp`.
 *.bak
 *~
 *.orig
 *.save
 *.swp
 *.swo
+*.swn
+*.old
+*.rej
+*.tmp
 \#*#
 
 # Signing material (#95, #1761): the names `scripts/check-repo-rules.sh`

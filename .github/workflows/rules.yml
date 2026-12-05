@@ -39,7 +39,10 @@
 #            the app launched in a booted simulator and still running 30 s on;
 #            since #3615 only when the change can affect the app
 #   changes  since #3615, the filter that decides whether `ios` runs: a
-#            diff and scripts/ios-affected.sh, seconds on `ubuntu-latest`
+#            diff and scripts/ios-affected.sh, seconds on `ubuntu-latest`;
+#            since #3767 also whether a PULL REQUEST runs `tests-1` to
+#            `tests-4` and `browser-1` to `browser-5`, through
+#            scripts/web-affected.sh (the merge queue and `main` always do)
 #
 # ⚠️ A new gate goes INSIDE one of those shards. A new job is a new shard, and
 # a shard the `rules` job does not `needs` is a gate that cannot block a merge:
@@ -387,6 +390,12 @@ jobs:
       #   valhalla build and upload script tests -- #2320. The suites of
       #   apps/web/tools/valhalla/build-graph.sh (a fake `docker`) and
       #   upload.sh (a fake `aws` and `curl`): no image, no bucket, no network.
+      #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
+      #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
+      #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
+      #   for `/`, and synthetic fixtures only. No box, no network, no secret.
+      #   `vps shellcheck` reads those scripts; it is its own entry because
+      #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
       # Every one of these is also what it was before #651 in every other way:
       # the same command, and its failure fails the job. Most checkers need
@@ -443,7 +452,11 @@ jobs:
           'valhalla upload script tests' 'bash apps/web/tools/valhalla/upload.test.sh'
           'shard results checker tests' 'bash scripts/check-shard-results.test.sh'
           'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
+          'web change filter tests' 'bash scripts/web-affected.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
+          'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
+          'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
+          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as
@@ -621,6 +634,9 @@ jobs:
   # gate, leaves these three jobs.
   tests-1:
     name: Tests (1 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop, and docs/agents/ci.md section 4c "Shards
     # -- #1285". ⚠️ NOT a bound on a Vitest hang: Vitest cannot interrupt a
@@ -712,6 +728,9 @@ jobs:
 
   tests-2:
     name: Tests (2 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -796,6 +815,9 @@ jobs:
 
   tests-3:
     name: Tests (3 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -838,6 +860,9 @@ jobs:
 
   tests-4:
     name: Tests (4 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -935,6 +960,9 @@ jobs:
   # #2376" has the measurements.
   browser-1:
     name: Browser gate (1 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop. The stops nested inside this one, on the
     # slower runner (docs/agents/ci.md section 4c "Shards -- #1285" has the
@@ -1084,6 +1112,9 @@ jobs:
   # `test:browser:shard-2` runs the `chromium` project over its own spec files.
   browser-2:
     name: Browser gate (2 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1132,6 +1163,9 @@ jobs:
   # have the CPU to themselves.
   browser-3:
     name: Browser gate (3 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1178,6 +1212,9 @@ jobs:
   # runs the `chromium` project over its own spec files.
   browser-4:
     name: Browser gate (4 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1224,6 +1261,9 @@ jobs:
   # runs the `chromium` project over its own spec files.
   browser-5:
     name: Browser gate (5 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1282,18 +1322,30 @@ jobs:
   # group and the commit before the push on `main`, and anything it cannot
   # read builds. Its suite runs in the `checks` shard.
   #
+  # Since #3767 it decides the Vitest and browser shards too, on a PULL REQUEST
+  # only: scripts/web-affected.sh writes `web=false` when the pull request's
+  # diff holds no path that can affect what they test (apps/web, apps/mobile,
+  # packages/, apps/instance outside deploy/ -- less its home deploy, which the
+  # instance's tests read -- the install, the root configuration, every
+  # workflow, and each document and script a test reads), and `web=true` on
+  # every other event. Those nine shards run on any answer but exactly 'false',
+  # and on any event but `pull_request` whatever it says: the merge queue and
+  # `main` test every change. Its suite, which derives the files the tests
+  # read, runs in the `checks` shard.
+  #
   # It is a shard like the others, in `rules`'s `needs:`, so a filter that
   # failed fails the required check rather than allowing a skip. It reads
   # `github.event.before` and the queue's `base_sha` and nothing from the
   # pull_request payload: a pull request's base is the test merge's own parent.
   # It installs nothing, and fetches the base commit's trees and not its blobs.
   changes:
-    name: iOS change filter
+    name: Change filter
     runs-on: ubuntu-latest
     # A checkout, one fetch and a diff: seconds. Five minutes is a stop.
     timeout-minutes: 5
     outputs:
       ios: ${{ steps.filter.outputs.ios }}
+      web: ${{ steps.web.outputs.web }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1311,6 +1363,14 @@ jobs:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           PUSH_BASE: ${{ github.event.before }}
         run: bash scripts/ios-affected.sh
+
+      # Writes `web=true` or `web=false`, and the reason to this job's summary.
+      # Every event but `pull_request` is `web=true` (#3767).
+      - name: Can this pull request affect the web tests and the browser gate
+        id: web
+        env:
+          EVENT: ${{ github.event_name }}
+        run: bash scripts/web-affected.sh
 
   # --- Shard 12 of 12: the iOS app, built and launched in a simulator (#1756) ---
   #
@@ -1525,8 +1585,13 @@ jobs:
   #   `changes` job succeeded AND wrote exactly 'false'. Then a skipped `ios`
   #   passes, and the log of this job says it was skipped as allowed. A failed
   #   or cancelled `ios` still fails; so does a skipped one on any other
-  #   answer, an empty one included; and every other shard is as strict as
-  #   before.
+  #   answer, an empty one included.
+  #
+  #   And since #3767 the nine Vitest and browser shards, on a PULL REQUEST
+  #   only, when the same `changes` job succeeded AND its `web` output is
+  #   exactly 'false'. Under `merge_group` and `push` that part is empty, so
+  #   a skipped test shard fails the check there whatever the filter said.
+  #   Every other shard (`checks`, `lint`, `changes`) is as strict as before.
   #
   # No `continue-on-error` anywhere in this file, for the same reason: on a job
   # it reports a failure here as `success`.
@@ -1546,5 +1611,5 @@ jobs:
       - name: Every shard succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIP_ALLOWED: ${{ needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '' }}
+          SKIP_ALLOWED: ${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}
         run: bash scripts/check-shard-results.sh
