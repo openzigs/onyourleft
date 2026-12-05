@@ -210,6 +210,33 @@ export interface IdentityLimits {
    */
   readonly confirmationRequestsPerAthletePerDay: number;
   /**
+   * How many recovery-code mails one athlete may be sent in a UTC day (#3781,
+   * the Fable reviews of #3769 and #3773), whichever of their addresses was
+   * asked for — but **only while the day's recovery share is under
+   * pressure** ({@link RecoveryMailer.recoveryUnderPressure}), and counting
+   * only the mails asked for from then on (the Fable review of #3796).
+   * Counted INSIDE the mail queue, once the address has been found to be an
+   * athlete's, so the answer to `POST /v1/auth/recover/email` stays the same
+   * whether or not it is: over it, the request is answered as every other is,
+   * no mail goes, and the mailer logs a problem line and counts it
+   * ({@link RecoveryMailer.recoveryCapped}). Without it a caller asking, an
+   * hour apart, for a few held addresses — each under
+   * {@link emailRecoveryPerAddress} — could spend the recovery codes' share
+   * of the day's send budget (`mail/smtp-mailer.ts` §`mailShares`) and leave
+   * another rider who has lost their devices with no mail until midnight UTC.
+   *
+   * Why not always: the route needs no sign-in, so a cap that counted every
+   * request would let a stranger who knows a rider's address spend her three
+   * in the first minute of the day and stop her recovery mail until
+   * midnight. On an ordinary day nobody can be capped; to spend a rider's
+   * cap a caller must first push the day's count past half the recovery
+   * share, the many-address flood the cap exists to stop.
+   *
+   * A count, not a {@link RateLimit}, for {@link confirmationRequestsPerAthletePerDay}'s
+   * reason: the key is an athlete id, the window the budget's UTC day.
+   */
+  readonly recoveryMailsPerAthletePerDay: number;
+  /**
    * How many links one athlete may have mailed to one address. Keyed by the
    * PAIR, so one athlete cannot use up another's share: Mallory asking for
    * Anna's address as often as she likes leaves Anna's own requests untouched.
@@ -293,6 +320,10 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   // Chosen: a rider gives an address once, and again for a typo; three a day
   // is far under the daily send budget, so no one account can spend it.
   confirmationRequestsPerAthletePerDay: 3,
+  // Chosen: a rider who has lost their devices asks once, and again if the
+  // mail was slow or went to spam; three a day is far under the recovery
+  // codes' share, so a few accounts cannot spend it.
+  recoveryMailsPerAthletePerDay: 3,
   confirmationsPerAthleteAddress: { limit: 3, windowMs: 60 * 60_000 },
   confirmationsPerAddress: { limit: 10, windowMs: 60 * 60_000 },
   firstLinksPerAddress: { limit: 3, windowMs: 60 * 60_000 },
@@ -338,6 +369,18 @@ export interface RecoveryMailer {
    * carries no code and no link.
    */
   notice(address: string, mail: RecoveryMailText): Promise<void>;
+  /**
+   * Whether the day's recovery-code share is under pressure (#3781, the
+   * Fable review of #3796): only then is the per-athlete cap
+   * ({@link IdentityLimits.recoveryMailsPerAthletePerDay}) enforced. A mailer
+   * with no daily budget leaves it out, and is never under pressure.
+   */
+  recoveryUnderPressure?(): Promise<boolean>;
+  /**
+   * A recovery-code mail the per-athlete cap dropped (#3781): the mailer
+   * logs a problem line and counts it, with no address and no athlete.
+   */
+  recoveryCapped?(): void;
 }
 
 export interface IdentityOptions {
@@ -354,6 +397,8 @@ export interface IdentityOptions {
   readonly emailRecovery?: RecoveryMailer;
   /** Where a queued mail's unexpected failure is logged, by its name alone (#3743). */
   readonly log?: LogSink;
+  /** Called for each mail dropped because the mail queue was full (#3781): `/metrics`' counter. */
+  readonly onMailDropped?: () => void;
   readonly limits?: IdentityLimits;
   /** The device keys of the owner and the deputy, who moderate (#83, ruling Q13). */
   readonly moderators?: Moderators;
@@ -527,9 +572,16 @@ export interface Identity {
    */
   mailSettled(): Promise<void>;
   /**
+   * Waits for every mail queued so far, for at most `boundMs` (#3781): the
+   * instance's stop. `false` if the bound came first.
+   */
+  drainMail(boundMs: number): Promise<boolean>;
+  /**
    * Queue the notices the day's mail budget refused, kept owed in the store
    * (#3743): the instance calls this every hour (`instance.ts`), so a notice
-   * goes at the latest in the first hour of the next UTC day.
+   * goes at the latest in the first hour of the next UTC day. First, and
+   * with or without a mailer, every notice owed for longer than
+   * {@link OWED_NOTICE_MAX_AGE_SECONDS} is deleted unsent (#3781).
    */
   sendOwedNotices(): void;
   /**
@@ -706,6 +758,15 @@ const RECOVERY_CHANGES: readonly RecoveryChange[] = [
 /** How many owed notices one try sends at most: the rest wait for the next. */
 const OWED_NOTICES_PER_TRY = 100;
 
+/**
+ * How long a notice may stay owed (#3781): one owed for longer is deleted
+ * unsent. A row holds a rider's address, so a long outage, or SMTP switched
+ * off with notices still owed, must not leave the only copy of an address
+ * the rider has since removed in that table for good. A notice a week late
+ * no longer warns of anything the rider could still stop.
+ */
+export const OWED_NOTICE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
   fields === undefined ? { ok: false, code } : { ok: false, code, fields };
 
@@ -864,7 +925,7 @@ export function createIdentity(options: IdentityOptions): Identity {
   const registrations = createRateLimiter(limits.registrationPerAddress, now);
   const mailer = options.emailRecovery;
   // #3743: every mail goes out after its request is answered, one at a time.
-  const mailQueue = createMailQueue(options.log);
+  const mailQueue = createMailQueue(options.log, undefined, options.onMailDropped);
   /**
    * Queue a notice of `changes` to each of `addresses` of `athleteId`'s
    * account (#3743): no code, no link. A notice the day's budget refused is
@@ -899,6 +960,9 @@ export function createIdentity(options: IdentityOptions): Identity {
    * owed for the next try, and ends this one, as a refusal by the budget does.
    */
   const sendOwedNotices = async (): Promise<void> => {
+    // Before anything is sent, and with no mailer too (#3781): what is too
+    // old to send goes unsent, so SMTP switched off cannot keep it for good.
+    await store.dropOwedRecoveryNoticesBefore(seconds() - OWED_NOTICE_MAX_AGE_SECONDS);
     if (mailer === undefined) return;
     for (const owed of await store.listOwedRecoveryNotices(OWED_NOTICES_PER_TRY)) {
       const changes = RECOVERY_CHANGES.filter((change) => owed.changes.includes(change));
@@ -916,6 +980,10 @@ export function createIdentity(options: IdentityOptions): Identity {
   const confirmationRequests = createRateLimiter(limits.confirmationRequestsPerAthlete, now);
   const confirmationRequestsToday = createRateLimiter(
     { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
+    now,
+  );
+  const recoveryMailsToday = createRateLimiter(
+    { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
     now,
   );
   const confirmationsPerPair = createRateLimiter(limits.confirmationsPerAthleteAddress, now);
@@ -1223,6 +1291,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     emailPerAddress,
     confirmationRequests,
     confirmationRequestsToday,
+    recoveryMailsToday,
     confirmationsPerPair,
     confirmationsPerAddress,
     firstLinksPerAddress,
@@ -1240,6 +1309,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     ownerClaim,
     emailRecoveryEnabled: mailer !== undefined,
     mailSettled: () => mailQueue.settled(),
+    drainMail: (boundMs) => mailQueue.drain(boundMs),
     sendOwedNotices: () => {
       mailQueue.enqueue(sendOwedNotices);
     },
@@ -1251,6 +1321,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.emailRecoveryPerAddress,
       limits.confirmationRequestsPerAthlete,
       { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
+      { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
       limits.confirmationsPerAthleteAddress,
       limits.confirmationsPerAddress,
       limits.firstLinksPerAddress,
@@ -1687,6 +1758,18 @@ export function createIdentity(options: IdentityOptions): Identity {
       mailQueue.enqueue(async () => {
         const held = await store.findRecoveryEmail(normalised);
         if (held === undefined || !isEstablished(held, heldSince())) return;
+        // Per athlete, whichever address (#3781), and only while the day's
+        // recovery share is under pressure (the Fable review of #3796): a
+        // few held addresses asked for in turn must not spend that share,
+        // and a stranger asking for a rider's address on an ordinary day
+        // must not spend her cap. Only the asks made under pressure count.
+        if (
+          (await mailer.recoveryUnderPressure?.()) === true &&
+          !recoveryMailsToday.allow(held.athleteId)
+        ) {
+          mailer.recoveryCapped?.();
+          return;
+        }
         const { code: token, sha256 } = await mailedCode();
         // Mailed FIRST, and the token stored only once it went (#3734): a
         // send the transport failed, or the day's budget refused, leaves no
