@@ -34,7 +34,7 @@ import { Button, ButtonLink } from '../design/Button';
 import { KeptVisible } from '../design/KeptVisible';
 import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
-import { hrefFor, routeById } from '../shell/routes';
+import { hrefForFileJob } from '../shell/routes';
 import type { BluetoothSupport } from './bluetooth-support';
 
 /**
@@ -165,7 +165,7 @@ export function BluetoothSupportNotice({
             {BLUETOOTH_ABSENT_LINE}
           </StatusMessage>
           <p>
-            <ButtonLink variant="secondary" href={hrefFor(routeById('transfer'))}>
+            <ButtonLink variant="secondary" href={hrefForFileJob('import')}>
               Import or export files
             </ButtonLink>
           </p>
