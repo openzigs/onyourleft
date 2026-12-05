@@ -40,8 +40,10 @@
 #           that names iOS's .mobileprovision and .cer as well
 #   REL002  the Android build targets at least API 36 (#95)
 #   REL003  no hosted-setup secret path is TRACKED by git: .mcp.json, SSH and TLS
-#           keys, *.env, the VPS deploy's secrets, restic/rclone/B2 credential
-#           files, Terraform state (#3724). Derived from `git ls-files`
+#           keys, env files, every deploy's secrets, restic/rclone/B2 credential
+#           files, Terraform state (#3724), in any case and as a backup; fails
+#           closed when git cannot read a .git that is there (#3738). Derived
+#           from `git ls-files`
 #   XML001  no "--" inside an XML comment (#225)
 #   XML002  no XML comment left unclosed (#225)
 #   XML003  no CDATA section left unclosed -- the construct that used to switch
@@ -976,69 +978,6 @@ check_no_key_material() {
 
 check_no_key_material
 
-# --- REL003: no hosted-setup secret path is tracked (#3724) --------------------
-# The hosted beta's setup (epic #3504) creates provider tokens, MCP keys, the B2
-# application key, the restic password, SSH keys and more, and the owner's ruling
-# is that none of them may reach GitHub. `.gitignore` keeps them out of an
-# ordinary `git add`; this is the half that still holds when someone runs
-# `git add -f`, or when an ignore line is later edited away.
-#
-# DERIVED FROM `git ls-files`, not from the filesystem walk the rules above use:
-# what matters is what a commit would carry, and an ignored file that happens to
-# sit in the working tree (the owner's real `.mcp.json`) is not a violation. A
-# forced add puts it in the index, and the index is what this reads.
-#
-# The paths are in `scripts/hosted-secret-paths.txt`, next to this script, one
-# list the suite reads as well, so a path added there is both refused here and
-# proved by a fixture. A name ending `.example` is a template and is allowed.
-#
-# ⚠️ Where there is no git index to read -- a source tarball, or a fixture tree
-# that is not a repository -- there is nothing a commit could carry, so the rule
-# has nothing to say and does not fail. The suite pins that on purpose. CI and
-# every contributor run this from a clone, where it always has an index.
-HOSTED_SECRET_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hosted-secret-paths.txt"
-
-check_no_hosted_secrets_tracked() {
-  local globs=() line glob tracked base matched
-  if [ ! -f "${HOSTED_SECRET_LIST}" ]; then
-    report REL003 "scripts/hosted-secret-paths.txt: not found, so no tracked path was checked against it (#3724)"
-    return 0
-  fi
-  while IFS= read -r line; do
-    case "${line}" in '' | '#'*) continue ;; esac
-    read -r glob _ <<< "${line}"
-    globs+=("${glob}")
-  done < "${HOSTED_SECRET_LIST}"
-  if [ "${#globs[@]}" -eq 0 ]; then
-    report REL003 "scripts/hosted-secret-paths.txt: names no path, so the rule would pass over everything (#3724)"
-    return 0
-  fi
-
-  # No index, nothing to carry: see the note above.
-  git -C "${ROOT}" rev-parse --is-inside-work-tree > /dev/null 2>&1 || return 0
-
-  while IFS= read -r -d '' tracked; do
-    base="${tracked##*/}"
-    case "${base}" in *.example) continue ;; esac
-    matched=""
-    for glob in "${globs[@]}"; do
-      # The glob is a PATTERN here on purpose: it comes from the list, and
-      # quoting it would compare literally. `*` crosses `/` in a `case` pattern.
-      # shellcheck disable=SC2254
-      case "${glob}" in
-        */*) case "${tracked}" in ${glob}) matched="${glob}" ;; esac ;;
-        *) case "${base}" in ${glob}) matched="${glob}" ;; esac ;;
-      esac
-      [ -z "${matched}" ] || break
-    done
-    if [ -n "${matched}" ]; then
-      report REL003 "${tracked}: tracked, and it matches the hosted-secret path \`${matched}\`; secrets live on the box and in a password manager, never in git, and a pushed commit is permanent (#3724)"
-    fi
-  done < <(git -C "${ROOT}" ls-files -z)
-}
-
-check_no_hosted_secrets_tracked
-
 # --- REL002: the Android build targets a current API level --------------------
 # #95: *"The app targets API 36 and the build fails if the target level regresses
 # below it."* Google requires new apps and updates to target Android 16 (API 36);
@@ -1133,6 +1072,85 @@ EOF
 }
 
 check_android_target_sdk
+
+# --- REL003: no hosted-setup secret path is tracked (#3724, #3738) -------------
+# The hosted beta's setup (epic #3504) creates provider tokens, MCP keys, the B2
+# application key, the restic password, SSH keys and more, and the owner's ruling
+# is that none of them may reach GitHub. `.gitignore` keeps them out of an
+# ordinary `git add`; this is the half that still holds when someone runs
+# `git add -f`, or when an ignore line is later edited away. The tracked hooks in
+# `.githooks/` refuse the same paths before a commit or a push, and CI refuses
+# any a pull request's commits added, even one a later commit deleted
+# (`scripts/check-secret-paths.sh`).
+#
+# DERIVED FROM `git ls-files`, not from the filesystem walk the rules above use:
+# what matters is what a commit would carry, and an ignored file that happens to
+# sit in the working tree (the owner's real `.mcp.json`) is not a violation. A
+# forced add puts it in the index, and the index is what this reads.
+#
+# The paths are in `scripts/hosted-secret-paths.txt` and the matching in
+# `scripts/hosted-secret-paths.sh`, next to this script, which say how a glob, a
+# `!` line, case and a backup suffix are read.
+#
+# ⚠️ FAILS CLOSED (#3738). Only a tree with no `.git` at all -- a source
+# tarball, or a fixture tree that is not a repository -- has nothing a commit
+# could carry, and only there is the rule silent. Where `.git` is present and
+# git cannot read it (a corrupt index, a bad `GIT_DIR`, no git on PATH), that is
+# a finding: it used to be a silent pass, and a check that could not run is not
+# a check that passed. The same for a matcher, list or glob set that is missing.
+HOSTED_SECRET_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+check_no_hosted_secrets_tracked() {
+  local tracked index status
+  # shellcheck source=scripts/hosted-secret-paths.sh
+  if ! . "${HOSTED_SECRET_DIR}/hosted-secret-paths.sh" 2> /dev/null \
+    || ! declare -F hosted_secret_match > /dev/null; then
+    report REL003 "scripts/hosted-secret-paths.sh: could not be loaded, so no tracked path was checked (#3738)"
+    return 0
+  fi
+  hosted_secret_load "${HOSTED_SECRET_DIR}/hosted-secret-paths.txt"
+  status=$?
+  case "${status}" in
+    0) ;;
+    1)
+      report REL003 "scripts/hosted-secret-paths.txt: not found, so no tracked path was checked against it (#3724)"
+      return 0
+      ;;
+    *)
+      report REL003 "scripts/hosted-secret-paths.txt: names no path, so the rule would pass over everything (#3724)"
+      return 0
+      ;;
+  esac
+
+  # No repository, nothing to carry: see the note above. `-e`, not `-d`: in a
+  # linked worktree `.git` is a file.
+  [ -e "${ROOT}/.git" ] || return 0
+
+  if ! git -C "${ROOT}" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+    report REL003 ".git: present, but git could not open the repository (git missing, or a bad GIT_DIR), so no tracked path was checked (#3738)"
+    return 0
+  fi
+  # The index goes to a file first so that git's exit status is seen: a read
+  # loop over a process substitution would take a failed `ls-files` for an
+  # empty index, and pass.
+  if ! index="$(mktemp)"; then
+    report REL003 "could not create a temporary file, so no tracked path was checked (#3738)"
+    return 0
+  fi
+  if ! git -C "${ROOT}" ls-files -z > "${index}" 2> /dev/null; then
+    rm -f "${index}"
+    report REL003 ".git: present, but git could not list the index (is it corrupt?), so no tracked path was checked (#3738)"
+    return 0
+  fi
+  while IFS= read -r -d '' tracked; do
+    if hosted_secret_match "${tracked}"; then
+      report REL003 "${tracked}: tracked, and it matches the hosted-secret path \`${HOSTED_SECRET_MATCHED}\`; secrets live on the box and in a password manager, never in git, and a pushed commit is permanent (#3724)"
+    fi
+  done < "${index}"
+  rm -f "${index}"
+}
+
+check_no_hosted_secrets_tracked
 
 # --- XML001 / XML002 / XML003 / XML004: XML a parser will accept --------------
 #

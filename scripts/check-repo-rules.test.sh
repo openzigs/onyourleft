@@ -1696,82 +1696,291 @@ printf -- '-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n' \
   > "${fixture_root}/packages/domain/device.pub"
 assert_clean "a public key and a file named monkey.ts are not key material"
 
-# --- REL003: no hosted-setup secret path is tracked (#3724) ------------------
+# --- REL003: no hosted-setup secret path is tracked (#3724, #3738) -----------
 #
 # The paths a hosted instance's setup writes secrets to. The rule reads
-# scripts/hosted-secret-paths.txt, and so does this section: one red fixture per
-# entry, so a path added to the list is proved without anybody remembering to
-# add a case. Each fixture is a real git repository tracking ONE sample, added
-# with `git add -f` because that is the act the rule exists for: .gitignore
-# keeps an ordinary `git add` out, and the rule is what still holds after a
-# force. The rule reads `git ls-files`, so the fixture needs an index, not a commit.
+# scripts/hosted-secret-paths.txt, and so does this section: every line's two
+# samples are tracked in fixture repositories -- as written, in upper case, and
+# as a `.bak` and a `~` backup -- so a path added to the list is proved without
+# anybody remembering to add a case. Files are added with `git add -f`, because
+# that is the act the rule exists for: .gitignore keeps an ordinary `git add`
+# out, and the rule is what still holds after a force. The rule reads
+# `git ls-files`, so a fixture needs an index, not a commit.
+#
+# One fixture per KIND of sample rather than per sample, and the checker run
+# once over each: each sample is asserted by its own line of output, so a
+# missing one is still a failure of its own, at a fraction of the runs.
 SECRET_LIST="${SCRIPT_DIR}/hosted-secret-paths.txt"
+SECRET_LIB="${SCRIPT_DIR}/hosted-secret-paths.sh"
+SECRET_PATHS="${SCRIPT_DIR}/check-secret-paths.sh"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# secret_entries: "glob sample" per line of the shared list, comments skipped.
+# secret_entries: "glob sample second" per line of the shared list.
 secret_entries() {
   grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SECRET_LIST}"
 }
+# refusing_entries / allowing_entries: the lines without and with a leading `!`.
+refusing_entries() { secret_entries | grep -v '^!'; }
+allowing_entries() { secret_entries | grep '^!'; }
 
-# track_in_fixture <path>: write the file and force-add it to a fixture repo.
-track_in_fixture() {
-  mkdir -p "${fixture_root}/$(dirname "$1")"
-  printf 'placeholder, not a secret\n' > "${fixture_root}/$1"
-  git -C "${fixture_root}" init -q
-  git -C "${fixture_root}" add -f -- "$1"
+ok() {
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "$1"
+}
+not_ok() {
+  fail=$((fail + 1))
+  printf 'FAIL %s\n%s' "$1" "${2:+     $2
+}"
 }
 
-# The list cannot be emptied or thinned without a case going red here: the loop
-# below passes vacuously over an empty list, so pin the paths the issue names.
-for required in '.mcp.json' '*.pem' '*.ppk' 'id_rsa' 'id_ed25519' '*_ed25519' '*.env' \
-  'apps/instance/deploy/vps/secrets/*' 'apps/instance/deploy/vps/.deployed' \
-  'restic-password*' 'rclone.conf' '.b2_account_info' '*.tfstate*' '*.tfvars'; do
-  if grep -qxF -- "${required}" <<< "$(secret_entries | awk '{print $1}')"; then
-    pass=$((pass + 1))
-    printf 'ok   %s\n' "hosted-secret-paths.txt names ${required}"
+# track_in_fixture <path>...: write each file and force-add it to the fixture,
+# making the fixture a repository first if it is not one yet.
+track_in_fixture() {
+  local path
+  [ -e "${fixture_root}/.git" ] || git -C "${fixture_root}" init -q
+  for path in "$@"; do
+    mkdir -p "${fixture_root}/$(dirname "${path}")"
+    printf 'placeholder, not a secret\n' > "${fixture_root}/${path}"
+    git -C "${fixture_root}" add -f -- "${path}"
+  done
+}
+
+upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
+
+# rel003_reported <output> <path>: whether a REL003 line opens with the path.
+# A prefix match, not a substring: `.env.example: tracked` is a substring of
+# `apps/x/.env.example: tracked`.
+rel003_reported() {
+  local line
+  while IFS= read -r line; do
+    case "${line}" in "REL003: $2: tracked"*) return 0 ;; esac
+  done <<< "$1"
+  return 1
+}
+
+# expect_refused <label> <path>... / expect_allowed: run the checker once over
+# the current fixture and assert each path's own REL003 line, or its absence.
+# Both read the output of the last `run_fixture`.
+fixture_out=""
+run_fixture() {
+  fixture_out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
+  cleanup_fixture
+}
+expect_refused() {
+  local label="$1" path
+  shift
+  for path in "$@"; do
+    if rel003_reported "${fixture_out}" "${path}"; then
+      ok "REL003 refuses ${label} ${path}"
+    else
+      not_ok "REL003 refuses ${label} ${path}" "no REL003 line for it in:
+${fixture_out}"
+    fi
+  done
+}
+expect_allowed() {
+  local label="$1" path
+  shift
+  for path in "$@"; do
+    if rel003_reported "${fixture_out}" "${path}"; then
+      not_ok "REL003 allows ${label} ${path}" "${fixture_out}"
+    else
+      ok "REL003 allows ${label} ${path}"
+    fi
+  done
+}
+
+# The list cannot be emptied or thinned without a case going red here: the
+# loops below pass vacuously over an empty list, so pin the paths #3724 and
+# #3738 name.
+listed_globs="$(secret_entries | awk '{print $1}')"
+for required in '.mcp.json' '**/.cursor/mcp.json' '**/.vscode/mcp.json' '.claude.json' \
+  '*.pem' '*.ppk' 'id_rsa*' 'id_dsa*' 'id_ecdsa*' 'id_ed25519*' '*_ed25519' \
+  '*.env' '.env.*' 'apps/instance/deploy/*/secrets/' 'apps/instance/deploy/*/.deployed' \
+  'restic-password*' '.restic-password*' 'restic_password*' 'rclone.conf' \
+  '.b2_account_info' 'b2_account_info' '*.tfstate*' '*.tfvars' '*.tfvars.json' \
+  '.dev.vars' '.netrc'; do
+  if grep -qxF -- "${required}" <<< "${listed_globs}"; then
+    ok "hosted-secret-paths.txt names ${required}"
   else
-    fail=$((fail + 1))
-    printf 'FAIL %s\n' "hosted-secret-paths.txt names ${required}"
+    not_ok "hosted-secret-paths.txt names ${required}"
   fi
 done
 
-while read -r glob sample; do
-  new_fixture
-  track_in_fixture "${sample}"
-  assert_violation "REL003 refuses a tracked ${glob} (${sample})" REL003 "${sample}: tracked"
+# The allow-list is EXACTLY these (#3738 criterion 3). `!*.example` let
+# `id_rsa.example` through, and one more `!` line is how that comes back.
+expected_allowing="$(printf '%s\n' '!*.env.example' '!.mcp.json.example' \
+  '!restic-password*.example' '!*.tfstate*.example' '!id_*.pub')"
+if [ "$(allowing_entries | awk '{print $1}')" = "${expected_allowing}" ]; then
+  ok "hosted-secret-paths.txt re-allows exactly the templates and id_*.pub"
+else
+  not_ok "hosted-secret-paths.txt re-allows exactly the templates and id_*.pub" \
+    "got: $(allowing_entries | awk '{print $1}' | tr '\n' ' ')"
+fi
 
-  # The same sample is ignored by the repository's real .gitignore, so an
-  # ordinary `git add` never gets as far as the rule. `--no-index` so a path
-  # that happens to be tracked here would not hide a missing ignore line.
-  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}"; then
-    pass=$((pass + 1))
-    printf 'ok   %s\n' ".gitignore ignores ${sample}"
+# No glob twice: #3726 adds to this list too, and whichever change merges
+# second must take its duplicate out rather than keep both.
+duplicates="$(printf '%s\n' "${listed_globs}" | sort | uniq -d)"
+if [ -z "${duplicates}" ]; then
+  ok "hosted-secret-paths.txt names no glob twice"
+else
+  not_ok "hosted-secret-paths.txt names no glob twice" "twice: ${duplicates}"
+fi
+
+# Every line has two samples, the second in another directory, and for a glob
+# not anchored at the root, at another depth: a rule matched against the whole
+# path instead of the name (root-only) passes one sample and not both.
+while read -r glob sample second extra; do
+  depth_one="${sample//[!\/]/}"
+  depth_two="${second//[!\/]/}"
+  # Anchored at the root: a `/` with something after it, and no `**/` before.
+  anchored=0
+  case "${glob#!}" in '**/'*) ;; *?/?*) anchored=1 ;; esac
+  if [ -z "${second}" ] || [ -n "${extra}" ]; then
+    not_ok "hosted-secret-paths.txt gives ${glob} two samples" "got: ${sample} ${second} ${extra}"
+  elif [ "$(dirname "${sample}")" = "$(dirname "${second}")" ]; then
+    not_ok "hosted-secret-paths.txt gives ${glob} samples in two directories"
+  elif [ "${anchored}" -eq 0 ] && [ "${depth_one}" = "${depth_two}" ]; then
+    not_ok "hosted-secret-paths.txt gives ${glob} samples at two depths"
   else
-    fail=$((fail + 1))
-    printf 'FAIL %s\n' ".gitignore ignores ${sample}"
+    ok "hosted-secret-paths.txt gives ${glob} two samples, ${sample} and ${second}"
   fi
-
-  # A template of the same name is the committed form and stays allowed, by the
-  # rule and by .gitignore alike.
-  new_fixture
-  track_in_fixture "${sample}.example"
-  assert_clean "REL003 allows a tracked ${sample}.example template"
-  # Not for a whole ignored DIRECTORY (`.../secrets/*`): git cannot re-include a
-  # file below an ignored directory, and nothing is meant to be: a template
-  # belongs beside the directory, not in it.
-  case "${glob}" in
-    */\*) ;;
-    *)
-      if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}.example"; then
-        fail=$((fail + 1))
-        printf 'FAIL %s\n' ".gitignore leaves ${sample}.example committable"
-      else
-        pass=$((pass + 1))
-        printf 'ok   %s\n' ".gitignore leaves ${sample}.example committable"
-      fi
-      ;;
-  esac
 done < <(secret_entries)
+
+# Every sample of a refusing line is refused, and every sample of a `!` line is
+# allowed: as written, at its second depth, and in upper case (#3738 criterion
+# 2: `nocasematch`). A case-insensitive file system opens `.MCP.JSON` as
+# `.mcp.json`. Separate fixtures, because on one the two names are one file.
+refusing_samples=()
+refusing_seconds=()
+allowing_samples=()
+allowing_seconds=()
+while read -r _ sample second; do
+  refusing_samples+=("${sample}")
+  refusing_seconds+=("${second}")
+done < <(refusing_entries)
+while read -r _ sample second; do
+  allowing_samples+=("${sample}")
+  allowing_seconds+=("${second}")
+done < <(allowing_entries)
+
+new_fixture
+track_in_fixture "${refusing_samples[@]}" "${allowing_samples[@]}"
+run_fixture
+expect_refused "a tracked" "${refusing_samples[@]}"
+expect_allowed "a tracked" "${allowing_samples[@]}"
+
+new_fixture
+track_in_fixture "${refusing_seconds[@]}" "${allowing_seconds[@]}"
+run_fixture
+expect_refused "at another depth" "${refusing_seconds[@]}"
+expect_allowed "at another depth" "${allowing_seconds[@]}"
+
+upper_refusing=()
+upper_allowing=()
+for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}"; do
+  upper_refusing+=("$(upper "${sample}")")
+done
+for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}"; do
+  upper_allowing+=("$(upper "${sample}")")
+done
+new_fixture
+track_in_fixture "${upper_refusing[@]}" "${upper_allowing[@]}"
+run_fixture
+expect_refused "in upper case" "${upper_refusing[@]}"
+expect_allowed "in upper case" "${upper_allowing[@]}"
+
+# A backup of a refused name is refused (#3738 criterion 4).
+backups=()
+for sample in "${refusing_samples[@]}"; do backups+=("${sample}.bak"); done
+for sample in "${refusing_seconds[@]}"; do backups+=("${sample}~"); done
+new_fixture
+track_in_fixture "${backups[@]}"
+run_fixture
+expect_refused "a backup" "${backups[@]}"
+
+# The `.example` exemption is an allow-list now, not a suffix (#3738 criterion
+# 3). A key name with `.example` on it is a key; anything under a deploy's
+# `secrets/` is refused whatever its name, even one the allow-list names; and a
+# directory named like a template exempts nothing under it -- the exemption is
+# read from the file's own name, not from anywhere in its path.
+new_fixture
+track_in_fixture deploy/id_rsa.example \
+  apps/instance/deploy/vps/secrets/key.example \
+  apps/instance/deploy/vps/secrets/instance.env.example \
+  apps/instance/deploy/vps/secrets/id_ed25519.pub \
+  deploy/instance.env.example/server.pem \
+  .mcp.json.example/.netrc
+run_fixture
+expect_refused "a template that is not on the allow-list:" deploy/id_rsa.example
+expect_refused "under secrets/, even an allowed name:" \
+  apps/instance/deploy/vps/secrets/key.example \
+  apps/instance/deploy/vps/secrets/instance.env.example \
+  apps/instance/deploy/vps/secrets/id_ed25519.pub
+expect_refused "below a directory named like a template:" \
+  deploy/instance.env.example/server.pem .mcp.json.example/.netrc
+
+# `.mcp.json` at the root and deep, side by side in one repository: the pair the
+# review asked for, so a rule that only reads one of them fails here by name.
+new_fixture
+track_in_fixture .mcp.json apps/instance/deploy/vps/.mcp.json
+assert_violation_all "REL003 refuses .mcp.json at the root" REL003 ".mcp.json: tracked" '`.mcp.json`'
+new_fixture
+track_in_fixture .mcp.json apps/instance/deploy/vps/.mcp.json
+assert_violation "REL003 refuses .mcp.json deep in the same repository" REL003 \
+  "apps/instance/deploy/vps/.mcp.json: tracked"
+
+# The same samples against the repository's real .gitignore, so an ordinary
+# `git add` never gets as far as the rule. `--no-index` so a path that happens
+# to be tracked here would not hide a missing ignore line. Upper case is not
+# asked: git ignores by case only where core.ignorecase is on, which is the
+# file system's call, and REL003 and the hooks refuse it either way.
+check_ignored() {
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "$1"; then
+    ok ".gitignore ignores $1"
+  else
+    not_ok ".gitignore ignores $1"
+  fi
+}
+check_committable() {
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "$1"; then
+    not_ok ".gitignore leaves $1 committable"
+  else
+    ok ".gitignore leaves $1 committable"
+  fi
+}
+for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}"; do
+  check_ignored "${sample}"
+done
+for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}"; do
+  check_committable "${sample}"
+done
+# A signing key name stays ignored whatever `!` line the section above it gains
+# (#3738 criterion 8): the signing block is last, and the last match wins.
+for sample in release-key.env.example upload-key.env.example \
+  deploy/release-key.tfstate.example upload-key.mcp.json.example; do
+  check_ignored "${sample}"
+done
+
+# The section of .gitignore holds every glob of the list VERBATIM and in the
+# same order (#3738 criterion 7). It is the lines after its opening comment, up
+# to the first blank line; comment lines are skipped, and a line that is not in
+# the list (`*.bak`, `*~`) may sit among them.
+gitignore_section="$(awk '
+  /^# Every secret a hosted instance.s setup creates stays off GitHub/ { on = 1 }
+  on && /^$/ { exit }
+  on && !/^#/ { print }
+' "${REPO_ROOT}/.gitignore")"
+section_listed="$(while IFS= read -r line; do
+  grep -qxF -- "${line}" <<< "${listed_globs}" && printf '%s\n' "${line}"
+done <<< "${gitignore_section}")"
+if [ -n "${gitignore_section}" ] && [ "${section_listed}" = "${listed_globs}" ]; then
+  ok ".gitignore's #3724 section holds every glob of the list, verbatim, in order"
+else
+  not_ok ".gitignore's #3724 section holds every glob of the list, verbatim, in order" \
+    "list: $(tr '\n' ' ' <<< "${listed_globs}")
+     section: $(tr '\n' ' ' <<< "${section_listed}")"
+fi
 
 # A secret that is only on disk -- ignored, never added -- is not a violation:
 # the owner's real .mcp.json sits in the working tree all the time. The rule
@@ -1781,23 +1990,272 @@ git -C "${fixture_root}" init -q
 printf '{}\n' > "${fixture_root}/.mcp.json"
 assert_clean "REL003 does not flag an untracked .mcp.json on disk"
 
-# Where there is no repository there is no index, so nothing a commit could
-# carry: the rule says nothing rather than failing every fixture tree and
-# source tarball. This pins that limit; it is the documented one.
+# Where there is no `.git` there is no index, so nothing a commit could carry:
+# the rule says nothing rather than failing every fixture tree and source
+# tarball. This is the ONE case it is silent (#3738 criterion 1).
 new_fixture
 printf '{}\n' > "${fixture_root}/.mcp.json"
-assert_clean "REL003 has nothing to read in a tree that is not a git repository"
+assert_clean "REL003 has nothing to read in a tree with no .git"
+
+# Fail closed (#3738 criterion 1): `.git` is there and git cannot read it.
+# A corrupt index: rev-parse still works, `ls-files` does not.
+new_fixture
+track_in_fixture .mcp.json
+printf 'not an index\n' > "${fixture_root}/.git/index"
+assert_violation "REL003 reports a corrupt index rather than passing" REL003 \
+  "git could not list the index"
+
+# A bad GIT_DIR, as a hook or a wrapper can leave in the environment.
+new_fixture
+track_in_fixture .mcp.json
+out="$(GIT_DIR="${fixture_root}/no-such-git-dir" bash "${CHECKER}" "${fixture_root}" 2>&1)"
+status=$?
+if [ "${status}" -ne 0 ] && grep -qF 'REL003: .git: present, but git could not open the repository' <<< "${out}"; then
+  ok "REL003 reports a bad GIT_DIR rather than passing"
+else
+  not_ok "REL003 reports a bad GIT_DIR rather than passing" "exit ${status}: ${out}"
+fi
+cleanup_fixture
+
+# No git on PATH. Every other command the checker runs stays reachable: a
+# directory of links to each PATH entry's programs, less git.
+no_git_bin="$(mktemp -d)"
+IFS=: read -r -a path_dirs <<< "${PATH}"
+for dir in "${path_dirs[@]}"; do
+  [ -d "${dir}" ] || continue
+  for program in "${dir}"/*; do
+    name="${program##*/}"
+    [ -x "${program}" ] && [ ! -e "${no_git_bin}/${name}" ] && ln -s "${program}" "${no_git_bin}/${name}"
+  done
+done
+rm -f "${no_git_bin}/git"
+new_fixture
+track_in_fixture .mcp.json
+bash_path="$(command -v bash)"
+out="$(PATH="${no_git_bin}" "${bash_path}" "${CHECKER}" "${fixture_root}" 2>&1)"
+status=$?
+if [ "${status}" -ne 0 ] && grep -qF 'REL003: .git: present, but git could not open the repository' <<< "${out}"; then
+  ok "REL003 reports git missing from PATH rather than passing"
+else
+  not_ok "REL003 reports git missing from PATH rather than passing" "exit ${status}: ${out}"
+fi
+cleanup_fixture
+rm -rf "${no_git_bin}"
+
+# The list missing, naming nothing, or naming only `!` lines, and the matcher
+# missing: each is a finding, not a pass. A copy of the checker in a directory
+# of its own, beside whichever of its two files the case keeps.
+copy_checker() {
+  copy_dir="$(mktemp -d)"
+  cp "${CHECKER}" "${copy_dir}/check-repo-rules.sh"
+  [ "$1" = no-lib ] || cp "${SECRET_LIB}" "${copy_dir}/hosted-secret-paths.sh"
+}
+rel003_copy_case() {
+  local name="$1" needle="$2" out status
+  out="$(bash "${copy_dir}/check-repo-rules.sh" "${fixture_root}" 2>&1)"
+  status=$?
+  if [ "${status}" -ne 0 ] && grep -qF -- "REL003: ${needle}" <<< "${out}"; then
+    ok "${name}"
+  else
+    not_ok "${name}" "exit ${status}: ${out}"
+  fi
+  rm -rf "${copy_dir}"
+  cleanup_fixture
+}
+new_fixture
+track_in_fixture README.md
+copy_checker lib
+rel003_copy_case "REL003 reports a missing list" "scripts/hosted-secret-paths.txt: not found"
+
+new_fixture
+track_in_fixture README.md
+copy_checker lib
+printf '# only a comment\n\n' > "${copy_dir}/hosted-secret-paths.txt"
+rel003_copy_case "REL003 reports an empty list" "scripts/hosted-secret-paths.txt: names no path"
+
+new_fixture
+track_in_fixture README.md
+copy_checker lib
+printf '!*.env.example x.env.example y/x.env.example\n' > "${copy_dir}/hosted-secret-paths.txt"
+rel003_copy_case "REL003 reports a list of only ! lines as empty" "scripts/hosted-secret-paths.txt: names no path"
+
+new_fixture
+track_in_fixture README.md
+copy_checker no-lib
+cp "${SECRET_LIST}" "${copy_dir}/hosted-secret-paths.txt"
+rel003_copy_case "REL003 reports a missing matcher" "scripts/hosted-secret-paths.sh: could not be loaded"
+
+# Order decides, as in .gitignore: a refusing line BELOW a `!` line wins again.
+# #3726 refuses `*.pub` under the deploy; placed after `!id_*.pub`, that must
+# hold. The real list is copied with one line appended.
+new_fixture
+track_in_fixture apps/instance/deploy/vps/id_ed25519.pub deploy/id_ed25519.pub
+copy_checker lib
+cp "${SECRET_LIST}" "${copy_dir}/hosted-secret-paths.txt"
+printf 'apps/instance/deploy/*.pub a/b.pub c/d.pub\n' >> "${copy_dir}/hosted-secret-paths.txt"
+out="$(bash "${copy_dir}/check-repo-rules.sh" "${fixture_root}" 2>&1)"
+if rel003_reported "${out}" apps/instance/deploy/vps/id_ed25519.pub \
+  && ! rel003_reported "${out}" deploy/id_ed25519.pub; then
+  ok "REL003 lets a refusing line below a ! line win again, as .gitignore does"
+else
+  not_ok "REL003 lets a refusing line below a ! line win again, as .gitignore does" "${out}"
+fi
+rm -rf "${copy_dir}"
+cleanup_fixture
 
 # A near miss is not a hit: id_rsa.pub is a public key, a name that merely
-# contains .env is not an env file, and a similarly-named directory is not the
-# VPS secrets directory.
+# contains .env is not an env file, a similarly-named file is not a deploy's
+# secrets directory, and a `.bak` of a name the list does not refuse is fine.
 new_fixture
-track_in_fixture "deploy/id_rsa.pub"
-printf 'x\n' > "${fixture_root}/environment.txt"
-mkdir -p "${fixture_root}/apps/instance/deploy/vps"
-printf 'x\n' > "${fixture_root}/apps/instance/deploy/vps/secrets-readme.md"
-git -C "${fixture_root}" add -f -- environment.txt apps/instance/deploy/vps/secrets-readme.md
-assert_clean "REL003 does not flag id_rsa.pub, environment.txt or secrets-readme.md"
+track_in_fixture deploy/id_rsa.pub environment.txt \
+  apps/instance/deploy/vps/secrets-readme.md notes.md.bak .envrc.md my_rsa_notes.md
+assert_clean "REL003 does not flag id_rsa.pub, environment.txt, secrets-readme.md or notes.md.bak"
+
+# --- The hooks and the range check (#3738 criteria 5 and 6) -------------------
+#
+# scripts/check-secret-paths.sh, run by the tracked .githooks/ and by CI. The
+# hooks are exercised for real: a fixture repository with core.hooksPath set to
+# this repository's .githooks, a `git commit` and a `git push` to a bare remote.
+HOOKS_DIR="${REPO_ROOT}/.githooks"
+fixture_git() {
+  git -C "${fixture_root}" -c user.name=fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false "$@"
+}
+expect_status() {
+  local name="$1" want="$2" got="$3" out="$4" needle="${5:-}"
+  if [ "${got}" -eq "${want}" ] && { [ -z "${needle}" ] || grep -qF -- "${needle}" <<< "${out}"; }; then
+    ok "${name}"
+  else
+    not_ok "${name}" "expected exit ${want}${needle:+ and \"${needle}\"}, got ${got}: ${out}"
+  fi
+}
+
+# pre-commit: a staged secret is refused, in any case; a clean commit goes in.
+new_fixture
+git -C "${fixture_root}" init -q
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+out="$(fixture_git commit -q -m clean 2>&1)"
+expect_status "the pre-commit hook lets a clean commit through" 0 $? "${out}"
+printf '{}\n' > "${fixture_root}/.MCP.JSON"
+git -C "${fixture_root}" add -f .MCP.JSON
+out="$(fixture_git commit -q -m secret 2>&1)"
+expect_status "the pre-commit hook refuses a staged .MCP.JSON" 1 $? "${out}" "REL003: .MCP.JSON: staged"
+if [ "$(fixture_git rev-list --count HEAD)" = 1 ]; then
+  ok "the refused commit was not made"
+else
+  not_ok "the refused commit was not made"
+fi
+cleanup_fixture
+
+# pre-push: a secret added in one commit and deleted in the next is refused,
+# though the pushed tip does not hold it; a clean push goes through. The
+# commits are made with the hooks off, as `--no-verify` would.
+new_fixture
+remote_dir="$(mktemp -d)"
+git init -q --bare "${remote_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${remote_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+expect_status "the pre-push hook lets a clean new branch through" 0 $? "${out}"
+mkdir -p "${fixture_root}/deploy"
+printf 'x\n' > "${fixture_root}/deploy/id_ed25519"
+git -C "${fixture_root}" add -f deploy/id_ed25519
+fixture_git -c core.hooksPath=/dev/null commit -q -m add
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" rm -q deploy/id_ed25519
+fixture_git -c core.hooksPath=/dev/null commit -q -m delete
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+expect_status "the pre-push hook refuses a secret added and deleted inside the push" 1 $? "${out}" \
+  "REL003: deploy/id_ed25519: added in ${added}"
+if [ "$(git -C "${remote_dir}" rev-list --count main)" = 1 ]; then
+  ok "the refused push did not reach the remote"
+else
+  not_ok "the refused push did not reach the remote"
+fi
+# The same on a new branch, which has no remote tip to start from.
+out="$(git -C "${fixture_root}" push -q origin main:feature 2>&1)"
+expect_status "the pre-push hook refuses it on a new branch too" 1 $? "${out}" \
+  "REL003: deploy/id_ed25519: added in ${added}"
+rm -rf "${remote_dir}"
+cleanup_fixture
+
+# The hooks fail closed: with no list beside the script, a commit is refused.
+# git exits 1 for any hook that refuses; the message says why.
+new_fixture
+tooling="$(mktemp -d)"
+mkdir -p "${tooling}/.githooks" "${tooling}/scripts"
+cp "${HOOKS_DIR}/pre-commit" "${HOOKS_DIR}/pre-push" "${tooling}/.githooks/"
+cp "${SECRET_PATHS}" "${SECRET_LIB}" "${tooling}/scripts/"
+git -C "${fixture_root}" init -q
+git -C "${fixture_root}" config core.hooksPath "${tooling}/.githooks"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+out="$(fixture_git commit -q -m clean 2>&1)"
+expect_status "the pre-commit hook refuses when the list is missing" 1 $? "${out}" \
+  "hosted-secret-paths.txt was not found"
+rm -rf "${tooling}"
+cleanup_fixture
+
+# range (CI): every commit of base..head, merges included; a base that is no
+# use falls back to the last 50 commits; a head that is not a commit is a
+# failure, never a pass.
+new_fixture
+git -C "${fixture_root}" init -q -b main
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m base
+base="$(fixture_git rev-parse HEAD)"
+git -C "${fixture_root}" checkout -q -b side
+printf 'x\n' > "${fixture_root}/.netrc"
+git -C "${fixture_root}" add -f .netrc
+fixture_git commit -q -m add
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" rm -q .netrc
+fixture_git commit -q -m delete
+git -C "${fixture_root}" checkout -q main
+printf 'y\n' > "${fixture_root}/other.md"
+git -C "${fixture_root}" add other.md
+fixture_git commit -q -m other
+fixture_git merge -q --no-ff -m merge side
+head="$(fixture_git rev-parse HEAD)"
+run_range() { (cd "${fixture_root}" && bash "${SECRET_PATHS}" range "$@" 2>&1); }
+out="$(run_range "${base}" "${head}")"
+expect_status "the range check refuses a file added in any commit, behind a merge" 1 $? "${out}" \
+  "REL003: .netrc: added in ${added}"
+out="$(run_range "${head}" "${head}")"
+expect_status "the range check passes an empty range" 0 $? "${out}"
+out="$(run_range 0000000000000000000000000000000000000000 "${head}")"
+expect_status "the range check falls back to the last 50 commits for a zero base" 1 $? "${out}" \
+  "REL003: .netrc: added in ${added}"
+out="$(run_range "" "${head}")"
+expect_status "the range check falls back for an empty base too" 1 $? "${out}" \
+  "REL003: .netrc: added in ${added}"
+out="$(run_range "${base}" 1234567890abcdef1234567890abcdef12345678)"
+expect_status "the range check fails closed on a head that is not a commit" 2 $? "${out}" \
+  "is not a commit"
+# A merge that brings a secret in by itself: added in the merge commit only.
+git -C "${fixture_root}" checkout -q -b evil "${base}"
+printf 'z\n' > "${fixture_root}/z.md"
+git -C "${fixture_root}" add z.md
+fixture_git commit -q -m z
+git -C "${fixture_root}" checkout -q main
+fixture_git merge -q --no-ff --no-commit evil
+printf 'x\n' > "${fixture_root}/.dev.vars"
+git -C "${fixture_root}" add -f .dev.vars
+fixture_git commit -q -m 'evil merge'
+merged="$(fixture_git rev-parse --short=12 HEAD)"
+out="$(run_range "${head}" "$(fixture_git rev-parse HEAD)")"
+expect_status "the range check refuses a file a merge commit adds" 1 $? "${out}" \
+  "REL003: .dev.vars: added in ${merged}"
+out="$(cd "${fixture_root}" && bash "${SECRET_PATHS}" sideways 2>&1)"
+expect_status "the range check fails closed on an unknown mode" 2 $? "${out}" "usage"
+cleanup_fixture
 
 # --- REL001 walks the same trees every other rule walks (#229) ---------------
 #

@@ -645,13 +645,22 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
 - **In the owner's password manager**, so losing the box loses no credential.
 - **MCP credentials go in the user-scope Claude config**, outside the repository, never in the
   project's `.mcp.json`.
-- **Git refuses the rest.** `.gitignore` ignores `.mcp.json`, `*.pem`, `*.ppk`, SSH keys
-  (`id_rsa`, `id_ed25519`, `*_ed25519`), any `*.env`, the VPS deploy's `secrets/` and `.deployed`,
-  `restic-password*`, `rclone.conf`, `.b2_account_info`, `*.tfstate*` and `*.tfvars`. A committed
-  template ends `.example` (`instance.env.example`) and holds placeholders only. The list is
-  `scripts/hosted-secret-paths.txt`, and `scripts/check-repo-rules.sh` rule `REL003` fails the
-  build if any such path is **tracked**, so a `git add -f` past the ignore is still caught. If one
-  reaches a pushed commit, treat the credential as leaked and rotate it.
+- **Git refuses the rest.** `.gitignore` ignores the MCP configs (`.mcp.json` at any depth,
+  `mcp.json` under `.cursor/` and `.vscode/`, `.claude.json`), `*.pem`, `*.ppk`, SSH keys
+  (`id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*_ed25519`, but not a `.pub`), any `*.env`
+  or `.env.*`, every deploy's `secrets/` and `.deployed`, restic's password file under its usual
+  names, `rclone.conf`, the B2 CLI's account file, `*.tfstate*`, `*.tfvars`, `*.tfvars.json`,
+  `.dev.vars`, `.netrc`, and a `.bak` or `~` backup of any of them. A committed template holds
+  placeholders only, and only these names are allowed: `*.env.example` (`instance.env.example`),
+  `.mcp.json.example`, `restic-password*.example` and `*.tfstate*.example`. Nothing under a
+  `secrets/` directory is ever a template. The list is `scripts/hosted-secret-paths.txt`.
+- **Three checks hold it, in any letter case.** `scripts/check-repo-rules.sh` rule `REL003` fails
+  the build if any such path is **tracked**, so a `git add -f` past the ignore is still caught. CI
+  also fails if **any commit** of a pull request adds one, even a commit a later one undid, because
+  the history is published too. And the tracked hooks refuse it before it leaves your machine: run
+  `git config core.hooksPath .githooks` once in your clone, and a commit or a push that adds such a
+  path is refused. If one reaches a pushed commit anyway, treat the credential as leaked and rotate
+  it.
 
 ## The instance's keys
 

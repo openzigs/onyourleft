@@ -1153,10 +1153,13 @@ describe('the required check is one job over every shard — #1285', () => {
     // exception, by design (#3205): `Commit identity` must tell a fork's pull
     // request from this repository's, which only the payload says, and each of
     // its reads falls back to the queue's own field or sits behind an
-    // event_name test -- the #3205 describe below holds that.
+    // event_name test -- the #3205 describe below holds that. `Secret paths
+    // added in the range` (#3738) reads the same range the same way, and the
+    // #3738 describe below holds that one.
     const withoutIdentity = workflow
       .replace(/^\s*#.*\n/gm, '')
-      .replace(/^ {6}- name: Commit identity\n(?: {8}.*\n)+/m, '');
+      .replace(/^ {6}- name: Commit identity\n(?: {8}.*\n)+/m, '')
+      .replace(/^ {6}- name: Secret paths added in the range\n(?: {8}.*\n)+/m, '');
     expect(withoutIdentity).not.toMatch(
       /github\.event\.pull_request|github\.(base|head)_ref|GITHUB_(BASE|HEAD)_REF/,
     );
@@ -1471,5 +1474,39 @@ describe('the required check hands one secret to one step: the commit-identity l
     );
     // With the fork test above, the step's only reads of it.
     expect(step.match(/github\.event\.pull_request/g)).toHaveLength(3);
+  });
+});
+
+describe('CI refuses a secret path that any commit of the range adds — #3738', () => {
+  const rules = uncommented(read(ROOT, '.github', 'workflows', 'rules.yml'));
+  const steps = stepsOf(jobsOf(rules).get('checks') ?? '');
+  const at = steps.findIndex((step) => step.startsWith('name: Secret paths added in the range\n'));
+  const step = steps[at] ?? '';
+
+  it('runs in `checks`, after `Commit identity` has fetched the history', () => {
+    expect(at).toBeGreaterThan(-1);
+    const identity = steps.findIndex((text) => text.startsWith('name: Commit identity\n'));
+    expect(at).toBeGreaterThan(identity);
+    expect(step).toContain(
+      'git fetch --no-tags --quiet --refetch --filter=blob:none origin "$RANGE_HEAD"\n',
+    );
+    expect(step).toContain(
+      'bash scripts/check-secret-paths.sh range "$RANGE_BASE" "$RANGE_HEAD"\n',
+    );
+  });
+
+  it('reads the range as `Commit identity` does, falling back to the queue’s own field', () => {
+    expect(step).toContain(
+      '          RANGE_BASE: ${{ github.event.pull_request.base.sha || ' +
+        'github.event.merge_group.base_sha || github.event.before }}\n',
+    );
+    expect(step).toContain(
+      '          RANGE_HEAD: ${{ github.event.pull_request.head.sha || ' +
+        'github.event.merge_group.head_sha || github.event.after }}\n',
+    );
+    // Those two are its only reads of the pull request's payload, and it holds
+    // no secret.
+    expect(step.match(/github\.event\.pull_request/g)).toHaveLength(2);
+    expect(step).not.toContain('secrets.');
   });
 });

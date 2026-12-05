@@ -203,6 +203,25 @@ jobs:
           git fetch --no-tags --quiet --filter=tree:0 --unshallow origin "$RANGE_HEAD"
           node scripts/check-commit-identity.mjs --base "$RANGE_BASE" --head "$RANGE_HEAD" --forced "$RANGE_FORCED"
 
+      # #3738. REL003 (in `Checks, concurrently`) reads the tip's index, and a
+      # secret path added in one commit and deleted in the next is in the
+      # history all the same. This refuses any hosted-secret path that ANY
+      # commit of the range adds, merges included, over the same range as the
+      # step above (a base that is all zeros or not fetched: the last 50
+      # commits). The step above fetched commit objects only; the names a
+      # commit adds are in its trees, so this fetches again with trees and no
+      # blobs (`blob:none`): about 10 MB for this repository's whole history.
+      # `--refetch` because a fetch that negotiates would see the commits
+      # already here and send no trees. No secret: the token is not needed to
+      # read a public repository.
+      - name: Secret paths added in the range
+        env:
+          RANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          RANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.event.after }}
+        run: |
+          git fetch --no-tags --quiet --refetch --filter=blob:none origin "$RANGE_HEAD"
+          bash scripts/check-secret-paths.sh range "$RANGE_BASE" "$RANGE_HEAD"
+
       # pnpm comes from the `packageManager` field via corepack rather than from
       # a third-party setup action, so the version is pinned by the manifest that
       # a contributor also reads and there is one less action to trust.

@@ -45,7 +45,10 @@ since [#2272](https://github.com/openzigs/onyourleft/issues/2272) — `bash scri
 beside `lint` in the concurrent step (§"Lint, a project per process — #2272"), and — since
 [#3205](https://github.com/openzigs/onyourleft/issues/3205) — `node scripts/check-commit-identity.mjs`
 as a `checks` step of its own before the install, with its suite `bash
-scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205").
+scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205"), and —
+since [#3738](https://github.com/openzigs/onyourleft/issues/3738) — `bash scripts/check-secret-paths.sh
+range` as the `checks` step after it, its cases in `check-repo-rules.test.sh` (§"Secret paths added in
+the range — #3738").
 ⚠️ **Since #1280 it takes no coverage and publishes none**: the coverage table and the HTML
 artefact are the NIGHTLY workflow's (§"The nightly job — #866"), where the two reporting steps
 still cannot fail the job: the run where coverage moved unexpectedly is exactly the one whose
@@ -2988,6 +2991,25 @@ author or committer name or email, any trailer, or its message.
   queue's field or sits behind `event_name != 'pull_request'`; `nightly-split.test.ts` holds both.
 - **Locally**: `PRIVATE_TERMS_FILE=<your copy> node scripts/check-commit-identity.mjs --base
   origin/main --head HEAD` (§4a). It read the whole history of `main` clean on 2026-11-25.
+
+#### Secret paths added in the range — #3738
+
+`REL003` reads the tip's index, and a secret path added in one commit and deleted in the next is in
+the history all the same, which a merge commit keeps. The step after `Commit identity`, `Secret paths
+added in the range`, runs `bash scripts/check-secret-paths.sh range "$RANGE_BASE" "$RANGE_HEAD"` and
+fails on any path in `scripts/hosted-secret-paths.txt` that **any** commit of the range adds (`git
+log -m --no-renames --diff-filter=A`), merges included.
+
+- **The range is `Commit identity`'s**, read the same way, and falls back to the last 50 commits on
+  the same conditions. It reads the pull request's payload as that step does, each read falling back
+  to the queue's field; `nightly-split.test.ts` holds both and allows the two steps alone.
+- **It fetches again**: `Commit identity` fetched commit objects only (`tree:0`), and the names a
+  commit adds are in its trees. `git fetch --refetch --filter=blob:none` brings every commit and tree
+  without blobs, about 10 MB for this repository (6 641 commits and 41 000 trees on 2026-12-04).
+  `--refetch` because a negotiated fetch would see the commits already here and send no trees.
+- **It fails closed**: a base or head it cannot read, or a list or matcher it cannot load, exits 2.
+- The same script is the `pre-commit` and `pre-push` hooks in `.githooks/`, on once per clone with
+  `git config core.hooksPath .githooks` (`CONTRIBUTING.md`).
 
 #### Browser shard 4's headroom — #3544
 
