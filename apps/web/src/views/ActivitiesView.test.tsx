@@ -592,7 +592,7 @@ describe('#62 — the local activity library', () => {
       link.getAttribute('href'),
     );
     expect(hrefs).toContain('#/ride');
-    expect(hrefs).toContain('#/transfer');
+    expect(hrefs).toContain('#/transfer/selected/import');
   });
 
   it('says so when there is no local store, rather than showing an empty list', async () => {

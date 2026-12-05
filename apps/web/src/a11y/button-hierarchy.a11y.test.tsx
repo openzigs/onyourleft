@@ -246,6 +246,7 @@ describe('#670 — one primary per pane on a list–detail route', () => {
       'activities',
       'routes',
       'settings',
+      'transfer',
       'workouts',
     ]);
   });

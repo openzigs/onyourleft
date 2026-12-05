@@ -44,6 +44,12 @@ new_fixture() {
   mkdir -p "${fixture_root}/docs/spikes"
   printf '# Spike 0001\n\nA dated measurement.\n' \
     > "${fixture_root}/docs/spikes/0001-segment-matching.md"
+  # REL004 requires every path it reads for every kind to be there, for the
+  # same reason (#3726, #3737). Empty is enough; the cases under REL004 fill
+  # them.
+  mkdir -p "${fixture_root}/apps/instance/deploy" "${fixture_root}/docs/self-hosting" \
+    "${fixture_root}/.github" "${fixture_root}/docs/agents"
+  printf '# Operating an instance\n' > "${fixture_root}/docs/operating-an-instance.md"
 }
 
 cleanup_fixture() {
@@ -1798,6 +1804,316 @@ mkdir -p "${fixture_root}/apps/instance/deploy/vps"
 printf 'x\n' > "${fixture_root}/apps/instance/deploy/vps/secrets-readme.md"
 git -C "${fixture_root}" add -f -- environment.txt apps/instance/deploy/vps/secrets-readme.md
 assert_clean "REL003 does not flag id_rsa.pub, environment.txt or secrets-readme.md"
+
+# --- REL003: the paths #3726 added ------------------------------------------
+#
+# The loop above already proves every entry red and ignored, from the list. This
+# pins that the list still NAMES them, as the block above pins #3724's.
+for required in '.claude.json' '*.check.log' 'drill-*.txt' 'setup-log.txt' 'setup-log-*.txt' \
+  'setup-log-*.md' '*.setup-log' '*.token' \
+  'grafana-*.json' 'apps/instance/deploy/*known_hosts' 'apps/instance/deploy/*ssh_config' \
+  'apps/instance/deploy/*.pub' 'caddy_data/*' '*/caddy_data/*' 'caddy_config/*' \
+  '*/caddy_config/*' 'tailscaled.state' '*.hujson' 'tailscale-acl*.json'; do
+  if grep -qxF -- "${required}" <<< "$(secret_entries | awk '{print $1}')"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "hosted-secret-paths.txt names ${required}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' "hosted-secret-paths.txt names ${required}"
+  fi
+done
+
+# "At any depth" for the two MCP configs: the list's samples put `.mcp.json`
+# at the root and `.claude.json` below it, so these are the other way round.
+for sample in 'apps/instance/deploy/vps/.mcp.json' '.claude.json'; do
+  new_fixture
+  track_in_fixture "${sample}"
+  assert_violation "REL003 refuses ${sample}" REL003 "${sample}: tracked"
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' ".gitignore ignores ${sample}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' ".gitignore ignores ${sample}"
+  fi
+done
+
+# Near misses for #3726's globs: a public key outside the deploy, a directory
+# whose name merely ends in caddy_data, a Grafana file not named as an export,
+# a name that contains "token" without being `*.token`, and source and docs
+# whose names merely start like the setup log's.
+new_fixture
+track_in_fixture "docs/release-signing.pub"
+track_in_fixture "notcaddy_data/readme.md"
+track_in_fixture "dashboards/grafana.json"
+track_in_fixture "docs/tokens.md"
+track_in_fixture "apps/web/src/setup-logger.ts"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nexport {};\n' \
+  > "${fixture_root}/apps/web/src/setup-logger.ts"
+track_in_fixture "docs/setup-logging.md"
+assert_clean "REL003 does not flag a .pub outside the deploy, notcaddy_data/, grafana.json, tokens.md, setup-logger.ts or setup-logging.md"
+
+# The same names are not dropped by the real .gitignore either: a source file
+# an ignore line silently swallows is never added, and `git add` only hints.
+for sample in 'apps/web/src/setup-logger.ts' 'docs/setup-logging.md' 'notcaddy_data/readme.md' \
+  'docs/tokens.md' 'dashboards/grafana.json'; do
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}"; then
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' ".gitignore leaves ${sample} committable"
+  else
+    pass=$((pass + 1))
+    printf 'ok   %s\n' ".gitignore leaves ${sample} committable"
+  fi
+done
+
+# --- REL004: no real deployment value in a host-neutral template (#3726) -----
+#
+# The cases are scripts/deploy-values.cases.sh, the table check-pr-text.test.sh
+# reads as well. Each red case is written into one of the two template trees,
+# alternately, and must be reported as its kind on its line -- WITHOUT the
+# value, which would otherwise be printed into a public CI log. The value
+# asserted absent is the case's TOKEN, the secret part itself (the topic, the
+# UUID, the label, the key), so a message that printed only the matched token
+# goes red as well as one that quoted the whole line.
+# shellcheck source=scripts/deploy-values.sh
+. "${SCRIPT_DIR}/deploy-values.sh"
+# shellcheck source=scripts/deploy-values.cases.sh
+. "${SCRIPT_DIR}/deploy-values.cases.sh"
+
+template_path() {
+  if [ $(($1 % 2)) -eq 0 ]; then
+    printf 'apps/instance/deploy/vps/notes.txt'
+  else
+    printf 'docs/self-hosting/vps.md'
+  fi
+}
+
+case_index=0
+for entry in "${DEPLOY_VALUE_RED[@]}"; do
+  kind="${entry%%|*}"
+  rest="${entry#*|}"
+  token="${rest%%|*}"
+  text="${rest#*|}"
+  target="$(template_path "${case_index}")"
+  case_index=$((case_index + 1))
+  name="REL004 refuses ${kind} in ${target%%/*}/: ${text:0:40}"
+  new_fixture
+  mkdir -p "${fixture_root}/$(dirname "${target}")"
+  printf '# A template.\n\n%s\n' "${text}" > "${fixture_root}/${target}"
+  out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
+  status=$?
+  if [ "${status}" -ne 0 ] \
+    && grep -qF -- "REL004: ${target}:3: $(deploy_value_describe "${kind}");" <<< "${out}" \
+    && ! grep -qF -- "${token}" <<< "${out}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "${name}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n     expected a REL004 line for %s:3 that does not print the token; got exit %s\n%s\n' \
+      "${name}" "${target}" "${status}" "${out}"
+  fi
+  cleanup_fixture
+done
+
+case_index=0
+for entry in "${DEPLOY_VALUE_NEAR_MISS[@]}"; do
+  kind="${entry%%|*}"
+  text="${entry#*|}"
+  target="$(template_path "${case_index}")"
+  case_index=$((case_index + 1))
+  new_fixture
+  mkdir -p "${fixture_root}/$(dirname "${target}")"
+  printf '%s\n' "${text}" > "${fixture_root}/${target}"
+  assert_clean "REL004 passes a ${kind} near miss in ${target%%/*}/: ${text:0:40}"
+done
+
+# Outside the templates only the hostname is read: in source and in tests.
+new_fixture
+write_good_package domain
+printf '// SPDX-License-Identifier: Apache-2.0\nexport const origin = "https://%s";\n' \
+  "${_dv_project_host}" > "${fixture_root}/packages/domain/src/origin.ts"
+assert_violation "REL004 refuses the project's hostname in source" REL004 \
+  "packages/domain/src/origin.ts:2: the project's real hostname; source and tests"
+
+new_fixture
+write_good_app web
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nconst url = "https://%s/health";\n' \
+  "${_dv_project_host}" > "${fixture_root}/apps/web/src/origin.test.ts"
+assert_violation "REL004 refuses the project's hostname in a test" REL004 \
+  "apps/web/src/origin.test.ts:2: the project's real hostname"
+
+# An ADR may name it, the tile host is every install's, and a public address
+# in source is not this rule's business: only the templates are read for it.
+new_fixture
+write_good_package domain
+{
+  printf '# 0001. The hosted instance\n\nIt answers at https://%s.\n\n' "${_dv_project_host}"
+  adr_sections
+} > "${fixture_root}/docs/adr/0001-the-hosted-instance.md"
+printf '// SPDX-License-Identifier: Apache-2.0\nexport const tiles = "https://tiles.openzigs.com";\nexport const resolver = "8.8.8.8";\n' \
+  > "${fixture_root}/packages/domain/src/tiles.ts"
+assert_clean "REL004 allows the hostname in an ADR, the tile host in source, and an address outside the templates"
+
+# A template tree that is not there is reported, not passed over.
+new_fixture
+rm -rf "${fixture_root}/docs/self-hosting"
+assert_violation "REL004 reports a missing template tree" REL004 \
+  "docs/self-hosting/: not found"
+
+# --- REL004 fails closed, and reads every path an operator pastes into (#3737) --
+#
+# assert_rel004 <name> <needle> <token>: a REL004 line containing the needle,
+# and the token -- the value itself -- nowhere in the output.
+assert_rel004() {
+  local name="$1" needle="$2" token="$3" out status
+  out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
+  status=$?
+  if [ "${status}" -ne 0 ] \
+    && grep -qF -- "${needle}" <<< "$(grep '^REL004: ' <<< "${out}")" \
+    && ! grep -qF -- "${token}" <<< "${out}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "${name}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n     expected a REL004 line containing "%s" that does not print the value; got exit %s\n%s\n' \
+      "${name}" "${needle}" "${status}" "${out}"
+  fi
+  cleanup_fixture
+}
+
+# One NUL byte, or UTF-16 (what a PowerShell `>` writes), used to make grep call
+# the file binary and REL004 skip it whole. Now the file is a finding of its
+# own, and a value grep can still read in it is reported as well.
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf '# Notes\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\000 and %s\n' "${_dv_project_host}" \
+  > "${fixture_root}/apps/instance/deploy/vps/notes.txt"
+assert_rel004 "REL004 reports a template holding a NUL byte as not plain text" \
+  "apps/instance/deploy/vps/notes.txt: not plain text" '203.0.114.7'
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf '# Notes\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\000 and %s\n' "${_dv_project_host}" \
+  > "${fixture_root}/apps/instance/deploy/vps/notes.txt"
+assert_rel004 "REL004 still reads the value in a template holding a NUL byte" \
+  "apps/instance/deploy/vps/notes.txt:3: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+new_fixture
+printf '# Notes\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\n' | iconv -f UTF-8 -t UTF-16 \
+  > "${fixture_root}/docs/self-hosting/vps.md"
+assert_rel004 "REL004 reports a UTF-16 template as not plain text" \
+  "docs/self-hosting/vps.md: not plain text" '203.0.114.7'
+
+# A Latin-1 byte is not valid UTF-8, which GNU grep in a UTF-8 locale (CI's)
+# would call binary without `-a`. The value beside it is still found.
+new_fixture
+printf '# Caf\351 notes\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\n' > "${fixture_root}/docs/self-hosting/vps.md"
+assert_rel004 "REL004 reads a template holding an invalid UTF-8 byte" \
+  "docs/self-hosting/vps.md:3: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# The deploy tree's walk does not prune GENERATED: a `build/` directory there
+# is an image's build context, not build output.
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps/build"
+printf 'OYL_PUBLIC_ADDRESS=203.0.114.7\n' > "${fixture_root}/apps/instance/deploy/vps/build/notes.txt"
+assert_rel004 "REL004 reads a build/ directory inside the deploy tree" \
+  "apps/instance/deploy/vps/build/notes.txt:1: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# An empty template is clean: it holds no NUL byte. (A binary in source is not a
+# finding either -- only the every-kind paths must be text. The ASSET case "a
+# named binary asset with a matching digest and a permitted licence passes"
+# runs REL004 over one and asserts the whole checker clean.)
+new_fixture
+: > "${fixture_root}/docs/self-hosting/empty.md"
+assert_clean "REL004 does not report an empty template"
+
+# The hostname pass reads a file grep would call binary (`-a`, not `-I`).
+new_fixture
+write_good_package domain
+printf '// SPDX-License-Identifier: Apache-2.0\n// \000\nexport const origin = "https://%s";\n' \
+  "${_dv_project_host}" > "${fixture_root}/packages/domain/src/origin.ts"
+assert_rel004 "REL004 finds the project's hostname in a source file holding a NUL byte" \
+  "packages/domain/src/origin.ts:3: the project's real hostname" "${_dv_host_label}"
+
+# Every kind is read in the workflows, the agent docs, the operator's guide and
+# the files directly inside apps/instance/.
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+printf 'env:\n  TARGET: 203.0.114.7\n' > "${fixture_root}/.github/workflows/deploy.yml"
+assert_rel004 "REL004 reads every kind in .github/" \
+  ".github/workflows/deploy.yml:2: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+new_fixture
+printf '# Hosted\n\nAlerts: https://ntfy.sh/oyl-alerts-x7q2\n' > "${fixture_root}/docs/agents/hosted.md"
+assert_rel004 "REL004 reads every kind in docs/agents/" \
+  "docs/agents/hosted.md:3: $(deploy_value_describe ntfy);" 'oyl-alerts-x7q2'
+
+new_fixture
+printf '# Operating an instance\n\nhttps://%s.tail0a1b2c.ts.net\n' "${_dv_host_label}" \
+  > "${fixture_root}/docs/operating-an-instance.md"
+assert_rel004 "REL004 reads every kind in docs/operating-an-instance.md" \
+  "docs/operating-an-instance.md:3: $(deploy_value_describe tailnet);" 'tail0a1b2c'
+
+new_fixture
+printf '# Instance\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\n' > "${fixture_root}/apps/instance/README.md"
+assert_rel004 "REL004 reads every kind in apps/instance/'s top-level files" \
+  "apps/instance/README.md:3: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# Below apps/instance/'s top level, source is read for the hostname only.
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/docs"
+printf '# Notes\n\nA resolver: 203.0.114.7\n' > "${fixture_root}/apps/instance/docs/notes.md"
+assert_clean "REL004 reads apps/instance/ below its top level for the hostname only"
+
+# The hostname in scripts/ and .github/, and in upper case (the prefilter is
+# case-insensitive as well as the pattern).
+new_fixture
+mkdir -p "${fixture_root}/scripts"
+printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: AGPL-3.0-or-later\ncurl https://%s/health\n' \
+  "${_dv_project_host}" > "${fixture_root}/scripts/probe.sh"
+assert_rel004 "REL004 refuses the project's hostname in scripts/" \
+  "scripts/probe.sh:3: the project's real hostname" "${_dv_host_label}"
+
+new_fixture
+mkdir -p "${fixture_root}/scripts"
+printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: AGPL-3.0-or-later\ncurl HTTPS://%s/health\n' \
+  "${_dv_project_host_upper}" > "${fixture_root}/scripts/probe.sh"
+assert_rel004 "REL004 refuses the project's hostname in upper case in scripts/" \
+  "scripts/probe.sh:3: the project's real hostname" 'NOT-A-HOST'
+
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+printf 'env:\n  ORIGIN: https://%s\n' "${_dv_project_host}" > "${fixture_root}/.github/workflows/probe.yml"
+assert_rel004 "REL004 refuses the project's hostname in .github/" \
+  ".github/workflows/probe.yml:2: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+# Every path read for every kind is asserted present.
+new_fixture
+rm -rf "${fixture_root}/.github"
+assert_violation "REL004 reports a missing .github/" REL004 ".github/: not found"
+
+new_fixture
+rm -f "${fixture_root}/docs/operating-an-instance.md"
+assert_violation "REL004 reports a missing operator's guide" REL004 \
+  "docs/operating-an-instance.md: not found"
+
+# A pattern library that does not load is a finding, not a rule with no
+# patterns: a copy of the checker beside every script but that one.
+new_fixture
+lib_scratch="$(mktemp -d)"
+cp -R "${SCRIPT_DIR}" "${lib_scratch}/scripts"
+rm -f "${lib_scratch}/scripts/deploy-values.sh"
+out="$(bash "${lib_scratch}/scripts/check-repo-rules.sh" "${fixture_root}" 2>&1)"
+status=$?
+if [ "${status}" -ne 0 ] && grep -qF 'REL004: scripts/deploy-values.sh did not load' <<< "${out}"; then
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "REL004 reports a pattern library that does not load"
+else
+  fail=$((fail + 1))
+  printf 'FAIL %s\n     got exit %s\n%s\n' "REL004 reports a pattern library that does not load" "${status}" "${out}"
+fi
+rm -rf "${lib_scratch}"
+cleanup_fixture
 
 # --- REL001 walks the same trees every other rule walks (#229) ---------------
 #
