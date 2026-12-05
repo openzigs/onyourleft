@@ -132,13 +132,17 @@ else stops the instance at start-up, naming the variable.
 At a ceiling the next join is refused **before anything in the room changes**: the app is sent
 `refuse instance-full` and the socket is closed `4007` ([close codes](#room-close-codes)), and it
 tells the rider *"This instance is full. Try again in a few minutes."* and asks nothing more until
-they try again. An app from before the ceilings (room protocol 5, still seated until the next store
+they try again. A rider who already holds a seat in the room is the exception: the app reads the
+refusal as a lost connection and tries again with its backoff, inside the seat's rejoin window. An app from before the ceilings (room protocol 5, still seated until the next store
 release) cannot read that refusal: it is sent the `4007` close alone, reads it as a lost
 connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is never refused by a ceiling**: their held
 seat is already counted, and a socket past the socket ceiling is still taken, one per held seat,
 on condition that it rejoins one. Before its hello nobody can tell a rejoin from a stranger, so
 when those places are all taken the oldest socket in them that has not said hello is let go
 (`4007`) for the newcomer: a stranger keeping quiet cannot keep a rider out of their seat. A socket
+in such a place is never let go in its first **2 seconds**, so that a burst of new sockets cannot
+push out a rider who is still saying hello (the newcomer is refused instead), and a socket for a
+room that does not exist or is over lets nobody go. A socket
 that is not seated **10 seconds** after it opens is closed `1008 hello-expected`, so the socket
 ceiling is spent on riders; a socket the room closes whose app does not answer the close within
 **1 second** is cut off, so it stops counting then. `/metrics` shows each count
