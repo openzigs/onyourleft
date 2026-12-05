@@ -609,7 +609,7 @@ rm -f "${ROOT}/var/lib/onyourleft/bootstrap-window"
 before_actions="$(wc -l < "${S}/actions")"
 run_bootstrap
 check "the state file is lost: public 22 stays closed and sshd stays on the tailnet" \
-  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! tail -n +"$((before_actions + 1))" "${S}/actions" | grep -q "^ufw allow 22/tcp" && grep -qx "ListenAddress ${TS4}" <<< "$(sshd_dropin)" && ! tail -n +"$((before_actions + 1))" "${S}/actions" | grep -q "^systemctl restart ssh"'
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw allow 22/tcp" <<< "$(tail -n +"$((before_actions + 1))" "${S}/actions")" && grep -qx "ListenAddress ${TS4}" <<< "$(sshd_dropin)" && ! grep -q "^systemctl restart ssh" <<< "$(tail -n +"$((before_actions + 1))" "${S}/actions")"'
 check "the state file is lost: it is written back, and the logs are purged again" \
   '[ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
 
