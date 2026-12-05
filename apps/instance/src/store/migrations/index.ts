@@ -69,6 +69,7 @@ import * as setupTailnetStep from './0050-setup-tailnet-step.ts';
 import * as operatorLogNoNul from './0051-operator-log-no-nul.ts';
 import * as mailSendBudget from './0052-mail-send-budget.ts';
 import * as owedRecoveryNotice from './0053-owed-recovery-notice.ts';
+import * as tokenAddedKey from './0054-token-added-key.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -130,4 +131,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0051-operator-log-no-nul': operatorLogNoNul,
   '0052-mail-send-budget': mailSendBudget,
   '0053-owed-recovery-notice': owedRecoveryNotice,
+  '0054-token-added-key': tokenAddedKey,
 };

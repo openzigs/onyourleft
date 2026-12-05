@@ -314,6 +314,12 @@ export interface EmailRecoveryTokenTable {
   readonly used_at: number | null;
   /** The address it was mailed to (#1194, migration 0019). */
   readonly address: string | null;
+  /**
+   * The key a `recover` added with it, written on the one token it spent
+   * (#3795, migration 0054): what a reset retried after its answer was lost
+   * matches, since a token that reset voided has the same `used_at`.
+   */
+  readonly added_key: Generated<string | null>;
 }
 
 /**
