@@ -164,6 +164,55 @@ describe('the library', () => {
   });
 });
 
+describe('a saved workout’s card — #3665', () => {
+  const hourAndFive = workout({
+    id: workoutId('workout-65'),
+    name: 'An hour and five',
+    workout: {
+      name: 'An hour and five',
+      blocks: [
+        { kind: 'steady', seconds: seconds(3600), target: thresholdShare(0.6) },
+        { kind: 'steady', seconds: seconds(300), target: thresholdShare(1.8) },
+      ],
+    },
+  });
+
+  function card(view: Mounted, id: string): HTMLElement {
+    const link = view.container.querySelector(`[data-oyl-list="saved"] a[data-oyl-select="${id}"]`);
+    const found = link?.closest<HTMLElement>('li');
+    if (found === null || found === undefined) throw new Error(`no card for ${id}`);
+    return found;
+  }
+
+  it('shows a 65-minute workout’s length as two value-unit pairs, read as “1 h 5 min”', async () => {
+    const view = await render(workoutStub(ATHLETE, [hourAndFive]));
+    const shown = card(view, 'workout-65');
+    const length = shown.querySelector('.oyl-workout-card__length');
+    expect(length?.textContent).toBe('1 h 5 min');
+    expect(
+      queryAll(length as HTMLElement, '.oyl-reading').map((reading) => [
+        reading.querySelector('.oyl-reading__value')?.textContent,
+        reading.querySelector('.oyl-reading__unit')?.textContent,
+      ]),
+    ).toEqual([
+      ['1', 'h'],
+      ['5', 'min'],
+    ]);
+    expect(shown.querySelector('.oyl-workout-card__facts')?.textContent).toBe(
+      'Hardest 180% of threshold',
+    );
+  });
+
+  it('draws every card on one scale, so a 180 % peak does not move its threshold rule', async () => {
+    const view = await render(workoutStub(ATHLETE, [hourAndFive, workout()]));
+    const rules = ['workout-65', 'workout-1'].map(
+      (id) => card(view, id).querySelector('svg .oyl-block-chart__rule')?.getAttribute('d') ?? '',
+    );
+    // 100 % of 150 %: a third of the drawing's height from its top.
+    expect(rules).toEqual(['M0 33.33L1000 33.33', 'M0 33.33L1000 33.33']);
+  });
+});
+
 describe('building a workout', () => {
   it('writes the target a rider typed as a share of threshold, not as the number', async () => {
     // ⚠️ The assertion this screen exists for. `65` on the form is `0.65` in

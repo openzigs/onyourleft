@@ -2090,6 +2090,94 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 /*
+ * A WORKOUT'S CARD — #3665 (`workouts/WorkoutCard.tsx`), on both Workouts
+ * lists. The name (the link) and a muted line of facts, each the card's whole
+ * width, then the profile at 4rem — taller than a route's, so a 60 % block and
+ * a 90 % block differ by more than their colour — with the length (a Reading)
+ * beside it, in a column at least 6.5rem wide so every card's profile is the
+ * same width. Beside the name, the reading wrapped most names and facts on
+ * the CI runner's font: 8.4 phone screens of built-ins, over the issue's 8.
+ *
+ * ⚠️ **The card is the link's target.** The name's `::after` covers the card,
+ * so the name needs no 44 px row of its own and a card is about 108 px tall:
+ * a phone's 56 built-ins are under eight screens where they were 22. The card
+ * is the containing block; the drawing takes no press, so a press on it falls
+ * through to the link. `list-detail.browser.spec.ts` §"#3665" measures both.
+ */
+.oyl-workout-card {
+  --oyl-shape-card-art-height: 4rem;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6.5rem, auto);
+  grid-template-areas:
+    'name name'
+    'facts facts'
+    'art length';
+  align-items: center;
+  column-gap: var(--oyl-space-sm);
+  padding: var(--oyl-space-xs) var(--oyl-space-sm);
+}
+
+/* The cards' own gap, half a pane list's: 55 gaps on a phone's 56 built-ins. */
+.oyl-pane-list:has(> .oyl-workout-card) {
+  gap: var(--oyl-space-xs);
+}
+
+.oyl-workout-card a[data-oyl-select] {
+  grid-area: name;
+  justify-self: start;
+  min-height: 0;
+  line-height: 1.2;
+}
+
+.oyl-workout-card a[data-oyl-select]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.oyl-workout-card__length {
+  grid-area: length;
+  justify-self: end;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.oyl-workout-card__facts {
+  grid-area: facts;
+  font-size: var(--oyl-font-size-sm);
+  line-height: 1.2;
+  margin: 0;
+}
+
+.oyl-workout-card .oyl-shape-card__art {
+  grid-area: art;
+  margin-top: calc(var(--oyl-space-xs) / 2);
+  pointer-events: none;
+  position: relative;
+}
+
+/*
+ * The "100%" at the left end of the card's threshold rule — #3665. The rule
+ * is drawn at 1 / 1.5 of the height up from the ground, the card's one scale
+ * (`block-chart.ts` §`CARD_TOP_SHARE`), so the label's foot sits there, just
+ * above the dashes. On the drawing's own `surface` well, in `inkMuted`, a
+ * declared text pair; it covers the dashes only where a block above 100 %
+ * would also be, at the very start of a workout.
+ */
+.oyl-shape-card__rule-label {
+  background: var(--oyl-color-surface);
+  bottom: calc(100% / 1.5);
+  color: var(--oyl-color-ink-muted);
+  font-size: var(--oyl-font-size-sm);
+  left: var(--oyl-space-xs);
+  line-height: 1;
+  padding-inline: 2px;
+  position: absolute;
+}
+
+/*
  * WORKOUTS' TWO LISTS — #2304 (`WorkoutsView.tsx` §`ListSwitch`): the rider's
  * own or the built-ins, drawn as the section tabs (§`.oyl-subnav-link`) and
  * the current one told the same three ways. `aria-current="true"` rather than
@@ -2106,6 +2194,48 @@ ul.oyl-sections.oyl-game-courses__list {
   text-decoration: underline;
   text-decoration-thickness: 3px;
   text-underline-offset: 4px;
+}
+
+/*
+ * THE BUILT-IN WORKOUTS' FILTERS ON ONE ROW — #3665: each label above its
+ * control, the three side by side, wrapping on a phone; on three rows they
+ * took about 190 px of the tablet's list pane before the first workout. The
+ * checkbox's row is level with the selects' boxes, under no label of its own.
+ */
+.oyl-filters {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+}
+
+.oyl-filters > p {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  max-width: 100%;
+}
+
+.oyl-filters > p > label:first-child {
+  line-height: 1.25;
+}
+
+/* The count under them, the list's caption, close to both. */
+.oyl-filters + .oyl-muted {
+  margin-block: var(--oyl-space-xs) var(--oyl-space-sm);
+}
+
+/*
+ * #3683's "No threshold? Find it", beside the caption for a rider with no
+ * threshold, and "Retest your threshold" for one with a threshold on the
+ * tests filter (the owner's rulings of 2026-12-05 on #3721): one line with
+ * the count, or the first built-in is pushed under y = 480 at 1280×800. The list
+ * pane is 360 px there; the count and the link at full size are 352 px in a
+ * Mac's system font and 389 px in DejaVu Sans, which wrapped on the CI runner.
+ * Smaller, the link takes the pair to 325 px in DejaVu Sans.
+ */
+.oyl-find-threshold-aside {
+  font-size: var(--oyl-font-size-sm);
 }
 
 /*
@@ -7961,17 +8091,18 @@ html:has(.oyl-open-world__go) {
 
 /*
  * On a saved workout's card (the owner's ruling of 2026-11-04 on #2125): the
- * same drawing at the card's own height, `.oyl-shape-card`'s 3rem, which its
- * wrapper sets. The well stays `surface`, the background every band colour is
- * declared against, and the list names the zones once above the cards.
+ * same drawing at the card's own height, `.oyl-workout-card`'s 4rem since
+ * #3665, which its wrapper sets. The well stays `surface`, the background
+ * every band colour is declared against, and the list names the zones once
+ * after the cards.
  */
 .oyl-block-chart--card {
   height: 100%;
   margin-top: 0;
 }
 
-/* The Workouts list's one key, over its cards: the cards' own gap below it. */
-.oyl-zone-key + .oyl-pane-list {
+/* The Workouts list's one key, after its cards since #3665: the cards' own gap above it. */
+.oyl-pane-list + .oyl-zone-key {
   margin-top: var(--oyl-space-sm);
 }
 

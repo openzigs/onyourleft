@@ -75,7 +75,7 @@ export function BlockChart({
  * 2026-11-04 on #2125: zone colours on the card, not one accent).
  *
  * ⚠️ **It names no zone, so whatever renders it must.** {@link BlockChart} puts
- * a {@link ZoneKey} after it; the Workouts list puts ONE key over its cards,
+ * a {@link ZoneKey} after it; the Workouts list puts ONE key after its cards,
  * naming every zone any card paints (`views/WorkoutsView.tsx`), and
  * `views/shape-cards.test.tsx` holds that.
  */
