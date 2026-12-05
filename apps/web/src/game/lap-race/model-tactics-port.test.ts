@@ -81,7 +81,7 @@ let theAsk: ReturnType<typeof askSoFar>;
 let modelAnswer: ModelAnswer = () => undefined;
 
 const TIME = (label: string, since: number): void => {
-  console.log(`TIMING3748 ${label} ${Math.round(performance.now() - since)} ms`);
+  process.stderr.write(`TIMING3748 ${label} ${Math.round(performance.now() - since)} ms\n`);
 };
 let caseStarted = 0;
 beforeEach(() => {
