@@ -14,7 +14,8 @@
  *   {@link RAMP_STEP_SHARE} of threshold until the rider cannot hold the
  *   target. `analysis/threshold-estimate.ts` takes 0.75 of the best minute.
  * - {@link TWENTY_MINUTE_TEST}: a warm-up and openers, then twenty minutes
- *   ridden as a **free-ride block** — rider-paced, the trainer released — and
+ *   ridden as a **free-ride block** — rider-paced, the trainer eased off (a
+ *   flat road where it takes simulation, its ERG floor where not) — and
  *   0.95 of its average.
  *
  * Both are `scaling: 'fixed'` and offer no intensity offset, so
@@ -131,7 +132,7 @@ export const TWENTY_MINUTE_TEST: ThresholdTest = {
     name: '20-minute test',
     summary:
       'A warm-up and three openers, then twenty minutes as hard as you can hold them with the ' +
-      'trainer released; your threshold estimate is 95 % of that average.',
+      'trainer eased off; your threshold estimate is 95 % of that average.',
     category: 'test',
     warmUp: [
       {
