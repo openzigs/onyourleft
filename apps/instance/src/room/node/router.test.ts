@@ -707,6 +707,89 @@ describe('a rider rejoining a held seat past the socket ceiling — #3749’s re
   });
 });
 
+describe('a socket that waited for an eviction is counted once, not against itself — #3770', () => {
+  /**
+   * A router whose lookups can be held: after `hold()`, each lookup waits for
+   * the test to answer it through `answers`. Ann and Bob are seated.
+   */
+  async function gatedRouter(sockets: number) {
+    const clock = { now: 0 };
+    const answers: Array<(lookup: RoomLookup) => void> = [];
+    let gated = false;
+    harness = await startRouter({
+      workers: 1,
+      ceilings: { sockets },
+      probationMinAgeMs: 1_000,
+      now: () => clock.now,
+      lookup: (roomId) =>
+        gated
+          ? new Promise<RoomLookup>((resolve) => answers.push(resolve))
+          : Promise.resolve({ kind: 'open', plan: ridePlan(roomId) }),
+    });
+    const ann = await join('held', 'ticket-ann');
+    const bob = await join('held', 'ticket-bob');
+    await until(() => welcomed(ann) && welcomed(bob), 'both welcomes', WAIT_MS);
+    return {
+      clock,
+      answers,
+      ann,
+      hold: () => {
+        gated = true;
+      },
+    };
+  }
+
+  it('evicts the oldest probation socket when the others are exactly at the ceiling', async () => {
+    const { clock, answers, ann, hold } = await gatedRouter(2);
+    ann.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 1, 'ann’s socket to go', WAIT_MS);
+    const regular = await join('held', undefined);
+    const squatter = await join('held', undefined);
+    expect(harness?.router.counts().sockets).toBe(3);
+    hold();
+    clock.now = 1_000;
+    // Ann returns over the ceiling: her lookup waits for the eviction she needs.
+    const joining = join('held', 'ticket-ann');
+    await until(() => answers.length === 1, 'the lookup to begin', WAIT_MS);
+    // A regular place is freed, but the others (Bob and the squatter) still
+    // reach the ceiling exactly: she must still evict.
+    regular.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 3, 'the regular socket to go', WAIT_MS);
+    answers[0]?.({ kind: 'open', plan: ridePlan('held') });
+    const annAgain = await joining;
+    await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+    expect(await squatter.closed).toEqual({ code: 4007, reason: 'instance-full' });
+  });
+
+  it('takes a regular place that opened during its lookup, and evicts nobody for it', async () => {
+    const { clock, answers, ann, hold } = await gatedRouter(3);
+    const first = await join('held', undefined);
+    ann.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 2, 'ann’s socket to go', WAIT_MS);
+    const second = await join('held', undefined);
+    const squatter = await join('held', undefined);
+    expect(harness?.router.counts().sockets).toBe(4);
+    hold();
+    clock.now = 1_000;
+    const joining = join('held', 'ticket-ann');
+    await until(() => answers.length === 1, 'the lookup to begin', WAIT_MS);
+    // Two regular places are freed during the lookup: the others (Bob and the
+    // squatter) leave one place under the ceiling for her.
+    first.socket.terminate();
+    second.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 3, 'both sockets to go', WAIT_MS);
+    answers[0]?.({ kind: 'open', plan: ridePlan('held') });
+    const annAgain = await joining;
+    await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+    // The squatter was not evicted for a place that was free.
+    expect(squatter.socket.readyState).toBe(WebSocket.OPEN);
+    expect(squatter.messages).toEqual([]);
+    expect(harness?.router.counts().sockets).toBe(3);
+  });
+});
+
 describe('the socket ceiling is asked before the room is looked up — #3749’s review', () => {
   it('refuses a socket past the socket ceiling without a lookup', async () => {
     let lookups = 0;
