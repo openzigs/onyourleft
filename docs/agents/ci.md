@@ -2858,7 +2858,7 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   `concurrency` group never cancels a merge-queue or `main` run, and the merge queue's
   `check_response_timeout_minutes` is 60. No repository setting moves the fifteen minutes, so the
   answer is to ask for a macOS runner less often.
-- **The filter is the `changes` job** (`iOS change filter`, `ubuntu-latest`, seconds) and
+- **The filter is the `changes` job** (`Change filter` since #3767, `ubuntu-latest`, seconds) and
   [`scripts/ios-affected.sh`](../../scripts/ios-affected.sh), which `ios` `needs` and runs on only
   when it wrote exactly `ios=true`. It diffs, with `--no-renames` so that a file moved out of the
   app counts as the deletion it is, against the test merge's first parent on a pull request (the
@@ -2954,6 +2954,46 @@ noise; the figure the stop is held against is the slowest. The runner's CPU was 
 
 The slowest, 771 s, is 729 s inside the 1 500 s stop. ⚠️ **When a row of this table brings `ios`
 within five minutes of its stop**, find the slow step in that run's log; do not lengthen the stop.
+
+#### The web shards on a pull request — #3767
+
+⚠️ **Since [#3767](https://github.com/openzigs/onyourleft/issues/3767) a pull request can skip
+`tests-1` to `tests-4` and `browser-1` to `browser-5`**, and a reviewer who remembers all nineteen
+checks on every pull request is reading the old file. The owner's request of 2026-12-05: a pull
+request that touches only shell scripts, docs or deploy files spent about 40 runner-minutes on those
+nine shards and added to the queue that was timing merge-queue runs out.
+
+- **Pull requests only.** The nine jobs `needs: changes` and run on
+  `github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'`. **The merge queue
+  and every push to `main` run them whatever changed**, so nothing reaches `main` untested; a skip
+  that should not have been one costs a queue entry, never a red `main`. An output the filter did
+  not write is not `'false'`, so it runs them.
+- **The filter** is a second step of the `changes` job,
+  [`scripts/web-affected.sh`](../../scripts/web-affected.sh). On a pull request it diffs the test
+  merge against its first parent, with `--no-renames`; on any other event it writes `web=true`
+  without reading anything. What it cannot read runs, as `ios-affected.sh`'s does.
+- **The rule, wide on purpose.** A change runs them when it touches `apps/web/**`, `apps/mobile/**`
+  or `packages/**` (Markdown included: the suite reads `apps/mobile/README.md`); `apps/instance/**`,
+  whose tests are `tests-2`'s and which the browser gate starts, except `deploy/` outside `home/`
+  (the instance's tests read the home compose file, `deploy.sh` and the env template); the
+  install's manifests, lockfile, `.npmrc` and `.nvmrc`; the root `tsconfig*.json` and the eslint,
+  vite, vitest and playwright configs; every file under `.github/workflows/`; `ASSETS.toml`,
+  `README.md`, `COPYRIGHT`, `LICENSE`, `LICENSES/` and `.env.example`; every document directly
+  under `docs/` (the privacy suite scans each); and the documents and scripts a test reads, named
+  in the script's `DOCS_READ` and `SCRIPTS_READ`. Nothing else: the agent guides but `ci.md`, most
+  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/`, the rest of `.github/`.
+- **The lists cannot drift silently.** `web-affected.test.sh`, in `checks`, scans every test and
+  browser spec for a literal path (`'../../../../docs/x.md'`, `join(ROOT, 'docs', 'x.md')`,
+  `'scripts/x.mjs'`) and fails on a file it reads that the rule leaves out, and on a script that a
+  web shard runs through `package.json` (`check:a11y-suite`). A path built from a variable is
+  outside that scan; the merge queue still runs it.
+- **How a skip is reported.** The nine checks show as skipped; the `changes` job's summary says
+  `Web tests and browser gate: SKIPPED.` with how many paths changed; `Repository rules` prints
+  each as `skipped, as allowed`. Its `SKIP_ALLOWED` adds the nine only when the event is
+  `pull_request`, `changes` succeeded and `web` is exactly `false`; under `merge_group` and `push`
+  that half is empty, so a skipped test shard fails the required check there. `checks` and `lint`
+  always run. `nightly-split.test.ts` pins the nine `if:`s, their `needs`, the filter step and the
+  `SKIP_ALLOWED` line; `check-shard-results.test.sh` holds the list as it is rendered.
 
 #### Commit identity — #3205
 

@@ -208,5 +208,31 @@ SKIP_ALLOWED=ios assert_violation 'a filter that failed fails, whatever was allo
 SKIP_ALLOWED=ios assert_clean 'a shard with outputs is read as one result (#3615)' \
   '{"changes":{"result":"success","outputs":{"ios":"false"}},"checks":{"result":"success","outputs":{}},"ios":{"result":"skipped","outputs":{}}}'
 
+# #3767: the `rules` job renders SKIP_ALLOWED with format('{0} {1}', …), so
+# the list arrives with a space wherever the iOS half is empty, and names the
+# nine web shards on a pull request whose filter said web=false.
+WEB_SHARDS='tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5'
+SKIP_ALLOWED=" ${WEB_SHARDS}" assert_clean 'the web shards skipped as allowed pass, the leading space read as none (#3767)' \
+  "$(needs_json changes success checks success lint success tests-1 skipped tests-2 skipped tests-3 skipped tests-4 skipped browser-1 skipped browser-2 skipped browser-3 skipped browser-4 skipped browser-5 skipped ios success)"
+
+SKIP_ALLOWED="ios ${WEB_SHARDS}" assert_clean 'both allowances at once pass every allowed skip (#3767)' \
+  "$(needs_json changes success checks success tests-1 skipped browser-5 skipped ios skipped)"
+
+SKIP_ALLOWED=" ${WEB_SHARDS}" assert_violation 'an allowed web shard that ran and FAILED still fails (#3767)' SHARD001 \
+  "the shard 'browser-3' ended as 'failure'" \
+  "$(needs_json changes success checks success tests-1 skipped browser-3 failure)"
+
+SKIP_ALLOWED=" ${WEB_SHARDS}" assert_violation 'the web allowance does not cover lint (#3767)' SHARD001 \
+  "the shard 'lint' ended as 'skipped'" \
+  "$(needs_json changes success checks success lint skipped tests-1 skipped)"
+
+# Under merge_group and push both halves are empty: a skipped test shard fails.
+SKIP_ALLOWED=' ' assert_violation 'with both halves empty, a skipped web shard fails (#3767)' SHARD001 \
+  "the shard 'tests-2' ended as 'skipped'" \
+  "$(needs_json changes success checks success tests-2 skipped)"
+
+SKIP_ALLOWED=" ${WEB_SHARDS}" assert_clean 'a filter with two outputs is read as one result (#3767)' \
+  '{"changes":{"result":"success","outputs":{"ios":"true","web":"false"}},"checks":{"result":"success","outputs":{}},"tests-1":{"result":"skipped","outputs":{}}}'
+
 printf '\n%s passed, %s failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]
