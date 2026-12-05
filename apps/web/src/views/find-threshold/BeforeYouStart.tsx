@@ -154,10 +154,14 @@ export function BeforeYouStart({
   const type = (value: string): void => {
     setDraft(value);
     const next = value.trim() === '' ? undefined : value.trim();
+    // A value that came in a link is not the rider's: an edit of it stays unmarked, so a nudge
+    // cannot launder a link's number into the app's own. Only a field that was empty, or whose
+    // value was typed here, takes the mark.
+    const mine = answers.from === undefined || typedHere(answers.from, globalThis.history.state);
     // An emptied field drops `from` from the address: `answersQuery` writes no undefined value.
     goWithin(
       { ...answers, from: next },
-      next === undefined ? {} : { from: next },
+      next === undefined || !mine ? {} : { from: next },
       globalThis.history.state,
       'replace',
     );

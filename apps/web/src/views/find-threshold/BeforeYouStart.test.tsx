@@ -271,6 +271,49 @@ describe('Before you start — #3684', () => {
     expect(startingPointBy(ride, globalThis.history.state)).toBe('link');
   });
 
+  it('a link’s starting point stays a link’s after a nudge or an edit of it', async () => {
+    const stepper = (name: string): HTMLElement => {
+      const found = queryAll<HTMLElement>(document, 'button').find(
+        (each) => each.getAttribute('aria-label') === name,
+      );
+      if (found === undefined) throw new Error(`no ${name}`);
+      return found;
+    };
+    const ridden = (watts: number): ReturnType<typeof builtInRideFromQuery> =>
+      builtInRideFromQuery(
+        matchHash(hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts as never))
+          .query,
+      );
+    // The stepper's Decrease on a link's `from=500`: 495 W, still the link's.
+    globalThis.location.hash = `${STEP}&from=500`;
+    await open(stubAnalysis(OWNER, [], athlete()));
+    await activateWithKeyboard(stepper('Decrease starting point'));
+    for (let turn = 0; turn < 3; turn += 1) await settle();
+    expect(field().value).toBe('495');
+    const ride = ridden(495);
+    if (ride === undefined) throw new Error('no ride');
+    const go = primary();
+    if (go === undefined) throw new Error('no primary');
+    go.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    for (let turn = 0; turn < 3; turn += 1) await settle();
+    expect(startingPointBy(ride, globalThis.history.state)).toBe('link');
+
+    // Erasing one character of a link's value and retyping it: still the link's.
+    mounted?.unmount();
+    globalThis.history.replaceState(null, '');
+    globalThis.location.hash = `${STEP}&from=500`;
+    await open(stubAnalysis(OWNER, [], athlete()));
+    await type('50');
+    await type('500');
+    const again = primary();
+    if (again === undefined) throw new Error('no primary');
+    again.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    for (let turn = 0; turn < 3; turn += 1) await settle();
+    const same = ridden(500);
+    if (same === undefined) throw new Error('no ride');
+    expect(startingPointBy(same, globalThis.history.state)).toBe('link');
+  });
+
   it('Back to the questions keeps the three answers and drops the step', async () => {
     await open(stubAnalysis(OWNER, [], athlete({ thresholdPower: watts(250) })));
     const back = queryAll<HTMLAnchorElement>(document, 'a').find(
