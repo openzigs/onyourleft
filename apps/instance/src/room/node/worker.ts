@@ -8,6 +8,7 @@ import { WebSocketServer } from 'ws';
 import { SERVER_STOPPING } from '../close-codes.ts';
 import type { Admission } from '../core/room.ts';
 import { settingsFromPlan } from '../room-plan.ts';
+import { withAutoPongBound } from './auto-pongs.ts';
 import type { FromWorker, ToWorker, WorkerSettings } from './ipc.ts';
 import { RoomHost } from './room-host.ts';
 
@@ -85,13 +86,17 @@ const host = new RoomHost({
  * ADR 0037 D-3): `ws`'s own server default, stated rather than inherited.
  * `maxPayload` is the protocol's own bound on a message, so a client cannot
  * make this process buffer more than that for one frame.
+ * `maxPendingAutoPongs` bounds the pongs a peer that pings and never reads can
+ * make it queue, and terminates that peer past the bound (#3785).
  */
-const wss = new WebSocketServer({
-  noServer: true,
-  clientTracking: false,
-  perMessageDeflate: settings.compression,
-  maxPayload: MAXIMUM_MESSAGE_BYTES,
-});
+const wss = new WebSocketServer(
+  withAutoPongBound({
+    noServer: true,
+    clientTracking: false,
+    perMessageDeflate: settings.compression,
+    maxPayload: MAXIMUM_MESSAGE_BYTES,
+  }),
+);
 
 process.on('message', (message: ToWorker, handle?: Socket) => {
   switch (message.type) {

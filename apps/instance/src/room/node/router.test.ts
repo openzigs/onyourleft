@@ -706,3 +706,31 @@ describe('protocol versions 5 and 6, side by side — the owner’s ruling of 20
     expect(metrics?.refusals['instance-full']).toBe(2);
   });
 });
+
+describe('a peer that pings and never reads — #3785', () => {
+  it('is terminated by its room worker once its unsent pongs pass the bound', async () => {
+    harness = await startRouter({ workers: 1 });
+    const flooder = await join('flood', undefined);
+    // It reads nothing from here on, so every pong the worker answers with
+    // stays queued on the worker's side; it keeps sending pings regardless.
+    flooder.socket.pause();
+    const payload = Buffer.alloc(125);
+    const ping = (): void => {
+      // A write's callback has `null` for success, and an error once the
+      // socket is gone.
+      flooder.socket.ping(payload, undefined, (error?: Error | null) => {
+        if (error === undefined || error === null) ping();
+      });
+    };
+    ping();
+    let closed: { code: number; reason: string } | undefined;
+    void flooder.closed.then((how) => {
+      closed = how;
+    });
+    // Unbounded, the worker would queue a pong per ping until it ran out of
+    // memory, and nothing would close this socket before the hello deadline.
+    await until(() => closed !== undefined, 'the flooding peer to be cut off', WAIT_MS);
+    // Terminated, not closed: no close frame, so 1006.
+    expect(closed?.code).toBe(1006);
+  });
+});
