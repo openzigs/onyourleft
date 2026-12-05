@@ -169,7 +169,7 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
     expect(controller.getSnapshot().workout?.test?.stage).toBe('warm-up');
     expect(protocolLines()[0]?.textContent).toBe(
       'Ramp test: after the warm-up the target goes up by 15 W each minute, from 150 W. ' +
-        "Ride until you can't hold it, then press End workout.",
+        "Ride until you can't hold it, then press Stop the test.",
     );
     mounted?.unmount();
 

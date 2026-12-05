@@ -457,7 +457,7 @@ describe('a test’s preview says what the test asks — #3681', () => {
     await untilPowerShown();
     expect(protocol()).toBe(
       'Ramp test: after the warm-up the target goes up by about 14 W each minute, from 142 W. ' +
-        "Ride until you can't hold it, then press End workout.",
+        "Ride until you can't hold it, then press Stop the test.",
     );
     const line = pane().querySelector('[data-oyl-test-protocol]');
     expect(line?.previousElementSibling?.textContent).toBe(template('ramp-test').summary);
@@ -467,7 +467,7 @@ describe('a test’s preview says what the test asks — #3681', () => {
     await open('ramp-test', { analysis: thresholds() });
     expect(protocol()).toBe(
       'Ramp test: after the warm-up the target goes up a little each minute. ' +
-        "Ride until you can't hold it, then press End workout.",
+        "Ride until you can't hold it, then press Stop the test.",
     );
   });
 

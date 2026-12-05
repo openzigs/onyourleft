@@ -20,51 +20,19 @@
  *
  * ## What the sentences do not say yet
  *
- * - **No *Stop the test*.** That control is #3677's. Until it lands, the
- *   control that ends a test is *End workout*, so that is what the ramp's
- *   sentence names.
  * - **Nothing about the trainer in the 20-minute test.** Until #3686 makes
  *   its effort a true free ride, the trainer holds its lowest target in it
  *   (#441), so a clause saying "the trainer holds no target" would be false.
  *   #3686 adds it.
  */
 
-import {
-  rampInWatts,
-  type ThresholdTest,
-  type ThresholdTestKind,
-  type Watts,
-} from '@onyourleft/domain';
+import { rampInWatts, type ThresholdTestKind, type Watts } from '@onyourleft/domain';
 
 /** Where in a test a rider is: before it starts, or in one of its three parts. */
 export type TestStage = 'before' | 'warm-up' | 'effort' | 'cool-down';
 
-/** The part of a test a block is in, counting the template's blocks as the estimate does. */
+/** The part of a test the rider is in while it is ridden. */
 export type RiddenTestStage = Exclude<TestStage, 'before'>;
-
-/**
- * The stage the block at `block` is in, of a plan `planBlocks` blocks long:
- * the cool-down's blocks are counted **back from the end of the plan**, as
- * `workouts/threshold-test-result.ts` §`estimateFromRide` counts them, and the
- * warm-up's forward from its start; every block between is the effort.
- *
- * ⚠️ From the end, not from the template: a plan can be shorter than its
- * template. A re-plan's `end-main-set` (`replan.ts` §`applyMove`) keeps the
- * blocks up to the one being ridden and the cool-down, so counted forward
- * the cool-down's index falls inside the main set, and a ramp's free-ride
- * cool-down would be told to ride +15 W each minute.
- */
-export function testStageOfBlock(
-  test: ThresholdTest,
-  block: number,
-  planBlocks: number,
-): RiddenTestStage {
-  const { template } = test;
-  if (block >= planBlocks - template.coolDown.length) {
-    return 'cool-down';
-  }
-  return block < template.warmUp.length ? 'warm-up' : 'effort';
-}
 
 /** The ramp's step in words: "15 W", or "about 14 W" when the steps are not all the same. */
 function rampStep(against: Watts): {
@@ -91,7 +59,7 @@ function rampSentence(stage: TestStage, against: Watts | undefined): string {
     const { about, step } = rampStep(against);
     return `Ramp: ${about ? 'about ' : ''}+${step} each minute. Ride until you can't hold it.`;
   }
-  const end = "Ride until you can't hold it, then press End workout.";
+  const end = "Ride until you can't hold it, then press Stop the test.";
   if (against === undefined) {
     return `Ramp test: after the warm-up the target goes up a little each minute. ${end}`;
   }
@@ -127,4 +95,47 @@ export function protocolSentence(
   against: Watts | undefined,
 ): string {
   return test === 'ramp' ? rampSentence(stage, against) : twentyMinuteSentence(stage);
+}
+
+/**
+ * The one control a threshold test has on the Ride screen, in *End workout*'s
+ * place — #3677: its label, the line under it, and what it does.
+ *
+ * - `'end'` is *End workout* as it always was: in the warm-up nothing has been
+ *   measured, and in the cool-down the test is over.
+ * - `'finish-effort'` ends the effort where the rider is
+ *   (`RideController.finishTestEffort`): the trainer is released and the
+ *   cool-down starts, and what was ridden of the effort is what is estimated.
+ */
+export interface TestControl {
+  readonly label: string;
+  /** The line under it, which is its description; `undefined` for none. */
+  readonly line: string | undefined;
+  readonly does: 'end' | 'finish-effort';
+}
+
+/** The label the control has until the test is over. */
+export const STOP_THE_TEST = 'Stop the test';
+
+/** {@link TestControl} for `test` at `stage`. */
+export function testControl(test: ThresholdTestKind, stage: RiddenTestStage): TestControl {
+  switch (stage) {
+    case 'warm-up':
+      return {
+        label: STOP_THE_TEST,
+        line: 'Stopping in the warm-up makes no estimate.',
+        does: 'end',
+      };
+    case 'effort':
+      return {
+        label: STOP_THE_TEST,
+        line:
+          test === 'ramp'
+            ? 'Press when you cannot hold the target. A ramp ends when you stop, so your result counts.'
+            : 'Stopping before the twenty minutes are up makes no estimate. That is fine.',
+        does: 'finish-effort',
+      };
+    case 'cool-down':
+      return { label: 'End the cool-down', line: undefined, does: 'end' };
+  }
 }

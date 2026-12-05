@@ -53,3 +53,27 @@ apps/instance/deploy/home/secrets/
 # each run of `pnpm run group-ride:harness` for comparing two runs on one
 # machine. Not a baseline: the scoring tests in `pnpm run test` are the gate.
 apps/web/tools/group-ride-harness/results/
+
+# Every secret a hosted instance's setup creates stays off GitHub (#3724, epic
+# #3504). One list, `scripts/hosted-secret-paths.txt`, drives this section, the
+# tracked-file rule REL003 in `check-repo-rules.sh` (which still catches a
+# `git add -f` past these lines) and the suite's `git check-ignore` cases.
+# Templates stay committed: the `!` lines below.
+.mcp.json
+*.pem
+*.ppk
+id_rsa
+id_ed25519
+*_ed25519
+*.env
+apps/instance/deploy/vps/secrets/
+apps/instance/deploy/vps/.deployed
+restic-password*
+rclone.conf
+.b2_account_info
+*.tfstate*
+*.tfvars
+!*.env.example
+!.mcp.json.example
+!restic-password*.example
+!*.tfstate*.example

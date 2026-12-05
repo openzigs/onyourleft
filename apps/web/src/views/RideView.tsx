@@ -609,6 +609,10 @@ function LiveRide({
           onEnd={() => {
             controller.endWorkout();
           }}
+          // #3677: *Stop the test* in a threshold test's effort.
+          onFinishTestEffort={() => {
+            controller.finishTestEffort();
+          }}
         />
       </div>
 

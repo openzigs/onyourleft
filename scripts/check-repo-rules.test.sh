@@ -1696,6 +1696,109 @@ printf -- '-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n' \
   > "${fixture_root}/packages/domain/device.pub"
 assert_clean "a public key and a file named monkey.ts are not key material"
 
+# --- REL003: no hosted-setup secret path is tracked (#3724) ------------------
+#
+# The paths a hosted instance's setup writes secrets to. The rule reads
+# scripts/hosted-secret-paths.txt, and so does this section: one red fixture per
+# entry, so a path added to the list is proved without anybody remembering to
+# add a case. Each fixture is a real git repository tracking ONE sample, added
+# with `git add -f` because that is the act the rule exists for: .gitignore
+# keeps an ordinary `git add` out, and the rule is what still holds after a
+# force. The rule reads `git ls-files`, so the fixture needs an index, not a commit.
+SECRET_LIST="${SCRIPT_DIR}/hosted-secret-paths.txt"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# secret_entries: "glob sample" per line of the shared list, comments skipped.
+secret_entries() {
+  grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SECRET_LIST}"
+}
+
+# track_in_fixture <path>: write the file and force-add it to a fixture repo.
+track_in_fixture() {
+  mkdir -p "${fixture_root}/$(dirname "$1")"
+  printf 'placeholder, not a secret\n' > "${fixture_root}/$1"
+  git -C "${fixture_root}" init -q
+  git -C "${fixture_root}" add -f -- "$1"
+}
+
+# The list cannot be emptied or thinned without a case going red here: the loop
+# below passes vacuously over an empty list, so pin the paths the issue names.
+for required in '.mcp.json' '*.pem' '*.ppk' 'id_rsa' 'id_ed25519' '*_ed25519' '*.env' \
+  'apps/instance/deploy/vps/secrets/*' 'apps/instance/deploy/vps/.deployed' \
+  'restic-password*' 'rclone.conf' '.b2_account_info' '*.tfstate*' '*.tfvars'; do
+  if grep -qxF -- "${required}" <<< "$(secret_entries | awk '{print $1}')"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "hosted-secret-paths.txt names ${required}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' "hosted-secret-paths.txt names ${required}"
+  fi
+done
+
+while read -r glob sample; do
+  new_fixture
+  track_in_fixture "${sample}"
+  assert_violation "REL003 refuses a tracked ${glob} (${sample})" REL003 "${sample}: tracked"
+
+  # The same sample is ignored by the repository's real .gitignore, so an
+  # ordinary `git add` never gets as far as the rule. `--no-index` so a path
+  # that happens to be tracked here would not hide a missing ignore line.
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' ".gitignore ignores ${sample}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' ".gitignore ignores ${sample}"
+  fi
+
+  # A template of the same name is the committed form and stays allowed, by the
+  # rule and by .gitignore alike.
+  new_fixture
+  track_in_fixture "${sample}.example"
+  assert_clean "REL003 allows a tracked ${sample}.example template"
+  # Not for a whole ignored DIRECTORY (`.../secrets/*`): git cannot re-include a
+  # file below an ignored directory, and nothing is meant to be: a template
+  # belongs beside the directory, not in it.
+  case "${glob}" in
+    */\*) ;;
+    *)
+      if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}.example"; then
+        fail=$((fail + 1))
+        printf 'FAIL %s\n' ".gitignore leaves ${sample}.example committable"
+      else
+        pass=$((pass + 1))
+        printf 'ok   %s\n' ".gitignore leaves ${sample}.example committable"
+      fi
+      ;;
+  esac
+done < <(secret_entries)
+
+# A secret that is only on disk -- ignored, never added -- is not a violation:
+# the owner's real .mcp.json sits in the working tree all the time. The rule
+# reads the index, not the walk.
+new_fixture
+git -C "${fixture_root}" init -q
+printf '{}\n' > "${fixture_root}/.mcp.json"
+assert_clean "REL003 does not flag an untracked .mcp.json on disk"
+
+# Where there is no repository there is no index, so nothing a commit could
+# carry: the rule says nothing rather than failing every fixture tree and
+# source tarball. This pins that limit; it is the documented one.
+new_fixture
+printf '{}\n' > "${fixture_root}/.mcp.json"
+assert_clean "REL003 has nothing to read in a tree that is not a git repository"
+
+# A near miss is not a hit: id_rsa.pub is a public key, a name that merely
+# contains .env is not an env file, and a similarly-named directory is not the
+# VPS secrets directory.
+new_fixture
+track_in_fixture "deploy/id_rsa.pub"
+printf 'x\n' > "${fixture_root}/environment.txt"
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'x\n' > "${fixture_root}/apps/instance/deploy/vps/secrets-readme.md"
+git -C "${fixture_root}" add -f -- environment.txt apps/instance/deploy/vps/secrets-readme.md
+assert_clean "REL003 does not flag id_rsa.pub, environment.txt or secrets-readme.md"
+
 # --- REL001 walks the same trees every other rule walks (#229) ---------------
 #
 # It used to walk its own: an inline list that excluded `fixtures` and did not
