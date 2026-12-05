@@ -210,7 +210,9 @@ outside() {
   # shellcheck disable=SC2086
   scan_family IPv6 ${aaaa}
 
-  if caa_records "${host}" | caa_ok; then
+  # A here-string, not a pipe: caa_ok stops at the first bad record, and a
+  # pipe would leave caa_records writing into a closed pipe (see leaked).
+  if caa_ok <<< "$(caa_records "${host}")"; then
     vps_pass "outside: CAA with accounturi and validationmethods"
   else
     vps_fail "outside: CAA with accounturi and validationmethods"
@@ -407,15 +409,20 @@ TIMESYNCD_LINE='^([A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}
 
 # leaked <own addresses>: read text on stdin; true when it holds a public
 # address that is not one of the box's own.
+#
+# ⚠️ It reads to the end even after a find. Returning early closed the pipe
+# while the producer was still writing, the producer died of SIGPIPE, and its
+# "Broken pipe" went to stderr: a line in the checklist's output that is not
+# PASS or FAIL (seen on CI, not on a Mac, where the pipe drained in time).
 leaked() {
-  local own="$1" address mine o
+  local own="$1" address mine o found=1
   while IFS= read -r address; do
     [ -n "${address}" ] || continue
     mine=0
     for o in ${own}; do vps_same_address "${address}" "${o}" && mine=1 && break; done
-    [ "${mine}" -eq 0 ] && return 0
+    [ "${mine}" -eq 0 ] && found=0
   done < <(LC_ALL=C grep -avE "${TIMESYNCD_LINE}" | vps_public_addresses)
-  return 1
+  return "${found}"
 }
 
 # read_log <file>: the file as text, decompressed if it was rotated with gzip.
