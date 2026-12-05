@@ -30,6 +30,18 @@ rule backs those up rather than replacing them.
 Run `bash scripts/check-repo-rules.sh` to check it locally. It needs no install. CI runs the same
 script on every pull request, so it is faster to run it yourself than to find out from a red build.
 
+**Turn on the repository's hooks once per clone:**
+
+```bash
+git config core.hooksPath .githooks
+```
+
+They refuse a commit or a push that adds a credential file: an `.mcp.json`, an SSH or TLS private key,
+an env file, a deploy's `secrets/` (the list is `scripts/hosted-secret-paths.txt`). They also refuse a
+real deployment value (a public address, a ping URL, a key) in the hosted templates, which is rule
+`REL004`. CI refuses the same things, but a pushed commit is public and permanent, so the hook is the
+check that comes in time.
+
 Full reasoning: [`docs/adr/0001-licence.md`](docs/adr/0001-licence.md) and
 [`docs/adr/0005-tech-stack.md`](docs/adr/0005-tech-stack.md).
 

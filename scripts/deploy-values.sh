@@ -58,6 +58,43 @@ DEPLOY_VALUE_PROJECT_DOMAIN='openzigs\.com'
 # server the app reads basemap tiles from. It is not a deployment's name.
 DEPLOY_VALUE_PUBLIC_HOST='tiles'
 
+# Where REL004 reads, here rather than in check-repo-rules.sh since #3738 so
+# the pre-commit and pre-push hooks (scripts/check-secret-paths.sh) read the
+# same paths: every kind over DEPLOY_VALUE_TREES (recursively),
+# DEPLOY_VALUE_TOP_DIRS (the files directly inside) and DEPLOY_VALUE_FILES; the
+# project's hostname alone over HOSTNAME_TREES. Repository-relative.
+DEPLOY_VALUE_TREES=(apps/instance/deploy docs/self-hosting .github docs/agents)
+DEPLOY_VALUE_TOP_DIRS=(apps/instance)
+DEPLOY_VALUE_FILES=(docs/operating-an-instance.md)
+HOSTNAME_TREES=(apps packages scripts)
+
+# deploy_value_read_whole <relative path>: true when the path is read for every
+# kind.
+deploy_value_read_whole() {
+  local tree
+  for tree in "${DEPLOY_VALUE_TREES[@]}"; do
+    case "$1" in "${tree}"/*) return 0 ;; esac
+  done
+  for tree in "${DEPLOY_VALUE_TOP_DIRS[@]}"; do
+    case "$1" in "${tree}"/*/*) ;; "${tree}"/*) return 0 ;; esac
+  done
+  for tree in "${DEPLOY_VALUE_FILES[@]}"; do
+    [ "$1" = "${tree}" ] && return 0
+  done
+  return 1
+}
+
+# deploy_value_read_hostname <relative path>: true when the path is read for the
+# project's hostname alone (and is not read for every kind).
+deploy_value_read_hostname() {
+  local tree
+  deploy_value_read_whole "$1" && return 1
+  for tree in "${HOSTNAME_TREES[@]}"; do
+    case "$1" in "${tree}"/*) return 0 ;; esac
+  done
+  return 1
+}
+
 # Every kind, in the order a report lists them.
 DEPLOY_VALUE_KINDS=(ipv4 ipv6 healthchecks ntfy tailnet grafana backblaze resend hostname)
 
