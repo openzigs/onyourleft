@@ -2843,10 +2843,19 @@ export interface SqlStore {
    */
   reserveMailSend(day: string, limit: number): Promise<boolean>;
   /**
+   * How many sends the UTC `day`'s budget has taken so far (#3781, the Fable
+   * review of #3796): what tells the mailer whether the day's recovery share
+   * is under pressure. Reads only; a day with no row is `0`.
+   */
+  mailSendsOn(day: string): Promise<number>;
+  /**
    * Keep a notice of recovery the day's mail budget refused (#3743): owed to
    * `address`, of `athleteId`'s account. A notice already owed to the same
-   * address keeps its moment and gains `changes`, so one row an address is
-   * all the table ever holds.
+   * address gains `changes`, so one row an address is all the table ever
+   * holds, and takes the new notice's moment (#3781, the Fable review of
+   * #3796): the age limit ({@link SqlStore.dropOwedRecoveryNoticesBefore})
+   * goes by the row's newest change, so a change that joins a row nearly a
+   * week old is not deleted with it a day later, unsent.
    */
   oweRecoveryNotice(notice: OwedRecoveryNotice): Promise<void>;
   /** Every notice still owed, the oldest first: at most `limit`. */
@@ -2856,6 +2865,12 @@ export interface SqlStore {
    * since it was read, which leaves it owed.
    */
   settleOwedRecoveryNotice(owed: OwedRecoveryNotice): Promise<void>;
+  /**
+   * Delete, unsent, every notice owed since before `at` (Unix seconds,
+   * #3781): the age limit that keeps an address from staying in the table
+   * for good when the mail cannot go. Answers how many it deleted.
+   */
+  dropOwedRecoveryNoticesBefore(at: number): Promise<number>;
   /**
    * One page of the suspended accounts, most recently suspended first (#961):
    * at most `limit` of them after the (suspendedAt, id) position `after`, in
@@ -8487,7 +8502,7 @@ function storeOver(
         db.transaction().execute(async (trx) => {
           const held = await trx
             .selectFrom('owed_recovery_notice')
-            .select(['changes', 'at'])
+            .select('changes')
             .where('athlete_id', '=', notice.athleteId)
             .where('address', '=', notice.address)
             .executeTakeFirst();
@@ -8500,10 +8515,10 @@ function storeOver(
               athlete_id: notice.athleteId,
               address: notice.address,
               changes,
-              at: held?.at ?? notice.at,
+              at: notice.at,
             })
             .onConflict((conflict) =>
-              conflict.columns(['athlete_id', 'address']).doUpdateSet({ changes }),
+              conflict.columns(['athlete_id', 'address']).doUpdateSet({ changes, at: notice.at }),
             )
             .execute();
         }),
@@ -8535,6 +8550,25 @@ function storeOver(
           .where('address', '=', owed.address)
           .where('changes', '=', owed.changes.join(','))
           .execute();
+      }),
+
+    dropOwedRecoveryNoticesBefore: (at) =>
+      exclusive(async () => {
+        const result = await db
+          .deleteFrom('owed_recovery_notice')
+          .where('at', '<', at)
+          .executeTakeFirst();
+        return Number(result.numDeletedRows);
+      }),
+
+    mailSendsOn: (day) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('mail_send_budget')
+          .select('sent')
+          .where('day', '=', day)
+          .executeTakeFirst();
+        return row?.sent ?? 0;
       }),
 
     reserveMailSend: (day, limit) =>

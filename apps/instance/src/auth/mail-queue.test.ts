@@ -51,7 +51,12 @@ describe('the identity’s mail queue (#3743)', () => {
 
   it('drops a task over its limit, and says so with no detail', async () => {
     const lines: string[] = [];
-    const queue = createMailQueue((line) => lines.push(line), 2);
+    let dropped = 0;
+    const queue = createMailQueue(
+      (line) => lines.push(line),
+      2,
+      () => (dropped += 1),
+    );
     let release = (): void => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -63,6 +68,8 @@ describe('the identity’s mail queue (#3743)', () => {
     expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
       { event: 'mail', state: 'refused', code: 'queue-full' },
     ]);
+    // #3781: counted once for the one dropped, for `/metrics`.
+    expect(dropped).toBe(1);
     release();
     await queue.settled();
     expect(ran).toEqual([1, 2]);
@@ -71,5 +78,26 @@ describe('the identity’s mail queue (#3743)', () => {
     await queue.settled();
     expect(ran).toEqual([1, 2, 4]);
     expect(MAIL_QUEUE_LIMIT).toBe(100);
+  });
+
+  it('drains for at most its bound: true once every queued task ran, false when the bound came first (#3781)', async () => {
+    const queue = createMailQueue(undefined);
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let ran = false;
+    queue.enqueue(() => gate.then(() => void (ran = true)));
+    // A task that will not finish: the drain gives up at its bound, and the task has not run.
+    expect(await queue.drain(20)).toBe(false);
+    expect(ran).toBe(false);
+    // One that finishes inside the bound: the drain waits for it, and no longer.
+    setTimeout(release, 10);
+    const started = Date.now();
+    expect(await queue.drain(60_000)).toBe(true);
+    expect(ran).toBe(true);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    // An empty queue drains at once.
+    expect(await queue.drain(60_000)).toBe(true);
   });
 });
