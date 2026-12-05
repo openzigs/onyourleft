@@ -232,6 +232,10 @@ describe('a notice outside the app on recovery (#3743, NIST SP 800-63B-4)', () =
     const anna = await register(w);
     await bind(w, anna, 'anna@example.org');
     w.clock.ms += HOLD_MS;
+    // A second address, bound after the first is established, is still inside
+    // its week's hold: the reset clears it, and does not tell it.
+    await bind(w, anna, 'anna@elsewhere.example.org');
+    w.clock.ms += 60_000;
     const reset = await w.call('POST', '/v1/auth/recovery/reset', {
       token: anna.token,
       body: { recoveryCode: anna.recoveryCodes[1] },
