@@ -397,6 +397,14 @@ export interface InstancePort {
    * the instance, not spent); one in its first week is cleared without.
    */
   clearRecoveryAddress(address: string, recoveryCode: string): Promise<AddressOutcome>;
+  /**
+   * The recovery codes last shown and not yet typed back (#3753), held in
+   * this port's memory and nowhere else — never in device storage — so that
+   * leaving the Instance screen does not drop them. `undefined` when none.
+   */
+  unkeptRecoveryCodes(): readonly string[] | undefined;
+  /** Hold `codes` until one is typed back, or `undefined` once one has been (#3753). */
+  holdRecoveryCodes(codes: readonly string[] | undefined): void;
   /** Whether the rider set aside the one-device nudge for this account on this device (#3742). */
   recoveryNudgeDismissed(): boolean;
   /** Set the one-device nudge aside for this account, on this device (#3742). */
@@ -630,7 +638,17 @@ export const RECOVER_REFUSAL_TEXT = {
   code_expired: 'That code has expired. Type one of your recovery codes.',
   key_in_use:
     'This device is already on an account on this server, so a recovery code cannot add it. ' +
-    'Connect with the server’s card instead.',
+    'Connect with the server’s card instead. If you asked for new recovery codes and were ' +
+    'never shown them, first try again with the same code and “Also replace all my recovery ' +
+    'codes” ticked, within ten minutes.',
+  /**
+   * #3753: the full reset was asked, and no answer came. The instance may have
+   * replaced the codes already; asking again the same way shows new ones.
+   */
+  'no-answer-reset':
+    'The server did not answer. It may have replaced your recovery codes already, so try ' +
+    'again now with the same code and “Also replace all my recovery codes” still ticked: ' +
+    'within ten minutes, it shows you new ones.',
   /** The key was added, and only the sign-in after it did not work. */
   'not-signed-in':
     'This device was added to your account, but signing in afterwards did not work. Connect ' +
@@ -1406,6 +1424,12 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
   const { storage } = dependencies;
   const kit = sealingKit(dependencies);
   const { crypto } = kit;
+  /**
+   * #3753: the codes shown and not yet typed back. The port is built once
+   * for the app (`main.tsx`), so they outlive the Instance screen; they are
+   * in memory only, and never written to `storage`.
+   */
+  let unkeptCodes: readonly string[] | undefined;
 
   /**
    * A sessionless sealed transport to `origin`, signed by this device's key
@@ -1754,6 +1778,10 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
               break;
           }
         }
+        // #3753: a reset whose answer was lost may still have been made.
+        if (reset && error instanceof InstanceUnreachableError) {
+          return { kind: 'refused', text: RECOVER_REFUSAL_TEXT['no-answer-reset'] };
+        }
         return { kind: 'refused', text: refusalFor(error) };
       }
     },
@@ -1795,6 +1823,12 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       } catch {
         return false;
       }
+    },
+
+    unkeptRecoveryCodes: () => unkeptCodes,
+
+    holdRecoveryCodes: (codes) => {
+      unkeptCodes = codes === undefined || codes.length === 0 ? undefined : [...codes];
     },
 
     dismissRecoveryNudge: () => {
@@ -2169,6 +2203,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       // disconnect is complete here whatever the instance does — and whether
       // or not it answers at all.
       const remembered = rememberedSignIn(storage);
+      unkeptCodes = undefined;
       storage.removeItem(INSTANCE_SESSION_STORAGE_KEY);
       storage.removeItem(INSTANCE_ACCOUNT_STORAGE_KEY);
       // #1106: what was agreed to is the signed-in rider's, not the next account's.

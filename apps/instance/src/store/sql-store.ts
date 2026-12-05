@@ -488,15 +488,27 @@ export interface Recovery {
   readonly resetCodeSha256s?: readonly string[];
   /** *Revoke every other key*: each as a plain revoke, and every mailed token and link code voided. */
   readonly revokeOtherKeys: boolean;
+  /**
+   * #3753: a reset whose answer never reached the device. With
+   * `resetCodeSha256s`, a key held already is not `key_in_use` when a reset
+   * this key made by `recover` is still unseen — the key was added at or after
+   * this time, has never signed in, is not revoked, `proof` is the very secret
+   * that added it, and nothing has changed on the account since but by this
+   * key — and the codes are replaced again with `resetCodeSha256s`.
+   */
+  readonly reissueSince?: number;
 }
 
 /**
  * What a `recover` did: `unbound` when its mailed token's address is gone or still held.
  * `noticeTo` is every address that was ESTABLISHED when the key was added, read before
- * a reset cleared it (#3743): where the notice of the recovery goes.
+ * a reset cleared it (#3743): where the notice of the recovery goes. `reissued` is a
+ * reset retried after its answer was lost (#3753, {@link Recovery.reissueSince}): the
+ * codes replaced again, and nothing else changed.
  */
 export type RecoveryOutcome =
   | Take<{ readonly athleteId: string; readonly noticeTo: readonly string[] }>
+  | { readonly outcome: 'reissued'; readonly athleteId: string }
   | { readonly outcome: 'unbound' }
   | { readonly outcome: 'key_in_use' };
 
@@ -3745,8 +3757,14 @@ async function resetIn(
   at: number,
   actorKey: string,
   newCodeSha256s: readonly string[],
+  /** A code `recover` has just SPENT, kept as the spent row it is (#3753); it recovers nothing. */
+  keepSpent?: string,
 ): Promise<void> {
-  await trx.deleteFrom('recovery_code').where('athlete_id', '=', athleteId).execute();
+  let old = trx.deleteFrom('recovery_code').where('athlete_id', '=', athleteId);
+  if (keepSpent !== undefined) {
+    old = old.where((eb) => eb.or([eb('code_sha256', '!=', keepSpent), eb('used_at', 'is', null)]));
+  }
+  await old.execute();
   for (const codeSha256 of newCodeSha256s) {
     await trx
       .insertInto('recovery_code')
@@ -3762,6 +3780,77 @@ async function resetIn(
     .execute();
   for (const { address } of bound) await clearAddressIn(trx, athleteId, address, at, actorKey);
   await voidMailedAndMintedIn(trx, athleteId, at);
+}
+
+/** The code a `recover` spends, when its proof is a code: kept by its reset (#3753). */
+function spentCodeOf(proof: RecoveryStepUp): string | undefined {
+  return proof.kind === 'code' ? proof.codeSha256 : undefined;
+}
+
+/**
+ * #3753: whether `recovery` is the device that made a reset by `recover` and
+ * never saw its answer, asking again — answers the athlete, or `undefined`.
+ * Every condition must hold, each read in `trx`:
+ *
+ * 1. the key is live, was added at or after `reissueSince`, and has never
+ *    signed in — a device that had the answer signs in straight after it;
+ * 2. `proof` is the very secret that added it: this athlete's code or mailed
+ *    token, spent at the second the key was added. A key alone is not enough
+ *    (ADR 0047 D-8), and the reset kept the spent code for this;
+ * 3. the account's log, from the key's own `key_added` on, holds a
+ *    `codes_replaced` and nothing any other key did.
+ */
+async function unseenResetIn(
+  trx: Transaction<InstanceDatabase>,
+  recovery: Recovery,
+): Promise<string | undefined> {
+  const { publicKey, proof, reissueSince } = recovery;
+  if (reissueSince === undefined || recovery.resetCodeSha256s === undefined) return undefined;
+  const key = await trx
+    .selectFrom('device_key')
+    .selectAll()
+    .where('public_key', '=', publicKey)
+    .executeTakeFirst();
+  if (
+    key === undefined ||
+    key.revoked_at !== null ||
+    key.last_used_at !== null ||
+    key.added_at < reissueSince
+  ) {
+    return undefined;
+  }
+  const athleteId = key.athlete_id;
+  const spent =
+    proof.kind === 'code'
+      ? await trx
+          .selectFrom('recovery_code')
+          .select('used_at')
+          .where('athlete_id', '=', athleteId)
+          .where('code_sha256', '=', proof.codeSha256)
+          .executeTakeFirst()
+      : await trx
+          .selectFrom('email_recovery_token')
+          .select('used_at')
+          .where('athlete_id', '=', athleteId)
+          .where('token_sha256', '=', proof.tokenSha256)
+          .executeTakeFirst();
+  if (spent?.used_at !== key.added_at) return undefined;
+  const log = await trx
+    .selectFrom('account_change')
+    .select(['kind', 'actor_key', 'subject_key'])
+    .where('athlete_id', '=', athleteId)
+    .where('at', '>=', key.added_at)
+    .orderBy('id')
+    .execute();
+  const added = log.findIndex(
+    (entry) => entry.kind === 'key_added' && entry.subject_key === publicKey,
+  );
+  if (added < 0) return undefined;
+  const since = log.slice(added);
+  const unseen =
+    since.every((entry) => entry.actor_key === publicKey) &&
+    since.some((entry) => entry.kind === 'codes_replaced');
+  return unseen ? athleteId : undefined;
 }
 
 /**
@@ -4871,7 +4960,22 @@ function storeOver(
             .select('public_key')
             .where('public_key', '=', publicKey)
             .executeTakeFirst();
-          if (inUse !== undefined) return { outcome: 'key_in_use' };
+          if (inUse !== undefined) {
+            // #3753: the same device asking again for a reset whose answer it never had.
+            const unseen = await unseenResetIn(trx, recovery);
+            if (unseen === undefined || recovery.resetCodeSha256s === undefined) {
+              return { outcome: 'key_in_use' };
+            }
+            await resetIn(
+              trx,
+              unseen,
+              at,
+              publicKey,
+              recovery.resetCodeSha256s,
+              spentCodeOf(proof),
+            );
+            return { outcome: 'reissued', athleteId: unseen };
+          }
           let athleteId: string;
           if (proof.kind === 'code') {
             const row = await trx
@@ -4940,7 +5044,16 @@ function storeOver(
             await voidMailedAndMintedIn(trx, athleteId, at);
           }
           if (recovery.resetCodeSha256s !== undefined) {
-            await resetIn(trx, athleteId, at, publicKey, recovery.resetCodeSha256s);
+            // The spent code is kept, spent, beside the new ones (#3753): it is
+            // what a retry whose answer was lost must show again.
+            await resetIn(
+              trx,
+              athleteId,
+              at,
+              publicKey,
+              recovery.resetCodeSha256s,
+              spentCodeOf(proof),
+            );
           }
           return { outcome: 'taken', athleteId, noticeTo };
         }),

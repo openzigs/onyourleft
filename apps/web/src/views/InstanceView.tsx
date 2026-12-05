@@ -264,7 +264,16 @@ export function InstanceView({
   /** This screen signed in after a claim (#2823): the connected screen says whether it owns the server. */
   const [claimed, setClaimed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [recoveryCodes, setRecoveryCodes] = useState<readonly string[] | undefined>(undefined);
+  // #3753: the codes not yet typed back are held by the port, which outlives
+  // this screen, so leaving it and coming back shows them again. In memory only.
+  const [recoveryCodes, setShownCodes] = useState<readonly string[] | undefined>(() =>
+    port?.unkeptRecoveryCodes(),
+  );
+  /** Show `codes` and have the port hold them, or drop both with `undefined`. */
+  const setRecoveryCodes = (codes: readonly string[] | undefined): void => {
+    port?.holdRecoveryCodes(codes);
+    setShownCodes(codes);
+  };
   /** This screen deleted the account on the instance (#906): said once the device is disconnected. */
   const [erased, setErased] = useState(false);
 
@@ -367,7 +376,7 @@ export function InstanceView({
           onConnected={(outcome, byClaim) => {
             setErased(false);
             setClaimed(byClaim);
-            setRecoveryCodes((shown) => outcome.recoveryCodes ?? shown);
+            setRecoveryCodes(outcome.recoveryCodes ?? port.unkeptRecoveryCodes());
             // ⚠️ What the screen now shows is READ BACK from the instance, not the form.
             void read();
           }}
@@ -380,7 +389,7 @@ export function InstanceView({
             setClaimed(false);
             // New codes from a full reset are shown even when the sign-in
             // after it failed: the instance has already replaced the old ones.
-            setRecoveryCodes((shown) => outcome.recoveryCodes ?? shown);
+            setRecoveryCodes(outcome.recoveryCodes ?? port.unkeptRecoveryCodes());
             if (outcome.kind === 'connected') void read();
           }}
         />

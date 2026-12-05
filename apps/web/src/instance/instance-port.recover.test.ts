@@ -26,6 +26,7 @@ import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
 import { WEB_BUILD_TEXT } from './instance-pin';
 import {
   createInstancePort,
+  instanceEraser,
   RECOVER_REFUSAL_TEXT,
   RECOVERY_ADDRESS_REFUSAL_TEXT,
   RECOVERY_NUDGE_STORAGE_KEY,
@@ -255,6 +256,109 @@ describe('recovering an account with a recovery code — #3742', () => {
   });
 });
 
+/**
+ * Every request handed to the instance, by path, where the answer to the
+ * first sealed one is lost on the way back: the instance has acted on it.
+ */
+function losingFirstSealedAnswer(world: RecoverWorld): InstanceSend & { readonly paths: string[] } {
+  const paths: string[] = [];
+  let sealed = 0;
+  const send = (async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    const answer = await world.instance.handler(new Request(url, init));
+    if (path === '/v1/sealed' && ++sealed === 1) throw new TypeError('the answer was lost');
+    return answer;
+  }) as InstanceSend & { paths: string[] };
+  send.paths = paths;
+  return send;
+}
+
+describe('a full reset whose answer was lost — #3753', () => {
+  it('says the codes may already be replaced, and asking again the same way shows new ones', async () => {
+    const { world: started, card, send, codes, athleteId } = await registered();
+    const newPhone = device(losingFirstSealedAnswer(started), started);
+    expect(await newPhone.port.recover(card, codes[0] ?? '', true)).toEqual({
+      kind: 'refused',
+      text: RECOVER_REFUSAL_TEXT['no-answer-reset'],
+    });
+    expect(await newPhone.port.current()).toEqual({ kind: 'not-connected' });
+
+    const again = await newPhone.port.recover(card, codes[0] ?? '', true);
+    expect(again.kind).toBe('connected');
+    const shown = again.recoveryCodes ?? [];
+    expect(shown).toHaveLength(10);
+    // Read back: signed in as the same rider, and the codes shown are the ones in force.
+    expect(await newPhone.port.current()).toMatchObject({ kind: 'connected', displayName: 'Anna' });
+    expect(readInstanceAccount(newPhone.storage)?.instanceAthleteId).toBe(athleteId);
+    expect(await device(send, started).port.recover(card, codes[1] ?? '', false)).toEqual({
+      kind: 'refused',
+      text: RECOVER_REFUSAL_TEXT.code_unknown,
+    });
+    const another = device(send, started);
+    expect((await another.port.recover(card, shown[0] ?? '', false)).kind).toBe('connected');
+    expect(readInstanceAccount(another.storage)?.instanceAthleteId).toBe(athleteId);
+  });
+
+  it('asked again without the reset, says the device is on an account and how to see new codes', async () => {
+    const { world: started, card, codes } = await registered();
+    const newPhone = device(losingFirstSealedAnswer(started), started);
+    await newPhone.port.recover(card, codes[0] ?? '', true);
+    expect(await newPhone.port.recover(card, codes[0] ?? '', false)).toEqual({
+      kind: 'refused',
+      text: RECOVER_REFUSAL_TEXT.key_in_use,
+    });
+    // …and doing what that says still works.
+    const again = await newPhone.port.recover(card, codes[0] ?? '', true);
+    expect(again.kind).toBe('connected');
+    expect(again.recoveryCodes).toHaveLength(10);
+  });
+
+  it('once the device has signed in with the codes shown, asking again is refused', async () => {
+    const { world: started, card, send, codes } = await registered();
+    const newPhone = device(send, started);
+    expect((await newPhone.port.recover(card, codes[0] ?? '', true)).kind).toBe('connected');
+    expect(await newPhone.port.recover(card, codes[0] ?? '', true)).toEqual({
+      kind: 'refused',
+      text: RECOVER_REFUSAL_TEXT.key_in_use,
+    });
+  });
+});
+
+describe('the pinning check and the device’s storage — #3753', () => {
+  it('sends nothing but the keys read, and stores nothing, for a card the served keys do not verify under', async () => {
+    const { world: started, card, codes } = await registered();
+    // Another instance's card for the same address: its identity is not this one's.
+    const { card: otherCard } = await world();
+    expect(otherCard).not.toBe(card);
+    const send = wire(started);
+    const newPhone = device(send, started);
+    const outcome = await newPhone.port.recover(otherCard, codes[0] ?? '', false);
+    expect(outcome.kind).toBe('refused');
+    expect(outcome.recoveryCodes).toBeUndefined();
+    expect(send.paths).toEqual(['/v1/instance/keys']);
+    expect([...newPhone.storage.map.keys()]).toEqual([]);
+    // The code was not spent: the right card still recovers with it.
+    expect((await newPhone.port.recover(card, codes[0] ?? '', false)).kind).toBe('connected');
+  });
+
+  it('holds unkept codes in memory only, and forgets them on disconnect', async () => {
+    const { phone, codes } = await registered();
+    expect(phone.port.unkeptRecoveryCodes()).toBeUndefined();
+    phone.port.holdRecoveryCodes(codes);
+    expect(phone.port.unkeptRecoveryCodes()).toEqual(codes);
+    const kept = [...phone.storage.map.values()].join('\n').toLowerCase().replace(/[\s-]/g, '');
+    for (const code of codes) expect(kept).not.toContain(code.replace(/-/g, ''));
+    // A reload is a new port over the same storage: nothing to read back.
+    expect(createInstancePort(phone.dependencies).unkeptRecoveryCodes()).toBeUndefined();
+    phone.port.holdRecoveryCodes([]);
+    expect(phone.port.unkeptRecoveryCodes()).toBeUndefined();
+    phone.port.holdRecoveryCodes(codes);
+    await phone.port.disconnect();
+    expect(phone.port.unkeptRecoveryCodes()).toBeUndefined();
+  });
+});
+
 describe('recovery addresses, given, confirmed and cleared — #3742', () => {
   it('adds an address with the mailed code, lists it held for a week, and clears it', async () => {
     const { world: started, phone } = await registered({ emailRecovery: true });
@@ -370,5 +474,14 @@ describe('the one-device nudge, set aside — #3742', () => {
     );
     await other.port.connect(testing.TEST_ORIGIN, 'Bea', card);
     expect(other.port.recoveryNudgeDismissed()).toBe(false);
+  });
+
+  it('is forgotten by Erase everything, with the sign-in (#3753)', async () => {
+    const { phone } = await registered();
+    phone.port.dismissRecoveryNudge();
+    expect(phone.storage.map.has(RECOVERY_NUDGE_STORAGE_KEY)).toBe(true);
+    instanceEraser(phone.storage).forget();
+    expect(phone.storage.map.has(RECOVERY_NUDGE_STORAGE_KEY)).toBe(false);
+    expect(createInstancePort(phone.dependencies).recoveryNudgeDismissed()).toBe(false);
   });
 });
