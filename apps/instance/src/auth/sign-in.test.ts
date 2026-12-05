@@ -6,7 +6,13 @@
  * back through a SECOND store on the same file, or from the file's bytes.
  */
 
-import { contentHashOf, RECORD_FORMAT, signActivityRecord, LINK_PURPOSE } from '@onyourleft/domain';
+import {
+  contentHashOf,
+  RECORD_FORMAT,
+  signActivityRecord,
+  LINK_PURPOSE,
+  SEALED_PATH,
+} from '@onyourleft/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { sha256Hex } from './crypto.ts';
@@ -17,6 +23,7 @@ import {
   testDevice,
   type IdentityInstance,
 } from './identity-testing.ts';
+import { sealFor } from '../sealed/sealed-testing.ts';
 
 let world: IdentityInstance | undefined;
 afterEach(async () => {
@@ -393,14 +400,32 @@ describe('rate limits on /v1/auth/challenge', () => {
   it('counts an email-recovery request whose address is unknown against the one unknown bucket (#3744)', async () => {
     const w = await start({ emailRecovery: true });
     const limit = DEFAULT_LIMITS.challengePerAddress.limit;
-    const answers: string[] = [];
+    // Through the route, as a device sends it (#3799's review): sealed, to the
+    // handler with no client address, so this also shows the sealed dispatch
+    // hands the outer request's unknown address through to the route.
+    const ask = async (address: string): Promise<number> => {
+      const sealed = await sealFor(w, {
+        method: 'POST',
+        path: '/v1/auth/recover/email',
+        body: { address },
+        signer: null,
+      });
+      const response = await w.instance.handler(
+        new Request(`http://instance.invalid${SEALED_PATH}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(sealed.envelope),
+        }),
+        { address: null },
+      );
+      expect(response.status).toBe(200);
+      return (await sealed.openReply(await response.json())).status;
+    };
+    const statuses: number[] = [];
     // Each request names a different mailbox, so only the per-client limit can refuse it.
-    for (let n = 0; n <= limit; n += 1) {
-      const outcome = await w.identity.requestEmailRecovery(`rider${String(n)}@example.org`, null);
-      answers.push(outcome.ok ? 'ok' : outcome.code);
-    }
-    expect(answers.slice(0, limit).every((answer) => answer === 'ok')).toBe(true);
-    expect(answers.at(-1)).toBe('rate_limited');
+    for (let n = 0; n <= limit; n += 1) statuses.push(await ask(`rider${String(n)}@example.org`));
+    expect(statuses.slice(0, limit).every((status) => status === 204)).toBe(true);
+    expect(statuses.at(-1)).toBe(429);
   });
 
   it('refuses one address past its limit, whatever key it names', async () => {

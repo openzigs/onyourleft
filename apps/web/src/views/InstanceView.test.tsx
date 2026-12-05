@@ -823,6 +823,44 @@ describe('the account-change notices and a revoke, on the device list — #1208'
     ).toBe(false);
   });
 
+  it('offers the one tap only for a key linked after this device, never for an older one (#3799)', async () => {
+    const scripted = fiveKeys();
+    // A device's mark starts at 0, so a newly linked device is told of every
+    // earlier link. LINKED and OLDER were added before THIS; SINCE after it.
+    scripted.held.changes = [
+      {
+        id: 6,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: OLDER,
+        subjectKey: LINKED,
+        subjectAddedAt: 1_789_000_000,
+        via: 'link_code',
+        address: null,
+      },
+      {
+        id: 7,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: THIS,
+        subjectKey: SINCE,
+        subjectAddedAt: 1_790_150_000,
+        via: 'link_code',
+        address: null,
+      },
+    ];
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(mounted.container.querySelectorAll('.oyl-instance__notices li')).toHaveLength(2);
+    const offered = [...mounted.container.querySelectorAll('.oyl-instance__notices button')]
+      .map((each) => each.textContent ?? '')
+      .filter((name) => name.startsWith('Not mine'));
+    const keys = scripted.held.devices;
+    const since = keys.find((device) => device.publicKey === SINCE);
+    if (since === undefined) throw new Error('no SINCE key');
+    expect(offered).toEqual([ACCOUNT_NOTICES_TEXT.revokeAdded(revokeKeyName(since, keys))]);
+  });
+
   it('offers no revoke of this device, of a key already revoked, or of the last key', async () => {
     const scripted = scriptedInstance({ connected: true });
     mounted = await mount(<InstanceView port={scripted.port} />);

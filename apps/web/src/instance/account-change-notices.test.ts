@@ -287,12 +287,34 @@ describe('the key a notice offers to revoke in one tap (#3744)', () => {
     revokedAt: null,
     thisDevice,
   });
-  const keys = [live('mine', true), live('linked'), { ...live('gone'), revokedAt: 500 }];
+  const keys = [
+    live('mine', true),
+    { ...live('linked'), addedAt: 200 },
+    { ...live('gone'), addedAt: 200, revokedAt: 500 },
+  ];
   const added = (subjectKey: string, via: AccountChangeEntry['via'] = 'link_code') =>
     entry({ kind: 'key_added', actorKey: 'mine', subjectKey, via });
 
   it('is the live key a link code added', () => {
     expect(newKeyToRevoke(added('linked'), keys)?.publicKey).toBe('linked');
+  });
+
+  it('is never a key added before this device, or with no device marked as this one (#3799)', () => {
+    // A third device, linked after the rider's second: the second's addition
+    // is old news to it, and only a key linked after it gets the one tap.
+    const third = [
+      { ...live('first'), addedAt: 100 },
+      { ...live('second'), addedAt: 200 },
+      { ...live('third', true), addedAt: 300 },
+      { ...live('fourth'), addedAt: 400 },
+      { ...live('same-second'), addedAt: 300 },
+    ];
+    expect(newKeyToRevoke(added('second'), third)).toBeUndefined();
+    expect(newKeyToRevoke(added('same-second'), third)).toBeUndefined();
+    expect(newKeyToRevoke(added('fourth'), third)?.publicKey).toBe('fourth');
+    // A list that names no key as this device offers nothing.
+    const unmarked = third.map((key) => ({ ...key, thisDevice: false }));
+    expect(newKeyToRevoke(added('fourth'), unmarked)).toBeUndefined();
   });
 
   it('is never this device, a revoked key, a key the list does not hold, or a key recovery added', () => {
