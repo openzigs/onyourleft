@@ -369,17 +369,23 @@ jobs:
       #   so it is waiting rather than working and belongs here. The instance's
       #   Vitest project needs no step: it is one more project in the `tests`
       #   shard's run (docs/agents/ci.md section 4c says what that cost). ⚠️ The pull is
-      #   from ghcr.io/openzigs/, the project's mirror of Docker Hub's image
-      #   (#1231, IMG008), anonymous; the one registry this workflow needs that
-      #   nothing else does. An outage of it turns this red as IMG004, which
+      #   from ghcr.io/openzigs/dhi/, the project's mirror of the Docker
+      #   Hardened Images (#1231, #3778, IMG008), anonymous; the one registry
+      #   this workflow needs that nothing else does. An outage of it turns this red as IMG004, which
       #   names the registry rather than the Dockerfile (#841, docs/agents/ci.md
       #   section 4c). Its suite fakes `docker` on PATH and needs no Docker.
       #   image layer checker and instance bundle script tests -- #2786. The
       #   suites of the two scripts instance-image.yml runs on the published
       #   image; plain bash, tar and zip, no Docker. The instance image check
       #   above runs the layer checker for real, on its own build, as IMG009.
-      #   mirror script tests -- #1231. The suite of the script
-      #   mirror-base-image.yml runs; a fake `skopeo`, no registry.
+      #   DHI pins -- #3778 (#3779's review, F2). Every
+      #   ghcr.io/openzigs/dhi/ image the Dockerfile and deploy/vps/ pin is
+      #   verified here, on GHCR, anonymously: Docker's signature, the signed
+      #   name and tag, and the attestations (scripts/verify-dhi-image.sh). A
+      #   name under that path proves nothing, since any branch's workflow
+      #   could push there; this is what makes REL005 and IMG008's trust in it
+      #   sound. cosign and regctl come from the step before this one. Its
+      #   suite uses a stand-in verifier and no registry.
       #   DHI verify and mirror script tests, CVE scan script tests -- #3776.
       #   The suites of the scripts mirror-base-image.yml's `dhi` job and
       #   scan-instance-image.yml run, neither of which runs on every pull
@@ -412,6 +418,25 @@ jobs:
       # ⚠️ Nor, since #1285, `playwright install`: it was here because it is
       # mostly a download, and it is in each browser shard now (`browser-1` and
       # `browser-2` since #1362), the jobs that drive a browser.
+      # For `DHI pins` below (#3778): the verifier's two tools, the versions
+      # mirror-base-image.yml's dhi job uses, pinned by version AND by
+      # SHA-256 from each release's own checksum list (read on 2026-12-05):
+      # a release URL can be re-pointed, a checksum cannot.
+      - name: Install cosign and regctl
+        run: |
+          bin="${RUNNER_TEMP}/dhi-bin"
+          mkdir -p "${bin}"
+          curl -fsSL --retry 3 -o "${bin}/cosign" \
+            https://github.com/sigstore/cosign/releases/download/v2.6.6/cosign-linux-amd64
+          curl -fsSL --retry 3 -o "${bin}/regctl" \
+            https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64
+          printf '%s  %s\n' \
+            5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905 "${bin}/cosign" \
+            3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc "${bin}/regctl" |
+            sha256sum --check --strict
+          chmod +x "${bin}/cosign" "${bin}/regctl"
+          printf '%s\n' "${bin}" >> "${GITHUB_PATH}"
+
       - name: Checks, concurrently
         run: >-
           bash scripts/run-concurrently.sh
@@ -443,7 +468,8 @@ jobs:
           'instance image checker tests' 'bash scripts/check-instance-image.test.sh'
           'image layer checker tests' 'bash scripts/check-image-layers.test.sh'
           'instance bundle script tests' 'bash scripts/make-instance-bundle.test.sh'
-          'mirror script tests' 'bash scripts/mirror-base-image.test.sh'
+          'DHI pins' 'bash scripts/verify-dhi-pins.sh'
+          'DHI pins script tests' 'bash scripts/verify-dhi-pins.test.sh'
           'DHI verify script tests' 'bash scripts/verify-dhi-image.test.sh'
           'DHI mirror script tests' 'bash scripts/mirror-dhi-image.test.sh'
           'CVE scan script tests' 'bash scripts/scan-image-cves.test.sh'

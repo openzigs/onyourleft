@@ -22,9 +22,24 @@
 #      each signed with the same key: listed with `regctl artifact list` by
 #      their `in-toto.io/predicate-type` annotation, as the keyring's README
 #      lists them, and each attestation's own signature verified with cosign;
+#   1a. that the payload that signature covers names the image it is meant to
+#      be (#3778, #3779's review F7 and F8): Docker signs each DHI with its
+#      repository, `critical.identity.docker-reference` (`.../dhi/node`), and
+#      every tag it was published under, `optional.tags`
+#      (`dhi/node:26.14.0-debian13,...`). The repository must be dhi/<name>,
+#      <name> being the last part of the reference given, and when the
+#      reference has a tag, the signed tags must include dhi/<name>:<tag>. So
+#      a digest of another DHI -- the `-dev` image under the runtime tag, caddy
+#      under node, any DHI-signed image under any name -- fails, though Docker
+#      signed it. Read from the signature, not by resolving the tag: a DHI tag
+#      is rebuilt and moves on, while the pinned digest's signed tags do not
+#      change;
 #   3. that the VEX document can be fetched and is JSON. With --vex-dir DIR it
 #      is kept there as <name>.vex.json for the CVE scan
-#      (scripts/scan-image-cves.sh --vex).
+#      (scripts/scan-image-cves.sh --vex). DHI serves it as an in-toto
+#      statement whose `predicate` is the OpenVEX document, and Trivy cannot
+#      read the statement (`unable to decode VEX`, Trivy 0.76.2, #3778), so
+#      what is kept is the predicate.
 #
 # It prints `PASS <image>` or `FAIL <image>: <why>` per image, and exits 1 if
 # any failed. It FAILS CLOSED: an image it cannot read, an attestation it
@@ -46,6 +61,8 @@
 #   DHI003  an attestation is missing or its signature does not verify
 #   DHI004  the VEX document could not be fetched, or is not JSON
 #   DHI005  the committed key is not the one recorded here
+#   DHI006  the signature is for another image: its signed repository is not
+#           dhi/<name>, or its signed tags do not include the tag given
 #
 # Its own suite, with a fake `cosign` and `regctl` on PATH:
 #   bash scripts/verify-dhi-image.test.sh
@@ -98,9 +115,24 @@ timed() {
   return "${status}"
 }
 
+# verify_signature <reference> [<file>]: the verified payloads go to the
+# file, for signed_for to read; an attestation's are not read.
 # shellcheck disable=SC2329 # called through timed
 verify_signature() {
-  cosign verify --key "${KEY}" --experimental-oci11 --insecure-ignore-tlog=true "$1" >/dev/null 2>"${work}/cosign-${1##*@}.err"
+  cosign verify --key "${KEY}" --experimental-oci11 --insecure-ignore-tlog=true "$1" \
+    >"${2:-/dev/null}" 2>"${work}/cosign-${1##*@}.err"
+}
+
+# signed_for <payloads> <dhi/name> <tag or empty>: whether one verified
+# payload names that repository and, given a tag, carries it.
+signed_for() {
+  jq -e --arg repository "$2" --arg tag "$3" '
+    any(.[];
+      ((.critical.identity["docker-reference"] // "") as $reference
+        | $reference == $repository or ($reference | endswith("/" + $repository)))
+      and ($tag == "" or
+        ((.optional.tags // "") | split(",") | map(gsub("^\\s+|\\s+$"; ""))
+          | index($repository + ":" + $tag) != null)))' "$1" >/dev/null 2>&1
 }
 
 # list_referrers <image>: <digest> <predicate type>, one referrer of the box's
@@ -138,12 +170,15 @@ in_list() {
 #     concurrent cosign processes, with the VEX document fetched beside them;
 #     every one must succeed, and one that did not finish is a failure.
 verify() {
-  local image="$1" repository name label types type digest listed pending=() failures='' first_vex=''
+  local image="$1" repository name tag label types type digest listed pending=() failures='' first_vex=''
   [[ "${image}" =~ ${SHAPE} ]] || { printf 'DHI001 not <registry>/<name>[:tag]@sha256:<digest>'; return 1; }
   repository="${BASH_REMATCH[1]}"
+  tag="${BASH_REMATCH[4]#:}"
   name="${repository##*/}"
-  timed "cosign verify ${image}" verify_signature "${image}" ||
+  timed "cosign verify ${image}" verify_signature "${image}" "${work}/payloads" ||
     { printf 'DHI002 the signature does not verify against scripts/dhi/dhi-2.pub'; return 1; }
+  signed_for "${work}/payloads" "dhi/${name}" "${tag}" ||
+    { printf 'DHI006 the signature is for another image: it does not name dhi/%s%s' "${name}" "${tag:+:${tag}}"; return 1; }
   if ! timed "regctl artifact list ${image} --platform ${PLATFORM}" list_referrers "${image}"; then
     printf 'DHI003 the attestations for %s could not be listed' "${PLATFORM}"
     return 1
@@ -193,7 +228,9 @@ verify() {
     printf 'DHI004 the VEX document %s could not be fetched as JSON' "${first_vex}"
     return 1
   fi
-  [ -z "${vex_dir}" ] || cp "${work}/vex.json" "${vex_dir}/${name}.vex.json"
+  [ -z "${vex_dir}" ] ||
+    jq 'if type == "object" and has("predicate") then .predicate else . end' "${work}/vex.json" \
+      > "${vex_dir}/${name}.vex.json"
 }
 
 failed=0

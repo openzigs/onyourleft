@@ -1392,10 +1392,15 @@ check_no_deployment_values
 # verified it. The box, CI and every Dockerfile pull only that copy.
 #
 # So every image reference in apps/instance/Dockerfile and under
-# apps/instance/deploy/vps/ -- a Dockerfile's `FROM` and `COPY --from=`, and
-# a compose file's `image:` -- must be one of:
+# apps/instance/deploy/vps/ -- a Dockerfile's (or Containerfile's) `FROM`,
+# `COPY --from=`, `RUN --mount=...,from=` and `# syntax=` (#3778), and a
+# compose file's `image:` -- must be one of:
 #
-#   * `ghcr.io/openzigs/dhi/<name>[:<tag>]@sha256:<64 hex>`;
+#   * `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:<64 hex>`, one path segment
+#     and the tag required since #3778: that is the shape the mirror writes
+#     and the shape scripts/verify-dhi-pins.sh lists and verifies in the
+#     required check, so a pin this accepts is a pin that is verified, signed
+#     name and tag included;
 #   * an earlier stage of the same Dockerfile (or a `COPY --from=` stage
 #     index);
 #   * in a compose file, the instance image itself, `${OYL_INSTANCE_IMAGE}` or
@@ -1415,7 +1420,7 @@ check_no_deployment_values
 # and its cloudflared, tailscale, ollama and valhalla images are out of
 # #3776's scope.
 IMAGE_EXCEPTIONS='apps/instance/deploy/image-exceptions.txt'
-DHI_MIRROR_SHAPE='^ghcr\.io/openzigs/dhi/[a-z0-9]+([._/-][a-z0-9]+)*(:[A-Za-z0-9_][A-Za-z0-9._-]*)?@sha256:[0-9a-f]{64}$'
+DHI_MIRROR_SHAPE='^ghcr\.io/openzigs/dhi/[a-z0-9]+([._-][a-z0-9]+)*:[A-Za-z0-9_][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}$'
 rel005_exceptions=' '
 
 # _rel005_repository <reference>: the repository a reference names, without
@@ -1480,18 +1485,70 @@ _rel005_image() {
   case "${rel005_exceptions}" in
     *" $(_rel005_repository "${reference}") "*) return 0 ;;
   esac
-  report REL005 "${relative}:${number}: ${what} ${reference} is not a Docker Hardened Image from the project's mirror (ghcr.io/openzigs/dhi/<name>@sha256:...), nor named in ${IMAGE_EXCEPTIONS} (#3776)"
+  report REL005 "${relative}:${number}: ${what} ${reference} is not a Docker Hardened Image from the project's mirror (ghcr.io/openzigs/dhi/<name>:<tag>@sha256:...), nor named in ${IMAGE_EXCEPTIONS} (#3776)"
 }
 
-# _rel005_dockerfile <file>: every FROM and every COPY --from= in it.
+# _rel005_stage_or_image <relative> <line> <reference> <what> <stages>: a
+# `--from=` or `from=` value, which may name an earlier stage (or a stage
+# index) instead of an image.
+_rel005_stage_or_image() {
+  local lowered
+  lowered="$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')"
+  [[ "${lowered}" =~ ^[0-9]+$ ]] && return 0
+  case "$5" in
+    *" ${lowered} "*) [ -n "${lowered}" ] && return 0 ;;
+  esac
+  _rel005_image "$1" "$2" "$3" "$4"
+}
+
+# _rel005_dockerfile <file>: every image it pulls. #3778 (#3779's review, F3):
+# not only each FROM and `COPY --from=`, but
+#   * an instruction continued over several lines (`COPY \` then
+#     `--from=<image> ...`): the lines are joined first, as Docker joins them,
+#     with the escape character a `# escape=` directive names, and the
+#     instruction is reported at its first line;
+#   * `RUN --mount=...,from=<image>,...`, which mounts an image's files;
+#   * a `# syntax=<image>` directive, which BuildKit RUNS as the frontend that
+#     reads the rest of the file. Read on any line, not only at the top where
+#     Docker honours it: a comment shaped like one costs a reword, a directive
+#     missed costs an unchecked image;
+#   * `ONBUILD`, which carries any of these into a later build.
 _rel005_dockerfile() {
-  local file="$1" relative line number=0 words index image lowered stages=' ' earlier option
+  local file="$1" relative line number=0 first=0 joined='' escape="\\" words index image lowered
+  local stages=' ' earlier option field fields instruction
   relative="${file#"${ROOT}"/}"
+  if grep -qiE '^#[[:space:]]*escape[[:space:]]*=[[:space:]]*`[[:space:]]*$' "${file}"; then
+    escape='`'
+  fi
   while IFS= read -r line || [ -n "${line}" ]; do
     number=$((number + 1))
+    line="${line%$'\r'}"
+    if [[ "${line}" =~ ^[[:space:]]*#[[:space:]]*[Ss][Yy][Nn][Tt][Aa][Xx][[:space:]]*=[[:space:]]*([^[:space:]]*) ]]; then
+      _rel005_image "${relative}" "${number}" "${BASH_REMATCH[1]}" '# syntax='
+      continue
+    fi
+    # A comment line is dropped, as Docker drops it, inside a continued
+    # instruction or outside one: a comment ending in the escape character
+    # continues nothing, so it must not swallow the instruction after it.
+    if [[ "${line}" =~ ^[[:space:]]*# ]]; then
+      continue
+    fi
+    [ -n "${joined}" ] || first="${number}"
+    if [[ "${line}" =~ ^(.*)"${escape}"[[:space:]]*$ ]]; then
+      joined+="${BASH_REMATCH[1]} "
+      continue
+    fi
+    joined+="${line}"
+    line="${joined}"
+    joined=''
     read -r -a words <<< "${line}"
     [ "${#words[@]}" -gt 0 ] || continue
-    case "$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')" in
+    instruction="$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')"
+    if [ "${instruction}" = onbuild ] && [ "${#words[@]}" -gt 1 ]; then
+      words=("${words[@]:1}")
+      instruction="$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')"
+    fi
+    case "${instruction}" in
       from)
         index=1
         while [ "${index}" -lt "${#words[@]}" ] && [[ "${words[${index}]}" == --* ]]; do
@@ -1507,20 +1564,26 @@ _rel005_dockerfile() {
         case "${earlier}" in
           *" ${lowered} "*) [ -n "${lowered}" ] && continue ;;
         esac
-        _rel005_image "${relative}" "${number}" "${image}" FROM ;;
+        _rel005_image "${relative}" "${first}" "${image}" FROM ;;
       copy | add)
         for option in "${words[@]:1}"; do
           case "${option}" in
-            --from=*) ;;
-            *) continue ;;
+            --from=*) _rel005_stage_or_image "${relative}" "${first}" "${option#--from=}" 'COPY --from=' "${stages}" ;;
           esac
-          image="${option#--from=}"
-          lowered="$(printf '%s' "${image}" | tr '[:upper:]' '[:lower:]')"
-          [[ "${lowered}" =~ ^[0-9]+$ ]] && continue
-          case "${stages}" in
-            *" ${lowered} "*) continue ;;
+        done ;;
+      run)
+        for option in "${words[@]:1}"; do
+          case "${option}" in
+            --mount=*) ;;
+            --*) continue ;;
+            *) break ;;
           esac
-          _rel005_image "${relative}" "${number}" "${image}" 'COPY --from='
+          IFS=, read -r -a fields <<< "${option#--mount=}"
+          for field in ${fields[@]+"${fields[@]}"}; do
+            case "$(printf '%s' "${field}" | tr '[:upper:]' '[:lower:]')" in
+              from=*) _rel005_stage_or_image "${relative}" "${first}" "${field#*=}" 'RUN --mount from=' "${stages}" ;;
+            esac
+          done
         done ;;
     esac
   done < "${file}"
@@ -1564,7 +1627,8 @@ check_hardened_images() {
   while IFS= read -r file; do
     case "${file##*/}" in
       *.dockerignore) ;;
-      Dockerfile | Dockerfile.* | *.Dockerfile) _rel005_dockerfile "${file}" ;;
+      Dockerfile | Dockerfile.* | *.Dockerfile | Containerfile | Containerfile.* | *.Containerfile)
+        _rel005_dockerfile "${file}" ;;
       *.yaml | *.yml) _rel005_compose "${file}" ;;
     esac
   done < <(find "${ROOT}/apps/instance/deploy/vps" \( -name .git -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)

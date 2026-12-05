@@ -25,15 +25,16 @@
 # time), so it is NOT in `check:repo`, the bare-clone set.
 #
 # ⚠️ **The one outside service it needs is the base image's registry** (#841),
-# and since #1231 that is the project's own GHCR mirror, ghcr.io/openzigs/,
-# not Docker Hub. The base image is pulled whenever this machine does not
-# already hold it -- on every CI run, because a runner starts empty. On
-# 2026-10-09 Docker Hub turned the required check red three times (a
-# `toomanyrequests` pull limit, then auth timeouts) although GitHub's own page
-# says its limit is not applied to GitHub-hosted runners, so the Dockerfile now
-# names the mirror, by the same digest, and IMG008 keeps it there.
-# `.github/workflows/mirror-base-image.yml` (scripts/mirror-base-image.sh)
-# copies the image across; the digest pin is what makes a copy safe to trust.
+# and that is the project's own GHCR mirror, not Docker Hub. The base image is
+# pulled whenever this machine does not already hold it -- on every CI run,
+# because a runner starts empty. On 2026-10-09 Docker Hub turned the required
+# check red three times (a `toomanyrequests` pull limit, then auth timeouts),
+# so the Dockerfile names the mirror (#1231). Since #3778 the bases are Docker
+# Hardened Images, and the mirror is ghcr.io/openzigs/dhi/, which
+# `.github/workflows/mirror-base-image.yml`'s `dhi` job fills from dhi.io
+# (scripts/mirror-dhi-image.sh); IMG008 keeps every base there. The digest pin
+# is what makes a copy safe to trust, and scripts/verify-dhi-pins.sh, beside
+# this in the required check, verifies each pin's signature.
 # What is left is an OUTAGE of ghcr.io, and that is what IMG004 names: the pull
 # is its own step, before the build, so a registry that is down reads as the
 # registry being down rather than as a Dockerfile that stopped building.
@@ -48,7 +49,8 @@
 #   IMG005  the Dockerfile's base image is not pinned by digest
 #   IMG006  the migrate step (`node src/operator/cli.ts migrate`) failed in the image
 #   IMG007  /ready is not `ready`: the store did not open, or a room worker is down
-#   IMG008  a base image is not from the project's GHCR mirror, ghcr.io/openzigs/ (#1231)
+#   IMG008  a base image is not a Docker Hardened Image from the project's GHCR
+#           mirror, ghcr.io/openzigs/dhi/ (#1231, #3778)
 #   IMG009  a layer of the image holds an env file or a secrets folder, or its
 #           configuration sets a secret (scripts/check-image-layers.sh, #2786)
 #   IMG010  the final stage has a `RUN`: it is to run on a Docker Hardened
@@ -71,8 +73,9 @@ VOLUME="onyourleft-instance-check-$$"
 # is 30 s with a 5 s start period; this asks every second instead of waiting on
 # it, by running the image's own probe with `docker exec`.
 DEADLINE_SECONDS=30
-# The one registry a base image may come from (#1231, IMG008).
-MIRROR='ghcr.io/openzigs/'
+# The one place a base image may come from (#1231, IMG008): since #3778 the
+# Docker Hardened Images mirrored there, not the Docker Hub copies beside them.
+MIRROR='ghcr.io/openzigs/dhi/'
 
 cleanup() {
   docker rm -f "${NAME}" >/dev/null 2>&1 || true
@@ -152,8 +155,10 @@ while IFS= read -r line || [ -n "${line}" ]; do
     *) fail "IMG005 apps/instance/Dockerfile's base image is not pinned by digest: ${image:-(a FROM line with no image)}" ;;
   esac
   # #1231: from the mirror, never from Docker Hub -- whose bare `node:...` is
-  # Docker Hub too. The slash is part of the prefix, so a look-alike owner
-  # (`ghcr.io/openzigs.example/`) is not the mirror.
+  # Docker Hub too -- and since #3778 from its dhi/ path, never the Docker Hub
+  # copies once mirrored beside it (`ghcr.io/openzigs/node`). The slash is part
+  # of the prefix, so a look-alike (`ghcr.io/openzigs.example/`,
+  # `ghcr.io/openzigs/dhi-node`) is not the mirror.
   case "${image}" in
     "${MIRROR}"*) bases+=("${image}") ;;
     *) fail "IMG008 apps/instance/Dockerfile's base image is not from the project's mirror (${MIRROR}): ${image}" ;;
@@ -166,7 +171,7 @@ done < "${ROOT}/apps/instance/Dockerfile"
 for base in ${bases[@]+"${bases[@]}"}; do
   if ! docker image inspect "${base}" >/dev/null 2>&1; then
     docker pull --quiet "${base}" >/dev/null ||
-      fail "IMG004 the base image ${base} could not be pulled. That is ${base%%/*}, the project's mirror (an outage, no network, or the image not yet mirrored -- .github/workflows/mirror-base-image.yml), not a defect in apps/instance -- re-run once it answers."
+      fail "IMG004 the base image ${base} could not be pulled. That is ${base%%/*}, the project's mirror (an outage, no network, or the image not yet mirrored -- the dhi job of .github/workflows/mirror-base-image.yml), not a defect in apps/instance -- re-run once it answers."
   fi
 done
 

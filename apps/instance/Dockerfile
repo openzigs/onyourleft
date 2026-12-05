@@ -23,29 +23,27 @@
 # registers the resolve hook that lets it load the packages'
 # extensionless imports (`src/node-imports.ts`).
 #
-# ⚠️ The base image is pinned by DIGEST as well as by version, for the reason
-# CLAUDE.md §8 pins every action to a commit: a tag is mutable. Read with
-# `docker buildx imagetools inspect node:26.13.0-bookworm-slim` on 2026-10-29
-# (#1597: 26.13.0 is Node 26's first Active LTS release, of 2026-10-28).
-# Both stages name the same image, so a build pulls it once.
+# ⚠️ The base images are pinned by DIGEST as well as by version, for the
+# reason CLAUDE.md §8 pins every action to a commit: a tag is mutable.
 #
-# ⚠️ It is pulled from the project's GHCR mirror of Docker Hub's official
-# image, not from Docker Hub (#1231): on 2026-10-09 Docker Hub's pull limit
-# and auth timeouts turned the required check red three times. The DIGEST is
-# Docker Hub's own, unchanged — the mirror is copied with its digests
-# preserved (.github/workflows/mirror-base-image.yml), so what this builds
-# from is byte for byte the image read above, wherever it is served from, and
-# a tampered mirror tag cannot change it. `IMG008`
-# (scripts/check-instance-image.sh) fails a base image from anywhere else.
-#
-# ⚠️ #3776: the hosted box runs Docker Hardened Images, mirrored to
-# ghcr.io/openzigs/dhi/, and REL005 (scripts/check-repo-rules.sh) refuses any
-# other base. This one is named, for now, in deploy/image-exceptions.txt:
-# #3778 moves both stages to the DHI node images (`-dev` to build, the
-# shell-less one to run) once the mirror workflow has copied
-# them. The final stage already holds no `RUN` (IMG010) for that reason.
+# ⚠️ They are Docker Hardened Images (DHI, #3776, #3778), Debian 13, copied
+# with their signatures and attestations from dhi.io to the project's GHCR
+# mirror, ghcr.io/openzigs/dhi/, by .github/workflows/mirror-base-image.yml's
+# `dhi` job (scripts/mirror-dhi-image.sh), which verified each on both sides.
+# The pins are the ones that job printed on 2026-12-05 (runs 47560826995 and
+# 47562782956). The digest is dhi.io's own, unchanged, so what this builds
+# from is byte for byte the image Docker signed, wherever it is served from.
+#   - The build stage is the `-dev` variant: a shell, apt, npm and corepack
+#     0.36.0, run as root.
+#   - The final stage is the runtime variant: no shell, no package manager,
+#     uid 1000 (`node`). So it can hold no `RUN` at all (IMG010).
+# The required check holds them there: REL005 (scripts/check-repo-rules.sh)
+# refuses any other image, IMG008 (scripts/check-instance-image.sh) any base
+# outside ghcr.io/openzigs/dhi/, and scripts/verify-dhi-pins.sh verifies each
+# pin's signature, attestations and signed name and tag before it is trusted,
+# because a name under ghcr.io/openzigs/dhi/ alone proves nothing.
 
-FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS install
+FROM ghcr.io/openzigs/dhi/node:26.14.0-debian13-dev@sha256:822eaea8d315dfbf3c19deb79c6fd129fb569fd617b04649b1f958955eb27b6d AS install
 
 # A production install of the instance and the workspace packages it names,
 # from the lockfile and nothing else: `--frozen-lockfile` fails rather than
@@ -54,9 +52,11 @@ FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8ba
 # the instance depends on has an install script to run (pnpm-workspace.yaml).
 WORKDIR /srv
 ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-# Node 26 ships no corepack (#1597), so it comes from npm at the version
-# .github/workflows/rules.yml pins; it has no dependency and no install script.
-RUN npm install --global --ignore-scripts corepack@0.36.0 && corepack enable pnpm
+# Node 26 ships no corepack (#1597), but the DHI `-dev` image carries
+# corepack 0.36.0, the version .github/workflows/rules.yml pins, so nothing is
+# installed from npm for it (#3778). pnpm's own version is package.json's
+# `packageManager`.
+RUN corepack enable pnpm
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/instance/package.json apps/instance/
 COPY packages/domain/package.json packages/domain/
@@ -79,7 +79,7 @@ COPY apps/instance apps/instance
 # build it is could only point at `main`. So a build without it fails here,
 # rather than an instance that starts and then refuses.
 #
-# ⚠️ In THIS stage, not the final one (#3776): the final stage is to run on a
+# ⚠️ In THIS stage, not the final one (#3776): the final stage runs on a
 # Docker Hardened Image, which has no shell, so it can hold no `RUN` at all
 # (IMG010, scripts/check-instance-image.sh). The final stage copies from this
 # one, so a build without the commit still fails. Declared after the install
@@ -90,7 +90,7 @@ RUN test -n "${OYL_INSTANCE_COMMIT}" || { \
       echo 'Build with --build-arg OYL_INSTANCE_COMMIT="$(git rev-parse HEAD)".' >&2; exit 1; } \
     && mkdir /data
 
-FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9
+FROM ghcr.io/openzigs/dhi/node:26.14.0-debian13@sha256:c20350296f22c621dfe9dea5fc50d149721b6261c20a1862e069caf076ab2b47
 
 ARG OYL_INSTANCE_COMMIT
 
@@ -136,7 +136,6 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
 #
 # No entrypoint (#3776): whatever the base image sets, the command is run as
 # given, so `docker run <image> node src/operator/cli.ts …` and compose's
-# exec-form commands mean the same thing on Docker Hub's image and on a
-# Docker Hardened Image.
+# exec-form commands run exactly that, whatever a later base sets.
 ENTRYPOINT []
 CMD ["node", "src/main.ts"]

@@ -4819,6 +4819,16 @@ new_fixture
 final_from "ghcr.io/openzigs/dhi/node:26.14.0-debian13"
 assert_violation "a DHI by tag alone fails" REL005 "is not pinned by digest"
 
+# #3778: the tag and one path segment are required, the shape the mirror
+# writes and scripts/verify-dhi-pins.sh lists, so every pin REL005 accepts is
+# one that is verified in the required check.
+for unlisted in "ghcr.io/openzigs/dhi/node@${SHA}" "ghcr.io/openzigs/dhi/library/node:26@${SHA}"; do
+  new_fixture
+  final_from "${unlisted}"
+  assert_violation "a DHI pin verify-dhi-pins.sh would not list fails: ${unlisted%%@*}" REL005 \
+    "FROM ${unlisted} is not a Docker Hardened Image from the project's mirror (ghcr.io/openzigs/dhi/<name>:<tag>@sha256:...)"
+done
+
 new_fixture
 final_from scratch
 assert_violation "scratch fails: it is not a DHI either" REL005 "FROM scratch is not pinned by digest"
@@ -4840,6 +4850,73 @@ printf 'FROM %s\nCOPY --chown=1000:1000 --from=busybox:1@%s /bin/sh /bin/sh\n' \
   "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
 assert_violation "COPY --from= an outside image fails" REL005 \
   "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# #3778 (#3779's review, F3): the forms that pull an image and were read as clean.
+new_fixture
+printf 'FROM %s\nCOPY \\\n  --chown=1000:1000 \\\n  # a comment inside the instruction\n  --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "COPY --from= on a continuation line fails, reported at the instruction's first line" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+# The backticks are the Dockerfile's escape character, not this shell's.
+# shellcheck disable=SC2016
+printf '# escape=`\nFROM %s\nCOPY `\n  --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a continuation with the escape character a directive names is joined too" REL005 \
+  "apps/instance/Dockerfile:3: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s\n# a note ending in the escape character \\\nCOPY --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a comment ending in the escape character does not swallow the next instruction" REL005 \
+  "apps/instance/Dockerfile:3: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM \\\n  %s\n' "node:26@${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a FROM continued onto the next line is read" REL005 \
+  "apps/instance/Dockerfile:1: FROM node:26@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s AS install\nRUN --network=none --mount=type=bind,FROM=busybox:1@%s,target=/b true\nFROM %s\n' \
+  "${DHI_DEV}" "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "RUN --mount from= an outside image fails" REL005 \
+  "apps/instance/Dockerfile:2: RUN --mount from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s AS install\nRUN \\\n  --mount=type=cache,target=/c \\\n  --mount=type=bind,from=alpine,target=/a true\nFROM %s\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "RUN --mount from= on a continuation line, by tag, fails" REL005 \
+  "apps/instance/Dockerfile:2: RUN --mount from= alpine is not pinned by digest"
+
+new_fixture
+printf 'FROM %s AS install\nFROM %s\nRUN --mount=type=bind,from=install,target=/i --mount=from=0,target=/z true\nRUN echo --mount=from=busybox\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "RUN --mount from= a stage, by name or index, passes, and a command's own words are not options"
+
+new_fixture
+printf '# syntax=docker/dockerfile:1\nFROM %s\n' "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a # syntax= frontend by tag fails" REL005 \
+  "apps/instance/Dockerfile:1: # syntax= docker/dockerfile:1 is not pinned by digest"
+
+new_fixture
+printf '#SYNTAX = docker/dockerfile:1@%s\nFROM %s\n' "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a # syntax= frontend by digest still fails: it is not a DHI" REL005 \
+  "apps/instance/Dockerfile:1: # syntax= docker/dockerfile:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s\nONBUILD COPY --from=busybox:1@%s /bin/sh /bin/sh\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "an ONBUILD COPY --from= an outside image fails" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+for name in Containerfile Containerfile.proxy proxy.Containerfile; do
+  new_fixture
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps/proxy"
+  printf 'FROM caddy:2@%s\n' "${SHA}" > "${fixture_root}/apps/instance/deploy/vps/proxy/${name}"
+  assert_violation "a ${name} under deploy/vps/ is read as a Dockerfile" REL005 \
+    "apps/instance/deploy/vps/proxy/${name}:1: FROM caddy:2@${SHA} is not a Docker Hardened Image"
+done
 
 new_fixture
 rm "${fixture_root}/apps/instance/Dockerfile"

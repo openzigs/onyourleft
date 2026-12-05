@@ -104,30 +104,32 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   auth outage, which a logged-in pull goes through too, left a fork's pull request unauthenticated,
   and was the job's one secret — it was the stop-gap from 2026-10-09 to #1231's mirror, and both its
   steps are gone. (c), accepting re-runs, leaves `main` red on a day nobody chose. The mirror fixes
-  both failures, needs no secret in the required job, and a fork pulls the same image:
-  `apps/instance/Dockerfile` builds from `ghcr.io/openzigs/node:<tag>@<digest>`, **Docker Hub's own
-  digest**, unchanged, and `IMG008` (`scripts/check-instance-image.sh`) fails any base image from
-  elsewhere — a bare `node:…`, `docker.io/…`, another GHCR owner. `.github/workflows/mirror-base-image.yml`
-  copies it (`scripts/mirror-base-image.sh`: `skopeo copy --all --preserve-digests` by the pinned
-  digest, then a read-back from GHCR by that digest). That workflow is **not a required check** and
-  holds the run's own `GITHUB_TOKEN` with `packages: write` and `contents: read`, nothing more; it
-  runs on a push to `main` that touches the Dockerfile, the script or itself, and by hand; it has
-  **no pull request trigger** since #3776, because its `dhi` job reads a repository secret
-  (`WF002`). It copies only a digest GHCR does not already serve. Why a mirror is safe to trust: the
-  Dockerfile pins the digest, and a registry cannot serve other bytes under one, so a tampered tag
-  cannot change a build. ⚠️ **Do not prune the mirror's untagged versions** (a cleanup policy would break builds of older commits); swapping the `FROM` back to Docker Hub's `node` at the same digest is a valid local fallback. ⚠️ **The GHCR package must be PUBLIC** — the required job and a
-  self-hoster both pull it anonymously, and GHCR creates a package private, changeable only by its
-  owner in the package's settings. Until it is public every pull outside the mirror workflow fails
-  as `IMG004`, naming `ghcr.io`. ⚠️ **To move the base image**: change the digest (and tag) in both
-  `FROM` lines to Docker Hub's, read with `docker buildx imagetools inspect node:<tag>`; then run
-  the mirror workflow by hand (`workflow_dispatch`) on that pull request's branch to copy it across
-  before a re-run of its required check pulls it.
+  both failures, needs no secret in the required job, and a fork pulls the same image. Until #3778
+  the mirror was of Docker Hub's own `node` image (`ghcr.io/openzigs/node`, copied by a `mirror` job
+  and `scripts/mirror-base-image.sh`, both retired); since #3778 it is of the Docker Hardened Images
+  in the next entry: `apps/instance/Dockerfile` builds from `ghcr.io/openzigs/dhi/node:<tag>@<digest>`,
+  **dhi.io's own digest**, unchanged, and `IMG008` (`scripts/check-instance-image.sh`) fails any base
+  image from elsewhere — a bare `node:…`, `docker.io/…`, another GHCR owner, the retired
+  `ghcr.io/openzigs/node`. Why a mirror is safe to trust: the Dockerfile pins the digest, and a
+  registry cannot serve other bytes under one, so a tampered tag cannot change a build; and the
+  required check verifies every pinned digest's signature (`scripts/verify-dhi-pins.sh`).
+  ⚠️ **Do not prune the mirror's untagged versions** (a cleanup policy would break builds of older
+  commits). ⚠️ **The GHCR package must be PUBLIC** — the required job and a self-hoster both pull it
+  anonymously, and GHCR creates a package private, changeable only by its owner in the package's
+  settings. Until it is public every pull outside the mirror workflow fails as `IMG004`, naming
+  `ghcr.io`. ⚠️ **To move the base image**: the owner runs the mirror workflow by hand on `main` with
+  `dhi_images` (`<name>:<tag>` each), and a pull request pins the references it prints in both
+  `FROM` lines.
 - **Docker Hardened Images: the hosted box's images, verified and mirrored**
   ([#3776](https://github.com/openzigs/onyourleft/issues/3776), the owner's ruling of 2026-12-05).
   Every image `apps/instance/Dockerfile` and `apps/instance/deploy/vps/` name must be a DHI from
-  `ghcr.io/openzigs/dhi/<name>@sha256:…`, or named with its reason and approving issue in
-  `apps/instance/deploy/image-exceptions.txt` (restic; and, until #3778 pins the DHI node images, the
-  Docker Hub base): `REL005` in `check-repo-rules.sh`. `mirror-base-image.yml`'s `dhi` job (one per image,
+  `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:…`, or named with its reason and approving issue in
+  `apps/instance/deploy/image-exceptions.txt` (restic): `REL005` in `check-repo-rules.sh`, which
+  since #3778 also reads a continued instruction, `RUN --mount=…,from=`, `# syntax=`, `ONBUILD` and
+  a `Containerfile`. Since #3778 the instance's two stages are on the DHI node images (`-dev` to
+  build, the shell-less runtime image to run), and the required `checks` shard verifies every such
+  pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP002`): a name under `dhi/` proves nothing,
+  because any branch's workflow could push there. `mirror-base-image.yml`'s `dhi` job (one per image,
   listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
   workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
   runs its own copy of a workflow, `if:` and all, with the repository's secrets, so `WF002` also
@@ -136,7 +138,8 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   `scripts/dhi/dhi-2.pub`), copies it by digest with its attestations, and verifies the copy. The CVE
   scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
   published rather than when the tree does, so it runs on image-changing pull requests, on `main`
-  and daily, and is red on the Docker Hub base until #3778.
+  and daily. Since #3778 it passes the final stage's base's VEX document (`--vex`), fetched and
+  verified by `verify-dhi-image.sh --vex-dir`.
 - **The published image is its own workflow, and not a gate**
   ([#2786](https://github.com/openzigs/onyourleft/issues/2786)).
   [`.github/workflows/instance-image.yml`](../../.github/workflows/instance-image.yml) builds the

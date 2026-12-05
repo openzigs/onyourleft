@@ -5,7 +5,7 @@
 #
 # Each case runs the real build.sh with a throwaway --work and fake `curl`,
 # `git` and `java` first on PATH, and a fake `mvn` where build.sh looks for its
-# pinned Maven, the way scripts/mirror-base-image.test.sh fakes `skopeo`. The
+# pinned Maven, the way scripts/mirror-dhi-image.test.sh fakes `regctl`. The
 # script has no test-only seam. The fake curl serves files from
 # ${tmp}/web/<url without its scheme>, so a case says what Geofabrik lists, and
 # every fake appends its call to ${tmp}/calls, so a case can say what the
