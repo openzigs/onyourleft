@@ -58,6 +58,7 @@ import {
   routeById,
   type RouteDefinition,
 } from '../src/shell/routes';
+import { BUILT_IN_CATEGORIES, LENGTH_CHOICES } from '../src/workouts/built-in';
 
 import {
   applyInsets,
@@ -2729,9 +2730,11 @@ test.describe('#3648 — Files’ jobs', () => {
  *   "No threshold? Find it" sits on the caption's own line (the owner's
  *   rulings of 2026-12-05), and for one with a threshold, who has no link
  *   there. On the tests filter that rider has "Retest your threshold" on the
- *   same line; the first card is not held to y = 480 there, because the
- *   filters' two rows and *Clear filters* already put it at y 576 with no
- *   link at all, so what is held is that the link adds no line.
+ *   same line, and since #3784 the first card is held to y = 480 there too:
+ *   before it the filters' two rows and *Clear filters* put it at y 576.
+ * - **#3784: with any ONE filter chosen** (each category, each length, the
+ *   heart-rate box) the filters stay on one row and the first card above
+ *   y = 480, for both riders, with *Clear filters* on the list heading's line.
  * - **The 56 built-ins are under eight screens on a phone** (22 before):
  *   the list's height, published with the page's.
  * - **The profile is 4rem on its own `surface` well**, not the card's
@@ -2853,7 +2856,59 @@ test.describe('#3665 — the Workouts lists’ compact cards', () => {
     );
     expect(read.findLink).toBe('Retest your threshold');
     onTheCaptionsLine(read);
+    expect(read.filterRows, 'the filters are not on one row').toBe(1);
+    expect(read.firstTop).toBeLessThan(FIRST_BUILT_IN_ABOVE);
   });
+
+  /*
+   * #3784: with any ONE filter chosen the first card still starts above
+   * y = 480 at 1280×800, for both riders. Before it, choosing *Threshold
+   * tests* widened the category select past the 360 px pane's row, wrapping
+   * the heart-rate box to a second row, and *Clear filters* took a line of its
+   * own under the caption: the first card was at y 576. Every category, every
+   * length and the heart-rate box, each alone, on one page by its address.
+   */
+  const SINGLE_FILTERS: readonly string[] = [
+    ...BUILT_IN_CATEGORIES.map((category) => `category=${category}`),
+    ...LENGTH_CHOICES.map((length) => `length=${String(length)}`),
+    'heart-rate=yes',
+  ];
+
+  for (const [rider, query] of [
+    ['with no threshold', 'data=populated'],
+    ['with a threshold', 'data=populated&threshold=230'],
+  ] as const) {
+    test(`#3784: with any one filter chosen the first built-in stays on the tablet’s first screen, ${rider}`, async ({
+      page,
+    }) => {
+      await open(page, TABLET_IN_THE_SHELL, query);
+      const seen: string[] = [];
+      const below: string[] = [];
+      for (const filter of SINGLE_FILTERS) {
+        await visit(page, routeById('workouts'), `${BUILT_INS}&${filter}`);
+        const read = await builtInList(page);
+        const clear = page.locator('main a', { hasText: 'Clear filters' });
+        const clearTop = (await clear.boundingBox())?.y ?? Number.NaN;
+        const line =
+          `${filter}: first built-in at y ${read.firstTop.toFixed(0)}, filters on ` +
+          `${String(read.filterRows)} row(s), Clear filters at y ${clearTop.toFixed(0)}`;
+        seen.push(line);
+        // Every one alone leaves a card to measure, and *Clear filters* is on
+        // the screen above it, or the bound held over nothing.
+        expect(read.cards, `${filter}: no card`).toBeGreaterThan(0);
+        expect(await clear.count(), `${filter}: no Clear filters`).toBe(1);
+        if (
+          !(read.firstTop < FIRST_BUILT_IN_ABOVE) ||
+          read.filterRows !== 1 ||
+          !(clearTop < read.firstTop)
+        ) {
+          below.push(line);
+        }
+      }
+      console.log(`[#3784] 1280×800, ${rider}:\n  ${seen.join('\n  ')}`);
+      expect(below).toEqual([]);
+    });
+  }
 
   test('the built-ins are under eight screens on a phone, published', async ({ page }) => {
     await open(page, PHONE);

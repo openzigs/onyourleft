@@ -69,6 +69,17 @@ import { TailorBuiltIn } from './TailorBuiltIn';
  * three rows of them took a third of the tablet's first screen before the
  * first workout. Their words are the issue's: "All", "Any" and "Heart-rate
  * target", the label above each select saying what it is all or any of.
+ *
+ * ⚠️ **Since #3784 the row holds with any one filter chosen**, on the CI
+ * runner's DejaVu Sans as well as the tablet's face. A select is as wide as
+ * the choice it shows, and "Race simulation" or "90 min or more" beside the
+ * old "Heart-rate target" box (161 px in DejaVu Sans) wrapped the box onto a
+ * second row in the tablet's 360 px pane; *Clear filters* took a line of its
+ * own under the caption, and the first card fell to y 576 of 800. So the
+ * heart-rate filter is labelled above its box like the other two ("Heart
+ * rate", a group, over a box saying "Target": 85 px), and *Clear filters* is
+ * on the list's heading line ({@link ClearBuiltInFilters}), where nothing
+ * else is.
  */
 export interface BuiltInWorkoutsProps {
   /** The filter in the address. A new object only when the address changes. */
@@ -119,13 +130,13 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
   const captionId = useId();
   const categoryId = useId();
   const lengthId = useId();
+  const heartRateId = useId();
   const shown = useMemo(() => filterBuiltIns(BUILT_IN_CARDS, filter), [filter]);
   const zones = useMemo(
     () =>
       [...new Set(shown.flatMap(({ chart }) => zonesPainted(chart.bands)))].sort((a, b) => a - b),
     [shown],
   );
-  const filtered = isFiltered(filter);
 
   return (
     // Under the list pane's own heading, "Built-in workouts" (`WorkoutsView.tsx`).
@@ -179,7 +190,10 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
             ))}
           </select>
         </p>
-        <p>
+        {/* #3784: labelled above its box like the selects, so the row
+            fits a long choice beside it. */}
+        <p role="group" aria-labelledby={heartRateId}>
+          <span id={heartRateId}>Heart rate</span>
           <label>
             <input
               type="checkbox"
@@ -189,7 +203,7 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
                 navigate({ ...filter, heartRate: event.target.checked }, selected);
               }}
             />
-            Heart-rate target
+            Target
           </label>
         </p>
       </form>
@@ -218,11 +232,6 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
           </>
         ) : null}
       </p>
-      {filtered ? (
-        <p>
-          <a href={hrefForWorkouts({}, selected)}>Clear filters</a>
-        </p>
-      ) : null}
       {shown.length === 0 ? (
         <p>No built-in workout matches these filters.</p>
       ) : (
@@ -252,6 +261,27 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
     </div>
   );
 });
+
+/**
+ * *Clear filters*, for the list pane's heading line — #3784
+ * (`shell/ListDetail.tsx` §`listAction`). Nothing while the list is not
+ * filtered. On the heading's line rather than a line of its own under the
+ * caption, which put the tablet's first card under y = 480 of 800. It keeps
+ * the selection, as every link the list draws does.
+ */
+export function ClearBuiltInFilters({
+  filter,
+  selected,
+}: {
+  readonly filter: BuiltInFilter;
+  readonly selected: string | undefined;
+}): JSX.Element | null {
+  return isFiltered(filter) ? (
+    <a href={hrefForWorkouts({}, selected)} data-oyl-clear-filters="">
+      Clear filters
+    </a>
+  ) : null;
+}
 
 /**
  * A chosen built-in in the detail pane — #2304, tailored since #2305
