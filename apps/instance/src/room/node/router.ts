@@ -11,6 +11,7 @@ import { WebSocketServer } from 'ws';
 import { REFUSAL_CLOSE, ROOM_LOST, type CloseFrame } from '../close-codes.ts';
 import type { Admission, RoomPhase } from '../core/room.ts';
 import type { RoomPlan } from '../room-plan.ts';
+import { withAutoPongBound } from './auto-pongs.ts';
 import type { FromWorker, ToWorker, UpgradeRequest, WorkerSettings } from './ipc.ts';
 import type {
   HostedRoomSummary,
@@ -344,8 +345,15 @@ export class RoomRouter {
   readonly #ending = new Map<string, boolean>();
   /** How many sockets' lookups of each room are in flight. */
   readonly #lookingUp = new Map<string, number>();
-  /** Completes the handshake for a refusal the router gives itself. Never compresses. */
-  readonly #refuser = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  /**
+   * Completes the handshake for a refusal the router gives itself. Never
+   * compresses. Its sockets close at once, and `ws` answers no ping once a
+   * close has begun, so the pending auto-pong bound (#3785) is stated here
+   * rather than needed.
+   */
+  readonly #refuser = new WebSocketServer(
+    withAutoPongBound({ noServer: true, perMessageDeflate: false }),
+  );
   /** Refusals the router gives itself, by reason (#3749): `/metrics`' `worker="router"`. */
   readonly #refusals = new Map<string, number>();
   #nextSocket = 0;
