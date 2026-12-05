@@ -57,7 +57,8 @@
 #           apps/instance/deploy/image-exceptions.txt (#3776)
 #   WF002   the Docker Hub credential (DOCKERHUB_TOKEN, DOCKERHUB_USERNAME) is
 #           read only by the `dhi` job of mirror-base-image.yml, which runs on
-#           main and never on a pull request (#3776)
+#           main and never on a pull request, and no workflow that names it has
+#           a pull_request or pull_request_target trigger (#3776)
 #   XML001  no "--" inside an XML comment (#225)
 #   XML002  no XML comment left unclosed (#225)
 #   XML003  no CDATA section left unclosed -- the construct that used to switch
@@ -486,14 +487,24 @@ fi
 # later workflow could read the token, or the `dhi` job could lose its `if:`
 # and run beside a pull request's code.
 #
+# The `if:` is not enough on its own: a same-repository pull request that
+# edits the workflow runs its OWN copy, `if:` included, with the repository's
+# secrets. So a workflow that names the credential may not have a
+# `pull_request` or `pull_request_target` trigger at all -- as a key under
+# `on:`, an item of an `on:` list, or inline (`on: pull_request`,
+# `on: [push, pull_request]`). An `if:` that compares github.event_name with
+# 'pull_request' is not a trigger and is not matched.
+#
 # Comment lines are skipped, because a workflow's header may name the secret
 # to explain who may use it; a use is on a line that is not a comment.
 # Scoped to .github/workflows/, like WF001.
 WF002_MIRROR='mirror-base-image.yml'
 WF002_NAMES='DOCKERHUB_(TOKEN|USERNAME)'
+WF002_PR_EVENT="[\"']?pull_request(_target)?[\"']?"
+WF002_TRIGGERS="^[[:space:]]*(-[[:space:]]*)?${WF002_PR_EVENT}[[:space:]]*(:.*)?\$|^[\"']?on[\"']?:.*(^|[^A-Za-z0-9_])pull_request"
 
 check_dockerhub_credential() {
-  local workflow relative number start end job guarded
+  local workflow relative number start end job guarded uses
   [ -d "${ROOT}/.github/workflows" ] || return 0
   while IFS= read -r workflow; do
     [ -n "${workflow}" ] || continue
@@ -514,6 +525,13 @@ check_dockerhub_credential() {
           report WF002 "${relative}:${start}: the dhi job reads the Docker Hub credential but is not limited to main and refused on a pull request (if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'); a pull request's code would run beside the token (#3776)"
         fi
       fi
+    fi
+    uses="$(grep -vE '^[[:space:]]*#' "${workflow}" | grep -cE "${WF002_NAMES}" || true)"
+    if [ "${uses:-0}" -gt 0 ]; then
+      while IFS=: read -r number _; do
+        [ -n "${number}" ] || continue
+        report WF002 "${relative}:${number}: a workflow that names the Docker Hub credential has a pull_request or pull_request_target trigger; a same-repository pull request runs its own copy of the workflow, if: and all, beside the repository secret (#3776)"
+      done < <(grep -nE "${WF002_TRIGGERS}" "${workflow}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
     fi
     while IFS=: read -r number _; do
       [ -n "${number}" ] || continue

@@ -1382,6 +1382,8 @@ assert_clean "a .yml under .github/ that is not a workflow is not scanned"
 # The owner's update of 2026-12-05 on #3776: DOCKERHUB_TOKEN and
 # DOCKERHUB_USERNAME are used only in mirror-base-image.yml's `dhi` job, on
 # main, never on a pull request, and no other workflow may name them.
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
 dhi_job='  dhi:
     if: github.event_name != '"'"'pull_request'"'"' && github.ref == '"'"'refs/heads/main'"'"'
     runs-on: ubuntu-latest
@@ -1392,7 +1394,9 @@ dhi_job='  dhi:
         run: true
 '
 mirror_head='on:
-  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 jobs:
   hub:
     runs-on: ubuntu-latest
@@ -1405,6 +1409,8 @@ write_workflow mirror-base-image.yml "${mirror_head}${dhi_job}"
 assert_clean "the dhi job of mirror-base-image.yml may read the Docker Hub credential"
 
 new_fixture
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
 write_workflow release.yml 'on:
   push:
 jobs:
@@ -1417,6 +1423,8 @@ assert_violation "another workflow reading DOCKERHUB_TOKEN is rejected" WF002 \
   ".github/workflows/release.yml:7"
 
 new_fixture
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
 write_workflow rules.yml 'on:
   pull_request:
 jobs:
@@ -1430,8 +1438,8 @@ assert_violation "another workflow reading DOCKERHUB_USERNAME is rejected" WF002
 
 new_fixture
 write_workflow mirror-base-image.yml "$(printf '%s' "${mirror_head}" | sed 's/- run: true/- run: echo ${{ secrets.DOCKERHUB_TOKEN }}/')${dhi_job}"
-assert_violation "the Docker Hub job of mirror-base-image.yml, which runs on pull requests, may not read it" WF002 \
-  ".github/workflows/mirror-base-image.yml:7"
+assert_violation "another job of mirror-base-image.yml may not read it" WF002 \
+  ".github/workflows/mirror-base-image.yml:9"
 
 new_fixture
 write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | grep -v 'if: github.event_name')"
@@ -1444,6 +1452,8 @@ assert_violation "a dhi job not limited to main is rejected" WF002 \
   "dhi job"
 
 new_fixture
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
 write_workflow mirror-base-image.yml "${mirror_head}"'  other:
     runs-on: ubuntu-latest
     steps:
@@ -1451,6 +1461,64 @@ write_workflow mirror-base-image.yml "${mirror_head}"'  other:
 '
 assert_violation "a job after dhi: that reads it is rejected" WF002 \
   "mirror-base-image.yml"
+
+# A same-repository pull request runs its OWN copy of a workflow, `if:` and
+# all, with the repository's secrets, so a workflow that names the credential
+# may have no pull request trigger in any YAML spelling. Each spelling is its
+# own case: one regex alternative lost is silent. The fixtures are written out
+# rather than made with sed, whose newline in a replacement is not portable.
+mirror_jobs='jobs:
+  hub:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+'
+
+new_fixture
+write_workflow mirror-base-image.yml 'on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [x]
+  workflow_dispatch:
+'"${mirror_jobs}${dhi_job}"
+assert_violation "mirror-base-image.yml with a pull_request trigger is rejected, its if: notwithstanding" WF002 \
+  ".github/workflows/mirror-base-image.yml:4: a workflow that names the Docker Hub credential has a pull_request"
+
+new_fixture
+write_workflow mirror-base-image.yml 'on:
+  push:
+    branches: [main]
+  pull_request_target: {}
+'"${mirror_jobs}${dhi_job}"
+assert_violation "mirror-base-image.yml with a pull_request_target trigger is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:4: a workflow that names the Docker Hub credential has a pull_request"
+
+new_fixture
+write_workflow mirror-base-image.yml 'on: [push, pull_request]
+'"${mirror_jobs}${dhi_job}"
+assert_violation "an inline on: [push, pull_request] list is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:1: a workflow that names the Docker Hub credential has a pull_request"
+
+new_fixture
+write_workflow mirror-base-image.yml 'on:
+  - push
+  - "pull_request"
+'"${mirror_jobs}${dhi_job}"
+assert_violation "a quoted pull_request item of an on: list is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:3: a workflow that names the Docker Hub credential has a pull_request"
+
+new_fixture
+write_workflow other.yml 'on:
+  pull_request:
+jobs:
+  x:
+    if: github.event_name != '"'"'pull_request'"'"'
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+'
+assert_clean "a pull_request trigger on a workflow that never names the credential is not WF002"
 
 # --- LIC001/LIC002 reach Kotlin, Java, Gradle and Android XML (#87) ----------
 #
