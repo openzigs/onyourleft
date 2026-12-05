@@ -855,7 +855,8 @@ const FIRST_OPEN_VIEWPORTS = [
   { name: 'desktop 1440×900', width: 1440, height: 900, insets: undefined },
 ] as const;
 
-const OTHER_WAYS = ['#/game', '#/workouts', '#/transfer'] as const;
+// #3648: "Bring rides in" opens Files at its Import job.
+const OTHER_WAYS = ['#/game', '#/workouts', '#/transfer/selected/import'] as const;
 
 interface FirstOpenReading {
   readonly fold: number;

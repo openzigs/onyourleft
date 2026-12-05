@@ -230,8 +230,11 @@ describe('a workout that is not a test — #3685', () => {
     ]) {
       expect(panel.querySelector(mark), mark).toBeNull();
     }
-    expect(panel.querySelector('[data-oyl-target-band]')?.textContent).toContain(
-      'Target 225 W, ride 214–236 W',
+    // As on main since #3658: the band says the range to ride, and the
+    // card's large reading says the target.
+    expect(panel.querySelector('[data-oyl-target-band]')?.textContent).toContain('Ride 214–236 W');
+    expect(panel.querySelector('[data-oyl-workout-now-reading="Target"]')?.textContent).toContain(
+      'Target: 225 W',
     );
   });
 });

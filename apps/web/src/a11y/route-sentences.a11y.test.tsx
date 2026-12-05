@@ -335,6 +335,19 @@
  * riding position, wind and a preview with no trainer". The bot paragraph
  * under a race's pace chips moved behind the panel's ⓘ, which neither walk
  * records: `lap-race-chooser.a11y.test.tsx` reads it there.
+ *
+ * ⚠️ **Re-recorded by #3648, awaiting the owner's approval of the jobs'
+ * wording**, when Files became a list of four jobs beside the chosen one. Its
+ * record is now the list (`transfer empty`) and one record per job
+ * (`transfer empty/import` and so on), each read in the detail pane with what
+ * is `hidden` there left out. Every sentence of every section is recorded in
+ * the same words, in its job, and "Why this is a file and not a connection"
+ * is at the end of the Import job. Two lines are REWORDED, and the test
+ * "every sentence of the one page before #3648" names each: the export's
+ * heading "Export" is its job's label "Export a ride", and "Record one, or
+ * import one above, …" is "Record one, or import one, …". The list adds the
+ * jobs' labels and lines and its heading "File jobs", and each job its
+ * "All file jobs" back link.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -345,13 +358,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import type { StoreHarness } from '@onyourleft/store/testing';
 
-import { EVERYTHING_OFFERED } from '../shell/offered';
-import { ALL_ROUTES, hrefForSettingsGroup, routeById, type RouteDefinition } from '../shell/routes';
-import { goToHash, openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
+import { ALL_ROUTES, routeById, type RouteDefinition } from '../shell/routes';
+import {
+  everySelection,
+  openRoute,
+  selectFixtureItem,
+  visitEverySelection,
+} from '../testing/hierarchy-walk';
 import type { Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { emptyTransferPort } from '../testing/transfer-port';
-import { settingsGroups, type SettingsGroupId } from '../views/settings/groups';
 
 /** `{ "<route id> <empty|populated>": [sentence, …] }`, in first-seen order. */
 type Record_ = Record<string, readonly string[]>;
@@ -377,6 +393,11 @@ const SNAPSHOT = join(dirname(fileURLToPath(import.meta.url)), 'route-sentences.
 const BEFORE_3642 = join(
   dirname(fileURLToPath(import.meta.url)),
   'route-sentences.settings-before-3642.json',
+);
+/** #3648: Files' two records as they stood on `main` at `04bd74f31`, before the move. */
+const BEFORE_3648 = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'route-sentences.transfer-before-3648.json',
 );
 const RECORDING = process.env['OYL_RECORD_ROUTE_SENTENCES'] === '1';
 
@@ -446,9 +467,10 @@ async function sentencesFor(
 ): Promise<string[]> {
   const main = await open(route, data === 'populated');
   const sentences = sentencesIn(main);
-  // #3642: Settings' groups are every one walked by `settingsGroupSentences`,
-  // each under its own key, so the fixture's one selection is not added here.
-  if (route.id === 'settings') return sentences;
+  // #3642, #3648: a route whose list is its own parts — Settings' groups,
+  // Files' jobs — has every part walked by `selectionSentences`, each under its
+  // own key, so the fixture's one selection is not added here.
+  if (everySelection(route) !== undefined) return sentences;
   // #670: on a list–detail route an item's own sentences — its facts, its
   // actions — render on the SAME route once it is selected, where they used
   // to be columns of the list. The union is what the route renders.
@@ -461,30 +483,45 @@ async function sentencesFor(
 }
 
 /**
- * The key of one Settings group's record — #3642: `settings empty/you`. The
- * list's own sentences stay under the route's key.
+ * The key of one part's record — #3642: `settings empty/you`, and #3648:
+ * `transfer empty/erase`. The list's own sentences stay under the route's key.
  */
-function groupKey(data: 'empty' | 'populated', group: SettingsGroupId): string {
-  return `${key(routeById('settings'), data)}/${group}`;
+function selectionKey(route: RouteDefinition, data: 'empty' | 'populated', id: string): string {
+  return `${key(route, data)}/${id}`;
+}
+
+/** Every part key of every route {@link everySelection} walks, both ways. */
+function selectionKeys(data: 'empty' | 'populated'): string[] {
+  return ALL_ROUTES.flatMap((route) =>
+    (everySelection(route) ?? []).map((id) => selectionKey(route, data, id)),
+  );
 }
 
 /**
- * Every sentence each Settings group says, in the detail pane where the group
- * is drawn — #3642. Settings became a list of groups, each a selection of the
- * same route, so "the list plus the selected item" (#670) would record one
- * group of eight: every group is opened in turn instead, over one mount.
+ * Every sentence each part of `route` says, in the detail pane where it is
+ * drawn — #3642's Settings groups and #3648's Files jobs. Each became a list
+ * of its parts, each a selection of the same route, so "the list plus the
+ * selected item" (#670) would record one part: every one is opened in turn
+ * instead, over one mount.
+ *
+ * ⚠️ **What is `hidden` in the pane is not read** (#3648). Files keeps an
+ * import and an "export everything" mounted, hidden, once opened, so that a
+ * look at another job does not lose them; reading the pane whole would record
+ * the Import job's sentences under every job opened after it.
  */
-async function settingsGroupSentences(
+async function selectionSentences(
+  route: RouteDefinition,
   data: 'empty' | 'populated',
 ): Promise<Record<string, string[]>> {
   const record: Record<string, string[]> = {};
-  const main = await open(routeById('settings'), data === 'populated');
-  for (const group of settingsGroups(EVERYTHING_OFFERED)) {
-    await goToHash(hrefForSettingsGroup(group.id));
+  const main = await open(route, data === 'populated');
+  await visitEverySelection(route, (id) => {
     const detail = main.querySelector('[data-oyl-pane="detail"]');
-    if (detail === null) throw new Error(`settings → ${group.id}: no detail pane`);
-    record[groupKey(data, group.id)] = sentencesIn(detail);
-  }
+    if (detail === null) throw new Error(`${route.id} → ${id}: no detail pane`);
+    const shown = detail.cloneNode(true) as Element;
+    for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
+    record[selectionKey(route, data, id)] = sentencesIn(shown);
+  });
   return record;
 }
 
@@ -502,8 +539,8 @@ async function recordNow(): Promise<Record<string, string[]>> {
     for (const route of ALL_ROUTES) {
       record[key(route, data)] = await sentencesFor(route, data);
       await unmount();
-      if (route.id === 'settings') {
-        Object.assign(record, await settingsGroupSentences(data));
+      if (everySelection(route) !== undefined) {
+        Object.assign(record, await selectionSentences(route, data));
         await unmount();
       }
     }
@@ -531,10 +568,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     // silently unchecked — it has to be recorded.
     const expected = [
       ...ALL_ROUTES.flatMap((route) => [key(route, 'empty'), key(route, 'populated')]),
-      // #3642: and every Settings group, both ways.
-      ...(['empty', 'populated'] as const).flatMap((data) =>
-        settingsGroups(EVERYTHING_OFFERED).map((group) => groupKey(data, group.id)),
-      ),
+      // #3642, #3648: and every Settings group and every Files job, both ways.
+      ...selectionKeys('empty'),
+      ...selectionKeys('populated'),
     ];
     expect(Object.keys(record).sort()).toEqual([...expected].sort());
     const total = Object.values(record).reduce((sum, sentences) => sum + sentences.length, 0);
@@ -554,17 +590,61 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     }
   }
 
-  // #3642: each Settings group, held to its own record as a route is.
+  // #3642, #3648: each Settings group and each Files job, held to its own
+  // record as a route is.
   for (const data of ['empty', 'populated'] as const) {
-    for (const group of settingsGroups(EVERYTHING_OFFERED)) {
-      it(`settings → ${group.id}, ${data}`, () => {
-        const rendered = new Set(now[groupKey(data, group.id)]);
-        const lost = (record[groupKey(data, group.id)] ?? []).filter(
-          (sentence) => !rendered.has(sentence),
-        );
-        expect(lost, `sentences settings → ${group.id} no longer renders`).toEqual([]);
+    for (const part of selectionKeys(data)) {
+      it(`${part.replace(` ${data}/`, ' → ')}, ${data}`, () => {
+        const rendered = new Set(now[part]);
+        const lost = (record[part] ?? []).filter((sentence) => !rendered.has(sentence));
+        expect(lost, `sentences ${part} no longer renders`).toEqual([]);
       });
     }
+  }
+
+  /** Every sentence `route` renders now, in its list or in any of its parts. */
+  function renderedAnywhere(route: RouteDefinition, data: 'empty' | 'populated'): Set<string> {
+    return new Set([
+      ...(now[key(route, data)] ?? []),
+      ...(everySelection(route) ?? []).flatMap((id) => now[selectionKey(route, data, id)] ?? []),
+    ]);
+  }
+
+  /*
+   * #3648's move, held for good, written before the move: every sentence Files
+   * rendered as one page of sections on `main` at `04bd74f31` —
+   * `route-sentences.transfer-before-3648.json`, that commit's two records
+   * copied unchanged — renders on Files now, in its list or in some job.
+   *
+   * The only exceptions are the two lines #3648 reworded, named here: the
+   * export's heading, "Export", is its job's label "Export a ride" (the
+   * button beside a ride still says "Export", but a device with no ride has
+   * none); and the export job's "import one above", which was false once
+   * Import was a job of its own beside it rather than a section above it.
+   */
+  const REWORDED_BY_3648: Readonly<Record<string, string>> = {
+    Export: 'Export a ride',
+    'Record one, or import one above, and it can be exported from here.':
+      'Record one, or import one, and it can be exported from here.',
+  };
+
+  for (const data of ['empty', 'populated'] as const) {
+    it(`transfer, ${data}: every sentence of the one page before #3648 renders in the list or a job`, () => {
+      const route = routeById('transfer');
+      const before = (
+        JSON.parse(readFileSync(BEFORE_3648, 'utf8')) as Record<string, readonly string[]>
+      )[key(route, data)];
+      expect(before?.length, 'the record before #3648 is empty').toBeGreaterThan(70);
+      const rendered = renderedAnywhere(route, data);
+      const lost = (before ?? []).filter(
+        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED_BY_3648),
+      );
+      expect(lost, 'sentences Files rendered before #3648 and no longer does').toEqual([]);
+      for (const [old, reworded] of Object.entries(REWORDED_BY_3648)) {
+        expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
+        expect(rendered.has(reworded), `“${reworded}” does not render`).toBe(true);
+      }
+    });
   }
 
   /*
@@ -616,12 +696,7 @@ describe('#666 — every sentence a route rendered on main still renders on it',
         JSON.parse(readFileSync(BEFORE_3642, 'utf8')) as Record<string, readonly string[]>
       )[key(routeById('settings'), data)];
       expect(before?.length, 'the record before #3642 is empty').toBeGreaterThan(300);
-      const rendered = new Set([
-        ...(now[key(routeById('settings'), data)] ?? []),
-        ...settingsGroups(EVERYTHING_OFFERED).flatMap(
-          (group) => now[groupKey(data, group.id)] ?? [],
-        ),
-      ]);
+      const rendered = renderedAnywhere(routeById('settings'), data);
       const lost = (before ?? []).filter(
         (sentence) => !rendered.has(sentence) && !(sentence in REWORDED),
       );

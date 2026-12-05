@@ -115,6 +115,7 @@ import {
   type RouteLayout,
 } from '../src/shell/routes';
 import { webCryptoDigest } from '../src/transfer/browser';
+import { fileJob, type FileJobId } from '../src/transfer/file-jobs';
 import type { TransferPort } from '../src/transfer/store-port';
 import type { GameTrainerPort } from '../src/game/trainer-port';
 import type { OpenWorldStartPort } from '../src/game/open-world/start-port';
@@ -476,10 +477,17 @@ async function fillTransferStore(store: ActivityStore, port: TransferPort): Prom
 const UNREADABLE_FILE_NAME =
   'an-export-from-another-platform-whose-name-has-no-break-opportunity-anywhere-in-it-at-all.fit';
 
+/** Whether Files' Import job is drawn — #3648: chosen, or beside the list. */
+function importDrawn(): boolean {
+  const job = document.querySelector('.oyl-main [data-oyl-file-job="import"]');
+  return job !== null && job.closest('[hidden]') === null;
+}
+
 /**
  * Import one file through the Files screen's own form, as a rider would, so
  * its outcome table has a row — #690. `?data=populated` only, and only once:
- * the table replaces its rows on each import.
+ * the table replaces its rows on each import, and since #3648 the Import job
+ * stays mounted, with its table, while another job is looked at.
  */
 async function importOnTransfer(): Promise<void> {
   if (document.querySelector('.oyl-main .oyl-scroll-region tbody tr') !== null) {
@@ -618,14 +626,43 @@ async function buildOnWorkouts(): Promise<void> {
 /**
  * What this page expects of each route — {@link POPULATED}, and for the Files
  * screen its own (#690), because this page, unlike the shell's other callers,
- * fills that screen's store and imports a file: both the ride chooser and the
- * outcome table must be on the populated page, and neither on the empty one.
+ * fills that screen's store and imports a file. Since #3648 Files is a list of
+ * jobs, so what the store puts on it is said per job ({@link FILE_JOB_EXPECTATIONS});
+ * its own address is the list, the same with any store.
  */
 const EXPECTATIONS: Record<RouteId, PopulatedExpectation> = {
   ...POPULATED,
   transfer: {
+    kind: 'constant',
+    marker: '.oyl-main a[data-oyl-select]',
+    reason:
+      'the list of jobs, the same with any store; what the store fills is in the jobs, each visited at its own address',
+  },
+};
+
+/**
+ * What the store puts in each of Files' jobs — #690, by job since #3648: the
+ * outcome table of the import this page makes on the Import job, and the ride
+ * chooser on the Export job, each on the populated page and on neither empty.
+ * A job drawn only beside its own table is read inside that job, so the
+ * Import job's table kept mounted and hidden behind another is not counted.
+ */
+const FILE_JOB_EXPECTATIONS: Readonly<Record<FileJobId, PopulatedExpectation>> = {
+  import: {
     kind: 'fixture',
-    marker: '.oyl-main:has(#oyl-export-ride option):has(.oyl-scroll-region tbody tr)',
+    marker: '.oyl-main [data-oyl-file-job="import"]:not([hidden]) .oyl-scroll-region tbody tr',
+  },
+  export: {
+    kind: 'fixture',
+    marker: '.oyl-main [data-oyl-file-job="export"]:not([hidden]) #oyl-export-ride option',
+  },
+  everything: {
+    kind: 'none',
+    reason: 'what the archive carries, a format and a button, the same with any store',
+  },
+  erase: {
+    kind: 'none',
+    reason: 'what an erase takes and cannot reach, the same with any store',
   },
 };
 
@@ -1192,9 +1229,27 @@ function ownText(element: Element): string {
     .trim();
 }
 
+/**
+ * Whether `element` is the list–detail layout's one-pane back link and nothing
+ * else (`shell/ListDetail.tsx`, "All file jobs") — a way back, not prose. It
+ * stands above every chosen item on a phone, and #3648's Erase job is the
+ * first stop whose first control is below the fold behind kept-visible text,
+ * where the link was the one "prose" left in the way.
+ */
+function isBackLink(element: Element): boolean {
+  const link = element.firstElementChild;
+  return (
+    element.matches('p') &&
+    element.childElementCount === 1 &&
+    link !== null &&
+    link.matches('a[href][data-oyl-sound="back"]') &&
+    textOf(element) === textOf(link)
+  );
+}
+
 /** A block `proseBetween` counts, and the words it reports it by. */
 function proseWords(element: Element): string | undefined {
-  if (element.closest(NOT_PROSE) !== null) {
+  if (element.closest(NOT_PROSE) !== null || isBackLink(element)) {
     return undefined;
   }
   if (element.matches(PROSE_SELECTOR)) {
@@ -1564,9 +1619,12 @@ async function visit(hash: string): Promise<ReflowMeasurement> {
   const shown = headed && (await untilViewShown());
   await viewTransitionsFinished();
   let quiet = await untilQuiet();
+  // #3648: wherever the Import job is drawn — at its own address, or beside
+  // the list on two panes. The list alone on one pane has no picker.
   if (
     route.id === 'transfer' &&
-    new URLSearchParams(window.location.search).get('data') === 'populated'
+    new URLSearchParams(window.location.search).get('data') === 'populated' &&
+    importDrawn()
   ) {
     await importOnTransfer();
     quiet = await untilQuiet();
@@ -1596,7 +1654,12 @@ async function visit(hash: string): Promise<ReflowMeasurement> {
   visited.add(route.id);
   // Read through a `Partial` view on purpose: the spec's "no entry" fault has
   // to be reachable if the `Record` type is ever loosened.
-  const expectation = (EXPECTATIONS as Partial<Record<RouteId, PopulatedExpectation>>)[route.id];
+  const { parameter } = matchHash(hash);
+  const job = route.id === 'transfer' && parameter !== undefined ? fileJob(parameter) : undefined;
+  const expectation =
+    job === undefined
+      ? (EXPECTATIONS as Partial<Record<RouteId, PopulatedExpectation>>)[route.id]
+      : FILE_JOB_EXPECTATIONS[job.id];
   const marker =
     expectation === undefined || expectation.kind === 'none' ? undefined : expectation.marker;
   const raised = errors.slice(reported);
