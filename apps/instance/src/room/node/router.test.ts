@@ -630,25 +630,80 @@ describe('the counts give back what they took — #3749’s review', () => {
   });
 });
 
-describe('a rider rejoining a held seat past the socket ceiling — #3749’s review', () => {
-  it('evicts a silent socket from the probation place, so the seat’s owner gets back in', async () => {
-    harness = await startRouter({ workers: 1, ceilings: { sockets: 2 } });
+describe('a rider rejoining a held seat past the socket ceiling — #3749’s review, #3770', () => {
+  /**
+   * Ann and Bob seated under a socket ceiling of 2, Ann dropped, and two
+   * sockets that say nothing in her freed place and the one probation place
+   * her held seat opens. The router's clock is the test's.
+   */
+  async function heldSeatWithSquatter(lookup?: (roomId: string) => Promise<RoomLookup>) {
+    const clock = { now: 0 };
+    harness = await startRouter({
+      workers: 1,
+      ceilings: { sockets: 2 },
+      probationMinAgeMs: 1_000,
+      now: () => clock.now,
+      ...(lookup === undefined ? {} : { lookup }),
+    });
     const ann = await join('held', 'ticket-ann');
     const bob = await join('held', 'ticket-bob');
     await until(() => welcomed(ann) && welcomed(bob), 'both welcomes', WAIT_MS);
     ann.socket.terminate();
     await until(() => harness?.router.counts().sockets === 1, 'ann’s socket to go', WAIT_MS);
-    // Two sockets that say nothing take Ann’s freed place and the one
-    // probation place her held seat opens.
     await join('held', undefined);
     const squatter = await join('held', undefined);
     expect(harness.router.counts().sockets).toBe(3);
+    return { clock, squatter };
+  }
+
+  it('evicts a silent socket from the probation place, so the seat’s owner gets back in', async () => {
+    const { clock, squatter } = await heldSeatWithSquatter();
+    clock.now = 1_000;
     // Ann comes back: the oldest silent probation socket is evicted for her.
     const annAgain = await join('held', 'ticket-ann');
     await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
     expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
     expect(await squatter.closed).toEqual({ code: 4007, reason: 'instance-full' });
     expect(squatter.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+  });
+
+  it('evicts no probation socket younger than the minimum age: the newcomer is refused instead — #3770', async () => {
+    const { clock, squatter } = await heldSeatWithSquatter();
+    clock.now = 999;
+    const early = await join('held', 'ticket-ann');
+    expect(await early.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(early.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+    // The young socket kept its place, and still holds it once it is old enough
+    // for the next newcomer to take.
+    expect(harness?.router.counts().sockets).toBe(3);
+    clock.now = 1_000;
+    const annAgain = await join('held', 'ticket-ann');
+    await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+    expect(await squatter.closed).toEqual({ code: 4007, reason: 'instance-full' });
+  });
+
+  it('evicts nobody for a socket to a room that does not exist, or is over — #3770', async () => {
+    const { clock, squatter } = await heldSeatWithSquatter((roomId) =>
+      Promise.resolve(
+        roomId === 'nowhere'
+          ? { kind: 'unknown' }
+          : roomId === 'over'
+            ? { kind: 'ended' }
+            : { kind: 'open', plan: ridePlan(roomId) },
+      ),
+    );
+    clock.now = 1_000;
+    await expect(join('nowhere', undefined)).rejects.toThrow('upgrade answered 404');
+    const over = await join('over', undefined);
+    expect(await over.closed).toEqual({ code: 4005, reason: 'room-closed' });
+    expect(harness?.router.counts().sockets).toBe(3);
+    expect(harness?.router.refusals()).toEqual({});
+    // The squatter was evictable all along: the next real join takes its place.
+    const annAgain = await join('held', 'ticket-ann');
+    await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+    expect(await squatter.closed).toEqual({ code: 4007, reason: 'instance-full' });
   });
 });
 
