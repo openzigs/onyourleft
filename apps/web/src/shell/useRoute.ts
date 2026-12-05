@@ -126,8 +126,11 @@ export function useRoute(
       leave.attempt()
     ) {
       const location = globalThis.location;
+      // #3771's review: a new entry carries none of the state of the one the
+      // browser moved to. That state holds the app's marks (a starting point
+      // it chose, an answer pressed), each for its own entry's address only.
       globalThis.history.pushState(
-        globalThis.history.state,
+        null,
         '',
         hash === '' ? `${location.pathname}${location.search}` : hash,
       );

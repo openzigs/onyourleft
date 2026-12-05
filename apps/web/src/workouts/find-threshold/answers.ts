@@ -68,3 +68,47 @@ export function hrefForAnswers(answers: Answers): string {
   const base = hrefFor(FIND_THRESHOLD_ROUTE);
   return query === '' ? base : `${base}?${query}`;
 }
+
+/**
+ * The key in `history.state` under which the screen marks the `riding` answer
+ * of the entry it made as the rider's own press — #3771's trainer-safety
+ * review.
+ */
+const RIDING_CHOSEN_HERE_STATE = 'oylRidingChosenHere';
+
+/**
+ * Whether `riding` is an answer the rider gave on this screen, not one that
+ * came in the address — #3771's review: the starting point the screen sends
+ * as the app's own (`rideFromAppStartingPoint`) scales with this answer, so
+ * one that came in a link could raise it. `true` only when `state`, the
+ * current entry's `history.state`, carries the mark {@link chooseAnswers}
+ * left for this very answer. A link followed, an address typed and a new tab
+ * all make an entry whose state is `null`; another page cannot write this
+ * page's `history.state`.
+ */
+export function ridingChosenHere(riding: RidingLately | undefined, state: unknown): boolean {
+  if (riding === undefined || typeof state !== 'object' || state === null) return false;
+  return (state as Record<string, unknown>)[RIDING_CHOSEN_HERE_STATE] === riding;
+}
+
+/**
+ * Go to the screen's address for `next`, the rider's press of a radio, and
+ * mark the new entry's `riding` answer as theirs when it is: when this press
+ * gave it, or when it is the answer the entry pressed from already had marked.
+ * An answer that came in an address and was never pressed stays unmarked.
+ */
+export function chooseAnswers(next: Answers, pressed: Partial<Answers>, state: unknown): void {
+  const riding = pressed.riding ?? (ridingChosenHere(next.riding, state) ? next.riding : undefined);
+  globalThis.location.hash = hrefForAnswers(next);
+  if (riding === undefined) return;
+  // The new entry, before its `hashchange` reaches the router: that event is
+  // queued, and this runs first (as `rideFromAppStartingPoint` relies on).
+  const now: unknown = globalThis.history.state;
+  globalThis.history.replaceState(
+    {
+      ...(typeof now === 'object' && now !== null ? now : {}),
+      [RIDING_CHOSEN_HERE_STATE]: riding,
+    },
+    '',
+  );
+}
