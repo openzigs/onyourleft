@@ -436,6 +436,46 @@ describe('the create link', () => {
   });
 });
 
+describe('#3784 — an action on the list heading’s line', () => {
+  function withAction(action: JSX.Element | null | undefined): JSX.Element {
+    return (
+      <main>
+        <ListDetail
+          route={routeById('activities')}
+          selection={undefined}
+          listLabel="Your rides"
+          listAction={action}
+          detailLabel="Ride summary"
+          backLabel="All rides"
+          detailWithoutSelection={false}
+          list={<p>No rides.</p>}
+          detail={<p>Choose a ride.</p>}
+        />
+      </main>
+    );
+  }
+
+  it('is drawn after the heading, on one line with it, and the pane keeps the heading’s name', async () => {
+    restore = answerTwoPanes(true, THEME);
+    mounted = await mount(withAction(<a href="#/activities">Clear</a>));
+    const line = pane('list').querySelector('.oyl-pane-head');
+    expect(line).not.toBeNull();
+    expect([...(line?.children ?? [])].map((child) => child.tagName)).toEqual(['H2', 'A']);
+    expect(
+      document.getElementById(pane('list').getAttribute('aria-labelledby') ?? '')?.textContent,
+    ).toBe('Your rides');
+  });
+
+  it('leaves the heading as it was with none', async () => {
+    for (const none of [undefined, null]) {
+      mounted?.unmount();
+      mounted = await mount(withAction(none));
+      expect(pane('list').querySelector('.oyl-pane-head')).toBeNull();
+      expect(pane('list').querySelector(':scope > h2')?.textContent).toBe('Your rides');
+    }
+  });
+});
+
 /**
  * #1072's review (N5): the card is carried only where `mayCarryOn` says so,
  * and what it is asked is the shell's OWN state — `RideHasTheScreen` — not a
