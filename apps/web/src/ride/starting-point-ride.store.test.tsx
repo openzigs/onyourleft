@@ -54,6 +54,7 @@ import {
 } from '../workouts/built-in-ride';
 import {
   GO_TO_RIDE,
+  NEXT_BEFORE_YOU_START,
   PACED_CHOICES,
   RIDING_CHOICES,
   TIME_CHOICES,
@@ -758,6 +759,17 @@ describe('a starting point from Find your threshold — #3771’s review', () =>
     if (records !== 'unreadable') {
       await until(() => document.querySelector('[data-oyl-rides-read]') !== null, 'rides read');
     }
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+    // #3684: through the Before you start step, by its own Next.
+    const next = queryAll<HTMLAnchorElement>(document, 'a').find(
+      (each) => each.textContent === NEXT_BEFORE_YOU_START,
+    );
+    if (next === undefined) throw new Error('no Next');
+    await activateWithKeyboard(next);
+    await until(
+      () => document.querySelector('[data-oyl-before-you-start]') !== null,
+      'the Before you start step',
+    );
     for (let turn = 0; turn < 5; turn += 1) await settle();
     const go = queryAll<HTMLAnchorElement>(document, 'a').find(
       (each) => each.textContent === GO_TO_RIDE,

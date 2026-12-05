@@ -33,6 +33,7 @@ import {
   FIND_IT_BEFORE,
   FIND_IT_LINK,
   GO_TO_RIDE,
+  NEXT_BEFORE_YOU_START,
   PACED_CHOICES,
   RIDING_CHOICES,
   SUGGESTION_HEADING,
@@ -114,6 +115,20 @@ async function answerHere(
   for (let turn = 0; turn < 3; turn += 1) await settle();
 }
 
+/** Press the suggestion's *Next: before you start*, as a rider does, and wait for the step — #3684. */
+async function pressNext(): Promise<void> {
+  const next = queryAll<HTMLAnchorElement>(document, 'a').find(
+    (each) => each.textContent === NEXT_BEFORE_YOU_START,
+  );
+  if (next === undefined) throw new Error('no Next');
+  await activateWithKeyboard(next);
+  for (let turn = 0; document.querySelector('[data-oyl-before-you-start]') === null; turn += 1) {
+    if (turn > 20) throw new Error('the step was never drawn');
+    await settle();
+  }
+  for (let turn = 0; turn < 3; turn += 1) await settle();
+}
+
 /** The browser's Back, until the address is `hash`. */
 async function backTo(hash: string): Promise<void> {
   for (let turn = 0; globalThis.location.hash !== hash; turn += 1) {
@@ -159,12 +174,12 @@ describe('Find your threshold — #3683', () => {
     ]);
     expect(shown?.textContent).toContain(TWENTY_MINUTE_NOT_OFFERED_NOTE);
     const links = queryAll<HTMLAnchorElement>(shown ?? document, 'a');
-    expect(links.map((each) => each.textContent)).toEqual([GO_TO_RIDE]);
+    expect(links.map((each) => each.textContent)).toEqual([NEXT_BEFORE_YOU_START]);
     expect(links.map((each) => each.textContent)).not.toContain(CHOOSE_OTHER);
-    // No threshold set, so the address carries a starting point (#3682): the
-    // answer's own, with no mass recorded and no rides.
+    // #3684: to the Before you start step for the suggested test, never
+    // straight to the Ride screen.
     expect(links[0]?.getAttribute('href')).toBe(
-      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(160)),
+      '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour&test=ramp&step=ready',
     );
     // The screen's one primary, in every state (#668's rule).
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toEqual([links[0]]);
@@ -189,19 +204,20 @@ describe('Find your threshold — #3683', () => {
     const choose = queryAll<HTMLAnchorElement>(shown ?? document, 'a').find(
       (each) => each.textContent === CHOOSE_OTHER,
     );
-    // No store, so no threshold: the answer's starting point, 200 W.
+    // #3684: the other test's own Before you start step.
     expect(choose?.getAttribute('href')).toBe(
-      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(200)),
+      '#/workouts/find-threshold?riding=trains-or-races&paced=well&time=hour&test=ramp&step=ready',
     );
     // A secondary: the screen still has one primary, the suggested test's.
     expect(choose?.className).toContain('oyl-button--secondary');
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toHaveLength(1);
-    expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)[0]?.textContent).toBe(GO_TO_RIDE);
+    expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)[0]?.textContent).toBe(NEXT_BEFORE_YOU_START);
   });
 
   it('a plain press marks the entry as the app’s; a press for a new tab is left to the browser — #3746', async () => {
     await open(undefined);
     await answerHere();
+    await pressNext();
     const answered = globalThis.location.hash;
     const go = queryAll<HTMLAnchorElement>(document, PRIMARY_BUTTON_SELECTOR)[0];
     if (go === undefined) throw new Error('no primary');
@@ -343,6 +359,8 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
       if (turn > 50) throw new Error('the rides were never read');
       await settle();
     }
+    // #3684: through the Before you start step.
+    await pressNext();
     const link = primary();
     if (link === undefined) throw new Error('no primary');
     await activateWithKeyboard(link);
@@ -411,7 +429,8 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
           }),
       },
     };
-    globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
+    globalThis.location.hash =
+      '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour&test=ramp&step=ready';
     mounted = await mount(<Routed analysis={slow} />);
     await settle();
     expect(primary()?.getAttribute('href')).toBe(

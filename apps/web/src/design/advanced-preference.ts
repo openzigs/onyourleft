@@ -29,7 +29,12 @@ export const ADVANCED_OPEN_STORAGE_KEY = 'oyl.advancedOpen.v1';
  * an id, so two screens cannot share one by accident, and a screen that wants
  * one is a change to this union.
  */
-export type AdvancedId = 'settings-ride-screen' | 'settings-look-and-sound' | 'pre-ride';
+export type AdvancedId =
+  | 'settings-ride-screen'
+  | 'settings-look-and-sound'
+  | 'pre-ride'
+  // #3684: Find your threshold's *Before you start*, the starting point.
+  | 'find-threshold-starting-point';
 
 /** What is stored, or an empty object for anything that is not a plain object. */
 function storedObject(storage: PreferenceStorage): Record<string, unknown> {
