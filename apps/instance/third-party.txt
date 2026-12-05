@@ -23,7 +23,7 @@ In the instance (16 packages)
   nodemailer 10.6.3 — MIT-0
   undici 7.30.2 — MIT
   uqr 0.1.3 — MIT
-  ws 8.22.0 — MIT
+  ws 8.23.0 — MIT
   zod 4.6.7 — MIT
 
 ========================================================================
@@ -745,7 +745,7 @@ SOFTWARE.
 
 ========================================================================
 Name: ws
-Version: 8.22.0
+Version: 8.23.0
 Licence: MIT
 Part: in the instance
 
