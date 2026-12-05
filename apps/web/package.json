@@ -82,7 +82,7 @@
     "@types/three": "0.185.4",
     "@vitejs/plugin-react": "6.1.2",
     "fake-indexeddb": "6.2.5",
-    "fit-file-parser": "6.1.2",
+    "fit-file-parser": "6.2.10",
     "jsdom": "30.1.2",
     "tailwindcss": "4.3.3",
     "typescript": "6.0.3",
