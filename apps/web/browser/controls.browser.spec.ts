@@ -431,6 +431,8 @@ test.describe('#994 — the riding position', () => {
   test('is three segments, each a 44 px target measured three ways', async ({ page }) => {
     await open(page, PHONE);
     await visit(page, 'game');
+    // #3647: the position is inside *Your ride*'s Advanced, closed on a new device.
+    await page.locator('details.oyl-advanced > summary').click();
     const segments = await threeWays(page, '.oyl-game__position label', {
       height: 'min-height',
     });

@@ -512,6 +512,15 @@ const ALL_NOTICES =
   AT_THE_PICKER && new URLSearchParams(window.location.search).get('notices') === 'all';
 
 /**
+ * `ride.html?picker=chooser&world=realistic` — #3647: the realistic world
+ * chosen on this device and no other notice but #503's promise, so the
+ * chooser offers a Delivery round (DL6) beside a saved route, as a rider who
+ * chose the realistic world in Settings sees it.
+ */
+const REALISTIC_ASKED =
+  AT_THE_PICKER && new URLSearchParams(window.location.search).get('world') === 'realistic';
+
+/**
  * `ride.html?picker=chooser&notices=release` — #940's second review: a READY
  * trainer whose last release was not confirmed (#372), so the chooser shows
  * the release fault AND #503's promise above *Ride*. It is the state in which
@@ -1800,7 +1809,8 @@ async function run(): Promise<void> {
   // #940's review: the realistic world's notice, only when the tallest stack was asked for.
   // #3523: and the standard world STORED otherwise, as the Settings switch
   // stores it, because nothing stored is the realistic world since then.
-  writeRealisticWorldChoice(localStorage, ALL_NOTICES);
+  // #3647: and `?world=realistic` chooses it alone.
+  writeRealisticWorldChoice(localStorage, ALL_NOTICES || REALISTIC_ASKED);
 
   // #674: the view groups first, so every view renders on the render that asks.
   await viewGroupsLoaded();
