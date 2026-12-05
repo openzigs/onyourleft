@@ -2726,7 +2726,7 @@ test.describe('#3648 — Files’ jobs', () => {
  *   card starts above y = {@link FIRST_BUILT_IN_ABOVE} (it was at y = 700 with
  *   the filters on three rows and the zone key over the list), with the three
  *   filters on one row — for a rider with no threshold too, whose #3683 link
- *   "No threshold yet? Find it" sits on the caption's own line (the owner's
+ *   "No threshold? Find it" sits on the caption's own line (the owner's
  *   ruling of 2026-12-05), and for one with a threshold, who has no link.
  * - **The 56 built-ins are under eight screens on a phone** (22 before):
  *   the list's height, published with the page's.
@@ -2778,7 +2778,7 @@ async function builtInList(page: Page) {
       labelText: label?.textContent ?? '',
       findLink: find?.textContent ?? null,
       findTop: find?.getBoundingClientRect().top ?? Number.NaN,
-      captionTop: caption?.getBoundingClientRect().top ?? Number.NaN,
+      captionBottom: caption?.getBoundingClientRect().bottom ?? Number.NaN,
     };
   });
 }
@@ -2806,7 +2806,7 @@ async function pressesOnFirstCard(page: Page): Promise<{ facts: boolean; art: bo
 
 test.describe('#3665 — the Workouts lists’ compact cards', () => {
   for (const [rider, query, link] of [
-    ['with no threshold', 'data=populated', 'No threshold yet? Find it'],
+    ['with no threshold', 'data=populated', 'No threshold? Find it'],
     ['with a threshold', 'data=populated&threshold=230', null],
   ] as const) {
     test(`the first built-in starts on the tablet’s first screen, the filters on one row, ${rider}`, async ({
@@ -2824,8 +2824,10 @@ test.describe('#3665 — the Workouts lists’ compact cards', () => {
       expect(read.findLink).toBe(link);
       expect(read.firstTop).toBeLessThan(FIRST_BUILT_IN_ABOVE);
       if (link !== null) {
-        // #3683's link is on the caption's line, not a line of its own.
-        expect(Math.abs(read.findTop - read.captionTop)).toBeLessThanOrEqual(2);
+        // #3683's link is on the caption's line, not a line of its own: it
+        // starts above the caption's foot (its text is smaller, so its top is
+        // a few pixels lower than the caption's).
+        expect(read.findTop).toBeLessThan(read.captionBottom);
       }
     });
   }

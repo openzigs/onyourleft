@@ -959,7 +959,7 @@ export function PopulatedShell({
   readonly failedRead?: StreamChannel | undefined;
   /**
    * #3665: the rider's own threshold power, read through the analysis port.
-   * Neither walk sets one, so the Workouts list's "No threshold yet? Find it"
+   * Neither walk sets one, so the Workouts list's "No threshold? Find it"
    * (#3683) is in both; a caller sets it to lay out the list without it.
    */
   readonly thresholdPower?: Watts | undefined;

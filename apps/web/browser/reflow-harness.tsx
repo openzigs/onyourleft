@@ -742,7 +742,7 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
     throw new Error(`reflow harness: ?failread must be "power", not ${failedRead}`);
   }
   // #3665: `?threshold=230`, a rider whose threshold power is set, so the
-  // Workouts list is laid out without #3683's "No threshold yet?" link.
+  // Workouts list is laid out without #3683's "No threshold?" link.
   const threshold = new URLSearchParams(window.location.search).get('threshold');
   const thresholdPower = threshold === null ? undefined : Number(threshold);
   if (thresholdPower !== undefined && !(Number.isInteger(thresholdPower) && thresholdPower > 0)) {

@@ -2226,6 +2226,18 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 /*
+ * #3683's "No threshold? Find it", beside the caption for a rider with no
+ * threshold (the owner's ruling of 2026-12-05 on #3721): one line with the
+ * count, or the first built-in is pushed under y = 480 at 1280×800. The list
+ * pane is 360 px there; the count and the link at full size are 352 px in a
+ * Mac's system font and 389 px in DejaVu Sans, which wrapped on the CI runner.
+ * Smaller, the link takes the pair to 325 px in DejaVu Sans.
+ */
+.oyl-find-threshold-aside {
+  font-size: var(--oyl-font-size-sm);
+}
+
+/*
  * THE BUILT-IN WORKOUTS' FILTERS — #2304 (`views/BuiltInWorkouts.tsx`). Each
  * control is a 48 px target, the issue's own floor, four over the 44 px every
  * other select and checkbox row gets (§`select`, §"A checkbox or radio ROW").

@@ -204,7 +204,7 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
         {noThreshold ? (
           <>
             {' '}
-            <span data-oyl-find-threshold-line="">
+            <span className="oyl-find-threshold-aside" data-oyl-find-threshold-line="">
               {FIND_IT_BEFORE} <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_IT_LINK}</a>
             </span>
           </>

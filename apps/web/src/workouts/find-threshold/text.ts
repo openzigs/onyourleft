@@ -111,7 +111,7 @@ export const KNOW_LINK = 'Set it on the Analysis screen';
  * threshold, and the link in it: one short line (owner ruling 2026-12-05 on
  * #3721), so the list's first workout is not pushed down.
  */
-export const FIND_IT_BEFORE = 'No threshold yet?';
+export const FIND_IT_BEFORE = 'No threshold?';
 export const FIND_IT_LINK = 'Find it';
 
 /** The Ride screen's workout panel, under its no-threshold sentence. */
