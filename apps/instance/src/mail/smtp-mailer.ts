@@ -41,7 +41,11 @@ import { logEvent, type LogSink } from '../log.ts';
 import type { SmtpSettings } from './smtp-settings.ts';
 
 /** Milliseconds: connecting, the server's greeting, and silence during a send. */
-export const SMTP_TIMEOUTS = { connectMs: 10_000, greetingMs: 10_000, socketMs: 30_000 } as const;
+export const SMTP_TIMEOUTS: Readonly<Record<'connectMs' | 'greetingMs' | 'socketMs', number>> = {
+  connectMs: 10_000,
+  greetingMs: 10_000,
+  socketMs: 30_000,
+};
 
 /** The day's count of sends, kept where a restart cannot lose it (`store/sql-store.ts`). */
 export interface MailBudgetStore {
