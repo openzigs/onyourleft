@@ -2727,7 +2727,11 @@ test.describe('#3648 — Files’ jobs', () => {
  *   the filters on three rows and the zone key over the list), with the three
  *   filters on one row — for a rider with no threshold too, whose #3683 link
  *   "No threshold? Find it" sits on the caption's own line (the owner's
- *   ruling of 2026-12-05), and for one with a threshold, who has no link.
+ *   rulings of 2026-12-05), and for one with a threshold, who has no link
+ *   there. On the tests filter that rider has "Retest your threshold" on the
+ *   same line; the first card is not held to y = 480 there, because the
+ *   filters' two rows and *Clear filters* already put it at y 576 with no
+ *   link at all, so what is held is that the link adds no line.
  * - **The 56 built-ins are under eight screens on a phone** (22 before):
  *   the list's height, published with the page's.
  * - **The profile is 4rem on its own `surface` well**, not the card's
@@ -2755,7 +2759,7 @@ async function builtInList(page: Page) {
     const filters = [...document.querySelectorAll('main .oyl-filters > p')].map(
       (row) => row.getBoundingClientRect().bottom,
     );
-    const find = document.querySelector('main [data-oyl-find-threshold-line]');
+    const find = document.querySelector('main [data-oyl-find-threshold-aside]');
     const caption = document.querySelector<HTMLElement>(
       `main [id="${list?.getAttribute('aria-labelledby') ?? ''}"]`,
     );
@@ -2777,7 +2781,7 @@ async function builtInList(page: Page) {
       labelBottom: label?.getBoundingClientRect().bottom ?? Number.NaN,
       labelText: label?.textContent ?? '',
       findLink: find?.textContent ?? null,
-      findTop: find?.getBoundingClientRect().top ?? Number.NaN,
+      findBottom: find?.getBoundingClientRect().bottom ?? Number.NaN,
       captionBottom: caption?.getBoundingClientRect().bottom ?? Number.NaN,
     };
   });
@@ -2805,6 +2809,16 @@ async function pressesOnFirstCard(page: Page): Promise<{ facts: boolean; art: bo
 }
 
 test.describe('#3665 — the Workouts lists’ compact cards', () => {
+  /**
+   * The #3683 link is on the caption's line, all of it: the foot of its last
+   * line box is the caption's foot. "Find it" wrapping on its own would put
+   * it a line lower. (Its text is smaller, so its top is a few pixels lower
+   * than the caption's and cannot be the check.)
+   */
+  function onTheCaptionsLine(read: Awaited<ReturnType<typeof builtInList>>): void {
+    expect(Math.abs(read.findBottom - read.captionBottom)).toBeLessThanOrEqual(2);
+  }
+
   for (const [rider, query, link] of [
     ['with no threshold', 'data=populated', 'No threshold? Find it'],
     ['with a threshold', 'data=populated&threshold=230', null],
@@ -2823,14 +2837,23 @@ test.describe('#3665 — the Workouts lists’ compact cards', () => {
       expect(read.filterRows, 'the filters are not on one row').toBe(1);
       expect(read.findLink).toBe(link);
       expect(read.firstTop).toBeLessThan(FIRST_BUILT_IN_ABOVE);
-      if (link !== null) {
-        // #3683's link is on the caption's line, not a line of its own: it
-        // starts above the caption's foot (its text is smaller, so its top is
-        // a few pixels lower than the caption's).
-        expect(read.findTop).toBeLessThan(read.captionBottom);
-      }
+      if (link !== null) onTheCaptionsLine(read);
     });
   }
+
+  test('a rider with a threshold has “Retest your threshold” on the caption’s line of the tests filter', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL, 'data=populated&threshold=230');
+    await visit(page, routeById('workouts'), `${BUILT_INS}&category=test`);
+    const read = await builtInList(page);
+    console.log(
+      `[#3665] 1280×800, with a threshold, tests filter: first built-in at y ` +
+        `${read.firstTop.toFixed(0)}, filters on ${String(read.filterRows)} row(s)`,
+    );
+    expect(read.findLink).toBe('Retest your threshold');
+    onTheCaptionsLine(read);
+  });
 
   test('the built-ins are under eight screens on a phone, published', async ({ page }) => {
     await open(page, PHONE);

@@ -2227,8 +2227,9 @@ ul.oyl-sections.oyl-game-courses__list {
 
 /*
  * #3683's "No threshold? Find it", beside the caption for a rider with no
- * threshold (the owner's ruling of 2026-12-05 on #3721): one line with the
- * count, or the first built-in is pushed under y = 480 at 1280×800. The list
+ * threshold, and "Retest your threshold" for one with a threshold on the
+ * tests filter (the owner's rulings of 2026-12-05 on #3721): one line with
+ * the count, or the first built-in is pushed under y = 480 at 1280×800. The list
  * pane is 360 px there; the count and the link at full size are 352 px in a
  * Mac's system font and 389 px in DejaVu Sans, which wrapped on the CI runner.
  * Smaller, the link takes the pair to 325 px in DejaVu Sans.

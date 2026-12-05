@@ -30,6 +30,7 @@ import {
   FIND_IT_LINK,
   GO_TO_RIDE,
   PACED_CHOICES,
+  RETEST_LINK,
   RIDING_CHOICES,
   SUGGESTION_HEADING,
   TIME_CHOICES,
@@ -367,7 +368,7 @@ describe('the way in from the Workouts screen — #3683', () => {
     );
     await settle();
     await settle();
-    return document.querySelector<HTMLElement>('[data-oyl-find-threshold-line]');
+    return document.querySelector<HTMLElement>('[data-oyl-find-threshold-aside]');
   }
 
   it('puts a link to Find your threshold beside the list’s caption for a rider with none set', async () => {
@@ -381,11 +382,27 @@ describe('the way in from the Workouts screen — #3683', () => {
     const name = document.getElementById(list?.getAttribute('aria-labelledby') ?? '');
     expect(caption?.contains(name ?? null)).toBe(true);
     expect(name?.textContent).not.toContain(FIND_IT_BEFORE);
+    expect(name?.textContent).not.toContain(FIND_IT_LINK);
   });
 
-  it('leaves it out for a rider with a threshold, filtered to tests too', async () => {
+  it('keeps it for a rider with none on the tests filter', async () => {
+    const line = await builtIns('list=built-in&category=test');
+    expect(line?.textContent).toBe(`${FIND_IT_BEFORE} ${FIND_IT_LINK}`);
+  });
+
+  it('leaves it out for a rider with a threshold, who has “Retest your threshold” on the tests filter only', async () => {
     expect(await builtIns('list=built-in', 230)).toBeNull();
     mounted?.unmount();
-    expect(await builtIns('list=built-in&category=test', 230)).toBeNull();
+    // The owner's ruling of 2026-12-05 on #3721: a rider with a threshold
+    // keeps a way in, in the same place, while the list is filtered to tests.
+    const retest = await builtIns('list=built-in&category=test', 230);
+    expect(retest?.textContent).toBe(RETEST_LINK);
+    const link = retest?.querySelector('a');
+    expect(link?.textContent).toBe(RETEST_LINK);
+    expect(link?.getAttribute('href')).toBe(hrefFor(FIND_THRESHOLD_ROUTE));
+    const list = document.querySelector('[data-oyl-built-ins] ul[aria-labelledby]');
+    const name = document.getElementById(list?.getAttribute('aria-labelledby') ?? '');
+    expect(retest?.closest('p')?.contains(name ?? null)).toBe(true);
+    expect(name?.textContent).not.toContain(RETEST_LINK);
   });
 });

@@ -22,7 +22,7 @@ import {
   type BuiltInFilter,
   type LengthChoice,
 } from '../workouts/built-in';
-import { FIND_IT_BEFORE, FIND_IT_LINK } from '../workouts/find-threshold/text';
+import { FIND_IT_BEFORE, FIND_IT_LINK, RETEST_LINK } from '../workouts/find-threshold/text';
 import { hardestFact } from '../workouts/library';
 import { WorkoutCard } from '../workouts/WorkoutCard';
 import { TailorBuiltIn } from './TailorBuiltIn';
@@ -77,9 +77,10 @@ export interface BuiltInWorkoutsProps {
   readonly selected: string | undefined;
   /**
    * #3683: whether the rider's own threshold power is unset (or not read
-   * yet). Then the list's caption has a link to Find your threshold beside
-   * it — one line since the owner's ruling of 2026-12-05 on #3721, so the
-   * first built-in stays above y = 480 of 800 for this rider too.
+   * yet). Then the list's caption has "No threshold? Find it" beside it, and
+   * a rider with one has "Retest your threshold" there while the list is
+   * filtered to tests — the owner's rulings of 2026-12-05 on #3721, on the
+   * caption's line so the first built-in stays above y = 480 of 800.
    */
   readonly noThreshold?: boolean | undefined;
 }
@@ -204,8 +205,15 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
         {noThreshold ? (
           <>
             {' '}
-            <span className="oyl-find-threshold-aside" data-oyl-find-threshold-line="">
+            <span className="oyl-find-threshold-aside" data-oyl-find-threshold-aside="">
               {FIND_IT_BEFORE} <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_IT_LINK}</a>
+            </span>
+          </>
+        ) : filter.category === 'test' ? (
+          <>
+            {' '}
+            <span className="oyl-find-threshold-aside" data-oyl-find-threshold-aside="">
+              <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{RETEST_LINK}</a>
             </span>
           </>
         ) : null}
