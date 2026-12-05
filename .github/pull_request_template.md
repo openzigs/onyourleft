@@ -59,6 +59,29 @@ drop it from the list.
 - [ ] `pnpm run check:licences` (if any dependency changed)
 - [ ] `pnpm run test:browser` (if `apps/web/src/map/` or the harness changed)
 
+## Hosted checklist
+
+<!--
+Only for a hosted deploy change. Which changes those are is stated once, in docs/agents/instance.md,
+"Which changes these rules cover" (docs/self-hosting/home-machine.md is not one). Delete the section
+otherwise. Rules: docs/agents/instance.md, "Hosted deploy rules". Tick what is true.
+-->
+
+- [ ] Host-neutral templates only; no value from the real deployment is in the diff or this body
+- [ ] No address, tailnet name, account or key ID, ping URL, ntfy topic, contact point, bucket name or
+      ACME account URI; no raw check or drill output, setup log or drill athlete key
+- [ ] Secrets only in `OYL_INSTANCE_SECRETS_DIR`; `.env` holds none; MCP credentials go in user-scope
+      config, never `.mcp.json`
+- [ ] No IP address in any log; no request-capturing error tracker, fail2ban or CrowdSec
+- [ ] No workflow gains a deploy credential of any kind (secret, variable, OIDC trust, deploy key,
+      self-hosted runner, webhook, an image the box pulls), a deploy step or a hostname
+- [ ] Deploys build only owner-signed tags, verified on the box with no bypass; no agent created or
+      moved a tag
+- [ ] Evidence is PASS/FAIL lines and timings only; fixtures are synthetic
+- [ ] No agent session ran on the hosted box after the first invite was sent
+- [ ] Fable 5.2 security review of the final head before merge: listed under "Waiting on the owner",
+      not claimed
+
 ## What is NOT discharged
 
 <!--

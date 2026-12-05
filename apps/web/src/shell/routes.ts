@@ -33,6 +33,7 @@
 
 import { TURN_LIMITS_HELP } from '../game/open-world/turn-limits';
 import type { SettingsGroupId } from '../views/settings/group-ids';
+import type { FileJobId } from '../transfer/file-jobs';
 
 import { EVERYTHING_OFFERED, routeOffered, type Offered } from './offered';
 
@@ -418,7 +419,10 @@ export const ROUTES: readonly RouteDefinition[] = [
   {
     id: 'transfer',
     group: 'more',
-    layout: 'sections',
+    // #3648: a list of four jobs beside the chosen one, each job a selection
+    // of this same route (`transfer/file-jobs.ts`).
+    layout: 'list-detail',
+    selection: '/transfer/selected/:job',
     path: '/transfer',
     // "Files", not "Import", because the page is both directions and because
     // ADR 0009 R3 forbids naming one of our features after somebody else's
@@ -1103,6 +1107,14 @@ export function hrefForSelection(route: RouteDefinition, id: string): string {
  */
 export function hrefForSettingsGroup(group: SettingsGroupId): string {
   return hrefForSelection(routeById('settings'), group);
+}
+
+/**
+ * The link to one of Files' jobs — #3648: `#/transfer/selected/<job>`. A link
+ * that points at Files goes to the job its words name.
+ */
+export function hrefForFileJob(job: FileJobId): string {
+  return hrefForSelection(routeById('transfer'), job);
 }
 
 /** The link to one ride's detail view. */

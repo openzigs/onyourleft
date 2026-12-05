@@ -2829,7 +2829,8 @@ ul.oyl-sections.oyl-game-courses__list {
  * under WCAG 2.2 SC 2.5.8's 24×24 (Level AA — the MINIMUM criterion; 44×44 is
  * SC 2.5.5, AAA). Declared, and `shell.browser.spec.ts` measures it with a
  * control that strips it. #1813's Delivery assist switches take the same
- * size, and since #1905 the lap race's, and since #2056 the music's; their
+ * size, and since #1905 the lap race's, and since #2056 the music's, and
+ * since #3742 the recovery's full reset; their
  * sections are not `.oyl-announce`, whose tests find the announcements' own
  * controls by it.
  */
@@ -2837,7 +2838,8 @@ ul.oyl-sections.oyl-game-courses__list {
 .oyl-delivery-assist input[type='checkbox'],
 .oyl-lap-race-assist input[type='checkbox'],
 .oyl-music input[type='checkbox'],
-.oyl-operate__offers input[type='checkbox'] {
+.oyl-operate__offers input[type='checkbox'],
+.oyl-recover input[type='checkbox'] {
   width: 1.5rem;
   height: 1.5rem;
   vertical-align: middle;
@@ -7242,6 +7244,19 @@ select.oyl-input {
 }
 
 /*
+ * #3742: a recovery address is shown whole, in its row and on its *Clear*
+ * button, and the longest RFC 5321 allows has no break in it but its `@`: it
+ * wraps anywhere rather than push a phone's screen sideways. A button's text
+ * may wrap only where the button is no wider than the column
+ * (`recovery.browser.spec.ts`).
+ */
+.oyl-recovery-addresses li,
+.oyl-recovery-addresses .oyl-button {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+/*
  * The scan's own question (#2856), where *Scan a code* was pressed: its two
  * sentences, then the yes, then the no, in a column at every width, so the no
  * is never beside the yes (`cardscan.browser.spec.ts`). The sentences keep a
@@ -8212,6 +8227,80 @@ html:has(.oyl-open-world__go) {
   stroke-linejoin: round;
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
+}
+
+/*
+ * THE BLOCK BEING RIDDEN (#3658) — `workout/WorkoutNow.tsx`: the target the
+ * trainer confirmed and the time left in the block as two `metric` readings,
+ * then the section's sentences at the body size and the clock, muted, last.
+ *
+ * A card on the frame's own `surface` with a `border` edge, as the target band
+ * under it paints its well; body lines `ink`, the clock `inkMuted`, both
+ * declared pairs on `surface`. Nothing in it is told by colour (SC 1.4.1). Its
+ * padding is the live metric cards' (`.oyl-metric-grid--live > .oyl-metric`).
+ *
+ * The two readings stack, and sit side by side where the CARD is wide enough
+ * for two — a container query, not a viewport one, so a phone at twice the
+ * text size stacks them (20rem moves with the text). Side by side they still
+ * wrap onto two rows rather than overlap when their values are wider than
+ * the card (an hour-long block's `1:39:59` beside `1888 W`): each is at least
+ * as wide as its value. A value never breaks inside its digits.
+ *
+ * ⚠️ The one size rule here is a CAP, not a second scale: the value is the
+ * `metric` step wherever the card is wider than about four metric digits,
+ * which at the ordinary text size is every screen from 320 px up, and only a
+ * card narrower than that — a phone at twice the text size — draws it at
+ * 24 % of the card's width, so `10:00` and `1888 W` stay inside it
+ * (SC 1.4.10). `rideview.browser.spec.ts` §"#3658" measures both. No fixed
+ * height anywhere: the card grows with its text (SC 1.4.4).
+ */
+.oyl-workout-now {
+  background: var(--oyl-color-surface);
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  color: var(--oyl-color-ink);
+  container: oyl-workout-now / inline-size;
+  margin-top: var(--oyl-space-sm);
+  padding: var(--oyl-space-sm);
+}
+
+.oyl-workout-now__readings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oyl-space-xs) var(--oyl-space-md);
+}
+
+@container oyl-workout-now (min-width: 20rem) {
+  .oyl-workout-now__readings {
+    flex-flow: row wrap;
+  }
+
+  .oyl-workout-now__reading {
+    flex: 1 1 0;
+    min-width: max-content;
+  }
+}
+
+.oyl-workout-now__value {
+  display: block;
+  white-space: nowrap;
+}
+
+.oyl-workout-now__value .oyl-reading__value {
+  font-size: min(var(--oyl-font-size-metric), 24cqi);
+}
+
+.oyl-workout-now > p {
+  margin: var(--oyl-space-xs) 0 0;
+}
+
+/* The label beside "Next" is the readings' label, on the sentence's line. */
+.oyl-workout-now__next > .oyl-metric__label {
+  display: inline;
+}
+
+.oyl-workout-now__status {
+  color: var(--oyl-color-ink-muted);
 }
 
 /*

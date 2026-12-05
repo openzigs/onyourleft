@@ -31,7 +31,7 @@ import {
   SWEEP_ACTIVITY_BUDGET,
   type SweepResult,
 } from '../segments/sweep';
-import { hrefFor, hrefForSegment, routeById } from '../shell/routes';
+import { hrefForFileJob, hrefForSegment } from '../shell/routes';
 import { useUnits } from '../units/context';
 import { formatSmallDistance, measurementText } from '../units/format';
 import { ScrollTable } from '../design/ScrollTable';
@@ -311,7 +311,7 @@ export function SegmentsView({ port, match, boards }: SegmentsViewProps): JSX.El
           level={3}
           action={
             withTrack.length === 0 ? (
-              <ButtonLink href={hrefFor(routeById('transfer'))}>Import a ride</ButtonLink>
+              <ButtonLink href={hrefForFileJob('import')}>Import a ride</ButtonLink>
             ) : (
               <Button
                 variant="secondary"

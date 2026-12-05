@@ -70,9 +70,12 @@ function Drawn({ workout }: TargetBandProps): JSX.Element | null {
   const words = targetBandWords(band);
   return (
     <div className="oyl-target-band" data-oyl-target-band={band.standing ?? 'none'}>
+      {/*
+        #3658: the range only. The target is the Now card's large reading
+        above, and the time left its other one, so neither is said again here.
+      */}
       <p className="oyl-target-band__heading">
         <span className="oyl-target-band__reading">{words.band}</span>
-        {words.left === undefined ? null : <span>{words.left}</span>}
       </p>
       <div className="oyl-target-band__gauge" role="img" aria-label={words.name}>
         <span
