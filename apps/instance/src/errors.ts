@@ -105,6 +105,7 @@ export const ERROR_STATUS = {
   analysis_off: 503,
   pictures_off: 503,
   routing_off: 503,
+  instance_full: 503,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;
@@ -225,6 +226,8 @@ const MESSAGES: Record<ErrorCode, string> = {
   too_many:
     'A backup is already waiting, or one was made in the last 15 minutes. Nothing was asked for: each extra backup removes an older one.',
   internal: 'The instance could not answer this request.',
+  // #3749: the operator's ceiling on rooms running is reached.
+  instance_full: 'This instance is full. Try again in a few minutes.',
 };
 
 /** The JSON media type every body this instance writes carries. */

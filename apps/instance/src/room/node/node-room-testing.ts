@@ -14,11 +14,16 @@
  */
 
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo, type Socket } from 'node:net';
 
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { CLOSED_BY_ROOM, type RoomUnderTest, type Transcript } from '../conformance-testing.ts';
+import {
+  CLOSED_BY_ROOM,
+  seatsOnTheRoad,
+  type RoomUnderTest,
+  type Transcript,
+} from '../conformance-testing.ts';
 import type { Admit, ConnectionId } from '../core/room.ts';
 import type { RoomSettings } from '../core/settings.ts';
 import type { RaceStarter } from '../room-plan.ts';
@@ -42,6 +47,41 @@ export async function until(check: () => boolean, what: string, ms = 5_000): Pro
     if (Date.now() - started > ms) throw new Error(`timed out waiting for ${what}`);
     await new Promise((done) => setTimeout(done, 1));
   }
+}
+
+/**
+ * A peer that completes a WebSocket handshake over a raw socket and then says
+ * nothing and answers nothing — not a ping, not a close (#3749's review): only
+ * the server cutting the connection closes it. With a `null` key it sends no
+ * `Sec-WebSocket-Key`, so the server declines the handshake instead.
+ */
+export function silentPeer(
+  url: string,
+  key: string | null = 'dGhlIHNhbXBsZSBub25jZQ==',
+): {
+  readonly socket: Socket;
+  readonly upgraded: Promise<boolean>;
+  readonly closed: Promise<void>;
+} {
+  const { hostname, port, pathname } = new URL(url);
+  const socket = connect(Number(port), hostname);
+  let received = '';
+  const upgraded = new Promise<boolean>((done) => {
+    socket.on('data', (chunk) => {
+      if (received.includes('\r\n\r\n')) return;
+      received += chunk.toString('latin1');
+      if (received.includes('\r\n\r\n')) done(received.startsWith('HTTP/1.1 101'));
+    });
+    socket.once('close', () => done(false));
+  });
+  const closed = new Promise<void>((done) => socket.once('close', () => done()));
+  socket.on('error', () => undefined);
+  socket.write(
+    `GET ${pathname} HTTP/1.1\r\nHost: ${hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+      (key === null ? '' : `Sec-WebSocket-Key: ${key}\r\n`) +
+      'Sec-WebSocket-Version: 13\r\n\r\n',
+  );
+  return { socket, upgraded, closed };
 }
 
 /** A `ws` server on an ephemeral loopback port, handing every socket to `host`. */
@@ -77,11 +117,27 @@ export async function serveHost(
   };
 }
 
-/** The Node adapter over real sockets, as the conformance script drives it. */
-export function nodeRoom(settings: RoomSettings, admit: Admit): RoomUnderTest {
+/**
+ * The Node adapter over real sockets, as the conformance script drives it.
+ * With `seatCeiling`, its instance seats at most that many riders (#3749),
+ * asked through the host's `SeatCeiling` as the router answers it.
+ */
+export function nodeRoom(
+  settings: RoomSettings,
+  admit: Admit,
+  seatCeiling?: number,
+): RoomUnderTest {
   let nowMs = 0;
   const handled = new Map<ConnectionId, number>();
   const options: HostOptions = {
+    ...(seatCeiling === undefined
+      ? {}
+      : {
+          seatCeiling: {
+            take: () => Promise.resolve(seatsOnTheRoad(host.view(ROOM_ID)) < seatCeiling),
+            release: () => undefined,
+          },
+        }),
     now: () => nowMs,
     admit: (_roomId, ticket) => Promise.resolve(admit(ticket)),
     driven: true,

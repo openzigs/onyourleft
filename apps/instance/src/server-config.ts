@@ -14,7 +14,11 @@ import { readSecretKey, SECRET_KEY_MALFORMED } from './analysis/hosted-key.ts';
 import { DEFAULT_HEARTBEAT_MS, MAXIMUM_HEARTBEAT_MS } from './analysis/jobs.ts';
 import { isAddress, normalisedAddress } from './client-address.ts';
 import { configuredHostProblem } from './history/address.ts';
-import { DEFAULT_MAXIMUM_BUFFERED_BYTES, DEFAULT_PING_INTERVAL_MS } from './room/node/room-host.ts';
+import {
+  DEFAULT_HELLO_DEADLINE_MS,
+  DEFAULT_MAXIMUM_BUFFERED_BYTES,
+  DEFAULT_PING_INTERVAL_MS,
+} from './room/node/room-host.ts';
 import type { DiscordSettings } from './voice/discord.ts';
 
 export interface RawServerConfig {
@@ -22,6 +26,9 @@ export interface RawServerConfig {
   readonly blobs?: string | undefined;
   readonly origin?: string | undefined;
   readonly roomWorkers?: string | undefined;
+  readonly maxRoomSockets?: string | undefined;
+  readonly maxRoomsRunning?: string | undefined;
+  readonly maxRidersSeated?: string | undefined;
   readonly compression?: string | undefined;
   readonly metrics?: string | undefined;
   readonly pingIntervalMs?: string | undefined;
@@ -77,12 +84,25 @@ export interface ServerConfig {
    */
   readonly origin: string | null;
   readonly roomWorkers: number;
+  /**
+   * The instance's ceilings on rooms (#3749, `room/node/router.ts`
+   * §`InstanceCeilings`): `OYL_INSTANCE_MAX_ROOM_SOCKETS`,
+   * `OYL_INSTANCE_MAX_ROOMS_RUNNING` and `OYL_INSTANCE_MAX_RIDERS_SEATED`.
+   * Each `undefined` — the default — is no ceiling, today's behaviour.
+   */
+  readonly roomCeilings: {
+    readonly sockets: number | undefined;
+    readonly rooms: number | undefined;
+    readonly seated: number | undefined;
+  };
   /** `permessage-deflate` on room sockets: OFF unless the operator says so (ruling Q16). */
   readonly compression: boolean;
   /** `GET /metrics`: off unless the operator says so (#791). */
   readonly metrics: boolean;
   readonly maxBufferedBytes: number;
   readonly pingIntervalMs: number;
+  /** How long a room socket has to be seated (#3749): not a variable, the default always. */
+  readonly helloDeadlineMs: number;
   /** The bearer token `/metrics` requires. Set whenever `metrics` is on. */
   readonly metricsToken: string | undefined;
   /**
@@ -167,6 +187,30 @@ export function isTemplateOrigin(origin: string | null): boolean {
 const present = (value: string | undefined): value is string =>
   value !== undefined && value.trim() !== '';
 
+/** The most each room ceiling may be set to (#3749): far past any box, and still a bound. */
+export const MAXIMUM_ROOM_SOCKETS = 100_000;
+export const MAXIMUM_ROOMS_RUNNING = 10_000;
+export const MAXIMUM_RIDERS_SEATED = 100_000;
+
+/** A room ceiling (#3749): unset is none; else a whole number from 1 to `most`. */
+function roomCeiling(
+  value: string | undefined,
+  name: string,
+  most: number,
+  problems: string[],
+): number | undefined {
+  if (!present(value)) return undefined;
+  const text = value.trim();
+  const parsed = /^[0-9]+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > most) {
+    problems.push(
+      `${name} must be empty (no ceiling) or a whole number from 1 to ${String(most)}.`,
+    );
+    return undefined;
+  }
+  return parsed;
+}
+
 function onOff(value: string | undefined, name: string, problems: string[]): boolean {
   if (!present(value)) return false;
   const text = value.trim().toLowerCase();
@@ -215,6 +259,27 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       roomWorkers = value;
     }
   }
+
+  const roomCeilings = {
+    sockets: roomCeiling(
+      raw.maxRoomSockets,
+      'OYL_INSTANCE_MAX_ROOM_SOCKETS',
+      MAXIMUM_ROOM_SOCKETS,
+      problems,
+    ),
+    rooms: roomCeiling(
+      raw.maxRoomsRunning,
+      'OYL_INSTANCE_MAX_ROOMS_RUNNING',
+      MAXIMUM_ROOMS_RUNNING,
+      problems,
+    ),
+    seated: roomCeiling(
+      raw.maxRidersSeated,
+      'OYL_INSTANCE_MAX_RIDERS_SEATED',
+      MAXIMUM_RIDERS_SEATED,
+      problems,
+    ),
+  };
 
   const compression = onOff(raw.compression, 'OYL_INSTANCE_WS_COMPRESSION', problems);
   const metrics = onOff(raw.metrics, 'OYL_INSTANCE_METRICS', problems);
@@ -364,10 +429,12 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       blobsPath: present(raw.blobs) ? raw.blobs.trim() : DEFAULT_BLOBS_PATH,
       origin,
       roomWorkers,
+      roomCeilings,
       compression,
       metrics,
       maxBufferedBytes: DEFAULT_MAXIMUM_BUFFERED_BYTES,
       pingIntervalMs,
+      helloDeadlineMs: DEFAULT_HELLO_DEADLINE_MS,
       metricsToken,
       secretKey: secret.kind === 'ok' ? secret.bytes : undefined,
       analysisHeartbeatMs,

@@ -21,6 +21,7 @@ import {
   type RefusalReason,
 } from './codec';
 import {
+  ACCEPTED_PROTOCOL_VERSIONS,
   FLAG_BOT,
   FLAG_COASTING,
   FLAG_PLAUSIBILITY,
@@ -113,6 +114,8 @@ const MESSAGES: readonly ProtocolMessage[] = [
     },
   },
   { type: 'refuse', reason: 'physics-mismatch' },
+  // #3749, version 6.
+  { type: 'refuse', reason: 'instance-full' },
   { type: 'voice', voiceInvite: 'https://discord.gg/Ab3-new2' },
   { type: 'voice' },
   { type: 'frame', tick: 0, riders: [] },
@@ -400,8 +403,19 @@ describe('what the decoder refuses — one check, one reason', () => {
   });
 
   it('refuses a version-4 build, which would refuse a group line’s welcome and frame — #3433', () => {
-    expect(PROTOCOL_VERSION).toBe(5);
     expect(refusalOf(decodeClientMessage(hello({ protocol: 4 }), PHYSICS))).toBe(
+      'protocol-mismatch',
+    );
+  });
+
+  it('accepts a version-5 build beside version 6, by the owner’s ruling of 2026-12-05 — #3749', () => {
+    expect(PROTOCOL_VERSION).toBe(6);
+    expect(ACCEPTED_PROTOCOL_VERSIONS).toEqual([5, 6]);
+    for (const protocol of [5, 6]) {
+      const decoded = decodeClientMessage(hello({ protocol }), PHYSICS);
+      expect(decoded.ok && decoded.message).toMatchObject({ type: 'hello', protocol });
+    }
+    expect(refusalOf(decodeClientMessage(hello({ protocol: 7 }), PHYSICS))).toBe(
       'protocol-mismatch',
     );
   });

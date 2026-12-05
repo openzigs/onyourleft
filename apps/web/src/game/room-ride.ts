@@ -56,6 +56,8 @@ export const ROOM_REFUSED_TEXT: Readonly<
 > = {
   'room-full': 'The room is full, so you are riding on your own.',
   'room-closed': 'The room has closed, so you are riding on your own.',
+  // #3749: the instance holds what its operator set; the session asks nothing more.
+  'instance-full': 'This instance is full. Try again in a few minutes.',
   'protocol-mismatch':
     'This app and the room are different versions. Update the app to ride in it.',
   'physics-mismatch': 'This app and the room are different versions. Update the app to ride in it.',

@@ -41,7 +41,8 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_room_tick_lateness_ms{worker,quantile="0.99"}` | **the first thing to go when a box is full** — spike 0013 §4 measured tick lateness p99 as what failed at saturation. A room ticks once a second; a p99 heading towards hundreds of milliseconds is a box that needs fewer rooms or more cores |
 | `oyl_room_connected_riders{worker}`, `oyl_rooms{worker}` | how many riders and rooms each room worker holds |
 | `oyl_room_worker_resident_bytes{worker}` | memory per worker — see [Sizing](#sizing) for what it should be |
-| `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes) |
+| `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `instance-full`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes). `worker="router"` counts what the main process refused itself, before any worker: a socket or a room past [its ceiling](#ceilings-on-rooms) |
+| `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
@@ -96,6 +97,54 @@ whatever the box has.
 1 Hz sends about **0.36 Mbit/s** with compression off and **0.18 Mbit/s** with it on (spike 0013
 §5; ADR 0037 D-8.3). At an upload of *U* Mbit/s that is at most about *U* ÷ 0.36 rooms of 50
 uncompressed — ~27 rooms at 10 Mbit/s — before any headroom and before the tunnel's own framing.
+
+## Ceilings on rooms
+
+Three settings bound the instance as a whole, so that a box past what it can carry **refuses the
+next room or rider** instead of slowing every room it already holds (#3749). Each is empty by
+default — **no ceiling**, which is how an instance ran before them — or a whole number; anything
+else stops the instance at start-up, naming the variable.
+
+| Variable | What it counts | Range | What it protects |
+|---|---|---|---|
+| `OYL_INSTANCE_MAX_RIDERS_SEATED` | riders seated across every room: connected, or dropped and holding their seat inside the rejoin window | 1–100000 | **CPU and upload.** Every seated rider is simulated every tick and sent in every frame of their room |
+| `OYL_INSTANCE_MAX_ROOMS_RUNNING` | rooms running on a room worker | 1–10000 | the tick: each room is a timer of its own, and a room is the unit a rider can make. At the ceiling, **making a room** answers `503 instance_full` and stores no route |
+| `OYL_INSTANCE_MAX_ROOM_SOCKETS` | room sockets held, seated or not | 1–100000 | **memory and file descriptors**: every socket holds buffers whether or not its rider is seated. Set it above the riders ceiling, to leave room for riders joining |
+
+At a ceiling the next join is refused **before anything in the room changes**: the app is sent
+`refuse instance-full` and the socket is closed `4007` ([close codes](#room-close-codes)), and it
+tells the rider *"This instance is full. Try again in a few minutes."* and asks nothing more until
+they try again. An app from before the ceilings (room protocol 5, still seated until the next store
+release) cannot read that refusal: it is sent the `4007` close alone, reads it as a lost
+connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is never refused by a ceiling**: their held
+seat is already counted, and a socket past the socket ceiling is still taken, one per held seat,
+on condition that it rejoins one. Before its hello nobody can tell a rejoin from a stranger, so
+when those places are all taken the oldest socket in them that has not said hello is let go
+(`4007`) for the newcomer: a stranger keeping quiet cannot keep a rider out of their seat. A socket
+that is not seated **10 seconds** after it opens is closed `1008 hello-expected`, so the socket
+ceiling is spent on riders; a socket the room closes whose app does not answer the close within
+**1 second** is cut off, so it stops counting then. `/metrics` shows each count
+and each ceiling you set ([Metrics](#metrics)).
+
+**How to choose them.** Start from [Sizing](#sizing), then measure:
+
+- **From tick lateness.** Run the box with rooms on it — #792's load run is the way to find its
+  knee — and watch `oyl_room_tick_lateness_ms{quantile="0.99"}`. **Alarm when it is above 100 ms
+  for five minutes**: a room ticks once a second, and a p99 that late is a box carrying more than
+  it can. Set `OYL_INSTANCE_MAX_RIDERS_SEATED` below the riders seated (`oyl_instance_riders_seated`)
+  at which that happened, with headroom.
+- **From upload.** At home the upload binds first: one 50-rider room sends about 0.36 Mbit/s with
+  compression off. At an upload of *U* Mbit/s, `OYL_INSTANCE_MAX_RIDERS_SEATED` of about
+  *U* ÷ 0.36 × 50 is the most it can send before headroom — 10 Mbit/s carries ~27 rooms of 50, or
+  ~1 400 riders — and half of that leaves room for everything else on the connection.
+- **Rooms and sockets follow.** `OYL_INSTANCE_MAX_ROOMS_RUNNING` near the riders ceiling ÷ the
+  riders you expect in a room; `OYL_INSTANCE_MAX_ROOM_SOCKETS` the riders ceiling plus a margin
+  for riders joining at once.
+
+The hosted beta's ceilings, set by the owner on 2026-12-05, are **200 room sockets, 150 riders
+seated and 30 rooms running**, with rooms of 50, by estimate until #3516 measures it; #3729 sets
+them on the box, and the defaults above stay empty. These ceilings apply to the Node server only: on the Durable Object
+adapter each room is an object the platform bounds by itself (`room/durable-object/room-object.ts`).
 
 ## The compression dial
 
@@ -947,13 +996,14 @@ the same on the Node server and the Durable Object:
 | Code | Reason | When |
 |--:|---|---|
 | 1001 | `server-stopping` | the instance is shutting down; the race does not resume — reconnect later |
-| 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** |
+| 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** — or no hello within 10 seconds |
 | 1011 | `room-lost` | the room worker holding the room died |
 | 4001 / 4002 | `protocol-mismatch` / `physics-mismatch` | a client from another build |
 | 4003 | `ticket-refused` | a ticket that is unknown, expired, for another room, **or already spent** |
 | 4004 | `room-full` | the room holds its capacity |
 | 4005 | `room-closed` | finished or closed — or a race that was interrupted and cannot resume |
 | 4006 | `replaced` | the same athlete connected again; the newer socket is the rider |
+| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow — never a rider rejoining their own seat |
 | 4008 | `too-slow` | the client stopped reading, and its unsent bytes passed the limit (256 KiB) |
 
 On the Node server each such close is also a line in the instance's log (#1400), `room-socket-closed`

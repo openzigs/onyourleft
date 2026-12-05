@@ -131,6 +131,8 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
     'them. The Instance screen says what is missing — confirming you are 18 or over, for one.',
   'no-public-rooms':
     'Your instance does not offer public rooms. Whether it does is its operator’s choice.',
+  // #3749.
+  'instance-full': 'This instance is full. Try again in a few minutes.',
   // #1210 (ADR 0047 D-14 Q6).
   'cannot-seal':
     'Rooms on your instance are reached only encrypted, and this device cannot do that right ' +
