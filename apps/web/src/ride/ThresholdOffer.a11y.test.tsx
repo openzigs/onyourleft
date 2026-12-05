@@ -18,8 +18,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { stubAnalysis } from '../analysis/testing';
+import { matchHash } from '../shell/routes';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
-import type { TestRideEstimate } from '../workouts/threshold-test-result';
+import { builtInRideFromQuery, startingPointBy } from '../workouts/built-in-ride';
+import {
+  AT_LEAST_NEXT_TEXT,
+  NO_ESTIMATE_HEADING,
+  type TestRideEstimate,
+} from '../workouts/threshold-test-result';
 import { THRESHOLD_OFFER_TEXT, ThresholdOffer } from './ThresholdOffer';
 
 const OWNER = athleteId('athlete-a');
@@ -146,29 +152,98 @@ describe('the threshold-estimate offer — #2307', () => {
     expect(audit()).toBe('');
   });
 
-  it('says why a test made no estimate, with nothing to press', async () => {
+  it('says a test made no estimate under its own heading, with links on and nothing to accept — #3687', async () => {
     await offer(REFUSED);
-    expect(document.body.textContent).toContain(
-      'Your 20-minute test made no threshold estimate. The twenty minutes were not all ridden.',
+    const section = document.querySelector<HTMLElement>('[data-oyl-threshold-offer]');
+    const heading = section?.querySelector('h3');
+    expect(heading?.textContent).toBe(NO_ESTIMATE_HEADING);
+    expect(section?.getAttribute('aria-labelledby')).toBe(heading?.id);
+    expect(section?.textContent).toContain(
+      'The estimate needs all 20 minutes, and you rode 10 of them.',
     );
-    expect(queryAll(document, 'button, a, input')).toHaveLength(0);
+    expect(section?.textContent).not.toMatch(/fail/i);
+    // The ways on are links, each with an address; nothing is a button or a field.
+    const links = queryAll<HTMLAnchorElement>(section ?? document, 'a');
+    expect(links.map((each) => each.textContent)).toEqual([
+      'Try the ramp test next time: it needs no pacing',
+      'Ride the 20-minute test again another day',
+    ]);
+    for (const link of links) expect(link.getAttribute('href')).toMatch(/^#\/ride\?/);
+    expect(queryAll(document, 'button, input')).toHaveLength(0);
+    expect(queryAll(document, '[role="status"], [aria-live]')).toHaveLength(0);
     expect(audit()).toBe('');
   });
 
-  it('offers an at-least result as an estimate, until #3687 words it — #3679', async () => {
+  it('says the reading with "about", and the three facts as a description list — #3687', async () => {
+    await offer(ESTIMATE);
+    const reading = document.querySelector('[data-oyl-threshold-reading]');
+    expect(reading?.textContent).toBe('Estimate about 247 W');
+    const terms = queryAll(document, '[data-oyl-threshold-offer] dl > dt').map(
+      (each) => each.textContent,
+    );
+    expect(terms).toEqual([
+      THRESHOLD_OFFER_TEXT.workedOutTerm,
+      THRESHOLD_OFFER_TEXT.howSureTerm,
+      THRESHOLD_OFFER_TEXT.changesTerm,
+    ]);
+    expect(queryAll(document, '[data-oyl-threshold-offer] dl > dd')).toHaveLength(3);
+    expect(audit()).toBe('');
+  });
+
+  it('offers an at-least result with its floor, no range, and Set writes the floor — #3687', async () => {
     const analysis = await offer({
       test: 'ramp',
       estimate: {
         ...ESTIMATE.estimate,
         kind: 'at-least',
-        range: { low: watts(230), high: undefined },
+        thresholdPower: watts(225),
+        basis: watts(300),
+        range: { low: watts(225), high: undefined },
       } as TestRideEstimate['estimate'],
     });
-    expect(document.body.textContent).toContain(
-      'Your ramp test suggests a threshold of 247 W (it is 230 W now).',
+    expect(document.querySelector('[data-oyl-threshold-reading]')?.textContent).toBe(
+      'Estimate at least 225 W',
     );
+    expect(document.body.textContent).toContain('Your threshold is at least 225 W.');
+    expect(document.body.textContent).not.toContain(THRESHOLD_OFFER_TEXT.howSureTerm);
+    expect(document.body.textContent).toContain(AT_LEAST_NEXT_TEXT);
+    await press('Set my threshold to 225 W');
+    expect(analysis.thresholdWrites).toEqual([
+      { thresholdPower: 225, thresholdHeartRate: undefined },
+    ]);
+    expect(audit()).toBe('');
+  });
+
+  it('a write that fails shows the warning, once, and the threshold is as it was', async () => {
+    const base = stubAnalysis(OWNER, [], {
+      id: OWNER,
+      displayName: 'A',
+      createdAt: unixSeconds(1),
+      thresholdPower: watts(230),
+    });
+    const refusing = {
+      ...base,
+      store: {
+        ...base.store,
+        setAthleteThresholds: () => Promise.reject(new Error('quota')),
+      },
+    };
+    mounted = await mount(
+      <main>
+        <h1>Ride</h1>
+        <h2>Live</h2>
+        <ThresholdOffer
+          offer={ESTIMATE}
+          current={watts(230)}
+          analysis={refusing}
+          onAccepted={() => undefined}
+        />
+      </main>,
+    );
+    await settle();
     await press('Set my threshold to 247 W');
-    expect(analysis.thresholdWrites).toHaveLength(1);
+    expect(document.body.textContent).toContain(THRESHOLD_OFFER_TEXT.failed);
+    expect((await refusing.store.getAthlete(OWNER))?.thresholdPower).toBe(230);
     expect(audit()).toBe('');
   });
 
@@ -178,4 +253,53 @@ describe('the threshold-estimate offer — #2307', () => {
     expect(queryAll(document, 'button')).toHaveLength(0);
     expect(audit()).toBe('');
   });
+});
+
+describe('a way on from a starting point is pressed on as the app’s own — #3687', () => {
+  const FROM_A_STARTING_POINT: TestRideEstimate = {
+    ...REFUSED,
+    against: { watts: 200, by: 'starting-point' },
+  };
+
+  function againLink(): HTMLAnchorElement {
+    const link = queryAll<HTMLAnchorElement>(document, '[data-oyl-threshold-offer] a').find(
+      (each) => each.textContent === 'Ride the 20-minute test again another day',
+    );
+    if (link === undefined) throw new Error('no link to ride it again');
+    return link;
+  }
+
+  /** Who chose the starting point of the ride the address now asks for. */
+  function chosenBy(): 'app' | 'link' | undefined {
+    const ride = builtInRideFromQuery(matchHash(globalThis.location.hash).query);
+    return ride === undefined ? undefined : startingPointBy(ride, globalThis.history.state);
+  }
+
+  it('a plain press marks the entry as the app’s, at the starting point it was ridden from', async () => {
+    await offer(FROM_A_STARTING_POINT);
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => {
+      againLink().dispatchEvent(click);
+      await Promise.resolve();
+    });
+    expect(click.defaultPrevented).toBe(true);
+    expect(globalThis.location.hash).toContain('from=200');
+    expect(chosenBy()).toBe('app');
+  });
+
+  it.each(['ctrlKey', 'metaKey', 'shiftKey', 'altKey'] as const)(
+    'a press with %s is left to the browser, and leaves no mark',
+    async (modifier) => {
+      globalThis.location.hash = '#/';
+      globalThis.history.replaceState(null, '');
+      await offer(FROM_A_STARTING_POINT);
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, [modifier]: true });
+      await act(async () => {
+        againLink().dispatchEvent(click);
+        await Promise.resolve();
+      });
+      expect(click.defaultPrevented).toBe(false);
+      expect(globalThis.history.state ?? null).toBeNull();
+    },
+  );
 });
