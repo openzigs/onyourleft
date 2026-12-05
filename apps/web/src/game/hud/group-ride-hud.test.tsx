@@ -21,8 +21,11 @@ import {
   CUE_CORRECTION_KINDS,
   CUE_DROP_KINDS,
   CUE_EVENT_KINDS,
+  CUE_GAP_METRES,
   CUE_KINDS,
   CUE_LEVEL_KINDS,
+  CUE_LINE_UP_SEAT,
+  CUE_NEXT_UP_AHEAD_MS,
   CUE_PLACE_GRACE_MS,
   RIDER_ROLES,
   ROTATION_RIDER_PULL_MS,
@@ -53,6 +56,7 @@ import {
 import {
   GROUP_RIDE_RIDER_ID,
   groupRideStrip,
+  setGroupSitIn,
   startGroupRideSession,
   stepGroupRideSession,
   type GroupRideSession,
@@ -363,6 +367,7 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
     }
     // The rider's first turn, in order.
     expect(selected.slice(0, 6)).toEqual([
+      // #3655: about ten seconds before their turn, and no longer as they reach the second wheel.
       'next-up',
       'your-pull',
       'pull-off',
@@ -1373,6 +1378,324 @@ describe('Quiet never makes sound the only carrier — #3422', () => {
   });
 });
 
+/**
+ * #3655, the owner's ride of 2026-12-03: *"I can see where I am but I don't
+ * know when I should be moving up."* The strip's look-ahead and the two cues,
+ * through the game's own session (`group-ride/line-testing.ts`: five bots, the
+ * rider on the last wheel at a live power) on the HUD the game mounts.
+ */
+describe('when the rider’s turn is coming, on the real HUD — #3655', () => {
+  const IN_LINE: GroupRideHud = {
+    place: 4,
+    of: 8,
+    gapMetres: 0.6,
+    pullLeftSeconds: undefined,
+    groupSpeed: 31.4 / 3.6,
+    targetSpeed: 30 / 3.6,
+    live: true,
+    frontIn: { riders: 3, seconds: 82 },
+  };
+  const detailOf = (hud: GroupRideHud): string | undefined =>
+    groupRideReadings(hud, 'metric')[0]?.detail;
+
+  it('the words: riders and about how long, You’re next with one ahead, and never nought or less', () => {
+    expect(GROUP_RIDE_TEXT.frontIn(2, 52)).toBe('Front in 2 riders · ~50 s');
+    expect(GROUP_RIDE_TEXT.frontInSaid(2, 52)).toBe('Front in 2 riders, about 50 seconds');
+    expect(GROUP_RIDE_TEXT.frontIn(1, 21.4)).toBe("You're next · ~20 s");
+    expect(GROUP_RIDE_TEXT.frontInSaid(1, 21.4)).toBe("You're next, about 20 seconds");
+    // To the nearest five seconds under two minutes, and the nearest minute from there.
+    expect(GROUP_RIDE_TEXT.frontIn(4, 117)).toBe('Front in 4 riders · ~115 s');
+    expect(GROUP_RIDE_TEXT.frontIn(4, 118)).toBe('Front in 4 riders · ~2 min');
+    expect(GROUP_RIDE_TEXT.frontIn(7, 215)).toBe('Front in 7 riders · ~4 min');
+    expect(GROUP_RIDE_TEXT.frontInSaid(7, 215)).toBe('Front in 7 riders, about 4 minutes');
+    // With nothing left to count, no time at all: never "~0 s", and never under it.
+    for (const seconds of [2.4, 0, -6]) {
+      expect(GROUP_RIDE_TEXT.frontIn(1, seconds)).toBe("You're next");
+      expect(GROUP_RIDE_TEXT.frontInSaid(1, seconds)).toBe("You're next");
+    }
+  });
+
+  it('is under the place while the rider holds the wheel, and gives way to what is more pressing', () => {
+    const [line] = groupRideReadings(IN_LINE, 'metric');
+    expect(line?.detail).toBe('Front in 3 riders · ~80 s');
+    expect(line?.detailSaid).toBe('Front in 3 riders, about 80 seconds');
+    // A gap past the wheel's band is the gap, as before; at the band it is still the turn.
+    expect(detailOf({ ...IN_LINE, gapMetres: CUE_GAP_METRES })).toBe('Front in 3 riders · ~80 s');
+    const [gapped] = groupRideReadings({ ...IN_LINE, gapMetres: CUE_GAP_METRES + 0.5 }, 'metric');
+    expect(gapped?.detail).toBe('Gap 2.5 m');
+    expect(gapped?.detailSaid).toBeUndefined();
+    // The seat the rules have them in, the pull's own countdown and a drop ride's warning come first.
+    for (const first of [{ seat: 5 }, { pullLeftSeconds: 12 }, { warningLeftSeconds: 7 }]) {
+      const [other] = groupRideReadings({ ...IN_LINE, ...first }, 'metric');
+      expect(other?.detail, JSON.stringify(first)).not.toContain('Front in');
+      expect(other?.detailSaid, JSON.stringify(first)).toBeUndefined();
+    }
+    // No power reading: nothing about a rider the ride cannot read.
+    const [lost] = groupRideReadings({ ...IN_LINE, live: false }, 'metric');
+    expect(lost?.detail).toBeUndefined();
+    expect(lost?.detailSaid).toBeUndefined();
+    // And with no turn coming the strip is as it was.
+    expect(detailOf({ ...IN_LINE, frontIn: undefined })).toBe('Gap 0.6 m');
+  });
+
+  /** One ride for the cases below: two turns of the rider behind five bots (#1688). */
+  const frames = rideSession({
+    bots: 5,
+    seconds: 420,
+    powerWatts: 180,
+    coaching: { level: 'learn', fade: false },
+  });
+  const seatOf = (session: GroupRideSession): number =>
+    session.state.rotation.order.indexOf(GROUP_RIDE_RIDER_ID);
+  /** The frames a new cue of `kind` was selected in. */
+  const selectedIn = (kind: CueKind): readonly LineFrame[] =>
+    frames.filter(
+      ({ session }, index) =>
+        session.cue?.kind === kind && session.cue !== frames[index - 1]?.session.cue,
+    );
+
+  it('the session’s strip counts the riders ahead and never counts down past nought', () => {
+    let shown = 0;
+    let fell = 0;
+    frames.forEach(({ session }, index) => {
+      const { frontIn, pullLeftSeconds } = groupRideStrip(session, true);
+      const seat = seatOf(session);
+      if (session.role === 'on-front') {
+        // While they pull it is hidden: the pull's own countdown is the reading.
+        expect(frontIn).toBeUndefined();
+        expect(pullLeftSeconds).toBeDefined();
+        return;
+      }
+      if (frontIn === undefined) return;
+      shown += 1;
+      expect(frontIn.riders).toBe(seat >= 0 ? seat : session.state.rotation.order.length);
+      expect(frontIn.seconds).toBeGreaterThanOrEqual(0);
+      const before = frames[index - 1]?.session;
+      const was = before === undefined ? undefined : groupRideStrip(before, true).frontIn;
+      // With the same riders ahead and the same pull still running, it only ever falls. (One
+      // that is over, until the window that changes the front, has nothing left to fall.)
+      const { pull } = session.state.rotation;
+      if (
+        was !== undefined &&
+        was.riders === frontIn.riders &&
+        pull !== null &&
+        pull.endsAtMs > session.state.atMs &&
+        before?.state.rotation.pull === pull
+      ) {
+        expect(frontIn.seconds).toBeLessThanOrEqual(was.seconds + 1e-9);
+        if (frontIn.seconds < was.seconds) fell += 1;
+      }
+    });
+    expect(shown).toBeGreaterThan(frames.length / 2);
+    expect(fell).toBeGreaterThan(1_000);
+    // From the last wheel of six: five riders ahead, and their five pulls.
+    const start = groupRideStrip((frames[1] as LineFrame).session, true).frontIn;
+    expect(start?.riders).toBe(5);
+    expect(start?.seconds).toBeGreaterThan(100);
+  });
+
+  it('a rider who sits in has no look-ahead: the gap, as before', () => {
+    let session = startGroupRideSession({
+      choice: { targetSpeed: SCRIPT_TARGET_MPS, bots: 5, level: 'learn' },
+      profile: SCRIPT_FLAT,
+      riderDistance: 100,
+      riderSpeed: SCRIPT_TARGET_MPS,
+      seed: 7,
+    }) as GroupRideSession;
+    expect(groupRideStrip(session, true).frontIn?.riders).toBe(5);
+    session = setGroupSitIn(session, true);
+    expect(groupRideStrip(session, true).frontIn).toBeUndefined();
+    expect(groupRideStrip(setGroupSitIn(session, false), true).frontIn?.riders).toBe(5);
+  });
+
+  it('reads each bot’s reserve as it is now: one that has spent half of it is planned a shorter pull', () => {
+    const { session } = frames.find(
+      (frame) => seatOf(frame.session) >= 3 && frame.session.phase === 'steady',
+    ) as LineFrame;
+    // The bot on the second wheel: its pull is still to come, and is planned from its reserve.
+    const id = session.state.rotation.order[1] as string;
+    const bot = session.state.bots[id];
+    if (bot === undefined) throw new Error('the second wheel is a bot of the session');
+    const spent: GroupRideSession = {
+      ...session,
+      state: {
+        ...session.state,
+        bots: {
+          ...session.state.bots,
+          [id]: { ...bot, energy: { ...bot.energy, wbalJoules: bot.energy.wbalJoules / 2 } },
+        },
+      },
+    };
+    const full = groupRideStrip(session, true).frontIn?.seconds ?? Number.NaN;
+    const less = groupRideStrip(spent, true).frontIn?.seconds ?? Number.NaN;
+    // Half a reserve is a quarter off the pull: some seconds, and no more than a quarter of the longest.
+    expect(full - less).toBeGreaterThan(3);
+    expect(full - less).toBeLessThan(12.5);
+  });
+
+  it('off the wheel, and with the line held for them, there is no look-ahead', () => {
+    // A rider who follows 10 m back is gapped: the strip's business is the gap.
+    const gapped = rideSession({ bots: 5, seconds: 40, powerWatts: 180, wheelGapMetres: 10 })
+      .map(({ session }) => session)
+      .filter((session) => session.role === 'gapped');
+    expect(gapped.length).toBeGreaterThan(0);
+    for (const session of gapped) {
+      // They still have a seat in the order, and riders ahead of it.
+      expect(seatOf(session)).toBeGreaterThan(0);
+      expect(groupRideStrip(session, true).frontIn).toBeUndefined();
+    }
+    // A rider who stops: the line waits, and the strip says so and nothing of a turn.
+    const stopped = rideSession({
+      bots: 5,
+      seconds: 60,
+      powerWatts: 180,
+      stopped: (at) => at >= 20,
+    }).map(({ session }) => groupRideStrip(session, true));
+    const waiting = stopped.filter((strip) => strip.waiting === true);
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(waiting.every((strip) => strip.frontIn === undefined)).toBe(true);
+    expect(stopped.some((strip) => strip.frontIn !== undefined)).toBe(true);
+  });
+
+  it('on the HUD: Front in N riders under the place, heard in words, and not a live region', async () => {
+    // A frame with riders ahead and the rider on the wheel, in a steady line.
+    const frame = frames.find(
+      ({ session }) =>
+        seatOf(session) >= 3 &&
+        session.phase === 'steady' &&
+        groupRideStrip(session, true).seat === undefined,
+    ) as LineFrame;
+    const strip = groupRideStrip(frame.session, true);
+    const riders = seatOf(frame.session);
+    expect(strip.frontIn?.riders).toBe(riders);
+    mounted = await mount(panel(strip, undefined));
+    const drawn = GROUP_RIDE_TEXT.frontIn(riders, strip.frontIn?.seconds ?? Number.NaN);
+    const heard = GROUP_RIDE_TEXT.frontInSaid(riders, strip.frontIn?.seconds ?? Number.NaN);
+    expect(drawn).toMatch(/^Front in \d riders · ~\d+ (?:s|min)$/);
+    const found = [...document.querySelectorAll('.oyl-hud__field')].find(
+      (each) => text(each.querySelector('dt')) === 'In line',
+    );
+    const detail = found?.querySelector('.oyl-hud__detail');
+    // Drawn in symbols and hidden from a screen reader, which hears the words in the same `dd`.
+    expect(text(detail)).toBe(drawn);
+    expect(detail?.getAttribute('aria-hidden')).toBe('true');
+    const said = found?.querySelector('dd .oyl-visually-hidden');
+    expect(text(said)).toBe(heard);
+    expect(said?.closest('[aria-hidden]')).toBeNull();
+    // Not a live region: the look-ahead never interrupts, and the HUD still has the one.
+    expect(found?.closest('[role="status"], [aria-live]')).toBeNull();
+    expect(document.querySelectorAll('[role="status"], [aria-live]')).toHaveLength(1);
+    // The strip's other details are read as drawn, as they were.
+    const group = [...document.querySelectorAll('.oyl-hud__field')].find(
+      (each) => text(each.querySelector('dt')) === 'Group',
+    );
+    expect(group?.querySelector('.oyl-hud__detail')?.hasAttribute('aria-hidden')).toBe(false);
+  });
+
+  /** Each new cue of the ride offered to the announcer and shown, as `GameView` does it. */
+  async function ridden(): Promise<
+    readonly {
+      readonly frame: LineFrame;
+      readonly line: string | undefined;
+      readonly said: string;
+    }[]
+  > {
+    mounted = await mount(panel(groupRideStrip((frames[0] as LineFrame).session, true), undefined));
+    let state: AnnouncerState = INITIAL_ANNOUNCER;
+    let offered: GroupRideLineShown | undefined;
+    const seen: { frame: LineFrame; line: string | undefined; said: string }[] = [];
+    for (const frame of frames) {
+      const { session } = frame;
+      const offer = groupRideCueEvent(session.cue, offered);
+      if (offer.event === undefined) continue;
+      offered = offer.offered;
+      const now = session.state.atMs / 1_000;
+      const strip = groupRideStrip(session, true);
+      const spoken = announce(state, {
+        now,
+        readings: hudReadings({
+          profile: PROFILE,
+          state: atStartLine(PROFILE),
+          cadence: { value: 88, live: true },
+          heartRate: { value: 150, live: true },
+          groupRide: strip,
+        }),
+        events: [offer.event],
+        preference: ANNOUNCING,
+      });
+      state = spoken.state;
+      await mounted.rerender(
+        panel(strip, groupRideCueShowing(session.cue, now), spoken.sentence ?? ''),
+      );
+      seen.push({ frame, line: cueLine(), said: region() });
+    }
+    return seen;
+  }
+
+  it('You are next on the front: shown and said once a turn, about ten seconds ahead', async () => {
+    const seen = await ridden();
+    const nextUps = seen.filter(({ frame }) => frame.session.cue?.kind === 'next-up');
+    const pulls = selectedIn('your-pull');
+    expect(pulls.length).toBeGreaterThanOrEqual(2);
+    expect(nextUps).toHaveLength(pulls.length);
+    nextUps.forEach(({ frame, line, said }, turn) => {
+      // On the cue line and in the one live region, in the frame it was selected.
+      expect(line).toBe(GROUP_RIDE_CUE_TEXT['next-up']);
+      expect(said).toBe(GROUP_RIDE_CUE_TEXT['next-up']);
+      // The strip beside it says the same: one rider ahead, and about ten seconds.
+      const strip = groupRideStrip(frame.session, true);
+      expect(strip.frontIn?.riders).toBe(1);
+      expect(strip.frontIn?.seconds).toBeLessThanOrEqual(CUE_NEXT_UP_AHEAD_MS / 1_000);
+      expect(strip.frontIn?.seconds).toBeGreaterThan(CUE_NEXT_UP_AHEAD_MS / 1_000 - 1.5);
+      // And the turn came: about ten seconds on, never before it was said.
+      const pull = pulls[turn] as LineFrame;
+      const ahead = pull.at - frame.at;
+      expect(ahead).toBeGreaterThanOrEqual(CUE_NEXT_UP_AHEAD_MS / 1_000 - 1.5);
+      expect(ahead).toBeLessThanOrEqual(CUE_NEXT_UP_AHEAD_MS / 1_000 + 2);
+    });
+  });
+
+  it('Line moving up: shown and said once a turn, for the change that makes the rider third', async () => {
+    const seen = await ridden();
+    const ups = seen.filter(({ frame }) => frame.session.cue?.kind === 'line-up');
+    const pulls = selectedIn('your-pull');
+    // Behind five bots the line moves up under the rider four times a turn; one is said.
+    expect(ups).toHaveLength(pulls.length);
+    expect(ups.length).toBeGreaterThanOrEqual(2);
+    for (const { frame, line, said } of ups) {
+      const { session } = frame;
+      // Third in the line as it is said, with two riders ahead on the strip beside it.
+      expect(seatOf(session)).toBe(CUE_LINE_UP_SEAT);
+      expect(groupRideStrip(session, true).frontIn?.riders).toBe(2);
+      expect(line).toBe('Line moving up: you are third.');
+      expect(said).toBe('Line moving up: you are third.');
+      // In the window the front changed.
+      const index = frames.indexOf(frame);
+      const before = frames
+        .slice(Math.max(0, index - 25), index + 1)
+        .map((each) => each.session.state.rotation.order[0]);
+      expect(new Set(before).size).toBe(2);
+    }
+    // The other changes that moved the rider up were not said: there are more of them than cues.
+    let changes = 0;
+    frames.forEach(({ session }, index) => {
+      const before = frames[index - 1]?.session;
+      if (before === undefined) return;
+      const was = seatOf(before);
+      const seat = seatOf(session);
+      if (
+        was >= 0 &&
+        seat >= 2 &&
+        seat < was &&
+        before.state.rotation.order[0] !== session.state.rotation.order[0]
+      ) {
+        changes += 1;
+      }
+    });
+    expect(changes).toBeGreaterThanOrEqual(3 * ups.length);
+  });
+});
+
 describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, ADR 0101 D-5.4)', () => {
   /** Every word the group ride puts on the HUD or says: the cues, the label and the strip's. */
   const SENTENCES: readonly string[] = [
@@ -1397,6 +1720,13 @@ describe('what no sentence may say — #3305 (ADR 0004 D, ADR 0009, ADR 0030, AD
     GROUP_RIDE_AHEAD_SENTENCE,
     PULL_OFF_AHEAD_SENTENCE,
     ...CUE_CORRECTION_KINDS.map((kind) => GROUP_RIDE_MARK_TEXT[kind]),
+    // #3655: the turn ahead, drawn and said, and `line-up` with each place it can say.
+    GROUP_RIDE_TEXT.frontIn(7, 115),
+    GROUP_RIDE_TEXT.frontIn(7, 230),
+    GROUP_RIDE_TEXT.frontIn(1, 20),
+    GROUP_RIDE_TEXT.frontInSaid(7, 115),
+    GROUP_RIDE_TEXT.frontInSaid(7, 230),
+    GROUP_RIDE_TEXT.frontInSaid(1, 20),
   ];
   const CUES: readonly string[] = [
     ...CUE_KINDS.map((kind) => GROUP_RIDE_CUE_TEXT[kind]),

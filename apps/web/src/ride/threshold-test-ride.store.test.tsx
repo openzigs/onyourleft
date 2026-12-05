@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment jsdom
+
+/**
+ * **A threshold test ridden through the real controller** — #3677.
+ *
+ * The ramp built-in from *Ride it*'s own address, the REAL controller against
+ * the #44 simulator's trainer, the REAL Ride screen, and the ride saved
+ * through the real store and read back from a store opened on a connection
+ * nothing wrote on (`docs/agents/store-harness.md`). What is asserted is what
+ * reached the trainer's control point, what the screen offers, and what the
+ * saved ride says — never what a stub was handed.
+ */
+
+import {
+  beatsPerMinute,
+  BUILT_IN_WORKOUTS,
+  revolutionsPerMinute,
+  seconds,
+  TEST_OVER_REASON,
+  unixSeconds,
+  watts,
+  type HeartRateHoldContext,
+  type WorkoutTemplate,
+} from '@onyourleft/domain';
+import { createSimulator, ftmsTrainer, type SimulatorBench } from '@onyourleft/sensors/simulator';
+import {
+  activityId,
+  lapId,
+  openActivityStore,
+  recordingSessionId,
+  type ActivityStore,
+  type WorkoutRecord,
+} from '@onyourleft/store';
+import {
+  ATHLETE_A,
+  createStoreHarness,
+  seedAthletes,
+  type StoreHarness,
+} from '@onyourleft/store/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { stubAnalysis } from '../analysis/testing';
+import { matchHash } from '../shell/routes';
+import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { RideView } from '../views/RideView';
+import {
+  builtInRideFromQuery,
+  hrefForRidingBuiltIn,
+  offeredWorkout,
+} from '../workouts/built-in-ride';
+import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
+import { estimateFromRide, thresholdTestOf } from '../workouts/threshold-test-result';
+import { workoutStub } from '../workouts/testing';
+import { scriptedReplanPort, scriptedReplans } from '../workout/replan-testing';
+import { createRideController, type RideController } from './controller';
+import { simulatedOpenTrainer } from './simulated-trainer-testing';
+
+const SET_TARGET_POWER = 0x05;
+const THRESHOLD = 250;
+const FLOOR = 50;
+const OWN_HEART_RATE: HeartRateHoldContext = {
+  thresholdHeartRate: beatsPerMinute(170),
+  assumed: { power: false, heartRate: false },
+};
+
+/** The ramp's warm-up, and where its nth step (from 1) begins. */
+const WARM_UP = 480;
+const stepStarts = (n: number): number => WARM_UP + (n - 1) * 60;
+
+let harness: StoreHarness;
+let mounted: Mounted | undefined;
+const opened: ActivityStore[] = [];
+
+beforeEach(async () => {
+  harness = createStoreHarness();
+  await seedAthletes(harness);
+});
+
+afterEach(async () => {
+  mounted?.unmount();
+  mounted = undefined;
+  for (const store of opened.splice(0)) store.close();
+  await harness.destroy();
+});
+
+function template(id: string): WorkoutTemplate {
+  const found = BUILT_IN_WORKOUTS.find((each) => each.id === id);
+  if (found === undefined) throw new Error(`no built-in ${id}`);
+  return found;
+}
+
+/** Built-in `id`, made from *Ride it*'s address as the Ride screen makes it. */
+function builtIn(id: string): WorkoutRecord {
+  const ride = builtInRideFromQuery(
+    matchHash(hrefForRidingBuiltIn(template(id), EMPTY_TAILOR_DRAFT)).query,
+  );
+  if (ride === undefined) throw new Error('the address asks for no built-in');
+  const offered = offeredWorkout(ride, ATHLETE_A, undefined, 1_800_000_000);
+  if (offered.status !== 'offered') throw new Error(offered.message);
+  return offered.record;
+}
+
+interface Rig {
+  readonly controller: RideController;
+  readonly bench: SimulatorBench;
+  readonly written: number[][];
+  /** Ride `count` more seconds, setting the rider's cadence for each from `cadence`. */
+  readonly ride: (count: number, cadence?: (second: number) => number) => Promise<void>;
+  /** Every Set Target Power since `from`, in watts. */
+  readonly targets: (from?: number) => number[];
+  readonly replanCalls: () => number;
+}
+
+async function rig(): Promise<Rig> {
+  const { transport, bench } = createSimulator({
+    devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A', minTargetPower: watts(FLOOR) })],
+  });
+  const written: number[][] = [];
+  const { port, calls } = scriptedReplanPort(scriptedReplans());
+  const controller = createRideController({
+    transport,
+    store: {
+      putRecordingSession: async (record) =>
+        harness.write(async (store) => store.putRecordingSession(record)),
+      appendRecordingChunk: async (chunk) =>
+        harness.write(async (store) => store.appendRecordingChunk(chunk)),
+      readRecordingSessions: async (owner) =>
+        harness.write(async (store) => store.readRecordingSessions(owner)),
+      recoverRecording: async (owner, recording) =>
+        harness.write(async (store) => store.recoverRecording(owner, recording)),
+      deleteRecordingSession: async (owner, recording) =>
+        harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
+    },
+    athleteId: ATHLETE_A,
+    newSessionId: () => recordingSessionId('a-test'),
+    now: () => bench.now,
+    openTrainer: simulatedOpenTrainer(bench, { written }),
+    replan: port,
+    rideSave: {
+      newActivityId: () => activityId('the-ramp'),
+      newLapId: () => lapId('the-lap'),
+      timeZone: 'Europe/London',
+      store: {
+        putFinishedRide: (saved) => harness.write(async (store) => store.putFinishedRide(saved)),
+      },
+    },
+  });
+  await controller.pair('trainer');
+  await controller.requestTrainerControl();
+  await controller.start();
+  let second = 0;
+  return {
+    controller,
+    bench,
+    written,
+    ride: async (count, cadence = () => 90) => {
+      for (let each = 0; each < count; each += 1) {
+        bench.rider.set({ cadence: revolutionsPerMinute(cadence(second)) });
+        bench.advance(seconds(1));
+        await controller.tick(bench.now);
+        second += 1;
+      }
+    },
+    targets: (from = 0) =>
+      written
+        .slice(from)
+        .filter((octets) => octets[0] === SET_TARGET_POWER)
+        .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8)),
+    replanCalls: () => calls.replanGoals + calls.replanLibrary + calls.replanSession,
+  };
+}
+
+/** The workout's own clock, in whole seconds. */
+const elapsed = (controller: RideController): number =>
+  controller.getSnapshot().workout?.elapsedSeconds ?? 0;
+
+/** Ride until the workout's clock reads `at`. */
+async function rideTo(on: Rig, at: number, cadence?: (second: number) => number): Promise<void> {
+  for (let guard = 0; elapsed(on.controller) < at; guard += 1) {
+    if (guard > at * 3) throw new Error('the workout did not move on');
+    await on.ride(1, cadence);
+  }
+}
+
+describe('a threshold test refuses what it is not — #3677', () => {
+  it('a start part way in: refused before anything is begun or written', async () => {
+    const on = await rig();
+    const before = on.written.length;
+    expect(
+      on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD), undefined, {
+        startAt: seconds(WARM_UP),
+      }),
+    ).toBe(false);
+    expect(on.controller.getSnapshot().workout).toBeUndefined();
+    await on.ride(3);
+    expect(on.targets(before)).toEqual([]);
+    // The control: an ordinary workout may start part way in.
+    expect(
+      on.controller.startWorkout(builtIn('sweet-spot-3x12'), watts(THRESHOLD), undefined, {
+        startAt: seconds(60),
+      }),
+    ).toBe(true);
+    on.controller.dispose();
+  });
+
+  it('a heart-rate hold and a re-plan: neither is begun, though both were asked for', async () => {
+    const on = await rig();
+    expect(
+      on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD), OWN_HEART_RATE, {
+        replans: true,
+      }),
+    ).toBe(true);
+    await on.ride(70);
+    expect(on.replanCalls()).toBe(0);
+    expect(on.controller.getSnapshot().workout?.replan).toBeUndefined();
+    expect(on.controller.getSnapshot().workout?.hold).toBeUndefined();
+    on.controller.dispose();
+
+    // The control: the same asks on an ordinary workout begin a re-plan.
+    const other = await rig();
+    other.controller.startWorkout(builtIn('sweet-spot-3x12'), watts(THRESHOLD), OWN_HEART_RATE, {
+      replans: true,
+    });
+    await other.ride(70);
+    expect(other.replanCalls()).toBeGreaterThan(0);
+    other.controller.dispose();
+  });
+});
+
+describe('Stop the test through the controller — #3677', () => {
+  it('in the ramp’s effort: released to the floor, nothing above it after, and the screen says so once', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(7) + 20);
+    expect(on.controller.getSnapshot().workout?.test).toEqual({
+      kind: 'ramp',
+      stage: 'effort',
+      endedBy: undefined,
+      over: undefined,
+    });
+    mounted = await mount(
+      <RideView
+        controller={on.controller}
+        workouts={workoutStub(ATHLETE_A, [])}
+        analysis={stubAnalysis(ATHLETE_A, [], {
+          id: ATHLETE_A,
+          displayName: 'A',
+          createdAt: unixSeconds(1),
+          thresholdPower: watts(THRESHOLD),
+        })}
+      />,
+    );
+    await settle();
+    const stop = queryAll<HTMLButtonElement>(document, 'button').find(
+      (each) => each.textContent === 'Stop the test',
+    );
+    if (stop === undefined) throw new Error('no Stop the test');
+    expect(queryAll(document, 'button').some((each) => each.textContent === 'End workout')).toBe(
+      false,
+    );
+
+    const mark = on.written.length;
+    await activateWithKeyboard(stop);
+    // The rest is the trainer's: the screen is put away, as leaving the Ride
+    // screen does, so twenty minutes of ticks do not each re-render it. With
+    // it up, this case ran past the 5 s case time on a loaded CI shard.
+    mounted.unmount();
+    mounted = undefined;
+    await on.ride(60 * 20);
+    await settle();
+
+    const after = on.targets(mark);
+    expect(after[0]).toBe(FLOOR);
+    expect(after.filter((target) => target > FLOOR)).toEqual([]);
+    expect(on.controller.getSnapshot().workout?.test).toMatchObject({
+      stage: 'cool-down',
+      endedBy: 'done',
+    });
+    on.controller.dispose();
+  });
+
+  it('outside the effort, and on a workout that is not a test, it writes nothing', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, 60);
+    let mark = on.written.length;
+    on.controller.finishTestEffort();
+    await on.ride(1);
+    expect(on.targets(mark).filter((target) => target === FLOOR)).toEqual([]);
+    expect(on.controller.getSnapshot().workout?.test?.endedBy).toBeUndefined();
+    on.controller.dispose();
+
+    const other = await rig();
+    other.controller.startWorkout(builtIn('sweet-spot-3x12'), watts(THRESHOLD));
+    await rideTo(other, 120);
+    mark = other.written.length;
+    other.controller.finishTestEffort();
+    await other.ride(1);
+    expect(other.targets(mark)).toEqual([]);
+    expect(other.controller.getSnapshot().workout?.status).toBe('running');
+    other.controller.dispose();
+  });
+});
+
+/** A store on a connection of its own, as a page opens one. */
+function freshStore(): ActivityStore {
+  const store = openActivityStore(harness.databaseName);
+  opened.push(store);
+  return store;
+}
+
+/**
+ * The estimate read back from a fresh store: the saved ride's blocks and
+ * power, through the same `estimateFromRide` the Ride result uses.
+ */
+async function estimateReadBack(): Promise<number | undefined> {
+  await harness.discard();
+  const store = freshStore();
+  const activity = await store.getActivity(ATHLETE_A, activityId('the-ramp'));
+  const streams = await store.getStreamSet(ATHLETE_A, activityId('the-ramp'));
+  const test = thresholdTestOf('built-in:ramp-test');
+  if (activity === undefined || streams === undefined || test === undefined) {
+    throw new Error('the ride was not saved');
+  }
+  const estimate = estimateFromRide(test, {
+    blocks: activity.rideFacts?.workoutBlocks,
+    firstBlock: 0,
+    startedAt: streams.startedAt,
+    sampleInterval: streams.sampleInterval,
+    power: streams.channels.power,
+    thresholdWatts: THRESHOLD,
+  }).estimate;
+  return estimate.kind === 'estimate' ? estimate.thresholdPower : undefined;
+}
+
+/**
+ * After the effort, the trainer let go and the rider goes hard: power the
+ * estimate must not read. The trainer holds its floor in the cool-down's free
+ * ride (#441), so the hard minutes are ridden after the workout ends, still
+ * inside the recording.
+ */
+async function aHardFinish(on: Rig): Promise<void> {
+  on.controller.endWorkout();
+  on.bench.rider.set({ power: watts(600) });
+  await on.ride(90);
+  on.controller.armStop();
+  await on.controller.confirmStop();
+}
+
+describe('the estimate of a ramp ended early reads back — #3677', () => {
+  /** 0.75 × a minute inside the effort: between steps 8 (255 W) and 9 (270 W). */
+  const insideTheEffort = (estimate: number | undefined): void => {
+    expect(estimate).toBeGreaterThanOrEqual(Math.floor(0.75 * 255));
+    expect(estimate).toBeLessThanOrEqual(Math.ceil(0.75 * 270));
+  };
+
+  it('ended by Stop the test on step 9', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(9) + 30);
+    on.controller.finishTestEffort();
+    await on.ride(120);
+    await aHardFinish(on);
+
+    const offer = on.controller.getSnapshot().savedRide?.thresholdTest;
+    if (offer?.estimate.kind !== 'estimate') throw new Error('no estimate was made');
+    insideTheEffort(offer.estimate.thresholdPower);
+    on.controller.dispose();
+    expect(await estimateReadBack()).toBe(offer.estimate.thresholdPower);
+  });
+
+  it('ended by a stall on step 9', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(9) + 15);
+    const from = elapsed(on.controller);
+    const fall = [80, 70, 60, 52, 46, 42];
+    await on.ride(30, (second) => fall[second - from] ?? 40);
+    expect(on.controller.getSnapshot().workout?.test?.endedBy).toBe('stalled');
+    await on.ride(120);
+    await aHardFinish(on);
+
+    const offer = on.controller.getSnapshot().savedRide?.thresholdTest;
+    if (offer?.estimate.kind !== 'estimate') throw new Error('no estimate was made');
+    insideTheEffort(offer.estimate.thresholdPower);
+    on.controller.dispose();
+    expect(await estimateReadBack()).toBe(offer.estimate.thresholdPower);
+  });
+});
+
+describe('the trainer is said to be released only where it is — #3677', () => {
+  it('the ramp: Stop the test says so', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(5));
+    on.controller.finishTestEffort();
+    await on.ride(2);
+    expect(on.controller.getSnapshot().workout?.test?.over).toBe(TEST_OVER_REASON);
+    on.controller.dispose();
+  });
+
+  it('the 20-minute test rides its cool-down in ERG, so Stop the test does not say the trainer is released', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('twenty-minute-test'), watts(THRESHOLD));
+    await rideTo(on, 1260 + 120);
+    on.controller.finishTestEffort();
+    await on.ride(3);
+    expect(on.controller.getSnapshot().workout?.test).toMatchObject({
+      stage: 'cool-down',
+      endedBy: 'done',
+      over: undefined,
+    });
+    on.controller.dispose();
+  });
+});
+
+describe('the end is said once — #3677', () => {
+  it('the test-over sentence is on the screen in the rescue notice’s place', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(5));
+    on.controller.finishTestEffort();
+    await on.ride(2);
+    mounted = await mount(
+      <RideView controller={on.controller} workouts={workoutStub(ATHLETE_A, [])} />,
+    );
+    await settle();
+    const group = document.querySelector('.oyl-ride__group--trainer')?.textContent ?? '';
+    expect(group.split(TEST_OVER_REASON)).toHaveLength(2);
+    on.controller.dispose();
+  });
+});

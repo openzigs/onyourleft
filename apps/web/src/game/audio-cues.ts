@@ -134,6 +134,7 @@ export const GROUP_RIDE_CUE_SOUND: Readonly<Record<CueKind, GroupRideCueName>> =
   'last-wheel': 'group-last-wheel',
   'back-in-line': 'group-back-in-line',
   'hold-place': 'group-hold-place',
+  'line-up': 'group-line-up',
   climb: 'group-climb',
   regroup: 'group-regroup',
   'drop-warning': 'group-drop-warning',

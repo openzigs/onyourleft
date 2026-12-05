@@ -2,7 +2,7 @@
 
 import type { JSX } from 'react';
 
-import { workoutCadenceText } from '@onyourleft/domain';
+import { watts, workoutCadenceText } from '@onyourleft/domain';
 
 import { RenderBoundary } from '../design/ChartSlot';
 import { Reading } from '../design/Reading';
@@ -13,6 +13,7 @@ import type { RideWorkoutSnapshot } from '../ride/controller';
 import { durationText } from '../workouts/library';
 
 import { nowNext, stepSentence, type StepView } from './now-next';
+import { protocolSentence } from './test-protocol-text';
 
 /**
  * The block being ridden, as a card of large readings — #3658: the target
@@ -202,6 +203,20 @@ function Drawn({ workout, hasControl }: WorkoutNowProps): JSX.Element {
           : ` · block ${String(step.current.number)} of ${String(step.current.of)}`}
       </p>
     );
+  const protocol =
+    workout.test === undefined ? null : (
+      // #3681: what the test asks of the rider, with the watts the trainer
+      // is sent, directly above "Now: …". Kept on the screen: it says what the
+      // trainer will do. Not `live`: the block change is already announced by
+      // the one announcer (#445), and a second writer is what #445 removed.
+      <p data-oyl-kept-visible="" data-oyl-test-protocol="">
+        {protocolSentence(
+          workout.test.kind,
+          workout.test.stage,
+          workout.thresholdWatts === undefined ? undefined : watts(workout.thresholdWatts),
+        )}
+      </p>
+    );
   const cadence =
     workout.cadence === undefined ? null : (
       // #2302: the stretch's advisory cadence cue, under the block it is part
@@ -214,6 +229,7 @@ function Drawn({ workout, hasControl }: WorkoutNowProps): JSX.Element {
     return (
       <>
         <p>{statusLine(workout)}</p>
+        {protocol}
         {now}
         {cadence}
         {holding}
@@ -241,6 +257,7 @@ function Drawn({ workout, hasControl }: WorkoutNowProps): JSX.Element {
           heard={`${LEFT_LABEL}: ${left === undefined ? 'none' : formatDuration(left)}`}
         />
       </div>
+      {protocol}
       {now}
       {cadence}
       {holding}
