@@ -922,11 +922,15 @@ describe('the review is per device: what one key did is a notice on every other 
         .filter((each) => each.kind === 'codes_replaced' || each.kind === 'key_revoked')
         .map((each) => `${each.kind} ${each.actorKey === x.device.publicKey}`),
     ).toEqual(['codes_replaced true', 'key_revoked true']);
-    // X's own reading shows X none of its own.
+    // X's own reading shows X none of its own but the keys its codes added (#3744).
     const forX = (await call(w, x, 'GET', '/v1/auth/account-changes')).body as {
-      notices: { actorKey: string }[];
+      notices: { kind: string; actorKey: string; subjectKey: string | null }[];
     };
-    expect(forX.notices.filter((each) => each.actorKey === x.device.publicKey)).toEqual([]);
+    expect(
+      forX.notices
+        .filter((each) => each.actorKey === x.device.publicKey)
+        .map((each) => `${each.kind} ${String(each.subjectKey)}`),
+    ).toEqual([`key_added ${y.device.publicKey}`, `key_added ${z.device.publicKey}`]);
   });
 });
 

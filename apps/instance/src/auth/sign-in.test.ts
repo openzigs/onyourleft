@@ -364,7 +364,9 @@ describe('rate limits on /v1/auth/challenge', () => {
     expect((await w.signIn(device)).status).toBe(200);
   });
 
-  it('gives a client whose address is unknown no shared per-address bucket (#861’s review)', async () => {
+  it('skips no request whose address is unknown: they share one bucket, and past it are refused (#3744)', async () => {
+    // ⚠️ #861's review let such a request through the per-address limit; #3744
+    // counts it, in the one `unknown` bucket (`rate-limit.ts` §`clientKey`).
     const w = await start({
       limits: { ...DEFAULT_LIMITS, challengePerAddress: { limit: 2, windowMs: 60_000 } },
     });
@@ -377,12 +379,28 @@ describe('rate limits on /v1/auth/challenge', () => {
         }),
         { address: null },
       );
-    // One busy client with no address…
-    for (let n = 0; n < 5; n += 1) {
-      expect((await ask(n.toString(16).padStart(2, '0').repeat(32))).status).toBe(200);
+    const statuses: number[] = [];
+    for (let n = 0; n < 3; n += 1) {
+      statuses.push((await ask(n.toString(16).padStart(2, '0').repeat(32))).status);
     }
-    // …and another is still answered.
-    expect((await ask('ab'.repeat(32))).status).toBe(200);
+    expect(statuses).toEqual([200, 200, 429]);
+    // A client whose address is known keeps its own allowance.
+    expect(
+      (await w.call('POST', '/v1/auth/challenge', { body: { publicKey: 'ab'.repeat(32) } })).status,
+    ).toBe(200);
+  });
+
+  it('counts an email-recovery request whose address is unknown against the one unknown bucket (#3744)', async () => {
+    const w = await start({ emailRecovery: true });
+    const limit = DEFAULT_LIMITS.challengePerAddress.limit;
+    const answers: string[] = [];
+    // Each request names a different mailbox, so only the per-client limit can refuse it.
+    for (let n = 0; n <= limit; n += 1) {
+      const outcome = await w.identity.requestEmailRecovery(`rider${String(n)}@example.org`, null);
+      answers.push(outcome.ok ? 'ok' : outcome.code);
+    }
+    expect(answers.slice(0, limit).every((answer) => answer === 'ok')).toBe(true);
+    expect(answers.at(-1)).toBe('rate_limited');
   });
 
   it('refuses one address past its limit, whatever key it names', async () => {

@@ -1173,6 +1173,9 @@
     "Public rooms, where an instance offers them, are for adults only: you will be asked to confirm you are 18 or over before you join one.",
     "Voice chat in a room, where an instance offers it, happens on Discord, a separate service you choose to use: Discord receives your voice, and other riders in the voice channel see your Discord username and picture.",
     "If you link your Discord account, the instance keeps your Discord id with your account.",
+    "This app holds one rider’s account: one install, one rider.",
+    "There is no account switching, so on a device you share, every ride, sync and room is the signed-in rider’s.",
+    "Another rider needs the app on a device of their own.",
     "Your rides stay on this device."
   ],
   "find-threshold empty": [
@@ -3390,6 +3393,8 @@
     "It stays off until you agree, and you can withdraw it at any time.",
     "Your devices on this instance",
     "Changes to your account",
+    "A new key was added to your account on 22 September, by a link code from this device.",
+    "Not mine: revoke the key added on 22 September",
     "On 23 September the key added on 22 September added a recovery address, rider@example.org.",
     "If that was not you, revoke that key.",
     "On 24 September the key added on 22 September made a link code.",
@@ -3430,6 +3435,9 @@
     "Public rooms, where an instance offers them, are for adults only: you will be asked to confirm you are 18 or over before you join one.",
     "Voice chat in a room, where an instance offers it, happens on Discord, a separate service you choose to use: Discord receives your voice, and other riders in the voice channel see your Discord username and picture.",
     "If you link your Discord account, the instance keeps your Discord id with your account.",
+    "This app holds one rider’s account: one install, one rider.",
+    "There is no account switching, so on a device you share, every ride, sync and room is the signed-in rider’s.",
+    "Another rider needs the app on a device of their own.",
     "Your rides stay on this device."
   ],
   "find-threshold populated": [

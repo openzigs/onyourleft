@@ -178,6 +178,33 @@ export function noticeText(
   }
 }
 
+/** A device as the notices' revoke needs it: `GET /v1/auth/devices`'s rows. */
+export interface RevocableKey extends ListedKey {
+  readonly revokedAt: number | null;
+  readonly thisDevice: boolean;
+}
+
+/**
+ * The key a notice offers to revoke in one tap (#3744): the key a link code
+ * added, while it is still live and is not this device. `undefined` for any
+ * other notice — a key added by recovery among them, which the list below
+ * still offers to revoke, behind its confirmation.
+ *
+ * The instance tells every existing device of a key added with a link code,
+ * the one that minted the code included (`apps/instance` §`noticedBy`), so
+ * the rider who did not link it can take it off from the notice itself.
+ */
+export function newKeyToRevoke<Key extends RevocableKey>(
+  entry: AccountChangeEntry,
+  keys: readonly Key[],
+): Key | undefined {
+  if (entry.kind !== 'key_added' || entry.via !== 'link_code' || entry.subjectKey === null) {
+    return undefined;
+  }
+  const added = keys.find((key) => key.publicKey === entry.subjectKey);
+  return added === undefined || added.thisDevice || added.revokedAt !== null ? undefined : added;
+}
+
 /** How a key in the device list is marked after a revoke. */
 export type RevokeMark = 'linked-by-revoked' | 'added-since';
 

@@ -144,6 +144,23 @@ If `cloudflared` runs on the host, that gateway is the address to list:
 interface, anybody on the internet would arrive from the gateway and choose their own rate-limit
 bucket.
 
+### A request whose address is unknown
+
+**No per-address limit skips a request because the instance does not know its address** (#3744).
+Every such request is counted in one shared bucket, `unknown`, with the same allowance as one
+address: sign-in challenges, new accounts, email-recovery requests, owner claims, the setup and admin
+sign-ins, room joins, notices of illegal content, and the sealed requests made before signing in. Past that allowance the answer
+is `rate_limited`, as it is for any address.
+
+That is a choice to fail closed. An adapter that could not tell its clients apart would refuse them
+past one address's allowance, rather than let an unbounded number of requests through. On the Node
+instance it costs nothing: the instance knows the address of every request whose connection is still
+open, and behind a proxy the address is the proxy's or, with the header set as above, the rider's.
+⚠️ Until #3744 a sign-in challenge, an email-recovery request and a room join with no address were
+let through their per-address limit, and only their other limits applied. This rule holds before
+registration is opened to the public (#3514), and the code states it once,
+`apps/instance/src/auth/rate-limit.ts` §`clientKey`.
+
 ## Public rooms: who may join
 
 A public room needs an account that meets **every** one of these rules (`GET /v1/auth/account` tells

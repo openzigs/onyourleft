@@ -14,6 +14,7 @@ import {
   formatIsoDay,
   formatTime,
   keyName,
+  newKeyToRevoke,
   noticeText,
   REVOKE_MARK_TEXT,
   revokeKeyName,
@@ -276,5 +277,30 @@ describe('the device list after a revoke (#1193)', () => {
   it('has words for every mark, and says the codes are unchanged', () => {
     expect(Object.keys(REVOKE_MARK_TEXT).sort()).toEqual(['added-since', 'linked-by-revoked']);
     expect(AFTER_REVOKE_TEXT).toContain('your recovery codes are unchanged');
+  });
+});
+
+describe('the key a notice offers to revoke in one tap (#3744)', () => {
+  const live = (publicKey: string, thisDevice = false) => ({
+    publicKey,
+    addedAt: 100,
+    revokedAt: null,
+    thisDevice,
+  });
+  const keys = [live('mine', true), live('linked'), { ...live('gone'), revokedAt: 500 }];
+  const added = (subjectKey: string, via: AccountChangeEntry['via'] = 'link_code') =>
+    entry({ kind: 'key_added', actorKey: 'mine', subjectKey, via });
+
+  it('is the live key a link code added', () => {
+    expect(newKeyToRevoke(added('linked'), keys)?.publicKey).toBe('linked');
+  });
+
+  it('is never this device, a revoked key, a key the list does not hold, or a key recovery added', () => {
+    expect(newKeyToRevoke(added('mine'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(added('gone'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(added('unlisted'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(added('linked', 'recovery_code'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(added('linked', 'email_token'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(entry({ kind: 'link_code_minted' }), keys)).toBeUndefined();
   });
 });

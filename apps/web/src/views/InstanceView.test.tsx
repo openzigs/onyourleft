@@ -49,6 +49,7 @@ import {
   DISCONNECT_KEEPS_RIDES,
   INSTANCE_CONNECTED_KEPT_VISIBLE,
   INSTANCE_KEPT_VISIBLE,
+  ONE_RIDER_PER_INSTALL,
   INSTANCE_NO_PORT,
   INSTANCE_RECEIVES,
   INSTANCE_RECEIVES_LEAD,
@@ -236,6 +237,22 @@ describe('the Connect screen — #777, #778', () => {
     expect(list?.textContent).toContain(room ?? 'no room line');
     expect(list?.textContent).toContain(sync ?? 'no sync line');
     expectReceivesShown('not connected');
+  });
+
+  it('says one install holds one rider’s account and there is no account switching, before sign-in and after it (#3744)', async () => {
+    expect(ONE_RIDER_PER_INSTALL).toContain('one install, one rider');
+    expect(ONE_RIDER_PER_INSTALL).toContain('There is no account switching');
+    expect(INSTANCE_KEPT_VISIBLE).toContain(ONE_RIDER_PER_INSTALL);
+    const scripted = scriptedInstance();
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain(ONE_RIDER_PER_INSTALL);
+    mounted.unmount();
+    scripted.held.connected = true;
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain('Your devices on this instance');
+    expect(text()).toContain(ONE_RIDER_PER_INSTALL);
   });
 
   it('shows the names the instance holds after connecting, not the ones typed', async () => {
@@ -628,8 +645,11 @@ describe('the account-change notices and a revoke, on the device list — #1208'
     mounted = await mount(<InstanceView port={scripted.port} />);
     await settle();
     const keys = scripted.held.devices;
-    const notices = SCRIPTED_ACCOUNT_CHANGES.filter((entry) => entry.actorKey !== THIS);
-    expect(notices).toHaveLength(2);
+    // Another key's changes, and the key this device's own link code added (#3744).
+    const notices = SCRIPTED_ACCOUNT_CHANGES.filter((entry) =>
+      entry.kind === 'key_added' ? entry.subjectKey !== THIS : entry.actorKey !== THIS,
+    );
+    expect(notices).toHaveLength(3);
     for (const notice of notices) expect(text()).toContain(noticeText(notice, keys, THIS));
     // Not this device's own changes, and nothing tucked in a disclosure.
     expect(text()).not.toContain('this device made a link code');
@@ -722,6 +742,85 @@ describe('the account-change notices and a revoke, on the device list — #1208'
     await settle();
     expect(scripted.calls.some((call) => call.startsWith('revokeDevice'))).toBe(false);
     expect(text()).not.toContain(ACCOUNT_NOTICES_TEXT.confirm(REVOKED_NAME));
+  });
+
+  it('revokes a key a link code added from its notice, in one tap, and reads the list back (#3744)', async () => {
+    const scripted = scriptedInstance({ connected: true });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    const keys = scripted.held.devices;
+    const added = SCRIPTED_ACCOUNT_CHANGES.find((entry) => entry.kind === 'key_added');
+    const other = keys.find((device) => !device.thisDevice);
+    if (added === undefined || other === undefined) throw new Error('no key added in the script');
+    // The notice says a key was added with this device's own code, and offers its revoke beside it.
+    const notice = [...mounted.container.querySelectorAll('.oyl-instance__notices li')].find(
+      (each) => each.textContent?.startsWith(noticeText(added, keys, THIS)),
+    );
+    expect(notice?.textContent).toContain('by a link code from this device');
+    const offered = ACCOUNT_NOTICES_TEXT.revokeAdded(revokeKeyName(other, keys));
+    expect(notice?.querySelector('button')?.textContent).toBe(offered);
+    scripted.calls.length = 0;
+    await activateWithKeyboard(button(offered));
+    await settle();
+    // One tap: revoked with no confirmation asked, and the list read again.
+    expect(scripted.calls[0]).toBe(`revokeDevice ${other.publicKey}`);
+    expect(text()).not.toContain(ACCOUNT_NOTICES_TEXT.confirm(revokeKeyName(other, keys)));
+    expect(scripted.calls).toContain('devices');
+    expect(text()).toContain(AFTER_REVOKE_TEXT);
+    // The key is revoked now, so its notice offers nothing more.
+    expect(
+      [...mounted.container.querySelectorAll('button')].some((each) =>
+        (each.textContent ?? '').startsWith('Not mine'),
+      ),
+    ).toBe(false);
+  });
+
+  it('offers no one-tap revoke for a key recovery added, for this device, or for a key already revoked (#3744)', async () => {
+    const scripted = fiveKeys();
+    scripted.held.changes = [
+      {
+        id: 6,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: SINCE,
+        subjectKey: SINCE,
+        subjectAddedAt: 1_790_150_000,
+        via: 'recovery_code',
+        address: null,
+      },
+      {
+        id: 7,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: OLDER,
+        subjectKey: THIS,
+        subjectAddedAt: 1_790_120_000,
+        via: 'link_code',
+        address: null,
+      },
+      {
+        id: 8,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: OLDER,
+        subjectKey: REVOKED,
+        subjectAddedAt: 1_790_100_000,
+        via: 'link_code',
+        address: null,
+      },
+    ];
+    scripted.held.devices = scripted.held.devices.map((device) =>
+      device.publicKey === REVOKED ? { ...device, revokedAt: 1_790_600_000 } : device,
+    );
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    // The recovery and the revoked key's notices are shown; this device's own addition is not.
+    expect(mounted.container.querySelectorAll('.oyl-instance__notices li')).toHaveLength(2);
+    expect(
+      [...mounted.container.querySelectorAll('button')].some((each) =>
+        (each.textContent ?? '').startsWith('Not mine'),
+      ),
+    ).toBe(false);
   });
 
   it('offers no revoke of this device, of a key already revoked, or of the last key', async () => {
