@@ -198,6 +198,8 @@ export interface WorkerStatus {
   readonly index: number;
   readonly pid: number | undefined;
   readonly alive: boolean;
+  /** Whether its IPC channel is still open: a socket can be handed to it only then. */
+  readonly connected: boolean;
 }
 
 /** A room a live worker holds (#2612), and which worker. */
@@ -375,6 +377,7 @@ export class RoomRouter {
       index: slot.index,
       pid: slot.child.pid,
       alive: slot.alive,
+      connected: slot.child.connected,
     }));
   }
 

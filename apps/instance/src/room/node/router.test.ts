@@ -585,6 +585,13 @@ describe('the counts give back what they took — #3749’s review', () => {
     });
     const pid = harness.router.workers()[0]?.pid;
     try {
+      // Only once this process has seen the channel close does a hand-over fail
+      // at once; before that it is written into a pipe nobody reads.
+      await until(
+        () => harness?.router.workers()[0]?.connected === false,
+        'the worker’s channel to close',
+        WAIT_MS,
+      );
       await expect(join('lost', 'ticket-ann')).rejects.toThrow('upgrade answered 503');
       await until(() => harness?.router.counts().sockets === 0, 'the socket uncounted', WAIT_MS);
     } finally {
