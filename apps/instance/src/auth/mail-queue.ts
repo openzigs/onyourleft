@@ -11,6 +11,12 @@
  * code all happen only for a held address, so all of it happens here, where
  * no response waits on it.
  *
+ * ⚠️ **A task starts from a timer, never in the tick that queued it** (the
+ * Fable review of #3773). Run as a microtask, a held address's task could
+ * reach the mail server, or write the budget, before the response it
+ * followed had been written: in 6 requests of 200 it did. A timer hands the
+ * event loop back first, so the answer is on its way before the mail is.
+ *
  * A task that throws is swallowed: the mailer has logged its own failure
  * without the address (`mail/smtp-mailer.ts`), and anything else is logged
  * by its NAME alone (`log.ts` §`logUnhandled`). Nothing a task does reaches a
@@ -42,6 +48,7 @@ export function createMailQueue(log: LogSink | undefined, limit = MAIL_QUEUE_LIM
       }
       waiting += 1;
       tail = tail
+        .then(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
         .then(task)
         .catch((error: unknown) => {
           if (log !== undefined) logUnhandled(log, null, error);

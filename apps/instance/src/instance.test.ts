@@ -36,7 +36,13 @@ import { until } from './room/node/node-room-testing.ts';
 import { readDiscordTokenFile, readServerConfig, type ServerConfig } from './server-config.ts';
 import { migrateForDeploy, migratingMarker, openServingStore } from './store/serving.ts';
 import type { SyncItemWrite } from './store/sql-store.ts';
-import { deviceKeyFixture, migrateAllBut, registrationFixture } from './store/testing/index.ts';
+import {
+  deviceKeyFixture,
+  migrateAllBut,
+  registrationFixture,
+  seedWorld,
+} from './store/testing/index.ts';
+import { startSmtpFake } from './mail/testing/smtp-fake.ts';
 import type { Caller } from './auth/identity.ts';
 import { RIDE_INPUT } from './analysis/agent-testing.ts';
 import { MASKING_ITEM_KEY, type MaskingItemBody } from './analysis/hosted.ts';
@@ -511,6 +517,68 @@ describe('the entry point opens the store — #780 (from #861: every identity ro
 });
 
 describe('the SMTP mailer, wired — #3734', () => {
+  it('tries the notices it owes once it starts, and again every hour (#3743)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    // Three athletes, each owed a notice of recovery.
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    const owed = await seeding.listOwedRecoveryNotices(10);
+    await seeding.close();
+    expect(owed).toHaveLength(3);
+    // A mail server on the loopback address whose certificate the instance
+    // does not trust: each try reaches it, fails its handshake as `tls`, and
+    // leaves every notice owed for the next.
+    const server = await startSmtpFake({ tls: 'implicit' });
+    try {
+      const clock = { ms: 1_790_000_000_000 };
+      const pending: { at: number; run: () => void }[] = [];
+      const timers: SweepTimers = {
+        now: () => clock.ms,
+        setTimeout: (run, delayMs) => {
+          const entry = { at: clock.ms + delayMs, run };
+          pending.push(entry);
+          return entry;
+        },
+        clearTimeout: (handle) => {
+          const at = pending.indexOf(handle as { at: number; run: () => void });
+          if (at >= 0) pending.splice(at, 1);
+        },
+      };
+      const mail = {
+        host: '127.0.0.1',
+        port: server.port,
+        tls: 'implicit' as const,
+        user: 'mailer',
+        password: 'synthetic-password-opens-nothing',
+        from: 'recovery@example.org',
+        dailyBudget: 80,
+      };
+      const { instance, lines } = await start(
+        path,
+        { mail },
+        { timing: { now: () => clock.ms, sweepTimers: timers } },
+      );
+      await instance.opened;
+      const failedTls = () =>
+        lines.filter((line) => line === '{"event":"mail","state":"failed","code":"tls"}').length;
+      await until(() => failedTls() === 1, 'the first try', WAIT_MS);
+      // The next hour's boundary: every sweep due then runs, the owed notices' among them.
+      const hour = Math.ceil(clock.ms / 3_600_000) * 3_600_000;
+      clock.ms = hour;
+      for (const entry of pending.filter((each) => each.at === hour)) entry.run();
+      await until(() => failedTls() === 2, 'the hourly try', WAIT_MS);
+      await running?.stop();
+      running = undefined;
+      const after = await openSqlStore(path);
+      expect(await after.listOwedRecoveryNotices(10)).toEqual(owed);
+      await after.close();
+      expect(lines.join('\n')).not.toContain('@example.org');
+    } finally {
+      await server.close();
+    }
+  });
+
   const recoverEmail = (url: string) =>
     fetch(`${url}/v1/auth/recover/email`, {
       method: 'POST',

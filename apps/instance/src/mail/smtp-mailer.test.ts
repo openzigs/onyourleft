@@ -28,6 +28,7 @@ import {
 } from '../auth/identity-testing.ts';
 import {
   confirmationMailText,
+  mailMoment,
   recoveryMailText,
   recoveryNoticeText,
 } from '../auth/recovery-mail.ts';
@@ -324,7 +325,8 @@ describe('the global daily send budget (#3734, #3508’s ruling of 2026-12-04)',
     const now = () => clock.ms;
     const withStore = (store: SqlStore) =>
       mailerFor(server, 'implicit', {
-        settings: settingsFor(server, 'implicit', 2),
+        // A budget of 3: recovery codes may take 2 of it (the third is the notices').
+        settings: settingsFor(server, 'implicit', 3),
         budget: store,
         now,
       });
@@ -362,9 +364,10 @@ describe('the global daily send budget (#3734, #3508’s ruling of 2026-12-04)',
     await store.close();
   });
 
-  it('a confirmation stops a quarter short of the budget, and a recovery code still goes', async () => {
-    expect(mailShares(80)).toEqual({ confirmation: 60, recovery: 80 });
-    expect(mailShares(4)).toEqual({ confirmation: 3, recovery: 4 });
+  it('each kind stops at its share: a confirmation first, then a recovery code, and a notice still goes', async () => {
+    expect(mailShares(80)).toEqual({ confirmation: 52, recovery: 72, notice: 80 });
+    expect(mailShares(4)).toEqual({ confirmation: 2, recovery: 3, notice: 4 });
+    expect(mailShares(1)).toEqual({ confirmation: 0, recovery: 0, notice: 1 });
     const server = await fake({ tls: 'implicit' });
     const path = join(await mkdtemp(join(tmpdir(), 'oyl-mail-budget-')), 'instance.sqlite');
     const store = await openSqlStore(path);
@@ -376,13 +379,18 @@ describe('the global daily send budget (#3734, #3508’s ruling of 2026-12-04)',
       });
       const confirmation = () =>
         mailer.confirm(ADDRESS, TOKEN, confirmationMailText(TOKEN, 1_790_000_000));
-      for (let n = 0; n < 3; n += 1) await confirmation();
+      const code = () => mailer.send(ADDRESS, TOKEN, recoveryMailText(TOKEN));
+      const notice = () => mailer.notice(ADDRESS, recoveryNoticeText(['key_added'], 1_790_000_000));
+      for (let n = 0; n < 2; n += 1) await confirmation();
       await expect(confirmation()).rejects.toBeInstanceOf(MailBudgetSpent);
-      expect(server.connections()).toBe(3);
-      // The quarter the confirmations could not reach is the recovery code's.
-      await mailer.send(ADDRESS, TOKEN, recoveryMailText(TOKEN));
+      // The share the confirmations could not reach is the recovery code's…
+      await code();
+      await expect(code()).rejects.toBeInstanceOf(MailBudgetSpent);
+      // …and the last of the budget is the notice's.
+      await notice();
+      await expect(notice()).rejects.toBeInstanceOf(MailBudgetSpent);
       expect(server.connections()).toBe(4);
-      expect(counters).toMatchObject({ sent: 4, refused: 1 });
+      expect(counters).toMatchObject({ sent: 4, refused: 3 });
     } finally {
       await store.close();
     }
@@ -449,7 +457,8 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
     });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(204);
     w.clock.ms += (RECOVERY_ADDRESS_HOLD_SECONDS + 1) * 1000;
-    return { w, athleteId, lines, counters };
+    const recoveryCodes = signed.body.recoveryCodes as string[];
+    return { w, athleteId, lines, counters, recoveryCodes };
   }
 
   const ask = (w: IdentityInstance, address: string) =>
@@ -508,12 +517,12 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
 
   it('a send over the budget connects to nothing, stores nothing, and answers as an unknown address does', async () => {
     const server = await fake({ tls: 'implicit' });
-    // A budget of 4 a day: confirmations may take 3 of it, recovery all 4.
+    // A budget of 4 a day: confirmations may take 2 of it, recovery codes 3.
     const { w, athleteId, counters } = await annaWithAddress(server, 4);
-    for (const n of [1, 2, 3]) await registersWith(w, `made-up-${String(n)}@example.org`);
+    for (const n of [1, 2]) await registersWith(w, `made-up-${String(n)}@example.org`);
     expect((await ask(w, ADDRESS)).status).toBe(204);
     expect(await tokensOf(w, athleteId)).toHaveLength(1);
-    // The day's four are spent.
+    // The recovery codes' three are spent.
     const connections = server.connections();
     const known = await ask(w, ADDRESS);
     const unknown = await ask(w, 'nobody@example.org');
@@ -541,7 +550,7 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
 
   it('accounts spending every confirmation they may cannot stop another rider’s recovery mail', async () => {
     const server = await fake({ tls: 'implicit' });
-    // A budget of 8: confirmations may take 6 of it. Anna's own was mailed a
+    // A budget of 8: confirmations may take 5 of it. Anna's own was mailed a
     // week ago, on a day of its own.
     const { w, athleteId, counters } = await annaWithAddress(server, 8, DEFAULT_LIMITS);
     const accounts = [
@@ -554,19 +563,87 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
         answers.push(await give(w, token, `made-up-${String(i)}-${String(n)}@example.org`));
       }
     }
-    // The two registrations' and four more: the confirmation share is spent,
+    // The two registrations' and three more: the confirmation share is spent,
     // and the next is refused the way a rate limit is (not a 500, which
     // would show a signed-in caller where the budget stands).
-    expect(answers.map((each) => each.status)).toEqual([204, 204, 204, 204, 429, 429]);
+    expect(answers.map((each) => each.status)).toEqual([204, 204, 204, 429, 429, 429]);
     expect(answers.at(-1)?.body).toEqual({
       error: { code: 'rate_limited', message: 'Too many requests. Wait and try again.' },
     });
-    expect(counters.refused).toBe(2);
+    expect(counters.refused).toBe(3);
     const mailed = server.messages.length;
     // Anna, who has lost her devices, is still mailed her recovery code.
     expect((await ask(w, ADDRESS)).status).toBe(204);
     expect(server.messages.length).toBe(mailed + 1);
     expect(parsed(server.messages.at(-1)!).body.toString('utf8')).toMatch(/Your recovery code: /);
     expect(await tokensOf(w, athleteId)).toHaveLength(1);
+  });
+
+  /** Anna's account recovered on a new device with one of her recovery codes: `200`. */
+  const recoverWithCode = async (w: IdentityInstance, recoveryCode: string) => {
+    const device = await testDevice();
+    const statement = await device.statement(await w.nonceFor(device), {
+      purpose: RECOVER_PURPOSE,
+      issuedAt: Math.floor(w.clock.ms / 1000),
+    });
+    const recovered = await w.call('POST', '/v1/auth/recover', {
+      body: { ...statement, recoveryCode },
+    });
+    expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+  };
+
+  /** Spend the day's count up to `count`, as other mail would have. */
+  const spendTo = async (w: IdentityInstance, count: number) => {
+    const day = mailDayOf(w.clock.ms);
+    for (let n = 0; n < count; n += 1) {
+      expect(await w.freshRead((store) => store.reserveMailSend(day, count))).toBe(true);
+    }
+  };
+
+  const noticesAt = (server: SmtpFake) =>
+    server.messages
+      .map((message) => parsed(message).body.toString('utf8'))
+      .filter((body) => body.includes('uses this address for recovery has changed'));
+
+  it('with every other kind’s share spent, a recovery still tells the rider at once', async () => {
+    const server = await fake({ tls: 'implicit' });
+    // A budget of 10: recovery codes stop at 9, and the tenth is the notices'.
+    const { w, recoveryCodes } = await annaWithAddress(server, 10);
+    await spendTo(w, 9);
+    await recoverWithCode(w, recoveryCodes[0]!);
+    expect(noticesAt(server)).toHaveLength(1);
+    expect(server.messages.at(-1)?.to).toEqual([ADDRESS]);
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([]);
+  });
+
+  it('with the whole budget spent, the notice is owed, and goes the next UTC day with the moment it happened', async () => {
+    const server = await fake({ tls: 'implicit' });
+    const { w, athleteId, recoveryCodes, counters } = await annaWithAddress(server, 10);
+    await spendTo(w, 10);
+    const at = Math.floor(w.clock.ms / 1000);
+    await recoverWithCode(w, recoveryCodes[0]!);
+    // Refused by the budget: nothing sent, and kept owed where a restart keeps it.
+    expect(noticesAt(server)).toEqual([]);
+    expect(counters.refused).toBe(1);
+    const owed = await w.freshRead((store) => store.listOwedRecoveryNotices(10));
+    expect(owed).toEqual([{ athleteId, address: ADDRESS, changes: ['key_added'], at }]);
+    // A try the same day is refused again, and the notice stays owed.
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(noticesAt(server)).toEqual([]);
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual(owed);
+    // The next UTC day the budget is new: the instance's hourly try sends it.
+    w.clock.ms = (Math.floor(w.clock.ms / 86_400_000) + 1) * 86_400_000 + 60_000;
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    const [notice] = noticesAt(server);
+    expect(notice).toContain(`On ${mailMoment(at)}:`);
+    expect(notice).toContain('a new device was added to the account, by recovery');
+    expect(server.messages.at(-1)?.to).toEqual([ADDRESS]);
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([]);
+    // Settled: a later try sends nothing more.
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(noticesAt(server)).toHaveLength(1);
   });
 });

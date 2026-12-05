@@ -527,6 +527,12 @@ export interface Identity {
    */
   mailSettled(): Promise<void>;
   /**
+   * Queue the notices the day's mail budget refused, kept owed in the store
+   * (#3743): the instance calls this every hour (`instance.ts`), so a notice
+   * goes at the latest in the first hour of the next UTC day.
+   */
+  sendOwedNotices(): void;
+  /**
    * The registration mode a new rider meets now (#2784, ADR 0080 D-6): the
    * database's, which the setup wizard or `operator registration set` wrote,
    * else `OYL_INSTANCE_REGISTRATION`'s. Read on every registration, so a
@@ -677,6 +683,28 @@ const DAY_MS = 24 * 60 * 60_000;
 /** A mailer's refusal because the day's send budget is spent (`mail/smtp-mailer.ts`). */
 const isBudgetSpent = (error: unknown): boolean =>
   error instanceof Error && error.name === 'MailBudgetSpent';
+
+/**
+ * A send that would fail the same way again (`mail/smtp-mailer.ts`
+ * §`MailNotSent`): the server refused the recipient or the message, or the
+ * failure was none the mailer knows (an address it will not send to among
+ * them). The network, TLS, the provider's sign-in and its protocol are not.
+ */
+const isPermanentFailure = (error: unknown): boolean => {
+  if (!(error instanceof Error) || error.name !== 'MailNotSent') return false;
+  const { code } = error as { code?: unknown };
+  return code === 'refused-by-server' || code === 'other';
+};
+
+/** Every change a notice can name, in the order it names them (`recovery-mail.ts`). */
+const RECOVERY_CHANGES: readonly RecoveryChange[] = [
+  'key_added',
+  'other_keys_signed_out',
+  'codes_replaced',
+];
+
+/** How many owed notices one try sends at most: the rest wait for the next. */
+const OWED_NOTICES_PER_TRY = 100;
 
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
   fields === undefined ? { ok: false, code } : { ok: false, code, fields };
@@ -837,13 +865,49 @@ export function createIdentity(options: IdentityOptions): Identity {
   const mailer = options.emailRecovery;
   // #3743: every mail goes out after its request is answered, one at a time.
   const mailQueue = createMailQueue(options.log);
-  /** Queue a notice of `changes` to each of `addresses` (#3743): no code, no link. */
-  const queueNotices = (addresses: readonly string[], changes: RecoveryChange[], at: number) => {
+  /**
+   * Queue a notice of `changes` to each of `addresses` of `athleteId`'s
+   * account (#3743): no code, no link. A notice the day's budget refused is
+   * kept OWED in the store, and {@link Identity.sendOwedNotices} sends it
+   * once the budget allows (the Fable review of #3773: the one mail that
+   * tells a rider somebody recovered their account must not be lost to a
+   * budget other mail spent). Any other failure is swallowed here: the mailer
+   * has logged it without the address, and nothing about it may reach the
+   * request that caused it.
+   */
+  const queueNotices = (
+    athleteId: string,
+    addresses: readonly string[],
+    changes: RecoveryChange[],
+    at: number,
+  ) => {
     if (mailer === undefined) return;
     for (const address of addresses) {
       mailQueue.enqueue(() =>
-        mailer.notice(address, recoveryNoticeText(changes, at)).catch(() => undefined),
+        mailer.notice(address, recoveryNoticeText(changes, at)).catch((error: unknown) => {
+          if (!isBudgetSpent(error)) return undefined;
+          return store.oweRecoveryNotice({ athleteId, address, changes, at });
+        }),
       );
+    }
+  };
+  /**
+   * Send what is owed, oldest first, until the budget refuses one: each sent
+   * notice is settled. A notice that would fail the same way again is
+   * settled too, since sending it again would only spend the budget again;
+   * any other failure (the network, TLS, the provider's sign-in) leaves it
+   * owed for the next try, and ends this one, as a refusal by the budget does.
+   */
+  const sendOwedNotices = async (): Promise<void> => {
+    if (mailer === undefined) return;
+    for (const owed of await store.listOwedRecoveryNotices(OWED_NOTICES_PER_TRY)) {
+      const changes = RECOVERY_CHANGES.filter((change) => owed.changes.includes(change));
+      const sent = await mailer.notice(owed.address, recoveryNoticeText(changes, owed.at)).then(
+        () => true,
+        (error: unknown) => isPermanentFailure(error),
+      );
+      if (!sent) return;
+      await store.settleOwedRecoveryNotice(owed);
     }
   };
   const perKey = createRateLimiter(limits.challengePerKey, now);
@@ -1176,6 +1240,9 @@ export function createIdentity(options: IdentityOptions): Identity {
     ownerClaim,
     emailRecoveryEnabled: mailer !== undefined,
     mailSettled: () => mailQueue.settled(),
+    sendOwedNotices: () => {
+      mailQueue.enqueue(sendOwedNotices);
+    },
     registrationMode,
     rateLimitSweepPeriodMs: sweepPeriodMs([
       limits.registrationPerAddress,
@@ -1582,6 +1649,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       // #3743: told outside the app, at every address established when it
       // happened — a reset's among them, though it has just cleared them.
       queueNotices(
+        taken.athleteId,
         taken.noticeTo,
         [
           'key_added',
@@ -1763,7 +1831,7 @@ export function createIdentity(options: IdentityOptions): Identity {
         newCodeSha256s: fresh.sha256s,
       });
       if (outcome !== 'reset') return refuse(outcome);
-      queueNotices(noticeTo, ['codes_replaced'], at);
+      queueNotices(caller.athleteId, noticeTo, ['codes_replaced'], at);
       return { ok: true, value: { recoveryCodes: fresh.codes } };
     },
 

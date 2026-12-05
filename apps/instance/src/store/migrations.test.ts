@@ -156,6 +156,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   instance_setting: `INSERT INTO instance_setting VALUES (1, 'closed', 48, 'setup')`,
   // #3734: a day's count of mail sends.
   mail_send_budget: `INSERT INTO mail_send_budget VALUES ('2026-12-05', 3)`,
+  // #3743: a notice of recovery the budget refused, owed to athlete 'a'.
+  owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
 };
 
 /**

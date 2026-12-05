@@ -250,6 +250,37 @@ describe('a notice outside the app on recovery (#3743, NIST SP 800-63B-4)', () =
     expectNoCodeAndNoLink(notice!, [anna.recoveryCodes[1]!, ...fresh]);
   });
 
+  it('a notice the mailer failed to send is swallowed: the recovery answers 200, no line names it, and nothing is owed', async () => {
+    const lines: string[] = [];
+    const confirmations: string[] = [];
+    let noticesTried = 0;
+    const mailer: RecoveryMailer = {
+      confirm: (_address, token) => {
+        confirmations.push(token);
+        return Promise.resolve();
+      },
+      send: () => Promise.resolve(),
+      // A transport that fails, not the day's budget: the mailer has logged
+      // it itself, so the identity adds nothing and keeps nothing.
+      notice: () => {
+        noticesTried += 1;
+        return Promise.reject(new Error('connection lost to anna@example.org'));
+      },
+    };
+    const w = await start({ emailRecovery: () => mailer, log: (line) => lines.push(line) });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org', () => confirmations.at(-1));
+    w.clock.ms += HOLD_MS;
+    const recovered = await recover(w, { recoveryCode: anna.recoveryCodes[0] });
+    expect(recovered.status).toBe(200);
+    expect(recovered.body).toEqual({ athleteId: anna.athleteId });
+    await w.identity.mailSettled();
+    expect(noticesTried).toBe(1);
+    expect(lines).toEqual([]);
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([]);
+    expect(w.instance.lines.join('\n')).not.toContain('anna@');
+  });
+
   it('a refused recovery or reset tells nobody', async () => {
     const w = await start();
     const anna = await register(w);

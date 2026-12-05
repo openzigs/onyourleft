@@ -33,6 +33,22 @@ describe('the identity’s mail queue (#3743)', () => {
     expect(lines.join('\n')).not.toContain('anna@');
   });
 
+  it('starts a task from a timer, never in the tick that queued it nor its microtasks', async () => {
+    const queue = createMailQueue(undefined);
+    let started = false;
+    queue.enqueue(() => {
+      started = true;
+      return Promise.resolve();
+    });
+    // Everything the queuing tick and its microtasks do (a handler returning
+    // its answer) runs before the task.
+    for (let n = 0; n < 20; n += 1) await Promise.resolve();
+    expect(started).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await queue.settled();
+    expect(started).toBe(true);
+  });
+
   it('drops a task over its limit, and says so with no detail', async () => {
     const lines: string[] = [];
     const queue = createMailQueue((line) => lines.push(line), 2);

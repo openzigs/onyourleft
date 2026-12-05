@@ -421,6 +421,17 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   reserveMailSend: {
     notAScopedRead: 'a write, instance-wide: the day’s count of mail sends (#3734), no athlete',
   },
+  oweRecoveryNotice: {
+    notAScopedRead:
+      'a write: the notice the identity could not send for the athlete it names (#3743)',
+  },
+  listOwedRecoveryNotices: {
+    notAScopedRead:
+      'the instance’s own retry of owed notices (#3743): read only by the mail queue, which mails each to its own address; no route returns a row',
+  },
+  settleOwedRecoveryNotice: {
+    notAScopedRead: 'a write, by the athlete and address of the notice that was sent (#3743)',
+  },
   openAdminSessionWithCode: {
     notAScopedRead:
       'a write: the code is what admits, and the session is opened for the owner the admin layer named (#2641)',
