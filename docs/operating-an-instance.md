@@ -860,9 +860,37 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
   does. A send that fails still counts: the provider may have counted it.
 - **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
-  `connection`, `tls`, `auth`, `refused-by-server`, `protocol` or `other`) or `refused` (`budget`).
-  Never the address, the code, the subject, the body or the server's own words, which quote the
-  address. A recovery request whose mail failed answers as an unknown address does and stores no code.
+  `connection`, `tls`, `auth`, `refused-by-server`, `protocol` or `other`) or `refused` (`budget`, or
+  `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
+  which quote the address. A recovery request whose mail failed answers as an unknown address does
+  and stores no code.
+
+**Every mail goes out after its request is answered (#3743).** `POST /v1/auth/recover/email`
+answers `204` at once, the same way and in the same time whether or not the address is a rider's:
+looking it up, making the code, talking to the mail server and storing the code all happen afterwards,
+in the instance's mail queue, one mail at a time. A failure there is swallowed and logged without the
+address. At most 100 mails wait; one more is dropped and logged as `refused` `queue-full`.
+
+**A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
+account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
+(the full reset, or a recovery that chose it), every address that was established at that moment
+gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
+removed. It carries no code and no link. Each notice counts against the daily budget like any other
+mail.
+
+**Before the first send, lock down the mail provider account** (#3743). Write down that each step
+is done, but never the values: no key, key ID, account ID or DNS record goes in the repository, an
+issue or a pull request.
+
+1. Make an API key or SMTP credential that **can only send**, restricted to the one sending domain,
+   and use it as `OYL_INSTANCE_SMTP_USER` and `smtp-password`. Never use an account-wide key.
+2. Turn on **two-factor authentication or a passkey** on the provider account.
+3. Publish **SPF**, **DKIM** and a **DMARC** policy for the sending domain, and confirm with the
+   provider's own check that all three pass before the first rider's mail.
+
+Email recovery is a way back into an account, **not a way to sign in**: say *recover*, never "sign in
+by email", wherever it is described (NIST SP 800-63B-4 does not count a mailbox as an
+authenticator).
 
 Whoever writes another mailer, read the rest of this section first.
 

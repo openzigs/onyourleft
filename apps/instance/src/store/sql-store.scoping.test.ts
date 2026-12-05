@@ -224,7 +224,8 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'a write; scoping is recovery-addresses.test.ts’s (three athletes)',
   },
   recoverAccount: {
-    notAScopedRead: 'recovery: the code or the token is what names the athlete (#773, #1194)',
+    notAScopedRead:
+      'recovery: the code or the token is what names the athlete (#773, #1194); its `noticeTo` is that athlete’s addresses alone, held by recovery-notice.test.ts (#3743)',
   },
   getRoom: { notAScopedRead: 'a room belongs to no athlete' },
   getRoomCourse: { notAScopedRead: 'a room’s course belongs to the room, not to an athlete' },

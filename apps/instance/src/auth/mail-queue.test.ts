@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { describe, expect, it } from 'vitest';
+
+import { createMailQueue, MAIL_QUEUE_LIMIT } from './mail-queue.ts';
+
+describe('the identity’s mail queue (#3743)', () => {
+  it('runs tasks one at a time, in order, and a task that throws stops none after it', async () => {
+    const lines: string[] = [];
+    const queue = createMailQueue((line) => lines.push(line));
+    const ran: string[] = [];
+    let running = 0;
+    let most = 0;
+    const task =
+      (name: string, fail = false) =>
+      async () => {
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise((resolve) => setImmediate(resolve));
+        ran.push(name);
+        running -= 1;
+        if (fail) throw new TypeError('quoting anna@example.org');
+      };
+    expect(queue.enqueue(task('a'))).toBe(true);
+    queue.enqueue(task('b', true));
+    queue.enqueue(task('c'));
+    await queue.settled();
+    expect(ran).toEqual(['a', 'b', 'c']);
+    expect(most).toBe(1);
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      { event: 'unhandled', route: null, error: 'TypeError' },
+    ]);
+    expect(lines.join('\n')).not.toContain('anna@');
+  });
+
+  it('drops a task over its limit, and says so with no detail', async () => {
+    const lines: string[] = [];
+    const queue = createMailQueue((line) => lines.push(line), 2);
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const ran: number[] = [];
+    expect(queue.enqueue(() => gate.then(() => void ran.push(1)))).toBe(true);
+    expect(queue.enqueue(() => Promise.resolve(void ran.push(2)))).toBe(true);
+    expect(queue.enqueue(() => Promise.resolve(void ran.push(3)))).toBe(false);
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      { event: 'mail', state: 'refused', code: 'queue-full' },
+    ]);
+    release();
+    await queue.settled();
+    expect(ran).toEqual([1, 2]);
+    // Room again once they have run.
+    expect(queue.enqueue(() => Promise.resolve(void ran.push(4)))).toBe(true);
+    await queue.settled();
+    expect(ran).toEqual([1, 2, 4]);
+    expect(MAIL_QUEUE_LIMIT).toBe(100);
+  });
+});

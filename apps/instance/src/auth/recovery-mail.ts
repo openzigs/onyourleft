@@ -72,3 +72,65 @@ export function confirmationMailText(token: string, askedByAddedAt: number): Rec
     ].join('\n'),
   };
 }
+
+/**
+ * What a notice of recovery reports (#3743): a key added by recovery, every
+ * other key signed out with it, and the codes replaced (which also removes
+ * every recovery address).
+ */
+export type RecoveryChange = 'key_added' | 'other_keys_signed_out' | 'codes_replaced';
+
+/** When a notice says a change happened: "5 December 2026 at 14:03 UTC". */
+export function mailMoment(unixSeconds: number): string {
+  const at = new Date(unixSeconds * 1000);
+  const day = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(at);
+  const time = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'UTC',
+  }).format(at);
+  return `${day} at ${time} UTC`;
+}
+
+const CHANGE_LINES: Readonly<Record<RecoveryChange, string>> = {
+  key_added: '- a new device was added to the account, by recovery;',
+  other_keys_signed_out: '- every other device was signed out of the account;',
+  codes_replaced:
+    '- the account’s recovery codes were replaced, and its recovery addresses, this one among them, were removed.',
+};
+
+/**
+ * The notice of a recovery (#3743, NIST SP 800-63B-4): sent to every address
+ * that was ESTABLISHED when it happened, outside the app, so a rider whose
+ * account somebody else recovered hears of it somewhere that somebody does
+ * not control. It says what happened and when, and carries **no code and no
+ * link**: there is nothing in it to follow or to type.
+ *
+ * ⚠️ **A DRAFT for the owner's approval**, as the two mails above are.
+ */
+export function recoveryNoticeText(
+  changes: readonly RecoveryChange[],
+  unixSeconds: number,
+): RecoveryMailText {
+  return {
+    subject: changes.includes('key_added')
+      ? 'Your On Your Left account was recovered'
+      : 'Your On Your Left recovery codes were replaced',
+    text: [
+      'The On Your Left account that uses this address for recovery has changed.',
+      '',
+      `On ${mailMoment(unixSeconds)}:`,
+      ...changes.map((change) => CHANGE_LINES[change]),
+      '',
+      'If this was you, there is nothing to do.',
+      'If it was not you, open the On Your Left app on a device you still have, look at the account’s devices, remove any you do not know, and reset recovery. If you have no device left, recover the account with a recovery code you kept.',
+      'This mail carries no code and no link, and nothing in it needs to be typed anywhere.',
+    ].join('\n'),
+  };
+}

@@ -767,6 +767,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         now,
         // #2784 (ADR 0080 D-3): no stranger's account before the owner claims it.
         refuseWhileUnclaimed: setupOn,
+        // #3743: where a queued mail's unexpected failure is logged.
+        log,
         // #3734: email recovery, only where the operator configured SMTP;
         // without it every email-recovery route answers `not_found`.
         ...(server.mail === undefined || mailCounters === undefined

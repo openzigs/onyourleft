@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * Recovery mail, hardened (#3743), end to end through the real listener and
+ * `POST /v1/sealed`, every write read back through a FRESH store:
+ *
+ * - `POST /v1/auth/recover/email` answers before any mail is sent, the same
+ *   way for a rider's address and a stranger's; the lookup, the code and the
+ *   send run in the identity's mail queue (`mail-queue.ts`);
+ * - a failure in that queue is swallowed and logged without the address;
+ * - a notice goes OUTSIDE the app, to every established recovery address,
+ *   when a key is added by recovery or the codes are replaced (NIST SP
+ *   800-63B-4), saying what and when, with no code and no link.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { RECOVER_PURPOSE } from '@onyourleft/domain';
+
+import { RECOVERY_ADDRESS_HOLD_SECONDS, type RecoveryMailer } from './identity.ts';
+import { mailMoment, type RecoveryMailText } from './recovery-mail.ts';
+import {
+  startIdentityInstance,
+  testDevice,
+  type IdentityInstance,
+  type TestDevice,
+} from './identity-testing.ts';
+
+let world: IdentityInstance | undefined;
+afterEach(async () => {
+  await world?.close();
+  world = undefined;
+});
+
+async function start(
+  options: Parameters<typeof startIdentityInstance>[0] = {},
+): Promise<IdentityInstance> {
+  world = await startIdentityInstance({ emailRecovery: true, ...options });
+  return world;
+}
+
+interface Rider {
+  readonly device: TestDevice;
+  readonly token: string;
+  readonly athleteId: string;
+  readonly recoveryCodes: string[];
+}
+
+async function register(w: IdentityInstance): Promise<Rider> {
+  const device = await testDevice();
+  const signed = await w.signIn(device);
+  expect(signed.status, JSON.stringify(signed.body)).toBe(200);
+  return {
+    device,
+    token: signed.body.sessionToken as string,
+    athleteId: signed.body.athleteId as string,
+    recoveryCodes: signed.body.recoveryCodes as string[],
+  };
+}
+
+/** `rider` gives and confirms `address`, reading the code from `codeFor`. */
+async function bind(
+  w: IdentityInstance,
+  rider: Rider,
+  address: string,
+  codeFor: () => string | undefined = () => w.confirmations.at(-1)?.token,
+): Promise<void> {
+  const given = await w.call('POST', '/v1/auth/recovery-email', {
+    token: rider.token,
+    body: { address },
+  });
+  expect(given.status, JSON.stringify(given.body)).toBe(204);
+  const confirmed = await w.call('POST', '/v1/auth/recovery-email/confirm', {
+    token: rider.token,
+    body: { token: codeFor() },
+  });
+  expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(204);
+}
+
+/** `recover` on a NEW device, with a code or a mailed token. */
+async function recover(
+  w: IdentityInstance,
+  proof: { recoveryCode?: string; emailToken?: string },
+  options: { reset?: boolean; revokeOtherKeys?: boolean } = {},
+): Promise<{ status: number; body: unknown }> {
+  const device = await testDevice();
+  const statement = await device.statement(await w.nonceFor(device), {
+    purpose: RECOVER_PURPOSE,
+    issuedAt: Math.floor(w.clock.ms / 1000),
+  });
+  return w.call('POST', '/v1/auth/recover', { body: { ...statement, ...proof, ...options } });
+}
+
+const HOLD_MS = (RECOVERY_ADDRESS_HOLD_SECONDS + 1) * 1000;
+
+/** A notice says what and when, and holds nothing to follow or to type. */
+function expectNoCodeAndNoLink(mail: RecoveryMailText, secrets: readonly string[]): void {
+  expect(mail.text).not.toMatch(/https?:|www\.|:\/\//i);
+  expect(mail.text).not.toMatch(/code: /i);
+  for (const secret of secrets) expect(mail.text).not.toContain(secret);
+}
+
+describe('POST /v1/auth/recover/email answers before any mail is sent (#3743)', () => {
+  it('answers a rider’s address and a stranger’s identically while the mail server has not answered at all', async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const confirmations: string[] = [];
+    const sent: { address: string; token: string }[] = [];
+    const mailer: RecoveryMailer = {
+      confirm: (_address, token) => {
+        confirmations.push(token);
+        return Promise.resolve();
+      },
+      // A mail server that does not answer until the test lets it.
+      send: async (address, token) => {
+        await gate;
+        sent.push({ address, token });
+      },
+      notice: () => Promise.resolve(),
+    };
+    const w = await start({ emailRecovery: () => mailer });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org', () => confirmations.at(-1));
+    w.clock.ms += HOLD_MS;
+
+    const ask = async (address: string) => {
+      const response = await w.request('POST', '/v1/auth/recover/email', { body: { address } });
+      return {
+        status: response.status,
+        type: response.headers.get('content-type'),
+        body: await response.text(),
+      };
+    };
+    const known = await ask('anna@example.org');
+    const unknown = await ask('nobody@example.org');
+    // Both answered while the send is still waiting on the server.
+    expect(sent).toEqual([]);
+    expect(known).toEqual(unknown);
+    expect(known.status).toBe(204);
+    expect(await w.freshRead((store) => store.listEmailRecoveryTokens(anna.athleteId))).toEqual([]);
+
+    // The server answers: the mail goes, and only then is its code stored.
+    release();
+    await w.identity.mailSettled();
+    expect(sent.map((each) => each.address)).toEqual(['anna@example.org']);
+    expect(
+      await w.freshRead((store) => store.listEmailRecoveryTokens(anna.athleteId)),
+    ).toHaveLength(1);
+  });
+
+  it('a failure in the queue is swallowed and logged by its name alone: no address, and the answer is the same', async () => {
+    const lines: string[] = [];
+    const w = await start({
+      log: (line) => lines.push(line),
+      storeSeenBy: (store) => ({
+        ...store,
+        putEmailRecoveryToken: () => Promise.reject(new Error('disk full at anna@example.org')),
+      }),
+    });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    w.clock.ms += HOLD_MS;
+    const known = await w.call('POST', '/v1/auth/recover/email', {
+      body: { address: 'anna@example.org' },
+    });
+    const unknown = await w.call('POST', '/v1/auth/recover/email', {
+      body: { address: 'nobody@example.org' },
+    });
+    expect(known).toEqual(unknown);
+    expect(w.mail.map((each) => each.address)).toEqual(['anna@example.org']);
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      { event: 'unhandled', route: null, error: 'Error' },
+    ]);
+    expect(`${lines.join('\n')}\n${w.instance.lines.join('\n')}`).not.toContain('anna@');
+  });
+});
+
+describe('a notice outside the app on recovery (#3743, NIST SP 800-63B-4)', () => {
+  it('a key added by a recovery code: every ESTABLISHED address is told what and when, and a held one is not', async () => {
+    const w = await start();
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    // Another rider's address, established too, hears nothing of Anna's account.
+    const bob = await register(w);
+    await bind(w, bob, 'bob@example.org');
+    w.clock.ms += HOLD_MS;
+    // A second address, still inside its week's hold: it recovers nothing, and is not told.
+    await bind(w, anna, 'anna@elsewhere.example.org');
+    w.clock.ms += 60_000;
+    const before = w.notices.length;
+
+    const recovered = await recover(w, { recoveryCode: anna.recoveryCodes[0] });
+    expect(recovered.body).toEqual({ athleteId: anna.athleteId });
+    const at = Math.floor(w.clock.ms / 1000);
+    const notices = w.notices.slice(before);
+    expect(notices.map((each) => each.address)).toEqual(['anna@example.org']);
+    const [notice] = notices;
+    expect(notice!.subject).toBe('Your On Your Left account was recovered');
+    expect(notice!.text).toContain('a new device was added to the account, by recovery');
+    expect(notice!.text).toContain(`On ${mailMoment(at)}:`);
+    expect(notice!.text).not.toContain('signed out');
+    expect(notice!.text).not.toContain('codes were replaced');
+    expectNoCodeAndNoLink(notice!, [anna.recoveryCodes[0]!, anna.token]);
+  });
+
+  it('a recovery by mailed code that signs out every other key and resets: told at the addresses the reset cleared', async () => {
+    const w = await start();
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    w.clock.ms += HOLD_MS;
+    await w.call('POST', '/v1/auth/recover/email', { body: { address: 'anna@example.org' } });
+    const emailToken = w.mail.at(-1)!.token;
+
+    const recovered = await recover(w, { emailToken }, { reset: true, revokeOtherKeys: true });
+    expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+    // The reset cleared the address…
+    expect(await w.freshRead((store) => store.listRecoveryEmails(anna.athleteId))).toEqual([]);
+    // …and it was told, once, of all three.
+    expect(w.notices.map((each) => each.address)).toEqual(['anna@example.org']);
+    const [notice] = w.notices;
+    expect(notice!.text).toContain('a new device was added to the account, by recovery');
+    expect(notice!.text).toContain('every other device was signed out of the account');
+    expect(notice!.text).toContain('the account’s recovery codes were replaced');
+    const fresh = (recovered.body as { recoveryCodes: string[] }).recoveryCodes;
+    expectNoCodeAndNoLink(notice!, [emailToken, ...fresh]);
+  });
+
+  it('the full reset: told at every established address, which it clears, with no code', async () => {
+    const w = await start();
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    w.clock.ms += HOLD_MS;
+    const reset = await w.call('POST', '/v1/auth/recovery/reset', {
+      token: anna.token,
+      body: { recoveryCode: anna.recoveryCodes[1] },
+    });
+    expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+    expect(w.notices.map((each) => each.address)).toEqual(['anna@example.org']);
+    const [notice] = w.notices;
+    expect(notice!.subject).toBe('Your On Your Left recovery codes were replaced');
+    expect(notice!.text).toContain('the account’s recovery codes were replaced');
+    expect(notice!.text).not.toContain('added to the account');
+    const fresh = (reset.body as { recoveryCodes: string[] }).recoveryCodes;
+    expectNoCodeAndNoLink(notice!, [anna.recoveryCodes[1]!, ...fresh]);
+  });
+
+  it('a refused recovery or reset tells nobody', async () => {
+    const w = await start();
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    w.clock.ms += HOLD_MS;
+    expect((await recover(w, { recoveryCode: 'zzzz-zzzz-zzzz-zzzz' })).status).toBe(401);
+    const refused = await w.call('POST', '/v1/auth/recovery/reset', {
+      token: anna.token,
+      body: { recoveryCode: 'zzzz-zzzz-zzzz-zzzz' },
+    });
+    expect(refused.status).toBe(401);
+    expect(w.notices).toEqual([]);
+  });
+});

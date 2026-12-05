@@ -22,7 +22,11 @@ import {
   testDevice,
   type IdentityInstance,
 } from '../auth/identity-testing.ts';
-import { confirmationMailText, recoveryMailText } from '../auth/recovery-mail.ts';
+import {
+  confirmationMailText,
+  recoveryMailText,
+  recoveryNoticeText,
+} from '../auth/recovery-mail.ts';
 import { HttpCounters, renderMetrics } from '../metrics.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import type { SqlStore } from '../store/sql-store.ts';
@@ -119,11 +123,15 @@ describe('the SMTP mailer sends the instance’s text and nothing else (#3734, A
       await mailer.send(ADDRESS, TOKEN, written);
       const confirmation = confirmationMailText(TOKEN, 1_790_000_000);
       await mailer.confirm(ADDRESS, TOKEN, confirmation);
+      // #3743: the notice of a recovery, by the same road.
+      const notice = recoveryNoticeText(['key_added', 'codes_replaced'], 1_790_000_000);
+      await mailer.notice(ADDRESS, notice);
 
-      expect(server.messages).toHaveLength(2);
+      expect(server.messages).toHaveLength(3);
       for (const [message, mail] of [
         [server.messages[0]!, written],
         [server.messages[1]!, confirmation],
+        [server.messages[2]!, notice],
       ] as const) {
         expect(message.encrypted).toBe(true);
         expect(message.auth).toEqual({ user: 'mailer', pass: PASSWORD });
@@ -136,8 +144,9 @@ describe('the SMTP mailer sends the instance’s text and nothing else (#3734, A
         expect(headers).not.toMatch(/multipart|text\/html/i);
         expect(message.data.toString('latin1')).not.toMatch(/https?:|oyl:/i);
       }
-      expect(counters).toMatchObject({ sent: 2, failed: 0, refused: 0 });
+      expect(counters).toMatchObject({ sent: 3, failed: 0, refused: 0 });
       expect(events(lines)).toEqual([
+        { event: 'mail', state: 'sent' },
         { event: 'mail', state: 'sent' },
         { event: 'mail', state: 'sent' },
       ]);

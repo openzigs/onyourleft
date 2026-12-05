@@ -185,5 +185,6 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
   return {
     send: (address, _token, mail) => deliver(address, mail),
     confirm: (address, _token, mail) => deliver(address, mail),
+    notice: (address, mail) => deliver(address, mail),
   };
 }

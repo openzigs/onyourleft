@@ -165,6 +165,8 @@ export interface IdentityInstance {
   readonly mail: { address: string; token: string; subject: string; text: string }[];
   /** Mail a code confirming a recovery address would have sent (#865, #1194). */
   readonly confirmations: { address: string; token: string; subject: string; text: string }[];
+  /** Notices of recovery the instance would have sent (#3743). */
+  readonly notices: { address: string; subject: string; text: string }[];
   /**
    * POST or GET a JSON body; answers the status and the parsed body.
    *
@@ -404,6 +406,7 @@ export async function startIdentityInstance(
   const store = await openSqlStore(path);
   const mail: { address: string; token: string; subject: string; text: string }[] = [];
   const confirmations: { address: string; token: string; subject: string; text: string }[] = [];
+  const notices: { address: string; subject: string; text: string }[] = [];
   const {
     emailRecovery,
     storeSeenBy,
@@ -471,6 +474,11 @@ export async function startIdentityInstance(
               confirm: (address, token, written) => {
                 if (emailRecovery === 'failing') return Promise.reject(new Error('no mail'));
                 confirmations.push({ address, token, ...written });
+                return Promise.resolve();
+              },
+              notice: (address, written) => {
+                if (emailRecovery === 'failing') return Promise.reject(new Error('no mail'));
+                notices.push({ address, ...written });
                 return Promise.resolve();
               },
             },
@@ -834,6 +842,10 @@ export async function startIdentityInstance(
     const text = await response.text();
     const body = text === '' ? null : (JSON.parse(text) as unknown);
     remember(callOptions.body, body, signers.get(response));
+    // #3743: every mail is sent after its request is answered. A test reads
+    // `mail` straight after `call`, so `call` waits for the queue; a test of
+    // the queue itself uses `request`, which does not.
+    await identity.mailSettled();
     return { status: response.status, body };
   };
 
@@ -866,6 +878,7 @@ export async function startIdentityInstance(
     tactics,
     admin: madeAdmin.value,
     confirmations,
+    notices,
     call,
     request,
     answeringAs: (path, answer) => async (request) => {

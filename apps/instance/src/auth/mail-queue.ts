@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The identity's mail queue (#3743): every mail it sends — a recovery code, a
+ * notice of recovery — is a task here, run one at a time AFTER the request
+ * that asked for it has been answered.
+ *
+ * ⚠️ **Why**: `POST /v1/auth/recover/email` must answer the same way and in
+ * the same time whether or not the address is a rider's. Looking the address
+ * up, minting a code, talking to a mail server for seconds and storing the
+ * code all happen only for a held address, so all of it happens here, where
+ * no response waits on it.
+ *
+ * A task that throws is swallowed: the mailer has logged its own failure
+ * without the address (`mail/smtp-mailer.ts`), and anything else is logged
+ * by its NAME alone (`log.ts` §`logUnhandled`). Nothing a task does reaches a
+ * response. At most {@link MAIL_QUEUE_LIMIT} wait: one more is dropped and
+ * logged, so a flood the rate limits let through cannot grow memory without
+ * bound.
+ */
+
+import { logEvent, logUnhandled, type LogSink } from '../log.ts';
+
+/** Tasks waiting at once. Far over what the rate limits let through in a mail server's timeout. */
+export const MAIL_QUEUE_LIMIT = 100;
+
+export interface MailQueue {
+  /** Queue `task`: `false`, and it never runs, when {@link MAIL_QUEUE_LIMIT} are waiting. */
+  enqueue(task: () => Promise<void>): boolean;
+  /** Resolves once every task queued so far has run (for a test, and for a stop). */
+  settled(): Promise<void>;
+}
+
+export function createMailQueue(log: LogSink | undefined, limit = MAIL_QUEUE_LIMIT): MailQueue {
+  let tail: Promise<void> = Promise.resolve();
+  let waiting = 0;
+  return {
+    enqueue(task) {
+      if (waiting >= limit) {
+        if (log !== undefined) logEvent(log, 'mail', { state: 'refused', code: 'queue-full' });
+        return false;
+      }
+      waiting += 1;
+      tail = tail
+        .then(task)
+        .catch((error: unknown) => {
+          if (log !== undefined) logUnhandled(log, null, error);
+        })
+        .finally(() => {
+          waiting -= 1;
+        });
+      return true;
+    },
+    settled: () => tail,
+  };
+}

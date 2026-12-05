@@ -478,9 +478,13 @@ export interface Recovery {
   readonly revokeOtherKeys: boolean;
 }
 
-/** What a `recover` did: `unbound` when its mailed token's address is gone or still held. */
+/**
+ * What a `recover` did: `unbound` when its mailed token's address is gone or still held.
+ * `noticeTo` is every address that was ESTABLISHED when the key was added, read before
+ * a reset cleared it (#3743): where the notice of the recovery goes.
+ */
 export type RecoveryOutcome =
-  | Take<{ readonly athleteId: string }>
+  | Take<{ readonly athleteId: string; readonly noticeTo: readonly string[] }>
   | { readonly outcome: 'unbound' }
   | { readonly outcome: 'key_in_use' };
 
@@ -4864,6 +4868,19 @@ function storeOver(
             if (taken.outcome !== 'taken') return { outcome: taken.outcome };
             athleteId = taken.athleteId;
           }
+          // #3743: the addresses told of this recovery, read before the
+          // options below can clear them — a reset clears every address, and
+          // the rider must still hear of it at the ones they had.
+          const noticeTo = (
+            await trx
+              .selectFrom('recovery_email')
+              .select(['address', 'confirmed_at'])
+              .where('athlete_id', '=', athleteId)
+              .orderBy('address')
+              .execute()
+          )
+            .filter((row) => isEstablished({ confirmedAt: row.confirmed_at }, heldSince))
+            .map((row) => row.address);
           await trx
             .insertInto('device_key')
             .values({
@@ -4899,7 +4916,7 @@ function storeOver(
           if (recovery.resetCodeSha256s !== undefined) {
             await resetIn(trx, athleteId, at, publicKey, recovery.resetCodeSha256s);
           }
-          return { outcome: 'taken', athleteId };
+          return { outcome: 'taken', athleteId, noticeTo };
         }),
       ),
 
