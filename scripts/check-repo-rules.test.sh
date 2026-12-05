@@ -1905,6 +1905,53 @@ track_in_fixture "${backups[@]}"
 run_fixture
 expect_refused "a backup" "${backups[@]}"
 
+# An editor's or merge tool's copy of a refused name is refused as well (the
+# #3758 security review): it holds the file's content, and `git add -A` while
+# the file is open stages vim's swap file with no force needed. Every sample as
+# vim's `.name.swp` and `.name.swo`, Emacs's `#name#`, a merge tool's `.orig`,
+# nano's `.save`, and a backup of a backup (`.bak~`), which unwraps twice.
+# `sample_copy <sample> <prefix> <suffix>`: the sample's name wrapped, in the
+# sample's own directory.
+sample_copy() {
+  local dir="" name="${1##*/}"
+  case "$1" in */*) dir="${1%/*}/" ;; esac
+  printf '%s%s%s%s' "${dir}" "$2" "${name}" "$3"
+}
+editor_copies=()
+for sample in "${refusing_samples[@]}"; do
+  editor_copies+=("$(sample_copy "${sample}" . .swp)" "$(sample_copy "${sample}" '#' '#')" \
+    "${sample}.orig")
+done
+for sample in "${refusing_seconds[@]}"; do
+  editor_copies+=("$(sample_copy "${sample}" . .swo)" "${sample}.save" "${sample}.bak~")
+done
+new_fixture
+track_in_fixture "${editor_copies[@]}"
+run_fixture
+expect_refused "an editor copy" "${editor_copies[@]}"
+
+# The copies that need the unwrapping itself, not a glob that happens to match
+# the copy's own name: vim's swap file for `id_rsa` is `.id_rsa.swp`, which
+# `id_rsa*` does not match until the leading `.` is off; the same in upper
+# case, which `nocasematch` must reach in the unwrapping too.
+named_copies=(deploy/.id_rsa.swp deploy/.id_ed25519.swo '#.mcp.json#' 'deploy/#id_rsa#'
+  .mcp.json.swp .mcp.json.bak~ deploy/server.pem.orig deploy/rclone.conf.save)
+new_fixture
+track_in_fixture "${named_copies[@]}"
+run_fixture
+expect_refused "an editor copy" "${named_copies[@]}"
+new_fixture
+track_in_fixture DEPLOY/.ID_RSA.SWP DEPLOY/SERVER.PEM.BAK '#.MCP.JSON#' RCLONE.CONF.ORIG
+run_fixture
+expect_refused "an editor copy in upper case" DEPLOY/.ID_RSA.SWP DEPLOY/SERVER.PEM.BAK \
+  '#.MCP.JSON#' RCLONE.CONF.ORIG
+# And not a copy of a name the list does not refuse.
+new_fixture
+track_in_fixture notes.md.orig .notes.md.swp '#notes.md#' notes.md.save docs/.readme.swo
+run_fixture
+expect_allowed "an editor copy of an ordinary name" notes.md.orig .notes.md.swp '#notes.md#' \
+  notes.md.save docs/.readme.swo
+
 # The `.example` exemption is an allow-list now, not a suffix (#3738 criterion
 # 3). A key name with `.example` on it is a key; anything under a deploy's
 # `secrets/` is refused whatever its name, even one the allow-list names; and a
@@ -1925,6 +1972,22 @@ expect_refused "under secrets/, even an allowed name:" \
   apps/instance/deploy/vps/secrets/id_ed25519.pub
 expect_refused "below a directory named like a template:" \
   deploy/instance.env.example/server.pem .mcp.json.example/.netrc
+
+# No `!` line re-allows anything below a directory a refusing directory glob
+# matched, any directory glob and not only `secrets/` (the #3758 security
+# review): git cannot re-include a file below an ignored directory, so
+# `caddy_data/x.env.example` is ignored there and must be refused here.
+below_ignored_dir=(caddy_data/x.env.example ops/caddy_data/id_foo.pub
+  caddy_config/.mcp.json.example apps/instance/deploy/vps/caddy_config/restic-password.example)
+# And no `!` line re-allows a key name (#3738 criterion 3): `!*.env.example`
+# and `!*.tfstate*.example` match `id_rsa.env.example` too.
+key_templates=(id_rsa.env.example deploy/id_dsa.env.example ops/id_ecdsa.tfstate.example
+  id_ed25519.env.example deploy/id_rsa_backup.tfstate.example)
+new_fixture
+track_in_fixture "${below_ignored_dir[@]}" "${key_templates[@]}"
+run_fixture
+expect_refused "below an ignored directory, even an allowed name:" "${below_ignored_dir[@]}"
+expect_refused "a key name with a template's suffix:" "${key_templates[@]}"
 
 # `.mcp.json` at the root and deep, side by side in one repository: the pair the
 # review asked for, so a rule that only reads one of them fails here by name.
@@ -1955,7 +2018,8 @@ check_committable() {
     ok ".gitignore leaves $1 committable"
   fi
 }
-for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}"; do
+for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}" \
+  "${editor_copies[@]}" "${named_copies[@]}" "${below_ignored_dir[@]}" "${key_templates[@]}"; do
   check_ignored "${sample}"
 done
 for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}"; do
@@ -2335,6 +2399,23 @@ expect_status "the range check refuses a file a merge commit adds" 1 $? "${out}"
   "REL003: .dev.vars: added in ${merged}"
 out="$(cd "${fixture_root}" && bash "${SECRET_PATHS}" sideways 2>&1)"
 expect_status "the range check fails closed on an unknown mode" 2 $? "${out}" "usage"
+# A secret renamed into place reads as the add it is (`--no-renames`; the #3758
+# security review): added under a harmless name, `git mv`'d to `.mcp.json` in a
+# later commit, and deleted in a third. With rename detection on, which is
+# `git log`'s default, the second commit is a rename and no commit adds it.
+renamed_base="$(fixture_git rev-parse HEAD)"
+printf '{"placeholder": "not a secret, long enough to read as a rename"}\n' \
+  > "${fixture_root}/notes.txt"
+git -C "${fixture_root}" add notes.txt
+fixture_git commit -q -m notes
+git -C "${fixture_root}" mv notes.txt .mcp.json
+fixture_git commit -q -m rename
+renamed="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" rm -q .mcp.json
+fixture_git commit -q -m delete
+out="$(run_range "${renamed_base}" "$(fixture_git rev-parse HEAD)")"
+expect_status "the range check refuses a secret renamed into place and deleted" 1 $? "${out}" \
+  "REL003: .mcp.json: added in ${renamed}"
 cleanup_fixture
 
 # --- REL003: the paths #3726 added ------------------------------------------

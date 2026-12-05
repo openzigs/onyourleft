@@ -19,27 +19,36 @@
 #   * A line starting `!` re-allows what an EARLIER line refused, and the last
 #     line that matches decides, as in `.gitignore`. So a refusing line placed
 #     after a `!` line wins again.
-#   * `*` matches anything, `/` included. That is wider than git's `*`, so the
-#     rule refuses everything `.gitignore` ignores and occasionally more; never
-#     less.
+#   * `*` matches anything, `/` included. That is wider than git's `*`.
 #
-# Three things are fixed here rather than in the list:
+# So the rule refuses everything the list's lines make `.gitignore` ignore, and
+# occasionally more; never less, with one known exception: a listed NAME used
+# as a directory (`id_rsa_keys/notes.txt`) is ignored by git and not refused
+# here, because a name glob is compared with the last component only (#3761).
+#
+# Four things are fixed here rather than in the list:
 #
 #   * Matching ignores case (`nocasematch`), so `.MCP.JSON` and `Server.PEM` are
 #     refused. A case-insensitive file system (macOS, Windows) opens either name.
-#   * A `!` line never re-allows a path with a `secrets/` directory in it.
-#     `.gitignore` cannot re-include a file below an ignored directory, and the
-#     rule holds to that too, whatever a later `!` line says.
-#   * A backup of a refused name is refused: `.mcp.json.bak`, `server.pem~`.
-#     The path is checked again with the suffix taken off.
+#   * A `!` line never re-allows a path below a directory a refusing directory
+#     glob matched (`caddy_data/`, a deploy's `secrets/`): `.gitignore` cannot
+#     re-include a file below an ignored directory, and neither can this.
+#   * A `!` line never re-allows a path with a `secrets/` directory anywhere in
+#     it, whether or not a directory glob names that directory.
+#   * An editor or backup copy of a refused name is refused: `.mcp.json.bak`,
+#     `server.pem~`, `prod.env.orig`, `prod.env.save`, vim's `.prod.env.swp`
+#     and `.prod.env.swo`, Emacs's `#prod.env#`. The copy's name is unwrapped
+#     and checked again, as many times as it unwraps (`.mcp.json.bak~`).
 #
 # Usage:
 #   . scripts/hosted-secret-paths.sh
 #   hosted_secret_load scripts/hosted-secret-paths.txt   # 0, 1 not found, 2 no glob
 #   hosted_secret_match "deploy/id_rsa" && echo "refused by ${HOSTED_SECRET_MATCHED}"
 
-# The backup suffixes a refused name is checked under as well (#3738).
-HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~')
+# The suffixes an editor or backup copy of a refused name carries; the name is
+# checked again with each taken off (#3738). vim's `.swp` and `.swo` also take
+# a leading `.` off, and Emacs's `#name#` is unwrapped separately.
+HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~' '.orig' '.save' '.swp' '.swo')
 
 # One entry per list line, in list order: whether it re-allows (1) or refuses
 # (0), the kind of match, and the pattern bash's `case` compares.
@@ -103,13 +112,15 @@ hosted_secret_load() {
 # that decides, or to "" when nothing refuses the path or a later `!` line
 # re-allows it. Expects nocasematch to be on.
 _hosted_secret_decide() {
-  local path="$1" base="${1##*/}" i hit secret_dir=0
+  local path="$1" base="${1##*/}" i hit secret_dir=0 under_dir=0
   HOSTED_SECRET_MATCHED=""
   case "${path}" in secrets/* | */secrets/*) secret_dir=1 ;; esac
   for i in "${!_HS_KIND[@]}"; do
-    # A `!` line can only change a refusal, and never one under `secrets/`.
+    # A `!` line can only change a refusal, never one under `secrets/`, and
+    # never one below a directory a refusing directory glob matched.
     if [ "${_HS_NEGATE[i]}" -eq 1 ]; then
-      if [ -z "${HOSTED_SECRET_MATCHED}" ] || [ "${secret_dir}" -eq 1 ]; then
+      if [ -z "${HOSTED_SECRET_MATCHED}" ] || [ "${secret_dir}" -eq 1 ] \
+        || [ "${under_dir}" -eq 1 ]; then
         continue
       fi
     fi
@@ -129,6 +140,7 @@ _hosted_secret_decide() {
       HOSTED_SECRET_MATCHED=""
     else
       HOSTED_SECRET_MATCHED="${_HS_GLOB[i]}"
+      case "${_HS_KIND[i]}" in dir | dirtail) under_dir=1 ;; esac
     fi
   done
 }
@@ -138,26 +150,44 @@ _hosted_secret_decide() {
 # A global rather than output, because callers run it once per tracked file and
 # a command substitution would cost a subshell each time.
 hosted_secret_match() {
-  local path="$1" suffix status=1 was_on=0
+  local path="$1" status=1 was_on=0 copies dir name suffix stem n=0
   # Not `shopt -p` in a command substitution: that is a subshell per path.
   shopt -q nocasematch && was_on=1
   shopt -s nocasematch
-  _hosted_secret_decide "${path}"
-  if [ -n "${HOSTED_SECRET_MATCHED}" ]; then
-    status=0
-  else
+  # The path, then every name it unwraps to as an editor or backup copy, each
+  # checked in turn. Each unwrapped name is shorter, so this ends. Stripped by
+  # length, not with `%`: `nocasematch` does not reach `${name%.bak}`, and
+  # `SERVER.PEM.BAK` must unwrap as `server.pem.bak` does.
+  copies=("${path}")
+  while [ "${n}" -lt "${#copies[@]}" ]; do
+    _hosted_secret_decide "${copies[n]}"
+    if [ -n "${HOSTED_SECRET_MATCHED}" ]; then
+      status=0
+      break
+    fi
+    case "${copies[n]}" in */*) dir="${copies[n]%/*}/" ;; *) dir="" ;; esac
+    name="${copies[n]##*/}"
     for suffix in "${HOSTED_SECRET_BACKUP_SUFFIXES[@]}"; do
-      case "${path}" in
-        *"${suffix}")
-          _hosted_secret_decide "${path%"${suffix}"}"
-          if [ -n "${HOSTED_SECRET_MATCHED}" ]; then
-            status=0
-            break
-          fi
+      case "${name}" in
+        ?*"${suffix}")
+          stem="${name:0:$((${#name} - ${#suffix}))}"
+          copies+=("${dir}${stem}")
+          # vim's swap file for `prod.env` is `.prod.env.swp`.
+          case "${suffix}" in .swp | .swo)
+            case "${stem}" in .?*) copies+=("${dir}${stem#.}") ;; esac
+            ;;
+          esac
           ;;
       esac
     done
-  fi
+    # Emacs's autosave of `prod.env` is `#prod.env#`.
+    case "${name}" in '#'?*'#')
+      stem="${name#?}"
+      copies+=("${dir}${stem%?}")
+      ;;
+    esac
+    n=$((n + 1))
+  done
   [ "${was_on}" -eq 1 ] || shopt -u nocasematch
   return "${status}"
 }

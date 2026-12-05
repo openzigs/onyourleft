@@ -3000,8 +3000,9 @@ added in the range`, runs `bash scripts/check-secret-paths.sh range "$RANGE_BASE
 fails on any path in `scripts/hosted-secret-paths.txt` that **any** commit of the range adds (`git
 log -m --no-renames --diff-filter=A`), merges included.
 
-- **The range is `Commit identity`'s**, read the same way, and falls back to the last 50 commits on
-  the same conditions. It reads the pull request's payload as that step does, each read falling back
+- **The range is `Commit identity`'s**, read the same way, and falls back on the same conditions
+  to the last 50 commits that add a path (`-n` counts after `--diff-filter=A`), so at least the
+  last 50 commits and usually more. It reads the pull request's payload as that step does, each read falling back
   to the queue's field; `nightly-split.test.ts` holds both and allows the two steps alone.
 - **It fetches again**: `Commit identity` fetched commit objects only (`tree:0`), and the names a
   commit adds are in its trees. `git fetch --refetch --filter=blob:none` brings every commit and tree

@@ -35,8 +35,10 @@
 # fails, a base or head that is not a commit: each exits 2 with a message, never
 # 0. A check that could not run must not read as one that passed. `range` with a
 # base that is empty, all zeros (a new branch) or not in the clone (a forced
-# push) checks the last 50 commits of head instead, as the commit-identity
-# check beside it in CI does, and says so.
+# push) falls back to head's recent history instead, as the commit-identity
+# check beside it in CI does, and says so: the last 50 commits that ADD a path
+# (`-n` counts after `--diff-filter=A`), so it reads at least the last 50
+# commits and usually further back.
 #
 # Exit: 0 clean, 1 a secret path, 2 the check could not run.
 
@@ -92,7 +94,9 @@ check_content() {
   blob="$(mktemp)" || fail_closed "could not create a temporary file"
   if ! git cat-file blob "${prefix}${path}" > "${blob}" 2> /dev/null; then
     rm -f "${blob}"
-    # A submodule or a symbolic link is not a blob: nothing to read.
+    # A submodule is a commit, not a blob: nothing to read. (A symbolic link is
+    # a blob, mode 120000, whose content is its target's path; it is read above
+    # like any other file.)
     [ "$(git cat-file -t "${prefix}${path}" 2> /dev/null)" = blob ] || return 0
     fail_closed "git could not read ${path} (${where})"
   fi
@@ -207,7 +211,7 @@ case "${mode}" in
     head="$3"
     is_commit "${head}" || fail_closed "head '${head}' is not a commit in this clone"
     if is_zero "${base}" || ! is_commit "${base}"; then
-      printf 'check-secret-paths: no usable base, so checking the last %s commits of %s\n' \
+      printf 'check-secret-paths: no usable base, so checking the last %s commits of %s that add a path\n' \
         "${FALLBACK_COMMITS}" "${head}" >&2
       check_added -n "${FALLBACK_COMMITS}" "${head}"
     else

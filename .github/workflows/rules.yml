@@ -208,7 +208,7 @@ jobs:
       # history all the same. This refuses any hosted-secret path that ANY
       # commit of the range adds, merges included, over the same range as the
       # step above (a base that is all zeros or not fetched: the last 50
-      # commits). The step above fetched commit objects only; the names a
+      # commits that add a path, so at least 50 commits). The step above fetched commit objects only; the names a
       # commit adds are in its trees, so this fetches again with trees and no
       # blobs (`blob:none`): about 10 MB for this repository's whole history.
       # `--refetch` because a fetch that negotiates would see the commits

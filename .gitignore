@@ -94,11 +94,21 @@ tailscale-acl*.json
 !restic-password*.example
 !*.tfstate*.example
 !id_*.pub
+id_rsa*.example
+id_dsa*.example
+id_ecdsa*.example
+id_ed25519*.example
 apps/instance/deploy/**/*.pub
-# A backup of any of them is ignored as well (REL003 refuses a backup of a
-# refused name), and so is every other `.bak` and editor `~` file.
+# An editor or backup copy of any of them is ignored as well (REL003 refuses a
+# copy of a refused name), and so is every other: a `.bak`, an editor's `~`, a
+# merge tool's `.orig`, nano's `.save`, vim's swap files and Emacs's autosave.
 *.bak
 *~
+*.orig
+*.save
+*.swp
+*.swo
+\#*#
 
 # Signing material (#95, #1761): the names `scripts/check-repo-rules.sh`
 # REL001 refuses, so `git add` passes over a key before that rule ever has to
