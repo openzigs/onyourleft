@@ -758,9 +758,12 @@ describe('a room’s lap race counts down on the room’s word — #2546', () =>
           await Promise.resolve();
         });
       }
-      if (frame === lobbyFrames + COUNTDOWN_FRAMES + 1) {
+      // From Go, a frame each second, as a running room sends them: since
+      // #3750 a link silent for four is taken as lost.
+      const sinceGo = frame - (lobbyFrames + COUNTDOWN_FRAMES + 1);
+      if (sinceGo >= 0 && sinceGo % 2 === 0) {
         await act(async () => {
-          room.frame(0, [lapFrameRider(0, 0)]);
+          room.frame(sinceGo / 2, [lapFrameRider(0, 0)]);
           await Promise.resolve();
         });
       }
