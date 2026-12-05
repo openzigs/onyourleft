@@ -43,7 +43,7 @@ import {
   seedWorld,
 } from './store/testing/index.ts';
 import { startSmtpFake } from './mail/testing/smtp-fake.ts';
-import type { Caller } from './auth/identity.ts';
+import { OWED_NOTICE_MAX_AGE_SECONDS, type Caller } from './auth/identity.ts';
 import { RIDE_INPUT } from './analysis/agent-testing.ts';
 import { MASKING_ITEM_KEY, type MaskingItemBody } from './analysis/hosted.ts';
 import { importSecretKey, sealHostedKey } from './analysis/hosted-key.ts';
@@ -128,7 +128,7 @@ async function start(
   extra: {
     config?: Partial<Config>;
     resolve?: Resolver;
-    timing?: Pick<InstanceOptions, 'now' | 'sweepTimers' | 'defaultCountdownMs'>;
+    timing?: Pick<InstanceOptions, 'now' | 'sweepTimers' | 'defaultCountdownMs' | 'mailDrainMs'>;
     hosted?: Pick<InstanceOptions, 'hostedFetch'>;
     voice?: Pick<InstanceOptions, 'discordFetch' | 'voiceInviteWaitMs'>;
   } = {},
@@ -261,7 +261,7 @@ describe('the running instance forgets every rate-limited address when its windo
     // #784: the rooms' sweep is armed beside it, on the next ten-minute
     // boundary, through the same timers. Held apart here, so what follows
     // reads the rate limits' alone.
-    expect(pending).toHaveLength(4);
+    expect(pending).toHaveLength(5);
     const roomsSweep = pending.find((entry) => entry.at % ROOM_SWEEP_PERIOD_MS === 0);
     expect(roomsSweep?.at).toBe(Math.ceil(clock.ms / ROOM_SWEEP_PERIOD_MS) * ROOM_SWEEP_PERIOD_MS);
     pending.splice(pending.indexOf(roomsSweep!), 1);
@@ -277,6 +277,11 @@ describe('the running instance forgets every rate-limited address when its windo
       Math.ceil(clock.ms / NOTICE_RETENTION_SWEEP_PERIOD_MS) * NOTICE_RETENTION_SWEEP_PERIOD_MS,
     );
     pending.splice(pending.indexOf(noticeSweep!), 1);
+    // #3781: and the owed recovery notices' hourly try, with SMTP off too,
+    // since it deletes what is past its age limit: on the next hour as well.
+    const owedSweep = pending.find((entry) => entry.at % 3_600_000 === 0);
+    expect(owedSweep?.at).toBe(Math.ceil(clock.ms / 3_600_000) * 3_600_000);
+    pending.splice(pending.indexOf(owedSweep!), 1);
     await signIn(instance.url, 'Ann Rider', Math.floor(clock.ms / 1000));
     const held = instance.heldRateLimitKeys();
     expect(held).toBeGreaterThan(1);
@@ -299,8 +304,9 @@ describe('the running instance forgets every rate-limited address when its windo
     expect(pending).toHaveLength(1);
     await instance.stop();
     running = undefined;
-    // Every sweep is stopped: the rate limits', the rooms', the jobs' and the notices'.
-    expect(cleared).toBe(4);
+    // Every sweep is stopped: the rate limits', the rooms', the jobs', the
+    // notices' and the owed recovery notices'.
+    expect(cleared).toBe(5);
     expect(pending).toHaveLength(0);
   });
 });
@@ -579,6 +585,72 @@ describe('the SMTP mailer, wired — #3734', () => {
     }
   });
 
+  it('with SMTP off, still deletes a notice owed past its age limit (#3781)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    const [first] = await seeding.listOwedRecoveryNotices(10);
+    await seeding.close();
+    // A week and a second after the seeded notices were owed.
+    const clock = { ms: (first!.at + OWED_NOTICE_MAX_AGE_SECONDS + 1) * 1000 };
+    const { instance } = await start(path, {}, { timing: { now: () => clock.ms } });
+    await instance.opened;
+    const owedNow = async () => {
+      const reading = await openSqlStore(path);
+      try {
+        return await reading.listOwedRecoveryNotices(10);
+      } finally {
+        await reading.close();
+      }
+    };
+    const started = Date.now();
+    while ((await owedNow()).length > 0) {
+      if (Date.now() - started > WAIT_MS) throw new Error('timed out waiting for the age limit');
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    expect(await owedNow()).toEqual([]);
+  });
+
+  it('a stop waits for a mail in hand, but no longer than its bound (#3781)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    await seeding.close();
+    // A mail server that accepts the connection and never greets: the
+    // mailer would wait its 10 s greeting timeout on the first owed notice.
+    const server = await startSmtpFake({ tls: 'starttls', silent: true });
+    try {
+      const mail = {
+        host: '127.0.0.1',
+        port: server.port,
+        tls: 'starttls' as const,
+        user: 'mailer',
+        password: 'synthetic-password-opens-nothing',
+        from: 'recovery@example.org',
+        dailyBudget: 80,
+      };
+      // The seeded notices' own time, so none is past its age limit.
+      const { instance } = await start(
+        path,
+        { mail },
+        { timing: { now: () => 1_790_000_000_000, mailDrainMs: 400 } },
+      );
+      await instance.opened;
+      await until(() => server.connections() === 1, 'the first owed notice', WAIT_MS);
+      const stopping = Date.now();
+      await running?.stop();
+      running = undefined;
+      const took = Date.now() - stopping;
+      // It waited for the mail queue, and gave up at the bound, not the server's timeout.
+      expect(took).toBeGreaterThanOrEqual(350);
+      expect(took).toBeLessThan(4_000);
+    } finally {
+      await server.close();
+    }
+  });
+
   const recoverEmail = (url: string) =>
     fetch(`${url}/v1/auth/recover/email`, {
       method: 'POST',
@@ -607,6 +679,8 @@ describe('the SMTP mailer, wired — #3734', () => {
     expect(metrics).toContain('\noyl_mail_sent_total 0\n');
     expect(metrics).toContain('\noyl_mail_failed_total 0\n');
     expect(metrics).toContain('\noyl_mail_budget_refused_total 0\n');
+    // #3781: the mail queue's drops, wired from the identity.
+    expect(metrics).toContain('\noyl_mail_queue_dropped_total 0\n');
     await running?.stop();
     running = undefined;
 

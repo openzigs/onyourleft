@@ -18,6 +18,7 @@ import { RECOVER_PURPOSE } from '@onyourleft/domain';
 import { sha256Hex } from '../auth/crypto.ts';
 import {
   DEFAULT_LIMITS,
+  OWED_NOTICE_MAX_AGE_SECONDS,
   RECOVERY_ADDRESS_HOLD_SECONDS,
   type IdentityLimits,
 } from '../auth/identity.ts';
@@ -299,17 +300,21 @@ describe('the SMTP mailer’s log lines and metrics name no rider (#3734)', () =
     }
   });
 
-  it('counts sends, failures and budget refusals in /metrics with no label, so no address', () => {
+  it('counts sends, failures, budget refusals and queue drops in /metrics with no label, so no address', () => {
     const counters = new MailCounters();
     counters.sent = 3;
     counters.failed = 2;
     counters.refused = 1;
+    counters.dropped = 4;
     const metrics = renderMetrics([], new HttpCounters(), undefined, counters);
     expect(metrics).toContain('\noyl_mail_sent_total 3\n');
     expect(metrics).toContain('\noyl_mail_failed_total 2\n');
     expect(metrics).toContain('\noyl_mail_budget_refused_total 1\n');
+    // #3781: what the full mail queue dropped.
+    expect(metrics).toContain('\n# TYPE oyl_mail_queue_dropped_total counter\n');
+    expect(metrics).toContain('\noyl_mail_queue_dropped_total 4\n');
     const mailLines = metrics.split('\n').filter((line) => line.startsWith('oyl_mail_'));
-    expect(mailLines).toHaveLength(3);
+    expect(mailLines).toHaveLength(4);
     for (const line of mailLines) expect(line).not.toMatch(/[{}@]/);
     expect(metrics).not.toContain('@');
     // No mailer configured: no mail metrics at all.
@@ -579,6 +584,58 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
     expect(await tokensOf(w, athleteId)).toHaveLength(1);
   });
 
+  it('one athlete is mailed at most three recovery codes a UTC day, whichever address, and another rider still gets hers (#3781)', async () => {
+    const server = await fake({ tls: 'implicit' });
+    // A budget of 10: recovery codes may take 9 of it. The per-address
+    // limit is lifted, so the per-athlete cap is the only thing that could
+    // stop Mallory spending all nine on her own two addresses.
+    const limits: IdentityLimits = {
+      ...DEFAULT_LIMITS,
+      emailRecoveryPerAddress: { limit: 100, windowMs: 60 * 60_000 },
+      registrationPerAddress: { limit: 100, windowMs: 60 * 60_000 },
+      sessionlessSealedPerAddress: { limit: 1000, windowMs: 60_000 },
+      sealedPerSession: { limit: 1000, windowMs: 60_000 },
+    };
+    const { w, athleteId } = await annaWithAddress(server, 10, limits);
+    // Mallory holds two addresses, both confirmed.
+    const mallory = await w.signIn(await testDevice(), { recoveryEmail: 'mallory@example.org' });
+    expect(mallory.status, JSON.stringify(mallory.body)).toBe(200);
+    const malloryToken = mallory.body.sessionToken as string;
+    const confirmLatest = async () => {
+      const mailed = parsed(server.messages.at(-1)!).body.toString('utf8');
+      const confirmed = await w.call('POST', '/v1/auth/recovery-email/confirm', {
+        token: malloryToken,
+        body: { token: /Your confirmation code: (\S+)/.exec(mailed)?.[1] },
+      });
+      expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(204);
+    };
+    await confirmLatest();
+    expect((await give(w, malloryToken, 'mallory-2@example.org')).status).toBe(204);
+    await confirmLatest();
+    // Past both holds, and a minute into a UTC day, so every ask is in it.
+    w.clock.ms += (RECOVERY_ADDRESS_HOLD_SECONDS + 1) * 1000;
+    w.clock.ms = (Math.floor(w.clock.ms / 86_400_000) + 1) * 86_400_000 + 60_000;
+    const mailed = server.messages.length;
+    const answers: number[] = [];
+    for (let n = 0; n < 5; n += 1) {
+      for (const address of ['mallory@example.org', 'mallory-2@example.org']) {
+        answers.push((await ask(w, address)).status);
+      }
+    }
+    // Every ask answered alike: the cap is counted after the answer.
+    expect(answers).toEqual(Array.from({ length: 10 }, () => 204));
+    expect(server.messages.length).toBe(mailed + 3);
+    // Anna, who has lost her devices, is still mailed her code.
+    expect((await ask(w, ADDRESS)).status).toBe(204);
+    expect(server.messages.length).toBe(mailed + 4);
+    expect(server.messages.at(-1)?.to).toEqual([ADDRESS]);
+    expect(await tokensOf(w, athleteId)).toHaveLength(1);
+    // The next UTC day, Mallory may be mailed again.
+    w.clock.ms += 86_400_000;
+    expect((await ask(w, 'mallory@example.org')).status).toBe(204);
+    expect(server.messages.length).toBe(mailed + 5);
+  });
+
   /** Anna's account recovered on a new device with one of her recovery codes: `200`. */
   const recoverWithCode = async (w: IdentityInstance, recoveryCode: string) => {
     const device = await testDevice();
@@ -645,5 +702,23 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
     w.identity.sendOwedNotices();
     await w.identity.mailSettled();
     expect(noticesAt(server)).toHaveLength(1);
+  });
+
+  it('a notice owed past the age limit is deleted unsent, even with the budget free again (#3781)', async () => {
+    const server = await fake({ tls: 'implicit' });
+    const { w, recoveryCodes, counters } = await annaWithAddress(server, 10);
+    await spendTo(w, 10);
+    const at = Math.floor(w.clock.ms / 1000);
+    await recoverWithCode(w, recoveryCodes[0]!);
+    expect(counters.refused).toBe(1);
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toHaveLength(1);
+    // A week and a second on: a new day's budget, which would send it.
+    w.clock.ms = (at + OWED_NOTICE_MAX_AGE_SECONDS + 1) * 1000;
+    const connections = server.connections();
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(noticesAt(server)).toEqual([]);
+    expect(server.connections()).toBe(connections);
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([]);
   });
 });

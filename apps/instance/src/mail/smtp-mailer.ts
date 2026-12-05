@@ -67,11 +67,13 @@ export interface MailBudgetStore {
   reserveMailSend(day: string, limit: number): Promise<boolean>;
 }
 
-/** `/metrics`' three mail counters (`metrics.ts`). In memory: they restart at zero, as counters do. */
+/** `/metrics`' mail counters (`metrics.ts`). In memory: they restart at zero, as counters do. */
 export class MailCounters {
   sent = 0;
   failed = 0;
   refused = 0;
+  /** Mails the identity's queue dropped as `queue-full` (#3781, `auth/mail-queue.ts`). */
+  dropped = 0;
 }
 
 /** A send refused by the day's budget: nothing was connected to and nothing sent. */

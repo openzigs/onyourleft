@@ -2857,6 +2857,12 @@ export interface SqlStore {
    */
   settleOwedRecoveryNotice(owed: OwedRecoveryNotice): Promise<void>;
   /**
+   * Delete, unsent, every notice owed since before `at` (Unix seconds,
+   * #3781): the age limit that keeps an address from staying in the table
+   * for good when the mail cannot go. Answers how many it deleted.
+   */
+  dropOwedRecoveryNoticesBefore(at: number): Promise<number>;
+  /**
    * One page of the suspended accounts, most recently suspended first (#961):
    * at most `limit` of them after the (suspendedAt, id) position `after`, in
    * that order, or the first when it is `undefined`.
@@ -8535,6 +8541,15 @@ function storeOver(
           .where('address', '=', owed.address)
           .where('changes', '=', owed.changes.join(','))
           .execute();
+      }),
+
+    dropOwedRecoveryNoticesBefore: (at) =>
+      exclusive(async () => {
+        const result = await db
+          .deleteFrom('owed_recovery_notice')
+          .where('at', '<', at)
+          .executeTakeFirst();
+        return Number(result.numDeletedRows);
       }),
 
     reserveMailSend: (day, limit) =>

@@ -44,7 +44,7 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `instance-full`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes). `worker="router"` counts what the main process refused itself, before any worker: a socket or a room past [its ceiling](#ceilings-on-rooms) |
 | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
-| `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, and mails the [daily budget](#email-recovery) refused before connecting. Alert on any failure or budget refusal |
+| `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, mails the [daily budget](#email-recovery) refused before connecting, and mails dropped because the mail queue was full (#3781). Alert on any failure, budget refusal or drop |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
 only a route pattern, a status, an error code or close reason, a worker's index or a quantile —
@@ -931,7 +931,10 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   of 80), which is the recovery codes'. However many confirmations go first, a rider who has lost
   their devices can still be mailed a code, and a rider whose account was recovered is still told. One
   account may also give at most three addresses a UTC day; over that, or once the confirmations' share
-  is spent, the answer is `rate_limited`, the same as the hourly limit's.
+  is spent, the answer is `rate_limited`, the same as the hourly limit's. And one account is mailed
+  at most three recovery codes a UTC day, whichever of its addresses was asked for (#3781): a few
+  addresses asked for in turn cannot spend the recovery codes' share. That is counted after the
+  request is answered, so a request over it answers as every other does, and no mail goes.
 - **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
   `connection`, `tls` (a certificate refused is `tls`), `auth`, `refused-by-server`, `protocol` or
   `other`) or `refused` (`budget`, or `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
@@ -942,7 +945,10 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
 answers `204` at once, the same way and in the same time whether or not the address is a rider's:
 looking it up, making the code, talking to the mail server and storing the code all happen afterwards,
 in the instance's mail queue, one mail at a time. A failure there is swallowed and logged without the
-address. At most 100 mails wait; one more is dropped and logged as `refused` `queue-full`.
+address. At most 100 mails wait; one more is dropped, logged as `refused` `queue-full` and counted in
+`oyl_mail_queue_dropped_total`. Stopping the instance waits up to 3 seconds for the queue to empty
+(#3781), well inside Docker's stop grace, so a mail in hand usually goes and its code is stored; a mail
+still waiting after that is lost with the process.
 
 **A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
 account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
@@ -952,7 +958,8 @@ removed. It carries no code and no link. Each notice counts against the daily bu
 tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
 database as owed, with the moment of the change, and sent when the budget allows (the instance tries
 every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
-what it was owed.
+what it was owed. **A notice still owed after 7 days is deleted unsent** (#3781), with SMTP turned off
+too: the row holds the address, so a long mail outage, or mail switched off, cannot keep it for good.
 
 **Before the first send, lock down the mail provider account** (#3743). Write down that each step
 is done, but never the values: no key, key ID, account ID or DNS record goes in the repository, an

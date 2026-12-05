@@ -432,6 +432,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   settleOwedRecoveryNotice: {
     notAScopedRead: 'a write, by the athlete and address of the notice that was sent (#3743)',
   },
+  dropOwedRecoveryNoticesBefore: {
+    notAScopedRead:
+      'a write, instance-wide: the age limit on owed notices (#3781), by their moment alone; it returns a count, no row',
+  },
   openAdminSessionWithCode: {
     notAScopedRead:
       'a write: the code is what admits, and the session is opened for the owner the admin layer named (#2641)',
