@@ -3073,7 +3073,10 @@ log -m --no-renames --diff-filter=A`), merges included.
   `git config core.hooksPath .githooks` (`CONTRIBUTING.md`). There it also runs `REL004`'s content
   rule (#3726) over the staged copy and each pushed commit's files. This step does not: it fetched
   no blobs, and `REL004` reads the tip in `Checks, concurrently`. A new branch's push is read against
-  the tracking refs of the remote it goes to, not every remote's (#3761). The hooks run only where
+  the tracking refs of the remote it goes to, not every remote's (#3761), named exactly: a push to a
+  URL or path, `m*` included, matches no tracking ref and reads the whole pushed history (#3780).
+  A name in a tree that holds a `/` is refused in both walks: git never writes one, and `git fsck`
+  calls it `fullPathname` (#3780). The hooks run only where
   a clone has turned them on, which `check-repo-rules.sh` notes outside CI when it has not.
 
 #### Browser shard 4's headroom — #3544

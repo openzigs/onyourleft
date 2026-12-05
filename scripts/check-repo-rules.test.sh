@@ -2064,7 +2064,9 @@ expect_refused "a backup" "${backups[@]}"
 # the file is open stages vim's swap file with no force needed. Every sample as
 # vim's `.name.swp`, `.name.swo` and `.name.swn`, Emacs's `#name#`, a merge
 # tool's `.orig`, nano's `.save`, `.old`, a rejected hunk's `.rej`, `.tmp`, and
-# a backup of a backup (`.bak~`), which unwraps twice (#3761 added four).
+# a backup of a backup (`.bak~`), which unwraps twice (#3761 added four). #3780
+# added `.backup`, a file manager's ` copy`, logrotate's `.1`, `-old`, the
+# numbered `.~1~` of `cp --backup=numbered`, and vim's undo file `.name.un~`.
 # `sample_copy <sample> <prefix> <suffix>`: the sample's name wrapped, in the
 # sample's own directory.
 sample_copy() {
@@ -2075,11 +2077,13 @@ sample_copy() {
 editor_copies=()
 for sample in "${refusing_samples[@]}"; do
   editor_copies+=("$(sample_copy "${sample}" . .swp)" "$(sample_copy "${sample}" '#' '#')" \
-    "${sample}.orig" "${sample}.old" "${sample}.tmp")
+    "${sample}.orig" "${sample}.old" "${sample}.tmp" "${sample}.backup" "${sample} copy" \
+    "${sample}.1")
 done
 for sample in "${refusing_seconds[@]}"; do
   editor_copies+=("$(sample_copy "${sample}" . .swo)" "$(sample_copy "${sample}" . .swn)" \
-    "${sample}.save" "${sample}.bak~" "${sample}.rej")
+    "${sample}.save" "${sample}.bak~" "${sample}.rej" "${sample}-old" "${sample}.~1~" \
+    "$(sample_copy "${sample}" . .un~)")
 done
 new_fixture
 track_in_fixture "${editor_copies[@]}"
@@ -2090,23 +2094,40 @@ expect_refused "an editor copy" "${editor_copies[@]}"
 # the copy's own name: vim's swap file for `id_rsa` is `.id_rsa.swp`, which
 # `id_rsa*` does not match until the leading `.` is off; the same in upper
 # case, which `nocasematch` must reach in the unwrapping too.
+# #3780: vim's undo file, which needs the leading `.` off too; a numbered copy,
+# and one whose stem holds a `.N` of its own, which must not be read as `.N`
+# with `pem.~1~` for its number.
 named_copies=(deploy/.id_rsa.swp deploy/.id_ed25519.swo '#.mcp.json#' 'deploy/#id_rsa#'
-  .mcp.json.swp .mcp.json.bak~ deploy/server.pem.orig deploy/rclone.conf.save)
+  .mcp.json.swp .mcp.json.bak~ deploy/server.pem.orig deploy/rclone.conf.save
+  deploy/.id_rsa.un~ 'deploy/.mcp.json.~2~' 'deploy/id.2.pem.~1~' deploy/rclone.conf.3
+  'deploy/.netrc copy' deploy/rclone.conf-old deploy/rclone.conf.backup)
 new_fixture
 track_in_fixture "${named_copies[@]}"
 run_fixture
 expect_refused "an editor copy" "${named_copies[@]}"
+# Any number of digits, in REL003; `.gitignore` ignores one (`*.[0-9]`), and
+# `*~` every `.~N~`, so these are not among the `.gitignore` cases below.
+numbered_copies=(deploy/rclone.conf.12 'deploy/server.pem.~123~'
+  apps/instance/deploy/vps/secrets.10/instance-secret-key)
 new_fixture
-track_in_fixture DEPLOY/.ID_RSA.SWP DEPLOY/SERVER.PEM.BAK '#.MCP.JSON#' RCLONE.CONF.ORIG
+track_in_fixture "${numbered_copies[@]}"
+run_fixture
+expect_refused "a numbered copy:" "${numbered_copies[@]}"
+new_fixture
+track_in_fixture DEPLOY/.ID_RSA.SWP DEPLOY/SERVER.PEM.BAK '#.MCP.JSON#' RCLONE.CONF.ORIG \
+  DEPLOY/RCLONE.CONF.BACKUP 'DEPLOY/.NETRC COPY' DEPLOY/.ID_RSA.UN~ DEPLOY/RCLONE.CONF-OLD
 run_fixture
 expect_refused "an editor copy in upper case" DEPLOY/.ID_RSA.SWP DEPLOY/SERVER.PEM.BAK \
-  '#.MCP.JSON#' RCLONE.CONF.ORIG
+  '#.MCP.JSON#' RCLONE.CONF.ORIG DEPLOY/RCLONE.CONF.BACKUP 'DEPLOY/.NETRC COPY' \
+  DEPLOY/.ID_RSA.UN~ DEPLOY/RCLONE.CONF-OLD
 # And not a copy of a name the list does not refuse.
+ordinary_copies=(notes.md.orig .notes.md.swp '#notes.md#' notes.md.save docs/.readme.swo
+  notes.md.backup 'notes.md copy' notes.md.1 readme-old 'notes.md.~1~' docs/.readme.un~
+  notes.md.12 'v1.2.pem-notes.~1~')
 new_fixture
-track_in_fixture notes.md.orig .notes.md.swp '#notes.md#' notes.md.save docs/.readme.swo
+track_in_fixture "${ordinary_copies[@]}"
 run_fixture
-expect_allowed "an editor copy of an ordinary name" notes.md.orig .notes.md.swp '#notes.md#' \
-  notes.md.save docs/.readme.swo
+expect_allowed "an editor copy of an ordinary name" "${ordinary_copies[@]}"
 
 # The `.example` exemption is an allow-list now, not a suffix (#3738 criterion
 # 3). A key name with `.example` on it is a key; anything under a deploy's
@@ -2156,7 +2177,11 @@ name_as_dir=(id_rsa_keys/notes.txt .env.local/x.txt deploy/id_ed25519_old/readme
   apps/instance/deploy/vps/.deployed/log.txt)
 copied_dirs=(apps/instance/deploy/vps/secrets.bak/instance-secret-key
   apps/instance/deploy/home/secrets~/b2/application-key ops/caddy_data.old/caddy/account.json
-  caddy_config.orig/autosave.json deploy/server.pem.tmp/notes.txt)
+  caddy_config.orig/autosave.json deploy/server.pem.tmp/notes.txt
+  apps/instance/deploy/vps/secrets.backup/instance-secret-key
+  apps/instance/deploy/vps/secrets-old/instance-secret-key
+  'apps/instance/deploy/vps/secrets copy/instance-secret-key'
+  apps/instance/deploy/vps/secrets.1/instance-secret-key)
 new_fixture
 track_in_fixture "${name_as_dir[@]}" "${copied_dirs[@]}"
 run_fixture
@@ -2204,6 +2229,51 @@ else
   not_ok "REL003 refuses a name with more copy forms than the bound" "${fixture_out}"
 fi
 
+# The bound's edge (#3780): a name with exactly 64 forms is unwrapped to its
+# last and decided there; one with 65 is refused by the bound. Each `~` taken
+# off is one more form, so a name with n of them has n + 1. A bound read as
+# "more than 64 forms" past the 65th (`-gt`) passes the plain 65-form name.
+many_tilde() {
+  local n="$1" out=""
+  while [ "${n}" -gt 0 ]; do
+    out="${out}~"
+    n=$((n - 1))
+  done
+  printf '%s' "${out}"
+}
+bound_note="matches the hosted-secret path \`more than 64 editor or backup copy forms"
+edge_secret="deploy/server.pem$(many_tilde 63)"
+edge_secret_over="ops/server.pem$(many_tilde 64)"
+edge_plain="notes/readme$(many_tilde 63)"
+edge_plain_over="docs/readme$(many_tilde 64)"
+new_fixture
+track_in_fixture "${edge_secret}" "${edge_secret_over}" "${edge_plain}" "${edge_plain_over}"
+run_fixture
+if grep -qF -- "REL003: ${edge_secret}: tracked, and it matches the hosted-secret path \`*.pem\`" \
+  <<< "${fixture_out}"; then
+  ok "REL003 decides a name with exactly 64 copy forms by its last form, *.pem"
+else
+  not_ok "REL003 decides a name with exactly 64 copy forms by its last form, *.pem" "${fixture_out}"
+fi
+for edge in "${edge_secret_over}" "${edge_plain_over}"; do
+  if grep -qF -- "REL003: ${edge}: tracked, and it ${bound_note}" <<< "${fixture_out}"; then
+    ok "REL003 refuses a name with 65 copy forms by the bound: ${edge%%/*}/"
+  else
+    not_ok "REL003 refuses a name with 65 copy forms by the bound: ${edge%%/*}/" "${fixture_out}"
+  fi
+done
+expect_allowed "a name with exactly 64 copy forms of an ordinary name:" "${edge_plain}"
+
+# A directory glob matches a directory only (#3780), as in `.gitignore`: a FILE
+# named `secrets` in a deploy, or `caddy_data`, is not what `secrets/` and
+# `caddy_data/` refuse. One case per kind of directory glob: anchored (`dir`)
+# and at any depth (`dirtail`).
+dir_globs_as_files=(apps/instance/deploy/vps/secrets ops/caddy_data caddy_config)
+new_fixture
+track_in_fixture "${dir_globs_as_files[@]}"
+run_fixture
+expect_allowed "a file named like a directory glob:" "${dir_globs_as_files[@]}"
+
 # `.mcp.json` at the root and deep, side by side in one repository: the pair the
 # review asked for, so a rule that only reads one of them fails here by name.
 new_fixture
@@ -2238,7 +2308,8 @@ for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}" 
   "${name_as_dir[@]}" "${copied_dirs[@]}"; do
   check_ignored "${sample}"
 done
-for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}" "${dir_near_misses[@]}"; do
+for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}" "${dir_near_misses[@]}" \
+  "${dir_globs_as_files[@]}"; do
   check_committable "${sample}"
 done
 # A signing key name stays ignored whatever `!` line the section above it gains
@@ -2764,6 +2835,128 @@ fi
 out="$(cd "${fixture_root}" && printf '' | bash "${SECRET_PATHS}" pre-push 2>&1)"
 expect_status "pre-push with no remote fails closed" 2 $? "${out}" "usage"
 rm -rf "${origin_dir}" "${mirror_dir}"
+cleanup_fixture
+
+# The same for REL004's content walk (#3780), with a commit only the content
+# check catches: a deployment value in a deploy script, no secret path. The
+# case above holds the path walk to the remote pushed to; this one holds the
+# content walk, which reads every remote's tracking refs if it is let.
+new_fixture
+origin_dir="$(mktemp -d)"
+mirror_dir="$(mktemp -d)"
+git init -q --bare "${origin_dir}"
+git init -q --bare "${mirror_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${origin_dir}"
+git -C "${fixture_root}" remote add mirror "${mirror_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+git -C "${fixture_root}" add apps/instance/deploy/vps/up.sh
+fixture_git commit -q -m value
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" push -q mirror main
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main:feature 2>&1)"
+expect_status "the pre-push hook reads a new branch's content against the remote it is pushed to" 1 $? \
+  "${out}" "REL004: apps/instance/deploy/vps/up.sh:2: in ${added}"
+if git -C "${origin_dir}" rev-parse -q --verify refs/heads/feature > /dev/null; then
+  not_ok "the new branch refused for its content did not reach the remote"
+else
+  ok "the new branch refused for its content did not reach the remote"
+fi
+rm -rf "${origin_dir}" "${mirror_dir}"
+cleanup_fixture
+
+# Pushed to a URL or path, git hands the hook that instead of a remote's name,
+# and a glob character in it is read as itself (#3780): a push to the path `m*`
+# used to read `--remotes=m*`, which matched `mirror`'s tracking refs and left
+# out every commit already pushed there. The secret path and the value go to
+# `mirror` first, with the hooks off; the push to `m*` is refused for both.
+new_fixture
+mirror_dir="$(mktemp -d)"
+git init -q --bare "${mirror_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add mirror "${mirror_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+printf 'x\n' > "${fixture_root}/.netrc"
+git -C "${fixture_root}" add apps/instance/deploy/vps/up.sh
+git -C "${fixture_root}" add -f .netrc
+fixture_git commit -q -m both
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" push -q mirror main
+git init -q --bare "${fixture_root}/m*"
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q 'm*' main 2>&1)"
+status=$?
+expect_status "the pre-push hook reads a push to a path with a glob character as that path" 1 \
+  "${status}" "${out}" "REL003: .netrc: added in ${added}"
+expect_status "the pre-push hook reads the content of a push to a path with a glob character" 1 \
+  "${status}" \
+  "${out}" "REL004: apps/instance/deploy/vps/up.sh:2: in ${added}"
+if git -C "${fixture_root}/m*" rev-parse -q --verify refs/heads/main > /dev/null; then
+  not_ok "the push refused to a path with a glob character did not reach it"
+else
+  ok "the push refused to a path with a glob character did not reach it"
+fi
+rm -rf "${mirror_dir}"
+cleanup_fixture
+
+# A name in a tree with a `/` in it is refused, and it cannot pose as a commit
+# header (#3780). git never writes one (`git fsck`: fullPathname), so the tree
+# is built by hand: the deploy script with a deployment value, and beside it a
+# root entry named `/<the parent's sha>`. With the fixed header `/`, that name
+# was read as the parent's header, and the deploy script after it was looked
+# for in the parent, not found and passed over unread: in the range check, the
+# name itself was never checked either. Now the header holds a nonce drawn per
+# run, and the name is a finding of its own.
+new_fixture
+origin_dir="$(mktemp -d)"
+git init -q --bare "${origin_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${origin_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+forged_parent="$(fixture_git rev-parse HEAD)"
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+git -C "${fixture_root}" add apps/instance/deploy/vps/up.sh
+forged_root="$(git -C "${fixture_root}" write-tree)"
+forged_blob="$(printf 'x\n' | git -C "${fixture_root}" hash-object -w --stdin)"
+# A tree entry is `<mode> <name>` NUL `<the blob's id as raw bytes>`. `/` sorts
+# before `README.md` and `apps`, so the entry goes first and the tree stays
+# sorted. `--literally`, because hash-object refuses such a tree otherwise.
+forged_tree="$({
+  printf '100644 /%s\0' "${forged_parent}"
+  printf '%b' "$(printf '%s' "${forged_blob}" | sed 's/../\\x&/g')"
+  git -C "${fixture_root}" cat-file tree "${forged_root}"
+} | git -C "${fixture_root}" hash-object -t tree -w --literally --stdin)"
+forged="$(fixture_git commit-tree "${forged_tree}" -p "${forged_parent}" -m forged)"
+git -C "${fixture_root}" update-ref refs/heads/main "${forged}"
+forged_note="and a name in it holds a \`/\`"
+out="$(run_range "${forged_parent}" "${forged}")"
+expect_status "the range check refuses a name that starts with /, shaped as a commit header" 1 $? \
+  "${out}" "REL003: /${forged_parent}: added in ${forged:0:12}, ${forged_note}"
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+status=$?
+expect_status "the pre-push hook reads the files after a name shaped as a commit header" 1 \
+  "${status}" "${out}" "REL004: apps/instance/deploy/vps/up.sh:2: in ${forged:0:12}"
+expect_status "the pre-push hook refuses a name that starts with /" 1 "${status}" \
+  "${out}" "REL003: /${forged_parent}: added in ${forged:0:12}, ${forged_note}"
+rm -rf "${origin_dir}"
 cleanup_fixture
 
 # check-repo-rules.sh says when its own clone has not turned the hooks on
