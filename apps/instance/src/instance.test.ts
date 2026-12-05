@@ -148,19 +148,21 @@ async function signIn(
   url: string,
   displayName: string,
   issuedAt: number = Math.floor(Date.now() / 1000),
+  /** Extra headers on both requests: a client address, behind a trusted proxy. */
+  headers: Readonly<Record<string, string>> = {},
 ) {
   const device = await testDevice();
   const challenge = (await (
     await fetch(`${url}/v1/auth/challenge`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify({ publicKey: device.publicKey }),
     })
   ).json()) as { nonce: string };
   const session = (await (
     await fetch(`${url}/v1/auth/session`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify({
         ...(await device.statement(challenge.nonce, { issuedAt })),
         displayName,
@@ -505,6 +507,178 @@ describe('the entry point opens the store — #780 (from #861: every identity ro
     await migrateForDeploy(path);
     const { instance } = await start(path);
     expect((await fetch(`${instance.url}/metrics`)).status).toBe(404);
+  });
+});
+
+describe('an instance’s ceilings on rooms, on the running instance — #3749', () => {
+  /** A real instance with one group ride open, `ride`, and these ceilings. */
+  async function ceilinged(overrides: Partial<ServerConfig>, rooms: readonly string[] = ['ride']) {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    for (const roomId of rooms) {
+      expect(
+        await runCommand(
+          ['room-open', roomId, '--kind', 'ride', '--length', '10000', '--countdown', '0'],
+          { database: path },
+        ),
+      ).toBe(0);
+    }
+    // Each rider from an address of their own (the documentation range, RFC
+    // 5737), through a proxy the instance trusts: an address registers three.
+    const started = await start(path, overrides, {
+      config: { clientAddressHeader: ADDRESS_HEADER, trustedProxies: ['127.0.0.1'] },
+    });
+    return { ...started, path };
+  }
+
+  const ADDRESS_HEADER = 'x-test-client-address';
+  let riders = 0;
+
+  async function seat(url: string, name: string, roomId = 'ride') {
+    riders += 1;
+    const rider = await signIn(url, name, undefined, {
+      [ADDRESS_HEADER]: `198.51.100.${String(riders)}`,
+    });
+    const client = await joinRoom(
+      wsUrl(url),
+      roomId,
+      await ticket(url, rider.sessionToken, roomId),
+    );
+    clients.push(client);
+    return { rider, client };
+  }
+
+  const welcomedIn = (client: RoomClient) => client.messages.some((m) => m.type === 'welcome');
+
+  it('refuses a fourth rider at a seated ceiling of 3, and the three riders’ frames go on unchanged', async () => {
+    const { instance } = await ceilinged({
+      roomCeilings: { sockets: undefined, rooms: undefined, seated: 3 },
+    });
+    const three: Awaited<ReturnType<typeof seat>>[] = [];
+    for (const name of ['Ann', 'Bob', 'Cat']) three.push(await seat(instance.url, name));
+    await until(() => three.every(({ client }) => welcomedIn(client)), 'three welcomes', WAIT_MS);
+    const fourth = await seat(instance.url, 'Dee');
+    expect(await fourth.client.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(fourth.client.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+    // Every frame each of the three receives, before and after, is of the same three riders.
+    const after = three.map(({ client }) => client.messages.length);
+    await until(
+      () =>
+        three.every(({ client }, i) =>
+          client.messages.slice(after[i]).some((m) => m.type === 'frame'),
+        ),
+      'a frame after the refusal',
+      WAIT_MS,
+    );
+    for (const { client } of three) {
+      const frames = client.messages.filter((m) => m.type === 'frame');
+      for (const frame of frames) {
+        expect(frame.type === 'frame' && frame.riders.map((r) => r.riderId)).toEqual([0, 1, 2]);
+      }
+    }
+  });
+
+  it('gives a rider who dropped their own seat back with the instance at its ceiling', async () => {
+    const { instance } = await ceilinged({
+      roomCeilings: { sockets: undefined, rooms: undefined, seated: 3 },
+    });
+    const three: Awaited<ReturnType<typeof seat>>[] = [];
+    for (const name of ['Ann', 'Bob', 'Cat']) three.push(await seat(instance.url, name));
+    await until(() => three.every(({ client }) => welcomedIn(client)), 'three welcomes', WAIT_MS);
+    const [ann] = three;
+    if (ann === undefined) throw new Error('no Ann');
+    ann.client.socket.terminate();
+    await until(() => instance.router.counts().sockets === 2, 'ann’s socket to go', WAIT_MS);
+    // Her held seat still counts: the instance is still at its ceiling…
+    expect(instance.router.counts().seated).toBe(3);
+    const again = await joinRoom(
+      wsUrl(instance.url),
+      'ride',
+      await ticket(instance.url, ann.rider.sessionToken, 'ride'),
+    );
+    clients.push(again);
+    // …and she rejoins inside the window, into the same seat.
+    const first = ann.client.messages.find((m) => m.type === 'welcome');
+    await until(() => again.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(again.messages[0]).toMatchObject({
+      type: 'welcome',
+      riderId: first?.type === 'welcome' ? first.riderId : -1,
+    });
+  });
+
+  it('answers instance_full for a new room at the rooms ceiling, stores no route, and starts no other room', async () => {
+    const { instance, path } = await ceilinged(
+      { roomCeilings: { sockets: undefined, rooms: 1, seated: undefined } },
+      ['ride', 'idle'],
+    );
+    const { rider, client } = await seat(instance.url, 'Ann');
+    await until(() => welcomedIn(client), 'a welcome', WAIT_MS);
+    const made = await fetch(`${instance.url}/v1/rooms`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${rider.sessionToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(roomBody()),
+    });
+    expect(made.status).toBe(503);
+    expect(await made.json()).toEqual({
+      error: {
+        code: 'instance_full',
+        message: 'This instance is full. Try again in a few minutes.',
+      },
+    });
+    expect(existsSync(join(serverConfig(path).blobsPath, 'rooms', 'objects'))).toBe(false);
+    const other = await seat(instance.url, 'Bob', 'idle');
+    expect(await other.client.closed).toEqual({ code: 4007, reason: 'instance-full' });
+  });
+
+  it('closes a socket that never says hello at its deadline, and it no longer counts', async () => {
+    const { instance } = await ceilinged({ helloDeadlineMs: 300 });
+    const silent = await joinRoom(wsUrl(instance.url), 'ride', undefined);
+    clients.push(silent);
+    await until(() => instance.router.counts().sockets === 1, 'the socket counted', WAIT_MS);
+    expect(await silent.closed).toEqual({ code: 1008, reason: 'hello-expected' });
+    await until(() => instance.router.counts().sockets === 0, 'the socket let go', WAIT_MS);
+  });
+
+  it('shows the ceilings and counts on /metrics, read back after a join and a leave', async () => {
+    const token = 't'.repeat(40);
+    const { instance } = await ceilinged({
+      metrics: true,
+      metricsToken: token,
+      roomCeilings: { sockets: 10, rooms: 5, seated: 1 },
+    });
+    const scrape = async () =>
+      (
+        await fetch(`${instance.url}/metrics`, { headers: { authorization: `Bearer ${token}` } })
+      ).text();
+    const ann = await seat(instance.url, 'Ann');
+    await until(() => welcomedIn(ann.client), 'a welcome', WAIT_MS);
+    const bob = await seat(instance.url, 'Bob');
+    expect(await bob.client.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    await until(() => instance.router.counts().sockets === 1, 'bob’s socket to go', WAIT_MS);
+    const joined = await scrape();
+    for (const expected of [
+      'oyl_instance_room_sockets 1',
+      'oyl_instance_room_sockets_ceiling 10',
+      'oyl_instance_rooms_running 1',
+      'oyl_instance_rooms_running_ceiling 5',
+      'oyl_instance_riders_seated 1',
+      'oyl_instance_riders_seated_ceiling 1',
+    ]) {
+      expect(joined.split('\n')).toContain(expected);
+    }
+    expect(joined).toMatch(/^oyl_room_refusals_total\{worker="\d",reason="instance-full"\} 1$/m);
+    // Ann leaves: her socket goes, and her seat is held inside the rejoin window.
+    ann.client.socket.close(1000, 'bye');
+    await until(() => instance.router.counts().sockets === 0, 'ann’s socket to go', WAIT_MS);
+    const left = (await scrape()).split('\n');
+    expect(left).toContain('oyl_instance_room_sockets 0');
+    expect(left).toContain('oyl_instance_riders_seated 1');
+    for (const secret of [ann.rider.athleteId, 'Ann', 'ride"']) {
+      expect(left.join('\n')).not.toContain(secret);
+    }
   });
 });
 

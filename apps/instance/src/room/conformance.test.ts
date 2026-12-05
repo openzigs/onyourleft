@@ -25,6 +25,7 @@ import {
 import {
   CLOSED_BY_ROOM,
   coreRoom,
+  rideAtTheSeatCeiling,
   rideTheLapRace,
   rideTheScript,
   type RoomUnderTest,
@@ -164,6 +165,46 @@ describe('every adapter sends byte-identical text for the same inputs and clock'
     const nudged = [...(reference.ann ?? [])];
     nudged[20] = (nudged[20] ?? '').replace('"tick":', '"tick": ');
     expect({ ...reference, ann: nudged }).not.toEqual(reference);
+  });
+});
+
+describe('at an instance’s seat ceiling — #3749, where the core is involved', () => {
+  const settings = () => conformanceSettings();
+
+  it('the reference refuses Bea instance-full at a ceiling of one and gives Ann her seat back', async () => {
+    const at = await rideAtTheSeatCeiling(coreRoom(settings(), admitConformance, 1));
+    expect(decoded(at, 'bea')).toEqual([
+      { ok: true, message: { type: 'refuse', reason: 'instance-full' } },
+      { type: 'closed' },
+    ]);
+    expect(decoded(at, 'ann-again')[0]).toMatchObject({
+      ok: true,
+      message: { type: 'welcome', riderId: 0 },
+    });
+  });
+
+  it('the Node adapter, whose router applies the ceiling, sends every socket exactly what the reference does', async () => {
+    const reference = await rideAtTheSeatCeiling(coreRoom(settings(), admitConformance, 1));
+    const room = nodeRoom(settings(), admitConformance, 1);
+    try {
+      expect(await rideAtTheSeatCeiling(room)).toEqual(reference);
+    } finally {
+      await room.dispose();
+    }
+  });
+
+  it('the Durable Object adapter applies no instance ceiling — its platform bounds each object — and seats Bea as the core with none does', async () => {
+    const unbounded = await rideAtTheSeatCeiling(coreRoom(settings(), admitConformance));
+    expect(decoded(unbounded, 'bea')[0]).toMatchObject({
+      ok: true,
+      message: { type: 'welcome', riderId: 1 },
+    });
+    const room = fakeDurableRoom(settings(), admitConformance);
+    try {
+      expect(await rideAtTheSeatCeiling(room)).toEqual(unbounded);
+    } finally {
+      await room.dispose();
+    }
   });
 });
 

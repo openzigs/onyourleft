@@ -111,7 +111,13 @@ export const ROOM_ROUTES: readonly Route[] = [
       },
       ['kind', 'ridingPosition', 'loop', 'lengthMetres', 'grades', 'gpx'],
     ),
-    errors: ['unauthenticated', 'validation_failed', 'not_eligible', 'rate_limited'],
+    errors: [
+      'unauthenticated',
+      'validation_failed',
+      'not_eligible',
+      'rate_limited',
+      'instance_full',
+    ],
     response: {
       contentType: 'application/json',
       schema: object({ roomId: string, code: string, routeSha256: string }, [

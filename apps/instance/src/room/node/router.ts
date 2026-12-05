@@ -5,7 +5,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-import { encodeMessage } from '@onyourleft/protocol';
+import { encodeMessage, type RefuseReason } from '@onyourleft/protocol';
 import { WebSocketServer } from 'ws';
 
 import { REFUSAL_CLOSE, ROOM_LOST, type CloseFrame } from '../close-codes.ts';
@@ -73,11 +73,79 @@ import type {
  *   refused `room-closed` the same way, even when its lookup read it as open
  *   just before the sweep closed it — so a rider is never placed in a room
  *   whose route is being deleted.
+ * - **The instance is full** (#3749, {@link InstanceCeilings}): a socket past
+ *   the socket ceiling — checked first, before the room is looked up — or the
+ *   first socket of a room not running while the rooms ceiling is reached, is
+ *   refused `instance-full` the same way, in words. ⚠️ A socket past the
+ *   socket ceiling is still taken while the instance has seats held by riders
+ *   who dropped — one each — but only on *probation*: its worker seats it
+ *   only if its hello rejoins such a seat (`room-host.ts` §`accept`). Before
+ *   its hello nobody can tell a rejoin from a stranger, so when every
+ *   probation place is taken the OLDEST probation socket that has not said
+ *   hello is evicted (`refuse instance-full`) for the newcomer (#3749's
+ *   review): a stranger keeping quiet cannot keep a rider from their held
+ *   seat. Only a flood of new sockets inside one round trip of the rider's
+ *   own hello could. The riders-seated ceiling is the worker's to apply at
+ *   hello, from the router's count ({@link RoomRouter.counts}).
  * - A ticket that is missing, wrong or spent is the ROOM's refusal, at hello
  *   (`room-host.ts`, `close-codes.ts`).
+ *
+ * ## What a worker is handed of the upgrade request
+ *
+ * Only the headers the WebSocket handshake reads ({@link HANDSHAKE_HEADERS}).
+ * Behind a proxy the request also carries the client's address, which no room
+ * reads and no worker is given (#3749).
  */
 
 export const ROOM_SOCKET_PATH = /^\/v1\/rooms\/([A-Za-z0-9_-]{1,128})\/socket$/;
+
+/**
+ * The request headers `ws` reads to complete a handshake (its
+ * `handleUpgrade`), and the only ones a worker is handed (#3749). `origin` is
+ * not among them: no room server checks it.
+ */
+export const HANDSHAKE_HEADERS: readonly string[] = [
+  'connection',
+  'upgrade',
+  'sec-websocket-key',
+  'sec-websocket-version',
+  'sec-websocket-protocol',
+  'sec-websocket-extensions',
+];
+
+/** `headers`, cut to {@link HANDSHAKE_HEADERS}. */
+export function handshakeHeaders(
+  headers: Readonly<Record<string, string | readonly string[] | undefined>>,
+): Record<string, string | readonly string[]> {
+  const kept: Record<string, string | readonly string[]> = {};
+  for (const name of HANDSHAKE_HEADERS) {
+    const value = headers[name];
+    if (value !== undefined) kept[name] = value;
+  }
+  return kept;
+}
+
+/**
+ * An operator's ceilings for the whole instance (#3749,
+ * `server-config.ts`): each `undefined` is none, today's behaviour.
+ *
+ * - `sockets` — room sockets held, seated or not, in a handshake or riding.
+ * - `rooms` — rooms running: placed on a live worker.
+ * - `seated` — riders seated across every room: connected, or dropped and
+ *   holding their seat inside the rejoin window.
+ */
+export interface InstanceCeilings {
+  readonly sockets?: number | undefined;
+  readonly rooms?: number | undefined;
+  readonly seated?: number | undefined;
+}
+
+/** What {@link InstanceCeilings} are measured against, now. */
+export interface InstanceCounts {
+  readonly sockets: number;
+  readonly rooms: number;
+  readonly seated: number;
+}
 
 /**
  * What the router is told about a room id.
@@ -122,12 +190,16 @@ export interface RouterOptions {
   readonly workerModule?: string;
   /** Start a new worker when one dies. On by default. */
   readonly respawn?: boolean;
+  /** The instance's ceilings (#3749). None unless the operator set them. */
+  readonly ceilings?: InstanceCeilings;
 }
 
 export interface WorkerStatus {
   readonly index: number;
   readonly pid: number | undefined;
   readonly alive: boolean;
+  /** Whether its IPC channel is still open: a socket can be handed to it only then. */
+  readonly connected: boolean;
 }
 
 /** A room a live worker holds (#2612), and which worker. */
@@ -144,9 +216,31 @@ interface Slot {
   readonly index: number;
   child: ChildProcess;
   alive: boolean;
+  /** Settles once it is ready, or once it has died (then `alive` is `false`). */
   ready: Promise<void>;
+  /** Settles {@link ready}. */
+  readonly settle: () => void;
   /** Sockets handed to this child that it has not yet reported closed. */
   readonly sockets: Map<string, Duplex>;
+  /** The room each of {@link sockets} was handed for. */
+  readonly socketRooms: Map<string, string>;
+  /** Its seats on the road, as it last reported them (#3749). */
+  seated: number;
+  /** How many of those are held by a rider who dropped. */
+  held: number;
+  /** New seats granted to its hellos and not yet given back. */
+  reserved: number;
+}
+
+/**
+ * A place taken on probation past the socket ceiling (#3749): before its
+ * socket is handed on it has no worker; `evicted` is set if it was evicted
+ * then, and its socket is refused rather than handed on.
+ */
+interface ProbationPlace {
+  slot?: Slot;
+  socketId?: string;
+  evicted: boolean;
 }
 
 const WORKER_MODULE = fileURLToPath(new URL('./worker-main.ts', import.meta.url));
@@ -200,11 +294,14 @@ function resumeReading(socket: Duplex): void {
   socket.resume();
 }
 
+/** How long a refused socket's peer has to close before it is cut off. */
+const REFUSAL_GRACE_MS = 1_000;
+
 function refuseHttp(socket: Duplex, status: number, text: string): void {
   const body = `${text}\n`;
   // Read again, so the client's own close is seen and the socket let go.
   resumeReading(socket);
-  setTimeout(() => socket.destroy(), 1_000).unref();
+  setTimeout(() => socket.destroy(), REFUSAL_GRACE_MS).unref();
   socket.end(
     `HTTP/1.1 ${String(status)} ${text}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${String(Buffer.byteLength(body))}\r\nCache-Control: no-store\r\n\r\n${body}`,
   );
@@ -249,7 +346,13 @@ export class RoomRouter {
   readonly #lookingUp = new Map<string, number>();
   /** Completes the handshake for a refusal the router gives itself. Never compresses. */
   readonly #refuser = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  /** Refusals the router gives itself, by reason (#3749): `/metrics`' `worker="router"`. */
+  readonly #refusals = new Map<string, number>();
   #nextSocket = 0;
+  /** Sockets past the socket ceiling's check and not yet handed to their worker (#3749). */
+  #arriving = 0;
+  /** Places taken on probation, oldest first (#3749). */
+  readonly #probation = new Set<ProbationPlace>();
   #nextRequest = 0;
   #stopping = false;
 
@@ -274,6 +377,7 @@ export class RoomRouter {
       index: slot.index,
       pid: slot.child.pid,
       alive: slot.alive,
+      connected: slot.child.connected,
     }));
   }
 
@@ -323,6 +427,40 @@ export class RoomRouter {
         if (this.#ending.get(roomId) === true) this.#ending.delete(roomId);
       }
     }
+  }
+
+  /** The instance's counts against its ceilings, now (#3749). */
+  counts(): InstanceCounts {
+    let sockets = this.#arriving;
+    let seated = 0;
+    for (const slot of this.#slots) {
+      if (!slot.alive) continue;
+      sockets += slot.sockets.size;
+      seated += slot.seated;
+    }
+    let rooms = 0;
+    for (const slot of this.#placement.values()) if (slot.alive) rooms += 1;
+    return { sockets, rooms, seated };
+  }
+
+  /** The ceilings it was given. */
+  ceilings(): InstanceCeilings {
+    return this.#options.ceilings ?? {};
+  }
+
+  /**
+   * Whether the rooms ceiling is reached (#3749): no room that is not running
+   * may start. Room creation asks it too, so it stores no route for a room
+   * nobody could ride now (`rooms/rooms.ts`).
+   */
+  roomsFull(): boolean {
+    const most = this.#options.ceilings?.rooms;
+    return most !== undefined && this.counts().rooms >= most;
+  }
+
+  /** Refusals the router gave itself, by reason. */
+  refusals(): Readonly<Record<string, number>> {
+    return Object.fromEntries(this.#refusals);
   }
 
   /** Which worker holds a room, by process id, or `undefined` if it is not placed. */
@@ -493,49 +631,25 @@ export class RoomRouter {
       refuseHttp(socket, 503, 'Service Unavailable');
       return;
     }
-    const { found, ending } = await this.#lookUp(roomId);
-    if (found.kind === 'unknown') {
-      refuseHttp(socket, 404, 'Not Found');
+    // #3749: the socket ceiling first — it does not depend on the room, so a
+    // socket past it costs no lookup — and counted from here (`#arriving`)
+    // until it is handed on or refused, so two sockets in their lookups at
+    // once cannot both pass its last place.
+    const place = this.#takeSocketPlace();
+    if (place === undefined) {
+      this.#refuseInWords(request, socket, head, 'instance-full');
       return;
     }
-    // A started race is joined where it is still running, and only there: a
-    // started race no live worker holds is never opened again as a lobby.
-    const live = this.#placement.get(roomId);
-    const running = found.kind === 'started' && live?.alive === true;
-    // #948: a room the sweep is ending is over, whatever the lookup read of it.
-    if (ending || found.kind === 'ended' || (found.kind === 'started' && !running)) {
-      resumeReading(socket);
-      this.#refuser.handleUpgrade(request, socket, head, (ws) => {
-        ws.send(encodeMessage({ type: 'refuse', reason: 'room-closed' }));
-        const frame = REFUSAL_CLOSE['room-closed'];
-        ws.close(frame.code, frame.reason);
-      });
-      return;
+    this.#arriving += 1;
+    let handed: { slot: Slot; message: ToWorker; socketId: string } | undefined;
+    try {
+      handed = await this.#prepare(roomId, request, socket, head, place);
+    } finally {
+      this.#arriving -= 1;
+      if (handed === undefined && place !== true) this.#probation.delete(place);
     }
-    const slot = this.#place(roomId);
-    if (slot === undefined) {
-      refuseHttp(socket, 503, 'Service Unavailable');
-      return;
-    }
-    await slot.ready;
-    this.#nextSocket += 1;
-    const socketId = `${String(slot.index)}-${String(this.#nextSocket)}`;
-    const copy: UpgradeRequest = {
-      method: request.method,
-      url: request.url ?? '/',
-      headers: request.headers,
-    };
-    slot.sockets.set(socketId, socket);
-    const message: ToWorker = {
-      type: 'socket',
-      socketId,
-      plan: found.plan,
-      // A started race is joined only where it is still held: the worker
-      // checks, because a `room-closed` it sent may still be in flight (#897).
-      started: found.kind === 'started',
-      request: copy,
-      head: head.toString('base64'),
-    };
+    if (handed === undefined) return;
+    const { slot, message, socketId } = handed;
     // Node registers a child it sends a server's socket to as one of that
     // server's "workers", and `server.close()` then waits for the child to
     // report its connections — which a child that has exited never does, so
@@ -544,9 +658,155 @@ export class RoomRouter {
     (socket as { server?: unknown }).server = null;
     slot.child.send(message, socket as never, { keepOpen: true }, (error) => {
       if (error !== null) {
-        slot.sockets.delete(socketId);
+        this.#forget(slot, socketId);
         refuseHttp(socket, 503, 'Service Unavailable');
       }
+    });
+  }
+
+  /**
+   * Whether a socket may be taken under the socket ceiling (#3749): `true` for
+   * a place of its own, a {@link ProbationPlace} past the ceiling while seats
+   * are held, or `undefined` for none.
+   */
+  #takeSocketPlace(): true | ProbationPlace | undefined {
+    const most = this.#options.ceilings?.sockets;
+    if (most === undefined || this.counts().sockets < most) return true;
+    let held = 0;
+    for (const each of this.#slots) if (each.alive) held += each.held;
+    if (held === 0) return undefined;
+    if (this.#probation.size >= held) {
+      // Every probation place is taken: the oldest is evicted for this one,
+      // which may be the rider whose seat it is (#3749's review). Its worker
+      // leaves it alone if it is seated or saying hello.
+      const oldest = this.#probation.values().next().value;
+      if (oldest === undefined) return undefined;
+      this.#probation.delete(oldest);
+      if (oldest.slot !== undefined && oldest.socketId !== undefined) {
+        this.#post(oldest.slot, { type: 'evict', socketId: oldest.socketId });
+      } else {
+        oldest.evicted = true;
+      }
+    }
+    const place: ProbationPlace = { evicted: false };
+    this.#probation.add(place);
+    return place;
+  }
+
+  /**
+   * Everything between the socket ceiling and the hand-over: the lookup, the
+   * room's own refusals, the rooms ceiling, and its worker. `undefined` when
+   * the socket was answered here.
+   */
+  async #prepare(
+    roomId: string,
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    place: true | ProbationPlace,
+  ): Promise<{ slot: Slot; message: ToWorker; socketId: string } | undefined> {
+    const { found, ending } = await this.#lookUp(roomId);
+    if (found.kind === 'unknown') {
+      refuseHttp(socket, 404, 'Not Found');
+      return undefined;
+    }
+    // A started race is joined where it is still running, and only there: a
+    // started race no live worker holds is never opened again as a lobby.
+    const live = this.#placement.get(roomId);
+    const running = found.kind === 'started' && live?.alive === true;
+    // #948: a room the sweep is ending is over, whatever the lookup read of it.
+    if (ending || found.kind === 'ended' || (found.kind === 'started' && !running)) {
+      this.#refuseInWords(request, socket, head, 'room-closed');
+      return undefined;
+    }
+    // #3749: the rooms ceiling, before anything is placed or handed on.
+    if (live?.alive !== true && this.roomsFull()) {
+      this.#refuseInWords(request, socket, head, 'instance-full');
+      return undefined;
+    }
+    const slot = this.#place(roomId);
+    if (slot === undefined) {
+      refuseHttp(socket, 503, 'Service Unavailable');
+      return undefined;
+    }
+    await slot.ready;
+    // A worker that died before it was ready settles its wait, and is gone.
+    if (!slot.alive) {
+      refuseHttp(socket, 503, 'Service Unavailable');
+      return undefined;
+    }
+    if (place !== true && place.evicted) {
+      this.#refuseInWords(request, socket, head, 'instance-full');
+      return undefined;
+    }
+    this.#nextSocket += 1;
+    const socketId = `${String(slot.index)}-${String(this.#nextSocket)}`;
+    const copy: UpgradeRequest = {
+      method: request.method ?? 'GET',
+      url: request.url ?? '/',
+      headers: handshakeHeaders(request.headers),
+    };
+    slot.sockets.set(socketId, socket);
+    slot.socketRooms.set(socketId, roomId);
+    if (place !== true) {
+      place.slot = slot;
+      place.socketId = socketId;
+    }
+    const message: ToWorker = {
+      type: 'socket',
+      socketId,
+      plan: found.plan,
+      // A started race is joined only where it is still held: the worker
+      // checks, because a `room-closed` it sent may still be in flight (#897).
+      started: found.kind === 'started',
+      probation: place !== true,
+      request: copy,
+      head: head.toString('base64'),
+    };
+    return { slot, message, socketId };
+  }
+
+  /**
+   * A socket handed to `slot` is gone: uncounted, its probation place freed,
+   * and — when `unheldRoom` says the worker never opened that room — the
+   * room's placement given back too, unless another socket for it is still
+   * on its way there (#3749's review: a placement is a running room).
+   */
+  #forget(slot: Slot, socketId: string, unheldRoom?: string): void {
+    slot.sockets.delete(socketId);
+    slot.socketRooms.delete(socketId);
+    for (const place of this.#probation) {
+      if (place.slot === slot && place.socketId === socketId) this.#probation.delete(place);
+    }
+    if (unheldRoom === undefined || this.#placement.get(unheldRoom) !== slot) return;
+    for (const roomId of slot.socketRooms.values()) if (roomId === unheldRoom) return;
+    this.#placement.delete(unheldRoom);
+  }
+
+  /**
+   * Completes the handshake HERE and refuses the socket in words — `refuse
+   * <reason>`, then the close for it — so a client is told why rather than
+   * shown a failed upgrade. Counted, if it is `instance-full` (#3749).
+   */
+  #refuseInWords(
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    reason: RefuseReason,
+  ): void {
+    if (reason === 'instance-full') {
+      this.#refusals.set(reason, (this.#refusals.get(reason) ?? 0) + 1);
+    }
+    resumeReading(socket);
+    this.#refuser.handleUpgrade(request, socket, head, (ws) => {
+      ws.send(encodeMessage({ type: 'refuse', reason }));
+      const frame = REFUSAL_CLOSE[reason];
+      ws.close(frame.code, frame.reason);
+      // #3749's review: `ws` would wait thirty seconds for a peer that never
+      // answers the close; one second is what a refused upgrade is given.
+      const timer = setTimeout(() => ws.terminate(), REFUSAL_GRACE_MS);
+      timer.unref();
+      ws.once('close', () => clearTimeout(timer));
     });
   }
 
@@ -561,7 +821,11 @@ export class RoomRouter {
   }
 
   #spawn(index: number): Slot {
-    const settings: WorkerSettings = { ...this.#options.worker, index };
+    const settings: WorkerSettings = {
+      ...this.#options.worker,
+      index,
+      seatCeiling: this.#options.ceilings?.seated !== undefined,
+    };
     const child = fork(this.#options.workerModule ?? WORKER_MODULE, [JSON.stringify(settings)], {
       serialization: 'json',
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -574,7 +838,12 @@ export class RoomRouter {
       ready: new Promise<void>((done) => {
         readied = done;
       }),
+      settle: () => readied(),
       sockets: new Map(),
+      socketRooms: new Map(),
+      seated: 0,
+      held: 0,
+      reserved: 0,
     };
     child.on('message', (message: FromWorker) => {
       this.#fromWorker(slot, message, readied);
@@ -614,9 +883,27 @@ export class RoomRouter {
         if (this.#placement.get(message.roomId) === slot) this.#placement.delete(message.roomId);
         this.#track(this.#options.onRoomClosed?.(message.roomId, message.phase));
         return;
+      case 'seats':
+        slot.seated = message.seated;
+        slot.held = message.held;
+        return;
+      case 'seat-take': {
+        // #3749: every seat on the road and every grant not yet given back,
+        // on every worker — so two hellos at once cannot both take the last.
+        const most = this.#options.ceilings?.seated;
+        let taken = 0;
+        for (const each of this.#slots) if (each.alive) taken += each.seated + each.reserved;
+        const ok = most === undefined || taken < most;
+        if (ok) slot.reserved += 1;
+        this.#post(slot, { type: 'seat-granted', id: message.id, ok });
+        return;
+      }
+      case 'seat-release':
+        slot.reserved = Math.max(0, slot.reserved - 1);
+        return;
       case 'socket-closed': {
         const copy = slot.sockets.get(message.socketId);
-        slot.sockets.delete(message.socketId);
+        this.#forget(slot, message.socketId, message.unheldRoom);
         copy?.destroy();
         return;
       }
@@ -682,6 +969,9 @@ export class RoomRouter {
 
   #died(slot: Slot, code: number | null, signal: NodeJS.Signals | null): void {
     slot.alive = false;
+    // A socket waiting for it to be ready is answered, not left waiting (#3749's review).
+    slot.settle();
+    for (const place of this.#probation) if (place.slot === slot) this.#probation.delete(place);
     for (const [id, waiting] of this.#startsWaiting) {
       if (waiting.slot !== slot) continue;
       this.#startsWaiting.delete(id);
@@ -706,6 +996,7 @@ export class RoomRouter {
       // Every socket was closed `1001 server-stopping` by the worker already.
       for (const socket of slot.sockets.values()) socket.destroy();
       slot.sockets.clear();
+      slot.socketRooms.clear();
       return;
     }
     const bytes = closeFrameBytes(ROOM_LOST);
@@ -714,6 +1005,7 @@ export class RoomRouter {
       setTimeout(() => socket.destroy(), 1_000).unref();
     }
     slot.sockets.clear();
+    slot.socketRooms.clear();
     let rooms = 0;
     for (const [roomId, placed] of this.#placement) {
       if (placed === slot) {
@@ -764,6 +1056,7 @@ export class RoomRouter {
     for (const slot of this.#slots) {
       for (const socket of slot.sockets.values()) socket.destroy();
       slot.sockets.clear();
+      slot.socketRooms.clear();
     }
     while (this.#pendingWrites.size > 0) await Promise.all([...this.#pendingWrites]);
     this.#refuser.close();
