@@ -906,6 +906,19 @@ export interface MailSendBudgetTable {
   readonly sent: number;
 }
 
+/**
+ * A notice of recovery the day's mail budget refused (#3743, migration 0053):
+ * one row an athlete and an address, deleted once it has been sent.
+ */
+export interface OwedRecoveryNoticeTable {
+  readonly athlete_id: string;
+  readonly address: string;
+  /** The `RecoveryChange`s, joined by commas. */
+  readonly changes: string;
+  /** Unix seconds: when the first change still owed happened. */
+  readonly at: number;
+}
+
 /** The owner key a confirmed claim set (#2782, migration 0047): at most one row, `slot` 1. */
 export interface InstanceOwnerTable {
   readonly slot: number;
@@ -1071,6 +1084,7 @@ export interface InstanceDatabase {
   readonly setup_session: SetupSessionTable;
   readonly instance_setting: InstanceSettingTable;
   readonly mail_send_budget: MailSendBudgetTable;
+  readonly owed_recovery_notice: OwedRecoveryNoticeTable;
   readonly notice: NoticeTable;
   readonly statement: StatementTable;
   readonly appeal: AppealTable;

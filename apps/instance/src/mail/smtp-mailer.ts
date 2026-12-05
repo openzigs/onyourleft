@@ -27,13 +27,13 @@
  *   {@link MailBudgetSpent} and connects to nothing; the caller stores
  *   nothing for it. A send that fails still spent its place: the provider may
  *   have counted it.
- * - **Confirmation mail cannot spend the recovery mail's share** (the Fable
- *   review of #3769). Every mail counts against the one day's count, but a
- *   confirmation is refused once the count reaches {@link mailShares}'
- *   `confirmation`, which leaves the last quarter of the budget to recovery
- *   codes. A confirmation is mailed to an address the CALLER chose, so
- *   without this one account (or a few) could spend the day and leave every
- *   rider who has lost their devices with no recovery mail until midnight UTC.
+ * - **Confirmation mail cannot spend the recovery mail's share, and neither
+ *   can spend the notices'** (the Fable reviews of #3769 and #3773). Every
+ *   mail counts against the one day's count, but each kind is refused once
+ *   the count reaches its {@link mailShares} number. A confirmation is mailed
+ *   to an address the CALLER chose, so without this one account (or a few)
+ *   could spend the day and leave every rider who has lost their devices with
+ *   no recovery mail until midnight UTC, and no notice of a recovery either.
  * - **The EHLO name is the mail-from domain**, never the machine's host name,
  *   which nodemailer would otherwise send and many relays copy into the
  *   `Received:` header every recipient can read.
@@ -128,14 +128,23 @@ export function mailFailure(error: unknown): MailFailure {
 /**
  * How far into the day's budget of `dailyBudget` each kind of mail may go: a
  * kind is refused once the day's count (every kind together) has reached its
- * number. A recovery code may use the whole budget; a confirmation stops a
- * quarter short of it (rounded up), so the quarter it cannot reach is always
- * left to recovery codes, however many confirmations went first.
+ * number. A notice of recovery (#3743) may use the whole budget; a recovery
+ * code stops a tenth short of it, which is the notices' alone; a
+ * confirmation stops a further quarter short, which is the recovery codes'.
+ * Each fraction is rounded up, and no share is below zero. So however many
+ * confirmations go first a rider can still be mailed a code, and however many
+ * of either go first a rider whose account was recovered is still told.
  */
-export function mailShares(dailyBudget: number): { confirmation: number; recovery: number } {
+export function mailShares(dailyBudget: number): {
+  confirmation: number;
+  recovery: number;
+  notice: number;
+} {
+  const recovery = Math.max(0, dailyBudget - Math.ceil(dailyBudget / 10));
   return {
-    confirmation: dailyBudget - Math.ceil(dailyBudget / 4),
-    recovery: dailyBudget,
+    confirmation: Math.max(0, recovery - Math.ceil(dailyBudget / 4)),
+    recovery,
+    notice: dailyBudget,
   };
 }
 
@@ -244,5 +253,6 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
   return {
     send: (address, _token, mail) => deliver(address, mail, shares.recovery),
     confirm: (address, _token, mail) => deliver(address, mail, shares.confirmation),
+    notice: (address, mail) => deliver(address, mail, shares.notice),
   };
 }

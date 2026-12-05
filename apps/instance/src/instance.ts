@@ -90,6 +90,9 @@ import { createDiscordClient } from './voice/discord.ts';
 import { createRoomVoice, type RoomVoice } from './voice/room-voice.ts';
 import { createVoiceModeration, type VoiceModeration } from './voice/voice-moderation.ts';
 
+/** How often the instance sends the notices of recovery it owes (#3743): every hour. */
+const OWED_NOTICE_PERIOD_MS = 60 * 60_000;
+
 /**
  * The running instance, put together (#780, #791): the store opened (never
  * migrated here), the accounts on it, the room router and its workers, the
@@ -779,6 +782,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         now,
         // #2784 (ADR 0080 D-3): no stranger's account before the owner claims it.
         refuseWhileUnclaimed: setupOn,
+        // #3743: where a queued mail's unexpected failure is logged.
+        log,
         // #3734: email recovery, only where the operator configured SMTP;
         // without it every email-recovery route answers `not_found`.
         ...(server.mail === undefined || mailCounters === undefined
@@ -1111,11 +1116,24 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         { periodMs: NOTICE_RETENTION_SWEEP_PERIOD_MS, run: eraseNoticeDetails },
         options.sweepTimers,
       );
+      // #3743: a notice of recovery the day's mail budget refused is owed in
+      // the store; once now, for whatever a restart left, and every hour
+      // after, so it goes at the latest in the next UTC day's first hour.
+      const owing = identity;
+      let stopSendingOwedNotices = (): void => undefined;
+      if (owing.emailRecoveryEnabled) {
+        owing.sendOwedNotices();
+        stopSendingOwedNotices = sweepOnBoundaries(
+          { periodMs: OWED_NOTICE_PERIOD_MS, run: () => owing.sendOwedNotices() },
+          options.sweepTimers,
+        );
+      }
       stopSweeping = () => {
         stopRateLimitSweep();
         stopEndingRooms();
         stopSweepingJobs();
         stopErasingNoticeDetails();
+        stopSendingOwedNotices();
       };
     }
     // #2609: the owner's analysis settings, read and written through Operate.

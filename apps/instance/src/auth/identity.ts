@@ -127,7 +127,15 @@ import {
   type SqlStore,
   type Take,
 } from '../store/sql-store.ts';
-import { confirmationMailText, recoveryMailText, type RecoveryMailText } from './recovery-mail.ts';
+import type { LogSink } from '../log.ts';
+import { createMailQueue } from './mail-queue.ts';
+import {
+  confirmationMailText,
+  recoveryMailText,
+  recoveryNoticeText,
+  type RecoveryChange,
+  type RecoveryMailText,
+} from './recovery-mail.ts';
 import {
   isPublicKey,
   isSignature,
@@ -310,6 +318,10 @@ export const DEFAULT_LIMITS: IdentityLimits = {
  * no URL on the instance's origin or any other, no custom scheme, no App
  * Link. `docs/operating-an-instance.md` §"Email recovery" says why, and says
  * not to route the mail through Cloudflare Email Routing.
+ *
+ * A mailer logs its own failures, never with the address (#3743): the
+ * identity swallows a rejected send, because what it would tell a caller is
+ * whether the address is held.
  */
 export interface RecoveryMailer {
   /** A recovery code: the token goes in `POST /v1/auth/recover`'s `emailToken`. */
@@ -320,6 +332,12 @@ export interface RecoveryMailer {
    * athlete. Until it does, the address recovers nothing.
    */
   confirm(address: string, token: string, mail: RecoveryMailText): Promise<void>;
+  /**
+   * A notice of a recovery (#3743, NIST SP 800-63B-4): a key added by
+   * recovery, or the codes replaced. It says what happened and when, and
+   * carries no code and no link.
+   */
+  notice(address: string, mail: RecoveryMailText): Promise<void>;
 }
 
 export interface IdentityOptions {
@@ -334,6 +352,8 @@ export interface IdentityOptions {
   readonly publicRooms?: PublicRoomThresholds;
   /** Email recovery: absent unless the operator enabled it (ruling Q1). */
   readonly emailRecovery?: RecoveryMailer;
+  /** Where a queued mail's unexpected failure is logged, by its name alone (#3743). */
+  readonly log?: LogSink;
   readonly limits?: IdentityLimits;
   /** The device keys of the owner and the deputy, who moderate (#83, ruling Q13). */
   readonly moderators?: Moderators;
@@ -502,6 +522,17 @@ export interface Identity {
   readonly ownerClaim: OwnerClaim;
   readonly emailRecoveryEnabled: boolean;
   /**
+   * Resolves once every mail queued so far has been sent or has failed
+   * (#3743): every mail is sent after the request that caused it is answered.
+   */
+  mailSettled(): Promise<void>;
+  /**
+   * Queue the notices the day's mail budget refused, kept owed in the store
+   * (#3743): the instance calls this every hour (`instance.ts`), so a notice
+   * goes at the latest in the first hour of the next UTC day.
+   */
+  sendOwedNotices(): void;
+  /**
    * The registration mode a new rider meets now (#2784, ADR 0080 D-6): the
    * database's, which the setup wizard or `operator registration set` wrote,
    * else `OYL_INSTANCE_REGISTRATION`'s. Read on every registration, so a
@@ -652,6 +683,28 @@ const DAY_MS = 24 * 60 * 60_000;
 /** A mailer's refusal because the day's send budget is spent (`mail/smtp-mailer.ts`). */
 const isBudgetSpent = (error: unknown): boolean =>
   error instanceof Error && error.name === 'MailBudgetSpent';
+
+/**
+ * A send that would fail the same way again (`mail/smtp-mailer.ts`
+ * §`MailNotSent`): the server refused the recipient or the message, or the
+ * failure was none the mailer knows (an address it will not send to among
+ * them). The network, TLS, the provider's sign-in and its protocol are not.
+ */
+const isPermanentFailure = (error: unknown): boolean => {
+  if (!(error instanceof Error) || error.name !== 'MailNotSent') return false;
+  const { code } = error as { code?: unknown };
+  return code === 'refused-by-server' || code === 'other';
+};
+
+/** Every change a notice can name, in the order it names them (`recovery-mail.ts`). */
+const RECOVERY_CHANGES: readonly RecoveryChange[] = [
+  'key_added',
+  'other_keys_signed_out',
+  'codes_replaced',
+];
+
+/** How many owed notices one try sends at most: the rest wait for the next. */
+const OWED_NOTICES_PER_TRY = 100;
 
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
   fields === undefined ? { ok: false, code } : { ok: false, code, fields };
@@ -810,6 +863,53 @@ export function createIdentity(options: IdentityOptions): Identity {
   // approval, which a restart does not reset. `docs/moderation.md` says so.
   const registrations = createRateLimiter(limits.registrationPerAddress, now);
   const mailer = options.emailRecovery;
+  // #3743: every mail goes out after its request is answered, one at a time.
+  const mailQueue = createMailQueue(options.log);
+  /**
+   * Queue a notice of `changes` to each of `addresses` of `athleteId`'s
+   * account (#3743): no code, no link. A notice the day's budget refused is
+   * kept OWED in the store, and {@link Identity.sendOwedNotices} sends it
+   * once the budget allows (the Fable review of #3773: the one mail that
+   * tells a rider somebody recovered their account must not be lost to a
+   * budget other mail spent). Any other failure is swallowed here: the mailer
+   * has logged it without the address, and nothing about it may reach the
+   * request that caused it.
+   */
+  const queueNotices = (
+    athleteId: string,
+    addresses: readonly string[],
+    changes: RecoveryChange[],
+    at: number,
+  ) => {
+    if (mailer === undefined) return;
+    for (const address of addresses) {
+      mailQueue.enqueue(() =>
+        mailer.notice(address, recoveryNoticeText(changes, at)).catch((error: unknown) => {
+          if (!isBudgetSpent(error)) return undefined;
+          return store.oweRecoveryNotice({ athleteId, address, changes, at });
+        }),
+      );
+    }
+  };
+  /**
+   * Send what is owed, oldest first, until the budget refuses one: each sent
+   * notice is settled. A notice that would fail the same way again is
+   * settled too, since sending it again would only spend the budget again;
+   * any other failure (the network, TLS, the provider's sign-in) leaves it
+   * owed for the next try, and ends this one, as a refusal by the budget does.
+   */
+  const sendOwedNotices = async (): Promise<void> => {
+    if (mailer === undefined) return;
+    for (const owed of await store.listOwedRecoveryNotices(OWED_NOTICES_PER_TRY)) {
+      const changes = RECOVERY_CHANGES.filter((change) => owed.changes.includes(change));
+      const sent = await mailer.notice(owed.address, recoveryNoticeText(changes, owed.at)).then(
+        () => true,
+        (error: unknown) => isPermanentFailure(error),
+      );
+      if (!sent) return;
+      await store.settleOwedRecoveryNotice(owed);
+    }
+  };
   const perKey = createRateLimiter(limits.challengePerKey, now);
   const perAddress = createRateLimiter(limits.challengePerAddress, now);
   const emailPerAddress = createRateLimiter(limits.emailRecoveryPerAddress, now);
@@ -1139,6 +1239,10 @@ export function createIdentity(options: IdentityOptions): Identity {
     moderation,
     ownerClaim,
     emailRecoveryEnabled: mailer !== undefined,
+    mailSettled: () => mailQueue.settled(),
+    sendOwedNotices: () => {
+      mailQueue.enqueue(sendOwedNotices);
+    },
     registrationMode,
     rateLimitSweepPeriodMs: sweepPeriodMs([
       limits.registrationPerAddress,
@@ -1525,12 +1629,13 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (!key.ok) return key;
       if (await keyInUse(key.value)) return refuse('key_in_use');
       const fresh = reset.value ? await freshRecoveryCodes() : undefined;
+      const at = seconds();
       // One transaction (#1194): the secret spent — a mailed token re-checked
       // against its address — the key added, and the options applied, so a
       // rider recovering from a thief leaves the thief no key to race with.
       const taken = await store.recoverAccount({
         publicKey: key.value,
-        at: seconds(),
+        at,
         heldSince: heldSince(),
         proof: byEmail
           ? { kind: 'token', tokenSha256: await sha256Hex(normalisedCode(secret)) }
@@ -1541,6 +1646,18 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (taken.outcome === 'key_in_use') return refuse('key_in_use');
       if (taken.outcome === 'unbound') return refuse('address_unbound');
       if (taken.outcome !== 'taken') return refuse(takeRefusal(taken.outcome, 'code'));
+      // #3743: told outside the app, at every address established when it
+      // happened — a reset's among them, though it has just cleared them.
+      queueNotices(
+        taken.athleteId,
+        taken.noticeTo,
+        [
+          'key_added',
+          ...(revokeOtherKeys.value ? (['other_keys_signed_out'] as const) : []),
+          ...(fresh === undefined ? [] : (['codes_replaced'] as const)),
+        ],
+        at,
+      );
       return {
         ok: true,
         value: {
@@ -1550,40 +1667,44 @@ export function createIdentity(options: IdentityOptions): Identity {
       };
     },
 
-    async requestEmailRecovery(address, client) {
-      if (mailer === undefined) return refuse('not_found');
+    // Not `async`, on purpose (#3743): nothing before the answer is awaited,
+    // so nothing that depends on the address can delay it.
+    requestEmailRecovery(address, client) {
+      if (mailer === undefined) return Promise.resolve(refuse('not_found'));
       const given = addressOf(address, 'address');
-      if (!given.ok) return given;
+      if (!given.ok) return Promise.resolve(given);
       const normalised = given.value;
       const clientAllowed = client === null || perAddress.allow(addressKey(client));
       if (!emailPerAddress.allow(normalised) || !clientAllowed) {
-        return refuse('rate_limited');
+        return Promise.resolve(refuse('rate_limited'));
       }
-      // The same answer whether or not the address is known, so it cannot be
-      // used to find out who rides here. Only an ESTABLISHED address is
-      // mailed (#1194): one inside its hold recovers nothing.
-      const held = await store.findRecoveryEmail(normalised);
-      if (held !== undefined && isEstablished(held, heldSince())) {
+      // The same answer, in the same time, whether or not the address is
+      // known, so it cannot be used to find out who rides here (#3743).
+      // Everything that depends on it — the lookup, the code, the mail
+      // server, the write — runs in the mail queue, after this answer. Only
+      // an ESTABLISHED address is mailed (#1194): one inside its hold
+      // recovers nothing.
+      mailQueue.enqueue(async () => {
+        const held = await store.findRecoveryEmail(normalised);
+        if (held === undefined || !isEstablished(held, heldSince())) return;
         const { code: token, sha256 } = await mailedCode();
         // Mailed FIRST, and the token stored only once it went (#3734): a
         // send the transport failed, or the day's budget refused, leaves no
-        // live token that nobody was sent. Either is swallowed, so the answer
-        // is the unknown address's: a 500 here would say the address is held.
-        // The mailer has logged it, without the address.
+        // live token that nobody was sent. The mailer logged it, without
+        // the address.
         const sent = await mailer.send(held.address, token, recoveryMailText(token)).then(
           () => true,
           () => false,
         );
-        if (sent) {
-          await store.putEmailRecoveryToken({
-            tokenSha256: sha256,
-            athleteId: held.athleteId,
-            expiresAt: seconds() + EMAIL_RECOVERY_LIFETIME_SECONDS,
-            address: held.address,
-          });
-        }
-      }
-      return { ok: true, value: null };
+        if (!sent) return;
+        await store.putEmailRecoveryToken({
+          tokenSha256: sha256,
+          athleteId: held.athleteId,
+          expiresAt: seconds() + EMAIL_RECOVERY_LIFETIME_SECONDS,
+          address: held.address,
+        });
+      });
+      return Promise.resolve({ ok: true, value: null });
     },
 
     async setRecoveryEmail(caller, address) {
@@ -1696,17 +1817,22 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (!proof.ok) return proof;
       if (proof.value.kind === 'token' && mailer === undefined) return refuse('not_found');
       const fresh = await freshRecoveryCodes();
+      const at = seconds();
+      // #3743: read before the reset clears them — told, every one.
+      const noticeTo = (await store.listRecoveryEmails(caller.athleteId))
+        .filter((held) => isEstablished(held, heldSince()))
+        .map((held) => held.address);
       const outcome = await store.resetRecovery({
         athleteId: caller.athleteId,
-        at: seconds(),
+        at,
         actorKey: caller.deviceKey,
         heldSince: heldSince(),
         proof: proof.value,
         newCodeSha256s: fresh.sha256s,
       });
-      return outcome === 'reset'
-        ? { ok: true, value: { recoveryCodes: fresh.codes } }
-        : refuse(outcome);
+      if (outcome !== 'reset') return refuse(outcome);
+      queueNotices(caller.athleteId, noticeTo, ['codes_replaced'], at);
+      return { ok: true, value: { recoveryCodes: fresh.codes } };
     },
 
     async accountChanges(caller) {

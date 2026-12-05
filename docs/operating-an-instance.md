@@ -909,22 +909,56 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   day, in the database, so a restart does not reset it. Over it, a send is refused before any
   connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
   does. A send that fails still counts: the provider may have counted it.
-- **keeps the last quarter of that budget for recovery codes.** A confirmation mail goes to an
-  address the caller chose, so confirmations stop a quarter short of the budget (60 of 80): however
-  many go first, a rider who has lost their devices can still be mailed a code. One account may also
-  give at most three addresses a UTC day; over that, or once the confirmations' share is spent, the
-  answer is `rate_limited`, the same as the hourly limit's.
+- **keeps a share of that budget for recovery codes, and a share for notices.** A confirmation mail
+  goes to an address the caller chose, so confirmations stop short of the budget: recovery codes stop
+  a tenth short (72 of 80), which is the notices' alone, and confirmations a further quarter short (52
+  of 80), which is the recovery codes'. However many confirmations go first, a rider who has lost
+  their devices can still be mailed a code, and a rider whose account was recovered is still told. One
+  account may also give at most three addresses a UTC day; over that, or once the confirmations' share
+  is spent, the answer is `rate_limited`, the same as the hourly limit's.
 - **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
   `connection`, `tls` (a certificate refused is `tls`), `auth`, `refused-by-server`, `protocol` or
-  `other`) or `refused` (`budget`).
-  Never the address, the code, the subject, the body or the server's own words, which quote the
-  address. A recovery request whose mail failed answers as an unknown address does and stores no code.
+  `other`) or `refused` (`budget`, or `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
+  which quote the address. A recovery request whose mail failed answers as an unknown address does
+  and stores no code.
 
-**On a public instance, leave `OYL_INSTANCE_SMTP_HOST` unset until #3743 merges.** Until then a request
-for an address the instance holds waits for the SMTP round trip (up to about a minute) before its
-`204`, and an unknown address answers at once, so the timing tells an observer whether an address is
-held. #3743 makes the two answer alike. The mailer also refuses, before any send, an address that
-nodemailer's parser would read as a different mailbox (a comma, semicolon, quote or angle bracket
+**Every mail goes out after its request is answered (#3743).** `POST /v1/auth/recover/email`
+answers `204` at once, the same way and in the same time whether or not the address is a rider's:
+looking it up, making the code, talking to the mail server and storing the code all happen afterwards,
+in the instance's mail queue, one mail at a time. A failure there is swallowed and logged without the
+address. At most 100 mails wait; one more is dropped and logged as `refused` `queue-full`.
+
+**A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
+account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
+(the full reset, or a recovery that chose it), every address that was established at that moment
+gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
+removed. It carries no code and no link. Each notice counts against the daily budget, and may use the
+tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
+database as owed, with the moment of the change, and sent when the budget allows (the instance tries
+every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
+what it was owed.
+
+**Before the first send, lock down the mail provider account** (#3743). Write down that each step
+is done, but never the values: no key, key ID, account ID or DNS record goes in the repository, an
+issue or a pull request.
+
+1. Make an API key or SMTP credential that **can only send**, restricted to the one sending domain,
+   and use it as `OYL_INSTANCE_SMTP_USER` and `smtp-password`. Never use an account-wide key.
+2. Turn on **two-factor authentication or a passkey** on the provider account.
+3. Publish **SPF**, **DKIM** and a **DMARC** policy for the sending domain, and confirm with the
+   provider's own check that all three pass before the first rider's mail.
+4. Check **what the provider keeps of sent mail.** Many keep every message, body included, for weeks
+   (a 30-day retention is common). A recovery code lives 30 minutes and a confirmation code 24 hours,
+   so a kept copy is nearly always expired, but anyone who can read that store inside the window can
+   use the code. Where the provider allows it, turn off or shorten the storage of message content, and
+   make sure the sending credential from step 1 cannot read sent mail.
+
+Email recovery is a way back into an account, **not a way to sign in**: say *recover*, never "sign in
+by email", wherever it is described (NIST SP 800-63B-4 does not count a mailbox as an
+authenticator).
+
+The mailer refuses, before any send, an address that nodemailer's parser would read as a different
+mailbox (a comma, semicolon, quote or angle bracket
 that changes who receives it). It greets the server (EHLO) with the domain of
 `OYL_INSTANCE_SMTP_FROM`, never the machine's host name, which relays copy into a header every
 recipient can read.
@@ -933,7 +967,9 @@ Whoever writes another mailer, read the rest of this section first.
 
 **A mailer sends the text the instance gives it, as it is.** `RecoveryMailer.send` and `.confirm`
 (`apps/instance/src/auth/identity.ts`) receive the address, the token, and a subject and a plain-text
-body the instance wrote (`apps/instance/src/auth/recovery-mail.ts`). The token is a **code the rider
+body the instance wrote (`apps/instance/src/auth/recovery-mail.ts`); `.notice` (#3743) receives the
+address and the text alone, with no token, and a mailer whose budget refused it throws an error named
+`MailBudgetSpent`, so the instance keeps the notice owed. The token is a **code the rider
 types into the app**. The mail must hold **no link of any kind**: no `https:` URL on the instance's
 origin or any other, no custom URL scheme, no Android App Link. A link opened in a browser sends the
 code through whatever sits between the rider and the box (Cloudflare's edge, behind the tunnel) in
