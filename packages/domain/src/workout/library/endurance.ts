@@ -40,7 +40,8 @@ export const ENDURANCE_WORKOUTS: readonly WorkoutTemplate[] = [
   {
     id: 'endurance-long',
     name: 'Endurance, long and steady',
-    summary: 'A long unbroken block at an easy endurance pace, finished with the trainer released.',
+    summary:
+      'A long unbroken block at an easy endurance pace, finished with the trainer eased off.',
     category: 'endurance',
     warmUp: WARM_UP,
     mainSet: {

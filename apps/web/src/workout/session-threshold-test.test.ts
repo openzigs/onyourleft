@@ -197,6 +197,8 @@ describe('on a trainer that can ride a flat road, the effort’s end is a flat r
 
     const ops = opCodesWritten(trainer.wire, mark);
     expect(ops[0], `written after the press: ${ops.join(', ')}`).toBe(SET_SIMULATION);
+    // Once for the cool-down, not once a tick.
+    expect(ops.filter((op) => op === SET_SIMULATION)).toHaveLength(1);
     const after = targetsWritten(trainer.wire, mark);
     expect(after.filter((target) => target > FLOOR)).toEqual([]);
     expect(session.state().test?.endedBy).toBe('done');
@@ -214,6 +216,8 @@ describe('on a trainer that can ride a flat road, the effort’s end is a flat r
 
     const ops = opCodesWritten(trainer.wire, mark);
     expect(ops[0], `written after the collapse: ${ops.join(', ')}`).toBe(SET_SIMULATION);
+    // Once for the cool-down, not once a tick.
+    expect(ops.filter((op) => op === SET_SIMULATION)).toHaveLength(1);
     const after = targetsWritten(trainer.wire, mark);
     expect(after.filter((target) => target > FLOOR)).toEqual([]);
     expect(session.state().test?.endedBy).toBe('stalled');

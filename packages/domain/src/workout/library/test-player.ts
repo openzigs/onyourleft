@@ -118,7 +118,7 @@ export interface ThresholdTestPlayer {
 }
 
 /**
- * Why the trainer is released after a test's effort ended early — the free
+ * Why the trainer has eased off after a test's effort ended early — the free
  * ride's own reason says only that the block sets no target.
  *
  * "Eased off" is true of both ways a free stretch is ridden (owner ruling
