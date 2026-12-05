@@ -1924,7 +1924,7 @@ expect_refused "below a directory named like a template:" \
 # review asked for, so a rule that only reads one of them fails here by name.
 new_fixture
 track_in_fixture .mcp.json apps/instance/deploy/vps/.mcp.json
-assert_violation_all "REL003 refuses .mcp.json at the root" REL003 ".mcp.json: tracked" '`.mcp.json`'
+assert_violation_all "REL003 refuses .mcp.json at the root" REL003 ".mcp.json: tracked" "matches the hosted-secret path \`.mcp.json\`"
 new_fixture
 track_in_fixture .mcp.json apps/instance/deploy/vps/.mcp.json
 assert_violation "REL003 refuses .mcp.json deep in the same repository" REL003 \
