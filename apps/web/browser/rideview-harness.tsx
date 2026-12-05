@@ -472,6 +472,22 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     // Hard from 300 s, two minutes on and two off; the write lands a second late.
     target: (at) => (Math.floor((at - 301) / 120) % 2 === 0 ? 263 : 138),
   },
+  /*
+   * #3658: the widest the Now card's two readings can be — a four-digit
+   * confirmed target and a block with more than an hour left (`1:39:59`) —
+   * for the reflow cases, as `?readings=widest` is the live cards'.
+   */
+  widest: {
+    name: 'Long steady',
+    blocks: [
+      { kind: 'steady', seconds: seconds(6000), target: thresholdShare(0.6) },
+      { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.5) },
+    ],
+    elapsedSeconds: 1,
+    holdingWatts: 1888,
+    nowRiding: '100 min at 60%',
+    target: () => 1888,
+  },
 };
 
 function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workout']> {
@@ -1051,6 +1067,11 @@ export interface RideViewMeasurement {
    * not in {@link controls}' live group, whose fold assertions predate it),
    * and whether anything inside a fact spills out of it.
    */
+  /**
+   * #3658: the running workout's Now card, if one stands — its box, how far
+   * anything in it is wider than it, and each of its two large readings.
+   */
+  readonly workoutNow: RideViewWorkoutNow | undefined;
   readonly resultCard:
     | {
         readonly box: Box;
@@ -1092,6 +1113,24 @@ export interface RideViewReading {
    * metrics of the font the page loaded, not the line box around it.
    */
   readonly digitHeight: number;
+}
+
+/** #3658: the Now card. @see RideViewMeasurement.workoutNow */
+export interface RideViewWorkoutNow {
+  readonly box: Box;
+  /** `scrollWidth − clientWidth` of the card: above zero, something spilled. */
+  readonly spill: number;
+  /** The card's right edge less its border and padding: where a value must end. */
+  readonly contentRight: number;
+  readonly readings: readonly {
+    readonly label: string;
+    readonly value: string;
+    readonly box: Box;
+    /** How many lines the value is laid out on: more than one, it wrapped. */
+    readonly lines: number;
+    /** @see RideViewReading.digitHeight */
+    readonly digitHeight: number;
+  }[];
 }
 
 /** One standing notice. @see RideViewMeasurement.notices */
@@ -1170,6 +1209,11 @@ declare global {
       readonly cardAfterTheReadings: () => void;
       /** #1083's control: the card's facts on fixed 5.5rem tracks. @see narrowResultFacts */
       readonly narrowResultFacts: () => void;
+      /** #3658's controls. @see nowReadingsAtFactSize @see nowReadingsSideBySide */
+      readonly nowReadingsAtFactSize: () => void;
+      readonly nowReadingsSideBySide: () => void;
+      /** #3658: the reading as `main` drew it. @see nowCardAsBefore */
+      readonly nowCardAsBefore: () => void;
     };
   }
 }
@@ -1283,7 +1327,81 @@ function measure(): RideViewMeasurement {
     readings: readingsOf(metricGrid),
     sensorBanner: sensorBannerOf(),
     resultCard: resultCardOf(),
+    workoutNow: workoutNowOf(),
   };
+}
+
+/** @see RideViewMeasurement.workoutNow */
+function workoutNowOf(): RideViewWorkoutNow | undefined {
+  const card = document.querySelector('[data-oyl-workout-now]');
+  if (card === null) return undefined;
+  const style = window.getComputedStyle(card);
+  const box = boxOf(card);
+  return {
+    box,
+    spill: card.scrollWidth - card.clientWidth,
+    contentRight: box.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth),
+    readings: [...card.querySelectorAll('[data-oyl-workout-now-reading]')].map((reading) => {
+      const value = reading.querySelector('.oyl-reading__value');
+      return {
+        label: reading.getAttribute('data-oyl-workout-now-reading') ?? '',
+        value: value === null ? '' : textOf(value),
+        box: boxOf(reading.querySelector('.oyl-reading') ?? reading),
+        lines: value === null ? 0 : value.getClientRects().length,
+        digitHeight: digitHeightOf(value),
+      };
+    }),
+  };
+}
+
+/**
+ * #3658: the running section's reading as `main` drew it before the Now card
+ * — the clock, "Now: …", the cadence cue and the trainer's sentence as plain
+ * paragraphs, the clock first — in the card's place. What the spec compares
+ * *End workout* against: a card that moved it would leave it somewhere else
+ * than this puts it.
+ */
+function nowCardAsBefore(): void {
+  const card = document.querySelector('[data-oyl-workout-now]');
+  if (card === null) throw new Error('rideview harness: there is no Now card to put back');
+  const lines = [...card.querySelectorAll(':scope > p')]
+    .filter((each) => !each.classList.contains('oyl-workout-now__next'))
+    .map((each) => textOf(each).replace(/ · block \d+ of \d+$/, ''));
+  const clock = lines.pop();
+  const paragraphs = [clock, ...lines].map((line) => {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = line ?? '';
+    return paragraph;
+  });
+  card.replaceWith(...paragraphs);
+}
+
+/**
+ * #3658's first control: the Now card's readings at a menu fact's size
+ * (`xxl`) rather than the metric one — which the spec requires to fall under
+ * the 48 px digit. Without it, "the digits are 48 px" is as true of a
+ * measurement that returned anything large.
+ */
+function nowReadingsAtFactSize(): void {
+  const style = document.createElement('style');
+  style.textContent =
+    '.oyl-workout-now .oyl-reading--metric .oyl-reading__value { font-size: var(--oyl-font-size-xxl) !important; }';
+  document.head.append(style);
+}
+
+/**
+ * #3658's second control: the Now card's two readings side by side however
+ * narrow the card is — the container query's step taken out. The spec
+ * requires a value to pass the card's edge then, at a phone at twice the
+ * text size; without it, "nothing overflows" is as true of a card that was
+ * never narrow.
+ */
+function nowReadingsSideBySide(): void {
+  const style = document.createElement('style');
+  style.textContent =
+    '.oyl-workout-now__readings { flex-flow: row nowrap !important; }' +
+    ' .oyl-workout-now__reading { flex: 1 1 0 !important; min-width: 0 !important; }';
+  document.head.append(style);
 }
 
 function resultCardOf(): RideViewMeasurement['resultCard'] {
@@ -1978,6 +2096,9 @@ async function run(): Promise<void> {
     crammedReadings,
     cardAfterTheReadings,
     narrowResultFacts,
+    nowReadingsAtFactSize,
+    nowReadingsSideBySide,
+    nowCardAsBefore,
   };
 }
 
@@ -1999,5 +2120,8 @@ run().catch((error: unknown) => {
     crammedReadings,
     cardAfterTheReadings,
     narrowResultFacts,
+    nowReadingsAtFactSize,
+    nowReadingsSideBySide,
+    nowCardAsBefore,
   };
 });

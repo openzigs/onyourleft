@@ -100,9 +100,10 @@ describe.each([
     mounted = await mount(page(workout(cadence)));
     await settle();
     const text = document.querySelector('[data-oyl-target-band]')?.textContent ?? '';
-    expect(text).toContain('Target 150 W, ride 142–158 W');
+    expect(text).toContain('Ride 142–158 W');
     expect(text).toContain('2 W under the band');
-    expect(text).toContain('5:00 left in this block');
+    // #3658: the time left is the Now card's reading, not the band's line.
+    expect(text).not.toContain('left in this block');
     expect(text).toContain(ERG_CUE);
     expect(text.includes('Spin faster now')).toBe(cadence < 65);
   });
