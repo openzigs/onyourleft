@@ -167,6 +167,16 @@ services:
       # "Voice on Discord").
       OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE: ${OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE:-}
       OYL_INSTANCE_DISCORD_GUILD_ID: ${OYL_INSTANCE_DISCORD_GUILD_ID:-}
+      # Email recovery over SMTP (#3734): all empty is no mailer, and every
+      # email-recovery route is not_found. The password is NOT in the
+      # environment: it is the file `secrets/smtp-password` beside this one,
+      # mounted below (docs/operating-an-instance.md, "Email recovery").
+      OYL_INSTANCE_SMTP_HOST: ${OYL_INSTANCE_SMTP_HOST:-}
+      OYL_INSTANCE_SMTP_PORT: ${OYL_INSTANCE_SMTP_PORT:-}
+      OYL_INSTANCE_SMTP_TLS: ${OYL_INSTANCE_SMTP_TLS:-}
+      OYL_INSTANCE_SMTP_USER: ${OYL_INSTANCE_SMTP_USER:-}
+      OYL_INSTANCE_SMTP_FROM: ${OYL_INSTANCE_SMTP_FROM:-}
+      OYL_INSTANCE_MAIL_DAILY_BUDGET: ${OYL_INSTANCE_MAIL_DAILY_BUDGET:-}
     volumes:
       - data:/data
       # #2146: this box's secrets for the instance, on no other service — the

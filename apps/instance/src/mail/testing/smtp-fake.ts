@@ -88,7 +88,9 @@ export function selfSignedCertificate(name = 'localhost'): TestCertificate {
     sequence(objectId('2.5.29.17'), der(0x04, subjectAltName)),
   );
   const serial = randomBytes(8);
-  serial[0] = (serial[0] ?? 0) & 0x7f;
+  // Positive and with no leading zero byte: DER's INTEGER is minimal, and
+  // OpenSSL refuses one padded with a zero it did not need.
+  serial[0] = ((serial[0] ?? 0) & 0x7f) | 0x01;
   const tbs = sequence(
     der(0xa0, der(0x02, Buffer.from([2]))),
     der(0x02, serial),
