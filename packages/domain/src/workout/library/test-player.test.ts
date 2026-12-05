@@ -247,6 +247,30 @@ describe('the rider’s I’m done', () => {
     expect(state.test.effortEndsAt).toBe(RAMP_WRITTEN_END);
   });
 
+  it('ends the effort pressed during a pause, and the cool-down waits for Resume', () => {
+    const player = playerFor(RAMP_TEST);
+    player.start(seconds(0));
+    player.tick(seconds(600));
+    player.pause(seconds(601));
+    const state = player.done(seconds(640));
+    expect(state.test).toMatchObject({ effortEndsAt: 601, endedBy: 'done' });
+    expect(state.status).toBe('paused');
+    // Paused through the press: the cool-down's clock has not moved.
+    expect(player.tick(seconds(700)).elapsed).toBe(601);
+    const resumed = player.resume(seconds(700));
+    expect(resumed.status).toBe('running');
+    // The first tick after Resume is the cool-down's release, not a ramp step.
+    expect(player.tick(seconds(701)).intent).toEqual({ kind: 'release', reason: TEST_OVER_REASON });
+  });
+
+  it('is nothing during a pause that began after the effort', () => {
+    const player = playerFor(RAMP_TEST);
+    player.start(seconds(0));
+    player.tick(seconds(RAMP_WRITTEN_END + 10));
+    player.pause(seconds(RAMP_WRITTEN_END + 11));
+    expect(player.done(seconds(RAMP_WRITTEN_END + 20)).test.endedBy).toBeUndefined();
+  });
+
   it('is nothing the second time', () => {
     const player = playerFor(RAMP_TEST);
     player.start(seconds(0));

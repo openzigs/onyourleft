@@ -15,9 +15,17 @@ import type { AnalysisPort } from './store-port';
 export interface OwnThresholds {
   readonly power: Watts | undefined;
   readonly heartRate: BeatsPerMinute | undefined;
+  /**
+   * Whether the record has been read (or could not be, or there is no store
+   * to read): until it is, `undefined` above may be "not read yet". #3714:
+   * a link's starting point is checked against the rider's own threshold, so
+   * the Ride screen offers none until this is `true` (the owner's ruling of
+   * 2026-12-04). Every other reader may go on treating the two as one.
+   */
+  readonly read: boolean;
 }
 
-const NO_THRESHOLDS: OwnThresholds = { power: undefined, heartRate: undefined };
+const NO_THRESHOLDS: OwnThresholds = { power: undefined, heartRate: undefined, read: false };
 
 /**
  * Read the athlete's thresholds once, for the ride screen's workout panel —
@@ -53,6 +61,7 @@ export function useOwnThresholds(
           setThreshold({
             power: athlete?.thresholdPower,
             heartRate: athlete?.thresholdHeartRate,
+            read: true,
           });
         }
       })
@@ -60,10 +69,12 @@ export function useOwnThresholds(
         // A store that cannot be read leaves the threshold absent, which the
         // panel already explains. There is nothing else this screen can say
         // that a rider could act on.
+        if (live) setThreshold({ ...NO_THRESHOLDS, read: true });
       });
     return () => {
       live = false;
     };
   }, [analysis, version]);
-  return threshold;
+  // No store: nothing will ever be read, and nothing is set.
+  return analysis === undefined ? { ...threshold, read: true } : threshold;
 }

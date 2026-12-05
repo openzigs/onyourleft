@@ -431,6 +431,8 @@ test.describe('#994 — the riding position', () => {
   test('is three segments, each a 44 px target measured three ways', async ({ page }) => {
     await open(page, PHONE);
     await visit(page, 'game');
+    // #3647: the position is inside *Your ride*'s Advanced, closed on a new device.
+    await page.locator('details.oyl-advanced > summary').click();
     const segments = await threeWays(page, '.oyl-game__position label', {
       height: 'min-height',
     });
@@ -1410,5 +1412,116 @@ test.describe('#3644 — the announcement intervals under Advanced', () => {
     }, DETAILS);
     expect(read.wider).toEqual([]);
     expect(read.sideways).toBeLessThanOrEqual(0);
+  });
+});
+
+/**
+ * #3663 — the Sounds section's two workout switches, on Settings: each a
+ * full-width row at least 48 px tall (the owner's ruling), measured the #316
+ * three ways at a phone and the tablet, and at twice the text size on the
+ * phone the rows grow and neither they nor their section scrolls sideways or
+ * is wider than the page. (The shell's tab bar is wider than a phone at twice
+ * the size on `main` already; that is not measured here.)
+ *
+ * For the stripped reading each row's words are cut to one short word first:
+ * on a phone a label's sentence can take two lines, which stand 48 px tall
+ * with no floor at all, as #3641's case above found for its summary.
+ */
+test.describe('#3663 — the workout sounds’ own switches', () => {
+  const ROW = 48;
+  const ROWS = '.oyl-sounds .oyl-sounds__switch';
+  // The tone's switch is under the Look and sound group's Advanced disclosure:
+  // open it, as a rider does, so its row is laid out to be measured.
+  const ADVANCED = 'main details[data-oyl-advanced="settings-look-and-sound"]';
+
+  async function openSounds(page: Page): Promise<void> {
+    await visitGroup(page, 'look-and-sound');
+    await page.locator(`${ADVANCED} > summary`).click();
+    await expect(page.locator(ADVANCED)).toHaveAttribute('open', '');
+  }
+
+  for (const viewport of [PHONE, TABLET]) {
+    test(`are full-width rows at least 48 px tall, measured three ways, at ${String(viewport.width)}×${String(viewport.height)}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await openSounds(page);
+      for (const name of [
+        'Two notes when a workout block changes',
+        'Steady power tone during a workout',
+      ]) {
+        await expect(page.getByRole('switch', { name, exact: true }), name).toHaveCount(1);
+      }
+      const asShipped = await threeWays(page, ROWS, { height: 'min-block-size' });
+      expect(asShipped.count).toBe(2);
+      for (const box of asShipped.shipped) expect(box.height).toBeGreaterThanOrEqual(ROW);
+      await page.evaluate((selector) => {
+        for (const label of document.querySelectorAll(selector)) {
+          for (const node of label.childNodes) {
+            if (node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim() !== '') {
+              node.textContent = 'Tone';
+            }
+          }
+        }
+      }, ROWS);
+      const rows = await threeWays(page, ROWS, { height: 'min-block-size' });
+      expect(rows.count).toBe(2);
+      for (const box of rows.shipped) expect(box.height).toBeGreaterThanOrEqual(ROW);
+      expect(rows.declared).toEqual([`${String(ROW)}px`, `${String(ROW)}px`]);
+      for (const height of rows.stripped) expect(height).toBeLessThan(ROW);
+      const widths = await page.evaluate(
+        (selector) =>
+          [...document.querySelectorAll(selector)].map((label) => ({
+            row: label.getBoundingClientRect().width,
+            column: label.parentElement?.getBoundingClientRect().width ?? 0,
+            section: label.closest('.oyl-sounds')?.getBoundingClientRect().width ?? 0,
+          })),
+        ROWS,
+      );
+      for (const width of widths) {
+        expect(width.row).toBeGreaterThan(0);
+        // The row fills its column, and the column is the section's own.
+        expect(Math.abs(width.row - width.column)).toBeLessThan(0.5);
+        expect(width.column).toBeGreaterThan(width.section * 0.8);
+      }
+    });
+  }
+
+  test('at twice the text size the rows grow, and neither they nor their section scroll sideways', async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    await openSounds(page);
+    const read = () =>
+      page.evaluate(
+        (selector) =>
+          [...document.querySelectorAll<HTMLElement>(selector)].map((label) => {
+            // The section's own: the shell's tab bar at twice the size is not this issue's.
+            const section = label.closest('.oyl-sounds');
+            return {
+              height: label.getBoundingClientRect().height,
+              right: label.getBoundingClientRect().right,
+              sideways: label.scrollWidth - label.clientWidth,
+              pageWidth: document.documentElement.clientWidth,
+              sectionSideways: section === null ? 1 : section.scrollWidth - section.clientWidth,
+            };
+          }),
+        ROWS,
+      );
+    // A wide face on every machine: the system face differs by platform, and
+    // the CI runner's wider one overflowed a row a Mac's did not.
+    await page.addStyleTag({
+      content: `.oyl-sounds { font-family: Verdana, 'DejaVu Sans', monospace !important; }`,
+    });
+    const normal = await read();
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const twice = await read();
+    expect(twice).toHaveLength(2);
+    for (const [index, row] of twice.entries()) {
+      expect(row.height).toBeGreaterThan(normal[index]?.height ?? 0);
+      expect(row.sideways).toBeLessThanOrEqual(0);
+      expect(row.right).toBeLessThanOrEqual(row.pageWidth);
+      expect(row.sectionSideways).toBeLessThanOrEqual(0);
+    }
   });
 });

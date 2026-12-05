@@ -7,6 +7,7 @@ import type { Workout } from '@onyourleft/domain';
 import type { OwnThresholds } from '../analysis/own-thresholds';
 import { ZoneKey, zonesPainted } from '../design/ZoneKey';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
+import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import {
   BUILT_IN_CARDS,
   builtInById,
@@ -21,6 +22,7 @@ import {
   type BuiltInFilter,
   type LengthChoice,
 } from '../workouts/built-in';
+import { FIND_IT_BEFORE, FIND_IT_LINK } from '../workouts/find-threshold/text';
 import { hardestFact } from '../workouts/library';
 import { WorkoutCard } from '../workouts/WorkoutCard';
 import { TailorBuiltIn } from './TailorBuiltIn';
@@ -73,6 +75,13 @@ export interface BuiltInWorkoutsProps {
   readonly filter: BuiltInFilter;
   /** The selected workout's id, kept on every link this list draws. */
   readonly selected: string | undefined;
+  /**
+   * #3683: whether the rider's own threshold power is unset (or not read
+   * yet). Then the list's caption has a link to Find your threshold beside
+   * it — one line since the owner's ruling of 2026-12-05 on #3721, so the
+   * first built-in stays above y = 480 of 800 for this rider too.
+   */
+  readonly noThreshold?: boolean | undefined;
 }
 
 /**
@@ -104,6 +113,7 @@ function factsOf(card: BuiltInCard): string {
 export const BuiltInWorkouts = memo(function BuiltInWorkouts({
   filter,
   selected,
+  noThreshold = false,
 }: BuiltInWorkoutsProps): JSX.Element {
   const captionId = useId();
   const categoryId = useId();
@@ -182,10 +192,23 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
           </label>
         </p>
       </form>
-      <p className="oyl-muted" id={captionId}>
-        {shown.length === BUILT_IN_CARDS.length
-          ? `All ${String(BUILT_IN_CARDS.length)} built-in workouts.`
-          : `${String(shown.length)} of ${String(BUILT_IN_CARDS.length)} built-in workouts.`}
+      {/* The caption names the list (`aria-labelledby`), so the #3683 link
+          beside it is its own span: it is on the caption's line, not in the
+          list's name. */}
+      <p className="oyl-muted">
+        <span id={captionId}>
+          {shown.length === BUILT_IN_CARDS.length
+            ? `All ${String(BUILT_IN_CARDS.length)} built-in workouts.`
+            : `${String(shown.length)} of ${String(BUILT_IN_CARDS.length)} built-in workouts.`}
+        </span>
+        {noThreshold ? (
+          <>
+            {' '}
+            <span data-oyl-find-threshold-line="">
+              {FIND_IT_BEFORE} <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_IT_LINK}</a>
+            </span>
+          </>
+        ) : null}
       </p>
       {filtered ? (
         <p>

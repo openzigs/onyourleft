@@ -710,7 +710,8 @@ cut used CSS columns, which made Files 2287 px tall at 1280×800 and sent a ride
 first column before the second began. A section holding a table spans every column. Settings was a page of
 `--broad` cards until #3642 made it a list of groups beside the chosen one (`views/settings/groups.ts`,
 a list–detail route like Activities, with each group's sections in its own file under
-`views/settings/`). Devices gathers nothing: its garage (#942) is already a card
+`views/settings/`), and Files a page of sections until #3648 made it a list of four jobs the same way
+(`transfer/file-jobs.ts`). Devices gathers nothing: its garage (#942) is already a card
 grid, and the width is what it lacked. A list–detail route's detail pane is an `oyl-pane` container
 too, so Routes and Workouts lay their detail's groups side by side by the pane's width, not the
 window's. `browser/sections.browser.spec.ts` measures the columns and the rows on the owner's tablet both ways

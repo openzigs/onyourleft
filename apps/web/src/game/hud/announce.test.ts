@@ -457,8 +457,9 @@ describe('a lap of the course, as it ends — #1312', () => {
     // Below the heart-rate hold and below an accepted re-plan (#1244): each
     // is about the workout the trainer is being driven through.
     expect(rank).toBeGreaterThan(PRIORITY.indexOf('hold-changed'));
-    // #3305: a group ride's cue sits between the two (rank 5d′).
-    expect(rank).toBe(PRIORITY.indexOf('plan-changed') + 2);
+    // #3305: a group ride's cue sits between the two (rank 5d′), and #3685's
+    // test cue above it (rank 5d″).
+    expect(rank).toBe(PRIORITY.indexOf('plan-changed') + 3);
     expect(PRIORITY[rank - 1]).toBe('group-ride-cue');
     for (const reading of ['power-off-target', 'distance-tick', 'power'] as const) {
       expect(rank).toBeLessThan(PRIORITY.indexOf(reading));
@@ -790,5 +791,49 @@ describe('a waiting event can be taken back once it is no longer true — PR #59
   it('leaves a waiting event the caller does not name exactly where it was', () => {
     expect(withdrawPending(waiting, () => false)).toBe(waiting);
     expect(withdrawPending(busy, () => true)).toBe(busy);
+  });
+});
+
+describe('a threshold test’s time cue — #3685, the ruling on #3676 Q3', () => {
+  const cue = { kind: 'test-cue', text: 'Five minutes left.' } as const;
+  const QUIET = { ...ON, powerEverySeconds: 'never' } as const;
+
+  it('loses to every safety and workout sentence in the same window, and is dropped, not queued', () => {
+    for (const higher of [
+      { kind: 'trainer-lost', text: 'Control lost.' },
+      { kind: 'workout-fault', text: 'Heads up.' },
+      { kind: 'interval-now', text: 'Now: 1 min at 60%.' },
+      { kind: 'interval-ahead', text: 'In 10 seconds: harder.' },
+      { kind: 'hold-changed', text: 'Heart-rate hold: lowered.' },
+    ] as const) {
+      const { said, state } = run(
+        [{ now: 0, events: [cue, higher] }, { now: ANNOUNCE_WINDOW_SECONDS + 1 }],
+        QUIET,
+      );
+      expect(said, higher.kind).toEqual([higher.text, undefined]);
+      expect(state.pending, higher.kind).toBeUndefined();
+    }
+  });
+
+  it('beats a lap and a group ride’s cue in the same window', () => {
+    for (const lower of [
+      { kind: 'lap-ended', text: 'Lap 2.' },
+      { kind: 'group-ride-cue', text: 'Pull off now.' },
+    ] as const) {
+      expect(run([{ now: 0, events: [lower, cue] }], QUIET).said, lower.kind).toEqual([
+        'Five minutes left.',
+      ]);
+    }
+    const rank = PRIORITY.indexOf('test-cue');
+    expect(rank).toBe(PRIORITY.indexOf('plan-changed') + 1);
+    expect(rank).toBeLessThan(PRIORITY.indexOf('group-ride-cue'));
+  });
+
+  it('is silent with announcements off', () => {
+    expect(ALWAYS_SPOKEN).not.toContain('test-cue');
+    expect(run([{ now: 0, events: [cue] }], { ...DEFAULT_ANNOUNCEMENTS }).said).toEqual([
+      undefined,
+    ]);
+    expect(run([{ now: 0, events: [cue] }], QUIET).said).toEqual(['Five minutes left.']);
   });
 });

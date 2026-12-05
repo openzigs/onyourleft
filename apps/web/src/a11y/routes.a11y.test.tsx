@@ -70,7 +70,11 @@ import {
 import { openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
 import { answerTwoPanes } from '../testing/panes';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
-import { hrefForSelection } from '../shell/routes';
+import { hrefForFileJob, hrefForSelection } from '../shell/routes';
+import type { StoreHarness } from '@onyourleft/store/testing';
+import { emptyTransferPort } from '../testing/transfer-port';
+import { FILE_JOBS } from '../transfer/file-jobs';
+import { ERASE_CONFIRM_HEADING } from '../transfer/TransferView';
 
 import {
   accessibleName,
@@ -418,6 +422,25 @@ describe('criterion 4 — every route passes the automated audit', () => {
     );
     expect(group?.querySelectorAll('fieldset')).toHaveLength(4);
     expectClean('settings, the Look and sound group, Advanced open');
+  });
+
+  it('the You and Games and world groups pass with #3645’s sections on screen', async () => {
+    // #3645: the loop above audits only the list of groups. You ends with a
+    // section that is a link and nothing else, and Games and world draws two
+    // switches under one Draft heading: both are where a name or a reference
+    // goes missing, so each group is audited with them on screen.
+    await open('/settings/selected/you');
+    const thresholds = document.querySelector('#oyl-thresholds-pointer-heading');
+    expect(thresholds?.tagName).toBe('H3');
+    expect(thresholds?.closest('section')?.querySelector('a')).not.toBeNull();
+    expectClean('settings, the You group');
+    mounted?.unmount();
+
+    await open('/settings/selected/games-and-world');
+    expect(
+      queryAll(document, 'main h3').map((heading) => (heading.textContent ?? '').trim()),
+    ).toEqual(['Game world', 'Draft', 'Help in Delivery', 'Help in a lap race']);
+    expectClean('settings, the Games and world group');
   });
 
   it('the devices route passes in a browser with no Bluetooth at all', async () => {
@@ -884,6 +907,62 @@ describe('#670 — a list beside its detail, at both widths', () => {
       expect(heading?.closest('[data-oyl-pane]')?.getAttribute('data-oyl-pane')).toBe('detail');
       expectClean(`${route.id}, an unknown id`);
     });
+  }
+});
+
+/*
+ * #3648: Files is a list of four jobs. Each is opened at its own address over
+ * a store holding one ride — so the export's choosers and the erase's box are
+ * drawn, which the route loop's portless Files never draws — at both widths,
+ * audited, and its outline read: the title, the list's heading where the list
+ * is beside it, the job's `h2`, and the erase's confirmation an `h3` under it.
+ */
+describe('#3648 — every job of Files, at both widths', () => {
+  let transferHarness: StoreHarness | undefined;
+
+  afterEach(async () => {
+    await transferHarness?.destroy();
+    transferHarness = undefined;
+  });
+
+  for (const job of FILE_JOBS) {
+    for (const wide of [false, true]) {
+      const width = wide ? 'two panes' : 'one pane';
+      it(`${job.id}, ${width}: audit clean, and the outline is the title, the job, its parts`, async () => {
+        restorePanes = answerTwoPanes(wide, THEME);
+        const transfer = await emptyTransferPort({ withRide: true });
+        transferHarness = transfer.harness;
+        mounted = await openRoute(
+          routeById('transfer'),
+          true,
+          undefined,
+          { transfer: transfer.port },
+          hrefForFileJob(job.id),
+        );
+        expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(job.label);
+        expectClean(`transfer → ${job.id}, ${width}`);
+        const outline = queryAll(document, 'main :is(h1, h2, h3, h4)')
+          .filter((heading) => heading.closest('[hidden]') === null)
+          .map((heading) => `${heading.tagName} ${heading.textContent ?? ''}`);
+        expect(outline.slice(0, wide ? 3 : 2)).toEqual([
+          'H1 Import and export',
+          ...(wide ? ['H2 File jobs'] : []),
+          `H2 ${job.label}`,
+        ]);
+        // Nothing after the job's heading is at its level or above it.
+        expect(
+          outline.slice(wide ? 3 : 2).filter((heading) => !heading.startsWith('H3')),
+          `transfer → ${job.id}: a heading not under the job's`,
+        ).toEqual([]);
+        if (job.id === 'erase') {
+          expect(outline).toContain(`H3 ${ERASE_CONFIRM_HEADING}`);
+          const box = document.querySelector<HTMLInputElement>('#oyl-erase-confirm');
+          expect(box === null ? '' : accessibleName(box)).toBe(
+            'Type “erase everything” to confirm',
+          );
+        }
+      });
+    }
   }
 });
 

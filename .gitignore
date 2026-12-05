@@ -29,10 +29,93 @@ __pycache__/
 .claude/*
 !.claude/delivery.md
 
+# The home deploy's record of what it deployed (#52): a file on the box.
+apps/instance/deploy/home/.deployed
+# The home deploy's secret files (#2146): the Discord bot token. On the box only.
+apps/instance/deploy/home/secrets/
+
+# The group-ride harness's scores (#3309): numbers and seeds only, written by
+# each run of `pnpm run group-ride:harness` for comparing two runs on one
+# machine. Not a baseline: the scoring tests in `pnpm run test` are the gate.
+apps/web/tools/group-ride-harness/results/
+
+# Every secret a hosted instance's setup creates stays off GitHub (#3724, #3726,
+# #3738, epic #3504). One list, `scripts/hosted-secret-paths.txt`, holds the lines
+# below, in this order, and drives the tracked-file rule REL003 in
+# `check-repo-rules.sh` (which still catches a `git add -f` past these lines),
+# the pre-commit and pre-push hooks in `.githooks/`, CI's check of every file a
+# pull request's commits add, and the suite's `git check-ignore` cases. The
+# suite fails if the two differ. The `!` lines are the committed forms: a
+# template of an env file or of the MCP config, and a public key; the deploy's
+# public keys are refused again after them, because the last match wins.
+.mcp.json
+**/.cursor/mcp.json
+**/.vscode/mcp.json
+.claude.json
+*.pem
+*.ppk
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+*_ed25519
+*.env
+.env.*
+apps/instance/deploy/*/secrets/
+apps/instance/deploy/*/.deployed
+restic-password*
+.restic-password*
+restic_password*
+rclone.conf
+.b2_account_info
+b2_account_info
+*.tfstate*
+*.tfvars
+*.tfvars.json
+.dev.vars
+.netrc
+*.check.log
+drill-*.txt
+setup-log.txt
+setup-log-*.txt
+setup-log-*.md
+*.setup-log
+*.token
+grafana-*.json
+apps/instance/deploy/**/known_hosts
+apps/instance/deploy/**/ssh_config
+caddy_data/
+caddy_config/
+tailscaled.state
+*.hujson
+tailscale-acl*.json
+!*.env.example
+!.mcp.json.example
+!restic-password*.example
+!*.tfstate*.example
+!id_*.pub
+id_rsa*.example
+id_dsa*.example
+id_ecdsa*.example
+id_ed25519*.example
+apps/instance/deploy/**/*.pub
+# An editor or backup copy of any of them is ignored as well (REL003 refuses a
+# copy of a refused name), and so is every other: a `.bak`, an editor's `~`, a
+# merge tool's `.orig`, nano's `.save`, vim's swap files and Emacs's autosave.
+*.bak
+*~
+*.orig
+*.save
+*.swp
+*.swo
+\#*#
+
 # Signing material (#95, #1761): the names `scripts/check-repo-rules.sh`
 # REL001 refuses, so `git add` passes over a key before that rule ever has to
 # report one. Keys and certificates live in repository secrets. Never force one
 # past this: a pushed commit is permanent whatever a later commit deletes.
+# Kept LAST in this file (#3738): the last matching line wins, so no `!` line
+# above can re-include a signing key name such as `release-key.env.example`.
 *.jks
 *.keystore
 *.p12
@@ -43,13 +126,3 @@ __pycache__/
 keystore.properties
 release-key.*
 upload-key.*
-
-# The home deploy's record of what it deployed (#52): a file on the box.
-apps/instance/deploy/home/.deployed
-# The home deploy's secret files (#2146): the Discord bot token. On the box only.
-apps/instance/deploy/home/secrets/
-
-# The group-ride harness's scores (#3309): numbers and seeds only, written by
-# each run of `pnpm run group-ride:harness` for comparing two runs on one
-# machine. Not a baseline: the scoring tests in `pnpm run test` are the gate.
-apps/web/tools/group-ride-harness/results/

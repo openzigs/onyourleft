@@ -23,6 +23,17 @@
  *
  * `localStorage`, wrapped, on `announce-preference.ts`'s reasoning and with its
  * storage port: a blocked or junk store renders the defaults, field by field.
+ *
+ * ## Each sound its own switch — #3663
+ *
+ * Under the master switch, the steady power tone and a workout's block-change
+ * notes each have one: the tone is OFF unless the rider turned it on (a
+ * continuous sound is the fatiguing kind, #3656 S1), and the block notes are
+ * ON. Both are under the SAME key: the reader is field by field, so a value an
+ * older build stored reads the two defaults, and no migration is needed. That
+ * means a rider who already had sounds on loses the tone until they switch it
+ * on, and nothing else they hear changes. An older build reading a value this
+ * build wrote ignores the two fields and plays everything, as it always did.
  */
 
 import { writeAudioBus, type BusSetting } from './audio-mix';
@@ -35,9 +46,19 @@ export interface CuePreference {
   readonly volume: number;
   /** Silence everything, without losing the volume. */
   readonly muted: boolean;
+  /** The steady power tone during a workout. `false` unless the rider turned it on. */
+  readonly tone: boolean;
+  /** The two notes when a workout block changes. `true` unless the rider turned it off. */
+  readonly blockNotes: boolean;
 }
 
-export const DEFAULT_CUES: CuePreference = { enabled: false, volume: 0.5, muted: false };
+export const DEFAULT_CUES: CuePreference = {
+  enabled: false,
+  volume: 0.5,
+  muted: false,
+  tone: false,
+  blockNotes: true,
+};
 
 /** Namespaced, because the origin is shared. The `v1` is the shape's. */
 export const CUES_STORAGE_KEY = 'oyl.cues.v1';
@@ -64,6 +85,8 @@ export function readCuePreference(storage: PreferenceStorage | undefined): CuePr
     enabled: row['enabled'] === true,
     volume: steppedVolume(row['volume']) ?? DEFAULT_CUES.volume,
     muted: row['muted'] === true,
+    tone: row['tone'] === true,
+    blockNotes: row['blockNotes'] !== false,
   };
 }
 

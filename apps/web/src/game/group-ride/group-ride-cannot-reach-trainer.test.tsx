@@ -33,6 +33,8 @@
  *
  * ## The presses (#3307, ADR 0101 D-6.5)
  *
+ * (And since #3631 the pull's length, pressed longer and shorter beside each
+ * sit-in toggle: an input to the rotation too, and to nothing else.)
  * The pull-off press and the sit-in choice are inputs to the rotation and to
  * a drawing. A fourth ride, **pressed**, holds a wheel (its power chosen each
  * frame from the line, kept frame by frame), presses pull off before every
@@ -138,7 +140,12 @@ import { recordingOutput } from '../audio-testing';
 import { CUES_STORAGE_KEY } from '../cue-preference';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
-import { PULL_OFF_BUTTON_LABEL, SIT_IN_BUTTON_LABEL } from '../hud/GroupRideControls';
+import {
+  PULL_LONGER_LABEL,
+  PULL_OFF_BUTTON_LABEL,
+  PULL_SHORTER_LABEL,
+  SIT_IN_BUTTON_LABEL,
+} from '../hud/GroupRideControls';
 import type { GameRenderer } from '../port';
 import { northRoute } from '../route-fixtures-testing';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
@@ -709,6 +716,8 @@ interface PressedRun extends Run {
   readonly pressedIn: ReadonlySet<string>;
   /** Every `phase/role` the line was in as sit-in was toggled. */
   readonly toggledIn: ReadonlySet<string>;
+  /** Every pull length the session held after a press of *Longer pull* or *Shorter pull* (#3631). */
+  readonly pullLengths: ReadonlySet<number>;
   /** Every `phase/role` the line passed through. */
   readonly states: ReadonlySet<string>;
   /** How many times the rider went from the front to drifting back. */
@@ -843,6 +852,7 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
   const powers: number[] = [];
   const pressedIn = new Set<string>();
   const toggledIn = new Set<string>();
+  const pullLengths = new Set<number>();
   const states = new Set<string>();
   let pullOffs = 0;
   let framesOnFront = 0;
@@ -886,6 +896,16 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
           hudButton(SIT_IN_BUTTON_LABEL)?.click();
           await Promise.resolve();
         });
+        // #3631: and the pull's length, a step longer with each, then back down past where it began.
+        const step = pullLengths.size < 4 ? PULL_LONGER_LABEL : PULL_SHORTER_LABEL;
+        await act(async () => {
+          queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button')
+            .find((button) => button.getAttribute('aria-label') === step)
+            ?.click();
+          await Promise.resolve();
+        });
+        const length = line()?.riderPullSeconds;
+        if (length !== undefined) pullLengths.add(length);
       }
     } else {
       if (frame >= replayOf.powers.length) break;
@@ -918,6 +938,7 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
     powers,
     pressedIn,
     toggledIn,
+    pullLengths,
     states,
     pullOffs,
     framesOnFront,
@@ -970,6 +991,9 @@ describe('a pull-off press and a sit-in choice reach no trainer write — #3307,
     // Sit-in was toggled on and off, and the line heard it.
     expect(pressed.toggledIn.size).toBeGreaterThan(1);
     expect([...roles(pressed.states)]).toContain('sitting-in');
+    // #3631: the pull's length was pressed longer and shorter, and the session took each.
+    expect(pressed.pullLengths.size).toBeGreaterThan(2);
+    expect(Math.max(...pressed.pullLengths)).toBeGreaterThan(30);
     // The trainer was sent a road that rises and falls all the while.
     const sent = grades(pressed);
     expect(sent.length).toBeGreaterThan(30);
@@ -1872,12 +1896,15 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
     // road within a window, so they need a line that waits for a rider who then rides
     // through it, or a rider who drops behind the wheel on theirs. They write nothing
     // either, and `hud/group-ride-hud.test.tsx` rides both through the session.
+    // Nor `line-up` (#3655), said only in a line of six or more: this ride's line is
+    // smaller. `hud/group-ride-hud.test.tsx` rides it behind five bots.
     const noDropKinds = CUE_KINDS.filter(
       (kind) =>
         kind !== 'coaching-fades' &&
         kind !== 'coming-through' &&
         kind !== 'move-up' &&
         kind !== 'drop-back' &&
+        kind !== 'line-up' &&
         !(CUE_DROP_KINDS as CueKind[]).includes(kind),
     );
     expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));

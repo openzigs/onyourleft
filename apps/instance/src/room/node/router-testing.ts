@@ -89,7 +89,7 @@ export async function joinRoom(
   url: string,
   roomId: string,
   ticket: string | undefined,
-  options: { readonly perMessageDeflate?: boolean } = {},
+  options: { readonly perMessageDeflate?: boolean; readonly protocol?: number } = {},
 ): Promise<RoomClient> {
   const socket = new WebSocket(`${url}/v1/rooms/${roomId}/socket`, {
     perMessageDeflate: options.perMessageDeflate ?? true,
@@ -115,7 +115,11 @@ export async function joinRoom(
     );
     socket.once('error', failed);
   });
-  if (ticket !== undefined) socket.send(helloText(ticket));
+  if (ticket !== undefined) {
+    socket.send(
+      helloText(ticket, options.protocol === undefined ? {} : { protocol: options.protocol }),
+    );
+  }
   return {
     socket,
     messages,

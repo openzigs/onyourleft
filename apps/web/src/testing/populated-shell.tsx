@@ -43,6 +43,7 @@ import {
   type GeographicPosition,
   type RoutePoint,
   type UnixSeconds,
+  type Watts,
   type WorkoutBlock,
 } from '@onyourleft/domain';
 import {
@@ -161,6 +162,8 @@ export const SELECTIONS: Partial<Record<RouteId, string>> = {
   // #3642: Settings' groups are the same in both walks; AI analysis is the
   // one whose sections read the fixture — the rider's words to mask.
   settings: 'ai-analysis',
+  // #3648: Files' jobs; Import is the one every in-app link to Files opens.
+  transfer: 'import',
 };
 
 /**
@@ -259,6 +262,14 @@ export const POPULATED: Record<RouteId, PopulatedExpectation> = {
   // #2603: the owner's operator log; empty, an account that owns nothing.
   operate: { kind: 'fixture', marker: '.oyl-main .oyl-operate__log li' },
   more: { kind: 'none', reason: 'static: a list of the More pages (#1429)' },
+  // #3683: the questions come from no fixture; the "From your rides" card
+  // does, but only from rides in the six weeks before the clock, so it is
+  // not the marker.
+  'find-threshold': {
+    kind: 'constant',
+    marker: '.oyl-main fieldset[data-oyl-question]',
+    reason: 'three questions, the same whatever is stored',
+  },
   // #2292: the fixture's routes are not loops and its week is a fresh one,
   // so both cards say the same in both walks.
   games: {
@@ -339,6 +350,7 @@ export const EMPTY_STATES: Record<RouteId, EmptyStateExpectation> = {
     reason: 'three ways to choose a start, each saying so when it has nothing (#2889)',
   },
   more: { kind: 'none', reason: 'a list of pages, never empty (#1429)' },
+  'find-threshold': { kind: 'none', reason: 'three questions, never empty (#3683)' },
   games: { kind: 'none', reason: 'a card for each game, never empty (#2292)' },
   // #3523: the realistic world is the default, so with no routes the Delivery
   // page says what the lap race's does.
@@ -939,11 +951,18 @@ export function PopulatedShell({
   populated,
   capabilities = NO_BLUETOOTH,
   failedRead,
+  thresholdPower,
   ...extras
 }: {
   readonly populated: boolean;
   /** #2261: a channel of the ride whose every read fails. @see detailPort */
   readonly failedRead?: StreamChannel | undefined;
+  /**
+   * #3665: the rider's own threshold power, read through the analysis port.
+   * Neither walk sets one, so the Workouts list's "No threshold yet? Find it"
+   * (#3683) is in both; a caller sets it to lay out the list without it.
+   */
+  readonly thresholdPower?: Watts | undefined;
 } & PopulatedShellExtras): JSX.Element {
   // Before anything below renders, so a route builder mounted in this same
   // render reads it; once, so a re-render never rewrites a rider's edits.
@@ -1017,6 +1036,9 @@ export function PopulatedShell({
                 },
               },
         ),
+        thresholdPower === undefined
+          ? undefined
+          : { id: ATHLETE, displayName: 'You', createdAt: unixSeconds(NOW), thresholdPower },
       )}
       segments={stubSegments(
         ATHLETE,

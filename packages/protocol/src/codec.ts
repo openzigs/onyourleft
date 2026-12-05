@@ -15,7 +15,7 @@
  * | 3 | `not-json` | `JSON.parse` refuses it |
  * | 4 | `not-an-object` | valid JSON that is not an object |
  * | 5 | `unknown-type` | no `type`, or one this direction does not receive |
- * | 6 | `protocol-mismatch` | a hello from another {@link PROTOCOL_VERSION} — read before any other field, because a newer build's hello may carry fields this one does not know |
+ * | 6 | `protocol-mismatch` | a hello from a version not in {@link ACCEPTED_PROTOCOL_VERSIONS} — read before any other field, because a newer build's hello may carry fields this one does not know |
  * | 7 | `physics-mismatch` | a hello from another physics version (ADR 0028 D-2 rule 5) |
  * | 8 | `outcome-from-client` | a client message carrying a key in {@link CLIENT_OUTCOME_FIELDS} — a hit, an offset, a position: the room's to decide, never a client's to claim (#1908, ADR 0060 D-5.4) |
  * | 9 | `unknown-key` | a key the format does not have, at any depth (ADR 0017 D-4's choice) |
@@ -42,7 +42,7 @@ import type {
   RoomMessage,
   Welcome,
 } from './messages';
-import { FLAG_BOT, FLAG_FINISHED, PROTOCOL_VERSION } from './messages';
+import { ACCEPTED_PROTOCOL_VERSIONS, FLAG_BOT, FLAG_FINISHED, PROTOCOL_VERSION } from './messages';
 import {
   CLIENT_MESSAGE_TYPES,
   CLIENT_OUTCOME_FIELDS,
@@ -476,7 +476,8 @@ function readHandshake(
   hello: Record<string, unknown>,
   expectations: DecodeExpectations | undefined,
 ): void {
-  if (hello['protocol'] !== PROTOCOL_VERSION) {
+  const protocol = hello['protocol'];
+  if (typeof protocol !== 'number' || !ACCEPTED_PROTOCOL_VERSIONS.includes(protocol)) {
     refuse('protocol-mismatch', `this room speaks protocol ${String(PROTOCOL_VERSION)}`);
   }
   if (expectations === undefined || hello['physicsVersion'] !== expectations.physicsVersion) {

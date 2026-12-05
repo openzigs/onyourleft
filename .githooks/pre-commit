@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Refuses a commit that adds a hosted-setup secret path (#3738). On once per
+# clone: `git config core.hooksPath .githooks` (CONTRIBUTING.md). The check is
+# scripts/check-secret-paths.sh; this file only finds it.
+exec bash "$(dirname "$0")/../scripts/check-secret-paths.sh" staged

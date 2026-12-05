@@ -2,8 +2,9 @@
 
 /**
  * #3309: the command, and the file it writes. The rides here are short
- * (`SHORT`, a 1.5 km course of this file's own) so two whole runs fit in a
- * case; the fixture courses are ridden by `marks.*.test.ts`.
+ * (`SHORT`, a 1.5 km course of this file's own) so a whole run fits in a
+ * case, and the case that runs twice rides `BRIEF`, a fifth of it (#3755);
+ * the fixture courses are ridden by `marks.*.test.ts`.
  */
 
 import { GROUP_RIDE_CODE_VERSION } from '@onyourleft/domain';
@@ -14,8 +15,16 @@ import type { HarnessCourse } from './courses';
 import { main, readCommand, runHarness } from './main';
 import { BEHIND_FLICKER_ISSUE, marksFor, PASS_MARKS, WRITTEN_RED } from './marks';
 import { assertNumbersOnly, resultFileText } from './results';
-import { rideScripted, type RideAsked, type RideRecord } from './ride';
-import { SCRIPTED_RIDERS } from './riders';
+import {
+  HARNESS_SEED,
+  recordOf,
+  rideOn,
+  rideScripted,
+  startRide,
+  type RideAsked,
+  type RideRecord,
+} from './ride';
+import { ABSENT_FROM_SECONDS, SCRIPTED_RIDERS } from './riders';
 
 /**
  * 1.5 km: level, a short climb and its descent, level. Synthetic, as every
@@ -30,6 +39,25 @@ const SHORT: HarnessCourse = {
     [400, 0],
   ]),
 };
+
+/**
+ * `SHORT` at a fifth of its length, 300 m, for the case that runs the harness
+ * twice (#3755): two runs of `SHORT` are over 5 s on a loaded runner, and a
+ * case's time is not raised (#1688). The same four stretches, so the rides
+ * still climb, descend and finish.
+ */
+const BRIEF: HarnessCourse = {
+  name: 'hilly',
+  profile: courseOf([
+    [100, 0],
+    [60, 6],
+    [60, -6],
+    [80, 0],
+  ]),
+};
+
+/** How far the stopped rider's ride is ridden twice, seconds: half a minute into their stop. */
+const STOPPED_UNTIL_SECONDS = 90;
 
 const shortRide = (asked: RideAsked): RideRecord => rideScripted({ ...asked, course: SHORT });
 
@@ -53,10 +81,47 @@ async function run(
 
 describe('the group-ride harness', () => {
   it('two runs give byte-identical scores', () => {
-    const first = resultFileText(runHarness(['absent'], [SHORT]));
-    const second = resultFileText(runHarness(['absent'], [SHORT]));
-    expect(second).toBe(first);
-    expect(first).toContain('"seed": 3309');
+    // #3755: the screen rider changes role and is cued eight times in these
+    // 300 m, so what is compared carries the rules' own choices and not only
+    // a steady line.
+    const records: RideRecord[] = [];
+    const kept = (asked: RideAsked): RideRecord => {
+      const record = rideScripted(asked);
+      records.push(record);
+      return record;
+    };
+    const first = runHarness(['screen'], [BRIEF], kept);
+    const second = runHarness(['screen'], [BRIEF], kept);
+    expect(resultFileText(second)).toBe(resultFileText(first));
+    expect(resultFileText(first)).toContain('"seed": 3309');
+    // The file's scores are rounded to three places, which over 40 s hides a
+    // small difference between two rides. A record's numbers are not rounded.
+    expect(records).toHaveLength(2);
+    expect(records[1]).toEqual(records[0]);
+    // And the ride carries its seed: on another seed the scores are others,
+    // so two runs alike are not two runs of a ride no seed reaches.
+    const other = runHarness(['screen'], [BRIEF], (asked) =>
+      rideScripted({ ...asked, seed: HARNESS_SEED + 1 }),
+    );
+    expect(other.rides.map((each) => each.score)).not.toEqual(
+      first.rides.map((each) => each.score),
+    );
+  });
+
+  it('a rider who stops is the same ride twice, to half a minute into their stop', () => {
+    // #3755: no ride over `BRIEF` lasts to the absent rider's stop, so their
+    // first 90 s over `SHORT` are ridden twice here: the stop, and the group's
+    // wait for them. Their start again is at 240 s, past what two rides in
+    // one case can reach; `marks.*.test.ts` ride it once.
+    expect(ABSENT_FROM_SECONDS).toBeLessThan(STOPPED_UNTIL_SECONDS - 20);
+    const ridden = (): RideRecord => {
+      const ride = startRide({ rider: 'absent', course: SHORT });
+      expect(rideOn(ride, STOPPED_UNTIL_SECONDS)).toBe(false);
+      return recordOf(ride);
+    };
+    const first = ridden();
+    expect(first.windows).toHaveLength(STOPPED_UNTIL_SECONDS);
+    expect(ridden()).toEqual(first);
   });
 
   it('prints a table of numbers, the marks with their reasons, and exits 0 at every mark', async () => {

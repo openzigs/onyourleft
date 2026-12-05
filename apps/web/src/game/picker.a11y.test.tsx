@@ -77,6 +77,8 @@ let mounted: Mounted | undefined;
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
+  // #3647: *Advanced* remembers being opened on this device.
+  localStorage.clear();
 });
 
 /**
@@ -134,12 +136,26 @@ describe('the route picker', () => {
     // group, which is ONE tab stop with the others an arrow key away (#698's
     // model, `a11y/audit.ts` §`keyboardReachableElements`). Every control is
     // still asked for, and a group with no stop still fails.
-    const reachable = keyboardReachableElements(document);
-    const controls = queryAll(mounted.container, 'input, button').filter(
-      (element) => !(element as HTMLInputElement | HTMLButtonElement).disabled,
-    );
-    expect(controls.length).toBeGreaterThan(0);
-    for (const control of controls) {
+    const controls = (): Element[] =>
+      queryAll(mounted?.container ?? document.body, 'input, button').filter(
+        (element) => !(element as HTMLInputElement | HTMLButtonElement).disabled,
+      );
+    expect(controls().length).toBeGreaterThan(0);
+    // #3647: closed, *Advanced* holds its controls back from the keyboard, as
+    // it does from the eye, and everything outside it is reachable.
+    const advanced = document.querySelector<HTMLDetailsElement>('details.oyl-advanced');
+    expect(advanced?.open).toBe(false);
+    const inside = (element: Element): boolean =>
+      advanced?.querySelector('.oyl-advanced__panel')?.contains(element) === true;
+    let reachable = keyboardReachableElements(document);
+    for (const control of controls()) {
+      expect(reachable.includes(control as HTMLElement), control.outerHTML).toBe(!inside(control));
+    }
+    // Opened, every control is.
+    await activateWithKeyboard(advanced?.querySelector('summary') as HTMLElement);
+    expect(advanced?.open).toBe(true);
+    reachable = keyboardReachableElements(document);
+    for (const control of controls()) {
       expect(reachable).toContain(control);
     }
   });
