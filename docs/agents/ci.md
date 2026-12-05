@@ -126,14 +126,19 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:…`, or named with its reason and approving issue in
   `apps/instance/deploy/image-exceptions.txt` (restic): `REL005` in `check-repo-rules.sh`, which
   since #3778 also reads a continued instruction, `RUN --mount=…,from=`, `# syntax=`, `ONBUILD` and
-  a `Containerfile`. Since #3778 the instance's two stages are on the DHI node images (`-dev` to
+  a `Containerfile`, and fails closed on a line whose first word is not an instruction (`// syntax=`,
+  a heredoc) and on a leading parser directive other than `# syntax=` and `# escape=`. Since #3778 the instance's two stages are on the DHI node images (`-dev` to
   build, the shell-less runtime image to run), and the required `checks` shard verifies every such
-  pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP002`): a name under `dhi/` proves nothing,
-  because any branch's workflow could push there. `mirror-base-image.yml`'s `dhi` job (one per image,
+  pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP003`, each attestation's statement tied
+  to the pinned manifest by `DHI007`): a name under `dhi/` proves nothing, because any branch's
+  workflow could push there. `WF003` fails if that step leaves the `checks` job. `mirror-base-image.yml`'s `dhi` job (one per image,
   listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
   workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
   runs its own copy of a workflow, `if:` and all, with the repository's secrets, so `WF002` also
   fails any workflow that names the credential and has a `pull_request` trigger of either kind.
+  Since #3803 (owner ruling 2026-12-05) both are secrets of the `dhi-mirror` environment, which
+  only `main` can deploy to: `WF002` fails a `dhi` job without `environment: dhi-mirror`, a `vars.`
+  fallback, and any other job that names the environment.
   It verifies each image on dhi.io (`scripts/verify-dhi-image.sh`, against the committed key
   `scripts/dhi/dhi-2.pub`), copies it by digest with its attestations, and verifies the copy. The CVE
   scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
@@ -2082,8 +2087,11 @@ From #1231's stop-gap of 2026-10-09 to its GHCR mirror there was a third, `Log i
 (with a `Log out of Docker Hub` at the end of the job), reading a read-only Docker Hub token, the
 repository secret `DOCKERHUB_TOKEN`, and the repository variable `DOCKERHUB_USERNAME`. Both steps
 are gone: the base image is pulled anonymously from `ghcr.io` (§"Its pull-rate limit DID apply
-here"), so the job holds no secret. The secret and the variable stay: since #3776 the `dhi` job of `mirror-base-image.yml` is the one
-place that reads them, and `WF002` keeps it so.
+here"), so the job holds no secret. Since #3776 the `dhi` job of `mirror-base-image.yml` is the one
+place that reads the token, and `WF002` keeps it so. Since the owner's ruling of 2026-12-05 on #3803
+it reads `DOCKERHUB_TOKEN` and `DOCKERHUB_USERNAME` as the secrets of the GitHub environment
+`dhi-mirror`, which only `main` can deploy to, with no `vars.` fallback; the repository-level copies
+are deleted once a mirror run with the environment has passed.
 
 > ⚠️ **The workflow's `name:` and its last job's `name:` are both `Repository rules`, and `main`
 > requires a status check whose context is exactly that string.** Rename either and the required

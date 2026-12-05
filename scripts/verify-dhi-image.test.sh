@@ -13,7 +13,11 @@
 # A verified signature's payload is printed as Docker signs a DHI (#3778): the
 # repository `index.docker.io/dhi/<name>` and the tag given among the signed
 # tags -- or ${tmp}/fake/payload, word for word, when a case writes one.
-# Every call is appended to ${tmp}/fake/calls.
+# Every call is appended to ${tmp}/fake/calls. The image's manifest for the
+# platform is ${tmp}/fake/platform (PLATFORM_DIGEST), and every attestation's
+# statement names it as its subject (#3803's review) -- the VEX document's is
+# ${tmp}/fake/vex.json, and a case that writes ${tmp}/fake/subject gives every
+# other statement that subject instead.
 # Nothing reaches a registry. "Signed by another key" here is the fake's
 # answer: the refusal of a real cosign is its own exit status, which this
 # script reads the same way.
@@ -45,6 +49,7 @@ D2='sha256:2222222222222222222222222222222222222222222222222222222222222222'
 PROV='sha256:aaaa111111111111111111111111111111111111111111111111111111111111'
 SBOM='sha256:bbbb111111111111111111111111111111111111111111111111111111111111'
 VEX='sha256:cccc111111111111111111111111111111111111111111111111111111111111'
+PLATFORM_DIGEST='sha256:9e45111111111111111111111111111111111111111111111111111111111111'
 IMAGE="dhi.io/node:26.14.0-debian13@${D1}"
 OTHER="dhi.io/caddy:2.11.9-debian13@${D2}"
 
@@ -55,6 +60,13 @@ att() {
   shift
   awk -v t="${type}" '$2 != t' "${tmp}/fake/referrers" > "${tmp}/fake/r" && mv "${tmp}/fake/r" "${tmp}/fake/referrers"
   for digest in "$@"; do printf '%s %s\n' "${digest}" "${type}" >> "${tmp}/fake/referrers"; done
+}
+
+# vex_statement <OpenVEX document> <subject digest>: the VEX attestation's
+# in-toto statement, as DHI serves it.
+vex_statement() {
+  printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://openvex.dev/ns/v0.2.0","subject":[{"name":"pkg:docker/dhi/node@26.14.0-0-debian13&platform=linux/amd64","digest":{"sha256":"%s"}}],"predicate":%s}\n' \
+    "${2#sha256:}" "$1" > "${tmp}/fake/vex.json"
 }
 
 # new_fixture -- an image whose signature and three attestations all verify.
@@ -72,7 +84,8 @@ new_fixture() {
   att 'https://slsa.dev/provenance/v0.2' "${PROV}"
   att 'https://cyclonedx.org/bom/v1.6' "${SBOM}"
   att 'https://openvex.dev/ns/v0.2.0' "${VEX}"
-  printf '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}\n' > "${tmp}/fake/vex.json"
+  printf '%s\n' "${PLATFORM_DIGEST}" > "${tmp}/fake/platform"
+  vex_statement '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}' "${PLATFORM_DIGEST}"
   cat > "${tmp}/bin/cosign" <<'FAKE'
 #!/usr/bin/env bash
 fake="${OYL_FAKE_DIR}"
@@ -96,7 +109,15 @@ case "$1 $2" in
   'artifact list')
     [ -f "${fake}/list-fails" ] && { printf 'fake regctl: 429 Too Many Requests\n' >&2; exit 1; }
     cat "${fake}/referrers" ;;
-  'artifact get') cat "${fake}/vex.json" ;;
+  'artifact get')
+    case "$3" in
+      *@sha256:cccc*) cat "${fake}/vex.json" ;;
+      *)
+        subject="$(cat "${fake}/subject" 2>/dev/null || cat "${fake}/platform")"
+        printf '{"_type":"https://in-toto.io/Statement/v0.1","subject":[{"name":"pkg:docker/dhi/x","digest":{"sha256":"%s"}}],"predicate":{}}\n' \
+          "${subject#sha256:}" ;;
+    esac ;;
+  'image digest') cat "${fake}/platform" ;;
   *) printf 'fake regctl: unexpected %s\n' "$*" >&2; exit 99 ;;
 esac
 FAKE
@@ -168,8 +189,7 @@ fi
 # #3778: DHI serves the VEX document as an in-toto statement around it, which
 # Trivy cannot read, so the OpenVEX predicate is what is kept.
 new_fixture
-printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://openvex.dev/ns/v0.2.0","subject":[],"predicate":{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"status":"not_affected"}]}}\n' \
-  > "${tmp}/fake/vex.json"
+vex_statement '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"status":"not_affected"}]}' "${PLATFORM_DIGEST}"
 run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
 assert_exit 'a VEX document inside an in-toto statement passes' 0
 if [ "$(jq -c . "${tmp}/vex/node.vex.json" 2>/dev/null)" = '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"status":"not_affected"}]}' ]; then
@@ -290,6 +310,32 @@ printf 'not json\n' > "${tmp}/fake/vex.json"
 run_verify "${IMAGE}"
 assert_exit 'a VEX document that is not JSON fails' 1
 assert_says 'as DHI004' "DHI004 the VEX document ${VEX} could not be fetched as JSON"
+
+# DHI007 (#3803's review): GHCR keeps referrers in a tag anyone who can push
+# to the package can rewrite, so it could list a real, Docker-signed
+# attestation of ANOTHER image. Its statement's subject gives it away.
+OTHER_PLATFORM='sha256:0449111111111111111111111111111111111111111111111111111111111111'
+new_fixture
+vex_statement '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"status":"not_affected"}]}' "${OTHER_PLATFORM}"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit "a Docker-signed VEX document about another image fails" 1
+assert_says 'as DHI007, naming it and the manifest it should name' \
+  "DHI007 the VEX attestation ${VEX} is not about this image: its statement could not be fetched, or its subject is not ${PLATFORM_DIGEST}, the manifest for linux/amd64"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and it is not kept for the scan'; else ok 'and it is not kept for the scan'; fi
+
+new_fixture
+printf '%s\n' "${OTHER_PLATFORM}" > "${tmp}/fake/subject"
+run_verify "${IMAGE}"
+assert_exit 'a provenance and an SBOM about another image fail too' 1
+assert_says 'as DHI007' "DHI007 the SLSA provenance attestation ${PROV} is not about this image"
+assert_asked 'each statement is fetched, not only the VEX document' "regctl artifact get dhi.io/node@${SBOM}"
+assert_asked 'and the manifest for the platform is resolved' "regctl image digest --platform linux/amd64 ${IMAGE}"
+
+new_fixture
+: > "${tmp}/fake/platform"
+run_verify "${IMAGE}"
+assert_exit 'a manifest for the platform that cannot be resolved fails' 1
+assert_says 'as DHI007' 'DHI007 the manifest for linux/amd64 could not be resolved'
 
 new_fixture
 grep -vxF "${OTHER}" "${tmp}/fake/signed" > "${tmp}/fake/s" && mv "${tmp}/fake/s" "${tmp}/fake/signed"

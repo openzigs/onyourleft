@@ -34,6 +34,13 @@
 #      signed it. Read from the signature, not by resolving the tag: a DHI tag
 #      is rebuilt and moves on, while the pinned digest's signed tags do not
 #      change;
+#   2a. that each of those attestations is about THIS image (#3803's review):
+#      its in-toto statement's `subject` names the digest of the pinned
+#      image's manifest for the box's platform. GHCR keeps referrers in a tag
+#      that anyone who can push to the package can rewrite, so it could list a
+#      real, Docker-signed attestation of ANOTHER DHI beside this one; the
+#      signature check alone would pass it, and its VEX would be given to the
+#      scan. Every checked statement is fetched, beside the signatures;
 #   3. that the VEX document can be fetched and is JSON. With --vex-dir DIR it
 #      is kept there as <name>.vex.json for the CVE scan
 #      (scripts/scan-image-cves.sh --vex). DHI serves it as an in-toto
@@ -63,6 +70,14 @@
 #   DHI005  the committed key is not the one recorded here
 #   DHI006  the signature is for another image: its signed repository is not
 #           dhi/<name>, or its signed tags do not include the tag given
+#   DHI007  an attestation is about another image: its statement's subject is
+#           not the pinned image's manifest for the box's platform, or the
+#           statement could not be fetched
+#
+# A reference with no tag (`<registry>/<name>@sha256:...`) is checked for its
+# signed repository only: there is no tag to look for. Every pin REL005
+# accepts carries one, and so does every line `mirror-dhi-image.sh --list`
+# prints, so only a reference typed by hand reaches that.
 #
 # Its own suite, with a fake `cosign` and `regctl` on PATH:
 #   bash scripts/verify-dhi-image.test.sh
@@ -145,10 +160,23 @@ list_referrers() {
     > "${work}/referrers" 2>/dev/null
 }
 
-# get_vex <reference>: the VEX document, or no file.
+# platform_digest <image>: the digest of its manifest for the box's platform,
+# the digest every attestation of it must name as its subject.
 # shellcheck disable=SC2329 # called through timed
-get_vex() {
-  regctl artifact get "$1" > "${work}/vex.json" 2>/dev/null || rm -f "${work}/vex.json"
+platform_digest() {
+  regctl image digest --platform "${PLATFORM}" "$1" > "${work}/platform" 2>/dev/null
+}
+
+# get_statement <reference> <file>: an attestation's in-toto statement, or no
+# file.
+# shellcheck disable=SC2329 # called through timed
+get_statement() {
+  regctl artifact get "$1" > "$2" 2>/dev/null || rm -f "$2"
+}
+
+# about <statement> <hex digest>: whether the statement's subject names it.
+about() {
+  jq -e --arg digest "$2" 'any(.subject[]?; .digest.sha256 == $digest)' "$1" >/dev/null 2>&1
 }
 
 # in_list <word> <words...>: whether the first word is one of the others.
@@ -170,7 +198,7 @@ in_list() {
 #     concurrent cosign processes, with the VEX document fetched beside them;
 #     every one must succeed, and one that did not finish is a failure.
 verify() {
-  local image="$1" repository name tag label types type digest listed pending=() failures='' first_vex=''
+  local image="$1" repository name tag label types type digest listed pending=() failures='' first_vex='' platform
   [[ "${image}" =~ ${SHAPE} ]] || { printf 'DHI001 not <registry>/<name>[:tag]@sha256:<digest>'; return 1; }
   repository="${BASH_REMATCH[1]}"
   tag="${BASH_REMATCH[4]#:}"
@@ -181,6 +209,11 @@ verify() {
     { printf 'DHI006 the signature is for another image: it does not name dhi/%s%s' "${name}" "${tag:+:${tag}}"; return 1; }
   if ! timed "regctl artifact list ${image} --platform ${PLATFORM}" list_referrers "${image}"; then
     printf 'DHI003 the attestations for %s could not be listed' "${PLATFORM}"
+    return 1
+  fi
+  if ! timed "regctl image digest ${image} --platform ${PLATFORM}" platform_digest "${image}" ||
+    ! platform="$(tr -d '[:space:]' < "${work}/platform")" || ! [[ "${platform}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf 'DHI007 the manifest for %s could not be resolved, so no attestation can be tied to it' "${PLATFORM}"
     return 1
   fi
   # Each label's attestations, every one of which must verify.
@@ -208,14 +241,14 @@ verify() {
     fi
   done
   while read -r label digest; do
-    rm -f "${work}/ok-${digest}"
+    rm -f "${work}/ok-${digest}" "${work}/statement-${digest}"
     ( timed "cosign verify ${repository}@${digest} (${label})" verify_signature "${repository}@${digest}" &&
       : > "${work}/ok-${digest}" ) &
     pending+=("$!")
+    timed "regctl artifact get ${repository}@${digest} (${label})" \
+      get_statement "${repository}@${digest}" "${work}/statement-${digest}" &
+    pending+=("$!")
   done < "${work}/checked"
-  rm -f "${work}/vex.json"
-  timed "regctl artifact get ${repository}@${first_vex}" get_vex "${repository}@${first_vex}" &
-  pending+=("$!")
   wait "${pending[@]}"
   # Fail closed: a signature is good only if its own process said so.
   while read -r label digest; do
@@ -224,12 +257,20 @@ verify() {
     failures="${failures:-$(printf 'DHI003 the %s attestation %s is not signed with the DHI key' "${label}" "${digest}")}"
   done < "${work}/checked"
   [ -z "${failures}" ] || { printf '%s' "${failures}"; return 1; }
-  if ! [ -s "${work}/vex.json" ] || ! jq empty "${work}/vex.json" >/dev/null 2>&1; then
+  if ! [ -s "${work}/statement-${first_vex}" ] || ! jq empty "${work}/statement-${first_vex}" >/dev/null 2>&1; then
     printf 'DHI004 the VEX document %s could not be fetched as JSON' "${first_vex}"
     return 1
   fi
+  # Before any statement is kept or believed: each is about this image.
+  while read -r label digest; do
+    about "${work}/statement-${digest}" "${platform#sha256:}" && continue
+    [ "${label}" != provenance ] || label='SLSA provenance'
+    printf 'DHI007 the %s attestation %s is not about this image: its statement could not be fetched, or its subject is not %s, the manifest for %s' \
+      "${label}" "${digest}" "${platform}" "${PLATFORM}"
+    return 1
+  done < "${work}/checked"
   [ -z "${vex_dir}" ] ||
-    jq 'if type == "object" and has("predicate") then .predicate else . end' "${work}/vex.json" \
+    jq 'if type == "object" and has("predicate") then .predicate else . end' "${work}/statement-${first_vex}" \
       > "${vex_dir}/${name}.vex.json"
 }
 

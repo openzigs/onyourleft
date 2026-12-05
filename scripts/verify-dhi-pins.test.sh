@@ -107,14 +107,24 @@ assert_asked 'is verified once' "verify ${RUN}"
 new_fixture
 printf 'FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@%s\n' "${D1}" > "${tmp}/repo/apps/instance/Dockerfile"
 run_pins
-assert_exit 'no DHI pin at all verifies nothing and passes (REL005 and IMG008 refuse that Dockerfile)' 0
+# #3803's review: since #3778 the Dockerfile always pins two, so an empty list
+# means the listing broke, and is no pass.
+assert_exit 'no DHI pin at all beside apps/instance/Dockerfile fails' 1
+assert_says 'as DHP003' 'verify-dhi-pins: DHP003 no ghcr.io/openzigs/dhi/ pin was listed'
 if [ -s "${tmp}/fake/calls" ]; then bad 'and asks the verifier nothing'; else ok 'and asks the verifier nothing'; fi
+
+new_fixture
+rm "${tmp}/repo/apps/instance/Dockerfile"
+run_pins
+assert_exit 'with no apps/instance/Dockerfile, no pin verifies nothing and passes' 0
+assert_says 'and says so' 'nothing names a ghcr.io/openzigs/dhi/ image; nothing to verify.'
 
 new_fixture
 rm "${tmp}/repo/scripts/mirror-dhi-image.sh"
 run_pins
 assert_exit 'pins that cannot be listed fail' 1
 assert_says 'as DHP001' 'verify-dhi-pins: DHP001 the pinned Docker Hardened Images could not be listed'
+assert_says 'with the listing'"'"'s own reason in the log' 'mirror-dhi-image.sh: No such file or directory'
 if [ -s "${tmp}/fake/calls" ]; then bad 'before verifying anything'; else ok 'before verifying anything'; fi
 
 printf '\n%s passed, %s failed\n' "${pass}" "${fail}"

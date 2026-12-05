@@ -24,6 +24,9 @@
 # Rules:
 #   DHP001  the pins could not be listed
 #   DHP002  a pin does not verify: the verifier's FAIL line says why
+#   DHP003  no pin was listed although apps/instance/Dockerfile is there:
+#           since #3778 it always pins two, so an empty list means the listing
+#           broke, not that there is nothing to verify (#3803's review)
 #
 # Its own suite, with a stand-in verifier:
 #   bash scripts/verify-dhi-pins.test.sh
@@ -40,13 +43,16 @@ fail() {
   exit 1
 }
 
-pins="$(bash "${ROOT}/scripts/mirror-dhi-image.sh" --list 2>/dev/null)" ||
+# The listing's own reason (a DHM line) goes to the log on stderr.
+pins="$(bash "${ROOT}/scripts/mirror-dhi-image.sh" --list)" ||
   fail 'DHP001 the pinned Docker Hardened Images could not be listed (scripts/mirror-dhi-image.sh --list).'
 references=()
 while IFS= read -r pin; do
   [ -n "${pin}" ] && references+=("${MIRROR}/${pin}")
 done <<< "${pins}"
 if [ "${#references[@]}" -eq 0 ]; then
+  [ -f "${ROOT}/apps/instance/Dockerfile" ] &&
+    fail "DHP003 no ${MIRROR}/ pin was listed, but apps/instance/Dockerfile is there and pins its bases there; the listing is broken."
   printf 'verify-dhi-pins: nothing names a %s/ image; nothing to verify.\n' "${MIRROR}"
   exit 0
 fi

@@ -115,6 +115,9 @@ jobs:
 
       - name: Scan
         run: |
+          # nullglob: with no document the glob is empty, not its own
+          # pattern, so the guard below can fire (#3803's review).
+          shopt -s nullglob
           vex=()
           for document in "${RUNNER_TEMP}"/vex/*.vex.json; do vex+=(--vex "${document}"); done
           [ "${#vex[@]}" -gt 0 ] || { echo '::error::No VEX document was kept for the base image.'; exit 1; }

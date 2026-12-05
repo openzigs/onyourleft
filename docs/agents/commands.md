@@ -860,7 +860,7 @@ bash scripts/make-instance-bundle.test.sh
 # run in the required `checks` shard. verify-dhi-pins.sh (#3778) is the one
 # of them that needs no login: it verifies every ghcr.io/openzigs/dhi/ pin
 # the Dockerfile and deploy/vps/ name, anonymously, in the required `checks`
-# shard (DHP001-002), so a pin is trusted because it verifies, not by its path.
+# shard (DHP001-003), so a pin is trusted because it verifies, not by its path.
 # Needs cosign, regctl and jq; its suite needs none.
 bash scripts/verify-dhi-pins.sh
 bash scripts/verify-dhi-pins.test.sh

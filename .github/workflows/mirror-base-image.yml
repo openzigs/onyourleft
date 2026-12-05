@@ -25,7 +25,7 @@
 # registry cannot serve other bytes under a digest.
 #
 # ⚠️ No `pull_request` trigger (#3776). This workflow's `dhi` job reads the
-# repository secret DOCKERHUB_TOKEN, and a same-repository pull request that
+# Docker Hub token, and a same-repository pull request that
 # edits this file would run its own edited copy -- `if:` and all -- beside
 # that secret. So the workflow never starts on a pull request, and WF002 in
 # scripts/check-repo-rules.sh fails any workflow that names the Docker Hub
@@ -43,10 +43,12 @@
 # dhi.io refuses an anonymous pull, so this is the ONE place in the repository
 # that logs in to it -- the owner's ruling of 2026-12-05 on #3776:
 #
-#   ⚠️ The login is the existing read-only Docker Hub token, the repository
-#   secret DOCKERHUB_TOKEN with the variable DOCKERHUB_USERNAME (the owner's
-#   update of 2026-12-05 on #3776: no new token, no new environment). No agent
-#   sees it. The job runs only on `main` (a push or by hand), NEVER on a pull
+#   ⚠️ The login is the existing read-only Docker Hub token. Since the
+#   owner's ruling of 2026-12-05 on #3803 it is the secrets DOCKERHUB_TOKEN
+#   and DOCKERHUB_USERNAME of the GitHub environment `dhi-mirror`, which only
+#   the `main` branch can deploy to: so a branch's edited copy of this job
+#   cannot read them even through a push trigger, and no other job may name
+#   the environment (WF002). No agent sees the token. The job runs only on `main` (a push or by hand), NEVER on a pull
 #   request, so no pull request's code runs beside the token: the workflow has
 #   no pull_request trigger, and this job's `if:` refuses one as a second
 #   lock. No other workflow may name either, and WF002 in
@@ -129,9 +131,12 @@ jobs:
   dhi:
     name: Mirror ${{ matrix.image }} to GHCR
     needs: dhi-plan
-    # #3776: main only, never a pull request -- the repository secret must
-    # never run beside a pull request's code. WF002 pins this line.
+    # #3776: main only, never a pull request -- the token must never run
+    # beside a pull request's code. WF002 pins this line.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.dhi-plan.outputs.images != '[]'
+    # #3803 (owner ruling 2026-12-05): the token lives in this environment,
+    # which only `main` can deploy to. WF002 pins this line too.
+    environment: dhi-mirror
     runs-on: ubuntu-latest
     # Per image, not per run: each image is its own job. The first run
     # verified one image on dhi.io in 16 minutes (18:13:37 to 18:29:22) with
@@ -180,13 +185,12 @@ jobs:
       #
       # The Docker username is masked first (#3779's review, F6), so no later
       # line of the job prints it. The runner prints this step's `env:` before
-      # the step runs, which no mask can reach: a username stored as the
-      # SECRET DOCKERHUB_USERNAME is masked there too, and is read before
-      # the variable of that name.
+      # the step runs, which no mask can reach; the username is the
+      # environment's SECRET, so it is masked there too. No variable fallback.
       - name: Log in to dhi.io and GHCR
         env:
           DHI_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          DHI_USERNAME: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
+          DHI_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -n "${DHI_USERNAME}" ]; then echo "::add-mask::${DHI_USERNAME}"; fi
@@ -196,7 +200,7 @@ jobs:
             printf '%s' "${DHI_TOKEN}" | regctl registry login dhi.io --user "${DHI_USERNAME}" --pass-stdin
             printf '%s' "${DHI_TOKEN}" | cosign login dhi.io --username "${DHI_USERNAME}" --password-stdin
           else
-            echo '::notice::The repository has no DOCKERHUB_TOKEN and DOCKERHUB_USERNAME: not logged in to dhi.io (#3776).'
+            echo '::notice::The dhi-mirror environment has no DOCKERHUB_TOKEN and DOCKERHUB_USERNAME: not logged in to dhi.io (#3776).'
           fi
 
       # One image, from dhi-plan's list, through the environment; the script
