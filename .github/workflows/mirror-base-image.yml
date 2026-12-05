@@ -124,16 +124,20 @@ jobs:
         if: always()
         run: skopeo logout ghcr.io || true
 
-  dhi:
-    name: Mirror Docker Hardened Images to GHCR
-    # #3776: main only, never a pull request -- the repository secret must
-    # never run beside a pull request's code. WF002 pins this line.
+  # Which images the dhi job mirrors, one job each (strategy.matrix below), so
+  # one slow image cannot spend the others' time: the first run (47551650850)
+  # spent its whole 20 minutes on the first of four. It reads no secret and
+  # asks no registry (`mirror-dhi-image.sh --list`), and runs the two suites
+  # once for every image.
+  dhi-plan:
+    name: Plan the Docker Hardened Images to mirror
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
       contents: read
-      packages: write
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
     steps:
       - name: Check out the repository
         #   gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq .object.sha
@@ -145,6 +149,48 @@ jobs:
         run: |
           bash scripts/verify-dhi-image.test.sh
           bash scripts/mirror-dhi-image.test.sh
+
+      # The input reaches the script through the environment, never pasted
+      # into the command, and the script refuses anything but
+      # <name>:<tag>[@sha256:<digest>], so each matrix entry is one of those.
+      - name: List the images
+        id: plan
+        env:
+          DHI_IMAGES: ${{ inputs.dhi_images }}
+        run: |
+          read -r -a images <<< "${DHI_IMAGES:-}"
+          bash scripts/mirror-dhi-image.sh --list ${images[@]+"${images[@]}"} > "${RUNNER_TEMP}/images"
+          cat "${RUNNER_TEMP}/images"
+          printf 'images=%s\n' "$(jq -R -s -c 'split("\n") | map(select(length > 0))' "${RUNNER_TEMP}/images")" >> "${GITHUB_OUTPUT}"
+
+  dhi:
+    name: Mirror ${{ matrix.image }} to GHCR
+    needs: dhi-plan
+    # #3776: main only, never a pull request -- the repository secret must
+    # never run beside a pull request's code. WF002 pins this line.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.dhi-plan.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    # Per image, not per run: each image is its own job. The first run
+    # verified one image on dhi.io in 16 minutes (18:13:37 to 18:29:22) with
+    # 16 cosign and regctl processes one after another, and the copy of every
+    # platform's referrers was still going when 20 minutes ran out. Each
+    # image now takes one listing instead of nine, its attestation signatures
+    # at once, and only linux/amd64's referrers; the timing lines in the log
+    # say what is left. 20 is not raised until those lines show it must be.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.dhi-plan.outputs.images) }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out the repository
+        #   gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq .object.sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Pinned by version AND by SHA-256, read on 2026-12-05 from each
       # release's own checksum list (regctl's also in its SBOM): a release URL
@@ -168,12 +214,19 @@ jobs:
       # Each token on stdin, never on a command line. An empty token logs in
       # to nothing, and the mirror step then fails only if there is something
       # to mirror.
+      #
+      # The Docker username is masked first (#3779's review, F6), so no later
+      # line of the job prints it. The runner prints this step's `env:` before
+      # the step runs, which no mask can reach: a username stored as the
+      # SECRET DOCKERHUB_USERNAME is masked there too, and is read before
+      # the variable of that name.
       - name: Log in to dhi.io and GHCR
         env:
           DHI_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          DHI_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DHI_USERNAME: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if [ -n "${DHI_USERNAME}" ]; then echo "::add-mask::${DHI_USERNAME}"; fi
           printf '%s' "${GHCR_TOKEN}" | regctl registry login ghcr.io --user "${GITHUB_ACTOR}" --pass-stdin
           printf '%s' "${GHCR_TOKEN}" | cosign login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
           if [ -n "${DHI_TOKEN}" ] && [ -n "${DHI_USERNAME}" ]; then
@@ -183,14 +236,12 @@ jobs:
             echo '::notice::The repository has no DOCKERHUB_TOKEN and DOCKERHUB_USERNAME: not logged in to dhi.io (#3776).'
           fi
 
-      # The input reaches the script through the environment, never pasted
-      # into the command, and the script refuses anything but <name>:<tag>.
+      # One image, from dhi-plan's list, through the environment; the script
+      # refuses anything but <name>:<tag>[@sha256:<digest>].
       - name: Mirror
         env:
-          DHI_IMAGES: ${{ inputs.dhi_images }}
-        run: |
-          read -r -a images <<< "${DHI_IMAGES:-}"
-          bash scripts/mirror-dhi-image.sh ${images[@]+"${images[@]}"}
+          DHI_IMAGE: ${{ matrix.image }}
+        run: bash scripts/mirror-dhi-image.sh "${DHI_IMAGE}"
 
       - name: Log out
         if: always()

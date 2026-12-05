@@ -857,15 +857,16 @@ bash scripts/mirror-base-image.test.sh
 # digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its
 # signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
 # and prints PASS or FAIL per image (DHI001-005). mirror-dhi-image.sh verifies
-# on dhi.io, copies by digest with the attestations to ghcr.io/openzigs/dhi/,
-# and verifies the copy (DHM001-005). Both need a dhi.io login, which only
+# on dhi.io, copies by digest, with the linux/amd64 attestations only, to
+# ghcr.io/openzigs/dhi/, and verifies the copy (DHM001-005); --list prints
+# the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
 # --vex document clears, printing counts only (CVE001-002); it needs Trivy and
 # is run by scan-instance-image.yml. The three suites fake their tools and
 # run in the required `checks` shard.
 bash scripts/verify-dhi-image.sh [--vex-dir DIR] <registry>/<name>:<tag>@sha256:<digest>...
-bash scripts/mirror-dhi-image.sh [<name>:<tag>...]
+bash scripts/mirror-dhi-image.sh [--list] [<name>:<tag>[@sha256:<digest>]...]
 bash scripts/scan-image-cves.sh [--vex FILE]... <image>
 bash scripts/verify-dhi-image.test.sh
 bash scripts/mirror-dhi-image.test.sh
