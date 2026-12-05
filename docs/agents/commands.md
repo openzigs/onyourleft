@@ -114,10 +114,12 @@ bash scripts/run-concurrently.test.sh
 # reads the workflow's `toJSON(needs)` from NEEDS. Bash only. Not a check to
 # run before pushing: there is nothing for it to read outside a workflow run.
 # SKIP_ALLOWED (#3615) names the shards whose `skipped` passes: `rules.yml` sets
-# it to `ios` only when the iOS change filter succeeded and said `false`.
+# it to `ios` only when the change filter succeeded and said `ios=false`, and
+# (#3767) adds the nine Vitest and browser shards only on a pull request whose
+# filter succeeded and said `web=false`.
 NEEDS='{"checks":{"result":"success","outputs":{}}}' bash scripts/check-shard-results.sh
 
-# Its own suite. 29 cases, most of them a pass it must not give.
+# Its own suite. 35 cases, most of them a pass it must not give.
 bash scripts/check-shard-results.test.sh
 
 # The iOS change filter (#3615, §4c §"The iOS shard"): can this change affect
@@ -125,6 +127,14 @@ bash scripts/check-shard-results.test.sh
 # itself and writes `ios=` for the `ios` shard's `if:`. Bash and git only.
 git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD | bash scripts/ios-affected.sh --classify
 bash scripts/ios-affected.test.sh
+
+# The web change filter (#3767, §4c §"The web shards on a pull request"): can
+# this pull request affect what the Vitest and browser shards test? Paths on
+# stdin, `true` or `false` out. In CI it writes `web=` for those nine shards'
+# `if:`, and `web=true` on every event but `pull_request`. Its suite also
+# derives the files the tests read and fails on one the rule leaves out.
+git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD | bash scripts/web-affected.sh --classify
+bash scripts/web-affected.test.sh
 
 # The same two digests, printed for reading by eye.
 shasum -a 256 LICENSE LICENSES/Apache-2.0.txt
