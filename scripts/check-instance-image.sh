@@ -57,6 +57,9 @@
 #           Image, which has no shell to run one with (#3776)
 #   IMG011  the image runs as root: its user must be `node`, uid 1000, the
 #           owner of /data and of the deploy's secrets directory (#3776)
+#   IMG012  BuildKit's provenance of the build names an image that is not a
+#           verified Docker Hardened Image pin, or cannot be read
+#           (scripts/check-build-provenance.sh, #3778)
 #
 # Its own suite, with a fake `docker` on PATH and no Docker needed:
 #   bash scripts/check-instance-image.test.sh
@@ -69,6 +72,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TAG="onyourleft-instance:check-$$"
 NAME="onyourleft-instance-check-$$"
 VOLUME="onyourleft-instance-check-$$"
+METADATA="$(mktemp)"
 # How long the container has to report healthy. The HEALTHCHECK's own interval
 # is 30 s with a 5 s start period; this asks every second instead of waiting on
 # it, by running the image's own probe with `docker exec`.
@@ -81,6 +85,7 @@ cleanup() {
   docker rm -f "${NAME}" >/dev/null 2>&1 || true
   docker volume rm -f "${VOLUME}" >/dev/null 2>&1 || true
   docker image rm -f "${TAG}" >/dev/null 2>&1 || true
+  rm -f "${METADATA}"
 }
 trap cleanup EXIT
 
@@ -175,10 +180,22 @@ for base in ${bases[@]+"${bases[@]}"}; do
   fi
 done
 
-if ! docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${commit}" \
+# #3778 (#3803's second review): the build records its provenance, and every
+# image in it must be a verified pin. REL005 and the walk above read the
+# Dockerfile's spelling; this reads BuildKit's account of what the solve
+# actually resolved -- every FROM, COPY --from=, RUN --mount from= and
+# # syntax= image, however it was written -- so a form a bash reader misses
+# cannot pull an image past the required check. BUILDX_METADATA_PROVENANCE=max
+# puts the SLSA provenance, with every material, in the --metadata-file; it is
+# read from the build's own history, so it needs no attestation exporter and
+# works on the runner's default `docker` driver.
+if ! BUILDX_METADATA_PROVENANCE=max docker buildx build --quiet --load \
+  --metadata-file "${METADATA}" --build-arg "OYL_INSTANCE_COMMIT=${commit}" \
   -f "${ROOT}/apps/instance/Dockerfile" -t "${TAG}" "${ROOT}" >/dev/null; then
   fail 'IMG001 apps/instance/Dockerfile did not build.'
 fi
+bash "${ROOT}/scripts/check-build-provenance.sh" "${METADATA}" >/dev/null ||
+  fail 'IMG012 the build resolved an image that is not a verified Docker Hardened Image pin, or its provenance could not be read: check-build-provenance says which, above.'
 
 # #3776: the server runs as `node`, uid 1000, never as root: the owner of
 # /data (the Dockerfile's `COPY --chown=1000:1000`) and of the deploy's

@@ -5082,6 +5082,78 @@ new_fixture
 printf '# syntax=%s\n#escape=\\\nFROM %s\n' "${DHI_RUN}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
 assert_clean "leading # syntax= on the mirror and # escape=\\ pass"
 
+# #3803's second review: five more forms Docker honours that REL005 read as
+# clean. Each was checked with a real `docker buildx build` (Docker 29.5)
+# against a name that cannot resolve: Docker went to fetch the image named.
+# REL005 now reads a narrower language rather than chasing BuildKit's parser,
+# and BuildKit's own provenance (IMG012, scripts/check-build-provenance.sh) is
+# the authoritative check in the required job.
+#
+# 1-3. Docker joins a continued line with nothing between the two parts, so a
+#      continuation that splits a word is refused.
+new_fixture
+printf 'FROM %s AS install\nFROM %s\nCOPY --from=install\\\ner.example/x:1@%s /a /b\n' \
+  "${DHI_DEV}" "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a stage name continued mid-word in COPY --from= fails" REL005 \
+  "apps/instance/Dockerfile:4: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s AS install\nFROM install\\\ner.example/x:1@%s\n' "${DHI_DEV}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a stage name continued mid-word in FROM fails" REL005 \
+  "apps/instance/Dockerfile:3: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s\nCOPY --fr\\\n# a comment between\n\nom=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a flag name continued mid-word, past a comment and a blank line, fails" REL005 \
+  "apps/instance/Dockerfile:5: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s\nCOPY --link\\\n  --from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a continuation whose next line is indented is joined, as Docker joins it, and read" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# 4. A quote in a flag: BuildKit reads --mount's value as CSV and drops the
+#    quotes, and unquotes a flag's name too.
+new_fixture
+printf 'FROM %s AS install\nRUN --mount=type=bind,"from=busybox:1@%s",target=/m true\nFROM %s\n' \
+  "${DHI_DEV}" "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a quoted field in --mount fails" REL005 \
+  "apps/instance/Dockerfile:2: the flag --mount=type=bind,\"from=busybox:1@${SHA}\",target=/m is not a plain --name=value"
+
+new_fixture
+printf 'FROM %s\nCOPY --"from"=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a quoted flag name fails" REL005 \
+  "apps/instance/Dockerfile:2: the flag --\"from\"=busybox:1@${SHA} is not a plain --name=value"
+
+# 5. Whitespace other than space and tab: Docker splits flags on any Unicode
+#    space, and this reader on space and tab.
+new_fixture
+printf 'FROM %s\nCOPY --link\f--from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a form feed between two flags fails" REL005 \
+  "apps/instance/Dockerfile:2: a control character"
+
+new_fixture
+printf 'FROM %s\nCOPY --link\xc2\xa0--from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a no-break space between two flags fails" REL005 \
+  "apps/instance/Dockerfile:2: an instruction line that is not printable ASCII"
+
+new_fixture
+printf 'FROM %s AS install\nRUN 1<<EOF\ntrue\nEOF\nFROM %s\n' "${DHI_DEV}" "${DHI_RUN}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a heredoc with a descriptor in front fails as well" REL005 \
+  "apps/instance/Dockerfile:2: a heredoc (1<<EOF) is not read by REL005"
+
+new_fixture
+printf '# A note \xe2\x80\x94 with a dash\nFROM %s AS install\nRUN true \\\n  && true\nFROM %s\nCOPY --from=install \\\n/a /b\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "a continuation between words, and other text in a comment, pass"
+
 for name in Containerfile Containerfile.proxy proxy.Containerfile; do
   new_fixture
   mkdir -p "${fixture_root}/apps/instance/deploy/vps/proxy"

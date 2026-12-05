@@ -15,6 +15,12 @@
 # appends every call it receives to ${tmp}/fake/calls, so a case can say what
 # the checker ASKED as well as what it concluded.
 #
+# #3778: the fake `docker buildx build` writes the --metadata-file a real one
+# does. Left alone it is a faithful build's: provenance whose materials are
+# exactly the ghcr.io/openzigs/dhi/ references in the Dockerfile it was given.
+# A case that writes ${tmp}/fake/metadata gets that file instead, and the real
+# scripts/check-build-provenance.sh and mirror-dhi-image.sh read it (IMG012).
+#
 # Needs only bash, coreutils and git, so it could run on a bare clone; it is
 # not in `check:repo` because the checker it tests is not either.
 #
@@ -57,6 +63,8 @@ new_fixture() {
   mkdir -p "${tmp}/repo/scripts" "${tmp}/repo/apps/instance" "${tmp}/bin" "${tmp}/fake"
   cp "${CHECK}" "${tmp}/repo/scripts/check-instance-image.sh"
   cp "${SCRIPT_DIR}/check-image-layers.sh" "${tmp}/repo/scripts/check-image-layers.sh"
+  cp "${SCRIPT_DIR}/check-build-provenance.sh" "${tmp}/repo/scripts/check-build-provenance.sh"
+  cp "${SCRIPT_DIR}/mirror-dhi-image.sh" "${tmp}/repo/scripts/mirror-dhi-image.sh"
   printf 'FROM %s\nCMD ["node", "src/main.ts"]\n' "${PINNED}" > "${tmp}/repo/apps/instance/Dockerfile"
   git -C "${tmp}/repo" init --quiet
   git -C "${tmp}/repo" add -A
@@ -96,7 +104,29 @@ case "$1" in
       rm) exit 0 ;;
     esac ;;
   pull) exit "$(cat "${fake}/pull")" ;;
-  build) exit "$(cat "${fake}/build")" ;;
+  buildx)
+    [ "$2" = build ] || exit 99
+    printf 'env BUILDX_METADATA_PROVENANCE=%s\n' "${BUILDX_METADATA_PROVENANCE:-}" >> "${fake}/calls"
+    code="$(cat "${fake}/build")"
+    [ "${code}" = 0 ] || exit "${code}"
+    shift 2
+    dockerfile='' metadata=''
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        -f) dockerfile="$2"; shift ;;
+        --metadata-file) metadata="$2"; shift ;;
+      esac
+      shift
+    done
+    [ -n "${metadata}" ] || exit 0
+    if [ -f "${fake}/metadata" ]; then
+      cp "${fake}/metadata" "${metadata}"
+    else
+      grep -ohE 'ghcr\.io/openzigs/dhi/[a-z0-9._-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "${dockerfile}" | sort -u |
+        sed -E 's#^ghcr\.io/openzigs/dhi/([^:]+):([^@]+)@sha256:(.*)$#{"uri":"pkg:docker/ghcr.io/openzigs/dhi/\1@\2?digest=sha256:\3\&platform=linux%2Famd64","digest":{"sha256":"\3"}}#' |
+        jq -s '{"buildx.build.provenance": {"buildType": "https://mobyproject.org/buildkit@v1", "materials": .}}' > "${metadata}"
+    fi
+    exit 0 ;;
   save) cat "${fake}/image.tar" ;;
   volume) exit 0 ;;
   run)
@@ -180,6 +210,8 @@ run_check
 assert_exit 'a healthy image that names its commit passes' 0
 assert_says 'and says which commit' "/source names ${commit}"
 assert_asked 'builds with the commit the tree is at' "--build-arg OYL_INSTANCE_COMMIT=${commit}"
+assert_asked 'builds with buildx, writing a metadata file (#3778)' 'docker buildx build --quiet --load --metadata-file '
+assert_asked 'with the full provenance in it (#3778)' 'env BUILDX_METADATA_PROVENANCE=max'
 assert_asked 'from the repository root, with the instance'"'"'s Dockerfile (#780)' \
   "-f ${tmp}/repo/apps/instance/Dockerfile -t onyourleft-instance:check-"
 assert_asked 'runs the migrate step in the image on the volume, before the server' \
@@ -218,6 +250,37 @@ run_check
 assert_exit 'an image that does not build fails' 1
 assert_says 'as IMG001' 'IMG001 apps/instance/Dockerfile did not build.'
 assert_asked 'and still removes what it made' 'docker image rm -f onyourleft-instance:check-'
+
+# --- IMG012 (#3778; #3803's second review) ------------------------------------------
+# BuildKit's provenance of the build, read by the real
+# scripts/check-build-provenance.sh against the fixture's pins. Its own suite
+# has the cases; these prove the image check runs it and stops on it.
+
+material() {
+  printf '{"uri":"pkg:docker/%s?digest=%s&platform=linux%%2Famd64","digest":{"sha256":"%s"}}' \
+    "$1" "${DIGEST}" "${DIGEST#sha256:}"
+}
+
+new_fixture
+printf '{"buildx.build.provenance":{"materials":[%s,%s]}}' \
+  "$(material ghcr.io/openzigs/dhi/node@26.14.0-debian13)" "$(material busybox@1)" > "${tmp}/fake/metadata"
+run_check
+assert_exit 'a build whose provenance names an image off the mirror fails' 1
+assert_says 'as IMG012' 'IMG012 the build resolved an image that is not a verified Docker Hardened Image pin'
+assert_says 'naming the image BuildKit resolved' "BPV003 the build resolved pkg:docker/busybox@1?digest=${DIGEST}"
+assert_not_asked 'and nothing is run from the image' 'node src/operator/cli.ts migrate'
+
+new_fixture
+printf '{"containerimage.digest":"%s"}' "${DIGEST}" > "${tmp}/fake/metadata"
+run_check
+assert_exit 'a build with no provenance in its metadata fails' 1
+assert_says 'as IMG012, unread' 'BPV001'
+
+new_fixture
+printf '{"buildx.build.provenance":{"materials":[%s]}}' \
+  "$(material ghcr.io/openzigs/dhi/node@26.14.0-debian13)" > "${tmp}/fake/metadata"
+run_check
+assert_exit 'a build whose provenance names only the pinned base passes' 0
 
 # --- IMG009 (#2786) ---------------------------------------------------------------
 
@@ -387,8 +450,12 @@ assert_not_asked 'nor scratch' 'docker pull --quiet scratch'
 new_fixture
 printf 'FROM scratch\n' > "${tmp}/repo/apps/instance/Dockerfile"
 run_check
-assert_exit 'a Dockerfile built only from scratch pulls nothing and passes' 0
-assert_not_asked 'and pulls nothing' 'docker pull'
+# #3778: the walk pulls nothing for it, and IMG012 then refuses it: with no
+# pin listed, no image the build resolved can be a verified one, and the
+# instance is never built from nothing (REL005 refuses scratch as well).
+assert_not_asked 'a Dockerfile built only from scratch pulls nothing' 'docker pull'
+assert_exit 'and fails, since nothing it builds from is a verified pin' 1
+assert_says 'as IMG012' 'BPV002 no Docker Hardened Image pin was listed'
 
 # --- IMG008 (#1231, #3778) ---------------------------------------------------------
 # Every base image is a Docker Hardened Image pulled from the project's GHCR

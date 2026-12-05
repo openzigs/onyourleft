@@ -1476,6 +1476,9 @@ check_no_deployment_values
 IMAGE_EXCEPTIONS='apps/instance/deploy/image-exceptions.txt'
 DHI_MIRROR_SHAPE='^ghcr\.io/openzigs/dhi/[a-z0-9]+([._-][a-z0-9]+)*:[A-Za-z0-9_][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}$'
 rel005_exceptions=' '
+# A flag REL005 reads (#3803's second review): `--name` or `--name=value`, the
+# value without a quote, a backslash or a backtick (either escape character).
+REL005_FLAG='^--[a-z]+(-[a-z]+)*(=[^"'"'"'\\`]*)?$'
 
 # _rel005_repository <reference>: the repository a reference names, without
 # its tag or digest, with Docker Hub's implicit registry and `library/` made
@@ -1542,6 +1545,18 @@ _rel005_image() {
   report REL005 "${relative}:${number}: ${what} ${reference} is not a Docker Hardened Image from the project's mirror (ghcr.io/openzigs/dhi/<name>:<tag>@sha256:...), nor named in ${IMAGE_EXCEPTIONS} (#3776)"
 }
 
+# _rel005_ascii <line>: true when it holds only printable ASCII and tabs.
+# _rel005_no_control <line>: true when it holds no control character but tab.
+# In the C locale, so a byte is a byte whatever the caller's locale is.
+_rel005_ascii() {
+  local LC_ALL=C
+  [[ "$1" != *[!\ -~$'\t']* ]]
+}
+_rel005_no_control() {
+  local LC_ALL=C line="${1//$'\t'/}"
+  [[ "${line}" != *[[:cntrl:]]* ]]
+}
+
 # _rel005_stage_or_image <relative> <line> <reference> <what> <stages>: a
 # `--from=` or `from=` value, which may name an earlier stage (or a stage
 # index) instead of an image.
@@ -1578,9 +1593,28 @@ _rel005_instruction() {
       report REL005 "${relative}:${first}: '${words[0]:-}' is not a Dockerfile instruction, so what the line pulls cannot be read; REL005 refuses a line it cannot read rather than pass it (#3778)"
       return 0 ;;
   esac
+  # A heredoc anywhere (#3778; #3803's second review): BuildKit takes any word
+  # shaped `[digits]<<[-]name` as one, so `<<` in an instruction is refused
+  # outright rather than matched against a pattern that might miss a form.
   for option in "${words[@]:1}"; do
-    if [[ "${option}" =~ ^\<\<-?[\"\']?[A-Za-z_] ]]; then
-      report REL005 "${relative}:${first}: a heredoc (${option}) is not read by REL005, so its lines cannot be checked; write the instruction without one (#3778)"
+    case "${option}" in
+      *'<<'*)
+        report REL005 "${relative}:${first}: a heredoc (${option}) is not read by REL005, so its lines cannot be checked; write the instruction without one (#3778)"
+        return 0 ;;
+    esac
+  done
+  # The flags, as Docker finds them: the leading words that start with `--`.
+  # Each must be a plain lower-case name and, after `=`, a value with no
+  # quote, no backslash and no backtick (#3803's second review): BuildKit
+  # strips quotes from a flag (`--"from"=<image>`) and reads `--mount`'s value
+  # as CSV (`"from=<image>"`), and this reader does neither.
+  for option in "${words[@]:1}"; do
+    case "${option}" in
+      --*) ;;
+      *) break ;;
+    esac
+    if ! [[ "${option}" =~ ${REL005_FLAG} ]]; then
+      report REL005 "${relative}:${first}: the flag ${option} is not a plain --name=value (a quote, a backslash or a backtick in it, or a name that is not lower case); BuildKit unquotes a flag and this reader does not, so it is refused (#3778)"
       return 0
     fi
   done
@@ -1643,15 +1677,33 @@ _rel005_instruction() {
 #   * `ONBUILD`, which carries any of these into a later build;
 #   * and a line whose first word is not an instruction -- `// syntax=` and
 #     `{"syntax": ...}` among them -- is a finding (_rel005_instruction).
+# #3803's second review found five more forms (a word split by a
+# continuation, in a stage name or a flag name; a quoted --mount field; a form
+# feed between flags), so the reader no longer tries to follow every form
+# BuildKit accepts. It accepts a narrow language and refuses the rest: a
+# continuation between two words only, a flag with no quote, backslash or
+# backtick, no control character, a printable-ASCII instruction line, and no
+# `<<` at all. It is the fast, local check. The authoritative one is IMG012
+# (scripts/check-instance-image.sh, scripts/check-build-provenance.sh), which
+# reads BuildKit's own provenance of the build in the required check.
 _rel005_dockerfile() {
-  local file="$1" relative line number=0 first=0 joined='' escape="\\" leading=1 key value
+  local file="$1" relative line number=0 first=0 joined='' escape="\\" leading=1 key value split=0
   local stages=' '
   relative="${file#"${ROOT}"/}"
   while IFS= read -r line || [ -n "${line}" ]; do
     number=$((number + 1))
     line="${line%$'\r'}"
+    # Space and tab are the only whitespace this reader splits on, and Docker
+    # splits on any Unicode space (#3803's second review: a form feed between
+    # two flags). So a control character anywhere is a finding, and an
+    # instruction line must be printable ASCII; a comment may hold other text.
+    if ! _rel005_no_control "${line}"; then
+      report REL005 "${relative}:${number}: a control character (a form feed, a vertical tab, a carriage return mid-line); Docker reads it as a space and this reader does not, so the file is refused (#3778)"
+    elif ! [[ "${line}" =~ ^[\ $'\t']*# ]] && ! _rel005_ascii "${line}"; then
+      report REL005 "${relative}:${number}: an instruction line that is not printable ASCII; Docker splits words on any Unicode space and this reader on space and tab only, so it is refused (#3778)"
+    fi
     if [ "${leading}" = 1 ]; then
-      if [[ "${line}" =~ ^[[:space:]]*#[[:space:]]*([A-Za-z][A-Za-z0-9]*)[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]]; then
+      if [[ "${line}" =~ ^[\ $'\t']*#[\ $'\t']*([A-Za-z][A-Za-z0-9]*)[\ $'\t']*=[\ $'\t']*(.*[^\ $'\t'])[\ $'\t']*$ ]]; then
         key="$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"
         value="${BASH_REMATCH[2]}"
         case "${key}" in
@@ -1668,23 +1720,38 @@ _rel005_dockerfile() {
       fi
       leading=0
     fi
-    if [[ "${line}" =~ ^[[:space:]]*#[[:space:]]*[Ss][Yy][Nn][Tt][Aa][Xx][[:space:]]*=[[:space:]]*([^[:space:]]*) ]]; then
+    if [[ "${line}" =~ ^[\ $'\t']*#[\ $'\t']*[Ss][Yy][Nn][Tt][Aa][Xx][\ $'\t']*=[\ $'\t']*([^\ $'\t']*) ]]; then
       _rel005_image "${relative}" "${number}" "${BASH_REMATCH[1]}" '# syntax='
       continue
     fi
     # A comment line, and a blank one, is dropped, as Docker drops it, inside
     # a continued instruction or outside one: a comment ending in the escape
     # character continues nothing, and a blank line ends nothing.
-    if [[ "${line}" =~ ^[[:space:]]*(#|$) ]]; then
+    if [[ "${line}" =~ ^[\ $'\t']*(#|$) ]]; then
       continue
     fi
-    [ -n "${joined}" ] || first="${number}"
-    if [[ "${line}" =~ ^(.*)"${escape}"[[:space:]]*$ ]]; then
-      joined+="${BASH_REMATCH[1]} "
+    # Docker joins a continued line to the next with NOTHING between them, so
+    # `--fr\` then `om=<image>` is `--from=<image>`, and `FROM install\` then
+    # `er.example/x` is another image (#3803's second review). The join below
+    # is Docker's, and a continuation must also fall between two words: the
+    # continued line ends in a space or tab before the escape character, or the
+    # next line starts with one. Anything else is refused, not re-read.
+    if [ -n "${joined}" ]; then
+      if [ "${split}" = 1 ] && ! [[ "${line}" =~ ^[\ $'\t'] ]]; then
+        report REL005 "${relative}:${number}: a line continuation splits a word (Docker joins the two lines with nothing between them); end the line before with a space before the escape character, or indent this one (#3778)"
+      fi
+    else
+      first="${number}"
+    fi
+    if [[ "${line}" =~ ^(.*)"${escape}"[\ $'\t']*$ ]]; then
+      joined+="${BASH_REMATCH[1]}"
+      split=1
+      [[ "${BASH_REMATCH[1]}" =~ [\ $'\t']$ ]] && split=0
       continue
     fi
     _rel005_instruction "${joined}${line}"
     joined=''
+    split=0
   done < "${file}"
   [ -z "${joined}" ] || _rel005_instruction "${joined}"
 }

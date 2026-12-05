@@ -812,8 +812,16 @@ npm view typescript-eslint peerDependencies.typescript
 # developer's machine, and 10 to 15 s on the CI runner, measured 2026-09-29.
 # In CI since #771 (§4c). Since #3776, for the shell-less Docker Hardened Image
 # base: no `RUN` in the final stage (IMG010, read before any pull), and the
-# built image runs as `node`, uid 1000, never root (IMG011).
+# built image runs as `node`, uid 1000, never root (IMG011). Since #3778 the
+# build runs as `docker buildx build` with BUILDX_METADATA_PROVENANCE=max and
+# --metadata-file, and every image BuildKit's provenance says the build
+# resolved -- each FROM, COPY --from=, RUN --mount from= and # syntax= image,
+# however the Dockerfile spells it -- must be a pin verify-dhi-pins.sh verifies
+# (IMG012, scripts/check-build-provenance.sh, BPV001-005). REL005 reads the
+# Dockerfile's text and can drift from BuildKit's parser; this cannot.
 bash scripts/check-instance-image.sh
+# The provenance reader's suite: jq and a stand-in pin listing, no Docker.
+bash scripts/check-build-provenance.test.sh
 
 # Its own suite (#841). A fake `docker`, `curl` and `sleep` go first on PATH,
 # the way check-third-party-notices.test.sh fakes `pnpm`, so it needs no Docker

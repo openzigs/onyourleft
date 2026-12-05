@@ -374,6 +374,11 @@ jobs:
       #   this workflow needs that nothing else does. An outage of it turns this red as IMG004, which
       #   names the registry rather than the Dockerfile (#841, docs/agents/ci.md
       #   section 4c). Its suite fakes `docker` on PATH and needs no Docker.
+      #   Since #3778 the build records BuildKit's provenance, and every image
+      #   the solve resolved must be a pin `DHI pins` verifies (IMG012,
+      #   scripts/check-build-provenance.sh): the authoritative half of REL005,
+      #   which cannot be misled by how the Dockerfile spells an image. The
+      #   build provenance checker tests are its suite: jq, no Docker.
       #   image layer checker and instance bundle script tests -- #2786. The
       #   suites of the two scripts instance-image.yml runs on the published
       #   image; plain bash, tar and zip, no Docker. The instance image check
@@ -466,6 +471,7 @@ jobs:
           'demo build' 'pnpm --filter @onyourleft/web run build:demo'
           'instance image' 'bash scripts/check-instance-image.sh'
           'instance image checker tests' 'bash scripts/check-instance-image.test.sh'
+          'build provenance checker tests' 'bash scripts/check-build-provenance.test.sh'
           'image layer checker tests' 'bash scripts/check-image-layers.test.sh'
           'instance bundle script tests' 'bash scripts/make-instance-bundle.test.sh'
           'DHI pins' 'bash scripts/verify-dhi-pins.sh'
