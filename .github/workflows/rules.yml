@@ -274,7 +274,7 @@ jobs:
       # coreutils, and `check:repo` still runs them on a bare clone.
       #
       #   check-repo-rules -- LIC001-4, LIC006, SCOPE001, WF001, ADR001-4,
-      #   SPIKE001-3, REL001-2, XML001-4 and ASSET001-7, and its fixture suite.
+      #   SPIKE001-3, REL001-4, XML001-4 and ASSET001-7, and its fixture suite.
       #   check-licence-hashes -- LIC005. A silent edit to a licence text is a
       #   licensing incident, not a typo, and it is the shape of diff a human
       #   reviewer scrolls past.
@@ -282,6 +282,8 @@ jobs:
       #   check-doc-links -- DOC001/DOC002. Relative links only: an external
       #   URL is not checked, because that would need the network and turn a
       #   bare-clone gate into one that fails on an aeroplane (docs/agents/commands.md §4a).
+      #   check-pr-text tests -- #3726. The suite of the script a reviewer pipes
+      #   a pull request's text through: REL004's patterns over stdin.
       #   shellcheck -- preinstalled on the standard Ubuntu runner image (0.9.0
       #   on ubuntu-24.04, which `ubuntu-latest` currently resolves to), so
       #   there is nothing to install. The version is printed because the
@@ -408,6 +410,7 @@ jobs:
           'check-env-example tests' 'bash scripts/check-env-example.test.sh'
           'check-doc-links' 'bash scripts/check-doc-links.sh'
           'check-doc-links tests' 'bash scripts/check-doc-links.test.sh'
+          'check-pr-text tests' 'bash scripts/check-pr-text.test.sh'
           'shellcheck' 'shellcheck --version && shellcheck scripts/*.sh'
           'format:check' 'pnpm run format:check'
           'typecheck' 'pnpm run typecheck'

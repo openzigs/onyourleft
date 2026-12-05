@@ -53,9 +53,21 @@ import type {
 import { syntheticCourseGpx, syntheticGpx } from './testing';
 import { FILES_IMPORT_MEANS } from '../routes/two-importers';
 import type { AccountExportReport } from './export-everything';
-import { ERASE_CONFIRM_HEADING, everythingSentence, TransferView } from './TransferView';
+import {
+  ERASE_CONFIRM_HEADING,
+  everythingSentence,
+  NO_FILE_JOB_HEADING,
+  TransferView,
+} from './TransferView';
 import { ERASE_CANNOT_REACH, ERASE_REMOVES } from './erase-device';
+import { FILE_JOBS } from './file-jobs';
 import { buttonsByView, onePrimaryViolations } from '../a11y/button-hierarchy';
+import { SELECTED_HEADING_ID } from '../shell/ListDetail';
+import { hrefForFileJob } from '../shell/routes';
+import { answerTwoPanes } from '../testing/panes';
+
+// `join` rather than `new URL(…, import.meta.url)`, which Vite rewrites into an asset URL.
+const themeCss = readFileSync(join(import.meta.dirname, '../design/theme.css'), 'utf8');
 
 let mounted: Mounted | undefined;
 let harness: StoreHarness | undefined;
@@ -202,7 +214,7 @@ function finished(): boolean {
 
 describe('TransferView — without a port', () => {
   it('renders no import control at all, and says why', async () => {
-    mounted = await mount(<TransferView />);
+    mounted = await mount(<TransferView selection="import" />);
 
     // #48 criterion 1: a control that cannot work is not rendered, disabled or
     // otherwise. There is no file input and no import button on this page.
@@ -215,7 +227,7 @@ describe('TransferView — without a port', () => {
 describe('TransferView — importing', () => {
   it('imports a chosen folder and lists every one of its files by archive path', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     // Through the folder input, which is the control that reports a file under
     // its path inside the archive. The plain file picker beside it has its own
@@ -243,7 +255,7 @@ describe('TransferView — importing', () => {
 
   it('names a file from the plain picker by its bare name, with no relative path', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     // ⚠️ A bare `new File`, with `webkitRelativePath` left alone rather than
     // defined — which is what the plain picker produces, and also what jsdom
@@ -270,7 +282,7 @@ describe('TransferView — importing', () => {
 
   it('offers a folder picker, and filters nothing out of what a rider selects', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     // The attribute that makes `webkitRelativePath` non-empty, and therefore
     // the one that makes the archive-path branch in `sourcesOf` reachable at
@@ -290,7 +302,7 @@ describe('TransferView — importing', () => {
 
   it('announces progress in a live region as the batch runs and when it finishes', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     expect(statusText()).toContain('No files chosen');
     await choose([fileOf('one.gpx', syntheticGpx(3)), fileOf('two.gpx', syntheticGpx(4))]);
@@ -325,7 +337,7 @@ describe('TransferView — importing', () => {
         return webCryptoDigest(bytes);
       },
     };
-    mounted = await mount(<TransferView port={stalling} />);
+    mounted = await mount(<TransferView selection="import" port={stalling} />);
 
     await choose([
       fileOf('one.gpx', syntheticGpx(5)),
@@ -415,7 +427,7 @@ describe('TransferView — the files picker and the folder picker are one select
 
   it('choosing a folder after files empties the files picker and its chip, and imports the folder only', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
     choosable();
 
     await pick(FILES, [fileOf('loose.gpx', syntheticGpx(20))]);
@@ -443,7 +455,7 @@ describe('TransferView — the files picker and the folder picker are one select
 
   it('choosing files after a folder empties the folder picker and its chip', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
     choosable();
 
     await pick(FOLDER, [fileOf('archive/a.gpx', syntheticGpx(23))]);
@@ -459,7 +471,7 @@ describe('TransferView — the files picker and the folder picker are one select
 
   it('× on the folder chip clears the folder selection and leaves nothing stale', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
     choosable();
 
     await pick(FILES, [fileOf('loose.gpx', syntheticGpx(27))]);
@@ -473,7 +485,7 @@ describe('TransferView — the files picker and the folder picker are one select
 
   it('an empty change from the picker that holds nothing leaves the other picker’s selection', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
     choosable();
 
     // What a remove on a stale chip used to send: an empty `change` from the
@@ -487,7 +499,7 @@ describe('TransferView — the files picker and the folder picker are one select
 
   it('× on the files chip clears the files selection, and choosing again still imports', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
     choosable();
 
     await pick(FOLDER, [fileOf('archive/a.gpx', syntheticGpx(29))]);
@@ -519,16 +531,19 @@ describe('TransferView — the files picker and the folder picker are one select
 describe('TransferView — the two panels over one store', () => {
   it('offers a freshly imported ride for export, without a reload', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="export" port={port} />);
 
     // Nothing on disk, so there is no chooser and the page says why.
     expect(document.querySelector('#oyl-export-ride')).toBeNull();
     expect(document.body.textContent).toContain('There are no rides on this device yet');
 
+    // #3648: the import is its own job, chosen from the list as a link would.
+    await mounted.rerender(<TransferView selection="import" port={port} />);
     await choose([fileOf('activities/brought-across.gpx', syntheticGpx(11))]);
     await activateWithKeyboard(buttonNamed('Import 1 file'));
     await runToCompletion(finished, 'the batch to finish');
 
+    await mounted.rerender(<TransferView selection="export" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-export-ride') !== null,
       'the export chooser to notice the imported ride',
@@ -536,6 +551,8 @@ describe('TransferView — the two panels over one store', () => {
     // The page no longer contradicts itself.
     expect(document.body.textContent).not.toContain('There are no rides on this device yet');
     const chooser = document.querySelector<HTMLSelectElement>('#oyl-export-ride');
+    const exportJob = document.querySelector('[data-oyl-file-job="export"]');
+    expect(exportJob?.hasAttribute('hidden')).toBe(false);
     expect(queryAll<HTMLOptionElement>(chooser ?? document.body, 'option')).toHaveLength(1);
     expect(chooser?.textContent).toContain('Ride 11');
 
@@ -564,7 +581,7 @@ describe('TransferView — exporting', () => {
       await store.putActivity(unknown);
     });
 
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="export" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-export-ride') !== null,
       'the ride list to load',
@@ -589,7 +606,7 @@ describe('TransferView — exporting', () => {
       await store.putStreamSet(streamSetFor(ride, { sampleCount: 60 }));
     });
 
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="export" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-export-format') !== null,
       'the ride list to load',
@@ -619,7 +636,7 @@ describe('TransferView — exporting', () => {
       await store.putStreamSet(streamSetFor(ride, { sampleCount: 60, startedAt }));
     });
 
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="export" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-export-format') !== null,
       'the ride list to load',
@@ -643,7 +660,7 @@ describe('TransferView — exporting', () => {
       await store.putActivity(ride);
       await store.putStreamSet(streamSetFor(ride, { sampleCount: 30 }));
     });
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="export" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-export-format') !== null,
       'the ride list to load',
@@ -696,7 +713,7 @@ describe('TransferView — exporting', () => {
     const port = await openPort();
     const ride = rideFor(ATHLETE_A, { name: 'No samples' });
     await (harness ?? never()).write(async (store) => store.putActivity(ride));
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="export" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-export-format') !== null,
       'the ride list to load',
@@ -715,10 +732,11 @@ describe('TransferView — exporting', () => {
 });
 
 describe('TransferView — one primary on the screen (#668)', () => {
-  it('draws importing as the one primary, with every section rendered', async () => {
+  it('draws importing as the one primary, and no job more than one', async () => {
     // The route walk in `a11y/button-hierarchy.a11y.test.tsx` hands this
-    // screen no port, so its four sections — import, export one, export
-    // everything, erase — are held to the rule here, over a real store.
+    // screen no port, so its four jobs — import, export one, export
+    // everything, erase — are held to the rule here, over a real store, each
+    // opened at its own address as a rider opens it (#3648).
     const port = await openPort();
     const ride = rideFor(ATHLETE_A, { name: 'One', hasPosition: true });
     await (harness ?? never()).write(async (store) => {
@@ -726,22 +744,30 @@ describe('TransferView — one primary on the screen (#668)', () => {
       await store.putStreamSet(streamSetFor(ride, { sampleCount: 30 }));
     });
 
-    mounted = await mount(
-      <main>
-        <TransferView port={port} />
-      </main>,
-    );
-    await runToCompletion(
-      () =>
-        document.querySelector('#oyl-everything-format') !== null &&
-        document.querySelector('#oyl-export-format') !== null,
-      'the export panels to render',
-    );
-
-    const [view] = buttonsByView(document);
-    expect(view?.buttons, 'the transfer screen rendered too few buttons').toBeGreaterThanOrEqual(4);
-    expect(view?.primaries.map((element) => element.textContent?.trim())).toEqual(['Import']);
-    expect(onePrimaryViolations(document)).toEqual([]);
+    const control: Readonly<Record<string, string>> = {
+      import: '#oyl-import-files',
+      export: '#oyl-export-format',
+      everything: '#oyl-everything-format',
+      erase: '#oyl-erase-confirm',
+    };
+    const primaries: Record<string, (string | undefined)[]> = {};
+    for (const [job, selector] of Object.entries(control)) {
+      mounted?.unmount();
+      mounted = await mount(
+        <main>
+          <TransferView selection={job} port={port} />
+        </main>,
+      );
+      await runToCompletion(
+        () => document.querySelector(selector) !== null,
+        `the ${job} job to render`,
+      );
+      const [view] = buttonsByView(document);
+      expect(view?.buttons, `the ${job} job rendered no button`).toBeGreaterThanOrEqual(1);
+      primaries[job] = view?.primaries.map((element) => element.textContent?.trim()) ?? [];
+      expect(onePrimaryViolations(document), job).toEqual([]);
+    }
+    expect(primaries).toEqual({ import: ['Import'], export: [], everything: [], erase: [] });
   });
 });
 
@@ -756,7 +782,7 @@ describe('TransferView — what it may say about another platform', () => {
       });
     }
 
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="everything" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-everything-format') !== null,
       'the export-everything panel to render',
@@ -833,7 +859,7 @@ describe('TransferView — what it may say about another platform', () => {
       },
     };
 
-    mounted = await mount(<TransferView port={stopping} />);
+    mounted = await mount(<TransferView selection="everything" port={stopping} />);
     await runToCompletion(
       () => document.querySelector('#oyl-everything-format') !== null,
       'the export-everything panel to render',
@@ -895,7 +921,7 @@ describe('TransferView — what it may say about another platform', () => {
         }
       },
     };
-    mounted = await mount(<TransferView port={stopping} />);
+    mounted = await mount(<TransferView selection="everything" port={stopping} />);
     await runToCompletion(
       () => document.querySelector('#oyl-everything-format') !== null,
       'the export-everything panel to render',
@@ -944,7 +970,7 @@ describe('TransferView — what it may say about another platform', () => {
         }
       },
     };
-    mounted = await mount(<TransferView port={stopping} />);
+    mounted = await mount(<TransferView selection="everything" port={stopping} />);
     await runToCompletion(
       () => document.querySelector('#oyl-everything-format') !== null,
       'the export-everything panel to render',
@@ -973,7 +999,7 @@ describe('TransferView — what it may say about another platform', () => {
 
   it('says what the archive contains before the rider presses anything', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="everything" port={port} />);
     await settle();
 
     // #34's revision block and ADR 0004: this archive is a concentration of
@@ -991,7 +1017,7 @@ describe('TransferView — what it may say about another platform', () => {
       await store.putStreamSet(streamSetFor(ride, { sampleCount: 20 }));
     });
 
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="erase" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-erase-confirm') !== null,
       'the erase panel to render',
@@ -1063,6 +1089,7 @@ describe('TransferView — what it may say about another platform', () => {
     const reset: (UnitSystem | undefined)[] = [];
     mounted = await mount(
       <TransferView
+        selection="erase"
         port={port}
         onUnitsReset={(units) => {
           reset.push(units);
@@ -1118,6 +1145,7 @@ describe('TransferView — what it may say about another platform', () => {
     const reset: (number | undefined)[] = [];
     mounted = await mount(
       <TransferView
+        selection="erase"
         port={port}
         onMassReset={(mass) => {
           reset.push(mass);
@@ -1167,6 +1195,7 @@ describe('TransferView — what it may say about another platform', () => {
     const reset: (string | undefined)[] = [];
     mounted = await mount(
       <TransferView
+        selection="erase"
         port={port}
         onKitColourReset={(kitColour) => {
           reset.push(kitColour);
@@ -1209,6 +1238,7 @@ describe('TransferView — what it may say about another platform', () => {
     const reset: (string | undefined)[] = [];
     mounted = await mount(
       <TransferView
+        selection="erase"
         port={port}
         onRiderBodyReset={(riderBody) => {
           reset.push(riderBody);
@@ -1258,6 +1288,7 @@ describe('TransferView — what it may say about another platform', () => {
     const reset: (string | undefined)[] = [];
     mounted = await mount(
       <TransferView
+        selection="erase"
         port={port}
         onRiderBodyReset={(riderBody) => {
           reset.push(riderBody);
@@ -1284,7 +1315,7 @@ describe('TransferView — what it may say about another platform', () => {
 
   it('says what erasing cannot reach, and names the signing key, before the button', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="erase" port={port} />);
     await settle();
 
     // #35: a dialogue that implies more than the architecture can deliver is
@@ -1300,7 +1331,7 @@ describe('TransferView — what it may say about another platform', () => {
 
   it('carries the approved nominative-use strings and the non-affiliation sentence', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
     const text = document.body.textContent ?? '';
 
     // ADR 0009 R3's approved strings, verbatim. Asserted here because R3 is a
@@ -1317,7 +1348,7 @@ describe('TransferView — what it may say about another platform', () => {
 
   it("keeps the README's non-affiliation sentence the same as the one on the screen (ADR 0009 R3 point 4)", async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
     const text = document.body.textContent ?? '';
     const readme = readFileSync(join(import.meta.dirname, '../../../../README.md'), 'utf8').replace(
       /\s+/g,
@@ -1331,7 +1362,7 @@ describe('TransferView — what it may say about another platform', () => {
 
   it('offers nothing that claims a connection to another platform, and links to the ADR', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
     const text = (document.body.textContent ?? '').toLowerCase();
 
     // ADR 0009 R3 item 3, and L1's "never as an adjective on one of our
@@ -1473,7 +1504,7 @@ describe('TransferView — did you mean a route?', () => {
 
   it('says what a file imported here becomes, and links to the other screen', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     expect(document.body.textContent).toContain(FILES_IMPORT_MEANS);
     const targets = queryAll<HTMLAnchorElement>(document.body, 'a').map(
@@ -1487,7 +1518,7 @@ describe('TransferView — did you mean a route?', () => {
     // point. It cannot become a ride at all — and until #232 that was the
     // whole of what this screen said about it.
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     await choose([new File([syntheticCourseGpx()], 'course.gpx')]);
     await activateWithKeyboard(buttonNamed('Import 1 file'));
@@ -1510,7 +1541,7 @@ describe('TransferView — did you mean a route?', () => {
     // so `course-shaped.ts` does not flag it — and the button is there anyway,
     // which is the whole of what makes a false negative recoverable.
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     await choose([new File([syntheticGpx(21)], 'ride.gpx')]);
     await activateWithKeyboard(buttonNamed('Import 1 file'));
@@ -1532,7 +1563,7 @@ describe('TransferView — did you mean a route?', () => {
 
   it('offers nothing for a file that was never a GPX', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     await choose([new File(['a summary spreadsheet'], 'activities.csv')]);
     await activateWithKeyboard(buttonNamed('Import 1 file'));
@@ -1545,7 +1576,10 @@ describe('TransferView — did you mean a route?', () => {
   it('tells the rider when the route could not be saved, and writes nothing', async () => {
     const port = await openPort();
     mounted = await mount(
-      <TransferView port={{ ...port, store: refusingRouteWrites(port.store) }} />,
+      <TransferView
+        selection="import"
+        port={{ ...port, store: refusingRouteWrites(port.store) }}
+      />,
     );
 
     await choose([new File([syntheticCourseGpx()], 'course.gpx')]);
@@ -1559,11 +1593,14 @@ describe('TransferView — did you mean a route?', () => {
 });
 
 describe('TransferView — the erase, in two sections (#1026)', () => {
-  /** The child of `.oyl-sections` whose `h2` reads `heading`. */
+  /**
+   * The part of the Erase job whose heading reads `heading` — its `h2`, or
+   * since #3648 the confirmation's `h3` under it.
+   */
   function sectionHeaded(heading: string): HTMLElement {
-    const found = [...document.querySelectorAll<HTMLElement>('.oyl-sections > *')].find(
-      (section) => section.querySelector('h2')?.textContent === heading,
-    );
+    const found = [
+      ...document.querySelectorAll<HTMLElement>('[data-oyl-file-job="erase"] > *'),
+    ].find((section) => section.querySelector('h2, h3')?.textContent === heading);
     if (found === undefined) {
       throw new Error(`no section headed “${heading}”`);
     }
@@ -1572,7 +1609,7 @@ describe('TransferView — the erase, in two sections (#1026)', () => {
 
   it('tucks what goes behind the section’s ⓘ, and keeps what it cannot reach and the key beside the button', async () => {
     const port = await openPort();
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="erase" port={port} />);
     await runToCompletion(
       () => document.querySelector('#oyl-erase-confirm') !== null,
       'the erase panel to render',
@@ -1592,9 +1629,12 @@ describe('TransferView — the erase, in two sections (#1026)', () => {
     expect(reach.map((item) => item.textContent)).toEqual([...ERASE_CANNOT_REACH]);
     expect(reach.every((item) => item.closest('[data-oyl-kept-visible]') !== null)).toBe(true);
 
-    // The button is in the next section, under the signing key's sentence.
+    // The button is in the next part, under the signing key's sentence, and
+    // its heading is one level under the job's (#3648).
     const confirm = sectionHeaded(ERASE_CONFIRM_HEADING);
     expect(erase.nextElementSibling).toBe(confirm);
+    expect(erase.querySelector('h2')?.textContent).toBe('Erase this device');
+    expect(confirm.querySelector('h3')?.textContent).toBe(ERASE_CONFIRM_HEADING);
     expect(confirm.querySelector('#oyl-erase-confirm')).not.toBeNull();
     expect(erase.querySelector('#oyl-erase-confirm')).toBeNull();
     const key = confirm.querySelector('[data-oyl-kept-visible]');
@@ -1613,7 +1653,7 @@ describe('TransferView — an imported ride’s calorie estimate (#2433)', () =>
       await store.setAthleteBirthYear(ATHLETE_A, 1985);
       await store.setAthleteMass(ATHLETE_A, kilograms(64));
     });
-    mounted = await mount(<TransferView port={port} />);
+    mounted = await mount(<TransferView selection="import" port={port} />);
 
     // `nominal-ride.gpx` carries heart rate and no power, so only the
     // athlete's inputs can give it a figure.
@@ -1630,5 +1670,203 @@ describe('TransferView — an imported ride’s calorie estimate (#2433)', () =>
     );
     expect(row?.calories?.basis).toBe('heart-rate');
     expect(row!.calories!.energy).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * Files as a list of four jobs beside the chosen one — #3648.
+ *
+ * Each job is a selection of the same route, handed in as `selection` the way
+ * `AppShell` hands it from `#/transfer/selected/<job>`; a `rerender` with
+ * another selection is what following a list link does to the mounted view.
+ */
+describe('TransferView — a list of four jobs (#3648)', () => {
+  let restorePanes: (() => void) | undefined;
+
+  afterEach(() => {
+    restorePanes?.();
+    restorePanes = undefined;
+  });
+
+  /** Every form control in the document, drawn or not. */
+  function controls(): Element[] {
+    return [...document.querySelectorAll('input, select, textarea, button')];
+  }
+
+  /** The erase's two controls: its confirmation box and its button. */
+  function eraseControls(): (Element | undefined)[] {
+    return [
+      document.querySelector('#oyl-erase-confirm') ?? undefined,
+      queryAll<HTMLButtonElement>(document.body, 'button').find(
+        (button) => button.textContent === 'Erase everything',
+      ),
+    ];
+  }
+
+  it('is four links and no form control on one pane, in the list’s order', async () => {
+    restorePanes = answerTwoPanes(false, themeCss);
+    const port = await openPort();
+    mounted = await mount(<TransferView port={port} />);
+    await settle();
+
+    const links = queryAll<HTMLAnchorElement>(document.body, 'a[data-oyl-select]');
+    expect(links.map((link) => link.textContent)).toEqual([
+      'Import',
+      'Export a ride',
+      'Take everything with you',
+      'Erase this device',
+    ]);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(
+      FILE_JOBS.map((job) => hrefForFileJob(job.id)),
+    );
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '#/transfer/selected/import',
+      '#/transfer/selected/export',
+      '#/transfer/selected/everything',
+      '#/transfer/selected/erase',
+    ]);
+    // Each row's line describes its link.
+    for (const link of links) {
+      const line = document.getElementById(link.getAttribute('aria-describedby') ?? '');
+      expect(line?.textContent).toBe(FILE_JOBS.find((job) => job.label === link.textContent)?.line);
+    }
+    expect(controls()).toEqual([]);
+    expect(document.querySelector('[aria-current]')).toBeNull();
+  });
+
+  it('shows Import beside the list on two panes, with its row current, and no erase', async () => {
+    restorePanes = answerTwoPanes(true, themeCss);
+    const port = await openPort();
+    mounted = await mount(<TransferView port={port} />);
+    await settle();
+
+    expect(document.querySelector('[data-oyl-panes]')?.getAttribute('data-oyl-panes')).toBe('2');
+    const current = queryAll<HTMLAnchorElement>(document.body, 'a[aria-current="true"]');
+    expect(current.map((link) => link.textContent)).toEqual(['Import']);
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Import');
+    expect(document.querySelector('#oyl-import-files')).not.toBeNull();
+    expect(eraseControls()).toEqual([undefined, undefined]);
+  });
+
+  it('has the erase’s box and button on the Erase job only, and still needs the phrase there', async () => {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    await settle();
+    for (const job of ['import', 'export', 'everything', 'erase', 'import', 'export'] as const) {
+      await mounted.rerender(<TransferView selection={job} port={port} />);
+      await settle();
+      const [box, button] = eraseControls();
+      if (job === 'erase') {
+        expect(box, 'the Erase job has no confirmation box').toBeDefined();
+        expect(button, 'the Erase job has no button').toBeDefined();
+      } else {
+        // Not hidden: not in the document at all.
+        expect([box, button], `the ${job} job holds the erase`).toEqual([undefined, undefined]);
+      }
+    }
+
+    // And on the Erase job, the button without the phrase does nothing but say why.
+    await mounted.rerender(<TransferView selection="erase" port={port} />);
+    await settle();
+    const [, button] = eraseControls();
+    await activateWithKeyboard(button as HTMLButtonElement);
+    await settle();
+    expect(document.body.textContent).toContain('to confirm');
+    expect(document.body.textContent).not.toContain('holds nothing about you');
+  });
+
+  it('keeps an import’s report across a look at another job and at the list', async () => {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    await chooseFolder([
+      fileOf('activities/one.gpx', syntheticGpx(1)),
+      fileOf('activities/two.gpx', syntheticGpx(2)),
+    ]);
+    await activateWithKeyboard(buttonNamed('Import 2 files'));
+    await runToCompletion(finished, 'the batch to finish');
+
+    /** The report's file names, read off the table the rider reads. */
+    const reported = (): string[] =>
+      queryAll<HTMLTableCellElement>(
+        document.querySelector('[data-oyl-file-job="import"]') ?? document.body,
+        'tbody tr > :first-child',
+      ).map((cell) => cell.textContent ?? '');
+    expect(reported()).toEqual(['activities/one.gpx', 'activities/two.gpx']);
+
+    await mounted.rerender(<TransferView selection="export" port={port} />);
+    await settle();
+    // The import is out of sight, not gone: the Export job is what is drawn.
+    expect(document.querySelector('[data-oyl-file-job="import"]')?.hasAttribute('hidden')).toBe(
+      true,
+    );
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Export a ride');
+
+    await mounted.rerender(<TransferView port={port} />);
+    await settle();
+    await mounted.rerender(<TransferView selection="import" port={port} />);
+    await settle();
+    expect(document.querySelector('[data-oyl-file-job="import"]')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+    expect(reported()).toEqual(['activities/one.gpx', 'activities/two.gpx']);
+    expect(statusText()).toContain('Finished 2 of 2 files');
+  });
+
+  it('keeps a finished "export everything" report across a look at another job', async () => {
+    const port = await openPort();
+    const ride = rideFor(ATHLETE_A, { name: 'Kept', hasPosition: true });
+    await (harness ?? never()).write(async (store) => {
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 20 }));
+    });
+    mounted = await mount(<TransferView selection="everything" port={port} />);
+    await settle();
+    await activateWithKeyboard(buttonNamed('Export everything'));
+    await runToCompletion(
+      () => (document.body.textContent ?? '').includes('Saved 1 ride'),
+      'the export to finish',
+    );
+
+    await mounted.rerender(<TransferView selection="erase" port={port} />);
+    await settle();
+    await mounted.rerender(<TransferView selection="everything" port={port} />);
+    await settle();
+    const job = document.querySelector('[data-oyl-file-job="everything"]');
+    expect(job?.hasAttribute('hidden')).toBe(false);
+    expect(job?.textContent).toContain('Saved 1 ride.');
+  });
+
+  it('moves focus to the chosen job’s heading, and back to its row on the way back', async () => {
+    const port = await openPort();
+    mounted = await mount(<TransferView port={port} />);
+    await settle();
+    await mounted.rerender(<TransferView selection="erase" port={port} />);
+    await runToCompletion(
+      () => document.activeElement?.id === SELECTED_HEADING_ID,
+      'focus to reach the Erase job’s heading',
+    );
+    expect(document.activeElement?.tagName).toBe('H2');
+    expect(document.activeElement?.textContent).toBe('Erase this device');
+
+    await mounted.rerender(<TransferView port={port} />);
+    await runToCompletion(
+      () => document.activeElement?.getAttribute('data-oyl-select') === 'erase',
+      'focus to return to the Erase row',
+    );
+  });
+
+  it('says so at an address that names no job, with the way back', async () => {
+    restorePanes = answerTwoPanes(true, themeCss);
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="nowhere" port={port} />);
+    await settle();
+
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(NO_FILE_JOB_HEADING);
+    expect(document.body.textContent).toContain('There is no file job at this address.');
+    const back = queryAll<HTMLAnchorElement>(document.body, 'a').find(
+      (link) => link.textContent === 'All file jobs',
+    );
+    expect(back?.getAttribute('href')).toBe('#/transfer');
+    expect(controls()).toEqual([]);
   });
 });

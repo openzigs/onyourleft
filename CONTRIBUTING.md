@@ -37,9 +37,10 @@ git config core.hooksPath .githooks
 ```
 
 They refuse a commit or a push that adds a credential file: an `.mcp.json`, an SSH or TLS private key,
-an env file, a deploy's `secrets/` (the list is `scripts/hosted-secret-paths.txt`). CI refuses the
-same paths in every commit of a pull request, but a pushed commit is public and permanent, so the hook
-is the check that comes in time.
+an env file, a deploy's `secrets/` (the list is `scripts/hosted-secret-paths.txt`). They also refuse a
+real deployment value (a public address, a ping URL, a key) in the hosted templates, which is rule
+`REL004`. CI refuses the same things, but a pushed commit is public and permanent, so the hook is the
+check that comes in time.
 
 Full reasoning: [`docs/adr/0001-licence.md`](docs/adr/0001-licence.md) and
 [`docs/adr/0005-tech-stack.md`](docs/adr/0005-tech-stack.md).

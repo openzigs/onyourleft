@@ -14,6 +14,7 @@
 #   * A glob with no `/` is matched against a path's NAME, at any depth.
 #   * A glob with a `/` in it is matched against the whole path from the root.
 #   * A glob starting `**/` is matched against the end of the path, at any depth.
+#   * `/**/` inside a glob matches no directory or any number of them.
 #   * A glob ending `/` is a directory: everything under it matches.
 #   * A line starting `!` re-allows what an EARLIER line refused, and the last
 #     line that matches decides, as in `.gitignore`. So a refusing line placed
@@ -45,6 +46,7 @@ HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~')
 _HS_NEGATE=()
 _HS_KIND=()
 _HS_PATTERN=()
+_HS_ALT=()
 _HS_GLOB=()
 HOSTED_SECRET_MATCHED=""
 
@@ -56,6 +58,7 @@ hosted_secret_load() {
   _HS_NEGATE=()
   _HS_KIND=()
   _HS_PATTERN=()
+  _HS_ALT=()
   _HS_GLOB=()
   [ -f "${list}" ] || return 1
   while IFS= read -r line || [ -n "${line}" ]; do
@@ -87,6 +90,9 @@ hosted_secret_load() {
     _HS_NEGATE+=("${negate}")
     _HS_KIND+=("${kind}")
     _HS_PATTERN+=("${pattern}")
+    # `a/**/b` also matches `a/b`, as in `.gitignore`: the same pattern with
+    # each `/**/` taken down to `/`. Equal to the pattern when it has none.
+    _HS_ALT+=("${pattern//\/\*\*\//\/}")
     _HS_GLOB+=("${glob}")
     [ "${negate}" -eq 1 ] || refusing=$((refusing + 1))
   done < "${list}"
@@ -113,9 +119,9 @@ _hosted_secret_decide() {
     # shellcheck disable=SC2254
     case "${_HS_KIND[i]}" in
       base) case "${base}" in ${_HS_PATTERN[i]}) hit=1 ;; esac ;;
-      path) case "${path}" in ${_HS_PATTERN[i]}) hit=1 ;; esac ;;
+      path) case "${path}" in ${_HS_PATTERN[i]} | ${_HS_ALT[i]}) hit=1 ;; esac ;;
       tail) case "${path}" in ${_HS_PATTERN[i]} | */${_HS_PATTERN[i]}) hit=1 ;; esac ;;
-      dir) case "${path}" in ${_HS_PATTERN[i]}/*) hit=1 ;; esac ;;
+      dir) case "${path}" in ${_HS_PATTERN[i]}/* | ${_HS_ALT[i]}/*) hit=1 ;; esac ;;
       dirtail) case "${path}" in ${_HS_PATTERN[i]}/* | */${_HS_PATTERN[i]}/*) hit=1 ;; esac ;;
     esac
     [ "${hit}" -eq 1 ] || continue

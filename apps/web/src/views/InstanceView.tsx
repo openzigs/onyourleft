@@ -28,7 +28,12 @@ import { CHANGE_NAME_TEXT, InstanceNamePanel } from './InstanceName';
 import { ConnectFlow } from './ConnectFlow';
 import { InstanceKeys } from './InstanceKeys';
 import { OWNER_CLAIM_TEXT } from './OwnerClaim';
+import { RecoverAccount } from './RecoverAccount';
+import { RecoveryAddressesPanel, RecoveryNudge } from './RecoveryAddresses';
+import { LOSING_THE_KEY_TEXT, RecoveryCodesPanel } from './RecoveryCodes';
 import { SyncPanel } from './SyncPanel';
+
+export { RECOVERY_CODES_LEAD } from './RecoveryCodes';
 
 /**
  * The Connect screen (#777, #778): an instance's address, signing in with this
@@ -67,13 +72,16 @@ import { SyncPanel } from './SyncPanel';
  * What an instance receives from this app. Kept visible. ⚠️ Since #778's
  * second pass it names a private room (#784, #785) and sync (#1195) too — a
  * reviewer who remembers three lines and "nothing else" is reading the old
- * file: rooms shipped, and sync's disclosure comes before sync does.
+ * file: rooms shipped, and sync's disclosure comes before sync does. Since
+ * #3742 it names a recovery address too.
  */
 export const INSTANCE_RECEIVES: readonly string[] = [
   'This device’s public key, which is how the server knows it is you. The private key never leaves this device.',
   'The name other riders will see, if you type one. It is sent each time you press Connect with a name typed, or “Sign in as the owner” after claiming your own server, and the server keeps it only if it has not seen this device before. Once you are connected you can change it on this screen. A server keeps your earlier names there too, for moderation.',
   'Your internet address and your device or browser type, as any server you connect to sees them.',
   'Connecting itself sends no ride, route, position or heart rate of yours.',
+  // #3742: the one email address the app asks for, and only if the rider gives it.
+  'Only if you add one: an email address to recover your account by, sealed, which the server keeps with your account and mails a code to.',
   'Only if you make or join a private room: the route of a room you make, the code you type to join one, your power and cadence while you ride in it, the weight you declare once as you join, and a race’s result.',
   'Only if you sync with it, which needs the server’s card: your rides, whole, with their positions and heart rate, their write-ups and side-camera reports, a summary of each, your goals, notes and documents, your saved workouts and your workout goals. They are sealed on this device for the server alone, and stay on this device too. Nothing is synced until you press Sync now.',
   'Only if you ask it for one: a ride’s numbers for a write-up, sealed, and — if you store your own key for a hosted service there and agree to it — that key, sealed, and your list of words to mask, and your privacy zones: their names, where they are and how large. Only if you switch them on: a summary of each block you have ridden, for a re-plan during the ride, and the side camera’s pictures, both sealed.',
@@ -121,17 +129,14 @@ export const INSTANCE_CONNECTED_KEPT_VISIBLE: readonly string[] = [
   DISCONNECT_KEEPS_RIDES,
   // #906 item 2: what a rename keeps, said before the press.
   CHANGE_NAME_TEXT.earlierNames,
+  // #3742: what uninstalling costs, said plainly and never tucked away.
+  LOSING_THE_KEY_TEXT,
 ];
 
 /** Said where there is no port: nothing on this platform can connect. */
 export const INSTANCE_NO_PORT =
   'This app cannot connect to an instance here, because this browser has no local store to ' +
   'keep a sign-in in.';
-
-/** The recovery codes, shown once — ruling Q1 of 2026-09-28. */
-export const RECOVERY_CODES_LEAD =
-  'Write these recovery codes down and keep them somewhere safe. Each one adds a new device to ' +
-  'your account once, if you ever lose every device you have. They are shown only now.';
 
 function ReceivesList(): JSX.Element {
   return (
@@ -334,6 +339,18 @@ export function InstanceView({
     return <p className="oyl-muted">Reading this device’s connection…</p>;
   }
 
+  // #3742: the codes stay until the rider has typed one back — never dismissed by a glance.
+  const codesPanel =
+    recoveryCodes === undefined || recoveryCodes.length === 0 ? null : (
+      <RecoveryCodesPanel
+        codes={recoveryCodes}
+        origin={state.kind === 'not-connected' ? undefined : state.origin}
+        onDone={() => {
+          setRecoveryCodes(undefined);
+        }}
+      />
+    );
+
   if (state.kind === 'not-connected') {
     return (
       <section className="oyl-panel" aria-labelledby="oyl-instance-connect">
@@ -350,11 +367,24 @@ export function InstanceView({
           onConnected={(outcome, byClaim) => {
             setErased(false);
             setClaimed(byClaim);
-            setRecoveryCodes(outcome.recoveryCodes);
+            setRecoveryCodes((shown) => outcome.recoveryCodes ?? shown);
             // ⚠️ What the screen now shows is READ BACK from the instance, not the form.
             void read();
           }}
         />
+        {/* #3742: a rider who lost every device brings this one in with a recovery code. */}
+        <RecoverAccount
+          port={port}
+          onRecovered={(outcome) => {
+            setErased(false);
+            setClaimed(false);
+            // New codes from a full reset are shown even when the sign-in
+            // after it failed: the instance has already replaced the old ones.
+            setRecoveryCodes((shown) => outcome.recoveryCodes ?? shown);
+            if (outcome.kind === 'connected') void read();
+          }}
+        />
+        {codesPanel}
         <ReceivesBeforeConnect />
         {/* #1195: with no instance on this device the panel draws nothing at
             all; it is here so that only its own availability decides. */}
@@ -478,27 +508,10 @@ export function InstanceView({
         />
       )}
 
-      {recoveryCodes === undefined || recoveryCodes.length === 0 ? null : (
-        <section className="oyl-panel" aria-labelledby="oyl-instance-recovery">
-          <h2 id="oyl-instance-recovery">Your recovery codes</h2>
-          <p>{RECOVERY_CODES_LEAD}</p>
-          <ul className="oyl-instance__codes">
-            {recoveryCodes.map((code) => (
-              <li key={code}>
-                <code>{code}</code>
-              </li>
-            ))}
-          </ul>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setRecoveryCodes(undefined);
-            }}
-          >
-            I have written them down
-          </Button>
-        </section>
-      )}
+      {codesPanel}
+
+      {/* #3742: one device and no address is an account one lost phone away from gone. */}
+      {state.kind === 'connected' ? <RecoveryNudge port={port} devices={devices} /> : null}
 
       {/* #1210: a sign-in this device cannot read is opened again by a card given here. */}
       {state.kind === 'connected' || state.kind === 'unreadable' ? (
@@ -529,6 +542,18 @@ export function InstanceView({
             }}
             onAcknowledged={() => {
               void port.accountChanges().then(setChanges);
+            }}
+          />
+          {/* #3742: the other ways back in, beside the devices — give, confirm and
+              clear a recovery address; the list is read back. Inside this
+              section rather than a card of its own: on a tablet a card more
+              made a row of the screen's grid taller than one column
+              (`sections.browser.spec.ts`, #2067). */}
+          <RecoveryAddressesPanel
+            port={port}
+            devices={devices}
+            onChange={() => {
+              void read();
             }}
           />
         </section>

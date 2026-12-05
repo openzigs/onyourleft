@@ -3009,7 +3009,9 @@ log -m --no-renames --diff-filter=A`), merges included.
   `--refetch` because a negotiated fetch would see the commits already here and send no trees.
 - **It fails closed**: a base or head it cannot read, or a list or matcher it cannot load, exits 2.
 - The same script is the `pre-commit` and `pre-push` hooks in `.githooks/`, on once per clone with
-  `git config core.hooksPath .githooks` (`CONTRIBUTING.md`).
+  `git config core.hooksPath .githooks` (`CONTRIBUTING.md`). There it also runs `REL004`'s content
+  rule (#3726) over the staged copy and each pushed commit's files. This step does not: it fetched
+  no blobs, and `REL004` reads the tip in `Checks, concurrently`.
 
 #### Browser shard 4's headroom — #3544
 
