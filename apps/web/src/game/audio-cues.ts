@@ -44,6 +44,14 @@
  * - No target, a muted rider, a rider who never turned sounds on, and a ride
  *   that has not started: silence, and zero calls to the port.
  *
+ * ## Two sounds with a switch of their own — #3663
+ *
+ * Under the master switch, **the tone** sounds only where the rider also
+ * turned `tone` on (off by default: a continuous sound is the one that tires),
+ * and **the interval sound** only where `blockNotes` is on (on by default).
+ * Both are decided here, so no caller can forget one. The distance sound and
+ * the group ride's cue sounds follow the master switch alone, as before.
+ *
  * ## ⚠️ A sound is never the only carrier
  *
  * Every event with a sound also has its sentence, and the two rules for WHEN
@@ -228,14 +236,14 @@ export class RideCues {
    */
   set(preference: CuePreference): void {
     this.#preference = preference;
-    if (!this.#audible()) this.#silence();
+    if (!this.#toneAudible()) this.#silence();
   }
 
   /** Track power against target. Call as often as readings arrive. */
   tone(input: ToneInput): void {
     const { watts, target } = input;
     if (
-      !this.#audible() ||
+      !this.#toneAudible() ||
       watts === undefined ||
       !Number.isFinite(watts) ||
       target === undefined ||
@@ -258,6 +266,8 @@ export class RideCues {
   /** One short sound — only alongside its sentence. @see the module note */
   cue(name: CueName): void {
     if (!this.#audible()) return;
+    // #3663: the block-change notes have their own switch; no other cue does.
+    if (name === 'interval' && !this.#preference.blockNotes) return;
     this.#output.playCue(name, RIDE_CUE_LEVEL);
   }
 
@@ -288,6 +298,11 @@ export class RideCues {
 
   #audible(): boolean {
     return this.#begun && this.#preference.enabled && !this.#preference.muted;
+  }
+
+  /** #3663: the tone also needs its own switch, which is off unless the rider turned it on. */
+  #toneAudible(): boolean {
+    return this.#audible() && this.#preference.tone;
   }
 
   #silence(): void {

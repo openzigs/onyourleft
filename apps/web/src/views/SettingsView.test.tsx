@@ -64,6 +64,8 @@ import {
   SOLO_DRAFT_LEAD_IN,
   THRESHOLDS_ARE_ON_ANALYSIS,
   THRESHOLDS_LINK_TEXT,
+  BLOCK_NOTES_LABEL,
+  TONE_LABEL,
   assumedWeightStart,
 } from './SettingsView';
 import { hrefFor, routeById } from '../shell/routes';
@@ -1080,7 +1082,9 @@ describe('announcements under the Look and sound group’s Advanced disclosure �
     expect(details.open).toBe(false);
     // The disclosure is the last thing in the group.
     expect(details.nextElementSibling).toBeNull();
-    expect(summaryText(mounted.container)).toBe('Advanced: how often each announcement is spoken');
+    expect(summaryText(mounted.container)).toBe(
+      'Advanced: the steady power tone and how often each announcement is spoken',
+    );
 
     const toggle = theSwitch(mounted.container);
     expect(toggle.closest('details')).toBeNull();
@@ -1240,6 +1244,104 @@ describe('sounds — #400', () => {
         (each) => each.textContent === 'Mute sounds',
       ),
     ).toBe(false);
+    mounted.unmount();
+  });
+});
+
+describe('the workout sounds’ own switches — #3663', () => {
+  it('keeps each switch on this device: a fresh view over the same storage shows the new state', async () => {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const view = () =>
+      mount(
+        <SettingsView
+          selection="look-and-sound"
+          units="metric"
+          onUnitsChange={() => undefined}
+          onRiderMassChange={() => undefined}
+          announcements={store}
+        />,
+      );
+    const named = (root: HTMLElement, name: string) =>
+      [...root.querySelectorAll<HTMLInputElement>('.oyl-sounds input[role="switch"]')].find(
+        (each) => (each.closest('label')?.textContent ?? '').trim() === name,
+      );
+
+    const first = await view();
+    expect(named(first.container, BLOCK_NOTES_LABEL)?.checked).toBe(true);
+    expect(named(first.container, TONE_LABEL)?.checked).toBe(false);
+    await act(async () => {
+      named(first.container, BLOCK_NOTES_LABEL)?.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      named(first.container, TONE_LABEL)?.click();
+      await Promise.resolve();
+    });
+    expect(first.container.textContent).toContain(ANNOUNCEMENTS_SAVED);
+    first.unmount();
+
+    const second = await view();
+    expect(named(second.container, BLOCK_NOTES_LABEL)?.checked).toBe(false);
+    expect(named(second.container, TONE_LABEL)?.checked).toBe(true);
+    // The master was not touched by either.
+    expect(readCuePreference(store)).toEqual({
+      ...DEFAULT_CUES,
+      tone: true,
+      blockNotes: false,
+    });
+    second.unmount();
+  });
+
+  it('puts the tone’s switch first under Advanced and the block notes’ in front, and counts the tone when on', async () => {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const mounted = await mount(
+      <SettingsView
+        selection="look-and-sound"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        announcements={store}
+      />,
+    );
+    const details = mounted.container.querySelector<HTMLDetailsElement>(
+      'details[data-oyl-advanced="settings-look-and-sound"]',
+    );
+    const summary = () =>
+      (details?.querySelector('summary')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const named = (name: string) =>
+      [...mounted.container.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find(
+        (each) => (each.closest('label')?.textContent ?? '').trim() === name,
+      );
+    const tone = named(TONE_LABEL);
+    expect(details?.open).toBe(false);
+    // The tone's switch is the first control in the disclosure; the notes' is not in it.
+    expect(tone?.closest('details')).toBe(details);
+    expect(details?.querySelector('.oyl-advanced__panel input')).toBe(tone);
+    expect(named(BLOCK_NOTES_LABEL)?.closest('details')).toBeNull();
+    expect(summary()).not.toMatch(/changed/);
+
+    await act(async () => {
+      tone?.click();
+      await Promise.resolve();
+    });
+    expect(summary()).toMatch(/ · 1 changed$/);
+    // Read back as a ride reads it, and said outside the closed disclosure.
+    expect(readCuePreference(store).tone).toBe(true);
+    const said = mounted.container.querySelector('section.oyl-sounds [role="status"]');
+    expect(said?.textContent).toContain(ANNOUNCEMENTS_SAVED);
+    expect(said?.closest('details')).toBeNull();
     mounted.unmount();
   });
 });
