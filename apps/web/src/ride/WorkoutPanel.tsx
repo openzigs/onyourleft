@@ -120,13 +120,7 @@
 
 import { useEffect, useRef, useState, type JSX } from 'react';
 
-import {
-  lowerStartingPoint,
-  watts,
-  workoutCadenceText,
-  type Seconds,
-  type Watts,
-} from '@onyourleft/domain';
+import { lowerStartingPoint, watts, type Seconds, type Watts } from '@onyourleft/domain';
 import type { WorkoutRecord } from '@onyourleft/store';
 
 import type { SideControlState } from '../camera/side-pairing-port';
@@ -148,12 +142,9 @@ import {
   workoutRescueHeadline,
 } from '../workout/rescue-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
-import {
-  protocolSentence,
-  startingPointSentence,
-  testControl,
-} from '../workout/test-protocol-text';
+import { startingPointSentence, testControl } from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
+import { WorkoutNow } from '../workout/WorkoutNow';
 import {
   REPLAN_KEEP_BUTTON,
   REPLAN_SWITCH_LABEL,
@@ -173,7 +164,7 @@ import { hrefForWorkouts } from '../workouts/built-in';
 import type { OfferedWorkout } from '../workouts/built-in-ride';
 import { FIND_YOURS_BEFORE } from '../workouts/find-threshold/text';
 import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
-import { durationText, workoutRow } from '../workouts/library';
+import { workoutRow } from '../workouts/library';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
 import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
@@ -196,36 +187,6 @@ export const WORKOUT_TRAINER_PROMISE =
 
 /** Said while a *Ride* press waits for the trainer to grant control — #3616. */
 export const ASKING_FOR_CONTROL = 'Asking the trainer for control…';
-
-/** What each player status says to a rider. */
-const STATUS_TEXT: Readonly<Record<RideWorkoutSnapshot['status'], string>> = {
-  idle: 'Ready',
-  running: 'Riding',
-  // ⚠️ Not "Stopped". A paused workout keeps every offset and resumes where it
-  // left off, and telling a rider it stopped would invite them to restart a
-  // session they have not lost.
-  paused: 'Paused — it will pick up where you left off',
-  finished: 'Finished',
-};
-
-/**
- * Why the trainer holds more than the block asks, after "Holding … W."
- * (#1305): the session raised the block's target to the trainer's minimum
- * (#1297), and "Now: …" still words the block as the workout wrote it.
- */
-function raisedText(workout: RideWorkoutSnapshot): string {
-  return workout.raisedFromWatts === undefined
-    ? ''
-    : ` This block asks for ${String(workout.raisedFromWatts)} W, which is less than the lowest target this trainer accepts.`;
-}
-
-/**
- * The cadence cue line (#2302): `"Cadence cue: 60–65 rpm"`. A cue, said as
- * one: the rider is asked, the trainer is not told.
- */
-function cadenceCueLine(cue: NonNullable<RideWorkoutSnapshot['cadence']>): string {
-  return `Cadence cue: ${workoutCadenceText(cue)}`;
-}
 
 export interface WorkoutPanelProps {
   readonly trainer: TrainerSnapshot;
@@ -763,55 +724,21 @@ export function WorkoutPanel({
         {sound.enabled ? (
           <SoundControls preference={sound} onChange={changeSound} storage={storage} />
         ) : null}
-        <p>
-          {STATUS_TEXT[workout.status]} — {durationText(workout.elapsedSeconds)} of{' '}
-          {durationText(workout.totalSeconds)}
-        </p>
-        {workout.test === undefined ? null : (
-          // #3681: what the test asks of the rider, with the watts the trainer
-          // is sent. Kept on the screen: it says what the trainer will do.
-          // Not `live`: the block change is already announced by the one
-          // announcer (#445), and a second writer is what #445 removed.
-          <p data-oyl-kept-visible="" data-oyl-test-protocol="">
-            {protocolSentence(
-              workout.test.kind,
-              workout.test.stage,
-              workout.thresholdWatts === undefined ? undefined : watts(workout.thresholdWatts),
-            )}
-          </p>
-        )}
-        {workout.nowRiding === undefined ? null : <p>Now: {workout.nowRiding}</p>}
         {/*
-          #2302: the stretch's advisory cadence cue, under the block it is part
-          of — an interval's hard or easy half each say their own. A line only
-          for a block that names one, so a workout with no cue lays out exactly
-          as before. Never a target: the trainer is told power and nothing
-          else, which is why the line says "cue".
+          #3658: what is READ, as one card under everything above (#605's
+          order): the target the trainer confirmed and the time left in the
+          block as large readings, then "Now: …", the cadence cue, what the
+          trainer holds, what comes next and the clock — every sentence this
+          section said before, word for word (`workout/WorkoutNow.tsx`).
         */}
-        {workout.cadence === undefined ? null : (
-          <p data-oyl-cadence-cue="">{cadenceCueLine(workout.cadence)}</p>
-        )}
-        {/*
-          ⚠️ #605's review: `holdingWatts` is the writer's last ACKNOWLEDGED
-          write, and it outlives a lost link — the workout does too
-          (`controller.ts` §`onControlLost`). Once control is gone this app
-          cannot say what the machine holds, so the line says what was last set
-          rather than "Holding", and `TrainerPanel`'s "may still be holding …
-          can no longer tell" beside it is the statement about the machine.
-        */}
-        <p>
-          {workout.holdingWatts === undefined
-            ? 'The trainer has not confirmed a target yet.'
-            : trainer.hasControl
-              ? `Holding ${String(workout.holdingWatts)} W.${raisedText(workout)}`
-              : `The trainer was last set to ${String(workout.holdingWatts)} W.`}
-        </p>
+        <WorkoutNow workout={workout} hasControl={trainer.hasControl} />
         {/*
           #1434: the block being ridden against the target the trainer
           confirmed — the band, the rider's 3 s power and the block's average,
-          the time left, and in ERG who holds what. Read, so after every
-          sentence above (#605's order). Draws nothing paused, in a free ride,
-          a running heart-rate hold or with no confirmed target.
+          and in ERG who holds what. The time left is the card's reading since
+          #3658. Read, so after every sentence above (#605's order). Draws
+          nothing paused, in a free ride, a running heart-rate hold or with no
+          confirmed target.
         */}
         <TargetBand workout={workout} />
         {/*

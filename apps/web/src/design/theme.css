@@ -8242,6 +8242,80 @@ html:has(.oyl-open-world__go) {
 }
 
 /*
+ * THE BLOCK BEING RIDDEN (#3658) — `workout/WorkoutNow.tsx`: the target the
+ * trainer confirmed and the time left in the block as two `metric` readings,
+ * then the section's sentences at the body size and the clock, muted, last.
+ *
+ * A card on the frame's own `surface` with a `border` edge, as the target band
+ * under it paints its well; body lines `ink`, the clock `inkMuted`, both
+ * declared pairs on `surface`. Nothing in it is told by colour (SC 1.4.1). Its
+ * padding is the live metric cards' (`.oyl-metric-grid--live > .oyl-metric`).
+ *
+ * The two readings stack, and sit side by side where the CARD is wide enough
+ * for two — a container query, not a viewport one, so a phone at twice the
+ * text size stacks them (20rem moves with the text). Side by side they still
+ * wrap onto two rows rather than overlap when their values are wider than
+ * the card (an hour-long block's `1:39:59` beside `1888 W`): each is at least
+ * as wide as its value. A value never breaks inside its digits.
+ *
+ * ⚠️ The one size rule here is a CAP, not a second scale: the value is the
+ * `metric` step wherever the card is wider than about four metric digits,
+ * which at the ordinary text size is every screen from 320 px up, and only a
+ * card narrower than that — a phone at twice the text size — draws it at
+ * 24 % of the card's width, so `10:00` and `1888 W` stay inside it
+ * (SC 1.4.10). `rideview.browser.spec.ts` §"#3658" measures both. No fixed
+ * height anywhere: the card grows with its text (SC 1.4.4).
+ */
+.oyl-workout-now {
+  background: var(--oyl-color-surface);
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  color: var(--oyl-color-ink);
+  container: oyl-workout-now / inline-size;
+  margin-top: var(--oyl-space-sm);
+  padding: var(--oyl-space-sm);
+}
+
+.oyl-workout-now__readings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oyl-space-xs) var(--oyl-space-md);
+}
+
+@container oyl-workout-now (min-width: 20rem) {
+  .oyl-workout-now__readings {
+    flex-flow: row wrap;
+  }
+
+  .oyl-workout-now__reading {
+    flex: 1 1 0;
+    min-width: max-content;
+  }
+}
+
+.oyl-workout-now__value {
+  display: block;
+  white-space: nowrap;
+}
+
+.oyl-workout-now__value .oyl-reading__value {
+  font-size: min(var(--oyl-font-size-metric), 24cqi);
+}
+
+.oyl-workout-now > p {
+  margin: var(--oyl-space-xs) 0 0;
+}
+
+/* The label beside "Next" is the readings' label, on the sentence's line. */
+.oyl-workout-now__next > .oyl-metric__label {
+  display: inline;
+}
+
+.oyl-workout-now__status {
+  color: var(--oyl-color-ink-muted);
+}
+
+/*
  * THE BLOCK'S TARGET BAND (#1434) — `workout/TargetBand.tsx`
  * §TARGET_BAND_PAINTS is the same table.
  *

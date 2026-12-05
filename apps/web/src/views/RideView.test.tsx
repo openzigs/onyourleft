@@ -1818,7 +1818,10 @@ describe('#1307 — the running workout’s graph, in a group of its own', () =>
     const sentences = queryAll(document, '.oyl-ride__group--trainer p').map(
       (each) => each.textContent ?? '',
     );
-    expect(sentences).toContain('Now: 10 min at 60%');
+    // #3658: the Now card says which block of how many after the same words.
+    expect(
+      sentences.filter((each) => each.startsWith('Now: 10 min at 60% · block 1 of ')),
+    ).toHaveLength(1);
     expect(sentences).toContain('Holding 150 W.');
     // And it adds nothing to the tab order.
     expect(queryAll(group ?? document, 'button, a, input, select, [tabindex]')).toEqual([]);
