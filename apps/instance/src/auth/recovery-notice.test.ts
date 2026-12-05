@@ -329,6 +329,35 @@ describe('owed notices age out, and a full mail queue is counted (#3781)', () =>
     expect(w.notices).toEqual([]);
   });
 
+  it('a change that joins a row nearly a week old restarts its age, so it is not deleted unsent a day later (the Fable review of #3796)', async () => {
+    const w = await start({ emailRecovery: false });
+    const anna = await register(w);
+    const now = Math.floor(w.clock.ms / 1000);
+    // Owed for six days, an hour short of the limit.
+    await owe(w, anna.athleteId, 'anna@example.org', now - OWED_NOTICE_MAX_AGE_SECONDS + 3600);
+    // Recovered again: the new change joins the old row.
+    await w.freshRead((store) =>
+      store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        changes: ['codes_replaced'],
+        at: now,
+      }),
+    );
+    // A day later the old change alone would be past the limit; the row is not.
+    w.clock.ms += 24 * 60 * 60 * 1000;
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([
+      {
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        changes: ['key_added', 'codes_replaced'],
+        at: now,
+      },
+    ]);
+  });
+
   it('a task the full queue drops is counted once, and none that it ran', async () => {
     let release = (): void => undefined;
     const gate = new Promise<void>((resolve) => {

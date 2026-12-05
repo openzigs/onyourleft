@@ -212,14 +212,25 @@ export interface IdentityLimits {
   /**
    * How many recovery-code mails one athlete may be sent in a UTC day (#3781,
    * the Fable reviews of #3769 and #3773), whichever of their addresses was
-   * asked for. Counted INSIDE the mail queue, once the address has been
-   * found to be an athlete's, so the answer to `POST /v1/auth/recover/email`
-   * stays the same whether or not it is: over it, the request is answered as
-   * every other is and no mail goes. Without it a caller asking, an hour
-   * apart, for a few held addresses — each under
+   * asked for — but **only while the day's recovery share is under
+   * pressure** ({@link RecoveryMailer.recoveryUnderPressure}), and counting
+   * only the mails asked for from then on (the Fable review of #3796).
+   * Counted INSIDE the mail queue, once the address has been found to be an
+   * athlete's, so the answer to `POST /v1/auth/recover/email` stays the same
+   * whether or not it is: over it, the request is answered as every other is,
+   * no mail goes, and the mailer logs a problem line and counts it
+   * ({@link RecoveryMailer.recoveryCapped}). Without it a caller asking, an
+   * hour apart, for a few held addresses — each under
    * {@link emailRecoveryPerAddress} — could spend the recovery codes' share
    * of the day's send budget (`mail/smtp-mailer.ts` §`mailShares`) and leave
    * another rider who has lost their devices with no mail until midnight UTC.
+   *
+   * Why not always: the route needs no sign-in, so a cap that counted every
+   * request would let a stranger who knows a rider's address spend her three
+   * in the first minute of the day and stop her recovery mail until
+   * midnight. On an ordinary day nobody can be capped; to spend a rider's
+   * cap a caller must first push the day's count past half the recovery
+   * share, the many-address flood the cap exists to stop.
    *
    * A count, not a {@link RateLimit}, for {@link confirmationRequestsPerAthletePerDay}'s
    * reason: the key is an athlete id, the window the budget's UTC day.
@@ -358,6 +369,18 @@ export interface RecoveryMailer {
    * carries no code and no link.
    */
   notice(address: string, mail: RecoveryMailText): Promise<void>;
+  /**
+   * Whether the day's recovery-code share is under pressure (#3781, the
+   * Fable review of #3796): only then is the per-athlete cap
+   * ({@link IdentityLimits.recoveryMailsPerAthletePerDay}) enforced. A mailer
+   * with no daily budget leaves it out, and is never under pressure.
+   */
+  recoveryUnderPressure?(): Promise<boolean>;
+  /**
+   * A recovery-code mail the per-athlete cap dropped (#3781): the mailer
+   * logs a problem line and counts it, with no address and no athlete.
+   */
+  recoveryCapped?(): void;
 }
 
 export interface IdentityOptions {
@@ -1735,9 +1758,18 @@ export function createIdentity(options: IdentityOptions): Identity {
       mailQueue.enqueue(async () => {
         const held = await store.findRecoveryEmail(normalised);
         if (held === undefined || !isEstablished(held, heldSince())) return;
-        // Per athlete, whichever address (#3781): a few held addresses asked
-        // for in turn must not spend the recovery codes' share of the day.
-        if (!recoveryMailsToday.allow(held.athleteId)) return;
+        // Per athlete, whichever address (#3781), and only while the day's
+        // recovery share is under pressure (the Fable review of #3796): a
+        // few held addresses asked for in turn must not spend that share,
+        // and a stranger asking for a rider's address on an ordinary day
+        // must not spend her cap. Only the asks made under pressure count.
+        if (
+          (await mailer.recoveryUnderPressure?.()) === true &&
+          !recoveryMailsToday.allow(held.athleteId)
+        ) {
+          mailer.recoveryCapped?.();
+          return;
+        }
         const { code: token, sha256 } = await mailedCode();
         // Mailed FIRST, and the token stored only once it went (#3734): a
         // send the transport failed, or the day's budget refused, leaves no

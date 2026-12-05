@@ -681,6 +681,8 @@ describe('the SMTP mailer, wired — #3734', () => {
     expect(metrics).toContain('\noyl_mail_budget_refused_total 0\n');
     // #3781: the mail queue's drops, wired from the identity.
     expect(metrics).toContain('\noyl_mail_queue_dropped_total 0\n');
+    // The Fable review of #3796: recovery codes the per-athlete cap dropped.
+    expect(metrics).toContain('\noyl_mail_recovery_capped_total 0\n');
     await running?.stop();
     running = undefined;
 

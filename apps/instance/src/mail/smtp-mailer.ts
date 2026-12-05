@@ -65,6 +65,8 @@ export interface MailBudgetStore {
    * left, and it is now spent; `false`, changing nothing, if there was not.
    */
   reserveMailSend(day: string, limit: number): Promise<boolean>;
+  /** How many sends `day`'s budget has taken so far: `0` for a day with none (#3781). */
+  mailSendsOn(day: string): Promise<number>;
 }
 
 /** `/metrics`' mail counters (`metrics.ts`). In memory: they restart at zero, as counters do. */
@@ -74,6 +76,8 @@ export class MailCounters {
   refused = 0;
   /** Mails the identity's queue dropped as `queue-full` (#3781, `auth/mail-queue.ts`). */
   dropped = 0;
+  /** Recovery codes the per-athlete cap dropped as `athlete-cap` (#3781, the Fable review of #3796). */
+  capped = 0;
 }
 
 /** A send refused by the day's budget: nothing was connected to and nothing sent. */
@@ -148,6 +152,16 @@ export function mailShares(dailyBudget: number): {
     recovery,
     notice: dailyBudget,
   };
+}
+
+/**
+ * The day's count from which the recovery share is under pressure (#3781,
+ * the Fable review of #3796): half the recovery codes' share, rounded up.
+ * Below it the per-athlete cap is not enforced
+ * (`auth/identity.ts` §`recoveryMailsPerAthletePerDay`).
+ */
+export function recoveryPressureFrom(dailyBudget: number): number {
+  return Math.ceil(mailShares(dailyBudget).recovery / 2);
 }
 
 /** The name the mailer greets with in EHLO: the domain of its own mail-from address. */
@@ -256,5 +270,11 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
     send: (address, _token, mail) => deliver(address, mail, shares.recovery),
     confirm: (address, _token, mail) => deliver(address, mail, shares.confirmation),
     notice: (address, mail) => deliver(address, mail, shares.notice),
+    recoveryUnderPressure: async () =>
+      (await budget.mailSendsOn(mailDayOf(now()))) >= recoveryPressureFrom(settings.dailyBudget),
+    recoveryCapped: () => {
+      counters.capped += 1;
+      logEvent(log, 'mail', { state: 'refused', code: 'athlete-cap' });
+    },
   };
 }
