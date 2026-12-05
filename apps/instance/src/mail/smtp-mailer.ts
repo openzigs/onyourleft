@@ -35,6 +35,7 @@
  */
 
 import nodemailer from 'nodemailer';
+import addressparser from 'nodemailer/lib/addressparser';
 import type { RecoveryMailer } from '../auth/identity.ts';
 import type { RecoveryMailText } from '../auth/recovery-mail.ts';
 import { logEvent, type LogSink } from '../log.ts';
@@ -104,6 +105,13 @@ export function mailFailure(error: unknown): MailFailure {
   return typeof code === 'string' ? (FAILURES[code] ?? 'other') : 'other';
 }
 
+/** True when nodemailer's address parser reads `to` as one mailbox, and exactly `to`. */
+function readsBackAsItself(to: string): boolean {
+  const read = addressparser(to);
+  const only = read.length === 1 ? read[0] : undefined;
+  return only !== undefined && only.group === undefined && only.address === to;
+}
+
 /** The UTC day a send is counted in: `2026-12-05`. */
 export function mailDayOf(unixMs: number): string {
   return new Date(unixMs).toISOString().slice(0, 10);
@@ -132,6 +140,15 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
   const timeouts = { ...SMTP_TIMEOUTS, ...options.timeouts };
 
   const deliver = async (to: string, mail: RecoveryMailText): Promise<void> => {
+    // nodemailer reads `to` as an address LIST, so a string the sign-in regex
+    // admits ('bob,alice@x.example.org', 'x<alice@evil.example>') would reach a
+    // different mailbox than the key the per-address limits counted. Send only
+    // to a string the parser reads back as exactly that one address.
+    if (!readsBackAsItself(to)) {
+      counters.failed += 1;
+      logEvent(log, 'mail', { state: 'failed', code: 'other' });
+      throw new MailNotSent('other');
+    }
     // Before any connection: a refused send must leave the provider untouched.
     if (!(await budget.reserveMailSend(mailDayOf(now()), settings.dailyBudget))) {
       counters.refused += 1;

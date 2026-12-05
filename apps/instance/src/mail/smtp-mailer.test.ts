@@ -145,6 +145,31 @@ describe('the SMTP mailer sends the instance’s text and nothing else (#3734, A
   );
 });
 
+describe('the SMTP mailer sends to one mailbox, the one it was given (#3734)', () => {
+  it.each(['bob,alice@example.org', 'x<alice@evil.example>', 'a@example.org;b@example.org'])(
+    'refuses %s before the budget and any connection, since nodemailer would read another address',
+    async (address) => {
+      const server = await fake({ tls: 'implicit' });
+      let reserved = 0;
+      const { mailer, lines, counters } = mailerFor(server, 'implicit', {
+        budget: {
+          reserveMailSend: () => {
+            reserved += 1;
+            return Promise.resolve(true);
+          },
+        },
+      });
+      await expect(mailer.send(address, TOKEN, recoveryMailText(TOKEN))).rejects.toBeInstanceOf(
+        MailNotSent,
+      );
+      expect(reserved).toBe(0);
+      expect(server.messages).toHaveLength(0);
+      expect(counters).toMatchObject({ sent: 0, failed: 1 });
+      expect(lines.join('')).not.toContain('alice');
+    },
+  );
+});
+
 describe('the SMTP mailer never sends in the clear, nor to a server it cannot verify (#3734)', () => {
   it('refuses a server that offers no STARTTLS: no AUTH and no address is ever sent', async () => {
     const server = await fake({ tls: 'plaintext' });

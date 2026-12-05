@@ -864,6 +864,13 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   Never the address, the code, the subject, the body or the server's own words, which quote the
   address. A recovery request whose mail failed answers as an unknown address does and stores no code.
 
+**On a public instance, leave `OYL_INSTANCE_SMTP_HOST` unset until #3743 merges.** Until then a request
+for an address the instance holds waits for the SMTP round trip (up to about a minute) before its
+`204`, and an unknown address answers at once, so the timing tells an observer whether an address is
+held. #3743 makes the two answer alike. The mailer also refuses, before any send, an address that
+nodemailer's parser would read as a different mailbox (a comma, semicolon, quote or angle bracket
+that changes who receives it).
+
 Whoever writes another mailer, read the rest of this section first.
 
 **A mailer sends the text the instance gives it, as it is.** `RecoveryMailer.send` and `.confirm`
