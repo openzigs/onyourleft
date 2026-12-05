@@ -224,7 +224,9 @@ export function FindThresholdView({
   // #3771's review: whether the rider pressed the `riding` answer here, read
   // from the history entry this screen made — never from the address, which
   // any link can hold. The entry is marked before its `hashchange` reaches
-  // the router, so it is read here with the query it came with.
+  // the router, so it is read here with the query it came with. Pressing the
+  // radio a link already checked changes no address, so it marks nothing:
+  // that errs safe (a link's number, at most 200 W with no threshold).
   const ridingIsTheRiders = useMemo(
     () => ridingChosenHere(answers.riding, globalThis.history.state),
     [answers],

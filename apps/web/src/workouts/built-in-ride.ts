@@ -301,7 +301,9 @@ function startingPointIn(
   // nothing else here; the ceiling and the read are for a link's. #3771's
   // review: only while the rider has no threshold. The mark outlives a reload
   // and Back, so once one is set the entry is held to the ceiling a link's
-  // is, 110 % of it.
+  // is, 110 % of it. A threshold that cannot be read is not "one set": an old
+  // mark reloaded then is still exempt, by choice, as #3746 leaves the app's
+  // own unaffected by a failed read and *Start again lower* needs it.
   if (by === 'app' && typeof thresholdPower !== 'number') {
     return { kind: 'given', watts: watts(value) };
   }

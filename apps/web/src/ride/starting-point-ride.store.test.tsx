@@ -723,7 +723,7 @@ describe('a starting point from Find your threshold — #3771’s review', () =>
    */
   async function follow(
     address: string,
-    answered: 'here' | 'in the link',
+    answered: 'here' | 'in the link' | 'time pressed',
     records: Records = 'store',
   ) {
     const { controller, bench, written } = await pairedController();
@@ -739,6 +739,10 @@ describe('a starting point from Find your threshold — #3771’s review', () =>
     globalThis.location.hash = address;
     mounted = await mount(<Shell controller={controller} analysis={analysisFor(records)} />);
     for (let turn = 0; turn < 20; turn += 1) await settle();
+    if (answered === 'time pressed') {
+      await activateWithKeyboard(radio('time', labelOf(TIME_CHOICES, 'hour')));
+      for (let turn = 0; turn < 3; turn += 1) await settle();
+    }
     if (answered === 'here') {
       for (const [name, text] of [
         ['riding', labelOf(RIDING_CHOICES, 'trains-or-races')],
@@ -794,6 +798,24 @@ describe('a starting point from Find your threshold — #3771’s review', () =>
     expect(controller.getSnapshot().workout?.thresholdWatts).toBe(200);
     expect(targets.length).toBeGreaterThan(0);
     expect(targets[0]).toBe(Math.round(0.45 * 200));
+    expect(Math.max(...targets)).toBeLessThanOrEqual(200);
+    controller.dispose();
+  });
+
+  it('a crafted link’s answer stays a link’s after another question is pressed: never above 200 W', async () => {
+    // The link leaves `time` unanswered; the rider presses it. That press
+    // must not make the link's `riding` answer theirs.
+    await harness.write((store) => store.setAthleteMass(ATHLETE_A, kilograms(100)));
+    const { controller, drawn, targets, offered } = await follow(
+      '#/workouts/find-threshold?riding=trains-or-races&paced=well',
+      'time pressed',
+    );
+    expect(globalThis.location.hash).toContain('from=200');
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const line of drawn) expect(line).toContain('200 W');
+    expect(offered).toBe(true);
+    expect(controller.getSnapshot().workout?.thresholdWatts).toBe(200);
+    expect(targets.length).toBeGreaterThan(0);
     expect(Math.max(...targets)).toBeLessThanOrEqual(200);
     controller.dispose();
   });
