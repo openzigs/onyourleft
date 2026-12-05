@@ -55,6 +55,9 @@
 #           name is a Docker Hardened Image from ghcr.io/openzigs/dhi/, pinned
 #           by digest, or is named with its reason in
 #           apps/instance/deploy/image-exceptions.txt (#3776)
+#   WF002   the Docker Hub credential (DOCKERHUB_TOKEN, DOCKERHUB_USERNAME) is
+#           read only by the `dhi` job of mirror-base-image.yml, which runs on
+#           main and never on a pull request (#3776)
 #   XML001  no "--" inside an XML comment (#225)
 #   XML002  no XML comment left unclosed (#225)
 #   XML003  no CDATA section left unclosed -- the construct that used to switch
@@ -472,6 +475,57 @@ if [ -d "${ROOT}/.github/workflows" ]; then
     fi
   done < <(find "${ROOT}/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) -print)
 fi
+
+# --- WF002: the Docker Hub credential belongs to one job (#3776) --------------
+# The owner's update of 2026-12-05 on #3776: the read-only Docker Hub token
+# (the repository secret DOCKERHUB_TOKEN and the variable DOCKERHUB_USERNAME)
+# is used only by mirror-base-image.yml's `dhi` job, on main (a push, a
+# schedule or by hand), never on a pull request, and no other workflow may
+# name either. A repository secret is readable by any workflow on a push or a
+# same-repo pull request, so this is the only lock there is: without it a
+# later workflow could read the token, or the `dhi` job could lose its `if:`
+# and run beside a pull request's code.
+#
+# Comment lines are skipped, because a workflow's header may name the secret
+# to explain who may use it; a use is on a line that is not a comment.
+# Scoped to .github/workflows/, like WF001.
+WF002_MIRROR='mirror-base-image.yml'
+WF002_NAMES='DOCKERHUB_(TOKEN|USERNAME)'
+
+check_dockerhub_credential() {
+  local workflow relative number start end job guarded
+  [ -d "${ROOT}/.github/workflows" ] || return 0
+  while IFS= read -r workflow; do
+    [ -n "${workflow}" ] || continue
+    relative="${workflow#"${ROOT}"/}"
+    start=0
+    end=0
+    if [ "${workflow##*/}" = "${WF002_MIRROR}" ]; then
+      start="$(grep -nE '^  dhi:[[:space:]]*$' "${workflow}" | head -n 1 | cut -d: -f1)"
+      start="${start:-0}"
+      if [ "${start}" -gt 0 ]; then
+        end="$(tail -n +"$((start + 1))" "${workflow}" | grep -nE '^  [A-Za-z0-9_-]+:' | head -n 1 | cut -d: -f1)"
+        if [ -n "${end}" ]; then end=$((start + end)); else end=$(($(wc -l < "${workflow}") + 1)); fi
+        job="$(sed -n "${start},$((end - 1))p" "${workflow}")"
+        guarded=1
+        [[ "${job}" == *"github.event_name != 'pull_request'"* ]] || guarded=0
+        [[ "${job}" == *"github.ref == 'refs/heads/main'"* ]] || guarded=0
+        if [ "${guarded}" -eq 0 ]; then
+          report WF002 "${relative}:${start}: the dhi job reads the Docker Hub credential but is not limited to main and refused on a pull request (if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'); a pull request's code would run beside the token (#3776)"
+        fi
+      fi
+    fi
+    while IFS=: read -r number _; do
+      [ -n "${number}" ] || continue
+      if [ "${start}" -gt 0 ] && [ "${number}" -gt "${start}" ] && [ "${number}" -lt "${end}" ]; then
+        continue
+      fi
+      report WF002 "${relative}:${number}: names the Docker Hub credential outside the dhi job of ${WF002_MIRROR}; only that job, on main, may read DOCKERHUB_TOKEN and DOCKERHUB_USERNAME (#3776)"
+    done < <(grep -nE "${WF002_NAMES}" "${workflow}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
+  done < <(find "${ROOT}/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) -print | LC_ALL=C sort)
+}
+
+check_dockerhub_credential
 
 # --- ADR001 / ADR002: ADR numbering and naming --------------------------------
 #
@@ -1308,7 +1362,8 @@ check_no_deployment_values
 #   * `ghcr.io/openzigs/dhi/<name>[:<tag>]@sha256:<64 hex>`;
 #   * an earlier stage of the same Dockerfile (or a `COPY --from=` stage
 #     index);
-#   * in a compose file, the instance image itself, `${OYL_INSTANCE_IMAGE…}`,
+#   * in a compose file, the instance image itself, `${OYL_INSTANCE_IMAGE}` or
+#     `${OYL_INSTANCE_IMAGE:?message}` (a `:-` default would run an unpinned image),
 #     which is built from apps/instance/Dockerfile and so held to this rule
 #     there;
 #   * an image whose repository is named in IMAGE_EXCEPTIONS, with the issue
@@ -1454,7 +1509,7 @@ _rel005_compose() {
     case "${value}" in
       '*'*) continue ;;
     esac
-    if [[ "${value}" =~ ^\$\{OYL_INSTANCE_IMAGE((:?[-?])[^}]*)?\}$ ]]; then
+    if [[ "${value}" =~ ^\$\{OYL_INSTANCE_IMAGE(:\?[^}]*)?\}$ ]]; then
       continue
     fi
     _rel005_image "${relative}" "${number}" "${value}" 'image:'

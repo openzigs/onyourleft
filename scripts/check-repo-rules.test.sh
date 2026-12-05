@@ -1378,6 +1378,80 @@ write_workflow rules.yml 'on:
 '
 assert_clean "a .yml under .github/ that is not a workflow is not scanned"
 
+# --- WF002: the Docker Hub credential belongs to one job (#3776) -------------
+# The owner's update of 2026-12-05 on #3776: DOCKERHUB_TOKEN and
+# DOCKERHUB_USERNAME are used only in mirror-base-image.yml's `dhi` job, on
+# main, never on a pull request, and no other workflow may name them.
+dhi_job='  dhi:
+    if: github.event_name != '"'"'pull_request'"'"' && github.ref == '"'"'refs/heads/main'"'"'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          T: ${{ secrets.DOCKERHUB_TOKEN }}
+          U: ${{ vars.DOCKERHUB_USERNAME }}
+        run: true
+'
+mirror_head='on:
+  pull_request:
+jobs:
+  hub:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+'
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}${dhi_job}"
+assert_clean "the dhi job of mirror-base-image.yml may read the Docker Hub credential"
+
+new_fixture
+write_workflow release.yml 'on:
+  push:
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ${{ secrets.DOCKERHUB_TOKEN }}
+'
+assert_violation "another workflow reading DOCKERHUB_TOKEN is rejected" WF002 \
+  ".github/workflows/release.yml:7"
+
+new_fixture
+write_workflow rules.yml 'on:
+  pull_request:
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    env:
+      U: ${{ vars.DOCKERHUB_USERNAME }}
+'
+assert_violation "another workflow reading DOCKERHUB_USERNAME is rejected" WF002 \
+  ".github/workflows/rules.yml:7"
+
+new_fixture
+write_workflow mirror-base-image.yml "$(printf '%s' "${mirror_head}" | sed 's/- run: true/- run: echo ${{ secrets.DOCKERHUB_TOKEN }}/')${dhi_job}"
+assert_violation "the Docker Hub job of mirror-base-image.yml, which runs on pull requests, may not read it" WF002 \
+  ".github/workflows/mirror-base-image.yml:7"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | grep -v 'if: github.event_name')"
+assert_violation "a dhi job with no pull_request refusal is rejected" WF002 \
+  "dhi job"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | sed "s/ && github.ref == 'refs\/heads\/main'//")"
+assert_violation "a dhi job not limited to main is rejected" WF002 \
+  "dhi job"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}"'  other:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ${{ secrets.DOCKERHUB_TOKEN }}
+'
+assert_violation "a job after dhi: that reads it is rejected" WF002 \
+  "mirror-base-image.yml"
+
 # --- LIC001/LIC002 reach Kotlin, Java, Gradle and Android XML (#87) ----------
 #
 # `apps/mobile` is the first tree in this repository that is not TypeScript, and
@@ -4528,6 +4602,11 @@ new_fixture
 vps_compose "image: \${OYL_INSTANCE_IMAGE:?set it}" "image: \${OYL_INSTANCE_IMAGE}" \
   "image: &proxy ${DHI_RUN}" "image: *proxy"
 assert_clean "the instance image by its variable, an anchor and an alias pass"
+
+new_fixture
+vps_compose "image: \${OYL_INSTANCE_IMAGE:-docker.io/library/node:latest}"
+assert_violation "a default that names another image for the instance variable fails" REL005 \
+  "comes from a variable"
 
 new_fixture
 vps_compose "image: \${PROXY_IMAGE:-caddy:2}"

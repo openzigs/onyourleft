@@ -37,20 +37,22 @@
 # dhi.io refuses an anonymous pull, so this is the ONE place in the repository
 # that logs in to it -- the owner's ruling of 2026-12-05 on #3776:
 #
-#   ⚠️ The login is a read-only Docker access token, the secret DHI_TOKEN with
-#   the variable DHI_USERNAME, in the protected environment `dhi-mirror`,
-#   which the owner creates by hand and limits to `main`. No agent sees it.
-#   The job runs only on `main` (a push, or by hand), NEVER on a pull request,
-#   so no pull request's code runs beside the token. The Docker Hub job above
-#   keeps its pull_request trigger; this one's `if:` refuses it.
+#   ⚠️ The login is the existing read-only Docker Hub token, the repository
+#   secret DOCKERHUB_TOKEN with the variable DOCKERHUB_USERNAME (the owner's
+#   update of 2026-12-05 on #3776: no new token, no new environment). No agent
+#   sees it. The job runs only on `main` (a push, a schedule or by hand),
+#   NEVER on a pull request, so no pull request's code runs beside the token.
+#   The Docker Hub job above keeps its pull_request trigger and never reads
+#   it; this one's `if:` refuses it. No other workflow may name either, and
+#   WF002 in scripts/check-repo-rules.sh fails the build if one does.
 #
 # By hand, with `dhi_images` (`node:26.14.0-debian13-dev node:26.14.0-debian13`),
 # it resolves each tag, verifies, copies and prints the pinned
 # ghcr.io/openzigs/dhi/... reference to write into the Dockerfile (#3778).
 # On a push to main it mirrors every such reference the files already name.
 # A package GHCR creates is private until the owner makes it public once.
-# Until the environment holds a token, the job logs in to nothing and fails
-# only if there is something to mirror.
+# With no token set, the job logs in to nothing and fails only if there is
+# something to mirror.
 
 name: Mirror the instance's base image
 
@@ -119,13 +121,11 @@ jobs:
 
   dhi:
     name: Mirror Docker Hardened Images to GHCR
-    # #3776: main only, never a pull request -- the environment's token must
-    # never run beside a pull request's code. The environment's own branch
-    # rule (main) is the second lock on the same door.
+    # #3776: main only, never a pull request -- the repository secret must
+    # never run beside a pull request's code. WF002 pins this line.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: dhi-mirror
     permissions:
       contents: read
       packages: write
@@ -160,13 +160,13 @@ jobs:
           chmod +x "${bin}/cosign" "${bin}/regctl"
           printf '%s\n' "${bin}" >> "${GITHUB_PATH}"
 
-      # Each token on stdin, never on a command line. An empty DHI_TOKEN (the
-      # environment not set up yet) logs in to nothing, and the mirror step
-      # then fails only if there is something to mirror.
+      # Each token on stdin, never on a command line. An empty token logs in
+      # to nothing, and the mirror step then fails only if there is something
+      # to mirror.
       - name: Log in to dhi.io and GHCR
         env:
-          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
-          DHI_USERNAME: ${{ vars.DHI_USERNAME }}
+          DHI_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DHI_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "${GHCR_TOKEN}" | regctl registry login ghcr.io --user "${GITHUB_ACTOR}" --pass-stdin
@@ -175,7 +175,7 @@ jobs:
             printf '%s' "${DHI_TOKEN}" | regctl registry login dhi.io --user "${DHI_USERNAME}" --pass-stdin
             printf '%s' "${DHI_TOKEN}" | cosign login dhi.io --username "${DHI_USERNAME}" --password-stdin
           else
-            echo '::notice::The dhi-mirror environment has no DHI_TOKEN and DHI_USERNAME yet: not logged in to dhi.io (#3776).'
+            echo '::notice::The repository has no DOCKERHUB_TOKEN and DOCKERHUB_USERNAME: not logged in to dhi.io (#3776).'
           fi
 
       # The input reaches the script through the environment, never pasted

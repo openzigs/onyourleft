@@ -42,7 +42,7 @@
 # ghcr.io/openzigs/dhi/, and REL005 (scripts/check-repo-rules.sh) refuses any
 # other base. This one is named, for now, in deploy/image-exceptions.txt:
 # #3778 moves both stages to the DHI node images (`-dev` to build, the
-# shell-less one to run) once the owner's dhi-mirror credential has mirrored
+# shell-less one to run) once the mirror workflow has copied
 # them. The final stage already holds no `RUN` (IMG010) for that reason.
 
 FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS install

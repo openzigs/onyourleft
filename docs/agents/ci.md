@@ -127,8 +127,8 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   `ghcr.io/openzigs/dhi/<name>@sha256:…`, or named with its reason and approving issue in
   `apps/instance/deploy/image-exceptions.txt` (restic; and, until #3778 pins the DHI node images, the
   Docker Hub base): `REL005` in `check-repo-rules.sh`. `mirror-base-image.yml`'s second job, `dhi`,
-  is **the one place that logs in to dhi.io**: a read-only Docker token in the protected environment
-  `dhi-mirror`, which the owner creates and limits to `main`; the job never runs on a pull request.
+  is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
+  workflow may name (`WF002`); the job never runs on a pull request.
   It verifies each image on dhi.io (`scripts/verify-dhi-image.sh`, against the committed key
   `scripts/dhi/dhi-2.pub`), copies it by digest with its attestations, and verifies the copy. The CVE
   scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
@@ -2076,8 +2076,8 @@ From #1231's stop-gap of 2026-10-09 to its GHCR mirror there was a third, `Log i
 (with a `Log out of Docker Hub` at the end of the job), reading a read-only Docker Hub token, the
 repository secret `DOCKERHUB_TOKEN`, and the repository variable `DOCKERHUB_USERNAME`. Both steps
 are gone: the base image is pulled anonymously from `ghcr.io` (§"Its pull-rate limit DID apply
-here"), so the job holds no secret. The secret and the variable can be deleted from the
-repository's settings; nothing reads them.
+here"), so the job holds no secret. The secret and the variable stay: since #3776 the `dhi` job of `mirror-base-image.yml` is the one
+place that reads them, and `WF002` keeps it so.
 
 > ⚠️ **The workflow's `name:` and its last job's `name:` are both `Repository rules`, and `main`
 > requires a status check whose context is exactly that string.** Rename either and the required

@@ -5,8 +5,8 @@
 # project's GHCR mirror, ghcr.io/openzigs/dhi/, verified on both sides (#3776).
 #
 # The owner's ruling of 2026-12-05 on #3776: dhi.io takes a Docker login, and
-# that login lives only in the `dhi-mirror` environment, which only
-# .github/workflows/mirror-base-image.yml uses, on `main`. Everything else --
+# that login is the repository secret DOCKERHUB_TOKEN, which only
+# .github/workflows/mirror-base-image.yml's dhi job uses, on `main` (WF002). Everything else --
 # the box, CI, every Dockerfile -- pulls the GHCR copy anonymously, by digest
 # (REL005, scripts/check-repo-rules.sh).
 #
