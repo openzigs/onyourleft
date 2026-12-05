@@ -27,7 +27,7 @@ import { ERASE_ACCOUNT_PURPOSE, LINK_PURPOSE, RECOVER_PURPOSE } from '@onyourlef
 import { codeOf as sealedCodeOf, sealedCall } from '../sealed/sealed-testing.ts';
 import type { EmailRecoveryToken, RecoveryCode, RecoveryEmail } from '../store/sql-store.ts';
 import { sha256Hex } from './crypto.ts';
-import { RECOVERY_ADDRESS_HOLD_SECONDS } from './identity.ts';
+import { RECOVERY_ADDRESS_HOLD_SECONDS, recoveryCodeSha256 } from './identity.ts';
 import {
   startIdentityInstance,
   TEST_ORIGIN,
@@ -440,7 +440,12 @@ describe('the invariant, route by route: a device key alone or a token alone tak
       expect(taken.status, JSON.stringify(taken.body)).toBe(200);
       const after = await waysBack(w, rider.athleteId);
       expect(after.addresses).toEqual([]);
-      expect(after.codes.map((each) => each.usedAt)).toEqual(Array(10).fill(null));
+      // Ten new codes in force, and beside them only the code that made the
+      // reset, kept spent for a retry whose answer was lost (#3753).
+      expect(after.codes.filter((each) => each.usedAt === null)).toHaveLength(10);
+      expect(
+        after.codes.filter((each) => each.usedAt !== null).map((each) => each.codeSha256),
+      ).toEqual([await recoveryCodeSha256(rider.recoveryCodes[3]!)]);
     });
 
     it('Recover, D (a device and the mail): adds a key with a code mailed to the established address — accepted residue R4', async () => {

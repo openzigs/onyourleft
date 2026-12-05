@@ -172,6 +172,13 @@ export const EMAIL_CONFIRMATION_LIFETIME_SECONDS = 24 * 60 * 60;
  * bound it clears it. Past it, the address is established.
  */
 export const RECOVERY_ADDRESS_HOLD_SECONDS = 7 * 24 * 60 * 60;
+/**
+ * How long after a `recover` with the reset the same device may ask again for
+ * its codes when the answer never reached it (#3753, `sql-store.ts`
+ * §`unseenResetIn`): long enough to retry after a dropped connection, short
+ * enough that a key taken later finds the way shut.
+ */
+export const RESET_ANSWER_WINDOW_SECONDS = 10 * 60;
 /** The most recovery addresses an account holds, held or established (#1194). */
 export const RECOVERY_ADDRESS_LIMIT = 2;
 /** How many recovery codes a new athlete is shown (ruling Q1). */
@@ -594,7 +601,10 @@ export interface Identity {
   /**
    * Add a key with a recovery code or a mailed token (#773), and — #1194 —
    * the full reset and *revoke every other key* in the same transaction. The
-   * new codes, with the reset, are answered once.
+   * new codes, with the reset, are answered once — and #3753, if that answer
+   * never arrived, the same device sending the same secret with the reset
+   * again within {@link RESET_ANSWER_WINDOW_SECONDS}, before it has signed
+   * in, has the codes replaced again and answered, rather than `key_in_use`.
    */
   recover(
     statement: unknown,
@@ -1627,7 +1637,13 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (!revokeOtherKeys.ok) return revokeOtherKeys;
       const key = await proven(statement, RECOVER_PURPOSE);
       if (!key.ok) return key;
-      if (await keyInUse(key.value)) return refuse('key_in_use');
+      // A reset asked again is the store's to judge (#3753): its answer may
+      // have been lost after the key was added. A retry replaces the codes and
+      // nothing else, so one that also asks to revoke the other keys is
+      // refused, not answered as though it had signed them out.
+      if ((!reset.value || revokeOtherKeys.value) && (await keyInUse(key.value))) {
+        return refuse('key_in_use');
+      }
       const fresh = reset.value ? await freshRecoveryCodes() : undefined;
       const at = seconds();
       // One transaction (#1194): the secret spent — a mailed token re-checked
@@ -1641,9 +1657,24 @@ export function createIdentity(options: IdentityOptions): Identity {
           ? { kind: 'token', tokenSha256: await sha256Hex(normalisedCode(secret)) }
           : { kind: 'code', codeSha256: await sha256Hex(normalisedCode(secret)) },
         revokeOtherKeys: revokeOtherKeys.value,
-        ...(fresh === undefined ? {} : { resetCodeSha256s: fresh.sha256s }),
+        ...(fresh === undefined
+          ? {}
+          : { resetCodeSha256s: fresh.sha256s, reissueSince: at - RESET_ANSWER_WINDOW_SECONDS }),
       });
       if (taken.outcome === 'key_in_use') return refuse('key_in_use');
+      if (taken.outcome === 'reissued') {
+        // #3753: the same device, with the same secret, asking again for a
+        // reset it never saw the answer to. The codes it was never shown are
+        // replaced once more, and these are answered. Nobody is told by mail:
+        // the first reset cleared every address, and told them.
+        return {
+          ok: true,
+          value: {
+            athleteId: taken.athleteId,
+            ...(fresh === undefined ? {} : { recoveryCodes: fresh.codes }),
+          },
+        };
+      }
       if (taken.outcome === 'unbound') return refuse('address_unbound');
       if (taken.outcome !== 'taken') return refuse(takeRefusal(taken.outcome, 'code'));
       // #3743: told outside the app, at every address established when it

@@ -119,6 +119,7 @@ export function RecoverAccount({
                 id={codeId}
                 autoComplete="off"
                 autoCapitalize="off"
+                autoCorrect="off"
                 spellCheck={false}
                 value={code}
                 onChange={(event) => {
