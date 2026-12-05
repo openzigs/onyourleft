@@ -82,6 +82,13 @@ gh api repos/openzigs/onyourleft/pulls/N/comments --jq '.[].body' | bash scripts
 # table REL004's fixtures use too. Part of `check:repo`.
 bash scripts/check-pr-text.test.sh
 
+# The hosted box's bootstrap and security checklist (#3728), and their suites:
+# fake commands on PATH, a directory standing in for `/`, synthetic fixtures.
+# No box and no network. CI's `checks` shard runs both suites and shellchecks
+# the scripts. How to run the two scripts for real: docs/self-hosting/vps.md.
+bash apps/instance/deploy/vps/bootstrap.test.sh
+bash apps/instance/deploy/vps/check.test.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by

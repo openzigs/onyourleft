@@ -1,0 +1,216 @@
+# shellcheck shell=bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# lib.sh -- what bootstrap.sh and check.sh both need to know (#3728, epic #3507).
+#
+# Sourced, never run. Two things live here so they are written once:
+#
+#   * the PASS/FAIL reporter, because every script in this directory prints one
+#     PASS or FAIL line per step or check and never a value (no address, no
+#     tailnet name, no version, no secret: the hosted deploy rules, section 6);
+#   * the address arithmetic: whether an address is public, whether it is on
+#     the tailnet, and which public addresses a stream of text holds.
+#
+# ⚠️ Plain bash 3.2: `check.sh --outside` runs on the owner's own machine,
+# which may be a Mac with no newer bash. No `${x,,}`, no associative arrays,
+# no `mapfile`.
+#
+# ⚠️ Nothing here prints an address. The functions that find addresses print
+# them to their caller's pipe, and every caller turns that into a count or a
+# yes/no before anything reaches the terminal.
+
+# The tailnet's two ranges: Tailscale's CGNAT range for IPv4 and its ULA for
+# IPv6. An address in either is a machine on the tailnet, never a rider.
+VPS_TAILNET_V4='100.64.0.0/10'
+VPS_TAILNET_V6='fd7a:115c:a1e0::/48'
+
+# The IPv4 ranges that are not public. Every other IPv4 address is public,
+# INCLUDING the RFC 5737 documentation ranges: the fixtures use them as the
+# "public" addresses that must be found, and no real log holds one. The
+# tailnet's range is here and only as exactly that range: widening it would
+# hide a rider's address that happens to sit next to it.
+VPS_NON_PUBLIC_V4="0.0.0.0/8 10.0.0.0/8 ${VPS_TAILNET_V4} 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3"
+
+vps_failures=0
+vps_pass() { printf 'PASS %s\n' "$1"; }
+vps_fail() {
+  vps_failures=$((vps_failures + 1))
+  if [ -n "${2:-}" ]; then
+    printf 'FAIL %s -- %s\n' "$1" "$2"
+  else
+    printf 'FAIL %s\n' "$1"
+  fi
+}
+
+# vps_ipv4_int <a.b.c.d>: the address as one integer, or fail when it is not
+# exactly four parts of 0..255.
+vps_ipv4_int() {
+  local a b c d rest octet
+  case "$1" in *[!0-9.]* | '') return 1 ;; esac
+  IFS=. read -r a b c d rest <<< "$1"
+  [ -n "${d}" ] && [ -z "${rest}" ] || return 1
+  for octet in "${a}" "${b}" "${c}" "${d}"; do
+    [ -n "${octet}" ] && [ "${#octet}" -le 3 ] && [ "$((10#${octet}))" -le 255 ] || return 1
+  done
+  printf '%s' "$(((10#${a} << 24) + (10#${b} << 16) + (10#${c} << 8) + 10#${d}))"
+}
+
+# vps_in_cidr4 <address> <network/length>
+vps_in_cidr4() {
+  local addr net len mask
+  addr="$(vps_ipv4_int "$1")" || return 1
+  net="$(vps_ipv4_int "${2%/*}")" || return 1
+  len="${2##*/}"
+  case "${len}" in '' | *[!0-9]*) return 1 ;; esac
+  [ "${len}" -le 32 ] || return 1
+  [ "${len}" -eq 0 ] && return 0
+  mask=$(((0xffffffff << (32 - len)) & 0xffffffff))
+  [ "$((addr & mask))" -eq "$((net & mask))" ]
+}
+
+# _vps_v6_side <side>: the side's groups as hex, four digits each, or fail.
+_vps_v6_side() {
+  local side="$1" groups=() group out=""
+  [ -n "${side}" ] || return 0
+  case "${side}" in :* | *:) return 1 ;; esac
+  IFS=: read -r -a groups <<< "${side}"
+  for group in "${groups[@]}"; do
+    case "${group}" in '' | *[!0-9a-f]*) return 1 ;; esac
+    [ "${#group}" -le 4 ] || return 1
+    out="${out}$(printf '%04x' "$((16#${group}))")"
+  done
+  printf '%s' "${out}"
+}
+
+# vps_ipv6_expand <address>: the address as 32 lower-case hex digits, or fail
+# when it is not a valid IPv6 address (a time, a MAC address, a word).
+vps_ipv6_expand() {
+  local a left right l r missing
+  a="$(printf '%s' "$1" | tr 'A-F' 'a-f')"
+  case "${a}" in '' | *[!0-9a-f:]* | *:::* | *::*::*) return 1 ;; esac
+  case "${a}" in
+    *::*)
+      left="$(_vps_v6_side "${a%%::*}")" || return 1
+      right="$(_vps_v6_side "${a#*::}")" || return 1
+      missing=$((32 - ${#left} - ${#right}))
+      [ "${missing}" -ge 4 ] || return 1
+      r=""
+      while [ "${#r}" -lt "${missing}" ]; do r="${r}0000"; done
+      printf '%s' "${left}${r}${right}"
+      ;;
+    *)
+      l="$(_vps_v6_side "${a}")" || return 1
+      [ "${#l}" -eq 32 ] || return 1
+      printf '%s' "${l}"
+      ;;
+  esac
+}
+
+# vps_in_cidr6 <address> <network/length>
+vps_in_cidr6() {
+  local addr net len full rem x y mask
+  addr="$(vps_ipv6_expand "$1")" || return 1
+  net="$(vps_ipv6_expand "${2%/*}")" || return 1
+  len="${2##*/}"
+  case "${len}" in '' | *[!0-9]*) return 1 ;; esac
+  [ "${len}" -le 128 ] || return 1
+  full=$((len / 4))
+  rem=$((len % 4))
+  [ "${addr:0:${full}}" = "${net:0:${full}}" ] || return 1
+  [ "${rem}" -eq 0 ] && return 0
+  x=$((16#${addr:${full}:1}))
+  y=$((16#${net:${full}:1}))
+  mask=$(((0xf << (4 - rem)) & 0xf))
+  [ "$((x & mask))" -eq "$((y & mask))" ]
+}
+
+# vps_public4 <address>: true when the address is a valid, public IPv4 address.
+vps_public4() {
+  local range
+  vps_ipv4_int "$1" > /dev/null || return 1
+  for range in ${VPS_NON_PUBLIC_V4}; do
+    vps_in_cidr4 "$1" "${range}" && return 1
+  done
+  return 0
+}
+
+# vps_public6 <address>: true when the address is valid and in global unicast:
+# its first three bits are 001, so its first hex digit is 2 or 3. (Written as
+# a digit rather than as the prefix, which REL004 would read as an address.)
+# The documentation prefix 2001:db8::/32 counts as public, for the same reason
+# RFC 5737 does above.
+vps_public6() {
+  local hex
+  hex="$(vps_ipv6_expand "$1")" || return 1
+  case "${hex}" in 2* | 3*) return 0 ;; esac
+  return 1
+}
+
+# vps_public <address>: either family.
+vps_public() {
+  case "$1" in *:*) vps_public6 "$1" ;; *) vps_public4 "$1" ;; esac
+}
+
+# vps_in_tailnet <address>: true when the address is in either tailnet range.
+vps_in_tailnet() {
+  case "$1" in
+    *:*) vps_in_cidr6 "$1" "${VPS_TAILNET_V6}" ;;
+    *) vps_in_cidr4 "$1" "${VPS_TAILNET_V4}" ;;
+  esac
+}
+
+# vps_same_address <a> <b>: true when both name the same address, however
+# each is written.
+vps_same_address() {
+  local x y
+  case "$1" in
+    *:*)
+      x="$(vps_ipv6_expand "$1")" || return 1
+      y="$(vps_ipv6_expand "$2")" || return 1
+      ;;
+    *)
+      x="$(vps_ipv4_int "$1")" || return 1
+      y="$(vps_ipv4_int "$2")" || return 1
+      ;;
+  esac
+  [ "${x}" = "${y}" ]
+}
+
+# _vps_v6_candidate <run>: print the public address a run of hex and colons
+# holds, if it holds one. The run starts at the leftmost hex digit, so a word
+# glued on with a colon (`face:<address>`) becomes part of it, and a port with
+# no brackets (`<address>:22`) adds a group at the right: one group is dropped
+# from either end, as scripts/deploy-values.sh does.
+_vps_v6_candidate() {
+  local run="$1" left candidate
+  for left in "${run}" "${run#*:}"; do
+    for candidate in "${left}" "${left%:*}"; do
+      if vps_public6 "${candidate}"; then
+        printf '%s\n' "${candidate}"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+# vps_public_addresses: read text on stdin and print each public address in it
+# once, IPv4 and IPv6. A run of five or more dotted numbers is a version, not
+# an address. A run of hex and colons is only asked about when it holds `::`
+# or at least seven colons, which every IPv6 address does and no time of day
+# (`21:00:00`) or MAC address does; without that cut a journal with a time on
+# every line would take minutes.
+vps_public_addresses() {
+  local text run
+  text="$(LC_ALL=C tr -d '\000')"
+  while IFS= read -r run; do
+    [ -n "${run}" ] || continue
+    vps_public4 "${run}" && printf '%s\n' "${run}"
+  done < <(printf '%s\n' "${text}" | LC_ALL=C grep -aoE '[0-9]+(\.[0-9]+)+' \
+    | LC_ALL=C grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | LC_ALL=C sort -u)
+  while IFS= read -r run; do
+    [ -n "${run}" ] || continue
+    _vps_v6_candidate "${run}"
+  done < <(printf '%s\n' "${text}" | LC_ALL=C grep -aoE '[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,9}' \
+    | LC_ALL=C grep -E '::|(:[^:]*){7}' | LC_ALL=C sort -u)
+}
