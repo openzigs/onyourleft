@@ -79,6 +79,8 @@ new_fixture() {
   printf '{"url":"https://github.com/openzigs/onyourleft/tree/%s"}' "${commit}" > "${tmp}/fake/source"
   : > "${tmp}/fake/calls"
   printf '0\n' > "${tmp}/fake/exec-count"
+  # #3776: the user the image runs as, as `docker inspect` renders .Config.User.
+  printf 'node\n' > "${tmp}/fake/user"
   # #2786: what `docker save` prints, in its shape -- one layer of ordinary
   # files and a config with no secret in it. image_with puts a path in it.
   image_with srv/apps/instance/src/main.ts
@@ -107,6 +109,7 @@ case "$1" in
   inspect)
     case "$*" in
       *Healthcheck*) cat "${fake}/healthcheck" ;;
+      *Config.User*) cat "${fake}/user" ;;
       *State.Running*) cat "${fake}/running" ;;
       *) [ -f "${fake}/started" ] ;;
     esac ;;
@@ -427,6 +430,57 @@ cp "${SCRIPT_DIR}/../apps/instance/Dockerfile" "${tmp}/repo/apps/instance/Docker
 run_check
 assert_exit 'the committed apps/instance/Dockerfile passes IMG005 and IMG008' 0
 assert_asked 'and its base is pulled from the mirror' 'docker pull --quiet ghcr.io/openzigs/'
+
+# --- IMG010 and IMG011 (#3776) ----------------------------------------------------
+# The final stage runs on a Docker Hardened Image: no shell, so no RUN in it,
+# and a non-root user. A RUN in an EARLIER stage is that stage's base's business.
+
+new_fixture
+printf 'FROM %s AS install\nRUN mkdir /data\nFROM %s\nCOPY --from=install /data /data\nCMD ["node"]\n' \
+  "${PINNED}" "${PINNED}" > "${tmp}/repo/apps/instance/Dockerfile"
+run_check
+assert_exit 'a RUN in the build stage only passes' 0
+
+new_fixture
+printf 'FROM %s AS install\nRUN true\nFROM %s\nCOPY --from=install /srv /srv\nRUN mkdir /data && chown node:node /data\nUSER node\n' \
+  "${PINNED}" "${PINNED}" > "${tmp}/repo/apps/instance/Dockerfile"
+run_check
+assert_exit 'a RUN in the final stage fails' 1
+assert_says 'as IMG010, naming its line' 'IMG010 apps/instance/Dockerfile:5: a RUN in the final stage'
+assert_not_asked 'before anything is pulled or built' 'docker build'
+
+new_fixture
+printf 'FROM %s\n  run echo hi\n' "${PINNED}" > "${tmp}/repo/apps/instance/Dockerfile"
+run_check
+assert_exit 'an indented lower-case run in a one-stage Dockerfile fails' 1
+assert_says 'as IMG010' 'IMG010 apps/instance/Dockerfile:2:'
+
+# The committed Dockerfile with a RUN put back in its final stage: the mutation
+# #3776 names, made on the real file rather than a fixture.
+new_fixture
+cp "${SCRIPT_DIR}/../apps/instance/Dockerfile" "${tmp}/repo/apps/instance/Dockerfile"
+printf 'RUN mkdir -p /data/blobs\n' >> "${tmp}/repo/apps/instance/Dockerfile"
+run_check
+assert_exit 'the committed Dockerfile with a RUN appended to its final stage fails' 1
+assert_says 'as IMG010' 'IMG010 apps/instance/Dockerfile:'
+
+for user in '' root 0 0:0 nobody; do
+  new_fixture
+  set_fake user "${user}"
+  run_check
+  assert_exit "an image whose user is '${user}' fails" 1
+  assert_says 'as IMG011' 'IMG011 the image runs as'
+  assert_not_asked 'and nothing is run from it' 'node src/operator/cli.ts migrate'
+done
+for user in node 1000 1000:1000; do
+  new_fixture
+  set_fake user "${user}"
+  run_check
+  assert_exit "an image whose user is '${user}' passes" 0
+done
+new_fixture
+run_check
+assert_asked 'the user is read from the built image' "docker inspect --format {{.Config.User}} onyourleft-instance:check-"
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

@@ -121,6 +121,19 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   `FROM` lines to Docker Hub's, read with `docker buildx imagetools inspect node:<tag>`; that pull
   request's own run of the mirror workflow copies it across before a re-run of its required check
   pulls it.
+- **Docker Hardened Images: the hosted box's images, verified and mirrored**
+  ([#3776](https://github.com/openzigs/onyourleft/issues/3776), the owner's ruling of 2026-12-05).
+  Every image `apps/instance/Dockerfile` and `apps/instance/deploy/vps/` name must be a DHI from
+  `ghcr.io/openzigs/dhi/<name>@sha256:…`, or named with its reason and approving issue in
+  `apps/instance/deploy/image-exceptions.txt` (restic; and, until #3778 pins the DHI node images, the
+  Docker Hub base): `REL005` in `check-repo-rules.sh`. `mirror-base-image.yml`'s second job, `dhi`,
+  is **the one place that logs in to dhi.io**: a read-only Docker token in the protected environment
+  `dhi-mirror`, which the owner creates and limits to `main`; the job never runs on a pull request.
+  It verifies each image on dhi.io (`scripts/verify-dhi-image.sh`, against the committed key
+  `scripts/dhi/dhi-2.pub`), copies it by digest with its attestations, and verifies the copy. The CVE
+  scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
+  published rather than when the tree does, so it runs on image-changing pull requests, on `main`
+  and daily, and is red on the Docker Hub base until #3778.
 - **The published image is its own workflow, and not a gate**
   ([#2786](https://github.com/openzigs/onyourleft/issues/2786)).
   [`.github/workflows/instance-image.yml`](../../.github/workflows/instance-image.yml) builds the

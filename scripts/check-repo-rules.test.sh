@@ -19,6 +19,10 @@ pass=0
 fail=0
 
 fixture_root=""
+# #3776: images REL005 accepts, and the same digest for the ones it refuses.
+SHA='sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6'
+DHI_DEV="ghcr.io/openzigs/dhi/node:26.14.0-debian13-dev@${SHA}"
+DHI_RUN="ghcr.io/openzigs/dhi/node:26.14.0-debian13@${SHA}"
 new_fixture() {
   fixture_root="$(mktemp -d)"
   mkdir -p "${fixture_root}/docs/adr"
@@ -50,6 +54,14 @@ new_fixture() {
   mkdir -p "${fixture_root}/apps/instance/deploy" "${fixture_root}/docs/self-hosting" \
     "${fixture_root}/.github" "${fixture_root}/docs/agents"
   printf '# Operating an instance\n' > "${fixture_root}/docs/operating-an-instance.md"
+  # REL005 requires apps/instance/Dockerfile and the image exception list to
+  # be there (#3776), so every fixture starts with a Dockerfile built only from
+  # the project's DHI mirror and a list naming restic. The cases under REL005
+  # change them.
+  printf 'FROM %s AS install\nRUN true\nFROM %s\nCOPY --from=install /srv /srv\n' \
+    "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+  printf '# exceptions\n\ndocker.io/restic/restic #3776 DHI has no restic image\n' \
+    > "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
 }
 
 cleanup_fixture() {
@@ -4401,6 +4413,153 @@ mkdir -p "${fixture_root}/scripts/fixtures"
 head -c 8193 /dev/zero | tr '\0' 'x' > "${fixture_root}/scripts/fixtures/CLAUDE.md"
 assert_violation "a CLAUDE.md outside apps/ and packages/ is held to 8 KiB too" AGENT003 \
   "scripts/fixtures/CLAUDE.md: 8193 bytes"
+
+# --- REL005: the hosted box runs Docker Hardened Images (#3776) ---------------
+
+# vps_compose <yaml lines...>: a VPS compose file with these lines under one service.
+vps_compose() {
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+  { printf 'services:\n  one:\n'; printf '    %s\n' "$@"; } > "${fixture_root}/apps/instance/deploy/vps/compose.yaml"
+}
+final_from() {
+  printf 'FROM %s AS install\nFROM %s\n' "${DHI_DEV}" "$1" > "${fixture_root}/apps/instance/Dockerfile"
+}
+
+new_fixture
+assert_clean "a Dockerfile on the DHI mirror, by digest, passes REL005"
+
+new_fixture
+final_from 'node:26-bookworm-slim'
+assert_violation "Docker Hub's node image back in the final stage fails" REL005 \
+  "apps/instance/Dockerfile:2: FROM node:26-bookworm-slim is not pinned by digest"
+
+new_fixture
+final_from "node:26-bookworm-slim@${SHA}"
+assert_violation "the same image pinned by digest still fails: it is not a DHI" REL005 \
+  "apps/instance/Dockerfile:2: FROM node:26-bookworm-slim@${SHA} is not a Docker Hardened Image"
+
+for lookalike in "ghcr.io/openzigs/node:26@${SHA}" "ghcr.io/openzigs/dhi-node:26@${SHA}" \
+  "ghcr.io/openzigs.example/dhi/node:26@${SHA}" "dhi.io/node:26@${SHA}" \
+  "docker.io/openzigs/dhi/node:26@${SHA}"; do
+  new_fixture
+  final_from "${lookalike}"
+  assert_violation "an image outside ghcr.io/openzigs/dhi/ fails: ${lookalike%%@*}" REL005 \
+    "FROM ${lookalike} is not a Docker Hardened Image"
+done
+
+new_fixture
+final_from "ghcr.io/openzigs/dhi/node:26.14.0-debian13"
+assert_violation "a DHI by tag alone fails" REL005 "is not pinned by digest"
+
+new_fixture
+final_from scratch
+assert_violation "scratch fails: it is not a DHI either" REL005 "FROM scratch is not pinned by digest"
+
+new_fixture
+# The literal ${BASE} is the Dockerfile's, not this shell's.
+# shellcheck disable=SC2016
+final_from '${BASE}'
+assert_violation "an image from a build argument fails, as unreadable" REL005 \
+  "FROM \${BASE} comes from a variable"
+
+new_fixture
+printf 'FROM --platform=linux/amd64 %s AS build\nfrom BUILD as run\nCOPY --from=build /a /a\nCOPY --from=0 /b /b\n' \
+  "${DHI_DEV}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "a stage, by name in any case or by index, is not an image"
+
+new_fixture
+printf 'FROM %s\nCOPY --chown=1000:1000 --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "COPY --from= an outside image fails" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+rm "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a missing apps/instance/Dockerfile fails rather than passing unread" REL005 \
+  "apps/instance/Dockerfile: not found"
+
+# The committed Dockerfile and exception list pass, and the mutation #3776
+# names -- Docker Hub's node image back in the final stage -- is red on them.
+new_fixture
+cp "${SCRIPT_DIR}/../apps/instance/Dockerfile" "${fixture_root}/apps/instance/Dockerfile"
+cp "${SCRIPT_DIR}/../apps/instance/deploy/image-exceptions.txt" \
+  "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_clean "the committed Dockerfile and exception list pass REL005"
+
+new_fixture
+cp "${SCRIPT_DIR}/../apps/instance/deploy/image-exceptions.txt" \
+  "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+awk -v hub='node:26-bookworm-slim' '/^FROM /{n++} /^FROM / && n==2 {print "FROM " hub; next} {print}' \
+  "${SCRIPT_DIR}/../apps/instance/Dockerfile" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "the committed Dockerfile with node:26-bookworm-slim in its final stage fails" REL005 \
+  "FROM node:26-bookworm-slim is not pinned by digest"
+
+# The VPS deploy (#3729): compose `image:` lines, and any Dockerfile under it.
+new_fixture
+vps_compose "image: ${DHI_RUN}"
+assert_clean "a VPS service on a DHI by digest passes"
+
+new_fixture
+vps_compose "image: ghcr.io/openzigs/dhi/caddy:2.11.9-debian13 # the proxy"
+assert_violation "a VPS image: with its @sha256: dropped fails" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:3: image: ghcr.io/openzigs/dhi/caddy:2.11.9-debian13 is not pinned by digest"
+
+new_fixture
+vps_compose "image: 'docker.io/library/nginx:1@${SHA}'"
+assert_violation "an unlisted non-DHI image fails, quotes read past" REL005 \
+  "image: docker.io/library/nginx:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+vps_compose "image: restic/restic:0.18.1@${SHA}"
+assert_clean "restic, named in the exception list, passes by digest"
+
+new_fixture
+vps_compose "image: restic/restic:0.18.1"
+assert_violation "an excepted image by tag alone still fails" REL005 \
+  "image: restic/restic:0.18.1 is not pinned by digest"
+
+new_fixture
+vps_compose "image: restic/restic:0.18.1@${SHA}"
+printf '# nothing excepted\n' > "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_violation "restic removed from the exception list while still in use fails" REL005 \
+  "image: restic/restic:0.18.1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+vps_compose "image: \${OYL_INSTANCE_IMAGE:?set it}" "image: \${OYL_INSTANCE_IMAGE}" \
+  "image: &proxy ${DHI_RUN}" "image: *proxy"
+assert_clean "the instance image by its variable, an anchor and an alias pass"
+
+new_fixture
+vps_compose "image: \${PROXY_IMAGE:-caddy:2}"
+assert_violation "any other variable fails, as unreadable" REL005 \
+  "image: \${PROXY_IMAGE:-caddy:2} comes from a variable"
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps/restic"
+printf 'FROM golang:1.25@%s AS build\nFROM %s\n' "${SHA}" "${DHI_RUN}" \
+  > "${fixture_root}/apps/instance/deploy/vps/restic/Dockerfile"
+assert_violation "a Dockerfile the VPS deploy builds is held to it too" REL005 \
+  "apps/instance/deploy/vps/restic/Dockerfile:1: FROM golang:1.25@${SHA} is not a Docker Hardened Image"
+
+# The exception list itself.
+new_fixture
+rm "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_violation "a missing exception list fails" REL005 \
+  "apps/instance/deploy/image-exceptions.txt: not found"
+
+for entry in 'docker.io/restic/restic DHI has no restic image' 'docker.io/restic/restic #3776' \
+  'docker.io/restic/restic:0.18 #3776 a tag' "docker.io/restic/restic@${SHA} #3776 a digest" \
+  'Docker.io/Restic #3776 capitals'; do
+  new_fixture
+  printf '%s\n' "${entry}" > "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+  assert_violation "a malformed exception fails: ${entry:0:40}" REL005 \
+    "apps/instance/deploy/image-exceptions.txt:1: not '<repository> #<issue> <reason>'"
+done
+
+new_fixture
+vps_compose "image: docker.io/restic/restic@${SHA}"
+printf 'restic/restic #3776 short form\n' > "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_clean "an exception in Docker Hub's short form matches the long form"
 
 # --- The real repository is NOT checked here (#1076) ---------------------------
 #

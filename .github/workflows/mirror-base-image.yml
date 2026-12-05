@@ -29,6 +29,28 @@
 # read-only token, so the job is skipped there rather than failing.
 #
 # Standard runner label only (CLAUDE.md section 8); skopeo ships on it.
+#
+# ── Docker Hardened Images (#3776) ──────────────────────────────────────────
+# The second job, `dhi`, copies Docker Hardened Images from dhi.io to
+# ghcr.io/openzigs/dhi/ (scripts/mirror-dhi-image.sh), each verified with
+# scripts/verify-dhi-image.sh on dhi.io BEFORE the copy and on GHCR AFTER it.
+# dhi.io refuses an anonymous pull, so this is the ONE place in the repository
+# that logs in to it -- the owner's ruling of 2026-12-05 on #3776:
+#
+#   ⚠️ The login is a read-only Docker access token, the secret DHI_TOKEN with
+#   the variable DHI_USERNAME, in the protected environment `dhi-mirror`,
+#   which the owner creates by hand and limits to `main`. No agent sees it.
+#   The job runs only on `main` (a push, or by hand), NEVER on a pull request,
+#   so no pull request's code runs beside the token. The Docker Hub job above
+#   keeps its pull_request trigger; this one's `if:` refuses it.
+#
+# By hand, with `dhi_images` (`node:26.14.0-debian13-dev node:26.14.0-debian13`),
+# it resolves each tag, verifies, copies and prints the pinned
+# ghcr.io/openzigs/dhi/... reference to write into the Dockerfile (#3778).
+# On a push to main it mirrors every such reference the files already name.
+# A package GHCR creates is private until the owner makes it public once.
+# Until the environment holds a token, the job logs in to nothing and fails
+# only if there is something to mirror.
 
 name: Mirror the instance's base image
 
@@ -38,6 +60,10 @@ on:
     paths:
       - apps/instance/Dockerfile
       - scripts/mirror-base-image.sh
+      - scripts/mirror-dhi-image.sh
+      - scripts/verify-dhi-image.sh
+      - scripts/dhi/dhi-2.pub
+      - apps/instance/deploy/vps/**
       - .github/workflows/mirror-base-image.yml
   pull_request:
     paths:
@@ -45,6 +71,11 @@ on:
       - scripts/mirror-base-image.sh
       - .github/workflows/mirror-base-image.yml
   workflow_dispatch:
+    inputs:
+      dhi_images:
+        description: 'Docker Hardened Images to verify and mirror, as <name>:<tag> separated by spaces (#3776)'
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -85,3 +116,80 @@ jobs:
       - name: Log out of GHCR
         if: always()
         run: skopeo logout ghcr.io || true
+
+  dhi:
+    name: Mirror Docker Hardened Images to GHCR
+    # #3776: main only, never a pull request -- the environment's token must
+    # never run beside a pull request's code. The environment's own branch
+    # rule (main) is the second lock on the same door.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: dhi-mirror
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out the repository
+        #   gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq .object.sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify and mirror script tests
+        run: |
+          bash scripts/verify-dhi-image.test.sh
+          bash scripts/mirror-dhi-image.test.sh
+
+      # Pinned by version AND by SHA-256, read on 2026-12-05 from each
+      # release's own checksum list (regctl's also in its SBOM): a release URL
+      # can be re-pointed, a checksum cannot. cosign 2.6.6 for the flags the
+      # DHI keyring's README uses (--experimental-oci11).
+      - name: Install cosign and regctl
+        run: |
+          bin="${RUNNER_TEMP}/bin"
+          mkdir -p "${bin}"
+          curl -fsSL --retry 3 -o "${bin}/cosign" \
+            https://github.com/sigstore/cosign/releases/download/v2.6.6/cosign-linux-amd64
+          curl -fsSL --retry 3 -o "${bin}/regctl" \
+            https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64
+          printf '%s  %s\n' \
+            5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905 "${bin}/cosign" \
+            3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc "${bin}/regctl" |
+            sha256sum --check --strict
+          chmod +x "${bin}/cosign" "${bin}/regctl"
+          printf '%s\n' "${bin}" >> "${GITHUB_PATH}"
+
+      # Each token on stdin, never on a command line. An empty DHI_TOKEN (the
+      # environment not set up yet) logs in to nothing, and the mirror step
+      # then fails only if there is something to mirror.
+      - name: Log in to dhi.io and GHCR
+        env:
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+          DHI_USERNAME: ${{ vars.DHI_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "${GHCR_TOKEN}" | regctl registry login ghcr.io --user "${GITHUB_ACTOR}" --pass-stdin
+          printf '%s' "${GHCR_TOKEN}" | cosign login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if [ -n "${DHI_TOKEN}" ] && [ -n "${DHI_USERNAME}" ]; then
+            printf '%s' "${DHI_TOKEN}" | regctl registry login dhi.io --user "${DHI_USERNAME}" --pass-stdin
+            printf '%s' "${DHI_TOKEN}" | cosign login dhi.io --username "${DHI_USERNAME}" --password-stdin
+          else
+            echo '::notice::The dhi-mirror environment has no DHI_TOKEN and DHI_USERNAME yet: not logged in to dhi.io (#3776).'
+          fi
+
+      # The input reaches the script through the environment, never pasted
+      # into the command, and the script refuses anything but <name>:<tag>.
+      - name: Mirror
+        env:
+          DHI_IMAGES: ${{ inputs.dhi_images }}
+        run: |
+          read -r -a images <<< "${DHI_IMAGES:-}"
+          bash scripts/mirror-dhi-image.sh ${images[@]+"${images[@]}"}
+
+      - name: Log out
+        if: always()
+        run: |
+          regctl registry logout dhi.io || true
+          regctl registry logout ghcr.io || true
+          rm -f "${HOME}/.docker/config.json"

@@ -51,6 +51,10 @@
 #           topic, a tailnet name, a Grafana stack, a B2 or Resend key, the
 #           project's hostname) in apps/instance/deploy/ or docs/self-hosting/,
 #           and no real hostname in source or tests (#3726)
+#   REL005  every image apps/instance/Dockerfile and apps/instance/deploy/vps/
+#           name is a Docker Hardened Image from ghcr.io/openzigs/dhi/, pinned
+#           by digest, or is named with its reason in
+#           apps/instance/deploy/image-exceptions.txt (#3776)
 #   XML001  no "--" inside an XML comment (#225)
 #   XML002  no XML comment left unclosed (#225)
 #   XML003  no CDATA section left unclosed -- the construct that used to switch
@@ -1289,6 +1293,193 @@ check_no_deployment_values() {
 }
 
 check_no_deployment_values
+
+# --- REL005: the hosted box runs Docker Hardened Images (#3776) ----------------
+# The owner's ruling of 2026-12-05 on #3776: every container the hosted box
+# runs is a Docker Hardened Image (DHI), copied by digest, with its signature
+# and attestations, to ghcr.io/openzigs/dhi/ by mirror-base-image.yml -- the
+# one place that logs in to dhi.io -- after scripts/verify-dhi-image.sh has
+# verified it. The box, CI and every Dockerfile pull only that copy.
+#
+# So every image reference in apps/instance/Dockerfile and under
+# apps/instance/deploy/vps/ -- a Dockerfile's `FROM` and `COPY --from=`, and
+# a compose file's `image:` -- must be one of:
+#
+#   * `ghcr.io/openzigs/dhi/<name>[:<tag>]@sha256:<64 hex>`;
+#   * an earlier stage of the same Dockerfile (or a `COPY --from=` stage
+#     index);
+#   * in a compose file, the instance image itself, `${OYL_INSTANCE_IMAGE…}`,
+#     which is built from apps/instance/Dockerfile and so held to this rule
+#     there;
+#   * an image whose repository is named in IMAGE_EXCEPTIONS, with the issue
+#     that approved it and the reason -- still pinned by digest.
+#
+# Anything else is a finding: a Docker Hub image, a tag without a digest,
+# `scratch`, an image from a build argument this cannot read, an unlisted
+# repository. A malformed exception line is a finding too, and so is a
+# missing exception file or Dockerfile, for SPIKE003's reason: a rule over a
+# path that is not there reports clean for ever.
+#
+# Not the home deploy (apps/instance/deploy/home/): it is not the hosted box,
+# and its cloudflared, tailscale, ollama and valhalla images are out of
+# #3776's scope.
+IMAGE_EXCEPTIONS='apps/instance/deploy/image-exceptions.txt'
+DHI_MIRROR_SHAPE='^ghcr\.io/openzigs/dhi/[a-z0-9]+([._/-][a-z0-9]+)*(:[A-Za-z0-9_][A-Za-z0-9._-]*)?@sha256:[0-9a-f]{64}$'
+rel005_exceptions=' '
+
+# _rel005_repository <reference>: the repository a reference names, without
+# its tag or digest, with Docker Hub's implicit registry and `library/` made
+# explicit, so `restic/restic:0.18` and `docker.io/restic/restic` are one.
+_rel005_repository() {
+  local reference="${1%%@*}" last first
+  last="${reference##*/}"
+  case "${last}" in
+    *:*) reference="${reference%:*}" ;;
+  esac
+  first="${reference%%/*}"
+  if [ "${first}" = "${reference}" ]; then
+    reference="docker.io/library/${reference}"
+  else
+    case "${first}" in
+      *.* | *:* | localhost) ;;
+      *) reference="docker.io/${reference}" ;;
+    esac
+  fi
+  printf '%s' "${reference}" | tr '[:upper:]' '[:lower:]'
+}
+
+_rel005_load_exceptions() {
+  local file="${ROOT}/${IMAGE_EXCEPTIONS}" line number=0 repository issue reason
+  if [ ! -f "${file}" ]; then
+    report REL005 "${IMAGE_EXCEPTIONS}: not found; it is where an image that is not a Docker Hardened Image is named, with the issue that approved it, and without it every such image is refused (#3776)"
+    return 0
+  fi
+  while IFS= read -r line || [ -n "${line}" ]; do
+    number=$((number + 1))
+    case "${line}" in
+      '' | '#'*) continue ;;
+    esac
+    read -r repository issue reason <<< "${line}"
+    # Lower case, no digest, and no tag: a colon only in a registry's port.
+    if ! [[ "${repository}" =~ ^[a-z0-9]+([._:/-][a-z0-9]+)*$ ]] || [[ "${repository##*/}" == *:* ]] ||
+      ! [[ "${issue}" =~ ^#[0-9]+$ ]] || [ -z "${reason}" ]; then
+      report REL005 "${IMAGE_EXCEPTIONS}:${number}: not '<repository> #<issue> <reason>' (a repository without tag or digest, the issue that approved it, and why it has no Docker Hardened Image) (#3776)"
+      continue
+    fi
+    rel005_exceptions+="$(_rel005_repository "${repository}") "
+  done < "${file}"
+}
+
+# _rel005_image <relative path> <line> <reference> <what>: one reference.
+_rel005_image() {
+  local relative="$1" number="$2" reference="$3" what="$4"
+  case "${reference}" in
+    '')
+      report REL005 "${relative}:${number}: ${what} names no image (#3776)"
+      return 0 ;;
+    *'$'*)
+      report REL005 "${relative}:${number}: ${what} ${reference} comes from a variable, so which image it is cannot be checked; name the image (#3776)"
+      return 0 ;;
+  esac
+  if ! [[ "${reference}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+    report REL005 "${relative}:${number}: ${what} ${reference} is not pinned by digest (@sha256:...); a tag is mutable (#3776)"
+    return 0
+  fi
+  [[ "${reference}" =~ ${DHI_MIRROR_SHAPE} ]] && return 0
+  case "${rel005_exceptions}" in
+    *" $(_rel005_repository "${reference}") "*) return 0 ;;
+  esac
+  report REL005 "${relative}:${number}: ${what} ${reference} is not a Docker Hardened Image from the project's mirror (ghcr.io/openzigs/dhi/<name>@sha256:...), nor named in ${IMAGE_EXCEPTIONS} (#3776)"
+}
+
+# _rel005_dockerfile <file>: every FROM and every COPY --from= in it.
+_rel005_dockerfile() {
+  local file="$1" relative line number=0 words index image lowered stages=' ' earlier option
+  relative="${file#"${ROOT}"/}"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    number=$((number + 1))
+    read -r -a words <<< "${line}"
+    [ "${#words[@]}" -gt 0 ] || continue
+    case "$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')" in
+      from)
+        index=1
+        while [ "${index}" -lt "${#words[@]}" ] && [[ "${words[${index}]}" == --* ]]; do
+          index=$((index + 1))
+        done
+        image="${words[${index}]:-}"
+        lowered="$(printf '%s' "${image}" | tr '[:upper:]' '[:lower:]')"
+        earlier="${stages}"
+        if [ "$(printf '%s' "${words[$((index + 1))]:-}" | tr '[:upper:]' '[:lower:]')" = as ] &&
+          [ -n "${words[$((index + 2))]:-}" ]; then
+          stages+="$(printf '%s' "${words[$((index + 2))]}" | tr '[:upper:]' '[:lower:]') "
+        fi
+        case "${earlier}" in
+          *" ${lowered} "*) [ -n "${lowered}" ] && continue ;;
+        esac
+        _rel005_image "${relative}" "${number}" "${image}" FROM ;;
+      copy | add)
+        for option in "${words[@]:1}"; do
+          case "${option}" in
+            --from=*) ;;
+            *) continue ;;
+          esac
+          image="${option#--from=}"
+          lowered="$(printf '%s' "${image}" | tr '[:upper:]' '[:lower:]')"
+          [[ "${lowered}" =~ ^[0-9]+$ ]] && continue
+          case "${stages}" in
+            *" ${lowered} "*) continue ;;
+          esac
+          _rel005_image "${relative}" "${number}" "${image}" 'COPY --from='
+        done ;;
+    esac
+  done < "${file}"
+}
+
+# _rel005_compose <file>: every `image:` in it, its anchor and quotes read
+# past, an alias (`*name`) skipped because its anchor is read where it is set.
+_rel005_compose() {
+  local file="$1" relative line number=0 value
+  relative="${file#"${ROOT}"/}"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    number=$((number + 1))
+    [[ "${line}" =~ ^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*(.*)$ ]] || continue
+    value="${BASH_REMATCH[2]}"
+    value="${value%%[[:space:]]#*}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [[ "${value}" =~ ^\&[^[:space:]]+[[:space:]]+(.*)$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    fi
+    value="${value#[\"\']}"
+    value="${value%[\"\']}"
+    case "${value}" in
+      '*'*) continue ;;
+    esac
+    if [[ "${value}" =~ ^\$\{OYL_INSTANCE_IMAGE((:?[-?])[^}]*)?\}$ ]]; then
+      continue
+    fi
+    _rel005_image "${relative}" "${number}" "${value}" 'image:'
+  done < "${file}"
+}
+
+check_hardened_images() {
+  local file
+  _rel005_load_exceptions
+  if [ -f "${ROOT}/apps/instance/Dockerfile" ]; then
+    _rel005_dockerfile "${ROOT}/apps/instance/Dockerfile"
+  else
+    report REL005 "apps/instance/Dockerfile: not found, so no base image was checked; if it moved, move REL005 with it (#3776)"
+  fi
+  [ -d "${ROOT}/apps/instance/deploy/vps" ] || return 0
+  while IFS= read -r file; do
+    case "${file##*/}" in
+      *.dockerignore) ;;
+      Dockerfile | Dockerfile.* | *.Dockerfile) _rel005_dockerfile "${file}" ;;
+      *.yaml | *.yml) _rel005_compose "${file}" ;;
+    esac
+  done < <(find "${ROOT}/apps/instance/deploy/vps" \( -name .git -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)
+}
+
+check_hardened_images
 
 # --- XML001 / XML002 / XML003 / XML004: XML a parser will accept --------------
 #

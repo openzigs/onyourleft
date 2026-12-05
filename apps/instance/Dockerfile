@@ -37,6 +37,13 @@
 # from is byte for byte the image read above, wherever it is served from, and
 # a tampered mirror tag cannot change it. `IMG008`
 # (scripts/check-instance-image.sh) fails a base image from anywhere else.
+#
+# ⚠️ #3776: the hosted box runs Docker Hardened Images, mirrored to
+# ghcr.io/openzigs/dhi/, and REL005 (scripts/check-repo-rules.sh) refuses any
+# other base. This one is named, for now, in deploy/image-exceptions.txt:
+# #3778 moves both stages to the DHI node images (`-dev` to build, the
+# shell-less one to run) once the owner's dhi-mirror credential has mirrored
+# them. The final stage already holds no `RUN` (IMG010) for that reason.
 
 FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS install
 
@@ -67,22 +74,33 @@ COPY packages/fit packages/fit
 COPY packages/operate-text packages/operate-text
 COPY apps/instance apps/instance
 
-FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9
-
 # The commit is REQUIRED: `GET /source` answers with the source of this exact
 # build (AGPL-3.0 §13, ADR 0036 D-6), and an image that does not know which
 # build it is could only point at `main`. So a build without it fails here,
 # rather than an instance that starts and then refuses.
+#
+# ⚠️ In THIS stage, not the final one (#3776): the final stage is to run on a
+# Docker Hardened Image, which has no shell, so it can hold no `RUN` at all
+# (IMG010, scripts/check-instance-image.sh). The final stage copies from this
+# one, so a build without the commit still fails. Declared after the install
+# so a new commit does not undo the install's cache. The data directory is
+# made here for the same reason, and copied below with its owner.
 ARG OYL_INSTANCE_COMMIT
 RUN test -n "${OYL_INSTANCE_COMMIT}" || { \
-      echo 'Build with --build-arg OYL_INSTANCE_COMMIT="$(git rev-parse HEAD)".' >&2; exit 1; }
+      echo 'Build with --build-arg OYL_INSTANCE_COMMIT="$(git rev-parse HEAD)".' >&2; exit 1; } \
+    && mkdir /data
+
+FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9
+
+ARG OYL_INSTANCE_COMMIT
 
 COPY --from=install /srv /srv
 WORKDIR /srv/apps/instance
 
 # One volume holds everything the instance keeps: the database and the blobs.
-# It belongs to the unprivileged user the server runs as.
-RUN mkdir /data && chown node:node /data
+# It belongs to the unprivileged user the server runs as, uid 1000 (`node`),
+# set by the copy rather than by a `RUN chown`, for the reason above.
+COPY --from=install --chown=1000:1000 /data /data
 VOLUME /data
 
 # The project's instance (#775, rulings Q5 and Q13 of 2026-09-28): registration
@@ -105,6 +123,8 @@ ENV NODE_ENV=production \
     OYL_INSTANCE_REGISTRATION=approval \
     OYL_INSTANCE_CLIENT_ADDRESS_HEADER=cf-connecting-ip
 
+# Non-root, uid 1000: IMG011 (scripts/check-instance-image.sh) reads it back
+# from the built image.
 USER node
 EXPOSE 8787
 
@@ -113,4 +133,10 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
 
 # The server. The deploy runs `node src/operator/cli.ts migrate` in this
 # image FIRST, as its own step (#791): the server never migrates.
+#
+# No entrypoint (#3776): whatever the base image sets, the command is run as
+# given, so `docker run <image> node src/operator/cli.ts …` and compose's
+# exec-form commands mean the same thing on Docker Hub's image and on a
+# Docker Hardened Image.
+ENTRYPOINT []
 CMD ["node", "src/main.ts"]

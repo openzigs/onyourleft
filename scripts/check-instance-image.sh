@@ -51,6 +51,10 @@
 #   IMG008  a base image is not from the project's GHCR mirror, ghcr.io/openzigs/ (#1231)
 #   IMG009  a layer of the image holds an env file or a secrets folder, or its
 #           configuration sets a secret (scripts/check-image-layers.sh, #2786)
+#   IMG010  the final stage has a `RUN`: it is to run on a Docker Hardened
+#           Image, which has no shell to run one with (#3776)
+#   IMG011  the image runs as root: its user must be `node`, uid 1000, the
+#           owner of /data and of the deploy's secrets directory (#3776)
 #
 # Its own suite, with a fake `docker` on PATH and no Docker needed:
 #   bash scripts/check-instance-image.test.sh
@@ -102,13 +106,28 @@ commit="$(git -C "${ROOT}" rev-parse HEAD)" || fail 'could not read the commit w
 # which is the direction a check should fail in. A last line with no newline
 # after it is read too (#864): `read` returns non-zero on it while still
 # filling `line`, so a bare `while read` skipped an unpinned final `FROM`.
+#
+# #3776: the same walk notes the line of each `RUN` in the stage it is in, so
+# a `RUN` in the FINAL stage is IMG010 -- before any pull or build, because on
+# a shell-less base the build's own error would only say that /bin/sh is not
+# there. A `RUN` in an earlier stage builds on that stage's base, which may
+# have a shell (the `-dev` variant does).
 bases=()
 stages=' '
 from_lines=0
+final_run=''
+line_number=0
 while IFS= read -r line || [ -n "${line}" ]; do
+  line_number=$((line_number + 1))
   read -r -a words <<< "${line}"
   [ "${#words[@]}" -gt 0 ] || continue
-  [ "$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')" = from ] || continue
+  instruction="$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')"
+  if [ "${instruction}" = run ]; then
+    final_run="${final_run:-${line_number}}"
+    continue
+  fi
+  [ "${instruction}" = from ] || continue
+  final_run=''
   from_lines=$((from_lines + 1))
   index=1
   while [ "${index}" -lt "${#words[@]}" ] && [[ "${words[${index}]}" == --* ]]; do
@@ -142,6 +161,8 @@ while IFS= read -r line || [ -n "${line}" ]; do
 done < "${ROOT}/apps/instance/Dockerfile"
 [ "${from_lines}" -gt 0 ] ||
   fail "IMG005 apps/instance/Dockerfile's base image is not pinned by digest: (no FROM line)"
+[ -z "${final_run}" ] ||
+  fail "IMG010 apps/instance/Dockerfile:${final_run}: a RUN in the final stage, whose Docker Hardened Image base has no shell to run it; do it in the build stage and COPY the result (#3776)."
 for base in ${bases[@]+"${bases[@]}"}; do
   if ! docker image inspect "${base}" >/dev/null 2>&1; then
     docker pull --quiet "${base}" >/dev/null ||
@@ -153,6 +174,16 @@ if ! docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${commit}" \
   -f "${ROOT}/apps/instance/Dockerfile" -t "${TAG}" "${ROOT}" >/dev/null; then
   fail 'IMG001 apps/instance/Dockerfile did not build.'
 fi
+
+# #3776: the server runs as `node`, uid 1000, never as root: the owner of
+# /data (the Dockerfile's `COPY --chown=1000:1000`) and of the deploy's
+# secrets directory. Read from the built image, as Docker will run it.
+user="$(docker inspect --format '{{.Config.User}}' "${TAG}")" ||
+  fail 'IMG011 could not read the image'"'"'s user.'
+case "${user}" in
+  node | 1000 | node:node | 1000:1000) ;;
+  *) fail "IMG011 the image runs as ${user:-root (no USER)}, not as node (uid 1000)." ;;
+esac
 
 # #2786: every layer, not the finished filesystem, read for a deploy's `.env`
 # and `secrets/` before anything runs. The release workflow asks the same of
