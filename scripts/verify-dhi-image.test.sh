@@ -139,7 +139,13 @@ if [ "$(grep -c '^regctl artifact list' "${tmp}/fake/calls")" -eq 1 ]; then
 else
   bad 'with ONE listing for every predicate type, not one listing per type'
 fi
-assert_says 'and says on stderr how long each request took' 'verify-dhi-image:    0s regctl artifact list'
+# Any number of seconds: the fake is instant, but a loaded runner (the checks
+# shard runs this beside 40 other commands) once took 1 s here (#3778).
+if grep -qE '^verify-dhi-image: +[0-9]+s regctl artifact list ' <<< "${out}"; then
+  ok 'and says on stderr how long each request took'
+else
+  bad 'and says on stderr how long each request took'
+fi
 
 new_fixture
 att 'https://slsa.dev/provenance/v0.2'
