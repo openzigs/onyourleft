@@ -12,8 +12,8 @@ import type {
   OpenInstanceSocket,
 } from '../instance/instance-transport';
 import { createRoomPort, roomPortOver } from './room-port';
-import { ROOM_REPORT_REASON_KEYS } from './room-session';
-import { flush, ManualClock } from './testing';
+import { RETURN_GRACE_MS, ROOM_REPORT_REASON_KEYS } from './room-session';
+import { flush, frameRider, ManualClock, ScriptedForeground, ScriptedRoom } from './testing';
 
 const ORIGIN = 'https://ride.example';
 
@@ -263,6 +263,66 @@ describe('the production room port — #782', () => {
     }).join({ roomId: 'room-1', declaredMassKilograms: 71, sample: () => ({ powerWatts: 0 }) });
     await flush();
     expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the app coming back — #3750', () => {
+  /** Joined over the port, riding: three frames, one a second. */
+  async function joinedOverPort(foreground: ScriptedForeground) {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const connection = roomPortOver((mass) => room.link(mass), {
+      timers: clock,
+      now: clock.now,
+      wallNow: clock.wallNow,
+      foreground,
+    }).join({ roomId: 'room-1', declaredMassKilograms: 71, sample: () => ({ powerWatts: 0 }) });
+    await flush();
+    room.accept();
+    room.welcome(3);
+    for (let tick = 1; tick <= 3; tick += 1) {
+      room.frame(tick, [frameRider(3, tick * 10)]);
+      await clock.advance(1_000);
+    }
+    return { room, clock, connection };
+  }
+
+  it('hands the session the app’s returns and its visibility: a dead link found on return is rejoined', async () => {
+    const foreground = new ScriptedForeground();
+    const { room, clock, connection } = await joinedOverPort(foreground);
+    expect(foreground.listening).toBe(1);
+    foreground.hide();
+    room.dieSilently();
+    // Hidden, and the timers run: no silence is read while the page is away.
+    await clock.advance(10_000);
+    expect(room.tickets).toHaveLength(1);
+    foreground.show();
+    await clock.advance(RETURN_GRACE_MS);
+    expect(room.tickets).toHaveLength(2);
+    room.accept();
+    room.welcome(3);
+    expect(connection.status()).toMatchObject({ kind: 'joined', riderId: 3 });
+    connection.leave();
+  });
+
+  it('measures time away on the wall clock it is handed: away past the window, gone with no ticket', async () => {
+    const foreground = new ScriptedForeground();
+    const { room, clock, connection } = await joinedOverPort(foreground);
+    foreground.hide();
+    room.dieSilently();
+    clock.suspend(70_000);
+    foreground.show();
+    await clock.advance(RETURN_GRACE_MS);
+    expect(connection.status()).toEqual({ kind: 'gone' });
+    expect(room.tickets).toHaveLength(1);
+  });
+
+  it('stops listening for returns once the session has stopped: left, refused or gone', async () => {
+    const foreground = new ScriptedForeground();
+    const { connection } = await joinedOverPort(foreground);
+    expect(foreground.listening).toBe(1);
+    connection.leave();
+    expect(foreground.listening).toBe(0);
   });
 });
 

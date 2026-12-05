@@ -73,6 +73,7 @@ import {
   type RoomTimers,
   type TicketAnswer,
 } from './room-session';
+import type { ForegroundPort } from './foreground-port';
 import type { DrawnRemoteRider } from './snapshots';
 
 /** What the game asks to join a room with. */
@@ -167,6 +168,15 @@ export interface RoomPortOptions {
   readonly openSocket?: OpenInstanceSocket | undefined;
   readonly timers?: RoomTimers | undefined;
   readonly now?: (() => number) | undefined;
+  /**
+   * Whether the app is in front of the rider, and when it comes back (#3750,
+   * `foreground-port.ts`): a joined session looks at its link on each return,
+   * and reads no frame silence while hidden. Absent, always in front and
+   * never told of a return.
+   */
+  readonly foreground?: ForegroundPort | undefined;
+  /** @see RoomSessionOptions.wallNow — `Date.now` when absent. */
+  readonly wallNow?: (() => number) | undefined;
   /** @see RoomSessionOptions.acceptFrame — the browser gate's control, never the product's. */
   readonly acceptFrame?: (() => boolean) | undefined;
 }
@@ -274,6 +284,7 @@ export function roomPortOver(
     join: (request) => {
       const release = options.keepAlive?.();
       let released = false;
+      let stopListening: (() => void) | undefined;
       const joined =
         request.declaredMassKilograms === undefined
           ? NO_DECLARED_MASS
@@ -287,14 +298,23 @@ export function roomPortOver(
         sample: request.sample,
         routeSha256: request.routeSha256,
         acceptFrame: options.acceptFrame,
+        visible: () => options.foreground?.isForeground() ?? true,
+        wallNow: options.wallNow ?? (() => Date.now()),
         onChange: () => {
-          // A session that has stopped trying no longer needs the screen off.
+          // A session that has stopped trying no longer needs the screen off,
+          // nor to hear that the app came back (#3750).
           const kind = session.status.kind;
           if (!released && (kind === 'refused' || kind === 'gone' || kind === 'left')) {
             released = true;
             release?.();
+            stopListening?.();
+            stopListening = undefined;
           }
         },
+      });
+      // #3750: on each return, a look at the link.
+      stopListening = options.foreground?.onForegroundReturn(() => {
+        session.returned();
       });
       return {
         status: () => session.status,
