@@ -120,9 +120,18 @@ describe('the 20-minute effort — #3685', () => {
 
   it('shows the time left in the test and the pace guide, and says "Target" nowhere', async () => {
     const panel = await show(at(480), recordOf('built-in:twenty-minute-test', workout));
-    const left = panel.querySelector('[data-oyl-test-left]');
-    expect(left?.textContent).toBe('Left in the test 12:00');
+    // #3766: in the card's first slot, where the Target reading is in any
+    // other block, and the card's only clock.
+    const left = panel.querySelector('[data-oyl-workout-now-reading="Left in the test"]');
     expect(left?.querySelector('.oyl-reading--metric')?.textContent).toBe('12:00');
+    expect(left?.querySelector('.oyl-visually-hidden')?.textContent).toBe(
+      'Left in the test: 12:00',
+    );
+    expect(
+      [...panel.querySelectorAll('[data-oyl-workout-now-reading]')].map((each) =>
+        each.getAttribute('data-oyl-workout-now-reading'),
+      ),
+    ).toEqual(['Left in the test']);
     const guide = panel.querySelector('[data-oyl-pace-guide]');
     expect(guide?.getAttribute('data-oyl-pace-guide')).toBe('your-average');
     expect(guide?.textContent).toContain(
@@ -131,6 +140,20 @@ describe('the 20-minute effort — #3685', () => {
     expect(guide?.textContent).toContain('Your average so far. Hold it, or lift it if you can.');
     expect(panel.textContent).not.toContain('Target');
     expect(panel.textContent).not.toContain('ERG');
+  });
+
+  it('shows the time left once in the whole panel, seen and heard — #3766', async () => {
+    const panel = await show(at(480), recordOf('built-in:twenty-minute-test', workout));
+    const seen = [...panel.querySelectorAll('.oyl-reading__value')].filter(
+      (each) => each.textContent === '12:00',
+    );
+    expect(seen).toHaveLength(1);
+    const heard = [...panel.querySelectorAll('.oyl-visually-hidden')]
+      .map((each) => each.textContent ?? '')
+      .filter((each) => each.includes('12:00'));
+    expect(heard).toEqual(['Left in the test: 12:00']);
+    expect(panel.textContent?.split('12:00').length).toBe(3);
+    expect(panel.textContent).not.toContain('Left in this block');
   });
 
   it('guides from the starting band in the first five minutes', async () => {
@@ -194,8 +217,13 @@ describe('the ramp’s effort — #3685', () => {
       recordOf('built-in:ramp-test', workout),
     );
     expect(panel.querySelector('[data-oyl-ramp-step]')?.textContent).toBe('Step 9');
-    expect(panel.querySelector('[data-oyl-test-left]')).toBeNull();
     expect(panel.querySelector('[data-oyl-pace-guide]')).toBeNull();
+    // #3766: unchanged — the Target and the block's time left, no test clock.
+    expect(
+      [...panel.querySelectorAll('[data-oyl-workout-now-reading]')].map((each) =>
+        each.getAttribute('data-oyl-workout-now-reading'),
+      ),
+    ).toEqual(['Target', 'Left in this block']);
   });
 });
 
@@ -224,7 +252,7 @@ describe('a workout that is not a test — #3685', () => {
     );
     for (const mark of [
       '[data-oyl-test-cue]',
-      '[data-oyl-test-left]',
+      '[data-oyl-workout-now-reading="Left in the test"]',
       '[data-oyl-ramp-step]',
       '[data-oyl-pace-guide]',
     ]) {
