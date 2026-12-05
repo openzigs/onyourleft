@@ -802,8 +802,8 @@ npm view typescript-eslint peerDependencies.typescript
 # image must be pinned by digest (IMG005) and is pulled as its own step, so a
 # registry that will not serve it is IMG004 -- the registry, named -- rather
 # than an IMG001 that reads like a broken Dockerfile. Since #1231 every base
-# image must come from the project's GHCR mirror, ghcr.io/openzigs/ (IMG008),
-# never Docker Hub (§4c). ⚠️ Since #852 that is
+# image must come from the project's GHCR mirror (IMG008), never Docker Hub
+# (§4c), and since #3778 from its Docker Hardened Images, ghcr.io/openzigs/dhi/. ⚠️ Since #852 that is
 # EVERY `FROM`, in any case, with options such as `--platform=` before the
 # image; a stage naming an earlier stage, and `scratch`, are not base images.
 # Until then it read the first line beginning `FROM` alone. A base image already
@@ -845,18 +845,11 @@ bash scripts/make-instance-bundle.sh ghcr.io/openzigs/onyourleft-instance@sha256
 # the zip and reads the folder's mode back.
 bash scripts/make-instance-bundle.test.sh
 
-# The mirror's script and its suite (#1231). The script copies Docker Hub's
-# official image, by the digest the Dockerfile pins, to ghcr.io/openzigs/, and
-# needs skopeo and a GHCR login with `packages: write`, so it is run by
-# .github/workflows/mirror-base-image.yml and not by hand. The suite fakes
-# `skopeo` and needs neither; it runs in the required `checks` shard.
-bash scripts/mirror-base-image.sh
-bash scripts/mirror-base-image.test.sh
-
 # Docker Hardened Images (#3776). verify-dhi-image.sh checks an image pinned by
 # digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its
 # signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
-# and prints PASS or FAIL per image (DHI001-005). mirror-dhi-image.sh verifies
+# and prints PASS or FAIL per image (DHI001-006; since #3778, DHI006: the
+# signed payload must name dhi/<name> and carry the tag given). mirror-dhi-image.sh verifies
 # on dhi.io, copies by digest, with the linux/amd64 attestations only, to
 # ghcr.io/openzigs/dhi/, and verifies the copy (DHM001-005); --list prints
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
@@ -864,7 +857,13 @@ bash scripts/mirror-base-image.test.sh
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
 # --vex document clears, printing counts only (CVE001-002); it needs Trivy and
 # is run by scan-instance-image.yml. The three suites fake their tools and
-# run in the required `checks` shard.
+# run in the required `checks` shard. verify-dhi-pins.sh (#3778) is the one
+# of them that needs no login: it verifies every ghcr.io/openzigs/dhi/ pin
+# the Dockerfile and deploy/vps/ name, anonymously, in the required `checks`
+# shard (DHP001-002), so a pin is trusted because it verifies, not by its path.
+# Needs cosign, regctl and jq; its suite needs none.
+bash scripts/verify-dhi-pins.sh
+bash scripts/verify-dhi-pins.test.sh
 bash scripts/verify-dhi-image.sh [--vex-dir DIR] <registry>/<name>:<tag>@sha256:<digest>...
 bash scripts/mirror-dhi-image.sh [--list] [<name>:<tag>[@sha256:<digest>]...]
 bash scripts/scan-image-cves.sh [--vex FILE]... <image>

@@ -42,12 +42,12 @@ bad() {
   printf '%s\n' "${out}" | sed 's/^/     | /'
 }
 
-# #1231: the base image is the project's GHCR mirror of Docker Hub's, by the
-# same digest, so the fixture's is too. HUB is the same image named on Docker
-# Hub, which IMG008 refuses.
+# #1231, #3778: the base image is a Docker Hardened Image on the project's
+# GHCR mirror, ghcr.io/openzigs/dhi/, so the fixture's is too. HUB is the same
+# name and digest anywhere else, which IMG008 refuses.
 DIGEST='sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6'
-PINNED="ghcr.io/openzigs/node:24.21.0-bookworm-slim@${DIGEST}"
-HUB="node:24.21.0-bookworm-slim@${DIGEST}"
+PINNED="ghcr.io/openzigs/dhi/node:26.14.0-debian13@${DIGEST}"
+HUB="node:26.14.0-debian13@${DIGEST}"
 
 # new_fixture -- a repository holding the checker and a Dockerfile, and fakes
 # that, left alone, answer the way a healthy image does.
@@ -340,7 +340,7 @@ assert_says 'as IMG005, saying so' 'IMG005 apps/instance/Dockerfile'"'"'s base i
 
 # Every FROM, in every spelling Docker reads (#852). The check used to read the
 # first line starting `FROM`, so each of these passed it.
-OTHER='ghcr.io/openzigs/node:24.21.0-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111'
+OTHER='ghcr.io/openzigs/dhi/node:26.14.0-debian13-dev@sha256:1111111111111111111111111111111111111111111111111111111111111111'
 
 new_fixture
 printf 'FROM %s AS build\nFROM node:24-bookworm-slim\n' "${PINNED}" > "${tmp}/repo/apps/instance/Dockerfile"
@@ -390,19 +390,23 @@ run_check
 assert_exit 'a Dockerfile built only from scratch pulls nothing and passes' 0
 assert_not_asked 'and pulls nothing' 'docker pull'
 
-# --- IMG008 (#1231) ----------------------------------------------------------------
-# Every base image is pulled from the project's GHCR mirror, never from Docker
-# Hub, whose pull limit and auth outages turned the required check red on
-# 2026-10-09. Pinned or not is IMG005's question, asked first.
+# --- IMG008 (#1231, #3778) ---------------------------------------------------------
+# Every base image is a Docker Hardened Image pulled from the project's GHCR
+# mirror, ghcr.io/openzigs/dhi/ (#3778): never from Docker Hub, whose pull limit
+# and auth outages turned the required check red on 2026-10-09, and never from
+# the Docker Hub copies once mirrored beside it (ghcr.io/openzigs/node). Pinned
+# or not is IMG005's question, asked first.
 
 for hub in "${HUB}" "docker.io/library/${HUB}" "index.docker.io/library/${HUB}" \
   "registry-1.docker.io/library/${HUB}" "ghcr.io/someone-else/${HUB}" \
-  "ghcr.io/openzigs.example/${HUB}" "ghcr.io/openzigs${HUB}"; do
+  "ghcr.io/openzigs.example/${HUB}" "ghcr.io/openzigs${HUB}" \
+  "ghcr.io/openzigs/${HUB}" "ghcr.io/openzigs/library/${HUB}" "ghcr.io/openzigs/dhi-${HUB}" \
+  "ghcr.io/openzigs/dhi${HUB}" "ghcr.io/openzigs/DHI/${HUB}"; do
   new_fixture
   printf 'FROM %s\n' "${hub}" > "${tmp}/repo/apps/instance/Dockerfile"
   run_check
   assert_exit "a base image from outside the mirror fails: ${hub%%@*}" 1
-  assert_says 'as IMG008, naming it' "IMG008 apps/instance/Dockerfile's base image is not from the project's mirror (ghcr.io/openzigs/): ${hub}"
+  assert_says 'as IMG008, naming it' "IMG008 apps/instance/Dockerfile's base image is not from the project's mirror (ghcr.io/openzigs/dhi/): ${hub}"
   assert_not_asked 'without pulling it' 'docker pull'
 done
 
@@ -410,13 +414,13 @@ new_fixture
 printf 'FROM %s AS install\nFROM %s\n' "${PINNED}" "${HUB}" > "${tmp}/repo/apps/instance/Dockerfile"
 run_check
 assert_exit 'a second stage back on Docker Hub fails' 1
-assert_says 'as IMG008, naming the second base' "from the project's mirror (ghcr.io/openzigs/): ${HUB}"
+assert_says 'as IMG008, naming the second base' "from the project's mirror (ghcr.io/openzigs/dhi/): ${HUB}"
 
 new_fixture
 printf 'FROM --platform=linux/amd64 %s AS run\n' "${HUB}" > "${tmp}/repo/apps/instance/Dockerfile"
 run_check
 assert_exit 'a Docker Hub base behind an option fails' 1
-assert_says 'as IMG008, naming the image rather than the option' "(ghcr.io/openzigs/): ${HUB}"
+assert_says 'as IMG008, naming the image rather than the option' "(ghcr.io/openzigs/dhi/): ${HUB}"
 
 new_fixture
 printf 'FROM %s AS install\nFROM install\n' "${PINNED}" > "${tmp}/repo/apps/instance/Dockerfile"
@@ -429,7 +433,8 @@ new_fixture
 cp "${SCRIPT_DIR}/../apps/instance/Dockerfile" "${tmp}/repo/apps/instance/Dockerfile"
 run_check
 assert_exit 'the committed apps/instance/Dockerfile passes IMG005 and IMG008' 0
-assert_asked 'and its base is pulled from the mirror' 'docker pull --quiet ghcr.io/openzigs/'
+assert_asked 'and its build stage is pulled from the DHI mirror' 'docker pull --quiet ghcr.io/openzigs/dhi/node:26.14.0-debian13-dev@sha256:'
+assert_asked 'and so is its final stage' 'docker pull --quiet ghcr.io/openzigs/dhi/node:26.14.0-debian13@sha256:'
 
 # --- IMG010 and IMG011 (#3776) ----------------------------------------------------
 # The final stage runs on a Docker Hardened Image: no shell, so no RUN in it,
