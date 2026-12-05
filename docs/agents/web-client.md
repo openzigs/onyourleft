@@ -931,5 +931,9 @@ apps/                 AGPL-3.0-or-later, without exception
                         nothing; its every string is `text.ts`. ⚠️ One place
                         writes an offered threshold: `analysis/set-threshold-
                         power.ts`, used by its "From your rides" card and the
-                        Ride screen's test offer alike — never a second writer
+                        Ride screen's test offer alike — never a second writer.
+                        Since #3684 its *Before you start* step (`step=ready`,
+                        `views/find-threshold/BeforeYouStart.tsx`) is the only
+                        link to the Ride screen; its times and starting point
+                        are `before-you-start.ts`'s, from the templates
 ```
