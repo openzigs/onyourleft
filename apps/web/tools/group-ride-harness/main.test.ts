@@ -2,8 +2,9 @@
 
 /**
  * #3309: the command, and the file it writes. The rides here are short
- * (`SHORT`, a 1.5 km course of this file's own) so two whole runs fit in a
- * case; the fixture courses are ridden by `marks.*.test.ts`.
+ * (`SHORT`, a 1.5 km course of this file's own) so a whole run fits in a
+ * case, and the case that runs twice rides `BRIEF`, a fifth of it (#3755);
+ * the fixture courses are ridden by `marks.*.test.ts`.
  */
 
 import { GROUP_RIDE_CODE_VERSION } from '@onyourleft/domain';
@@ -31,6 +32,22 @@ const SHORT: HarnessCourse = {
   ]),
 };
 
+/**
+ * `SHORT` at a fifth of its length, 300 m, for the case that runs the harness
+ * twice (#3755): two runs of `SHORT` are over 5 s on a loaded runner, and a
+ * case's time is not raised (#1688). The same four stretches, so the rides
+ * still climb, descend and finish.
+ */
+const BRIEF: HarnessCourse = {
+  name: 'hilly',
+  profile: courseOf([
+    [100, 0],
+    [60, 6],
+    [60, -6],
+    [80, 0],
+  ]),
+};
+
 const shortRide = (asked: RideAsked): RideRecord => rideScripted({ ...asked, course: SHORT });
 
 /** A run of `args` with the short ride, what it printed and what it wrote. */
@@ -53,8 +70,11 @@ async function run(
 
 describe('the group-ride harness', () => {
   it('two runs give byte-identical scores', () => {
-    const first = resultFileText(runHarness(['absent'], [SHORT]));
-    const second = resultFileText(runHarness(['absent'], [SHORT]));
+    // #3755: the screen rider changes role and is cued eight times in these
+    // 300 m, and their scores change with the seed, so the bytes compared
+    // carry the rules' own choices and not only a steady line.
+    const first = resultFileText(runHarness(['screen'], [BRIEF]));
+    const second = resultFileText(runHarness(['screen'], [BRIEF]));
     expect(second).toBe(first);
     expect(first).toContain('"seed": 3309');
   });
