@@ -25,6 +25,10 @@ export interface WorkerSettings {
   readonly compression: boolean;
   readonly maxBufferedBytes: number;
   readonly pingIntervalMs: number;
+  /** How long a socket has to be seated (#3749): `room-host.ts` §`DEFAULT_HELLO_DEADLINE_MS` when absent. */
+  readonly helloDeadlineMs?: number;
+  /** Whether the instance has a ceiling on riders seated (#3749): each hello then asks the router. */
+  readonly seatCeiling?: boolean;
 }
 
 /** The parts of the upgrade request `ws` reads, copied: the request itself cannot cross. */
@@ -44,11 +48,18 @@ export type ToWorker =
        * it only if it still holds it, and otherwise refuses `room-closed`.
        */
       readonly started: boolean;
+      /**
+       * Taken past the instance's socket ceiling (#3749): seated only if its
+       * hello rejoins a seat its athlete holds (`room-host.ts` §`accept`).
+       */
+      readonly probation: boolean;
       readonly request: UpgradeRequest;
       /** Bytes the HTTP parser read past the request head, base64 — almost always empty. */
       readonly head: string;
     }
   | { readonly type: 'admitted'; readonly id: number; readonly admission: Admission | null }
+  /** The router's answer to `seat-take` (#3749): whether a new seat may be taken, held until `seat-release`. */
+  | { readonly type: 'seat-granted'; readonly id: number; readonly ok: boolean }
   | {
       readonly type: 'start';
       readonly id: number;
@@ -101,6 +112,12 @@ export type FromWorker =
   | { readonly type: 'race-finished'; readonly roomId: string }
   | { readonly type: 'room-closed'; readonly roomId: string; readonly phase: RoomPhase }
   | { readonly type: 'socket-closed'; readonly socketId: string }
+  /** This worker's seats on the road changed (#3749): counts only. */
+  | { readonly type: 'seats'; readonly seated: number; readonly held: number }
+  /** May a hello take a new seat? (#3749) Answered `seat-granted`. */
+  | { readonly type: 'seat-take'; readonly id: number }
+  /** A `seat-granted` `ok` is given back: its hello has been handled, and `seats` sent first. */
+  | { readonly type: 'seat-release' }
   /** The room closed a socket for a protocol reason (#1400): counts only. */
   | {
       readonly type: 'protocol-close';

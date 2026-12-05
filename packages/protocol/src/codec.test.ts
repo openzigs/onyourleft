@@ -113,6 +113,8 @@ const MESSAGES: readonly ProtocolMessage[] = [
     },
   },
   { type: 'refuse', reason: 'physics-mismatch' },
+  // #3749, version 6.
+  { type: 'refuse', reason: 'instance-full' },
   { type: 'voice', voiceInvite: 'https://discord.gg/Ab3-new2' },
   { type: 'voice' },
   { type: 'frame', tick: 0, riders: [] },
@@ -400,8 +402,14 @@ describe('what the decoder refuses — one check, one reason', () => {
   });
 
   it('refuses a version-4 build, which would refuse a group line’s welcome and frame — #3433', () => {
-    expect(PROTOCOL_VERSION).toBe(5);
     expect(refusalOf(decodeClientMessage(hello({ protocol: 4 }), PHYSICS))).toBe(
+      'protocol-mismatch',
+    );
+  });
+
+  it('refuses a version-5 build, which would refuse an instance-full refusal as malformed — #3749', () => {
+    expect(PROTOCOL_VERSION).toBe(6);
+    expect(refusalOf(decodeClientMessage(hello({ protocol: 5 }), PHYSICS))).toBe(
       'protocol-mismatch',
     );
   });

@@ -18,7 +18,12 @@ import type { AddressInfo } from 'node:net';
 
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { CLOSED_BY_ROOM, type RoomUnderTest, type Transcript } from '../conformance-testing.ts';
+import {
+  CLOSED_BY_ROOM,
+  seatsOnTheRoad,
+  type RoomUnderTest,
+  type Transcript,
+} from '../conformance-testing.ts';
 import type { Admit, ConnectionId } from '../core/room.ts';
 import type { RoomSettings } from '../core/settings.ts';
 import type { RaceStarter } from '../room-plan.ts';
@@ -77,11 +82,27 @@ export async function serveHost(
   };
 }
 
-/** The Node adapter over real sockets, as the conformance script drives it. */
-export function nodeRoom(settings: RoomSettings, admit: Admit): RoomUnderTest {
+/**
+ * The Node adapter over real sockets, as the conformance script drives it.
+ * With `seatCeiling`, its instance seats at most that many riders (#3749),
+ * asked through the host's `SeatCeiling` as the router answers it.
+ */
+export function nodeRoom(
+  settings: RoomSettings,
+  admit: Admit,
+  seatCeiling?: number,
+): RoomUnderTest {
   let nowMs = 0;
   const handled = new Map<ConnectionId, number>();
   const options: HostOptions = {
+    ...(seatCeiling === undefined
+      ? {}
+      : {
+          seatCeiling: {
+            take: () => Promise.resolve(seatsOnTheRoad(host.view(ROOM_ID)) < seatCeiling),
+            release: () => undefined,
+          },
+        }),
     now: () => nowMs,
     admit: (_roomId, ticket) => Promise.resolve(admit(ticket)),
     driven: true,

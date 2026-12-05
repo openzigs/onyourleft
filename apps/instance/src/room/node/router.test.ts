@@ -7,7 +7,7 @@
 
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { encodeMessage, type Frame } from '@onyourleft/protocol';
@@ -15,7 +15,13 @@ import { encodeMessage, type Frame } from '@onyourleft/protocol';
 import { logEvent, REDACTED } from '../../log.ts';
 import { helloText } from '../core/room-testing.ts';
 import { until } from './node-room-testing.ts';
-import { closeFrameBytes, roomHash, type RoomLookup } from './router.ts';
+import {
+  closeFrameBytes,
+  HANDSHAKE_HEADERS,
+  handshakeHeaders,
+  roomHash,
+  type RoomLookup,
+} from './router.ts';
 import {
   joinRoom,
   ridePlan,
@@ -418,5 +424,119 @@ describe('compression is off unless the operator turns it on — #780 criterion 
     });
     const client = await join('squeezed', undefined);
     expect(client.extensions).toMatch(/^permessage-deflate/);
+  });
+});
+
+describe('what a worker is handed of the upgrade request — #3749', () => {
+  /** An address from the documentation range (RFC 5737): no real client's. */
+  const ADDRESS = '203.0.113.77';
+
+  it('keeps only the headers the handshake reads', () => {
+    expect(
+      handshakeHeaders({
+        host: 'ride.example',
+        upgrade: 'websocket',
+        connection: 'Upgrade',
+        'sec-websocket-key': 'k',
+        'sec-websocket-version': '13',
+        'x-forwarded-for': ADDRESS,
+        'cf-connecting-ip': ADDRESS,
+        cookie: 'c',
+      }),
+    ).toEqual({
+      upgrade: 'websocket',
+      connection: 'Upgrade',
+      'sec-websocket-key': 'k',
+      'sec-websocket-version': '13',
+    });
+  });
+
+  it('hands a worker no client-address header through the router, and no log line of the run names it', async () => {
+    const lines: string[] = [];
+    const written = [vi.spyOn(process.stdout, 'write'), vi.spyOn(process.stderr, 'write')];
+    try {
+      harness = await startRouter({
+        workers: 1,
+        workerModule: fileURLToPath(new URL('./header-echo-worker-testing.ts', import.meta.url)),
+        event: (event, detail) => {
+          logEvent((line) => lines.push(line), event, detail);
+        },
+      });
+      const socket = new WebSocket(`${harness.url}/v1/rooms/echo/socket`, {
+        headers: { 'x-forwarded-for': ADDRESS, 'cf-connecting-ip': ADDRESS, 'x-real-ip': ADDRESS },
+      });
+      socket.on('error', () => undefined);
+      const received = await new Promise<string>((done) => {
+        socket.once('message', (data) => done((data as Buffer).toString('utf8')));
+      });
+      socket.terminate();
+      const headers = JSON.parse(received) as Record<string, string>;
+      expect(headers['sec-websocket-key']).toBeDefined();
+      for (const name of Object.keys(headers)) expect(HANDSHAKE_HEADERS).toContain(name);
+      expect(received).not.toContain(ADDRESS);
+      const logged = [
+        ...lines,
+        ...written.flatMap((spy) => spy.mock.calls.map((call) => String(call[0]))),
+      ];
+      for (const line of logged) expect(line).not.toContain(ADDRESS);
+    } finally {
+      for (const spy of written) spy.mockRestore();
+    }
+  });
+});
+
+describe('an instance’s ceilings, through the router and its workers — #3749', () => {
+  const refusedFull = async (client: RoomClient) => {
+    expect(await client.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(client.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+  };
+
+  it('seats no more riders than the ceiling over two workers, however many say hello at once', async () => {
+    harness = await startRouter({ workers: 2, ceilings: { seated: 3 } });
+    const riders = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => join(`seat-${String(i)}`, `ticket-r${String(i)}`)),
+    );
+    await until(() => riders.every((r) => r.messages.length > 0), 'every answer', WAIT_MS);
+    expect(riders.filter(welcomed)).toHaveLength(3);
+    const refused = riders.filter((r) => !welcomed(r));
+    expect(refused).toHaveLength(3);
+    for (const client of refused) await refusedFull(client);
+    expect(harness.router.counts().seated).toBe(3);
+  });
+
+  it('starts no room past the rooms ceiling, and still seats a rider in a room that is running', async () => {
+    harness = await startRouter({ workers: 1, ceilings: { rooms: 1 } });
+    const ann = await join('first', 'ticket-ann');
+    await until(() => welcomed(ann), 'ann’s welcome', WAIT_MS);
+    expect(harness.router.roomsFull()).toBe(true);
+    await refusedFull(await join('second', 'ticket-bob'));
+    expect(harness.router.holds('second')).toBe(false);
+    const cat = await join('first', 'ticket-cat');
+    await until(() => welcomed(cat), 'cat’s welcome', WAIT_MS);
+    expect(harness.router.refusals()).toEqual({ 'instance-full': 1 });
+  });
+
+  it('refuses a socket past the socket ceiling, and still lets a dropped rider back into the seat they hold', async () => {
+    harness = await startRouter({ workers: 1, ceilings: { sockets: 2 } });
+    const ann = await join('full', 'ticket-ann');
+    const bob = await join('full', 'ticket-bob');
+    await until(() => welcomed(ann) && welcomed(bob), 'both welcomes', WAIT_MS);
+    await refusedFull(await join('full', 'ticket-cat'));
+    // With no seat held, a socket past the ceiling is refused before any hello.
+    await refusedFull(await join('full', undefined));
+    // Ann drops: her seat is held, and her socket's place is free.
+    ann.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 1, 'ann’s socket to go', WAIT_MS);
+    expect(harness.router.counts().seated).toBe(2);
+    // A socket that says nothing takes that place: the ceiling is reached again…
+    await join('full', undefined);
+    expect(harness.router.counts().sockets).toBe(2);
+    // …and a new rider past it is refused at hello, on probation…
+    await refusedFull(await join('full', 'ticket-dee'));
+    await until(() => harness?.router.counts().sockets === 2, 'dee’s socket to go', WAIT_MS);
+    // …while Ann, past it too, gets her own seat back.
+    const annAgain = await join('full', 'ticket-ann');
+    await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
   });
 });

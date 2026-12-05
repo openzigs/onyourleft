@@ -10614,7 +10614,14 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "$ref": "#/components/responses/unavailable"
+            "description": "One of `unavailable`, `instance_full`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -14232,7 +14239,8 @@
                   "unavailable",
                   "analysis_off",
                   "pictures_off",
-                  "routing_off"
+                  "routing_off",
+                  "instance_full"
                 ]
               },
               "message": {
@@ -14914,6 +14922,16 @@
       },
       "routing_off": {
         "description": "`routing_off` (503), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "instance_full": {
+        "description": "`instance_full` (503), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {

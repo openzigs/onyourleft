@@ -5,7 +5,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-import { encodeMessage } from '@onyourleft/protocol';
+import { encodeMessage, type RefuseReason } from '@onyourleft/protocol';
 import { WebSocketServer } from 'ws';
 
 import { REFUSAL_CLOSE, ROOM_LOST, type CloseFrame } from '../close-codes.ts';
@@ -73,11 +73,74 @@ import type {
  *   refused `room-closed` the same way, even when its lookup read it as open
  *   just before the sweep closed it — so a rider is never placed in a room
  *   whose route is being deleted.
+ * - **The instance is full** (#3749, {@link InstanceCeilings}): a socket past
+ *   the socket ceiling, or the first socket of a room not running while the
+ *   rooms ceiling is reached, is refused `instance-full` the same way, in
+ *   words. ⚠️ A socket past the socket ceiling is still taken while the
+ *   instance has seats held by riders who dropped — one each — but only on
+ *   *probation*: its worker seats it only if its hello rejoins such a seat
+ *   (`room-host.ts` §`accept`), so a rider rejoining their own held seat is
+ *   never refused by a ceiling. The riders-seated ceiling is the worker's to
+ *   apply at hello, from the router's count ({@link RoomRouter.counts}).
  * - A ticket that is missing, wrong or spent is the ROOM's refusal, at hello
  *   (`room-host.ts`, `close-codes.ts`).
+ *
+ * ## What a worker is handed of the upgrade request
+ *
+ * Only the headers the WebSocket handshake reads ({@link HANDSHAKE_HEADERS}).
+ * Behind a proxy the request also carries the client's address, which no room
+ * reads and no worker is given (#3749).
  */
 
 export const ROOM_SOCKET_PATH = /^\/v1\/rooms\/([A-Za-z0-9_-]{1,128})\/socket$/;
+
+/**
+ * The request headers `ws` reads to complete a handshake (its
+ * `handleUpgrade`), and the only ones a worker is handed (#3749). `origin` is
+ * not among them: no room server checks it.
+ */
+export const HANDSHAKE_HEADERS: readonly string[] = [
+  'connection',
+  'upgrade',
+  'sec-websocket-key',
+  'sec-websocket-version',
+  'sec-websocket-protocol',
+  'sec-websocket-extensions',
+];
+
+/** `headers`, cut to {@link HANDSHAKE_HEADERS}. */
+export function handshakeHeaders(
+  headers: Readonly<Record<string, string | readonly string[] | undefined>>,
+): Record<string, string | readonly string[]> {
+  const kept: Record<string, string | readonly string[]> = {};
+  for (const name of HANDSHAKE_HEADERS) {
+    const value = headers[name];
+    if (value !== undefined) kept[name] = value;
+  }
+  return kept;
+}
+
+/**
+ * An operator's ceilings for the whole instance (#3749,
+ * `server-config.ts`): each `undefined` is none, today's behaviour.
+ *
+ * - `sockets` — room sockets held, seated or not, in a handshake or riding.
+ * - `rooms` — rooms running: placed on a live worker.
+ * - `seated` — riders seated across every room: connected, or dropped and
+ *   holding their seat inside the rejoin window.
+ */
+export interface InstanceCeilings {
+  readonly sockets?: number | undefined;
+  readonly rooms?: number | undefined;
+  readonly seated?: number | undefined;
+}
+
+/** What {@link InstanceCeilings} are measured against, now. */
+export interface InstanceCounts {
+  readonly sockets: number;
+  readonly rooms: number;
+  readonly seated: number;
+}
 
 /**
  * What the router is told about a room id.
@@ -122,6 +185,8 @@ export interface RouterOptions {
   readonly workerModule?: string;
   /** Start a new worker when one dies. On by default. */
   readonly respawn?: boolean;
+  /** The instance's ceilings (#3749). None unless the operator set them. */
+  readonly ceilings?: InstanceCeilings;
 }
 
 export interface WorkerStatus {
@@ -147,6 +212,12 @@ interface Slot {
   ready: Promise<void>;
   /** Sockets handed to this child that it has not yet reported closed. */
   readonly sockets: Map<string, Duplex>;
+  /** Its seats on the road, as it last reported them (#3749). */
+  seated: number;
+  /** How many of those are held by a rider who dropped. */
+  held: number;
+  /** New seats granted to its hellos and not yet given back. */
+  reserved: number;
 }
 
 const WORKER_MODULE = fileURLToPath(new URL('./worker-main.ts', import.meta.url));
@@ -249,7 +320,11 @@ export class RoomRouter {
   readonly #lookingUp = new Map<string, number>();
   /** Completes the handshake for a refusal the router gives itself. Never compresses. */
   readonly #refuser = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  /** Refusals the router gives itself, by reason (#3749): `/metrics`' `worker="router"`. */
+  readonly #refusals = new Map<string, number>();
   #nextSocket = 0;
+  /** Sockets past the ceiling checks and not yet handed to their worker (#3749). */
+  #arriving = 0;
   #nextRequest = 0;
   #stopping = false;
 
@@ -323,6 +398,40 @@ export class RoomRouter {
         if (this.#ending.get(roomId) === true) this.#ending.delete(roomId);
       }
     }
+  }
+
+  /** The instance's counts against its ceilings, now (#3749). */
+  counts(): InstanceCounts {
+    let sockets = this.#arriving;
+    let seated = 0;
+    for (const slot of this.#slots) {
+      if (!slot.alive) continue;
+      sockets += slot.sockets.size;
+      seated += slot.seated;
+    }
+    let rooms = 0;
+    for (const slot of this.#placement.values()) if (slot.alive) rooms += 1;
+    return { sockets, rooms, seated };
+  }
+
+  /** The ceilings it was given. */
+  ceilings(): InstanceCeilings {
+    return this.#options.ceilings ?? {};
+  }
+
+  /**
+   * Whether the rooms ceiling is reached (#3749): no room that is not running
+   * may start. Room creation asks it too, so it stores no route for a room
+   * nobody could ride now (`rooms/rooms.ts`).
+   */
+  roomsFull(): boolean {
+    const most = this.#options.ceilings?.rooms;
+    return most !== undefined && this.counts().rooms >= most;
+  }
+
+  /** Refusals the router gave itself, by reason. */
+  refusals(): Readonly<Record<string, number>> {
+    return Object.fromEntries(this.#refusals);
   }
 
   /** Which worker holds a room, by process id, or `undefined` if it is not placed. */
@@ -504,26 +613,45 @@ export class RoomRouter {
     const running = found.kind === 'started' && live?.alive === true;
     // #948: a room the sweep is ending is over, whatever the lookup read of it.
     if (ending || found.kind === 'ended' || (found.kind === 'started' && !running)) {
-      resumeReading(socket);
-      this.#refuser.handleUpgrade(request, socket, head, (ws) => {
-        ws.send(encodeMessage({ type: 'refuse', reason: 'room-closed' }));
-        const frame = REFUSAL_CLOSE['room-closed'];
-        ws.close(frame.code, frame.reason);
-      });
+      this.#refuseInWords(request, socket, head, 'room-closed');
       return;
+    }
+    // #3749: the instance's ceilings, before anything is placed or handed on.
+    const most = this.#options.ceilings?.sockets;
+    if (live?.alive !== true && this.roomsFull()) {
+      this.#refuseInWords(request, socket, head, 'instance-full');
+      return;
+    }
+    let probation = false;
+    if (most !== undefined) {
+      const { sockets } = this.counts();
+      let held = 0;
+      for (const each of this.#slots) if (each.alive) held += each.held;
+      if (sockets >= most + held) {
+        this.#refuseInWords(request, socket, head, 'instance-full');
+        return;
+      }
+      probation = sockets >= most;
     }
     const slot = this.#place(roomId);
     if (slot === undefined) {
       refuseHttp(socket, 503, 'Service Unavailable');
       return;
     }
-    await slot.ready;
+    // Counted from here, not only once handed on: two sockets waiting on the
+    // same worker's start must not both pass the socket ceiling's last place.
+    this.#arriving += 1;
+    try {
+      await slot.ready;
+    } finally {
+      this.#arriving -= 1;
+    }
     this.#nextSocket += 1;
     const socketId = `${String(slot.index)}-${String(this.#nextSocket)}`;
     const copy: UpgradeRequest = {
       method: request.method,
       url: request.url ?? '/',
-      headers: request.headers,
+      headers: handshakeHeaders(request.headers),
     };
     slot.sockets.set(socketId, socket);
     const message: ToWorker = {
@@ -533,6 +661,7 @@ export class RoomRouter {
       // A started race is joined only where it is still held: the worker
       // checks, because a `room-closed` it sent may still be in flight (#897).
       started: found.kind === 'started',
+      probation,
       request: copy,
       head: head.toString('base64'),
     };
@@ -550,6 +679,28 @@ export class RoomRouter {
     });
   }
 
+  /**
+   * Completes the handshake HERE and refuses the socket in words — `refuse
+   * <reason>`, then the close for it — so a client is told why rather than
+   * shown a failed upgrade. Counted, if it is `instance-full` (#3749).
+   */
+  #refuseInWords(
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    reason: RefuseReason,
+  ): void {
+    if (reason === 'instance-full') {
+      this.#refusals.set(reason, (this.#refusals.get(reason) ?? 0) + 1);
+    }
+    resumeReading(socket);
+    this.#refuser.handleUpgrade(request, socket, head, (ws) => {
+      ws.send(encodeMessage({ type: 'refuse', reason }));
+      const frame = REFUSAL_CLOSE[reason];
+      ws.close(frame.code, frame.reason);
+    });
+  }
+
   #place(roomId: string): Slot | undefined {
     const placed = this.#placement.get(roomId);
     if (placed?.alive === true) return placed;
@@ -561,7 +712,11 @@ export class RoomRouter {
   }
 
   #spawn(index: number): Slot {
-    const settings: WorkerSettings = { ...this.#options.worker, index };
+    const settings: WorkerSettings = {
+      ...this.#options.worker,
+      index,
+      seatCeiling: this.#options.ceilings?.seated !== undefined,
+    };
     const child = fork(this.#options.workerModule ?? WORKER_MODULE, [JSON.stringify(settings)], {
       serialization: 'json',
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -575,6 +730,9 @@ export class RoomRouter {
         readied = done;
       }),
       sockets: new Map(),
+      seated: 0,
+      held: 0,
+      reserved: 0,
     };
     child.on('message', (message: FromWorker) => {
       this.#fromWorker(slot, message, readied);
@@ -613,6 +771,24 @@ export class RoomRouter {
       case 'room-closed':
         if (this.#placement.get(message.roomId) === slot) this.#placement.delete(message.roomId);
         this.#track(this.#options.onRoomClosed?.(message.roomId, message.phase));
+        return;
+      case 'seats':
+        slot.seated = message.seated;
+        slot.held = message.held;
+        return;
+      case 'seat-take': {
+        // #3749: every seat on the road and every grant not yet given back,
+        // on every worker — so two hellos at once cannot both take the last.
+        const most = this.#options.ceilings?.seated;
+        let taken = 0;
+        for (const each of this.#slots) if (each.alive) taken += each.seated + each.reserved;
+        const ok = most === undefined || taken < most;
+        if (ok) slot.reserved += 1;
+        this.#post(slot, { type: 'seat-granted', id: message.id, ok });
+        return;
+      }
+      case 'seat-release':
+        slot.reserved = Math.max(0, slot.reserved - 1);
         return;
       case 'socket-closed': {
         const copy = slot.sockets.get(message.socketId);

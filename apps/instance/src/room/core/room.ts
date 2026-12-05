@@ -189,6 +189,18 @@ export interface Admission {
  */
 export type Admit = (ticket: string) => Admission | undefined;
 
+/**
+ * Whether the INSTANCE has room for one more rider seated (#3749), asked only
+ * for a hello that would take a NEW seat — never for a rider rejoining a seat
+ * they still hold — and only once every other check has passed, so a `false`
+ * refuses `instance-full` before anything in the room changes. Injected,
+ * because a room cannot see the other rooms on its instance: the Node adapter
+ * asks its router (`node/room-host.ts` §`SeatCeiling`), and the Durable
+ * Object adapter passes none — its platform bounds each object, and it has no
+ * instance-wide count to ask (`durable-object/room-object.ts`).
+ */
+export type MayTakeSeat = () => boolean;
+
 /** What the adapter must do. */
 export type Outbound =
   | { readonly kind: 'send'; readonly connection: ConnectionId; readonly message: RoomMessage }
@@ -324,8 +336,10 @@ interface Seat {
  *
  * @param settings from `roomSettings`, which has already refused what a room
  * cannot be built with.
+ * @param mayTakeSeat the instance's seat ceiling ({@link MayTakeSeat}); none
+ * when absent.
  */
-export function createRoom(settings: RoomSettings, admit: Admit): Room {
+export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: MayTakeSeat): Room {
   const seats = new Map<string, Seat>();
   const byConnection = new Map<ConnectionId, Seat>();
   let phase: RoomPhase = 'lobby';
@@ -479,6 +493,11 @@ export function createRoom(settings: RoomSettings, admit: Admit): Room {
     }
     if (seats.size >= settings.capacity) {
       return refuseAndClose(connection, 'room-full');
+    }
+    // #3749: the instance's own ceiling, last, and only for a NEW seat — a
+    // rejoin was attached above and never asks.
+    if (mayTakeSeat !== undefined && !mayTakeSeat()) {
+      return refuseAndClose(connection, 'instance-full');
     }
     const mass: Kilograms = kilograms(admission.declaredMassKilograms);
     const seat: Seat = {

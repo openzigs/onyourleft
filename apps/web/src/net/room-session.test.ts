@@ -273,6 +273,35 @@ describe('rejoin — ADR 0037 D-8.2', () => {
     expect(room.sockets).toHaveLength(1);
   });
 
+  it('takes instance-full as final, says the sentence, and asks the instance nothing more — #3749', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    await flush();
+    room.accept();
+    room.send({ type: 'refuse', reason: 'instance-full' });
+    room.closeFromServer(4007, 'instance-full');
+    // The requests the session sent: one ticket, one socket, and then nothing,
+    // however long the rider waits — no retry loop against a full instance.
+    await clock.advance(10 * 60_000);
+    expect(s.status).toEqual({ kind: 'refused', reason: 'instance-full' });
+    expect(room.tickets).toEqual(['ticket-0']);
+    expect(room.sockets).toHaveLength(1);
+  });
+
+  it('reads a bare 4007 close as instance-full too, when no refusal came before it — #3749', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    await flush();
+    room.accept();
+    room.closeFromServer(4007, 'instance-full');
+    await clock.advance(10 * 60_000);
+    expect(s.status).toEqual({ kind: 'refused', reason: 'instance-full' });
+    expect(room.tickets).toHaveLength(1);
+    expect(room.sockets).toHaveLength(1);
+  });
+
   it('asks again with a fresh ticket when one was spent or expired on the way, a few times', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();
@@ -428,8 +457,8 @@ describe('a race’s standings, as the room sends them — #1347', () => {
     session(room, clock);
     await flush();
     room.accept();
-    expect(PROTOCOL_VERSION).toBe(5);
-    expect(room.socket.sent[0]).toMatchObject({ type: 'hello', protocol: 5 });
+    expect(PROTOCOL_VERSION).toBe(6);
+    expect(room.socket.sent[0]).toMatchObject({ type: 'hello', protocol: 6 });
   });
 });
 

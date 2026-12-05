@@ -503,3 +503,65 @@ describe('the owner’s view of a room, and ending it — #2612', () => {
     expect(closed).toEqual(['lobby']);
   });
 });
+
+describe('an instance’s ceilings, as one host applies them — #3749', () => {
+  const ride = () =>
+    roomSettings({ kind: 'ride', ridingPosition: 'hoods', course: FLAT_COURSE, countdownMs: 0 });
+
+  it('closes a socket that is not seated by its deadline 1008 hello-expected, and lets it go', async () => {
+    const gone: string[] = [];
+    const { host, url } = await hosted(ride(), {
+      helloDeadlineMs: 100,
+      onSocketClosed: (socketId) => gone.push(socketId),
+    });
+    const silent = client(url);
+    const rider = client(url);
+    await Promise.all([silent.open, rider.open]);
+    rider.socket.send(helloText('ticket-ann'));
+    await until(() => silent.closed !== undefined, 'the silent socket to close', WAIT_MS);
+    expect(silent.closed).toEqual({ code: 1008 });
+    await until(() => gone.length === 1, 'the host to let it go', WAIT_MS);
+    expect(host.metrics().refusals['hello-expected']).toBe(1);
+    // The rider who said hello is past the deadline too, and still riding.
+    await new Promise((done) => setTimeout(done, 150));
+    expect(rider.closed).toBeUndefined();
+  });
+
+  it('asks the ceiling beside the ticket, refuses a new seat it says no to, and gives back each yes', async () => {
+    let room = 1;
+    let released = 0;
+    const told: { seated: number; held: number }[] = [];
+    const { host, url } = await hosted(ride(), {
+      seatCeiling: {
+        take: () => {
+          const ok = room > 0;
+          if (ok) room -= 1;
+          return Promise.resolve(ok);
+        },
+        release: () => {
+          released += 1;
+        },
+      },
+      onSeats: (seats) => told.push(seats),
+    });
+    const ann = client(url);
+    await ann.open;
+    ann.socket.send(helloText('ticket-ann'));
+    await until(() => host.view('conformance')?.seats.length === 1, 'ann seated', WAIT_MS);
+    const bob = client(url);
+    await bob.open;
+    bob.socket.send(helloText('ticket-bob'));
+    await until(() => bob.closed !== undefined, 'bob refused', WAIT_MS);
+    expect(bob.closed).toEqual({ code: 4007 });
+    expect(host.view('conformance')?.seats.map((s) => s.athleteId)).toEqual(['ann']);
+    expect(released).toBe(1);
+    expect(host.metrics().refusals['instance-full']).toBe(1);
+    // Ann drops: her seat is held, and still counted.
+    ann.socket.terminate();
+    await until(() => told.length === 2, 'the held seat to be told', WAIT_MS);
+    expect(told).toEqual([
+      { seated: 1, held: 0 },
+      { seated: 1, held: 1 },
+    ]);
+  });
+});

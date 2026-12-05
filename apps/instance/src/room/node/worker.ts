@@ -33,6 +33,7 @@ function send(message: FromWorker): void {
 }
 
 const pending = new Map<number, (admission: Admission | undefined) => void>();
+const seatsPending = new Map<number, (ok: boolean) => void>();
 let nextRequest = 0;
 
 const host = new RoomHost({
@@ -61,6 +62,22 @@ const host = new RoomHost({
     }),
   maxBufferedBytes: settings.maxBufferedBytes,
   pingIntervalMs: settings.pingIntervalMs,
+  ...(settings.helloDeadlineMs === undefined ? {} : { helloDeadlineMs: settings.helloDeadlineMs }),
+  // #3749: the instance's seat ceiling is the router's, which sees every worker.
+  onSeats: ({ seated, held }) => send({ type: 'seats', seated, held }),
+  ...(settings.seatCeiling === true
+    ? {
+        seatCeiling: {
+          take: () =>
+            new Promise<boolean>((resolve) => {
+              nextRequest += 1;
+              seatsPending.set(nextRequest, resolve);
+              send({ type: 'seat-take', id: nextRequest });
+            }),
+          release: () => send({ type: 'seat-release' }),
+        },
+      }
+    : {}),
 });
 
 /**
@@ -107,6 +124,7 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
             message.started,
             message.plan.startedBy,
             message.plan.voiceInvite,
+            message.probation,
           );
         },
       );
@@ -121,6 +139,12 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
       const resolve = pending.get(message.id);
       pending.delete(message.id);
       resolve?.(message.admission ?? undefined);
+      return;
+    }
+    case 'seat-granted': {
+      const resolve = seatsPending.get(message.id);
+      seatsPending.delete(message.id);
+      resolve?.(message.ok);
       return;
     }
     case 'start':

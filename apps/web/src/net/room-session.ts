@@ -110,8 +110,20 @@ export const KEEPALIVE_INTERVAL_MS = 500;
 /** How many refused tickets in a row are retried before the session gives up. */
 const TICKET_REFUSALS_RETRIED = 2;
 
-/** Close codes a room ends a connection with that mean "do not come back" (`close-codes.ts`). */
-const FINAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4004, 4005, 4006]);
+/**
+ * Close codes a room ends a connection with that mean "do not come back" (`close-codes.ts`).
+ * 4007 is `instance-full` (#3749): the rider is told, and nothing more is asked
+ * of the instance until they ask again — never a retry loop against a box
+ * that is already carrying all it can.
+ */
+const FINAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4004, 4005, 4006, 4007]);
+
+/** The refusal a final close code says, when no `refuse` came before it. */
+function refusalOfCloseCode(code: number): RefuseReason | 'replaced' {
+  if (code === 4006) return 'replaced';
+  if (code === 4007) return 'instance-full';
+  return 'room-closed';
+}
 
 /**
  * Why no ticket will come, however often it is asked — each its own sentence
@@ -705,7 +717,7 @@ export class RoomSession {
           return;
         }
         if (FINAL_CLOSE_CODES.has(code)) {
-          this.#setStatus({ kind: 'refused', reason: code === 4006 ? 'replaced' : 'room-closed' });
+          this.#setStatus({ kind: 'refused', reason: refusalOfCloseCode(code) });
           return;
         }
         this.#lose();
