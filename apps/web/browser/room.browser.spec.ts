@@ -58,13 +58,22 @@ const ROOM_GATE_TESTING = new URL('../../instance/src/room/room-gate-testing.ts'
 
 let instance: RoomGateInstance;
 
+/**
+ * Close a gate instance a `beforeAll` started — or nothing, when it threw
+ * before it had one (#3762). Reading `close` off `undefined` would put a
+ * `TypeError` in the report in place of the start's own error.
+ */
+async function closeIfStarted(started: RoomGateInstance | undefined): Promise<void> {
+  await started?.close();
+}
+
 test.beforeAll(async () => {
   const testing = (await import(ROOM_GATE_TESTING)) as RoomGateTesting;
   instance = await testing.startRoomGateInstance();
 });
 
 test.afterAll(async () => {
-  await instance.close();
+  await closeIfStarted(instance);
 });
 
 async function rider(
@@ -149,7 +158,7 @@ test.describe('an edge drops every room socket mid-ride — #782, ruling Q3/Q6',
     behind = await testing.startRoomGateInstanceBehindEdge();
   });
   test.afterAll(async () => {
-    await behind.close();
+    await closeIfStarted(behind);
   });
 
   /** How far the room may carry a rider on 200 W on the level in `ms` — generously. */
@@ -250,7 +259,7 @@ test.describe('a group ride made, shared by its code, joined and ridden — #784
     own = await testing.startRoomGateInstance();
   });
   test.afterAll(async () => {
-    await own.close();
+    await closeIfStarted(own);
   });
 
   test('the joining page draws the maker’s route, fetched by hash and checked, and the two ride together; an altered route is refused', async ({
@@ -330,7 +339,7 @@ test.describe('a lap race in a room, through an edge restart — #1911', () => {
     racing = await testing.startLapRaceGateInstanceBehindEdge();
   });
   test.afterAll(async () => {
-    await racing.close();
+    await closeIfStarted(racing);
   });
 
   const lap = (page: Page): Promise<LapSample | undefined> =>
@@ -391,7 +400,7 @@ test.describe('a private lap race made, joined by its code, ridden and published
     own = await testing.startRoomGateInstance();
   });
   test.afterAll(async () => {
-    await own.close();
+    await closeIfStarted(own);
   });
 
   const lap = (page: Page): Promise<LapSample | undefined> =>
