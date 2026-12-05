@@ -908,8 +908,14 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   day, in the database, so a restart does not reset it. Over it, a send is refused before any
   connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
   does. A send that fails still counts: the provider may have counted it.
+- **keeps the last quarter of that budget for recovery codes.** A confirmation mail goes to an
+  address the caller chose, so confirmations stop a quarter short of the budget (60 of 80): however
+  many go first, a rider who has lost their devices can still be mailed a code. One account may also
+  give at most three addresses a UTC day; over that, or once the confirmations' share is spent, the
+  answer is `rate_limited`, the same as the hourly limit's.
 - **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
-  `connection`, `tls`, `auth`, `refused-by-server`, `protocol` or `other`) or `refused` (`budget`).
+  `connection`, `tls` (a certificate refused is `tls`), `auth`, `refused-by-server`, `protocol` or
+  `other`) or `refused` (`budget`).
   Never the address, the code, the subject, the body or the server's own words, which quote the
   address. A recovery request whose mail failed answers as an unknown address does and stores no code.
 
@@ -918,7 +924,9 @@ for an address the instance holds waits for the SMTP round trip (up to about a m
 `204`, and an unknown address answers at once, so the timing tells an observer whether an address is
 held. #3743 makes the two answer alike. The mailer also refuses, before any send, an address that
 nodemailer's parser would read as a different mailbox (a comma, semicolon, quote or angle bracket
-that changes who receives it).
+that changes who receives it). It greets the server (EHLO) with the domain of
+`OYL_INSTANCE_SMTP_FROM`, never the machine's host name, which relays copy into a header every
+recipient can read.
 
 Whoever writes another mailer, read the rest of this section first.
 

@@ -189,6 +189,19 @@ export interface IdentityLimits {
    */
   readonly confirmationRequestsPerAthlete: RateLimit;
   /**
+   * How many times one athlete may give an address in a UTC day (the Fable
+   * review of #3769), on top of {@link confirmationRequestsPerAthlete}: every
+   * confirmation is a mail against the instance's one daily send budget
+   * (`mail/smtp-mailer.ts`), and five an hour let one account spend it.
+   * Over it the answer is `rate_limited`, like the hourly limit's.
+   *
+   * A count, not a {@link RateLimit}, because its window is a day: its key is
+   * an athlete id, which the store holds anyway, never an internet or email
+   * address, so the privacy policy's hour (#892) is not what bounds it. The
+   * window is the UTC day, the budget's own, and is swept at its end.
+   */
+  readonly confirmationRequestsPerAthletePerDay: number;
+  /**
    * How many links one athlete may have mailed to one address. Keyed by the
    * PAIR, so one athlete cannot use up another's share: Mallory asking for
    * Anna's address as often as she likes leaves Anna's own requests untouched.
@@ -269,6 +282,9 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   emailRecoveryPerAddress: { limit: 3, windowMs: 60 * 60_000 },
   registrationPerAddress: { limit: 3, windowMs: 60 * 60_000 },
   confirmationRequestsPerAthlete: { limit: 5, windowMs: 60 * 60_000 },
+  // Chosen: a rider gives an address once, and again for a typo; three a day
+  // is far under the daily send budget, so no one account can spend it.
+  confirmationRequestsPerAthletePerDay: 3,
   confirmationsPerAthleteAddress: { limit: 3, windowMs: 60 * 60_000 },
   confirmationsPerAddress: { limit: 10, windowMs: 60 * 60_000 },
   firstLinksPerAddress: { limit: 3, windowMs: 60 * 60_000 },
@@ -630,6 +646,13 @@ export interface Identity {
   allowSessionlessSealedRequest(address: string | null): boolean;
 }
 
+/** A UTC day, in milliseconds: the window of a daily count, aligned to midnight UTC. */
+const DAY_MS = 24 * 60 * 60_000;
+
+/** A mailer's refusal because the day's send budget is spent (`mail/smtp-mailer.ts`). */
+const isBudgetSpent = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'MailBudgetSpent';
+
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
   fields === undefined ? { ok: false, code } : { ok: false, code, fields };
 
@@ -791,6 +814,10 @@ export function createIdentity(options: IdentityOptions): Identity {
   const perAddress = createRateLimiter(limits.challengePerAddress, now);
   const emailPerAddress = createRateLimiter(limits.emailRecoveryPerAddress, now);
   const confirmationRequests = createRateLimiter(limits.confirmationRequestsPerAthlete, now);
+  const confirmationRequestsToday = createRateLimiter(
+    { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
+    now,
+  );
   const confirmationsPerPair = createRateLimiter(limits.confirmationsPerAthleteAddress, now);
   const confirmationsPerAddress = createRateLimiter(limits.confirmationsPerAddress, now);
   const firstLinksPerAddress = createRateLimiter(limits.firstLinksPerAddress, now);
@@ -1095,6 +1122,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     perAddress,
     emailPerAddress,
     confirmationRequests,
+    confirmationRequestsToday,
     confirmationsPerPair,
     confirmationsPerAddress,
     firstLinksPerAddress,
@@ -1118,6 +1146,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.challengePerAddress,
       limits.emailRecoveryPerAddress,
       limits.confirmationRequestsPerAthlete,
+      { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
       limits.confirmationsPerAthleteAddress,
       limits.confirmationsPerAddress,
       limits.firstLinksPerAddress,
@@ -1565,6 +1594,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       // time would otherwise have the instance mail anyone, as often as it
       // liked. The refusal depends on the caller's count alone.
       if (!confirmationRequests.allow(caller.athleteId)) return refuse('rate_limited');
+      if (!confirmationRequestsToday.allow(caller.athleteId)) return refuse('rate_limited');
       // The same answer whether or not somebody holds the address (#865): a
       // link goes to it either way, and only following it binds anything.
       // The account's age decides the first-link exception (#889's B2); an
@@ -1589,8 +1619,12 @@ export function createIdentity(options: IdentityOptions): Identity {
             confirmation.token,
             confirmationMailText(confirmation.token, askedBy),
           );
-        } catch {
-          return refuse('internal');
+        } catch (error) {
+          // A spent budget (`mail/smtp-mailer.ts` §`MailBudgetSpent`, matched
+          // by name so the core needs no adapter) is a daily condition, not a
+          // fault: answered as the other refusals are, so neither the app nor
+          // a caller counting its answers learns where the budget stands.
+          return refuse(isBudgetSpent(error) ? 'rate_limited' : 'internal');
         }
         // Replaces THIS KEY's earlier unconfirmed code, if any, so the table
         // holds at most one pending confirmation a key (#883, #1194).
