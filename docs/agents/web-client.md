@@ -920,5 +920,13 @@ apps/                 AGPL-3.0-or-later, without exception
     src/workouts/       the workout library and builder (#14) — the read
                         budget, the row model that quotes no watts, the one
                         place a typed percentage becomes a share, and since
-                        #202 saving one to a file and reading one back
+                        #202 saving one to a file and reading one back.
+                        Since #3683 `find-threshold/`: Find your threshold,
+                        `#/workouts/find-threshold` (in ALL_ROUTES, not the
+                        navigation), whose three answers ARE the address
+                        (`answers.ts`), so it holds no state and rides
+                        nothing; its every string is `text.ts`. ⚠️ One place
+                        writes an offered threshold: `analysis/set-threshold-
+                        power.ts`, used by its "From your rides" card and the
+                        Ride screen's test offer alike — never a second writer
 ```
