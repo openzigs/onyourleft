@@ -65,6 +65,7 @@ import { OWNER_CLAIM_TEXT } from './OwnerClaim';
 import { ERASE_REFUSAL_TEXT, type StatementsPort } from '../instance/statements-port';
 import type { BlocksPort } from '../instance/blocks-port';
 import { BLOCKS_TEXT } from './BlocksPanel';
+import { RECOVERY_CODES_TEXT } from './RecoveryCodes';
 
 const CODE = 'k7mq-x3ra-p9tz-wc4e';
 
@@ -273,7 +274,13 @@ describe('the Connect screen — #777, #778', () => {
     await connectAs('https://ride.example', '');
     expect(text()).toContain(RECOVERY_CODES_LEAD);
     expect(text()).toContain('cccc-dddd');
-    await activateWithKeyboard(button('I have written them down'));
+    // #3742: put away only once one of them is typed back.
+    const done = button('I have written them down');
+    await submitForm(done.closest('form')!);
+    expect(text()).toContain('cccc-dddd');
+    expect(text()).toContain(RECOVERY_CODES_TEXT.typeBackWrong);
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVERY_CODES_TEXT.typeBackLabel), 'CCCC dddd');
+    await submitForm(done.closest('form')!);
     await settle();
     expect(text()).not.toContain('cccc-dddd');
   });

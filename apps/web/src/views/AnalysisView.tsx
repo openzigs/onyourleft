@@ -30,7 +30,7 @@ import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { formatDuration, formatPowerValue, formatStartedAt, POWER_UNIT } from '../format';
-import { FIND_THRESHOLD_ROUTE, hrefFor, routeById } from '../shell/routes';
+import { FIND_THRESHOLD_ROUTE, hrefFor, hrefForFileJob, routeById } from '../shell/routes';
 import { FIND_YOURS_BEFORE } from '../workouts/find-threshold/text';
 import { ScrollTable } from '../design/ScrollTable';
 
@@ -268,7 +268,7 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
           <a className="oyl-button" href={hrefFor(routeById('activities'))}>
             Your rides
           </a>{' '}
-          <a className="oyl-button oyl-button--secondary" href={hrefFor(routeById('transfer'))}>
+          <a className="oyl-button oyl-button--secondary" href={hrefForFileJob('import')}>
             Import or export files
           </a>
         </p>
@@ -516,7 +516,7 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
       <p>
         <a href={hrefFor(routeById('activities'))}>Your rides</a>
         {' · '}
-        <a href={hrefFor(routeById('transfer'))}>Import or export files</a>
+        <a href={hrefForFileJob('import')}>Import or export files</a>
       </p>
     </>
   );

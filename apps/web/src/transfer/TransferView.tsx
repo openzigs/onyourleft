@@ -28,6 +28,14 @@
  * `crypto.subtle`, which does not exist outside a secure context, so on that
  * path `main.tsx` builds no port and this screen renders an explanation instead
  * of a file picker.
+ *
+ * ## Since #3648, a list of four jobs
+ *
+ * The screen was one page of four unrelated jobs, with the erase's long lists
+ * and its button beside the import. It is now a list of the jobs in
+ * `file-jobs.ts` beside the chosen one, on the list–detail layout Settings
+ * uses (`shell/ListDetail.tsx`): each job is a selection of this same route,
+ * `#/transfer/selected/<job>`, and each panel moved into its job unchanged.
  */
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type JSX } from 'react';
@@ -68,7 +76,17 @@ import {
   type AccountExportReport,
 } from './export-everything';
 import { FILES_IMPORT_MEANS } from '../routes/two-importers';
-import { hrefFor, routeById } from '../shell/routes';
+import { ListDetail, SELECTED_HEADING_ID, useTwoPanes } from '../shell/ListDetail';
+import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
+import {
+  ALL_FILE_JOBS_TEXT,
+  FILE_JOBS,
+  FILE_JOBS_LABEL,
+  NO_FILE_JOB_TEXT,
+  fileJob,
+  type FileJob,
+  type FileJobId,
+} from './file-jobs';
 import { courseOffers, routeFromImportedFile, type CourseOffer } from './route-from-import';
 import {
   ERASE_CANNOT_REACH,
@@ -82,37 +100,54 @@ import {
 } from './erase-device';
 
 /**
- * The sentences on the Files screen that are never tucked behind a section's
- * ⓘ — #666: that an erase takes everything and what it cannot reach (#35,
- * ADR 0014 D-7), that the signing key cannot come back, and that an export
- * and the whole-account archive carry the REAL track and the privacy zones
- * (ADR 0004). `a11y/kept-visible.a11y.test.tsx` holds them, over a store
- * holding one ride — the export's own sentence renders only beside a ride.
+ * The sentences of each of Files' jobs that are never tucked behind a
+ * section's ⓘ — #666: that an erase takes everything and what it cannot reach
+ * (#35, ADR 0014 D-7), that the signing key cannot come back, and that an
+ * export and the whole-account archive carry the REAL track and the privacy
+ * zones (ADR 0004). `a11y/kept-visible.a11y.test.tsx` opens each job, over a
+ * store holding one ride — the export's own sentence renders only beside a
+ * ride — and holds each job's sentences in THAT job (#3648).
  */
-export const FILES_KEPT_VISIBLE: readonly string[] = [
-  // ⚠️ Not `ERASE_REMOVES` since #1026: the itemised list of what goes is
-  // behind the erase section's ⓘ, where its nineteen lines made the panel
-  // 1822 px tall in a third of a landscape tablet. That an erase removes
-  // EVERYTHING, and what it cannot reach, stay here.
-  ...ERASE_CANNOT_REACH,
-  'This removes everything this device holds about you.',
-  'When this finishes, it is finished on this device only.',
-  'What this cannot reach:',
-  'Erasing the signing key cannot be undone, and it cannot be recreated.',
-  'Rides you have already exported go on verifying forever, but after this the device signs as a new identity.',
-  'An exported file carries your real track — the ride as it was recorded, with nothing removed.',
-  'Privacy zones exist for what gets published, and this is your own copy of your own data.',
-  // #1013: what the archive carries — what leaves the device in it.
-  'One file per ride plus',
-  'which carries your thresholds, privacy zones, routes, workouts and the public half of this device’s signing key.',
-  'The archive holds your real tracks and the centres of your privacy zones.',
-  'That is what makes it a complete copy, and it is why it deserves the same care as the rides themselves.',
-  'Your private key is never written to any of it.',
+export const FILE_JOB_KEPT_VISIBLE: Readonly<Record<FileJobId, readonly string[]>> = {
   // ADR 0009 R3, and #1013: whose names Strava and Zwift are is said where the
   // names are used, so it is kept on the screen rather than in a section's help.
-  'Imports activity files exported from Strava.',
-  'On Your Left is not affiliated with, endorsed by, or derived from Strava or Zwift.',
-];
+  import: [
+    'Imports activity files exported from Strava.',
+    'On Your Left is not affiliated with, endorsed by, or derived from Strava or Zwift.',
+  ],
+  export: [
+    'An exported file carries your real track — the ride as it was recorded, with nothing removed.',
+    'Privacy zones exist for what gets published, and this is your own copy of your own data.',
+  ],
+  // #1013: what the archive carries — what leaves the device in it.
+  everything: [
+    'One file per ride plus',
+    'which carries your thresholds, privacy zones, routes, workouts and the public half of this device’s signing key.',
+    'The archive holds your real tracks and the centres of your privacy zones.',
+    'That is what makes it a complete copy, and it is why it deserves the same care as the rides themselves.',
+    'Your private key is never written to any of it.',
+  ],
+  erase: [
+    // ⚠️ Not `ERASE_REMOVES` since #1026: the itemised list of what goes is
+    // behind the erase job's ⓘ, where its nineteen lines made the panel
+    // 1822 px tall in a third of a landscape tablet. That an erase removes
+    // EVERYTHING, and what it cannot reach, stay here.
+    ...ERASE_CANNOT_REACH,
+    'This removes everything this device holds about you.',
+    'When this finishes, it is finished on this device only.',
+    'What this cannot reach:',
+    'Erasing the signing key cannot be undone, and it cannot be recreated.',
+    'Rides you have already exported go on verifying forever, but after this the device signs as a new identity.',
+  ],
+};
+
+/** Every job's kept sentences together — the screen's, under the name it has always had. */
+export const FILES_KEPT_VISIBLE: readonly string[] = FILE_JOBS.flatMap(
+  (job) => FILE_JOB_KEPT_VISIBLE[job.id],
+);
+
+/** The attributes that make a job's heading the one choosing it focuses. */
+type HeadingFocus = { readonly id: string; readonly tabIndex: -1 } | Record<string, never>;
 
 /**
  * The heading of the section the erase button is in — #1026, which split the
@@ -149,6 +184,11 @@ const OUTCOME_WORD: Readonly<Record<ImportOutcome['kind'], string>> = {
 export interface TransferViewProps {
   /** `undefined` where this browser cannot do it — see the module note. */
   readonly port?: TransferPort | undefined;
+  /**
+   * The chosen job's id, from `#/transfer/selected/<job>` (#3648), or
+   * `undefined` for the list. An id that is no job says so.
+   */
+  readonly selection?: string | undefined;
   /**
    * Told what the unit preference has become after an erase (#238).
    *
@@ -192,6 +232,7 @@ export interface TransferViewProps {
 
 export function TransferView({
   port,
+  selection,
   onUnitsReset,
   onMassReset,
   onKitColourReset,
@@ -200,8 +241,8 @@ export function TransferView({
   /**
    * Bumped whenever the import panel has written to the store.
    *
-   * The two panels are siblings over one database — one writes it, the other
-   * reads it — and a sibling's state change is not a re-render. Without this
+   * The panels are siblings over one database — one writes it, the others
+   * read it — and a sibling's state change is not a re-render. Without this
    * counter the export panel's `useEffect` has nothing to depend on that
    * changes, so a rider who imports a ride is told, on the same screen, that
    * there is nothing on this device to export. That is docs/agents/quality-gate.md §5's "a write
@@ -215,110 +256,254 @@ export function TransferView({
    * return is not the same question.
    */
   const [storeRevision, setStoreRevision] = useState(0);
+  const storeChanged = useCallback(() => {
+    setStoreRevision((previous) => previous + 1);
+  }, []);
+  const two = useTwoPanes();
+  const route = routeById('transfer');
+  // At two panes with nothing chosen, Import is beside the list (#3648).
+  const shownId = selection ?? (two ? FILE_JOBS[0]?.id : undefined);
+  const shown = shownId === undefined ? undefined : fileJob(shownId);
 
-  return (
-    // #1014: each section is one group, and the groups flow into columns
-    // where `main` is wide enough (`theme.css` §"A screen of sections").
-    <div className="oyl-sections">
-      <div>
-        {/* #1031: how a batch is read, and where a route goes instead, are the
-          section's help, behind its ⓘ — offered only where there is an import
-          control for it to explain. */}
-        {port === undefined ? (
-          <h2>Import</h2>
-        ) : (
-          <SectionHeading level={2} help={<ImportHelp />}>
-            Import
-          </SectionHeading>
-        )}
-        {port === undefined ? (
-          <StatusMessage tone="danger">
-            Importing a file needs Web Crypto to fingerprint it, and this browser does not offer it
-            here — that is usually because the page was opened from a file rather than served over
-            <span> </span>
-            <code>https</code>. There is no import control on this page rather than one that cannot
-            work.
-          </StatusMessage>
-        ) : (
-          <ImportPanel
-            port={port}
-            onStoreChanged={() => {
-              setStoreRevision((previous) => previous + 1);
-            }}
-          />
-        )}
-      </div>
+  /*
+   * #3648: the jobs whose state must survive a look at another job — an
+   * import in progress and its per-file report, and a running "export
+   * everything" with its cursor — stay MOUNTED once opened, `hidden` while
+   * another job is chosen, as `ListDetail` keeps its own panes. Every other
+   * job is mounted only while it is chosen, so the erase's button and its
+   * confirmation box are in the document on the Erase job and nowhere else.
+   * Remembered as state set while rendering, React's pattern for state
+   * derived from a prop.
+   */
+  const [opened, setOpened] = useState<readonly FileJobId[]>([]);
+  if (shown !== undefined && KEPT_MOUNTED.includes(shown.id) && !opened.includes(shown.id)) {
+    setOpened([...opened, shown.id]);
+  }
+  const mountedJobs = FILE_JOBS.filter(
+    (job) => job.id === shown?.id || (KEPT_MOUNTED.includes(job.id) && opened.includes(job.id)),
+  );
 
-      <div>
-        <h2>Export</h2>
-        {port === undefined ? (
-          <p className="oyl-muted">
-            Exporting needs the same local store the import above does, so it is unavailable here
-            too.
+  const list = (
+    <ul className="oyl-pane-list oyl-file-jobs">
+      {FILE_JOBS.map((job) => (
+        <li key={job.id} className="oyl-pane-list__item">
+          <a
+            href={hrefForFileJob(job.id)}
+            data-oyl-select={job.id}
+            aria-current={job.id === shown?.id ? 'true' : undefined}
+            aria-describedby={`oyl-file-job-${job.id}`}
+          >
+            {job.label}
+          </a>
+          <p id={`oyl-file-job-${job.id}`} className="oyl-muted tw:mb-0">
+            {job.line}
           </p>
-        ) : (
-          <ExportPanel port={port} storeRevision={storeRevision} />
-        )}
-      </div>
+        </li>
+      ))}
+    </ul>
+  );
 
-      <div>
-        <h2>Take everything with you</h2>
-        {port === undefined ? (
-          <p className="oyl-muted">
-            This needs the same local store the panels above do, so it is unavailable here too.
-          </p>
-        ) : (
-          <TakeEverythingPanel port={port} storeRevision={storeRevision} />
-        )}
+  const jobs = mountedJobs.map((job) => {
+    const chosen = job.id === shown?.id;
+    return (
+      <div key={job.id} data-oyl-file-job={job.id} hidden={!chosen}>
+        <FileJobBody
+          job={job}
+          chosen={chosen}
+          port={port}
+          storeRevision={storeRevision}
+          onStoreChanged={storeChanged}
+          {...(onUnitsReset === undefined ? {} : { onUnitsReset })}
+          {...(onMassReset === undefined ? {} : { onMassReset })}
+          {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
+          {...(onRiderBodyReset === undefined ? {} : { onRiderBodyReset })}
+        />
       </div>
+    );
+  });
 
-      {port === undefined ? (
-        <div>
-          <h2>Erase this device</h2>
-          <p className="oyl-muted">
-            This needs the same local store the panels above do, so it is unavailable here too.
+  const detail =
+    shownId !== undefined && shown === undefined ? (
+      <>
+        {/* The shape of every list–detail route's "not found": a heading that
+            ends "not found", then what it means. A job kept mounted is still
+            here, hidden, so an import running behind it goes on. */}
+        <div className="oyl-selected">
+          <h2 id={SELECTED_HEADING_ID} tabIndex={-1}>
+            {NO_FILE_JOB_HEADING}
+          </h2>
+          <p>
+            {NO_FILE_JOB_TEXT}
+            {/* At one pane the layout's own back link above the heading says
+                the same words and goes to the same place. */}
+            {two ? (
+              <>
+                {' '}
+                <a href={hrefFor(route)}>{ALL_FILE_JOBS_TEXT}</a>
+              </>
+            ) : null}
           </p>
         </div>
+        {jobs}
+      </>
+    ) : (
+      jobs
+    );
+
+  return (
+    <ListDetail
+      route={route}
+      selection={selection}
+      listLabel={FILE_JOBS_LABEL}
+      detailLabel={shown?.label ?? 'File job'}
+      backLabel={ALL_FILE_JOBS_TEXT}
+      detailWithoutSelection={false}
+      list={list}
+      detail={detail}
+    />
+  );
+}
+
+/** The jobs kept mounted once opened — #3648. @see TransferView */
+const KEPT_MOUNTED: readonly FileJobId[] = ['import', 'everything'];
+
+/** What an address naming no job is headed. Draft wording. */
+export const NO_FILE_JOB_HEADING = 'File job not found';
+
+/**
+ * One job: its `h2`, carrying {@link SELECTED_HEADING_ID} while it is the one
+ * chosen so that choosing it moves focus there (`ListDetail`), and its panel,
+ * moved unchanged from the page of sections it was before #3648.
+ */
+function FileJobBody({
+  job,
+  chosen,
+  port,
+  storeRevision,
+  onStoreChanged,
+  onUnitsReset,
+  onMassReset,
+  onKitColourReset,
+  onRiderBodyReset,
+}: Omit<TransferViewProps, 'selection'> & {
+  readonly job: FileJob;
+  readonly chosen: boolean;
+  readonly storeRevision: number;
+  readonly onStoreChanged: () => void;
+}): JSX.Element {
+  const focusable: HeadingFocus = chosen ? { id: SELECTED_HEADING_ID, tabIndex: -1 } : {};
+  const heading = <h2 {...focusable}>{job.label}</h2>;
+  switch (job.id) {
+    case 'import':
+      return (
+        <>
+          {/* #1031: how a batch is read, and where a route goes instead, are the
+            job's help, behind its ⓘ — offered only where there is an import
+            control for it to explain. */}
+          {port === undefined ? (
+            heading
+          ) : (
+            <SectionHeading level={2} {...focusable} help={<ImportHelp />}>
+              {job.label}
+            </SectionHeading>
+          )}
+          {port === undefined ? (
+            <StatusMessage tone="danger">
+              Importing a file needs Web Crypto to fingerprint it, and this browser does not offer
+              it here — that is usually because the page was opened from a file rather than served
+              over
+              <span> </span>
+              <code>https</code>. There is no import control on this page rather than one that
+              cannot work.
+            </StatusMessage>
+          ) : (
+            <ImportPanel port={port} onStoreChanged={onStoreChanged} />
+          )}
+          <WhyAFile />
+        </>
+      );
+    case 'export':
+      return (
+        <>
+          {heading}
+          {port === undefined ? (
+            <p className="oyl-muted">
+              Exporting needs the same local store the import does, so it is unavailable here too.
+            </p>
+          ) : (
+            <ExportPanel port={port} storeRevision={storeRevision} />
+          )}
+        </>
+      );
+    case 'everything':
+      return (
+        <>
+          {heading}
+          {port === undefined ? (
+            <p className="oyl-muted">
+              This needs the same local store the import does, so it is unavailable here too.
+            </p>
+          ) : (
+            <TakeEverythingPanel port={port} storeRevision={storeRevision} />
+          )}
+        </>
+      );
+    case 'erase':
+      return port === undefined ? (
+        <>
+          {heading}
+          <p className="oyl-muted">
+            This needs the same local store the import does, so it is unavailable here too.
+          </p>
+        </>
       ) : (
-        // Two sections of the grid, not one (#1026): see `ErasePanel`.
         <ErasePanel
           port={port}
+          focusable={focusable}
           {...(onUnitsReset === undefined ? {} : { onUnitsReset })}
           {...(onMassReset === undefined ? {} : { onMassReset })}
           {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
           {...(onRiderBodyReset === undefined ? {} : { onRiderBodyReset })}
           storeRevision={storeRevision}
-          onStoreChanged={() => {
-            setStoreRevision((previous) => previous + 1);
-          }}
+          onStoreChanged={onStoreChanged}
         />
-      )}
+      );
+  }
+}
 
-      <div>
-        {/* #1013: the reasoning is the section's help. The statement that this app
+/**
+ * "Why this is a file and not a connection", at the end of the Import job
+ * since #3648 — where the claim is made. #3648 asked for it in the route's own
+ * help, beside the title; `design/ScreenHelp.tsx` draws that help from plain
+ * strings (`RouteDefinition.help`) and cannot hold the ADR's link, so it keeps
+ * its heading and its ⓘ here, as the issue's fallback says.
+ */
+function WhyAFile(): JSX.Element {
+  return (
+    <div>
+      {/* #1013: the reasoning is the section's help. The statement that this app
         is not Strava's or Zwift's stays on the screen (ADR 0009 R3): a name
         another company owns is used here, and saying whose it is is the
         condition of using it. */}
-        <SectionHeading
-          level={2}
-          help={
-            <p>
-              This project integrates with no other platform&rsquo;s API. Moving rides in and out is
-              something you do with files, which needs no account, no paid tier and nobody&rsquo;s
-              permission. The reasoning is recorded in{' '}
-              <a href={CLEAN_ROOM_ADR}>ADR 0009, the clean-room posture</a>.
-            </p>
-          }
-        >
-          Why this is a file and not a connection
-        </SectionHeading>
-        <KeptVisible>
+      <SectionHeading
+        level={3}
+        help={
           <p>
-            Imports activity files exported from Strava. On Your Left is not affiliated with,
-            endorsed by, or derived from Strava or Zwift.
+            This project integrates with no other platform&rsquo;s API. Moving rides in and out is
+            something you do with files, which needs no account, no paid tier and nobody&rsquo;s
+            permission. The reasoning is recorded in{' '}
+            <a href={CLEAN_ROOM_ADR}>ADR 0009, the clean-room posture</a>.
           </p>
-        </KeptVisible>
-      </div>
+        }
+      >
+        Why this is a file and not a connection
+      </SectionHeading>
+      <KeptVisible>
+        <p>
+          Imports activity files exported from Strava. On Your Left is not affiliated with, endorsed
+          by, or derived from Strava or Zwift.
+        </p>
+      </KeptVisible>
     </div>
   );
 }
@@ -596,8 +781,10 @@ function CoursePanel({
   }
 
   return (
-    <section className="oyl-transfer__courses">
-      <h3>Did you mean a route?</h3>
+    // Named by its heading since #3648: inside the list–detail layout's two
+    // named panes, an unnamed `section` is a landmark a list cannot tell apart.
+    <section className="oyl-transfer__courses" aria-labelledby="oyl-transfer-courses-heading">
+      <h3 id="oyl-transfer-courses-heading">Did you mean a route?</h3>
       <p className="oyl-muted">
         A route is a course you plan to ride, and it is what the{' '}
         <a href={hrefFor(routeById('game'))}>Trainer game</a> rides. Any GPX you just chose can be
@@ -729,8 +916,9 @@ function ExportPanel({
   if (rides.length === 0) {
     return (
       <p className="oyl-muted">
-        There are no rides on this device yet. Record one, or import one above, and it can be
-        exported from here.
+        {/* #3648: "import one above" until Import became a job of its own. */}
+        There are no rides on this device yet. Record one, or import one, and it can be exported
+        from here.
       </p>
     );
   }
@@ -1061,9 +1249,9 @@ export function everythingSentence(report: AccountExportReport, resumed = false)
 /**
  * The one irreversible control in the product.
  *
- * Placed **after** the export panel deliberately: the order on the page is the
- * order a rider leaving should do it in, and a rider who reads this heading
- * first has already scrolled past the way to keep their history.
+ * The last job in the list deliberately: the order of the jobs is the order a
+ * rider leaving should do it in, and a rider who reads this heading first has
+ * already passed the way to keep their history.
  *
  * ⚠️ It states what erasing cannot reach **before** the button rather than
  * after the result, and it names the signing-key consequence, which is the one
@@ -1071,6 +1259,7 @@ export function everythingSentence(report: AccountExportReport, resumed = false)
  */
 function ErasePanel({
   port,
+  focusable,
   storeRevision,
   onStoreChanged,
   onUnitsReset,
@@ -1079,6 +1268,8 @@ function ErasePanel({
   onRiderBodyReset,
 }: {
   readonly port: TransferPort;
+  /** The job's heading's focus target while the job is chosen. @see FileJobBody */
+  readonly focusable: HeadingFocus;
   readonly storeRevision: number;
   readonly onStoreChanged: () => void;
   readonly onUnitsReset?: ((units: UnitSystem | undefined) => void) | undefined;
@@ -1159,7 +1350,7 @@ function ErasePanel({
       // And which rider is drawn (#2839), likewise — the one choice, read by
       // the rule `main.tsx` reads it by (the owner's ruling of 2026-11-20).
       onRiderBodyReset?.(riderChoiceOf(port.athleteRow));
-      // The panels above list what the store holds. Without this they go on
+      // The other jobs list what the store holds. Without this they go on
       // offering rides that are no longer there, and a rider who presses Export
       // on one is told their own ride does not exist.
       onStoreChanged();
@@ -1179,16 +1370,18 @@ function ErasePanel({
         on the screen — it is the last thing read before something that cannot
         be undone.
 
-        ⚠️ Two sections of the grid since #1026, where it was one 1822 px tall
-        in a third of a landscape tablet, and the itemised list of what goes is
-        behind this section's ⓘ: "everything this device holds" above it
-        already says what the list itemises, and the nineteen lines are one
-        press away. What it CANNOT reach stays here, and the signing key stays
-        beside the button. Nothing moved: the order is the order it was in.
+        ⚠️ Two parts since #1026, where it was one 1822 px tall in a third of a
+        landscape tablet, and the itemised list of what goes is behind this
+        job's ⓘ: "everything this device holds" above it already says what the
+        list itemises, and the nineteen lines are one press away. What it
+        CANNOT reach stays here, and the signing key stays beside the button.
+        Since #3648 they are one job, and the confirmation is an `h3` under
+        the job's `h2`. Nothing moved: the order is the order it was in.
       */}
       <div>
         <SectionHeading
           level={2}
+          {...focusable}
           help={
             <>
               <p className="oyl-muted">What goes:</p>
@@ -1216,7 +1409,7 @@ function ErasePanel({
         </KeptVisible>
       </div>
       <div>
-        <h2>{ERASE_CONFIRM_HEADING}</h2>
+        <h3>{ERASE_CONFIRM_HEADING}</h3>
         <KeptVisible>
           <p>
             <strong>
