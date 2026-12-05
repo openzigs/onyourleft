@@ -380,6 +380,10 @@ jobs:
       #   above runs the layer checker for real, on its own build, as IMG009.
       #   mirror script tests -- #1231. The suite of the script
       #   mirror-base-image.yml runs; a fake `skopeo`, no registry.
+      #   DHI verify and mirror script tests, CVE scan script tests -- #3776.
+      #   The suites of the scripts mirror-base-image.yml's `dhi` job and
+      #   scan-instance-image.yml run, neither of which runs on every pull
+      #   request: a fake `cosign`, `regctl` and `trivy`, no registry.
       #   basemap build script tests -- #1557. The suite of
       #   apps/web/tools/basemap/build.sh; fake `curl`, `git`, `java` and
       #   `mvn`, no network and no tiles.
@@ -440,6 +444,9 @@ jobs:
           'image layer checker tests' 'bash scripts/check-image-layers.test.sh'
           'instance bundle script tests' 'bash scripts/make-instance-bundle.test.sh'
           'mirror script tests' 'bash scripts/mirror-base-image.test.sh'
+          'DHI verify script tests' 'bash scripts/verify-dhi-image.test.sh'
+          'DHI mirror script tests' 'bash scripts/mirror-dhi-image.test.sh'
+          'CVE scan script tests' 'bash scripts/scan-image-cves.test.sh'
           'basemap build script tests' 'bash apps/web/tools/basemap/build.test.sh'
           'valhalla build script tests' 'bash apps/web/tools/valhalla/build-graph.test.sh'
           'valhalla upload script tests' 'bash apps/web/tools/valhalla/upload.test.sh'

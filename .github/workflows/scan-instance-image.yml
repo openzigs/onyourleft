@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Scan the instance image for CVEs (#3776).
+#
+# Builds apps/instance/Dockerfile and runs scripts/scan-image-cves.sh on it:
+# red on a CRITICAL or HIGH vulnerability that has a fix and that no VEX
+# document marks not_affected. It prints counts only.
+#
+# ⚠️ NOT part of the required check (`Repository rules`), on purpose: its
+# verdict changes when a CVE is PUBLISHED, not when this repository changes,
+# so as a required check it would block every pull request on the day a
+# vulnerability in the base image appeared. It runs on a pull request that
+# changes what goes into the image, on every push to main that does, and
+# every day, so a new CVE shows here within a day.
+#
+# ⚠️ It is red on the image built from Docker Hub's node image, which carries
+# fixable high CVEs (counts in #3776's pull request); the switch to Docker
+# Hardened Images (#3778) is what turns it green, and that pull request then
+# passes the base's VEX document with `--vex`.
+#
+# No secret: `contents: read`. Trivy is pinned by version and SHA-256, read on
+# 2026-12-05 from the release's own checksum list. Standard runner label only
+# (CLAUDE.md section 8).
+
+name: Scan the instance image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/instance/Dockerfile
+      - apps/instance/package.json
+      - pnpm-lock.yaml
+      - scripts/scan-image-cves.sh
+      - .github/workflows/scan-instance-image.yml
+  pull_request:
+    paths:
+      - apps/instance/Dockerfile
+      - apps/instance/package.json
+      - pnpm-lock.yaml
+      - scripts/scan-image-cves.sh
+      - .github/workflows/scan-instance-image.yml
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: scan-instance-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Scan the instance image for CVEs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        #   gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq .object.sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scanner tests
+        run: bash scripts/scan-image-cves.test.sh
+
+      - name: Install Trivy
+        run: |
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/trivy.tgz" \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
+          printf '%s  %s\n' bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf \
+            "${RUNNER_TEMP}/trivy.tgz" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf "${RUNNER_TEMP}/trivy.tgz" -C "${RUNNER_TEMP}/bin" trivy
+          printf '%s\n' "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
+      - name: Build the image
+        run: |
+          docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${GITHUB_SHA}" \
+            -f apps/instance/Dockerfile -t onyourleft-instance:scan .
+
+      - name: Scan
+        run: bash scripts/scan-image-cves.sh onyourleft-instance:scan

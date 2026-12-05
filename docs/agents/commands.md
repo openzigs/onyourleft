@@ -810,7 +810,9 @@ npm view typescript-eslint peerDependencies.typescript
 # on the machine is not pulled again. Removes the container and the image
 # whatever happens. About 1 s with the base image cached and 2 s without on a
 # developer's machine, and 10 to 15 s on the CI runner, measured 2026-09-29.
-# In CI since #771 (§4c).
+# In CI since #771 (§4c). Since #3776, for the shell-less Docker Hardened Image
+# base: no `RUN` in the final stage (IMG010, read before any pull), and the
+# built image runs as `node`, uid 1000, never root (IMG011).
 bash scripts/check-instance-image.sh
 
 # Its own suite (#841). A fake `docker`, `curl` and `sleep` go first on PATH,
@@ -850,6 +852,24 @@ bash scripts/make-instance-bundle.test.sh
 # `skopeo` and needs neither; it runs in the required `checks` shard.
 bash scripts/mirror-base-image.sh
 bash scripts/mirror-base-image.test.sh
+
+# Docker Hardened Images (#3776). verify-dhi-image.sh checks an image pinned by
+# digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its
+# signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
+# and prints PASS or FAIL per image (DHI001-005). mirror-dhi-image.sh verifies
+# on dhi.io, copies by digest with the attestations to ghcr.io/openzigs/dhi/,
+# and verifies the copy (DHM001-005). Both need a dhi.io login, which only
+# mirror-base-image.yml's `dhi` job on main holds, so they are not run by
+# hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
+# --vex document clears, printing counts only (CVE001-002); it needs Trivy and
+# is run by scan-instance-image.yml. The three suites fake their tools and
+# run in the required `checks` shard.
+bash scripts/verify-dhi-image.sh [--vex-dir DIR] <registry>/<name>:<tag>@sha256:<digest>...
+bash scripts/mirror-dhi-image.sh [<name>:<tag>...]
+bash scripts/scan-image-cves.sh [--vex FILE]... <image>
+bash scripts/verify-dhi-image.test.sh
+bash scripts/mirror-dhi-image.test.sh
+bash scripts/scan-image-cves.test.sh
 
 # The basemap build's suite (#1557). build.sh itself is run by hand on the
 # owner's machine (apps/web/tools/basemap/README.md); its suite fakes `curl`,

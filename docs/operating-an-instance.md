@@ -75,6 +75,22 @@ not kept. They are **gone when the instance restarts**, and are never written to
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
 
+## Inside the container: there is no shell
+
+The instance image is moving to a **Docker Hardened Image**
+([#3776](https://github.com/openzigs/onyourleft/issues/3776)), which has no shell and no package
+manager, so `docker compose exec instance sh` (or `bash`) will not work and nothing in this guide
+asks for it. Every operator command is Node, which the image does have:
+`docker compose exec instance node src/operator/cli.ts <command>`, as each section here shows.
+
+To look around inside a running container anyway, use **Docker Debug**
+(`docker debug <container>`), which attaches a toolbox shell to the container without changing the
+image. Where Docker Debug is not available (Docker Engine on a server, without Docker Desktop), start
+a throwaway container that shares the instance's processes, network and volumes, from an image that
+has a shell:
+`docker run --rm -it --pid container:<container> --network container:<container> --volumes-from <container> <an image with a shell> sh`.
+Either one leaves the running instance as it was.
+
 ## Sizing
 
 From [spike 0013](spikes/0013-race-rooms-on-a-small-linux-box.md) and
@@ -1199,9 +1215,11 @@ snapshot and remove an older one. A run that fails is recorded and the loop carr
   `EPERM`, for example while a scanner holds the folder) is retried a few times.
 - **A snapshot taken for "back up now" does not hold that request as waiting**, so restoring it does
   not ask for another backup.
-- **On a rollback** to an image from before `backup-loop` existed, the service checks whether the
-  image has the command. If it does not, it runs the old shell loop, so backups carry on. That loop
-  now stops on `docker compose stop` between runs.
+- **The service starts no shell** ([#3776](https://github.com/openzigs/onyourleft/issues/3776)):
+  the instance image is moving to a Docker Hardened Image, which has none, so the command is
+  `backup-loop` in exec form. Until #3776 it fell back to a shell loop on an image from before
+  `backup-loop` existed (2026-11-14); a rollback now needs an image from after that date, which every
+  deploy since has been.
 - **The off-box copy has a watchdog** (#2626). The copy runs in a process of its own, and if it has
   not finished in 15 minutes, or in the snapshot's size at 1 MB/s when that is longer, it is killed.
   A share that stops answering during the copy then costs that run's copy: the run's record says
