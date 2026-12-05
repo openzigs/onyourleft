@@ -70,14 +70,19 @@ const ECDSA_WITH_SHA256 = '1.2.840.10045.4.3.2';
  * A self-signed P-256 certificate for `localhost` and `127.0.0.1`, valid from
  * an hour ago for a day, and its key. Each call makes a new key, so two calls
  * give two certificates that do not vouch for each other: a client that
- * trusts one refuses the other.
+ * trusts one refuses the other. `loopback: false` leaves `127.0.0.1` out, so
+ * the certificate is for `name` alone and a client connecting to the
+ * loopback address meets a certificate issued for another name.
  */
-export function selfSignedCertificate(name = 'localhost'): TestCertificate {
+export function selfSignedCertificate(
+  name = 'localhost',
+  { loopback = true }: { readonly loopback?: boolean } = {},
+): TestCertificate {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const now = Date.now();
   const subjectAltName = sequence(
     der(0x82, Buffer.from(name, 'ascii')),
-    der(0x87, Buffer.from([127, 0, 0, 1])),
+    ...(loopback ? [der(0x87, Buffer.from([127, 0, 0, 1]))] : []),
   );
   const extensions = sequence(
     sequence(
@@ -148,6 +153,8 @@ export interface SmtpFake {
   connections(): number;
   /** Every command's verb the server was sent (`EHLO`, `AUTH`, `MAIL` …), in order. */
   readonly commands: string[];
+  /** The name each EHLO or HELO gave, in order. */
+  readonly greetedAs: string[];
   readonly messages: ReceivedMessage[];
   /** From now on, answer `550` at this step — or, `undefined`, accept again. */
   rejectAt(step: 'rcpt' | 'data' | undefined): void;
@@ -159,6 +166,7 @@ export async function startSmtpFake(options: SmtpFakeOptions): Promise<SmtpFake>
   const certificate = options.certificate ?? selfSignedCertificate();
   const messages: ReceivedMessage[] = [];
   const commands: string[] = [];
+  const greetedAs: string[] = [];
   const sockets = new Set<Socket>();
   let connections = 0;
   let reject = options.reject;
@@ -183,7 +191,10 @@ export async function startSmtpFake(options: SmtpFakeOptions): Promise<SmtpFake>
     const command = (line: string): void => {
       const verb = line.split(' ')[0]?.toUpperCase() ?? '';
       commands.push(verb);
-      if (verb === 'EHLO' || verb === 'HELO') return ehlo();
+      if (verb === 'EHLO' || verb === 'HELO') {
+        greetedAs.push(line.slice(verb.length).trim());
+        return ehlo();
+      }
       if (verb === 'STARTTLS' && options.tls === 'starttls' && !encrypted) {
         reply('220 go ahead');
         socket.removeAllListeners('data');
@@ -293,6 +304,7 @@ export async function startSmtpFake(options: SmtpFakeOptions): Promise<SmtpFake>
     certificate,
     connections: () => connections,
     commands,
+    greetedAs,
     messages,
     rejectAt: (step) => {
       reject = step;

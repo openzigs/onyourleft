@@ -16,7 +16,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { RECOVER_PURPOSE } from '@onyourleft/domain';
 
 import { sha256Hex } from '../auth/crypto.ts';
-import { RECOVERY_ADDRESS_HOLD_SECONDS } from '../auth/identity.ts';
+import {
+  DEFAULT_LIMITS,
+  RECOVERY_ADDRESS_HOLD_SECONDS,
+  type IdentityLimits,
+} from '../auth/identity.ts';
 import {
   startIdentityInstance,
   testDevice,
@@ -36,6 +40,7 @@ import {
   MailCounters,
   mailDayOf,
   MailNotSent,
+  mailShares,
   type MailBudgetStore,
   type SmtpMailerOptions,
 } from './smtp-mailer.ts';
@@ -154,6 +159,31 @@ describe('the SMTP mailer sends the instance’s text and nothing else (#3734, A
   );
 });
 
+describe('the SMTP mailer sends to one mailbox, the one it was given (#3734)', () => {
+  it.each(['bob,alice@example.org', 'x<alice@evil.example>', 'a@example.org;b@example.org'])(
+    'refuses %s before the budget and any connection, since nodemailer would read another address',
+    async (address) => {
+      const server = await fake({ tls: 'implicit' });
+      let reserved = 0;
+      const { mailer, lines, counters } = mailerFor(server, 'implicit', {
+        budget: {
+          reserveMailSend: () => {
+            reserved += 1;
+            return Promise.resolve(true);
+          },
+        },
+      });
+      await expect(mailer.send(address, TOKEN, recoveryMailText(TOKEN))).rejects.toBeInstanceOf(
+        MailNotSent,
+      );
+      expect(reserved).toBe(0);
+      expect(server.messages).toHaveLength(0);
+      expect(counters).toMatchObject({ sent: 0, failed: 1 });
+      expect(lines.join('')).not.toContain('alice');
+    },
+  );
+});
+
 describe('the SMTP mailer never sends in the clear, nor to a server it cannot verify (#3734)', () => {
   it('refuses a server that offers no STARTTLS: no AUTH and no address is ever sent', async () => {
     const server = await fake({ tls: 'plaintext' });
@@ -174,7 +204,7 @@ describe('the SMTP mailer never sends in the clear, nor to a server it cannot ve
     async (tls) => {
       const server = await fake({ tls });
       // Trusts another certificate authority: the server's is not vouched for.
-      const { mailer, counters } = mailerFor(server, tls, {
+      const { mailer, counters, lines } = mailerFor(server, tls, {
         trustedCa: selfSignedCertificate().cert,
       });
       await expect(mailer.send(ADDRESS, TOKEN, recoveryMailText(TOKEN))).rejects.toBeInstanceOf(
@@ -184,6 +214,41 @@ describe('the SMTP mailer never sends in the clear, nor to a server it cannot ve
       expect(server.commands).not.toContain('MAIL');
       expect(server.messages).toEqual([]);
       expect(counters.failed).toBe(1);
+      // Logged as what it is: the certificate, not the network.
+      expect(events(lines)).toEqual([{ event: 'mail', state: 'failed', code: 'tls' }]);
+    },
+  );
+
+  it.each(['implicit', 'starttls'] as const)(
+    'over %s TLS, refuses a certificate it trusts that was issued for another name: nothing is sent',
+    async (tls) => {
+      // The certificate is the one the mailer trusts, but it names only
+      // `mail.example.org`, and the mailer connects to the loopback address.
+      const server = await fake({
+        tls,
+        certificate: selfSignedCertificate('mail.example.org', { loopback: false }),
+      });
+      const { mailer, counters, lines } = mailerFor(server, tls);
+      await expect(mailer.send(ADDRESS, TOKEN, recoveryMailText(TOKEN))).rejects.toMatchObject({
+        name: 'MailNotSent',
+        code: 'tls',
+      });
+      expect(server.commands).not.toContain('AUTH');
+      expect(server.commands).not.toContain('MAIL');
+      expect(server.messages).toEqual([]);
+      expect(counters.failed).toBe(1);
+      expect(events(lines)).toEqual([{ event: 'mail', state: 'failed', code: 'tls' }]);
+    },
+  );
+
+  it.each(['implicit', 'starttls'] as const)(
+    'over %s TLS, greets as the mail-from domain, never the machine’s host name',
+    async (tls) => {
+      const server = await fake({ tls });
+      const { mailer } = mailerFor(server, tls);
+      await mailer.send(ADDRESS, TOKEN, recoveryMailText(TOKEN));
+      expect(server.greetedAs.length).toBeGreaterThan(0);
+      for (const name of server.greetedAs) expect(name).toBe('example.org');
     },
   );
 
@@ -238,7 +303,7 @@ describe('the SMTP mailer’s log lines and metrics name no rider (#3734)', () =
     counters.sent = 3;
     counters.failed = 2;
     counters.refused = 1;
-    const metrics = renderMetrics([], new HttpCounters(), counters);
+    const metrics = renderMetrics([], new HttpCounters(), undefined, counters);
     expect(metrics).toContain('\noyl_mail_sent_total 3\n');
     expect(metrics).toContain('\noyl_mail_failed_total 2\n');
     expect(metrics).toContain('\noyl_mail_budget_refused_total 1\n');
@@ -297,6 +362,32 @@ describe('the global daily send budget (#3734, #3508’s ruling of 2026-12-04)',
     await store.close();
   });
 
+  it('a confirmation stops a quarter short of the budget, and a recovery code still goes', async () => {
+    expect(mailShares(80)).toEqual({ confirmation: 60, recovery: 80 });
+    expect(mailShares(4)).toEqual({ confirmation: 3, recovery: 4 });
+    const server = await fake({ tls: 'implicit' });
+    const path = join(await mkdtemp(join(tmpdir(), 'oyl-mail-budget-')), 'instance.sqlite');
+    const store = await openSqlStore(path);
+    try {
+      const { mailer, counters } = mailerFor(server, 'implicit', {
+        settings: settingsFor(server, 'implicit', 4),
+        budget: store,
+        now: () => Date.UTC(2026, 11, 5, 12, 0),
+      });
+      const confirmation = () =>
+        mailer.confirm(ADDRESS, TOKEN, confirmationMailText(TOKEN, 1_790_000_000));
+      for (let n = 0; n < 3; n += 1) await confirmation();
+      await expect(confirmation()).rejects.toBeInstanceOf(MailBudgetSpent);
+      expect(server.connections()).toBe(3);
+      // The quarter the confirmations could not reach is the recovery code's.
+      await mailer.send(ADDRESS, TOKEN, recoveryMailText(TOKEN));
+      expect(server.connections()).toBe(4);
+      expect(counters).toMatchObject({ sent: 4, refused: 1 });
+    } finally {
+      await store.close();
+    }
+  });
+
   it('two sends racing for the last place take it once', async () => {
     const path = join(await mkdtemp(join(tmpdir(), 'oyl-mail-budget-')), 'instance.sqlite');
     const store = await openSqlStore(path);
@@ -327,10 +418,14 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
    * An instance whose email recovery is the real SMTP mailer at `server`,
    * and Anna, whose address is confirmed and past its week's hold.
    */
-  async function annaWithAddress(server: SmtpFake, dailyBudget: number) {
+  async function annaWithAddress(server: SmtpFake, dailyBudget: number, limits?: IdentityLimits) {
     const lines: string[] = [];
     const counters = new MailCounters();
+    // The mailer counts its budget by the world's clock, so a run that
+    // crosses midnight UTC cannot hand it a fresh day mid-test.
+    const made: { world?: IdentityInstance } = {};
     const w = await startIdentityInstance({
+      ...(limits === undefined ? {} : { limits }),
       emailRecovery: (store) =>
         createSmtpMailer({
           settings: settingsFor(server, 'implicit', dailyBudget),
@@ -338,8 +433,10 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
           trustedCa: server.certificate.cert,
           log: (line) => lines.push(line),
           counters,
+          now: () => made.world?.clock.ms ?? 0,
         }),
     });
+    made.world = w;
     world = w;
     const signed = await w.signIn(await testDevice(), { recoveryEmail: ADDRESS });
     expect(signed.status, JSON.stringify(signed.body)).toBe(200);
@@ -399,16 +496,77 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
     });
   });
 
+  /** A rider who registers giving `address`: one confirmation mail, by the registration path. */
+  const registersWith = async (w: IdentityInstance, address: string) => {
+    const signed = await w.signIn(await testDevice(), { recoveryEmail: address });
+    expect(signed.status, JSON.stringify(signed.body)).toBe(200);
+    return signed.body.sessionToken as string;
+  };
+
+  const give = (w: IdentityInstance, token: string, address: string) =>
+    w.call('POST', '/v1/auth/recovery-email', { token, body: { address } });
+
   it('a send over the budget connects to nothing, stores nothing, and answers as an unknown address does', async () => {
     const server = await fake({ tls: 'implicit' });
-    // The confirmation mail spends the day's one send.
-    const { w, athleteId, counters } = await annaWithAddress(server, 1);
+    // A budget of 4 a day: confirmations may take 3 of it, recovery all 4.
+    const { w, athleteId, counters } = await annaWithAddress(server, 4);
+    for (const n of [1, 2, 3]) await registersWith(w, `made-up-${String(n)}@example.org`);
+    expect((await ask(w, ADDRESS)).status).toBe(204);
+    expect(await tokensOf(w, athleteId)).toHaveLength(1);
+    // The day's four are spent.
     const connections = server.connections();
     const known = await ask(w, ADDRESS);
     const unknown = await ask(w, 'nobody@example.org');
     expect(known).toEqual(unknown);
     expect(server.connections()).toBe(connections);
     expect(counters.refused).toBe(1);
-    expect(await tokensOf(w, athleteId)).toEqual([]);
+    expect(await tokensOf(w, athleteId)).toHaveLength(1);
+  });
+
+  it('one account can give three addresses a day, and the fourth is rate_limited and mails nothing', async () => {
+    const server = await fake({ tls: 'implicit' });
+    // The instance's own limits, the daily count among them.
+    const { w } = await annaWithAddress(server, 80, DEFAULT_LIMITS);
+    const mallory = await registersWith(w, 'mallory@example.org');
+    const mailed = server.messages.length;
+    const statuses: number[] = [];
+    for (let n = 0; n < 5; n += 1) {
+      // An hour apart, so the hourly limit is not what stops her.
+      w.clock.ms += 60 * 60_000;
+      statuses.push((await give(w, mallory, `made-up-${String(n)}@example.org`)).status);
+    }
+    expect(statuses).toEqual([204, 204, 204, 429, 429]);
+    expect(server.messages.length).toBe(mailed + 3);
+  });
+
+  it('accounts spending every confirmation they may cannot stop another rider’s recovery mail', async () => {
+    const server = await fake({ tls: 'implicit' });
+    // A budget of 8: confirmations may take 6 of it. Anna's own was mailed a
+    // week ago, on a day of its own.
+    const { w, athleteId, counters } = await annaWithAddress(server, 8, DEFAULT_LIMITS);
+    const accounts = [
+      await registersWith(w, 'made-up-a@example.org'),
+      await registersWith(w, 'made-up-b@example.org'),
+    ];
+    const answers = [];
+    for (const [i, token] of accounts.entries()) {
+      for (let n = 0; n < 3; n += 1) {
+        answers.push(await give(w, token, `made-up-${String(i)}-${String(n)}@example.org`));
+      }
+    }
+    // The two registrations' and four more: the confirmation share is spent,
+    // and the next is refused the way a rate limit is (not a 500, which
+    // would show a signed-in caller where the budget stands).
+    expect(answers.map((each) => each.status)).toEqual([204, 204, 204, 204, 429, 429]);
+    expect(answers.at(-1)?.body).toEqual({
+      error: { code: 'rate_limited', message: 'Too many requests. Wait and try again.' },
+    });
+    expect(counters.refused).toBe(2);
+    const mailed = server.messages.length;
+    // Anna, who has lost her devices, is still mailed her recovery code.
+    expect((await ask(w, ADDRESS)).status).toBe(204);
+    expect(server.messages.length).toBe(mailed + 1);
+    expect(parsed(server.messages.at(-1)!).body.toString('utf8')).toMatch(/Your recovery code: /);
+    expect(await tokensOf(w, athleteId)).toHaveLength(1);
   });
 });

@@ -27,6 +27,16 @@
  *   {@link MailBudgetSpent} and connects to nothing; the caller stores
  *   nothing for it. A send that fails still spent its place: the provider may
  *   have counted it.
+ * - **Confirmation mail cannot spend the recovery mail's share, and neither
+ *   can spend the notices'** (the Fable reviews of #3769 and #3773). Every
+ *   mail counts against the one day's count, but each kind is refused once
+ *   the count reaches its {@link mailShares} number. A confirmation is mailed
+ *   to an address the CALLER chose, so without this one account (or a few)
+ *   could spend the day and leave every rider who has lost their devices with
+ *   no recovery mail until midnight UTC, and no notice of a recovery either.
+ * - **The EHLO name is the mail-from domain**, never the machine's host name,
+ *   which nodemailer would otherwise send and many relays copy into the
+ *   `Received:` header every recipient can read.
  * - **Nothing about a rider in a log line or a metric.** A line says `sent`,
  *   `failed` with a fixed code, or `refused`; never the address, the token,
  *   the subject or the body, and never the transport's error message, which
@@ -35,6 +45,7 @@
  */
 
 import nodemailer from 'nodemailer';
+import addressparser from 'nodemailer/lib/addressparser';
 import type { RecoveryMailer } from '../auth/identity.ts';
 import type { RecoveryMailText } from '../auth/recovery-mail.ts';
 import { logEvent, type LogSink } from '../log.ts';
@@ -85,6 +96,15 @@ export class MailNotSent extends Error {
 export type MailFailure =
   'timeout' | 'connection' | 'tls' | 'auth' | 'refused-by-server' | 'protocol' | 'other';
 
+/**
+ * Node's own codes for a certificate the mailer refused (an untrusted issuer,
+ * a self-signed certificate, a name it was not issued for, an expired one).
+ * nodemailer reports every one of them as `ESOCKET`, with Node's code as
+ * `originalCode`; an operator reading `connection` would look at the network.
+ */
+const CERTIFICATE_CODE =
+  /^(?:CERT_|ERR_TLS_|ERR_SSL_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$)/;
+
 /** nodemailer's `code`s, folded onto {@link MailFailure}. Anything else is `other`. */
 const FAILURES: Readonly<Record<string, MailFailure>> = {
   ETIMEDOUT: 'timeout',
@@ -100,8 +120,44 @@ const FAILURES: Readonly<Record<string, MailFailure>> = {
 
 /** The fixed code for a transport error: its `code` if it is one this knows, never its message. */
 export function mailFailure(error: unknown): MailFailure {
-  const code = (error as { code?: unknown } | null)?.code;
+  const { code, originalCode } = (error ?? {}) as { code?: unknown; originalCode?: unknown };
+  if (typeof originalCode === 'string' && CERTIFICATE_CODE.test(originalCode)) return 'tls';
   return typeof code === 'string' ? (FAILURES[code] ?? 'other') : 'other';
+}
+
+/**
+ * How far into the day's budget of `dailyBudget` each kind of mail may go: a
+ * kind is refused once the day's count (every kind together) has reached its
+ * number. A notice of recovery (#3743) may use the whole budget; a recovery
+ * code stops a tenth short of it, which is the notices' alone; a
+ * confirmation stops a further quarter short, which is the recovery codes'.
+ * Each fraction is rounded up, and no share is below zero. So however many
+ * confirmations go first a rider can still be mailed a code, and however many
+ * of either go first a rider whose account was recovered is still told.
+ */
+export function mailShares(dailyBudget: number): {
+  confirmation: number;
+  recovery: number;
+  notice: number;
+} {
+  const recovery = Math.max(0, dailyBudget - Math.ceil(dailyBudget / 10));
+  return {
+    confirmation: Math.max(0, recovery - Math.ceil(dailyBudget / 4)),
+    recovery,
+    notice: dailyBudget,
+  };
+}
+
+/** The name the mailer greets with in EHLO: the domain of its own mail-from address. */
+export function ehloName(from: string): string {
+  return from.slice(from.lastIndexOf('@') + 1);
+}
+
+/** True when nodemailer's address parser reads `to` as one mailbox, and exactly `to`. */
+function readsBackAsItself(to: string): boolean {
+  const read = addressparser(to);
+  const only = read.length === 1 ? read[0] : undefined;
+  return only !== undefined && only.group === undefined && only.address === to;
 }
 
 /** The UTC day a send is counted in: `2026-12-05`. */
@@ -130,10 +186,21 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
   const { settings, budget, log, counters } = options;
   const now = options.now ?? (() => Date.now());
   const timeouts = { ...SMTP_TIMEOUTS, ...options.timeouts };
+  const shares = mailShares(settings.dailyBudget);
 
-  const deliver = async (to: string, mail: RecoveryMailText): Promise<void> => {
+  /** Sends `mail` to `to`, if the day's count is still under `share`. */
+  const deliver = async (to: string, mail: RecoveryMailText, share: number): Promise<void> => {
+    // nodemailer reads `to` as an address LIST, so a string the sign-in regex
+    // admits ('bob,alice@x.example.org', 'x<alice@evil.example>') would reach a
+    // different mailbox than the key the per-address limits counted. Send only
+    // to a string the parser reads back as exactly that one address.
+    if (!readsBackAsItself(to)) {
+      counters.failed += 1;
+      logEvent(log, 'mail', { state: 'failed', code: 'other' });
+      throw new MailNotSent('other');
+    }
     // Before any connection: a refused send must leave the provider untouched.
-    if (!(await budget.reserveMailSend(mailDayOf(now()), settings.dailyBudget))) {
+    if (!(await budget.reserveMailSend(mailDayOf(now()), share))) {
       counters.refused += 1;
       logEvent(log, 'mail', { state: 'refused', code: 'budget' });
       throw new MailBudgetSpent();
@@ -141,6 +208,7 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
     const transport = nodemailer.createTransport({
       host: settings.host,
       port: settings.port,
+      name: ehloName(settings.from),
       secure: settings.tls === 'implicit',
       requireTLS: settings.tls === 'starttls',
       ignoreTLS: false,
@@ -183,8 +251,8 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
   };
 
   return {
-    send: (address, _token, mail) => deliver(address, mail),
-    confirm: (address, _token, mail) => deliver(address, mail),
-    notice: (address, mail) => deliver(address, mail),
+    send: (address, _token, mail) => deliver(address, mail, shares.recovery),
+    confirm: (address, _token, mail) => deliver(address, mail, shares.confirmation),
+    notice: (address, mail) => deliver(address, mail, shares.notice),
   };
 }

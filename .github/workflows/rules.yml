@@ -383,6 +383,12 @@ jobs:
       #   valhalla build and upload script tests -- #2320. The suites of
       #   apps/web/tools/valhalla/build-graph.sh (a fake `docker`) and
       #   upload.sh (a fake `aws` and `curl`): no image, no bucket, no network.
+      #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
+      #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
+      #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
+      #   for `/`, and synthetic fixtures only. No box, no network, no secret.
+      #   `vps shellcheck` reads those scripts; it is its own entry because
+      #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
       # Every one of these is also what it was before #651 in every other way:
       # the same command, and its failure fails the job. Most checkers need
@@ -437,6 +443,9 @@ jobs:
           'shard results checker tests' 'bash scripts/check-shard-results.test.sh'
           'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
+          'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
+          'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
+          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as

@@ -64,6 +64,7 @@
 
 import { fieldDraftFactors } from '@onyourleft/physics';
 import {
+  ACCEPTED_PROTOCOL_VERSIONS,
   decodeRoomMessage,
   encodeMessage,
   PROTOCOL_VERSION,
@@ -110,8 +111,20 @@ export const KEEPALIVE_INTERVAL_MS = 500;
 /** How many refused tickets in a row are retried before the session gives up. */
 const TICKET_REFUSALS_RETRIED = 2;
 
-/** Close codes a room ends a connection with that mean "do not come back" (`close-codes.ts`). */
-const FINAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4004, 4005, 4006]);
+/**
+ * Close codes a room ends a connection with that mean "do not come back" (`close-codes.ts`).
+ * 4007 is `instance-full` (#3749): the rider is told, and nothing more is asked
+ * of the instance until they ask again — never a retry loop against a box
+ * that is already carrying all it can.
+ */
+const FINAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4004, 4005, 4006, 4007]);
+
+/** The refusal a final close code says, when no `refuse` came before it. */
+function refusalOfCloseCode(code: number): RefuseReason | 'replaced' {
+  if (code === 4006) return 'replaced';
+  if (code === 4007) return 'instance-full';
+  return 'room-closed';
+}
 
 /**
  * Why no ticket will come, however often it is asked — each its own sentence
@@ -361,6 +374,13 @@ export class RoomSession {
   #retry: unknown;
   #attempt = 0;
   #ticketRefusals = 0;
+  /**
+   * The version this session says hello with: {@link PROTOCOL_VERSION}, until
+   * an instance refuses it `protocol-mismatch` — an instance still on version
+   * 5 (#3749, the owner's ruling of 2026-12-05) — and then the oldest this
+   * build still speaks, once. Such an instance never sends `instance-full`.
+   */
+  #protocol = PROTOCOL_VERSION;
   #sequence = 0;
   #lostSince: number | undefined;
   #snapshots: SnapshotBuffer | undefined;
@@ -592,7 +612,7 @@ export class RoomSession {
         if (!current()) return;
         this.#send({
           type: 'hello',
-          protocol: PROTOCOL_VERSION,
+          protocol: this.#protocol,
           physicsVersion: this.#options.physicsVersion,
           ticket,
         });
@@ -700,12 +720,19 @@ export class RoomSession {
           this.#lose();
           return;
         }
+        const oldest = Math.min(...ACCEPTED_PROTOCOL_VERSIONS);
+        if ((refusedWith === 'protocol-mismatch' || code === 4001) && this.#protocol > oldest) {
+          // An instance on an older version: say hello again in it, at once.
+          this.#protocol = oldest;
+          void this.#connect();
+          return;
+        }
         if (refusedWith !== undefined) {
           this.#setStatus({ kind: 'refused', reason: refusedWith });
           return;
         }
         if (FINAL_CLOSE_CODES.has(code)) {
-          this.#setStatus({ kind: 'refused', reason: code === 4006 ? 'replaced' : 'room-closed' });
+          this.#setStatus({ kind: 'refused', reason: refusalOfCloseCode(code) });
           return;
         }
         this.#lose();

@@ -315,13 +315,23 @@ describe('what the rate limits hold after the merge with #889 and #891 — #892'
     w.clock.ms = minuteEnd;
     w.identity.sweepRateLimits();
     // The test harness's registration limit is a minute long; the three
-    // confirmation limits are an hour long, and still held.
-    expect(w.identity.heldRateLimitKeys()).toBe(3);
+    // hourly confirmation limits are an hour long, and still held, and so is
+    // the athlete's count of addresses given today.
+    expect(w.identity.heldRateLimitKeys()).toBe(4);
     const hourEnd = (Math.floor(w.clock.ms / 3_600_000) + 1) * 3_600_000;
     w.clock.ms = hourEnd - 1;
     w.identity.sweepRateLimits();
-    expect(w.identity.heldRateLimitKeys()).toBe(3);
+    expect(w.identity.heldRateLimitKeys()).toBe(4);
     w.clock.ms = hourEnd;
+    w.identity.sweepRateLimits();
+    // The day's count (the Fable review of #3769) is keyed by an athlete id,
+    // never an address: it is held to the end of the UTC day, and no longer.
+    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    const dayEnd = (Math.floor(w.clock.ms / 86_400_000) + 1) * 86_400_000;
+    w.clock.ms = dayEnd - 1;
+    w.identity.sweepRateLimits();
+    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    w.clock.ms = dayEnd;
     w.identity.sweepRateLimits();
     expect(w.identity.heldRateLimitKeys()).toBe(0);
   });

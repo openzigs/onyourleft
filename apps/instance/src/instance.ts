@@ -483,7 +483,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       compression: server.compression,
       maxBufferedBytes: server.maxBufferedBytes,
       pingIntervalMs: server.pingIntervalMs,
+      helloDeadlineMs: server.helloDeadlineMs,
     },
+    // #3749: the operator's ceilings, each none unless set.
+    ceilings: server.roomCeilings,
     lookup,
     admit: (roomId, ticket) => identity?.admitterFor(roomId)(ticket),
     onResult: async (roomId, result) => {
@@ -535,7 +538,16 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           metrics: async (authorization: string | null) => {
             if (!bearerMatches(authorization, server.metricsToken)) return undefined;
             const workers = await router.metrics();
-            return renderMetrics(workers, counters, mailCounters);
+            return renderMetrics(
+              workers,
+              counters,
+              {
+                ceilings: router.ceilings(),
+                counts: router.counts(),
+                refusals: router.refusals(),
+              },
+              mailCounters,
+            );
           },
         }
       : {}),
@@ -862,6 +874,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         },
         ...(roomsVoice === undefined ? {} : { voice: roomsVoice }),
         ...(options.roomId === undefined ? {} : { roomId: options.roomId }),
+        full: () => router.roomsFull(),
       });
       // #2612: the owner's Rooms, from the workers, ended through the router.
       operateRooms = {

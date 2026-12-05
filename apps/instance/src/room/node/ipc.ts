@@ -25,6 +25,10 @@ export interface WorkerSettings {
   readonly compression: boolean;
   readonly maxBufferedBytes: number;
   readonly pingIntervalMs: number;
+  /** How long a socket has to be seated (#3749): `room-host.ts` §`DEFAULT_HELLO_DEADLINE_MS` when absent. */
+  readonly helloDeadlineMs?: number;
+  /** Whether the instance has a ceiling on riders seated (#3749): each hello then asks the router. */
+  readonly seatCeiling?: boolean;
 }
 
 /** The parts of the upgrade request `ws` reads, copied: the request itself cannot cross. */
@@ -44,11 +48,18 @@ export type ToWorker =
        * it only if it still holds it, and otherwise refuses `room-closed`.
        */
       readonly started: boolean;
+      /**
+       * Taken past the instance's socket ceiling (#3749): seated only if its
+       * hello rejoins a seat its athlete holds (`room-host.ts` §`accept`).
+       */
+      readonly probation: boolean;
       readonly request: UpgradeRequest;
       /** Bytes the HTTP parser read past the request head, base64 — almost always empty. */
       readonly head: string;
     }
   | { readonly type: 'admitted'; readonly id: number; readonly admission: Admission | null }
+  /** The router's answer to `seat-take` (#3749): whether a new seat may be taken, held until `seat-release`. */
+  | { readonly type: 'seat-granted'; readonly id: number; readonly ok: boolean }
   | {
       readonly type: 'start';
       readonly id: number;
@@ -86,6 +97,12 @@ export type ToWorker =
   | { readonly type: 'rooms'; readonly id: number }
   /** The owner ended a room (#2612): every socket in it closed `4005 room-closed`, and the room let go. */
   | { readonly type: 'end'; readonly id: number; readonly roomId: string }
+  /**
+   * Let go of a socket taken on probation (#3749's review): its place is
+   * needed for a rider who may be rejoining a held seat. Left alone if it is
+   * seated or its hello is being answered. No answer.
+   */
+  | { readonly type: 'evict'; readonly socketId: string }
   | { readonly type: 'shutdown' };
 
 export type FromWorker =
@@ -100,7 +117,22 @@ export type FromWorker =
   | { readonly type: 'race-started'; readonly roomId: string }
   | { readonly type: 'race-finished'; readonly roomId: string }
   | { readonly type: 'room-closed'; readonly roomId: string; readonly phase: RoomPhase }
-  | { readonly type: 'socket-closed'; readonly socketId: string }
+  | {
+      readonly type: 'socket-closed';
+      readonly socketId: string;
+      /**
+       * The room this socket was handed for, when it closed without this
+       * worker holding that room (#3749's review): its handshake was declined
+       * or its plan rejected, so no `room-closed` will follow for it.
+       */
+      readonly unheldRoom?: string;
+    }
+  /** This worker's seats on the road changed (#3749): counts only. */
+  | { readonly type: 'seats'; readonly seated: number; readonly held: number }
+  /** May a hello take a new seat? (#3749) Answered `seat-granted`. */
+  | { readonly type: 'seat-take'; readonly id: number }
+  /** A `seat-granted` `ok` is given back: its hello has been handled, and `seats` sent first. */
+  | { readonly type: 'seat-release' }
   /** The room closed a socket for a protocol reason (#1400): counts only. */
   | {
       readonly type: 'protocol-close';

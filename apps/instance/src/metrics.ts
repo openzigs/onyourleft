@@ -10,7 +10,9 @@
  * | `oyl_rooms` | `worker` |
  * | `oyl_room_tick_lateness_ms` | `worker`, `quantile` (0.5, 0.99) — spike 0013's first thing to fail at saturation |
  * | `oyl_room_worker_resident_bytes` | `worker` |
- * | `oyl_room_refusals_total` | `worker`, `reason` (`close-codes.ts`'s reasons) |
+ * | `oyl_room_refusals_total` | `worker` (or `router`, for what the router refuses itself), `reason` (`close-codes.ts`'s reasons) |
+ * | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | none — #3749's counts |
+ * | `oyl_instance_room_sockets_ceiling`, `oyl_instance_rooms_running_ceiling`, `oyl_instance_riders_seated_ceiling` | none — #3749's ceilings, each written only when the operator set it |
  * | `oyl_http_requests_total` | `route` (the PATTERN, `/v1/rooms/{roomId}/ticket`), `status` |
  * | `oyl_http_refusals_total` | `route`, `reason` (the error code, `errors.ts`) |
  * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total` | none — only with a mailer configured (#3734) |
@@ -32,6 +34,18 @@ export interface WorkerNumbers {
   readonly tickLatenessP50Ms: number | null;
   readonly tickLatenessP99Ms: number | null;
   readonly rssBytes: number;
+  readonly refusals: Readonly<Record<string, number>>;
+}
+
+/** The instance's ceilings on rooms and what they are measured against (#3749). */
+export interface InstanceNumbers {
+  readonly ceilings: {
+    readonly sockets?: number | undefined;
+    readonly rooms?: number | undefined;
+    readonly seated?: number | undefined;
+  };
+  readonly counts: { readonly sockets: number; readonly rooms: number; readonly seated: number };
+  /** What the router refused itself, by reason: `worker="router"`. */
   readonly refusals: Readonly<Record<string, number>>;
 }
 
@@ -94,6 +108,7 @@ export interface MailNumbers {
 export function renderMetrics(
   workers: readonly WorkerNumbers[],
   http: HttpCounters,
+  instance?: InstanceNumbers,
   mail?: MailNumbers,
 ): string {
   const out: string[] = [];
@@ -127,6 +142,39 @@ export function renderMetrics(
   for (const w of workers) {
     for (const [reason, count] of Object.entries(w.refusals)) {
       out.push(line('oyl_room_refusals_total', { worker: w.index, reason }, count));
+    }
+  }
+  if (instance !== undefined) {
+    for (const [reason, count] of Object.entries(instance.refusals)) {
+      out.push(line('oyl_room_refusals_total', { worker: 'router', reason }, count));
+    }
+    // #3749: each count, and its ceiling only where the operator set one.
+    for (const [name, help, count, ceiling] of [
+      [
+        'oyl_instance_room_sockets',
+        'Room sockets held, seated or not.',
+        instance.counts.sockets,
+        instance.ceilings.sockets,
+      ],
+      [
+        'oyl_instance_rooms_running',
+        'Rooms running on a room worker.',
+        instance.counts.rooms,
+        instance.ceilings.rooms,
+      ],
+      [
+        'oyl_instance_riders_seated',
+        'Riders seated across every room, connected or holding their seat.',
+        instance.counts.seated,
+        instance.ceilings.seated,
+      ],
+    ] as const) {
+      gauge(name, help);
+      out.push(`${name} ${String(count)}`);
+      if (ceiling !== undefined) {
+        gauge(`${name}_ceiling`, `The operator's ceiling on ${name}.`);
+        out.push(`${name}_ceiling ${String(ceiling)}`);
+      }
     }
   }
   counter('oyl_http_requests_total', 'HTTP requests, by route pattern and status.');

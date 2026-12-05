@@ -83,8 +83,31 @@
  * line a {@link LinePace} and a {@link LineOrder}. A version-4 build would
  * refuse such a welcome and frame as an unknown key; it is refused
  * `protocol-mismatch` at its hello instead, as version 4 refused version 3.
+ *
+ * **6** since #3749: a room may refuse a hello `instance-full`
+ * ({@link RefuseReason}) — the instance it runs on holds as many riders,
+ * rooms or sockets as its operator set. The decoder refuses an enum value it
+ * does not know (`bad-value`), so a version-5 build would read that refusal as
+ * a malformed message and be left with only its close code. ⚠️ Unlike every
+ * version before it, version 6 does NOT refuse the version before it: see
+ * {@link ACCEPTED_PROTOCOL_VERSIONS}.
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
+
+/**
+ * The versions a room seats (#3749, the owner's ruling of 2026-12-05): 6 and
+ * 5, so the apps already installed are not locked out of rooms by an
+ * instance that runs version 6. A room never sends a version-5 client the
+ * `instance-full` refusal it cannot decode — only its close code, `4007` —
+ * and a version-6 client refused `protocol-mismatch` by an instance still on
+ * version 5 says hello again as version 5, which such an instance never
+ * refuses `instance-full`. ⚠️ Version 5 is to be dropped after the next store
+ * release, in a change of its own.
+ */
+export const ACCEPTED_PROTOCOL_VERSIONS: readonly number[] = [5, PROTOCOL_VERSION];
+
+/** The first version that decodes a `refuse` naming `instance-full` (#3749). */
+export const INSTANCE_FULL_PROTOCOL_VERSION = 6;
 
 /** Where a rider's hands are, fixed by the race — `@onyourleft/physics`' `RidingPosition`. */
 export type RidingPosition = 'upright' | 'hoods' | 'drops';
@@ -333,9 +356,18 @@ export interface Welcome {
  *   when their rejoin window ran out (they did not finish); a room that has
  *   finished. Added by #779 while version 1 is unshipped — without it the only
  *   honest answers to a late hello were two that name something else.
+ * - `instance-full` — the INSTANCE holds as many riders seated, rooms running
+ *   or room sockets as its operator set (#3749). Never sent to a rider
+ *   rejoining a seat they still hold, and sent before the room changes. Not
+ *   the room's own capacity, which is `room-full`. Version 6.
  */
 export type RefuseReason =
-  'protocol-mismatch' | 'physics-mismatch' | 'ticket-refused' | 'room-full' | 'room-closed';
+  | 'protocol-mismatch'
+  | 'physics-mismatch'
+  | 'ticket-refused'
+  | 'room-full'
+  | 'room-closed'
+  | 'instance-full';
 
 /** The room's answer to a hello it does not accept. */
 export interface Refuse {

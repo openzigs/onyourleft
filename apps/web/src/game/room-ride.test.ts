@@ -280,6 +280,12 @@ describe('what the rider is told about the room', () => {
     expect(roomNotice({ kind: 'gone' })).toBe(ROOM_GONE_TEXT);
     expect(roomNotice({ kind: 'refused', reason: 'room-full' })).toMatch(/full/);
   });
+
+  it('says an instance that is full in its own sentence, not the room’s — #3749', () => {
+    expect(roomNotice({ kind: 'refused', reason: 'instance-full' })).toBe(
+      'This instance is full. Try again in a few minutes.',
+    );
+  });
 });
 
 describe('a race on the HUD — #785', () => {

@@ -41,7 +41,8 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_room_tick_lateness_ms{worker,quantile="0.99"}` | **the first thing to go when a box is full** — spike 0013 §4 measured tick lateness p99 as what failed at saturation. A room ticks once a second; a p99 heading towards hundreds of milliseconds is a box that needs fewer rooms or more cores |
 | `oyl_room_connected_riders{worker}`, `oyl_rooms{worker}` | how many riders and rooms each room worker holds |
 | `oyl_room_worker_resident_bytes{worker}` | memory per worker — see [Sizing](#sizing) for what it should be |
-| `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes) |
+| `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `instance-full`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes). `worker="router"` counts what the main process refused itself, before any worker: a socket or a room past [its ceiling](#ceilings-on-rooms) |
+| `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
 | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, and mails the [daily budget](#email-recovery) refused before connecting. Alert on any failure or budget refusal |
 
@@ -98,6 +99,54 @@ whatever the box has.
 1 Hz sends about **0.36 Mbit/s** with compression off and **0.18 Mbit/s** with it on (spike 0013
 §5; ADR 0037 D-8.3). At an upload of *U* Mbit/s that is at most about *U* ÷ 0.36 rooms of 50
 uncompressed — ~27 rooms at 10 Mbit/s — before any headroom and before the tunnel's own framing.
+
+## Ceilings on rooms
+
+Three settings bound the instance as a whole, so that a box past what it can carry **refuses the
+next room or rider** instead of slowing every room it already holds (#3749). Each is empty by
+default — **no ceiling**, which is how an instance ran before them — or a whole number; anything
+else stops the instance at start-up, naming the variable.
+
+| Variable | What it counts | Range | What it protects |
+|---|---|---|---|
+| `OYL_INSTANCE_MAX_RIDERS_SEATED` | riders seated across every room: connected, or dropped and holding their seat inside the rejoin window | 1–100000 | **CPU and upload.** Every seated rider is simulated every tick and sent in every frame of their room |
+| `OYL_INSTANCE_MAX_ROOMS_RUNNING` | rooms running on a room worker | 1–10000 | the tick: each room is a timer of its own, and a room is the unit a rider can make. At the ceiling, **making a room** answers `503 instance_full` and stores no route |
+| `OYL_INSTANCE_MAX_ROOM_SOCKETS` | room sockets held, seated or not | 1–100000 | **memory and file descriptors**: every socket holds buffers whether or not its rider is seated. Set it above the riders ceiling, to leave room for riders joining |
+
+At a ceiling the next join is refused **before anything in the room changes**: the app is sent
+`refuse instance-full` and the socket is closed `4007` ([close codes](#room-close-codes)), and it
+tells the rider *"This instance is full. Try again in a few minutes."* and asks nothing more until
+they try again. An app from before the ceilings (room protocol 5, still seated until the next store
+release) cannot read that refusal: it is sent the `4007` close alone, reads it as a lost
+connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is never refused by a ceiling**: their held
+seat is already counted, and a socket past the socket ceiling is still taken, one per held seat,
+on condition that it rejoins one. Before its hello nobody can tell a rejoin from a stranger, so
+when those places are all taken the oldest socket in them that has not said hello is let go
+(`4007`) for the newcomer: a stranger keeping quiet cannot keep a rider out of their seat. A socket
+that is not seated **10 seconds** after it opens is closed `1008 hello-expected`, so the socket
+ceiling is spent on riders; a socket the room closes whose app does not answer the close within
+**1 second** is cut off, so it stops counting then. `/metrics` shows each count
+and each ceiling you set ([Metrics](#metrics)).
+
+**How to choose them.** Start from [Sizing](#sizing), then measure:
+
+- **From tick lateness.** Run the box with rooms on it — #792's load run is the way to find its
+  knee — and watch `oyl_room_tick_lateness_ms{quantile="0.99"}`. **Alarm when it is above 100 ms
+  for five minutes**: a room ticks once a second, and a p99 that late is a box carrying more than
+  it can. Set `OYL_INSTANCE_MAX_RIDERS_SEATED` below the riders seated (`oyl_instance_riders_seated`)
+  at which that happened, with headroom.
+- **From upload.** At home the upload binds first: one 50-rider room sends about 0.36 Mbit/s with
+  compression off. At an upload of *U* Mbit/s, `OYL_INSTANCE_MAX_RIDERS_SEATED` of about
+  *U* ÷ 0.36 × 50 is the most it can send before headroom — 10 Mbit/s carries ~27 rooms of 50, or
+  ~1 400 riders — and half of that leaves room for everything else on the connection.
+- **Rooms and sockets follow.** `OYL_INSTANCE_MAX_ROOMS_RUNNING` near the riders ceiling ÷ the
+  riders you expect in a room; `OYL_INSTANCE_MAX_ROOM_SOCKETS` the riders ceiling plus a margin
+  for riders joining at once.
+
+The hosted beta's ceilings, set by the owner on 2026-12-05, are **200 room sockets, 150 riders
+seated and 30 rooms running**, with rooms of 50, by estimate until #3516 measures it; #3729 sets
+them on the box, and the defaults above stay empty. These ceilings apply to the Node server only: on the Durable Object
+adapter each room is an object the platform bounds by itself (`room/durable-object/room-object.ts`).
 
 ## The compression dial
 
@@ -859,9 +908,16 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   day, in the database, so a restart does not reset it. Over it, a send is refused before any
   connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
   does. A send that fails still counts: the provider may have counted it.
+- **keeps a share of that budget for recovery codes, and a share for notices.** A confirmation mail
+  goes to an address the caller chose, so confirmations stop short of the budget: recovery codes stop
+  a tenth short (72 of 80), which is the notices' alone, and confirmations a further quarter short (52
+  of 80), which is the recovery codes'. However many confirmations go first, a rider who has lost
+  their devices can still be mailed a code, and a rider whose account was recovered is still told. One
+  account may also give at most three addresses a UTC day; over that, or once the confirmations' share
+  is spent, the answer is `rate_limited`, the same as the hourly limit's.
 - **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
-  `connection`, `tls`, `auth`, `refused-by-server`, `protocol` or `other`) or `refused` (`budget`, or
-  `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
+  `connection`, `tls` (a certificate refused is `tls`), `auth`, `refused-by-server`, `protocol` or
+  `other`) or `refused` (`budget`, or `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
   which quote the address. A recovery request whose mail failed answers as an unknown address does
   and stores no code.
 
@@ -875,8 +931,11 @@ address. At most 100 mails wait; one more is dropped and logged as `refused` `qu
 account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
 (the full reset, or a recovery that chose it), every address that was established at that moment
 gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
-removed. It carries no code and no link. Each notice counts against the daily budget like any other
-mail.
+removed. It carries no code and no link. Each notice counts against the daily budget, and may use the
+tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
+database as owed, with the moment of the change, and sent when the budget allows (the instance tries
+every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
+what it was owed.
 
 **Before the first send, lock down the mail provider account** (#3743). Write down that each step
 is done, but never the values: no key, key ID, account ID or DNS record goes in the repository, an
@@ -887,16 +946,29 @@ issue or a pull request.
 2. Turn on **two-factor authentication or a passkey** on the provider account.
 3. Publish **SPF**, **DKIM** and a **DMARC** policy for the sending domain, and confirm with the
    provider's own check that all three pass before the first rider's mail.
+4. Check **what the provider keeps of sent mail.** Many keep every message, body included, for weeks
+   (a 30-day retention is common). A recovery code lives 30 minutes and a confirmation code 24 hours,
+   so a kept copy is nearly always expired, but anyone who can read that store inside the window can
+   use the code. Where the provider allows it, turn off or shorten the storage of message content, and
+   make sure the sending credential from step 1 cannot read sent mail.
 
 Email recovery is a way back into an account, **not a way to sign in**: say *recover*, never "sign in
 by email", wherever it is described (NIST SP 800-63B-4 does not count a mailbox as an
 authenticator).
 
+The mailer refuses, before any send, an address that nodemailer's parser would read as a different
+mailbox (a comma, semicolon, quote or angle bracket
+that changes who receives it). It greets the server (EHLO) with the domain of
+`OYL_INSTANCE_SMTP_FROM`, never the machine's host name, which relays copy into a header every
+recipient can read.
+
 Whoever writes another mailer, read the rest of this section first.
 
 **A mailer sends the text the instance gives it, as it is.** `RecoveryMailer.send` and `.confirm`
 (`apps/instance/src/auth/identity.ts`) receive the address, the token, and a subject and a plain-text
-body the instance wrote (`apps/instance/src/auth/recovery-mail.ts`). The token is a **code the rider
+body the instance wrote (`apps/instance/src/auth/recovery-mail.ts`); `.notice` (#3743) receives the
+address and the text alone, with no token, and a mailer whose budget refused it throws an error named
+`MailBudgetSpent`, so the instance keeps the notice owed. The token is a **code the rider
 types into the app**. The mail must hold **no link of any kind**: no `https:` URL on the instance's
 origin or any other, no custom URL scheme, no Android App Link. A link opened in a browser sends the
 code through whatever sits between the rider and the box (Cloudflare's edge, behind the tunnel) in
@@ -997,13 +1069,14 @@ the same on the Node server and the Durable Object:
 | Code | Reason | When |
 |--:|---|---|
 | 1001 | `server-stopping` | the instance is shutting down; the race does not resume — reconnect later |
-| 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** |
+| 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** — or no hello within 10 seconds |
 | 1011 | `room-lost` | the room worker holding the room died |
 | 4001 / 4002 | `protocol-mismatch` / `physics-mismatch` | a client from another build |
 | 4003 | `ticket-refused` | a ticket that is unknown, expired, for another room, **or already spent** |
 | 4004 | `room-full` | the room holds its capacity |
 | 4005 | `room-closed` | finished or closed — or a race that was interrupted and cannot resume |
 | 4006 | `replaced` | the same athlete connected again; the newer socket is the rider |
+| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow — never a rider rejoining their own seat |
 | 4008 | `too-slow` | the client stopped reading, and its unsent bytes passed the limit (256 KiB) |
 
 On the Node server each such close is also a line in the instance's log (#1400), `room-socket-closed`

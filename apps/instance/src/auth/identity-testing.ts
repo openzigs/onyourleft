@@ -452,11 +452,15 @@ export async function startIdentityInstance(
       // that limit sets it.
       // And since #1192 every test of a sealed route is a sealed request, so
       // the sealed limits are not what these tests measured either.
+      // And one athlete's daily count of addresses given (the Fable review of
+      // #3769) would be what the hourly confirmation tests measured. A test
+      // of it sets it; a test's own `limits` replaces every one of these.
       limits: {
         ...DEFAULT_LIMITS,
         registrationPerAddress: { limit: 10_000, windowMs: 60_000 },
         sealedPerSession: { limit: 10_000, windowMs: 60_000 },
         sessionlessSealedPerAddress: { limit: 10_000, windowMs: 60_000 },
+        confirmationRequestsPerAthletePerDay: 10_000,
       },
       ...rest,
       store: storeSeenBy === undefined ? store : storeSeenBy(store),
