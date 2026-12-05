@@ -1158,9 +1158,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         speed while the line is paced to the rider; and the
                         phase and the rider's role, for the log. **The
                         rider has stopped** (`riderStopped`) while the
-                        recording under the ride is paused, the recorder's
-                        auto-pause included, or the power reading is not
-                        live. The bots are drawn through the lap race's
+                        power reading is not live, and the line waits.
+                        **A paused ride freezes the whole group** (#3621:
+                        `GroupRideSessionStep.paused`, the recording under
+                        the ride paused by the rider or the recorder's
+                        auto-pause): a paused step steps nothing, so the
+                        group's clock, its bots, the cues and the ledger
+                        stand still and carry on from there, and
+                        `groupRideDrawing` draws each bot where it stands
+                        (`GroupRideSession.held`). **And the rider stands
+                        with it**: on such a frame `GameView` runs no
+                        simulation step (`GameSimulation.skipTo`), and at
+                        the HUD's *Resume* a group ride rides none of the
+                        time the loop was stopped. Held under the rider's own
+                        pause (`GameTrainerPort.recordingPausedByRider`, not
+                        the recorder's automatic one) the HUD says *Ride
+                        paused* with a *Resume ride* button, and while held
+                        it reads no speed. The bots are drawn through the lap race's
                         pack layout **in single file** (#3304:
                         `stepPackLayout`'s `singleFile`, a row to each
                         member, a bike length and the wheel gap apart, in
@@ -1226,7 +1240,22 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         *Sit in* (the design toggle at the 48 px ride size)
                         in the actions panel, inside the touch lock, held
                         drawn while the rider is on the front
-                        (`controlsHeld`). Three inputs, one press: the lane
+                        (`controlsHeld`). **The pull's length** (#3631):
+                        *Shorter pull* and *Longer pull* either side of
+                        *Pull length 30 s*, under *Sit in*, 10 s to 2 min
+                        by 10 s (`pullSecondsAfter`), and a pad's D-pad
+                        up/down and shoulders, or the shell's numbered 5
+                        and 6 (`readPullLengthPads`, through
+                        `GamepadIntents`). `ride-group.ts`
+                        §`changeGroupPullLength` holds it
+                        (`riderPullSeconds`), hands it to the rotation each
+                        step (`riderPullMs`: the pull RUNNING moves, its
+                        asks with it) and keeps it (`presses`,
+                        `pull-length`); `GameView` says the new length once
+                        through the live region
+                        (`groupRidePullLengthEvent`). ⚠️ NOT DRAWN ON A
+                        PHONE, where a third row does not fit (`theme.css`
+                        §"#3631"; a pad still steps it). Three inputs, one press: the lane
                         key toward `GROUP_RIDE_PULL_OFF_SIDE` (**A**, left,
                         one fixed side), the button, and a pad through
                         `GamepadIntents` (`pullOffPadPorts`: a lane change
@@ -1964,7 +1993,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         countdown ONLY while the rider is on the front, else
                         the gap to the wheel ahead; **or the rider's seat,
                         *Your place 4 of 8*, where the rules' seat is not
-                        the place shown**, #3622) and *Group* (the group's
+                        the place shown**, #3622; **or how far off the
+                        rider's turn is, *Front in 2 riders · ~50 s* and
+                        *You're next · ~20 s***, #3655: domain
+                        `riderTurnAhead` through `GroupRideHud.frontIn`, for
+                        a rider on a wheel inside the 2 m gap band who has
+                        not sat in, heard in words through
+                        `HudReading.detailSaid`, and never live; the
+                        countdown follows a pull length the rider changes,
+                        #3631) and *Group* (the group's
                         speed now; under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain
@@ -1972,7 +2009,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         kind without one is a type error; ⚠️ every sentence
                         is the owner's to approve), a labelled notice drawn
                         as the AI pacer's line, on the HUD for 8 s of the
-                        group's clock. `ride-group.ts` steps domain
+                        group's clock. `line-up` (#3655) is said for one
+                        pull change a turn, the one that makes the rider
+                        third (domain `CUE_LINE_UP_SEAT`), in a line of six
+                        or more (`CUE_LINE_UP_LINE_LEAST`), which keeps the
+                        ride under `CUE_CEILING_PER_MINUTE`. `ride-group.ts` steps domain
                         `stepCues` on each tick's rotation and the view it
                         read (`GroupRideTick.line`) with the rider's power
                         (no reading, no cue) and keeps the last cue;

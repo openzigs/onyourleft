@@ -41,6 +41,7 @@ export type GroupRideCueName =
   | 'group-last-wheel'
   | 'group-back-in-line'
   | 'group-hold-place'
+  | 'group-line-up'
   | 'group-climb'
   | 'group-regroup'
   | 'group-drop-warning'

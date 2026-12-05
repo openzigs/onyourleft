@@ -512,6 +512,15 @@ const ALL_NOTICES =
   AT_THE_PICKER && new URLSearchParams(window.location.search).get('notices') === 'all';
 
 /**
+ * `ride.html?picker=chooser&world=realistic` — #3647: the realistic world
+ * chosen on this device and no other notice but #503's promise, so the
+ * chooser offers a Delivery round (DL6) beside a saved route, as a rider who
+ * chose the realistic world in Settings sees it.
+ */
+const REALISTIC_ASKED =
+  AT_THE_PICKER && new URLSearchParams(window.location.search).get('world') === 'realistic';
+
+/**
  * `ride.html?picker=chooser&notices=release` — #940's second review: a READY
  * trainer whose last release was not confirmed (#372), so the chooser shows
  * the release fault AND #503's promise above *Ride*. It is the state in which
@@ -633,6 +642,16 @@ const DELIVERY = new URLSearchParams(window.location.search).get('delivery') ===
  * is drawn. The page is ready with the group's strip on the HUD.
  */
 const GROUP_RIDE = new URLSearchParams(window.location.search).get('group') === 'ride';
+
+/**
+ * `ride.html?group=ride&recording=paused` — #3621, the owner's ruling of
+ * 2026-12-03: the group ride begun over a recording the rider paused on the
+ * Ride screen (`GameTrainerPort.recordingPausedByRider`). Rider and group
+ * stand, and the HUD's notices carry *Ride paused* with *Resume ride* under
+ * it, which `ride-targets.browser.spec.ts` measures. This double resumes
+ * nothing, so the notice stays for the page to be measured.
+ */
+const RECORDING_PAUSED = new URLSearchParams(window.location.search).get('recording') === 'paused';
 
 /** #2079: `?text=large` or `?text=extra-large`, the HUD's text size. */
 const HUD_TEXT_ASKED = new URLSearchParams(window.location.search).get('text');
@@ -1267,7 +1286,9 @@ const TRAINER: GameTrainerPort = {
   workoutRescue: () => RESCUE,
   recordingMayStop: () => MAY_STOP,
   // #1360's re-review (R3). @see ROOM_NOTICE
-  recordingPaused: () => ROOM_NOTICE === 'paused',
+  recordingPaused: () => ROOM_NOTICE === 'paused' || RECORDING_PAUSED,
+  // #3621. @see RECORDING_PAUSED
+  recordingPausedByRider: () => RECORDING_PAUSED,
   gameRideEnded: () => undefined,
   // #1221, #2381: the tallest chooser has nothing recording under it, so the
   // line under *Ride* saying the press records is laid out and measured with
@@ -1450,6 +1471,13 @@ function measure(): StageMeasurement {
     // LOOP'S LAP SPLITS"). There it has given way, and is said so.
     const box = control.getBoundingClientRect();
     if (control.classList.contains('oyl-hud__swap') && box.width * box.height === 0) {
+      givenWay.push(`control: ${textOf(control)}`);
+      continue;
+    }
+    // #3631: a group ride's pull length is not displayed on a phone, where a
+    // third row under *Pull off left* does not fit (`theme.css` §"#3631").
+    // There its two buttons have given way, and are said so.
+    if (control.classList.contains('oyl-hud__pull-step') && box.width * box.height === 0) {
       givenWay.push(`control: ${textOf(control)}`);
       continue;
     }
@@ -1781,7 +1809,8 @@ async function run(): Promise<void> {
   // #940's review: the realistic world's notice, only when the tallest stack was asked for.
   // #3523: and the standard world STORED otherwise, as the Settings switch
   // stores it, because nothing stored is the realistic world since then.
-  writeRealisticWorldChoice(localStorage, ALL_NOTICES);
+  // #3647: and `?world=realistic` chooses it alone.
+  writeRealisticWorldChoice(localStorage, ALL_NOTICES || REALISTIC_ASKED);
 
   // #674: the view groups first, so every view renders on the render that asks.
   await viewGroupsLoaded();

@@ -219,11 +219,23 @@ describe('the menus’ sounds — #946', () => {
     expect(values.has(CUES_STORAGE_KEY)).toBe(false);
     expect(readCuePreference(store).enabled).toBe(false);
 
-    writeCuePreference(store, { enabled: true, volume: 0.8, muted: false });
+    writeCuePreference(store, {
+      enabled: true,
+      volume: 0.8,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     expect(readMenuSoundPreference(store)).toEqual({ enabled: true, volume: 0.3 });
     writeMenuSoundPreference(store, { enabled: false, volume: 0.3 });
     // Turning menu sounds OFF turned the ride's sounds off neither.
-    expect(readCuePreference(store)).toEqual({ enabled: true, volume: 0.8, muted: false });
+    expect(readCuePreference(store)).toEqual({
+      enabled: true,
+      volume: 0.8,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     expect(values.has(MENU_SOUNDS_STORAGE_KEY)).toBe(true);
 
     // And the gains: each is heard through its own bus, at its own volume and

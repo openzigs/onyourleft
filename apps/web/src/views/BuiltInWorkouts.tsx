@@ -7,6 +7,7 @@ import type { Workout } from '@onyourleft/domain';
 import type { OwnThresholds } from '../analysis/own-thresholds';
 import { ZoneKey, zonesPainted } from '../design/ZoneKey';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
+import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import {
   BUILT_IN_CARDS,
   builtInById,
@@ -21,6 +22,7 @@ import {
   type BuiltInFilter,
   type LengthChoice,
 } from '../workouts/built-in';
+import { FIND_IT_BEFORE, FIND_IT_LINK } from '../workouts/find-threshold/text';
 import { WorkoutCardArt } from '../workouts/WorkoutCardArt';
 import { TailorBuiltIn } from './TailorBuiltIn';
 
@@ -62,6 +64,12 @@ export interface BuiltInWorkoutsProps {
   readonly filter: BuiltInFilter;
   /** The selected workout's id, kept on every link this list draws. */
   readonly selected: string | undefined;
+  /**
+   * #3683: whether the rider's own threshold power is unset (or not read
+   * yet). Then, and whenever the list is filtered to tests, it opens with a
+   * line to Find your threshold.
+   */
+  readonly noThreshold?: boolean | undefined;
 }
 
 /** A filter's change, as the address it navigates to. */
@@ -83,6 +91,7 @@ function hardestText(card: BuiltInCard): string {
 export const BuiltInWorkouts = memo(function BuiltInWorkouts({
   filter,
   selected,
+  noThreshold = false,
 }: BuiltInWorkoutsProps): JSX.Element {
   const captionId = useId();
   const categoryId = useId();
@@ -98,6 +107,11 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
   return (
     // Under the list pane's own heading, "Built-in workouts" (`WorkoutsView.tsx`).
     <div data-oyl-built-ins="">
+      {noThreshold || filter.category === 'test' ? (
+        <p data-oyl-find-threshold-line="">
+          {FIND_IT_BEFORE} <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_IT_LINK}</a>
+        </p>
+      ) : null}
       <p>
         Sessions that come with the app, so they work with no connection. Choosing one saves
         nothing.

@@ -168,7 +168,7 @@ describe('#669 — the ride-time size is on the controls the ruling names', () =
   it('on the sound controls, the mute wears it', async () => {
     mounted = await mount(
       <SoundControls
-        preference={{ enabled: true, muted: false, volume: 0.5 }}
+        preference={{ enabled: true, muted: false, volume: 0.5, tone: false, blockNotes: true }}
         onChange={() => undefined}
       />,
     );

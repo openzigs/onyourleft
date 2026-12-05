@@ -45,7 +45,10 @@ since [#2272](https://github.com/openzigs/onyourleft/issues/2272) — `bash scri
 beside `lint` in the concurrent step (§"Lint, a project per process — #2272"), and — since
 [#3205](https://github.com/openzigs/onyourleft/issues/3205) — `node scripts/check-commit-identity.mjs`
 as a `checks` step of its own before the install, with its suite `bash
-scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205").
+scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205"), and —
+since [#3738](https://github.com/openzigs/onyourleft/issues/3738) — `bash scripts/check-secret-paths.sh
+range` as the `checks` step after it, its cases in `check-repo-rules.test.sh` (§"Secret paths added in
+the range — #3738").
 ⚠️ **Since #1280 it takes no coverage and publishes none**: the coverage table and the HTML
 artefact are the NIGHTLY workflow's (§"The nightly job — #866"), where the two reporting steps
 still cannot fail the job: the run where coverage moved unexpectedly is exactly the one whose
@@ -284,9 +287,40 @@ Locally (an Apple M4 Pro, 4 144 MB limit, run alone), on the same tree: the whol
 died at the limit after 124 s; the split run passed in 107 to 154 s, `apps/web` peaking at
 3 309 MB sampled and **2 740 MB live** (the largest heap left after a mark-compact, from
 `--trace-gc`), `apps/instance` 1 353 MB, every package 200 to 530 MB, the rest 178 MB. Given 8 GB,
-the whole-tree process peaked at 5 357 MB. ⚠️ **`apps/web` is now the margin**: one program, so
-splitting its files across processes would not shrink it. When its line nears the limit, the next
-lever is a smaller program — `apps/web/tsconfig.json` split in two — not a bigger heap.
+the whole-tree process peaked at 5 357 MB.
+
+⚠️ **`apps/web` is seven processes since #3741, and the sentence that stood here, "splitting its
+files across processes would not shrink it", was wrong.** By 2026-12-04 the one `apps/web` process
+peaked at 4 023 MB of its 4 192 MB limit (95 %), and a small change to `main` pushed it into exit
+134. The program is one (`apps/web/tsconfig.json` is the only tsconfig under it, so there is no
+tsconfig to split by), and loading it costs about 1.6 GB before a single file is linted (one file:
+1 643 MB). Past that the heap grows with the files a process lints: `apps/web/src/game`'s 811 files
+alone peaked at 3 222 MB, its `browser/` 173 files at 2 681 MB, `src/camera`'s 133 at 2 080 MB.
+`scripts/lint.sh` therefore gives `apps/web` several processes, chosen by measured peak:
+`slices_of` in that script names them, each takes what its paths name except what an earlier slice
+named, and the last takes the rest of the project, so a file is linted once and a new directory is
+linted by the last process until it is named. The owner's ruling was to split the process and not
+to raise `--max-old-space-size`; the target is a peak of at most about 75 % of the limit (3 144 MB).
+
+Same tree (2 315 `apps/web` files before and after, none twice, the same paths and no message),
+local, an Apple M4 Pro, 4 192 MB limit:
+
+| Process | Files | Peak heap | Peak RSS |
+|---|--:|--:|--:|
+| Before: all of `apps/web` | 2 315 | 4 023 MB | 4 318 MB |
+| slice 1, `src/game/[a-o]*` | 245 | 2 544 MB | 3 297 MB |
+| slice 2, `src/game/[p-z]*` | 245 | 2 763 MB | 3 307 MB |
+| slice 3, the rest of `src/game/` and `src/views/` | 493 | 2 787 MB | 3 763 MB |
+| slice 4, `browser/` and `src/camera/` | 306 | 2 545 MB | 3 365 MB |
+| slice 5, `tools/`, `src/ride`, `design`, `shell` | 409 | 2 647 MB | 3 279 MB |
+| slice 6, ten more `src/` directories | 341 | 2 620 MB | 2 999 MB |
+| slice 7, the rest of `apps/web` | 276 | 2 441 MB | 2 769 MB |
+
+The largest, 2 787 MB, is 66 % of the limit. The seven took about 85 s together, the same as the
+one process (85 s): each pays its program load, and each holds far less garbage. ⚠️ **Re-measure
+before moving a line of `slices_of`, and when a slice's `lint-memory:` line nears 3 144 MB, add a
+slice rather than raise the limit.** The 1.6 GB every slice pays grows with the program, and the
+lever that would shrink it is a second tsconfig under `apps/web`, not a bigger heap.
 
 #### The merge queue — #2198
 
@@ -2957,6 +2991,28 @@ author or committer name or email, any trailer, or its message.
   queue's field or sits behind `event_name != 'pull_request'`; `nightly-split.test.ts` holds both.
 - **Locally**: `PRIVATE_TERMS_FILE=<your copy> node scripts/check-commit-identity.mjs --base
   origin/main --head HEAD` (§4a). It read the whole history of `main` clean on 2026-11-25.
+
+#### Secret paths added in the range — #3738
+
+`REL003` reads the tip's index, and a secret path added in one commit and deleted in the next is in
+the history all the same, which a merge commit keeps. The step after `Commit identity`, `Secret paths
+added in the range`, runs `bash scripts/check-secret-paths.sh range "$RANGE_BASE" "$RANGE_HEAD"` and
+fails on any path in `scripts/hosted-secret-paths.txt` that **any** commit of the range adds (`git
+log -m --no-renames --diff-filter=A`), merges included.
+
+- **The range is `Commit identity`'s**, read the same way, and falls back on the same conditions
+  to the last 50 commits that add a path (`-n` counts after `--diff-filter=A`), so at least the
+  last 50 commits and usually more. It reads the pull request's payload as that step does, each read falling back
+  to the queue's field; `nightly-split.test.ts` holds both and allows the two steps alone.
+- **It fetches again**: `Commit identity` fetched commit objects only (`tree:0`), and the names a
+  commit adds are in its trees. `git fetch --refetch --filter=blob:none` brings every commit and tree
+  without blobs, about 10 MB for this repository (6 641 commits and 41 000 trees on 2026-12-04).
+  `--refetch` because a negotiated fetch would see the commits already here and send no trees.
+- **It fails closed**: a base or head it cannot read, or a list or matcher it cannot load, exits 2.
+- The same script is the `pre-commit` and `pre-push` hooks in `.githooks/`, on once per clone with
+  `git config core.hooksPath .githooks` (`CONTRIBUTING.md`). There it also runs `REL004`'s content
+  rule (#3726) over the staged copy and each pushed commit's files. This step does not: it fetched
+  no blobs, and `REL004` reads the tip in `Checks, concurrently`.
 
 #### Browser shard 4's headroom — #3544
 

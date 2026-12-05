@@ -105,6 +105,9 @@ export const RIDE_TIME_CONTROLS: readonly RideTimeControl[] = [
   { surface: 'game-hud', name: 'Lock', match: 'exact' },
   // #785: a private race waiting on its line — the rider who made it starts it.
   { surface: 'game-hud', name: 'Start the race', match: 'exact' },
+  // #3621: a group ride standing under the rider's own pause of the recording —
+  // the control that resumes it, pressed at the bars to set off.
+  { surface: 'game-hud', name: 'Resume ride', match: 'exact' },
   { surface: 'game-hud', name: 'Mute sounds', match: 'exact' },
   // #788: *Report* on the HUD in a room — #789's control, pressed at the bars
   // to report the rider followed. A PREFIX: it is named for them ("Report Bea").

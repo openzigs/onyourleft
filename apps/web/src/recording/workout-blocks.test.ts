@@ -242,3 +242,32 @@ describe('workoutBlocksToSave — #1319', () => {
     ]);
   });
 });
+
+describe('a workout that jumps to a later block before its clock reaches it — #3677', () => {
+  // A threshold test whose effort a stall or *Stop the test* ended goes
+  // straight to its cool-down: the test player reports the cool-down's block
+  // while its clock is still where the effort ended.
+  const jump = (log: BlockLog, elapsed: number, at: LapMark, status: PlayerStatus = 'running') =>
+    logTick(log, {
+      status,
+      block: status === 'running' ? 2 : undefined,
+      elapsed: seconds(elapsed),
+      timeline: TIMELINE,
+      eased: false,
+      mark: at,
+    });
+
+  it('cuts the block being ridden short, skips the blocks between, and opens the one jumped to now', () => {
+    let log = riddenTo(30);
+    log = jump(log, 31, mark(41));
+    for (let elapsed = 32; elapsed <= 90; elapsed += 1) {
+      log = jump(log, elapsed, mark(10 + elapsed));
+    }
+    log = jump(log, 91, mark(101), 'finished');
+    expect(log.blocks).toEqual([
+      { outcome: 'cut-short', block: WARM_UP, ...span(10, 41) },
+      { outcome: 'skipped', block: EFFORTS },
+      { outcome: 'ridden', block: COOL_DOWN, ...span(41, 101) },
+    ]);
+  });
+});

@@ -29,6 +29,7 @@ import { LOADED_LOCALLY } from '../instance/testing';
 import { hrefFor, routeById } from '../shell/routes';
 import { mount, type Mounted } from '../testing/mount';
 import { SettingsView } from './SettingsView';
+import { AI_ANALYSIS_NEEDS_A_SERVER } from './settings/AiAnalysisGroup';
 
 const ORIGIN = 'https://instance.example.org';
 const RIDER = 'Rider on the hill';
@@ -218,5 +219,67 @@ describe('#2756 — the Connect and keep card says whether this device is connec
 
     expect(line()).toBe(`Your server at ${ORIGIN} is not answering right now. See why.`);
     expect(link().getAttribute('href')).toBe(hrefFor(routeById('instance')));
+  });
+});
+
+describe('#3646 — the AI analysis group says what it is for while no server is connected', () => {
+  function AiAnalysis({ instance }: { readonly instance?: InstancePort }): JSX.Element {
+    return (
+      <SettingsView
+        selection="ai-analysis"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        {...(instance === undefined ? {} : { instance })}
+      />
+    );
+  }
+
+  /** How many of the group's paragraphs say the line, whole. */
+  function lines(): number {
+    return [...(mounted?.container.querySelectorAll('p') ?? [])].filter(
+      (each) => (each.textContent ?? '').trim() === AI_ANALYSIS_NEEDS_A_SERVER,
+    ).length;
+  }
+
+  it('draws the line once with no stored session', async () => {
+    const { port, reads } = realPort(false);
+    mounted = await mount(<AiAnalysis instance={port} />);
+    await readsDone(reads);
+    expect(lines()).toBe(1);
+  });
+
+  it('draws it where this browser cannot connect at all', async () => {
+    mounted = await mount(<AiAnalysis />);
+    expect(lines()).toBe(1);
+  });
+
+  it('does not draw it when connected', async () => {
+    const { port, reads } = realPort(true);
+    mounted = await mount(<AiAnalysis instance={port} />);
+    await readsDone(reads);
+    expect(mounted.container.textContent).toContain('Words to mask');
+    expect(lines()).toBe(0);
+  });
+
+  it('does not draw it when signed out or unreachable: a server is set up there, if not answering', async () => {
+    for (const status of [401, 500]) {
+      const { port, reads } = realPort(true, status);
+      mounted = await mount(<AiAnalysis instance={port} />);
+      await readsDone(reads);
+      expect(mounted.container.textContent).toContain('Words to mask');
+      expect(lines(), `with the session answered ${String(status)}`).toBe(0);
+      mounted.unmount();
+      mounted = undefined;
+    }
+  });
+
+  it('does not draw it before the read answers', async () => {
+    const waiting: InstancePort = {
+      ...realPort(true).port,
+      current: () => new Promise(() => undefined),
+    };
+    mounted = await mount(<AiAnalysis instance={waiting} />);
+    expect(lines()).toBe(0);
   });
 });

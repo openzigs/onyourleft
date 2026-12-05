@@ -39,6 +39,18 @@
 #   REL001  no signing key material is committed anywhere (#95); since #1761
 #           that names iOS's .mobileprovision and .cer as well
 #   REL002  the Android build targets at least API 36 (#95)
+#   REL003  no hosted-setup secret path is TRACKED by git: .mcp.json, SSH and TLS
+#           keys, env files, every deploy's secrets, restic/rclone/B2 credential
+#           files, Terraform state (#3724), in any case and as a backup; fails
+#           closed when git cannot read a .git that is there (#3738). Derived
+#           from `git ls-files`. Since #3726 also MCP and Claude configs at any
+#           depth, check and drill logs, tokens, Grafana exports, the deploy's
+#           SSH files, Caddy's state and Tailscale's state and access-control
+#           exports
+#   REL004  no real deployment value (a public address, a ping URL, an ntfy
+#           topic, a tailnet name, a Grafana stack, a B2 or Resend key, the
+#           project's hostname) in apps/instance/deploy/ or docs/self-hosting/,
+#           and no real hostname in source or tests (#3726)
 #   XML001  no "--" inside an XML comment (#225)
 #   XML002  no XML comment left unclosed (#225)
 #   XML003  no CDATA section left unclosed -- the construct that used to switch
@@ -1067,6 +1079,216 @@ EOF
 }
 
 check_android_target_sdk
+
+# --- REL003: no hosted-setup secret path is tracked (#3724, #3738) -------------
+# The hosted beta's setup (epic #3504) creates provider tokens, MCP keys, the B2
+# application key, the restic password, SSH keys and more, and the owner's ruling
+# is that none of them may reach GitHub. `.gitignore` keeps them out of an
+# ordinary `git add`; this is the half that still holds when someone runs
+# `git add -f`, or when an ignore line is later edited away. The tracked hooks in
+# `.githooks/` refuse the same paths before a commit or a push, and CI refuses
+# any a pull request's commits added, even one a later commit deleted
+# (`scripts/check-secret-paths.sh`).
+#
+# DERIVED FROM `git ls-files`, not from the filesystem walk the rules above use:
+# what matters is what a commit would carry, and an ignored file that happens to
+# sit in the working tree (the owner's real `.mcp.json`) is not a violation. A
+# forced add puts it in the index, and the index is what this reads.
+#
+# The paths are in `scripts/hosted-secret-paths.txt` and the matching in
+# `scripts/hosted-secret-paths.sh`, next to this script, which say how a glob, a
+# `!` line, case and a backup suffix are read.
+#
+# ⚠️ FAILS CLOSED (#3738). Only a tree with no `.git` at all -- a source
+# tarball, or a fixture tree that is not a repository -- has nothing a commit
+# could carry, and only there is the rule silent. Where `.git` is present and
+# git cannot read it (a corrupt index, a bad `GIT_DIR`, no git on PATH), that is
+# a finding: it used to be a silent pass, and a check that could not run is not
+# a check that passed. The same for a matcher, list or glob set that is missing.
+HOSTED_SECRET_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+check_no_hosted_secrets_tracked() {
+  local tracked index status
+  # shellcheck source=scripts/hosted-secret-paths.sh
+  if ! . "${HOSTED_SECRET_DIR}/hosted-secret-paths.sh" 2> /dev/null \
+    || ! declare -F hosted_secret_match > /dev/null; then
+    report REL003 "scripts/hosted-secret-paths.sh: could not be loaded, so no tracked path was checked (#3738)"
+    return 0
+  fi
+  hosted_secret_load "${HOSTED_SECRET_DIR}/hosted-secret-paths.txt"
+  status=$?
+  case "${status}" in
+    0) ;;
+    1)
+      report REL003 "scripts/hosted-secret-paths.txt: not found, so no tracked path was checked against it (#3724)"
+      return 0
+      ;;
+    *)
+      report REL003 "scripts/hosted-secret-paths.txt: names no path, so the rule would pass over everything (#3724)"
+      return 0
+      ;;
+  esac
+
+  # No repository, nothing to carry: see the note above. `-e`, not `-d`: in a
+  # linked worktree `.git` is a file.
+  [ -e "${ROOT}/.git" ] || return 0
+
+  if ! git -C "${ROOT}" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+    report REL003 ".git: present, but git could not open the repository (git missing, or a bad GIT_DIR), so no tracked path was checked (#3738)"
+    return 0
+  fi
+  # The index goes to a file first so that git's exit status is seen: a read
+  # loop over a process substitution would take a failed `ls-files` for an
+  # empty index, and pass.
+  if ! index="$(mktemp)"; then
+    report REL003 "could not create a temporary file, so no tracked path was checked (#3738)"
+    return 0
+  fi
+  if ! git -C "${ROOT}" ls-files -z > "${index}" 2> /dev/null; then
+    rm -f "${index}"
+    report REL003 ".git: present, but git could not list the index (is it corrupt?), so no tracked path was checked (#3738)"
+    return 0
+  fi
+  while IFS= read -r -d '' tracked; do
+    if hosted_secret_match "${tracked}"; then
+      report REL003 "${tracked}: tracked, and it matches the hosted-secret path \`${HOSTED_SECRET_MATCHED}\`; secrets live on the box and in a password manager, never in git, and a pushed commit is permanent (#3724)"
+    fi
+  done < "${index}"
+  rm -f "${index}"
+}
+
+check_no_hosted_secrets_tracked
+
+# --- REL004: no real deployment value in a host-neutral template (#3726) ------
+# The security review of 2026-12-04 let the hosted server build-out be public
+# only as HOST-NEUTRAL templates carrying no value from the real deployment.
+# REL003 refuses the paths secrets are written to; a value pasted into a script
+# or a guide has an innocent path, so this reads content:
+#
+#   * every kind in scripts/deploy-values.sh -- a public IPv4 or IPv6 address,
+#     a healthchecks ping URL with a UUID, an ntfy.sh topic, a *.ts.net name, a
+#     *.grafana.net stack, a Backblaze key ID or key, a Resend key, the
+#     project's real hostname -- over DEPLOY_VALUE_TREES (recursively),
+#     DEPLOY_VALUE_TOP_DIRS (the files directly inside, not below) and
+#     DEPLOY_VALUE_FILES. Since #3737 that is also the workflows, the agent
+#     docs, the operator's guide and apps/instance's own top-level files (its
+#     README and env template): no workflow gains a hostname or a deploy step,
+#     and an agent doc or the guide is where an operator's notes get pasted;
+#   * the project's real hostname alone over HOSTNAME_TREES, source and tests,
+#     which stay host-neutral for self-hosters. ADRs and issues may name it,
+#     and docs/ outside the paths above is not read.
+#
+# The patterns, the placeholders that pass and the addresses that are allowed
+# are in scripts/deploy-values.sh, which scripts/check-pr-text.sh reads too, so
+# a pull request's text is checked by the same list.
+#
+# ⚠️ A finding names the file, the line and the kind, never the value: these
+# lines are printed in a public CI log.
+#
+# ⚠️ Fail closed, three ways (#3737). A file read for every kind that is not
+# plain text (a NUL byte: UTF-16, or a binary) is itself a finding, because no
+# pattern can see a value in it. Every grep reads with `-a`, so a stray byte
+# cannot make grep call a file binary and skip it. And a library that does not
+# load is a finding, not a rule that silently has no patterns.
+#
+# ⚠️ Every path read for every kind is asserted present. A rule that walks a
+# path which is not there reports clean for ever (SPIKE003's reason), and
+# renaming docs/self-hosting/ would otherwise switch this off without a word.
+#
+# The walk under those paths prunes only `.git` and `node_modules`, not
+# GENERATED: a deploy tree may well hold a `build/` directory (an image's build
+# context), and GENERATED would skip it.
+# The four path lists (DEPLOY_VALUE_TREES, DEPLOY_VALUE_TOP_DIRS,
+# DEPLOY_VALUE_FILES, HOSTNAME_TREES) are in scripts/deploy-values.sh since
+# #3738, so the pre-commit and pre-push hooks read the same paths as this rule.
+
+deploy_values_loaded=1
+# shellcheck source=scripts/deploy-values.sh
+if ! . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy-values.sh"; then
+  deploy_values_loaded=0
+  report REL004 "scripts/deploy-values.sh did not load, so no deployment value was checked anywhere (#3726)"
+fi
+
+# _rel004_every_kind <file>: report every kind of deployment value in one file,
+# and the file itself when it is not text or the patterns fail on it.
+_rel004_every_kind() {
+  local file="$1" relative line kind out
+  relative="${file#"${ROOT}"/}"
+  if deploy_value_nontext "${file}"; then
+    report REL004 "${relative}: not plain text (it holds a NUL byte, as UTF-16 does), so no deployment value in it can be checked; save it as UTF-8 text (#3737)"
+  fi
+  if ! out="$(deploy_value_findings "${file}")"; then
+    report REL004 "${relative}: the deployment-value patterns failed on this file, so it was not checked (#3726)"
+  fi
+  while IFS=$'\t' read -r line kind; do
+    [ -n "${line}" ] || continue
+    report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); the hosted deploy, its guides, the agent docs and the workflows are host-neutral, so write a placeholder (<...>, \${...} or your-...) in its place, and treat a real value that reached a pushed commit as leaked (#3726)"
+  done < <(printf '%s\n' "${out}" | LC_ALL=C sort -n -k1,1)
+}
+
+# _rel004_read_whole <relative path>: true when the path is read for every kind
+# above, so the hostname pass below need not read it again.
+_rel004_read_whole() {
+  deploy_value_read_whole "$1"
+}
+
+# Every file read for every kind, one per line.
+_rel004_every_kind_paths() {
+  local tree
+  for tree in "${DEPLOY_VALUE_TREES[@]}"; do
+    [ -d "${ROOT}/${tree}" ] || continue
+    find "${ROOT}/${tree}" \( -name .git -o -name node_modules \) -prune -o -type f -print
+  done
+  for tree in "${DEPLOY_VALUE_TOP_DIRS[@]}"; do
+    [ -d "${ROOT}/${tree}" ] || continue
+    find "${ROOT}/${tree}" -mindepth 1 -maxdepth 1 -type f -print
+  done
+  for tree in "${DEPLOY_VALUE_FILES[@]}"; do
+    if [ -f "${ROOT}/${tree}" ]; then printf '%s\n' "${ROOT}/${tree}"; fi
+  done
+}
+
+check_no_deployment_values() {
+  local tree file relative line kind roots=() candidates
+  [ "${deploy_values_loaded}" -eq 1 ] || return 0
+  for tree in "${DEPLOY_VALUE_TREES[@]}" "${DEPLOY_VALUE_TOP_DIRS[@]}"; do
+    if [ ! -d "${ROOT}/${tree}" ]; then
+      report REL004 "${tree}/: not found, so no deployment value there was checked; if it moved, move the REL004 path list with it (#3726)"
+    fi
+  done
+  for tree in "${DEPLOY_VALUE_FILES[@]}"; do
+    if [ ! -f "${ROOT}/${tree}" ]; then
+      report REL004 "${tree}: not found, so no deployment value there was checked; if it moved, move the REL004 path list with it (#3737)"
+    fi
+  done
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    _rel004_every_kind "${file}"
+  done < <(_rel004_every_kind_paths | LC_ALL=C sort -u)
+
+  for tree in "${HOSTNAME_TREES[@]}"; do
+    [ -d "${ROOT}/${tree}" ] && roots+=("${ROOT}/${tree}")
+  done
+  [ "${#roots[@]}" -gt 0 ] || return 0
+  # One grep over the whole walk picks the files worth asking about; the guard
+  # on an empty walk is REL001's, for the same two `xargs`. `-a`, not `-I`: a
+  # file grep would call binary is read too, so one stray byte does not hide it.
+  candidates="$(find "${roots[@]}" \( "${GENERATED[@]}" \) -prune -o -type f -print)"
+  [ -n "${candidates}" ] || return 0
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    relative="${file#"${ROOT}"/}"
+    # Already read above, with every kind.
+    _rel004_read_whole "${relative}" && continue
+    while IFS=$'\t' read -r line kind; do
+      [ -n "${line}" ] || continue
+      report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); source and tests stay host-neutral for self-hosters, so read the origin from configuration or use example.org, and name the real host only in an ADR or an issue (#3726)"
+    done < <(deploy_value_findings "${file}" hostname)
+  done < <(find "${roots[@]}" \( "${GENERATED[@]}" \) -prune -o -type f -print0 \
+    | xargs -0 grep -laiE -- "${DEPLOY_VALUE_HOSTNAME_PATTERN}" 2> /dev/null | LC_ALL=C sort)
+}
+
+check_no_deployment_values
 
 # --- XML001 / XML002 / XML003 / XML004: XML a parser will accept --------------
 #

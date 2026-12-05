@@ -69,7 +69,11 @@ import type { WorkoutPort } from '../workouts/store-port';
 import type { AnalysisPort } from '../analysis/store-port';
 import { useOwnThresholds } from '../analysis/own-thresholds';
 import { LOCAL_ATHLETE } from '../local-athlete';
-import { builtInRideFromQuery, offeredWorkout } from '../workouts/built-in-ride';
+import {
+  builtInRideFromQuery,
+  hrefForRidingBuiltIn,
+  offeredWorkout,
+} from '../workouts/built-in-ride';
 import type { RecoverableRide } from '../recording/recovery';
 import type { RecordingSessionId } from '@onyourleft/store';
 import {
@@ -222,13 +226,22 @@ function LiveRide({
     () =>
       ride === undefined
         ? undefined
-        : offeredWorkout(
-            ride,
-            workouts?.athleteId ?? analysis?.athleteId ?? LOCAL_ATHLETE,
-            own.heartRate,
-            Date.now() / 1000,
-          ),
-    [ride, workouts, analysis, own.heartRate],
+        : // #3714, the owner's ruling of 2026-12-04: a link's starting point
+          // is checked against the rider's own threshold, so until that has
+          // been read the address offers nothing and refuses nothing. Before
+          // the read, `thresholdPower` is `undefined` and the 200 W ceiling
+          // for a rider with none would let a 150 W rider be offered 190 W.
+          ride.from !== undefined && !own.read
+          ? undefined
+          : offeredWorkout(
+              ride,
+              workouts?.athleteId ?? analysis?.athleteId ?? LOCAL_ATHLETE,
+              own.heartRate,
+              Date.now() / 1000,
+              // #3682: the ceiling on a link's starting point is the rider's own.
+              thresholdPower,
+            ),
+    [ride, workouts, analysis, own.heartRate, own.read, thresholdPower],
   );
   /*
    * The owner's tablet check of 2026-12-02: *"When going into a workout not
@@ -584,12 +597,20 @@ function LiveRide({
           }}
           rideInProgress={rideInProgress(snapshot.phase)}
           onStart={async (record, choices) => {
+            // #3682: a threshold test the address offers with a starting point
+            // is ridden against it — the one number the rider was shown and
+            // chose — and every other workout against their own threshold.
+            const fromStartingPoint =
+              choices.against === 'starting-point' &&
+              offered?.status === 'offered' &&
+              record === offered.record;
+            const against = fromStartingPoint ? offered.startingPoint : thresholdPower;
             // ⚠️ Guarded rather than defaulted. The panel does not render a Start
-            // control without a threshold, so this is unreachable through the UI
-            // — and a `?? watts(0)` here would make every target in the workout
-            // zero watts, which is a silent wrong number reaching a trainer
-            // rather than a refusal a rider can see.
-            if (thresholdPower === undefined) {
+            // control without a number to ride against, so this is unreachable
+            // through the UI — and a `?? watts(0)` here would make every target
+            // in the workout zero watts, which is a silent wrong number reaching
+            // a trainer rather than a refusal a rider can see.
+            if (against === undefined) {
               return;
             }
             // #3616: the rider's ONE press — asks the trainer for control when
@@ -599,20 +620,39 @@ function LiveRide({
             // rate there is no context, and every hold block rides steady.
             await controller.rideWorkout(
               record,
-              thresholdPower,
-              own.heartRate === undefined
+              against,
+              // #3682: no hold runs against a starting point (ADR 0048 H1).
+              own.heartRate === undefined || fromStartingPoint
                 ? undefined
                 : {
                     thresholdHeartRate: own.heartRate,
                     assumed: { power: false, heartRate: false },
                   },
               // #1244: the per-ride switch, off unless the rider turned it on.
-              choices,
+              // #3682: a starting point says so, and takes no re-plan.
+              fromStartingPoint
+                ? { ...choices, replans: false, against: 'starting-point' }
+                : choices,
             );
           }}
           onEnd={() => {
             controller.endWorkout();
           }}
+          // #3677: *Stop the test* in a threshold test's effort.
+          onFinishTestEffort={() => {
+            controller.finishTestEffort();
+          }}
+          // #3682: end the workout, then offer the same test lower. The
+          // address is the state (`workouts/built-in-ride.ts`), so the offer
+          // is a new address; nothing is started.
+          onStartAgainLower={
+            ride === undefined
+              ? undefined
+              : (lower) => {
+                  controller.endWorkout();
+                  globalThis.location.hash = hrefForRidingBuiltIn(ride.template, ride.draft, lower);
+                }
+          }
         />
       </div>
 

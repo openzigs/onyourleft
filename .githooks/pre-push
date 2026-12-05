@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Refuses a push whose commits add a hosted-setup secret path, in ANY commit,
+# not only the tip (#3738). On once per clone: `git config core.hooksPath
+# .githooks` (CONTRIBUTING.md). The check is scripts/check-secret-paths.sh; git
+# hands this hook the pushed refs on stdin, and it passes them on.
+exec bash "$(dirname "$0")/../scripts/check-secret-paths.sh" pre-push

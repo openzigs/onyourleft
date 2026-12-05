@@ -1042,7 +1042,8 @@ test.describe('#1970 — the lap race’s switch is on the screen on a loop, on 
     // accepts, this is the loadout #1970 moved the race out from under, with
     // no refusal adding height that loadout did not have. Off, the race last
     // ends 743 px down on a 768 px fold, and this control would measure
-    // nothing.
+    // nothing. #3647: the wind is inside *Advanced*, opened first.
+    await page.locator('details.oyl-advanced > summary').click();
     await page.getByRole('switch', { name: 'Ride in a wind' }).click();
     await page.getByRole('spinbutton', { name: /^Wind speed/ }).fill('12');
     await expect(page.locator('#oyl-game-wind-problem')).toHaveCount(0);
@@ -1051,6 +1052,118 @@ test.describe('#1970 — the lap race’s switch is on the screen on a loop, on 
       `#1970 — the control: the race switch at ${seen.top.toFixed(1)} px, the fold at ${seen.fold.toFixed(1)} px`,
     );
     expect(seen.top).toBeGreaterThan(seen.fold);
+  });
+});
+
+/*
+ * #3647 — *ADVANCED* IN *YOUR RIDE*, ON THE TABLET.
+ *
+ * `ride.html?picker=chooser&world=realistic`: a saved route chosen and the
+ * realistic world chosen on this device, so a Delivery round is offered
+ * (`ride-harness.tsx` §`REALISTIC_ASKED`). On the owner's tablet in the
+ * shell — 1280×800 with the #439 insets — at `scrollY === 0`:
+ *
+ * - the *Advanced* row is a 48 px target, closed on a new device, and the
+ *   panel's LAST part, under the Delivery switch;
+ * - the Delivery switch stands higher by the whole height of the riding
+ *   position and the wind than with those two back where they were before
+ *   #3647, between the group and the light and weather — which is the control,
+ *   taken in the same page after the first reading.
+ *
+ * ⚠️ **Not "on the first screen".** #3647 expected the Delivery switch above
+ * the fold once the position and the wind were tucked; measured, it is not:
+ * the ghost, pacer, draft and group switches and the five light-and-weather
+ * chips with their sentence, which the issue keeps visible, put it about
+ * 230 px under the fold (it was about 380). The margin is printed, so the
+ * day it is above the fold is seen here.
+ */
+interface AdvancedAndDelivery {
+  readonly summaryHeight: number;
+  readonly summaryTop: number;
+  readonly open: boolean;
+  readonly top: number;
+  readonly bottom: number;
+  readonly fold: number;
+  /** The riding position's and the wind's boxes, summed: what the control moves back. */
+  readonly moved: number;
+}
+
+async function readAdvancedAndDelivery(
+  page: Page,
+  positionAndWindOut: boolean,
+): Promise<AdvancedAndDelivery> {
+  return page.evaluate((out) => {
+    const loadout = document.querySelector('.oyl-chooser__loadout');
+    const advanced = loadout?.querySelector<HTMLDetailsElement>(':scope > details.oyl-advanced');
+    if (loadout === null || loadout === undefined || advanced === null || advanced === undefined) {
+      throw new Error('the chooser has no Advanced at the end of Your ride');
+    }
+    const position = loadout.querySelector<HTMLElement>('.oyl-game__position');
+    const wind = loadout.querySelector<HTMLElement>('.oyl-game__wind');
+    if (position === null || wind === null) throw new Error('no riding position or wind');
+    let moved = 0;
+    if (out) {
+      const sky = loadout.querySelector(':scope > .oyl-game__sky');
+      if (sky === null) throw new Error('no light and weather to put them before');
+      sky.before(position, wind);
+      const margins = (each: HTMLElement): number => {
+        const style = getComputedStyle(each);
+        return Number.parseFloat(style.marginTop) + Number.parseFloat(style.marginBottom);
+      };
+      moved =
+        position.getBoundingClientRect().height +
+        margins(position) +
+        wind.getBoundingClientRect().height +
+        margins(wind);
+    }
+    window.scrollTo(0, 0);
+    const summary = advanced.querySelector(':scope > summary')?.getBoundingClientRect();
+    const box = loadout
+      .querySelector('.oyl-game__delivery input[role="switch"]')
+      ?.getBoundingClientRect();
+    if (summary === undefined || box === undefined) {
+      throw new Error('no Advanced summary, or no Delivery switch on the chooser');
+    }
+    const probe = document.createElement('div');
+    probe.style.cssText =
+      'position:fixed;visibility:hidden;bottom:0;height:env(safe-area-inset-bottom,0px)';
+    document.body.append(probe);
+    const inset = probe.getBoundingClientRect().height;
+    probe.remove();
+    return {
+      summaryHeight: summary.height,
+      summaryTop: summary.top,
+      open: advanced.open,
+      top: box.top,
+      bottom: box.bottom,
+      fold: window.innerHeight - inset,
+      moved,
+    };
+  }, positionAndWindOut);
+}
+
+test.describe('#3647 — Advanced in Your ride, on the tablet', () => {
+  test(`the Advanced row is a 48 px target at the panel's end, and the Delivery switch rises by what it holds — ${TABLET_IN_THE_SHELL_CHOOSER.name}`, async ({
+    page,
+  }) => {
+    await openChooser(page, TABLET_IN_THE_SHELL_CHOOSER, 'chooser', 'promise', '&world=realistic');
+    const seen = await readAdvancedAndDelivery(page, false);
+    // The control, in the same page: the position and the wind back in the panel.
+    const before = await readAdvancedAndDelivery(page, true);
+    console.log(
+      `#3647 the Advanced row ${seen.summaryHeight.toFixed(1)} px tall at ${seen.summaryTop.toFixed(1)} px; ` +
+        `the Delivery switch at ${seen.top.toFixed(1)}–${seen.bottom.toFixed(1)} px, ${(seen.bottom - seen.fold).toFixed(1)} px under the fold at ${seen.fold.toFixed(1)}; ` +
+        `with the position and the wind back in the panel (${before.moved.toFixed(1)} px) at ${before.top.toFixed(1)} px, ${(before.bottom - before.fold).toFixed(1)} px under it`,
+    );
+    expect(seen.open, 'closed on a new device').toBe(false);
+    expect(seen.summaryHeight).toBeGreaterThanOrEqual(
+      CHOOSER_RIDE_TARGET_PIXELS - SUBPIXEL_TOLERANCE,
+    );
+    // Last in the panel: under the Delivery switch, not above it.
+    expect(seen.summaryTop).toBeGreaterThan(seen.bottom);
+    // The control moved something, and the switch is higher by all of it.
+    expect(before.moved).toBeGreaterThan(CHOOSER_RIDE_TARGET_PIXELS);
+    expect(before.top - seen.top).toBeGreaterThanOrEqual(before.moved - SUBPIXEL_TOLERANCE);
   });
 });
 

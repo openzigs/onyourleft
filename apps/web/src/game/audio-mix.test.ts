@@ -194,17 +194,35 @@ describe('the old switches keep their bus in step until #2056', () => {
     const { fake, output } = start(store);
     const cues = busOf(fake, output, 'interval');
 
-    writeCuePreference(store, { enabled: true, volume: 0.9, muted: false });
+    writeCuePreference(store, {
+      enabled: true,
+      volume: 0.9,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     output.resume();
     expect(cues.gain.value).toBe(0.9);
-    writeCuePreference(store, { enabled: true, volume: 0.9, muted: true });
+    writeCuePreference(store, {
+      enabled: true,
+      volume: 0.9,
+      muted: true,
+      tone: false,
+      blockNotes: true,
+    });
     output.resume();
     expect(cues.gain.value).toBe(0);
   });
 
   it('schedules nothing on a bus whose level has not moved', () => {
     const { store } = disk();
-    writeCuePreference(store, { enabled: true, volume: 0.9, muted: false });
+    writeCuePreference(store, {
+      enabled: true,
+      volume: 0.9,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     const { fake, output } = start(store);
     const cues = busOf(fake, output, 'interval');
     const { master } = musicPath(fake);
@@ -214,7 +232,13 @@ describe('the old switches keep their bus in step until #2056', () => {
     }
     expect(cues.scheduled).toBe(0);
     expect(master.scheduled).toBe(0);
-    writeCuePreference(store, { enabled: true, volume: 0.4, muted: false });
+    writeCuePreference(store, {
+      enabled: true,
+      volume: 0.4,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     output.resume();
     output.resume();
     expect(cues.scheduled).toBe(1);
@@ -223,7 +247,13 @@ describe('the old switches keep their bus in step until #2056', () => {
   it('a write before the first read leaves the other bus to its old key', () => {
     const { store, values } = disk();
     values.set('oyl.menuSounds.v1', JSON.stringify({ enabled: true, volume: 0.7 }));
-    writeCuePreference(store, { enabled: true, volume: 0.2, muted: false });
+    writeCuePreference(store, {
+      enabled: true,
+      volume: 0.2,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     const { fake, output } = start(store);
     expect(levels(fake, output)).toMatchObject({ effects: 0.7, cues: 0.2 });
   });
@@ -232,7 +262,7 @@ describe('the old switches keep their bus in step until #2056', () => {
 describe('what a device stores, read field by field', () => {
   const legacy = () => ({
     effects: effectsBus({ enabled: true, volume: 0.7 }),
-    cues: cueBus({ enabled: false, volume: 0.5, muted: false }),
+    cues: cueBus({ enabled: false, volume: 0.5, muted: false, tone: false, blockNotes: true }),
   });
 
   it('takes a bus it cannot read from its old key, and keeps the rest', () => {

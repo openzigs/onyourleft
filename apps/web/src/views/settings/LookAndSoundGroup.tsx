@@ -10,6 +10,7 @@ import { useState, type JSX } from 'react';
 
 import { type UnitSystem } from '@onyourleft/store';
 
+import { AdvancedOptions } from '../../design/AdvancedOptions';
 import { KeptVisible } from '../../design/KeptVisible';
 import { SectionHeading } from '../../design/SectionHelp';
 import {
@@ -23,6 +24,7 @@ import {
 import { StatusMessage } from '../../design/StatusMessage';
 import { distanceUnit } from '../../units/format';
 import {
+  DEFAULT_ANNOUNCEMENTS,
   DISTANCE_EVERY_CHOICES,
   climbLeadChoices,
   climbLeadIn,
@@ -37,6 +39,7 @@ import {
   type PreferenceStorage,
 } from '../../game/hud/announce-preference';
 import {
+  DEFAULT_CUES,
   readCuePreference,
   steppedVolume,
   writeCuePreference,
@@ -181,30 +184,21 @@ function AppearancePanel({ storage }: { readonly storage: ThemeStorage | undefin
  *
  * ⚠️ Not a speech engine: the sentences go into a live region in the ride
  * HUD, and the rider's own screen reader speaks them.
+ *
+ * Since #3644 this section is the switch, where the choice is kept, and the
+ * status message; {@link AnnouncementIntervals} draws the four rows under the
+ * group's *Advanced* disclosure. The preference is held once, in
+ * {@link LookAndSoundGroup}.
  */
 function AnnouncementsPanel({
-  units,
-  storage,
+  preference,
+  save,
+  message,
 }: {
-  readonly units: UnitSystem;
-  readonly storage: PreferenceStorage | undefined;
+  readonly preference: AnnouncementPreference;
+  readonly save: (next: AnnouncementPreference) => void;
+  readonly message: PanelMessage | undefined;
 }): JSX.Element {
-  const [preference, setPreference] = useState<AnnouncementPreference>(() =>
-    readAnnouncementPreference(storage),
-  );
-  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
-
-  function save(next: AnnouncementPreference): void {
-    setPreference(next);
-    const kept = writeAnnouncementPreference(storage, next);
-    setMessage(
-      kept
-        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
-        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
-    );
-  }
-
-  const unit = distanceUnit(units);
   return (
     <section className="oyl-panel oyl-announce" aria-labelledby="oyl-announce-heading">
       <SectionHeading
@@ -233,6 +227,52 @@ function AnnouncementsPanel({
           Announce the ride to a screen reader
         </label>
       </p>
+      {/*
+        #699's review (N9): where the choice is kept stays on the screen, as
+        "Your weight" keeps WEIGHT_WHERE_IT_GOES there; how the announcements behave
+        is what is tucked. Since #3644 it is directly under the switch, outside
+        the group's Advanced disclosure, where the intervals went.
+      */}
+      <KeptVisible>
+        <p className="oyl-muted">{ANNOUNCEMENTS_STAY_HERE}</p>
+      </KeptVisible>
+      {/* #3644: outside the disclosure, so a change made inside it is still announced. */}
+      {message === undefined ? null : (
+        <StatusMessage tone={message.tone} live>
+          {message.text}
+        </StatusMessage>
+      )}
+    </section>
+  );
+}
+
+/**
+ * How often each announcement is spoken — #397's four rows, which #3644 moved
+ * from under the switch to the group's *Advanced* disclosure: a rider who does
+ * not use a screen reader met 22 radios that did nothing for them. Drawn from
+ * the same preference and the same `save` as {@link AnnouncementsPanel}, and
+ * drawn whether the switch is on or off, as before: a control that appeared
+ * under a rider's finger would be worse than one that stays put. A group with
+ * a name, so a screen reader meets what the four rows are for before their
+ * legends; `.oyl-announce` as the section is, so the announcement rows'
+ * target rule (`shell.browser.spec.ts` §"#397") still finds them.
+ */
+function AnnouncementIntervals({
+  units,
+  preference,
+  save,
+}: {
+  readonly units: UnitSystem;
+  readonly preference: AnnouncementPreference;
+  readonly save: (next: AnnouncementPreference) => void;
+}): JSX.Element {
+  const unit = distanceUnit(units);
+  return (
+    <div
+      className="oyl-announce oyl-announce__intervals"
+      role="group"
+      aria-label={ANNOUNCEMENT_INTERVALS_NAME}
+    >
       <EveryChoice
         id="oyl-announce-power"
         label="Say your power"
@@ -277,22 +317,17 @@ function AnnouncementsPanel({
           save({ ...preference, climbLeadMetres });
         }}
       />
-      {message === undefined ? null : (
-        <StatusMessage tone={message.tone} live>
-          {message.text}
-        </StatusMessage>
-      )}
-      {/*
-        #699's review (N9): where the choice is kept stays on the screen, as
-        "Your weight" keeps WEIGHT_WHERE_IT_GOES there; how the announcements behave
-        is what is tucked.
-      */}
-      <KeptVisible>
-        <p className="oyl-muted">{ANNOUNCEMENTS_STAY_HERE}</p>
-      </KeptVisible>
-    </section>
+    </div>
   );
 }
+
+/** #3663: the words of the two workout sound switches. */
+export const BLOCK_NOTES_LABEL = 'Two notes when a workout block changes';
+export const TONE_LABEL = 'Steady power tone during a workout';
+export const TONE_DESCRIPTION =
+  'A continuous tone that rises when your power is over the target and falls when it is ' +
+  'under. Silent with no power reading.';
+export const SOUND_SWITCHES_NEED_MASTER = 'These play only while Play sounds during a ride is on.';
 
 /**
  * Sounds during a ride — #400. Off by default, kept on this device beside the
@@ -305,28 +340,32 @@ function AnnouncementsPanel({
  *
  * ⚠️ Nothing here claims a sound is better than the screen — the research does
  * not establish that. The claim is only what each sound means.
+ *
+ * ## Each workout sound its own switch — #3663
+ *
+ * Under the master, the block-change notes (on by default) and the steady
+ * power tone (off by default) each have a switch. Both are ALWAYS drawn and
+ * always operable, whatever the master says — a control that appears under a
+ * finger is worse than one that stays put — and with the master off one
+ * sentence under them says when they play. That sentence and the tone's own
+ * are the switches' descriptions (`aria-describedby`), so each is read with
+ * its switch. The block notes' switch is here, under the volume; the tone's
+ * is {@link ToneSwitch}, inside the group's one *Advanced* disclosure (#3644),
+ * where a rarely changed option goes, and its "changed" count says when it is
+ * on. The preference is held once, in {@link LookAndSoundGroup}, so both
+ * switches read one value and write through one `save`, and the status message
+ * stays here, outside the disclosure, so a change made inside it is still
+ * announced. `game/audio-cues.ts` does the gating, not this panel.
  */
 function SoundsPanel({
-  storage,
-  output,
+  preference,
+  save,
+  message,
 }: {
-  readonly storage: PreferenceStorage | undefined;
-  readonly output: CueOutput | undefined;
+  readonly preference: CuePreference;
+  readonly save: (next: CuePreference) => void;
+  readonly message: PanelMessage | undefined;
 }): JSX.Element {
-  const [preference, setPreference] = useState<CuePreference>(() => readCuePreference(storage));
-  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
-
-  function save(next: CuePreference): void {
-    setPreference(next);
-    setMessage(
-      writeCuePreference(storage, next)
-        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
-        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
-    );
-    // #2056: the cue bus follows at once, on a graph already built.
-    (output ?? sharedCueOutput()).applyMix();
-  }
-
   return (
     <section className="oyl-panel oyl-announce oyl-sounds" aria-labelledby="oyl-sounds-heading">
       <SectionHeading
@@ -334,16 +373,18 @@ function SoundsPanel({
         id="oyl-sounds-heading"
         help={
           <p className="oyl-muted">
-            Short sounds during a ride, as well as anything your screen reader says: a steady tone
-            during a workout that rises when your power is over the target and falls when it is
-            under, two rising notes when a workout block changes, and one low note as each
-            distance-to-go mark passes in the game. That note plays only with its spoken sentence,
-            so it needs announcements turned on above, with &ldquo;Say the distance to go&rdquo; set
-            to a distance. The tone is silent whenever there is no power reading.
+            Three sounds during a ride, as well as anything your screen reader says, each switched
+            on its own under Play sounds during a ride. Two rising notes when a workout block
+            changes, on unless you turn them off. A steady tone during a workout that rises when
+            your power is over the target and falls when it is under, off unless you turn it on. And
+            one low note as each distance-to-go mark passes in the game. That note plays only with
+            its spoken sentence, so it needs announcements turned on above, with &ldquo;Say the
+            distance to go&rdquo; set to a distance. The tone is silent whenever there is no power
+            reading.
           </p>
         }
       >
-        Sounds
+        Ride sounds
       </SectionHeading>
       <p className="oyl-muted">
         Off unless you turn it on; while riding, a Mute sounds button and a volume slider are on the
@@ -377,12 +418,73 @@ function SoundsPanel({
           }}
         />
       </p>
+      <div className="oyl-sounds__each">
+        <label className="oyl-announce__switch oyl-sounds__switch oyl-sounds__switch--under">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={preference.blockNotes}
+            aria-describedby={preference.enabled ? undefined : 'oyl-sounds-need-master'}
+            onChange={(event) => {
+              save({ ...preference, blockNotes: event.currentTarget.checked });
+            }}
+          />{' '}
+          {BLOCK_NOTES_LABEL}
+        </label>
+        {preference.enabled ? null : (
+          <p id="oyl-sounds-need-master" className="oyl-muted">
+            {SOUND_SWITCHES_NEED_MASTER}
+          </p>
+        )}
+      </div>
       {message === undefined ? null : (
         <StatusMessage tone={message.tone} live>
           {message.text}
         </StatusMessage>
       )}
     </section>
+  );
+}
+
+/**
+ * The steady power tone's switch — #3663, inside the Look and sound group's
+ * *Advanced* disclosure, as #3663's design said it belonged once #3644 added
+ * the disclosure. Drawn and operable whatever the master says, as the block
+ * notes' switch is; with the master off it is also described by
+ * {@link SOUND_SWITCHES_NEED_MASTER}, which {@link SoundsPanel} draws under
+ * the master. `.oyl-announce` so its checkbox takes the 24 px size and
+ * `shell.browser.spec.ts` §"#397" measures it, and `.oyl-sounds` so the row
+ * rule in `theme.css` §"#3663" holds it as it holds the block notes'.
+ */
+function ToneSwitch({
+  preference,
+  save,
+}: {
+  readonly preference: CuePreference;
+  readonly save: (next: CuePreference) => void;
+}): JSX.Element {
+  return (
+    <div className="oyl-announce oyl-sounds oyl-sounds__tone">
+      <label className="oyl-announce__switch oyl-sounds__switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={preference.tone}
+          aria-describedby={
+            preference.enabled
+              ? 'oyl-sounds-tone-description'
+              : 'oyl-sounds-tone-description oyl-sounds-need-master'
+          }
+          onChange={(event) => {
+            save({ ...preference, tone: event.currentTarget.checked });
+          }}
+        />{' '}
+        {TONE_LABEL}
+      </label>
+      <p id="oyl-sounds-tone-description" className="oyl-muted">
+        {TONE_DESCRIPTION}
+      </p>
+    </div>
   );
 }
 
@@ -619,13 +721,79 @@ export type LookAndSoundGroupProps = Pick<
   'units' | 'announcements' | 'themeStorage' | 'soundOutput'
 >;
 
-/** Settings → Look and sound: Appearance, Menu sounds, Music, Sounds, Announcements. */
+/**
+ * What the *Advanced* summary says it holds — #3644, and since #3663 the
+ * steady power tone first. ⚠️ Draft wording for the owner.
+ */
+export const LOOK_AND_SOUND_ADVANCED_CONTAINS =
+  'the steady power tone and how often each announcement is spoken';
+
+/** The name of the group of four rows inside the disclosure — #3644. */
+const ANNOUNCEMENT_INTERVALS_NAME = 'How often each announcement is spoken';
+
+/**
+ * How many of the four intervals differ from `DEFAULT_ANNOUNCEMENTS` — #3644,
+ * 0 to 4. The values stored, which are what a ride reads: the climb row's
+ * metres, though it is labelled in the rider's unit. The switch is not under
+ * the disclosure and is not counted.
+ */
+export function announcementIntervalsChanged(preference: AnnouncementPreference): number {
+  return (
+    ['powerEverySeconds', 'distanceEvery', 'intervalLeadSeconds', 'climbLeadMetres'] as const
+  ).filter((key) => preference[key] !== DEFAULT_ANNOUNCEMENTS[key]).length;
+}
+
+/**
+ * Whether the steady power tone is not at its default — #3663, 0 or 1, for the
+ * *Advanced* summary's count beside {@link announcementIntervalsChanged}.
+ */
+export function toneChanged(preference: CuePreference): number {
+  return preference.tone === DEFAULT_CUES.tone ? 0 : 1;
+}
+
+/**
+ * Settings → Look and sound: Appearance, Menu sounds, Music, Ride sounds,
+ * Announcements, and since #3644 how often each announcement is spoken under
+ * one remembered *Advanced* disclosure, last — since #3663 with the steady
+ * power tone's switch first in it. The announcement preference and the ride
+ * sounds' preference are each held here, once, so a switch, the rows and the
+ * summary's count read one value and write through one `save`.
+ */
 export function LookAndSoundGroup({
   units,
   announcements,
   themeStorage,
   soundOutput,
 }: LookAndSoundGroupProps): JSX.Element {
+  const [storage] = useState(() => (announcements === undefined ? deviceStorage() : announcements));
+  const [preference, setPreference] = useState<AnnouncementPreference>(() =>
+    readAnnouncementPreference(storage),
+  );
+  const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
+  const [cues, setCues] = useState<CuePreference>(() => readCuePreference(storage));
+  const [cueMessage, setCueMessage] = useState<PanelMessage | undefined>(undefined);
+
+  function saveCues(next: CuePreference): void {
+    setCues(next);
+    setCueMessage(
+      writeCuePreference(storage, next)
+        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
+        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
+    );
+    // #2056: the cue bus follows at once, on a graph already built.
+    (soundOutput ?? sharedCueOutput()).applyMix();
+  }
+
+  function save(next: AnnouncementPreference): void {
+    setPreference(next);
+    const kept = writeAnnouncementPreference(storage, next);
+    setMessage(
+      kept
+        ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
+        : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
+    );
+  }
+
   return (
     <>
       <AppearancePanel storage={themeStorage === undefined ? deviceThemeStorage() : themeStorage} />
@@ -634,29 +802,31 @@ export function LookAndSoundGroup({
         #946: the menus' own switch and volume — how the app answers the
         rider's own presses, apart from the ride's sounds below.
       */}
-      <MenuSoundsPanel
-        storage={announcements === undefined ? deviceStorage() : announcements}
-        output={soundOutput}
-      />
+      <MenuSoundsPanel storage={storage} output={soundOutput} />
 
       {/*
           #2056: the music's own switch and volume, beside the menus' sounds —
           music plays in the menus and nowhere else (#2058).
         */}
-      <MusicPanel
-        storage={announcements === undefined ? deviceStorage() : announcements}
-        output={soundOutput}
-      />
+      <MusicPanel storage={storage} output={soundOutput} />
 
-      <SoundsPanel
-        storage={announcements === undefined ? deviceStorage() : announcements}
-        output={soundOutput}
-      />
+      <SoundsPanel preference={cues} save={saveCues} message={cueMessage} />
 
-      <AnnouncementsPanel
-        units={units}
-        storage={announcements === undefined ? deviceStorage() : announcements}
-      />
+      <AnnouncementsPanel preference={preference} save={save} message={message} />
+
+      {/*
+        #3644: the four intervals, under one remembered disclosure, last; #3663:
+        the steady power tone's switch first in it.
+      */}
+      <AdvancedOptions
+        id="settings-look-and-sound"
+        contains={LOOK_AND_SOUND_ADVANCED_CONTAINS}
+        changed={toneChanged(cues) + announcementIntervalsChanged(preference)}
+        storage={storage}
+      >
+        <ToneSwitch preference={cues} save={saveCues} />
+        <AnnouncementIntervals units={units} preference={preference} save={save} />
+      </AdvancedOptions>
     </>
   );
 }

@@ -203,13 +203,17 @@ export const ERG_CUE = 'ERG: the trainer holds the power. You choose the cadence
 
 /** The band's words, line by line, and the name of its picture (SC 1.1.1). */
 export interface TargetBandWords {
-  /** "Target 200 W, ride 190–210 W". */
+  /**
+   * "Ride 190–210 W" — the band's heading. #3658: it said "Target 200 W, ride
+   * 190–210 W" and the time left beside it, until the Now card above it
+   * (`WorkoutNow.tsx`) drew both as large readings.
+   */
   readonly band: string;
   /** "In the band" / "12 W under the band" / "No power reading". */
   readonly standing: string;
   /** "3 s power 195 W · Block average 198 W", or the part there is. */
   readonly readings: string;
-  /** "2:15 left in this block", or `undefined`. */
+  /** "2:15 left in this block", or `undefined`: in {@link name}, not the heading (#3658). */
   readonly left: string | undefined;
   /** The early cadence warning, or `undefined`. */
   readonly cadence: string | undefined;
@@ -244,7 +248,7 @@ export function targetBandWords(band: TargetBand): TargetBandWords {
     ...(left === undefined ? [] : [`${left}.`]),
   ].join(' ');
   return {
-    band: `Target ${String(band.target)} W, ride ${range}`,
+    band: `Ride ${range}`,
     standing,
     readings: readings.join(' · '),
     left,

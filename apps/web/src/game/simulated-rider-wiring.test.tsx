@@ -625,7 +625,13 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
   it('hands back the picker when the preview cannot start, rather than leaving it starting', async () => {
     // A start that throws before the ride is on the stage: the sounds are on,
     // and the platform's audio refuses to resume inside the press.
-    writeCuePreference(deviceStorage(), { enabled: true, volume: 0.5, muted: false });
+    writeCuePreference(deviceStorage(), {
+      enabled: true,
+      volume: 0.5,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     const sounds: CueOutput = {
       resume: () => {
         throw new Error('the audio would not resume');
