@@ -1527,8 +1527,10 @@ _rel005_dockerfile() {
       _rel005_image "${relative}" "${number}" "${BASH_REMATCH[1]}" '# syntax='
       continue
     fi
-    # Inside a continued instruction a comment line is dropped, as Docker drops it.
-    if [ -n "${joined}" ] && [[ "${line}" =~ ^[[:space:]]*# ]]; then
+    # A comment line is dropped, as Docker drops it, inside a continued
+    # instruction or outside one: a comment ending in the escape character
+    # continues nothing, so it must not swallow the instruction after it.
+    if [[ "${line}" =~ ^[[:space:]]*# ]]; then
       continue
     fi
     [ -n "${joined}" ] || first="${number}"

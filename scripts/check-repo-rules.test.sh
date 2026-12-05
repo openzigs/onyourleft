@@ -4867,6 +4867,12 @@ assert_violation "a continuation with the escape character a directive names is 
   "apps/instance/Dockerfile:3: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
 
 new_fixture
+printf 'FROM %s\n# a note ending in the escape character \\\nCOPY --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a comment ending in the escape character does not swallow the next instruction" REL005 \
+  "apps/instance/Dockerfile:3: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
 printf 'FROM \\\n  %s\n' "node:26@${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
 assert_violation "a FROM continued onto the next line is read" REL005 \
   "apps/instance/Dockerfile:1: FROM node:26@${SHA} is not a Docker Hardened Image"
