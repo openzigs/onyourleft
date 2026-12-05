@@ -417,6 +417,9 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead:
       'whether ANY athlete exists (#2784, ADR 0080 D-3): a yes or no, no row of anybody',
   },
+  reserveMailSend: {
+    notAScopedRead: 'a write, instance-wide: the day’s count of mail sends (#3734), no athlete',
+  },
   openAdminSessionWithCode: {
     notAScopedRead:
       'a write: the code is what admits, and the session is opened for the owner the admin layer named (#2641)',

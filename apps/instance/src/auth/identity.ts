@@ -285,8 +285,9 @@ export const DEFAULT_LIMITS: IdentityLimits = {
 };
 
 /**
- * How a mailed code reaches a rider. The instance has no mail transport of
- * its own; an operator who enables email recovery supplies one.
+ * How a mailed code reaches a rider. The Node adapter supplies the SMTP
+ * mailer (`mail/smtp-mailer.ts`, #3734) when the operator configures SMTP,
+ * and none otherwise.
  *
  * ⚠️ **A mailer sends `mail` as it is** (#1194, ADR 0047 D-8): the token is a
  * code the rider TYPES into the app, and the mail holds no link of any kind —
@@ -1535,13 +1536,23 @@ export function createIdentity(options: IdentityOptions): Identity {
       const held = await store.findRecoveryEmail(normalised);
       if (held !== undefined && isEstablished(held, heldSince())) {
         const { code: token, sha256 } = await mailedCode();
-        await store.putEmailRecoveryToken({
-          tokenSha256: sha256,
-          athleteId: held.athleteId,
-          expiresAt: seconds() + EMAIL_RECOVERY_LIFETIME_SECONDS,
-          address: held.address,
-        });
-        await mailer.send(held.address, token, recoveryMailText(token));
+        // Mailed FIRST, and the token stored only once it went (#3734): a
+        // send the transport failed, or the day's budget refused, leaves no
+        // live token that nobody was sent. Either is swallowed, so the answer
+        // is the unknown address's: a 500 here would say the address is held.
+        // The mailer has logged it, without the address.
+        const sent = await mailer.send(held.address, token, recoveryMailText(token)).then(
+          () => true,
+          () => false,
+        );
+        if (sent) {
+          await store.putEmailRecoveryToken({
+            tokenSha256: sha256,
+            athleteId: held.athleteId,
+            expiresAt: seconds() + EMAIL_RECOVERY_LIFETIME_SECONDS,
+            address: held.address,
+          });
+        }
       }
       return { ok: true, value: null };
     },
