@@ -3040,19 +3040,25 @@ added in the range`, runs `bash scripts/check-secret-paths.sh range "$RANGE_BASE
 fails on any path in `scripts/hosted-secret-paths.txt` that **any** commit of the range adds (`git
 log -m --no-renames --diff-filter=A`), merges included.
 
-- **The range is `Commit identity`'s**, read the same way, and falls back on the same conditions
-  to the last 50 commits that add a path (`-n` counts after `--diff-filter=A`), so at least the
-  last 50 commits and usually more. It reads the pull request's payload as that step does, each read falling back
+- **The range is `Commit identity`'s**, read the same way, and on a push falls back on the same
+  conditions to the last 50 commits that add a path (`-n` counts after `--diff-filter=A`), so at
+  least the last 50 commits and usually more. Since [#3761](https://github.com/openzigs/onyourleft/issues/3761)
+  only on a push: under a pull request or a merge-queue entry (`GITHUB_EVENT_NAME`, the runner's own)
+  the base is always known, and one that does not resolve exits 2. It reads the pull request's payload as that step does, each read falling back
   to the queue's field; `nightly-split.test.ts` holds both and allows the two steps alone.
 - **It fetches again**: `Commit identity` fetched commit objects only (`tree:0`), and the names a
   commit adds are in its trees. `git fetch --refetch --filter=blob:none` brings every commit and tree
   without blobs, about 10 MB for this repository (6 641 commits and 41 000 trees on 2026-12-04).
   `--refetch` because a negotiated fetch would see the commits already here and send no trees.
-- **It fails closed**: a base or head it cannot read, or a list or matcher it cannot load, exits 2.
+- **It fails closed**: a head it cannot read, a base it cannot read outside a push, a shallow clone
+  (a walk stops at the boundary; `Commit identity` unshallows first, #3761), or a list or matcher it
+  cannot load, exits 2.
 - The same script is the `pre-commit` and `pre-push` hooks in `.githooks/`, on once per clone with
   `git config core.hooksPath .githooks` (`CONTRIBUTING.md`). There it also runs `REL004`'s content
   rule (#3726) over the staged copy and each pushed commit's files. This step does not: it fetched
-  no blobs, and `REL004` reads the tip in `Checks, concurrently`.
+  no blobs, and `REL004` reads the tip in `Checks, concurrently`. A new branch's push is read against
+  the tracking refs of the remote it goes to, not every remote's (#3761). The hooks run only where
+  a clone has turned them on, which `check-repo-rules.sh` notes outside CI when it has not.
 
 #### Browser shard 4's headroom — #3544
 

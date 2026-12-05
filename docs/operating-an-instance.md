@@ -703,7 +703,8 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   setup, drill and check logs (`setup-log.txt`, `setup-log-*.txt`, `setup-log-*.md`,
   `*.setup-log`, `drill-*.txt`, `*.check.log`), `*.token`, `grafana-*.json` exports, the deploy's
   `known_hosts`, `ssh_config` and `*.pub`, Caddy's `caddy_data/` and `caddy_config/`,
-  `tailscaled.state` and exported Tailscale policy files; and a `.bak` or `~` backup of any of them. A committed template holds
+  `tailscaled.state` and exported Tailscale policy files; a `.bak` or `~` backup of any of them;
+  and anything under a directory with one of those names. A committed template holds
   placeholders only, and only these names are allowed: `*.env.example` (`instance.env.example`),
   `.mcp.json.example`, `restic-password*.example` and `*.tfstate*.example`. Nothing under a
   `secrets/` directory is ever a template. The list is `scripts/hosted-secret-paths.txt`.
