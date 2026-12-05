@@ -41,7 +41,14 @@
 #   REL002  the Android build targets at least API 36 (#95)
 #   REL003  no hosted-setup secret path is TRACKED by git: .mcp.json, SSH and TLS
 #           keys, *.env, the VPS deploy's secrets, restic/rclone/B2 credential
-#           files, Terraform state (#3724). Derived from `git ls-files`
+#           files, Terraform state (#3724). Derived from `git ls-files`.
+#           Since #3726 also MCP and Claude configs at any depth, check and
+#           drill logs, tokens, Grafana exports, the deploy's SSH files, Caddy's
+#           state and Tailscale's state and access-control exports
+#   REL004  no real deployment value (a public address, a ping URL, an ntfy
+#           topic, a tailnet name, a Grafana stack, a B2 or Resend key, the
+#           project's hostname) in apps/instance/deploy/ or docs/self-hosting/,
+#           and no real hostname in source or tests (#3726)
 #   XML001  no "--" inside an XML comment (#225)
 #   XML002  no XML comment left unclosed (#225)
 #   XML003  no CDATA section left unclosed -- the construct that used to switch
@@ -1038,6 +1045,148 @@ check_no_hosted_secrets_tracked() {
 }
 
 check_no_hosted_secrets_tracked
+
+# --- REL004: no real deployment value in a host-neutral template (#3726) ------
+# The security review of 2026-12-04 let the hosted server build-out be public
+# only as HOST-NEUTRAL templates carrying no value from the real deployment.
+# REL003 refuses the paths secrets are written to; a value pasted into a script
+# or a guide has an innocent path, so this reads content:
+#
+#   * every kind in scripts/deploy-values.sh -- a public IPv4 or IPv6 address,
+#     a healthchecks ping URL with a UUID, an ntfy.sh topic, a *.ts.net name, a
+#     *.grafana.net stack, a Backblaze key ID or key, a Resend key, the
+#     project's real hostname -- over DEPLOY_VALUE_TREES (recursively),
+#     DEPLOY_VALUE_TOP_DIRS (the files directly inside, not below) and
+#     DEPLOY_VALUE_FILES. Since #3737 that is also the workflows, the agent
+#     docs, the operator's guide and apps/instance's own top-level files (its
+#     README and env template): no workflow gains a hostname or a deploy step,
+#     and an agent doc or the guide is where an operator's notes get pasted;
+#   * the project's real hostname alone over HOSTNAME_TREES, source and tests,
+#     which stay host-neutral for self-hosters. ADRs and issues may name it,
+#     and docs/ outside the paths above is not read.
+#
+# The patterns, the placeholders that pass and the addresses that are allowed
+# are in scripts/deploy-values.sh, which scripts/check-pr-text.sh reads too, so
+# a pull request's text is checked by the same list.
+#
+# ⚠️ A finding names the file, the line and the kind, never the value: these
+# lines are printed in a public CI log.
+#
+# ⚠️ Fail closed, three ways (#3737). A file read for every kind that is not
+# plain text (a NUL byte: UTF-16, or a binary) is itself a finding, because no
+# pattern can see a value in it. Every grep reads with `-a`, so a stray byte
+# cannot make grep call a file binary and skip it. And a library that does not
+# load is a finding, not a rule that silently has no patterns.
+#
+# ⚠️ Every path read for every kind is asserted present. A rule that walks a
+# path which is not there reports clean for ever (SPIKE003's reason), and
+# renaming docs/self-hosting/ would otherwise switch this off without a word.
+#
+# The walk under those paths prunes only `.git` and `node_modules`, not
+# GENERATED: a deploy tree may well hold a `build/` directory (an image's build
+# context), and GENERATED would skip it.
+DEPLOY_VALUE_TREES=(apps/instance/deploy docs/self-hosting .github docs/agents)
+DEPLOY_VALUE_TOP_DIRS=(apps/instance)
+DEPLOY_VALUE_FILES=(docs/operating-an-instance.md)
+HOSTNAME_TREES=(apps packages scripts)
+
+deploy_values_loaded=1
+# shellcheck source=scripts/deploy-values.sh
+if ! . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy-values.sh"; then
+  deploy_values_loaded=0
+  report REL004 "scripts/deploy-values.sh did not load, so no deployment value was checked anywhere (#3726)"
+fi
+
+# _rel004_every_kind <file>: report every kind of deployment value in one file,
+# and the file itself when it is not text or the patterns fail on it.
+_rel004_every_kind() {
+  local file="$1" relative line kind out
+  relative="${file#"${ROOT}"/}"
+  if deploy_value_nontext "${file}"; then
+    report REL004 "${relative}: not plain text (it holds a NUL byte, as UTF-16 does), so no deployment value in it can be checked; save it as UTF-8 text (#3737)"
+  fi
+  if ! out="$(deploy_value_findings "${file}")"; then
+    report REL004 "${relative}: the deployment-value patterns failed on this file, so it was not checked (#3726)"
+  fi
+  while IFS=$'\t' read -r line kind; do
+    [ -n "${line}" ] || continue
+    report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); the hosted deploy, its guides, the agent docs and the workflows are host-neutral, so write a placeholder (<...>, \${...} or your-...) in its place, and treat a real value that reached a pushed commit as leaked (#3726)"
+  done < <(printf '%s\n' "${out}" | LC_ALL=C sort -n -k1,1)
+}
+
+# _rel004_read_whole <relative path>: true when the path is read for every kind
+# above, so the hostname pass below need not read it again.
+_rel004_read_whole() {
+  local tree
+  for tree in "${DEPLOY_VALUE_TREES[@]}"; do
+    case "$1" in "${tree}"/*) return 0 ;; esac
+  done
+  for tree in "${DEPLOY_VALUE_TOP_DIRS[@]}"; do
+    case "$1" in "${tree}"/*/*) ;; "${tree}"/*) return 0 ;; esac
+  done
+  for tree in "${DEPLOY_VALUE_FILES[@]}"; do
+    [ "$1" = "${tree}" ] && return 0
+  done
+  return 1
+}
+
+# Every file read for every kind, one per line.
+_rel004_every_kind_paths() {
+  local tree
+  for tree in "${DEPLOY_VALUE_TREES[@]}"; do
+    [ -d "${ROOT}/${tree}" ] || continue
+    find "${ROOT}/${tree}" \( -name .git -o -name node_modules \) -prune -o -type f -print
+  done
+  for tree in "${DEPLOY_VALUE_TOP_DIRS[@]}"; do
+    [ -d "${ROOT}/${tree}" ] || continue
+    find "${ROOT}/${tree}" -mindepth 1 -maxdepth 1 -type f -print
+  done
+  for tree in "${DEPLOY_VALUE_FILES[@]}"; do
+    if [ -f "${ROOT}/${tree}" ]; then printf '%s\n' "${ROOT}/${tree}"; fi
+  done
+}
+
+check_no_deployment_values() {
+  local tree file relative line kind roots=() candidates
+  [ "${deploy_values_loaded}" -eq 1 ] || return 0
+  for tree in "${DEPLOY_VALUE_TREES[@]}" "${DEPLOY_VALUE_TOP_DIRS[@]}"; do
+    if [ ! -d "${ROOT}/${tree}" ]; then
+      report REL004 "${tree}/: not found, so no deployment value there was checked; if it moved, move the REL004 path list with it (#3726)"
+    fi
+  done
+  for tree in "${DEPLOY_VALUE_FILES[@]}"; do
+    if [ ! -f "${ROOT}/${tree}" ]; then
+      report REL004 "${tree}: not found, so no deployment value there was checked; if it moved, move the REL004 path list with it (#3737)"
+    fi
+  done
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    _rel004_every_kind "${file}"
+  done < <(_rel004_every_kind_paths | LC_ALL=C sort -u)
+
+  for tree in "${HOSTNAME_TREES[@]}"; do
+    [ -d "${ROOT}/${tree}" ] && roots+=("${ROOT}/${tree}")
+  done
+  [ "${#roots[@]}" -gt 0 ] || return 0
+  # One grep over the whole walk picks the files worth asking about; the guard
+  # on an empty walk is REL001's, for the same two `xargs`. `-a`, not `-I`: a
+  # file grep would call binary is read too, so one stray byte does not hide it.
+  candidates="$(find "${roots[@]}" \( "${GENERATED[@]}" \) -prune -o -type f -print)"
+  [ -n "${candidates}" ] || return 0
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    relative="${file#"${ROOT}"/}"
+    # Already read above, with every kind.
+    _rel004_read_whole "${relative}" && continue
+    while IFS=$'\t' read -r line kind; do
+      [ -n "${line}" ] || continue
+      report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); source and tests stay host-neutral for self-hosters, so read the origin from configuration or use example.org, and name the real host only in an ADR or an issue (#3726)"
+    done < <(deploy_value_findings "${file}" hostname)
+  done < <(find "${roots[@]}" \( "${GENERATED[@]}" \) -prune -o -type f -print0 \
+    | xargs -0 grep -laiE -- "${DEPLOY_VALUE_HOSTNAME_PATTERN}" 2> /dev/null | LC_ALL=C sort)
+}
+
+check_no_deployment_values
 
 # --- REL002: the Android build targets a current API level --------------------
 # #95: *"The app targets API 36 and the build fails if the target level regresses
