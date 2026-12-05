@@ -4289,48 +4289,68 @@ a.oyl-button {
     grid-column: 1 / -1;
   }
 
-  /* The lanes side by side, their drawings on one line whatever a caption
-     wraps to. */
+  /*
+   * #3660: the plan on the left, three fifths of the frame, and the lanes of
+   * the last five minutes on the right — heart rate over the trace in a hold.
+   *
+   * ⚠️ Side by side, not stacked, and measured, not taste. #3660 asked for
+   * the plan across the whole width with the trace under it; at 1280×800 in
+   * the shell, in the pinned Chromium on a Mac, that group ended 76 px under
+   * the fold with nothing standing, 133 in a hold and 160 with a sentence
+   * (the plan's drawing 694 × 72 px, the trace's 4rem). So the issue's own
+   * fallback: 60/40, the plan's drawing 6rem tall; `rideview.browser.spec.ts`
+   * §"the whole graph is on screen" publishes this layout's margin.
+   */
   .oyl-ride__group--graph .oyl-workout-graph__lanes {
-    align-items: flex-end;
-    display: flex;
-    gap: var(--oyl-space-md);
+    align-items: start;
+    column-gap: var(--oyl-space-md);
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 
-  /* ⚠️ `auto`, not `0`: a lane starts as wide as its caption on ONE line and
-     the lanes share what is left. With equal thirds the last lane's caption
-     — the longest — wrapped in a hold while the other two did not.
-     ⚠️ No floor under a lane's width. 12rem was written first, and on the CI
-     runner's fonts (about 5 % wider than a Mac's) it left too little for the
-     three captions of a PAUSED hold — "Paused · Target 50 W · You 0 W" is
-     the longest there is — and the plan lane's wrapped.
-     `rideview.browser.spec.ts` §"on wider fonts" holds that. */
-  .oyl-ride__group--graph .oyl-workout-graph__lane {
-    flex: 1 1 auto;
+  .oyl-ride__group--graph [data-oyl-lane='plan'] {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .oyl-ride__group--graph [data-oyl-lane]:not([data-oyl-lane='plan']) {
+    grid-column: 2;
+  }
+
+  .oyl-ride__group--graph [data-oyl-lane='plan'] + .oyl-workout-graph__lane {
     margin-top: 0;
   }
 
-  /* The heart-rate lane has the shortest caption, so it starts the narrowest
-     and its drawing was 98 px on the CI runner's fonts beside a paused hold's
-     long caption. 10rem leaves it 112 px of drawing after its gutter. ⚠️ On
-     this lane ONLY: the same floor on all three is what wrapped the captions. */
-  .oyl-ride__group--graph [data-oyl-lane='heart-rate'] {
-    min-width: 10rem;
+  /* Side by side the plan's caption is the lanes' small size: at body size
+     "Paused · 13:50 of 30:00 · block 6 of 12" took two lines on the CI
+     runner's fonts in a lane this wide. */
+  .oyl-ride__group--graph [data-oyl-lane='plan'] .oyl-workout-graph__caption {
+    font-size: var(--oyl-font-size-sm);
   }
 
-  /* ⚠️ `width: 0` with `min-width: 100%`: drawn as wide as its lane, and
-     counted as nothing when the lane's own width is worked out — or every
-     lane would start from an SVG's default 300 px, not from its caption. */
-  .oyl-ride__group--graph .oyl-workout-graph__svg {
-    height: 5rem;
-    min-width: 100%;
-    width: 0;
+  /* In a hold the right-hand column carries the two captions of a paused
+     hold, the longest there are ("Paused · Target 50 W · You 0 W"): 55/45,
+     so each stays on one line on wider fonts (§"on wider fonts"). */
+  .oyl-ride__group--graph .oyl-workout-graph__lanes:has([data-oyl-lane='heart-rate']) {
+    grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
   }
 
-  /* The plan lane has no scale, and side by side it shares no axis with the
-     others: its drawing takes the gutter. */
-  .oyl-ride__group--graph [data-oyl-lane='plan'] .oyl-workout-graph__well {
-    padding-left: 0;
+  .oyl-ride__group--graph .oyl-workout-graph__svg--plan,
+  .oyl-ride__group--graph .oyl-workout-graph__svg--trace {
+    height: 6rem;
+  }
+
+  /* In a hold the right-hand column holds two lanes beside the one plan:
+     shorter drawings, so the column ends where the plan's axis does. 2.5rem
+     keeps a 10 bpm range a band 12 px tall or more. */
+  .oyl-ride__group--graph .oyl-workout-graph__svg--heart-rate {
+    height: 2.5rem;
+  }
+
+  .oyl-ride__group--graph
+    .oyl-workout-graph__lanes:has([data-oyl-lane='heart-rate'])
+    .oyl-workout-graph__svg--trace {
+    height: 2.5rem;
   }
 }
 
@@ -4351,14 +4371,32 @@ a.oyl-button {
   /*
    * ⚠️ The owner's tablet is 1280×800 with the system bars over the page:
    * the fold is at 768, not 800 (`rideview.browser.spec.ts`'s header, #439).
-   * Under the readings there are 142 px to it. With 80 px drawings and the
-   * sentence UNDER the frame, the eased state ended 8 px under that fold and
-   * the raised one 28 px, and what went under the system bar was the
-   * sentence. So here, and only here where there is width for it:
+   * #3660's drawings are 6rem, and the room for them comes from the metric
+   * cards: while a workout's graph is on the screen they take the tightened
+   * spacing #692 gives them while a notice stands (§"#692: while a notice
+   * stands" above). The readings themselves are the size they were.
+   */
+  .oyl-ride:has(> .oyl-ride__group--graph) > .oyl-ride__group--live > .oyl-metric-grid {
+    gap: var(--oyl-space-sm);
+    margin-top: var(--oyl-space-sm);
+  }
+
+  .oyl-ride:has(> .oyl-ride__group--graph) > .oyl-ride__group--live .oyl-metric {
+    padding: var(--oyl-space-sm);
+  }
+
+  /*
+   * The notes: the zone key (#2039) and the sentence, BESIDE the frame in a
+   * column of their own, so that neither adds to the group's height — the
+   * key one zone a line, the sentence in 13rem.
    *
-   * - the drawings are 4rem, not 5;
-   * - the sentence stands BESIDE the frame, in a column of its own, so that
-   *   it adds nothing to the group's height however many lines it takes.
+   * ⚠️ #3660 asked for the key under the chart, on one line, and below this
+   * width it is. Here it is not, measured: with the key as a row under the
+   * frame — even made compact, with no box of its own and the frame's foot a
+   * small step — the group ended 3.6 px clear of the fold in the pinned
+   * Chromium on a Mac, where `main` leaves 24 in its tightest state and the
+   * CI runner's fonts take more of it. Beside the frame the key costs the
+   * drawings its width, about 90 px; under it, it cost the fold.
    */
   .oyl-ride__group--graph .oyl-workout-graph {
     align-items: flex-start;
@@ -4366,22 +4404,20 @@ a.oyl-button {
     gap: var(--oyl-space-md);
   }
 
+  /* The frame's foot a small step: the group's height here is what the fold
+     is measured against (and the rail and the axis below). */
   .oyl-ride__group--graph .oyl-workout-graph__frame {
     flex: 1 1 0;
     min-width: 0;
+    padding-bottom: var(--oyl-space-xs);
   }
 
-  /*
-   * The notes column: the zone key (#2039) and the sentence. The key is a
-   * column of its own here, one zone a line, so it adds nothing to the
-   * group's height either.
-   */
   .oyl-ride__group--graph .oyl-workout-graph__notes {
     display: flex;
     flex: 0 0 auto;
-    max-width: 13rem;
     flex-direction: column;
     gap: var(--oyl-space-xs);
+    max-width: 13rem;
   }
 
   /* With a sentence the column is the sentence's 13rem; with only the key, the key's own width. */
@@ -4394,12 +4430,30 @@ a.oyl-button {
     margin: 0;
   }
 
+  /* Under a sentence the zones run on in rows: one a line, every zone of a
+     ridden plan (#3660 draws them all) made that column taller than the frame. */
+  .oyl-ride__group--graph .oyl-workout-graph__notes:has(.oyl-workout-graph__key) .oyl-zone-key {
+    flex-direction: row;
+  }
+
+  /* Beside a sentence the last lane is narrow and its caption takes two
+     lines: its drawing a step shorter, so it ends where the plan's axis does. */
+  .oyl-ride__group--graph
+    .oyl-workout-graph:has(.oyl-workout-graph__key)
+    .oyl-workout-graph__svg--trace {
+    height: 5rem;
+  }
+
+  .oyl-ride__group--graph .oyl-workout-graph__timeline,
+  .oyl-ride__group--graph .oyl-workout-graph__axis {
+    margin-top: 0;
+  }
+
   /*
-   * In a hold there are three lanes and their captions are the longest there
-   * are: a column beside them would wrap a caption. There is room UNDER them
-   * instead (a hold's group ends about 70 px clear of the fold, measured), so
-   * there the key is a row of its own under the frame and the sentence, if
-   * any, keeps its column.
+   * In a hold the right-hand column carries two lanes and their captions are
+   * the longest there are: the frame keeps the whole width, and the key is a
+   * row under it — a hold's group starts higher, and ends clear of the fold
+   * with it (measured). The sentence, if any, keeps its column.
    */
   .oyl-ride__group--graph .oyl-workout-graph:has([data-oyl-lane='heart-rate']) {
     flex-wrap: wrap;
@@ -4424,10 +4478,6 @@ a.oyl-button {
 
   .oyl-ride__group--graph .oyl-workout-graph__key {
     margin: 0;
-  }
-
-  .oyl-ride__group--graph .oyl-workout-graph__svg {
-    height: 4rem;
   }
 }
 
@@ -8034,8 +8084,9 @@ html:has(.oyl-open-world__go) {
  * the block chart's own rules above. `workout/WorkoutGraph.tsx`
  * §WORKOUT_GRAPH_PAINTS is the same table, held to these rules by its test.
  *
- * Nothing is told by colour alone (SC 1.4.1): ridden is an outline and to come
- * is filled; the target is a shaded step and power a line; the range is a
+ * Nothing is told by colour alone (SC 1.4.1): ridden and to come are told
+ * apart by the rail under the plan, filled to now, and the cased line at now
+ * (#3660) — every block keeps its zone's colour; the target is a shaded step and power a line; the range is a
  * band with dashed edges and heart rate a line; what the plan asks where the
  * trainer holds something else is a dashed outline around a shaded step.
  *
@@ -8087,8 +8138,121 @@ html:has(.oyl-open-world__go) {
   width: 100%;
 }
 
+/* #3660: at least 72 px, at every width. */
 .oyl-workout-graph__svg--plan {
-  height: 3.5rem;
+  height: 4.5rem;
+}
+
+/* The plan's caption is at body size, the one a rider reads first — where
+   the lanes stand one above another; side by side it is small (below). */
+[data-oyl-lane='plan'] .oyl-workout-graph__caption {
+  font-size: var(--oyl-font-size-md);
+}
+
+/*
+ * #3660: the plan's scale and its time axis thin out where the lane is
+ * narrow or the text large — 100 % stays on the scale, and the start, the
+ * middle and the end on the axis — so no two numbers overlap, and the
+ * drawing keeps its width (`rideview.browser.spec.ts` §"#3660" holds it to
+ * 240 px at 390 px and twice the text size).
+ */
+[data-oyl-lane='plan'] {
+  container-type: inline-size;
+}
+
+/* Under the plan's drawing, as wide: the rail and the time axis. */
+.oyl-workout-graph__timeline {
+  margin-top: 2px;
+  padding-left: 3rem;
+}
+
+/* RAIL_DRAWING_HEIGHT drawing units, one a pixel. The track's outline is on
+   the drawing's own edge, so it is not clipped. */
+.oyl-workout-graph__rail-drawing {
+  display: block;
+  height: 10px;
+  overflow: visible;
+  width: 100%;
+}
+
+.oyl-workout-graph__axis {
+  color: var(--oyl-color-ink-muted);
+  font-size: var(--oyl-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  height: 1em;
+  line-height: 1;
+  margin-top: 2px;
+  position: relative;
+}
+
+/* `left` is set inline, from where the tick is. */
+.oyl-workout-graph__tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.oyl-workout-graph__tick--start {
+  transform: none;
+}
+
+.oyl-workout-graph__tick--end {
+  transform: translateX(-100%);
+}
+
+/* Now's clock beside the line: right of it, and left of it near the end. */
+.oyl-workout-graph__elapsed {
+  color: var(--oyl-color-ink);
+  font-weight: 600;
+  padding-left: 0.25em;
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+
+.oyl-workout-graph__elapsed--flipped {
+  padding: 0 0.25em 0 0;
+  transform: translateX(-100%);
+}
+
+/* A rule's number, centred on its rule; 100 % with the rider's watts under it. */
+.oyl-workout-graph__scale--rule {
+  transform: translateY(-50%);
+}
+
+.oyl-workout-graph__watts {
+  display: block;
+}
+
+.oyl-workout-graph__separator {
+  display: none;
+}
+
+/* 18rem: a lane under 288 px at the default text size — none this screen
+   lays out at — and every one at twice it. There the gutter is as wide as
+   "100%" and no wider. */
+@container (max-width: 18rem) {
+  .oyl-workout-graph__tick:not(.oyl-workout-graph__tick--keep),
+  .oyl-workout-graph__tick--crowded,
+  .oyl-workout-graph__scale--minor,
+  .oyl-workout-graph__watts {
+    display: none;
+  }
+
+  [data-oyl-lane='plan'] .oyl-workout-graph__well,
+  .oyl-workout-graph__timeline {
+    padding-left: calc(var(--oyl-font-size-sm) * 3);
+  }
+}
+
+/* On a phone the frame's sides are 2 px, so the drawings keep the width:
+   at twice the text size the space tokens double and took it. */
+@media (max-width: 30em) {
+  .oyl-workout-graph__frame {
+    padding-left: 2px;
+    padding-right: 2px;
+  }
 }
 
 .oyl-workout-graph__svg--heart-rate {
@@ -8135,10 +8299,76 @@ html:has(.oyl-open-world__go) {
   text-wrap: balance;
 }
 
-.oyl-workout-graph__done {
+/* #3660: the plan's scale. Only the 100 % rule is ink. */
+.oyl-workout-graph__rule {
   fill: none;
-  stroke: var(--oyl-color-ink-muted);
-  stroke-width: 1.5;
+  stroke: var(--oyl-color-border);
+  stroke-dasharray: 6 4;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-graph__threshold {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-dasharray: 6 4;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/* #3660: the progress rail — the track an outline, the part ridden filled —
+   and a tick at each step of the time axis. */
+.oyl-workout-graph__rail {
+  fill: none;
+  stroke: var(--oyl-color-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-graph__rail-fill {
+  fill: var(--oyl-color-ink);
+}
+
+.oyl-workout-graph__ticks {
+  fill: none;
+  stroke: var(--oyl-color-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/*
+ * #3660: CASED marks. Each is an `ink` stroke over a `surface` stroke of the
+ * same path, 1.5 px wider each side, so whatever zone fill it crosses it
+ * touches `surface` on both sides — two paths, no filter.
+ */
+.oyl-workout-graph__current-casing {
+  fill: none;
+  stroke: var(--oyl-color-surface);
+  stroke-linejoin: round;
+  stroke-width: 5;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-graph__current {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-linejoin: round;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-graph__now-casing {
+  fill: none;
+  stroke: var(--oyl-color-surface);
+  stroke-width: 6;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-graph__now-cap-casing {
+  fill: none;
+  stroke: var(--oyl-color-surface);
+  stroke-linejoin: round;
+  stroke-width: 3;
   vector-effect: non-scaling-stroke;
 }
 
@@ -8179,7 +8409,7 @@ html:has(.oyl-open-world__go) {
 .oyl-workout-graph__now {
   fill: none;
   stroke: var(--oyl-color-ink);
-  stroke-width: 2;
+  stroke-width: 3;
   vector-effect: non-scaling-stroke;
 }
 

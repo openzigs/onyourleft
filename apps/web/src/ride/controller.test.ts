@@ -12032,7 +12032,7 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     expect(lost.marked).toBeUndefined();
     expect(lost.key).toBe('');
     expect([lost.plan.asked, lost.plan.heldArea, lost.plan.heldEdge]).toEqual(['', '', '']);
-    expect(lost.plan.toCome.bands.join('')).not.toBe('');
+    expect(lost.plan.blocks.bands.join('')).not.toBe('');
     expect(lost.caption).toBe(`Paused · No target · You ${String(lost.livePower)} W`);
     expect(lost.strip).toBe('Paused · No target');
     expect(lost.name).toContain('Target the trainer last confirmed: 150 W.');
