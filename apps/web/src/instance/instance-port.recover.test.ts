@@ -357,6 +357,15 @@ describe('the pinning check and the device’s storage — #3753', () => {
     await phone.port.disconnect();
     expect(phone.port.unkeptRecoveryCodes()).toBeUndefined();
   });
+
+  it('forgets unkept codes when Erase everything removes the sign-in (#3753)', async () => {
+    const { phone, codes } = await registered();
+    phone.port.holdRecoveryCodes(codes);
+    expect(phone.port.unkeptRecoveryCodes()).toEqual(codes);
+    // The erase touches storage only and the tab is not reloaded: the same port lives on.
+    instanceEraser(phone.storage).forget();
+    expect(phone.port.unkeptRecoveryCodes()).toBeUndefined();
+  });
 });
 
 describe('recovery addresses, given, confirmed and cleared — #3742', () => {

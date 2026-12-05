@@ -492,8 +492,8 @@ export interface Recovery {
    * #3753: a reset whose answer never reached the device. With
    * `resetCodeSha256s`, a key held already is not `key_in_use` when a reset
    * this key made by `recover` is still unseen — the key was added at or after
-   * this time, has never signed in, is not revoked, `proof` is the very secret
-   * that added it, and nothing has changed on the account since but by this
+   * this time, has never signed in, is not revoked, `proof` is the very CODE
+   * that added it (never a mailed token), and nothing has changed on the account since but by this
    * key — and the codes are replaced again with `resetCodeSha256s`.
    */
   readonly reissueSince?: number;
@@ -3794,9 +3794,10 @@ function spentCodeOf(proof: RecoveryStepUp): string | undefined {
  *
  * 1. the key is live, was added at or after `reissueSince`, and has never
  *    signed in — a device that had the answer signs in straight after it;
- * 2. `proof` is the very secret that added it: this athlete's code or mailed
- *    token, spent at the second the key was added. A key alone is not enough
- *    (ADR 0047 D-8), and the reset kept the spent code for this;
+ * 2. `proof` is the very code that added it, spent at the second the key was
+ *    added. A key alone is not enough (ADR 0047 D-8), and the reset kept the
+ *    spent code for this. A mailed token never qualifies: the reset voids every
+ *    outstanding token in the same second, so a voided one looks spent;
  * 3. the account's log, from the key's own `key_added` on, holds a
  *    `codes_replaced` and nothing any other key did.
  */
@@ -3806,6 +3807,11 @@ async function unseenResetIn(
 ): Promise<string | undefined> {
   const { publicKey, proof, reissueSince } = recovery;
   if (reissueSince === undefined || recovery.resetCodeSha256s === undefined) return undefined;
+  // A code only: the reset keeps the code it spent, and deletes every other. A
+  // mailed token cannot show it added the key, because the reset voids every
+  // outstanding token in the same second (`voidMailedAndMintedIn`), so a token
+  // voided by the reset looks exactly like the one spent (ADR 0047 D-8).
+  if (proof.kind !== 'code') return undefined;
   const key = await trx
     .selectFrom('device_key')
     .selectAll()
@@ -3820,20 +3826,12 @@ async function unseenResetIn(
     return undefined;
   }
   const athleteId = key.athlete_id;
-  const spent =
-    proof.kind === 'code'
-      ? await trx
-          .selectFrom('recovery_code')
-          .select('used_at')
-          .where('athlete_id', '=', athleteId)
-          .where('code_sha256', '=', proof.codeSha256)
-          .executeTakeFirst()
-      : await trx
-          .selectFrom('email_recovery_token')
-          .select('used_at')
-          .where('athlete_id', '=', athleteId)
-          .where('token_sha256', '=', proof.tokenSha256)
-          .executeTakeFirst();
+  const spent = await trx
+    .selectFrom('recovery_code')
+    .select('used_at')
+    .where('athlete_id', '=', athleteId)
+    .where('code_sha256', '=', proof.codeSha256)
+    .executeTakeFirst();
   if (spent?.used_at !== key.added_at) return undefined;
   const log = await trx
     .selectFrom('account_change')

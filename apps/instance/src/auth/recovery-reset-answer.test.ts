@@ -6,10 +6,11 @@
  * lost on the way: the device was added, the old codes are void, and the ten
  * new ones were shown to nobody. Before #3753 the retry answered `key_in_use`.
  *
- * Now the SAME device, sending the SAME secret with the reset again, within
+ * Now the SAME device, sending the SAME recovery code with the reset again, within
  * `RESET_ANSWER_WINDOW_SECONDS` and before it has signed in, has the codes
  * replaced once more and answered. Each other way of asking is still
- * `key_in_use`, and changes nothing: a key alone (ADR 0047 D-8), after the
+ * `key_in_use`, and changes nothing: a mailed token (the reset voids every
+ * outstanding one, so a voided token looks like the spent one), a key alone (ADR 0047 D-8), after the
  * device signed in, after the window, without the reset, after a recovery
  * that made no reset, and after another key acted on the account.
  *
@@ -135,37 +136,6 @@ describe('a reset asked again after its answer was lost (#3753)', () => {
     expect(signed.status).toBe(200);
     expect(signed.body.athleteId).toBe(athleteId);
   });
-
-  it('works for a code mailed to an established address, sent again with the reset', async () => {
-    const w = await start();
-    const rider = await registered(w);
-    const given = await w.call('POST', '/v1/auth/recovery-email', {
-      token: rider.token,
-      body: { address: 'rider@example.org' },
-    });
-    expect(given.status, JSON.stringify(given.body)).toBe(204);
-    const confirmed = await w.call('POST', '/v1/auth/recovery-email/confirm', {
-      token: rider.token,
-      body: { token: w.confirmations.at(-1)?.token },
-    });
-    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(204);
-    w.clock.ms += (RECOVERY_ADDRESS_HOLD_SECONDS + 86_400) * 1000;
-    const asked = await w.call('POST', '/v1/auth/recover/email', {
-      body: { address: 'rider@example.org' },
-    });
-    expect(asked.status).toBe(204);
-    const emailToken = w.mail.at(-1)?.token ?? '';
-    expect(emailToken).not.toBe('');
-
-    const newPhone = await testDevice();
-    const lost = await recover(w, newPhone, { emailToken }, { reset: true });
-    expect(lost.status, JSON.stringify(lost.body)).toBe(200);
-    const again = await recover(w, newPhone, { emailToken }, { reset: true });
-    expect(again.status, JSON.stringify(again.body)).toBe(200);
-    const shown = codesIn(again);
-    expect(shown).toHaveLength(10);
-    expect(shown.some((code) => codesIn(lost).includes(code))).toBe(false);
-  });
 });
 
 describe('every other way of asking again is key_in_use, and changes nothing (#3753)', () => {
@@ -193,6 +163,65 @@ describe('every other way of asking again is key_in_use, and changes nothing (#3
     );
     await refusedUnchanged(w, athleteId, () =>
       recover(w, newPhone, { recoveryCode: codes[1] }, { reset: true }),
+    );
+  });
+
+  it('a mailed token that made the reset is not enough: it cannot be told from one the reset voided', async () => {
+    const w = await start();
+    const rider = await registered(w);
+    const given = await w.call('POST', '/v1/auth/recovery-email', {
+      token: rider.token,
+      body: { address: 'rider@example.org' },
+    });
+    expect(given.status, JSON.stringify(given.body)).toBe(204);
+    const confirmed = await w.call('POST', '/v1/auth/recovery-email/confirm', {
+      token: rider.token,
+      body: { token: w.confirmations.at(-1)?.token },
+    });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(204);
+    w.clock.ms += (RECOVERY_ADDRESS_HOLD_SECONDS + 86_400) * 1000;
+    const asked = await w.call('POST', '/v1/auth/recover/email', {
+      body: { address: 'rider@example.org' },
+    });
+    expect(asked.status).toBe(204);
+    const emailToken = w.mail.at(-1)?.token ?? '';
+    expect(emailToken).not.toBe('');
+
+    const newPhone = await testDevice();
+    const lost = await recover(w, newPhone, { emailToken }, { reset: true });
+    expect(lost.status, JSON.stringify(lost.body)).toBe(200);
+    await refusedUnchanged(w, rider.athleteId, () =>
+      recover(w, newPhone, { emailToken }, { reset: true }),
+    );
+  });
+
+  it('a mailed token the reset voided: a code-made reset, then the new key with the voided token', async () => {
+    const w = await start();
+    const rider = await registered(w);
+    const given = await w.call('POST', '/v1/auth/recovery-email', {
+      token: rider.token,
+      body: { address: 'rider@example.org' },
+    });
+    expect(given.status, JSON.stringify(given.body)).toBe(204);
+    const confirmed = await w.call('POST', '/v1/auth/recovery-email/confirm', {
+      token: rider.token,
+      body: { token: w.confirmations.at(-1)?.token },
+    });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(204);
+    w.clock.ms += (RECOVERY_ADDRESS_HOLD_SECONDS + 86_400) * 1000;
+    const asked = await w.call('POST', '/v1/auth/recover/email', {
+      body: { address: 'rider@example.org' },
+    });
+    expect(asked.status).toBe(204);
+    const emailToken = w.mail.at(-1)?.token ?? '';
+    expect(emailToken).not.toBe('');
+
+    // The reset is made with a CODE, while the mailed token is outstanding: the reset voids it.
+    const newPhone = await testDevice();
+    const lost = await recover(w, newPhone, { recoveryCode: rider.codes[0] }, { reset: true });
+    expect(lost.status, JSON.stringify(lost.body)).toBe(200);
+    await refusedUnchanged(w, rider.athleteId, () =>
+      recover(w, newPhone, { emailToken }, { reset: true }),
     );
   });
 

@@ -1825,7 +1825,13 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       }
     },
 
-    unkeptRecoveryCodes: () => unkeptCodes,
+    unkeptRecoveryCodes: () => {
+      // Erase everything clears storage only and does not reload the tab, so
+      // this port outlives it: codes for an account this device no longer
+      // holds are live on the instance and must not be shown to the next person.
+      if (readInstanceAccount(storage) === undefined) unkeptCodes = undefined;
+      return unkeptCodes;
+    },
 
     holdRecoveryCodes: (codes) => {
       unkeptCodes = codes === undefined || codes.length === 0 ? undefined : [...codes];
