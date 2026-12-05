@@ -17,6 +17,7 @@
 
 import {
   BUILT_IN_WORKOUTS,
+  RAMP_TEST,
   beatsPerMinute,
   seconds,
   watts,
@@ -51,9 +52,10 @@ import {
   offeredWorkout,
 } from '../workouts/built-in-ride';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
+import { NO_ESTIMATE_HEADING } from '../workouts/threshold-test-result';
 import { createRideController, type RideController } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
-import { THRESHOLD_OFFER_TEXT } from './ThresholdOffer';
+import { THRESHOLD_OFFER_TEXT, ThresholdOffer } from './ThresholdOffer';
 
 const THRESHOLD_NOW = 230;
 
@@ -235,9 +237,9 @@ describe('after a ramp test, the estimate is offered — #2307', () => {
     await rideScreen(controller);
     const said = document.querySelector('[data-oyl-threshold-offer]')?.textContent ?? '';
     expect(said).toContain(
-      `Your ramp test suggests a threshold of ${String(estimate)} W (it is ${String(THRESHOLD_NOW)} W now).`,
+      `Your ramp test suggests a threshold of about ${String(estimate)} W (it is ${String(THRESHOLD_NOW)} W now).`,
     );
-    expect(said).toContain('0.75 of your best minute');
+    expect(said).toContain('75 % of your best minute');
     await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.accept(estimate)));
     await untilSettled(() =>
       (document.body.textContent ?? '').includes(THRESHOLD_OFFER_TEXT.accepted(estimate)),
@@ -313,9 +315,11 @@ describe('after a ramp test, the estimate is offered — #2307', () => {
     mounted = await mount(
       <RideView controller={controller} analysis={{ athleteId: ATHLETE_A, store: freshStore() }} />,
     );
-    await untilSettled(() => (document.body.textContent ?? '').includes('made no threshold'));
+    await untilSettled(() => (document.body.textContent ?? '').includes('No estimate this time'));
     const shown = document.querySelector('[data-oyl-threshold-offer]');
-    expect(shown?.textContent).toContain('Your ramp test made no threshold estimate.');
+    expect(shown?.textContent).toContain(
+      'The test was stopped during its warm-up, before the part that makes an estimate.',
+    );
     expect(shown?.querySelectorAll('button')).toHaveLength(0);
     controller.dispose();
   });
@@ -524,5 +528,163 @@ describe('a workout over an unanswered estimate — #3626', () => {
     expect(offerShown()).toBe(false);
     expect(document.activeElement?.textContent).toBe('Rides still on this device');
     controller.dispose();
+  });
+});
+
+describe('nothing is written except by Set — #3687', () => {
+  /** The athlete row's threshold fields, read on a store nothing else wrote on, as JSON. */
+  async function thresholdFields(): Promise<string> {
+    mounted?.unmount();
+    mounted = undefined;
+    for (const store of opened.splice(0)) store.close();
+    await harness.discard();
+    const athlete = await freshStore().getAthlete(ATHLETE_A);
+    return JSON.stringify({
+      thresholdPower: athlete?.thresholdPower,
+      thresholdHeartRate: athlete?.thresholdHeartRate,
+    });
+  }
+
+  /**
+   * The saved ride's row as it is ON DISK, read behind the store's back: the
+   * store maps a row field by field both ways, so a field it does not know
+   * would be invisible to `getActivity` and still be written.
+   */
+  async function rawActivityRow(id: string): Promise<unknown> {
+    await harness.discard();
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(harness.databaseName);
+      request.onsuccess = () => {
+        resolve(request.result);
+      };
+      request.onerror = () => {
+        reject(request.error ?? new Error('the database did not open'));
+      };
+    });
+    try {
+      const rows = await new Promise<unknown[]>((resolve, reject) => {
+        const read = database.transaction('activities').objectStore('activities').getAll();
+        read.onsuccess = () => {
+          resolve(read.result as unknown[]);
+        };
+        read.onerror = () => {
+          reject(read.error ?? new Error('the activities were not read'));
+        };
+      });
+      return rows.find((row) => (row as { readonly id?: unknown }).id === id);
+    } finally {
+      database.close();
+    }
+  }
+
+  /** Every key of a saved ride, its facts' too, that could hold an estimate. */
+  function estimateKeys(record: unknown): string[] {
+    const keys: string[] = [];
+    const walk = (value: unknown, path: string): void => {
+      if (typeof value !== 'object' || value === null) return;
+      for (const [key, inner] of Object.entries(value)) {
+        // `calories.basis` is how the calorie figure was made (#2433), not a test.
+        if (/estimate|basis|threshold(?!Share)/i.test(key) && path !== 'calories.') {
+          keys.push(`${path}${key}`);
+        }
+        walk(inner, `${path}${key}.`);
+      }
+    };
+    walk(record, '');
+    return keys;
+  }
+
+  it.each([
+    ['ramp-test', 120, 'effort-not-reached'],
+    ['ramp-test', 480 + 100, 'effort-too-short'],
+    ['twenty-minute-test', 1260 + 300, 'effort-too-short'],
+  ] as const)(
+    'a stopped %s (%i s, %s): no Set, the athlete row as before, no estimate on the ride',
+    async (id, forSeconds, why) => {
+      const before = await thresholdFields();
+      const controller = await rideBuiltIn(id, forSeconds);
+      const saved = controller.getSnapshot().savedRide;
+      const offer = saved?.thresholdTest;
+      if (offer?.estimate.kind !== 'refused') throw new Error('an estimate was made');
+      expect(offer.estimate.why).toBe(why);
+      // Nothing to hold apart, either: a refusal is never offered beside a new ride.
+      expect(controller.getSnapshot().thresholdOffer).toBeUndefined();
+      mounted = await mount(
+        <RideView
+          controller={controller}
+          analysis={{ athleteId: ATHLETE_A, store: freshStore() }}
+        />,
+      );
+      await untilSettled(() => (document.body.textContent ?? '').includes(NO_ESTIMATE_HEADING));
+      const shown = document.querySelector('[data-oyl-threshold-offer]');
+      expect(shown?.querySelectorAll('button')).toHaveLength(0);
+      expect(shown?.querySelectorAll('a').length).toBeGreaterThan(0);
+      if (id === 'ramp-test' && why === 'effort-too-short') {
+        // Lower than the 230 W it was ridden against, as the controller handed it on.
+        expect(shown?.querySelector('a')?.getAttribute('href')).toContain('from=175');
+      }
+      controller.dispose();
+
+      expect(await thresholdFields()).toBe(before);
+      const activity = await freshStore().getActivity(ATHLETE_A, saved?.activityId as never);
+      expect(activity).toBeDefined();
+      expect(estimateKeys(activity)).toEqual([]);
+      const row = await rawActivityRow(String(saved?.activityId));
+      expect(row).toBeDefined();
+      expect(estimateKeys(row)).toEqual([]);
+    },
+  );
+
+  it.each(['power-dropout', 'no-power'] as const)(
+    'a test refused for %s: the athlete row as before',
+    async (why) => {
+      // The simulated trainer always reports power, so these two are the
+      // domain's refusals handed to the screen over the real store.
+      const before = await thresholdFields();
+      mounted = await mount(
+        <ThresholdOffer
+          offer={{
+            test: 'ramp',
+            estimate: { kind: 'refused', why, riddenSeconds: 400, reason: 'No power.' },
+          }}
+          current={watts(THRESHOLD_NOW)}
+          analysis={{ athleteId: ATHLETE_A, store: freshStore() }}
+          onAccepted={() => undefined}
+        />,
+      );
+      await settle();
+      expect(document.querySelectorAll('[data-oyl-threshold-offer] button')).toHaveLength(0);
+      expect(await thresholdFields()).toBe(before);
+    },
+  );
+
+  it('a ramp ridden to its top: "at least" is held as an offer, Set writes the floor', async () => {
+    // The warm-up, every step, and a little of the cool-down.
+    const steps = RAMP_TEST.template.mainSet.blocks.length * 60;
+    const controller = await rideBuiltIn('ramp-test', 480 + steps + 30);
+    const offer = controller.getSnapshot().savedRide?.thresholdTest;
+    if (offer?.estimate.kind !== 'at-least') throw new Error('not an "at least"');
+    const floor = offer.estimate.thresholdPower;
+    // #3626's offer beside a new ride holds it too, as it holds an estimate.
+    expect(controller.getSnapshot().thresholdOffer?.offer).toEqual(offer);
+    mounted = await mount(
+      <RideView controller={controller} analysis={{ athleteId: ATHLETE_A, store: freshStore() }} />,
+    );
+    // The offer, and the threshold now read after it: a block at 90 % of 230 W.
+    await untilSettled(() => (document.body.textContent ?? '').includes('(it is 207 W now)'));
+    expect(document.body.textContent).toContain(`Your threshold is at least ${String(floor)} W.`);
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.accept(floor)));
+    await untilSettled(() =>
+      (document.body.textContent ?? '').includes(THRESHOLD_OFFER_TEXT.accepted(floor)),
+    );
+    controller.dispose();
+    expect(await analysisThresholdAfterReload()).toBe(String(floor));
+  });
+
+  it('pressing nothing and leaving: the threshold is as it was on a fresh store', async () => {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    await rideScreen(controller);
+    controller.dispose();
+    expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_NOW));
   });
 });
