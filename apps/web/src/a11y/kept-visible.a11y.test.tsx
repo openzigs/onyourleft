@@ -164,7 +164,8 @@ const RIDE_POPULATED_KEPT_VISIBLE: readonly string[] = [
   'This app has control of the trainer.',
   // #1013: the workout's refusal while no threshold is set, and the trainer's
   // range, are marked kept.
-  'Set your threshold power on the Analysis screen first.',
+  // #3682: the refusal now offers the built-in tests.
+  'Set your threshold power on the Analysis screen first, or find it with a test.',
   'This trainer accepts',
   'ERG, optional:',
   'A target is quantised to that step before it is written.',
@@ -217,7 +218,8 @@ const RIDE_UNCONTROLLED_KEPT_VISIBLE: readonly string[] = [
   LOSS_REASON['link-lost'],
   // #3616: no "Ask the trainer for control first" any more — the workout's
   // Ride asks — so what this walk's workout panel keeps is the threshold's.
-  'Set your threshold power on the Analysis screen first.',
+  // #3682: the refusal now offers the built-in tests.
+  'Set your threshold power on the Analysis screen first, or find it with a test.',
   'A workout’s targets are a share of it, so there is no number to send without one.',
 ];
 

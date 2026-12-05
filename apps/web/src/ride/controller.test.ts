@@ -182,6 +182,7 @@ import {
   type RideController,
   type RideSavePort,
   type RideWorkoutSnapshot,
+  type WorkoutChoices,
 } from './controller';
 import { gameTrainerFrom, gameTrainerPortOver } from '../game/trainer-port';
 import { lapSplits } from '../game/hud/lap-splits';
@@ -11320,6 +11321,7 @@ describe('#1240 — the heart-rate hold, through the real controller, session an
         readonly thresholdHeartRate: ReturnType<typeof beatsPerMinute>;
         readonly assumed: { readonly power: boolean; readonly heartRate: boolean };
       };
+      readonly choices?: WorkoutChoices;
     } = {},
   ) {
     const rig = benchWith({
@@ -11340,6 +11342,7 @@ describe('#1240 — the heart-rate hold, through the real controller, session an
         holdWorkout(),
         THRESHOLD,
         options.own === false ? undefined : (options.context ?? OWN),
+        options.choices,
       ),
     ).toBe(true);
     return rig;
@@ -11734,6 +11737,18 @@ describe('#1240 — the heart-rate hold, through the real controller, session an
     expect(rig.controller.getSnapshot().workout?.hold?.off).toBe('thresholds');
     rig.controller.dispose();
   }, 30_000);
+
+  it('ridden from a starting point: no hold runs, even with the rider’s own threshold heart rate — #3682', async () => {
+    // A starting point is an assumed threshold (ADR 0048 H1): the context the
+    // screen would pass is dropped by the controller, not trusted to be absent.
+    const rig = await holding({ choices: { against: 'starting-point' } });
+    await ride(rig, 5);
+    await flushMicrotasks(20);
+    expect(targetsSent(rig)).toEqual([100]);
+    expect(rig.controller.getSnapshot().workout?.against).toBe('starting-point');
+    expect(rig.controller.getSnapshot().workout?.hold?.off).toBe('thresholds');
+    rig.controller.dispose();
+  });
 
   it('a range above the rider’s own threshold heart rate: steady, and the screen says the range is why, strap or not', async () => {
     const rig = await holding({

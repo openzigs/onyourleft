@@ -496,6 +496,13 @@ export interface RideWorkoutSnapshot {
    */
   readonly thresholdWatts?: number | undefined;
   /**
+   * What {@link thresholdWatts} is — #3682: the rider's own threshold, or a
+   * threshold test's starting point from the address, which is never saved as
+   * their threshold. A screen that calls the number "your threshold" says
+   * "starting point" for the second. Optional, read as `'own'` when absent.
+   */
+  readonly against?: 'own' | 'starting-point' | undefined;
+  /**
    * The threshold test being ridden, when this workout is one — #3681: which
    * test, and which part of it the block being ridden is in, counted by the
    * template's blocks as the estimate counts them. `undefined` for any other
@@ -649,6 +656,14 @@ export interface WorkoutChoices {
    * falls in carries the offset (`@onyourleft/store` §`RecordedWorkoutBlock.startOffset`).
    */
   readonly startAt?: Seconds | undefined;
+  /**
+   * What the number the workout is ridden against is — #3682: the rider's
+   * own threshold (absent, the default), or a threshold test's starting
+   * point from the Ride screen's address. A starting point counts as an
+   * assumed threshold everywhere else (ADR 0048, amendment of 2026-12-03,
+   * Q5): no heart-rate hold runs against it and no re-plan is begun on it.
+   */
+  readonly against?: 'own' | 'starting-point' | undefined;
 }
 
 /**
@@ -4071,6 +4086,8 @@ export function createRideController(options: RideControllerOptions): RideContro
     readonly heartRateHold: HeartRateHoldContext | undefined;
     /** The threshold the session was given, for the graph (#1307). */
     readonly thresholdWatts: number;
+    /** #3682: the rider's own threshold, or a test's starting point. */
+    readonly against: 'own' | 'starting-point';
     /** The graph's last few minutes (#1307). @see RideWorkoutSnapshot.trace */
     trace: readonly WorkoutTraceSample[];
     /** This workout's blocks so far, for the ride's page (#1319). @see noteWorkoutBlocks */
@@ -4219,6 +4236,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       rescue: state.rescue,
       hold: holdOf(workout, segment),
       thresholdWatts: workout.thresholdWatts,
+      against: workout.against,
       test: testOf(workout),
       trace: workout.trace,
       replaced: replan?.replaced,
@@ -5483,7 +5501,10 @@ export function createRideController(options: RideControllerOptions): RideContro
         return false;
       }
       // #3677: and with no heart-rate hold, and so no re-plan (which needs one).
-      const holdContext = test === undefined ? heartRateHold : undefined;
+      // #3682: nor any workout ridden from a starting point, which counts as
+      // an assumed threshold (ADR 0048 H1, D-3).
+      const against = choices?.against ?? 'own';
+      const holdContext = test === undefined && against === 'own' ? heartRateHold : undefined;
       endWorkoutSession('replace');
       // #2348: the last workout's "eased off and released" is about to stop being true.
       easedOffTo = undefined;
@@ -5557,6 +5578,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         replan: undefined,
         heartRateHold: holdContext,
         thresholdWatts: thresholdPower,
+        against,
         trace: [],
         // #1319: begun while recording, its first block is from now; begun
         // before, from wherever the recording first finds it.

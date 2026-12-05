@@ -139,3 +139,16 @@ export function testControl(test: ThresholdTestKind, stage: RiddenTestStage): Te
       return { label: 'End the cool-down', line: undefined, does: 'end' };
   }
 }
+
+/**
+ * The line above a threshold test's *Ride* when it is ridden from a starting
+ * point — #3682 (DRAFT wording): the number, that the rider chose it, what it
+ * sizes, and that it is not saved as their threshold.
+ */
+export function startingPointSentence(test: ThresholdTestKind, from: Watts): string {
+  const sizes = test === 'ramp' ? 'the warm-up and the steps' : 'the warm-up and the openers';
+  return (
+    `This test will be ridden from a starting point of ${String(from)} W, which you chose. ` +
+    `It sizes ${sizes}. It is not saved as your threshold.`
+  );
+}

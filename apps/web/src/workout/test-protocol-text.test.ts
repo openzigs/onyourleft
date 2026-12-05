@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { bannedWordIn } from '../privacy/no-medical-wording';
 
-import { protocolSentence, type TestStage } from './test-protocol-text';
+import { protocolSentence, startingPointSentence, type TestStage } from './test-protocol-text';
 
 const STAGES: readonly TestStage[] = ['before', 'warm-up', 'effort', 'cool-down'];
 
@@ -74,6 +74,27 @@ describe('what a threshold test asks of the rider, in one sentence — #3681', (
           expect(bannedWordIn(sentence), sentence).toBeUndefined();
         }
       }
+    }
+  });
+});
+
+describe('the line above a test ridden from a starting point — #3682', () => {
+  it('says the number, that the rider chose it, what it sizes, and that it is not saved', () => {
+    expect(startingPointSentence('ramp', watts(150))).toBe(
+      'This test will be ridden from a starting point of 150 W, which you chose. ' +
+        'It sizes the warm-up and the steps. It is not saved as your threshold.',
+    );
+    expect(startingPointSentence('twenty-minute', watts(180))).toBe(
+      'This test will be ridden from a starting point of 180 W, which you chose. ' +
+        'It sizes the warm-up and the openers. It is not saved as your threshold.',
+    );
+  });
+
+  it('names no load-metric mark, no three-letter name and no banned word', () => {
+    for (const test of ['ramp', 'twenty-minute'] as const) {
+      const sentence = startingPointSentence(test, watts(150));
+      expect(sentence, sentence).not.toMatch(/\b(?:NP|TSS|IF|CTL|ATL|TSB|FTP)\b/);
+      expect(bannedWordIn(sentence), sentence).toBeUndefined();
     }
   });
 });

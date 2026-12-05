@@ -129,11 +129,19 @@ const PATIENCE_MS = 10_000;
 const REPLANS_AVAILABLE =
   new URLSearchParams(window.location.search).get('replans') === 'available';
 
+/**
+ * `rideview.html?threshold=none` — #3682: a rider with no threshold power, so
+ * the chooser refuses every workout. With `&from=150` the address offers the
+ * ramp test from a starting point of 150 W, which is the one *Ride* then.
+ */
+const NO_THRESHOLD = new URLSearchParams(window.location.search).get('threshold') === 'none';
+const STARTING_POINT = new URLSearchParams(window.location.search).get('from');
+
 const RIDER: AthleteRecord = {
   id: ATHLETE,
   displayName: 'Harness',
   createdAt: unixSeconds(1),
-  thresholdPower: watts(250),
+  ...(NO_THRESHOLD ? {} : { thresholdPower: watts(250) }),
   ...(REPLANS_AVAILABLE ? { thresholdHeartRate: beatsPerMinute(170) } : {}),
 };
 
@@ -1999,7 +2007,10 @@ async function run(): Promise<void> {
   if (host === null) {
     throw new Error('rideview harness: #shell is missing from rideview.html');
   }
-  window.location.hash = '#/ride';
+  window.location.hash =
+    STARTING_POINT === null
+      ? '#/ride'
+      : `#/ride?workout=built-in%3Aramp-test&from=${encodeURIComponent(STARTING_POINT)}`;
   if (ZOOMED) {
     localStorage.setItem(RIDE_READINGS_STORAGE_KEY, JSON.stringify({ zoomed: true }));
   } else {
@@ -2095,10 +2106,19 @@ async function run(): Promise<void> {
     if (WORKOUT_STATE === 'eased') {
       await until('the Eased notice', easedElement);
     }
+  } else if (NO_THRESHOLD && STARTING_POINT === null) {
+    // #3682: no threshold and no starting point: the sentence, and no *Ride*.
+    await until('the refusal with no threshold', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer p')].find((each) =>
+        textOf(each).startsWith('Set your threshold power'),
+      ),
+    );
   } else {
+    // #3682: from a starting point, the offered test is the one to ride.
+    const name = STARTING_POINT === null ? WORKOUT.name : 'Ramp test';
     await until('the control that starts a workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
-        (each) => textOf(each) === `Ride ${WORKOUT.name}`,
+        (each) => textOf(each) === `Ride ${name}`,
       ),
     );
   }

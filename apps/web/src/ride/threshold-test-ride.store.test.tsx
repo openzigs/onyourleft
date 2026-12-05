@@ -96,7 +96,7 @@ function builtIn(id: string): WorkoutRecord {
     matchHash(hrefForRidingBuiltIn(template(id), EMPTY_TAILOR_DRAFT)).query,
   );
   if (ride === undefined) throw new Error('the address asks for no built-in');
-  const offered = offeredWorkout(ride, ATHLETE_A, undefined, 1_800_000_000);
+  const offered = offeredWorkout(ride, ATHLETE_A, undefined, 1_800_000_000, undefined);
   if (offered.status !== 'offered') throw new Error(offered.message);
   return offered.record;
 }
