@@ -2829,7 +2829,8 @@ ul.oyl-sections.oyl-game-courses__list {
  * under WCAG 2.2 SC 2.5.8's 24×24 (Level AA — the MINIMUM criterion; 44×44 is
  * SC 2.5.5, AAA). Declared, and `shell.browser.spec.ts` measures it with a
  * control that strips it. #1813's Delivery assist switches take the same
- * size, and since #1905 the lap race's, and since #2056 the music's; their
+ * size, and since #1905 the lap race's, and since #2056 the music's, and
+ * since #3742 the recovery's full reset; their
  * sections are not `.oyl-announce`, whose tests find the announcements' own
  * controls by it.
  */
@@ -2837,7 +2838,8 @@ ul.oyl-sections.oyl-game-courses__list {
 .oyl-delivery-assist input[type='checkbox'],
 .oyl-lap-race-assist input[type='checkbox'],
 .oyl-music input[type='checkbox'],
-.oyl-operate__offers input[type='checkbox'] {
+.oyl-operate__offers input[type='checkbox'],
+.oyl-recover input[type='checkbox'] {
   width: 1.5rem;
   height: 1.5rem;
   vertical-align: middle;
@@ -7239,6 +7241,19 @@ select.oyl-input {
 /* The paste box under *Scan a code* stands apart from it. */
 .oyl-card-scan + .oyl-connect__form {
   margin-top: var(--oyl-space-md);
+}
+
+/*
+ * #3742: a recovery address is shown whole, in its row and on its *Clear*
+ * button, and the longest RFC 5321 allows has no break in it but its `@`: it
+ * wraps anywhere rather than push a phone's screen sideways. A button's text
+ * may wrap only where the button is no wider than the column
+ * (`recovery.browser.spec.ts`).
+ */
+.oyl-recovery-addresses li,
+.oyl-recovery-addresses .oyl-button {
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 /*

@@ -6,7 +6,8 @@
  *
  * Both are behind {@link TransferPort} so that everything above them is
  * testable without a DOM and without Web Crypto. This file is where the real
- * ones live, and `main.tsx` is its only caller.
+ * ones live, and `main.tsx` is its caller — with, since #3742, the recovery
+ * codes panel's *Save to a file* (`views/RecoveryCodes.tsx`).
  */
 
 import type { DownloadableFile } from './store-port';
