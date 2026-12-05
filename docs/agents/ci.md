@@ -127,8 +127,8 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   Every image `apps/instance/Dockerfile` and `apps/instance/deploy/vps/` name must be a DHI from
   `ghcr.io/openzigs/dhi/<name>@sha256:…`, or named with its reason and approving issue in
   `apps/instance/deploy/image-exceptions.txt` (restic; and, until #3778 pins the DHI node images, the
-  Docker Hub base): `REL005` in `check-repo-rules.sh`. `mirror-base-image.yml`'s second job, `dhi`,
-  is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
+  Docker Hub base): `REL005` in `check-repo-rules.sh`. `mirror-base-image.yml`'s `dhi` job (one per image,
+  listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
   workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
   runs its own copy of a workflow, `if:` and all, with the repository's secrets, so `WF002` also
   fails any workflow that names the credential and has a `pull_request` trigger of either kind.

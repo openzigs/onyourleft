@@ -86,50 +86,111 @@ fi
 work="$(mktemp -d)" || exit 1
 trap 'rm -rf "${work}"' EXIT
 
-verify_signature() {
-  cosign verify --key "${KEY}" --experimental-oci11 --insecure-ignore-tlog=true "$1" >/dev/null 2>"${work}/cosign.err"
+# timed <what> <command...>: runs the command and says on stderr how long it
+# took. The first run of the dhi job (run 47551650850) spent 16 minutes on one
+# image and its log could not say where; these lines can.
+timed() {
+  local what="$1" started="${SECONDS}" status
+  shift
+  "$@"
+  status=$?
+  printf 'verify-dhi-image: %4ds %s\n' "$((SECONDS - started))" "${what}" >&2
+  return "${status}"
 }
 
-# attestation <repository> <reference> <label> <types...>: verify every
-# attestation of one of the types; answers the first one's digest on stdout.
-attestation() {
-  local repository="$1" reference="$2" label="$3" type digests digest first=''
-  shift 3
-  for type in "$@"; do
-    digests="$(regctl artifact list "${reference}" --platform "${PLATFORM}" \
-      --filter-annotation "in-toto.io/predicate-type=${type}" \
-      --format '{{range .Descriptors}}{{println .Digest}}{{end}}' 2>/dev/null)" || continue
-    for digest in ${digests}; do
-      [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
-      verify_signature "${repository}@${digest}" || {
-        printf 'DHI003 the %s attestation %s is not signed with the DHI key' "${label}" "${digest}"
-        return 1
-      }
-      first="${first:-${digest}}"
-    done
-  done
-  [ -n "${first}" ] || { printf 'DHI003 no %s attestation for %s' "${label}" "${PLATFORM}"; return 1; }
-  printf '%s' "${first}"
+# shellcheck disable=SC2329 # called through timed
+verify_signature() {
+  cosign verify --key "${KEY}" --experimental-oci11 --insecure-ignore-tlog=true "$1" >/dev/null 2>"${work}/cosign-${1##*@}.err"
+}
+
+# list_referrers <image>: <digest> <predicate type>, one referrer of the box's
+# platform per line; a referrer with no predicate type (a signature) has an
+# empty second word and matches nothing.
+# shellcheck disable=SC2329 # called through timed
+list_referrers() {
+  regctl artifact list "$1" --platform "${PLATFORM}" \
+    --format '{{range .Descriptors}}{{println .Digest (index .Annotations "in-toto.io/predicate-type")}}{{end}}' \
+    > "${work}/referrers" 2>/dev/null
+}
+
+# get_vex <reference>: the VEX document, or no file.
+# shellcheck disable=SC2329 # called through timed
+get_vex() {
+  regctl artifact get "$1" > "${work}/vex.json" 2>/dev/null || rm -f "${work}/vex.json"
+}
+
+# in_list <word> <words...>: whether the first word is one of the others.
+in_list() {
+  local word="$1"
+  shift
+  case " $* " in *" ${word} "*) return 0 ;; esac
+  return 1
 }
 
 # verify <image>: prints the reason and fails, or succeeds silently.
+#
+# Every request to dhi.io is slow (see `timed`), so this asks as few as it can
+# and asks the independent ones at once, without dropping a check:
+#   - ONE `regctl artifact list` for the box's platform, with each referrer's
+#     predicate type, filtered here -- not one listing per predicate type
+#     (the first version asked nine), each of which resolved the index again;
+#   - the signature of every attestation that is checked, verified by
+#     concurrent cosign processes, with the VEX document fetched beside them;
+#     every one must succeed, and one that did not finish is a failure.
 verify() {
-  local image="$1" repository name answer
+  local image="$1" repository name label types type digest listed pending=() failures='' first_vex=''
   [[ "${image}" =~ ${SHAPE} ]] || { printf 'DHI001 not <registry>/<name>[:tag]@sha256:<digest>'; return 1; }
   repository="${BASH_REMATCH[1]}"
   name="${repository##*/}"
-  verify_signature "${image}" || { printf 'DHI002 the signature does not verify against scripts/dhi/dhi-2.pub'; return 1; }
-  # The type lists are word-split on purpose: one predicate type per word.
-  # shellcheck disable=SC2086
-  answer="$(attestation "${repository}" "${image}" 'SLSA provenance' ${PROVENANCE})" ||
-    { printf '%s' "${answer}"; return 1; }
-  # shellcheck disable=SC2086
-  answer="$(attestation "${repository}" "${image}" SBOM ${SBOM})" || { printf '%s' "${answer}"; return 1; }
-  # shellcheck disable=SC2086
-  answer="$(attestation "${repository}" "${image}" VEX ${VEX})" || { printf '%s' "${answer}"; return 1; }
-  if ! regctl artifact get "${repository}@${answer}" > "${work}/vex.json" 2>/dev/null ||
-    ! [ -s "${work}/vex.json" ] || ! jq empty "${work}/vex.json" >/dev/null 2>&1; then
-    printf 'DHI004 the VEX document %s could not be fetched as JSON' "${answer}"
+  timed "cosign verify ${image}" verify_signature "${image}" ||
+    { printf 'DHI002 the signature does not verify against scripts/dhi/dhi-2.pub'; return 1; }
+  if ! timed "regctl artifact list ${image} --platform ${PLATFORM}" list_referrers "${image}"; then
+    printf 'DHI003 the attestations for %s could not be listed' "${PLATFORM}"
+    return 1
+  fi
+  # Each label's attestations, every one of which must verify.
+  : > "${work}/checked"
+  for label in provenance SBOM VEX; do
+    case "${label}" in
+      provenance) types="${PROVENANCE}" ;;
+      SBOM) types="${SBOM}" ;;
+      VEX) types="${VEX}" ;;
+    esac
+    listed=0
+    while read -r digest type _; do
+      [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+      # The type lists are word-split on purpose: one predicate type per word.
+      # shellcheck disable=SC2086
+      in_list "${type:-}" ${types} || continue
+      printf '%s %s\n' "${label}" "${digest}" >> "${work}/checked"
+      listed=1
+      [ "${label}" != VEX ] || first_vex="${first_vex:-${digest}}"
+    done < "${work}/referrers"
+    if [ "${listed}" -eq 0 ]; then
+      [ "${label}" != provenance ] || label='SLSA provenance'
+      printf 'DHI003 no %s attestation for %s' "${label}" "${PLATFORM}"
+      return 1
+    fi
+  done
+  while read -r label digest; do
+    rm -f "${work}/ok-${digest}"
+    ( timed "cosign verify ${repository}@${digest} (${label})" verify_signature "${repository}@${digest}" &&
+      : > "${work}/ok-${digest}" ) &
+    pending+=("$!")
+  done < "${work}/checked"
+  rm -f "${work}/vex.json"
+  timed "regctl artifact get ${repository}@${first_vex}" get_vex "${repository}@${first_vex}" &
+  pending+=("$!")
+  wait "${pending[@]}"
+  # Fail closed: a signature is good only if its own process said so.
+  while read -r label digest; do
+    [ -e "${work}/ok-${digest}" ] && continue
+    [ "${label}" != provenance ] || label='SLSA provenance'
+    failures="${failures:-$(printf 'DHI003 the %s attestation %s is not signed with the DHI key' "${label}" "${digest}")}"
+  done < "${work}/checked"
+  [ -z "${failures}" ] || { printf '%s' "${failures}"; return 1; }
+  if ! [ -s "${work}/vex.json" ] || ! jq empty "${work}/vex.json" >/dev/null 2>&1; then
+    printf 'DHI004 the VEX document %s could not be fetched as JSON' "${first_vex}"
     return 1
   fi
   [ -z "${vex_dir}" ] || cp "${work}/vex.json" "${vex_dir}/${name}.vex.json"
