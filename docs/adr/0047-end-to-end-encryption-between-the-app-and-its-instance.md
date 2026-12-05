@@ -1635,13 +1635,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   as written (the project, as operator, can read what is synced to it), and D-11's web-build rule
   is unchanged. Every other instance keeps D-6 and D-8 as written. This entry only points there.
   The body above is not edited.
-- **2026-12-05** — **Proposed: D-8 gains a retry for a full reset whose answer was lost** (#3753,
-  the owner's ruling of 2026-12-05 on #3789). A `recover` with the reset may be asked again when
-  its answer never reached the device: the instance replaces the codes once more and answers them,
-  rather than `key_in_use`. Only a recovery code qualifies, never a mailed token (#3795). The retry
-  must come from the same device key the reset added, carry the same code that added it, within
-  ten minutes of the key's addition and before that key first signs in, with nothing done on the
-  account by any other key since. It may be repeated inside that window, each retry voiding the
-  set before it. It applies no other option: a retry that also asks for `revokeOtherKeys` is
-  refused `key_in_use`. It sends no mail, because the first reset already told every address. A
-  key alone is still not enough. The body above is not edited. (#3753)
+- **2026-12-05** — **Accepted (owner, 2026-12-05): D-8 gains a retry for a full reset whose answer
+  was lost** (#3753, the owner's ruling of 2026-12-05 on #3789). A `recover` with the reset may be
+  asked again when its answer never reached the device: the instance replaces the codes once more
+  and answers them, rather than `key_in_use`. Only a recovery code qualifies, never a mailed token
+  (#3795). The retry must come from the same device key the reset added, carry the same code that
+  added it, within ten minutes of the key's addition and before that key first signs in, with
+  nothing done on the account by any other key since. It may be repeated inside that window, each
+  retry voiding the set before it. It applies no other option: a retry that also asks for
+  `revokeOtherKeys` is refused `key_in_use`. It sends no mail, because the first reset already told
+  every address. A key alone is still not enough. The body above is not edited. (#3753)
