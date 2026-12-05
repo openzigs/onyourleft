@@ -136,6 +136,11 @@ export type RoomsRefusal =
   /** #788: this instance offers no public rooms: its operator has not turned them on. */
   | 'no-public-rooms'
   /**
+   * #3749: the instance runs as many rooms as its operator set (503
+   * `instance_full`). Nothing is asked again until the rider asks.
+   */
+  | 'instance-full'
+  /**
    * #1210: the room routes are sealed-only (ADR 0047 D-7 phase 2) and this
    * device cannot seal to its instance now — no card, a copy a website
    * served, or keys refused. Nothing was sent about the room.
@@ -290,9 +295,9 @@ function refusalOf(answer: {
   readonly body: unknown;
 }): RoomsRefusal | undefined {
   if (isSealedRequired(answer)) return 'cannot-seal';
-  if ((answer.body as { error?: { code?: unknown } } | null)?.error?.code === 'not_eligible') {
-    return 'not-eligible';
-  }
+  const code = (answer.body as { error?: { code?: unknown } } | null)?.error?.code;
+  if (code === 'not_eligible') return 'not-eligible';
+  if (code === 'instance_full') return 'instance-full';
   return refusalOfStatus(answer.status);
 }
 

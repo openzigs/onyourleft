@@ -386,6 +386,12 @@ export interface RoomsOptions {
    * is no voice, and a room works exactly as it did.
    */
   readonly voice?: RoomVoice;
+  /**
+   * Whether the instance runs as many rooms as its operator set (#3749,
+   * `room/node/router.ts` §`roomsFull`): a room made now could not run, so
+   * none is made and no route is stored — `instance_full`. Absent is never.
+   */
+  readonly full?: () => boolean;
 }
 
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
@@ -647,6 +653,8 @@ export function createRooms(options: RoomsOptions): Rooms {
         }
         startsAt = at;
       }
+      // #3749: before the rate limit spends a try, and before any route is stored.
+      if (options.full?.() === true) return refuse('instance_full');
       if (!creates.allow(caller.athleteId)) return refuse('rate_limited');
       if (
         (await store.countOpenPrivateRoomsMadeBy(caller.athleteId)) >=

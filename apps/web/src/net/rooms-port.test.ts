@@ -95,6 +95,28 @@ describe('making a room — #784', () => {
     }
   });
 
+  it('takes an instance that is full as a refusal in words, after one request — #3749', async () => {
+    const instance = new ScriptedInstance();
+    instance.created = {
+      status: 503,
+      body: {
+        error: {
+          code: 'instance_full',
+          message: 'This instance is full. Try again in a few minutes.',
+        },
+      },
+    };
+    const answer = await port(instance).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      route: ROUTE,
+    });
+    // A refusal, not "unreachable": nothing is asked again until the rider asks.
+    expect(answer).toEqual({ kind: 'refused', reason: 'instance-full' });
+    expect(instance.seen).toHaveLength(1);
+  });
+
   it('sends nothing for a device signed in nowhere', async () => {
     const instance = new ScriptedInstance();
     const empty = createRoomsPort({
