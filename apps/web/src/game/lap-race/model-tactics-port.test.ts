@@ -24,7 +24,7 @@
  */
 
 import { kilograms } from '@onyourleft/domain';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from '../rider';
 import { circuitRoute } from '../route-fixtures-testing';
@@ -80,26 +80,15 @@ let theAsk: ReturnType<typeof askSoFar>;
 /** What the instance's local model answers now; each case sets it with {@link answering}. */
 let modelAnswer: ModelAnswer = () => undefined;
 
-const TIME = (label: string, since: number): void => {
-  process.stderr.write(`TIMING3748 ${label} ${Math.round(performance.now() - since)} ms\n`);
-};
-let caseStarted = 0;
-beforeEach(() => {
-  caseStarted = performance.now();
-});
 beforeAll(async () => {
-  const b0 = performance.now();
   sync = (await import(/* @vite-ignore */ INSTANCE('sync/sync-testing.ts'))) as SyncTesting;
   tactics = (await import(
     /* @vite-ignore */ INSTANCE('analysis/tactics-testing.ts')
   )) as TacticsTesting;
-  TIME('imports', b0);
   server = tactics.chatServer((body) => modelAnswer(body));
-  const b1 = performance.now();
   const signedIn = await sync.syncWorld(RIDERS, {
     tactics: { local: tactics.OFFERED, fetch: server.fetch },
   });
-  TIME('syncWorld', b1);
   world = signedIn.world;
   ports = signedIn.riders.map((rider) =>
     createModelTacticsPort({
@@ -111,18 +100,14 @@ beforeAll(async () => {
         }),
     }),
   );
-  const b2 = performance.now();
   theAsk = askSoFar();
-  TIME('askSoFar', b2);
-  TIME('beforeAll', b0);
 });
 
 afterAll(async () => {
   await world.close();
 });
 
-afterEach(async ({ task }) => {
-  TIME(`case ${task.name.slice(0, 30)}`, caseStarted);
+afterEach(async () => {
   // A case that failed part-way must not leave the one model slot held for the next.
   for (const port of ports) await port.endTacticsRace();
   vi.restoreAllMocks();
