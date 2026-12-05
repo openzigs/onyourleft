@@ -15,8 +15,16 @@ import type { HarnessCourse } from './courses';
 import { main, readCommand, runHarness } from './main';
 import { BEHIND_FLICKER_ISSUE, marksFor, PASS_MARKS, WRITTEN_RED } from './marks';
 import { assertNumbersOnly, resultFileText } from './results';
-import { rideScripted, type RideAsked, type RideRecord } from './ride';
-import { SCRIPTED_RIDERS } from './riders';
+import {
+  HARNESS_SEED,
+  recordOf,
+  rideOn,
+  rideScripted,
+  startRide,
+  type RideAsked,
+  type RideRecord,
+} from './ride';
+import { ABSENT_FROM_SECONDS, SCRIPTED_RIDERS } from './riders';
 
 /**
  * 1.5 km: level, a short climb and its descent, level. Synthetic, as every
@@ -48,6 +56,9 @@ const BRIEF: HarnessCourse = {
   ]),
 };
 
+/** How far the stopped rider's ride is ridden twice, seconds: half a minute into their stop. */
+const STOPPED_UNTIL_SECONDS = 90;
+
 const shortRide = (asked: RideAsked): RideRecord => rideScripted({ ...asked, course: SHORT });
 
 /** A run of `args` with the short ride, what it printed and what it wrote. */
@@ -71,12 +82,46 @@ async function run(
 describe('the group-ride harness', () => {
   it('two runs give byte-identical scores', () => {
     // #3755: the screen rider changes role and is cued eight times in these
-    // 300 m, and their scores change with the seed, so the bytes compared
-    // carry the rules' own choices and not only a steady line.
-    const first = resultFileText(runHarness(['screen'], [BRIEF]));
-    const second = resultFileText(runHarness(['screen'], [BRIEF]));
-    expect(second).toBe(first);
-    expect(first).toContain('"seed": 3309');
+    // 300 m, so what is compared carries the rules' own choices and not only
+    // a steady line.
+    const records: RideRecord[] = [];
+    const kept = (asked: RideAsked): RideRecord => {
+      const record = rideScripted(asked);
+      records.push(record);
+      return record;
+    };
+    const first = runHarness(['screen'], [BRIEF], kept);
+    const second = runHarness(['screen'], [BRIEF], kept);
+    expect(resultFileText(second)).toBe(resultFileText(first));
+    expect(resultFileText(first)).toContain('"seed": 3309');
+    // The file's scores are rounded to three places, which over 40 s hides a
+    // small difference between two rides. A record's numbers are not rounded.
+    expect(records).toHaveLength(2);
+    expect(records[1]).toEqual(records[0]);
+    // And the ride carries its seed: on another seed the scores are others,
+    // so two runs alike are not two runs of a ride no seed reaches.
+    const other = runHarness(['screen'], [BRIEF], (asked) =>
+      rideScripted({ ...asked, seed: HARNESS_SEED + 1 }),
+    );
+    expect(other.rides.map((each) => each.score)).not.toEqual(
+      first.rides.map((each) => each.score),
+    );
+  });
+
+  it('a rider who stops is the same ride twice, to half a minute into their stop', () => {
+    // #3755: no ride over `BRIEF` lasts to the absent rider's stop, so their
+    // first 90 s over `SHORT` are ridden twice here: the stop, and the group's
+    // wait for them. Their start again is at 240 s, past what two rides in
+    // one case can reach; `marks.*.test.ts` ride it once.
+    expect(ABSENT_FROM_SECONDS).toBeLessThan(STOPPED_UNTIL_SECONDS - 20);
+    const ridden = (): RideRecord => {
+      const ride = startRide({ rider: 'absent', course: SHORT });
+      expect(rideOn(ride, STOPPED_UNTIL_SECONDS)).toBe(false);
+      return recordOf(ride);
+    };
+    const first = ridden();
+    expect(first.windows).toHaveLength(STOPPED_UNTIL_SECONDS);
+    expect(ridden()).toEqual(first);
   });
 
   it('prints a table of numbers, the marks with their reasons, and exits 0 at every mark', async () => {
