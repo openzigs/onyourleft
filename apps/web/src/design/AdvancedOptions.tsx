@@ -54,6 +54,16 @@ export interface AdvancedOptionsProps {
   readonly changed: number;
   /** The device's storage; `deviceStorage()` when absent. A test hands in a fake. */
   readonly storage?: PreferenceStorage | undefined;
+  /**
+   * Something inside refuses the page's main action, so the rider must be able
+   * to see it — #3647: a wind the setup cannot use refuses *Ride*, and its
+   * reason is inside. While it turns true the disclosure is OPEN, whatever
+   * this device remembered, and nothing is written: it is the page's state,
+   * not the rider's choice. Once it has opened the disclosure it stays open
+   * for this visit after the problem is fixed, so the panel does not shut
+   * under a rider who is still typing in it; the rider may close it.
+   */
+  readonly forceOpen?: boolean | undefined;
   readonly children: ReactNode;
 }
 
@@ -67,21 +77,33 @@ export function AdvancedOptions({
   contains,
   changed,
   storage,
+  forceOpen = false,
   children,
 }: AdvancedOptionsProps): JSX.Element {
   const [store] = useState(() => storage ?? deviceStorage());
   const [open, setOpen] = useState(() => readAdvancedOpen(store, id));
+  // Held open by `forceOpen` for this visit, never written. Set on the render
+  // `forceOpen` turns true (React's "information from previous renders"), so a
+  // rider who closes it while the problem stands is not overruled.
+  const [held, setHeld] = useState(forceOpen);
+  const [wasForced, setWasForced] = useState(forceOpen);
+  if (forceOpen !== wasForced) {
+    setWasForced(forceOpen);
+    if (forceOpen) setHeld(true);
+  }
+  const shown = open || held;
 
   const onToggle = (event: SyntheticEvent<HTMLDetailsElement>): void => {
     const next = event.currentTarget.open;
-    if (next === open) return;
+    if (next === shown) return;
+    setHeld(false);
     setOpen(next);
     writeAdvancedOpen(store, id, next);
   };
 
   const suffix = advancedChangedText(changed);
   return (
-    <details className="oyl-advanced" data-oyl-advanced={id} open={open} onToggle={onToggle}>
+    <details className="oyl-advanced" data-oyl-advanced={id} open={shown} onToggle={onToggle}>
       <summary className="oyl-advanced__summary">
         <span className="oyl-advanced__label">Advanced</span>
         <span>: {contains}</span>
