@@ -50,6 +50,7 @@ export type RouteId =
   | 'route-builder'
   | 'route-editor'
   | 'workouts'
+  | 'find-threshold'
   | 'game'
   | 'open-world'
   | 'games'
@@ -683,6 +684,28 @@ export const INSTANCE_ROUTE: RouteDefinition = {
 };
 
 /**
+ * Find your threshold (#3683, epic #3675): three questions, a suggested
+ * threshold test and the reasons for it, and a starting point from the
+ * rider's own rides. It rides nothing and writes nothing by itself; the
+ * answers are its address (`workouts/find-threshold/answers.ts`).
+ *
+ * **Not in {@link ROUTES}**, for {@link INSTANCE_ROUTE}'s reason: it is reached
+ * from the Workouts screen, the Ride screen's workout panel and the Analysis
+ * screen, beside the threshold it finds. In {@link ALL_ROUTES}, so the
+ * accessibility gate and the reflow walk audit it unasked. ⚠️ Its wording is
+ * DRAFT awaiting the owner's approval.
+ */
+export const FIND_THRESHOLD_ROUTE: RouteDefinition = {
+  id: 'find-threshold',
+  group: 'ride',
+  layout: 'prose',
+  path: '/workouts/find-threshold',
+  navLabel: 'Find your threshold',
+  title: 'Find your threshold',
+  summary: 'Answer three questions and ride a test that estimates your threshold.',
+};
+
+/**
  * Moderating the instance this device is connected to (#955): the approval
  * queue, the report queue, suspending, hiding a display name and the log.
  *
@@ -840,6 +863,7 @@ export const ALL_ROUTES: readonly RouteDefinition[] = [
   ...ROUTES,
   CREDITS_ROUTE,
   INSTANCE_ROUTE,
+  FIND_THRESHOLD_ROUTE,
   MODERATION_ROUTE,
   OPERATE_ROUTE,
   MORE_ROUTE,
@@ -893,12 +917,13 @@ export interface RouteMatch {
    */
   readonly play?: GameMode;
   /**
-   * The hash's query on the Workouts, Ride and Moderation routes, and on no
-   * other. On Workouts (#2304) the built-in list's filter
+   * The hash's query on the Workouts, Ride, Moderation and Find your
+   * threshold routes, and on no other. On Workouts (#2304) the built-in list's filter
    * (`workouts/built-in.ts` §`builtInFilterFromQuery`); on Ride (#2306) a
    * tailored built-in to ride (`workouts/built-in-ride.ts`
    * §`builtInRideFromQuery`); on Moderation (#2605) the section Operate's
-   * Accounts opened it at ({@link moderationSectionFromQuery}). Kept in the
+   * Accounts opened it at ({@link moderationSectionFromQuery}); on Find your
+   * threshold (#3683) the rider's answers (`workouts/find-threshold/answers.ts`). Kept in the
    * address so a reload, a shared link and Back all show the same. Absent
    * where there is no query.
    */
@@ -937,7 +962,8 @@ export function matchHash(hash: string): RouteMatch {
   if (
     match.route.id === 'workouts' ||
     match.route.id === 'ride' ||
-    match.route.id === 'moderation'
+    match.route.id === 'moderation' ||
+    match.route.id === 'find-threshold'
   ) {
     const query = hashQuery(hash);
     return query === undefined || query === '' ? match : { ...match, query };

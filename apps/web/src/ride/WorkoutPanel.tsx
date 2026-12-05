@@ -164,6 +164,8 @@ import {
 } from '../workout/replan-text';
 import { hrefForWorkouts } from '../workouts/built-in';
 import type { OfferedWorkout } from '../workouts/built-in-ride';
+import { FIND_YOURS_BEFORE } from '../workouts/find-threshold/text';
+import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import { workoutRow } from '../workouts/library';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
@@ -1032,6 +1034,11 @@ export function WorkoutPanel({
                   Set your threshold power on the Analysis screen first,{' '}
                   <a href={FIND_IT_WITH_A_TEST_HREF}>or find it with a test</a>. A workout&rsquo;s
                   targets are a share of it, so there is no number to send without one.
+                </p>
+                {/* #3683: the way to a threshold for a rider who does not know theirs. */}
+                <p>
+                  {FIND_YOURS_BEFORE}{' '}
+                  <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_THRESHOLD_ROUTE.title}</a>
                 </p>
                 {offeredLine()}
               </>
