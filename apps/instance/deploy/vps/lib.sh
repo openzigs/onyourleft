@@ -196,13 +196,21 @@ _vps_v6_candidate() {
 
 # vps_public_addresses: read text on stdin and print each public address in it
 # once, IPv4 and IPv6. A run of five or more dotted numbers is a version, not
-# an address. A run of hex and colons is only asked about when it holds `::`
-# or at least seven colons, which every IPv6 address does and no time of day
-# (`21:00:00`) or MAC address does; without that cut a journal with a time on
-# every line would take minutes.
+# an address (so an address written with a dotted port after it, as a packet
+# dump does, is missed too; no log this box keeps writes one that way). A run
+# of hex and colons is only asked about when it holds `::` or at least seven
+# colons, which every IPv6 address does and no time of day (`21:00:00`) or MAC
+# address does; without that cut a journal with a time on every line would
+# take minutes.
+#
+# ⚠️ A NUL byte ENDS a field, so it becomes a newline. The login records
+# (wtmp, btmp, lastlog) are fixed-width binary records padded with NULs:
+# deleting the NULs instead glued `pts/0` or a user name ending in a digit to
+# the address after it, the address's first part grew to four digits, and the
+# filter below dropped it (Fable review of #3764).
 vps_public_addresses() {
   local text run
-  text="$(LC_ALL=C tr -d '\000')"
+  text="$(LC_ALL=C tr '\000' '\n')"
   while IFS= read -r run; do
     [ -n "${run}" ] || continue
     vps_public4 "${run}" && printf '%s\n' "${run}"
@@ -213,4 +221,78 @@ vps_public_addresses() {
     _vps_v6_candidate "${run}"
   done < <(printf '%s\n' "${text}" | LC_ALL=C grep -aoE '[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,9}' \
     | LC_ALL=C grep -E '::|(:[^:]*){7}' | LC_ALL=C sort -u)
+}
+
+# vps_ufw_status_rules: read `ufw status verbose` on stdin and print one
+# `TO|ACTION|FROM` line per rule, each column with its runs of spaces closed
+# up and any `# comment` removed. Both scripts read ufw's state through this,
+# so they read a rule's wording the same way.
+vps_ufw_status_rules() {
+  sed -n '/^--/,$p' | sed '1d' | while IFS= read -r line; do
+    line="${line%%#*}"
+    [ -n "${line//[[:space:]]/}" ] || continue
+    awk -F '  +' '{
+      for (i = 1; i <= 3; i++) { gsub(/^ +| +$/, "", $i); gsub(/ +/, " ", $i) }
+      printf "%s|%s|%s\n", $1, $2, $3
+    }' <<< "${line}"
+  done
+}
+
+# vps_ufw_tailnet_ssh_active: read `ufw status verbose` on stdin; true when
+# ufw is active and allows 22/tcp in on tailscale0 from anywhere, for IPv4
+# and for IPv6. This is the rule that keeps SSH reachable once public 22 is
+# closed, read back from what ufw has loaded rather than from what was asked.
+vps_ufw_tailnet_ssh_active() {
+  local status v4=0 v6=0 to action from
+  status="$(cat)"
+  grep -qx 'Status: active' <<< "${status}" || return 1
+  while IFS='|' read -r to action from; do
+    [ "${action}" = "ALLOW IN" ] || continue
+    case "${to}|${from}" in
+      "22/tcp on tailscale0|Anywhere") v4=1 ;;
+      "22/tcp (v6) on tailscale0|Anywhere (v6)") v6=1 ;;
+    esac
+  done < <(vps_ufw_status_rules <<< "${status}")
+  [ "${v4}" -eq 1 ] && [ "${v6}" -eq 1 ]
+}
+
+# vps_own_addresses: the box's own addresses, its default gateways and its
+# DNS resolvers: public addresses that are the box and the provider's
+# network, never a rider, and that cloud-init, networkd and resolved write
+# into the logs as a matter of course. Found now, never written down. Reads
+# below ${R} (the suites' stand-in for `/`).
+vps_own_addresses() {
+  ip -o addr show scope global 2> /dev/null | sed -nE 's/.* inet6? ([0-9A-Fa-f.:]+)\/.*/\1/p'
+  ip route show default 2> /dev/null | sed -nE 's/.* via ([0-9.]+).*/\1/p'
+  ip -6 route show default 2> /dev/null | sed -nE 's/.* via ([0-9A-Fa-f:]+).*/\1/p'
+  cat "${R:-}/etc/resolv.conf" "${R:-}/run/systemd/resolve/resolv.conf" 2> /dev/null \
+    | sed -nE 's/^nameserver +([0-9A-Fa-f.:]+).*/\1/p'
+}
+
+# A line systemd-timesyncd wrote, as syslog and `journalctl -o short-iso`
+# both lay it out: a timestamp, the host, then the tag. Its lines name the time
+# servers this box asked, never a client, so they are skipped in the journal
+# and /var/log; a line that merely mentions the name anywhere else is still
+# read. NOT in a container's log, where the start of a line is whatever the
+# application printed.
+VPS_TIMESYNCD_LINE='^([A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+) [^ ]+ systemd-timesyncd\[[0-9]+\]: '
+
+# vps_leaked <own addresses> <system|container>: read text on stdin; true when
+# it holds a public address that is not one of the box's own. `system` text
+# (the journal, /var/log) skips timesyncd's lines; `container` text does not.
+#
+# ⚠️ It reads to the end even after a find. Returning early closed the pipe
+# while the producer was still writing, the producer died of SIGPIPE, and its
+# "Broken pipe" went to stderr: a line in the checklist's output that is not
+# PASS or FAIL (seen on CI, not on a Mac, where the pipe drained in time).
+vps_leaked() {
+  local own="$1" skip='^$' address mine o found=1
+  [ "${2:-}" = system ] && skip="${VPS_TIMESYNCD_LINE}"
+  while IFS= read -r address; do
+    [ -n "${address}" ] || continue
+    mine=0
+    for o in ${own}; do vps_same_address "${address}" "${o}" && mine=1 && break; done
+    [ "${mine}" -eq 0 ] && found=0
+  done < <(LC_ALL=C grep -avE "${skip}" | vps_public_addresses)
+  return "${found}"
 }

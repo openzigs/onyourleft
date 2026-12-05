@@ -22,7 +22,10 @@
 #   OYL_VPS_VALIDATING_RESOLVER  the DNSSEC-validating resolver to ask
 #                                (default: one.one.one.one)
 # Run it from a network with IPv6: a TCP scan from one without finds every
-# IPv6 port closed and cannot tell that from a firewall.
+# IPv6 port closed and cannot tell that from a firewall. So before the IPv6
+# scan it connects to the validating resolver's name over IPv6 (port 443), and
+# when that fails both IPv6 scan lines FAIL with "no IPv6 route from here":
+# never a PASS for a scan that could not have seen anything.
 #
 # --inside runs as root on the box. Over the tailnet, because once bootstrap.sh
 # has closed its window that is the only way in.
@@ -52,6 +55,9 @@ SCAN_SECONDS=3
 
 # The BSD nc on a Mac bounds the connect with -G; -w alone bounds only idle.
 NC_CONNECT=()
+nc_setup() {
+  if grep -q -- ' -G ' <<< "$(nc -h 2>&1)"; then NC_CONNECT=(-G "${SCAN_SECONDS}"); fi
+}
 
 # probe_tcp <address> <port>: true when the port accepts a connection.
 probe_tcp() {
@@ -64,7 +70,6 @@ probe_tcp() {
 scan() {
   local tmp address port
   tmp="$(mktemp -d)"
-  if grep -q -- ' -G ' <<< "$(nc -h 2>&1)"; then NC_CONNECT=(-G "${SCAN_SECONDS}"); fi
   for address in "$@"; do
     for port in ${SCAN_PORTS}; do
       (probe_tcp "${address}" "${port}" && : > "${tmp}/${port}") &
@@ -93,12 +98,24 @@ same_set() {
   done
 }
 
+# ipv6_route <name>: true when this machine can open a TCP connection to the
+# name over IPv6 (port 443). A dual-stack public name, so a failure means no
+# IPv6 route from here, not a firewall on the box.
+ipv6_route() {
+  nc -6 -z -w "${SCAN_SECONDS}" ${NC_CONNECT[@]+"${NC_CONNECT[@]}"} "$1" 443 > /dev/null 2>&1
+}
+
 scan_family() {
   local family="$1" open other port
   shift
   if [ "$#" -eq 0 ]; then
     vps_fail "outside: ${family} 22 closed" "no ${family} address to scan"
     vps_fail "outside: ${family} only 80 and 443 answer" "no ${family} address to scan"
+    return
+  fi
+  if [ "${family}" = IPv6 ] && ! ipv6_route "${resolver}"; then
+    vps_fail "outside: ${family} 22 closed" "no IPv6 route from here; run it from a network with IPv6"
+    vps_fail "outside: ${family} only 80 and 443 answer" "no IPv6 route from here; run it from a network with IPv6"
     return
   fi
   open="$(scan "$@")"
@@ -205,13 +222,14 @@ outside() {
     fi
   fi
 
+  nc_setup
   # shellcheck disable=SC2086 # one address per word
   scan_family IPv4 ${a}
   # shellcheck disable=SC2086
   scan_family IPv6 ${aaaa}
 
   # A here-string, not a pipe: caa_ok stops at the first bad record, and a
-  # pipe would leave caa_records writing into a closed pipe (see leaked).
+  # pipe would leave caa_records writing into a closed pipe (see vps_leaked).
   if caa_ok <<< "$(caa_records "${host}")"; then
     vps_pass "outside: CAA with accounturi and validationmethods"
   else
@@ -233,9 +251,12 @@ outside() {
 # with any " (v6)" removed. Nothing else may ALLOW: no 443/udp (no HTTP/3 in
 # the beta), and SSH only on the tailnet's interface.
 UFW_ALLOWED="80/tcp|443/tcp|22/tcp on tailscale0"
+# The same three, as ufw writes their IPv6 twins. Each must be there: a ufw
+# with IPV6=no applies every rule to IPv4 only and leaves IPv6 open.
+UFW_ALLOWED_V6="80/tcp (v6)|443/tcp (v6)|22/tcp (v6) on tailscale0"
 
 check_ufw() {
-  local status line to action rules bad=0
+  local status to action from rules want v6 bad=0 missing=0
   status="$(ufw status verbose 2> /dev/null)"
   if grep -qx 'Status: active' <<< "${status}" && grep -q '^Default: deny (incoming)' <<< "${status}"; then
     vps_pass "inside: ufw active, default deny incoming"
@@ -247,11 +268,10 @@ check_ufw() {
   else
     vps_fail "inside: ufw logging off"
   fi
-  rules="$(sed -n '/^--/,$p' <<< "${status}" | sed '1d')"
-  while IFS= read -r line; do
-    [ -n "${line}" ] || continue
-    to="$(awk -F '  +' '{ print $1 }' <<< "${line}" | sed 's/ (v6)//')"
-    action="$(awk -F '  +' '{ print $2 }' <<< "${line}")"
+  rules="$(vps_ufw_status_rules <<< "${status}")"
+  while IFS='|' read -r to action from; do
+    [ -n "${to}" ] || continue
+    to="${to/ (v6)/}"
     case "${action}" in DENY* | REJECT* | *OUT | *FWD) continue ;; esac
     case "|${UFW_ALLOWED}|" in *"|${to}|"*) ;; *) bad=$((bad + 1)) ;; esac
   done <<< "${rules}"
@@ -260,6 +280,16 @@ check_ufw() {
     vps_pass "inside: ufw allows only 80/tcp, 443/tcp and 22/tcp on tailscale0"
   else
     vps_fail "inside: ufw allows only 80/tcp, 443/tcp and 22/tcp on tailscale0" "${bad} other rule(s)"
+  fi
+  # IPv6: ufw manages it at all, and each allowed rule has its IPv6 twin.
+  IFS='|' read -r -a v6 <<< "${UFW_ALLOWED_V6}"
+  for want in "${v6[@]}"; do
+    grep -qxF "${want}|ALLOW IN|Anywhere (v6)" <<< "${rules}" || missing=$((missing + 1))
+  done
+  if grep -qx 'IPV6=yes' "${R}/etc/default/ufw" 2> /dev/null && [ "${missing}" -eq 0 ]; then
+    vps_pass "inside: ufw covers IPv6"
+  else
+    vps_fail "inside: ufw covers IPv6" "IPV6=yes in /etc/default/ufw, and the (v6) rules"
   fi
 }
 
@@ -372,6 +402,16 @@ check_core_and_swap() {
   fi
 }
 
+check_tailscale_ssh() {
+  local prefs
+  prefs="$(tailscale debug prefs 2> /dev/null)"
+  if grep -qE '"RunSSH": *false' <<< "${prefs}"; then
+    vps_pass "inside: Tailscale SSH off"
+  else
+    vps_fail "inside: Tailscale SSH off"
+  fi
+}
+
 check_docker() {
   local daemon
   daemon="$(tr -d ' \t\n' < "${R}/etc/docker/daemon.json" 2> /dev/null)"
@@ -387,42 +427,17 @@ check_docker() {
   else
     vps_fail "inside: docker IPv6 and ip6tables on"
   fi
-}
-
-# The box's own addresses, its default gateways and its DNS resolvers: public
-# addresses that are the box and the provider's network, never a rider, and
-# that cloud-init, networkd and resolved write into the logs as a matter of
-# course. Found now, never written down.
-own_addresses() {
-  ip -o addr show scope global 2> /dev/null | sed -nE 's/.* inet6? ([0-9A-Fa-f.:]+)\/.*/\1/p'
-  ip route show default 2> /dev/null | sed -nE 's/.* via ([0-9.]+).*/\1/p'
-  ip -6 route show default 2> /dev/null | sed -nE 's/.* via ([0-9A-Fa-f:]+).*/\1/p'
-  cat "${R}/etc/resolv.conf" "${R}/run/systemd/resolve/resolv.conf" 2> /dev/null \
-    | sed -nE 's/^nameserver +([0-9A-Fa-f.:]+).*/\1/p'
-}
-
-# A line systemd-timesyncd wrote, as syslog and `journalctl -o short-iso`
-# both lay it out: a timestamp, the host, then the tag. Its lines name the time
-# servers this box asked, never a client, so they are skipped; a line that
-# merely mentions the name anywhere else is still read.
-TIMESYNCD_LINE='^([A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+) [^ ]+ systemd-timesyncd\[[0-9]+\]: '
-
-# leaked <own addresses>: read text on stdin; true when it holds a public
-# address that is not one of the box's own.
-#
-# ⚠️ It reads to the end even after a find. Returning early closed the pipe
-# while the producer was still writing, the producer died of SIGPIPE, and its
-# "Broken pipe" went to stderr: a line in the checklist's output that is not
-# PASS or FAIL (seen on CI, not on a Mac, where the pipe drained in time).
-leaked() {
-  local own="$1" address mine o found=1
-  while IFS= read -r address; do
-    [ -n "${address}" ] || continue
-    mine=0
-    for o in ${own}; do vps_same_address "${address}" "${o}" && mine=1 && break; done
-    [ "${mine}" -eq 0 ] && found=0
-  done < <(LC_ALL=C grep -avE "${TIMESYNCD_LINE}" | vps_public_addresses)
-  return "${found}"
+  # ufw does not govern a port Docker publishes: Docker writes its own nat
+  # rules. So a published port binds loopback unless its compose file names
+  # a public address, on the default bridge ("ip") and on every network
+  # compose creates (default-network-opts), and the live bridge says so.
+  if [ "$(docker network inspect bridge --format '{{index .Options "com.docker.network.bridge.host_binding_ipv4"}}' 2> /dev/null)" = 127.0.0.1 ] \
+    && grep -q '"ip":"127.0.0.1"' <<< "${daemon}" \
+    && grep -q '"default-network-opts":{"bridge":{"com.docker.network.bridge.host_binding_ipv4":"127.0.0.1"}}' <<< "${daemon}"; then
+    vps_pass "inside: docker publishes ports on loopback unless told otherwise"
+  else
+    vps_fail "inside: docker publishes ports on loopback unless told otherwise"
+  fi
 }
 
 # read_log <file>: the file as text, decompressed if it was rotated with gzip.
@@ -435,7 +450,7 @@ read_log() {
 
 check_addresses() {
   local own file where id name found
-  own="$(own_addresses | sort -u | tr '\n' ' ')"
+  own="$(vps_own_addresses | sort -u | tr '\n' ' ')"
 
   # /var/log, every file, rotated ones too. Not /var/log/journal: the journal
   # is read through journalctl below, which decompresses it and lays its lines
@@ -443,7 +458,7 @@ check_addresses() {
   where=""
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
-    if read_log "${file}" | leaked "${own}"; then where="${where} ${file#"${R}"}"; fi
+    if read_log "${file}" | vps_leaked "${own}" system; then where="${where} ${file#"${R}"}"; fi
   done < <(find "${R}/var/log" -path "${R}/var/log/journal" -prune -o -type f -print 2> /dev/null | sort)
   if [ ! -d "${R}/var/log" ]; then
     vps_fail "inside: no public address in /var/log" "/var/log not found"
@@ -455,7 +470,7 @@ check_addresses() {
 
   if ! journalctl --no-pager -q -n 1 > /dev/null 2>&1; then
     vps_fail "inside: no public address in the journal" "journalctl could not read the journal"
-  elif journalctl --no-pager -q -a -o short-iso 2> /dev/null | leaked "${own}"; then
+  elif journalctl --no-pager -q -a -o short-iso 2> /dev/null | vps_leaked "${own}" system; then
     vps_fail "inside: no public address in the journal"
   else
     vps_pass "inside: no public address in the journal"
@@ -466,7 +481,7 @@ check_addresses() {
   else
     found=""
     for id in $(docker ps -aq 2> /dev/null); do
-      if docker logs "${id}" 2>&1 | leaked "${own}"; then
+      if docker logs "${id}" 2>&1 | vps_leaked "${own}" container; then
         name="$(docker inspect --format '{{.Name}}' "${id}" 2> /dev/null)"
         found="${found} ${name#/}"
       fi
@@ -489,6 +504,7 @@ inside() {
   check_listeners
   check_unattended
   check_core_and_swap
+  check_tailscale_ssh
   check_docker
   check_addresses
 }
@@ -498,9 +514,16 @@ usage() {
   exit 2
 }
 
+# A name for dig: letters, digits, dots and hyphens, not starting with one of
+# dig's option characters, so a typo fails here and is not read as an option.
+valid_name() {
+  case "$1" in '' | [-.+@]* | *[!A-Za-z0-9.-]*) return 1 ;; esac
+}
+
 case "${1:-}" in
   --outside)
-    [ -n "${2:-}" ] || usage
+    valid_name "${2:-}" || usage
+    valid_name "${OYL_VPS_VALIDATING_RESOLVER:-one.one.one.one}" || usage
     outside "$2"
     ;;
   --inside) inside ;;

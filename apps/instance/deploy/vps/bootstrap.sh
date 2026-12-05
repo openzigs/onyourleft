@@ -23,28 +23,36 @@
 #   3. Packages, then unattended-upgrades for the Ubuntu security origin and
 #      the Docker and Tailscale origins.
 #   4. Docker's daemon.json: the `local` log driver with a max-size, IPv6 and
-#      ip6tables on.
+#      ip6tables on, and published ports on loopback unless a compose file
+#      names a public address: ufw does not govern a port Docker publishes.
 #   5. Core dumps and swap off; the unneeded services in UNNEEDED_UNITS off.
 #   6. The tailnet: tailscaled running and signed in (`sudo tailscale up` is
 #      the owner's step, because it prints a sign-in link), Tailscale SSH off.
 #   7. sshd: keys only, no root, only the ops user; on the tailnet only once
 #      the bootstrap window has closed.
-#   8. ufw: deny incoming; allow 80/tcp and 443/tcp (no 443/udp: no HTTP/3 in
-#      the beta); 22/tcp only on tailscale0; logging off.
-#   9. The bootstrap window. Until a login over the tailnet is proven, public
-#      port 22 stays open so the owner cannot be locked out. Once an ops-user
-#      session from a tailnet address exists, this run closes public 22 and
-#      puts sshd on the tailnet only. It waits up to
-#      OYL_VPS_PROOF_WAIT_SECONDS (default 900) for that login, and leaves 22
-#      open and FAILs if none comes.
-#  10. At the end of the window, auth.log, the login records and the journal
-#      are purged, so no address from the window stays on disk. It waits for
-#      every session from outside the tailnet to end first, because sshd logs
-#      the address again when such a session closes. Journal retention is
-#      otherwise left at the distribution's setting.
-#  11. Break-glass: checks that the ops user has a password (the owner sets it
+#   8. ufw: IPv6 on (IPV6=yes); deny incoming; allow 80/tcp and 443/tcp (no
+#      443/udp: no HTTP/3 in the beta); 22/tcp only on tailscale0; logging
+#      off. Rules are compared by what they mean, not by ufw's wording, and a
+#      rule that means one of the kept ones is never deleted.
+#   9. Break-glass: checks that the ops user has a password (the owner sets it
 #      at the provider's console and keeps it in the password manager). It
-#      never reads, sets or prints it, and SSH password auth stays off.
+#      never reads, sets or prints it, and SSH password auth stays off. The
+#      window does not close without it.
+#  10. The bootstrap window. Until a login over the tailnet is proven, public
+#      port 22 stays open so the owner cannot be locked out. Once an ops-user
+#      session from a tailnet address exists, and `ufw status` shows the
+#      tailscale0 SSH rule loaded for both families, this run closes public
+#      22 and puts sshd on the tailnet only. It waits up to
+#      OYL_VPS_PROOF_WAIT_SECONDS (default 900) for that login, and leaves 22
+#      open and FAILs if none comes. A lost state file never re-opens it:
+#      sshd on the tailnet with no public 22 rule is read as a closed window.
+#  11. At the end of the window, auth.log, the login records and the journal
+#      are purged, so no address from the window stays on disk, and read back
+#      with the checklist's address grep. It waits for every session and every
+#      TCP connection to port 22 from outside the tailnet to end first,
+#      because sshd logs the address again when one closes. Any later run
+#      that finds an address in auth.log or the login records purges again.
+#      Journal retention is otherwise left at the distribution's setting.
 #
 # OYL_VPS_TEST_ROOT is for the suite and empty on the box: a directory
 # standing in for `/`.
@@ -69,10 +77,12 @@ PACKAGES="ufw unattended-upgrades docker-ce docker-ce-cli containerd.io docker-b
 
 # Services a VPS running one compose stack does not need. Each is disabled
 # only if it is installed and enabled; nothing is removed.
-UNNEEDED_UNITS="avahi-daemon.service avahi-daemon.socket cups.service cups-browsed.service ModemManager.service multipathd.service multipathd.socket rpcbind.service rpcbind.socket udisks2.service"
+# apport is here because it writes its own kernel.core_pattern at boot.
+UNNEEDED_UNITS="apport.service avahi-daemon.service avahi-daemon.socket cups.service cups-browsed.service ModemManager.service multipathd.service multipathd.socket rpcbind.service rpcbind.socket udisks2.service"
 
-# The ufw rules the box keeps, in `ufw show added` form. Anything else is
-# deleted. The window rule is added only while the window is open.
+# The ufw rules the box keeps, in `ufw show added` form. Anything that does
+# not mean one of these is deleted (ufw_rule_key says what a rule means). The
+# window rule is added only while the window is open.
 UFW_RULES=("allow 80/tcp" "allow 443/tcp" "allow in on tailscale0 to any port 22 proto tcp")
 UFW_WINDOW_RULE="allow 22/tcp"
 
@@ -92,20 +102,24 @@ stop() {
   exit 1
 }
 
-# put_file <path> <mode>: write stdin to the path only when it differs.
-# True when it wrote.
+# put_file <path> <mode>: write stdin to the path only when its content or
+# its mode differs. True when it wrote. The new content goes to a temporary
+# file beside the target and is renamed over it, so an interrupted run never
+# leaves a half-written file (an /etc/fstab that does not boot).
 put_file() {
   local dest="${R}$1" mode="$2" tmp
-  tmp="$(mktemp)"
+  mkdir -p "$(dirname "${dest}")"
+  tmp="$(mktemp "${dest}.XXXXXX")"
   cat > "${tmp}"
   if [ -f "${dest}" ] && cmp -s "${tmp}" "${dest}"; then
     rm -f "${tmp}"
-    return 1
+    [ -n "$(find "${dest}" -perm "${mode#0}" 2> /dev/null)" ] && return 1
+    chmod "${mode}" "${dest}"
+    changed=1
+    return 0
   fi
-  mkdir -p "$(dirname "${dest}")"
-  cat "${tmp}" > "${dest}"
-  chmod "${mode}" "${dest}"
-  rm -f "${tmp}"
+  chmod "${mode}" "${tmp}"
+  mv -f "${tmp}" "${dest}"
   changed=1
   return 0
 }
@@ -163,20 +177,26 @@ key_fingerprint() {
 }
 
 # apt_repo <name> <key url> <fingerprint> <keyring path> <sources line>
+# A keyring already installed with the pinned fingerprint is kept, so a run
+# does not need the vendor's site to be up. Anything else is downloaded again
+# and checked before it is installed.
 apt_repo() {
   local name="$1" url="$2" want="$3" keyring="$4" line="$5" tmp got
-  tmp="$(mktemp)"
-  if ! curl -fsSL --proto '=https' --tlsv1.2 "${url}" -o "${tmp}"; then
+  if [ ! -f "${R}${keyring}" ] || [ "$(key_fingerprint "${R}${keyring}")" != "${want}" ]; then
+    tmp="$(mktemp)"
+    # stderr too: curl's errors name the host and the address it reached.
+    if ! curl -fsSL --proto '=https' --tlsv1.2 "${url}" -o "${tmp}" 2> /dev/null; then
+      rm -f "${tmp}"
+      stop "apt repository ${name}" "could not download its signing key"
+    fi
+    got="$(key_fingerprint "${tmp}")"
+    if [ "${got}" != "${want}" ]; then
+      rm -f "${tmp}"
+      stop "apt repository ${name}" "signing key fingerprint does not match the pinned one; nothing installed"
+    fi
+    put_file "${keyring}" 0644 < "${tmp}"
     rm -f "${tmp}"
-    stop "apt repository ${name}" "could not download its signing key"
   fi
-  got="$(key_fingerprint "${tmp}")"
-  if [ "${got}" != "${want}" ]; then
-    rm -f "${tmp}"
-    stop "apt repository ${name}" "signing key fingerprint does not match the pinned one; nothing installed"
-  fi
-  put_file "${keyring}" 0644 < "${tmp}"
-  rm -f "${tmp}"
   put_file "/etc/apt/sources.list.d/${name}.list" 0644 <<< "${line}"
   [ "${changed}" -eq 1 ] && repos_changed=1
   say_step "apt repository ${name}: signing key fingerprint pinned"
@@ -202,10 +222,11 @@ packages() {
       || missing+=("${pkg}")
   done
   if [ "${#missing[@]}" -gt 0 ] || [ "${repos_changed}" -eq 1 ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get update -q > /dev/null || stop "packages" "apt-get update failed"
+    # stderr too: apt's connection errors print the mirror's address.
+    DEBIAN_FRONTEND=noninteractive apt-get update -q > /dev/null 2>&1 || stop "packages" "apt-get update failed"
   fi
   if [ "${#missing[@]}" -gt 0 ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}" > /dev/null \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}" > /dev/null 2>&1 \
       || stop "packages" "apt-get install failed"
     changed=1
   fi
@@ -234,6 +255,11 @@ EOF
 
 # --- 4. Docker -------------------------------------------------------------
 
+# ufw does not govern a port Docker publishes: Docker writes its own nat and
+# forward rules, past ufw's input chain. So a published port binds loopback
+# unless the compose file names a public address for it (the proxy's 80 and
+# 443 will): "ip" for the default bridge, default-network-opts for every
+# network compose creates.
 docker_daemon() {
   local wrote=0
   put_file /etc/docker/daemon.json 0644 << 'EOF' && wrote=1
@@ -242,7 +268,9 @@ docker_daemon() {
   "log-opts": { "max-size": "10m" },
   "ipv6": true,
   "ip6tables": true,
-  "fixed-cidr-v6": "fd00:d0c::/64"
+  "fixed-cidr-v6": "fd00:d0c::/64",
+  "ip": "127.0.0.1",
+  "default-network-opts": { "bridge": { "com.docker.network.bridge.host_binding_ipv4": "127.0.0.1" } }
 }
 EOF
   ensure_enabled docker || stop "docker daemon.json" "could not start docker"
@@ -272,8 +300,13 @@ EOF
 Storage=none
 ProcessSizeMax=0
 EOF
-  if [ "${wrote}" -eq 1 ]; then
+  # The live value too, not only the file: something that writes its own
+  # pattern at boot (apport) would otherwise leave the file right and the
+  # kernel wrong, and every later run would pass.
+  if [ "${wrote}" -eq 1 ] || [ "$(sysctl -n kernel.core_pattern 2> /dev/null)" != '|/bin/false' ] \
+    || [ "$(sysctl -n fs.suid_dumpable 2> /dev/null)" != 0 ]; then
     sysctl --system > /dev/null 2>&1 || stop "core dumps off" "sysctl --system failed"
+    changed=1
   fi
   say_step "core dumps off"
 }
@@ -281,7 +314,7 @@ EOF
 swap() {
   local fstab
   if [ -n "$(swapon --show --noheadings 2> /dev/null)" ]; then
-    swapoff -a || stop "swap off" "swapoff failed"
+    swapoff -a > /dev/null 2>&1 || stop "swap off" "swapoff failed"
     changed=1
   fi
   # Comment out every swap line in fstab, so a reboot does not bring it back.
@@ -401,31 +434,99 @@ sshd_step() {
 
 ufw_added() { ufw show added 2> /dev/null | sed -n 's/^ufw //p'; }
 
-# ufw_converge <rule...>: exactly these rules, in this order of adding.
+# ufw_rule_key <rule>: what a rule in `ufw show added` form means, as
+# `action direction interface from from-port to to-port proto`, whatever
+# ufw's wording: a `comment '...'` is dropped, a short form (`allow 80/tcp`)
+# and a long one (`allow proto tcp from any to any port 80`) give the same
+# key. A rule in a form this does not know gives a key no kept rule has, so
+# it is deleted -- unless it was the only way a kept rule was there, in which
+# case ufw_converge stops before deleting anything.
+#
+# ⚠️ This replaced an exact text match (Fable review of #3764): a kept rule
+# that ufw printed with a comment, or in another release's wording, was added
+# again (ufw skipped it as existing), then deleted as unknown, and the run
+# went on to close public 22 with no SSH rule left, printing PASS.
+ufw_rule_key() {
+  local action dir=in iface=- from=any sport=any to=any dport=any proto=any side=to
+  local -a w
+  read -r -a w <<< "${1%% comment *}"
+  set -- "${w[@]}"
+  action="${1:-}"
+  case "${action}" in allow | deny | reject | limit) shift ;; *) printf '?%s' "${w[*]}" && return ;; esac
+  case "${1:-}" in in | out) dir="$1" && shift ;; esac
+  if [ "${1:-}" = on ] && [ "$#" -ge 2 ]; then iface="$2" && shift 2; fi
+  if [ "$#" -eq 1 ]; then
+    dport="${1%%/*}"
+    [ "$1" = "${dport}" ] || proto="${1#*/}"
+  else
+    while [ "$#" -ge 2 ]; do
+      case "$1" in
+        from) from="$2" side=from ;;
+        to) to="$2" side=to ;;
+        port) if [ "${side}" = from ]; then sport="$2"; else dport="$2"; fi ;;
+        proto) proto="$2" ;;
+        *) printf '?%s' "${w[*]}" && return ;;
+      esac
+      shift 2
+    done
+    [ "$#" -eq 0 ] || { printf '?%s' "${w[*]}" && return; }
+  fi
+  printf '%s %s %s %s %s %s %s %s' "${action}" "${dir}" "${iface}" "${from}" "${sport}" "${to}" "${dport}" "${proto}"
+}
+
+# ufw_has <rule> <added rules>: true when one of the added rules means the
+# same as the rule.
+ufw_has() {
+  local want have
+  want="$(ufw_rule_key "$1")"
+  while IFS= read -r have; do
+    [ -n "${have}" ] && [ "$(ufw_rule_key "${have}")" = "${want}" ] && return 0
+  done <<< "$2"
+  return 1
+}
+
+# ufw_converge <rule...>: exactly these rules. Every wanted rule is added and
+# READ BACK first; only when all of them are there is anything deleted, and
+# a rule that means a wanted one is never deleted, however it is worded.
 ufw_converge() {
-  local rule have keep
+  local rule have keep added
   for rule in "$@"; do
-    if ! grep -qxF -- "${rule}" <<< "$(ufw_added)"; then
+    if ! ufw_has "${rule}" "$(ufw_added)"; then
       # shellcheck disable=SC2086 # a rule is several words
       ufw ${rule} > /dev/null 2>&1 || stop "ufw" "could not add a rule"
       changed=1
     fi
   done
+  added="$(ufw_added)"
+  for rule in "$@"; do
+    ufw_has "${rule}" "${added}" \
+      || stop "ufw" "a rule this script keeps is not in ufw as it reads it; nothing deleted, public 22 left as it was"
+  done
   while IFS= read -r have; do
     [ -n "${have}" ] || continue
     keep=0
-    for rule in "$@"; do [ "${have}" = "${rule}" ] && keep=1; done
+    for rule in "$@"; do
+      [ "$(ufw_rule_key "${have}")" = "$(ufw_rule_key "${rule}")" ] && keep=1
+    done
     if [ "${keep}" -eq 0 ]; then
       # shellcheck disable=SC2086
-      ufw --force delete ${have} > /dev/null 2>&1 || stop "ufw" "could not delete a rule"
+      ufw --force delete ${have%% comment *} > /dev/null 2>&1 || stop "ufw" "could not delete a rule"
       changed=1
     fi
-  done <<< "$(ufw_added)"
+  done <<< "${added}"
 }
+
+# tailnet_ssh_active: ufw has the tailscale0 SSH rule loaded, both families,
+# read back from `ufw status` rather than from what this script asked for.
+tailnet_ssh_active() { ufw status verbose 2> /dev/null | vps_ufw_tailnet_ssh_active; }
 
 ufw_step() {
   local rules=("${UFW_RULES[@]}")
   [ -n "$(window_state)" ] || rules+=("${UFW_WINDOW_RULE}")
+  # Without IPV6=yes every rule below applies to IPv4 only, and IPv6 input
+  # stays at accept.
+  grep -qx 'IPV6=yes' "${R}/etc/default/ufw" 2> /dev/null \
+    || stop "ufw" "IPv6 is off in /etc/default/ufw; set IPV6=yes and run this again"
   if ! grep -qx 'DEFAULT_INPUT_POLICY="DROP"' "${R}/etc/default/ufw" 2> /dev/null; then
     ufw default deny incoming > /dev/null 2>&1 || stop "ufw" "could not set the default"
     changed=1
@@ -441,10 +542,30 @@ ufw_step() {
     ufw --force enable > /dev/null 2>&1 || stop "ufw" "could not enable it"
     changed=1
   fi
+  # Once the window has closed, the tailscale0 rule is the only way in.
+  if [ -n "$(window_state)" ] && ! tailnet_ssh_active; then
+    printf 'bootstrap: ufw does not show SSH on tailscale0 loaded; use the provider'"'"'s console if the tailnet session drops\n' >&2
+    stop "ufw" "the SSH rule on tailscale0 is not active in ufw status"
+  fi
   say_step "ufw"
 }
 
-# --- 9 and 10. the bootstrap window ----------------------------------------
+# --- 9. break-glass --------------------------------------------------------
+
+break_glass_ok=0
+break_glass() {
+  # `passwd -S` says only whether a password is set (P), locked (L) or absent
+  # (NP). The password itself is never read.
+  if [ "$(passwd -S "${OPS_USER}" 2> /dev/null | awk '{ print $2 }')" = P ]; then
+    break_glass_ok=1
+    vps_pass "break-glass password set"
+  else
+    printf 'bootstrap: set the ops user'"'"'s password at the provider'"'"'s console and keep it in the password manager\n' >&2
+    vps_fail "break-glass password set"
+  fi
+}
+
+# --- 10 and 11. the bootstrap window ---------------------------------------
 
 # sessions: one `NAME REMOTE_HOST` line per remote login session.
 sessions() {
@@ -474,6 +595,38 @@ outside_session_open() {
   return 1
 }
 
+# outside_connection_open: a TCP connection to port 22 from a public address,
+# whatever its state. A connection has no login session while sshd's login
+# grace time runs (scanners knock on a new box's 22 all the time) or when it
+# only forwards; sshd logs its address when it ends, so the purge waits.
+outside_connection_open() {
+  local state local_addr peer
+  while read -r state _ _ local_addr peer _; do
+    [ -n "${peer}" ] && [ "${state}" != LISTEN ] && [ "${local_addr##*:}" = 22 ] || continue
+    peer="${peer%:*}"
+    peer="${peer#[}"
+    peer="${peer%]}"
+    peer="${peer%%%*}"
+    peer="${peer#::ffff:}"
+    vps_public "${peer}" && return 0
+  done <<< "$(ss -Htn 2> /dev/null)"
+  return 1
+}
+
+# recover_state: a lost state file must not re-open public 22. sshd already
+# on the tailnet and no public 22 rule in ufw is a closed window, so the
+# state is written back as `closed` (and the purge runs again, harmlessly).
+# It runs before the sshd step, which would otherwise put sshd back on every
+# address.
+recover_state() {
+  [ -z "$(window_state)" ] || return 0
+  grep -q '^ListenAddress ' "${R}${SSHD_DROPIN}" 2> /dev/null || return 0
+  ufw_has "${UFW_WINDOW_RULE}" "$(ufw_added)" && return 0
+  printf 'bootstrap: the window state was missing; sshd is on the tailnet only and public 22 is closed, so the window stays closed\n' >&2
+  put_file "${STATE}" 0644 <<< closed
+  changed=0
+}
+
 close_window() {
   local waited=0
   if ! tailnet_login_proven; then
@@ -488,6 +641,11 @@ close_window() {
     done
   fi
   vps_pass "bootstrap window: tailnet login proven"
+  # Proof that SSH will still be reachable once public 22 goes: ufw shows the
+  # tailscale0 rule loaded. Checked before sshd moves, so a refusal leaves
+  # sshd on every address and public 22 open.
+  tailnet_ssh_active \
+    || stop "bootstrap window: public 22 closed" "ufw status does not show SSH on tailscale0 loaded; public 22 stays open"
   if sshd_config 1; then restart_sshd; fi
   ufw_converge "${UFW_RULES[@]}"
   put_file "${STATE}" 0644 <<< closed
@@ -495,11 +653,39 @@ close_window() {
   vps_pass "bootstrap window: public 22 closed, sshd on the tailnet only (changed)"
 }
 
-purge_window() {
+# The files sshd and login write a client's address into, rotated ones too.
+login_files() {
   local f
+  for f in "${R}"/var/log/auth.log "${R}"/var/log/auth.log.* "${R}"/var/log/wtmp* "${R}"/var/log/btmp* \
+    "${R}"/var/log/lastlog; do
+    [ -f "${f}" ] && printf '%s\n' "${f}"
+  done
+}
+
+# login_files_leak: an address that is not the box's own is in one of them,
+# read with the checklist's own grep (lib.sh).
+login_files_leak() {
+  local own f
+  own="$(vps_own_addresses | sort -u | tr '\n' ' ')"
+  while IFS= read -r f; do
+    [ -n "${f}" ] || continue
+    case "${f}" in
+      *.gz) gzip -dc "${f}" 2> /dev/null ;;
+      *) cat "${f}" ;;
+    esac | vps_leaked "${own}" system && return 0
+  done <<< "$(login_files)"
+  return 1
+}
+
+purge_window() {
+  local f since
   if outside_session_open; then
     printf 'bootstrap: log out of every session from outside the tailnet, then run this again over the tailnet\n' >&2
     stop "bootstrap window: logs purged" "a session from outside the tailnet is still open"
+  fi
+  if outside_connection_open; then
+    printf 'bootstrap: a connection to port 22 from outside the tailnet is still open (it ends within sshd'"'"'s login grace time); run this again in a few minutes\n' >&2
+    stop "bootstrap window: logs purged" "a connection from outside the tailnet is still open"
   fi
   [ -f "${R}/var/log/auth.log" ] && : > "${R}/var/log/auth.log"
   rm -f "${R}"/var/log/auth.log.[0-9]*
@@ -507,8 +693,23 @@ purge_window() {
     [ -f "${R}/var/log/${f}" ] && : > "${R}/var/log/${f}"
     rm -f "${R}/var/log/${f}".[0-9]*
   done
-  if ! journalctl --rotate > /dev/null 2>&1 || ! journalctl --vacuum-time=1s > /dev/null 2>&1; then
+  if ! journalctl --rotate > /dev/null 2>&1; then
     stop "bootstrap window: logs purged" "journalctl could not purge the journal"
+  fi
+  since="$(date +%s)"
+  if ! journalctl --vacuum-time=1s > /dev/null 2>&1; then
+    stop "bootstrap window: logs purged" "journalctl could not purge the journal"
+  fi
+  # Read back through the checklist's grep: the files, and the journal up to
+  # the rotation (what follows it is new, and check.sh --inside reads that).
+  # An archive vacuum-time had not yet aged out shows here; the state stays
+  # `closed` and the next run purges again.
+  if login_files_leak \
+    || journalctl --no-pager -q -a -o short-iso --until "@${since}" 2> /dev/null \
+    | vps_leaked "$(vps_own_addresses | sort -u | tr '\n' ' ')" system; then
+    put_file "${STATE}" 0644 <<< closed
+    changed=0
+    stop "bootstrap window: logs purged" "an address is still there after the purge; run this again"
   fi
   put_file "${STATE}" 0644 <<< purged
   changed=0
@@ -516,22 +717,16 @@ purge_window() {
 }
 
 window() {
-  [ -n "$(window_state)" ] || close_window
-  [ "$(window_state)" = purged ] || purge_window
-  [ "$(window_state)" = purged ] && vps_pass "bootstrap window closed"
-}
-
-# --- 11. break-glass -------------------------------------------------------
-
-break_glass() {
-  # `passwd -S` says only whether a password is set (P), locked (L) or absent
-  # (NP). The password itself is never read.
-  if [ "$(passwd -S "${OPS_USER}" 2> /dev/null | awk '{ print $2 }')" = P ]; then
-    vps_pass "break-glass password set"
-  else
-    printf 'bootstrap: set the ops user'"'"'s password at the provider'"'"'s console and keep it in the password manager\n' >&2
-    vps_fail "break-glass password set"
+  if [ -z "$(window_state)" ]; then
+    if [ "${break_glass_ok}" -ne 1 ]; then
+      stop "bootstrap window: public 22 closed" "no break-glass password yet; public 22 stays open"
+    fi
+    close_window
   fi
+  # Purged once is not purged for good: an address sshd logged after the
+  # purge (a connection that ended late) is purged by the next run.
+  if [ "$(window_state)" != purged ] || login_files_leak; then purge_window; fi
+  [ "$(window_state)" = purged ] && vps_pass "bootstrap window closed"
 }
 
 preflight
@@ -543,9 +738,10 @@ core_dumps
 swap
 services
 tailnet
+recover_state
 sshd_step
 ufw_step
-window
 break_glass
+window
 
 [ "${vps_failures}" -eq 0 ]

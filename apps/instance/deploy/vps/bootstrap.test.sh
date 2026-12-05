@@ -11,6 +11,17 @@
 # under the fake root, and the rest keep theirs in ${tmp}/state. Every command
 # that changes something also appends a line to ${tmp}/state/actions.
 #
+# The fake ufw keeps each rule as it was added, and prints it back through
+# ${S}/ufw-wording, a sed script that is empty unless a case wants ufw to word
+# a rule its own way (a comment, another release's syntax), as a real ufw
+# may. Adding a rule that is already there is skipped, and deleting matches a
+# rule however it is worded, as the real one does. `ufw status verbose` is
+# built from the same rules; ${S}/ufw-status-drop, when it holds a pattern,
+# leaves matching lines out (a rule ufw has but has not loaded).
+#
+# The login records are binary, as on a box: fixed-width records padded with
+# NUL bytes (utmp_record, lastlog_record below).
+#
 # The idempotence case is "against a recorded first run": after a first run
 # every file is dated in the year 2000 and the action log is recorded; a second
 # run must leave no file newer, add no file and log no action.
@@ -88,6 +99,8 @@ case "$(basename "$0")" in
   dpkg) printf 'amd64\n' ;;
   dpkg-query) grep -qxF "$(last "$@")" "${S}/dpkg" && printf 'install ok installed' ;;
   apt-get)
+    # What apt prints to stderr when a mirror is slow: its address.
+    printf 'W: Failed to fetch http://mirror.example.org/  Could not connect to 192.0.2.80:80\n' >&2
     case " $* " in
       *' update '*) log update ;;
       *' install '*)
@@ -99,6 +112,7 @@ case "$(basename "$0")" in
     esac
     ;;
   curl)
+    printf 'curl: (28) Failed to connect to 192.0.2.81 port 443 after 3000 ms\n' >&2
     url="" dest=""
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -153,18 +167,67 @@ case "$(basename "$0")" in
     ;;
   passwd) printf '%s %s 12/04/2026 0 99999 7 -1\n' "$2" "$(cat "${S}/passwd")" ;;
   swapon) cat "${S}/swaps" ;;
-  swapoff) log "$@"; : > "${S}/swaps" ;;
-  sysctl) log "$@" ;;
+  swapoff) log "$@"; printf 'swapoff: /swap.img: 192.0.2.82\n' >&2; : > "${S}/swaps" ;;
+  sysctl)
+    case "$1" in
+      -n) cat "${S}/sysctl-$2" ;;
+      --system)
+        log "$@"
+        printf '|/bin/false\n' > "${S}/sysctl-kernel.core_pattern"
+        printf '0\n' > "${S}/sysctl-fs.suid_dumpable"
+        ;;
+    esac
+    ;;
   journalctl)
-    log "$@"
-    case "$1" in --vacuum-time=*) : > "${S}/journal" ;; esac
+    case "$1" in
+      --rotate) log "$@" ;;
+      --vacuum-time=*) log "$@"; [ -e "${S}/journal-keeps" ] || : > "${S}/journal" ;;
+      *) cat "${S}/journal" ;;
+    esac
     ;;
   ufw)
     [ "$1" = --force ] && shift
+    worded() { printf '%s\n' "$1" | sed -f "${S}/ufw-wording"; }
+    # same <stored rule> <rule as given>: the same rule, however worded.
+    same() {
+      local w
+      w="$(worded "$1")"
+      [ "$1" = "${2%% comment *}" ] || [ "${w%% comment *}" = "${2%% comment *}" ]
+    }
     case "$1" in
       show)
         printf "Added user rules (see 'ufw status' for running firewall):\n"
-        if [ -s "${S}/ufw-rules" ]; then sed 's/^/ufw /' "${S}/ufw-rules"; else printf '(None)\n'; fi
+        if [ -s "${S}/ufw-rules" ]; then
+          while IFS= read -r r; do printf 'ufw %s\n' "$(worded "${r}")"; done < "${S}/ufw-rules"
+        else
+          printf '(None)\n'
+        fi
+        ;;
+      status)
+        if grep -qx ENABLED=yes "${R}/etc/ufw/ufw.conf"; then
+          printf 'Status: active\nLogging: off\nDefault: deny (incoming), allow (outgoing), deny (routed)\nNew profiles: skip\n\n'
+          printf 'To                         Action      From\n--                         ------      ----\n'
+          {
+            while IFS= read -r r; do
+              case "${r}" in
+                'allow in on tailscale0 to any port 22 proto tcp') to='22/tcp on tailscale0' ;;
+                *) to="${r#allow }" ;;
+              esac
+              printf '%-25s  %-10s  %s\n' "${to}" 'ALLOW IN' Anywhere
+            done < "${S}/ufw-rules"
+            if grep -qx IPV6=yes "${R}/etc/default/ufw"; then
+              while IFS= read -r r; do
+                case "${r}" in
+                  'allow in on tailscale0 to any port 22 proto tcp') to='22/tcp (v6) on tailscale0' ;;
+                  *) to="${r#allow } (v6)" ;;
+                esac
+                printf '%-25s  %-10s  %s\n' "${to}" 'ALLOW IN' 'Anywhere (v6)'
+              done < "${S}/ufw-rules"
+            fi
+          } | grep -vE "$(cat "${S}/ufw-status-drop" 2> /dev/null || printf '^$')" || true
+        else
+          printf 'Status: inactive\n'
+        fi
         ;;
       default) log "$@"; setting /etc/default/ufw DEFAULT_INPUT_POLICY '"DROP"' ;;
       logging) log "$@"; setting /etc/ufw/ufw.conf LOGLEVEL "$2" ;;
@@ -172,24 +235,55 @@ case "$(basename "$0")" in
       delete)
         shift
         log delete "$@"
-        grep -vxF "$*" "${S}/ufw-rules" > "${S}/ufw-rules.new"
+        while IFS= read -r r; do same "${r}" "$*" || printf '%s\n' "${r}"; done < "${S}/ufw-rules" > "${S}/ufw-rules.new"
         mv "${S}/ufw-rules.new" "${S}/ufw-rules"
         ;;
-      allow | deny | limit) log "$@"; printf '%s\n' "$*" >> "${S}/ufw-rules" ;;
+      allow | deny | limit)
+        while IFS= read -r r; do same "${r}" "$*" && exit 0; done < "${S}/ufw-rules"
+        log "$@"
+        printf '%s\n' "$*" >> "${S}/ufw-rules"
+        ;;
     esac
     ;;
+  ip) ;;
+  ss) cat "${S}/tcp" ;;
 esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
   for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd tailscale loginctl passwd \
-    swapon swapoff sysctl journalctl ufw; do
+    swapon swapoff sysctl journalctl ufw ip ss; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
 
-# session <id> <host>: a remote login session of the ops user.
-session() { printf 'Name=ops\nRemote=yes\nRemoteHost=%s\nState=active\n' "$2" > "${S}/sessions/$1"; }
+# session <id> <host> [user]: a remote login session, of the ops user unless
+# another is named.
+session() { printf 'Name=%s\nRemote=yes\nRemoteHost=%s\nState=active\n' "${3:-ops}" "$2" > "${S}/sessions/$1"; }
+
+# pad <text> <width>: the text, then NUL bytes up to the width.
+pad() {
+  printf '%s' "$1"
+  [ "$(($2 - ${#1}))" -le 0 ] || head -c "$(($2 - ${#1}))" /dev/zero
+}
+# utmp_record <line> <user> <host>: one wtmp/btmp record as glibc lays it out
+# on x86-64 (384 bytes): type, pid, line[32], id[4], user[32], host[256],
+# then exit status, session, time and address, all zero here.
+utmp_record() {
+  printf '\007\000\000\000\000\000\000\000'
+  pad "$1" 32
+  pad "$(printf '%s' "${1#pts/}" | cut -c 1-4)" 4
+  pad "$2" 32
+  pad "$3" 256
+  head -c 52 /dev/zero
+}
+# lastlog_record <line> <host>: one lastlog record (292 bytes): time, line[32],
+# host[256].
+lastlog_record() {
+  head -c 4 /dev/zero
+  pad "$1" 32
+  pad "$2" 256
+}
 
 new_box() {
   cleanup
@@ -206,7 +300,11 @@ new_box() {
   printf 'LABEL=cloudimg-rootfs / ext4 discard,errors=remount-ro 0 1\n/swap.img none swap sw 0 0\n' > "${ROOT}/etc/fstab"
   printf 'Dec  4 20:00:00 box sshd[800]: Accepted publickey for ops from 203.0.113.9 port 40000 ssh2\n' \
     | tee "${ROOT}/var/log/auth.log" > "${ROOT}/var/log/auth.log.1"
-  printf 'pts/0 ops 203.0.113.9\n' | tee "${ROOT}/var/log/wtmp" "${ROOT}/var/log/btmp" > "${ROOT}/var/log/lastlog"
+  # A user name ending in a digit and a `pts/0` terminal: with the NULs
+  # deleted rather than read as field ends, each glues a digit to the address.
+  utmp_record pts/0 ops2 203.0.113.9 > "${ROOT}/var/log/wtmp"
+  utmp_record ssh:notty rider7 203.0.113.9 > "${ROOT}/var/log/btmp"
+  { head -c 292000 /dev/zero; lastlog_record pts/0 203.0.113.9; } > "${ROOT}/var/log/lastlog"
   printf 'sshd: Accepted publickey for ops from 203.0.113.9\n' > "${S}/journal"
   : > "${S}/actions"
   printf 'sudo\n' > "${S}/groups"
@@ -229,6 +327,10 @@ EOF
   printf 'P\n' > "${S}/passwd"
   printf '/swap.img file 2G 0B -2\n' > "${S}/swaps"
   : > "${S}/ufw-rules"
+  : > "${S}/ufw-wording"
+  : > "${S}/tcp"
+  printf '|/usr/share/apport/apport -p%%p\n' > "${S}/sysctl-kernel.core_pattern"
+  printf '2\n' > "${S}/sysctl-fs.suid_dumpable"
   # The owner is logged in over the tailnet already.
   session 3 "${TS4}"
 }
@@ -240,11 +342,13 @@ run_bootstrap() {
 }
 
 rules() { cat "${S}/ufw-rules"; }
+# The fake apt-get, curl and swapoff write an address to stderr, as the real
+# ones do on an error; the run's output is PASS/FAIL and `bootstrap:` lines.
 pass_or_fail_only() { ! grep -vE '^(PASS|FAIL) |^bootstrap: ' <<< "${out}" > /dev/null; }
 no_values() {
   local v
-  for v in 203.0.113.9 "${TS4}" "${TS6}" fd7a:115c ops@example.org; do
-    if grep -qF -- "${v}" <<< "$(grep -E '^(PASS|FAIL) ' <<< "${out}")"; then return 1; fi
+  for v in 203.0.113.9 192.0.2.80 192.0.2.81 192.0.2.82 "${TS4}" "${TS6}" fd7a:115c ops@example.org; do
+    if grep -qF -- "${v}" <<< "${out}"; then return 1; fi
   done
 }
 sshd_dropin() { cat "${ROOT}/etc/ssh/sshd_config.d/10-onyourleft.conf" 2> /dev/null; }
@@ -293,6 +397,8 @@ check "first run: unattended-upgrades for all three origins, and enabled" \
   'u="${ROOT}/etc/apt/apt.conf.d/52onyourleft-unattended-upgrades"; grep -qF "\"origin=Ubuntu,archive=\${distro_codename}-security\";" "$u" && grep -qF "\"origin=Docker,archive=\${distro_codename}\";" "$u" && grep -qF "\"origin=Tailscale,codename=\${distro_codename}\";" "$u" && grep -qx "APT::Periodic::Unattended-Upgrade \"1\";" "${ROOT}/etc/apt/apt.conf.d/20auto-upgrades" && grep -qx "unattended-upgrades enabled active" "${S}/units"'
 check "first run: daemon.json has the local driver, a max-size, IPv6 and ip6tables" \
   'd="$(tr -d " \n" < "${ROOT}/etc/docker/daemon.json")"; grep -q "\"log-driver\":\"local\"" <<< "$d" && grep -q "\"max-size\":\"10m\"" <<< "$d" && grep -q "\"ipv6\":true" <<< "$d" && grep -q "\"ip6tables\":true" <<< "$d" && grep -q "^systemctl restart docker" "${S}/actions"'
+check "first run: daemon.json publishes ports on loopback unless told otherwise" \
+  'd="$(tr -d " \n" < "${ROOT}/etc/docker/daemon.json")"; grep -q "\"ip\":\"127.0.0.1\"" <<< "$d" && grep -q "\"default-network-opts\":{\"bridge\":{\"com.docker.network.bridge.host_binding_ipv4\":\"127.0.0.1\"}}" <<< "$d"'
 check "first run: sshd keys only, no root, the ops user only, on the tailnet only" \
   '[ "$(sshd_dropin | grep -v "^#")" = "PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -304,7 +410,7 @@ check "first run: sshd runs as a service, not from ssh.socket" \
   'grep -qx "ssh.socket disabled inactive" "${S}/units" && grep -q "^ssh.service enabled" "${S}/units" && [ -f "${ROOT}/etc/systemd/system/ssh.service.d/50-onyourleft.conf" ]'
 check "first run: Tailscale SSH turned off" '[ "$(cat "${S}/ssh")" = false ]'
 check "first run: core dumps off" \
-  'grep -qx "kernel.core_pattern = |/bin/false" "${ROOT}/etc/sysctl.d/99-onyourleft-no-core.conf" && grep -qx "Storage=none" "${ROOT}/etc/systemd/coredump.conf.d/99-onyourleft.conf" && grep -q "^sysctl --system" "${S}/actions"'
+  'grep -qx "kernel.core_pattern = |/bin/false" "${ROOT}/etc/sysctl.d/99-onyourleft-no-core.conf" && grep -qx "fs.suid_dumpable = 0" "${ROOT}/etc/sysctl.d/99-onyourleft-no-core.conf" && grep -qx "Storage=none" "${ROOT}/etc/systemd/coredump.conf.d/99-onyourleft.conf" && grep -q "^sysctl --system" "${S}/actions" && [ "$(cat "${S}/sysctl-kernel.core_pattern")" = "|/bin/false" ]'
 check "first run: swap off now and after a reboot" \
   '[ ! -s "${S}/swaps" ] && ! grep -qE "^[^#].* swap " "${ROOT}/etc/fstab" && grep -q "^LABEL=cloudimg-rootfs" "${ROOT}/etc/fstab"'
 check "first run: the unneeded services that were enabled are disabled" \
@@ -396,8 +502,12 @@ check "not signed in to the tailnet: FAIL before sshd or ufw is touched" \
 new_box
 printf 'L\n' > "${S}/passwd"
 run_bootstrap
-check "no break-glass password: FAIL, exit non-zero, everything else done" \
-  '[ "${code}" -ne 0 ] && [ "$(grep -c "^FAIL" <<< "${out}")" -eq 1 ] && grep -q "^FAIL break-glass password set" <<< "${out}" && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+check "no break-glass password: FAIL, and the window does not close without it" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL break-glass password set" <<< "${out}" && grep -q "^FAIL bootstrap window: public 22 closed -- no break-glass password" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q ListenAddress <<< "$(sshd_dropin)" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+printf 'P\n' > "${S}/passwd"
+run_bootstrap
+check "the password is set: the next run closes the window" \
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
 
 new_box
 printf 'allow 443/udp\nallow OpenSSH\nallow 22\n' > "${S}/ufw-rules"
@@ -421,6 +531,157 @@ new_box
 run_bootstrap
 check "an ops user with no key: preflight FAIL, nothing changed" \
   '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight" <<< "${out}" && [ ! -s "${S}/actions" ]'
+
+# --- ufw words a rule its own way (Fable review of #3764) ---------------------
+
+TS_RULE='allow in on tailscale0 to any port 22 proto tcp'
+
+# The reviewer's lock-out: ufw prints the kept tailscale0 rule with a comment.
+# The exact-text match added it again (skipped as existing), deleted it as
+# unknown, closed public 22 and printed PASS with no SSH rule left.
+new_box
+printf 's/^%s$/& comment '"'"'ssh over the tailnet'"'"'/\n' "${TS_RULE}" > "${S}/ufw-wording"
+run_bootstrap
+check "ufw words the tailscale0 rule with a comment: the rule is kept, never deleted" \
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw delete allow in on tailscale0" "${S}/actions"'
+check "ufw words the tailscale0 rule with a comment: public 22 closed only with SSH on tailscale0 left" \
+  'grep -q "^ufw delete allow 22/tcp" "${S}/actions" && grep -qxF "${TS_RULE}" "${S}/ufw-rules" && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+find "${ROOT}" "${S}" -exec touch -t 200001010000 {} +
+before_actions="$(wc -l < "${S}/actions")"
+run_bootstrap
+check "ufw words the tailscale0 rule with a comment: a second run deletes nothing" \
+  '[ "${code}" -eq 0 ] && [ "$(wc -l < "${S}/actions")" -eq "${before_actions}" ] && [ "$(rules)" = "${WANT_RULES}" ]'
+
+# Another release's wording of the same three rules.
+new_box
+printf 's/^allow 80\\/tcp$/allow proto tcp from any to any port 80/\ns/^%s$/allow in on tailscale0 proto tcp from any to any port 22/\n' \
+  "${TS_RULE}" > "${S}/ufw-wording"
+run_bootstrap
+check "ufw words the rules in another release's syntax: kept, and the window closes" \
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw delete allow in on tailscale0" "${S}/actions" && ! grep -q "^ufw delete allow 80" "${S}/actions"'
+
+# A wording this script cannot read: it refuses rather than delete anything.
+new_box
+printf 's/^%s$/allow in on tailscale0 log to any port 22 proto tcp/\n' "${TS_RULE}" > "${S}/ufw-wording"
+run_bootstrap
+check "ufw words the tailscale0 rule in a way the script cannot read: FAIL, nothing deleted, 22 stays open" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL ufw -- a rule this script keeps is not in ufw" <<< "${out}" && ! grep -q "^ufw delete" "${S}/actions" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && grep -qxF "${TS_RULE}" "${S}/ufw-rules" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+
+# The rule is in ufw's list but `ufw status` does not show it loaded.
+for drop in 'on tailscale0' '\(v6\) on tailscale0'; do
+  new_box
+  printf '%s' "${drop}" > "${S}/ufw-status-drop"
+  run_bootstrap
+  check "ufw status does not show SSH on tailscale0 (${drop}): public 22 stays open, sshd stays everywhere" \
+    '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: public 22 closed -- ufw status does not show SSH on tailscale0" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q "^ufw delete allow 22/tcp" "${S}/actions" && ! grep -q ListenAddress <<< "$(sshd_dropin)" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+done
+
+# After the window: the tailscale0 rule stops showing. FAIL, and public 22 is
+# not re-opened by the script.
+new_box
+run_bootstrap
+printf 'on tailscale0' > "${S}/ufw-status-drop"
+run_bootstrap
+check "window closed, then SSH on tailscale0 not loaded: FAIL, public 22 not re-opened" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL ufw -- the SSH rule on tailscale0 is not active" <<< "${out}" && [ "$(rules)" = "${WANT_RULES}" ]'
+
+new_box
+edit_ipv6() { sed 's/^IPV6=yes/IPV6=no/' "${ROOT}/etc/default/ufw" > "${tmp}/u" && mv "${tmp}/u" "${ROOT}/etc/default/ufw"; }
+edit_ipv6
+run_bootstrap
+check "ufw with IPV6=no: FAIL before any rule, public 22 not touched" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL ufw -- IPv6 is off" <<< "${out}" && ! grep -q "^ufw" "${S}/actions"'
+
+# --- the window, continued -------------------------------------------------------
+
+new_box
+rm -f "${S}"/sessions/*
+session 1 203.0.113.9
+session 2 "${TS4}" deploy
+run_bootstrap
+check "a tailnet session of another user proves nothing" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: tailnet login proven" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules"'
+
+# A lost state file must not re-open public 22.
+new_box
+run_bootstrap
+rm -f "${ROOT}/var/lib/onyourleft/bootstrap-window"
+before_actions="$(wc -l < "${S}/actions")"
+run_bootstrap
+check "the state file is lost: public 22 stays closed and sshd stays on the tailnet" \
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! tail -n +"$((before_actions + 1))" "${S}/actions" | grep -q "^ufw allow 22/tcp" && grep -qx "ListenAddress ${TS4}" <<< "$(sshd_dropin)" && ! tail -n +"$((before_actions + 1))" "${S}/actions" | grep -q "^systemctl restart ssh"'
+check "the state file is lost: it is written back, and the logs are purged again" \
+  '[ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+# A connection to 22 from outside with no login session (sshd's grace time).
+new_box
+printf 'ESTAB 0 0 192.0.2.10:22 203.0.113.9:40000\n' > "${S}/tcp"
+run_bootstrap
+check "a connection to 22 from outside is still open: public 22 closed, purge refused" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: logs purged -- a connection from outside" <<< "${out}" && [ "$(rules)" = "${WANT_RULES}" ] && [ -s "${ROOT}/var/log/auth.log" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = closed ]'
+printf 'ESTAB 0 0 [::ffff:192.0.2.10]:22 [2001:db8:bad::9]:40000\n' > "${S}/tcp"
+run_bootstrap
+check "a connection to 22 from outside over IPv6: purge refused" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: logs purged -- a connection from outside" <<< "${out}"'
+printf 'ESTAB 0 0 %s:22 %s:50000\nESTAB 0 0 192.0.2.10:443 203.0.113.9:40001\n' "${TS4}" "$(printf '%d.%d.%d.%d' 100 64 0 9)" > "${S}/tcp"
+run_bootstrap
+check "only tailnet connections to 22 (and a web client on 443): the purge runs" \
+  '[ "${code}" -eq 0 ] && [ ! -s "${ROOT}/var/log/auth.log" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+# The purge is read back.
+new_box
+touch "${S}/journal-keeps"
+run_bootstrap
+check "the journal still holds an address after the purge: FAIL, state stays closed" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: logs purged -- an address is still there" <<< "${out}" && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = closed ]'
+rm -f "${S}/journal-keeps"
+run_bootstrap
+check "the journal still holds an address after the purge: the next run purges again" \
+  '[ "${code}" -eq 0 ] && [ ! -s "${S}/journal" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+# Purged once is not purged for good: an address logged afterwards.
+new_box
+run_bootstrap
+lastlog_record pts/0 203.0.113.9 > "${ROOT}/var/log/lastlog"
+run_bootstrap
+check "an address in lastlog after the purge: the next run purges again" \
+  '[ "${code}" -eq 0 ] && grep -q "^PASS bootstrap window: logs purged (changed)" <<< "${out}" && [ ! -s "${ROOT}/var/log/lastlog" ]'
+utmp_record ssh:notty rider7 203.0.113.9 > "${ROOT}/var/log/btmp"
+run_bootstrap
+check "an address in btmp after the purge: the next run purges again" \
+  '[ "${code}" -eq 0 ] && grep -q "^PASS bootstrap window: logs purged (changed)" <<< "${out}" && [ ! -s "${ROOT}/var/log/btmp" ]'
+printf 'Dec  4 22:00:00 box sshd[990]: Connection closed by 203.0.113.9 port 40002 [preauth]\n' >> "${ROOT}/var/log/auth.log"
+run_bootstrap
+check "an address in auth.log after the purge: the next run purges again" \
+  '[ "${code}" -eq 0 ] && grep -q "^PASS bootstrap window: logs purged (changed)" <<< "${out}" && [ ! -s "${ROOT}/var/log/auth.log" ]'
+
+# --- convergence of what is on the box, not only of the files -------------------
+
+new_box
+run_bootstrap
+printf '|/usr/share/apport/apport -p%%p\n' > "${S}/sysctl-kernel.core_pattern"
+: > "${S}/actions"
+run_bootstrap
+check "something resets the live core_pattern: the next run applies the file again" \
+  '[ "${code}" -eq 0 ] && grep -q "^sysctl --system" "${S}/actions" && grep -q "^PASS core dumps off (changed)" <<< "${out}"'
+
+new_box
+run_bootstrap
+chmod 0666 "${ROOT}/etc/ssh/sshd_config.d/10-onyourleft.conf"
+run_bootstrap
+check "a file with the right content and a drifted mode: its mode is put back" \
+  '[ "${code}" -eq 0 ] && [ -n "$(find "${ROOT}/etc/ssh/sshd_config.d/10-onyourleft.conf" -perm 644)" ] && grep -q "^PASS sshd hardened (changed)" <<< "${out}"'
+
+new_box
+run_bootstrap
+rm -f "${S}/keys/docker" "${S}/keys/tailscale"
+run_bootstrap
+check "keyrings already installed with the pinned fingerprints: no download needed" \
+  '[ "${code}" -eq 0 ] && ! grep -q "^FAIL" <<< "${out}"'
+printf 'KEY 9DC858229FC7DD38854AE2D88D81803C0EBFCD89\n' > "${ROOT}/etc/apt/keyrings/docker.asc"
+run_bootstrap
+check "an installed keyring with another fingerprint: downloaded again, and FAIL when that fails" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL apt repository docker -- could not download" <<< "${out}"'
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

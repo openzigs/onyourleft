@@ -68,6 +68,7 @@ last() { local a; for a in "$@"; do :; done; printf '%s' "${a}"; }
 case "$(basename "$0")" in
   id) cat "${F}/uid" ;;
   ufw) cat "${F}/ufw-status" ;;
+  tailscale) cat "${F}/tailscale-prefs" ;;
   sshd) cat "${F}/sshd-T" ;;
   ss) cat "${F}/ss" ;;
   systemctl) cat "${F}/uu-enabled" ;;
@@ -78,7 +79,12 @@ case "$(basename "$0")" in
   docker)
     case "$1" in
       info) cat "${F}/docker-logdriver" ;;
-      network) cat "${F}/docker-bridge-ipv6" ;;
+      network)
+        case "$*" in
+          *EnableIPv6*) cat "${F}/docker-bridge-ipv6" ;;
+          *host_binding_ipv4*) cat "${F}/docker-bridge-hostip" ;;
+        esac
+        ;;
       ps) cat "${F}/docker-ps" ;;
       logs) cat "${F}/container-$2.log" ;;
       inspect) cat "${F}/container-$(last "$@").name" ;;
@@ -120,7 +126,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc; do
+  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -142,6 +148,30 @@ put() {
   subst "${F}/$1"
 }
 
+# pad <text> <width>: the text, then NUL bytes up to the width.
+pad() {
+  printf '%s' "$1"
+  [ "$(($2 - ${#1}))" -le 0 ] || head -c "$(($2 - ${#1}))" /dev/zero
+}
+# utmp_record <line> <user> <host>: one wtmp/btmp record as glibc lays it out
+# on x86-64 (384 bytes): type, pid, line[32], id[4], user[32], host[256],
+# then exit status, session, time and address, all zero here.
+utmp_record() {
+  printf '\007\000\000\000\000\000\000\000'
+  pad "$1" 32
+  pad "$(printf '%s' "${1#pts/}" | cut -c 1-4)" 4
+  pad "$2" 32
+  pad "$3" 256
+  head -c 52 /dev/zero
+}
+# lastlog_record <line> <host>: one lastlog record (292 bytes): time, line[32],
+# host[256].
+lastlog_record() {
+  head -c 4 /dev/zero
+  pad "$1" 32
+  pad "$2" 256
+}
+
 # --- inside ----------------------------------------------------------------
 
 new_inside() {
@@ -151,7 +181,10 @@ new_inside() {
   F="${tmp}/fix"
   ROOT="${tmp}/root"
   mkdir -p "${F}" "${ROOT}/var/log/journal" "${ROOT}/var/lib/apt/periodic" "${ROOT}/etc/docker" \
-    "${ROOT}/run/systemd/resolve"
+    "${ROOT}/run/systemd/resolve" "${ROOT}/etc/default"
+  printf 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\n' > "${ROOT}/etc/default/ufw"
+  printf '{\n  "RunSSH": false\n}\n' | put tailscale-prefs
+  printf '127.0.0.1\n' | put docker-bridge-hostip
 
   printf '0\n' | put uid
   put ufw-status << 'EOF'
@@ -211,7 +244,9 @@ EOF
   printf 'local\n' | put docker-logdriver
   printf 'true\n' | put docker-bridge-ipv6
   printf 'c1\n' | put docker-ps
-  printf 'caddy: serving on :443, client @TS4@ healthy\n' | put container-c1.log
+  # The private ranges are not public: Docker's bridge pool, and the other two.
+  printf 'caddy: serving on :443, client @TS4@ healthy\nupstream 172.17.0.2:8787 via 10.0.0.5 and 192.168.1.20\n' \
+    | put container-c1.log
   printf '/caddy\n' | put container-c1.name
   put ip-addr << 'EOF'
 2: eth0    inet 192.0.2.10/24 metric 100 brd 192.0.2.255 scope global dynamic eth0\       valid_lft 86000sec preferred_lft 86000sec
@@ -229,8 +264,13 @@ EOF
 2026-12-04T21:00:06+0000 box sshd[903]: Server listening on fd7a:115c:a1e0::7 port 22 (OpenSSH_9.6p1)
 2026-12-04T21:00:07+0000 box kernel: eth0: link up at 21:00:07, mac 52:54:00:12:34:56
 EOF
-  printf '{"log-driver":"local","log-opts":{"max-size":"10m"},"ipv6":true,"ip6tables":true}\n' \
-    > "${ROOT}/etc/docker/daemon.json"
+  daemon_json '"ipv6":true,"ip6tables":true'
+  # The login records, binary and NUL-padded as on a box, holding only the
+  # tailnet's addresses. A `pts/0` terminal and a user name ending in a digit
+  # sit right before each address.
+  utmp_record pts/0 ops2 "${TS4}" > "${ROOT}/var/log/wtmp"
+  utmp_record ssh:notty ops2 "${TS4}" > "${ROOT}/var/log/btmp"
+  { head -c 292000 /dev/zero; lastlog_record pts/0 "${TS4}"; } > "${ROOT}/var/log/lastlog"
   touch "${ROOT}/var/lib/apt/periodic/unattended-upgrades-stamp"
   printf 'nameserver 127.0.0.53\noptions edns0 trust-ad\n' > "${ROOT}/etc/resolv.conf"
   printf 'nameserver 192.0.2.53\n' > "${ROOT}/run/systemd/resolve/resolv.conf"
@@ -245,6 +285,12 @@ EOF
   printf 'MESSAGE=Contacted time server 198.51.100.123:123\n' > "${ROOT}/var/log/journal/system.journal"
   subst "${ROOT}/var/log/auth.log" "${tmp}/rotated"
   gzip -c "${tmp}/rotated" > "${ROOT}/var/log/auth.log.2.gz"
+}
+
+# daemon_json <ipv6 part>: the bootstrap's daemon.json, the IPv6 part varied.
+daemon_json() {
+  printf '{"log-driver":"local","log-opts":{"max-size":"10m"},%s,"ip":"127.0.0.1","default-network-opts":{"bridge":{"com.docker.network.bridge.host_binding_ipv4":"127.0.0.1"}}}\n' \
+    "$1" > "${ROOT}/etc/docker/daemon.json"
 }
 
 INSIDE_NAMES=(
@@ -264,6 +310,9 @@ INSIDE_NAMES=(
   "inside: no public address in /var/log"
   "inside: no public address in the journal"
   "inside: no public address in container logs"
+  "inside: ufw covers IPv6"
+  "inside: Tailscale SSH off"
+  "inside: docker publishes ports on loopback unless told otherwise"
 )
 
 run_inside() {
@@ -460,7 +509,7 @@ run_inside
 expect "inside: docker logs to json-file" "${INSIDE_NAMES[11]}"
 
 new_inside
-printf '{"log-driver":"local","ipv6":true,"ip6tables":true}\n' > "${ROOT}/etc/docker/daemon.json"
+sed 's/"log-opts":{"max-size":"10m"},//' "${ROOT}/etc/docker/daemon.json" > "${tmp}/d" && mv "${tmp}/d" "${ROOT}/etc/docker/daemon.json"
 run_inside
 expect "inside: docker's local driver has no max-size" "${INSIDE_NAMES[11]}"
 
@@ -470,10 +519,52 @@ run_inside
 expect "inside: docker's bridge has no IPv6" "${INSIDE_NAMES[12]}"
 
 new_inside
-printf '{"log-driver":"local","log-opts":{"max-size":"10m"},"ipv6":true,"ip6tables":false}\n' \
-  > "${ROOT}/etc/docker/daemon.json"
+daemon_json '"ipv6":true,"ip6tables":false'
 run_inside
 expect "inside: docker with ip6tables off" "${INSIDE_NAMES[12]}"
+
+new_inside
+sed 's/^IPV6=yes/IPV6=no/' "${ROOT}/etc/default/ufw" > "${tmp}/u" && mv "${tmp}/u" "${ROOT}/etc/default/ufw"
+run_inside
+expect "inside: ufw with IPV6=no" "${INSIDE_NAMES[16]}"
+
+for v6 in '80/tcp (v6)' '443/tcp (v6)' '22/tcp (v6) on tailscale0'; do
+  new_inside
+  grep -vF "${v6}  " "${F}/ufw-status" > "${F}/ufw-status.edit" && mv "${F}/ufw-status.edit" "${F}/ufw-status"
+  run_inside
+  expect "inside: ufw without the rule ${v6}" "${INSIDE_NAMES[16]}"
+done
+
+new_inside
+edit "${F}/ufw-status" 's/^22\/tcp.* on tailscale0 .*$/&   # ssh over the tailnet/'
+[ "$(grep -c '# ssh over the tailnet$' "${F}/ufw-status")" -eq 2 ] || bad "inside: the comment fixture holds two commented rules"
+run_inside
+expect "inside: a ufw rule with a comment is read like one without"
+
+new_inside
+printf '{\n  "RunSSH": true\n}\n' | put tailscale-prefs
+run_inside
+expect "inside: Tailscale SSH on" "${INSIDE_NAMES[17]}"
+
+new_inside
+: | put tailscale-prefs
+run_inside
+expect "inside: Tailscale's prefs cannot be read" "${INSIDE_NAMES[17]}"
+
+new_inside
+printf '0.0.0.0\n' | put docker-bridge-hostip
+run_inside
+expect "inside: docker's bridge publishes on every address" "${INSIDE_NAMES[18]}"
+
+new_inside
+sed 's/"ip":"127.0.0.1",//' "${ROOT}/etc/docker/daemon.json" > "${tmp}/d" && mv "${tmp}/d" "${ROOT}/etc/docker/daemon.json"
+run_inside
+expect "inside: daemon.json has no loopback default for the default bridge" "${INSIDE_NAMES[18]}"
+
+new_inside
+sed 's/,"default-network-opts":[^}]*}}//' "${ROOT}/etc/docker/daemon.json" > "${tmp}/d" && mv "${tmp}/d" "${ROOT}/etc/docker/daemon.json"
+run_inside
+expect "inside: daemon.json has no loopback default for compose's networks" "${INSIDE_NAMES[18]}"
 
 # The address grep. Each source has a fixture with one rider's address in it.
 new_inside
@@ -530,6 +621,36 @@ printf '2026-12-04T22:00:00+0000 box sshd[999]: Connection from face:2001:db8:ba
 run_inside
 expect "inside: an IPv6 address glued to a word is still found" "${INSIDE_NAMES[14]}"
 
+# The login records are binary, NUL-padded. Before the fix the NULs were
+# deleted, which glued `pts/0`'s digit or a user name's last digit to the
+# address and hid it.
+new_inside
+{ head -c 292000 /dev/zero; lastlog_record pts/0 203.0.113.9; } > "${ROOT}/var/log/lastlog"
+run_inside
+expect "inside: an address in lastlog after pts/0 (binary, NUL-padded)" "${INSIDE_NAMES[13]}"
+
+new_inside
+utmp_record ssh:notty rider7 203.0.113.9 >> "${ROOT}/var/log/btmp"
+run_inside
+expect "inside: an address in btmp after a user name ending in a digit" "${INSIDE_NAMES[13]}"
+
+new_inside
+utmp_record pts/0 rider7 203.0.113.9 > "${ROOT}/var/log/wtmp.1"
+run_inside
+expect "inside: an address in a rotated wtmp, after pts/0 and a user name ending in a digit" "${INSIDE_NAMES[13]}"
+
+new_inside
+utmp_record pts/1 ops2 2001:db8:bad::9 >> "${ROOT}/var/log/wtmp"
+run_inside
+expect "inside: an IPv6 address in wtmp" "${INSIDE_NAMES[13]}"
+
+# A container's log is not the journal: a line laid out like timesyncd's is
+# whatever the application printed, and is read.
+new_inside
+printf '2026-12-04T22:00:00+0000 box systemd-timesyncd[1]: request from 203.0.113.9\n' >> "${F}/container-c1.log"
+run_inside
+expect "inside: a container line that looks like timesyncd's is still read" "${INSIDE_NAMES[15]}"
+
 new_inside
 printf '203.0.113.9 - - [04/Dec/2026:22:00:00 +0000] "GET / HTTP/1.1" 200\n' >> "${F}/container-c1.log"
 run_inside
@@ -568,7 +689,8 @@ new_outside() {
     | put dig-dnssec
   printf '198.51.100.0/24\n' | put cf-v4
   printf '2001:db8:cf::/48\n' | put cf-v6
-  printf '192.0.2.10 80\n192.0.2.10 443\n2001:db8:10::10 80\n2001:db8:10::10 443\n' | put open
+  # The last line is the IPv6 route probe: the validating resolver's name, 443.
+  printf '192.0.2.10 80\n192.0.2.10 443\n2001:db8:10::10 80\n2001:db8:10::10 443\none.one.one.one 443\n' | put open
   EXPECT4=192.0.2.10
   EXPECT6=2001:db8:10::10
 }
@@ -693,6 +815,18 @@ printf '2001:db8:10::10 8787\n' >> "${F}/open"
 run_outside
 expect "outside: the instance's port answers over IPv6" "${OUTSIDE_ONLY_6}"
 
+# No IPv6 route from where the scan runs: the IPv6 scan could not have seen
+# anything, so it is a FAIL and never a PASS. IPv4 is still scanned.
+new_outside
+grep -v '^one.one.one.one ' "${F}/open" > "${F}/open.edit" && mv "${F}/open.edit" "${F}/open"
+run_outside
+expect "outside: no IPv6 route from here" "${OUTSIDE_22_6}" "${OUTSIDE_ONLY_6}"
+if grep -q -- '-- no IPv6 route from here' <<< "${out}" && ! grep -q '^2001:db8:10::10 ' "${F}/probed"; then
+  ok "outside: no IPv6 route from here: says so, and knocks on no IPv6 port"
+else
+  bad "outside: no IPv6 route from here: says so, and knocks on no IPv6 port"
+fi
+
 new_outside
 rm -f "${F}/dig-CAA-example.org"
 run_outside
@@ -743,6 +877,21 @@ expect "outside: an authoritative answer is not a validated one" "${OUTSIDE_DNSS
 out="$(bash "${CHECK}" 2>&1)"
 code=$?
 if [ "${code}" -eq 2 ]; then ok "no mode is a usage error"; else bad "no mode is a usage error"; fi
+
+for host in -x @192.0.2.53 '+short' 'box example.org' 'box;example.org'; do
+  new_outside
+  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" bash "${CHECK}" --outside "${host}" 2>&1)"
+  code=$?
+  if [ "${code}" -eq 2 ] && [ ! -e "${F}/probed" ]; then
+    ok "outside: a host that dig would read as an option or two words is a usage error (${host})"
+  else
+    bad "outside: a host that dig would read as an option or two words is a usage error (${host})"
+  fi
+done
+new_outside
+out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_VALIDATING_RESOLVER=-x bash "${CHECK}" --outside "${HOST}" 2>&1)"
+code=$?
+if [ "${code}" -eq 2 ]; then ok "outside: a resolver that dig would read as an option is a usage error"; else bad "outside: a resolver that dig would read as an option is a usage error"; fi
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]
