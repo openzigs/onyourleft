@@ -694,5 +694,8 @@ describe('protocol versions 5 and 6, side by side — the owner’s ruling of 20
     const lateSix = await join('mixed', 'ticket-dee');
     expect(await lateSix.closed).toEqual({ code: 4007, reason: 'instance-full' });
     expect(lateSix.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+    // Both refusals are counted, the one told by its close alone too.
+    const [metrics] = await harness.router.metrics();
+    expect(metrics?.refusals['instance-full']).toBe(2);
   });
 });
