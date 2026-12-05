@@ -146,7 +146,7 @@ import {
 } from './crypto.ts';
 import { HIDDEN_DISPLAY_NAME, publicAthlete, type PublicAthlete } from './public-athlete.ts';
 import { DEFAULT_HISTORY_SEARCHES } from '../history/history.ts';
-import { addressKey, createRateLimiter, sweepPeriodMs, type RateLimit } from './rate-limit.ts';
+import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from './rate-limit.ts';
 import { createTicketBook, type MintedTicket } from './tickets.ts';
 
 /** A challenge's life: #772's "+60 s". */
@@ -535,8 +535,27 @@ export interface AccountChanges {
   readonly changes: readonly AccountChangeRead[];
   /** This device's mark: the highest entry id it has acknowledged, or 0. */
   readonly acknowledgedThrough: number;
-  /** Entries after that mark made by a key other than this device's. */
+  /** Entries after that mark that {@link noticedBy} this device. */
   readonly notices: readonly AccountChangeRead[];
+}
+
+/**
+ * Whether the device holding `deviceKey` is told of `entry` (#1193, #3744):
+ * every change another key made — and a key added to the account by ANY key
+ * but the added key itself.
+ *
+ * ⚠️ **Until #3744 a key added with a link code was noticed only by the keys
+ * that had not minted the code**, since the minting key is the entry's
+ * actor. A rider with one device who linked a second was then told of it on
+ * no device at all, and nor was one whose code somebody else used first. So
+ * a `key_added` is noticed by every key but its subject: the device that
+ * minted the code is told the code was used, with the revoke beside it (the
+ * app's `InstanceDevices.tsx`), and the new device is not told of itself.
+ * A key added by recovery is its own actor and subject, so the rule is the
+ * same for it as before.
+ */
+export function noticedBy(entry: AccountChangeView, deviceKey: string): boolean {
+  return entry.kind === 'key_added' ? entry.subjectKey !== deviceKey : entry.actorKey !== deviceKey;
 }
 
 /** What an athlete sees of their own account (#775). */
@@ -685,8 +704,9 @@ export interface Identity {
   ): Promise<Outcome<{ recoveryCodes: readonly string[] }>>;
   /**
    * The caller's account-change log (#1193, ADR 0047 D-8): every entry, this
-   * device's mark, and the NOTICES — each entry made by a key other than the
-   * caller's since the caller's device last acknowledged.
+   * device's mark, and the NOTICES — each entry since the caller's device
+   * last acknowledged that {@link noticedBy} it: one another key made, or a
+   * key added other than the caller's own (#3744).
    */
   accountChanges(caller: Caller): Promise<AccountChanges>;
   /**
@@ -788,11 +808,32 @@ function normalisedCode(value: string): string {
 }
 
 /**
- * Sixteen characters from a 31-letter alphabet with no 0, o, 1, i or l,
- * grouped in fours for reading: 79 bits. Drawn by rejection, so no letter is
- * likelier than another.
+ * A 31-letter alphabet with no 0, o, 1, i or l, a code from it grouped in
+ * fours for reading: log2(31) = 4.954 bits a character. Drawn by rejection,
+ * so no letter is likelier than another.
  */
 const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+/**
+ * How long a recovery code is (#3744): twenty-four of {@link CODE_ALPHABET},
+ * in six groups of four — 24 × 4.954 = 118.9 bits.
+ *
+ * OWASP ASVS 5.0 V6.5.2: a lookup secret under 112 bits must be stored with
+ * a salted password hash, and one of 112 bits or more may be stored with a
+ * standard hash. A recovery code lives for ever and the store keeps its plain
+ * SHA-256, so it is the length that meets V6.5.2 — not a keyed hash, which
+ * would also make every code depend on the operator's secret surviving.
+ *
+ * ⚠️ **Until #3744 a recovery code was sixteen characters, 79 bits**, and a
+ * reviewer who remembers that is reading the old file. The codes minted
+ * before it are still accepted, unchanged ({@link RECOVERY_CODE}): the store
+ * looks a code up by the SHA-256 of what was typed, whatever its length, and
+ * a rider who wants the longer kind replaces their codes (`resetRecovery`).
+ */
+export const RECOVERY_CODE_LENGTH = 24;
+
+/** The length of a recovery code minted before #3744, still accepted (see {@link RECOVERY_CODE_LENGTH}). */
+const EARLIER_RECOVERY_CODE_LENGTH = 16;
 
 /**
  * The length of a MAILED code — a recovery code from `/recover/email` and a
@@ -801,7 +842,8 @@ const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
  * base64url characters). Twelve from {@link CODE_ALPHABET}:
  * 12 × log2(31) = 12 × 4.954 = 59.4 bits, about 7.9 × 10^17 codes.
  *
- * Why that is enough for these two and not for the recovery codes (79 bits):
+ * Why that is enough for these two and not for the recovery codes
+ * ({@link RECOVERY_CODE_LENGTH}, 118.9 bits):
  * a mailed code is single use and lives 30 minutes (recovery) or 24 hours
  * (confirmation), and every guess is rate-limited. A recovery guess needs a
  * fresh signed challenge, at most 60 a minute per client address
@@ -810,7 +852,7 @@ const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
  * live code. A confirmation guess is scoped to the athlete who asked and
  * goes through their sealed session, at most 120 a minute
  * (`sealedPerSession`): 172 800 in a code's 24 hours, 2.2 × 10^-13. A
- * recovery code lives for ever, which is why it keeps sixteen.
+ * recovery code lives for ever, which is why it is longer still.
  */
 const MAILED_CODE_LENGTH = 12;
 
@@ -845,8 +887,15 @@ function takeRefusal(outcome: Take<object>['outcome'], prefix: 'challenge' | 'co
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/;
 
-/** A recovery code once {@link normalisedCode} has read it: sixteen of {@link CODE_ALPHABET}. */
-const RECOVERY_CODE = new RegExp(`^[${CODE_ALPHABET}]{16}$`);
+/**
+ * A recovery code once {@link normalisedCode} has read it:
+ * {@link RECOVERY_CODE_LENGTH} of {@link CODE_ALPHABET}, or the sixteen of a
+ * code minted before #3744 — which is also the admin code's shape
+ * (`admin/code.ts`).
+ */
+const RECOVERY_CODE = new RegExp(
+  `^(?:[${CODE_ALPHABET}]{${String(RECOVERY_CODE_LENGTH)}}|[${CODE_ALPHABET}]{${String(EARLIER_RECOVERY_CODE_LENGTH)}})$`,
+);
 
 /**
  * The SHA-256 the store keeps of a recovery code as a rider typed it — in
@@ -861,7 +910,9 @@ export async function recoveryCodeSha256(typed: string): Promise<string | undefi
 
 /** Fresh recovery codes, and the SHA-256s the store keeps of them. */
 async function freshRecoveryCodes(): Promise<{ codes: string[]; sha256s: string[] }> {
-  const codes = Array.from({ length: RECOVERY_CODE_COUNT }, readableCode);
+  const codes = Array.from({ length: RECOVERY_CODE_COUNT }, () =>
+    readableCode(RECOVERY_CODE_LENGTH),
+  );
   return {
     codes,
     sha256s: await Promise.all(codes.map((code) => sha256Hex(normalisedCode(code)))),
@@ -1001,8 +1052,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     ...(options.moderationLimits === undefined ? {} : { limits: options.moderationLimits }),
     // An address the adapter could not give shares one bucket, as a
     // registration's does: failing closed.
-    allowNoticeFrom: (address) =>
-      noticesPerAddress.allow(address === null ? 'unknown' : addressKey(address)),
+    allowNoticeFrom: (address) => noticesPerAddress.allow(clientKey(address)),
   });
   const ownerClaimLimits = options.ownerClaimLimits ?? DEFAULT_OWNER_CLAIM_LIMITS;
   const ownerClaimLimiters = {
@@ -1219,7 +1269,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     // Counted per client address, only for a NEW account (#775). An address
     // the adapter could not give shares one bucket: failing closed slows
     // registration, where one busy client could otherwise open the door.
-    if (!registrations.allow(address === null ? 'unknown' : addressKey(address))) {
+    if (!registrations.allow(clientKey(address))) {
       return refuse('rate_limited');
     }
     const athleteId = randomHex(16);
@@ -1229,14 +1279,12 @@ export function createIdentity(options: IdentityOptions): Identity {
     // answer cannot depend on whether somebody already holds the address.
     const confirmation =
       recoveryEmail === undefined ? undefined : await confirmationFor(athleteId, recoveryEmail, at);
-    const recoveryCodes = Array.from({ length: RECOVERY_CODE_COUNT }, readableCode);
+    const { codes: recoveryCodes, sha256s: recoveryCodeSha256s } = await freshRecoveryCodes();
     try {
       await store.registerAthlete({
         athlete: { id: athleteId, displayName, createdAt: at, registrationState },
         key: { publicKey, athleteId, addedAt: at, revokedAt: null },
-        recoveryCodeSha256s: await Promise.all(
-          recoveryCodes.map((code) => sha256Hex(normalisedCode(code))),
-        ),
+        recoveryCodeSha256s,
         ...(confirmation === undefined
           ? {}
           : {
@@ -1350,7 +1398,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     },
 
     allowSessionlessSealedRequest(address) {
-      return sessionlessSealed.allow(address === null ? 'unknown' : addressKey(address));
+      return sessionlessSealed.allow(clientKey(address));
     },
 
     async challenge(publicKey, address) {
@@ -1359,10 +1407,11 @@ export function createIdentity(options: IdentityOptions): Identity {
       // Both limits are counted, so a caller over one does not escape the other.
       // Per key, only challenges a valid signature spent are counted (`proven`),
       // so a stranger asking for a key's challenges cannot lock its holder
-      // out. Per address, an address the adapter did not know is NOT one
-      // shared bucket (#861's review): the per-key limit still holds for it.
+      // out. Per address, an address the adapter did not know is counted in
+      // the one `unknown` bucket (#3744, `rate-limit.ts` §`clientKey`): no
+      // request skips the limit. #861's review let it through instead.
       const keyAllowed = perKey.peek(publicKey);
-      const addressAllowed = address === null || perAddress.allow(addressKey(address));
+      const addressAllowed = perAddress.allow(clientKey(address));
       if (!keyAllowed || !addressAllowed) return refuse('rate_limited');
       const at = seconds();
       await store.pruneChallenges(at - CHALLENGE_LIFETIME_SECONDS);
@@ -1745,7 +1794,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       const given = addressOf(address, 'address');
       if (!given.ok) return Promise.resolve(given);
       const normalised = given.value;
-      const clientAllowed = client === null || perAddress.allow(addressKey(client));
+      const clientAllowed = perAddress.allow(clientKey(client));
       if (!emailPerAddress.allow(normalised) || !clientAllowed) {
         return Promise.resolve(refuse('rate_limited'));
       }
@@ -1935,7 +1984,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       return {
         changes,
         acknowledgedThrough: mark,
-        notices: changes.filter((entry) => entry.id > mark && entry.actorKey !== caller.deviceKey),
+        notices: changes.filter((entry) => entry.id > mark && noticedBy(entry, caller.deviceKey)),
       };
     },
 
