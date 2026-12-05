@@ -23,7 +23,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { stubAnalysis } from '../analysis/testing';
 import { idleSnapshot, ridingSnapshot, stubRideController } from '../ride/testing';
-import { matchHash } from '../shell/routes';
+import { FIND_THRESHOLD_ROUTE, hrefFor, matchHash } from '../shell/routes';
 import {
   activateWithKeyboard,
   chooseOption,
@@ -176,6 +176,11 @@ describe('Ride it opens the Ride screen with the tailored built-in loaded — #2
     expect(offered?.textContent).toContain(`${NAME} — 47 min,`);
     expect(times(offered?.textContent, '47 min')).toBe(1);
     expect(document.body.textContent).toContain('Set your threshold power on the Analysis screen');
+    // #3683: and the way to find one, a link whose words are the screen's title.
+    const find = queryAll<HTMLAnchorElement>(document, 'a').find(
+      (each) => each.getAttribute('href') === hrefFor(FIND_THRESHOLD_ROUTE),
+    );
+    expect(find?.textContent).toBe(FIND_THRESHOLD_ROUTE.title);
     expect(rideButton()).toBeUndefined();
     expect(stub.calls.startWorkout).toEqual([]);
   });

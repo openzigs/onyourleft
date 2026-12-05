@@ -330,6 +330,8 @@ export const MESSAGE_FIELDS = {
           'ticket-refused',
           'room-full',
           'room-closed',
+          // #3749, version 6: the instance holds what its operator set.
+          'instance-full',
         ],
       },
     },

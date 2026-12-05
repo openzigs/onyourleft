@@ -112,6 +112,7 @@ export const LOGGED_CLOSE_REASONS: ReadonlySet<string> = new Set([
   'ticket-refused',
   'room-full',
   'room-closed',
+  'instance-full',
   'hello-expected',
   'replaced',
   'server-stopping',

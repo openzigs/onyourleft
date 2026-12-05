@@ -4,6 +4,7 @@ import { useId, useRef, useState, type JSX } from 'react';
 
 import type { Watts } from '@onyourleft/domain';
 
+import { setThresholdPower } from '../analysis/set-threshold-power';
 import type { AnalysisPort } from '../analysis/store-port';
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
@@ -28,11 +29,13 @@ import {
  *
  * ## One place writes a threshold
  *
- * The answer is written through the analysis port's `setAthleteThresholds`,
- * the write the Analysis screen's threshold form makes and the only one there
- * is (`analysis/store-port.ts`). It replaces BOTH thresholds, so the rider's
- * threshold heart rate is read first and written back as it was: only the
- * power changes, and heart rate is never inferred from a power test.
+ * The answer is written by `analysis/set-threshold-power.ts`, through the
+ * analysis port's `setAthleteThresholds`, the write the Analysis screen's
+ * threshold form makes and the only one there is (`analysis/store-port.ts`).
+ * It replaces BOTH thresholds, so the rider's threshold heart rate is read
+ * first and written back as it was: only the power changes, and heart rate is
+ * never inferred from a power test. The Find your threshold screen's "From
+ * your rides" card (#3683) writes through the same function.
  *
  * Both answers are secondary buttons: the result card's *Done* is the Ride
  * screen's one primary while the card is up (#668).
@@ -106,12 +109,8 @@ export function ThresholdOffer({
     busy.current = true;
     setBefore(current);
     try {
-      // Read first: the write replaces both thresholds, and heart rate stays.
-      const athlete = await analysis.store.getAthlete(analysis.athleteId);
-      await analysis.store.setAthleteThresholds(analysis.athleteId, {
-        thresholdPower: power,
-        thresholdHeartRate: athlete?.thresholdHeartRate,
-      });
+      // Heart rate stays: the one writer reads it first (#3683 shares it).
+      await setThresholdPower(analysis, power);
       setAnswer('accepted');
       onAccepted(power);
     } catch {

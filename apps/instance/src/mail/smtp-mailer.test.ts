@@ -254,7 +254,7 @@ describe('the SMTP mailer’s log lines and metrics name no rider (#3734)', () =
     counters.sent = 3;
     counters.failed = 2;
     counters.refused = 1;
-    const metrics = renderMetrics([], new HttpCounters(), counters);
+    const metrics = renderMetrics([], new HttpCounters(), undefined, counters);
     expect(metrics).toContain('\noyl_mail_sent_total 3\n');
     expect(metrics).toContain('\noyl_mail_failed_total 2\n');
     expect(metrics).toContain('\noyl_mail_budget_refused_total 1\n');
