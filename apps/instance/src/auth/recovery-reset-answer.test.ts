@@ -12,7 +12,9 @@
  * `key_in_use`, and changes nothing: a mailed token (the reset voids every
  * outstanding one, so a voided token looks like the spent one), a key alone (ADR 0047 D-8), after the
  * device signed in, after the window, without the reset, after a recovery
- * that made no reset, and after another key acted on the account.
+ * that made no reset, after another key acted on the account, from a revoked
+ * key, with a code spent at another second, and a retry that also asks to
+ * revoke the other keys (it replaces the codes and nothing else).
  *
  * End to end through the real listener and `POST /v1/sealed`; what the store
  * holds is read back through a FRESH store.
@@ -22,6 +24,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { LINK_PURPOSE, RECOVER_PURPOSE } from '@onyourleft/domain';
 
+import { openDatabase } from '../store/node-sqlite.ts';
 import { RECOVERY_ADDRESS_HOLD_SECONDS, RESET_ANSWER_WINDOW_SECONDS } from './identity.ts';
 import {
   startIdentityInstance,
@@ -70,7 +73,7 @@ async function recover(
   w: IdentityInstance,
   device: TestDevice,
   proof: { recoveryCode?: string; emailToken?: string },
-  options: { reset?: boolean } = {},
+  options: { reset?: boolean; revokeOtherKeys?: boolean } = {},
 ): Promise<Answer> {
   const statement = await device.statement(await w.nonceFor(device), {
     purpose: RECOVER_PURPOSE,
@@ -82,6 +85,19 @@ async function recover(
 /** The rider's codes as the store holds them, read through a fresh store. */
 const storedCodes = (w: IdentityInstance, athleteId: string) =>
   w.freshRead((store) => store.listRecoveryCodes(athleteId));
+
+/**
+ * One statement written straight into the file: for the guards no request can
+ * reach on its own today, because the log check also shuts them.
+ */
+function rewrite(w: IdentityInstance, statement: string, ...values: readonly string[]): void {
+  const database = openDatabase(w.path);
+  try {
+    database.prepare(statement).run(...values);
+  } finally {
+    database.close();
+  }
+}
 
 /** The rider lost every device and recovered on `newPhone` with the reset; the answer was lost. */
 async function lostReset(w: IdentityInstance) {
@@ -222,6 +238,47 @@ describe('every other way of asking again is key_in_use, and changes nothing (#3
     expect(lost.status, JSON.stringify(lost.body)).toBe(200);
     await refusedUnchanged(w, rider.athleteId, () =>
       recover(w, newPhone, { emailToken }, { reset: true }),
+    );
+  });
+
+  it('a retry that also asks to revoke the other keys: it revokes none, and is not answered as if it had', async () => {
+    const w = await start();
+    const { athleteId, codes, newPhone, phone, unseen } = await lostReset(w);
+    await refusedUnchanged(w, athleteId, () =>
+      recover(w, newPhone, { recoveryCode: codes[0] }, { reset: true, revokeOtherKeys: true }),
+    );
+    // Read back: both keys still live, and the first phone still signs in.
+    const keys = await w.freshRead((store) => store.listDeviceKeys(athleteId));
+    expect(keys.map((key) => key.revokedAt)).toEqual([null, null]);
+    expect((await w.signIn(phone)).status).toBe(200);
+    // The codes nobody saw are still the ones in force: the refusal replaced nothing.
+    const stillUnseen = await recover(w, await testDevice(), { recoveryCode: unseen[0] });
+    expect(stillUnseen.status, JSON.stringify(stillUnseen.body)).toBe(200);
+  });
+
+  it('from a key that has since been revoked', async () => {
+    const w = await start();
+    const { athleteId, codes, newPhone } = await lostReset(w);
+    rewrite(
+      w,
+      'UPDATE device_key SET revoked_at = added_at WHERE public_key = ?',
+      newPhone.publicKey,
+    );
+    await refusedUnchanged(w, athleteId, () =>
+      recover(w, newPhone, { recoveryCode: codes[0] }, { reset: true }),
+    );
+  });
+
+  it('with a code spent at another second than the key was added', async () => {
+    const w = await start();
+    const { athleteId, codes, newPhone } = await lostReset(w);
+    rewrite(
+      w,
+      'UPDATE recovery_code SET used_at = used_at - 1 WHERE athlete_id = ? AND used_at IS NOT NULL',
+      athleteId,
+    );
+    await refusedUnchanged(w, athleteId, () =>
+      recover(w, newPhone, { recoveryCode: codes[0] }, { reset: true }),
     );
   });
 

@@ -230,9 +230,16 @@ describe('recovering an account with a recovery code — #3742', () => {
     expect(outcome.recoveryCodes).toHaveLength(10);
     expect(await newPhone.port.current()).toEqual({ kind: 'not-connected' });
 
+    // The screen holds them, and they read back when it is drawn again,
+    // though no account is stored yet: no erase happened (#3753).
+    newPhone.port.holdRecoveryCodes(outcome.recoveryCodes);
+    expect(readInstanceAccount(newPhone.storage)).toBeUndefined();
+    expect(newPhone.port.unkeptRecoveryCodes()).toEqual(outcome.recoveryCodes);
+
     // The key was added: connecting with the card signs in as the same rider.
     expect((await newPhone.port.connect(testing.TEST_ORIGIN, '', card)).kind).toBe('connected');
     expect(readInstanceAccount(newPhone.storage)?.instanceAthleteId).toBe(athleteId);
+    expect(newPhone.port.unkeptRecoveryCodes()).toEqual(outcome.recoveryCodes);
   });
 
   it('sends nothing for an empty code, a link, or a copy of the app a website served', async () => {
@@ -365,6 +372,9 @@ describe('the pinning check and the device’s storage — #3753', () => {
     // The erase touches storage only and the tab is not reloaded: the same port lives on.
     instanceEraser(phone.storage).forget();
     expect(phone.port.unkeptRecoveryCodes()).toBeUndefined();
+    // Codes held after the erase are new codes, and are kept.
+    phone.port.holdRecoveryCodes(codes);
+    expect(phone.port.unkeptRecoveryCodes()).toEqual(codes);
   });
 });
 

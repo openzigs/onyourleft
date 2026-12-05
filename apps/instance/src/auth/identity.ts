@@ -1638,8 +1638,12 @@ export function createIdentity(options: IdentityOptions): Identity {
       const key = await proven(statement, RECOVER_PURPOSE);
       if (!key.ok) return key;
       // A reset asked again is the store's to judge (#3753): its answer may
-      // have been lost after the key was added.
-      if (!reset.value && (await keyInUse(key.value))) return refuse('key_in_use');
+      // have been lost after the key was added. A retry replaces the codes and
+      // nothing else, so one that also asks to revoke the other keys is
+      // refused, not answered as though it had signed them out.
+      if ((!reset.value || revokeOtherKeys.value) && (await keyInUse(key.value))) {
+        return refuse('key_in_use');
+      }
       const fresh = reset.value ? await freshRecoveryCodes() : undefined;
       const at = seconds();
       // One transaction (#1194): the secret spent — a mailed token re-checked

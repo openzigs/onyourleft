@@ -852,11 +852,20 @@ export function accountChangesFrom(value: unknown): AccountChangeEntry[] | undef
  * holds is the instance's, and `transfer/erase-device.ts`
  * §`ERASE_CANNOT_REACH` says so before the rider presses anything.
  */
+/**
+ * How many times {@link instanceEraser} has forgotten the sign-in in this tab
+ * (#3753). A port's unkept recovery codes are dropped once this moves past
+ * the count they were held at: an erase is told apart from a sign-in that
+ * never happened, which leaves storage with no account too.
+ */
+let instanceErasures = 0;
+
 export function instanceEraser(storage: Pick<InstanceStorage, 'removeItem'> | undefined): {
   forget(): void;
 } {
   return {
     forget: () => {
+      instanceErasures += 1;
       storage?.removeItem(INSTANCE_SESSION_STORAGE_KEY);
       storage?.removeItem(INSTANCE_ACCOUNT_STORAGE_KEY);
       // #1106: what the rider agreed to send THIS instance names its address, so it goes too.
@@ -1430,6 +1439,8 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
    * in memory only, and never written to `storage`.
    */
   let unkeptCodes: readonly string[] | undefined;
+  /** {@link instanceErasures} when `unkeptCodes` were held. */
+  let unkeptSinceErasures = instanceErasures;
 
   /**
    * A sessionless sealed transport to `origin`, signed by this device's key
@@ -1828,13 +1839,16 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
     unkeptRecoveryCodes: () => {
       // Erase everything clears storage only and does not reload the tab, so
       // this port outlives it: codes for an account this device no longer
-      // holds are live on the instance and must not be shown to the next person.
-      if (readInstanceAccount(storage) === undefined) unkeptCodes = undefined;
+      // holds are live on the instance and must not be shown to the next
+      // person. Only an erase drops them, not an empty storage: a reset whose
+      // sign-in failed holds codes before any account is stored.
+      if (unkeptSinceErasures !== instanceErasures) unkeptCodes = undefined;
       return unkeptCodes;
     },
 
     holdRecoveryCodes: (codes) => {
       unkeptCodes = codes === undefined || codes.length === 0 ? undefined : [...codes];
+      unkeptSinceErasures = instanceErasures;
     },
 
     dismissRecoveryNudge: () => {
