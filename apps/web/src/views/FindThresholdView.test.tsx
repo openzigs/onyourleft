@@ -102,6 +102,31 @@ function suggestion(): HTMLElement | null {
 const label = <T extends string>(choices: readonly (readonly [T, string])[], key: T): string =>
   choices.find(([each]) => each === key)?.[1] ?? '';
 
+/** Answer the three questions on the screen, as the rider does: by pressing the radios. */
+async function answerHere(
+  riding: (typeof RIDING_CHOICES)[number][0] = 'most-weeks',
+): Promise<void> {
+  await activateWithKeyboard(radio('riding', label(RIDING_CHOICES, riding)));
+  await settle();
+  await activateWithKeyboard(radio('paced', label(PACED_CHOICES, 'well')));
+  await settle();
+  await activateWithKeyboard(radio('time', label(TIME_CHOICES, 'hour')));
+  for (let turn = 0; turn < 3; turn += 1) await settle();
+}
+
+/** The browser's Back, until the address is `hash`. */
+async function backTo(hash: string): Promise<void> {
+  for (let turn = 0; globalThis.location.hash !== hash; turn += 1) {
+    if (turn > 10) throw new Error(`never back at ${hash}`);
+    globalThis.history.back();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 10);
+    });
+    await settle();
+  }
+  for (let turn = 0; turn < 3; turn += 1) await settle();
+}
+
 describe('Find your threshold — #3683', () => {
   it('answers the three questions by keyboard; the suggestion appears and the address holds them', async () => {
     await open();
@@ -175,11 +200,9 @@ describe('Find your threshold — #3683', () => {
   });
 
   it('a plain press marks the entry as the app’s; a press for a new tab is left to the browser — #3746', async () => {
-    globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
-    mounted = await mount(
-      <FindThresholdView analysis={undefined} query="riding=most-weeks&paced=well&time=hour" />,
-    );
-    await settle();
+    await open(undefined);
+    await answerHere();
+    const answered = globalThis.location.hash;
     const go = queryAll<HTMLAnchorElement>(document, PRIMARY_BUTTON_SELECTOR)[0];
     if (go === undefined) throw new Error('no primary');
     const href = hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(160));
@@ -200,9 +223,12 @@ describe('Find your threshold — #3683', () => {
     expect(globalThis.location.hash).toBe(href);
     expect(startingPointBy(ride, globalThis.history.state)).toBe('link');
 
-    globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
+    // Back to the answers the rider pressed, whose entry keeps its mark.
+    await backTo(answered);
+    const again = queryAll<HTMLAnchorElement>(document, PRIMARY_BUTTON_SELECTOR)[0];
+    if (again === undefined) throw new Error('no primary after Back');
     const plain = new MouseEvent('click', { bubbles: true, cancelable: true });
-    go.dispatchEvent(plain);
+    again.dispatchEvent(plain);
     expect(plain.defaultPrevented).toBe(true);
     expect(globalThis.location.hash).toBe(href);
     expect(startingPointBy(ride, globalThis.history.state)).toBe('app');
@@ -290,14 +316,28 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
     power: Array.from({ length: 1260 }, () => watts(power)),
   });
 
-  async function follow(record: AthleteRecord, rides: readonly StubAnalysisRide[] = []) {
-    globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
+  /**
+   * Answer here and follow the primary. `answered` `'here'` presses the
+   * radios, as a rider does; `'in a link'` opens the screen at an address
+   * that already holds the answers (#3771's review).
+   */
+  async function follow(
+    record: AthleteRecord,
+    rides: readonly StubAnalysisRide[] = [],
+    answered: 'here' | 'in a link' = 'here',
+    riding: (typeof RIDING_CHOICES)[number][0] = 'most-weeks',
+  ) {
+    globalThis.location.hash =
+      answered === 'here'
+        ? '#/workouts/find-threshold'
+        : `#/workouts/find-threshold?riding=${riding}&paced=well&time=hour`;
     // A controllable trainer, as `RideBuiltIn.test.tsx` gives the Ride screen,
     // so its *Ride* is drawn for whatever the address offers.
     const stub = stubRideController(ridingSnapshot());
     const analysis = stubAnalysis(OWNER, rides, record);
     mounted = await mount(<Shell analysis={analysis} controller={stub.controller} />);
     for (let turn = 0; turn < 5; turn += 1) await settle();
+    if (answered === 'here') await answerHere(riding);
     // The six weeks of rides are read too, before the primary is followed.
     for (let turn = 0; document.querySelector('[data-oyl-rides-read]') === null; turn += 1) {
       if (turn > 50) throw new Error('the rides were never read');

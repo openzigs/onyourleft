@@ -270,7 +270,8 @@ export function startingPointAboveCeiling(thresholdPower: number | undefined): s
  *
  * A starting point the app works out itself (`lowerStartingPoint`, the Find
  * your threshold screen) is written to the address too, and the ruling leaves
- * it unaffected: with `by` `'app'` it is held to the typed bounds only. That
+ * it unaffected: with `by` `'app'` and no threshold set it is held to the
+ * typed bounds only; with one set, to a link's ceiling (#3771's review). That
  * `by` comes from the history entry the app made, never from the address
  * (#3746, {@link startingPointBy}).
  */
@@ -297,8 +298,11 @@ function startingPointIn(
     return { kind: 'refused', message: STARTING_POINT_OUT_OF_RANGE };
   }
   // #3746: the app's own starting point is under the typed bounds above and
-  // nothing else here; the ceiling and the read are for a link's.
-  if (by === 'app') {
+  // nothing else here; the ceiling and the read are for a link's. #3771's
+  // review: only while the rider has no threshold. The mark outlives a reload
+  // and Back, so once one is set the entry is held to the ceiling a link's
+  // is, 110 % of it.
+  if (by === 'app' && typeof thresholdPower !== 'number') {
     return { kind: 'given', watts: watts(value) };
   }
   if (thresholdPower === THRESHOLD_UNREADABLE) {

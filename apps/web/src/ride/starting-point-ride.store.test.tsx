@@ -15,6 +15,7 @@
 import {
   BUILT_IN_WORKOUTS,
   beatsPerMinute,
+  kilograms,
   lowerStartingPoint,
   seconds,
   watts,
@@ -35,9 +36,12 @@ import {
   seedAthletes,
   type StoreHarness,
 } from '@onyourleft/store/testing';
+import type { JSX } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { matchHash } from '../shell/routes';
+import { useRoute } from '../shell/useRoute';
+import { FindThresholdView } from '../views/FindThresholdView';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RideView } from '../views/RideView';
 import {
@@ -48,6 +52,12 @@ import {
   STARTING_POINT_OUT_OF_RANGE,
   STARTING_POINT_THRESHOLD_UNREADABLE,
 } from '../workouts/built-in-ride';
+import {
+  GO_TO_RIDE,
+  PACED_CHOICES,
+  RIDING_CHOICES,
+  TIME_CHOICES,
+} from '../workouts/find-threshold/text';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { workoutStub } from '../workouts/testing';
 import { scriptedReplanPort, scriptedReplans } from '../workout/replan-testing';
@@ -142,7 +152,8 @@ interface Screen {
 /** The rider's record: from the store, no store at all, or a store whose read fails. */
 type Records = 'store' | 'no store' | 'unreadable';
 
-async function onTheScreen(query: string, records: Records = 'store'): Promise<Screen> {
+/** The real controller over the #44 simulator's trainer, paired. */
+async function pairedController() {
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A', minTargetPower: watts(FLOOR) })],
   });
@@ -177,6 +188,11 @@ async function onTheScreen(query: string, records: Records = 'store'): Promise<S
     },
   });
   await controller.pair('trainer');
+  return { controller, bench, written, calls };
+}
+
+async function onTheScreen(query: string, records: Records = 'store'): Promise<Screen> {
+  const { controller, bench, written, calls } = await pairedController();
   const open = async (at: string): Promise<void> => {
     putAway();
     mounted = await mount(
@@ -564,6 +580,19 @@ describe('a starting point the app worked out is not held back as a link’s —
     screen.controller.dispose();
   });
 
+  it('the app’s mark is for its own test only: the same number on another test is a link — #3771’s review', async () => {
+    rideFromAppStartingPoint(template('ramp-test'), EMPTY_TAILOR_DRAFT, watts(300));
+    await refusedOn(queryFor('twenty-minute-test', 300), startingPointAboveCeiling(undefined));
+  });
+
+  it('once the rider has a threshold, the mark is held to a link’s ceiling — #3771’s review', async () => {
+    // The app chose 300 W for a rider with none; since then they set 150 W.
+    // Back to, or a reload of, that entry: 110 % of 150 W is 165 W.
+    await setThreshold(watts(150));
+    rideFromAppStartingPoint(template('ramp-test'), EMPTY_TAILOR_DRAFT, watts(300));
+    await refusedOn(here(), startingPointAboveCeiling(150));
+  });
+
   it('is still refused out of range, or on a workout that is not a test', async () => {
     rideFromAppStartingPoint(template('ramp-test'), EMPTY_TAILOR_DRAFT, watts(501));
     await refusedOn(here(), STARTING_POINT_OUT_OF_RANGE);
@@ -643,5 +672,157 @@ describe('Too hard already? Start again lower — #3682', () => {
     await rideTo(own, 60);
     expect(buttonSaying(START_AGAIN_LOWER)).toBeUndefined();
     own.controller.dispose();
+  });
+});
+
+/**
+ * #3771's trainer-safety review: the Find your threshold screen's answers are
+ * its address, and the `riding` answer scales the starting point it works
+ * out (up to 3.0 W/kg). The REAL screen and the REAL Ride screen, drawn from
+ * the address by the router as the shell draws them, over the store and the
+ * simulator's trainer.
+ */
+describe('a starting point from Find your threshold — #3771’s review', () => {
+  function Shell({
+    controller,
+    analysis,
+  }: {
+    readonly controller: RideController;
+    readonly analysis: ReturnType<typeof analysisFor>;
+  }): JSX.Element {
+    const match = useRoute(undefined, 'synchronous');
+    return match.route.id === 'ride' ? (
+      <RideView
+        controller={controller}
+        workouts={workoutStub(ATHLETE_A, [])}
+        analysis={analysis}
+        query={match.query}
+      />
+    ) : (
+      <FindThresholdView analysis={analysis} query={match.query} />
+    );
+  }
+
+  const radio = (name: string, text: string): HTMLInputElement => {
+    const found = queryAll<HTMLLabelElement>(
+      document,
+      `fieldset[data-oyl-question="${name}"] label`,
+    )
+      .find((each) => each.textContent === text)
+      ?.querySelector('input');
+    if (found === null || found === undefined) throw new Error(`no answer “${text}”`);
+    return found;
+  };
+  const labelOf = <T extends string>(choices: readonly (readonly [T, string])[], key: T): string =>
+    choices.find(([each]) => each === key)?.[1] ?? '';
+
+  /**
+   * Open Find your threshold at `address`, answer `trains-or-races` there
+   * when `answered` is `'here'`, follow the primary, and say what the Ride
+   * screen offers and what Ride writes.
+   */
+  async function follow(
+    address: string,
+    answered: 'here' | 'in the link',
+    records: Records = 'store',
+  ) {
+    const { controller, bench, written } = await pairedController();
+    // Every starting point the screens ever draw: one drawn for one render and
+    // gone by the next is still offered.
+    const drawn: string[] = [];
+    const watch = new MutationObserver(() => {
+      for (const line of document.querySelectorAll('[data-oyl-starting-point]')) {
+        drawn.push(line.textContent ?? '');
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    globalThis.location.hash = address;
+    mounted = await mount(<Shell controller={controller} analysis={analysisFor(records)} />);
+    for (let turn = 0; turn < 20; turn += 1) await settle();
+    if (answered === 'here') {
+      for (const [name, text] of [
+        ['riding', labelOf(RIDING_CHOICES, 'trains-or-races')],
+        ['paced', labelOf(PACED_CHOICES, 'well')],
+        ['time', labelOf(TIME_CHOICES, 'hour')],
+      ] as const) {
+        await activateWithKeyboard(radio(name, text));
+        for (let turn = 0; turn < 3; turn += 1) await settle();
+      }
+    }
+    // The six weeks of rides are read before the primary is followed; where
+    // the record cannot be read, nor can they.
+    if (records !== 'unreadable') {
+      await until(() => document.querySelector('[data-oyl-rides-read]') !== null, 'rides read');
+    }
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+    const go = queryAll<HTMLAnchorElement>(document, 'a').find(
+      (each) => each.textContent === GO_TO_RIDE,
+    );
+    if (go === undefined) throw new Error('no Go to ride');
+    await activateWithKeyboard(go);
+    await until(() => matchHash(globalThis.location.hash).route.id === 'ride', 'the Ride screen');
+    for (let turn = 0; turn < 20; turn += 1) await settle();
+    const ride = buttonSaying('Ride Ramp test');
+    if (ride !== undefined) {
+      await activateWithKeyboard(ride);
+      await until(() => controller.getSnapshot().workout !== undefined, 'the workout');
+      for (let each = 0; each < 3; each += 1) {
+        bench.advance(seconds(1));
+        await controller.tick(bench.now);
+      }
+      await settle();
+    }
+    watch.disconnect();
+    const targets = written
+      .filter((octets) => octets[0] === SET_TARGET_POWER)
+      .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8));
+    return { controller, drawn, targets, offered: ride !== undefined };
+  }
+
+  const ANSWERED_IN_A_LINK =
+    '#/workouts/find-threshold?riding=trains-or-races&paced=well&time=hour';
+
+  it('a crafted link’s answer, for a 100 kg rider with no threshold: never above 200 W offered or written', async () => {
+    await harness.write((store) => store.setAthleteMass(ATHLETE_A, kilograms(100)));
+    const { controller, drawn, targets, offered } = await follow(ANSWERED_IN_A_LINK, 'in the link');
+    // 100 kg × 3.0 W/kg would be 300 W: dropped for the answer's own 200 W,
+    // which the Ride screen holds to a link's ceiling.
+    expect(globalThis.location.hash).toContain('from=200');
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const line of drawn) expect(line).toContain('200 W');
+    expect(offered).toBe(true);
+    expect(controller.getSnapshot().workout?.thresholdWatts).toBe(200);
+    expect(targets.length).toBeGreaterThan(0);
+    expect(targets[0]).toBe(Math.round(0.45 * 200));
+    expect(Math.max(...targets)).toBeLessThanOrEqual(200);
+    controller.dispose();
+  });
+
+  it('the same answer pressed on the screen: the app’s own 300 W, as before', async () => {
+    await harness.write((store) => store.setAthleteMass(ATHLETE_A, kilograms(100)));
+    const { controller, targets, offered } = await follow('#/workouts/find-threshold', 'here');
+    expect(globalThis.location.hash).toContain('from=300');
+    expect(offered).toBe(true);
+    expect(controller.getSnapshot().workout?.thresholdWatts).toBe(300);
+    expect(targets[0]).toBe(Math.round(0.45 * 300));
+    controller.dispose();
+  });
+
+  it('a record that cannot be read gives no number the Ride screen takes as the app’s', async () => {
+    // Answered on the screen, but the rider's record cannot be read: their
+    // threshold is unknown, not absent. The starting point goes as a link's,
+    // and the Ride screen, whose read fails too, refuses it.
+    await setThreshold(watts(120));
+    const { controller, targets, offered } = await follow(
+      '#/workouts/find-threshold',
+      'here',
+      'unreadable',
+    );
+    expect(globalThis.location.hash).toContain('from=200');
+    expect(offered).toBe(false);
+    expect(document.body.textContent).toContain(STARTING_POINT_THRESHOLD_UNREADABLE);
+    expect(controller.getSnapshot().workout).toBeUndefined();
+    expect(targets).toEqual([]);
+    controller.dispose();
   });
 });

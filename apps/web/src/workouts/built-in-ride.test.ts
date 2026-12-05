@@ -371,11 +371,15 @@ describe('a threshold test’s starting point in the address — #3682', () => {
       expect(offered.status).toBe('offered');
     });
 
-    it('the app’s is held to the typed bounds and the test only, not the ceiling or the read', () => {
+    it('the app’s is held to the typed bounds and the test only, and the ceiling only once a threshold is set', () => {
       const startsFrom = (offered: ReturnType<typeof offerBy>) =>
         offered.status === 'offered' ? offered.startingPoint : offered.message;
       expect(startsFrom(offerBy(ramp(300), undefined, 'app'))).toBe(300);
-      expect(startsFrom(offerBy(ramp(300), 150, 'app'))).toBe(300);
+      // #3771's review: once the rider has a threshold, the mark no longer
+      // exempts: the entry is held to a link's ceiling, 110 % of it.
+      expect(startsFrom(offerBy(ramp(300), 150, 'app'))).toBe(startingPointAboveCeiling(150));
+      expect(startsFrom(offerBy(ramp(166), 150, 'app'))).toBe(startingPointAboveCeiling(150));
+      expect(startsFrom(offerBy(ramp(165), 150, 'app'))).toBe(165);
       expect(startsFrom(offerBy(ramp(150), THRESHOLD_UNREADABLE, 'app'))).toBe(150);
       expect(startsFrom(offerBy(ramp(STARTING_POINT_TYPED_MAXIMUM + 1), undefined, 'app'))).toBe(
         STARTING_POINT_OUT_OF_RANGE,

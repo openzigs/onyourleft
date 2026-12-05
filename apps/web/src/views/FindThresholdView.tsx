@@ -24,8 +24,17 @@ import { Button, ButtonLink } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
 import { THRESHOLD_OFFER_TEXT } from '../ride/ThresholdOffer';
 import { hrefFor, routeById } from '../shell/routes';
-import { hrefForRidingBuiltIn, rideFromAppStartingPoint } from '../workouts/built-in-ride';
-import { answersFromQuery, hrefForAnswers, type Answers } from '../workouts/find-threshold/answers';
+import {
+  hrefForRidingBuiltIn,
+  rideFromAppStartingPoint,
+  STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD,
+} from '../workouts/built-in-ride';
+import {
+  answersFromQuery,
+  chooseAnswers,
+  ridingChosenHere,
+  type Answers,
+} from '../workouts/find-threshold/answers';
 import { recommend, type Context } from '../workouts/find-threshold/recommend';
 import {
   CHOOSE_OTHER,
@@ -83,6 +92,14 @@ import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
  * the starting point is this screen's own, so a press marks it as the app's
  * ({@link rideFromHere}) and the Ride screen does not hold it to a link's
  * ceiling.
+ *
+ * ⚠️ Trainer safety (#3771's review): only when every input to it is the
+ * app's. The `riding` answer scales it (up to 3.0 W/kg), and the answers are
+ * the address, so a link can carry one the rider never gave. The mark goes
+ * only on a number worked out from an answer the rider pressed here
+ * (`ridingChosenHere`) and from a record that was read. Otherwise the number
+ * is sent as a link's ({@link startFromForLink}): no mark, and never above
+ * the 200 W a link may carry with no threshold set.
  *
  * ## The suggestion is not announced
  *
@@ -163,6 +180,38 @@ function startFrom(
   return point.kind === 'starting-point' ? point.watts : undefined;
 }
 
+/**
+ * The starting point for a link the Ride screen holds to its ceiling: the
+ * order {@link startFrom} uses, with each source over
+ * {@link STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD} **ignored, not
+ * clamped**, as `startingPoint` itself treats a history estimate above its own
+ * ceiling. The order falls through to the answer alone, whose picks are all at
+ * or under it, so the link is never one the Ride screen refuses and never a
+ * number the rider's own data did not give. What every link from this screen
+ * carried before #3746, and what one still carries whose answer came in the
+ * address or whose record could not be read (#3771's review).
+ */
+function startFromForLink(
+  riding: RidingLately,
+  mass: Kilograms | undefined,
+  fromHistory: Watts | undefined,
+): Watts | undefined {
+  for (const input of [
+    { ridingLately: riding, mass, fromHistory },
+    { ridingLately: riding, mass },
+    { ridingLately: riding },
+  ]) {
+    const point = startingPoint(input);
+    if (
+      point.kind === 'starting-point' &&
+      point.watts <= STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD
+    ) {
+      return point.watts;
+    }
+  }
+  return undefined;
+}
+
 type HistoryAnswer = 'accepted' | 'failed';
 
 export function FindThresholdView({
@@ -172,6 +221,14 @@ export function FindThresholdView({
   context = NOT_YET,
 }: FindThresholdViewProps): JSX.Element {
   const answers = useMemo(() => answersFromQuery(query), [query]);
+  // #3771's review: whether the rider pressed the `riding` answer here, read
+  // from the history entry this screen made — never from the address, which
+  // any link can hold. The entry is marked before its `hashchange` reaches
+  // the router, so it is read here with the query it came with.
+  const ridingIsTheRiders = useMemo(
+    () => ridingChosenHere(answers.riding, globalThis.history.state),
+    [answers],
+  );
   const suggestion = recommend(answers, context);
   const [threshold, setThreshold] = useState<Watts | undefined>(undefined);
   const [mass, setMass] = useState<Kilograms | undefined>(undefined);
@@ -179,6 +236,9 @@ export function FindThresholdView({
   // has, a rider with a threshold would be sent a starting point they do not
   // need, so the links carry none.
   const [athleteRead, setAthleteRead] = useState(false);
+  // #3771's review: a record that could not be read is not "no threshold", so
+  // no number is marked as the app's from it.
+  const [athleteFailed, setAthleteFailed] = useState(false);
   const [history, setHistory] = useState<LoadedHistoryThreshold | undefined>(undefined);
   const [answer, setAnswer] = useState<HistoryAnswer | undefined>(undefined);
   // A ref, not state: two presses inside one render both see the same state.
@@ -200,12 +260,16 @@ export function FindThresholdView({
         if (live) {
           setThreshold(athlete?.thresholdPower);
           setMass(athlete?.mass);
+          setAthleteFailed(false);
           setAthleteRead(true);
         }
       })
       .catch(() => {
         // Unread is unset: the line saying what it is set to is left out.
-        if (live) setAthleteRead(true);
+        if (live) {
+          setAthleteFailed(true);
+          setAthleteRead(true);
+        }
       });
     void loadHistoryThreshold(analysis, at)
       .then((loaded) => {
@@ -234,18 +298,23 @@ export function FindThresholdView({
   }
 
   const choose = (change: Answers): void => {
-    globalThis.location.hash = hrefForAnswers({ ...answers, ...change });
+    chooseAnswers({ ...answers, ...change }, change, globalThis.history.state);
   };
 
   const offered = history?.kind === 'starting-point' ? history : undefined;
   // #3682: no threshold — none set, or no store to hold one — and the
   // answers given: the Ride screen offers the test from this.
+  // #3771's review: the app's own only when the answer is the rider's press
+  // here and the record was read (or there is no store to read); else a
+  // link's, which the Ride screen holds to its ceiling.
+  const appOwn = ridingIsTheRiders && !athleteFailed;
   const from =
     (analysis === undefined || athleteRead) &&
     threshold === undefined &&
     answers.riding !== undefined
-      ? startFrom(answers.riding, mass, offered?.thresholdPower)
+      ? (appOwn ? startFrom : startFromForLink)(answers.riding, mass, offered?.thresholdPower)
       : undefined;
+  const pressFor = (test: ThresholdTestKind) => (appOwn ? rideFromHere(test, from) : undefined);
 
   return (
     // `data-oyl-rides-read` once the six weeks of rides were read, whatever they held:
@@ -298,10 +367,7 @@ export function FindThresholdView({
             ))}
           </ul>
           <p>
-            <ButtonLink
-              href={rideHref(suggestion.test, from)}
-              onClick={rideFromHere(suggestion.test, from)}
-            >
+            <ButtonLink href={rideHref(suggestion.test, from)} onClick={pressFor(suggestion.test)}>
               {GO_TO_RIDE}
             </ButtonLink>
           </p>
@@ -313,7 +379,7 @@ export function FindThresholdView({
               <ButtonLink
                 variant="secondary"
                 href={rideHref(suggestion.other.test, from)}
-                onClick={rideFromHere(suggestion.other.test, from)}
+                onClick={pressFor(suggestion.other.test)}
               >
                 {CHOOSE_OTHER}
               </ButtonLink>

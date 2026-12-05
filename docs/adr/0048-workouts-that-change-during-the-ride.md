@@ -963,6 +963,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   200 W for a rider with none. A threshold read again (a new version or port) does not let the
   old ceiling apply while the new read is pending. And the app's own starting point is told
   apart by a mark on the history entry the app made, which an address cannot carry; it is still
-  held to the typed bounds and to a threshold test. **This does not license** a starting point on
+  held to the typed bounds and to a threshold test. The mark exempts only while the rider has no
+  threshold: once one is set, the entry is held to a link's ceiling. *Find your threshold*'s
+  number is the app's only when every input to it is: its `riding` answer pressed on that screen
+  (marked on its own entry the same way) and the rider's record read. An answer that came in the
+  screen's address, or a record that could not be read, gives a link's number, at most 200 W with
+  no threshold set (#3771's review). **This does not license** a starting point on
   any workout but a threshold test, a clamp, or an exemption carried in an address (a query key
   or a hash flag). The body above is not edited. (#3746)
