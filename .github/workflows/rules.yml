@@ -368,7 +368,8 @@ jobs:
       #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
       #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
       #   for `/`, and synthetic fixtures only. No box, no network, no secret.
-      #   shellcheck reads those scripts too.
+      #   `vps shellcheck` reads those scripts; it is its own entry because
+      #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
       # Every one of these is also what it was before #651 in every other way:
       # the same command, and its failure fails the job. Most checkers need
@@ -397,7 +398,7 @@ jobs:
           'check-doc-links' 'bash scripts/check-doc-links.sh'
           'check-doc-links tests' 'bash scripts/check-doc-links.test.sh'
           'check-pr-text tests' 'bash scripts/check-pr-text.test.sh'
-          'shellcheck' 'shellcheck --version && shellcheck scripts/*.sh apps/instance/deploy/vps/*.sh'
+          'shellcheck' 'shellcheck --version && shellcheck scripts/*.sh'
           'format:check' 'pnpm run format:check'
           'typecheck' 'pnpm run typecheck'
           'accessibility checker tests' 'bash scripts/check-a11y-suite.test.sh'
@@ -423,6 +424,7 @@ jobs:
           'shard results checker tests' 'bash scripts/check-shard-results.test.sh'
           'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
+          'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
 
