@@ -302,6 +302,38 @@ describe('rejoin — ADR 0037 D-8.2', () => {
     expect(room.sockets).toHaveLength(1);
   });
 
+  it('says hello again as version 5, once, to an instance that refuses version 6 — #3749, owner ruling 2026-12-05', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    await flush();
+    room.accept();
+    expect(room.socket.sent).toMatchObject([{ type: 'hello', protocol: 6 }]);
+    room.send({ type: 'refuse', reason: 'protocol-mismatch' });
+    room.closeFromServer(4001, 'protocol-mismatch');
+    await flush();
+    expect(room.sockets).toHaveLength(2);
+    room.accept();
+    expect(room.socket.sent).toMatchObject([{ type: 'hello', protocol: 5 }]);
+    room.welcome(3);
+    expect(s.status).toMatchObject({ kind: 'joined', riderId: 3 });
+  });
+
+  it('takes a second protocol-mismatch, in version 5, as final — #3749', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    for (let i = 0; i < 2; i += 1) {
+      await flush();
+      room.accept();
+      room.send({ type: 'refuse', reason: 'protocol-mismatch' });
+      room.closeFromServer(4001, 'protocol-mismatch');
+    }
+    await clock.advance(10 * 60_000);
+    expect(s.status).toEqual({ kind: 'refused', reason: 'protocol-mismatch' });
+    expect(room.sockets).toHaveLength(2);
+  });
+
   it('asks again with a fresh ticket when one was spent or expired on the way, a few times', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();

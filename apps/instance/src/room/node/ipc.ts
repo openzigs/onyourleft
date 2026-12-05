@@ -97,6 +97,12 @@ export type ToWorker =
   | { readonly type: 'rooms'; readonly id: number }
   /** The owner ended a room (#2612): every socket in it closed `4005 room-closed`, and the room let go. */
   | { readonly type: 'end'; readonly id: number; readonly roomId: string }
+  /**
+   * Let go of a socket taken on probation (#3749's review): its place is
+   * needed for a rider who may be rejoining a held seat. Left alone if it is
+   * seated or its hello is being answered. No answer.
+   */
+  | { readonly type: 'evict'; readonly socketId: string }
   | { readonly type: 'shutdown' };
 
 export type FromWorker =
@@ -111,7 +117,16 @@ export type FromWorker =
   | { readonly type: 'race-started'; readonly roomId: string }
   | { readonly type: 'race-finished'; readonly roomId: string }
   | { readonly type: 'room-closed'; readonly roomId: string; readonly phase: RoomPhase }
-  | { readonly type: 'socket-closed'; readonly socketId: string }
+  | {
+      readonly type: 'socket-closed';
+      readonly socketId: string;
+      /**
+       * The room this socket was handed for, when it closed without this
+       * worker holding that room (#3749's review): its handshake was declined
+       * or its plan rejected, so no `room-closed` will follow for it.
+       */
+      readonly unheldRoom?: string;
+    }
   /** This worker's seats on the road changed (#3749): counts only. */
   | { readonly type: 'seats'; readonly seated: number; readonly held: number }
   /** May a hello take a new seat? (#3749) Answered `seat-granted`. */

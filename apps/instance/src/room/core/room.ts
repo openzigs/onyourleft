@@ -141,6 +141,7 @@ import {
   FLAG_COASTING,
   FLAG_FINISHED,
   FLAG_PLAUSIBILITY,
+  INSTANCE_FULL_PROTOCOL_VERSION,
   MAXIMUM_GAP_DECISECONDS,
   MAXIMUM_ITEM_EVENTS,
   MAXIMUM_RACE_OFFSET_CENTIMETRES,
@@ -201,10 +202,18 @@ export type Admit = (ticket: string) => Admission | undefined;
  */
 export type MayTakeSeat = () => boolean;
 
-/** What the adapter must do. */
+/**
+ * What the adapter must do. A close's `refusal` is the refusal it says when
+ * the client's version could not decode the `refuse` for it, which was then
+ * not sent (#3749: `instance-full` to a version-5 client).
+ */
 export type Outbound =
   | { readonly kind: 'send'; readonly connection: ConnectionId; readonly message: RoomMessage }
-  | { readonly kind: 'close'; readonly connection: ConnectionId };
+  | {
+      readonly kind: 'close';
+      readonly connection: ConnectionId;
+      readonly refusal?: RefuseReason;
+    };
 
 export type RoomPhase = 'lobby' | 'countdown' | 'running' | 'finished' | 'closed';
 
@@ -467,7 +476,12 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     ];
   }
 
-  function hello(connection: ConnectionId, ticket: string, nowMs: number): Outbound[] {
+  function hello(
+    connection: ConnectionId,
+    ticket: string,
+    protocol: number,
+    nowMs: number,
+  ): Outbound[] {
     if (phase === 'finished' || phase === 'closed') {
       return refuseAndClose(connection, 'room-closed');
     }
@@ -497,7 +511,11 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     // #3749: the instance's own ceiling, last, and only for a NEW seat — a
     // rejoin was attached above and never asks.
     if (mayTakeSeat !== undefined && !mayTakeSeat()) {
-      return refuseAndClose(connection, 'instance-full');
+      // A version-5 build cannot decode this refusal (the owner's ruling of
+      // 2026-12-05 seats it all the same): it is told by the close code alone.
+      return protocol < INSTANCE_FULL_PROTOCOL_VERSION
+        ? [{ kind: 'close', connection, refusal: 'instance-full' }]
+        : refuseAndClose(connection, 'instance-full');
     }
     const mass: Kilograms = kilograms(admission.declaredMassKilograms);
     const seat: Seat = {
@@ -958,7 +976,7 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       }
       const { message } = decoded;
       if (message.type === 'hello') {
-        return seat === undefined ? hello(connection, message.ticket, nowMs) : [];
+        return seat === undefined ? hello(connection, message.ticket, message.protocol, nowMs) : [];
       }
       if (seat === undefined) {
         return [{ kind: 'close', connection }];

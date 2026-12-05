@@ -103,12 +103,20 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
         headers: message.request.headers,
         socket: handle,
       };
+      // #3749's review: a socket that closes while this worker does not hold
+      // its room — a declined handshake, a rejected plan — says so, or the
+      // router would count the room as running for good.
+      const roomId = message.plan.roomId;
+      const closed = (): FromWorker =>
+        host.holds(roomId)
+          ? { type: 'socket-closed', socketId: message.socketId }
+          : { type: 'socket-closed', socketId: message.socketId, unheldRoom: roomId };
       let roomSettings;
       try {
         roomSettings = settingsFromPlan(message.plan);
       } catch {
         handle.destroy();
-        send({ type: 'socket-closed', socketId: message.socketId });
+        send(closed());
         return;
       }
       wss.handleUpgrade(
@@ -131,7 +139,7 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
       // A handshake `ws` refused (a bad key, a wrong version) destroys the
       // socket without calling back; the router still holds its copy.
       handle.once('close', () => {
-        if (handle.destroyed) send({ type: 'socket-closed', socketId: message.socketId });
+        if (handle.destroyed) send(closed());
       });
       return;
     }
@@ -168,6 +176,9 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
       return;
     case 'end':
       send({ type: 'ended', id: message.id, ok: host.end(message.roomId) });
+      return;
+    case 'evict':
+      host.evict(message.socketId);
       return;
     case 'metrics':
       send({

@@ -64,6 +64,7 @@
 
 import { fieldDraftFactors } from '@onyourleft/physics';
 import {
+  ACCEPTED_PROTOCOL_VERSIONS,
   decodeRoomMessage,
   encodeMessage,
   PROTOCOL_VERSION,
@@ -373,6 +374,13 @@ export class RoomSession {
   #retry: unknown;
   #attempt = 0;
   #ticketRefusals = 0;
+  /**
+   * The version this session says hello with: {@link PROTOCOL_VERSION}, until
+   * an instance refuses it `protocol-mismatch` — an instance still on version
+   * 5 (#3749, the owner's ruling of 2026-12-05) — and then the oldest this
+   * build still speaks, once. Such an instance never sends `instance-full`.
+   */
+  #protocol = PROTOCOL_VERSION;
   #sequence = 0;
   #lostSince: number | undefined;
   #snapshots: SnapshotBuffer | undefined;
@@ -604,7 +612,7 @@ export class RoomSession {
         if (!current()) return;
         this.#send({
           type: 'hello',
-          protocol: PROTOCOL_VERSION,
+          protocol: this.#protocol,
           physicsVersion: this.#options.physicsVersion,
           ticket,
         });
@@ -710,6 +718,13 @@ export class RoomSession {
             return;
           }
           this.#lose();
+          return;
+        }
+        const oldest = Math.min(...ACCEPTED_PROTOCOL_VERSIONS);
+        if ((refusedWith === 'protocol-mismatch' || code === 4001) && this.#protocol > oldest) {
+          // An instance on an older version: say hello again in it, at once.
+          this.#protocol = oldest;
+          void this.#connect();
           return;
         }
         if (refusedWith !== undefined) {

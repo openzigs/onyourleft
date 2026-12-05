@@ -192,6 +192,22 @@ describe('the instance’s seat ceiling — #3749', () => {
     expect(asked()).toBe(askedBefore);
   });
 
+  it('seats a version-5 client and a version-6 client alike — the owner’s ruling of 2026-12-05', () => {
+    const { room } = ceilinged(() => true);
+    const five = room.receive(1, helloText('ticket-ann', { protocol: 5 }), 0);
+    const six = room.receive(2, helloText('ticket-bob', { protocol: 6 }), 0);
+    expect(sentTo(five, 1)[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+    expect(sentTo(six, 2)[0]).toMatchObject({ type: 'welcome', riderId: 1 });
+  });
+
+  it('refuses a version-5 client instance-full by its close alone, never with a refusal it cannot decode', () => {
+    const { room } = ceilinged(() => false);
+    const out = room.receive(1, helloText('ticket-ann', { protocol: 5 }), 0);
+    expect(sentTo(out, 1)).toEqual([]);
+    expect(out).toEqual([{ kind: 'close', connection: 1, refusal: 'instance-full' }]);
+    expect(room.view().seats).toEqual([]);
+  });
+
   it('is asked last: a refused ticket and a full room keep their own reasons', () => {
     const { room, asked } = ceilinged(() => false);
     expect(sentTo(room.receive(1, helloText('forged'), 0), 1)).toEqual([

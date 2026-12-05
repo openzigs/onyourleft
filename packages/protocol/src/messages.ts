@@ -88,10 +88,26 @@
  * ({@link RefuseReason}) — the instance it runs on holds as many riders,
  * rooms or sockets as its operator set. The decoder refuses an enum value it
  * does not know (`bad-value`), so a version-5 build would read that refusal as
- * a malformed message and be left with only its close code; it is refused
- * `protocol-mismatch` at its hello instead, as version 5 refused version 4.
+ * a malformed message and be left with only its close code. ⚠️ Unlike every
+ * version before it, version 6 does NOT refuse the version before it: see
+ * {@link ACCEPTED_PROTOCOL_VERSIONS}.
  */
 export const PROTOCOL_VERSION = 6;
+
+/**
+ * The versions a room seats (#3749, the owner's ruling of 2026-12-05): 6 and
+ * 5, so the apps already installed are not locked out of rooms by an
+ * instance that runs version 6. A room never sends a version-5 client the
+ * `instance-full` refusal it cannot decode — only its close code, `4007` —
+ * and a version-6 client refused `protocol-mismatch` by an instance still on
+ * version 5 says hello again as version 5, which such an instance never
+ * refuses `instance-full`. ⚠️ Version 5 is to be dropped after the next store
+ * release, in a change of its own.
+ */
+export const ACCEPTED_PROTOCOL_VERSIONS: readonly number[] = [5, PROTOCOL_VERSION];
+
+/** The first version that decodes a `refuse` naming `instance-full` (#3749). */
+export const INSTANCE_FULL_PROTOCOL_VERSION = 6;
 
 /** Where a rider's hands are, fixed by the race — `@onyourleft/physics`' `RidingPosition`. */
 export type RidingPosition = 'upright' | 'hoods' | 'drops';

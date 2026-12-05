@@ -55,8 +55,9 @@ export const ROOM_LOST: CloseFrame = { code: 1011, reason: 'room-lost' };
 export const TOO_SLOW: CloseFrame = { code: 4008, reason: 'too-slow' };
 
 /**
- * The close frame for each connection the batch closes. A close after a
- * `refuse` to the same connection is that refusal's; a close in a batch that
+ * The close frame for each connection the batch closes. A close that names
+ * its refusal, or comes after a `refuse` to the same connection, is that
+ * refusal's; a close in a batch that
  * welcomed another connection is the same athlete being `replaced`; any other
  * is a socket that sent something other than a hello first.
  */
@@ -72,7 +73,7 @@ export function closeFrames(out: readonly Outbound[]): Map<ConnectionId, CloseFr
   }
   for (const o of out) {
     if (o.kind !== 'close') continue;
-    const reason = refused.get(o.connection);
+    const reason = o.refusal ?? refused.get(o.connection);
     if (reason !== undefined) frames.set(o.connection, REFUSAL_CLOSE[reason]);
     else if ([...welcomed].some((c) => c !== o.connection)) frames.set(o.connection, REPLACED);
     else frames.set(o.connection, HELLO_EXPECTED);

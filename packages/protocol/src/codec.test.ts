@@ -21,6 +21,7 @@ import {
   type RefusalReason,
 } from './codec';
 import {
+  ACCEPTED_PROTOCOL_VERSIONS,
   FLAG_BOT,
   FLAG_COASTING,
   FLAG_PLAUSIBILITY,
@@ -407,9 +408,14 @@ describe('what the decoder refuses — one check, one reason', () => {
     );
   });
 
-  it('refuses a version-5 build, which would refuse an instance-full refusal as malformed — #3749', () => {
+  it('accepts a version-5 build beside version 6, by the owner’s ruling of 2026-12-05 — #3749', () => {
     expect(PROTOCOL_VERSION).toBe(6);
-    expect(refusalOf(decodeClientMessage(hello({ protocol: 5 }), PHYSICS))).toBe(
+    expect(ACCEPTED_PROTOCOL_VERSIONS).toEqual([5, 6]);
+    for (const protocol of [5, 6]) {
+      const decoded = decodeClientMessage(hello({ protocol }), PHYSICS);
+      expect(decoded.ok && decoded.message).toMatchObject({ type: 'hello', protocol });
+    }
+    expect(refusalOf(decodeClientMessage(hello({ protocol: 7 }), PHYSICS))).toBe(
       'protocol-mismatch',
     );
   });

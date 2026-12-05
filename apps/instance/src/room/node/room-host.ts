@@ -158,6 +158,11 @@ export interface HostOptions {
    * `1008 hello-expected` (#3749). {@link DEFAULT_HELLO_DEADLINE_MS}; `0` sets none.
    */
   readonly helloDeadlineMs?: number;
+  /**
+   * Wall milliseconds a socket the room closed has to answer the close before
+   * it is terminated (#3749's review). {@link DEFAULT_CLOSE_GRACE_MS}.
+   */
+  readonly closeGraceMs?: number;
   /** Unsent bytes past which a client is terminated. {@link DEFAULT_MAXIMUM_BUFFERED_BYTES}. */
   readonly maxBufferedBytes?: number;
   /** How often each socket is pinged, in wall milliseconds. `0` sends no ping. */
@@ -285,6 +290,15 @@ export const DEFAULT_PING_INTERVAL_MS = 25_000;
  */
 export const DEFAULT_HELLO_DEADLINE_MS = 10_000;
 
+/**
+ * One second for a peer to answer a close the room sent (#3749's review), as
+ * the router gives a refused upgrade. ⚠️ `ws` alone waits thirty seconds for
+ * a peer that never answers, and the router counts the socket until then — so
+ * a socket closed at its hello deadline went on holding a place under the
+ * socket ceiling long after it was "let go".
+ */
+export const DEFAULT_CLOSE_GRACE_MS = 1_000;
+
 /** How many tick latenesses a host keeps for its percentiles: ten minutes of one room. */
 const LATENESS_SAMPLES = 600;
 
@@ -308,6 +322,8 @@ interface Connection {
   readonly probation: boolean;
   /** The hello deadline's timer, until it is seated or gone. */
   deadline: TimerHandle | undefined;
+  /** It has sent a hello (#3749's review): it is not evicted while that is answered. */
+  greeting: boolean;
 }
 
 interface HostedRoom {
@@ -437,7 +453,7 @@ export class RoomHost {
       socket.on('close', () => this.#options.onSocketClosed?.(socketId));
       socket.send(encodeMessage({ type: 'refuse', reason: 'room-closed' }));
       const frame = REFUSAL_CLOSE['room-closed'];
-      socket.close(frame.code, frame.reason);
+      this.#closeSocket(socket, frame.code, frame.reason);
       return;
     }
     const hosted = this.#rooms.get(roomId) ?? this.#open(roomId, settings, startedBy);
@@ -456,6 +472,7 @@ export class RoomHost {
       seated: false,
       probation,
       deadline: undefined,
+      greeting: false,
     };
     hosted.nextConnection += 1;
     hosted.connections.set(connection.id, connection);
@@ -470,6 +487,7 @@ export class RoomHost {
       // as a malformed report from a rider is (and as the Durable Object does).
       if (isBinary) return;
       const text = (data as Buffer).toString('utf8');
+      if (!connection.seated && helloTicket(text) !== undefined) connection.greeting = true;
       connection.chain = connection.chain.then(() => this.#receive(hosted, connection, text));
     });
     socket.on('pong', () => {
@@ -578,7 +596,7 @@ export class RoomHost {
       connection.gone = true;
       connection.sent += 2;
       connection.socket.send(encodeMessage({ type: 'refuse', reason: 'room-closed' }));
-      connection.socket.close(frame.code, frame.reason);
+      this.#closeSocket(connection.socket, frame.code, frame.reason);
       this.#count(frame.reason);
       this.#protocolClose(hosted, frame.reason);
     }
@@ -587,6 +605,37 @@ export class RoomHost {
     this.#options.onRoomClosed?.(roomId, phase);
     this.#reportSeats(hosted);
     return true;
+  }
+
+  /** Whether this host holds `roomId`: a socket opened it and it has not been let go. */
+  holds(roomId: string): boolean {
+    return this.#rooms.has(roomId);
+  }
+
+  /**
+   * The router needs `socketId`'s place under the socket ceiling for a rider
+   * who may be rejoining a held seat (#3749's review): it is sent `refuse
+   * instance-full` and closed `4007`, unless it is seated or its hello is
+   * being answered — a rejoin in progress is never evicted. `false` when it
+   * was left alone, or this host does not hold it.
+   */
+  evict(socketId: string): boolean {
+    for (const hosted of this.#rooms.values()) {
+      for (const connection of hosted.connections.values()) {
+        if (connection.socketId !== socketId) continue;
+        if (connection.seated || connection.greeting || connection.gone) return false;
+        const frame = REFUSAL_CLOSE['instance-full'];
+        connection.closedByRoom = true;
+        connection.gone = true;
+        connection.sent += 2;
+        connection.socket.send(encodeMessage({ type: 'refuse', reason: 'instance-full' }));
+        this.#closeSocket(connection.socket, frame.code, frame.reason);
+        this.#count(frame.reason);
+        this.#protocolClose(hosted, frame.reason);
+        return true;
+      }
+    }
+    return false;
   }
 
   /** One tick of `roomId` now — what the timer does, and what a driven test does itself. */
@@ -714,15 +763,21 @@ export class RoomHost {
       hosted.admitted.set(ticket, admission);
       granted = grant;
     }
-    if (!connection.gone) {
-      hosted.mayTakeSeat = !connection.probation && (ceiling === undefined || granted);
-      this.#call(hosted, (room) => room.receive(connection.id, text, this.#options.now()));
+    try {
+      if (!connection.gone) {
+        hosted.mayTakeSeat = !connection.probation && (ceiling === undefined || granted);
+        this.#call(hosted, (room) => room.receive(connection.id, text, this.#options.now()));
+      }
+    } finally {
       hosted.mayTakeSeat = true;
+      connection.greeting = false;
+      // The seat it took is in the count told above; only now is the grant
+      // given back — and given back whatever happened, the socket gone during
+      // the lookup or the call thrown, or the ceiling would shrink for good.
+      if (granted) ceiling?.release();
+      // An admission the room did not spend (the socket was already seated) is dropped.
+      if (ticket !== undefined) hosted.admitted.delete(ticket);
     }
-    // The seat it took is in the count told above; only now is the grant given back.
-    if (granted) ceiling?.release();
-    // An admission the room did not spend (the socket was already seated) is dropped.
-    if (ticket !== undefined) hosted.admitted.delete(ticket);
     this.#options.onHandled?.(hosted.roomId, connection.id);
   }
 
@@ -733,7 +788,7 @@ export class RoomHost {
     connection.closedByRoom = true;
     connection.gone = true;
     connection.sent += 1;
-    connection.socket.close(HELLO_EXPECTED.code, HELLO_EXPECTED.reason);
+    this.#closeSocket(connection.socket, HELLO_EXPECTED.code, HELLO_EXPECTED.reason);
     this.#count(HELLO_EXPECTED.reason);
     this.#protocolClose(hosted, HELLO_EXPECTED.reason);
   }
@@ -832,10 +887,13 @@ export class RoomHost {
         const frame = frames.get(o.connection);
         connection.closedByRoom = true;
         connection.sent += 1;
-        connection.socket.close(frame?.code, frame?.reason);
+        this.#closeSocket(connection.socket, frame?.code, frame?.reason);
         if (frame !== undefined) {
-          // A refusal was counted at its `refuse`; the rest are counted here.
-          if (!Object.values(REFUSAL_CLOSE).includes(frame)) this.#count(frame.reason);
+          // A refusal was counted at its `refuse`; the rest — and a refusal
+          // told by its close alone (#3749) — are counted here.
+          if (o.refusal !== undefined || !Object.values(REFUSAL_CLOSE).includes(frame)) {
+            this.#count(frame.reason);
+          }
           this.#protocolClose(hosted, frame.reason);
         }
       }
@@ -849,6 +907,21 @@ export class RoomHost {
       connection.socket.terminate();
       this.#apply(hosted, hosted.room.disconnect(connection.id, this.#options.now()));
     }
+  }
+
+  /**
+   * Starts the close handshake, and terminates the socket if its peer has not
+   * answered within {@link HostOptions.closeGraceMs} (#3749's review): only
+   * its `close` lets the router stop counting it.
+   */
+  #closeSocket(socket: WebSocket, code?: number, reason?: string): void {
+    socket.close(code, reason);
+    const timer = setTimeout(
+      () => socket.terminate(),
+      this.#options.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS,
+    );
+    timer.unref();
+    socket.once('close', () => clearTimeout(timer));
   }
 
   #protocolClose(hosted: HostedRoom, reason: string): void {

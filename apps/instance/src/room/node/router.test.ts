@@ -5,6 +5,8 @@
  * room workers forked by the router, real `ws` clients over loopback.
  */
 
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,12 +16,13 @@ import { encodeMessage, type Frame } from '@onyourleft/protocol';
 
 import { logEvent, REDACTED } from '../../log.ts';
 import { helloText } from '../core/room-testing.ts';
-import { until } from './node-room-testing.ts';
+import { silentPeer, until } from './node-room-testing.ts';
 import {
   closeFrameBytes,
   HANDSHAKE_HEADERS,
   handshakeHeaders,
   roomHash,
+  RoomRouter,
   type RoomLookup,
 } from './router.ts';
 import {
@@ -223,11 +226,13 @@ describe('what is refused before any room state changes — #780 criterion 1', (
     // still names that worker. A rejoin routed then reaches a worker that
     // holds no such room. The router is put in exactly that state: the first
     // upgrade places the room on the one worker, whose plan it cannot open —
-    // so the worker never holds it, and never sends `room-closed` to clear
-    // the placement either.
+    // so the worker never holds it. The real worker says so and the router
+    // gives the placement back (#3749's review); this one's notice is
+    // stripped, which is the router not having read it yet.
     let lookups = 0;
     harness = await startRouter({
       workers: 1,
+      workerModule: fileURLToPath(new URL('./late-notice-worker-testing.ts', import.meta.url)),
       lookup: (roomId) => {
         lookups += 1;
         return Promise.resolve(
@@ -538,5 +543,156 @@ describe('an instance’s ceilings, through the router and its workers — #3749
     const annAgain = await join('full', 'ticket-ann');
     await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
     expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+  });
+});
+
+describe('the counts give back what they took — #3749’s review', () => {
+  const worker = (name: string) => fileURLToPath(new URL(`./${name}`, import.meta.url));
+
+  it('gives a room back to the rooms ceiling when its worker declined the first socket’s handshake', async () => {
+    harness = await startRouter({ workers: 1, ceilings: { rooms: 1 } });
+    const declined = silentPeer(`${harness.url}/v1/rooms/first/socket`, null);
+    expect(await declined.upgraded).toBe(false);
+    await until(() => harness?.router.counts().rooms === 0, 'the room given back', WAIT_MS);
+    expect(harness.router.counts()).toEqual({ sockets: 0, rooms: 0, seated: 0 });
+    expect(harness.router.holds('first')).toBe(false);
+    const ann = await join('second', 'ticket-ann');
+    await until(() => welcomed(ann), 'ann’s welcome in the next room', WAIT_MS);
+  });
+
+  it('gives a room back to the rooms ceiling when its worker could not build it from its plan', async () => {
+    harness = await startRouter({
+      workers: 1,
+      ceilings: { rooms: 1 },
+      lookup: (roomId) =>
+        Promise.resolve({
+          kind: 'open',
+          plan: roomId === 'broken' ? ridePlan(roomId, { grades: [[5, 0]] }) : ridePlan(roomId),
+        }),
+    });
+    await expect(join('broken', 'ticket-ann')).rejects.toThrow();
+    await until(() => harness?.router.counts().rooms === 0, 'the room given back', WAIT_MS);
+    const bob = await join('second', 'ticket-bob');
+    await until(() => welcomed(bob), 'bob’s welcome in the next room', WAIT_MS);
+  });
+
+  it('uncounts a socket whose hand-over to its worker failed, and answers it 503', async () => {
+    harness = await startRouter({
+      workers: 1,
+      respawn: false,
+      ceilings: { sockets: 5 },
+      workerModule: worker('handoff-fails-worker-testing.ts'),
+    });
+    const pid = harness.router.workers()[0]?.pid;
+    try {
+      await expect(join('lost', 'ticket-ann')).rejects.toThrow('upgrade answered 503');
+      await until(() => harness?.router.counts().sockets === 0, 'the socket uncounted', WAIT_MS);
+    } finally {
+      if (pid !== undefined) process.kill(pid, 'SIGKILL');
+    }
+  });
+
+  it('answers a socket waiting on a worker that dies before it is ready, and uncounts it', async () => {
+    const router = new RoomRouter({
+      workers: 1,
+      respawn: false,
+      ceilings: { sockets: 5 },
+      workerModule: worker('dies-unready-worker-testing.ts'),
+      worker: { compression: false, maxBufferedBytes: 256 * 1024, pingIntervalMs: 0 },
+      lookup: (roomId) => Promise.resolve({ kind: 'open', plan: ridePlan(roomId) }),
+      admit: () => undefined,
+    });
+    const started = router.start();
+    const server = createServer();
+    server.on('upgrade', (request, socket, head) => {
+      if (!router.upgrade(request, socket, head)) socket.destroy();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const waiting = joinRoom(`ws://127.0.0.1:${String(port)}`, 'early', 'ticket-ann');
+      await until(() => router.counts().sockets === 1, 'the socket waiting', WAIT_MS);
+      await expect(waiting).rejects.toThrow('upgrade answered 503');
+      expect(router.counts().sockets).toBe(0);
+      await started;
+    } finally {
+      await router.stop(500);
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+});
+
+describe('a rider rejoining a held seat past the socket ceiling — #3749’s review', () => {
+  it('evicts a silent socket from the probation place, so the seat’s owner gets back in', async () => {
+    harness = await startRouter({ workers: 1, ceilings: { sockets: 2 } });
+    const ann = await join('held', 'ticket-ann');
+    const bob = await join('held', 'ticket-bob');
+    await until(() => welcomed(ann) && welcomed(bob), 'both welcomes', WAIT_MS);
+    ann.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 1, 'ann’s socket to go', WAIT_MS);
+    // Two sockets that say nothing take Ann’s freed place and the one
+    // probation place her held seat opens.
+    await join('held', undefined);
+    const squatter = await join('held', undefined);
+    expect(harness.router.counts().sockets).toBe(3);
+    // Ann comes back: the oldest silent probation socket is evicted for her.
+    const annAgain = await join('held', 'ticket-ann');
+    await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+    expect(await squatter.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(squatter.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+  });
+});
+
+describe('the socket ceiling is asked before the room is looked up — #3749’s review', () => {
+  it('refuses a socket past the socket ceiling without a lookup', async () => {
+    let lookups = 0;
+    harness = await startRouter({
+      workers: 1,
+      ceilings: { sockets: 1 },
+      lookup: (roomId) => {
+        lookups += 1;
+        return Promise.resolve({ kind: 'open', plan: ridePlan(roomId) });
+      },
+    });
+    const ann = await join('one', 'ticket-ann');
+    await until(() => welcomed(ann), 'ann’s welcome', WAIT_MS);
+    const late = await join('one', 'ticket-bob');
+    expect(await late.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(lookups).toBe(1);
+  });
+});
+
+describe('a socket the room closes is let go even when its peer never answers — #3749’s review', () => {
+  it('cuts off a refused peer that ignores the close, within the refusal’s grace', async () => {
+    harness = await startRouter({ workers: 1, ceilings: { rooms: 1 } });
+    const ann = await join('first', 'ticket-ann');
+    await until(() => welcomed(ann), 'ann’s welcome', WAIT_MS);
+    const peer = silentPeer(`${harness.url}/v1/rooms/second/socket`);
+    expect(await peer.upgraded).toBe(true);
+    let gone = false;
+    void peer.closed.then(() => {
+      gone = true;
+    });
+    await until(() => gone, 'the refused peer to be cut off', WAIT_MS);
+  });
+});
+
+describe('protocol versions 5 and 6, side by side — the owner’s ruling of 2026-12-05', () => {
+  it('seats a version-5 and a version-6 client, and refuses each instance-full in the words it can read', async () => {
+    harness = await startRouter({ workers: 1, ceilings: { seated: 2 } });
+    const five = await join('mixed', undefined);
+    five.socket.send(helloText('ticket-ann', { protocol: 5 }));
+    await until(() => welcomed(five), 'the version-5 welcome', WAIT_MS);
+    const six = await join('mixed', 'ticket-bob');
+    await until(() => welcomed(six), 'the version-6 welcome', WAIT_MS);
+    const lateFive = await join('mixed', undefined);
+    lateFive.socket.send(helloText('ticket-cat', { protocol: 5 }));
+    expect(await lateFive.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(lateFive.messages).toEqual([]);
+    const lateSix = await join('mixed', 'ticket-dee');
+    expect(await lateSix.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(lateSix.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
   });
 });
