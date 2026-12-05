@@ -31,11 +31,13 @@ import { describe, expect, it } from 'vitest';
 import {
   ANDROID_TRAITS,
   createCapacitorTransport,
+  DISCOVERY_DEADLINE,
   FORGET_DEADLINE,
   IOS_TRAITS,
   type CapacitorRememberedDevice,
 } from './transport';
 import {
+  CHARACTERISTIC_NOT_FOUND_MESSAGE,
   NOT_INITIALIZED_MESSAGE,
   SCRIPTED_DEVICE,
   scriptedPort,
@@ -443,6 +445,8 @@ describe('the scripted plugin enforces the ordering the real one has (#230)', ()
     // #370. It reads a table rather than the device, and it is guarded all the
     // same: the plugin's own `assertBluetoothAdapter` fronts every call.
     ['getServices', (port) => port.getServices('AA:BB')],
+    // #3713. Guarded by the plugin like every other GATT call.
+    ['discoverServices', (port) => port.discoverServices('AA:BB')],
     // #1435. A read of the phone's own radio, and the plugin guards it too.
     ['readRssi', (port) => port.readRssi('AA:BB')],
     // #1825. A link-parameter request for a controller; guarded by the plugin too.
@@ -1602,5 +1606,198 @@ describe('an initialisation that never answers is not shared for ever (#322)', (
     // the healthy initialisation and the next caller re-asks the platform.
     await expect(transport.availability()).resolves.toEqual({ kind: 'available' });
     expect(initializeCalls).toBe(2);
+  });
+});
+
+describe('#3713 — nothing is read, written or subscribed before service discovery finishes', () => {
+  /** Let every pending promise chain drain. @see the #322 block's `flush` */
+  const flush = async (): Promise<void> => {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  };
+
+  /** A promise the test settles by hand: the discovery Android is still running. */
+  const deferred = () => {
+    let settle: () => void = () => undefined;
+    const promise = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    return { promise, settle };
+  };
+
+  /** The transport with a scheduler this test fires by hand. */
+  const handScheduled = (
+    stack: ScriptedStack,
+    platform: 'android' | 'ios' = 'android',
+    profiles: readonly GattProfile[] = [compositeProfile],
+  ) => {
+    const deadlines: { readonly fire: () => void; readonly after: Seconds }[] = [];
+    const plugin = scriptedPort(stack);
+    const transport: SensorTransport = createCapacitorTransport({
+      platform,
+      plugin,
+      profiles,
+      now: () => AT,
+      schedule: (callback, after) => {
+        const entry = { fire: callback, after };
+        deadlines.push(entry);
+        return () => {
+          const index = deadlines.indexOf(entry);
+          if (index >= 0) {
+            deadlines.splice(index, 1);
+          }
+        };
+      },
+    });
+    return { plugin, transport, deadlines };
+  };
+
+  it('the scripted plugin answers a read before discovery as the tablet did', async () => {
+    // The double is the reproduction: `connect` has resolved, the table has not.
+    const discovery = deferred();
+    const plugin = scriptedPort({ discoveryWaitsFor: discovery.promise });
+    await plugin.initialize();
+    await plugin.connect(SCRIPTED_DEVICE.deviceId, () => undefined);
+    await expect(
+      plugin.read(SCRIPTED_DEVICE.deviceId, POWER_SERVICE, POWER_FEATURE),
+    ).rejects.toThrowError(CHARACTERISTIC_NOT_FOUND_MESSAGE);
+    await expect(
+      plugin.startNotifications(
+        SCRIPTED_DEVICE.deviceId,
+        POWER_SERVICE,
+        POWER_CHARACTERISTIC,
+        () => undefined,
+      ),
+    ).rejects.toThrowError(CHARACTERISTIC_NOT_FOUND_MESSAGE);
+    await expect(
+      plugin.write(SCRIPTED_DEVICE.deviceId, POWER_SERVICE, POWER_CHARACTERISTIC, EMPTY_VALUE),
+    ).rejects.toThrowError(CHARACTERISTIC_NOT_FOUND_MESSAGE);
+    // A write refused for want of a table never reached the trainer.
+    expect(plugin.writes).toEqual([]);
+    discovery.settle();
+    await flush();
+    await expect(
+      plugin.write(SCRIPTED_DEVICE.deviceId, POWER_SERVICE, POWER_CHARACTERISTIC, EMPTY_VALUE),
+    ).resolves.toBeUndefined();
+  });
+
+  it('waits for discovery before the Feature read and the first subscription', async () => {
+    const discovery = deferred();
+    const feature = new DataView(new Uint8Array([0]).buffer);
+    const { plugin, transport } = handScheduled(
+      {
+        discoveryWaitsFor: discovery.promise,
+        reads: { [`${POWER_SERVICE}|${POWER_FEATURE}`]: feature },
+      },
+      'android',
+      [describingProfile],
+    );
+    const device = await transport.discover({ capabilities: [] });
+    const readings: unknown[] = [];
+
+    // What the ride controller does: connect, then subscribe at once.
+    const paired = transport.connect(device.identity.id).then(async () =>
+      transport.subscribe(device.identity.id, 'power', (reading) => {
+        readings.push(reading.power);
+      }),
+    );
+    await flush();
+    // Still waiting on discovery: no read and no notification was asked for.
+    expect(plugin.calls.filter((call) => /^(read|startNotifications):/.test(call))).toEqual([]);
+    expect(transport.connectionState(device.identity.id)).toBe('connecting');
+
+    discovery.settle();
+    await expect(paired).resolves.toBeTypeOf('function');
+
+    const order = plugin.calls.filter((call) =>
+      /^(connect|discoverServices|read|startNotifications):/.test(call),
+    );
+    expect(order).toEqual([
+      `connect:${SCRIPTED_DEVICE.deviceId}`,
+      `discoverServices:${SCRIPTED_DEVICE.deviceId}`,
+      `read:${POWER_SERVICE}|${POWER_FEATURE}`,
+      `startNotifications:${POWER_SERVICE}|${POWER_CHARACTERISTIC}`,
+    ]);
+    // The Feature read reached the device, so its answer narrowed the list.
+    expect([...device.capabilities]).toEqual(['power']);
+    plugin.notify(POWER_SERVICE, POWER_CHARACTERISTIC, EMPTY_VALUE);
+    expect(readings).toEqual([watts(220)]);
+  });
+
+  it('retries a failed discovery once, silently, and connects', async () => {
+    const { plugin, transport } = handScheduled({ discoveryFailures: 1 });
+    const device = await transport.discover({ capabilities: [] });
+    await transport.connect(device.identity.id);
+    expect(transport.connectionState(device.identity.id)).toBe('connected');
+    expect(plugin.calls.filter((call) => call.startsWith('discoverServices:'))).toHaveLength(2);
+  });
+
+  it('reports services-unresolved after the retry fails too, lets the link go, and can be tried again', async () => {
+    const { plugin, transport } = handScheduled({ discoveryFailures: 2 });
+    const device = await transport.discover({ capabilities: [] });
+    const failure = await transport.connect(device.identity.id).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(isSensorError(failure, 'services-unresolved')).toBe(true);
+    // Ours, not the plugin's: the plugin's words stay on `cause`.
+    expect((failure as Error).message).not.toContain('Service discovery failed');
+    expect(plugin.calls.filter((call) => call.startsWith('discoverServices:'))).toHaveLength(2);
+    // The GATT link is let go, so the trainer is not held by a link nobody uses.
+    expect(plugin.calls.at(-1)).toBe(`disconnect:${SCRIPTED_DEVICE.deviceId}`);
+    expect(transport.connectionState(device.identity.id)).toBe('disconnected');
+    // Nothing was read or subscribed against a table that was never listed.
+    expect(plugin.calls.some((call) => /^(read|startNotifications):/.test(call))).toBe(false);
+
+    // The next press goes through: the double's failures are spent.
+    await transport.connect(device.identity.id);
+    expect(transport.connectionState(device.identity.id)).toBe('connected');
+  });
+
+  it('bounds a discovery the plugin never answers, retries once, then gives up', async () => {
+    const { plugin, transport, deadlines } = handScheduled({
+      neverAnswers: new Set(['discoverServices']),
+    });
+    const device = await transport.discover({ capabilities: [] });
+    let settled: unknown = 'pending';
+    void transport.connect(device.identity.id).then(
+      () => {
+        settled = 'connected';
+      },
+      (error: unknown) => {
+        settled = error;
+      },
+    );
+    await flush();
+    expect(deadlines.map((one) => one.after)).toEqual([DISCOVERY_DEADLINE]);
+    deadlines.shift()?.fire();
+    await flush();
+    // The silent retry, with its own bound.
+    expect(plugin.calls.filter((call) => call.startsWith('discoverServices:'))).toHaveLength(2);
+    expect(settled).toBe('pending');
+    expect(deadlines).toHaveLength(1);
+    deadlines.shift()?.fire();
+    await flush();
+    expect(isSensorError(settled, 'services-unresolved')).toBe(true);
+    expect(transport.connectionState(device.identity.id)).toBe('disconnected');
+  });
+
+  it('leaves no deadline armed once discovery has answered', async () => {
+    const { transport, deadlines } = handScheduled({});
+    const device = await transport.discover({ capabilities: [] });
+    await transport.connect(device.identity.id);
+    expect(deadlines).toEqual([]);
+  });
+
+  it('bounds discovery above the plugin’s own five seconds, so the plugin answers first', () => {
+    expect(DISCOVERY_DEADLINE).toBeGreaterThan(5);
+  });
+
+  it('asks nothing more on iOS, where connect already waits for every characteristic', async () => {
+    const { plugin, transport } = handScheduled({}, 'ios');
+    const device = await transport.discover({ capabilities: [] });
+    await transport.connect(device.identity.id);
+    expect(plugin.calls.some((call) => call.startsWith('discoverServices:'))).toBe(false);
   });
 });

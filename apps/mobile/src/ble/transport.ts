@@ -118,6 +118,19 @@ export const INITIALIZE_ANSWER_WINDOW: Seconds = seconds(8);
 export const FORGET_DEADLINE: Seconds = seconds(30);
 
 /**
+ * How long one service discovery may go unanswered before it counts as failed
+ * — #3713.
+ *
+ * ⚠️ **A bound on a hang, above the plugin's own.** The plugin rejects
+ * `discoverServices` itself after five seconds (`BluetoothLe.kt` 8.3.0,
+ * `DEFAULT_TIMEOUT`), and that is the answer this transport expects to get.
+ * This one is for the call #322 and #716 found: received and never answered,
+ * which no plugin timeout covers. Longer than five, so the plugin's answer
+ * arrives first whenever it can.
+ */
+export const DISCOVERY_DEADLINE: Seconds = seconds(10);
+
+/**
  * Run `callback` after `after` seconds, and return a way to cancel it.
  *
  * The shape `createGattQueue` uses in `packages/sensors/web-bluetooth`, and
@@ -171,6 +184,8 @@ export interface CapacitorTransportOptions {
   readonly schedule?: Schedule | undefined;
   /** How long `forget` waits for the plugin. Defaults to {@link FORGET_DEADLINE}. */
   readonly forgetDeadline?: Seconds | undefined;
+  /** How long one service discovery may take. Defaults to {@link DISCOVERY_DEADLINE}. */
+  readonly discoveryDeadline?: Seconds | undefined;
   /**
    * The sensors this phone remembers from an earlier session — #2669. Read
    * afresh by every `knownDevices`, so a sensor the rider forgot since is not
@@ -320,6 +335,7 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
   const answerWindow = options.initializeAnswerWindow ?? INITIALIZE_ANSWER_WINDOW;
   const schedule = options.schedule ?? defaultSchedule;
   const forgetDeadline = options.forgetDeadline ?? FORGET_DEADLINE;
+  const discoveryDeadline = options.discoveryDeadline ?? DISCOVERY_DEADLINE;
   const links = new Map<DeviceId, Link>();
   /** Plugin ids seen this session, so `knownDevices` has something to ask for. */
   const seen = new Set<string>();
@@ -637,6 +653,10 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
             });
       }
 
+      // ⚠️ #3713: BEFORE the first read. @see resolveServices
+      if (options.platform === 'android') {
+        await resolveServices(link, id);
+      }
       await narrowCapabilities(link);
       link.session.transitionTo('connected');
     },
@@ -824,6 +844,66 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
       };
     },
   };
+
+  /**
+   * Wait until Android has listed what the device serves — #3713.
+   *
+   * ⚠️ **The plugin's `connect` does not wait for it.** On the tablet a link
+   * the stack brought back by itself resolved `connect` with *"Already
+   * connected."* while discovery was still running, the Feature read went out
+   * 4 ms after `discoverServices()` and met an empty table, and pairing failed
+   * as *"Characteristic not found."* four times running
+   * (`plugin-port.ts` §`discoverServices` has the plugin source). So the
+   * discovery is asked for here and awaited, each attempt bounded by
+   * {@link DISCOVERY_DEADLINE}.
+   *
+   * One silent retry: a first discovery that fails on a cached handle commonly
+   * succeeds on the second, which clears the cache first. After that the rider
+   * is told, and the link is let go — a trainer takes one controller at a
+   * time, and a link this program cannot use would keep it from every other.
+   * ⚠️ Disconnected while the session still says `connecting`, so the
+   * plugin's disconnect callback (`teardown`) moves it on as it does for any
+   * drop, and the transition below is then a same-state no-op.
+   *
+   * Nothing here writes to a trainer: discovery reads the phone's own table.
+   */
+  async function resolveServices(link: Link, id: DeviceId): Promise<void> {
+    let cause: unknown;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await bounded(plugin.discoverServices(link.pluginId), discoveryDeadline);
+        return;
+      } catch (error) {
+        cause = error;
+      }
+    }
+    await plugin.disconnect(link.pluginId).catch(() => undefined);
+    link.session.transitionTo('disconnected');
+    throw new SensorError(
+      'services-unresolved',
+      'the device connected, and its services could not be listed',
+      { deviceId: id, cause },
+    );
+  }
+
+  /** `call`, or a rejection once `after` has passed with no answer. */
+  function bounded(call: Promise<void>, after: Seconds): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const cancel = schedule(() => {
+        reject(new Error('no answer in time'));
+      }, after);
+      call.then(
+        () => {
+          cancel();
+          resolve();
+        },
+        (error: unknown) => {
+          cancel();
+          reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
+  }
 
   /**
    * Ask each profile's `describe` characteristic what THIS device can report.
