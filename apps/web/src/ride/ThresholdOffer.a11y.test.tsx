@@ -18,7 +18,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { stubAnalysis } from '../analysis/testing';
+import { matchHash } from '../shell/routes';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { builtInRideFromQuery, startingPointBy } from '../workouts/built-in-ride';
 import {
   AT_LEAST_NEXT_TEXT,
   NO_ESTIMATE_HEADING,
@@ -251,4 +253,53 @@ describe('the threshold-estimate offer — #2307', () => {
     expect(queryAll(document, 'button')).toHaveLength(0);
     expect(audit()).toBe('');
   });
+});
+
+describe('a way on from a starting point is pressed on as the app’s own — #3687', () => {
+  const FROM_A_STARTING_POINT: TestRideEstimate = {
+    ...REFUSED,
+    against: { watts: 200, by: 'starting-point' },
+  };
+
+  function againLink(): HTMLAnchorElement {
+    const link = queryAll<HTMLAnchorElement>(document, '[data-oyl-threshold-offer] a').find(
+      (each) => each.textContent === 'Ride the 20-minute test again another day',
+    );
+    if (link === undefined) throw new Error('no link to ride it again');
+    return link;
+  }
+
+  /** Who chose the starting point of the ride the address now asks for. */
+  function chosenBy(): 'app' | 'link' | undefined {
+    const ride = builtInRideFromQuery(matchHash(globalThis.location.hash).query);
+    return ride === undefined ? undefined : startingPointBy(ride, globalThis.history.state);
+  }
+
+  it('a plain press marks the entry as the app’s, at the starting point it was ridden from', async () => {
+    await offer(FROM_A_STARTING_POINT);
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => {
+      againLink().dispatchEvent(click);
+      await Promise.resolve();
+    });
+    expect(click.defaultPrevented).toBe(true);
+    expect(globalThis.location.hash).toContain('from=200');
+    expect(chosenBy()).toBe('app');
+  });
+
+  it.each(['ctrlKey', 'metaKey', 'shiftKey', 'altKey'] as const)(
+    'a press with %s is left to the browser, and leaves no mark',
+    async (modifier) => {
+      globalThis.location.hash = '#/';
+      globalThis.history.replaceState(null, '');
+      await offer(FROM_A_STARTING_POINT);
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, [modifier]: true });
+      await act(async () => {
+        againLink().dispatchEvent(click);
+        await Promise.resolve();
+      });
+      expect(click.defaultPrevented).toBe(false);
+      expect(globalThis.history.state ?? null).toBeNull();
+    },
+  );
 });

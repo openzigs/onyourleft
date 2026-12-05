@@ -53,7 +53,7 @@ import {
 } from '../workouts/built-in-ride';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { NO_ESTIMATE_HEADING } from '../workouts/threshold-test-result';
-import { createRideController, type RideController } from './controller';
+import { createRideController, type RideController, type WorkoutChoices } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
 import { THRESHOLD_OFFER_TEXT, ThresholdOffer } from './ThresholdOffer';
 
@@ -145,7 +145,11 @@ let rideOn: () => Promise<void> = () => Promise.reject(new Error('no ride yet'))
  * Ride a built-in from *Ride it*'s address for `forSeconds` of its workout,
  * then end the workout and the ride and save it.
  */
-async function rideBuiltIn(id: string, forSeconds: number): Promise<RideController> {
+async function rideBuiltIn(
+  id: string,
+  forSeconds: number,
+  choices?: WorkoutChoices,
+): Promise<RideController> {
   const ride = builtInRideFromQuery(
     matchHash(hrefForRidingBuiltIn(template(id), EMPTY_TAILOR_DRAFT)).query,
   );
@@ -157,7 +161,9 @@ async function rideBuiltIn(id: string, forSeconds: number): Promise<RideControll
   await controller.pair('trainer');
   await controller.requestTrainerControl();
   await controller.start();
-  expect(controller.startWorkout(offered.record, watts(THRESHOLD_NOW))).toBe(true);
+  expect(controller.startWorkout(offered.record, watts(THRESHOLD_NOW), undefined, choices)).toBe(
+    true,
+  );
   for (let guard = 0; (controller.getSnapshot().workout?.elapsedSeconds ?? 0) < forSeconds;) {
     if ((guard += 1) > forSeconds * 3) throw new Error('the workout did not move on');
     await advance();
@@ -223,6 +229,21 @@ async function previewWattsLine(): Promise<string> {
   );
   return line?.textContent ?? '';
 }
+
+describe('a test ridden from a starting point offers itself again from it — #3687', () => {
+  it('a ramp stopped in its warm-up, begun against a starting point, links on with that number', async () => {
+    const controller = await rideBuiltIn('ramp-test', 120, { against: 'starting-point' });
+    const offer = controller.getSnapshot().savedRide?.thresholdTest;
+    expect(offer?.estimate.kind).toBe('refused');
+    mounted = await mount(
+      <RideView controller={controller} analysis={{ athleteId: ATHLETE_A, store: freshStore() }} />,
+    );
+    await untilSettled(() => (document.body.textContent ?? '').includes(NO_ESTIMATE_HEADING));
+    const href = document.querySelector('[data-oyl-threshold-offer] a')?.getAttribute('href');
+    expect(href).toContain(`from=${String(THRESHOLD_NOW)}`);
+    controller.dispose();
+  });
+});
 
 describe('after a ramp test, the estimate is offered — #2307', () => {
   it('Accept: the Analysis screen and the next built-in’s preview read it from a fresh store, and heart rate is kept', async () => {
