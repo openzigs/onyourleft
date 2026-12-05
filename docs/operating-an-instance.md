@@ -114,10 +114,16 @@ else stops the instance at start-up, naming the variable.
 At a ceiling the next join is refused **before anything in the room changes**: the app is sent
 `refuse instance-full` and the socket is closed `4007` ([close codes](#room-close-codes)), and it
 tells the rider *"This instance is full. Try again in a few minutes."* and asks nothing more until
-they try again. **A rider rejoining the seat they hold is never refused by a ceiling**: their held
+they try again. An app from before the ceilings (room protocol 5, still seated until the next store
+release) cannot read that refusal: it is sent the `4007` close alone, reads it as a lost
+connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is never refused by a ceiling**: their held
 seat is already counted, and a socket past the socket ceiling is still taken, one per held seat,
-on condition that it rejoins one. A socket that is not seated **10 seconds** after it opens is
-closed `1008 hello-expected`, so the socket ceiling is spent on riders. `/metrics` shows each count
+on condition that it rejoins one. Before its hello nobody can tell a rejoin from a stranger, so
+when those places are all taken the oldest socket in them that has not said hello is let go
+(`4007`) for the newcomer: a stranger keeping quiet cannot keep a rider out of their seat. A socket
+that is not seated **10 seconds** after it opens is closed `1008 hello-expected`, so the socket
+ceiling is spent on riders; a socket the room closes whose app does not answer the close within
+**1 second** is cut off, so it stops counting then. `/metrics` shows each count
 and each ceiling you set ([Metrics](#metrics)).
 
 **How to choose them.** Start from [Sizing](#sizing), then measure:
@@ -131,12 +137,13 @@ and each ceiling you set ([Metrics](#metrics)).
   compression off. At an upload of *U* Mbit/s, `OYL_INSTANCE_MAX_RIDERS_SEATED` of about
   *U* ÷ 0.36 × 50 is the most it can send before headroom — 10 Mbit/s carries ~27 rooms of 50, or
   ~1 400 riders — and half of that leaves room for everything else on the connection.
-- **Rooms and sockets follow.** `OYL_INSTANCE_MAX_ROOMS_RUNNING` near the riders ceiling ÷ the room
-  size you expect (50 by default); `OYL_INSTANCE_MAX_ROOM_SOCKETS` the riders ceiling plus a margin
+- **Rooms and sockets follow.** `OYL_INSTANCE_MAX_ROOMS_RUNNING` near the riders ceiling ÷ the
+  riders you expect in a room; `OYL_INSTANCE_MAX_ROOM_SOCKETS` the riders ceiling plus a margin
   for riders joining at once.
 
-The proposed starting ceilings for the hosted beta are **150 riders seated and 30 rooms running**, with rooms of 50, by estimate
-until #3516 measures it. These ceilings apply to the Node server only: on the Durable Object
+The hosted beta's ceilings, set by the owner on 2026-12-05, are **200 room sockets, 150 riders
+seated and 30 rooms running**, with rooms of 50, by estimate until #3516 measures it; #3729 sets
+them on the box, and the defaults above stay empty. These ceilings apply to the Node server only: on the Durable Object
 adapter each room is an object the platform bounds by itself (`room/durable-object/room-object.ts`).
 
 ## The compression dial
