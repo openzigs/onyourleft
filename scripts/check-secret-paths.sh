@@ -14,7 +14,8 @@
 #
 #   staged               every path the next commit adds or changes. The
 #                        tracked `.githooks/pre-commit` runs this.
-#   pre-push             every path any pushed commit adds, read from the
+#   pre-push <remote> <url>
+#                        every path any pushed commit adds, read from the
 #                        lines git gives a pre-push hook on stdin. The tracked
 #                        `.githooks/pre-push` runs this.
 #   range <base> <head>  every path any commit in base..head adds, merges
@@ -29,16 +30,19 @@
 # does not: CI fetched no blobs, and REL004 reads the tip there already.
 #
 # The hooks are on once per clone: `git config core.hooksPath .githooks`
-# (CONTRIBUTING.md).
+# (CONTRIBUTING.md). Nothing turns them on by itself, so `check-repo-rules.sh`
+# says so when a clone has not (#3761).
 #
 # ⚠️ FAILS CLOSED. A matcher or list that will not load, a git command that
-# fails, a base or head that is not a commit: each exits 2 with a message, never
-# 0. A check that could not run must not read as one that passed. `range` with a
-# base that is empty, all zeros (a new branch) or not in the clone (a forced
-# push) falls back to head's recent history instead, as the commit-identity
-# check beside it in CI does, and says so: the last 50 commits that ADD a path
-# (`-n` counts after `--diff-filter=A`), so it reads at least the last 50
-# commits and usually further back.
+# fails, a head that is not a commit, a shallow clone under `range`: each exits
+# 2 with a message, never 0. A check that could not run must not read as one
+# that passed. `range` with a base that is empty, all zeros (a new branch) or
+# not in the clone (a forced push) falls back to head's recent history instead,
+# as the commit-identity check beside it in CI does, and says so: the last 50
+# commits that ADD a path (`-n` counts after `--diff-filter=A`), so it reads at
+# least the last 50 commits and usually further back. Only on a push: under a
+# pull request or a merge-queue entry (`GITHUB_EVENT_NAME`) the base is always
+# known, and one that is no use exits 2 (#3761).
 #
 # Exit: 0 clean, 1 a secret path, 2 the check could not run.
 
@@ -47,6 +51,10 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FALLBACK_COMMITS=50
 found=0
+# What opens a commit in the two `git log` walks below. A path git tracks is
+# relative and never starts with `/` (git refuses one), so no name can be read
+# as a header. It was the byte 0x01, which a name can start with (#3761).
+COMMIT_HEADER=/
 
 fail_closed() {
   printf 'check-secret-paths: %s; refusing, because a check that could not run is not a pass (#3738)\n' "$1" >&2
@@ -122,18 +130,24 @@ check_content() {
 # those commits adds or changes, as that commit has it. Merges are left out:
 # against its first parent a merge of main carries all of main's changes.
 check_changed_content() {
-  local out record commit=""
+  local out record commit="" after_header=0
   out="$(mktemp)" || fail_closed "could not create a temporary file"
   if ! git log -z --no-merges --no-renames --diff-filter=AM --name-only \
-    --format='%x01%H' "$@" > "${out}"; then
+    --format="${COMMIT_HEADER}%H" "$@" > "${out}"; then
     rm -f "${out}"
     fail_closed "git log $* failed"
   fi
   while IFS= read -r -d '' record; do
-    record="${record#$'\n'}"
+    if [ "${after_header}" -eq 1 ]; then
+      record="${record#$'\n'}"
+      after_header=0
+    fi
     case "${record}" in
       '') ;;
-      $'\x01'*) commit="${record#$'\x01'}" ;;
+      "${COMMIT_HEADER}"*)
+        commit="${record#"${COMMIT_HEADER}"}"
+        after_header=1
+        ;;
       *) check_content "${commit}:" "${record}" "in ${commit:0:12}" ;;
     esac
   done < "${out}"
@@ -144,20 +158,28 @@ check_changed_content() {
 # each against its own parents (`-m`), so a merge that adds one is seen too.
 # `--no-renames` so a secret renamed into place reads as the add it is.
 check_added() {
-  local out record commit=""
+  local out record commit="" after_header=0
   out="$(mktemp)" || fail_closed "could not create a temporary file"
   if ! git -c log.showRoot=true log -z -m --no-renames --diff-filter=A --name-only \
-    --format='%x01%H' "$@" > "${out}"; then
+    --format="${COMMIT_HEADER}%H" "$@" > "${out}"; then
     rm -f "${out}"
     fail_closed "git log $* failed"
   fi
-  # Records are NUL-separated: "\x01<sha>" opens a commit, and the names that
-  # follow it are its added paths (the first after a newline git puts there).
+  # Records are NUL-separated: "/<sha>" opens a commit (see COMMIT_HEADER), and
+  # the names that follow it are its added paths. git puts a newline before the
+  # first of them only, so only that one loses a leading newline: a name of
+  # its own may start with one.
   while IFS= read -r -d '' record; do
-    record="${record#$'\n'}"
+    if [ "${after_header}" -eq 1 ]; then
+      record="${record#$'\n'}"
+      after_header=0
+    fi
     case "${record}" in
       '') ;;
-      $'\x01'*) commit="${record#$'\x01'}" ;;
+      "${COMMIT_HEADER}"*)
+        commit="${record#"${COMMIT_HEADER}"}"
+        after_header=1
+        ;;
       *) check_path "${record}" "added in ${commit:0:12}" ;;
     esac
   done < "${out}"
@@ -189,6 +211,10 @@ case "${mode}" in
     rm -f "${staged}"
     ;;
   pre-push)
+    # git runs the hook with the remote's name (or, pushing to a URL, the URL)
+    # and its URL; the hook passes them on.
+    remote="${2:-}"
+    [ -n "${remote}" ] || fail_closed "usage: check-secret-paths.sh pre-push <remote> <url>, as git runs the pre-push hook"
     # One line per ref: <local ref> <local sha> <remote ref> <remote sha>.
     while read -r _ local_sha _ remote_sha; do
       [ -n "${local_sha:-}" ] || continue
@@ -196,9 +222,13 @@ case "${mode}" in
       ! is_zero "${local_sha}" || continue
       if is_zero "${remote_sha}" || ! is_commit "${remote_sha}"; then
         # A new branch, or a remote tip this clone has not fetched: everything
-        # not already on a remote.
-        check_added "${local_sha}" --not --remotes
-        check_changed_content "${local_sha}" --not --remotes
+        # not already on THIS remote's tracking refs (#3761). Not every
+        # remote's: a commit another remote has (a fork, a mirror) is not on
+        # this one, and this push publishes it here. Pushing to a URL, no
+        # tracking ref matches (`--remotes=<url>/*`), so the whole history of
+        # what is pushed is read: slower, never less.
+        check_added "${local_sha}" --not --remotes="${remote}"
+        check_changed_content "${local_sha}" --not --remotes="${remote}"
       else
         check_added "${remote_sha}..${local_sha}"
         check_changed_content "${remote_sha}..${local_sha}"
@@ -210,7 +240,20 @@ case "${mode}" in
     base="$2"
     head="$3"
     is_commit "${head}" || fail_closed "head '${head}' is not a commit in this clone"
+    # A shallow clone has no history below its boundary: a base..head walk
+    # stops there and reads less than the range, and the fallback below reads
+    # only the tip's (#3761). CI unshallows before this step.
+    shallow="$(git rev-parse --is-shallow-repository 2> /dev/null)" \
+      || fail_closed "git could not say whether this clone is shallow"
+    [ "${shallow}" = false ] || fail_closed "this clone is shallow, so the range cannot be read in full; fetch with --unshallow first"
     if is_zero "${base}" || ! is_commit "${base}"; then
+      # A pull request and a merge-queue entry always have a base, and CI has
+      # fetched it: a base that is no use there is a failure, not a reason to
+      # read less (#3761). GITHUB_EVENT_NAME is the Actions runner's own.
+      case "${GITHUB_EVENT_NAME:-}" in pull_request | merge_group)
+        fail_closed "base '${base}' is not a commit in this clone, and a ${GITHUB_EVENT_NAME} always has one"
+        ;;
+      esac
       printf 'check-secret-paths: no usable base, so checking the last %s commits of %s that add a path\n' \
         "${FALLBACK_COMMITS}" "${head}" >&2
       check_added -n "${FALLBACK_COMMITS}" "${head}"
@@ -219,7 +262,7 @@ case "${mode}" in
     fi
     ;;
   *)
-    fail_closed "usage: check-secret-paths.sh staged | pre-push | range <base> <head>"
+    fail_closed "usage: check-secret-paths.sh staged | pre-push <remote> <url> | range <base> <head>"
     ;;
 esac
 

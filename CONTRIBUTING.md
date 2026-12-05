@@ -42,6 +42,12 @@ real deployment value (a public address, a ping URL, a key) in the hosted templa
 `REL004`. CI refuses the same things, but a pushed commit is public and permanent, so the hook is the
 check that comes in time.
 
+Setting `core.hooksPath` **replaces** `.git/hooks`: git then runs no hook of your own from there. To
+keep one, put it in your own directory with a line that also runs `.githooks/`'s, and point
+`core.hooksPath` at that. Until a clone turns the hooks on, `bash scripts/check-repo-rules.sh` says
+so in a note. A branch cut before the hooks existed has no `.githooks/` and runs none, whatever the
+setting; CI's checks still read it.
+
 Full reasoning: [`docs/adr/0001-licence.md`](docs/adr/0001-licence.md) and
 [`docs/adr/0005-tech-stack.md`](docs/adr/0005-tech-stack.md).
 
