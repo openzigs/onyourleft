@@ -30,7 +30,10 @@ import {
   STARTING_POINT_NOT_A_TEST,
   STARTING_POINT_OUT_OF_RANGE,
   STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD,
+  STARTING_POINT_THRESHOLD_UNREADABLE,
   startingPointAboveCeiling,
+  startingPointBy,
+  THRESHOLD_UNREADABLE,
 } from './built-in-ride';
 import { EMPTY_TAILOR_DRAFT } from './tailor';
 
@@ -329,6 +332,92 @@ describe('a threshold test’s starting point in the address — #3682', () => {
     it('is the rider’s own: 300 W is refused for a 250 W rider and offered to a 300 W one', () => {
       expect(offer(ramp(300), 250).status).toBe('refused');
       expect(startsFrom(offer(ramp(300), 300))).toBe(300);
+    });
+
+    it('is the whole watts at or under 110 %, for every whole threshold to 3000 W — #3746', () => {
+      // The ceiling is said in its sentence, so this reads it without riding
+      // 3000 tests. 11 × t / 10 is exact in integers.
+      for (let threshold = 1; threshold <= 3000; threshold += 1) {
+        const ceiling = Math.floor((threshold * 11) / 10);
+        expect(startingPointAboveCeiling(threshold)).toContain(`at most ${String(ceiling)} W,`);
+      }
+    });
+  });
+
+  describe('a threshold that could not be read, and the app’s own starting point — #3746', () => {
+    const ramp = (from: number) => `workout=built-in%3Aramp-test&from=${String(from)}`;
+    const offerBy = (
+      query: string,
+      threshold: number | undefined | 'unreadable',
+      by: 'link' | 'app',
+    ) => {
+      const ride = builtInRideFromQuery(query);
+      if (ride === undefined) throw new Error('the address asks for no built-in');
+      return offeredWorkout(ride, OWNER, undefined, 1_800_000_000, threshold, by);
+    };
+
+    it('a link’s starting point is refused while the threshold could not be read, at any number', () => {
+      for (const from of [STARTING_POINT_TYPED_MINIMUM, 100, 200]) {
+        expect(offerBy(ramp(from), THRESHOLD_UNREADABLE, 'link'), `from=${String(from)}`).toEqual({
+          status: 'refused',
+          name: RAMP.name,
+          message: STARTING_POINT_THRESHOLD_UNREADABLE,
+        });
+      }
+    });
+
+    it('an address with no starting point is not refused for it', () => {
+      const offered = offerBy('workout=built-in%3Aramp-test', THRESHOLD_UNREADABLE, 'link');
+      expect(offered.status).toBe('offered');
+    });
+
+    it('the app’s is held to the typed bounds and the test only, not the ceiling or the read', () => {
+      const startsFrom = (offered: ReturnType<typeof offerBy>) =>
+        offered.status === 'offered' ? offered.startingPoint : offered.message;
+      expect(startsFrom(offerBy(ramp(300), undefined, 'app'))).toBe(300);
+      expect(startsFrom(offerBy(ramp(300), 150, 'app'))).toBe(300);
+      expect(startsFrom(offerBy(ramp(150), THRESHOLD_UNREADABLE, 'app'))).toBe(150);
+      expect(startsFrom(offerBy(ramp(STARTING_POINT_TYPED_MAXIMUM + 1), undefined, 'app'))).toBe(
+        STARTING_POINT_OUT_OF_RANGE,
+      );
+      expect(
+        startsFrom(offerBy('workout=built-in%3Asweet-spot-3x12&from=150', undefined, 'app')),
+      ).toBe(STARTING_POINT_NOT_A_TEST);
+      // The default is a link.
+      const ride = builtInRideFromQuery(ramp(300));
+      if (ride === undefined) throw new Error('no ride');
+      expect(offeredWorkout(ride, OWNER, undefined, 0, undefined).status).toBe('refused');
+    });
+  });
+
+  describe('who chose the starting point is read from the history entry, never the address — #3746', () => {
+    const rideOf = (query: string) => {
+      const ride = builtInRideFromQuery(query);
+      if (ride === undefined) throw new Error('no ride');
+      return ride;
+    };
+    const mark = (workout: unknown, from: unknown) => ({ oylAppStartingPoint: { workout, from } });
+
+    it('is the app only for the mark of this test and this number', () => {
+      const ride = rideOf('workout=built-in%3Aramp-test&from=300');
+      expect(startingPointBy(ride, mark('built-in:ramp-test', '300'))).toBe('app');
+      expect(startingPointBy(ride, mark('built-in:ramp-test', '250'))).toBe('link');
+      expect(startingPointBy(ride, mark('built-in:ramp-test', 300))).toBe('link');
+      expect(startingPointBy(ride, mark('built-in:twenty-minute-test', '300'))).toBe('link');
+      for (const state of [null, undefined, 'app', 1, {}, { oylAppStartingPoint: null }]) {
+        expect(startingPointBy(ride, state), JSON.stringify(state)).toBe('link');
+      }
+      // No starting point in the address: nothing to exempt.
+      expect(
+        startingPointBy(rideOf('workout=built-in%3Aramp-test'), mark('built-in:ramp-test', '300')),
+      ).toBe('link');
+    });
+
+    it('no key in the address makes it the app’s', () => {
+      for (const extra of ['by=app', 'oylAppStartingPoint=300', 'app=1']) {
+        const ride = rideOf(`workout=built-in%3Aramp-test&from=300&${extra}`);
+        expect(startingPointBy(ride, null), extra).toBe('link');
+      }
     });
   });
 });

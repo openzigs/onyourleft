@@ -42,9 +42,11 @@ import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../
 import { RideView } from '../views/RideView';
 import {
   hrefForRidingBuiltIn,
+  rideFromAppStartingPoint,
   startingPointAboveCeiling,
   STARTING_POINT_NOT_A_TEST,
   STARTING_POINT_OUT_OF_RANGE,
+  STARTING_POINT_THRESHOLD_UNREADABLE,
 } from '../workouts/built-in-ride';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { workoutStub } from '../workouts/testing';
@@ -354,19 +356,23 @@ describe('what stays refused — #3682', () => {
   });
 });
 
-describe('a link’s starting point over the ceiling is refused — the owner’s trainer-safety ruling of 2026-12-04', () => {
-  /** Ride on the screen at `query` for a while, and say what reached the trainer. */
-  async function refusedOn(query: string, sentence: string): Promise<void> {
-    const screen = await onTheScreen(query);
-    expect(rides(), query).toEqual([]);
-    expect(document.body.textContent).toContain(sentence);
-    await screen.ride(30);
-    expect(screen.controller.getSnapshot().workout).toBeUndefined();
-    expect(screen.targets(), query).toEqual([]);
-    screen.controller.dispose();
-    putAway();
-  }
+/** Ride on the screen at `query` for a while, and say what reached the trainer. */
+async function refusedOn(
+  query: string,
+  sentence: string,
+  records: Records = 'store',
+): Promise<void> {
+  const screen = await onTheScreen(query, records);
+  expect(rides(), query).toEqual([]);
+  expect(document.body.textContent).toContain(sentence);
+  await screen.ride(30);
+  expect(screen.controller.getSnapshot().workout).toBeUndefined();
+  expect(screen.targets(), query).toEqual([]);
+  screen.controller.dispose();
+  putAway();
+}
 
+describe('a link’s starting point over the ceiling is refused — the owner’s trainer-safety ruling of 2026-12-04', () => {
   it('with a threshold of 200 W: 221 W is refused and nothing is written; 220 W is offered', async () => {
     await setThreshold(watts(200));
     await refusedOn(queryFor('ramp-test', 221), startingPointAboveCeiling(200));
@@ -419,16 +425,70 @@ describe('a link’s starting point over the ceiling is refused — the owner’
     }
   });
 
-  it('is offered once there is nothing to wait for: no store, or a record that cannot be read', async () => {
-    for (const records of ['no store', 'unreadable'] as const) {
-      const screen = await onTheScreen(queryFor('ramp-test', 150), records);
-      expect(
-        rides().map((each) => each.textContent),
-        records,
-      ).toEqual(['Ride Ramp test']);
-      screen.controller.dispose();
-      putAway();
-    }
+  it('is offered once there is nothing to wait for: no store', async () => {
+    const screen = await onTheScreen(queryFor('ramp-test', 150), 'no store');
+    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    screen.controller.dispose();
+  });
+
+  it('is refused while the rider’s record cannot be read, and nothing is written — #3746', async () => {
+    // A rider whose threshold is 120 W: their own ceiling is 132 W. With the
+    // record unreadable the threshold is unknown, not absent, so the 200 W
+    // ceiling for a rider with none must not apply. 150 W is under it.
+    await setThreshold(watts(120));
+    await refusedOn(queryFor('ramp-test', 150), STARTING_POINT_THRESHOLD_UNREADABLE, 'unreadable');
+    // The lowest starting point there is: refused all the same.
+    await refusedOn(queryFor('ramp-test', 60), STARTING_POINT_THRESHOLD_UNREADABLE, 'unreadable');
+  });
+
+  it('a threshold re-read after the port changes: the old ceiling is never offered — #3746', async () => {
+    // No threshold when the screen opens: 200 W is offered, under the 200 W
+    // ceiling. Then the rider's threshold becomes 150 W elsewhere, and the
+    // screen is handed a new port, whose read the test holds.
+    const screen = await onTheScreen(queryFor('ramp-test', 200));
+    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    await setThreshold(watts(150));
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const store = freshStore();
+    const reread = {
+      athleteId: ATHLETE_A,
+      store: new Proxy(store, {
+        get: (target, key, receiver): unknown =>
+          key === 'getAthlete'
+            ? async (id: typeof ATHLETE_A) => {
+                await held;
+                return target.getAthlete(id);
+              }
+            : (Reflect.get(target, key, receiver) as unknown),
+      }),
+    };
+    await mounted?.rerender(
+      <RideView
+        controller={screen.controller}
+        workouts={workoutStub(ATHLETE_A, [])}
+        analysis={reread}
+        query={queryFor('ramp-test', 200)}
+      />,
+    );
+    for (let turn = 0; turn < 20; turn += 1) await settle();
+    // While the new read is held, the 200 W ceiling read for the old port is
+    // not applied: nothing is offered, and nothing reaches the trainer.
+    expect(rides()).toEqual([]);
+    expect(document.querySelector('[data-oyl-starting-point]')).toBeNull();
+    await screen.ride(10);
+    expect(screen.targets()).toEqual([]);
+    // Once read, the rider's new ceiling refuses it: 110 % of 150 W is 165 W.
+    release();
+    for (let turn = 0; turn < 20; turn += 1) await settle();
+    expect(rides()).toEqual([]);
+    expect(document.body.textContent).toContain(startingPointAboveCeiling(150));
+    await screen.ride(30);
+    expect(screen.controller.getSnapshot().workout).toBeUndefined();
+    expect(screen.targets()).toEqual([]);
+    screen.controller.dispose();
   });
 
   it('with no threshold: 201 W is refused and nothing is written; 200 W is offered', async () => {
@@ -456,6 +516,59 @@ describe('a rider with their own threshold and a starting point — #3682', () =
     expect(screen.controller.getSnapshot().workout?.hold).toBeUndefined();
     expect(screen.replanCalls()).toBe(0);
     screen.controller.dispose();
+  });
+});
+
+describe('a starting point the app worked out is not held back as a link’s — #3746', () => {
+  /** The query of the address the app has just gone to. */
+  const here = (): string => matchHash(globalThis.location.hash).query ?? '';
+
+  it('with no threshold: the app’s 300 W is offered and ridden; the same address as a link is refused', async () => {
+    rideFromAppStartingPoint(template('ramp-test'), EMPTY_TAILOR_DRAFT, watts(300));
+    const query = here();
+    expect(query).toBe(queryFor('ramp-test', 300));
+    const app = await onTheScreen(query);
+    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    await pressRide(app);
+    await app.ride(2);
+    expect(app.targets()[0]).toBe(Math.round(0.45 * 300));
+    expect(app.controller.getSnapshot().workout?.thresholdWatts).toBe(300);
+    app.controller.dispose();
+    putAway();
+
+    // The very same address, followed as a link: a new history entry, which
+    // carries nothing the app marked. The 200 W ceiling refuses it.
+    globalThis.location.hash = '#/';
+    globalThis.location.hash = hrefForRidingBuiltIn(
+      template('ramp-test'),
+      EMPTY_TAILOR_DRAFT,
+      watts(300),
+    );
+    expect(here()).toBe(query);
+    await refusedOn(query, startingPointAboveCeiling(undefined));
+  });
+
+  it('the app’s mark is for its own test and number only: a link to another number is a link', async () => {
+    rideFromAppStartingPoint(template('ramp-test'), EMPTY_TAILOR_DRAFT, watts(250));
+    // The screen opened on the app's entry, at an address it did not make.
+    await refusedOn(queryFor('ramp-test', 300), startingPointAboveCeiling(undefined));
+    await refusedOn(queryFor('ramp-test', 201), startingPointAboveCeiling(undefined));
+  });
+
+  it('is offered while the rider’s record cannot be read', async () => {
+    await setThreshold(watts(120));
+    rideFromAppStartingPoint(template('ramp-test'), EMPTY_TAILOR_DRAFT, watts(150));
+    const screen = await onTheScreen(here(), 'unreadable');
+    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(document.body.textContent).not.toContain(STARTING_POINT_THRESHOLD_UNREADABLE);
+    screen.controller.dispose();
+  });
+
+  it('is still refused out of range, or on a workout that is not a test', async () => {
+    rideFromAppStartingPoint(template('ramp-test'), EMPTY_TAILOR_DRAFT, watts(501));
+    await refusedOn(here(), STARTING_POINT_OUT_OF_RANGE);
+    rideFromAppStartingPoint(template('sweet-spot-3x12'), EMPTY_TAILOR_DRAFT, watts(150));
+    await refusedOn(here(), STARTING_POINT_NOT_A_TEST);
   });
 });
 
