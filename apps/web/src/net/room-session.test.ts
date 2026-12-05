@@ -468,6 +468,29 @@ describe('the app in the background — #3750', () => {
     expect(room.socket.closedByClient).toBe(false);
   });
 
+  it.each([
+    ['lobby', false],
+    ['countdown', true],
+  ])(
+    'a link lost in a race %s, long after the last word, reconnects on return rather than giving up (#3750)',
+    async (_phase, counting) => {
+      const room = new ScriptedRoom();
+      const clock = new ManualClock();
+      const foreground = new ScriptedForeground();
+      const s = backgroundable(room, clock, foreground);
+      await flush();
+      room.accept();
+      room.welcome(3, 'race');
+      if (counting) room.send({ type: 'countdown', startsInMs: 120_000 });
+      await clock.advance(90_000);
+      room.closeFromServer(1006);
+      foreground.show();
+      await clock.advance(RETURN_GRACE_MS);
+      expect(s.status.kind).toBe('lost');
+      expect(room.tickets).toHaveLength(2);
+    },
+  );
+
   it('keeps an open socket whose frames keep coming, however long the ride', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();

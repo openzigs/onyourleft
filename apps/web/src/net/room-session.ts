@@ -464,6 +464,8 @@ export class RoomSession {
   #frameAtMs = 0;
   /** When the room was last heard from — a welcome or a frame — on `wallNow` (#3750). */
   #heardAtWall: number | undefined;
+  /** When the link was first lost since the last welcome, on `wallNow`: time away counts from the later of this and the last word. */
+  #lostAtWall: number | undefined;
   #silenceCheck: unknown;
   #returnCheck: unknown;
 
@@ -727,6 +729,7 @@ export class RoomSession {
             this.#attempt = 0;
             this.#ticketRefusals = 0;
             this.#lostSince = undefined;
+            this.#lostAtWall = undefined;
             // #3750: the room's word, and a new link whose silence counts from its first frame.
             this.#heardAtWall = this.#wallNow();
             this.#heardFrame = false;
@@ -845,6 +848,7 @@ export class RoomSession {
     if (this.#finished()) return;
     const now = this.#options.now();
     this.#lostSince ??= now;
+    this.#lostAtWall ??= this.#wallNow();
     if (now - this.#lostSince >= REJOIN_GIVE_UP_MS) {
       this.#setStatus({ kind: 'gone' });
       return;
@@ -947,8 +951,12 @@ export class RoomSession {
   #reconnectNow(): void {
     this.#dropLink('returned');
     this.#clearRetry();
-    const heardAt = this.#heardAtWall;
-    const away = heardAt === undefined ? 0 : Math.max(0, this.#wallNow() - heardAt);
+    // A lobby or countdown sends no frames, so the last word can be old while the loss is new.
+    const since = Math.max(
+      this.#heardAtWall ?? Number.NEGATIVE_INFINITY,
+      this.#lostAtWall ?? Number.NEGATIVE_INFINITY,
+    );
+    const away = Number.isFinite(since) ? Math.max(0, this.#wallNow() - since) : 0;
     if (away >= REJOIN_GIVE_UP_MS) {
       this.#setStatus({ kind: 'gone' });
       return;
