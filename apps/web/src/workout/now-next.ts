@@ -108,8 +108,12 @@ function stepView(
   of: number,
   thresholdWatts: number | undefined,
 ): StepView {
+  // #3765: a threshold that is not a positive number of watts is none, so no
+  // step is worded in negative or zero watts.
   const threshold =
-    thresholdWatts !== undefined && Number.isFinite(thresholdWatts) ? thresholdWatts : undefined;
+    thresholdWatts !== undefined && Number.isFinite(thresholdWatts) && thresholdWatts > 0
+      ? thresholdWatts
+      : undefined;
   return {
     number: index + 1,
     of,

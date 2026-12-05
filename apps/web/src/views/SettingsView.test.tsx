@@ -65,6 +65,8 @@ import {
   THRESHOLDS_ARE_ON_ANALYSIS,
   THRESHOLDS_LINK_TEXT,
   BLOCK_NOTES_LABEL,
+  SOUND_SWITCHES_NEED_MASTER,
+  TONE_HELP,
   TONE_LABEL,
   assumedWeightStart,
 } from './SettingsView';
@@ -1343,6 +1345,64 @@ describe('the workout sounds’ own switches — #3663', () => {
     expect(said?.textContent).toContain(ANNOUNCEMENTS_SAVED);
     expect(said?.closest('details')).toBeNull();
     mounted.unmount();
+  });
+
+  it('says where each switch really is: the notes’ below the master, the tone’s under Advanced — #3765', async () => {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const mounted = await mount(
+      <SettingsView
+        selection="look-and-sound"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        announcements={store}
+      />,
+    );
+    // Unmounted however it ends, so a red here leaves nothing for the next test.
+    try {
+      const section = mounted.container.querySelector('section.oyl-sounds');
+      const help = (section?.querySelector('.oyl-section-help__panel')?.textContent ?? '').replace(
+        /\s+/g,
+        ' ',
+      );
+      // Neither switch is "under Play sounds during a ride" any more (#3663).
+      expect(help).not.toContain('under Play sounds during a ride');
+      expect(help).toContain(TONE_HELP);
+      expect(TONE_HELP).toContain('under Advanced, at the end of Look and sound');
+      expect(help).toContain('turn them off with their switch below.');
+      // And the help is true of the page: the tone's switch is in the group's
+      // Advanced disclosure; the notes' is in this section, after the master.
+      const named = (name: string) =>
+        [...mounted.container.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find(
+          (each) => (each.closest('label')?.textContent ?? '').trim() === name,
+        );
+      const advanced = named(TONE_LABEL)?.closest('details');
+      expect(advanced?.getAttribute('data-oyl-advanced')).toBe('settings-look-and-sound');
+      expect(advanced?.querySelector('summary')?.textContent).toMatch(/^Advanced/);
+      const master = named('Play sounds during a ride');
+      const notes = named(BLOCK_NOTES_LABEL);
+      expect(notes?.closest('section')).toBe(section);
+      expect(
+        master !== undefined &&
+          notes !== undefined &&
+          (master.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+      ).toBe(true);
+      // The one sentence under the notes' switch names both sounds it is read
+      // with, so it reads right under one visible switch and with the tone's.
+      const note = mounted.container.querySelector('#oyl-sounds-need-master');
+      expect(note?.textContent).toBe(SOUND_SWITCHES_NEED_MASTER);
+      expect(note?.textContent).not.toMatch(/^These/);
+      expect(note?.textContent).toContain('block-change notes');
+      expect(note?.textContent).toContain('steady power tone');
+    } finally {
+      mounted.unmount();
+    }
   });
 });
 
