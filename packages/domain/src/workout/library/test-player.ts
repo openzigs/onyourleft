@@ -120,9 +120,13 @@ export interface ThresholdTestPlayer {
 /**
  * Why the trainer is released after a test's effort ended early — the free
  * ride's own reason says only that the block sets no target.
+ *
+ * "Eased off" is true of both ways a free stretch is ridden (owner ruling
+ * 2026-12-05 on #3719): a flat road where the trainer takes simulation
+ * parameters (#3619), its ERG floor where it does not (#441).
  */
 export const TEST_OVER_REASON =
-  'The test is over, so the trainer has been released. Spin easy to cool down.';
+  'The test is over, so the trainer has eased off. Spin easy to cool down.';
 
 /**
  * Ride a threshold test.
