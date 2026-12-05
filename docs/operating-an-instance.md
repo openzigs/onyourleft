@@ -633,6 +633,26 @@ need the old secret to read their key; the rest of a snapshot needs no secret at
   the source `setup`. **A secret this start made** is a `secret_generated` entry from the source
   `start` (#2784's migration 0048), naming which secret and never its value.
 
+## Where secrets live
+
+[#3724](https://github.com/openzigs/onyourleft/issues/3724). A hosted setup creates many
+credentials: provider API tokens, MCP server keys, the B2 application key, the restic password, the
+instance secret key, the metrics token, ping URLs, the ntfy topic, the Resend key and SSH keys. None
+of them goes in this repository, and a pushed commit is permanent whatever a later commit deletes.
+
+- **On the box**, in its secrets directory (`secrets/` beside `compose.yaml`; for the VPS deploy,
+  `apps/instance/deploy/vps/secrets/`), each in its own owner-only file.
+- **In the owner's password manager**, so losing the box loses no credential.
+- **MCP credentials go in the user-scope Claude config**, outside the repository, never in the
+  project's `.mcp.json`.
+- **Git refuses the rest.** `.gitignore` ignores `.mcp.json`, `*.pem`, `*.ppk`, SSH keys
+  (`id_rsa`, `id_ed25519`, `*_ed25519`), any `*.env`, the VPS deploy's `secrets/` and `.deployed`,
+  `restic-password*`, `rclone.conf`, `.b2_account_info`, `*.tfstate*` and `*.tfvars`. A committed
+  template ends `.example` (`instance.env.example`) and holds placeholders only. The list is
+  `scripts/hosted-secret-paths.txt`, and `scripts/check-repo-rules.sh` rule `REL003` fails the
+  build if any such path is **tracked**, so a `git add -f` past the ignore is still caught. If one
+  reaches a pushed commit, treat the credential as leaked and rotate it.
+
 ## The instance's keys
 
 An instance holds two long-term keys of its own (#1189,
