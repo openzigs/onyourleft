@@ -45,7 +45,7 @@
  * The same stage with a group ride on it in place of a race, through the
  * **real** `game/hud/group-ride-hud.ts` and `GroupRideCue.tsx`: the strip's
  * two fields take a race's two places, and the cue line is the longest
- * sentence a cue has, on the notices cell. Ten stages, each the widest of
+ * sentence a cue has, on the notices cell. Eleven stages, each the widest of
  * its kind: `group-wheel` (eighth of eight, a two-digit gap), `group-front`
  * (the pull's countdown at its longest), `group-lost` (no power reading:
  * dashes), and a drop ride's two (#3420): `group-warned` (the countdown to
@@ -54,10 +54,12 @@
  * `group-dropped` (*Dropped*, a four-digit gap to the group); and
  * `group-waiting` (#3421: the line held for the rider, *Waiting for you* in
  * place of the group's speed); `group-placed` (#3622: the rider's seat,
- * *Your place 8 of 8*, under a place that is not it); `group-marked`
- * (#3446: `group-wheel` with the longest quiet mark on the strip); and
- * `group-pacing` (#3632: the line held for a rider on its wheel, *Riding at
- * your pace* under its speed). `?text=` sets the HUD's text size, as it does for
+ * *Your place 8 of 8*, under a place that is not it); `group-turn` (#3655:
+ * how far off the rider's turn is, *Front in 7 riders · ~115 s*, the most
+ * riders a line has and the widest time it draws); `group-marked` (#3446:
+ * `group-wheel` with the longest quiet mark on the strip); and `group-pacing`
+ * (#3632: the line held for a rider on its wheel, *Riding at your pace* under
+ * its speed). `?text=` sets the HUD's text size, as it does for
  * `?corner=race`.
  *
  * ## `?group=controls` — the pull-off button lit and unlit (#3371)
@@ -596,6 +598,11 @@ const GROUP_STAGES: readonly { readonly stage: string; readonly group: GroupRide
   { stage: 'group-waiting', group: { ...GROUP_ON_A_WHEEL, waiting: true } },
   // #3622: the rules' seat under the place shown, where the two differ.
   { stage: 'group-placed', group: { ...GROUP_ON_A_WHEEL, place: 7, seat: 8 } },
+  // #3655: the turn ahead at its widest, for a rider on the wheel at the back of eight.
+  {
+    stage: 'group-turn',
+    group: { ...GROUP_ON_A_WHEEL, gapMetres: 0.6, frontIn: { riders: 7, seconds: 115 } },
+  },
   { stage: 'group-marked', group: { ...GROUP_ON_A_WHEEL, mark: LONGEST_MARK } },
   // #3632: held for a rider who is on its wheel.
   { stage: 'group-pacing', group: { ...GROUP_ON_A_WHEEL, pacing: true } },

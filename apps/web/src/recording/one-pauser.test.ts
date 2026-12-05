@@ -147,7 +147,10 @@ const PAUSE_AND_RESUME_CALLS: Readonly<Record<string, { pause: number; resume: n
   // `carryOn` resuming the player too, after a trainer reconnected. That is
   // the WORKOUT, not the ride, called only from `ride/controller.ts`
   // §`carryOnWorkout` on a cadence reading; nothing presence reaches it.
-  [join('workout', 'session.ts')]: { pause: 1, resume: 2 },
+  // Since #3677 one more of each: `asWorkoutPlayer` passing the same two
+  // calls on to a threshold test's player, which the session drives in the
+  // ordinary player's place.
+  [join('workout', 'session.ts')]: { pause: 2, resume: 3 },
   // The rider's Pause and Resume buttons — the ONLY callers of the ride's.
   [join('views', 'RideView.tsx')]: { pause: 1, resume: 1 },
   // #2656: the game HUD's Pause and Resume, which reach the same two through

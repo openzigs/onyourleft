@@ -138,6 +138,7 @@ import {
   workoutRescueHeadline,
 } from '../workout/rescue-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
+import { testControl } from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
 import { WorkoutNow } from '../workout/WorkoutNow';
 import {
@@ -157,6 +158,7 @@ import {
 } from '../workout/replan-text';
 import type { OfferedWorkout } from '../workouts/built-in-ride';
 import { workoutRow } from '../workouts/library';
+import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
 import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
 
@@ -205,6 +207,12 @@ export interface WorkoutPanelProps {
    */
   readonly onStart: (record: WorkoutRecord, choices: WorkoutChoices) => Promise<unknown> | void;
   readonly onEnd: () => void;
+  /**
+   * *Stop the test* in a threshold test's effort — #3677
+   * (`RideController.finishTestEffort`). Absent, the control ends the
+   * workout, as *End workout* does.
+   */
+  readonly onFinishTestEffort?: (() => void) | undefined;
   /**
    * Whether a re-plan could happen for a workout started now — #1244: the
    * device is signed in to an instance and the rider has set their own two
@@ -267,6 +275,9 @@ export interface WorkoutPanelProps {
   readonly lap?: { readonly number: number; readonly sentence: string } | undefined;
 }
 
+/** The id of the line under a threshold test's control, which describes it — #3677. */
+const TEST_CONTROL_LINE_ID = 'oyl-test-control-line';
+
 /** The id the re-plan switch's `aria-describedby` names: the disclosure's headline. */
 const REPLAN_DISCLOSURE_HEADLINE_ID = 'oyl-replan-disclosure-headline';
 
@@ -278,6 +289,7 @@ export function WorkoutPanel({
   offered,
   onStart,
   onEnd,
+  onFinishTestEffort = onEnd,
   replansAvailable,
   onKeepPlan,
   onReplansOff,
@@ -495,6 +507,8 @@ export function WorkoutPanel({
   }
 
   function riding(workout: RideWorkoutSnapshot): JSX.Element {
+    const control =
+      workout.test === undefined ? undefined : testControl(workout.test.kind, workout.test.stage);
     return (
       <section>
         <h3>Workout: {workout.name}</h3>
@@ -526,11 +540,15 @@ export function WorkoutPanel({
             variant="secondary"
             size="ride"
             type="button"
-            onClick={onEnd}
+            // #3677: a threshold test's one control, in this place so #605's
+            // order is kept. The SAME element whatever the stage says, so a
+            // stage that changes its label never moves focus.
+            onClick={control?.does === 'finish-effort' ? onFinishTestEffort : onEnd}
+            describedBy={control?.line === undefined ? undefined : TEST_CONTROL_LINE_ID}
             // #1432: ends the workout's ERG; never stopped by the touch lock.
             touchLockExempt
           >
-            End workout
+            {control?.label ?? 'End workout'}
           </Button>
           {workout.replan === undefined ||
           workout.replan.off === true ||
@@ -540,6 +558,13 @@ export function WorkoutPanel({
             </Button>
           )}
         </div>
+        {control?.line === undefined ? null : (
+          // #3677: what the test's control does now, under it, and its
+          // description. Kept: it says what pressing it does to the trainer.
+          <p id={TEST_CONTROL_LINE_ID} data-oyl-kept-visible="" data-oyl-test-control-line="">
+            {control.line}
+          </p>
+        )}
         {workout.carryOn === undefined ? null : (
           // #2669: a trainer that dropped and is being got back, or is back.
           // Under *End workout*, which is how a rider who does not want to
@@ -595,6 +620,13 @@ export function WorkoutPanel({
           // One short line, and never spoken: a failed request changes
           // nothing about the ride (ADR 0048 D-9).
           <StatusMessage tone="info">{workout.replan.notice}</StatusMessage>
+        )}
+        {workout.test?.over === undefined ? null : (
+          // #3677: how the test ended, in the rescue notice's place. Not
+          // `live`: `RideAnnouncer` says it, once, as a `workout-fault`.
+          <StatusMessage tone="info" kept>
+            {workout.test.over}
+          </StatusMessage>
         )}
         {workout.rescue === undefined ? null : (
           // #585: the stall rescue's reason, which the workout path used to
@@ -758,7 +790,12 @@ export function WorkoutPanel({
                 const rideFrom = (startAt: Seconds): void => {
                   ride(record, { ...replanChoice, startAt });
                 };
-                const skip = skipWarmUpAt(record.workout);
+                // #3677: a threshold test is ridden from its start or not at
+                // all (`RideController.startWorkout` refuses any other), so
+                // it is offered no other start: a control that would fail is
+                // not offered (#48).
+                const isTest = thresholdTestOf(record.id) !== undefined;
+                const skip = isTest ? undefined : skipWarmUpAt(record.workout);
                 return (
                   <li key={record.id}>
                     {row.name} — {row.duration}, {row.shape}{' '}
@@ -811,7 +848,9 @@ export function WorkoutPanel({
                         </Button>
                       </>
                     )}
-                    <StartLater record={record} name={row.name} onRide={rideFrom} />
+                    {isTest ? null : (
+                      <StartLater record={record} name={row.name} onRide={rideFrom} />
+                    )}
                   </li>
                 );
               })}

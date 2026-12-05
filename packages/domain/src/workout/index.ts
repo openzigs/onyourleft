@@ -102,13 +102,14 @@ export {
 export { BUILT_IN_WORKOUTS, CADENCE_WORKOUTS } from './library';
 
 // The two threshold tests and the player that ends them (#2303).
-export type { ThresholdTest } from './library/test';
+export type { RampInWatts, ThresholdTest } from './library/test';
 export {
   RAMP_MAXIMUM_SHARE,
   RAMP_START_SHARE,
   RAMP_STEP_SECONDS,
   RAMP_STEP_SHARE,
   RAMP_TEST,
+  rampInWatts,
   THRESHOLD_TESTS,
   TWENTY_MINUTE_TEST,
 } from './library/test';
@@ -197,7 +198,7 @@ export type {
   WorkoutPlayer,
   WorkoutRescue,
 } from './player';
-export { createWorkoutPlayer } from './player';
+export { createWorkoutPlayer, targetWattsOf } from './player';
 
 export type {
   Accepted,
