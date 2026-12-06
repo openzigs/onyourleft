@@ -2060,7 +2060,7 @@ expect_allowed() {
 listed_globs="$(secret_entries | awk '{print $1}')"
 for required in '.mcp.json' '**/.cursor/mcp.json' '**/.vscode/mcp.json' '.claude.json' \
   '*.pem' '*.ppk' 'id_rsa*' 'id_dsa*' 'id_ecdsa*' 'id_ed25519*' '*_ed25519' \
-  '*.env' '.env.*' 'apps/instance/deploy/*/secrets*' 'apps/instance/deploy/*/.deployed*' \
+  '*.env' '.env.*' 'apps*/instance*/deploy*/*/secrets*' 'apps*/instance*/deploy*/*/.deployed*' \
   'restic-password*' '.restic-password*' 'restic_password*' 'rclone.conf' \
   '.b2_account_info' 'b2_account_info' '*.tfstate*' '*.tfvars' '*.tfvars.json' \
   '.dev.vars' '.netrc'; do
@@ -2074,7 +2074,7 @@ done
 # The allow-list is EXACTLY these (#3738 criterion 3). `!*.example` let
 # `id_rsa.example` through, and one more `!` line is how that comes back.
 # #3805 added the one directory the deploy prefix `secrets*` must not refuse.
-expected_allowing="$(printf '%s\n' '!apps/instance/deploy/*/secrets-docs/' \
+expected_allowing="$(printf '%s\n' '!apps*/instance*/deploy*/*/secrets-docs/' \
   '!*.env.example' '!.mcp.json.example' \
   '!restic-password*.example' '!*.tfstate*.example' '!id_*.pub')"
 if [ "$(allowing_entries | awk '{print $1}')" = "${expected_allowing}" ]; then
@@ -2353,6 +2353,93 @@ track_in_fixture "${deploy_prefix_file[@]}"
 run_fixture
 expect_refused "a file named like the re-allowed directory:" "${deploy_prefix_file[@]}"
 
+# A copy of a directory ABOVE a deploy's secrets (#3805 review): `deploy copy/`,
+# `deploy-old/`, `instance.1/`, `apps copy/`. The deploy's lines are prefixes
+# at every level, `apps*/instance*/deploy*/`, so what such a copy holds is
+# refused by REL003 and the hooks and ignored by `.gitignore`, as the directory
+# lines `* copy`, `*-old` and `*.[0-9]` ignored it before they became files-only
+# outside the deploy tree. The matcher's unwrapping did not reach these: it
+# unwraps a copy of a REFUSED name, and `deploy` is not one.
+copied_parents=('apps/instance/deploy copy/vps/secrets/instance-secret-key'
+  apps/instance/deploy-old/home/secrets/b2/application-key
+  apps/instance.1/deploy/vps/.deployed
+  'apps copy/instance/deploy/vps/secrets/x'
+  apps/instance-old/deploy/home/secrets/b2/application-key
+  apps.1/instance/deploy/vps/.deployed
+  'apps/instance/deploy - Copy/vps/known_hosts' apps-old/instance/deploy/vps/ssh/ssh_config
+  apps/instance.2/deploy/vps/deploy_ed25519.pub 'apps/instance/deploy (copy)/home/secrets.tar.gz')
+new_fixture
+track_in_fixture "${copied_parents[@]}"
+run_fixture
+expect_refused "below a copy of a directory above the secret:" "${copied_parents[@]}"
+
+# Every deploy-anchored secret path with each of `apps`, `instance` and the
+# deploy directory in turn given each copy ending a file manager, a person or
+# logrotate gives it: refused, and ignored. One line each, not one per path.
+copy_endings=(' copy' ' copy 2' ' - Copy' ' (copy)' '-old' '_old' '.old' '.1' '.10' '.bak' '~'
+  '.backup' '-backup')
+copy_parent_corpus=()
+for secret in vps/secrets/instance-secret-key home/secrets/b2/application-key vps/.deployed \
+  vps/known_hosts vps/ssh_config vps/deploy_ed25519.pub; do
+  for ending in "${copy_endings[@]}"; do
+    copy_parent_corpus+=("apps${ending}/instance/deploy/${secret}"
+      "apps/instance${ending}/deploy/${secret}" "apps/instance/deploy${ending}/${secret}")
+  done
+done
+new_fixture
+track_in_fixture "${copy_parent_corpus[@]}"
+run_fixture
+corpus_unrefused=""
+for path in "${copy_parent_corpus[@]}"; do
+  rel003_reported "${fixture_out}" "${path}" || corpus_unrefused="${corpus_unrefused}${path}; "
+done
+if [ -z "${corpus_unrefused}" ]; then
+  ok "REL003 refuses all ${#copy_parent_corpus[@]} secret paths under a copy of apps, instance or deploy"
+else
+  not_ok "REL003 refuses all ${#copy_parent_corpus[@]} secret paths under a copy of apps, instance or deploy" \
+    "not refused: ${corpus_unrefused}"
+fi
+corpus_unignored=""
+for path in "${copy_parent_corpus[@]}"; do
+  git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${path}" ||
+    corpus_unignored="${corpus_unignored}${path}; "
+done
+if [ -z "${corpus_unignored}" ]; then
+  ok ".gitignore ignores all ${#copy_parent_corpus[@]} secret paths under a copy of apps, instance or deploy"
+else
+  not_ok ".gitignore ignores all ${#copy_parent_corpus[@]} secret paths under a copy of apps, instance or deploy" \
+    "not ignored: ${corpus_unignored}"
+fi
+
+# A path more than 32 directories deep is refused without being matched
+# (#3805): matching one takes time that grows with a power of its depth, and a
+# pull request of such paths would hold the range check and a contributor's
+# pre-push hook for hours. Exactly 32 is matched as usual; 33 is refused,
+# though it holds no secret.
+deep_path() {
+  local n="$1" out="$2"
+  while [ "${n}" -gt 0 ]; do
+    out="${out}/d"
+    n=$((n - 1))
+  done
+  printf '%s' "${out}/readme.md"
+}
+depth_edge="$(deep_path 31 notes)"
+depth_over="$(deep_path 32 docs)"
+depth_attack="$(deep_path 37 apps/instance/deploy/v/secrets-docs)"
+new_fixture
+track_in_fixture "${depth_edge}" "${depth_over}" "${depth_attack}"
+run_fixture
+expect_allowed "a path exactly 32 directories deep:" "${depth_edge}"
+for edge in "${depth_over}" "${depth_attack}"; do
+  if grep -qF -- "REL003: ${edge}: tracked, and it matches the hosted-secret path \`more than 32 directories deep" \
+    <<< "${fixture_out}"; then
+    ok "REL003 refuses a path deeper than 32 directories by the bound: ${edge%%/*}/"
+  else
+    not_ok "REL003 refuses a path deeper than 32 directories by the bound: ${edge%%/*}/" "${fixture_out}"
+  fi
+done
+
 # The unwrapping has a bound and checks each form once (#3761). Every form is a
 # piece of the name, but vim's swap file strips a `.` as well as `.swp`, so a
 # name of many dots and many `.swp`s used to unwrap to 2^n forms and run for
@@ -2424,7 +2511,7 @@ expect_allowed "a name with exactly 64 copy forms of an ordinary name:" "${edge_
 # A directory glob matches a directory only (#3780), as in `.gitignore`: a FILE
 # named `secrets` in a deploy, or `caddy_data`, is not what `secrets/` and
 # `caddy_data/` refuse. At any depth (`dirtail`) here; the anchored kind
-# (`dir`) is `!apps/instance/deploy/*/secrets-docs/`, which re-allows the
+# (`dir`) is `!apps*/instance*/deploy*/*/secrets-docs/`, which re-allows the
 # directory and not a file of that name (#3805, in `deploy_prefix` above).
 dir_globs_as_files=(ops/caddy_data caddy_config)
 new_fixture
@@ -2463,7 +2550,8 @@ check_committable() {
 }
 for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}" \
   "${editor_copies[@]}" "${named_copies[@]}" "${below_ignored_dir[@]}" "${key_templates[@]}" \
-  "${name_as_dir[@]}" "${copied_dirs[@]}" "${deploy_prefix[@]}" "${deploy_prefix_file[@]}"; do
+  "${name_as_dir[@]}" "${copied_dirs[@]}" "${deploy_prefix[@]}" "${deploy_prefix_file[@]}" \
+  "${copied_parents[@]}"; do
   check_ignored "${sample}"
 done
 for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}" "${dir_near_misses[@]}" \
@@ -3186,8 +3274,8 @@ cleanup_fixture
 # `/**/` globs and Caddy's state one directory glob each.
 for required in '.claude.json' '*.check.log' 'drill-*.txt' 'setup-log.txt' 'setup-log-*.txt' \
   'setup-log-*.md' '*.setup-log' '*.token' \
-  'grafana-*.json' 'apps/instance/deploy/**/known_hosts' 'apps/instance/deploy/**/ssh_config' \
-  'apps/instance/deploy/**/*.pub' 'caddy_data/' 'caddy_config/' \
+  'grafana-*.json' 'apps*/instance*/deploy*/**/known_hosts' 'apps*/instance*/deploy*/**/ssh_config' \
+  'apps*/instance*/deploy*/**/*.pub' 'caddy_data/' 'caddy_config/' \
   'tailscaled.state' '*.hujson' 'tailscale-acl*.json'; do
   if grep -qxF -- "${required}" <<< "$(secret_entries | awk '{print $1}')"; then
     pass=$((pass + 1))

@@ -73,6 +73,13 @@ HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~' '.orig' '.save' '.swp' '.swo' '.swn' '
 # number, but it can be thousands; past this many the name is refused (#3761).
 HOSTED_SECRET_MAX_COPIES=64
 
+# The most directories a path may be below the root; a deeper path is refused
+# without being matched (#3805). Each directory above a path is decided in
+# turn, and each `*` of an anchored glob crosses `/`, so the time to match one
+# path grows with a power of its depth: 300 directories took half a minute on
+# bash 3.2. The deepest tracked path is a dozen directories down.
+HOSTED_SECRET_MAX_DEPTH=32
+
 # One entry per list line, in list order: whether it re-allows (1) or refuses
 # (0), the kind of match, and the pattern bash's `case` compares.
 _HS_NEGATE=()
@@ -268,8 +275,23 @@ _hosted_secret_unwrap() {
 # directory it is: one that is refused refuses everything under it, and no `!`
 # line can re-allow a path below it, as `.gitignore` cannot re-include a file
 # below an ignored directory (#3761). Then the path itself, as a file.
+# A path more than HOSTED_SECRET_MAX_DEPTH directories deep is refused as it
+# is, rather than matched for minutes (#3805).
 hosted_secret_match() {
-  local path="$1" status=1 was_on=0 ext_was_on=0 dir="" rest="$1"
+  local path="$1" status=1 was_on=0 ext_was_on=0 dir="" rest="$1" depth=0
+  # Counted a directory at a time and no further than the bound: a
+  # `${path//[!\/]/}` over the whole path takes minutes on bash 3.2 for a long
+  # one, which is what the bound is for.
+  while [ "${depth}" -le "${HOSTED_SECRET_MAX_DEPTH}" ]; do
+    case "${rest}" in */*) ;; *) break ;; esac
+    rest="${rest#*/}"
+    depth=$((depth + 1))
+  done
+  if [ "${depth}" -gt "${HOSTED_SECRET_MAX_DEPTH}" ]; then
+    HOSTED_SECRET_MATCHED="more than ${HOSTED_SECRET_MAX_DEPTH} directories deep (#3805)"
+    return 0
+  fi
+  rest="${path}"
   # Not `shopt -p` in a command substitution: that is a subshell per path.
   shopt -q nocasematch && was_on=1
   shopt -q extglob && ext_was_on=1

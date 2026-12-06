@@ -4,7 +4,11 @@
 # without a word. The `!` lines re-include the directories; they come FIRST in
 # this file, so every later line still ignores a name that ends like one
 # (`id_rsa.1/`, `.env.prod copy/`): the last matching line wins. REL003 refuses
-# a copy of a refused name, file or directory, wherever it is.
+# a copy of a refused name, file or directory, wherever it is. A copy of a
+# directory ABOVE the deploy's secrets (`apps/instance/deploy copy/`,
+# `apps/instance-old/`, `apps.1/`) is not ignored by these lines: the hosted
+# section's deploy lines below start `apps*/instance*/deploy*/`, so its
+# secrets are ignored, and refused, all the same (#3805).
 *.[0-9]
 *-old
 * copy
@@ -79,9 +83,9 @@ id_ed25519*
 *_ed25519
 *.env
 .env.*
-apps/instance/deploy/*/secrets*
-!apps/instance/deploy/*/secrets-docs/
-apps/instance/deploy/*/.deployed*
+apps*/instance*/deploy*/*/secrets*
+!apps*/instance*/deploy*/*/secrets-docs/
+apps*/instance*/deploy*/*/.deployed*
 restic-password*
 .restic-password*
 restic_password*
@@ -101,8 +105,8 @@ setup-log-*.md
 *.setup-log
 *.token
 grafana-*.json
-apps/instance/deploy/**/known_hosts
-apps/instance/deploy/**/ssh_config
+apps*/instance*/deploy*/**/known_hosts
+apps*/instance*/deploy*/**/ssh_config
 caddy_data/
 caddy_config/
 tailscaled.state
@@ -117,7 +121,7 @@ id_rsa*.example
 id_dsa*.example
 id_ecdsa*.example
 id_ed25519*.example
-apps/instance/deploy/**/*.pub
+apps*/instance*/deploy*/**/*.pub
 # An editor or backup copy of any of them is ignored as well (REL003 refuses a
 # copy of a refused name), and so is every other: a `.bak`, an editor's `~`, a
 # merge tool's `.orig`, nano's `.save`, vim's swap files and Emacs's autosave,
