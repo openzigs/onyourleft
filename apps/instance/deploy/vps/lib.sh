@@ -256,6 +256,42 @@ vps_ufw_tailnet_ssh_active() {
   [ "${v4}" -eq 1 ] && [ "${v6}" -eq 1 ]
 }
 
+# The per-source cap on concurrent connections to 80 and 443 (#3814), in
+# Docker's DOCKER-USER chain, which sees every connection to a published port
+# (ufw's chains do not). One source is an IPv4 address, or an IPv6 /64: a
+# household's devices share one of either. Why 256 is in bootstrap.sh,
+# beside the rule.
+VPS_CONNECTION_CAP=256
+VPS_CONNECTION_CAP_COMMENT=onyourleft-connection-cap
+
+# vps_connection_cap_ok <family: 4|6>: read `iptables -S DOCKER-USER` (or
+# ip6tables') on stdin; true when the chain holds the cap -- new TCP
+# connections to 80 and 443 that Docker forwarded (DNAT) to a container,
+# refused above VPS_CONNECTION_CAP from one source (a /32, or a /64) --
+# before any rule that lets a packet through, and no rule in the chain logs.
+# Both scripts read the firewall through this.
+vps_connection_cap_ok() {
+  local family="$1" rules mask found=0 line
+  rules="$(cat)"
+  case "${family}" in 4) mask=32 ;; *) mask=64 ;; esac
+  # No LOG, NFLOG or ULOG target anywhere in the chain: a logged packet is
+  # an address in the kernel log (the privacy policy; the hosted rulings).
+  if grep -qE -- '-j (LOG|NFLOG|ULOG|TRACE)( |$)' <<< "${rules}"; then return 1; fi
+  while IFS= read -r line; do
+    # A rule that ends the chain for a packet before the cap is reached
+    # would let every connection past it.
+    case " ${line} " in *" -j RETURN "* | *" -j ACCEPT "*) return 1 ;; esac
+    case " ${line} " in *" --comment ${VPS_CONNECTION_CAP_COMMENT} "*) ;; *) continue ;; esac
+    case " ${line} " in *" -p tcp "*) ;; *) continue ;; esac
+    case " ${line} " in *" --dports 80,443 "*) ;; *) continue ;; esac
+    case " ${line} " in *" --ctstate DNAT "*) ;; *) continue ;; esac
+    case " ${line} " in *" --connlimit-above ${VPS_CONNECTION_CAP} "*) ;; *) continue ;; esac
+    case " ${line} " in *" --connlimit-mask ${mask} "*) ;; *) continue ;; esac
+    case " ${line} " in *" -j REJECT "* | *" -j DROP "*) found=1 && break ;; esac
+  done <<< "${rules}"
+  [ "${found}" -eq 1 ]
+}
+
 # vps_own_addresses: the box's own addresses, its default gateways and its
 # DNS resolvers: public addresses that are the box and the provider's
 # network, never a rider, and that cloud-init, networkd and resolved write

@@ -25,6 +25,9 @@
 #   4. Docker's daemon.json: the `local` log driver with a max-size, IPv6 and
 #      ip6tables on, and published ports on loopback unless a compose file
 #      names a public address: ufw does not govern a port Docker publishes.
+#  4a. A per-source cap on concurrent connections to 80 and 443, in Docker's
+#      DOCKER-USER chain for both families, put back after every Docker
+#      start by a oneshot unit, and logging nothing (#3814).
 #   5. Core dumps and swap off; the unneeded services in UNNEEDED_UNITS off.
 #   6. The tailnet: tailscaled running and signed in (`sudo tailscale up` is
 #      the owner's step, because it prints a sign-in link), Tailscale SSH off.
@@ -278,6 +281,100 @@ EOF
     systemctl restart docker > /dev/null 2>&1 || stop "docker daemon.json" "docker did not restart"
   fi
   say_step "docker daemon.json"
+}
+
+# --- 4a. a per-source connection cap on 80 and 443 (#3814) -------------------
+
+# Found by the Fable review of #3806: enough idle TCP connections from ONE
+# source stopped Caddy answering anyone else, until they were let go. The cap
+# is in the firewall, not compose: Docker's DOCKER-USER chain sees every new
+# connection to a port a container publishes (ufw's chains never do), so a
+# connection over the cap is refused with a TCP reset before Caddy accepts it.
+#
+#   * ONE SOURCE is an IPv4 address or an IPv6 /64, the share a household's
+#     devices have behind one router.
+#   * 256 is far above what a household needs -- a rider's device holds a
+#     room socket and a handful of HTTP/2 connections, a dozen at most, so
+#     ten riders in one home is about 120 -- and far below what starved
+#     Caddy, whose open-file limit is 8 192 (compose.yaml): the pull request
+#     of #3814 records the count measured against the committed stack.
+#   * NOTHING IS LOGGED: no LOG or NFLOG target, and no fail2ban or CrowdSec
+#     (the hosted rulings). The kernel counts; nobody keeps a list.
+#   * Only connections Docker forwarded (conntrack state DNAT): the
+#     containers' own outbound connections to some other host's 443 pass the
+#     same chain and are never counted.
+#
+# The rules do not survive a reboot or a Docker restart on their own, so a
+# oneshot unit, started after Docker and with it, puts them back, and this
+# step reads them back from the kernel for both families.
+CONN_CAP_SCRIPT=/usr/local/sbin/onyourleft-connection-cap
+CONN_CAP_UNIT=onyourleft-connection-cap.service
+
+# connection_cap_loaded: the cap is in DOCKER-USER for IPv4 and IPv6, as the
+# checklist reads it (lib.sh).
+connection_cap_loaded() {
+  iptables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 4 \
+    && ip6tables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 6
+}
+
+connection_cap() {
+  local wrote=0
+  put_file "${CONN_CAP_SCRIPT}" 0755 << EOF && wrote=1
+#!/bin/sh
+# Written by apps/instance/deploy/vps/bootstrap.sh (#3814): a per-source cap
+# of ${VPS_CONNECTION_CAP} concurrent connections to 80 and 443, in Docker's DOCKER-USER
+# chain, for IPv4 (one address) and IPv6 (one /64). Run by ${CONN_CAP_UNIT}
+# after Docker starts. Logs nothing.
+set -u
+cap() {
+  ipt="\$1"
+  mask="\$2"
+  set -f
+  # An older cap (another number) goes first, so exactly one is there.
+  "\${ipt}" -S DOCKER-USER | grep -F -- '--comment ${VPS_CONNECTION_CAP_COMMENT}' \\
+    | grep -vF -- '--connlimit-above ${VPS_CONNECTION_CAP} ' | sed -n 's/^-A DOCKER-USER //p' \\
+    | while IFS= read -r old; do
+      # shellcheck disable=SC2086 # the rule's words, as iptables printed them
+      "\${ipt}" -D DOCKER-USER \${old} || exit 1
+    done
+  set -- -p tcp --syn -m multiport --dports 80,443 -m conntrack --ctstate DNAT \\
+    -m connlimit --connlimit-above ${VPS_CONNECTION_CAP} --connlimit-mask "\${mask}" --connlimit-saddr \\
+    -m comment --comment ${VPS_CONNECTION_CAP_COMMENT} -j REJECT --reject-with tcp-reset
+  "\${ipt}" -C DOCKER-USER "\$@" 2> /dev/null || "\${ipt}" -I DOCKER-USER 1 "\$@"
+}
+cap iptables 32 && cap ip6tables 64
+EOF
+  put_file "/etc/systemd/system/${CONN_CAP_UNIT}" 0644 << EOF && wrote=1
+# Written by apps/instance/deploy/vps/bootstrap.sh (#3814).
+[Unit]
+Description=On Your Left: a per-source connection cap on 80 and 443
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=${CONN_CAP_SCRIPT}
+
+[Install]
+WantedBy=docker.service
+EOF
+  if [ "${wrote}" -eq 1 ]; then
+    systemctl daemon-reload > /dev/null 2>&1 || stop "per-source connection cap" "systemctl daemon-reload failed"
+  fi
+  if [ "$(systemctl is-enabled "${CONN_CAP_UNIT}" 2> /dev/null)" != enabled ]; then
+    systemctl enable "${CONN_CAP_UNIT}" > /dev/null 2>&1 || stop "per-source connection cap" "could not enable ${CONN_CAP_UNIT}"
+    changed=1
+  fi
+  # A changed script, or a firewall without the cap (a reboot Docker beat
+  # the unit to, a flush by hand): run it again.
+  if [ "${wrote}" -eq 1 ] || ! connection_cap_loaded; then
+    systemctl restart "${CONN_CAP_UNIT}" > /dev/null 2>&1 || stop "per-source connection cap" "${CONN_CAP_UNIT} failed"
+    changed=1
+  fi
+  connection_cap_loaded || stop "per-source connection cap" "the cap is not in DOCKER-USER for both families"
+  say_step "per-source connection cap on 80 and 443"
 }
 
 # --- 5. core dumps, swap, services -----------------------------------------
@@ -734,6 +831,7 @@ apt_repos
 packages
 unattended
 docker_daemon
+connection_cap
 core_dumps
 swap
 services
