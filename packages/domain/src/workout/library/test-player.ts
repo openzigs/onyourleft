@@ -104,6 +104,8 @@ export interface ThresholdTestPlayer {
   tick(now: Seconds, rider?: RiderSample): ThresholdTestState;
   pause(now: Seconds): ThresholdTestState;
   resume(now: Seconds): ThresholdTestState;
+  /** @see WorkoutPlayer.suspended — #3842. */
+  suspended(from: Seconds, now: Seconds): ThresholdTestState;
   acknowledge(written: Watts): ThresholdTestState;
   writeFailed(): ThresholdTestState;
   linkLost(now: Seconds): ThresholdTestState;
@@ -278,6 +280,11 @@ export function createThresholdTestPlayer(
 
     resume(now: Seconds): ThresholdTestState {
       active().resume(now);
+      return snapshot();
+    },
+
+    suspended(from: Seconds, now: Seconds): ThresholdTestState {
+      active().suspended(from, now);
       return snapshot();
     },
 
