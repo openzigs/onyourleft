@@ -3,7 +3,7 @@
 #
 # deploy.sh -- the hosted box's deploy: only an owner-signed tag (#3730, epic #3507).
 #
-#   bash apps/instance/deploy/vps/deploy.sh <tag>              # deploy a signed tag
+#   bash apps/instance/deploy/vps/deploy.sh hosted-v1.2.3      # deploy a signed tag
 #   bash apps/instance/deploy/vps/deploy.sh --rollback         # back to the previous image
 #   ... --interrupt-rides                                      # with either: see step 5
 #
@@ -18,7 +18,11 @@
 #   1. Reads the trust anchor: the owner's release-signing key's FINGERPRINT,
 #      committed beside this file in release-key-fingerprint.txt, and read from
 #      the copy that is running now -- the one the last verified tag brought.
-#   2. Fetches the tag and `main` from origin and refuses, with a FAIL:
+#   2. Refuses any tag but a hosted deploy's: hosted-v<major>.<minor>.<patch>
+#      (an optional -suffix, no leading zeros, at most 128 characters). A v*
+#      tag is a product release -- the app and the self-hosters' image, which
+#      release.yml and instance-image.yml build -- and is never deployed here.
+#      Then fetches the tag and `main` from origin and refuses, with a FAIL:
 #        * a lightweight tag (no tag object, so nothing signed);
 #        * an annotated tag with no signature;
 #        * a tag whose signature is not good, or is good but made by any key
@@ -125,7 +129,7 @@ write_state() {
 }
 
 usage() {
-  printf 'usage: deploy.sh <tag> [--interrupt-rides]\n       deploy.sh --rollback [--interrupt-rides]\n' >&2
+  printf 'usage: deploy.sh hosted-v<major>.<minor>.<patch> [--interrupt-rides]\n       deploy.sh --rollback [--interrupt-rides]\n' >&2
   exit 2
 }
 
@@ -143,6 +147,15 @@ pinned_fingerprint() {
 }
 
 # --- 2. the tag ---------------------------------------------------------------
+
+# hosted_tag <name>: true when the name is a hosted deploy's tag,
+# hosted-v<major>.<minor>.<patch> with an optional -suffix: no leading zeros,
+# at most 128 characters, and a name git takes. v* is the product releases'
+# series (the app and the self-hosters' image), never a hosted deploy's.
+hosted_tag() {
+  local re='^hosted-v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z]+([.][0-9A-Za-z]+)*)?$'
+  [ "${#1}" -le 128 ] && [[ "$1" =~ ${re} ]] && git check-ref-format "refs/tags/$1"
+}
 
 # signed_by_pinned <status>: true when gpg's status lines say the signature is
 # good and every key that made it is the pinned one. VALIDSIG's last field is
@@ -168,10 +181,11 @@ signed_by_pinned() {
 verify_tag() {
   local tag="$1" pinned="$2" object status commit
   VERIFIED_COMMIT=''
-  if ! [[ "${tag}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] ||
-    ! git check-ref-format "refs/tags/${tag}"; then
-    stop 'tag -- not a tag name deploy.sh takes (letters, digits, dot, dash, underscore)'
-  fi
+  case "${tag}" in
+    v*) stop "tag -- a v* tag is a product release (the app and the self-hosters' image), never a hosted deploy: deploy a hosted-v<major>.<minor>.<patch> tag (oyl-release makes them)" ;;
+  esac
+  hosted_tag "${tag}" ||
+    stop 'tag -- not a hosted deploy tag: hosted-v<major>.<minor>.<patch>, an optional -suffix, no leading zeros, at most 128 characters'
   git -C "${ROOT}" fetch --quiet --no-tags origin \
     '+refs/heads/main:refs/remotes/origin/main' "refs/tags/${tag}:refs/tags/${tag}" > /dev/null 2>&1 ||
     stop 'fetch -- the tag or main could not be fetched from origin, or the tag here differs from origin'

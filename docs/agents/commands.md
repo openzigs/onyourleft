@@ -108,7 +108,8 @@ bash apps/instance/deploy/vps/smoke.sh
 
 # The hosted deploy's suite (#3730): the real deploy.sh in a fixture repository,
 # with tags signed by two throwaway OpenPGP keys it makes, real git and gpg, and
-# a fake `docker`. Each refused tag (lightweight, unsigned, another key, off
+# a fake `docker`. Each refused tag (a `v*` product release, a name outside
+# `hosted-v<major>.<minor>.<patch>`, lightweight, unsigned, another key, off
 # `main`) builds nothing; a good one is built, CVE-scanned, started, recorded
 # and rolled back. It also holds .github/workflows/ to calling no VPS deploy
 # and naming no SSH key, tailnet key or provider token. Needs gpg. CI's
@@ -119,12 +120,15 @@ bash apps/instance/deploy/vps/deploy.test.sh
 # The owner's one-command release's suite (#3849): the real oyl-release.sh in a
 # fixture repository, real git and gpg with two throwaway keys, and a fake
 # `ssh`. Each refusal (changed clone, not on main, behind or ahead of origin,
-# an existing tag, a bad version, no host alias, a wrong-key tag) pushes
-# nothing and reaches no box; a good run pushes exactly one tag and runs
-# exactly `deploy.sh <tag>`, with its exit code. It also holds the signature
-# check to be deploy.sh's, character for character. Needs gpg. CI's `checks`
-# shard runs it. The release itself runs only on the owner's computer:
-# docs/self-hosting/vps.md section 6.4.
+# an existing tag, a `v*` or malformed version, no host alias, a clone path
+# that is not plain, a wrong-key tag) pushes nothing and reaches no box; a
+# good run pushes exactly one `hosted-v*` tag, even with push.followTags set,
+# and runs exactly `deploy.sh <tag>`, with its exit code. It covers
+# `--deploy` (a tag on origin, verified here, never signed or pushed again)
+# and a dropped connection, which must not stop deploy.sh on a stand-in box.
+# It also holds the signature check and the tag-name check to be deploy.sh's,
+# character for character. Needs gpg. CI's `checks` shard runs it. The release
+# itself runs only on the owner's computer: docs/self-hosting/vps.md section 6.4.
 bash apps/instance/deploy/vps/oyl-release.test.sh
 
 # Run several commands at once and fail if ANY of them fails (#651). Not a

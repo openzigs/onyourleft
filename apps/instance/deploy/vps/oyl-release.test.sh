@@ -9,16 +9,25 @@
 # key, whose fingerprint the fixture commits as release-key-fingerprint.txt,
 # and an OTHER key. `git` and `gpg` are real. `ssh` is a fake first on PATH
 # that logs its arguments, prints two PASS lines as deploy.sh would, and exits
-# with FAKE_SSH_CODE. The wrong-key case points gpg.program at a wrapper that
-# signs with the OTHER key whatever key git asks for.
+# with FAKE_SSH_CODE. With FAKE_BOX set it is a box instead: it runs the
+# command string under bash in a stand-in login directory whose deploy.sh is a
+# stub, and with FAKE_BOX_DROP=pipe the reader of that output goes away after
+# one line, as a dropped connection's does. The wrong-key case points
+# gpg.program at a wrapper that signs with the OTHER key whatever key git asks
+# for; the points-at-HEAD case at one that moves main on while git signs.
+#
+# Origin holds hosted tags for --deploy: hosted-v0.1.0 (pinned, on main),
+# hosted-v0.8.0 (the OTHER key), hosted-v0.0.9 (pinned, off main) and
+# hosted-v0.7.0, a ref renamed onto hosted-v0.1.0's tag object.
 #
 # Every refusal is asserted to leave origin's refs exactly as they were, no
 # tag behind in the clone, and no ssh call. Every run's stdout is PASS/FAIL
 # lines only, holding neither fingerprint, no commit id and not the host.
 # Synthetic values only: example.org names and a made-up alias.
 #
-# Last, the two functions oyl-release.sh shares with deploy.sh are compared
-# with deploy.sh's, so the two cannot drift apart.
+# Last, the three functions oyl-release.sh shares with deploy.sh are compared
+# with deploy.sh's, so the two cannot drift apart, and hosted_tag is run on
+# names at its edges.
 #
 # Run: bash apps/instance/deploy/vps/oyl-release.test.sh
 
@@ -104,9 +113,17 @@ cp "${RELEASE}" "${V}/oyl-release.sh"
 printf '# The pinned test key.\n%s\n' "$(printf '%s' "${PINNED}" | sed 's/..../& /g')" > "${V}/release-key-fingerprint.txt"
 (
   cd "${SEED}" || exit 1
+  signed() { fixture_git -c "user.signingkey=$1" tag -s -m "$2" "$2" "${3:-HEAD}"; }
   fixture_git add -A && fixture_git commit --quiet -m one &&
+    printf 'two\n' > two.txt && fixture_git add two.txt && fixture_git commit --quiet -m two &&
     fixture_git remote add origin "${ORIGIN}" &&
-    fixture_git -c "user.signingkey=${PINNED}" tag -s -m v0.1.0 v0.1.0 &&
+    signed "${PINNED}" hosted-v0.1.0 &&
+    signed "${OTHER}" hosted-v0.8.0 &&
+    fixture_git update-ref refs/tags/hosted-v0.7.0 "$(fixture_git rev-parse refs/tags/hosted-v0.1.0)" &&
+    fixture_git checkout --quiet -b side &&
+    printf 'side\n' > side.txt && fixture_git add side.txt && fixture_git commit --quiet -m side &&
+    signed "${PINNED}" hosted-v0.0.9 &&
+    fixture_git checkout --quiet main &&
     fixture_git push --quiet origin main --tags
 ) > /dev/null 2>&1 || {
   printf 'FAIL the fixture repository was not made\n'
@@ -124,6 +141,21 @@ cat > "${BIN}/ssh" << 'FAKE'
   printf ' <%s>' "$@"
   printf '\n'
 } >> "${FAKE_LOG}"
+if [ -n "${FAKE_BOX:-}" ]; then
+  cd "${FAKE_BOX}" || exit 1
+  for last in "$@"; do :; done
+  if [ "${FAKE_BOX_DROP:-}" = pipe ]; then
+    # The reader takes one line and goes, and then says so: no reader is left.
+    bash -c "${last}" | {
+      head -n 1
+      exec 0<&-
+      : > "${FAKE_BOX}/gone"
+    }
+  else
+    bash -c "${last}" | cat
+  fi
+  exit "${PIPESTATUS[0]}"
+fi
 printf 'PASS trust anchor -- one release key fingerprint pinned\n'
 printf 'PASS deploy -- done, in 3 s\n'
 exit "${FAKE_SSH_CODE:-0}"
@@ -138,8 +170,38 @@ for arg in "\$@"; do
 done
 exec gpg "\${args[@]}"
 FAKE
+# Moves main on by a commit while git signs: the tag is made for the old HEAD.
+cat > "${BIN}/gpg-move" << 'FAKE'
+#!/usr/bin/env bash
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+git -C "${MOVE_CLONE}" -c user.name=Fixture -c user.email=fixture@example.org -c commit.gpgsign=false \
+  commit --quiet --allow-empty -m moved > /dev/null 2>&1
+exec gpg "$@"
+FAKE
 chmod +x "${BIN}"/*
 export FAKE_LOG="${tmp}/log"
+
+# The stand-in box: deploy.sh is a stub that prints a line, meets the drop
+# (FAKE_BOX_DROP: pipe, the reader gone; hup, a SIGHUP), prints two more and
+# then records that it ran to the end, with its arguments.
+BOXDIR="${tmp}/box"
+mkdir -p "${BOXDIR}/onyourleft/apps/instance/deploy/vps"
+cat > "${BOXDIR}/onyourleft/apps/instance/deploy/vps/deploy.sh" << 'STUB'
+printf 'PASS stub -- started\n'
+case "${FAKE_BOX_DROP:-}" in
+  pipe)
+    n=0
+    while [ ! -e "${FAKE_BOX}/gone" ] && [ "${n}" -lt 500 ]; do
+      sleep 0.01
+      n=$((n + 1))
+    done
+    ;;
+  hup) kill -HUP "$$" ;;
+esac
+printf 'PASS stub -- after the drop\n'
+printf 'PASS stub -- the last line\n'
+printf '%s\n' "$*" > "${FAKE_BOX}/finished"
+STUB
 HOST='box-alias-for-tests'
 
 # new_clone: a fresh clone of origin at main, as the owner's computer has it.
@@ -161,6 +223,10 @@ run_release() {
 }
 
 ssh_calls() { grep -c '^ssh ' "${FAKE_LOG}"; }
+# box_command <clone> <args>: the command string a run sends, for deploy.sh <args>.
+box_command() {
+  printf '%s' "trap '' PIPE HUP; cd -- ${1} 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec bash apps/instance/deploy/vps/deploy.sh ${2}"
+}
 origin_unchanged() {
   [ "$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')" = "${ORIGIN_BEFORE}" ]
 }
@@ -186,7 +252,7 @@ expect_refused() {
   shift 2
   run_release "$@"
   if [ "${code}" -ne 0 ] && grep -qF -- "FAIL ${text}" <<< "${out}" && origin_unchanged &&
-    no_local_tag v0.2.0 && [ "$(ssh_calls)" -eq 0 ] && clean_output; then
+    no_local_tag hosted-v0.2.0 && [ "$(ssh_calls)" -eq 0 ] && clean_output; then
     ok "${name}"
   else
     bad "${name}"
@@ -197,20 +263,20 @@ expect_refused() {
 
 new_clone
 printf 'changed\n' >> "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint.txt"
-expect_refused 'a clone with changes to tracked files is refused' 'clone -- it has changes to tracked files' v0.2.0
+expect_refused 'a clone with changes to tracked files is refused' 'clone -- it has changes to tracked files' 0.2.0
 
 new_clone
 printf 'changed\n' > "${CLONE}/staged.txt"
 git -C "${CLONE}" add staged.txt
-expect_refused 'a clone with a staged new file is refused' 'clone -- it has changes to tracked files' v0.2.0
+expect_refused 'a clone with a staged new file is refused' 'clone -- it has changes to tracked files' 0.2.0
 
 new_clone
 git -C "${CLONE}" checkout --quiet -b topic
-expect_refused 'a clone not on main is refused' 'clone -- not on main' v0.2.0
+expect_refused 'a clone not on main is refused' 'clone -- not on main' 0.2.0
 
 new_clone
 git -C "${CLONE}" checkout --quiet --detach
-expect_refused 'a detached HEAD is refused' 'clone -- not on main' v0.2.0
+expect_refused 'a detached HEAD is refused' 'clone -- not on main' 0.2.0
 
 new_clone
 (
@@ -220,49 +286,69 @@ new_clone
     fixture_git -C "${other}" commit --quiet -m later && fixture_git -C "${other}" push --quiet origin main
 ) > /dev/null 2>&1
 ORIGIN_BEFORE="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
-expect_refused 'a clone behind origin/main is refused' 'clone -- main is not level with origin/main' v0.2.0
+expect_refused 'a clone behind origin/main is refused' 'clone -- main is not level with origin/main' 0.2.0
 
 new_clone
 printf 'ahead\n' > "${CLONE}/ahead.txt"
 fixture_git -C "${CLONE}" add ahead.txt && fixture_git -C "${CLONE}" commit --quiet -m ahead
-expect_refused 'a clone ahead of origin/main is refused' 'clone -- main is not level with origin/main' v0.2.0
+expect_refused 'a clone ahead of origin/main is refused' 'clone -- main is not level with origin/main' 0.2.0
 
 new_clone
-expect_refused 'a version that is a tag on origin already is refused' 'version -- a tag of that name exists here already' v0.1.0
+expect_refused 'a version that is a tag on origin already is refused, pointing at --deploy' \
+  'version -- a tag of that name exists on origin already: to deploy it, oyl-release --deploy' 0.1.0
 
 new_clone
-git -C "${CLONE}" tag -d v0.1.0 > /dev/null 2>&1
-run_release v0.1.0
+git -C "${CLONE}" tag -d hosted-v0.1.0 > /dev/null 2>&1
+run_release hosted-v0.1.0
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL version -- a tag of that name exists on origin already' <<< "${out}" &&
-  origin_unchanged && no_local_tag v0.1.0 && [ "$(ssh_calls)" -eq 0 ]; then
+  origin_unchanged && no_local_tag hosted-v0.1.0 && [ "$(ssh_calls)" -eq 0 ]; then
   ok 'a version on origin but not fetched here is refused'
 else
   bad 'a version on origin but not fetched here is refused'
 fi
 
+# What an interrupt between signing and pushing leaves: a signed tag here only.
 new_clone
-fixture_git -C "${CLONE}" tag v0.2.0
-run_release v0.2.0
-if [ "${code}" -ne 0 ] && grep -qF 'FAIL version -- a tag of that name exists here already' <<< "${out}" &&
-  origin_unchanged && [ "$(ssh_calls)" -eq 0 ]; then
-  ok 'a version that is a local tag already is refused'
+fixture_git -C "${CLONE}" -c "user.signingkey=${PINNED}" tag -s -m hosted-v0.2.0 hosted-v0.2.0 > /dev/null 2>&1
+run_release 0.2.0
+if [ "${code}" -ne 0 ] &&
+  grep -qF 'FAIL version -- a tag of that name is here but not on origin, left by a run that stopped before its push: delete it with git tag -d' <<< "${out}" &&
+  origin_unchanged && [ "$(ssh_calls)" -eq 0 ] && ! no_local_tag hosted-v0.2.0 && clean_output; then
+  ok 'a tag left here by a run stopped before its push is refused, saying how to delete it'
 else
-  bad 'a version that is a local tag already is refused'
+  bad 'a tag left here by a run stopped before its push is refused, saying how to delete it'
 fi
 
-for version in 0.2.0 v0.2 v0.2.0.1 'v0.2.0;true' '../v0.2.0' v0.2.0- vx.2.0; do
+new_clone
+expect_refused 'a v<version> is refused: v* is the product releases'"'"' series' \
+  "version -- v* is the product releases' tag series" v0.2.0
+
+long="0.2.0-$(printf 'a%.0s' $(seq 1 115))" # hosted-v + 121 = 129 characters
+for version in v0.2 0.2 0.2.0.1 '0.2.0;true' '../0.2.0' 0.2.0- x.2.0 01.2.0 0.02.0 0.2.00 hosted-v01.2.0 \
+  0.2.0-a..b 0.2.0-x. 0.2.0-x.lock hosted-0.2.0 V0.2.0 "${long}"; do
   new_clone
-  expect_refused "a version that is not v<major>.<minor>.<patch> is refused (${version})" 'version -- not a release version' "${version}"
+  expect_refused "a version that makes no hosted tag is refused (${version:0:24})" 'version -- ' "${version}"
 done
 
 new_clone
-OYL_VPS_SSH_HOST='' expect_refused 'no OYL_VPS_SSH_HOST is refused before anything' 'box -- OYL_VPS_SSH_HOST is not set' v0.2.0
+OYL_VPS_SSH_HOST='' expect_refused 'no OYL_VPS_SSH_HOST is refused before anything' 'box -- OYL_VPS_SSH_HOST is not set' 0.2.0
 new_clone
-OYL_VPS_SSH_HOST='-oProxyCommand=true' expect_refused 'an OYL_VPS_SSH_HOST that is an ssh option is refused' 'box -- OYL_VPS_SSH_HOST is not an SSH config Host alias' v0.2.0
+OYL_VPS_SSH_HOST='-oProxyCommand=true' expect_refused 'an OYL_VPS_SSH_HOST that is an ssh option is refused' 'box -- OYL_VPS_SSH_HOST is not an SSH config Host alias' 0.2.0
 new_clone
 OYL_VPS_SSH_HOST='' expect_refused '--rollback with no OYL_VPS_SSH_HOST is refused' 'box -- OYL_VPS_SSH_HOST is not set' --rollback
 
-for args in '' 'v0.2.0 v0.3.0' '--rollback v0.2.0' '--force v0.2.0'; do
+# A login shell that is not bash reads %q's $'...' as text: these are refused
+# before anything, so the quoting is never the only defence.
+NL='
+'
+# shellcheck disable=SC2016,SC2088 # the literal text is the case
+for clone in "x${NL}'; touch marker #" "a'b" '-P' '~/onyourleft' 'a;b' '$(true)'; do
+  new_clone
+  OYL_VPS_CLONE="${clone}" expect_refused "an OYL_VPS_CLONE that is not a plain path is refused ($(printf '%s' "${clone}" | tr '\n' '~'))" \
+    'box -- OYL_VPS_CLONE is not a plain path' --rollback
+done
+
+for args in '' '0.2.0 0.3.0' '--rollback 0.2.0' '--force 0.2.0' '--deploy' '--deploy --rollback' '--deploy 0.1.0 --deploy'; do
   new_clone
   # shellcheck disable=SC2086 # the words are the case
   run_release ${args}
@@ -278,19 +364,24 @@ done
 new_clone
 git -C "${CLONE}" config gpg.program "${BIN}/gpg-other"
 expect_refused 'a tag signed by a key other than the pinned one is deleted and never pushed' \
-  'signature -- the tag is not signed by the pinned release key' v0.2.0
+  'signature -- the tag is not signed by the pinned release key' 0.2.0
+
+new_clone
+git -C "${CLONE}" config gpg.program "${BIN}/gpg-move"
+MOVE_CLONE="${CLONE}" expect_refused 'a tag that does not point at the commit checked out is deleted and never pushed' \
+  'tag -- it does not point at the commit checked out' 0.2.0
 
 new_clone
 cp "${HERE}/release-key-fingerprint.txt" "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint.txt"
 fixture_git -C "${CLONE}" commit --quiet -am placeholder && fixture_git -C "${CLONE}" push --quiet origin main
 ORIGIN_BEFORE="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
-expect_refused 'the committed placeholder anchor refuses every release' 'trust anchor --' v0.2.0
+expect_refused 'the committed placeholder anchor refuses every release' 'trust anchor --' 0.2.0
 fixture_git -C "${CLONE}" reset --quiet --hard HEAD~1 && fixture_git -C "${CLONE}" push --quiet --force origin main
 
 new_clone
-GNUPGHOME="${EMPTY_HOME}" run_release v0.2.0
+GNUPGHOME="${EMPTY_HOME}" run_release 0.2.0
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL sign -- the tag was not made' <<< "${out}" && origin_unchanged &&
-  no_local_tag v0.2.0 && [ "$(ssh_calls)" -eq 0 ]; then
+  no_local_tag hosted-v0.2.0 && [ "$(ssh_calls)" -eq 0 ]; then
   ok 'with no release key in the keyring no tag is made'
 else
   bad 'with no release key in the keyring no tag is made'
@@ -302,15 +393,15 @@ new_clone
 head="$(git -C "${CLONE}" rev-parse HEAD)"
 # A tag only this clone has: a push of more than the one tag would carry it.
 fixture_git -C "${CLONE}" tag local-only
-run_release v0.2.0
+run_release 0.2.0
 after="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
 added="$(comm -13 <(printf '%s\n' "${ORIGIN_BEFORE}" | sort) <(printf '%s\n' "${after}" | sort))"
 removed="$(comm -23 <(printf '%s\n' "${ORIGIN_BEFORE}" | sort) <(printf '%s\n' "${after}" | sort))"
-status="$(git -C "${ORIGIN}" verify-tag --raw v0.2.0 2>&1 > /dev/null)"
+status="$(git -C "${ORIGIN}" verify-tag --raw hosted-v0.2.0 2>&1 > /dev/null)"
 if [ "${code}" -eq 0 ] && clean_output && [ -z "${removed}" ] &&
-  [ "$(grep -c . <<< "${added}")" -eq 1 ] && grep -q '^refs/tags/v0.2.0 ' <<< "${added}" &&
-  [ "$(git -C "${ORIGIN}" cat-file -t refs/tags/v0.2.0)" = tag ] &&
-  [ "$(git -C "${ORIGIN}" rev-parse 'refs/tags/v0.2.0^{commit}')" = "${head}" ] &&
+  [ "$(grep -c . <<< "${added}")" -eq 1 ] && grep -q '^refs/tags/hosted-v0.2.0 ' <<< "${added}" &&
+  [ "$(git -C "${ORIGIN}" cat-file -t refs/tags/hosted-v0.2.0)" = tag ] &&
+  [ "$(git -C "${ORIGIN}" rev-parse 'refs/tags/hosted-v0.2.0^{commit}')" = "${head}" ] &&
   grep -q "^\[GNUPG:\] VALIDSIG .* ${PINNED}\$" <<< "${status}" &&
   grep -qF 'PASS push -- the one tag pushed to origin' <<< "${out}"; then
   ok 'a good run pushes exactly one tag, signed by the pinned key, on main'
@@ -318,7 +409,7 @@ else
   bad 'a good run pushes exactly one tag, signed by the pinned key, on main'
 fi
 if [ "$(ssh_calls)" -eq 1 ] &&
-  grep -qxF "ssh <--> <${HOST}> <cd onyourleft 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec bash apps/instance/deploy/vps/deploy.sh v0.2.0>" "${FAKE_LOG}" &&
+  grep -qxF "ssh <--> <${HOST}> <$(box_command onyourleft hosted-v0.2.0)>" "${FAKE_LOG}" &&
   grep -qxF 'PASS deploy -- done, in 3 s' <<< "${out}" &&
   [ "$(tail -n 1 <<< "${out}")" = 'PASS deploy -- done, in 3 s' ]; then
   ok 'a good run then runs exactly deploy.sh <tag> on the alias, once, and streams its lines'
@@ -329,7 +420,7 @@ $(cat "${FAKE_LOG}")"
 fi
 
 new_clone
-FAKE_SSH_CODE=1 run_release v0.3.0
+FAKE_SSH_CODE=1 run_release 0.3.0
 if [ "${code}" -eq 1 ] && [ "$(ssh_calls)" -eq 1 ]; then
   ok "deploy.sh's FAIL exit code is oyl-release's"
 else
@@ -337,7 +428,7 @@ else
 fi
 
 new_clone
-FAKE_SSH_CODE=255 run_release v0.4.0
+FAKE_SSH_CODE=255 run_release 0.4.0
 if [ "${code}" -eq 255 ] && clean_output && grep -qF 'FAIL ssh -- the box was not reached' <<< "${out}"; then
   ok 'an ssh that cannot reach the box is exit 255, with a FAIL line'
 else
@@ -345,15 +436,112 @@ else
 fi
 
 new_clone
-OYL_VPS_CLONE='/srv/a clone' run_release v0.5.0 --interrupt-rides
+OYL_VPS_CLONE='/srv/a clone' run_release 0.5.0 --interrupt-rides
 if [ "${code}" -eq 0 ] &&
-  grep -qF '<cd /srv/a\ clone 2> /dev/null ||' "${FAKE_LOG}" &&
-  grep -qF 'exec bash apps/instance/deploy/vps/deploy.sh v0.5.0 --interrupt-rides>' "${FAKE_LOG}"; then
+  grep -qxF "ssh <--> <${HOST}> <$(box_command '/srv/a\ clone' 'hosted-v0.5.0 --interrupt-rides')>" "${FAKE_LOG}"; then
   ok '--interrupt-rides and OYL_VPS_CLONE reach deploy.sh, quoted'
 else
   out="${out}
 $(cat "${FAKE_LOG}")"
   bad '--interrupt-rides and OYL_VPS_CLONE reach deploy.sh, quoted'
+fi
+
+# push.followTags would add every annotated tag reachable from the pushed one
+# that origin lacks: here an unsigned v9.9.9 on the parent commit, which would
+# start the product release workflows, and a stray tag on HEAD.
+new_clone
+git -C "${CLONE}" config push.followTags true
+fixture_git -C "${CLONE}" tag -a -m v9.9.9 v9.9.9 HEAD~1
+fixture_git -C "${CLONE}" tag -a -m stray stray HEAD
+run_release 0.6.0
+after="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
+added="$(comm -13 <(printf '%s\n' "${ORIGIN_BEFORE}" | sort) <(printf '%s\n' "${after}" | sort))"
+if [ "${code}" -eq 0 ] && [ "$(grep -c . <<< "${added}")" -eq 1 ] && grep -q '^refs/tags/hosted-v0.6.0 ' <<< "${added}" &&
+  ! git -C "${ORIGIN}" rev-parse --verify --quiet refs/tags/v9.9.9 > /dev/null; then
+  ok 'with push.followTags and stray annotated tags, still exactly the one tag is pushed'
+else
+  out="${out}
+${added}"
+  bad 'with push.followTags and stray annotated tags, still exactly the one tag is pushed'
+fi
+
+# --- a dropped connection -----------------------------------------------------
+
+for drop in pipe hup; do
+  new_clone
+  rm -f "${BOXDIR}/gone" "${BOXDIR}/finished"
+  FAKE_BOX="${BOXDIR}" FAKE_BOX_DROP="${drop}" run_release --rollback
+  # The last line: bash 3.2 flushes a line it could not write into the next
+  # file it writes to.
+  if [ "$(tail -n 1 "${BOXDIR}/finished" 2> /dev/null)" = --rollback ] && [ "${code}" -eq 0 ]; then
+    ok "a dropped connection (${drop}) does not stop deploy.sh on the box half way"
+  else
+    out="${out}
+exit ${code}"
+    bad "a dropped connection (${drop}) does not stop deploy.sh on the box half way"
+  fi
+done
+
+# --- --deploy: a tag pushed before --------------------------------------------
+
+new_clone
+local_before="$(git -C "${CLONE}" for-each-ref --format='%(refname) %(objectname)' refs/tags)"
+FAKE_SSH_CODE=3 run_release --deploy 0.1.0
+if [ "${code}" -eq 3 ] && origin_unchanged && clean_output && [ "$(ssh_calls)" -eq 1 ] &&
+  grep -qxF "ssh <--> <${HOST}> <$(box_command onyourleft hosted-v0.1.0)>" "${FAKE_LOG}" &&
+  grep -qF 'PASS tag -- the signed object carries the requested name and its commit is on main' <<< "${out}" &&
+  ! grep -q '^PASS sign --\|^PASS push --' <<< "${out}" &&
+  [ "$(git -C "${CLONE}" for-each-ref --format='%(refname) %(objectname)' refs/tags)" = "${local_before}" ]; then
+  ok '--deploy verifies a tag on origin and runs deploy.sh <tag>, with its exit code, signing and pushing nothing'
+else
+  out="${out}
+$(cat "${FAKE_LOG}")"
+  bad '--deploy verifies a tag on origin and runs deploy.sh <tag>, with its exit code, signing and pushing nothing'
+fi
+
+new_clone
+git -C "${CLONE}" tag -d hosted-v0.1.0 > /dev/null 2>&1
+run_release --deploy hosted-v0.1.0 --interrupt-rides
+if [ "${code}" -eq 0 ] && origin_unchanged && [ "$(ssh_calls)" -eq 1 ] &&
+  grep -qxF "ssh <--> <${HOST}> <$(box_command onyourleft 'hosted-v0.1.0 --interrupt-rides')>" "${FAKE_LOG}"; then
+  ok '--deploy fetches a tag this clone lacks, and passes --interrupt-rides on'
+else
+  bad '--deploy fetches a tag this clone lacks, and passes --interrupt-rides on'
+fi
+
+# deploy_refused <name> <FAIL text> <version>: nothing on origin changes, no
+# local tag is deleted or made, and no ssh.
+deploy_refused() {
+  local name="$1" text="$2" before
+  new_clone
+  before="$(git -C "${CLONE}" for-each-ref --format='%(refname) %(objectname)' refs/tags)"
+  run_release --deploy "$3"
+  if [ "${code}" -ne 0 ] && grep -qF -- "FAIL ${text}" <<< "${out}" && origin_unchanged &&
+    [ "$(ssh_calls)" -eq 0 ] && clean_output &&
+    [ "$(git -C "${CLONE}" for-each-ref --format='%(refname) %(objectname)' refs/tags)" = "${before}" ]; then
+    ok "${name}"
+  else
+    bad "${name}"
+  fi
+}
+deploy_refused '--deploy of a tag not on origin is refused' 'deploy -- no tag of that name on origin' 0.9.9
+deploy_refused '--deploy of a tag signed by another key is refused' \
+  'signature -- the tag is not signed by the pinned release key' 0.8.0
+deploy_refused '--deploy of a ref renamed onto another signed tag object is refused' \
+  'tag -- the signed tag object is named for a different tag' 0.7.0
+deploy_refused '--deploy of a signed tag whose commit is not on main is refused' \
+  'tag -- its commit is not reachable from main' 0.0.9
+deploy_refused '--deploy of a v<version> is refused' "version -- v* is the product releases' tag series" v0.1.0
+
+new_clone
+fixture_git -C "${CLONE}" tag -f -a -m other hosted-v0.1.0 HEAD~1 > /dev/null 2>&1
+before="$(git -C "${CLONE}" rev-parse refs/tags/hosted-v0.1.0)"
+run_release --deploy 0.1.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL fetch --' <<< "${out}" && origin_unchanged && [ "$(ssh_calls)" -eq 0 ] &&
+  [ "$(git -C "${CLONE}" rev-parse refs/tags/hosted-v0.1.0)" = "${before}" ]; then
+  ok '--deploy refuses when the tag here differs from origin'"'"'s, and leaves it'
+else
+  bad '--deploy refuses when the tag here differs from origin'"'"'s, and leaves it'
 fi
 
 # --- rollback -----------------------------------------------------------------
@@ -385,7 +573,7 @@ fi
 # --- the same check as deploy.sh ----------------------------------------------
 
 function_body() { awk -v name="$1" '$0 == name "() {" { on = 1 } on { print } on && $0 == "}" { exit }' "$2"; }
-for name in pinned_fingerprint signed_by_pinned; do
+for name in pinned_fingerprint signed_by_pinned hosted_tag; do
   ours="$(function_body "${name}" "${RELEASE}")"
   theirs="$(function_body "${name}" "${HERE}/deploy.sh")"
   if [ -n "${ours}" ] && [ "${ours}" = "${theirs}" ]; then
@@ -394,6 +582,17 @@ for name in pinned_fingerprint signed_by_pinned; do
     out="$(diff <(printf '%s\n' "${ours}") <(printf '%s\n' "${theirs}"))"
     bad "${name} is deploy.sh's, character for character"
   fi
+done
+
+# hosted_tag at its edges, run as oyl-release.sh has it.
+eval "$(function_body hosted_tag "${RELEASE}")"
+max="hosted-v1.2.3-$(printf 'a%.0s' $(seq 1 114))" # 128 characters
+for name in hosted-v0.0.0 hosted-v10.20.30 hosted-v1.2.3-rc.1 "${max}"; do
+  if hosted_tag "${name}"; then ok "hosted_tag takes ${name:0:24} (${#name} characters)"; else bad "hosted_tag takes ${name:0:24}"; fi
+done
+for name in v1.2.3 hosted-v1.2 hosted-v01.2.3 hosted-v1.02.3 hosted-v1.2.03 hosted-v1.2.3- hosted-v1.2.3-a..b \
+  hosted-v1.2.3-x.lock hosted/v1.2.3 "${max}a"; do
+  if hosted_tag "${name}"; then bad "hosted_tag refuses ${name:0:24} (${#name} characters)"; else ok "hosted_tag refuses ${name:0:24} (${#name} characters)"; fi
 done
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"

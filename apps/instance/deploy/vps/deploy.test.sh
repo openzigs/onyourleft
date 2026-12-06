@@ -17,6 +17,10 @@
 # are empty fakes (deploy.sh checks they are installed), and the fixture's
 # scripts/verify-dhi-image.sh and scan-image-cves.sh are stand-ins that log.
 #
+# The fixture's tags are hosted deploy tags, hosted-v<major>.<minor>.<patch>;
+# a v1.0.0 signed by the pinned key on main stands for a product release, which
+# deploy.sh refuses by its name alone.
+#
 # Every case asserts that stdout is PASS/FAIL lines only and holds neither key's
 # fingerprint nor a commit id. Synthetic values only: example.org names.
 #
@@ -129,25 +133,26 @@ printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/i
     fixture_git remote add origin "${ORIGIN}"
   signed() { GNUPGHOME="${SIGN_HOME}" fixture_git -c "user.signingkey=$1" tag -s -m "$2" "$2" "${3:-HEAD}"; }
   printf 'two\n' > two.txt && fixture_git add two.txt && fixture_git commit --quiet -m two &&
-    signed "${PINNED}" v-good &&
-    fixture_git tag v-light &&
-    fixture_git tag -a -m v-unsigned v-unsigned &&
-    signed "${OTHER}" v-other &&
+    signed "${PINNED}" hosted-v1.0.0 &&
+    signed "${PINNED}" v1.0.0 &&
+    fixture_git tag hosted-v1.0.1 &&
+    fixture_git tag -a -m hosted-v1.0.2 hosted-v1.0.2 &&
+    signed "${OTHER}" hosted-v1.0.3 &&
     fixture_git checkout --quiet -b side &&
     printf 'side\n' > side.txt && fixture_git add side.txt && fixture_git commit --quiet -m side &&
-    signed "${PINNED}" v-side &&
+    signed "${PINNED}" hosted-v1.0.4 &&
     fixture_git checkout --quiet main &&
     printf 'three\n' > three.txt && fixture_git add three.txt && fixture_git commit --quiet -m three &&
-    signed "${PINNED}" v-good2 &&
-    fixture_git update-ref refs/tags/v-renamed "$(fixture_git rev-parse refs/tags/v-good)" &&
+    signed "${PINNED}" hosted-v1.1.0 &&
+    fixture_git update-ref refs/tags/hosted-v1.0.5 "$(fixture_git rev-parse refs/tags/hosted-v1.0.0)" &&
     fixture_git push --quiet origin main --tags
 ) > /dev/null 2>&1 || {
   printf 'FAIL the fixture repository was not made\n'
   exit 1
 }
 commit_of() { git -C "${SEED}" rev-parse "$1^{commit}"; }
-GOOD="$(commit_of v-good)"
-GOOD2="$(commit_of v-good2)"
+GOOD="$(commit_of hosted-v1.0.0)"
+GOOD2="$(commit_of hosted-v1.1.0)"
 
 # --- the fakes ----------------------------------------------------------------
 
@@ -235,32 +240,40 @@ expect_refused() {
 # --- refusals -----------------------------------------------------------------
 
 new_box
-expect_refused 'a lightweight tag is refused and nothing is built' 'tag -- a lightweight tag' v-light
+expect_refused 'a lightweight tag is refused and nothing is built' 'tag -- a lightweight tag' hosted-v1.0.1
 new_box
-expect_refused 'an unsigned annotated tag is refused and nothing is built' 'signature -- the tag has no good signature' v-unsigned
+expect_refused 'an unsigned annotated tag is refused and nothing is built' 'signature -- the tag has no good signature' hosted-v1.0.2
 new_box
-expect_refused 'a tag signed by another key in the keyring is refused' 'signature -- the tag is not signed by the pinned release key' v-other
+expect_refused 'a tag signed by another key in the keyring is refused' 'signature -- the tag is not signed by the pinned release key' hosted-v1.0.3
 new_box
-expect_refused 'a ref renamed onto another signed tag object is refused' 'tag -- the signed tag object is named for a different tag' v-renamed
+expect_refused 'a ref renamed onto another signed tag object is refused' 'tag -- the signed tag object is named for a different tag' hosted-v1.0.5
 new_box
-expect_refused 'a signed tag whose commit is not on main is refused' 'tag -- its commit is not reachable from main' v-side
+expect_refused 'a signed tag whose commit is not on main is refused' 'tag -- its commit is not reachable from main' hosted-v1.0.4
 new_box
-expect_refused 'a tag origin does not have is refused' 'fetch --' v-missing
+expect_refused 'a tag origin does not have is refused' 'fetch --' hosted-v9.0.0
 new_box
-expect_refused 'a tag name with a path in it is refused' 'tag -- not a tag name' '../v-good'
+expect_refused 'a tag name with a path in it is refused' 'tag -- not a hosted deploy tag' '../hosted-v1.0.0'
+new_box
+expect_refused 'a v* tag, a product release, is refused even signed by the pinned key on main' \
+  'tag -- a v* tag is a product release' v1.0.0
+long="hosted-v1.0.0-$(printf 'a%.0s' $(seq 1 116))" # 129 characters
+for name in hosted-v01.0.0 hosted-v1.00.0 hosted-v1.0 hosted-v1.0.0- hosted-v1.0.0-x.lock release-1 "${long}"; do
+  new_box
+  expect_refused "a name that is not hosted-v<major>.<minor>.<patch> is refused (${name:0:24})" 'tag -- not a hosted deploy tag' "${name}"
+done
 
 new_box
 cp "${HERE}/release-key-fingerprint.txt" "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
-expect_refused 'the committed placeholder anchor refuses every tag' 'trust anchor --' v-good
+expect_refused 'the committed placeholder anchor refuses every tag' 'trust anchor --' hosted-v1.0.0
 
 new_box
 printf '%s\n%s\n' "${PINNED}" "${OTHER}" > "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
-expect_refused 'an anchor with two fingerprints refuses every tag' 'trust anchor --' v-good
+expect_refused 'an anchor with two fingerprints refuses every tag' 'trust anchor --' hosted-v1.0.0
 
 new_box
 printf 'changed\n' > "${BOX}/two.txt"
 git -C "${BOX}" add two.txt > /dev/null 2>&1
-run_deploy v-good
+run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL checkout -- the clone has changes' <<< "${out}" && ! log_has '|build '; then
   ok 'a clone with changed tracked files is refused before the build'
 else
@@ -278,14 +291,14 @@ fi
 # --- a deploy -----------------------------------------------------------------
 
 new_box
-run_deploy v-good
+run_deploy hosted-v1.0.0
 if [ "${code}" -eq 0 ] && clean_output &&
   grep -qF 'PASS signature -- a good signature by the pinned release key' <<< "${out}" &&
   grep -qF 'PASS deploy -- done, in ' <<< "${out}" &&
   log_has "|build --quiet --build-arg OYL_INSTANCE_COMMIT=${GOOD} " &&
   log_has "docker onyourleft-instance:${GOOD}|compose " &&
   [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] &&
-  [ "$(box_state tag)" = v-good ] && [ "$(box_state commit)" = "${GOOD}" ] &&
+  [ "$(box_state tag)" = hosted-v1.0.0 ] && [ "$(box_state commit)" = "${GOOD}" ] &&
   [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ]; then
   ok 'a tag signed by the pinned key on main is checked out, built, started and recorded'
 else
@@ -311,7 +324,7 @@ else
 fi
 
 new_box
-FAKE_CVE=fail run_deploy v-good
+FAKE_CVE=fail run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL CVE scan --' <<< "${out}" && ! log_has ' up ' &&
   [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
   ok 'an image whose CVE scan fails is not started'
@@ -320,7 +333,7 @@ else
 fi
 
 new_box
-FAKE_VERIFY=fail run_deploy v-good
+FAKE_VERIFY=fail run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL base image --' <<< "${out}" && ! log_has '|build '; then
   ok 'a base image that does not verify is not built on'
 else
@@ -330,7 +343,7 @@ fi
 # --- rides --------------------------------------------------------------------
 
 new_box
-FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy v-good
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
   grep -qF 'FAIL rides -- 2 room(s) running and 7 rider(s) seated' <<< "${out}" &&
   ! log_has ' up ' && ! log_has 'cli.ts backup' && ! log_has ' stop '; then
@@ -340,7 +353,7 @@ else
 fi
 
 new_box
-FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy v-good --interrupt-rides
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy hosted-v1.0.0 --interrupt-rides
 if [ "${code}" -eq 0 ] && grep -qF 'PASS rides -- interrupting 2 room(s)' <<< "${out}" && log_has ' up -d --wait '; then
   ok '--interrupt-rides is the way past running rooms'
 else
@@ -348,7 +361,7 @@ else
 fi
 
 new_box
-FAKE_RUNNING=1 FAKE_METRICS=fail run_deploy v-good
+FAKE_RUNNING=1 FAKE_METRICS=fail run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- the running instance did not give its room counts' <<< "${out}" &&
   ! log_has ' up '; then
   ok 'a running instance whose counts cannot be read is treated as one with rides on it'
@@ -357,7 +370,7 @@ else
 fi
 
 new_box
-FAKE_RUNNING=1 FAKE_ROOMS=1 FAKE_PS=fail run_deploy v-good
+FAKE_RUNNING=1 FAKE_ROOMS=1 FAKE_PS=fail run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
   grep -qF 'FAIL rides -- docker compose could not say what is running; treated as rides on it' <<< "${out}" &&
   ! log_has ' up ' && ! log_has 'cli.ts backup' && ! log_has ' stop '; then
@@ -367,8 +380,8 @@ else
 fi
 
 new_box
-run_deploy v-good
-FAKE_PS=fail run_deploy v-good2 --interrupt-rides
+run_deploy hosted-v1.0.0
+FAKE_PS=fail run_deploy hosted-v1.1.0 --interrupt-rides
 if [ "${code}" -eq 0 ] &&
   grep -qF 'PASS rides -- docker compose could not say what is running; going on because of --interrupt-rides' <<< "${out}" &&
   log_has 'cli.ts backup /backups/pre-deploy' && [ "$(box_state snapshot)" = snapshot-test ]; then
@@ -379,8 +392,8 @@ fi
 
 # With a .deployed: the reads go to Compose with the running image set.
 new_box
-run_deploy v-good
-FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy v-good2
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy hosted-v1.1.0
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- 2 room(s) running and 7 rider(s) seated' <<< "${out}" &&
   log_has "docker onyourleft-instance:${GOOD}|compose --project-directory" &&
   ! log_has "docker onyourleft-instance:${GOOD2}|compose " && [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ]; then
@@ -390,8 +403,8 @@ else
 fi
 
 new_box
-git -C "${BOX}" branch "${GOOD}" "$(commit_of v-side)" > /dev/null 2>&1
-run_deploy v-good
+git -C "${BOX}" branch "${GOOD}" "$(commit_of hosted-v1.0.4)" > /dev/null 2>&1
+run_deploy hosted-v1.0.0
 if [ "${code}" -eq 0 ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] &&
   [ ! -f "${BOX}/side.txt" ]; then
   ok 'a local branch named for the verified id does not replace the verified commit'
@@ -402,11 +415,11 @@ fi
 # --- rollback -----------------------------------------------------------------
 
 new_box
-run_deploy v-good
-FAKE_RUNNING=1 run_deploy v-good2
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 deployed_second="${code}"
 if [ "${deployed_second}" -eq 0 ] && [ "$(box_state previous)" = "onyourleft-instance:${GOOD}" ] &&
-  [ "$(box_state previous_tag)" = v-good ] && [ "$(box_state snapshot)" = snapshot-test ] &&
+  [ "$(box_state previous_tag)" = hosted-v1.0.0 ] && [ "$(box_state snapshot)" = snapshot-test ] &&
   log_has "docker onyourleft-instance:${GOOD}|compose --project-directory"; then
   ok 'a second deploy records the previous image, tag and the pre-deploy snapshot'
 else
@@ -419,7 +432,7 @@ if [ "${code}" -eq 0 ] && clean_output && grep -qE '^PASS rollback -- the previo
   log_has "docker onyourleft-instance:${GOOD}|compose --project-directory" &&
   [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] &&
   [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] &&
-  [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ] && [ "$(box_state tag)" = v-good ] &&
+  [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ] && [ "$(box_state tag)" = hosted-v1.0.0 ] &&
   [ -z "$(box_state previous)" ]; then
   ok '--rollback restores the snapshot and returns to the previous image and checkout, timed'
 else
@@ -427,8 +440,8 @@ else
 fi
 
 new_box
-run_deploy v-good
-FAKE_RUNNING=1 run_deploy v-good2
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 : > "${FAKE_LOG}"
 FAKE_RUNNING=1 run_deploy --rollback
 if [ "${code}" -eq 0 ] && log_has 'instance-key rotate' &&
@@ -439,8 +452,8 @@ else
 fi
 
 new_box
-run_deploy v-good
-FAKE_RUNNING=1 run_deploy v-good2
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 FAKE_ROTATE=fail FAKE_RUNNING=1 run_deploy --rollback
 if [ "${code}" -eq 0 ] && grep -qF 'the key rotation did not complete' <<< "${out}" &&
   ! grep -qF 'no keys yet' <<< "${out}" && grep -qE '^PASS rollback -- the previous image is ready' <<< "${out}"; then
@@ -450,8 +463,8 @@ else
 fi
 
 new_box
-run_deploy v-good
-FAKE_RUNNING=1 run_deploy v-good2
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 : > "${FAKE_LOG}"
 FAKE_RUNNING=1 FAKE_ROOMS=3 FAKE_RIDERS=4 run_deploy --rollback
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- 3 room(s) running and 4 rider(s) seated' <<< "${out}" &&
@@ -463,8 +476,8 @@ else
 fi
 
 new_box
-run_deploy v-good
-FAKE_RUNNING=1 run_deploy v-good2
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 : > "${FAKE_LOG}"
 FAKE_PS=fail run_deploy --rollback
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- docker compose could not say what is running' <<< "${out}" &&
@@ -484,8 +497,8 @@ else
 fi
 
 new_box
-run_deploy v-good
-FAKE_RUNNING=1 FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" run_deploy v-good2
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" run_deploy hosted-v1.1.0
 if [ "${code}" -ne 0 ] && grep -qF 'FAIL ready -- the new image did not answer /ready' <<< "${out}" &&
   grep -qF 'PASS rollback -- the previous image is ready' <<< "${out}" &&
   [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] &&

@@ -5,11 +5,19 @@
 # computer (#3849, epic #3507). It signs the tag, pushes it, and runs deploy.sh
 # on the box over the tailnet:
 #
-#   bash apps/instance/deploy/vps/oyl-release.sh <version>      # e.g. v0.10.0
-#   bash apps/instance/deploy/vps/oyl-release.sh --rollback     # deploy.sh --rollback
-#   ... --interrupt-rides                                       # with either: handed to deploy.sh
+#   bash apps/instance/deploy/vps/oyl-release.sh <version>           # e.g. 0.10.0
+#   bash apps/instance/deploy/vps/oyl-release.sh --deploy <version>  # a tag pushed before
+#   bash apps/instance/deploy/vps/oyl-release.sh --rollback          # deploy.sh --rollback
+#   ... --interrupt-rides                                            # with any: handed to deploy.sh
 #
 # docs/self-hosting/vps.md section 6.4 sets up the `oyl-release` alias for it.
+#
+# Hosted deploys have their own tag series, hosted-v<major>.<minor>.<patch>
+# (owner decision 2026-12-06). <version> is 0.10.0 or hosted-v0.10.0, and the
+# tag is hosted-v0.10.0. A v* tag is a product release -- the app and the
+# self-hosters' image, which release.yml and instance-image.yml start on -- so
+# v0.10.0 is refused here, and deploy.sh refuses v* tags as well. No workflow
+# is started by a hosted-v tag.
 #
 # No workflow calls it and none may (deploy.test.sh refuses `oyl-release` in
 # .github/workflows/): it needs the owner's release key, which asks for its
@@ -19,28 +27,42 @@
 # configuration, which says the address, the user and the key. It is never in
 # the repository, and nothing in this file or its tests names a host, address,
 # tailnet name or key. OYL_VPS_CLONE is the path of the box's clone of the
-# repository, relative to the login directory or absolute (default:
-# onyourleft, what `git clone` makes).
+# repository, relative to the login directory or absolute, with no `~`
+# (default: onyourleft, what `git clone` makes). Both are checked against a
+# plain pattern before anything else.
 #
 # A release, in order. Each step prints one PASS or FAIL line, and the first
 # FAIL stops it with a non-zero exit. Nothing is pushed, and nothing runs on
 # the box, before steps 1 and 2 have passed.
 #
-#   1. Refuses unless OYL_VPS_SSH_HOST is set, the version is v<major>.<minor>.<patch>
-#      (with an optional -suffix), the clone this script is in has no changes to
-#      tracked files, is on `main`, and is level with origin's `main` (fetched
-#      now: not behind it and not ahead of it), and no tag of that name exists
-#      here or on origin.
+#   1. Refuses unless OYL_VPS_SSH_HOST is set, the version makes a hosted tag
+#      (no leading zeros, an optional -suffix, at most 128 characters), the
+#      clone this script is in has no changes to tracked files, is on `main`,
+#      and is level with origin's `main` (fetched now: not behind it and not
+#      ahead of it), and no tag of that name exists here or on origin.
 #   2. Makes the SIGNED annotated tag on that commit with the release key
 #      whose fingerprint is pinned in release-key-fingerprint.txt beside this
 #      file (`git tag -u <fingerprint>`; gpg asks for the passphrase), then
 #      verifies it as deploy.sh does: a good signature, made by the pinned key
 #      and no other, on a tag object carrying the requested name, pointing at
 #      the commit checked out. A tag that fails is deleted here and never pushed.
-#   3. Pushes that one tag to origin, and nothing else.
-#   4. Runs `deploy.sh <version>` in the box's clone over SSH, streaming its
+#   3. Pushes that one tag to origin, and nothing else (--no-follow-tags, so
+#      push.followTags cannot add another).
+#   4. Runs `deploy.sh <tag>` in the box's clone over SSH, streaming its
 #      PASS/FAIL lines, and exits with deploy.sh's exit code (255 is ssh's own:
-#      the box was not reached).
+#      the box was not reached). The remote command ignores SIGPIPE and SIGHUP
+#      before it starts deploy.sh, so a dropped connection cannot stop a deploy
+#      or a rollback half way; its lines are lost, and the box carries on.
+#
+# An interrupt (Ctrl-C) after step 2 has signed and before step 3 has pushed
+# leaves the signed tag in this clone only. A re-run refuses it and says how
+# to delete it (`git tag -d <tag>`); nothing reached origin or the box.
+#
+# --deploy <version> deploys a hosted tag that is on origin already, pushed by
+# an earlier run that the box refused (rooms running, say). It fetches that
+# tag, verifies it here as step 2 does -- the pinned key, the name, a commit
+# on origin's main -- and only then runs step 4. It never makes, signs, moves
+# or pushes a tag, and checks nothing else of this clone.
 #
 # --rollback runs `deploy.sh --rollback` on the box the same way, and nothing
 # else: no tag and no check of this clone, because a rollback cannot wait.
@@ -58,6 +80,9 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANCHOR="${HERE}/release-key-fingerprint.txt"
 ROOT=''
+CLONE_PATH=''
+# The tag this run made, while it is not on origin: what refuse deletes.
+MADE_TAG=''
 
 pass() { printf 'PASS %s\n' "$1"; }
 stop() {
@@ -66,7 +91,7 @@ stop() {
 }
 
 usage() {
-  printf 'usage: oyl-release.sh <version> [--interrupt-rides]\n       oyl-release.sh --rollback [--interrupt-rides]\n' >&2
+  printf 'usage: oyl-release.sh <version> [--interrupt-rides]\n       oyl-release.sh --deploy <version> [--interrupt-rides]\n       oyl-release.sh --rollback [--interrupt-rides]\n' >&2
   exit 2
 }
 
@@ -103,15 +128,27 @@ signed_by_pinned() {
   [ -n "${seen}" ]
 }
 
+# hosted_tag <name>: true when the name is a hosted deploy's tag,
+# hosted-v<major>.<minor>.<patch> with an optional -suffix: no leading zeros,
+# at most 128 characters, and a name git takes. v* is the product releases'
+# series (the app and the self-hosters' image), never a hosted deploy's.
+hosted_tag() {
+  local re='^hosted-v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z]+([.][0-9A-Za-z]+)*)?$'
+  [ "${#1}" -le 128 ] && [[ "$1" =~ ${re} ]] && git check-ref-format "refs/tags/$1"
+}
+
 # --- 4. the box ---------------------------------------------------------------
 
 # on_box <deploy.sh arguments...>: runs deploy.sh in the box's clone and exits
-# with its code. The arguments are checked before they get here; %q quotes
-# them for the remote shell all the same.
+# with its code. The arguments and CLONE_PATH are checked before they get here;
+# %q quotes them for the remote shell all the same. SIGPIPE and SIGHUP are
+# ignored first, and an ignored signal stays ignored across `exec`: when the
+# connection drops, deploy.sh's next line goes nowhere and it carries on,
+# rather than dying between a stop and a start.
 on_box() {
-  local host="$1" clone="${OYL_VPS_CLONE:-onyourleft}" command code
+  local host="$1" command code
   shift
-  command="cd $(printf '%q' "${clone}") 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec bash apps/instance/deploy/vps/deploy.sh"
+  command="trap '' PIPE HUP; cd -- $(printf '%q' "${CLONE_PATH}") 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec bash apps/instance/deploy/vps/deploy.sh"
   while [ "$#" -gt 0 ]; do
     command="${command} $(printf '%q' "$1")"
     shift
@@ -142,67 +179,106 @@ check_clone() {
   [ "${head}" = "$(git -C "${ROOT}" rev-parse --verify --quiet refs/remotes/origin/main)" ] ||
     stop 'clone -- main is not level with origin/main (behind it or ahead of it): pull, or push through a pull request'
   pass 'clone -- level with origin/main'
-  if git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}" > /dev/null; then
-    stop 'version -- a tag of that name exists here already'
-  fi
   local remote
   remote="$(git -C "${ROOT}" ls-remote --tags origin "refs/tags/${tag}")" ||
     stop 'version -- origin could not be asked for its tags'
-  [ -z "${remote}" ] || stop 'version -- a tag of that name exists on origin already'
+  [ -z "${remote}" ] ||
+    stop 'version -- a tag of that name exists on origin already: to deploy it, oyl-release --deploy <version>'
+  # Here but not on origin: a run stopped between signing and pushing.
+  if git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}" > /dev/null; then
+    stop 'version -- a tag of that name is here but not on origin, left by a run that stopped before its push: delete it with git tag -d <the tag>, then run oyl-release again'
+  fi
   pass 'version -- a new tag name'
 }
 
 # --- 2. the tag ---------------------------------------------------------------
 
+# verify_signed <tag> <pinned>: the checks deploy.sh makes of the tag object --
+# annotated, a good signature by the pinned key and no other, and the object's
+# own name the one requested. Sets VERIFIED_COMMIT to the commit it points at.
+verify_signed() {
+  local tag="$1" pinned="$2" object status
+  VERIFIED_COMMIT=''
+  object="$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}")" ||
+    refuse 'tag -- not found here'
+  [ "$(git -C "${ROOT}" cat-file -t "${object}")" = tag ] ||
+    refuse 'tag -- a lightweight tag: only a signed annotated tag is deployed'
+  # gpg's status lines are on stderr with --raw; stdout is thrown away.
+  if ! status="$(git -C "${ROOT}" verify-tag --raw "${object}" 2>&1 > /dev/null)"; then
+    refuse 'signature -- the tag has no good signature'
+  fi
+  signed_by_pinned "${status}" "${pinned}" ||
+    refuse 'signature -- the tag is not signed by the pinned release key'
+  pass 'signature -- a good signature by the pinned release key'
+  # verify-tag checks the signature over the object, not the name asked for.
+  [ "$(git -C "${ROOT}" cat-file -p "${object}" | sed -n 's/^tag //p' | head -n 1)" = "${tag}" ] ||
+    refuse 'tag -- the signed tag object is named for a different tag than the one requested'
+  VERIFIED_COMMIT="$(git -C "${ROOT}" rev-parse --verify --quiet "${object}^{commit}")" ||
+    refuse 'tag -- it does not point at a commit'
+}
+
 # sign_and_verify <tag> <pinned>: makes the tag, and deletes it again on any
 # refusal so that nothing unverified is left to push by hand.
 sign_and_verify() {
-  local tag="$1" pinned="$2" object status
+  local tag="$1" pinned="$2"
   git -C "${ROOT}" -c gpg.format=openpgp tag -u "${pinned}" -m "${tag}" "${tag}" HEAD > /dev/null ||
     stop 'sign -- the tag was not made: is the release key in your keyring, and was the passphrase given?'
+  MADE_TAG="${tag}"
   pass 'sign -- an annotated tag signed'
-  object="$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}")" ||
-    refuse "${tag}" 'tag -- not found after it was made'
-  [ "$(git -C "${ROOT}" cat-file -t "${object}")" = tag ] ||
-    refuse "${tag}" 'tag -- a lightweight tag: only a signed annotated tag is deployed'
-  # gpg's status lines are on stderr with --raw; stdout is thrown away.
-  if ! status="$(git -C "${ROOT}" verify-tag --raw "${object}" 2>&1 > /dev/null)"; then
-    refuse "${tag}" 'signature -- the tag has no good signature'
-  fi
-  signed_by_pinned "${status}" "${pinned}" ||
-    refuse "${tag}" 'signature -- the tag is not signed by the pinned release key'
-  pass 'signature -- a good signature by the pinned release key'
-  [ "$(git -C "${ROOT}" cat-file -p "${object}" | sed -n 's/^tag //p' | head -n 1)" = "${tag}" ] ||
-    refuse "${tag}" 'tag -- the signed tag object is named for a different tag than the one requested'
-  [ "$(git -C "${ROOT}" rev-parse --verify --quiet "${object}^{commit}")" = "$(git -C "${ROOT}" rev-parse HEAD)" ] ||
-    refuse "${tag}" 'tag -- it does not point at the commit checked out'
+  verify_signed "${tag}" "${pinned}"
+  [ "${VERIFIED_COMMIT}" = "$(git -C "${ROOT}" rev-parse HEAD)" ] ||
+    refuse 'tag -- it does not point at the commit checked out'
   pass 'tag -- the signed object carries the requested name and points at main'
 }
 
-# refuse <tag> <message>: the local tag deleted, then FAIL.
+# fetch_and_verify <tag> <pinned>: --deploy's checks of a tag pushed before.
+# The fetch does not overwrite a different local tag of that name: it fails.
+fetch_and_verify() {
+  local tag="$1" pinned="$2" remote
+  remote="$(git -C "${ROOT}" ls-remote --tags origin "refs/tags/${tag}")" ||
+    stop 'deploy -- origin could not be asked for its tags'
+  [ -n "${remote}" ] ||
+    stop 'deploy -- no tag of that name on origin: make and push one with oyl-release <version>'
+  git -C "${ROOT}" fetch --quiet --no-tags origin \
+    '+refs/heads/main:refs/remotes/origin/main' "refs/tags/${tag}:refs/tags/${tag}" > /dev/null ||
+    stop 'fetch -- the tag or main could not be fetched from origin, or the tag here differs from origin'
+  [ "$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}")" = "${remote%%[[:space:]]*}" ] ||
+    stop 'fetch -- the tag here is not the one on origin'
+  pass 'fetch -- the tag and main fetched from origin'
+  verify_signed "${tag}" "${pinned}"
+  git -C "${ROOT}" merge-base --is-ancestor "${VERIFIED_COMMIT}" refs/remotes/origin/main ||
+    stop 'tag -- its commit is not reachable from main'
+  pass 'tag -- the signed object carries the requested name and its commit is on main'
+}
+
+# refuse <message>: the tag this run made deleted (never one from origin),
+# then FAIL.
 refuse() {
-  git -C "${ROOT}" tag -d "$1" > /dev/null 2>&1
-  stop "$2"
+  [ -z "${MADE_TAG}" ] || git -C "${ROOT}" tag -d "${MADE_TAG}" > /dev/null 2>&1
+  stop "$1"
 }
 
 main() {
-  local mode='' tag='' interrupt='' host pinned
+  local mode='' version='' tag='' interrupt='' host pinned clone_re
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --rollback) mode=rollback ;;
+      --rollback | --deploy)
+        [ -z "${mode}" ] || usage
+        mode="${1#--}"
+        ;;
       --interrupt-rides) interrupt=--interrupt-rides ;;
       -*) usage ;;
       *)
-        [ -z "${tag}" ] || usage
-        tag="$1"
+        [ -z "${version}" ] || usage
+        version="$1"
         ;;
     esac
     shift
   done
   if [ "${mode}" = rollback ]; then
-    [ -z "${tag}" ] || usage
+    [ -z "${version}" ] || usage
   else
-    [ -n "${tag}" ] || usage
+    [ -n "${version}" ] || usage
   fi
 
   host="${OYL_VPS_SSH_HOST:-}"
@@ -210,26 +286,48 @@ main() {
     stop 'box -- OYL_VPS_SSH_HOST is not set: name the Host alias in your own SSH config (docs/self-hosting/vps.md section 6.4)'
   [[ "${host}" =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]*$ ]] ||
     stop 'box -- OYL_VPS_SSH_HOST is not an SSH config Host alias (letters, digits, dot, dash, underscore, @)'
+  # Read by the box's login shell, whichever it is: no quote, newline, `~` or
+  # leading dash, so %q is a second line of defence and not the only one.
+  CLONE_PATH="${OYL_VPS_CLONE:-onyourleft}"
+  clone_re='^[A-Za-z0-9_./][A-Za-z0-9_./ -]*$'
+  [[ "${CLONE_PATH}" =~ ${clone_re} ]] ||
+    stop 'box -- OYL_VPS_CLONE is not a plain path (letters, digits, dot, slash, dash, underscore, space; not starting with a dash; no ~)'
 
   if [ "${mode}" = rollback ]; then
     if [ -n "${interrupt}" ]; then on_box "${host}" --rollback "${interrupt}"; fi
     on_box "${host}" --rollback
   fi
 
-  [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
-    stop 'version -- not a release version: v<major>.<minor>.<patch>, with an optional -suffix'
+  case "${version}" in
+    v*) stop "version -- v* is the product releases' tag series (the app and the self-hosters' image; it starts release.yml and instance-image.yml): give the bare version, 1.2.3, and oyl-release makes the hosted-v1.2.3 tag" ;;
+    hosted-v*) tag="${version}" ;;
+    *) tag="hosted-v${version}" ;;
+  esac
+  hosted_tag "${tag}" ||
+    stop 'version -- not a hosted release version: <major>.<minor>.<patch> or hosted-v<major>.<minor>.<patch>, an optional -suffix, no leading zeros, at most 128 characters'
 
-  check_clone "${tag}"
+  if [ "${mode}" = deploy ]; then
+    ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
+      stop 'clone -- oyl-release.sh runs from a clone of the repository'
+  else
+    check_clone "${tag}"
+  fi
 
   pinned="$(pinned_fingerprint)" ||
     stop 'trust anchor -- release-key-fingerprint.txt holds no single key fingerprint'
   pass 'trust anchor -- one release key fingerprint pinned'
 
-  sign_and_verify "${tag}" "${pinned}"
-
-  git -C "${ROOT}" push --quiet origin "refs/tags/${tag}:refs/tags/${tag}" > /dev/null ||
-    refuse "${tag}" 'push -- the tag was not pushed to origin; it is deleted here, so run oyl-release again'
-  pass 'push -- the one tag pushed to origin'
+  if [ "${mode}" = deploy ]; then
+    fetch_and_verify "${tag}" "${pinned}"
+  else
+    sign_and_verify "${tag}" "${pinned}"
+    # --no-follow-tags: with push.followTags set, git would add every
+    # annotated tag reachable from this one that origin lacks.
+    git -C "${ROOT}" push --quiet --no-follow-tags origin "refs/tags/${tag}:refs/tags/${tag}" > /dev/null ||
+      refuse 'push -- the tag was not pushed to origin; it is deleted here, so run oyl-release again'
+    MADE_TAG=''
+    pass 'push -- the one tag pushed to origin'
+  fi
 
   if [ -n "${interrupt}" ]; then on_box "${host}" "${tag}" "${interrupt}"; fi
   on_box "${host}" "${tag}"
