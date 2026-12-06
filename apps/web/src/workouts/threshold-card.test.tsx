@@ -161,6 +161,28 @@ describe('the threshold card on Workouts — #3838', () => {
     expect(card()?.querySelector('a')?.textContent).toBe(CARD_FIND_LINK);
   });
 
+  it('draws nothing while the record is being read, then the threshold, never “No threshold set” — #3838', async () => {
+    const analysis = stubAnalysis(OWNER, [], athlete(230));
+    let landed: (record: AthleteRecord) => void = () => undefined;
+    const pending = new Promise<AthleteRecord>((resolve) => {
+      landed = resolve;
+    });
+    const slow: StubAnalysis = {
+      ...analysis,
+      store: { ...analysis.store, getAthlete: () => pending },
+    };
+    await openAt('#/workouts', slow);
+    for (let turn = 0; turn < 10; turn += 1) await settle();
+    // The read has not landed: no card, and so no “No threshold set”.
+    expect(card()).toBeNull();
+    expect(document.body.textContent).not.toContain(CARD_NONE_SET);
+
+    landed(athlete(230));
+    await until(() => card() !== null, 'the card');
+    expect(card()?.querySelector('[data-oyl-threshold-fact]')?.textContent).toBe('Threshold 230 W');
+    expect(document.body.textContent).not.toContain(CARD_NONE_SET);
+  });
+
   it('says “No threshold set” with no store at all', async () => {
     await openAt('#/workouts', undefined);
     await until(() => card() !== null, 'the card');
