@@ -331,11 +331,18 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    `main`, and refuses a lightweight tag, an unsigned tag, a tag signed by any key but the pinned one,
    and a tag whose commit is not on `main`.
 2. It checks the tagged commit out, so the compose file and the Caddyfile are the tag's. The clone must
-   have no changes to tracked files.
+   have no changes to tracked files. From here until the new image is up, a `FAIL` checks the commit
+   that is running out again (the one `.deployed` records; with none, where the clone was), so a
+   refused deploy leaves the clone as it found it.
 3. It verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
    start an image whose CVE scan fails**.
 4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first. If
-   the new image does not answer `/ready`, it rolls back by itself.
+   the new image does not answer `/ready`, it rolls back by itself. The room counts and the snapshot
+   use the compose file of the commit that is running, not the new tag's. The snapshot is taken
+   whenever `.deployed` records an image, even when nothing is running (an instance you stopped by
+   hand still has data the migration moves on). If `docker compose ps` fails and no image is
+   recorded, there is nothing to take the snapshot with, and the deploy is refused even with
+   `--interrupt-rides`.
 5. It starts the backup service and Caddy, and **reloads** Caddy's config. A reload keeps every open
    socket, so a Caddyfile change never needs a restart.
 6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
@@ -369,7 +376,13 @@ output is lost when the connection drops.
 bash apps/instance/deploy/vps/deploy.sh --rollback
 ```
 
-This goes back to the previous image and the previous tag's checkout. It restores the pre-deploy
+This goes back to the previous image and the previous tag's checkout. It does not take `.deployed`'s
+word for where that is. Before anything stops, it verifies the previous tag again as a deploy does
+(signed by the pinned key, carrying its own name, its commit on `main`). It does this from the clone,
+without fetching, so a rollback does not wait on origin. It refuses unless that tag points at the
+previous commit and the previous image is the one built from it. The one exception is an instance
+that was running before `deploy.sh` first ran: that instance came from no tag, and the rollback to it
+says that there is no signature to check. It restores the pre-deploy
 snapshot first, because the new build's migrations may have moved the database on. Anything written
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
 long it took.

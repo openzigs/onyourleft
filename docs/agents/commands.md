@@ -128,7 +128,10 @@ bash apps/instance/deploy/vps/smoke.sh
 # and rolled back. The tag already deployed builds nothing and runs the steps
 # after the record again, each failed last step finished by that retry and the
 # shortcut held after the signature checks; a second run while one holds the
-# lock stops at once, and no git or docker call is handed the lock. It also holds .github/workflows/ to calling no VPS deploy
+# lock stops at once, and no git or docker call is handed the lock. The
+# pre-deploy snapshot is taken whenever an image is recorded, with the running
+# commit's compose file; a refused deploy puts the clone back on the running
+# commit; --rollback verifies the previous tag again, from the clone (#3854). It also holds .github/workflows/ to calling no VPS deploy
 # and naming no SSH key, tailnet key or provider token. Needs gpg. CI's
 # `checks` shard runs it. The deploy itself runs only on the box, by the owner:
 # docs/self-hosting/vps.md section 6.
