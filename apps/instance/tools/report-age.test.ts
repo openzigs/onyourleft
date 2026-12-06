@@ -118,8 +118,8 @@ describe('identical riders', () => {
     const frame = race(field, { sprintOn: 'frame' });
     const cue = rider(clock, 0).sprintFromSeconds as number;
     expect(rider(clock, 1).sprintFromSeconds).toBe(cue);
-    expect(rider(frame, 0).sprintFromSeconds).toBeCloseTo(cue + 0.005, 6);
-    expect(rider(frame, 1).sprintFromSeconds).toBeCloseTo(cue + 0.125, 6);
+    expect(rider(frame, 0).sprintFromSeconds).toBeCloseTo(cue + 5 / 1000, 6);
+    expect(rider(frame, 1).sprintFromSeconds).toBeCloseTo(cue + 125 / 1000, 6);
   });
 });
 

@@ -701,6 +701,15 @@ pnpm --filter @onyourleft/instance run race-load ride --url https://â€¦ --room â
 docker exec -i <container> node src/operator/cli.ts load-accounts add < public-keys.txt
 docker exec <container> node src/operator/cli.ts load-accounts erase
 
+# #3751's report-age model (spike 0047): races of identical riders through the
+# shipped room core on a VIRTUAL clock, with a network delay added per rider
+# (`--rtt`, one round trip a rider). Prints each rider's report age at the tick
+# and every pair's finish gaps. `--delay 300 --delay-on mapped|sent` puts the
+# proposed uniform input delay in front of the room, as a model: nothing in the
+# room changes. NOT a gate, and it needs no instance and no network. Run on
+# 2026-12-05: 1 000 twenty-minute races of four riders take about five minutes.
+pnpm --filter @onyourleft/instance run report-age --rtt 10,100,250 --races 20
+
 # #1235's round-trip measurement (spike 0023): a throwaway device starts an
 # analysis job, follows it to its decrypted result and times every leg it can
 # see, sealed by default, `--transport plaintext` against an instance with no
