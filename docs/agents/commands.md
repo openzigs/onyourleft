@@ -883,8 +883,10 @@ bash scripts/make-instance-bundle.test.sh
 # signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
 # and prints PASS or FAIL per image (DHI001-006; since #3778, DHI006: the
 # signed payload must name dhi/<name> and carry the tag given). mirror-dhi-image.sh verifies
-# on dhi.io, copies by digest, with the linux/amd64 attestations only, to
-# ghcr.io/openzigs/dhi/, and verifies the copy (DHM001-005); --list prints
+# on dhi.io, copies by digest, with only the linux/amd64 provenance, SBOM and
+# VEX attestations the verifier checks, to ghcr.io/openzigs/dhi/, writes each
+# GHCR referrer list in one put and reads it back (#3855: DHI_COPY_JOBS,
+# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES), and verifies the copy (DHM001-005); --list prints
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no

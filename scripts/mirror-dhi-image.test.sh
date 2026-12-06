@@ -12,6 +12,11 @@
 # Every call is appended to ${tmp}/fake/calls, so a case can say what the
 # script ASKED, and in what order. Nothing reaches a registry.
 #
+# The fake's referrers (#3855): dhi.io lists ${tmp}/fake/listing-<digest>
+# (JSON descriptors) for a subject; GHCR lists the digests of the referrer
+# list the script PUT for it, ${tmp}/fake/put-<hex>, except for the first
+# ${tmp}/fake/stale-reads reads, which list nothing (GHCR serving a stale tag).
+#
 # Run: bash scripts/mirror-dhi-image.test.sh
 
 set -uo pipefail
@@ -41,10 +46,37 @@ SIG='sha256:5555555555555555555555555555555555555555555555555555555555555555'
 DEV="ghcr.io/openzigs/dhi/node:26.14.0-debian13-dev@${D1}"
 RUN="ghcr.io/openzigs/dhi/node:26.14.0-debian13@${D2}"
 
+# Two attestations of each kind the verifier checks would be overkill: one
+# provenance, one SBOM, two VEX, and two kinds it does not check.
+PROV='sha256:6666666666666666666666666666666666666666666666666666666666666666'
+SBOM='sha256:7777777777777777777777777777777777777777777777777777777777777777'
+VEX1='sha256:8888888888888888888888888888888888888888888888888888888888888888'
+VEX2='sha256:9999999999999999999999999999999999999999999999999999999999999999'
+TESTS='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+VSUM='sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+
+# descriptor <digest> [<predicate type>]: one referrer as regctl lists it.
+descriptor() {
+  if [ -n "${2:-}" ]; then
+    jq -cn --arg d "$1" --arg t "$2" '{mediaType: "application/vnd.oci.image.manifest.v1+json", digest: $d,
+      size: 1000, artifactType: "application/vnd.in-toto+json", annotations: {"in-toto.io/predicate-type": $t}}'
+  else
+    jq -cn --arg d "$1" '{mediaType: "application/vnd.oci.image.manifest.v1+json", digest: $d, size: 500,
+      artifactType: "application/vnd.dev.cosign.artifact.sig.v1+json"}'
+  fi
+}
+
+# set_listing <subject> <descriptor>...: what dhi.io lists for the subject.
+set_listing() {
+  local subject="$1"
+  shift
+  printf '%s\n' "$@" | jq -s -c . > "${tmp}/fake/listing-${subject}"
+}
+
 new_fixture() {
   cleanup
   tmp="$(mktemp -d)"
-  mkdir -p "${tmp}/repo/scripts" "${tmp}/repo/apps/instance" "${tmp}/bin" "${tmp}/fake"
+  mkdir -p "${tmp}/repo/scripts" "${tmp}/repo/apps/instance" "${tmp}/bin" "${tmp}/fake/running"
   cp "${SCRIPT_DIR}/mirror-dhi-image.sh" "${tmp}/repo/scripts/mirror-dhi-image.sh"
   printf 'FROM %s AS install\nFROM %s\n' "${DEV}" "${RUN}" > "${tmp}/repo/apps/instance/Dockerfile"
   : > "${tmp}/fake/calls"
@@ -53,7 +85,18 @@ new_fixture() {
   : > "${tmp}/fake/unverified-until-copy"
   printf '0\n' > "${tmp}/fake/copy"
   : > "${tmp}/fake/copy-referrers-fails"
-  printf '%s\n' "${SIG}" > "${tmp}/fake/index-referrers"
+  : > "${tmp}/fake/copy-referrers-hangs"
+  : > "${tmp}/fake/list-fails"
+  : > "${tmp}/fake/concurrency"
+  printf '0\n' > "${tmp}/fake/stale-reads"
+  for index in "${D1}" "${D2}"; do set_listing "${index}" "$(descriptor "${SIG}")"; done
+  set_listing "${PLAT}" \
+    "$(descriptor "${PROV}" https://slsa.dev/provenance/v0.2)" \
+    "$(descriptor "${SBOM}" https://cyclonedx.org/bom/v1.6)" \
+    "$(descriptor "${VEX1}" https://openvex.dev/ns/v0.2.0)" \
+    "$(descriptor "${TESTS}" https://scout.docker.com/tests/v0.1)" \
+    "$(descriptor "${VEX2}" https://openvex.dev/ns/v0.2.0)" \
+    "$(descriptor "${VSUM}" https://slsa.dev/verification_summary/v1)"
   printf '%s\n' "node:26.14.0-debian13-dev ${D1}" "node:26.14.0-debian13 ${D2}" > "${tmp}/fake/tags"
   cat > "${tmp}/repo/scripts/verify-dhi-image.sh" <<'FAKE'
 #!/usr/bin/env bash
@@ -78,9 +121,32 @@ case "$1 $2" in
     tag="${3#dhi.io/}"
     awk -v t="${tag}" '$1 == t { print $2; found = 1 } END { exit !found }' "${fake}/tags" ;;
   'manifest head') grep -qxF -- "$3" "${fake}/mirrored" ;;
-  'artifact list') cat "${fake}/index-referrers" ;;
+  'manifest put')
+    # manifest put --content-type <type> <name>:sha256-<hex>, the list on stdin.
+    cat > "${fake}/put-${5##*:sha256-}" ;;
+  'artifact list')
+    subject="${3##*@}"
+    case "$3" in
+      dhi.io/*)
+        ! grep -qxF -- "$3" "${fake}/list-fails" || exit 1
+        cat "${fake}/listing-${subject}" 2>/dev/null || printf 'null\n' ;;
+      *)
+        stale="$(cat "${fake}/stale-reads")"
+        if [ "${stale}" -gt 0 ]; then printf '%s\n' "$((stale - 1))" > "${fake}/stale-reads"; exit 0; fi
+        jq -r '.manifests[].digest' "${fake}/put-${subject#sha256:}" 2>/dev/null ;;
+    esac ;;
   'image copy')
-    if [ "$3" = --referrers ]; then ! grep -qxF -- "$4" "${fake}/copy-referrers-fails"; exit; fi
+    if [ "$3" = --referrers ]; then
+      # How many referrer copies run at once: with ${fake}/slow, each lasts a
+      # moment, so the ones running together see each other.
+      : > "${fake}/running/${5##*@}"
+      ls "${fake}/running" | wc -l | tr -d ' ' >> "${fake}/concurrency"
+      [ ! -e "${fake}/slow" ] || sleep 0.3
+      ! grep -qxF -- "$5" "${fake}/copy-referrers-hangs" || sleep 30
+      rm -f "${fake}/running/${5##*@}"
+      ! grep -qxF -- "$5" "${fake}/copy-referrers-fails"
+      exit
+    fi
     code="$(cat "${fake}/copy")"
     [ "${code}" = 0 ] && printf 'ghcr.io/openzigs/dhi/%s\n' "${3#dhi.io/}" >> "${fake}/mirrored" && : > "${fake}/copied"
     exit "${code}" ;;
@@ -92,7 +158,8 @@ FAKE
 
 set_fake() { printf '%s\n' "$2" > "${tmp}/fake/$1"; }
 run_mirror() {
-  out="$(OYL_FAKE_DIR="${tmp}/fake" PATH="${tmp}/bin:${PATH}" bash "${tmp}/repo/scripts/mirror-dhi-image.sh" "$@" 2>&1)"
+  out="$(OYL_FAKE_DIR="${tmp}/fake" PATH="${tmp}/bin:${PATH}" DHI_READBACK_DELAY=0 \
+    bash "${tmp}/repo/scripts/mirror-dhi-image.sh" "$@" 2>&1)"
   code=$?
 }
 assert_exit() {
@@ -125,12 +192,16 @@ assert_asked 'resolving the tag on dhi.io' 'regctl image digest dhi.io/node:26.1
 assert_order 'verifying dhi.io'"'"'s image BEFORE copying it' "verify dhi.io/node:26.14.0-debian13@${D2}" 'regctl image copy'
 assert_asked 'copying the index by digest, every platform' \
   "regctl image copy dhi.io/node@${D2} ghcr.io/openzigs/dhi/node:26.14.0-debian13"
-assert_asked 'with the index'"'"'s signature' "regctl image copy --referrers dhi.io/node@${SIG} ghcr.io/openzigs/dhi/node@${SIG}"
+assert_asked 'with the index'"'"'s signature' \
+  "regctl image copy --referrers --force-recursive dhi.io/node@${SIG} ghcr.io/openzigs/dhi/node@${SIG}"
 assert_asked 'finding the box'"'"'s platform' "regctl image digest --platform linux/amd64 dhi.io/node@${D2}"
-assert_asked 'and only that platform'"'"'s attestations and their signatures' \
-  "regctl image copy --referrers dhi.io/node@${PLAT} ghcr.io/openzigs/dhi/node@${PLAT}"
+for attestation in "${PROV}" "${SBOM}" "${VEX1}" "${VEX2}"; do
+  assert_asked "and that platform's checked attestations, each with its signature: ${attestation}" \
+    "regctl image copy --referrers --force-recursive dhi.io/node@${attestation} ghcr.io/openzigs/dhi/node@${attestation}"
+done
 assert_not_asked 'not every platform'"'"'s referrers of the index' "--referrers dhi.io/node@${D2}"
-assert_not_asked 'nor a forced re-send of what is already there' '--force-recursive'
+assert_not_asked 'nor every referrer of the platform at once' "--referrers dhi.io/node@${PLAT}"
+assert_not_asked 'nor a forced re-send of the index and its layers' "--force-recursive dhi.io/node@${D2}"
 
 new_fixture
 run_mirror "node:26.14.0-debian13@${D2}"
@@ -161,7 +232,7 @@ run_mirror node:26.14.0-debian13
 assert_exit 'a copy that fails fails' 1
 assert_says 'as DHM004' "DHM004 could not copy dhi.io/node@${D2}"
 
-for referrer in "${SIG}" "${PLAT}"; do
+for referrer in "${SIG}" "${VEX2}"; do
   new_fixture
   set_fake copy-referrers-fails "dhi.io/node@${referrer}"
   run_mirror node:26.14.0-debian13
@@ -182,6 +253,93 @@ for argument in 'node' 'dhi.io/node:26' 'node:26 ; rm -rf /' "node@${D1}" 'Node:
   assert_says 'as DHM001' 'DHM001'
   assert_not_asked 'before asking any registry' 'regctl'
 done
+
+# --- Which referrers travel, and GHCR's list of them (#3855) ----------------------
+
+new_fixture
+run_mirror node:26.14.0-debian13
+assert_exit 'the copy with the checked attestations succeeds' 0
+assert_not_asked 'Docker Scout'"'"'s test attestation stays on dhi.io' "dhi.io/node@${TESTS}"
+assert_not_asked 'and so does the verification summary' "dhi.io/node@${VSUM}"
+assert_asked 'the platform'"'"'s referrer list is written in one put' \
+  "regctl manifest put --content-type application/vnd.oci.image.index.v1+json ghcr.io/openzigs/dhi/node:sha256-${PLAT#sha256:}"
+if [ "$(jq -r '[.manifests[].digest] | join(" ")' "${tmp}/fake/put-${PLAT#sha256:}" 2>/dev/null)" = "${PROV} ${SBOM} ${VEX1} ${VEX2}" ]; then
+  ok 'naming exactly the attestations copied, in dhi.io'"'"'s order'
+else
+  bad 'naming exactly the attestations copied, in dhi.io'"'"'s order'
+fi
+if [ "$(jq -r '.manifests[2].annotations["in-toto.io/predicate-type"]' "${tmp}/fake/put-${PLAT#sha256:}" 2>/dev/null)" = https://openvex.dev/ns/v0.2.0 ]; then
+  ok 'with each one'"'"'s predicate type, which the verifier filters on'
+else
+  bad 'with each one'"'"'s predicate type, which the verifier filters on'
+fi
+if [ "$(jq -r '.mediaType, (.manifests | length)' "${tmp}/fake/put-${D2#sha256:}" 2>/dev/null | paste -sd ' ' -)" = 'application/vnd.oci.image.index.v1+json 1' ]; then
+  ok 'and the index'"'"'s list, naming its signature'
+else
+  bad 'and the index'"'"'s list, naming its signature'
+fi
+assert_order 'only after every referrer is copied' \
+  "regctl image copy --referrers --force-recursive dhi.io/node@${VEX2}" "ghcr.io/openzigs/dhi/node:sha256-${PLAT#sha256:}"
+assert_order 'and read back from GHCR before the copy is verified' \
+  "regctl artifact list ghcr.io/openzigs/dhi/node@${PLAT}" "verify ${RUN}"
+assert_says 'saying how long each referrer took' "referrer ${VEX1}"
+assert_says 'and each list' "4 referrer(s) of ${PLAT}, listed on GHCR"
+
+new_fixture
+: > "${tmp}/fake/slow"
+DHI_COPY_JOBS=2 run_mirror node:26.14.0-debian13
+max="$(sort -n "${tmp}/fake/concurrency" | tail -n 1)"
+if [ "${max}" = 2 ]; then
+  ok 'referrers are copied DHI_COPY_JOBS at a time, no more and no fewer'
+else
+  bad "referrers are copied DHI_COPY_JOBS at a time, no more and no fewer (at most ${max:-none} at once, wanted 2)"
+fi
+
+new_fixture
+set_fake copy-referrers-hangs "dhi.io/node@${VEX1}"
+started="${SECONDS}"
+DHI_COPY_TIMEOUT=1 run_mirror node:26.14.0-debian13
+assert_exit 'a referrer copy that hangs fails' 1
+if [ "$((SECONDS - started))" -lt 20 ]; then ok 'within its timeout, not the job'"'"'s'; else bad 'within its timeout, not the job'"'"'s'; fi
+assert_says 'naming the referrer' "referrer ${VEX1} TIMED OUT after 1s"
+assert_says 'as DHM004' 'DHM004'
+
+new_fixture
+set_fake stale-reads 2
+run_mirror node:26.14.0-debian13
+assert_exit 'a list GHCR serves stale at first is read again until it is whole' 0
+assert_says 'and the copy is pinned' "PINNED ${RUN}"
+
+new_fixture
+set_fake stale-reads 99
+DHI_READBACK_TRIES=3 run_mirror node:26.14.0-debian13
+assert_exit 'a list GHCR never serves whole fails' 1
+assert_says 'saying how many referrers it lacks' "GHCR still does not list 1 of the referrers of ${D2} after 3 reads."
+assert_says 'as DHM004' 'DHM004'
+
+new_fixture
+set_fake list-fails "dhi.io/node@${PLAT}"
+run_mirror node:26.14.0-debian13
+assert_exit 'a referrer listing on dhi.io that fails fails' 1
+assert_says 'as DHM004' 'DHM004'
+assert_not_asked 'and writes no list' "node:sha256-${PLAT#sha256:}"
+
+new_fixture
+set_listing "${PLAT}" "$(descriptor "${PROV}" https://slsa.dev/provenance/v0.2)" \
+  "$(descriptor 'sha256:../../x' https://openvex.dev/ns/v0.2.0)"
+run_mirror node:26.14.0-debian13
+assert_exit 'a listed referrer whose digest is not a sha256 digest fails' 1
+assert_says 'as DHM004' 'DHM004'
+assert_not_asked 'before any of that platform'"'"'s referrers is copied' "dhi.io/node@${PROV}"
+
+# The copy must carry every predicate type the verifier checks, and no other.
+verifier_types="$(grep -E '^(PROVENANCE|SBOM|VEX)=' "${SCRIPT_DIR}/verify-dhi-image.sh" | cut -d"'" -f2 | tr ' ' '\n' | LC_ALL=C sort)"
+mirror_types="$(sed -n "/^CHECKED_TYPES='/,/'\$/p" "${SCRIPT_DIR}/mirror-dhi-image.sh" | tr -d "'" | sed 's/^CHECKED_TYPES=//' | tr ' ' '\n' | grep -v '^$' | LC_ALL=C sort)"
+if [ -n "${verifier_types}" ] && [ "${verifier_types}" = "${mirror_types}" ]; then
+  ok 'CHECKED_TYPES is the verifier'"'"'s PROVENANCE, SBOM and VEX lists'
+else
+  bad 'CHECKED_TYPES is the verifier'"'"'s PROVENANCE, SBOM and VEX lists'
+fi
 
 # --- --list (the workflow's one job per image) -------------------------------------
 
