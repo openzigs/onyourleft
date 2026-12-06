@@ -492,6 +492,22 @@ check_docker() {
   fi
 }
 
+# The per-source connection cap bootstrap.sh puts in Docker's DOCKER-USER
+# chain (#3814): there for IPv4 and IPv6 as the kernel holds it now, before
+# anything that lets a packet through, with no rule in the chain logging, and
+# its unit enabled so a reboot puts it back.
+check_connection_cap() {
+  local bad=0
+  iptables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 4 || bad=$((bad + 1))
+  ip6tables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 6 || bad=$((bad + 1))
+  [ "$(systemctl is-enabled onyourleft-connection-cap.service 2> /dev/null)" = enabled ] || bad=$((bad + 1))
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "inside: a per-source cap of ${VPS_CONNECTION_CAP} connections on 80 and 443, both families, logging nothing"
+  else
+    vps_fail "inside: a per-source cap of ${VPS_CONNECTION_CAP} connections on 80 and 443, both families, logging nothing" "${bad} problem(s); run bootstrap.sh"
+  fi
+}
+
 # read_log <file>: the file as text, decompressed if it was rotated with gzip.
 read_log() {
   case "$1" in
@@ -712,6 +728,7 @@ inside() {
   check_core_and_swap
   check_tailscale_ssh
   check_docker
+  check_connection_cap
   check_addresses
   check_stack_ports
   check_stack_images

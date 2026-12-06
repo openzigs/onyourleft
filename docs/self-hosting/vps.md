@@ -59,6 +59,11 @@ What it does, in short (the script's header says why for each):
   publishes bind **loopback** unless its compose file names a public address. **ufw does not govern a
   port Docker publishes**: Docker writes its own firewall rules, past ufw's. So the loopback default is
   what keeps a published port private, and a compose file names `0.0.0.0` only for 80 and 443;
+- caps how many connections one source may hold open to 80 and 443 at once: 256 from one IPv4 address
+  or one IPv6 /64, refused with a TCP reset above that, in Docker's `DOCKER-USER` chain for both
+  families (ufw does not see a published port's traffic). Enough idle connections from one address
+  would otherwise stop Caddy answering anyone else. Nothing is logged. A unit,
+  `onyourleft-connection-cap.service`, puts the rule back each time Docker starts;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
@@ -157,6 +162,8 @@ It checks ufw (deny incoming, logging off, only the three rules, and each of the
 `IPV6=yes`), sshd (no password or root login, listening on the tailnet only), Tailscale SSH off, that
 nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
 two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
+the per-source connection cap on 80 and 443 for both families (first in `DOCKER-USER`, its unit
+enabled, and no rule in the chain logging),
 and that **no public address** is in `/var/log` (the binary login records included), the journal or
 any container's logs. Once the stack runs (section 5) it also checks that Docker publishes only Caddy's
 80/tcp and 443/tcp, that every running image is the one `compose.yaml` pins (and the instance image the
