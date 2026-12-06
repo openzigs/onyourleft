@@ -307,6 +307,53 @@ describe('rejoin — ADR 0037 D-8.2', () => {
     expect(room.sockets).toHaveLength(1);
   });
 
+  it('retries instance-full while it holds a seat, on the backoff, and gets the seat back — #3770', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = await joined(room, clock);
+    room.closeFromServer(1006);
+    // Two rejoins refused instance-full, once in words and once by the close alone.
+    await clock.advance(BACKOFF_BASE_MS);
+    room.accept();
+    room.send({ type: 'refuse', reason: 'instance-full' });
+    room.closeFromServer(4007, 'instance-full');
+    expect(s.status).toMatchObject({ kind: 'lost' });
+    await clock.advance(backoffMs(1, 0));
+    room.accept();
+    room.closeFromServer(4007, 'instance-full');
+    expect(s.status).toMatchObject({ kind: 'lost' });
+    // Not before its backoff, then once more, and the room has the rider back.
+    await clock.advance(backoffMs(2, 0) - 1);
+    expect(room.tickets).toHaveLength(3);
+    await clock.advance(1);
+    expect(room.tickets).toHaveLength(4);
+    room.accept();
+    room.welcome(3);
+    expect(s.status).toMatchObject({ kind: 'joined', riderId: 3 });
+    expect(s.welcomes).toBe(2);
+  });
+
+  it('stops retrying instance-full past the rejoin window, when the seat is no longer held — #3770', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = await joined(room, clock);
+    room.closeFromServer(1006);
+    // Every rejoin is refused instance-full, until the session stops asking.
+    let answered = room.sockets.length;
+    while (s.status.kind === 'lost' && clock.now() < 2 * REJOIN_GIVE_UP_MS) {
+      await clock.advance(BACKOFF_CEILING_MS);
+      if (room.sockets.length === answered) continue;
+      answered = room.sockets.length;
+      room.accept();
+      room.closeFromServer(4007, 'instance-full');
+    }
+    expect(room.sockets.length).toBeGreaterThan(5);
+    expect(s.status.kind).toBe('gone');
+    const asked = room.tickets.length;
+    await clock.advance(10 * 60_000);
+    expect(room.tickets).toHaveLength(asked);
+  });
+
   it('says hello again as version 5, once, to an instance that refuses version 6 — #3749, owner ruling 2026-12-05', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();
