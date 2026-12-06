@@ -55,7 +55,7 @@ export async function newRiderKeys(count: number): Promise<RiderKey[]> {
   return keys;
 }
 
-async function pairOf(key: RiderKey): Promise<webcrypto.CryptoKeyPair> {
+export async function pairOf(key: RiderKey): Promise<webcrypto.CryptoKeyPair> {
   return {
     publicKey: await webcrypto.subtle.importKey(
       'raw',

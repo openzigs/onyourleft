@@ -1,0 +1,227 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The hosted instance on a VPS (#3729, epic #3507): the instance, its
+# deploy-time migrate step, a local scheduled backup, and Caddy, which ends TLS
+# on the box. No tunnel and no cloudflared: riders reach Caddy on 80 and 443
+# directly, and Caddy reaches the instance over this project's own network.
+#
+# A HOST-NEUTRAL TEMPLATE (the hosted deploy rules in apps/instance/CLAUDE.md):
+# every value that belongs to a real deployment comes from `.env` beside this
+# file (template: `instance.env.example`; the repository's `.env.example` lists
+# each, ENV001). `.env` holds NO secret: the instance makes its secret key and
+# metrics token itself, in `secrets/` beside this file (ADR 0080 D-4).
+#
+# Every image is a Docker Hardened Image (#3776, REL005): Caddy pinned by
+# digest from the project's mirror, and the instance image built on the box
+# from an owner-signed tag, on the DHI node images apps/instance/Dockerfile
+# pins. The runtime image has no shell, so no service here starts `sh`.
+# Dependabot proposes Caddy's digest bumps (.github/dependabot.yml).
+#
+# apps/instance/src/vps-compose.test.ts holds every line below that the
+# issue names; smoke.sh beside this file proves them through real requests;
+# check.sh --inside reads the running box back against them.
+#
+# ⚠️ ONLY `caddy` PUBLISHES, and only 80/tcp and 443/tcp. No 443/udp: HTTP/3 is
+# off (the Caddyfile's `protocols h1 h2`, and ufw allows no UDP). The box's
+# Docker binds a published port to loopback unless a compose file names a
+# public address (bootstrap.sh), so Caddy's four lines name 0.0.0.0 and ::.
+
+name: onyourleft
+
+x-instance-image: &instance-image
+  # Built on the box from an owner-signed tag, never pulled: no default, so an
+  # unset value stops compose rather than running something else.
+  image: ${OYL_INSTANCE_IMAGE:?set OYL_INSTANCE_IMAGE to the instance image built from an owner-signed tag}
+
+services:
+  # The deploy's migrate step (#791): runs to completion before the instance
+  # starts, and the instance never migrates.
+  migrate:
+    <<: *instance-image
+    command: ['node', 'src/operator/cli.ts', 'migrate']
+    volumes:
+      - data:/data
+    restart: 'no'
+    # The image's healthcheck asks the SERVER, which this does not run.
+    healthcheck:
+      disable: true
+
+  instance:
+    <<: *instance-image
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    environment:
+      # Both families: the image's 0.0.0.0 is IPv4 alone, and Caddy may reach
+      # the instance over IPv6 (Docker's DNS answers `instance` with either).
+      # `::` takes IPv4 too, as ::ffff:a.b.c.d, which the instance reads as
+      # the IPv4 address it is.
+      OYL_INSTANCE_HOST: '::'
+      # The one public origin, from the hostname in `.env`: the same value the
+      # Caddyfile serves, so the two cannot disagree.
+      OYL_INSTANCE_ORIGIN: https://${OYL_VPS_HOSTNAME:?set OYL_VPS_HOSTNAME in .env to the public hostname riders reach}
+      OYL_INSTANCE_NAME: ${OYL_INSTANCE_NAME:-}
+      # The hosted beta is by invitation (ADR 0105).
+      OYL_INSTANCE_REGISTRATION: invite
+      # ADR 0105 D-9: rooms on the hosted instance are private.
+      OYL_INSTANCE_PUBLIC_ROOMS: 'off'
+      # The owner's rulings of 2026-12-05 on #3729 (#3749's ceilings): 200 room
+      # sockets, 150 riders seated, 30 rooms running. The fourth ruling, 50
+      # riders a room, is every room's own default capacity
+      # (src/room/core/settings.ts, DEFAULT_ROOM_CAPACITY), so nothing sets it.
+      OYL_INSTANCE_MAX_ROOM_SOCKETS: '200'
+      OYL_INSTANCE_MAX_RIDERS_SEATED: '150'
+      OYL_INSTANCE_MAX_ROOMS_RUNNING: '30'
+      # Caddy writes the rider's address in X-Forwarded-For, REPLACING any copy
+      # the client sent (it trusts no proxy in front of it; smoke.sh proves
+      # it), and the instance believes that header only from Caddy's two fixed
+      # addresses below, one per family, so a rider keeps their own rate-limit
+      # bucket on IPv4 and on IPv6 (#903 item 4). No cf-connecting-ip: there
+      # is no Cloudflare in front.
+      OYL_INSTANCE_CLIENT_ADDRESS_HEADER: x-forwarded-for
+      OYL_INSTANCE_TRUSTED_PROXIES: 172.30.90.10,fd6f:796c:7670::10
+      # #2643: the admin pages' own listener, which answers /admin and /setup
+      # and believes no client-address header. NOT published: it is reached
+      # over SSH on the tailnet, forwarded to this service's fixed address
+      # below (docs/self-hosting/vps.md), and the listener closes a
+      # connection from Caddy's addresses unread. OYL_INSTANCE_ADMIN_ADDRESSES
+      # is deliberately absent: no admin sign-in comes through Caddy, which
+      # answers /admin and /setup 404.
+      OYL_INSTANCE_ADMIN_LOOPBACK_PORT: '8788'
+      OYL_INSTANCE_ADMIN_PAGES: ${OYL_INSTANCE_ADMIN_PAGES:-off}
+      # On, for the alerting piece of #3507 to scrape from inside the box; the
+      # public origin answers /metrics 404 (the Caddyfile). The token is made
+      # in the secrets folder below, never set here.
+      OYL_INSTANCE_METRICS: 'on'
+      # #2781 (ADR 0080 D-4): the instance makes its secret key and metrics
+      # token here on its first start, owner-only, and reads them on every
+      # later one. So OYL_INSTANCE_SECRET_KEY and OYL_INSTANCE_METRICS_TOKEN
+      # are NOT in this environment and never in `.env`.
+      OYL_INSTANCE_SECRETS_DIR: /run/secrets/onyourleft
+      # The legal and contact page, /legal (#908). The contact address is the
+      # operator's own, typed into `.env`, never a default.
+      OYL_INSTANCE_CONTACT_EMAIL: ${OYL_INSTANCE_CONTACT_EMAIL:?set OYL_INSTANCE_CONTACT_EMAIL in .env to an email address you read}
+      OYL_INSTANCE_CONTACT_LANGUAGES: ${OYL_INSTANCE_CONTACT_LANGUAGES:-}
+      OYL_INSTANCE_ACCOUNTABLE_PERSON: ${OYL_INSTANCE_ACCOUNTABLE_PERSON:-}
+      OYL_INSTANCE_LEGAL_REPRESENTATIVE: ${OYL_INSTANCE_LEGAL_REPRESENTATIVE:-}
+      OYL_INSTANCE_PRIVACY_POLICY_URL: ${OYL_INSTANCE_PRIVACY_POLICY_URL:-}
+      OYL_INSTANCE_ROOM_WORKERS: ${OYL_INSTANCE_ROOM_WORKERS:-}
+    volumes:
+      - data:/data
+      # The instance's secrets, on THIS service only: not `backup` (so no
+      # snapshot holds the key that opens what is sealed in it), not `migrate`,
+      # not `caddy`. A host folder owned by uid 1000, the image's user, its
+      # files mode 0600 (check.sh --inside reads both back).
+      - ./secrets:/run/secrets/onyourleft
+    # Docker waits this long after SIGTERM: the rooms are told the server is
+    # stopping and final results written first.
+    stop_grace_period: 20s
+    # Two per rider at the proxy and one here: 4 096 is more than ten times
+    # the 150-rider ceiling's need on both. Set, not left to the host.
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    # Fixed, so the admin listener has an address to forward SSH to.
+    networks:
+      default:
+        ipv4_address: 172.30.90.20
+        ipv6_address: fd6f:796c:7670::20
+
+  # The scheduled backup: an online snapshot into a directory on the box every
+  # OYL_BACKUP_INTERVAL_SECONDS, and within 30 s of the owner's "back up now"
+  # (#2606). LOCAL ONLY: no --copy-to. The copy off the box is #3731's.
+  # Exec form: the runtime image has no shell.
+  backup:
+    <<: *instance-image
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    stop_grace_period: 120s
+    command:
+      - node
+      - src/operator/cli.ts
+      - backup-loop
+      - /backups
+      # OYL_BACKUP_KEEP, 4 unless `.env` says otherwise: a day of snapshots at
+      # the six-hourly default. Low on purpose: each snapshot is a whole copy
+      # of the database and the blobs on a small VPS disk, a local snapshot
+      # is for undoing the last few hours, and the history lives off the box
+      # (#3731). Raise it only with the disk to hold it.
+      - --keep
+      - ${OYL_BACKUP_KEEP:-4}
+      - --interval
+      - ${OYL_BACKUP_INTERVAL_SECONDS:-21600}
+    volumes:
+      - data:/data
+      - ${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to a directory on the box, owned by uid 1000, for the snapshots}:/backups
+
+  # TLS on the box (#3507). The Caddyfile is the folder `caddy/` beside this
+  # file, read-only; a folder, not the file, so an edit that replaces the file
+  # (git does) is seen by a reload. Reload without dropping a ride:
+  #   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
+  #     --address unix//config/caddy/admin.sock
+  # The DHI runs as uid 65532 and owns /data/caddy and /config/caddy in the
+  # image, which Docker copies into the two volumes on their first use.
+  caddy:
+    image: ghcr.io/openzigs/dhi/caddy:2.11.9-debian13@sha256:d67b7562a326376821719201de02f46bcc900f890be22c179c3cef8cbb1d2699
+    depends_on:
+      - instance
+    restart: unless-stopped
+    environment:
+      OYL_VPS_HOSTNAME: ${OYL_VPS_HOSTNAME:?set OYL_VPS_HOSTNAME in .env to the public hostname riders reach}
+    ports:
+      - target: 80
+        published: '80'
+        host_ip: 0.0.0.0
+        protocol: tcp
+      - target: 80
+        published: '80'
+        host_ip: '::'
+        protocol: tcp
+      - target: 443
+        published: '443'
+        host_ip: 0.0.0.0
+        protocol: tcp
+      - target: 443
+        published: '443'
+        host_ip: '::'
+        protocol: tcp
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    # FIXED, and exactly OYL_INSTANCE_TRUSTED_PROXIES above: the only
+    # addresses whose X-Forwarded-For the instance believes.
+    networks:
+      default:
+        ipv4_address: 172.30.90.10
+        ipv6_address: fd6f:796c:7670::10
+
+networks:
+  # A fixed subnet in each family, so Caddy's and the instance's addresses can
+  # be fixed, with IPv6 on so Caddy can reach the instance over either and
+  # the rider's address is kept on both. Change a subnet only if it is
+  # already in use on the box, and every address above with it.
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.30.90.0/24
+        - subnet: fd6f:796c:7670::/64
+
+volumes:
+  # The SQLite database and the blobs: what the backup copies.
+  data:
+  # Caddy's certificates and ACME account, and its autosaved config and admin
+  # socket. Not backed up: a lost certificate is issued again.
+  caddy_data:
+  caddy_config:
