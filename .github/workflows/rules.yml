@@ -418,6 +418,8 @@ jobs:
       #   restic.sh (real git over a fixture repository, fake `docker`, `curl`
       #   and `systemctl`) and restore-drill.sh (fake `docker`, `fdesetup`,
       #   `tmutil` and the rest): no B2, no network, no secret.
+      #   vps release tests -- #3849. The suite of the owner's one-command
+      #   release: the same fixture kind, a fake `ssh`, no box and no network.
       #   `vps shellcheck` reads those scripts; it is its own entry because
       #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
@@ -507,6 +509,7 @@ jobs:
           'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
           'vps off-box backup tests' 'bash apps/instance/deploy/vps/restic.test.sh'
           'vps restore drill tests' 'bash apps/instance/deploy/vps/restore-drill.test.sh'
+          'vps release tests' 'bash apps/instance/deploy/vps/oyl-release.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as
