@@ -167,7 +167,7 @@ jobs:
         # check rather than trust:
         #   gh api repos/actions/setup-node/git/ref/tags/v7.1.0 --jq .object.sha
         #   -> 949feb2413d6458794dcd2491c4babbbce0c15c1   (verified 2026-10-15)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -590,7 +590,7 @@ jobs:
       # `packageManager` field through corepack, and a frozen install with no
       # dependency cache (3 to 5 s, #651).
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -703,7 +703,7 @@ jobs:
       # `packageManager` field through corepack, and a frozen install with no
       # dependency cache (3 to 5 s, #651).
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -791,7 +791,7 @@ jobs:
       # `packageManager` field through corepack, and a frozen install with no
       # dependency cache (3 to 5 s, #651).
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -878,7 +878,7 @@ jobs:
       # `packageManager` field through corepack, and a frozen install with no
       # dependency cache (3 to 5 s, #651).
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -923,7 +923,7 @@ jobs:
       # `packageManager` field through corepack, and a frozen install with no
       # dependency cache (3 to 5 s, #651).
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1035,7 +1035,7 @@ jobs:
       # `packageManager` field through corepack, and a frozen install with no
       # dependency cache (3 to 5 s, #651).
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1168,7 +1168,7 @@ jobs:
         run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1219,7 +1219,7 @@ jobs:
         run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1268,7 +1268,7 @@ jobs:
         run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1317,7 +1317,7 @@ jobs:
         run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1480,7 +1480,7 @@ jobs:
         run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
