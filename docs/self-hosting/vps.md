@@ -430,7 +430,9 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   only**, so a missed or failed run shows as a missed ping.
 - **The retention** (`forget`): the newest 4 snapshots (a day of them) and the newest of each day for 7
   days, then `--prune`. `forget` runs weekly, so a snapshot stays in the restic set for **at most 14
-  days**. B2 then keeps a pruned file hidden for 30 days, so data erased from the instance can persist
+  days**, because the prune runs with `--max-unused 0` (restic's default of 5% would leave a partly-used
+  pack, and the erased data in it, in the repository indefinitely; the cost is that each weekly prune
+  rewrites those packs). B2 then keeps a pruned file hidden for 30 days, so data erased from the instance can persist
   off the box for **up to 45 days** (14, then 30 hidden, then a day for the lifecycle rule to run).
 - **`check`** runs `restic check --read-data-subset=5%`: the repository's structure every week, and a
   twentieth of the data read back and checked, so all of it about every five months.

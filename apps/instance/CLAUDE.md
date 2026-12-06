@@ -34,7 +34,8 @@ rules themselves) is stated once, in
 - **Never in the repo, an issue or a PR:** addresses, tailnet names, account and key IDs, ping URLs,
   ntfy topics, contact points, bucket names, the ACME account URI, raw check or drill output, the setup
   log, drill athlete keys.
-- Secrets live only in `OYL_INSTANCE_SECRETS_DIR` on the box and the owner's password manager. `.env`
+- Secrets live only in `OYL_INSTANCE_SECRETS_DIR` on the box and the owner's password manager, except
+  restic's `secrets-restic/` (#3731: it must stay out of the instance's reach; owner to accept). `.env`
   holds no secret. MCP credentials go in user-scope config, never `.mcp.json`.
 - **No IP address is written to any log** (the privacy policy). No request-capturing error tracker, no
   fail2ban or CrowdSec.

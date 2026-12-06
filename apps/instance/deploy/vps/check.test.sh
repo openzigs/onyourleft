@@ -1085,6 +1085,11 @@ run_inside
 expect "inside: the instance's secret key under another name in restic's environment" "${BACKUP_ENV_NAME}"
 
 new_inside
+edit "${F}/restic-config" 's#^      RESTIC_CACHE_DIR: /cache$#      RESTIC_CACHE_DIR: /cache\n      B2_APP: fixture-application-key-value#'
+run_inside
+expect "inside: the B2 key's value under another name in restic's environment" "${BACKUP_ENV_NAME}"
+
+new_inside
 : | put restic-config
 run_inside
 expect "inside: restic.compose.yaml that Compose cannot read" "${BACKUP_ENV_NAME}"

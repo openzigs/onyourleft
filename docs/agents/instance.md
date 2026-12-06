@@ -562,6 +562,10 @@ value it is, not the value.
 ### 3. Where secrets live
 
 - Secrets live **only** in `OYL_INSTANCE_SECRETS_DIR` on the box and in the owner's password manager.
+  **One exception, for the owner to accept (#3731):** restic's credentials live in `secrets-restic/`
+  beside the deploy files, not under that folder, because a subfolder of the instance's secrets folder
+  would be readable by the instance container; the backup drill also needs them in a clone on the
+  owner's computer. Nothing else is excepted.
 - `.env` holds **no secret**. `.env.example` holds placeholders (root `CLAUDE.md` §7 on ignore rules).
 - MCP credentials go in **user-scope** configuration, never in a committed `.mcp.json`.
 

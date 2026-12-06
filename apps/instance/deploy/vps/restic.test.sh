@@ -219,7 +219,7 @@ expect "backup: a ping that fails is a FAIL" 1 '^FAIL backup -- done, but its ch
 new_case
 run forget
 expect "forget: forgets by the retention, prunes, then pings its own check" 0 '^PASS forget -- its check pinged$'
-if grep -qE "run --rm -T restic forget .*--host onyourleft --keep-last 4 --keep-within-daily 7d --prune$" <<< "$(calls)" &&
+if grep -qE "run --rm -T restic forget .*--host onyourleft --keep-last 4 --keep-within-daily 7d --prune --max-unused 0$" <<< "$(calls)" &&
   grep -qF 'url = "https://hc-ping.example.org/0d7c1f5e-forget-fixture"' "${F}/pinged" 2> /dev/null; then
   ok "forget: the stated retention, --prune, and the forget check's ping"
 else

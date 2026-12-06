@@ -708,6 +708,13 @@ check_stack_environment() {
         [ -n "${file}" ] || continue
         secret="$(tr -d '\r\n' < "${file}" 2> /dev/null)"
         [ -n "${secret}" ] && grep -qF -- "${secret}" <<< "${env}" && found=$((found + 1))
+    # A credentials file holds its values after an `=` on lines of their own
+    # (the B2 key's file has three lines), so each value is searched for too.
+    while IFS= read -r line; do
+      case "${line}" in *=*) ;; *) continue ;; esac
+      value="$(sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' <<< "${line}")"
+      [ -n "${value}" ] && [ "${value}" != "${secret}" ] && grep -qF -- "${value}" <<< "${env}" && found=$((found + 1))
+    done < "${file}"
       done < <(find "${R}${source}" -type f 2> /dev/null)
     fi
   done
@@ -843,6 +850,13 @@ check_backup_environments() {
     [ -n "${file}" ] || continue
     secret="$(tr -d '\r\n' < "${file}" 2> /dev/null)"
     [ -n "${secret}" ] && grep -qF -- "${secret}" <<< "${env}" && found=$((found + 1))
+    # A credentials file holds its values after an `=` on lines of their own
+    # (the B2 key's file has three lines), so each value is searched for too.
+    while IFS= read -r line; do
+      case "${line}" in *=*) ;; *) continue ;; esac
+      value="$(sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' <<< "${line}")"
+      [ -n "${value}" ] && [ "${value}" != "${secret}" ] && grep -qF -- "${value}" <<< "${env}" && found=$((found + 1))
+    done < "${file}"
   done < <({
     source="$(secrets_source)"
     [ -n "${source}" ] && find "${R}${source}" -type f 2> /dev/null

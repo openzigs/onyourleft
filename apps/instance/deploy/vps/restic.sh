@@ -47,7 +47,9 @@
 # days before its lifecycle rule deletes it (daysFromHidingToDeleting: 30,
 # the window in which files a stolen key hid can be un-hidden). So data
 # erased from the instance can persist off the box for up to 45 days
-# (docs/self-hosting/vps.md section 7).
+# (docs/self-hosting/vps.md section 7). The prune runs with `--max-unused 0`:
+# restic's default (5%) leaves a partly-used pack alone, so chunks of erased
+# data could stay in the repository past the 14 days; 0 repacks them all.
 #
 # OYL_VPS_TEST_ROOT is for the suite (restic.test.sh) and empty on the box: a
 # directory standing in for `/`.
@@ -248,7 +250,7 @@ case "$1" in
     ;;
   forget)
     run_restic forget ping-forget forget --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" \
-      --host "${VPS_RESTIC_HOST}" "${RETENTION[@]}" --prune
+      --host "${VPS_RESTIC_HOST}" "${RETENTION[@]}" --prune --max-unused 0
     ;;
   check)
     run_restic check ping-check check --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" \
