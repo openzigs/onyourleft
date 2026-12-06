@@ -11,6 +11,13 @@
 # what would have left the box. check.sh's own checks have their suite in
 # check.test.sh; here a stand-in check.sh prints what each case needs.
 #
+# login-push.sh has no test seam: it runs as root in an environment a user
+# can write to, so it reads no OYL_VPS_TEST_ROOT. The suite builds its own
+# copy, never installed, with two whole lines swapped (PATH and the topic
+# file's path), runs that copy the way pam_exec does (by its #! line), and
+# greps the copy alerting.sh installs for anything it takes from its
+# environment.
+#
 # ⚠️ Synthetic values only: RFC 5737 and RFC 3849 addresses, example.org
 # names, and URLs under example.org with `your-` labels.
 #
@@ -123,6 +130,38 @@ new_case() {
   for name in lib.sh check.sh host-metrics.sh daily-check.sh login-push.sh alerting.sh; do
     cp "${HERE}/${name}" "${DEPLOY}/${name}"
   done
+  test_hook
+}
+
+# The box's two lines in login-push.sh that the suite's copy swaps. Each must
+# be there exactly once, as a whole line, or the copy is not built and every
+# login-push case fails.
+HOOK_PATH_LINE='PATH=/usr/sbin:/usr/bin:/sbin:/bin'
+HOOK_TOPIC_LINE='NTFY_URL_FILE=/etc/onyourleft/ntfy-url'
+
+# test_hook: ${HOOK}, the suite's copy of login-push.sh: its PATH starts with
+# a folder holding only a recording curl, and its topic file is under ${ROOT}.
+# Nothing else differs, which the case below checks.
+test_hook() {
+  HOOK="${tmp}/hook/login-push.sh"
+  mkdir -p "${tmp}/hook" "${tmp}/hookbin"
+  if [ "$(grep -cxF "${HOOK_PATH_LINE}" "${HERE}/login-push.sh")" = 1 ] \
+    && [ "$(grep -cxF "${HOOK_TOPIC_LINE}" "${HERE}/login-push.sh")" = 1 ]; then
+    awk -v path_line="${HOOK_PATH_LINE}" -v topic_line="${HOOK_TOPIC_LINE}" \
+      -v path="PATH=${tmp}/hookbin:/usr/sbin:/usr/bin:/sbin:/bin" -v topic="NTFY_URL_FILE=${ROOT}/etc/onyourleft/ntfy-url" '
+      $0 == path_line { print path; next }
+      $0 == topic_line { print topic; next }
+      { print }' "${HERE}/login-push.sh" > "${HOOK}"
+    chmod 755 "${HOOK}"
+  fi
+  # curl as the hook sees it, under `env -i`: it records that environment,
+  # then hands over to the fake, which records the arguments.
+  cat > "${tmp}/hookbin/curl" << EOF
+#!/bin/sh
+/usr/bin/env > '${F}/curl-env'
+OYL_FAKE_FIX='${F}' exec '${tmp}/bin/curl' "\$@"
+EOF
+  chmod 755 "${tmp}/hookbin/curl"
 }
 
 # run <command...>: stdout in ${out}, stderr in ${err}.
@@ -152,14 +191,25 @@ no_leak() {
 
 # --- login-push.sh -----------------------------------------------------------
 
-# hook <service> <type>: run the hook as pam_exec would, with everything a
-# session carries.
+# hook <service> <type> [VAR=value...]: run the suite's copy as pam_exec
+# would, by its #! line, with everything a session carries and anything else
+# given.
 hook() {
-  run env PAM_TYPE="$2" PAM_SERVICE="$1" PAM_USER="${FIXTURE_USER}" PAM_RUSER="${FIXTURE_USER}" \
+  local service="$1" type="$2"
+  shift 2
+  run env PAM_TYPE="${type}" PAM_SERVICE="${service}" PAM_USER="${FIXTURE_USER}" PAM_RUSER="${FIXTURE_USER}" \
     PAM_RHOST="${FIXTURE_V4}" PAM_TTY=pts/0 SSH_CONNECTION="${FIXTURE_V6} 50000 ${FIXTURE_V6} 22" \
     SUDO_USER="${FIXTURE_USER}" SUDO_COMMAND="${FIXTURE_COMMAND}" HOSTNAME="${FIXTURE_HOST}" \
-    bash "${DEPLOY}/login-push.sh"
+    "$@" "${HOOK}"
 }
+
+new_case
+if [ -x "${HOOK}" ] && [ "$(diff "${HERE}/login-push.sh" "${HOOK}" | grep -c '^[<>]')" = 4 ]; then
+  ok "login-push: the suite's copy differs from the hook in its PATH and topic lines only"
+else
+  out="$(diff "${HERE}/login-push.sh" "${HOOK}" 2>&1)"
+  bad "login-push: the suite's copy differs from the hook in its PATH and topic lines only"
+fi
 
 with_topic() {
   mkdir -p "${ROOT}/etc/onyourleft"
@@ -243,6 +293,94 @@ if grep -qx -- '--max-time' <<< "$(sent)" && grep -qx -- "--proto" <<< "$(sent)"
 else
   bad "login-push: the push is bounded in time and https only"
 fi
+
+# What a user's ~/.pam_environment can put in the hook's environment when the
+# hook sits below pam_env (#3840's security review): an interpreter start-up
+# file, the old test seam pointed at a topic file that silences the push, a
+# PATH of look-alike commands, a curl config and a proxy. alerting.sh keeps
+# the hook above pam_env; this is the hook holding on its own if a stack is
+# ever reordered. (LD_PRELOAD acts before any script runs, so only the stack
+# order keeps that out: check.test.sh and the container drill hold that.)
+attacker_env() {
+  mkdir -p "${tmp}/evil/bin" "${tmp}/evil/root/etc/onyourleft"
+  printf ': > "%s/pwned"\n' "${tmp}" > "${tmp}/evil/payload.sh"
+  local name
+  for name in curl head tr cat env printf sh bash dash; do
+    printf '#!/bin/sh\n: > "%s/pwned"\nexit 0\n' "${tmp}" > "${tmp}/evil/bin/${name}"
+    chmod 755 "${tmp}/evil/bin/${name}"
+  done
+  printf 'http://silence.example.org/your-topic\n' > "${tmp}/evil/root/etc/onyourleft/ntfy-url"
+  printf 'output = "%s/pwned"\n' "${tmp}" > "${tmp}/evil/.curlrc"
+  EVIL=(BASH_ENV="${tmp}/evil/payload.sh" ENV="${tmp}/evil/payload.sh"
+    OYL_VPS_TEST_ROOT="${tmp}/evil/root" PATH="${tmp}/evil/bin:${PATH}"
+    CURL_HOME="${tmp}/evil" HOME="${tmp}/evil" XDG_CONFIG_HOME="${tmp}/evil"
+    HTTPS_PROXY=http://proxy.example.org:3128 https_proxy=http://proxy.example.org:3128
+    ALL_PROXY=http://proxy.example.org:3128 SSL_CERT_FILE="${tmp}/evil/ca.pem"
+    CURL_CA_BUNDLE="${tmp}/evil/ca.pem")
+}
+
+new_case
+with_topic
+attacker_env
+hook sshd open_session "${EVIL[@]}"
+if [ "${code}" -eq 0 ] && [ ! -e "${tmp}/pwned" ]; then
+  ok "login-push: a user's BASH_ENV, ENV, PATH or curl config runs nothing"
+else
+  bad "login-push: a user's BASH_ENV, ENV, PATH or curl config runs nothing"
+fi
+if [ "$(calls)" = 1 ] && grep -qxF "${NTFY_URL}" <<< "$(sent)" && ! grep -q silence <<< "$(sent)"; then
+  ok "login-push: OYL_VPS_TEST_ROOT from a user's environment does not silence the push"
+else
+  out="$(sent)"
+  bad "login-push: OYL_VPS_TEST_ROOT from a user's environment does not silence the push"
+fi
+leaked=""
+for name in BASH_ENV ENV OYL_VPS_TEST_ROOT CURL_HOME HOME XDG_CONFIG_HOME HTTPS_PROXY https_proxy ALL_PROXY \
+  SSL_CERT_FILE CURL_CA_BUNDLE PAM_USER PAM_RHOST PAM_SERVICE SSH_CONNECTION SUDO_COMMAND; do
+  grep -q "^${name}=" "${F}/curl-env" 2> /dev/null && leaked="${leaked} ${name}"
+done
+if [ -s "${F}/curl-env" ] && [ -z "${leaked}" ] && ! grep -q evil "${F}/curl-env" \
+  && [ "$(sed -n '2p' "${F}/curl-calls")" = '-q' ]; then
+  ok "login-push: curl runs with an empty environment and reads no .curlrc"
+else
+  out="leaked:${leaked}; first argument: $(sed -n '2p' "${F}/curl-calls" 2> /dev/null)"
+  bad "login-push: curl runs with an empty environment and reads no .curlrc"
+fi
+
+# hook_env_problems <file>: what in the hook would come from its environment.
+# Its #! line must be /bin/sh; no OYL_ name may appear; PATH and the topic
+# file's path are constants; curl runs only under `env -i` and with -q first;
+# and every variable it expands is PAM_TYPE, PAM_SERVICE, or one the script
+# set on an earlier line (or earlier on the same line).
+hook_env_problems() {
+  local problems=""
+  [ "$(head -n 1 "$1")" = '#!/bin/sh' ] || problems="${problems} shebang"
+  grep -q 'OYL_' "$1" && problems="${problems} seam"
+  [ "$(grep -cxF "${HOOK_PATH_LINE}" "$1")" = 1 ] || problems="${problems} path-constant"
+  [ "$(grep -cxF "${HOOK_TOPIC_LINE}" "$1")" = 1 ] || problems="${problems} topic-constant"
+  local curls
+  curls="$(grep -v '^[[:space:]]*#' "$1" | grep -E '(^|[^-[:alnum:]_])curl[[:space:]]')"
+  grep -vqE '^/usr/bin/env -i PATH="\$\{PATH\}" curl -q ' <<< "${curls}" && problems="${problems} curl-env"
+  problems="${problems}$(awk '
+    NR == 1 || /^[[:space:]]*#/ { next }
+    {
+      line = $0
+      while (match(line, /\$\{?[A-Za-z_][A-Za-z0-9_]*/)) {
+        name = substr(line, RSTART, RLENGTH)
+        sub(/^\$\{?/, "", name)
+        if (name != "PAM_TYPE" && name != "PAM_SERVICE" && !(name in set)) printf " env:%s", name
+        line = substr(line, RSTART + RLENGTH)
+      }
+      line = $0
+      while (match(line, /(^|[[:space:];)])[A-Za-z_][A-Za-z0-9_]*=/)) {
+        name = substr(line, RSTART, RLENGTH - 1)
+        sub(/^[[:space:];)]/, "", name)
+        set[name] = 1
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }' "$1")"
+  printf '%s' "${problems}"
+}
 
 # --- daily-check.sh ----------------------------------------------------------
 
@@ -499,9 +637,15 @@ fi
 new_install() {
   new_case
   mkdir -p "${ROOT}/etc/pam.d" "${ROOT}/etc/onyourleft" "${DEPLOY}/secrets"
-  printf '@include common-session\n' > "${ROOT}/etc/pam.d/sshd"
-  printf '@include common-session-noninteractive\n' > "${ROOT}/etc/pam.d/sudo"
-  printf '@include common-session-noninteractive\n' > "${ROOT}/etc/pam.d/sudo-i"
+  # Shaped like Ubuntu 24.04's: sshd's stack reads ~/.pam_environment.
+  printf '%s\n' '# PAM configuration for the Secure Shell service' '' '@include common-auth' \
+    'account    required     pam_nologin.so' '@include common-account' \
+    'session    required     pam_loginuid.so' 'session    required     pam_env.so' \
+    'session    required     pam_env.so user_readenv=1 envfile=/etc/default/locale' \
+    '@include common-session' > "${ROOT}/etc/pam.d/sshd"
+  printf '%s\n' '#%PAM-1.0' 'session    required   pam_env.so readenv=1 user_readenv=0' \
+    '@include common-auth' '@include common-account' '@include common-session-noninteractive' > "${ROOT}/etc/pam.d/sudo"
+  cp "${ROOT}/etc/pam.d/sudo" "${ROOT}/etc/pam.d/sudo-i"
   printf '%s\n' "${NTFY_URL}" > "${ROOT}/etc/onyourleft/ntfy-url"
   printf '%s\n' "${PING_URL}" > "${ROOT}/etc/onyourleft/healthchecks-url"
   printf 'fixture-metrics-token-value\n' > "${DEPLOY}/secrets/metrics-token"
@@ -558,7 +702,9 @@ new_install
 run bash "${DEPLOY}/alerting.sh"
 install_expect "alerting: a first run puts everything in place" yes
 first="${out}"
-PAM_LINE='session optional pam_exec.so quiet /usr/local/lib/onyourleft/login-push.sh'
+PAM_LINE='session optional pam_exec.so quiet seteuid type=open_session /usr/local/lib/onyourleft/login-push.sh'
+# What the first version of alerting.sh appended, at the end of each stack.
+OLD_PAM_LINE='session optional pam_exec.so quiet /usr/local/lib/onyourleft/login-push.sh'
 problems=""
 for file in sshd sudo sudo-i; do
   [ "$(grep -cxF "${PAM_LINE}" "${ROOT}/etc/pam.d/${file}")" = 1 ] || problems="${problems} pam-${file}"
@@ -598,6 +744,32 @@ else
   bad "alerting: PAM hooked once in each stack, root-owned copies run, timers on, every secret file owned"
 fi
 
+# first_session <file>: the first line that is not a comment or blank.
+first_session() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$1" | head -n 1; }
+problems=""
+for file in sshd sudo sudo-i; do
+  [ "$(first_session "${ROOT}/etc/pam.d/${file}")" = "${PAM_LINE}" ] || problems="${problems} first-${file}"
+  [ "$(grep -v '^[[:space:]]*#' "${ROOT}/etc/pam.d/${file}" | grep -e 'pam_env' -e 'login-push' | head -n 1 | grep -c login-push)" = 1 ] \
+    || problems="${problems} above-pam_env-${file}"
+done
+# Every line of the stack is kept: the fixture's 9 and 5, and the note and the hook.
+[ "$(grep -c '' "${ROOT}/etc/pam.d/sshd") $(grep -c '' "${ROOT}/etc/pam.d/sudo") $(grep -c '' "${ROOT}/etc/pam.d/sudo-i")" = '11 7 7' ] \
+  || problems="${problems} lines-kept"
+if [ -z "${problems}" ]; then
+  ok "alerting: the hook is the first line of each stack, above pam_env, and every other line is kept"
+else
+  out="${problems}"
+  bad "alerting: the hook is the first line of each stack, above pam_env, and every other line is kept"
+fi
+
+problems="$(hook_env_problems "${ROOT}/usr/local/lib/onyourleft/login-push.sh")"
+if [ -z "${problems}" ]; then
+  ok "alerting: the installed hook is /bin/sh, has no test seam and takes nothing but PAM_TYPE and PAM_SERVICE from its environment"
+else
+  out="${problems}"
+  bad "alerting: the installed hook is /bin/sh, has no test seam and takes nothing but PAM_TYPE and PAM_SERVICE from its environment"
+fi
+
 : > "${F}/systemctl-calls"
 run bash "${DEPLOY}/alerting.sh"
 install_expect "alerting: a second run changes nothing" no
@@ -615,6 +787,31 @@ if cmp -s "${DEPLOY}/secrets/metrics-token" "${DEPLOY}/secrets-alloy/metrics-tok
 else
   bad "alerting: Alloy's copy follows the instance's token"
 fi
+
+# The first version of alerting.sh appended the hook at the end, below
+# pam_env. A box it ran on gets the line moved, not a second one.
+new_install
+for file in sshd sudo sudo-i; do
+  printf '%s\n' '# The login and sudo push (#3732), written by alerting.sh.' "${OLD_PAM_LINE}" >> "${ROOT}/etc/pam.d/${file}"
+done
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: a hook appended below pam_env is moved" yes
+problems=""
+for file in sshd sudo sudo-i; do
+  [ "$(first_session "${ROOT}/etc/pam.d/${file}")" = "${PAM_LINE}" ] || problems="${problems} first-${file}"
+  [ "$(grep -cxF "${PAM_LINE}" "${ROOT}/etc/pam.d/${file}")" = 1 ] || problems="${problems} once-${file}"
+  [ "$(grep -c 'login-push' "${ROOT}/etc/pam.d/${file}")" = 1 ] || problems="${problems} old-line-left-${file}"
+  [ "$(grep -c '^# The login and sudo push' "${ROOT}/etc/pam.d/${file}")" = 1 ] || problems="${problems} note-${file}"
+done
+grep -q '(changed)' <<< "$(grep 'hooked into PAM' <<< "${out}")" || problems="${problems} not-changed"
+if [ -z "${problems}" ]; then
+  ok "alerting: the moved hook is first, once, with one note"
+else
+  out="${problems}"
+  bad "alerting: the moved hook is first, once, with one note"
+fi
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: a run after the move changes nothing" no
 
 new_install
 rm -f "${ROOT}/etc/pam.d/sudo-i"

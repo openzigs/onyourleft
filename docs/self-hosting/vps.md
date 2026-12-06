@@ -36,6 +36,11 @@ account names, not the provider's account or project IDs (the hosted deploy rule
 - An **ops user** on it that you log in as: the image's default user, or one you create. It needs your
   SSH public key in `~/.ssh/authorized_keys` and membership of the `sudo` group. The bootstrap creates
   no user and touches no key.
+- The ops user **must not be in the `docker` group**. That group is root without a password: anyone in
+  it can start a container that mounts `/`. Outside it, a stolen SSH key is not root on its own. Root
+  also takes the sudo password, which is in your password manager, and every `sudo` sends a push
+  (section 6). That is why every Docker command below runs with `sudo`. The bootstrap stops if the
+  ops user is in the group.
 - A **Tailscale** account (the free Personal plan is enough) and Tailscale on the computer you work
   from. After the bootstrap, SSH to the box works **only over the tailnet**. A tailnet node's key
   **expires** by default, and when the box's key expires it drops off the tailnet and SSH is gone until
@@ -207,7 +212,7 @@ In `apps/instance/deploy/vps/` on the box:
    sudo chmod 700 secrets
    ```
 
-3. Start it: `docker compose up -d`. Caddy gets its certificate on the first request to the hostname.
+3. Start it: `sudo docker compose up -d`. Caddy gets its certificate on the first request to the hostname.
 
 The instance believes the `X-Forwarded-For` header only from Caddy's two fixed addresses. Caddy writes
 that header itself and throws away any copy a client sent, so each rider keeps their own rate-limit
@@ -229,7 +234,7 @@ default capacity is 50 riders.
   reload keeps the room sockets open (`stream_close_delay`). To reload:
 
   ```bash
-  docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
+  sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
     --address unix//config/caddy/admin.sock
   ```
 
@@ -258,10 +263,11 @@ IPv6 client land in separate rate-limit buckets (challenge and room join), both 
 upstream and over an IPv6 hop to the instance. It checks that a Caddy reload under two riders drops
 neither socket, that an idle lobby socket stays open for three minutes, and that no client address
 reaches the logs. Last comes the error-log test. It takes about six minutes and prints `PASS`/`FAIL`
-lines only:
+lines only. `-g docker` runs it as you with the `docker` group for this one command, so its client
+containers still run as your uid, as they do in development:
 
 ```bash
-bash apps/instance/deploy/vps/smoke.sh
+sudo -g docker bash apps/instance/deploy/vps/smoke.sh
 ```
 
 Run it on the box before go/no-go **with the real stack down**, because it uses the same subnets, and
@@ -296,6 +302,13 @@ addresses. `check.sh --inside` fails if one is installed or running.
 - **`login-push.sh`**, from sshd's and sudo's PAM session stacks: an ntfy push on every SSH login and every
   `sudo`. The message is one of two fixed sentences: **no username, address, host name or command**. It is
   `optional`, so a push that fails never blocks a login, and it waits at most five seconds for ntfy.
+  It runs as root, and Ubuntu's sshd stack loads each user's `~/.pam_environment` (`pam_env.so
+  user_readenv=1`), so a user could set any variable in the hook's environment. So `alerting.sh`
+  puts its line **first** in each stack, above `pam_env`, with `type=open_session`, so it never runs
+  at session close, when that environment is loaded. The hook is a `/bin/sh` script with no test
+  seam that reads nothing from its environment but the PAM type and service. `login-push.drill.sh`
+  plants `LD_PRELOAD`, `BASH_ENV` and the rest on a real Ubuntu 24.04 login and shows that none of
+  them runs as root.
 - **`daily-check.sh`**, once a day on a timer: `check.sh --inside`. All `PASS` pings your healthchecks.io
   check; any `FAIL` sends a generic ntfy push instead and no ping, so healthchecks.io alerts too. Read
   what failed on the box, over the tailnet.
@@ -346,8 +359,8 @@ first start):
    sudo bash apps/instance/deploy/vps/alerting.sh
    ```
 
-4. Start Alloy (`docker compose up -d alloy`), then run `check.sh --inside` (section 4.2).
-5. **Fire drill.** Stop the instance (`docker compose stop instance`) and note when the email, the ntfy
+4. Start Alloy (`sudo docker compose up -d alloy`), then run `check.sh --inside` (section 4.2).
+5. **Fire drill.** Stop the instance (`sudo docker compose stop instance`) and note when the email, the ntfy
    push and the uptime monitor each fire; start it again. Log in over SSH and run `sudo true`, and note
    each push. Record the timings only, never a screenshot or a value.
 

@@ -3,7 +3,9 @@
 #
 # smoke.sh -- the VPS deploy proved through real requests (#3729, epic #3507).
 #
-#   bash apps/instance/deploy/vps/smoke.sh
+#   bash apps/instance/deploy/vps/smoke.sh                  # in development
+#   sudo -g docker bash apps/instance/deploy/vps/smoke.sh   # on the box, where
+#                                                           # ops is not in `docker`
 #
 # It brings up THIS directory's compose.yaml and Caddyfile under a project of
 # its own, with two changes and no others, each checked to apply exactly once:

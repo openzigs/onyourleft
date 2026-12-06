@@ -390,10 +390,14 @@ alerting_fixtures() {
   printf 'openssh-server install ok installed\nufw install ok installed\n' | put dpkg
   local stack
   for stack in sshd sudo; do
-    printf '@include common-session\n# The login and sudo push (#3732), written by alerting.sh.\nsession optional pam_exec.so quiet /usr/local/lib/onyourleft/login-push.sh\n' \
-      > "${ROOT}/etc/pam.d/${stack}"
+    printf '%s\n' '# PAM configuration for the fixture.' \
+      '# The login and sudo push (#3732), written by alerting.sh. First, above pam_env: see alerting.sh.' \
+      'session optional pam_exec.so quiet seteuid type=open_session /usr/local/lib/onyourleft/login-push.sh' \
+      '@include common-auth' \
+      'session    required     pam_env.so user_readenv=1 envfile=/etc/default/locale' \
+      '@include common-session' > "${ROOT}/etc/pam.d/${stack}"
   done
-  printf '#!/usr/bin/env bash\n' > "${ROOT}/usr/local/lib/onyourleft/login-push.sh"
+  printf '#!/bin/sh\n' > "${ROOT}/usr/local/lib/onyourleft/login-push.sh"
   printf '0 755\n' | put stat-login-push.sh
   printf 'https://ntfy.example.org/your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url"
   printf 'https://hc-ping.example.org/your-check\n' > "${ROOT}/etc/onyourleft/healthchecks-url"
@@ -961,6 +965,34 @@ new_inside
 sed -e 's/session optional/session required/' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
 run_inside
 expect "inside: a required push could block a login" "${PUSHES_NAME}"
+
+# The hook below `pam_env.so user_readenv=1` runs as root with the user's
+# ~/.pam_environment in its environment.
+new_inside
+grep -v 'login-push' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" \
+  && printf 'session optional pam_exec.so quiet seteuid type=open_session /usr/local/lib/onyourleft/login-push.sh\n' >> "${tmp}/sshd" \
+  && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's push below pam_env, where a user's environment reaches it" "${PUSHES_NAME}"
+
+# At session close pam_env has run: a hook that runs then gets the user's
+# environment however high it sits.
+new_inside
+sed -e 's/ type=open_session / /' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's push runs at session close too" "${PUSHES_NAME}"
+
+# Under sudo the real uid is the user's: without seteuid the hook cannot read
+# the root-only topic, and no sudo push is sent.
+new_inside
+sed -e 's/ seteuid / /' "${ROOT}/etc/pam.d/sudo" > "${tmp}/sudo" && mv "${tmp}/sudo" "${ROOT}/etc/pam.d/sudo"
+run_inside
+expect "inside: sudo's push runs as the user, who cannot read the topic" "${PUSHES_NAME}"
+
+new_inside
+printf '#!/usr/bin/env bash\n' > "${ROOT}/usr/local/lib/onyourleft/login-push.sh"
+run_inside
+expect "inside: the installed hook runs under bash, which sources BASH_ENV" "${PUSHES_NAME}"
 
 new_inside
 printf '1000 755\n' | put stat-login-push.sh

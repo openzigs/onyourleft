@@ -742,16 +742,22 @@ check_no_trackers() {
 }
 
 # The login and sudo pushes (login-push.sh): hooked into sshd's and sudo's
-# PAM session, the installed hook root's and not writable by anyone else, and
-# the ntfy topic in a root-only file.
+# PAM session above every pam_env line and at session open only (and as
+# root under sudo), the installed hook root's, not writable by anyone else
+# and run by /bin/sh, and the ntfy topic in a root-only file. Above pam_env,
+# open only and not bash because the hook runs as root: after
+# `pam_env.so user_readenv=1` a user's ~/.pam_environment is in its
+# environment (LD_PRELOAD, BASH_ENV), which is root for that user.
 check_login_pushes() {
-  local file bad=0 hooked
+  local file bad=0
   for file in /etc/pam.d/sshd /etc/pam.d/sudo; do
-    hooked="$(grep -E "^[[:space:]]*session[[:space:]]+optional[[:space:]]+pam_exec\.so[[:space:]]+(quiet[[:space:]]+)?${ALERTING_LIB}/login-push\.sh[[:space:]]*$" \
-      "${R}${file}" 2> /dev/null)"
-    [ -n "${hooked}" ] || bad=$((bad + 1))
+    awk -v hook="^[[:space:]]*session[[:space:]]+optional[[:space:]]+pam_exec[.]so[[:space:]]+(quiet[[:space:]]+)?seteuid[[:space:]]+type=open_session[[:space:]]+${ALERTING_LIB}/login-push[.]sh[[:space:]]*$" '
+      $0 ~ hook { if (!env) first = 1 }
+      /^[[:space:]]*[^#[:space:]].*pam_env\.so/ { env = 1 }
+      END { exit !first }' "${R}${file}" 2> /dev/null || bad=$((bad + 1))
   done
   [ "$(stat -c '%u %a' "${R}${ALERTING_LIB}/login-push.sh" 2> /dev/null)" = '0 755' ] || bad=$((bad + 1))
+  [ "$(head -n 1 "${R}${ALERTING_LIB}/login-push.sh" 2> /dev/null)" = '#!/bin/sh' ] || bad=$((bad + 1))
   root_only "${NTFY_URL_FILE}" || bad=$((bad + 1))
   if [ "${bad}" -eq 0 ]; then
     vps_pass "inside: SSH logins and sudo push through PAM, the topic in a root-only file"

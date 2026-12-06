@@ -198,7 +198,7 @@ services:
   # TLS on the box (#3507). The Caddyfile is the folder `caddy/` beside this
   # file, read-only; a folder, not the file, so an edit that replaces the file
   # (git does) is seen by a reload. Reload without dropping a ride:
-  #   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
+  #   sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
   #     --address unix//config/caddy/admin.sock
   # The DHI runs as uid 65532 and owns /data/caddy and /config/caddy in the
   # image, which Docker copies into the two volumes on their first use.

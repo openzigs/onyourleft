@@ -16,7 +16,22 @@
 #      root's and not writable by anyone else. PAM and the timers run these
 #      copies, never the checkout, which the ops user can write.
 #   2. PAM: sshd's and sudo's session stacks run login-push.sh, `optional`, so
-#      a push that fails never blocks a login.
+#      a push that fails never blocks a login. The hook runs as root, and
+#      sshd's `pam_env.so user_readenv=1` puts the user's ~/.pam_environment
+#      (LD_PRELOAD, BASH_ENV, anything) into the PAM environment pam_exec
+#      hands it. So the line keeps every user-set variable out three ways:
+#        - it goes FIRST in the file, so at session open it runs before any
+#          pam_env line has run;
+#        - `type=open_session`: pam_exec does not run it at session close, by
+#          when pam_env has filled the environment. Without this, LD_PRELOAD
+#          from ~/.pam_environment ran as root at every logout (shown on
+#          Ubuntu 24.04 by login-push.drill.sh);
+#        - the hook itself reads nothing from its environment (login-push.sh).
+#      `seteuid`: under sudo the real uid is the user's, and pam_exec runs the
+#      hook as the real uid unless told otherwise, which cannot read the
+#      root-only topic file. A hook line found in any other place or form
+#      (appended at the end, as the first version of this script did) is
+#      replaced.
 #   3. The timers: host-metrics.sh every minute, daily-check.sh once a day.
 #   4. The owner's two root-only files: /etc/onyourleft/ntfy-url (the ntfy
 #      topic's URL) and /etc/onyourleft/healthchecks-url (the daily check's
@@ -41,7 +56,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 R="${OYL_VPS_TEST_ROOT:-}"
 LIB=/usr/local/lib/onyourleft
 SCRIPTS="lib.sh check.sh host-metrics.sh daily-check.sh login-push.sh"
-PAM_LINE="session optional pam_exec.so quiet ${LIB}/login-push.sh"
+PAM_LINE="session optional pam_exec.so quiet seteuid type=open_session ${LIB}/login-push.sh"
+PAM_NOTE='# The login and sudo push (#3732), written by alerting.sh. First, above pam_env: see alerting.sh.'
 PAM_FILES="/etc/pam.d/sshd /etc/pam.d/sudo /etc/pam.d/sudo-i"
 UNIT_DIR=/etc/systemd/system
 OWNER_FILES="/etc/onyourleft/ntfy-url /etc/onyourleft/healthchecks-url"
@@ -113,18 +129,42 @@ scripts() {
   say_step "scripts installed"
 }
 
+# pam_first <file>: true when the file has one line that runs the hook, it is
+# ${PAM_LINE} exactly, with this script's note above it, and it comes before
+# every pam_env line.
+pam_first() {
+  awk -v line="${PAM_LINE}" -v note="${PAM_NOTE}" -v hook="${LIB}/login-push.sh" '
+    !/^[[:space:]]*#/ && index($0, hook) { hooks++; if ($0 == line && !env && prev == note) first = 1 }
+    /^[[:space:]]*[^#[:space:]].*pam_env\.so/ { env = 1 }
+    { prev = $0 }
+    END { exit !(hooks == 1 && first) }' "$1"
+}
+
+# pam_hooked <file>: the file with every line that runs the hook and every
+# note taken out, and the note and ${PAM_LINE} put in above the first line
+# that is not a comment or blank.
+pam_hooked() {
+  awk -v line="${PAM_LINE}" -v note="${PAM_NOTE}" -v hook="${LIB}/login-push.sh" '
+    (!/^[[:space:]]*#/ && index($0, hook)) || $0 == note || /^# The login and sudo push \(#3732\)/ { next }
+    !done && !/^[[:space:]]*#/ && !/^[[:space:]]*$/ { print note; print line; done = 1 }
+    { print }
+    END { if (!done) { print note; print line } }' "$1"
+}
+
 pam() {
-  local file
+  local file hooked
   for file in ${PAM_FILES}; do
     # sudo-i is Ubuntu's stack for `sudo -i`; skip it where it is not.
     [ -f "${R}${file}" ] || { [ "${file}" = /etc/pam.d/sudo-i ] && continue; }
-    if ! grep -qxF "${PAM_LINE}" "${R}${file}" 2> /dev/null; then
-      if [ ! -f "${R}${file}" ]; then
-        vps_fail "login and sudo pushes hooked into PAM" "${file} not found"
-        return
-      fi
-      printf '# The login and sudo push (#3732), written by alerting.sh.\n%s\n' "${PAM_LINE}" >> "${R}${file}"
-      changed=1
+    if [ ! -f "${R}${file}" ]; then
+      vps_fail "login and sudo pushes hooked into PAM" "${file} not found"
+      return
+    fi
+    pam_first "${R}${file}" && continue
+    hooked="$(pam_hooked "${R}${file}")" && put_file "${file}" 0644 <<< "${hooked}"
+    if ! pam_first "${R}${file}"; then
+      vps_fail "login and sudo pushes hooked into PAM" "could not put the hook first in ${file}"
+      return
     fi
   done
   say_step "login and sudo pushes hooked into PAM"
