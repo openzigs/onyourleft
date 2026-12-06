@@ -5408,8 +5408,102 @@ assert_violation "restic removed from the exception list while still in use fail
 
 new_fixture
 vps_compose "image: \${OYL_INSTANCE_IMAGE:?set it}" "image: \${OYL_INSTANCE_IMAGE}" \
-  "image: &proxy ${DHI_RUN}" "image: *proxy"
-assert_clean "the instance image by its variable, an anchor and an alias pass"
+  "image: &proxy ${DHI_RUN}"
+assert_clean "the instance image by its variable, and an anchor on image:, pass"
+
+# #3779's review, F4: the compose forms a line reader cannot read are refused,
+# failing closed, and the one form it reads still passes beside them.
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'x-image: &image\n  image: %s\nservices:\n  one:\n    <<: *image\n    environment:\n      OYL_INSTANCE_IMAGE: x\n' \
+  "${DHI_RUN}" > "${fixture_root}/apps/instance/deploy/vps/compose.yaml"
+assert_clean "a merge key whose anchored mapping has its own image: line passes"
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'x-img: &img docker.io/library/nginx:1\nservices:\n  one:\n    image: *img\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/compose.yaml"
+assert_violation "an alias on image: whose anchor is set on another key fails" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:4: image: *img is an alias"
+
+for form in "one: {image: docker.io/library/nginx:1}" "'image': docker.io/library/nginx:1" \
+  '"image": docker.io/library/nginx:1' 'image : docker.io/library/nginx:1' '? image' \
+  'x: [a, {image: nginx}]'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "image as a key in a form REL005 does not read fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: names \`image\` as a key in a form REL005 does not read"
+done
+
+for key in 'build: .' 'build:' '- build:' 'dockerfile_inline: FROM nginx' 'extends:' '"include":' 'include:'; do
+  new_fixture
+  vps_compose "${key}"
+  case "${key}" in
+    dockerfile_inline*) ;;
+    *)
+      assert_violation "${key} under deploy/vps/ fails" REL005 \
+        "apps/instance/deploy/vps/compose.yaml:3: \`"
+      continue ;;
+  esac
+  # dockerfile_inline: alone is not a key REL005 refuses: it lives under the
+  # build: that is, and a build: is refused wherever it is.
+  assert_clean "dockerfile_inline: without its build: is just a key"
+done
+
+new_fixture
+vps_compose "build:" "  dockerfile_inline: FROM docker.io/library/nginx:1"
+assert_violation "a build: with dockerfile_inline: fails at the build:" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:3: \`build:\` can bring in an image"
+
+new_fixture
+vps_compose "image: ${DHI_RUN}" "# image: docker.io/library/nginx:1" "environment:" \
+  "  OYL_INSTANCE_IMAGE: \${OYL_INSTANCE_IMAGE:?set the instance image built from a tag}" \
+  "  x-instance-image: y" "<<: *instance-image"
+assert_clean "a comment, an upper-case IMAGE and a key ending in -image are not image keys"
+
+for name in compose.json proxy.toml job.nomad; do
+  new_fixture
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+  printf '{"services": {"one": {"image": "nginx"}}}\n' > "${fixture_root}/apps/instance/deploy/vps/${name}"
+  assert_violation "a ${name} under deploy/vps/ fails: REL005 does not read its type" REL005 \
+    "apps/instance/deploy/vps/${name}: a file type REL005 does not read"
+done
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps/caddy"
+printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: AGPL-3.0-or-later\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/smoke.sh"
+printf '# SPDX-License-Identifier: AGPL-3.0-or-later\n' > "${fixture_root}/apps/instance/deploy/vps/caddy/Caddyfile"
+printf '# SPDX-License-Identifier: AGPL-3.0-or-later\nA=\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/instance.env.example"
+printf '<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->\n# x\n' > "${fixture_root}/apps/instance/deploy/vps/README.md"
+printf 'notes\n' > "${fixture_root}/apps/instance/deploy/vps/notes.txt"
+assert_clean "a script, the Caddyfile, the .env template and prose under deploy/vps/ pass"
+
+# #3803's third review: no workflow passes a named build context.
+for form in 'docker build --build-context base=docker-image://nginx:1 -f apps/instance/Dockerfile .' \
+  'build-contexts: |'; do
+  new_fixture
+  mkdir -p "${fixture_root}/.github/workflows"
+  printf 'name: x\njobs:\n  b:\n    steps:\n      - run: %s\n' "${form}" > "${fixture_root}/.github/workflows/build.yml"
+  assert_violation "a workflow with a named build context fails: ${form%% *}" REL005 \
+    ".github/workflows/build.yml:5: a named build context can replace a stage"
+done
+
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+printf 'name: x\n# never --build-context here\njobs: {}\n' > "${fixture_root}/.github/workflows/build.yml"
+assert_clean "a workflow comment that names --build-context passes"
+
+# The committed VPS deploy passes, beside the committed Dockerfile.
+new_fixture
+while IFS= read -r tracked; do
+  mkdir -p "$(dirname "${fixture_root}/${tracked}")"
+  cp "${SCRIPT_DIR}/../${tracked}" "${fixture_root}/${tracked}"
+done < <(git -C "${SCRIPT_DIR}/.." ls-files apps/instance/deploy/vps)
+cp "${SCRIPT_DIR}/../apps/instance/deploy/image-exceptions.txt" \
+  "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_clean "the committed deploy/vps/ passes REL005"
 
 new_fixture
 vps_compose "image: \${OYL_INSTANCE_IMAGE:-docker.io/library/node:latest}"

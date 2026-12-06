@@ -281,6 +281,20 @@ printf '{"buildx.build.provenance":{"materials":[%s]}}' \
   "$(material ghcr.io/openzigs/dhi/node@26.14.0-debian13)" > "${tmp}/fake/metadata"
 run_check
 assert_exit 'a build whose provenance names only the pinned base passes' 0
+# #3729 (#3803's third review): what the provenance held is in the log.
+assert_says 'and keeps the checker'"'"'s line for it in the log' \
+  "check-build-provenance: resolved ${PINNED}, a verified pin"
+
+# #3729: a base the Dockerfile names that the provenance leaves out fails.
+new_fixture
+printf 'FROM %s AS build\nFROM %s\nCMD ["node", "src/main.ts"]\n' "${PINNED}" \
+  "ghcr.io/openzigs/dhi/node:26.14.0-debian13-dev@${DIGEST}" > "${tmp}/repo/apps/instance/Dockerfile"
+printf '{"buildx.build.provenance":{"materials":[%s]}}' \
+  "$(material ghcr.io/openzigs/dhi/node@26.14.0-debian13)" > "${tmp}/fake/metadata"
+run_check
+assert_exit 'a build whose provenance leaves out a base the Dockerfile names fails' 1
+assert_says 'as IMG012, naming the base' \
+  "IMG012 apps/instance/Dockerfile builds from ghcr.io/openzigs/dhi/node:26.14.0-debian13-dev@${DIGEST}, but the build's provenance does not name it"
 
 # --- IMG009 (#2786) ---------------------------------------------------------------
 

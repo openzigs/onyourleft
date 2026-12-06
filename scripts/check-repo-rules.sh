@@ -54,7 +54,9 @@
 #   REL005  every image apps/instance/Dockerfile and apps/instance/deploy/vps/
 #           name is a Docker Hardened Image from ghcr.io/openzigs/dhi/, pinned
 #           by digest, or is named with its reason in
-#           apps/instance/deploy/image-exceptions.txt (#3776)
+#           apps/instance/deploy/image-exceptions.txt (#3776); under
+#           deploy/vps/ a compose image is an `image:` line or a finding, and
+#           a file of a type it does not read is a finding (#3729)
 #   WF002   the Docker Hub credential (DOCKERHUB_TOKEN, DOCKERHUB_USERNAME) is
 #           read only by the `dhi` job of mirror-base-image.yml, which runs on
 #           main and never on a pull request, from the `dhi-mirror`
@@ -1757,13 +1759,41 @@ _rel005_dockerfile() {
 }
 
 # _rel005_compose <file>: every `image:` in it, its anchor and quotes read
-# past, an alias (`*name`) skipped because its anchor is read where it is set.
+# past. A line reader cannot read YAML, so since #3729 (#3779's review, F4)
+# it reads ONE form and refuses the rest, failing closed:
+#
+#   * `image: <reference>` on a line of its own, the key bare, is the form;
+#   * an alias as the value (`image: *name`) is refused: its anchor may be set
+#     on a key that is not `image:`, where nothing here reads it;
+#   * any other line with `image` as a key -- quoted (`"image":`), a space
+#     before the colon (`image :`), a complex key (`? image`), or inside a
+#     flow mapping (`{image: ...}`) -- is refused as a form REL005 does not
+#     read;
+#   * `build:` (with `dockerfile_inline:` or any Dockerfile name),
+#     `extends:` and `include:` are refused under deploy/vps/: each can bring
+#     an image in from text or a file this does not read.
+#
+# A merge key (`<<: *name`) is not refused: the mapping its anchor names is
+# in the same file, and its own `image:` line is read where it is written.
+REL005_COMPOSE_REFUSED='^[[:space:]]*(-[[:space:]]+)?["'"'"']?(build|extends|include)["'"'"']?[[:space:]]*:'
+REL005_IMAGE_KEY='(^|[^A-Za-z0-9_.-])["'"'"']?image["'"'"']?[[:space:]]*:'
+REL005_COMPLEX_IMAGE_KEY='^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]*["'"'"']?image(["'"'"'[:space:]]|$)'
 _rel005_compose() {
   local file="$1" relative line number=0 value
   relative="${file#"${ROOT}"/}"
   while IFS= read -r line || [ -n "${line}" ]; do
     number=$((number + 1))
-    [[ "${line}" =~ ^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*(.*)$ ]] || continue
+    [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+    if [[ "${line}" =~ ${REL005_COMPOSE_REFUSED} ]]; then
+      report REL005 "${relative}:${number}: \`${BASH_REMATCH[2]}:\` can bring in an image REL005 does not read; under deploy/vps/ every image is an \`image:\` line (#3729)"
+      continue
+    fi
+    if ! [[ "${line}" =~ ^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*(.*)$ ]]; then
+      if [[ "${line}" =~ ${REL005_IMAGE_KEY} ]] || [[ "${line}" =~ ${REL005_COMPLEX_IMAGE_KEY} ]]; then
+        report REL005 "${relative}:${number}: names \`image\` as a key in a form REL005 does not read; write \`image: <reference>\` on a line of its own (#3729)"
+      fi
+      continue
+    fi
     value="${BASH_REMATCH[2]}"
     value="${value%%[[:space:]]#*}"
     value="${value%"${value##*[![:space:]]}"}"
@@ -1773,7 +1803,9 @@ _rel005_compose() {
     value="${value#[\"\']}"
     value="${value%[\"\']}"
     case "${value}" in
-      '*'*) continue ;;
+      '*'*)
+        report REL005 "${relative}:${number}: image: ${value} is an alias, whose anchor REL005 may not read; write the image (#3729)"
+        continue ;;
     esac
     if [[ "${value}" =~ ^\$\{OYL_INSTANCE_IMAGE(:\?[^}]*)?\}$ ]]; then
       continue
@@ -1797,11 +1829,50 @@ check_hardened_images() {
       Dockerfile | Dockerfile.* | *.Dockerfile | Containerfile | Containerfile.* | *.Containerfile)
         _rel005_dockerfile "${file}" ;;
       *.yaml | *.yml) _rel005_compose "${file}" ;;
+      # The types that hold no image REL005 must read: scripts, Caddy's
+      # config, the .env template, prose (#3729).
+      *.sh | Caddyfile | *.env.example | *.md | *.txt) ;;
+      *)
+        # Fail closed (#3779's review, F4): a type REL005 does not read may
+        # name an image it never sees -- a compose.json, a Kubernetes or
+        # Nomad file. What git ignores is the box's own (`.env`, secrets)
+        # and never in a commit, so it is left alone.
+        _rel005_ignored "${file}" ||
+          report REL005 "${file#"${ROOT}"/}: a file type REL005 does not read, so an image in it would not be checked; give it a type REL005 reads, or teach REL005 to read it (#3729)" ;;
     esac
   done < <(find "${ROOT}/apps/instance/deploy/vps" \( -name .git -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)
 }
 
+# _rel005_ignored <file>: true when git ignores the file. False when there is
+# no git, so a bare tree reports it.
+_rel005_ignored() {
+  git -C "${ROOT}" check-ignore -q -- "${1#"${ROOT}"/}" 2> /dev/null
+}
+
+# _rel005_build_contexts: no workflow passes a named build context
+# (`docker build --build-context`, docker/build-push-action's
+# `build-contexts:`). One can replace a stage or an image the Dockerfile names
+# without touching the Dockerfile, so REL005 would read one build and the
+# workflow run another (#3729, #3803's third review).
+_rel005_build_contexts() {
+  local file relative line number
+  [ -d "${ROOT}/.github/workflows" ] || return 0
+  while IFS= read -r file; do
+    relative="${file#"${ROOT}"/}"
+    number=0
+    while IFS= read -r line || [ -n "${line}" ]; do
+      number=$((number + 1))
+      [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+      case "${line}" in
+        *--build-context* | *build-contexts:*)
+          report REL005 "${relative}:${number}: a named build context can replace a stage or an image the Dockerfile names, past REL005 and the image check's provenance; build from the Dockerfile alone (#3729)" ;;
+      esac
+    done < "${file}"
+  done < <(find "${ROOT}/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) | LC_ALL=C sort)
+}
+
 check_hardened_images
+_rel005_build_contexts
 
 # --- XML001 / XML002 / XML003 / XML004: XML a parser will accept --------------
 #

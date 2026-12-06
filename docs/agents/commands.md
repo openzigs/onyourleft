@@ -100,6 +100,12 @@ bash scripts/check-pr-text.test.sh
 bash apps/instance/deploy/vps/bootstrap.test.sh
 bash apps/instance/deploy/vps/check.test.sh
 
+# The VPS compose stack proved through real requests (#3729): Docker and
+# Compose 2.24+, about six minutes, PASS/FAIL lines only. Not in CI: it
+# builds the instance image and runs the whole stack. Its compose and
+# Caddyfile lines are held in CI by apps/instance/src/vps-compose.test.ts.
+bash apps/instance/deploy/vps/smoke.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by
