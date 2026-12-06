@@ -75,3 +75,9 @@ apps/web/src/game/delivery/levels/fixtures/*.json
 # #2734: the synthetic routing graph's manifest records config.json's SHA-256
 # byte for byte, so neither may be reformatted (browser/valhalla-grid/README.md).
 apps/web/browser/valhalla-grid/
+
+# #3732: the hosted box's Grafana alert rules, YAML written in its JSON form so
+# `apps/instance/src/vps-alerting.test.ts` reads them with JSON.parse and no
+# YAML library. Prettier's YAML printer rewrites every double quote as a single
+# one, which YAML still reads and JSON.parse does not.
+apps/instance/deploy/alerting/rules.yaml

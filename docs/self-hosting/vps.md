@@ -6,8 +6,9 @@ is written for any self-hoster, and it names no provider and no host: wherever a
 `<host>`, `<ops user>` or `<box address>`.
 
 It covers the accounts and the host (hardening the accounts before you create any, the bootstrap that
-hardens the box, and the checklist that proves it) and then the compose stack: the instance behind
-Caddy, which ends TLS on the box. Off-box backups and alerting come in later sections.
+hardens the box, and the checklist that proves it), then the compose stack: the instance behind
+Caddy, which ends TLS on the box, and then alerting off the box (section 6). Off-box backups come in a
+later section.
 
 ## 1. Before you create the first provider account
 
@@ -161,7 +162,12 @@ and that **no public address** is in `/var/log` (the binary login records includ
 any container's logs. Once the stack runs (section 5) it also checks that Docker publishes only Caddy's
 80/tcp and 443/tcp, that every running image is the one `compose.yaml` pins (and the instance image the
 one `.env` names), that the secrets folder is owned by uid 1000 with mode 0600 files and is mounted on
-the instance alone, and that no container's environment holds a secret. The tailnet's own range, the box's own addresses, its gateway and resolvers, and
+the instance alone, and that no container's environment holds a secret. Once alerting is set up (section 6)
+it checks that no fail2ban, CrowdSec or request-capturing error tracker is installed or running, that SSH
+logins and `sudo` push through PAM with the topic in a root-only file, that the daily check and host
+metrics timers are on with the ping URL in a root-only file and the host's numbers fresh, and that
+Alloy's secrets folder is uid 473 with mode 0400 files, mounted on Alloy alone, holding the instance's own
+metrics token. The tailnet's own range, the box's own addresses, its gateway and resolvers, and
 the time servers it asked (in the journal and `/var/log` only) are not a rider's, and are left out.
 
 Expect the journal line to `FAIL` on the first real run: `tailscaled` writes the public endpoints of
@@ -177,9 +183,9 @@ written to be safe to quote; anything you add by hand is not checked.
 
 ## 5. The compose stack
 
-`apps/instance/deploy/vps/compose.yaml` runs four services: the deploy's `migrate` step, the `instance`,
-a `backup` that snapshots locally, and `caddy`, which ends TLS on the box with a Let's Encrypt
-certificate. There is no tunnel. **Only Caddy publishes a port**, and only TCP 80 and 443, on IPv4 and
+`apps/instance/deploy/vps/compose.yaml` runs five services: the deploy's `migrate` step, the `instance`,
+a `backup` that snapshots locally, `caddy`, which ends TLS on the box with a Let's Encrypt
+certificate, and `alloy`, which sends the box's metrics off it (section 6). There is no tunnel. **Only Caddy publishes a port**, and only TCP 80 and 443, on IPv4 and
 IPv6. HTTP/3 is off, so nothing listens on UDP. Every image is a Docker Hardened Image: Caddy is pinned by
 digest from the project's mirror, and the instance image is built on the box from an owner-signed tag.
 The runtime image has no shell, so no service starts one.
@@ -189,7 +195,8 @@ The runtime image has no shell, so no service starts one.
 In `apps/instance/deploy/vps/` on the box:
 
 1. Copy `instance.env.example` to `.env` and fill it in: the image you built, the public hostname
-   (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, and a backup directory. **`.env` holds no
+   (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, a backup directory, and your Grafana Cloud
+   stack's Prometheus push URL and user (section 6). **`.env` holds no
    secret.** The instance makes its secret key and metrics token itself, in `secrets/`, the first time it
    starts (ADR 0080 D-4).
 2. Make the two folders the instance's user (uid 1000) writes:
@@ -259,3 +266,89 @@ bash apps/instance/deploy/vps/smoke.sh
 
 Run it on the box before go/no-go **with the real stack down**, because it uses the same subnets, and
 quote its `PASS` lines in the pull request.
+
+## 6. Alerting off the box
+
+The box tells you when it is down and when someone is on it, from outside it: an alert must still arrive
+when the box cannot send one. Four free services do the telling, each set up in **your own account**,
+never in the repository: **Grafana Cloud Free** (metrics and alert rules, delivering by email and ntfy),
+**healthchecks.io** (the daily check's dead man's switch), **Better Stack Free** (an uptime monitor on the
+public hostname) and **ntfy** (pushes to your phone). Contact points, notification policies, topics and
+ping URLs live in those accounts and your password manager. None of them is written in the repository, an
+issue or a pull request.
+
+There is no error tracker that captures requests, and no fail2ban or CrowdSec: each would keep riders'
+addresses. `check.sh --inside` fails if one is installed or running.
+
+### 6.1 What runs
+
+- **Alloy**, the `alloy` service in `compose.yaml` (a Docker Hardened Image, pinned by digest). It scrapes
+  the instance's `/metrics` with the instance's metrics token, its `/ready`, Caddy's internal metrics
+  listener and the host's numbers, keeps only the metric names on the allowlist in
+  `apps/instance/deploy/vps/alloy/config.alloy`, and writes them to your Grafana Cloud stack with a token
+  that can only write metrics. **Metrics only: it sends no logs.** It publishes no port, its reporting to
+  Grafana is off, and its HTTP server (it has no switch that turns it off) listens only on its own
+  container's loopback.
+- **`host-metrics.sh`**, every minute on a timer: what only the host can see (the fullest disk, the bytes
+  sent, container restarts, an image that is not the one `compose.yaml` pins, a listening socket out of
+  place, unattended-upgrades failing), written to `/var/lib/onyourleft/host-metrics/` for Alloy. The image,
+  listener and upgrade numbers come from `check.sh`'s own checks.
+- **`login-push.sh`**, from sshd's and sudo's PAM session stacks: an ntfy push on every SSH login and every
+  `sudo`. The message is one of two fixed sentences: **no username, address, host name or command**. It is
+  `optional`, so a push that fails never blocks a login, and it waits at most five seconds for ntfy.
+- **`daily-check.sh`**, once a day on a timer: `check.sh --inside`. All `PASS` pings your healthchecks.io
+  check; any `FAIL` sends a generic ntfy push instead and no ping, so healthchecks.io alerts too. Read
+  what failed on the box, over the tailnet.
+
+### 6.2 The alert rules
+
+`apps/instance/deploy/alerting/rules.yaml` holds the rules, in Grafana's provisioning format: the instance
+down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
+listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
+stale, a mail send failure and a mail budget refusal. **Every rule alerts on no data**: a metric that stops
+arriving is an alert. The file has no contact point, receiver or notification policy; you set those in
+the stack.
+
+To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source
+(its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
+notification policy at an email contact point and an ntfy one.
+
+### 6.3 Set it up
+
+On the box, over the tailnet, once the stack has started (the instance makes its metrics token on its
+first start):
+
+1. Put your ntfy topic's URL and your healthchecks.io check's ping URL into two root-only files, typing
+   or pasting each from your password manager (nothing is echoed, and the shell history keeps nothing):
+
+   ```bash
+   sudo install -d -m 700 /etc/onyourleft
+   sudo tee /etc/onyourleft/ntfy-url > /dev/null
+   sudo tee /etc/onyourleft/healthchecks-url > /dev/null
+   ```
+
+   End each with Enter, then Ctrl-D.
+2. Make a Grafana Cloud access policy token with the `metrics:write` scope only, and put it in
+   `secrets-alloy/remote-write-token` beside `compose.yaml` the same way:
+
+   ```bash
+   sudo install -d -m 700 apps/instance/deploy/vps/secrets-alloy
+   sudo tee apps/instance/deploy/vps/secrets-alloy/remote-write-token > /dev/null
+   ```
+
+3. Run `alerting.sh`. It copies the scripts to `/usr/local/lib/onyourleft/` (root's: PAM and the timers
+   never run the checkout, which the ops user can write), hooks the push into PAM, turns the two timers
+   on, makes `secrets-alloy/` and its files Alloy's (uid 473, mode 0400) with a copy of the instance's
+   metrics token, and checks the two root-only files. It prints `PASS`/`FAIL` lines and nothing else, and
+   a second run changes nothing:
+
+   ```bash
+   sudo bash apps/instance/deploy/vps/alerting.sh
+   ```
+
+4. Start Alloy (`docker compose up -d alloy`), then run `check.sh --inside` (section 4.2).
+5. **Fire drill.** Stop the instance (`docker compose stop instance`) and note when the email, the ntfy
+   push and the uptime monitor each fire; start it again. Log in over SSH and run `sudo true`, and note
+   each push. Record the timings only, never a screenshot or a value.
+
+Run `alerting.sh` again whenever the instance makes a new metrics token: Alloy reads its own copy.

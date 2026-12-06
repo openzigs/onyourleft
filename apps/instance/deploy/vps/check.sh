@@ -700,6 +700,122 @@ check_stack_environment() {
   fi
 }
 
+# --- inside: alerting (#3732) --------------------------------------------------
+
+# Where alerting.sh puts the host's side of alerting. The defaults are the
+# box's; the suites point the files at a scratch folder through ${R}.
+ALERTING_LIB=/usr/local/lib/onyourleft
+NTFY_URL_FILE=/etc/onyourleft/ntfy-url
+HEALTHCHECKS_URL_FILE=/etc/onyourleft/healthchecks-url
+HOST_METRICS_FILE=/var/lib/onyourleft/host-metrics/onyourleft.prom
+ALERTING_TIMERS="onyourleft-daily-check.timer onyourleft-host-metrics.timer"
+# Alloy's uid in its Docker Hardened Image (#3776), and where its secrets are.
+ALLOY_UID=473
+ALLOY_SECRETS_TARGET=/run/secrets/alloy
+
+# root_only <file>: the file is there, owned by root, and mode 0600.
+root_only() {
+  [ -f "${R}$1" ] && [ "$(stat -c '%u %a' "${R}$1" 2> /dev/null)" = '0 600' ]
+}
+
+# The hosted rulings of 2026-12-04: no fail2ban or CrowdSec (each keeps a
+# list of client addresses), and no error tracker that captures requests.
+# Packages, their files, and any container running one of their images.
+check_no_trackers() {
+  local found=0 path
+  if dpkg-query -W -f='${Package} ${Status}\n' 2> /dev/null \
+    | grep -E '^(fail2ban|crowdsec[a-z0-9-]*|sentry[a-z0-9-]*|glitchtip[a-z0-9-]*) .* installed$' > /dev/null; then
+    found=$((found + 1))
+  fi
+  for path in /etc/fail2ban /usr/bin/fail2ban-server /etc/crowdsec /usr/bin/crowdsec /usr/bin/cscli; do
+    [ -e "${R}${path}" ] && found=$((found + 1))
+  done
+  if docker ps -a --format '{{.Image}}' 2> /dev/null \
+    | grep -iE '(^|/)(fail2ban|crowdsec|sentry|glitchtip|bugsink)[^/]*$|crowdsecurity/|getsentry/' > /dev/null; then
+    found=$((found + 1))
+  fi
+  if [ "${found}" -eq 0 ]; then
+    vps_pass "inside: no fail2ban, CrowdSec or request-capturing error tracker"
+  else
+    vps_fail "inside: no fail2ban, CrowdSec or request-capturing error tracker" "${found} sign(s) of one"
+  fi
+}
+
+# The login and sudo pushes (login-push.sh): hooked into sshd's and sudo's
+# PAM session, the installed hook root's and not writable by anyone else, and
+# the ntfy topic in a root-only file.
+check_login_pushes() {
+  local file bad=0 hooked
+  for file in /etc/pam.d/sshd /etc/pam.d/sudo; do
+    hooked="$(grep -E "^[[:space:]]*session[[:space:]]+optional[[:space:]]+pam_exec\.so[[:space:]]+(quiet[[:space:]]+)?${ALERTING_LIB}/login-push\.sh[[:space:]]*$" \
+      "${R}${file}" 2> /dev/null)"
+    [ -n "${hooked}" ] || bad=$((bad + 1))
+  done
+  [ "$(stat -c '%u %a' "${R}${ALERTING_LIB}/login-push.sh" 2> /dev/null)" = '0 755' ] || bad=$((bad + 1))
+  root_only "${NTFY_URL_FILE}" || bad=$((bad + 1))
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "inside: SSH logins and sudo push through PAM, the topic in a root-only file"
+  else
+    vps_fail "inside: SSH logins and sudo push through PAM, the topic in a root-only file" "${bad} problem(s); run alerting.sh"
+  fi
+}
+
+# The two timers (daily-check.sh and host-metrics.sh) enabled, the ping URL in
+# a root-only file, and the host's numbers written in the last ten minutes.
+check_alerting_timers() {
+  local timer bad=0
+  for timer in ${ALERTING_TIMERS}; do
+    [ "$(systemctl is-enabled "${timer}" 2> /dev/null)" = enabled ] || bad=$((bad + 1))
+  done
+  root_only "${HEALTHCHECKS_URL_FILE}" || bad=$((bad + 1))
+  if [ ! -f "${R}${HOST_METRICS_FILE}" ] || [ -z "$(find "${R}${HOST_METRICS_FILE}" -mmin -10 2> /dev/null)" ]; then
+    bad=$((bad + 1))
+  fi
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "inside: the daily check and host metrics run on timers, the ping URL in a root-only file"
+  else
+    vps_fail "inside: the daily check and host metrics run on timers, the ping URL in a root-only file" "${bad} problem(s); run alerting.sh"
+  fi
+}
+
+# Alloy's secrets (compose.yaml): a folder of uid 473 with 0400 files, mounted
+# on alloy alone, holding the instance's own metrics token (else every scrape
+# is refused and the instance looks down).
+check_alloy_secrets() {
+  local id service rest source="" instance_source file files=0 bad=0 mounts name="inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = alloy ] || continue
+    source="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null \
+      | sed -n "s#^\(.*\)|${ALLOY_SECRETS_TARGET}\$#\1#p" | head -n 1)"
+  done
+  if [ -z "${source}" ] || [ ! -d "${R}${source}" ]; then
+    vps_fail "${name}" "alloy or its secrets mount not found"
+    return
+  fi
+  [ "$(stat -c '%u' "${R}${source}" 2> /dev/null)" = "${ALLOY_UID}" ] || bad=$((bad + 1))
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    files=$((files + 1))
+    [ "$(stat -c '%u %a' "${file}" 2> /dev/null)" = "${ALLOY_UID} 400" ] || bad=$((bad + 1))
+  done < <(find "${R}${source}" -type f 2> /dev/null)
+  [ -f "${R}${source}/remote-write-token" ] || bad=$((bad + 1))
+  instance_source="$(secrets_source)"
+  if [ -z "${instance_source}" ] || ! cmp -s "${R}${source}/metrics-token" "${R}${instance_source}/metrics-token"; then
+    bad=$((bad + 1))
+  fi
+  for id in $(docker ps -aq 2> /dev/null); do
+    mounts="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null)"
+    grep -q "^${source}|" <<< "${mounts}" || continue
+    [[ "$(stack_info "${id}")" == alloy\|* ]] || bad=$((bad + 1))
+  done
+  if [ "${files}" -gt 0 ] && [ "${bad}" -eq 0 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "${bad} problem(s); run alerting.sh"
+  fi
+}
+
 inside() {
   if [ "$(id -u)" != 0 ]; then
     vps_fail "inside: running as root" "run it with sudo"
@@ -717,6 +833,10 @@ inside() {
   check_stack_images
   check_stack_secrets
   check_stack_environment
+  check_no_trackers
+  check_login_pushes
+  check_alerting_timers
+  check_alloy_secrets
 }
 
 usage() {
@@ -729,6 +849,10 @@ usage() {
 valid_name() {
   case "$1" in '' | [-.+@]* | *[!A-Za-z0-9.-]*) return 1 ;; esac
 }
+
+# Sourced (host-metrics.sh reads the box with these same checks, #3732):
+# define everything above and run nothing.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 
 case "${1:-}" in
   --outside)
