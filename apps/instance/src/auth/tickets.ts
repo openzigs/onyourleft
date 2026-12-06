@@ -84,8 +84,8 @@ export interface TicketBook {
  */
 export function createTicketBook(now: () => number, token: () => string): TicketBook {
   const held = new Map<string, Held>();
-  /** Each held ticket, by its rejoin token: an entry here is never left behind its ticket. */
-  const byRejoinToken = new Map<string, string>();
+  /** Each held ticket again, by its rejoin token: what {@link TicketBook.holderOf} reads, dropped with its ticket. */
+  const byRejoinToken = new Map<string, Held>();
 
   function drop(ticket: string, entry: Held): void {
     held.delete(ticket);
@@ -103,8 +103,9 @@ export function createTicketBook(now: () => number, token: () => string): Ticket
       const ticket = token();
       const rejoinToken = token();
       const expiresAtMs = at + TICKET_LIFETIME_MS;
-      held.set(ticket, { ...admission, roomId, expiresAtMs, rejoinToken });
-      byRejoinToken.set(rejoinToken, ticket);
+      const entry: Held = { ...admission, roomId, expiresAtMs, rejoinToken };
+      held.set(ticket, entry);
+      byRejoinToken.set(rejoinToken, entry);
       return { ticket, expiresAtMs, rejoinToken };
     },
     admitterFor(roomId) {
@@ -122,8 +123,7 @@ export function createTicketBook(now: () => number, token: () => string): Ticket
       };
     },
     holderOf(roomId, rejoinToken) {
-      const ticket = byRejoinToken.get(rejoinToken);
-      const entry = ticket === undefined ? undefined : held.get(ticket);
+      const entry = byRejoinToken.get(rejoinToken);
       if (entry === undefined || entry.roomId !== roomId || entry.expiresAtMs <= now()) {
         return undefined;
       }
