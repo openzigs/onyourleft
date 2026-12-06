@@ -510,7 +510,7 @@ jobs:
       # The same pinned action release.yml publishes the APK with: it creates
       # the release for this tag, or adds to the one already there.
       #   gh api repos/softprops/action-gh-release/commits/v3.0.4 --jq .sha
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: ${{ runner.temp }}/bundle/onyourleft-instance-${{ needs.publish.outputs.version }}.zip
           fail_on_unmatched_files: true
