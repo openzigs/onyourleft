@@ -23,6 +23,9 @@
 #     Alt-Svc offering h3; /metrics, /admin and /setup answer Caddy's own 404,
 #     never the instance's;
 #   * both containers' open-file limit is at least 4 096;
+#   * every service, migrate's exited container too, runs with no capability,
+#     no-new-privileges, a read-only root and a memory and process ceiling,
+#     read back from Docker (#3806's review);
 #   * a client-sent X-Forwarded-For holding a documentation address is
 #     ignored, and an IPv4 and an IPv6 client land in SEPARATE rate-limit
 #     buckets (`POST /v1/auth/challenge`, 60 a minute per address), first
@@ -292,6 +295,24 @@ if [ "${low}" -eq 0 ]; then
   vps_pass "smoke: caddy and instance may hold at least 4096 open files"
 else
   vps_fail "smoke: caddy and instance may hold at least 4096 open files"
+fi
+
+weak=0
+for svc in migrate instance backup caddy; do
+  id="$(compose ps -aq "${svc}")"
+  if [ -z "${id}" ]; then
+    weak=1
+    continue
+  fi
+  read -r drop add readonly options memory pids <<< "$(docker inspect -f \
+    '{{json .HostConfig.CapDrop}} {{json .HostConfig.CapAdd}} {{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.SecurityOpt}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' "${id}")"
+  { [ "${drop}" = '["ALL"]' ] && { [ "${add}" = null ] || [ "${add}" = '[]' ]; } && [ "${readonly}" = true ] \
+    && grep -q '"no-new-privileges:true"' <<< "${options}" && [ "${memory:-0}" -gt 0 ] && [ "${pids:-0}" -gt 0 ]; } || weak=1
+done
+if [ "${weak}" -eq 0 ]; then
+  vps_pass "smoke: every service runs with no capability, no-new-privileges, a read-only root and memory and process ceilings"
+else
+  vps_fail "smoke: every service runs with no capability, no-new-privileges, a read-only root and memory and process ceilings"
 fi
 
 # --- rate-limit buckets, through the committed upstream ---------------------------

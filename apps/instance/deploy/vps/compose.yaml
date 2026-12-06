@@ -21,7 +21,7 @@
 # issue names; smoke.sh beside this file proves them through real requests;
 # check.sh --inside reads the running box back against them.
 #
-# ⚠️ ONLY `caddy` PUBLISHES, and only 80/tcp and 443/tcp. No 443/udp: HTTP/3 is
+# WARNING: ONLY `caddy` PUBLISHES, and only 80/tcp and 443/tcp. No 443/udp: HTTP/3 is
 # off (the Caddyfile's `protocols h1 h2`, and ufw allows no UDP). The box's
 # Docker binds a published port to loopback unless a compose file names a
 # public address (bootstrap.sh), so Caddy's four lines name 0.0.0.0 and ::.
@@ -45,6 +45,22 @@ services:
     # The image's healthcheck asks the SERVER, which this does not run.
     healthcheck:
       disable: true
+    # HARDENED, as every service here (#3806's review): no capability, no
+    # privilege gained through a setuid file, a read-only root with a small
+    # /tmp, and memory and process ceilings, so a leak or a runaway in one
+    # container cannot take sshd and the tailnet down with it. Sized for the
+    # beta's 4 GB box (#3516): the instance 2560m, above #3516's 2 GiB
+    # room-worker alarm so the alarm fires before the kernel kills it; backup
+    # and migrate 512m; caddy 256m. The three that run together hold at most
+    # 3.25 GiB, leaving the rest to the host. Revisit with #3516's load run.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: 512m
+    pids_limit: 128
 
   instance:
     <<: *instance-image
@@ -117,6 +133,15 @@ services:
     # Docker waits this long after SIGTERM: the rooms are told the server is
     # stopping and final results written first.
     stop_grace_period: 20s
+    # Hardened as migrate above.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: 2560m
+    pids_limit: 256
     # Two per rider at the proxy and one here: 4 096 is more than ten times
     # the 150-rider ceiling's need on both. Set, not left to the host.
     ulimits:
@@ -142,6 +167,15 @@ services:
     healthcheck:
       disable: true
     stop_grace_period: 120s
+    # Hardened as migrate above.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: 512m
+    pids_limit: 128
     command:
       - node
       - src/operator/cli.ts
@@ -172,6 +206,17 @@ services:
     depends_on:
       - instance
     restart: unless-stopped
+    # Hardened as migrate above, and with no capability added back: Caddy
+    # binds 80 and 443 as uid 65532 without NET_BIND_SERVICE because Docker
+    # opens every port to an unprivileged user inside a container's own
+    # network namespace (net.ipv4.ip_unprivileged_port_start=0). It writes
+    # only its two volumes, so it needs no /tmp.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 128
     environment:
       OYL_VPS_HOSTNAME: ${OYL_VPS_HOSTNAME:?set OYL_VPS_HOSTNAME in .env to the public hostname riders reach}
     ports:

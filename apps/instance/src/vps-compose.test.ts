@@ -325,6 +325,67 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
   });
 });
 
+/** A `mem_limit:` in MiB (`2560m`, `1g`), or NaN for any other form. */
+function mebibytes(value: string | undefined): number {
+  const match = /^(\d+)([mg])$/.exec(value ?? '');
+  if (!match) return Number.NaN;
+  return Number(match[1]) * (match[2] === 'g' ? 1024 : 1);
+}
+
+describe('deploy/vps/compose.yaml — hardening and limits (#3729, #3806’s review)', () => {
+  /** The beta box's memory (#3516), and what is left for sshd, the tailnet, dockerd and the kernel. */
+  const BOX_MIB = 4096;
+  const HOST_MIB = 512;
+
+  it('drops every capability and adds none back, on every service', () => {
+    for (const name of SERVICE_NAMES) {
+      expect(setting('cap_drop', service(name)), name).toBe('[ALL]');
+    }
+    expect(CODE).not.toMatch(/^\s*(cap_add|privileged):/m);
+  });
+
+  it('forbids gaining privileges and runs a read-only root, on every service', () => {
+    for (const name of SERVICE_NAMES) {
+      const block = service(name);
+      expect(block, name).toMatch(/^ {4}security_opt:\n {6}- no-new-privileges:true$/m);
+      expect(setting('read_only', block), name).toBe('true');
+    }
+  });
+
+  it('gives each service on the instance image a small /tmp, and caddy, which writes only its volumes, none', () => {
+    for (const name of ['migrate', 'instance', 'backup']) {
+      expect(service(name), name).toMatch(/^ {4}tmpfs:\n {6}- \/tmp:size=64m$/m);
+    }
+    expect(service('caddy')).not.toContain('tmpfs:');
+  });
+
+  it('caps memory and processes on every service, within the 4 GB box with room left for the host', () => {
+    const memory = new Map(
+      SERVICE_NAMES.map((name) => [name, mebibytes(setting('mem_limit', service(name)))]),
+    );
+    for (const name of SERVICE_NAMES) {
+      expect(memory.get(name), name).toBeGreaterThan(0);
+      const pids = Number(setting('pids_limit', service(name)));
+      expect(pids, name).toBeGreaterThanOrEqual(64);
+      expect(pids, name).toBeLessThanOrEqual(1024);
+    }
+    // migrate has finished before instance and backup start, so these three
+    // are what run at once.
+    for (const name of ['instance', 'backup']) {
+      expect(service(name), name).toMatch(
+        /^ {6}migrate:\n {8}condition: service_completed_successfully$/m,
+      );
+    }
+    const together = ['instance', 'backup', 'caddy'].reduce(
+      (sum, name) => sum + (memory.get(name) ?? Number.NaN),
+      0,
+    );
+    expect(together).toBeLessThanOrEqual(BOX_MIB - HOST_MIB);
+    // Above #3516's 2 GiB room-worker alarm, so the alarm fires before the kernel kills it.
+    expect(memory.get('instance')).toBeGreaterThan(2048);
+  });
+});
+
 describe('deploy/vps/compose.yaml — secrets (#3729, ADR 0080 D-4)', () => {
   const SECRET_NAME = /SECRET(?!S_DIR)|TOKEN|PASSWORD|PRIVATE|_KEY$/;
 

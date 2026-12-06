@@ -1775,6 +1775,15 @@ _rel005_dockerfile() {
 #     bring an image in from text or a file this does not read;
 #   * a double-quoted key with an escape (`"\x69mage":`) is refused, for it
 #     can spell any key.
+#   * since #3806's security review, before a comment is skipped: a line with a
+#     control character (a carriage return) or anything but printable ASCII
+#     (U+0085, U+2028) is refused, for YAML ends a line, and so a comment, at
+#     each of those and this reader does not;
+#   * a complex key (`?`) in any form (`? |-`, `? >-`, a bare `?` with the key
+#     on the next line) is refused: its key can be written over several lines;
+#   * an alias anywhere but a merge key's `<<: *name` (`*name : ...` uses an
+#     anchored scalar as the key) and a tag (`!!binary aW1hZ2U=:` is `image`)
+#     are refused, for each can make a key this reader does not see.
 #
 # A merge key (`<<: *name`) is not refused: the mapping its anchor names is
 # in the same file, and its own `image:` line is read where it is written.
@@ -1785,11 +1794,22 @@ REL005_COMPLEX_IMAGE_KEY='^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]*["'"'"']?i
 # A double-quoted key with an escape (`"\x69mage":`) spells any name YAML
 # can, so what it names cannot be read here.
 REL005_ESCAPED_KEY='"[^"]*[\\][^"]*"[[:space:]]*:|^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+"[^"]*[\\]'
+REL005_COMPLEX_KEY='^[[:space:]]*(-[[:space:]]+)*[?]([[:space:]]|$)'
+REL005_ALIAS='(^|[[:space:]{,[])[*][^][:space:]{},[]'
+REL005_MERGE='^[[:space:]]*(-[[:space:]]+)?<<:[[:space:]]*[*][A-Za-z0-9_.-]+[[:space:]]*$'
+REL005_TAG='(^|[[:space:]{,[])!'
 _rel005_compose() {
   local file="$1" relative line number=0 value
   relative="${file#"${ROOT}"/}"
   while IFS= read -r line || [ -n "${line}" ]; do
     number=$((number + 1))
+    if ! _rel005_no_control "${line}"; then
+      report REL005 "${relative}:${number}: a control character (a carriage return mid-line); YAML ends a line there, a comment with it, and this reader does not, so the file is refused (#3729)"
+      continue
+    elif ! _rel005_ascii "${line}"; then
+      report REL005 "${relative}:${number}: a line that is not printable ASCII; YAML ends a line, a comment with it, at U+0085, U+2028 and U+2029 and this reader does not, so the file is refused (#3729)"
+      continue
+    fi
     [[ "${line}" =~ ^[[:space:]]*# ]] && continue
     if [[ "${line}" =~ ${REL005_ESCAPED_KEY} ]]; then
       report REL005 "${relative}:${number}: a double-quoted key with an escape can spell \`image\` or \`build\` in a way REL005 does not read; write the key bare (#3729)"
@@ -1802,6 +1822,12 @@ _rel005_compose() {
     if ! [[ "${line}" =~ ^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*(.*)$ ]]; then
       if [[ "${line}" =~ ${REL005_IMAGE_KEY} ]] || [[ "${line}" =~ ${REL005_COMPLEX_IMAGE_KEY} ]]; then
         report REL005 "${relative}:${number}: names \`image\` as a key in a form REL005 does not read; write \`image: <reference>\` on a line of its own (#3729)"
+      elif [[ "${line}" =~ ${REL005_COMPLEX_KEY} ]]; then
+        report REL005 "${relative}:${number}: a complex key (\`?\`) can write \`image\` or \`build\` over several lines, which REL005 does not read; write the key bare (#3729)"
+      elif [[ "${line}" =~ ${REL005_ALIAS} ]] && ! [[ "${line}" =~ ${REL005_MERGE} ]]; then
+        report REL005 "${relative}:${number}: an alias other than a merge key's \`<<: *name\` can make a key REL005 does not read (\`*name : ...\`); write the key (#3729)"
+      elif [[ "${line}" =~ ${REL005_TAG} ]]; then
+        report REL005 "${relative}:${number}: a tag (\`!...\`) can make a key REL005 does not read (\`!!binary\` spells any name); write the key bare (#3729)"
       fi
       continue
     fi
@@ -1833,6 +1859,13 @@ check_hardened_images() {
   else
     report REL005 "apps/instance/Dockerfile: not found, so no base image was checked; if it moved, move REL005 with it (#3776)"
   fi
+  # #3806's security review: find -type f passes a symbolic link by, and docker
+  # compose follows one, so `compose.override.yaml -> ../elsewhere.yaml` ran
+  # an image no line here read. No link anywhere under deploy/.
+  while IFS= read -r file; do
+    _rel005_ignored "${file}" ||
+      report REL005 "${file#"${ROOT}"/}: a symbolic link, which compose and Docker follow to a file REL005 does not read; commit the file itself (#3729)"
+  done < <([ -d "${ROOT}/apps/instance/deploy" ] && find "${ROOT}/apps/instance/deploy" \( -name .git -o -name node_modules \) -prune -o -type l -print | LC_ALL=C sort)
   [ -d "${ROOT}/apps/instance/deploy/vps" ] || return 0
   while IFS= read -r file; do
     case "${file##*/}" in

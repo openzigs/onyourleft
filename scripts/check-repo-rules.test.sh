@@ -5469,6 +5469,56 @@ for form in '"\x69mage": docker.io/library/nginx:1' 'svc: {"\x69mage": nginx}' '
     "apps/instance/deploy/vps/compose.yaml:3: a double-quoted key with an escape"
 done
 
+# #3806's security review: eight forms `docker compose config` resolved to an
+# unpinned image that REL005 read as clean, and a build smuggled the same way.
+# A carriage return, U+2028 or U+0085 ends a YAML comment; the reader skipped
+# the line as a comment.
+for form in $'# note\r    image: docker.io/library/nginx:1' \
+  $'# note\r    build: {context: ., dockerfile_inline: "FROM docker.io/library/nginx:1"}'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "a carriage return inside a comment line fails: ${form##*$'\r'}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a control character"
+done
+for break in $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xc2\x85'; do
+  new_fixture
+  vps_compose "# note${break}    image: docker.io/library/nginx:1"
+  assert_violation "a Unicode line break inside a comment line fails: $(printf '%s' "${break}" | od -An -tx1 | tr -d ' ')" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a line that is not printable ASCII"
+done
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'x-k: &k image\nservices:\n  one:\n    *k : docker.io/library/nginx:1\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/compose.yaml"
+assert_violation "an alias as a key fails" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:4: an alias other than a merge key's"
+
+for form in '? |-' '? >-' '?' '- ?'; do
+  new_fixture
+  vps_compose "${form}" "  image" ": docker.io/library/nginx:1"
+  assert_violation "a complex key with the key on the next line fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a complex key"
+done
+new_fixture
+vps_compose '? |-' '  build' ':' '  context: .' '  dockerfile_inline: "FROM docker.io/library/nginx:1"'
+assert_violation "a build: written as a block-scalar complex key fails" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:3: a complex key"
+
+new_fixture
+vps_compose '!!binary aW1hZ2U=: docker.io/library/nginx:1'
+assert_violation "a tagged key fails: !!binary spells image" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:3: a tag"
+
+for link in vps/compose.override.yaml home/compose.yaml; do
+  new_fixture
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps" "${fixture_root}/apps/instance/deploy/home"
+  printf 'services:\n  one:\n    image: docker.io/library/nginx:1\n' > "${fixture_root}/elsewhere.yaml"
+  ln -s ../../../../elsewhere.yaml "${fixture_root}/apps/instance/deploy/${link}"
+  assert_violation "a symbolic link under deploy/ fails: ${link}" REL005 \
+    "apps/instance/deploy/${link}: a symbolic link"
+done
+
 new_fixture
 vps_compose "build:" "  dockerfile_inline: FROM docker.io/library/nginx:1"
 assert_violation "a build: with dockerfile_inline: fails at the build:" REL005 \
