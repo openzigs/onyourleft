@@ -135,14 +135,25 @@ tells the rider *"This instance is full. Try again in a few minutes."* and asks 
 they try again. A rider who already holds a seat in the room is the exception: the app reads the
 refusal as a lost connection and tries again with its backoff, inside the seat's rejoin window. An app from before the ceilings (room protocol 5, still seated until the next store
 release) cannot read that refusal: it is sent the `4007` close alone, reads it as a lost
-connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is never refused by a ceiling**: their held
+connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is not kept out by a ceiling**: their held
 seat is already counted, and a socket past the socket ceiling is still taken, one per held seat,
-on condition that it rejoins one. Before its hello nobody can tell a rejoin from a stranger, so
-when those places are all taken the oldest socket in them that has not said hello is let go
-(`4007`) for the newcomer: a stranger keeping quiet cannot keep a rider out of their seat. A socket
-in such a place is never let go in its first **2 seconds**, so that a burst of new sockets cannot
-push out a rider who is still saying hello (the newcomer is refused instead), and a socket for a
-room that does not exist or is over lets nobody go. A socket
+on condition that it rejoins one, in a room that is running. The app puts a **rejoin token** on such
+a socket, which the instance sent it beside the ticket: by it the instance knows the rider before
+their hello, lets the oldest stranger's socket in those places go (`4007`) for them at once, and
+never lets theirs go for a stranger. The token is not the ticket and seats nobody; it is in the
+socket's address (`?rejoin=…`), so a proxy's access log may show it, and it is worth nothing once
+its ticket is used or 30 seconds old. An app from before the token, and any socket whose token
+proves no held seat, is treated as a stranger until its hello: when those places are all taken the
+oldest such socket that has not said hello is let go (`4007`) for the newcomer, so a stranger
+keeping quiet cannot keep a rider out of their seat. A socket is known by its token only while its
+rider's seat is still held: once the rider is seated again, any other socket they left open with the
+token is a stranger's. An app from before the token bears one cost: a rider known by their token may
+take its socket's place in its first 2 seconds, before its hello arrives, at most once per held seat
+in any 2 seconds; it reads the `4007` as a lost connection and tries again. A stranger's socket
+in such a place is not let go for another stranger in its first **2 seconds**, so that a burst of new sockets cannot
+push out a rider who is still saying hello (the newcomer is refused instead, and a rider who
+holds a seat tries again), and a socket for a
+room that does not exist or is over, or whose room worker was not ready, lets nobody go. A socket
 that is not seated **10 seconds** after it opens is closed `1008 hello-expected`, so the socket
 ceiling is spent on riders; a socket the room closes whose app does not answer the close within
 **1 second** is cut off, so it stops counting then. `/metrics` shows each count
@@ -1115,7 +1126,7 @@ the same on the Node server and the Durable Object:
 | 4004 | `room-full` | the room holds its capacity |
 | 4005 | `room-closed` | finished or closed — or a race that was interrupted and cannot resume |
 | 4006 | `replaced` | the same athlete connected again; the newer socket is the rider |
-| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow — never a rider rejoining their own seat |
+| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow. A rider rejoining their own seat is not kept out by it: the app tries again inside the seat's rejoin window |
 | 4008 | `too-slow` | the client stopped reading, and its unsent bytes passed the limit (256 KiB) |
 
 On the Node server each such close is also a line in the instance's log (#1400), `room-socket-closed`

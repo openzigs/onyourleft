@@ -200,7 +200,16 @@ export type TicketRefusal =
 
 /** A ticket, or why there is none. */
 export type TicketAnswer =
-  | { readonly kind: 'ticket'; readonly ticket: string }
+  | {
+      readonly kind: 'ticket';
+      readonly ticket: string;
+      /**
+       * What the instance sent beside the ticket for the socket's upgrade
+       * (#3793), if it sent one: it tells the instance whose socket this is
+       * before the hello, and admits nobody.
+       */
+      readonly rejoinToken?: string | undefined;
+    }
   /** The instance refused, or would: final. */
   | { readonly kind: 'refused'; readonly reason: TicketRefusal }
   /** Nothing answered: try again later. */
@@ -235,7 +244,8 @@ export type RoomReportAnswer =
 /** How a session reaches a room. `room-port.ts` builds the production one. */
 export interface RoomLink {
   ticket(roomId: string): Promise<TicketAnswer>;
-  open(roomId: string, events: InstanceSocketEvents): InstanceSocket;
+  /** `rejoinToken` is the ticket answer's, for this socket's upgrade (#3793). */
+  open(roomId: string, events: InstanceSocketEvents, rejoinToken?: string): InstanceSocket;
   /**
    * Report the rider in seat `riderId` of `roomId` — #789, the instance's
    * `POST /v1/rooms/{roomId}/reports`. By SEAT: the room says who sits there.
@@ -703,6 +713,7 @@ export class RoomSession {
       return;
     }
     const ticket = answer.ticket;
+    const rejoinToken = answer.rejoinToken;
     const generation = ++this.#generation;
     const current = (): boolean => this.#generation === generation;
     let refusedWith: RefuseReason | undefined;
@@ -855,7 +866,7 @@ export class RoomSession {
       },
     };
     try {
-      this.#socket = link.open(roomId, events);
+      this.#socket = link.open(roomId, events, rejoinToken);
     } catch {
       this.#lose();
     }

@@ -11519,7 +11519,7 @@
     "/v1/rooms/{roomId}/ticket": {
       "post": {
         "operationId": "createRoomTicket",
-        "summary": "A ticket for one room’s WebSocket hello: single use, 30 seconds. The socket never carries the session token. A public room needs an eligible account (`GET /v1/auth/account`); a room a rider made needs its creator or a rider who joined it by its code, while it is open (#784).",
+        "summary": "A ticket for one room’s WebSocket hello: single use, 30 seconds. The socket never carries the session token. A public room needs an eligible account (`GET /v1/auth/account`); a room a rider made needs its creator or a rider who joined it by its code, while it is open (#784). `rejoinToken` goes on the socket’s upgrade as `?rejoin=…` (#3793): it tells a full instance that the socket is a rider coming back to a seat they hold, it admits nobody, and it ends with its ticket.",
         "parameters": [
           {
             "name": "roomId",
@@ -11569,11 +11569,15 @@
                     },
                     "expiresAt": {
                       "type": "integer"
+                    },
+                    "rejoinToken": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "ticket",
-                    "expiresAt"
+                    "expiresAt",
+                    "rejoinToken"
                   ],
                   "additionalProperties": false
                 }

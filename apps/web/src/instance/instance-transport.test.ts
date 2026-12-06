@@ -370,6 +370,32 @@ describe('a room’s socket, through the same one module — #782', () => {
     ]);
   });
 
+  it('puts the ticket’s rejoin token on the upgrade, and nothing that is not one — #3793', () => {
+    const urls: string[] = [];
+    const open = (url: string) => {
+      urls.push(url);
+      return { send: () => undefined, close: () => undefined };
+    };
+    const token = 'Zm9v_YmFy-' + 'a'.repeat(33);
+    instanceRoomSocket(ORIGIN, 'room', quiet, open, token);
+    expect(urls).toEqual([`wss://ride.example/v1/rooms/room/socket?rejoin=${token}`]);
+    urls.length = 0;
+    // Anything else an instance might answer is left off: the socket opens
+    // as it did before the token, and its URL carries nothing of the answer.
+    for (const not of [
+      '',
+      'short',
+      'a'.repeat(129),
+      `${token}&x=1`,
+      `${token}#`,
+      'a b'.repeat(8),
+    ]) {
+      instanceRoomSocket(ORIGIN, 'room', quiet, open, not);
+    }
+    expect([...new Set(urls)]).toEqual(['wss://ride.example/v1/rooms/room/socket']);
+    expect(urls).toHaveLength(6);
+  });
+
   it('opens nothing for an origin the address rule refuses, or a room id that is a path', () => {
     const open = vi.fn(() => ({ send: () => undefined, close: () => undefined }));
     for (const origin of ['http://ride.example', 'https://ride.example/', 'ride.example']) {

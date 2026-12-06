@@ -658,6 +658,8 @@ export interface Identity {
   ticket(caller: Caller, roomId: string, declaredMass: unknown): Promise<Outcome<MintedTicket>>;
   /** The room core's admission for one room. */
   admitterFor(roomId: string): Admit;
+  /** Whose unspent ticket for `roomId` a rejoin token stands for (#3793, `tickets.ts`). Spends nothing. */
+  rejoinerOf(roomId: string, rejoinToken: string): string | undefined;
   devices(caller: Caller): Promise<DevicesView>;
   revokeDevice(caller: Caller, publicKey: string, recoveryCode: unknown): Promise<Outcome<null>>;
   mintLinkCode(caller: Caller): Promise<Outcome<{ linkCode: string; expiresAt: number }>>;
@@ -1662,6 +1664,8 @@ export function createIdentity(options: IdentityOptions): Identity {
     },
 
     admitterFor: (roomId) => tickets.admitterFor(roomId),
+
+    rejoinerOf: (roomId, rejoinToken) => tickets.holderOf(roomId, rejoinToken),
 
     async devices(caller) {
       const since = heldSince();

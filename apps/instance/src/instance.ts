@@ -501,6 +501,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     ceilings: server.roomCeilings,
     lookup,
     admit: (roomId, ticket) => identity?.admitterFor(roomId)(ticket),
+    // #3793: whose ticket a socket's rejoin token stands for, before its hello.
+    rejoiner: (roomId, rejoinToken) => identity?.rejoinerOf(roomId, rejoinToken),
     onResult: async (roomId, result) => {
       await store?.putResult({ roomId, ...result });
     },
