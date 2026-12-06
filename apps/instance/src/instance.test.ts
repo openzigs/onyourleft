@@ -10,7 +10,7 @@
 
 import { spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import { connect, type AddressInfo } from 'node:net';
+import { connect, type AddressInfo, type Socket } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -31,6 +31,7 @@ import { RETRY_PERIOD_MS } from './history/history.ts';
 import { startInstance, type InstanceOptions, type StartedInstance } from './instance.ts';
 import type { SweepTimers } from './node-listener.ts';
 import { freeLoopbackPort, testConfig } from './instance-testing.ts';
+import { ROOM_LOST } from './room/close-codes.ts';
 import { joinRoom, type RoomClient } from './room/node/router-testing.ts';
 import { until } from './room/node/node-room-testing.ts';
 import { readDiscordTokenFile, readServerConfig, type ServerConfig } from './server-config.ts';
@@ -1173,6 +1174,10 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
   });
 });
 
+const UPGRADE_HEADERS =
+  'Host: instance.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' +
+  'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n';
+
 /**
  * One upgrade request on a raw socket, as a client that follows no URL rules
  * sends it: what was answered, whole, once the instance has closed the
@@ -1195,21 +1200,47 @@ function rawUpgrade(port: number, target: string): Promise<{ answer: string; clo
       clearTimeout(late);
       resolve({ answer, closed: true });
     });
-    socket.write(
-      `GET ${target} HTTP/1.1\r\nHost: instance.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
-        'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
-    );
+    socket.write(`GET ${target} HTTP/1.1\r\n${UPGRADE_HEADERS}`);
   });
 }
 
-describe('an upgrade whose target is no URL', () => {
+/**
+ * An upgrade request whose sender is gone before it can be answered: the
+ * request written, and the connection reset (a TCP RST) as soon as it is. `then`
+ * is sent first when the instance answers the handshake, for a peer that
+ * misbehaves only once it has been accepted.
+ */
+function upgradeThenReset(port: number, requestLine: string, then?: Buffer): Promise<void> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => undefined);
+    socket.once('close', () => resolve());
+    if (then === undefined) {
+      socket.write(`${requestLine}\r\n${UPGRADE_HEADERS}`, () => socket.resetAndDestroy());
+      return;
+    }
+    const late = setTimeout(() => socket.resetAndDestroy(), WELCOMES_WAIT_MS);
+    socket.once('data', () => {
+      clearTimeout(late);
+      socket.write(then, () => socket.resetAndDestroy());
+    });
+    socket.write(`${requestLine}\r\n${UPGRADE_HEADERS}`);
+  });
+}
+
+describe('an upgrade the instance refuses never ends it', () => {
   let spawned: ChildProcessByStdio<null, Readable, Readable> | undefined;
   afterEach(() => {
     if (spawned?.exitCode === null && spawned.signalCode === null) spawned.kill('SIGKILL');
     spawned = undefined;
   });
 
-  it('is answered 400 and closed, the instance stays up, a ride under way goes on, and nothing of the target is printed', async () => {
+  /**
+   * The instance as `serve.ts` runs it, in a process of its own — what an
+   * error nothing handles ends is that process, with every room in it — with
+   * one ride open, `ride-1`, and Ann seated in it on a real socket.
+   */
+  async function instanceWithARide(env: Readonly<Record<string, string>> = {}) {
     const dir = await freshDirectory();
     const path = join(dir, 'instance.sqlite');
     await migrateForDeploy(path);
@@ -1225,8 +1256,6 @@ describe('an upgrade whose target is no URL', () => {
       report.mockRestore();
     }
     const port = await freeLoopbackPort();
-    // The instance as `serve.ts` runs it, in a process of its own: what an
-    // error nothing catches ends is that process, with every room in it.
     const child = spawn(process.execPath, [MAIN], {
       cwd: INSTANCE,
       env: {
@@ -1237,6 +1266,7 @@ describe('an upgrade whose target is no URL', () => {
         OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
         OYL_INSTANCE_REGISTRATION: 'open',
         OYL_INSTANCE_ROOM_WORKERS: '1',
+        ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1259,33 +1289,137 @@ describe('an upgrade whose target is no URL', () => {
     );
     clients.push(annSocket);
     await until(() => annSocket.messages.length > 0, 'a welcome', WELCOMES_WAIT_MS);
+    annSocket.report(1, 200);
+    return { child, port, url, annSocket, printed: () => printed };
+  }
 
-    const printedBefore = printed.length;
+  /** The same process, still serving; and the ride Ann is in, still sending frames. */
+  async function stillUp(world: Awaited<ReturnType<typeof instanceWithARide>>): Promise<void> {
+    const frames = (): number => world.annSocket.messages.filter((m) => m.type === 'frame').length;
+    const framesBefore = frames();
+    // A frame a second: by the next one, an error raised by the requests above has been.
+    await until(() => frames() > framesBefore, 'a frame afterwards', ACROSS_THE_LINE_WAIT_MS);
+    expect(world.child.exitCode, world.printed()).toBeNull();
+    expect(world.child.signalCode).toBeNull();
+    expect((await fetch(`${world.url}/health`)).status).toBe(200);
+    expect(world.annSocket.socket.readyState).toBe(world.annSocket.socket.OPEN);
+  }
+
+  it('answers a target that is no URL 400 and closes it, stays up with a ride under way, and prints nothing of it', async () => {
+    const world = await instanceWithARide();
+    const printedBefore = world.printed().length;
     // Each is a request-target Node's HTTP parser passes on and the URL parser
     // refuses; the last carries a query, which is no more printed than a path.
     const targets = ['//', '//[', '//x:y/', '/\\', '//[oyl-probe?ticket=oyl-probe-secret'];
     for (const target of targets) {
-      const { answer, closed } = await rawUpgrade(port, target);
+      const { answer, closed } = await rawUpgrade(world.port, target);
       expect(answer.split('\r\n')[0], target).toBe('HTTP/1.1 400 Bad Request');
       expect(closed, target).toBe(true);
     }
+    await stillUp(world);
 
-    // The same process, still serving; and the ride Ann is in, still sending frames.
-    expect(child.exitCode).toBeNull();
-    expect(child.signalCode).toBeNull();
-    expect((await fetch(`${url}/health`)).status).toBe(200);
-    const framesBefore = annSocket.messages.filter((m) => m.type === 'frame').length;
-    annSocket.report(1, 200);
-    await until(
-      () => annSocket.messages.filter((m) => m.type === 'frame').length > framesBefore,
-      'a frame after the refused upgrades',
-      ACROSS_THE_LINE_WAIT_MS,
+    // All it printed since is the `/health` asked just above: a record a
+    // refused upgrade printed, whatever it held, would be a line more.
+    const since = world.printed().slice(printedBefore);
+    for (const fragment of ['oyl-probe', '127.0.0.1']) {
+      expect(since.includes(fragment), `printed: ${fragment}`).toBe(false);
+    }
+    const records = since
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { event?: unknown; route?: unknown });
+    expect(records.map(({ event, route }) => [event, route])).toEqual([['request', '/health']]);
+  });
+
+  it.each([
+    ['a target that is no URL (400)', 'GET //[ HTTP/1.1'],
+    ['a POST to a room’s socket (400)', 'POST /v1/rooms/ride-1/socket HTTP/1.1'],
+    ['a room there is none of (404)', 'GET /v1/rooms/no-such-room/socket HTTP/1.1'],
+    ['a room’s socket, handed to its worker', 'GET /v1/rooms/ride-1/socket HTTP/1.1'],
+    ['a path that is no room’s socket', 'GET /nothing HTTP/1.1'],
+  ])('stays up when the peer resets the connection after asking for %s', async (_, requestLine) => {
+    const world = await instanceWithARide();
+    for (let sent = 0; sent < 8; sent += 1) await upgradeThenReset(world.port, requestLine);
+    await stillUp(world);
+  });
+
+  it('stays up when a peer refused in words, the instance full, sends a frame no client may and resets', async () => {
+    // One socket and no more: Ann's. The next is accepted only to be told why not.
+    const world = await instanceWithARide({ OYL_INSTANCE_MAX_ROOM_SOCKETS: '1' });
+    // A text frame that is not masked, which a server must refuse (RFC 6455 §5.1).
+    const unmasked = Buffer.from([0x81, 0x01, 0x41]);
+    for (let sent = 0; sent < 4; sent += 1) {
+      await upgradeThenReset(world.port, 'GET /v1/rooms/ride-1/socket HTTP/1.1', unmasked);
+      await upgradeThenReset(world.port, 'GET /v1/rooms/ride-1/socket HTTP/1.1');
+    }
+    await stillUp(world);
+  });
+
+  it('stays up when a worker dies holding sockets whose peers have reset, and tells the riders it held', async () => {
+    const world = await instanceWithARide();
+    // Sockets handed to the worker and answered by it, which the router keeps a copy of.
+    const held = await Promise.all(
+      Array.from(
+        { length: 4 },
+        () =>
+          new Promise<Socket>((resolve) => {
+            const socket = connect(world.port, '127.0.0.1');
+            socket.on('error', () => undefined);
+            socket.once('data', () => resolve(socket));
+            socket.write(`GET /v1/rooms/ride-1/socket HTTP/1.1\r\n${UPGRADE_HEADERS}`);
+          }),
+      ),
     );
-    expect(annSocket.socket.readyState).toBe(annSocket.socket.OPEN);
+    const found = spawnSync('pgrep', ['-P', String(world.child.pid)], { encoding: 'utf8' });
+    const workers = found.stdout.split('\n').filter((line) => line !== '');
+    expect(workers).toHaveLength(1);
+    const worker = Number(workers[0]);
+    // The worker is stopped, so it never says the sockets closed; then they
+    // are reset, and it is killed: the router writes each copy a close frame.
+    process.kill(worker, 'SIGSTOP');
+    await Promise.all(
+      held.map(
+        (socket) =>
+          new Promise<void>((done) => {
+            socket.once('close', () => done());
+            socket.resetAndDestroy();
+          }),
+      ),
+    );
+    process.kill(worker, 'SIGKILL');
+    expect(await world.annSocket.closed).toEqual(ROOM_LOST);
+    // A moment for an error the writes raised to be thrown, were nobody listening.
+    await new Promise((done) => setTimeout(done, 250));
+    expect(world.child.exitCode, world.printed()).toBeNull();
+    expect(world.child.signalCode).toBeNull();
+    expect((await fetch(`${world.url}/health`)).status).toBe(200);
+  });
 
-    const since = printed.slice(printedBefore);
-    for (const fragment of [...targets, 'oyl-probe', '127.0.0.1']) {
-      expect(since.includes(fragment), `printed: ${JSON.stringify(fragment)}`).toBe(false);
+  it('closes the socket, and stays up, if the router’s upgrade throws', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const { instance, lines } = await start(path);
+    // Every line the start itself logs, logged.
+    await Promise.all([instance.opened, instance.hostedKeyReported, instance.keysMaintained]);
+    const printedBefore = lines.length;
+    vi.spyOn(instance.router, 'upgrade').mockImplementation(() => {
+      throw new Error('oyl-probe');
+    });
+    try {
+      const { port } = instance.listening.server.address() as AddressInfo;
+      expect(await rawUpgrade(port, '/v1/rooms/ride-1/socket')).toEqual({
+        answer: '',
+        closed: true,
+      });
+      expect((await fetch(`${instance.url}/health`)).status).toBe(200);
+      // All it logged since is the `/health` asked just above: nothing of the
+      // request that got no further, nor of what was thrown.
+      const records = lines
+        .slice(printedBefore)
+        .map((line) => JSON.parse(line) as { event?: unknown; route?: unknown });
+      expect(records.map(({ event, route }) => [event, route])).toEqual([['request', '/health']]);
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 });

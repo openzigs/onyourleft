@@ -635,14 +635,23 @@ export class RoomRouter {
    * room socket (handled, one way or another), `false` when it was not the
    * router's, so the caller can refuse it.
    *
-   * ⚠️ **It must not throw.** It runs inside the server's `upgrade` listener,
-   * where nothing catches: an error here ends the instance's process, and
-   * every room with it. The request-target is whatever a client typed, and
-   * Node's HTTP parser passes on targets the URL parser refuses (`//`, `/\`),
-   * so one that is no URL is answered 400 here — handled — and nothing of it
-   * is logged.
+   * ⚠️ **Nothing here may end the process**, which holds every room: an error
+   * nothing handles does.
+   *
+   * - **The socket's errors are listened for, first.** Node takes its own
+   *   `error` listener off a socket before it emits `upgrade`, so from here
+   *   the socket has none. A peer that resets the connection once it has
+   *   asked makes any later write to it — a refusal, the close frame `#died`
+   *   writes to its kept copy — or the read beside it fail, and that `error`
+   *   with nobody listening is thrown. The listener does nothing: the socket
+   *   is destroyed by the failure itself, and whoever counted it hears `close`.
+   * - **It does not throw.** The request-target is whatever a client typed,
+   *   and Node's HTTP parser passes on targets the URL parser refuses (`//`,
+   *   `/\`), so one that is no URL is answered 400 here — handled — and
+   *   nothing of it is logged.
    */
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    socket.on('error', () => undefined);
     let pathname: string;
     try {
       pathname = new URL(request.url ?? '/', 'http://x').pathname;
@@ -872,6 +881,10 @@ export class RoomRouter {
     }
     resumeReading(socket);
     this.#refuser.handleUpgrade(request, socket, head, (ws) => {
+      // `ws` emits `error` for a frame it will not read — one that is not
+      // masked, say — and a refused peer may send one in the second it is
+      // given. With nobody listening that is thrown, in this process.
+      ws.on('error', () => undefined);
       ws.send(encodeMessage({ type: 'refuse', reason }));
       const frame = REFUSAL_CLOSE[reason];
       ws.close(frame.code, frame.reason);
