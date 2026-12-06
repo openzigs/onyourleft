@@ -1,0 +1,542 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Tests for deploy.sh beside this file (#3730).
+#
+# Each case runs the real deploy.sh, committed into a FIXTURE repository: a bare
+# `origin`, and a fresh clone of it standing in for the box. The fixture's
+# commits and tags are made here, signed with two throwaway OpenPGP keys this
+# suite generates and deletes: the PINNED key, whose fingerprint the fixture
+# commits as release-key-fingerprint.txt, and an OTHER key. The box's keyring
+# holds both PUBLIC keys and nothing else, untrusted, as a real box's would, so
+# the wrong-key case proves the fingerprint decides and not the keyring.
+#
+# `git` and `gpg` are real. `docker` is a fake first on PATH that logs every
+# call and answers from FAKE_* settings. Like Compose on the real compose.yaml,
+# it refuses every `compose` call made without OYL_INSTANCE_IMAGE; `trivy`, `jq`, `cosign` and `regctl`
+# are empty fakes (deploy.sh checks they are installed), and the fixture's
+# scripts/verify-dhi-image.sh and scan-image-cves.sh are stand-ins that log.
+#
+# Every case asserts that stdout is PASS/FAIL lines only and holds neither key's
+# fingerprint nor a commit id. Synthetic values only: example.org names.
+#
+# Last, the workflow check: no file under .github/workflows/ calls the VPS
+# deploy or names an SSH key, a tailnet auth key or a provider token, with a
+# fixture that proves the check can find each kind.
+#
+# Run: bash apps/instance/deploy/vps/deploy.test.sh
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${HERE}/../../../.." && pwd)"
+DEPLOY="${HERE}/deploy.sh"
+
+pass=0
+fail=0
+tmp=""
+SIGN_HOME=""
+BOX_HOME=""
+out=""
+code=0
+
+cleanup() {
+  local home
+  for home in "${SIGN_HOME}" "${BOX_HOME}"; do
+    [ -n "${home}" ] || continue
+    GNUPGHOME="${home}" gpgconf --kill gpg-agent > /dev/null 2>&1
+    rm -rf "${home}"
+  done
+  [ -n "${tmp}" ] && rm -rf "${tmp}"
+}
+trap cleanup EXIT
+
+ok() {
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "$1"
+}
+bad() {
+  fail=$((fail + 1))
+  printf 'FAIL %s\n' "$1"
+  printf '%s\n' "${out}" | sed 's/^/     | /'
+}
+
+command -v gpg > /dev/null || {
+  printf 'FAIL gpg is needed to make the fixture keys\n'
+  exit 1
+}
+
+# Nothing from the machine's own git configuration: no signing default, no
+# hook path, no identity.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+fixture_git() {
+  git -c user.name=Fixture -c user.email=fixture@example.org -c commit.gpgsign=false \
+    -c tag.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+
+tmp="$(mktemp -d)"
+# Short paths: gpg-agent's socket lives in the home, and a socket path is
+# limited to about a hundred bytes.
+SIGN_HOME="$(mktemp -d /tmp/oyl-sign.XXXXXX)"
+BOX_HOME="$(mktemp -d /tmp/oyl-box.XXXXXX)"
+chmod 700 "${SIGN_HOME}" "${BOX_HOME}"
+
+fingerprint_of() {
+  GNUPGHOME="${SIGN_HOME}" gpg --batch --with-colons --list-keys "$1" 2> /dev/null |
+    awk -F: '/^fpr/ { print $10; exit }'
+}
+for who in pinned other; do
+  GNUPGHOME="${SIGN_HOME}" gpg --batch --quiet --passphrase '' \
+    --quick-gen-key "Deploy test ${who} <${who}@example.org>" ed25519 sign never > /dev/null 2>&1
+done
+PINNED="$(fingerprint_of pinned@example.org)"
+OTHER="$(fingerprint_of other@example.org)"
+[ "${#PINNED}" -eq 40 ] && [ "${#OTHER}" -eq 40 ] || {
+  printf 'FAIL the fixture keys were not made\n'
+  exit 1
+}
+# The box: both PUBLIC keys, no secret key, no trust set.
+GNUPGHOME="${SIGN_HOME}" gpg --batch --export "${PINNED}" "${OTHER}" > "${tmp}/public.gpg" 2> /dev/null
+GNUPGHOME="${BOX_HOME}" gpg --batch --quiet --import "${tmp}/public.gpg" > /dev/null 2>&1
+
+# --- the fixture repository ---------------------------------------------------
+
+ORIGIN="${tmp}/origin.git"
+SEED="${tmp}/seed"
+fixture_git init --quiet --bare --initial-branch=main "${ORIGIN}"
+fixture_git init --quiet --initial-branch=main "${SEED}"
+V="${SEED}/apps/instance/deploy/vps"
+mkdir -p "${V}" "${SEED}/scripts"
+cp "${DEPLOY}" "${V}/deploy.sh"
+printf '# The pinned test key.\n%s\n' "$(printf '%s' "${PINNED}" | sed 's/..../& /g')" > "${V}/release-key-fingerprint.txt"
+printf 'services: {}\n' > "${V}/compose.yaml"
+printf 'FROM ghcr.io/example/base:1@sha256:%064d AS build\nFROM ghcr.io/example/runtime:1@sha256:%064d\n' 0 1 > "${SEED}/apps/instance/Dockerfile"
+cat > "${SEED}/scripts/verify-dhi-image.sh" << 'STUB'
+printf 'verify-dhi %s\n' "$*" >> "${FAKE_LOG}"
+[ "${FAKE_VERIFY:-}" = fail ] && exit 1
+mkdir -p "$2" && printf '{}' > "$2/runtime.vex.json"
+STUB
+cat > "${SEED}/scripts/scan-image-cves.sh" << 'STUB'
+printf 'scan %s\n' "$*" >> "${FAKE_LOG}"
+[ "${FAKE_CVE:-}" = fail ] && exit 1
+exit 0
+STUB
+printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/instance/deploy/vps/.deployed\n' > "${SEED}/.gitignore"
+(
+  cd "${SEED}" || exit 1
+  fixture_git add -A && fixture_git commit --quiet -m one &&
+    fixture_git remote add origin "${ORIGIN}"
+  signed() { GNUPGHOME="${SIGN_HOME}" fixture_git -c "user.signingkey=$1" tag -s -m "$2" "$2" "${3:-HEAD}"; }
+  printf 'two\n' > two.txt && fixture_git add two.txt && fixture_git commit --quiet -m two &&
+    signed "${PINNED}" v-good &&
+    fixture_git tag v-light &&
+    fixture_git tag -a -m v-unsigned v-unsigned &&
+    signed "${OTHER}" v-other &&
+    fixture_git checkout --quiet -b side &&
+    printf 'side\n' > side.txt && fixture_git add side.txt && fixture_git commit --quiet -m side &&
+    signed "${PINNED}" v-side &&
+    fixture_git checkout --quiet main &&
+    printf 'three\n' > three.txt && fixture_git add three.txt && fixture_git commit --quiet -m three &&
+    signed "${PINNED}" v-good2 &&
+    fixture_git update-ref refs/tags/v-renamed "$(fixture_git rev-parse refs/tags/v-good)" &&
+    fixture_git push --quiet origin main --tags
+) > /dev/null 2>&1 || {
+  printf 'FAIL the fixture repository was not made\n'
+  exit 1
+}
+commit_of() { git -C "${SEED}" rev-parse "$1^{commit}"; }
+GOOD="$(commit_of v-good)"
+GOOD2="$(commit_of v-good2)"
+
+# --- the fakes ----------------------------------------------------------------
+
+BIN="${tmp}/bin"
+mkdir -p "${BIN}"
+for tool in trivy jq cosign regctl; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "${BIN}/${tool}"
+done
+cat > "${BIN}/docker" << 'FAKE'
+#!/usr/bin/env bash
+printf 'docker %s|%s\n' "${OYL_INSTANCE_IMAGE:-}" "$*" >> "${FAKE_LOG}"
+# compose.yaml's `image: ${OYL_INSTANCE_IMAGE:?...}`: Compose reads the whole
+# file for every command, and stops when the value is empty.
+if [ "${1:-}" = compose ] && [ -z "${OYL_INSTANCE_IMAGE:-}" ]; then
+  printf 'required variable OYL_INSTANCE_IMAGE is missing a value\n' >&2
+  exit 1
+fi
+case "$*" in
+  *' ps -q instance'*)
+    [ "${FAKE_PS:-}" = fail ] && exit 1
+    [ "${FAKE_RUNNING:-}" = 1 ] && printf 'c0ffee\n'; exit 0 ;;
+  *' exec -T instance node -e '*oyl_instance_rooms_running*)
+    [ "${FAKE_METRICS:-}" = fail ] && exit 1
+    printf '%s %s' "${FAKE_ROOMS:-0}" "${FAKE_RIDERS:-0}"; exit 0 ;;
+  *' exec -T instance node -e '*/ready*)
+    [ -n "${FAKE_NEVER_READY:-}" ] && [ "$(cat "${FAKE_CURRENT}")" = "${FAKE_NEVER_READY}" ] && exit 1
+    exit 0 ;;
+  *' up -d --wait '*) printf '%s' "${OYL_INSTANCE_IMAGE:-}" > "${FAKE_CURRENT}"; exit 0 ;;
+  *'instance-key rotate'*) [ "${FAKE_ROTATE:-}" = fail ] && exit 1; exit 0 ;;
+  *'cli.ts backup '*) printf '{"snapshot":"/backups/pre-deploy/snapshot-test"}\n'; exit 0 ;;
+  'inspect --format '*) printf 'onyourleft-instance:compose-only\n'; exit 0 ;;
+esac
+exit 0
+FAKE
+chmod +x "${BIN}"/*
+export FAKE_LOG="${tmp}/log" FAKE_CURRENT="${tmp}/current"
+
+# new_box: a fresh clone of origin at main, with .env and secrets/.
+BOX=""
+new_box() {
+  BOX="${tmp}/box-$((pass + fail))-${RANDOM}"
+  git clone --quiet "${ORIGIN}" "${BOX}" > /dev/null 2>&1
+  : > "${BOX}/apps/instance/deploy/vps/.env"
+  mkdir -p "${BOX}/apps/instance/deploy/vps/secrets"
+  : > "${FAKE_LOG}"
+  : > "${FAKE_CURRENT}"
+}
+
+# run_deploy <args...>: stdout in $out, the exit code in $code.
+run_deploy() {
+  out="$(PATH="${BIN}:${PATH}" GNUPGHOME="${BOX_HOME}" OYL_DEPLOY_READY_SECONDS=2 \
+    bash "${BOX}/apps/instance/deploy/vps/deploy.sh" "$@" 2> /dev/null)"
+  code=$?
+}
+
+box_state() { sed -n "s/^$1=//p" "${BOX}/apps/instance/deploy/vps/.deployed" 2> /dev/null; }
+log_has() { grep -qF -- "$1" "${FAKE_LOG}"; }
+
+# Every run: PASS/FAIL lines only, and no fingerprint or commit id.
+clean_output() {
+  local line value
+  while IFS= read -r line; do
+    [ -z "${line}" ] && continue
+    case "${line}" in 'PASS '* | 'FAIL '*) ;; *) return 1 ;; esac
+  done <<< "${out}"
+  for value in "${PINNED}" "${OTHER}" "${GOOD}" "${GOOD2}" "${GOOD:0:12}"; do
+    case "${out}" in *"${value}"*) return 1 ;; esac
+  done
+  return 0
+}
+
+# expect_refused <name> <FAIL text> <tag>: refused, and nothing built.
+expect_refused() {
+  local name="$1" text="$2"
+  shift 2
+  run_deploy "$@"
+  if [ "${code}" -ne 0 ] && grep -qF -- "FAIL ${text}" <<< "${out}" && ! log_has '|build ' &&
+    ! log_has 'verify-dhi' && ! log_has ' up ' && clean_output; then
+    ok "${name}"
+  else
+    bad "${name}"
+  fi
+}
+
+# --- refusals -----------------------------------------------------------------
+
+new_box
+expect_refused 'a lightweight tag is refused and nothing is built' 'tag -- a lightweight tag' v-light
+new_box
+expect_refused 'an unsigned annotated tag is refused and nothing is built' 'signature -- the tag has no good signature' v-unsigned
+new_box
+expect_refused 'a tag signed by another key in the keyring is refused' 'signature -- the tag is not signed by the pinned release key' v-other
+new_box
+expect_refused 'a ref renamed onto another signed tag object is refused' 'tag -- the signed tag object is named for a different tag' v-renamed
+new_box
+expect_refused 'a signed tag whose commit is not on main is refused' 'tag -- its commit is not reachable from main' v-side
+new_box
+expect_refused 'a tag origin does not have is refused' 'fetch --' v-missing
+new_box
+expect_refused 'a tag name with a path in it is refused' 'tag -- not a tag name' '../v-good'
+
+new_box
+cp "${HERE}/release-key-fingerprint.txt" "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
+expect_refused 'the committed placeholder anchor refuses every tag' 'trust anchor --' v-good
+
+new_box
+printf '%s\n%s\n' "${PINNED}" "${OTHER}" > "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
+expect_refused 'an anchor with two fingerprints refuses every tag' 'trust anchor --' v-good
+
+new_box
+printf 'changed\n' > "${BOX}/two.txt"
+git -C "${BOX}" add two.txt > /dev/null 2>&1
+run_deploy v-good
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL checkout -- the clone has changes' <<< "${out}" && ! log_has '|build '; then
+  ok 'a clone with changed tracked files is refused before the build'
+else
+  bad 'a clone with changed tracked files is refused before the build'
+fi
+
+new_box
+run_deploy
+if [ "${code}" -eq 2 ] && ! log_has '|build '; then
+  ok 'no tag is a usage error'
+else
+  bad 'no tag is a usage error'
+fi
+
+# --- a deploy -----------------------------------------------------------------
+
+new_box
+run_deploy v-good
+if [ "${code}" -eq 0 ] && clean_output &&
+  grep -qF 'PASS signature -- a good signature by the pinned release key' <<< "${out}" &&
+  grep -qF 'PASS deploy -- done, in ' <<< "${out}" &&
+  log_has "|build --quiet --build-arg OYL_INSTANCE_COMMIT=${GOOD} " &&
+  log_has "docker onyourleft-instance:${GOOD}|compose " &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] &&
+  [ "$(box_state tag)" = v-good ] && [ "$(box_state commit)" = "${GOOD}" ] &&
+  [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ]; then
+  ok 'a tag signed by the pinned key on main is checked out, built, started and recorded'
+else
+  bad 'a tag signed by the pinned key on main is checked out, built, started and recorded'
+fi
+# The order: the base verified, then the build, then the scan, then the start.
+order="$(grep -nE 'verify-dhi|docker [^|]*\|build |^scan |\| *compose .* up -d --wait' "${FAKE_LOG}" | cut -d: -f1 | tr '\n' ' ')"
+first_build="$(grep -n 'docker [^|]*|build ' "${FAKE_LOG}" | head -n 1 | cut -d: -f1)"
+first_scan="$(grep -n '^scan ' "${FAKE_LOG}" | head -n 1 | cut -d: -f1)"
+first_up="$(grep -n ' up -d --wait ' "${FAKE_LOG}" | head -n 1 | cut -d: -f1)"
+if [ -n "${first_build}" ] && [ -n "${first_scan}" ] && [ -n "${first_up}" ] &&
+  [ "${first_build}" -lt "${first_scan}" ] && [ "${first_scan}" -lt "${first_up}" ] &&
+  log_has '--vex '; then
+  ok "the image is scanned, with the base's VEX document, before it is started (${order})"
+else
+  bad "the image is scanned, with the base's VEX document, before it is started (${order})"
+fi
+if log_has 'exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/caddy/admin.sock' &&
+  ! log_has 'restart caddy' && ! grep -q ' up [^|]*--force-recreate' "${FAKE_LOG}"; then
+  ok "Caddy's config is reloaded, never restarted"
+else
+  bad "Caddy's config is reloaded, never restarted"
+fi
+
+new_box
+FAKE_CVE=fail run_deploy v-good
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL CVE scan --' <<< "${out}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'an image whose CVE scan fails is not started'
+else
+  bad 'an image whose CVE scan fails is not started'
+fi
+
+new_box
+FAKE_VERIFY=fail run_deploy v-good
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL base image --' <<< "${out}" && ! log_has '|build '; then
+  ok 'a base image that does not verify is not built on'
+else
+  bad 'a base image that does not verify is not built on'
+fi
+
+# --- rides --------------------------------------------------------------------
+
+new_box
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy v-good
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL rides -- 2 room(s) running and 7 rider(s) seated' <<< "${out}" &&
+  ! log_has ' up ' && ! log_has 'cli.ts backup' && ! log_has ' stop '; then
+  ok 'with rooms running it stops before anything is stopped, in counts only'
+else
+  bad 'with rooms running it stops before anything is stopped, in counts only'
+fi
+
+new_box
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy v-good --interrupt-rides
+if [ "${code}" -eq 0 ] && grep -qF 'PASS rides -- interrupting 2 room(s)' <<< "${out}" && log_has ' up -d --wait '; then
+  ok '--interrupt-rides is the way past running rooms'
+else
+  bad '--interrupt-rides is the way past running rooms'
+fi
+
+new_box
+FAKE_RUNNING=1 FAKE_METRICS=fail run_deploy v-good
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- the running instance did not give its room counts' <<< "${out}" &&
+  ! log_has ' up '; then
+  ok 'a running instance whose counts cannot be read is treated as one with rides on it'
+else
+  bad 'a running instance whose counts cannot be read is treated as one with rides on it'
+fi
+
+new_box
+FAKE_RUNNING=1 FAKE_ROOMS=1 FAKE_PS=fail run_deploy v-good
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL rides -- docker compose could not say what is running; treated as rides on it' <<< "${out}" &&
+  ! log_has ' up ' && ! log_has 'cli.ts backup' && ! log_has ' stop '; then
+  ok 'a docker compose ps that fails is treated as rides on the box'
+else
+  bad 'a docker compose ps that fails is treated as rides on the box'
+fi
+
+new_box
+run_deploy v-good
+FAKE_PS=fail run_deploy v-good2 --interrupt-rides
+if [ "${code}" -eq 0 ] &&
+  grep -qF 'PASS rides -- docker compose could not say what is running; going on because of --interrupt-rides' <<< "${out}" &&
+  log_has 'cli.ts backup /backups/pre-deploy' && [ "$(box_state snapshot)" = snapshot-test ]; then
+  ok 'past a docker compose ps that fails, --interrupt-rides still takes the pre-deploy snapshot'
+else
+  bad 'past a docker compose ps that fails, --interrupt-rides still takes the pre-deploy snapshot'
+fi
+
+# With a .deployed: the reads go to Compose with the running image set.
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy v-good2
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- 2 room(s) running and 7 rider(s) seated' <<< "${out}" &&
+  log_has "docker onyourleft-instance:${GOOD}|compose --project-directory" &&
+  ! log_has "docker onyourleft-instance:${GOOD2}|compose " && [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ]; then
+  ok 'a second deploy reads the rooms through Compose with the running image, and stops on them'
+else
+  bad 'a second deploy reads the rooms through Compose with the running image, and stops on them'
+fi
+
+new_box
+git -C "${BOX}" branch "${GOOD}" "$(commit_of v-side)" > /dev/null 2>&1
+run_deploy v-good
+if [ "${code}" -eq 0 ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] &&
+  [ ! -f "${BOX}/side.txt" ]; then
+  ok 'a local branch named for the verified id does not replace the verified commit'
+else
+  bad 'a local branch named for the verified id does not replace the verified commit'
+fi
+
+# --- rollback -----------------------------------------------------------------
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+deployed_second="${code}"
+if [ "${deployed_second}" -eq 0 ] && [ "$(box_state previous)" = "onyourleft-instance:${GOOD}" ] &&
+  [ "$(box_state previous_tag)" = v-good ] && [ "$(box_state snapshot)" = snapshot-test ] &&
+  log_has "docker onyourleft-instance:${GOOD}|compose --project-directory"; then
+  ok 'a second deploy records the previous image, tag and the pre-deploy snapshot'
+else
+  bad 'a second deploy records the previous image, tag and the pre-deploy snapshot'
+fi
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && clean_output && grep -qE '^PASS rollback -- the previous image is ready, in [0-9]+ s$' <<< "${out}" &&
+  log_has 'cli.ts restore /backups/pre-deploy/snapshot-test --force' &&
+  log_has "docker onyourleft-instance:${GOOD}|compose --project-directory" &&
+  [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] &&
+  [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ] && [ "$(box_state tag)" = v-good ] &&
+  [ -z "$(box_state previous)" ]; then
+  ok '--rollback restores the snapshot and returns to the previous image and checkout, timed'
+else
+  bad '--rollback restores the snapshot and returns to the previous image and checkout, timed'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && log_has 'instance-key rotate' &&
+  grep -qF 'PASS rollback -- the pre-deploy snapshot restored and the instance key rotated' <<< "${out}"; then
+  ok '--rollback rotates the instance key after the restore'
+else
+  bad '--rollback rotates the instance key after the restore'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+FAKE_ROTATE=fail FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && grep -qF 'the key rotation did not complete' <<< "${out}" &&
+  ! grep -qF 'no keys yet' <<< "${out}" && grep -qE '^PASS rollback -- the previous image is ready' <<< "${out}"; then
+  ok '--rollback whose key rotation fails says so without guessing why, and carries on'
+else
+  bad '--rollback whose key rotation fails says so without guessing why, and carries on'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 FAKE_ROOMS=3 FAKE_RIDERS=4 run_deploy --rollback
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- 3 room(s) running and 4 rider(s) seated' <<< "${out}" &&
+  ! log_has ' stop ' && ! log_has 'cli.ts restore' && ! log_has ' up ' &&
+  [ "$(box_state image)" = "onyourleft-instance:${GOOD2}" ]; then
+  ok '--rollback stops on running rooms before anything is stopped'
+else
+  bad '--rollback stops on running rooms before anything is stopped'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+: > "${FAKE_LOG}"
+FAKE_PS=fail run_deploy --rollback
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- docker compose could not say what is running' <<< "${out}" &&
+  ! log_has ' stop ' && ! log_has 'cli.ts restore' && ! log_has ' up ' &&
+  [ "$(box_state image)" = "onyourleft-instance:${GOOD2}" ]; then
+  ok '--rollback treats a docker compose ps that fails as rides on the box'
+else
+  bad '--rollback treats a docker compose ps that fails as rides on the box'
+fi
+
+new_box
+run_deploy --rollback
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL rollback -- there is no previous image' <<< "${out}"; then
+  ok '--rollback with nothing deployed before says so'
+else
+  bad '--rollback with nothing deployed before says so'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" run_deploy v-good2
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL ready -- the new image did not answer /ready' <<< "${out}" &&
+  grep -qF 'PASS rollback -- the previous image is ready' <<< "${out}" &&
+  [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] &&
+  [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ] &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ]; then
+  ok 'a new image that never answers /ready is rolled back by itself'
+else
+  bad 'a new image that never answers /ready is rolled back by itself'
+fi
+
+# --- no workflow reaches the box ----------------------------------------------
+
+# workflow_findings <dir>: one line per workflow line that calls the VPS deploy
+# or names an SSH key, a tailnet auth key, a provider token or the hostname.
+WORKFLOW_REFUSED='deploy/vps/deploy\.sh|vps/deploy\.sh|ssh[-_ ]?(private[-_ ]?)?key|ssh-agent|ssh-action|scp-action|id_(rsa|dsa|ecdsa|ed25519)|known_hosts|stricthostkeychecking|(^|[[:space:]"'\''`])(ssh|scp)[[:space:]]+[^[:space:]]+@|tailscale/github-action|ts_authkey|ts_oauth|tailscale_auth|tskey-|hcloud|digitalocean|linode|vultr|scaleway|scw_secret|hetzner|upcloud|contabo|(^|[^a-z])ovh|aws_access_key|aws_secret|b2_application_key|b2_account|backblaze|cloudflare_api_token|cf_api_token|hc-ping|healthchecks\.io|ntfy|oyl_vps_'
+workflow_findings() {
+  grep -rniE -- "${WORKFLOW_REFUSED}" "$1" 2> /dev/null | cut -d: -f1,2
+}
+
+mkdir -p "${tmp}/workflows"
+cat > "${tmp}/workflows/bad.yml" << 'BAD'
+on: push
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash apps/instance/deploy/vps/deploy.sh v1
+      - uses: webfactory/ssh-agent@0000000000000000000000000000000000000000
+      - run: echo "${{ secrets.SSH_PRIVATE_KEY }}" > key
+      - run: ssh ops@box.example.org true
+      - uses: tailscale/github-action@0000000000000000000000000000000000000000
+      - run: echo "${{ secrets.TS_AUTHKEY }}"
+      - run: echo "${{ secrets.HCLOUD_TOKEN }}"
+      - run: echo "${{ secrets.OVH_CONSUMER_KEY }}"
+      - run: echo "${{ secrets.B2_APPLICATION_KEY }}"
+      - run: echo "${{ vars.OYL_VPS_HOSTNAME }}"
+BAD
+found="$(workflow_findings "${tmp}/workflows" | wc -l | tr -d ' ')"
+expected="$(($(wc -l < "${tmp}/workflows/bad.yml") - 5))"
+if [ "${found}" -eq "${expected}" ]; then
+  ok "the workflow check finds each kind in a fixture (${found} of ${expected})"
+else
+  out="$(workflow_findings "${tmp}/workflows")"
+  bad "the workflow check finds each kind in a fixture (${found} of ${expected})"
+fi
+
+out="$(workflow_findings "${REPO}/.github/workflows")"
+if [ -d "${REPO}/.github/workflows" ] && [ -z "${out}" ]; then
+  ok 'no workflow calls the VPS deploy or names an SSH key, tailnet key or provider token'
+else
+  bad 'no workflow calls the VPS deploy or names an SSH key, tailnet key or provider token'
+fi
+
+printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
+[ "${fail}" -eq 0 ]
