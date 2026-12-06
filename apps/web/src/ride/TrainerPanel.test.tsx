@@ -60,6 +60,7 @@ async function render(trainer: TrainerSnapshot, workoutOwnsTarget = false): Prom
       onClearTarget={() => undefined}
       workoutOwnsTarget={workoutOwnsTarget}
       announcementsOn={false}
+      testOver={undefined}
     />,
   );
   return (mounted.container.textContent ?? '').replace(/\s+/g, ' ');

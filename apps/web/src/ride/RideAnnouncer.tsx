@@ -27,7 +27,7 @@
  * | `RideWorkoutSnapshot.carryOn`, when it appears or changes (#2669) | `trainer-lost` | `workout/carry-on-text.ts`, the words `WorkoutPanel` shows |
  * | `RideWorkoutSnapshot.rescue`, when it appears or its reason changes (#585) | `workout-fault` | "Eased: …", the words `WorkoutPanel` shows |
  * | `TrainerSnapshot.ergRescue`, when it appears or its reason changes (#598) | `workout-fault` | "Eased: …", the words `TrainerPanel` shows |
- * | `RideWorkoutSnapshot.test.over`, when a stall or *Stop the test* ends a test's effort (#3677) | `workout-fault` | `TEST_OVER_REASON`, the words `WorkoutPanel` shows |
+ * | `RideWorkoutSnapshot.test.over`, when a stall or *Stop the test* ended a test's effort and the trainer confirmed its release (#3677, #3832) | `workout-fault` | `TEST_OVER_REASON`, the words `TrainerPanel` shows in its target sentence's place |
  * | `RideWorkoutSnapshot.nowRiding`, when it changes | `interval-now` | "Now: …" (#394) |
  * | the next block, `lead` seconds before it | `interval-ahead` | #398's sentence |
  * | the side camera's link, when it goes (#551) | `side-camera-lost` | `side-camera.ts` §`SIDE_CAMERA_LOST_SENTENCE` |
@@ -490,6 +490,11 @@ export function RideAnnouncer({
   const elapsedSeconds = workout?.elapsedSeconds;
   // #3682: a test ridden from a starting point is never "your threshold".
   const against = workout?.against ?? 'own';
+  // #3832: the test's stage, so the lookahead says nothing of a ramp step
+  // after the effort ended. Read as numbers, so the effect runs on a change.
+  const testStage = workout?.test?.stage;
+  const effortEndsAt = workout?.test?.effort?.endsAt;
+  const coolDownStartsAt = workout?.test?.coolDownStartsAt;
   const status = workout?.status;
   const holdText = workout?.hold === undefined ? undefined : holdSentence(workout.hold);
   const waitingPlan = workout?.replan?.waiting;
@@ -660,7 +665,19 @@ export function RideAnnouncer({
       timeline !== undefined &&
       elapsedSeconds !== undefined
     ) {
-      const ahead = upcomingBlock(timeline, elapsedSeconds, lead, against);
+      const ahead = upcomingBlock(
+        timeline,
+        elapsedSeconds,
+        lead,
+        against,
+        testStage === undefined
+          ? undefined
+          : {
+              stage: testStage,
+              effort: effortEndsAt === undefined ? undefined : { endsAt: effortEndsAt },
+              coolDownStartsAt,
+            },
+      );
       if (ahead !== undefined && ahead.boundary !== offered.current) {
         offered.current = ahead.boundary;
         events.push({ kind: 'interval-ahead', text: ahead.sentence });
@@ -686,6 +703,9 @@ export function RideAnnouncer({
     timeline,
     elapsedSeconds,
     against,
+    testStage,
+    effortEndsAt,
+    coolDownStartsAt,
     status,
     holdText,
     waitingPlan,

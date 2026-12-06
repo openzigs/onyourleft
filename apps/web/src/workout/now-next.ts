@@ -26,7 +26,8 @@
  * Everything is a function of `elapsedSeconds`, the player's own offset, so a
  * paused workout keeps every value (its clock is stopped) and nothing here
  * counts down by itself. The segment is the domain's `segmentAt`, the same
- * lookup `ride/lookahead.ts` uses.
+ * lookup `ride/lookahead.ts` uses, and both look up {@link plannedElapsed}:
+ * in a threshold test's cool-down that is the cool-down's own place (#3832).
  *
  * ## No metric trademark
  *
@@ -46,7 +47,7 @@ import {
 
 import type { BlockChartSegment } from '../workouts/block-chart';
 
-import { heldNow, type WorkoutGraphInput } from './workout-graph';
+import { heldNow, type WorkoutGraphInput, type WorkoutTestStage } from './workout-graph';
 
 /** What a step is: the domain's block kinds, as a segment is one of them. */
 export type StepKind = 'steady' | 'ramp' | 'free-ride' | 'heart-rate-hold';
@@ -129,10 +130,40 @@ function stepView(
   };
 }
 
+/**
+ * Where on the WRITTEN timeline the rider is — #3832.
+ *
+ * The ride's clock, except in a threshold test's cool-down. A test whose
+ * effort ended early (a stall, *Stop the test*) goes straight to its
+ * cool-down, and the player rides it on the same clock
+ * (`@onyourleft/domain` §`createThresholdTestPlayer`): the clock then says
+ * "step 10 of the ramp" while the rider is in the cool-down, and a lookup on
+ * it named a ramp step as Next — "Next 162%" on the owner's tablet ramp test
+ * of 2026-12-06. In the cool-down the place is the written cool-down's start
+ * plus the time since the effort ended. A test that ran its course ended at
+ * its written end, so for it this is the clock unchanged.
+ *
+ * Without the two numbers it needs, the clock, as before: only a fixture with
+ * no controller behind it leaves them out.
+ */
+export function plannedElapsed(elapsed: number, test: WorkoutTestStage | undefined): number {
+  if (
+    test?.stage !== 'cool-down' ||
+    test.effort === undefined ||
+    test.coolDownStartsAt === undefined ||
+    !Number.isFinite(test.effort.endsAt) ||
+    !Number.isFinite(test.coolDownStartsAt)
+  ) {
+    return elapsed;
+  }
+  return test.coolDownStartsAt + Math.max(0, elapsed - test.effort.endsAt);
+}
+
 /** The step being ridden and the one after it, read from a workout snapshot. */
 export function nowNext(input: NowNextInput): NowNext {
   const raw = input.elapsedSeconds;
-  const elapsed = Number.isFinite(raw) && raw > 0 ? raw : 0;
+  // #3832: a test's cool-down is looked up where it is written.
+  const elapsed = plannedElapsed(Number.isFinite(raw) && raw > 0 ? raw : 0, input.test);
   const heldWatts = heldNow(input);
   const { segments, totalSeconds } = input.timeline;
   if (input.status === 'finished') {

@@ -721,13 +721,14 @@ export function WorkoutPanel({
           // nothing about the ride (ADR 0048 D-9).
           <StatusMessage tone="info">{workout.replan.notice}</StatusMessage>
         )}
-        {workout.test?.over === undefined ? null : (
-          // #3677: how the test ended, in the rescue notice's place. Not
-          // `live`: `RideAnnouncer` says it, once, as a `workout-fault`.
-          <StatusMessage tone="info" kept>
-            {workout.test.over}
-          </StatusMessage>
-        )}
+        {/*
+          #3832: no "the test is over, so the trainer has been released" here
+          any more, and a reviewer who remembers it in the rescue notice's
+          place (#3677) is reading the old file. It stood beside the trainer
+          card's "Holding 50 W." and the two disagreed; the trainer card says
+          it now, in its target sentence's place (`TrainerPanel.tsx`
+          §`testOver`). `RideAnnouncer` still says it, once.
+        */}
         {workout.rescue === undefined ? null : (
           // #585: the stall rescue's reason, which the workout path used to
           // compute and never show. Not `live`, for the fault's reason below:

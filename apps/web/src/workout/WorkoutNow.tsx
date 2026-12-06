@@ -250,7 +250,12 @@ function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps
       // of. Never a target: the trainer is told power and nothing else.
       <p data-oyl-cadence-cue="">{cadenceCueLine(workout.cadence)}</p>
     );
-  const holding = <p>{holdingSentence(workout, hasControl)}</p>;
+  // #3832: in a test's cool-down the trainer card's sentence is the one said
+  // about the trainer — its release, once confirmed (`TrainerPanel.tsx`
+  // §`testOver`) — and a "Holding 50 W." here beside "released" there was the
+  // screen saying two things. The Target reading above still gives the number.
+  const holding =
+    workout.test?.stage === 'cool-down' ? null : <p>{holdingSentence(workout, hasControl)}</p>;
   if (step === undefined) {
     // Finished: no card (#3669's), the lines as they were, so none is lost meanwhile.
     return (

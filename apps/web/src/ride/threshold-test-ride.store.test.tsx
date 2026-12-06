@@ -23,6 +23,7 @@ import {
   type HeartRateHoldContext,
   type WorkoutTemplate,
 } from '@onyourleft/domain';
+import { deviceId } from '@onyourleft/sensors';
 import { createSimulator, ftmsTrainer, type SimulatorBench } from '@onyourleft/sensors/simulator';
 import {
   activityId,
@@ -38,10 +39,12 @@ import {
   seedAthletes,
   type StoreHarness,
 } from '@onyourleft/store/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stubAnalysis } from '../analysis/testing';
+import { ANNOUNCEMENTS_STORAGE_KEY, DEFAULT_ANNOUNCEMENTS } from '../game/hud/announce-preference';
 import { matchHash } from '../shell/routes';
+import { nowNext } from '../workout/now-next';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RideView } from '../views/RideView';
 import {
@@ -112,7 +115,7 @@ interface Rig {
   readonly replanCalls: () => number;
 }
 
-async function rig(): Promise<Rig> {
+async function rig(trainer: { readonly refuseTargetsBelow?: number } = {}): Promise<Rig> {
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A', minTargetPower: watts(FLOOR) })],
   });
@@ -135,7 +138,7 @@ async function rig(): Promise<Rig> {
     athleteId: ATHLETE_A,
     newSessionId: () => recordingSessionId('a-test'),
     now: () => bench.now,
-    openTrainer: simulatedOpenTrainer(bench, { written }),
+    openTrainer: simulatedOpenTrainer(bench, { written, ...trainer }),
     replan: port,
     rideSave: {
       newActivityId: () => activityId('the-ramp'),
@@ -428,6 +431,199 @@ describe('the end is said once — #3677', () => {
     await settle();
     const group = document.querySelector('.oyl-ride__group--trainer')?.textContent ?? '';
     expect(group.split(TEST_OVER_REASON)).toHaveLength(2);
+    on.controller.dispose();
+  });
+});
+
+/**
+ * #3832: after the effort, the screen says one true thing. Every sentence the
+ * Ride screen has about the trainer's target, so that a count of them is a
+ * count of what the rider is told the trainer is doing.
+ */
+const TARGET_SENTENCE =
+  /Holding \d+ W\.|has been released|may still be holding|Asked for \d+ W|No target set|eased off to its lowest setting|was last set to \d+ W|has not confirmed a target/g;
+
+const targetSentences = (): string[] =>
+  [...(document.body.textContent ?? '').matchAll(TARGET_SENTENCE)].map((match) => match[0]);
+
+/** The Now card's *Next* line, as it is read. */
+const nextLine = (): string =>
+  document.querySelector('.oyl-workout-now__next')?.textContent ?? '<no Next line>';
+
+/** The ride's one announcer region. */
+const region = (): string =>
+  document.querySelector('[data-oyl-announcer="ride"]')?.textContent ?? '<no region>';
+
+/** Ride the ramp to a stall on step 9, as `ended by a stall on step 9` above does. */
+async function stallOnStepNine(on: Rig): Promise<void> {
+  await rideTo(on, stepStarts(9) + 15);
+  const from = elapsed(on.controller);
+  const fall = [80, 70, 60, 52, 46, 42];
+  await on.ride(30, (second) => fall[second - from] ?? 40);
+  expect(on.controller.getSnapshot().workout?.test).toMatchObject({
+    stage: 'cool-down',
+    endedBy: 'stalled',
+  });
+}
+
+const rideView = (on: Rig) => (
+  <RideView controller={on.controller} workouts={workoutStub(ATHLETE_A, [])} />
+);
+
+describe('after the effort, Now/Next and the cues follow the real stage — #3832', () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('a stall on step 9: no Next from the ramp, in the model or on the screen', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await stallOnStepNine(on);
+    await on.ride(5);
+
+    const workout = on.controller.getSnapshot().workout;
+    if (workout === undefined) throw new Error('no workout');
+    const step = nowNext(workout);
+    // The cool-down is the block being ridden, and after it the end.
+    expect(step.current).toMatchObject({ kind: 'free-ride', label: 'Cool-down, at your own pace' });
+    expect(step.next).toBeUndefined();
+    expect(step.current?.number).toBe(step.current?.of);
+
+    mounted = await mount(rideView(on));
+    await settle();
+    expect(nextLine()).toBe('Next: the workout ends');
+    // Anywhere on the screen, not only the Now card: no line that opens with
+    // "Next" names a share.
+    const nextLines = queryAll(document, 'p, li, span, strong')
+      .map((element) => element.textContent ?? '')
+      .filter((text) => /^Next\b/.test(text));
+    expect(nextLines.length).toBeGreaterThan(0);
+    expect(nextLines.filter((text) => /Next .*%|Next\W+.*\d+%/.test(text))).toEqual([]);
+    on.controller.dispose();
+  });
+
+  it('Stop the test: no ramp step is announced or shown in the next 60 s', async () => {
+    localStorage.setItem(
+      ANNOUNCEMENTS_STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_ANNOUNCEMENTS, enabled: true, intervalLeadSeconds: 10 }),
+    );
+    const on = await rig();
+    // The region's throttle is on the page's clock (`RideAnnouncer.tsx`
+    // §`wallSeconds`); here it is the bench's, so that a minute of riding
+    // is a minute to the region too, and nothing is held back for the window.
+    vi.spyOn(performance, 'now').mockImplementation(() => on.bench.now * 1000);
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(7) + 20);
+    mounted = await mount(rideView(on));
+    await settle();
+    on.controller.finishTestEffort();
+
+    const heard: string[] = [];
+    const shown: string[] = [];
+    for (let second = 0; second < 60; second += 1) {
+      await on.ride(1);
+      await settle();
+      heard.push(region());
+      shown.push(nextLine());
+    }
+    // A ramp step said ahead is "… percent of your threshold"; shown, a share.
+    expect(heard.filter((said) => /percent of your/.test(said))).toEqual([]);
+    expect(shown.filter((line) => line.includes('%'))).toEqual([]);
+    expect(new Set(shown)).toEqual(new Set(['Next: the workout ends']));
+    on.controller.dispose();
+  });
+});
+
+describe('after the effort, the trainer is described one way only — #3832', () => {
+  it('the ramp, its release confirmed: one sentence, and it says released', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(5));
+    on.controller.finishTestEffort();
+    await on.ride(3);
+    mounted = await mount(rideView(on));
+    await settle();
+    expect(on.controller.getSnapshot().trainer.target).toEqual({
+      kind: 'confirmed',
+      target: FLOOR,
+    });
+    expect(targetSentences()).toEqual(['has been released']);
+    expect(document.body.textContent?.split(TEST_OVER_REASON)).toHaveLength(2);
+    on.controller.dispose();
+  });
+
+  it('the ramp, its release confirmed and then control taken away: no longer "released"', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(5));
+    on.controller.finishTestEffort();
+    await on.ride(3);
+    mounted = await mount(rideView(on));
+    await settle();
+    expect(on.controller.getSnapshot().workout?.test?.over).toBe(TEST_OVER_REASON);
+    // The machine takes control away (0xFF). The session's `holding` outlives
+    // it, still the floor; only the control client's own word has changed.
+    on.bench.device(deviceId('kickr')).script({ kind: 'control-permission-lost' });
+    on.bench.advance(seconds(1));
+    await settle();
+    expect(on.controller.getSnapshot().trainer.hasControl).toBe(false);
+    expect(on.controller.getSnapshot().workout?.test?.over).toBeUndefined();
+    // The card says what is true now: this app has no control. No sentence
+    // about a target, and not the one about a release.
+    expect(document.body.textContent).toContain('This app does not have control of the trainer.');
+    expect(targetSentences()).not.toContain('has been released');
+    expect(document.body.textContent).not.toContain('has been released');
+    on.controller.dispose();
+  });
+
+  it('the ramp, its release refused: never "released", and one sentence', async () => {
+    const on = await rig({ refuseTargetsBelow: FLOOR + 1 });
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(5));
+    on.controller.finishTestEffort();
+    await on.ride(3);
+    mounted = await mount(rideView(on));
+    await settle();
+    expect(on.controller.getSnapshot().trainer.target.kind).toBe('confirmed');
+    expect(on.controller.getSnapshot().workout?.test?.over).toBeUndefined();
+    const said = targetSentences();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/^Holding \d+ W\.$/);
+    expect(document.body.textContent).not.toContain('released');
+    on.controller.dispose();
+  });
+
+  it('the 20-minute test, whose cool-down is an ERG ramp: one sentence, never "released"', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('twenty-minute-test'), watts(THRESHOLD));
+    await rideTo(on, 1260 + 120);
+    on.controller.finishTestEffort();
+    await on.ride(5);
+    mounted = await mount(rideView(on));
+    await settle();
+    expect(on.controller.getSnapshot().workout?.test?.stage).toBe('cool-down');
+    const said = targetSentences();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/^Holding \d+ W\.$/);
+    expect(document.body.textContent).not.toMatch(/has been released/);
+    on.controller.dispose();
+  });
+});
+
+describe('what reaches the trainer is unchanged — #3832', () => {
+  it('a ramp ridden to a stall writes the same targets as on main', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await stallOnStepNine(on);
+    await on.ride(120);
+    // ⚠️ Recorded from `main` at e2bb46dfe before this change, and typed out
+    // rather than computed: #3832 changes what is SAID, and nothing written.
+    // The warm-up's ramp from 0.45 to 0.6 of 250 W, steps 1 to 9, then the
+    // floor the stall's release eases to, and nothing after it.
+    const warmUp = Array.from({ length: 150 - 113 + 1 }, (_, index) => 113 + index);
+    const steps = [150, 165, 180, 195, 210, 225, 240, 255, 270];
+    expect(on.targets()).toEqual([...warmUp.slice(0, -1), ...steps, FLOOR]);
     on.controller.dispose();
   });
 });
