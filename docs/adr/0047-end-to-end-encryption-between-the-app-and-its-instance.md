@@ -1662,3 +1662,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   retry voiding the set before it. It applies no other option: a retry that also asks for
   `revokeOtherKeys` is refused `key_in_use`. It sends no mail, because the first reset already told
   every address. A key alone is still not enough. The body above is not edited. (#3753)
+- **2026-12-05** — **Accepted (owner, 2026-12-05): the D-8 reset retry also takes the mailed token
+  that made the reset** (#3795, from the security review of #3789). The entry above admits a
+  recovery code only, because a reset voids every outstanding mailed token in the same second it
+  spends one, so the time alone cannot say which token added the key. Migration 0054 records it
+  instead: `recover` writes the key it added on the one token it spent
+  (`email_recovery_token.added_key`). A retry with a mailed token must carry that token, and every
+  other condition of the entry above applies unchanged. A token the reset voided, any other token,
+  or a key alone is still refused `key_in_use`, and the column goes with its row when the athlete is
+  erased. The body above is not edited. (#3795)
