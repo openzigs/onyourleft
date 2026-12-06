@@ -400,6 +400,10 @@ const INSTANCE_NODE_ADAPTER_FILES = [
   'apps/instance/src/operator/backup-lease.ts',
   // #2626: the off-box copy, run by `backup` in a process of its own.
   'apps/instance/src/operator/copy-snapshot.ts',
+  // #3731: the restore drill's client, an operator's tool run by Node: its
+  // key file and Node's Ed25519, and its entry point.
+  'apps/instance/src/operator/drill-client.ts',
+  'apps/instance/src/operator/drill.ts',
   // #2781: the secrets folder's files, made on the first start.
   'apps/instance/src/setup/secrets.ts',
   // #2784: the setup code's file in the secrets folder, written at a start and removed once used.

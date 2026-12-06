@@ -13,7 +13,9 @@
 # names where to look (a file, a container), never what it found.
 #
 # This is the skeleton the later pieces of #3507 extend: the compose file,
-# backups and alerting each add their own checks here.
+# backups and alerting each add their own checks here. The off-box backup's
+# three (#3731) ask restic and B2 over the network, with the credentials in
+# secrets-restic/ beside this file, and print nothing either answered.
 #
 # --outside <host> needs `dig`, `nc` and `curl`, and the box's addresses in
 # the environment (never on the command line, where shell history keeps them):
@@ -716,6 +718,143 @@ check_stack_environment() {
   fi
 }
 
+# --- inside: the off-box backup (#3731) ----------------------------------------
+
+# The newest restic snapshot must be younger than this: the backup runs every
+# 6 hours, so one missed run is a FAIL here within the hour.
+RESTIC_MAX_AGE_SECONDS=$((7 * 3600))
+# B2's native sign-in, which answers what a key may do. The S3 API cannot say.
+B2_AUTHORIZE='https://api.backblazeb2.com/b2api/v2/b2_authorize_account'
+
+# deploy_dir: the deploy folder on the box (no test root in front), from the
+# compose file a stack container was started from.
+deploy_dir() {
+  local id service rest files
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest rest files <<< "$(stack_info "${id}")"
+    [ -n "${files}" ] || continue
+    dirname "${files%%,*}"
+    return 0
+  done
+}
+
+check_restic_snapshot() {
+  local name='inside: the newest restic snapshot is under 7 hours old' deploy json time epoch newest=0 age
+  deploy="$(deploy_dir)"
+  if [ -z "${deploy}" ]; then
+    vps_fail "${name}" "the stack is not running"
+    return
+  fi
+  # --no-lock: a read that leaves nothing behind in the repository.
+  if ! json="$(vps_restic "${deploy}" snapshots --json --no-lock --host "${VPS_RESTIC_HOST}" --latest 1 2> /dev/null)"; then
+    vps_fail "${name}" "restic could not list the snapshots; run restic.sh backup and read its journal"
+    return
+  fi
+  while IFS= read -r time; do
+    epoch="$(vps_iso_epoch "${time}")" || continue
+    [ "${epoch}" -gt "${newest}" ] && newest="${epoch}"
+  done < <(grep -oE '"time": *"[^"]+"' <<< "${json}" | sed -E 's/^"time": *"//; s/"$//')
+  age=$(($(date +%s) - newest))
+  if [ "${newest}" -eq 0 ]; then
+    vps_fail "${name}" "the repository holds no snapshot of this host"
+  elif [ "${age}" -lt "${RESTIC_MAX_AGE_SECONDS}" ] && [ "${age}" -gt -300 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "see the backup timer: systemctl status onyourleft-restic-backup.timer"
+  fi
+}
+
+# The B2 key restic uses may write and hide files but never delete one, so a
+# stolen key cannot destroy the history: what it hides, the bucket keeps for
+# 30 days. Asked of B2 itself, with the key from its file. The key reaches
+# curl on its standard input, never its arguments, and nothing B2 answered is
+# printed: the answer holds a session token.
+check_b2_key() {
+  local name='inside: the B2 key is limited to one bucket and cannot delete files' deploy file id key answer capabilities
+  deploy="$(deploy_dir)"
+  file="${R}${deploy}/secrets-restic/b2-credentials"
+  if [ -z "${deploy}" ] || [ ! -f "${file}" ]; then
+    vps_fail "${name}" "secrets-restic/b2-credentials not found"
+    return
+  fi
+  id="$(sed -n 's/^[[:space:]]*aws_access_key_id[[:space:]]*=[[:space:]]*//p' "${file}" | head -n 1 | tr -d '\r\t ')"
+  key="$(sed -n 's/^[[:space:]]*aws_secret_access_key[[:space:]]*=[[:space:]]*//p' "${file}" | head -n 1 | tr -d '\r\t ')"
+  case "${id}:${key}" in
+    :* | *: | *'"'* | *\\*)
+      vps_fail "${name}" "secrets-restic/b2-credentials holds no key in the AWS credentials format"
+      return
+      ;;
+  esac
+  answer="$(printf 'user = "%s:%s"\n' "${id}" "${key}" |
+    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${B2_AUTHORIZE}" 2> /dev/null | tr -d ' \t\r\n')"
+  key=''
+  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${answer}" | head -n 1)"
+  if [ -z "${capabilities}" ]; then
+    vps_fail "${name}" "B2 did not say what the key may do"
+  elif grep -q '"deleteFiles"' <<< "${capabilities}"; then
+    vps_fail "${name}" "the key has deleteFiles; make one without it (docs/self-hosting/vps.md section 7)"
+  elif ! grep -qE '"bucketId":"[^"]+"' <<< "${answer}"; then
+    vps_fail "${name}" "the key is not limited to one bucket"
+  else
+    vps_pass "${name}"
+  fi
+  answer=''
+}
+
+# restic_environment <deploy dir>: the restic service's environment as
+# restic.compose.yaml gives it, NAME=value a line. It runs only from a timer,
+# so there is usually no container to inspect: Compose resolves the file.
+restic_environment() {
+  docker compose --project-directory "$1" -f "$1/restic.compose.yaml" config restic 2> /dev/null |
+    awk '/^    environment:$/ { e = 1; next }
+      e && /^      [^ ]/ { line = $0; sub(/^ +/, "", line); k = line; sub(/:.*/, "", k)
+        v = line; sub(/^[^:]*: ?/, "", v); gsub(/^"|"$/, "", v); print k "=" v; next }
+      { e = 0 }'
+}
+
+# The two containers that read the instance's data for a backup hold no
+# secret in their environment: no secret-named variable, and no value from
+# the instance's secrets or restic's credentials under any name.
+check_backup_environments() {
+  local name='inside: the backup and restic environments hold no secret' deploy id service rest backup='' restic env line var value file secret found=0
+  deploy="$(deploy_dir)"
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = backup ] && backup="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
+  done
+  restic="$([ -n "${deploy}" ] && restic_environment "${deploy}")"
+  if [ -z "${backup}" ]; then
+    vps_fail "${name}" "the backup service is not running"
+    return
+  fi
+  if [ -z "${restic}" ]; then
+    vps_fail "${name}" "restic.compose.yaml could not be read"
+    return
+  fi
+  env="${backup}"$'\n'"${restic}"
+  while IFS= read -r line; do
+    var="${line%%=*}"
+    value="${line#*=}"
+    [ -n "${value}" ] && [ "${var}" != "${line}" ] || continue
+    case "${var}" in *_DIR | *_FILE) continue ;; esac
+    grep -qE "${SECRET_NAME}" <<< "${var}" && found=$((found + 1))
+  done <<< "${env}"
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    secret="$(tr -d '\r\n' < "${file}" 2> /dev/null)"
+    [ -n "${secret}" ] && grep -qF -- "${secret}" <<< "${env}" && found=$((found + 1))
+  done < <({
+    source="$(secrets_source)"
+    [ -n "${source}" ] && find "${R}${source}" -type f 2> /dev/null
+    [ -n "${deploy}" ] && find "${R}${deploy}/secrets-restic" -type f 2> /dev/null
+  })
+  if [ "${found}" -eq 0 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "${found} found"
+  fi
+}
+
 inside() {
   if [ "$(id -u)" != 0 ]; then
     vps_fail "inside: running as root" "run it with sudo"
@@ -734,6 +873,9 @@ inside() {
   check_stack_images
   check_stack_secrets
   check_stack_environment
+  check_restic_snapshot
+  check_b2_key
+  check_backup_environments
 }
 
 usage() {

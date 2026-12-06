@@ -38,7 +38,9 @@
 #                           deploy.sh and env template the instance's tests read
 #   apps/instance/deploy/vps/compose.yaml, caddy/Caddyfile, instance.env.example
 #                           ... and the VPS deploy's three files that
-#                           vps-compose.test.ts reads (#3729)
+#                           vps-compose.test.ts reads (#3729), and the two of
+#                           the off-box backup it reads too (#3731):
+#                           restic.compose.yaml and restic/Dockerfile
 #   .github/dependabot.yml  which vps-compose.test.ts reads too (#3729)
 #   package.json  pnpm-lock.yaml  pnpm-workspace.yaml  .npmrc  .nvmrc
 #                           what the install resolves, its policies and Node
@@ -121,6 +123,7 @@ affects() {
     # vps-compose.test.ts reads these (#3729).
     apps/instance/deploy/vps/compose.yaml | apps/instance/deploy/vps/caddy/Caddyfile) return 0 ;;
     apps/instance/deploy/vps/instance.env.example) return 0 ;;
+    apps/instance/deploy/vps/restic.compose.yaml | apps/instance/deploy/vps/restic/Dockerfile) return 0 ;;
     .github/dependabot.yml) return 0 ;;
     apps/instance/deploy/*) return 1 ;;
     apps/instance/*) return 0 ;;

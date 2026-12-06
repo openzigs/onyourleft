@@ -56,7 +56,9 @@ ABOVE_CGNAT="$(octets 100 128 0 0)"
 # Values that must never appear in check.sh's output.
 SECRET_VALUES=(203.0.113.9 192.0.2.10 192.0.2.53 192.0.2.1 198.51.100.123 198.51.100.7
   2001:db8:bad::9 2001:db8:10::10 fd7a:115c:a1e0 "${TS4}" "${BELOW_CGNAT}" "${ABOVE_CGNAT}"
-  your-tailnet OpenSSH_9 acme.example.org)
+  your-tailnet OpenSSH_9 acme.example.org
+  K004fixturekeyid fixture-application-key-value fixture-restic-password fixtureaccount fixturebucketid
+  fixture-bucket fixture-session-token hc-ping.example.org)
 
 # The fake for every command check.sh runs: it prints a fixture file.
 write_fake() {
@@ -82,8 +84,19 @@ case "$(basename "$0")" in
   sysctl) cat "${F}/sysctl-$2" ;;
   swapon) cat "${F}/swapon" ;;
   journalctl) cat "${F}/journal" ;;
+  date) cat "${F}/now" ;;
   docker)
     case "$1" in
+      compose)
+        # restic.compose.yaml (#3731): `run … restic snapshots` and `config restic`.
+        case "$*" in
+          *restic.compose.yaml*' snapshots '*)
+            [ -e "${F}/restic-fails" ] && exit 1
+            cat "${F}/restic-snapshots"
+            ;;
+          *restic.compose.yaml*' config restic') cat "${F}/restic-config" 2> /dev/null ;;
+        esac
+        ;;
       info) cat "${F}/docker-logdriver" ;;
       network)
         case "$*" in
@@ -135,6 +148,11 @@ case "$(basename "$0")" in
     case "$*" in
       *ips-v4*) cat "${F}/cf-v4" ;;
       *ips-v6*) cat "${F}/cf-v6" ;;
+      *b2_authorize_account*)
+        printf '%s\n' "$*" > "${F}/b2-args"
+        cat > "${F}/b2-config"
+        cat "${F}/b2-authorize" 2> /dev/null
+        ;;
       *' http://'*) cat "${F}/http-redirect" 2> /dev/null ;;
       *' -D - '*) cat "${F}/https-headers" 2> /dev/null ;;
       *' https://'*) cat "${F}/status-$(basename "$(last "$@")")" 2> /dev/null ;;
@@ -155,7 +173,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl iptables ip6tables; do
+  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl iptables ip6tables date; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -364,6 +382,65 @@ stack_fixtures() {
   printf '/instance\n' | put container-c2.name
   printf 'backup: snapshot written\n' | put container-c3.log
   printf '/backup\n' | put container-c3.name
+  restic_fixtures
+}
+
+# The off-box backup (#3731): restic.compose.yaml beside compose.yaml, its
+# credentials folder, and what restic, Compose and B2 answer. "Now" is
+# 2026-12-06T12:00:00Z, and the newest snapshot is 2 h 45 min older.
+NOW=1796558400
+restic_fixtures() {
+  cp "${HERE}/restic.compose.yaml" "${ROOT}${DEPLOY}/restic.compose.yaml"
+  mkdir -p "${ROOT}${DEPLOY}/secrets-restic"
+  printf '[default]\naws_access_key_id = K004fixturekeyid\naws_secret_access_key = fixture-application-key-value\n' \
+    > "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
+  printf 'fixture-restic-password\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
+  printf 'https://hc-ping.example.org/fixture-backup\n' > "${ROOT}${DEPLOY}/secrets-restic/ping-backup"
+  printf '%s\n' "${NOW}" | put now
+  snapshot_at 2026-12-06T09:15:02.123456789Z
+  put restic-config << 'EOF'
+name: onyourleft-restic
+services:
+  restic:
+    cap_drop:
+      - ALL
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/restic/b2-credentials
+      RESTIC_CACHE_DIR: /cache
+      RESTIC_PASSWORD_FILE: /run/secrets/restic/restic-password
+      RESTIC_REPOSITORY_FILE: /run/secrets/restic/repository
+    image: onyourleft-restic:0123456789ab
+    read_only: true
+EOF
+  b2_answer '"listBuckets", "listFiles", "readFiles", "shareFiles", "writeFiles"' '"fixturebucketid"'
+}
+
+# snapshot_at <time>: restic's `snapshots --json` with one snapshot at that time.
+snapshot_at() {
+  printf '[{"time":"%s","tree":"aa11","paths":["/backups"],"hostname":"onyourleft","username":"","id":"bb22","short_id":"bb22"}]\n' \
+    "$1" | put restic-snapshots
+}
+
+# b2_answer <capabilities> <bucket id or null>: b2_authorize_account's answer.
+b2_answer() {
+  put b2-authorize << EOF
+{
+  "absoluteMinimumPartSize": 5000000,
+  "accountId": "fixtureaccount",
+  "allowed": {
+    "bucketId": $2,
+    "bucketName": "fixture-bucket",
+    "capabilities": [
+      $1
+    ],
+    "namePrefix": null
+  },
+  "apiUrl": "https://api000.backblazeb2.example.org",
+  "authorizationToken": "fixture-session-token",
+  "downloadUrl": "https://f000.backblazeb2.example.org",
+  "recommendedPartSize": 100000000
+}
+EOF
 }
 
 # daemon_json <ipv6 part>: the bootstrap's daemon.json, the IPv6 part varied.
@@ -397,6 +474,9 @@ INSIDE_NAMES=(
   "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
   "inside: no container's environment holds a secret value"
   "inside: a per-source cap of 256 connections on 80 and 443, both families, logging nothing"
+  "inside: the newest restic snapshot is under 7 hours old"
+  "inside: the B2 key is limited to one bucket and cannot delete files"
+  "inside: the backup and restic environments hold no secret"
 )
 
 run_inside() {
@@ -812,7 +892,10 @@ expect "inside: the backup runs another build of the instance image" "${STACK_IM
 new_inside
 : | put docker-ps-stack
 run_inside
-expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}"
+# The off-box backup's three find the deploy folder and the backup service
+# through the stack, so they fail with it (#3731).
+expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}" \
+  "${INSIDE_NAMES[24]}" "${INSIDE_NAMES[25]}" "${INSIDE_NAMES[26]}"
 
 new_inside
 printf '0\n' | put stat-secrets
@@ -843,7 +926,7 @@ expect "inside: the secret key in the instance's environment" "${STACK_ENV_NAME}
 new_inside
 printf 'BACKUP_SEED=fixture-secret-key-value\n' >> "${F}/container-c3.env"
 run_inside
-expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}"
+expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}" "${INSIDE_NAMES[26]}"
 
 new_inside
 printf 'SMTP_PASSWORD=hunter2\n' >> "${F}/container-c1.env"
@@ -917,6 +1000,94 @@ new_inside
 printf 'disabled\n' | put systemctl-is-enabled-onyourleft-connection-cap.service
 run_inside
 expect "inside: the cap's unit is not enabled, so a reboot loses it" "${CAP_NAME}"
+
+# The off-box backup (#3731): each line has fixtures that turn it, and only it, red.
+RESTIC_AGE_NAME="${INSIDE_NAMES[24]}"
+B2_KEY_NAME="${INSIDE_NAMES[25]}"
+BACKUP_ENV_NAME="${INSIDE_NAMES[26]}"
+
+new_inside
+snapshot_at 2026-12-06T05:00:01Z
+run_inside
+expect "inside: a snapshot 6 h 59 min 59 s old passes"
+
+new_inside
+snapshot_at 2026-12-06T05:00:00Z
+run_inside
+expect "inside: a snapshot exactly 7 hours old fails" "${RESTIC_AGE_NAME}"
+
+new_inside
+snapshot_at 2026-12-06T03:00:01-02:00
+run_inside
+expect "inside: a snapshot time with an offset is read with it (05:00:01Z)"
+
+new_inside
+snapshot_at 2026-12-06T07:00:00+02:00
+run_inside
+expect "inside: a positive offset moves the time back (05:00:00Z)" "${RESTIC_AGE_NAME}"
+
+new_inside
+printf '[]\n' | put restic-snapshots
+run_inside
+expect "inside: a repository with no snapshot of this host" "${RESTIC_AGE_NAME}"
+
+new_inside
+: > "${F}/restic-fails"
+run_inside
+expect "inside: restic could not list the snapshots" "${RESTIC_AGE_NAME}"
+
+new_inside
+b2_answer '"deleteFiles", "listBuckets", "listFiles", "readFiles", "writeFiles"' '"fixturebucketid"'
+run_inside
+expect "inside: a B2 key with deleteFiles" "${B2_KEY_NAME}"
+
+new_inside
+b2_answer '"listBuckets", "listFiles", "readFiles", "writeFiles"' null
+run_inside
+expect "inside: a B2 key for every bucket" "${B2_KEY_NAME}"
+
+new_inside
+: | put b2-authorize
+run_inside
+expect "inside: B2 did not answer" "${B2_KEY_NAME}"
+
+new_inside
+rm "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
+run_inside
+expect "inside: no B2 credentials file" "${B2_KEY_NAME}"
+
+new_inside
+run_inside
+if grep -qF 'fixture-application-key-value' "${F}/b2-args" || ! grep -qxF 'user = "K004fixturekeyid:fixture-application-key-value"' "${F}/b2-config"; then
+  bad "inside: the B2 key reaches curl on stdin, never in its arguments"
+else
+  ok "inside: the B2 key reaches curl on stdin, never in its arguments"
+fi
+
+new_inside
+printf 'RESTIC_PASSWORD=fixture-restic-password\n' >> "${F}/container-c3.env"
+run_inside
+expect "inside: the restic password in the backup's environment" "${STACK_ENV_NAME}" "${BACKUP_ENV_NAME}"
+
+new_inside
+printf 'NOTHING_TO_SEE=fixture-restic-password\n' >> "${F}/container-c3.env"
+run_inside
+expect "inside: the restic password's value under another name in the backup's environment" "${BACKUP_ENV_NAME}"
+
+new_inside
+edit "${F}/restic-config" 's#^      RESTIC_CACHE_DIR: /cache$#      RESTIC_CACHE_DIR: /cache\n      AWS_SECRET_ACCESS_KEY: fixture-application-key-value#'
+run_inside
+expect "inside: the B2 key in restic's environment" "${BACKUP_ENV_NAME}"
+
+new_inside
+edit "${F}/restic-config" 's#^      RESTIC_CACHE_DIR: /cache$#      RESTIC_CACHE_DIR: /cache\n      B2_SEED: fixture-secret-key-value#'
+run_inside
+expect "inside: the instance's secret key under another name in restic's environment" "${BACKUP_ENV_NAME}"
+
+new_inside
+: | put restic-config
+run_inside
+expect "inside: restic.compose.yaml that Compose cannot read" "${BACKUP_ENV_NAME}"
 
 # --- outside ---------------------------------------------------------------
 

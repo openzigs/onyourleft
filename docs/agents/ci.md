@@ -124,7 +124,9 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   ([#3776](https://github.com/openzigs/onyourleft/issues/3776), the owner's ruling of 2026-12-05).
   Every image `apps/instance/Dockerfile` and `apps/instance/deploy/vps/` name must be a DHI from
   `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:…`, or named with its reason and approving issue in
-  `apps/instance/deploy/image-exceptions.txt` (restic): `REL005` in `check-repo-rules.sh`, which
+  `apps/instance/deploy/image-exceptions.txt` (none since #3731, which builds restic from source on DHI
+  images in `deploy/vps/restic/Dockerfile`; a compose file names it as `${OYL_RESTIC_IMAGE}`, as it names
+  the instance image): `REL005` in `check-repo-rules.sh`, which
   since #3778 also reads a continued instruction, `RUN --mount=…,from=`, `# syntax=`, `ONBUILD` and
   a `Containerfile`, and fails closed on a line whose first word is not an instruction (`// syntax=`,
   a heredoc) and on a leading parser directive other than `# syntax=` and `# escape=`. Since #3803's

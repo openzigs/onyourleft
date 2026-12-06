@@ -332,3 +332,69 @@ vps_leaked() {
   done < <(LC_ALL=C grep -avE "${skip}" | vps_public_addresses)
   return "${found}"
 }
+
+# --- the off-box backup (#3731) ----------------------------------------------
+# What restic.sh, check.sh and restore-drill.sh share.
+
+# The host every snapshot is recorded under, whatever the container's own
+# hostname was, so `forget` and `snapshots` see one series.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_RESTIC_HOST=onyourleft
+
+# vps_restic <deploy dir> <restic args...>: one restic command, in its own
+# container, from restic.compose.yaml beside compose.yaml. The project
+# directory is the deploy folder, so `.env` there names the image and the
+# snapshot folder, and `./secrets-restic` is the credentials folder beside it.
+vps_restic() {
+  local here="$1"
+  shift
+  docker compose --project-directory "${here}" -f "${here}/restic.compose.yaml" run --rm -T restic "$@"
+}
+
+# vps_ping <file>: GET the URL the file holds (a healthchecks.io ping), and
+# true when it answered 2xx. The URL is a secret of the deployment: it goes to
+# curl on its standard input, as curl configuration, so it is never in a
+# process's arguments, and nothing of it is printed. A file that is missing,
+# or holds anything but one https URL with no quote, backslash or space, is a
+# failure and nothing is sent.
+vps_ping() {
+  local url
+  [ -f "$1" ] || return 1
+  url="$(head -n 1 "$1" 2> /dev/null | tr -d '\r')"
+  case "${url}" in
+    https://*) ;;
+    *) return 1 ;;
+  esac
+  case "${url}" in *'"'* | *\\* | *' '*) return 1 ;; esac
+  printf 'url = "%s"\n' "${url}" |
+    curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 -o /dev/null --config - > /dev/null 2>&1
+}
+
+# vps_iso_epoch <time>: an RFC 3339 time as restic writes it (fractional
+# seconds, `Z` or an offset), as Unix seconds. Arithmetic, not `date -d`,
+# which a Mac's date does not have. False for anything else.
+vps_iso_epoch() {
+  local y mo d h mi s tz off=0 era yoe mp doy doe
+  [[ "$1" =~ ^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] ||
+    return 1
+  y=$((10#${BASH_REMATCH[1]}))
+  mo=$((10#${BASH_REMATCH[2]}))
+  d=$((10#${BASH_REMATCH[3]}))
+  h=$((10#${BASH_REMATCH[4]}))
+  mi=$((10#${BASH_REMATCH[5]}))
+  s=$((10#${BASH_REMATCH[6]}))
+  tz="${BASH_REMATCH[8]}"
+  if [ "${tz}" != Z ]; then
+    off=$((10#${tz:1:2} * 3600 + 10#${tz:4:2} * 60))
+    [ "${tz:0:1}" = - ] && off=$((-off))
+  fi
+  # Days since 1970-01-01, the civil-calendar algorithm: the year starts in
+  # March, so the leap day is the year's last.
+  [ "${mo}" -le 2 ] && y=$((y - 1))
+  era=$((y / 400))
+  yoe=$((y - era * 400))
+  mp=$(((mo + 9) % 12))
+  doy=$(((153 * mp + 2) / 5 + d - 1))
+  doe=$((yoe * 365 + yoe / 4 - yoe / 100 + doy))
+  printf '%s' $(((era * 146097 + doe - 719468) * 86400 + h * 3600 + mi * 60 + s - off))
+}

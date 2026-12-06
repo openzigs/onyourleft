@@ -116,6 +116,15 @@ bash apps/instance/deploy/vps/smoke.sh
 # docs/self-hosting/vps.md section 6.
 bash apps/instance/deploy/vps/deploy.test.sh
 
+# The off-box backup and its restore drill (#3731), and their suites: restic.sh
+# with real git over a fixture repository and fake `docker`, `curl` and
+# `systemctl`; restore-drill.sh with a fake `docker` that keeps the drill's
+# volumes as files, so a leftover one is seen. No B2, no network. CI's
+# `checks` shard runs both. The scripts themselves run only on the box and on
+# the owner's throwaway drill machine: docs/self-hosting/vps.md section 7.
+bash apps/instance/deploy/vps/restic.test.sh
+bash apps/instance/deploy/vps/restore-drill.test.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by

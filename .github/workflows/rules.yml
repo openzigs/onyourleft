@@ -414,6 +414,10 @@ jobs:
       #   vps deploy tests -- #3730. The suite of the hosted deploy.sh: real git
       #   and gpg over a fixture repository with throwaway keys it makes, a fake
       #   `docker`, and the check that no workflow here reaches the box.
+      #   vps off-box backup and restore drill tests -- #3731. The suites of
+      #   restic.sh (real git over a fixture repository, fake `docker`, `curl`
+      #   and `systemctl`) and restore-drill.sh (fake `docker`, `fdesetup`,
+      #   `tmutil` and the rest): no B2, no network, no secret.
       #   `vps shellcheck` reads those scripts; it is its own entry because
       #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
@@ -501,6 +505,8 @@ jobs:
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
           'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
+          'vps off-box backup tests' 'bash apps/instance/deploy/vps/restic.test.sh'
+          'vps restore drill tests' 'bash apps/instance/deploy/vps/restore-drill.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as
