@@ -93,7 +93,8 @@ import { WorkoutGraph } from '../workout/WorkoutGraph';
 import { RideResultCard } from '../ride/RideResultCard';
 import { ThresholdOffer } from '../ride/ThresholdOffer';
 import { rideResultOf } from '../ride/ride-result';
-import { useRideSnapshot } from '../ride/useRideController';
+import { useRideScreenLock, useRideSnapshot } from '../ride/useRideController';
+import type { ScreenLockSource } from '../game/hud/wake-lock';
 import { SideCameraOnRide } from '../ride/SideCameraOnRide';
 import { useSideCamera } from '../ride/useSideCamera';
 import { manualLapSummary } from '../ride/manual-lap-text';
@@ -153,6 +154,13 @@ export interface RideViewProps {
    * beside the saved workouts, never saved.
    */
   readonly query?: string | undefined;
+  /**
+   * Where the screen lock comes from — #3830: held from Start until the ride
+   * is saved or discarded, or the rider leaves this screen. The source
+   * `main.tsx` builds for the app, the one the game is given; `undefined` in
+   * the accessibility suite, where the screen simply may dim.
+   */
+  readonly screenLock?: ScreenLockSource | undefined;
 }
 
 export function RideView({
@@ -161,6 +169,7 @@ export function RideView({
   analysis,
   sidePairing,
   query,
+  screenLock,
 }: RideViewProps): JSX.Element {
   if (controller === undefined) {
     return (
@@ -181,6 +190,7 @@ export function RideView({
       analysis={analysis}
       sidePairing={sidePairing}
       query={query}
+      screenLock={screenLock}
     />
   );
 }
@@ -204,14 +214,19 @@ function LiveRide({
   analysis,
   sidePairing,
   query,
+  screenLock,
 }: {
   readonly controller: RideController;
   readonly workouts: WorkoutPort | undefined;
   readonly analysis: AnalysisPort | undefined;
   readonly sidePairing: SidePairingPort | undefined;
   readonly query: string | undefined;
+  readonly screenLock: ScreenLockSource | undefined;
 }): JSX.Element {
   const snapshot = useRideSnapshot(controller);
+  // #3830: the screen stays on for the ride, paused included, and through its
+  // save or discard (`stopping`); a stopped or idle screen holds nothing.
+  useRideScreenLock(screenLock, rideInProgress(snapshot.phase) || snapshot.stopping);
   // #2307: read again once the rider accepts a test's estimate.
   const [thresholdVersion, setThresholdVersion] = useState(0);
   const own = useOwnThresholds(analysis, thresholdVersion);
