@@ -651,8 +651,15 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       setupRefused && loopbackPort !== undefined ? { open: setupAddress(loopbackPort) } : {},
     );
   }
+  // Nothing catches what a listener throws, and this process holds every
+  // room: the router's `upgrade` does not throw, and if it ever does the cost
+  // is this one socket. Nothing is logged of a request that got no further.
   listening.server.on('upgrade', (request, socket, head) => {
-    if (!router.upgrade(request, socket, head)) socket.destroy();
+    try {
+      if (!router.upgrade(request, socket, head)) socket.destroy();
+    } catch {
+      socket.destroy();
+    }
   });
 
   const open = (): void => {
