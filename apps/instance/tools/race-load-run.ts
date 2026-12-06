@@ -124,7 +124,7 @@ export function percentile(values: readonly number[], p: number): number | null 
 }
 
 /** A small seeded generator, so a rider's power noise is the same on every run. */
-function seeded(seed: number): () => number {
+export function seeded(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;
