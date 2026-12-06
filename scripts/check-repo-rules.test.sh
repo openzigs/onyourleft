@@ -2418,12 +2418,14 @@ fi
 # name (#3805, second review): `ops/vps.1/`, `deploy-old/` at the root,
 # `apps/instance/vps-old/`. `.gitignore` no longer ignores a copy-named
 # directory outside the deploy tree, so the files a deploy's `secrets/` holds,
-# its `.deployed` and its SSH client files are refused and ignored by their own
-# names at any depth, and a copy of one of those names is a copy like any other.
+# its `.deployed`, its SSH client files and its key `deploy_ed25519.pub` are
+# refused and ignored by their own names at any depth, and a copy of one of
+# those names is a copy like any other.
 moved_copies=(apps/instance/vps-old/secrets/instance-secret-key
   deploy-old/vps/secrets/instance-secret-key ops/vps.1/.deployed
   'backup/home copy/secrets/b2/application-key' 'apps/deploy copy/vps/known_hosts'
   ops/secrets/instance-secret-key.1 'ops/secrets/setup-code copy' backup/metrics-token.bak
+  ops/vps.1/deploy_ed25519.pub 'backup/deploy_ed25519.pub copy' ops/deploy_ed25519.pub.1
   apps/instance/deploy/vps/secrets-docs/instance-secret-key)
 new_fixture
 track_in_fixture "${moved_copies[@]}"
@@ -2435,7 +2437,8 @@ expect_refused "a deploy secret moved out of the deploy tree:" "${moved_copies[@
 # at the root, under `ops/`, `backup/` or `apps/instance/`.
 moved_corpus=()
 for secret in secrets/instance-secret-key secrets/b2/application-key secrets/discord-bot-token \
-  secrets/setup-code secrets/metrics-token secrets/smtp-password .deployed known_hosts ssh/ssh_config; do
+  secrets/setup-code secrets/metrics-token secrets/smtp-password .deployed known_hosts ssh/ssh_config \
+  deploy_ed25519.pub; do
   for place in '' ops/ backup/ apps/instance/; do
     for ending in ' copy' '-old' '.1' ' - Copy'; do
       moved_corpus+=("${place}vps${ending}/${secret}" "${place}home${ending}/${secret}"
@@ -3370,7 +3373,7 @@ cleanup_fixture
 for required in '.claude.json' '*.check.log' 'drill-*.txt' 'setup-log.txt' 'setup-log-*.txt' \
   'setup-log-*.md' '*.setup-log' '*.token' \
   'grafana-*.json' 'known_hosts' 'ssh_config' \
-  'apps*/instance*/deploy*/**/*.pub' 'caddy_data/' 'caddy_config/' \
+  'apps*/instance*/deploy*/**/*.pub' 'deploy_ed25519.pub' 'caddy_data/' 'caddy_config/' \
   'tailscaled.state' '*.hujson' 'tailscale-acl*.json'; do
   if grep -qxF -- "${required}" <<< "$(secret_entries | awk '{print $1}')"; then
     pass=$((pass + 1))

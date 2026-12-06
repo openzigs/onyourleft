@@ -128,6 +128,7 @@ id_dsa*.example
 id_ecdsa*.example
 id_ed25519*.example
 apps*/instance*/deploy*/**/*.pub
+deploy_ed25519.pub
 # An editor or backup copy of any of them is ignored as well (REL003 refuses a
 # copy of a refused name), and so is every other: a `.bak`, an editor's `~`, a
 # merge tool's `.orig`, nano's `.save`, vim's swap files and Emacs's autosave,
