@@ -802,8 +802,8 @@ npm view typescript-eslint peerDependencies.typescript
 # image must be pinned by digest (IMG005) and is pulled as its own step, so a
 # registry that will not serve it is IMG004 -- the registry, named -- rather
 # than an IMG001 that reads like a broken Dockerfile. Since #1231 every base
-# image must come from the project's GHCR mirror, ghcr.io/openzigs/ (IMG008),
-# never Docker Hub (§4c). ⚠️ Since #852 that is
+# image must come from the project's GHCR mirror (IMG008), never Docker Hub
+# (§4c), and since #3778 from its Docker Hardened Images, ghcr.io/openzigs/dhi/. ⚠️ Since #852 that is
 # EVERY `FROM`, in any case, with options such as `--platform=` before the
 # image; a stage naming an earlier stage, and `scratch`, are not base images.
 # Until then it read the first line beginning `FROM` alone. A base image already
@@ -812,8 +812,16 @@ npm view typescript-eslint peerDependencies.typescript
 # developer's machine, and 10 to 15 s on the CI runner, measured 2026-09-29.
 # In CI since #771 (§4c). Since #3776, for the shell-less Docker Hardened Image
 # base: no `RUN` in the final stage (IMG010, read before any pull), and the
-# built image runs as `node`, uid 1000, never root (IMG011).
+# built image runs as `node`, uid 1000, never root (IMG011). Since #3778 the
+# build runs as `docker buildx build` with BUILDX_METADATA_PROVENANCE=max and
+# --metadata-file, and every image BuildKit's provenance says the build
+# resolved -- each FROM, COPY --from=, RUN --mount from= and # syntax= image,
+# however the Dockerfile spells it -- must be a pin verify-dhi-pins.sh verifies
+# (IMG012, scripts/check-build-provenance.sh, BPV001-005). REL005 reads the
+# Dockerfile's text and can drift from BuildKit's parser; this cannot.
 bash scripts/check-instance-image.sh
+# The provenance reader's suite: jq and a stand-in pin listing, no Docker.
+bash scripts/check-build-provenance.test.sh
 
 # Its own suite (#841). A fake `docker`, `curl` and `sleep` go first on PATH,
 # the way check-third-party-notices.test.sh fakes `pnpm`, so it needs no Docker
@@ -845,18 +853,11 @@ bash scripts/make-instance-bundle.sh ghcr.io/openzigs/onyourleft-instance@sha256
 # the zip and reads the folder's mode back.
 bash scripts/make-instance-bundle.test.sh
 
-# The mirror's script and its suite (#1231). The script copies Docker Hub's
-# official image, by the digest the Dockerfile pins, to ghcr.io/openzigs/, and
-# needs skopeo and a GHCR login with `packages: write`, so it is run by
-# .github/workflows/mirror-base-image.yml and not by hand. The suite fakes
-# `skopeo` and needs neither; it runs in the required `checks` shard.
-bash scripts/mirror-base-image.sh
-bash scripts/mirror-base-image.test.sh
-
 # Docker Hardened Images (#3776). verify-dhi-image.sh checks an image pinned by
 # digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its
 # signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
-# and prints PASS or FAIL per image (DHI001-005). mirror-dhi-image.sh verifies
+# and prints PASS or FAIL per image (DHI001-006; since #3778, DHI006: the
+# signed payload must name dhi/<name> and carry the tag given). mirror-dhi-image.sh verifies
 # on dhi.io, copies by digest, with the linux/amd64 attestations only, to
 # ghcr.io/openzigs/dhi/, and verifies the copy (DHM001-005); --list prints
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
@@ -864,7 +865,13 @@ bash scripts/mirror-base-image.test.sh
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
 # --vex document clears, printing counts only (CVE001-002); it needs Trivy and
 # is run by scan-instance-image.yml. The three suites fake their tools and
-# run in the required `checks` shard.
+# run in the required `checks` shard. verify-dhi-pins.sh (#3778) is the one
+# of them that needs no login: it verifies every ghcr.io/openzigs/dhi/ pin
+# the Dockerfile and deploy/vps/ name, anonymously, in the required `checks`
+# shard (DHP001-003), so a pin is trusted because it verifies, not by its path.
+# Needs cosign, regctl and jq; its suite needs none.
+bash scripts/verify-dhi-pins.sh
+bash scripts/verify-dhi-pins.test.sh
 bash scripts/verify-dhi-image.sh [--vex-dir DIR] <registry>/<name>:<tag>@sha256:<digest>...
 bash scripts/mirror-dhi-image.sh [--list] [<name>:<tag>[@sha256:<digest>]...]
 bash scripts/scan-image-cves.sh [--vex FILE]... <image>

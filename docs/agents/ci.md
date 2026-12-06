@@ -104,39 +104,53 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   auth outage, which a logged-in pull goes through too, left a fork's pull request unauthenticated,
   and was the job's one secret — it was the stop-gap from 2026-10-09 to #1231's mirror, and both its
   steps are gone. (c), accepting re-runs, leaves `main` red on a day nobody chose. The mirror fixes
-  both failures, needs no secret in the required job, and a fork pulls the same image:
-  `apps/instance/Dockerfile` builds from `ghcr.io/openzigs/node:<tag>@<digest>`, **Docker Hub's own
-  digest**, unchanged, and `IMG008` (`scripts/check-instance-image.sh`) fails any base image from
-  elsewhere — a bare `node:…`, `docker.io/…`, another GHCR owner. `.github/workflows/mirror-base-image.yml`
-  copies it (`scripts/mirror-base-image.sh`: `skopeo copy --all --preserve-digests` by the pinned
-  digest, then a read-back from GHCR by that digest). That workflow is **not a required check** and
-  holds the run's own `GITHUB_TOKEN` with `packages: write` and `contents: read`, nothing more; it
-  runs on a push to `main` that touches the Dockerfile, the script or itself, and by hand; it has
-  **no pull request trigger** since #3776, because its `dhi` job reads a repository secret
-  (`WF002`). It copies only a digest GHCR does not already serve. Why a mirror is safe to trust: the
-  Dockerfile pins the digest, and a registry cannot serve other bytes under one, so a tampered tag
-  cannot change a build. ⚠️ **Do not prune the mirror's untagged versions** (a cleanup policy would break builds of older commits); swapping the `FROM` back to Docker Hub's `node` at the same digest is a valid local fallback. ⚠️ **The GHCR package must be PUBLIC** — the required job and a
-  self-hoster both pull it anonymously, and GHCR creates a package private, changeable only by its
-  owner in the package's settings. Until it is public every pull outside the mirror workflow fails
-  as `IMG004`, naming `ghcr.io`. ⚠️ **To move the base image**: change the digest (and tag) in both
-  `FROM` lines to Docker Hub's, read with `docker buildx imagetools inspect node:<tag>`; then run
-  the mirror workflow by hand (`workflow_dispatch`) on that pull request's branch to copy it across
-  before a re-run of its required check pulls it.
+  both failures, needs no secret in the required job, and a fork pulls the same image. Until #3778
+  the mirror was of Docker Hub's own `node` image (`ghcr.io/openzigs/node`, copied by a `mirror` job
+  and `scripts/mirror-base-image.sh`, both retired); since #3778 it is of the Docker Hardened Images
+  in the next entry: `apps/instance/Dockerfile` builds from `ghcr.io/openzigs/dhi/node:<tag>@<digest>`,
+  **dhi.io's own digest**, unchanged, and `IMG008` (`scripts/check-instance-image.sh`) fails any base
+  image from elsewhere — a bare `node:…`, `docker.io/…`, another GHCR owner, the retired
+  `ghcr.io/openzigs/node`. Why a mirror is safe to trust: the Dockerfile pins the digest, and a
+  registry cannot serve other bytes under one, so a tampered tag cannot change a build; and the
+  required check verifies every pinned digest's signature (`scripts/verify-dhi-pins.sh`).
+  ⚠️ **Do not prune the mirror's untagged versions** (a cleanup policy would break builds of older
+  commits). ⚠️ **The GHCR package must be PUBLIC** — the required job and a self-hoster both pull it
+  anonymously, and GHCR creates a package private, changeable only by its owner in the package's
+  settings. Until it is public every pull outside the mirror workflow fails as `IMG004`, naming
+  `ghcr.io`. ⚠️ **To move the base image**: the owner runs the mirror workflow by hand on `main` with
+  `dhi_images` (`<name>:<tag>` each), and a pull request pins the references it prints in both
+  `FROM` lines.
 - **Docker Hardened Images: the hosted box's images, verified and mirrored**
   ([#3776](https://github.com/openzigs/onyourleft/issues/3776), the owner's ruling of 2026-12-05).
   Every image `apps/instance/Dockerfile` and `apps/instance/deploy/vps/` name must be a DHI from
-  `ghcr.io/openzigs/dhi/<name>@sha256:…`, or named with its reason and approving issue in
-  `apps/instance/deploy/image-exceptions.txt` (restic; and, until #3778 pins the DHI node images, the
-  Docker Hub base): `REL005` in `check-repo-rules.sh`. `mirror-base-image.yml`'s `dhi` job (one per image,
+  `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:…`, or named with its reason and approving issue in
+  `apps/instance/deploy/image-exceptions.txt` (restic): `REL005` in `check-repo-rules.sh`, which
+  since #3778 also reads a continued instruction, `RUN --mount=…,from=`, `# syntax=`, `ONBUILD` and
+  a `Containerfile`, and fails closed on a line whose first word is not an instruction (`// syntax=`,
+  a heredoc) and on a leading parser directive other than `# syntax=` and `# escape=`. Since #3803's
+  second review it reads a narrower language rather than chasing BuildKit's parser: a continuation
+  that splits a word, a quote, backslash or backtick in a flag, a control character, a non-ASCII
+  instruction line and any `<<` are refused. It is the fast check; the authoritative one is
+  `IMG012` in the required image check, which builds with `BUILDX_METADATA_PROVENANCE=max` and
+  fails unless every image BuildKit's provenance says the build resolved is a pin
+  `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to
+  build, the shell-less runtime image to run), and the required `checks` shard verifies every such
+  pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP003`, each attestation's statement tied
+  to the pinned manifest by `DHI007`): a name under `dhi/` proves nothing, because any branch's
+  workflow could push there. `WF003` fails if that step leaves the `checks` job. `mirror-base-image.yml`'s `dhi` job (one per image,
   listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
   workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
   runs its own copy of a workflow, `if:` and all, with the repository's secrets, so `WF002` also
   fails any workflow that names the credential and has a `pull_request` trigger of either kind.
+  Since #3803 (owner ruling 2026-12-05) both are secrets of the `dhi-mirror` environment, which
+  only `main` can deploy to: `WF002` fails a `dhi` job without `environment: dhi-mirror`, a `vars.`
+  fallback, and any other job that names the environment.
   It verifies each image on dhi.io (`scripts/verify-dhi-image.sh`, against the committed key
   `scripts/dhi/dhi-2.pub`), copies it by digest with its attestations, and verifies the copy. The CVE
   scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
   published rather than when the tree does, so it runs on image-changing pull requests, on `main`
-  and daily, and is red on the Docker Hub base until #3778.
+  and daily. Since #3778 it passes the final stage's base's VEX document (`--vex`), fetched and
+  verified by `verify-dhi-image.sh --vex-dir`.
 - **The published image is its own workflow, and not a gate**
   ([#2786](https://github.com/openzigs/onyourleft/issues/2786)).
   [`.github/workflows/instance-image.yml`](../../.github/workflows/instance-image.yml) builds the
@@ -2079,8 +2093,11 @@ From #1231's stop-gap of 2026-10-09 to its GHCR mirror there was a third, `Log i
 (with a `Log out of Docker Hub` at the end of the job), reading a read-only Docker Hub token, the
 repository secret `DOCKERHUB_TOKEN`, and the repository variable `DOCKERHUB_USERNAME`. Both steps
 are gone: the base image is pulled anonymously from `ghcr.io` (§"Its pull-rate limit DID apply
-here"), so the job holds no secret. The secret and the variable stay: since #3776 the `dhi` job of `mirror-base-image.yml` is the one
-place that reads them, and `WF002` keeps it so.
+here"), so the job holds no secret. Since #3776 the `dhi` job of `mirror-base-image.yml` is the one
+place that reads the token, and `WF002` keeps it so. Since the owner's ruling of 2026-12-05 on #3803
+it reads `DOCKERHUB_TOKEN` and `DOCKERHUB_USERNAME` as the secrets of the GitHub environment
+`dhi-mirror`, which only `main` can deploy to, with no `vars.` fallback; the repository-level copies
+are deleted once a mirror run with the environment has passed.
 
 > ⚠️ **The workflow's `name:` and its last job's `name:` are both `Repository rules`, and `main`
 > requires a status check whose context is exactly that string.** Rename either and the required

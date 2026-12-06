@@ -33,7 +33,12 @@
 # signature against the committed DHI key, the provenance, SBOM and VEX
 # attestations); copy it BY DIGEST, so every digest is preserved; then verify
 # the copy on GHCR the same way, which is the read-back: a copy whose
-# attestations did not arrive fails there. A digest GHCR already serves and
+# attestations did not arrive fails there. Both are verified WITH the tag
+# (#3778; #3779's review, F7): verify-dhi-image.sh requires the signature
+# Docker made for that digest to name dhi/<name> and to carry <tag>, so a
+# digest written beside the wrong tag -- the `-dev` image's under the runtime
+# tag -- fails as DHI006 on every run, a push to main included, and is never
+# copied under that tag. A digest GHCR already serves and
 # that verifies there is not copied again; one GHCR serves that does NOT
 # verify (a copy cut off part-way) is verified on dhi.io and copied again.
 #
@@ -152,22 +157,25 @@ for image in "${images[@]}"; do
   IFS=$'\t' read -r name tag digest <<< "${image}"
   source="${SOURCE}/${name}@${digest}"
   target="${MIRROR}/${name}@${digest}"
+  # What is verified: the same digest, with the tag it is pinned under.
+  tagged_source="${SOURCE}/${name}:${tag}@${digest}"
+  tagged_target="${MIRROR}/${name}:${tag}@${digest}"
   if regctl manifest head "${target}" >/dev/null 2>&1; then
-    if verify "${target}"; then
+    if verify "${tagged_target}"; then
       printf 'mirror-dhi-image: already mirrored %s\n' "${target}"
       printf 'mirror-dhi-image: PINNED %s/%s:%s@%s\n' "${MIRROR}" "${name}" "${tag}" "${digest}"
       continue
     fi
-    printf 'mirror-dhi-image: %s is on GHCR but does not verify; copying it again.\n' "${target}"
+    printf 'mirror-dhi-image: %s is on GHCR but does not verify; copying it again.\n' "${tagged_target}"
   fi
   started="${SECONDS}"
-  verify "${source}" || fail "DHM003 ${source} did not verify; it is not copied."
+  verify "${tagged_source}" || fail "DHM003 ${tagged_source} did not verify; it is not copied."
   printf 'mirror-dhi-image: %4ds verified %s\n' "$((SECONDS - started))" "${source}" >&2
   started="${SECONDS}"
   copy "${name}" "${tag}" "${digest}" ||
     fail "DHM004 could not copy ${source} to ${MIRROR}/${name}:${tag} with the ${PLATFORM} referrers."
   printf 'mirror-dhi-image: %4ds copied %s\n' "$((SECONDS - started))" "${source}" >&2
-  verify "${target}" ||
-    fail "DHM005 ${target} does not verify after the copy: its signature or attestations did not arrive."
+  verify "${tagged_target}" ||
+    fail "DHM005 ${tagged_target} does not verify after the copy: its signature or attestations did not arrive. It stays on GHCR under its digest, which nothing may pin until it verifies: delete that version in the package's settings on GHCR, or run this again to copy it again."
   printf 'mirror-dhi-image: PINNED %s/%s:%s@%s\n' "${MIRROR}" "${name}" "${tag}" "${digest}"
 done

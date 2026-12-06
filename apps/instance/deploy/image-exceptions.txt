@@ -17,7 +17,3 @@
 # exception, and scanned for CVEs. Used by the off-box backup (#3731).
 docker.io/restic/restic #3776 DHI has no restic image; the upstream image, digest-pinned and CVE-scanned, by the owner's ruling of 2026-12-05
 
-# TEMPORARY. The instance's base today: Docker Hub's node image as mirrored by
-# #1231. It stays until the mirror workflow has copied the
-# DHI node images; #3778 pins them and removes this line.
-ghcr.io/openzigs/node #3778 not yet switched: the DHI node images have not been mirrored yet (#3776)
