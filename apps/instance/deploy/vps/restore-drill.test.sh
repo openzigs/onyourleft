@@ -421,10 +421,19 @@ run
 expect "no secrets-restic/ stops the drill at hygiene" 1 'hygiene|'
 
 new_case
+# The work directory and secrets-restic/ are elsewhere, on encrypted volumes:
+# only the Docker data root's check can stop this one.
+WORK="${tmp}/elsewhere/drill-work"
+mkdir -p "${WORK}"
 printf '%s\n' "${tmp}/home" > "${F}/external"
 : > "${F}/filevault-off-disk9s1"
 run
 expect "a Mac whose home volume (Docker Desktop's disk image) is not encrypted stops the drill" 1 'hygiene|'
+if grep -q "^FAIL hygiene -- Docker's data root" <<< "${out}" && [ "$(grep -c '^PASS hygiene' <<< "${out}")" = 3 ]; then
+  ok "a Mac's unencrypted home volume: the Docker data root line is the one that fails"
+else
+  bad "a Mac's unencrypted home volume: the Docker data root line is the one that fails"
+fi
 
 new_case
 printf 'Linux\n' > "${F}/uname"

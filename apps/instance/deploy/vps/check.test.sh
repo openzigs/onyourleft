@@ -1263,6 +1263,20 @@ printf 'Zml4dHVyZS1yZXN0aWMtcGFzc3dvcmQ==\n' > "${ROOT}${DEPLOY}/secrets-restic/
 printf 'Zml4dHVyZS1zZWNyZXQta2V5LXZhbHVl==\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
 run_inside
 expect "inside: secrets ending in == are not a false FAIL"
+
+# Each of secret_values' two guards on its own. A one-line secret holding an
+# `=` is searched for whole only, never split: "Q=bin" would match "bin" in
+# every PATH. And in a file of several lines, a line that is base64 ending in
+# `==` is not read as a name and the value "=".
+new_inside
+printf 'Q=bin\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
+run_inside
+expect "inside: a one-line secret with an = in it is searched for whole only"
+new_inside
+printf 'Zml4dHVyZS1hYmM=\nYW5vdGhlcg==\n' > "${ROOT}${DEPLOY}/secrets/two-line-key"
+printf '1000 600\n' | put stat-two-line-key
+run_inside
+expect "inside: a file of base64 lines ending in = or == is not split at its padding"
 new_inside
 printf 'Zml4dHVyZS1yZXN0aWMtcGFzc3dvcmQ==\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
 printf 'Zml4dHVyZS1zZWNyZXQta2V5LXZhbHVl==\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
