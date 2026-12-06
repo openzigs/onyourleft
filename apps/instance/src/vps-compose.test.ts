@@ -180,6 +180,8 @@ describe('deploy/vps/compose.yaml — what is published (#3729)', () => {
         'volumes',
         ...hardening,
       ],
+      // #3732: no ports, no networks entry, no tmpfs.
+      alloy: ['command', 'depends_on', 'environment', 'image', 'restart', 'volumes', ...hardening],
     };
     for (const name of SERVICE_NAMES) {
       expect(keys(name), name).toEqual([...(expected[name] ?? [])].sort());
@@ -194,8 +196,8 @@ describe('deploy/vps/compose.yaml — what is published (#3729)', () => {
     ).toEqual(['image']);
   });
 
-  it('runs migrate, instance, backup and caddy, and no tunnel', () => {
-    expect(SERVICE_NAMES).toEqual(['migrate', 'instance', 'backup', 'caddy']);
+  it('runs migrate, instance, backup, caddy and alloy, and no tunnel', () => {
+    expect(SERVICE_NAMES).toEqual(['migrate', 'instance', 'backup', 'caddy', 'alloy']);
     expect(CODE).not.toMatch(/cloudflared|tailscale\/tailscale/);
   });
 
@@ -416,6 +418,8 @@ describe('deploy/vps/compose.yaml — hardening and limits (#3729, #3806’s rev
       expect(service(name), name).toMatch(/^ {4}tmpfs:\n {6}- \/tmp:size=64m$/m);
     }
     expect(service('caddy')).not.toContain('tmpfs:');
+    // #3732: Alloy writes only its data volume.
+    expect(service('alloy')).not.toContain('tmpfs:');
   });
 
   it('caps memory and processes on every service, within the 4 GB box with room left for the host', () => {
@@ -435,7 +439,7 @@ describe('deploy/vps/compose.yaml — hardening and limits (#3729, #3806’s rev
         /^ {6}migrate:\n {8}condition: service_completed_successfully$/m,
       );
     }
-    const together = ['instance', 'backup', 'caddy'].reduce(
+    const together = ['instance', 'backup', 'caddy', 'alloy'].reduce(
       (sum, name) => sum + (memory.get(name) ?? Number.NaN),
       0,
     );
@@ -455,6 +459,20 @@ describe('deploy/vps/compose.yaml — secrets (#3729, ADR 0080 D-4)', () => {
     for (const name of ['migrate', 'backup', 'caddy']) {
       expect(service(name), name).not.toMatch(/secrets/i);
     }
+    // #3732: Alloy has a folder of its own, and not this one.
+    expect(service('alloy')).not.toMatch(/\.\/secrets:/);
+  });
+
+  it('mounts Alloy’s own secrets folder read-only, on Alloy only (#3732)', () => {
+    expect(service('alloy')).toMatch(/^ {6}- \.\/secrets-alloy:\/run\/secrets\/alloy:ro$/m);
+    for (const name of SERVICE_NAMES) {
+      if (name !== 'alloy') expect(service(name), name).not.toContain('secrets-alloy');
+    }
+    // Its config read-only too, and the host's numbers read-only.
+    expect(service('alloy')).toMatch(/^ {6}- \.\/alloy:\/etc\/alloy:ro$/m);
+    expect(service('alloy')).toMatch(
+      /^ {6}- \/var\/lib\/onyourleft\/host-metrics:\/host-metrics:ro$/m,
+    );
   });
 
   it('puts no secret-named variable in any service’s environment, and none in the .env template', () => {
@@ -471,6 +489,37 @@ describe('deploy/vps/compose.yaml — secrets (#3729, ADR 0080 D-4)', () => {
     expect(ENV_TEMPLATE).toMatch(/^OYL_VPS_HOSTNAME=$/m);
     for (const line of ENV_TEMPLATE.split('\n')) {
       if (/^[A-Z0-9_]+=/.test(line)) expect(line).toMatch(/=$/);
+    }
+  });
+});
+
+describe('deploy/vps/compose.yaml — Alloy (#3732)', () => {
+  const alloy = service('alloy');
+  const command = [...alloy.matchAll(/^ {6}- (\S+)$/gm)].map((match) => match[1] ?? '');
+
+  it('pins the Docker Hardened Alloy image from the project mirror, by digest', () => {
+    expect(setting('image', alloy)).toMatch(
+      /^ghcr\.io\/openzigs\/dhi\/alloy:[0-9.]+-debian13@sha256:[0-9a-f]{64}$/,
+    );
+  });
+
+  it('turns reporting off, keeps its HTTP server on its own loopback, and offers no support bundle', () => {
+    expect(command).toContain('--disable-reporting');
+    expect(command).toContain('--server.http.listen-addr=127.0.0.1:12345');
+    expect(command).toContain('--server.http.disable-support-bundle');
+    expect(command).toContain('/etc/alloy/config.alloy');
+    expect(alloy).not.toMatch(/^\s*(ports|expose|network_mode|user):/m);
+  });
+
+  it('takes its push URL and user from .env, required, and no token from the environment', () => {
+    const env = environment('alloy');
+    expect([...env.keys()].sort()).toEqual([
+      'OYL_ALLOY_REMOTE_WRITE_URL',
+      'OYL_ALLOY_REMOTE_WRITE_USER',
+    ]);
+    for (const [key, value] of env) {
+      expect(value, key).toMatch(new RegExp(`^\\$\\{${key}:\\?[^}]+\\}$`));
+      expect(ENV_TEMPLATE, key).toMatch(new RegExp(`^${key}=$`, 'm'));
     }
   });
 });

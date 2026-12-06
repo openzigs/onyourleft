@@ -562,11 +562,16 @@ value it is, not the value.
 ### 3. Where secrets live
 
 - Secrets live **only** in `OYL_INSTANCE_SECRETS_DIR` on the box and in the owner's password manager.
-  **One exception, accepted by the owner on 2026-12-06 (#3731):** restic's credentials live in
-  `secrets-restic/` beside the deploy files, not under that folder, because a subfolder of the
-  instance's secrets folder would be readable by the instance container; the monthly restore drill
-  also needs a read-only key for the bucket in a clone on the owner's computer, for the drill only.
-  Any further exception is written here, with its issue, and needs the owner's acceptance too.
+  **Two exceptions**, each a folder beside the deploy files rather than under that one, because a
+  container that mounted a subfolder of the instance's secrets folder could reach the instance's:
+  - **`secrets-restic/`** (#3731, accepted by the owner on 2026-12-06): restic's credentials, uid 1000
+    and 0700, files 0600, mounted on restic alone. The monthly restore drill also needs a read-only key
+    for the bucket in a clone on the owner's computer, for the drill only.
+  - **`secrets-alloy/`** (#3732, merged with #3840): Alloy's remote-write token and its own copy of the
+    instance's metrics token, uid 473 and files 0400, mounted on Alloy alone. Written here by #3731's
+    review; the owner's acceptance is not recorded.
+  `check.sh --inside` holds the owner, modes and mounts of both. Any further exception is written here,
+  with its issue, and needs the owner's acceptance too.
 - `.env` holds **no secret**. `.env.example` holds placeholders (root `CLAUDE.md` §7 on ignore rules).
 - MCP credentials go in **user-scope** configuration, never in a committed `.mcp.json`.
 

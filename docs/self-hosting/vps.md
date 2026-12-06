@@ -6,9 +6,9 @@ is written for any self-hoster, and it names no provider and no host: wherever a
 `<host>`, `<ops user>` or `<box address>`.
 
 It covers the accounts and the host (hardening the accounts before you create any, the bootstrap that
-hardens the box, and the checklist that proves it) and then the compose stack: the instance behind
-Caddy, which ends TLS on the box, the deploy of a signed tag, and the off-box backup with its monthly
-restore drill (section 7). Alerting comes in a later section.
+hardens the box, and the checklist that proves it), then the compose stack: the instance behind
+Caddy, which ends TLS on the box, the deploy of a signed tag (section 6), alerting off the box
+(section 7), and the off-box backup with its monthly restore drill (section 8).
 
 ## 1. Before you create the first provider account
 
@@ -36,6 +36,11 @@ account names, not the provider's account or project IDs (the hosted deploy rule
 - An **ops user** on it that you log in as: the image's default user, or one you create. It needs your
   SSH public key in `~/.ssh/authorized_keys` and membership of the `sudo` group. The bootstrap creates
   no user and touches no key.
+- The ops user **must not be in the `docker` group**. That group is root without a password: anyone in
+  it can start a container that mounts `/`. Outside it, a stolen SSH key is not root on its own. Root
+  also takes the sudo password, which is in your password manager, and every `sudo` sends a push
+  (section 7). That is why every Docker command below runs with `sudo`. The bootstrap stops if the
+  ops user is in the group.
 - A **Tailscale** account (the free Personal plan is enough) and Tailscale on the computer you work
   from. After the bootstrap, SSH to the box works **only over the tailnet**. A tailnet node's key
   **expires** by default, and when the box's key expires it drops off the tailnet and SSH is gone until
@@ -169,9 +174,17 @@ and that **no public address** is in `/var/log` (the binary login records includ
 any container's logs. Once the stack runs (section 5) it also checks that Docker publishes only Caddy's
 80/tcp and 443/tcp, that every running image is the one `compose.yaml` pins (and the instance image the
 one `.env` names), that the secrets folder is owned by uid 1000 with mode 0600 files and is mounted on
-the instance alone, and that no container's environment holds a secret. Once the off-box backup runs
-(section 7) it also checks that the newest restic snapshot is under 7 hours old, that the B2 key is
-limited to one bucket and has no `deleteFiles`, and that the `backup` and `restic` environments hold no
+the instance alone, and that no container's environment holds a secret. Once alerting is set up (section 7)
+it checks that no fail2ban, CrowdSec or request-capturing error tracker is installed or running, that SSH
+logins and `sudo` push through PAM with the topic in a root-only file, that the daily check and host
+metrics timers are on with the ping URL in a root-only file and the host's numbers fresh, and that
+Alloy's secrets folder is uid 473 with mode 0400 files, mounted on Alloy alone, holding the instance's own
+metrics token.
+Once the off-box backup runs (section 8) it also checks that the newest complete restic snapshot is
+under 7 hours old and the local snapshot it copied under 7 hours old too, that the restic image is the one
+built at the deployed commit, that `secrets-restic/` is uid 1000 and 0700 with 0600 files and mounted by
+restic alone, that the B2 key holds exactly four capabilities on one bucket, that the bucket's lifecycle
+rule deletes a hidden file within 21 days, and that the `backup` and `restic` environments hold no
 secret. The tailnet's own range, the box's own addresses, its gateway and resolvers, and
 the time servers it asked (in the journal and `/var/log` only) are not a rider's, and are left out.
 
@@ -188,9 +201,9 @@ written to be safe to quote; anything you add by hand is not checked.
 
 ## 5. The compose stack
 
-`apps/instance/deploy/vps/compose.yaml` runs four services: the deploy's `migrate` step, the `instance`,
-a `backup` that snapshots locally, and `caddy`, which ends TLS on the box with a Let's Encrypt
-certificate. There is no tunnel. **Only Caddy publishes a port**, and only TCP 80 and 443, on IPv4 and
+`apps/instance/deploy/vps/compose.yaml` runs five services: the deploy's `migrate` step, the `instance`,
+a `backup` that snapshots locally, `caddy`, which ends TLS on the box with a Let's Encrypt
+certificate, and `alloy`, which sends the box's metrics off it (section 7). There is no tunnel. **Only Caddy publishes a port**, and only TCP 80 and 443, on IPv4 and
 IPv6. HTTP/3 is off, so nothing listens on UDP. Every image is a Docker Hardened Image: Caddy is pinned by
 digest from the project's mirror, and the instance image is built on the box from an owner-signed tag.
 The runtime image has no shell, so no service starts one.
@@ -200,7 +213,8 @@ The runtime image has no shell, so no service starts one.
 In `apps/instance/deploy/vps/` on the box:
 
 1. Copy `instance.env.example` to `.env` and fill it in: the image you built, the public hostname
-   (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, and a backup directory. **`.env` holds no
+   (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, a backup directory, and your Grafana Cloud
+   stack's Prometheus push URL and user (section 7). **`.env` holds no
    secret.** The instance makes its secret key and metrics token itself, in `secrets/`, the first time it
    starts (ADR 0080 D-4).
 2. Make the two folders the instance's user (uid 1000) writes:
@@ -211,7 +225,7 @@ In `apps/instance/deploy/vps/` on the box:
    sudo chmod 700 secrets
    ```
 
-3. Start it: `docker compose up -d`. Caddy gets its certificate on the first request to the hostname.
+3. Start it: `sudo docker compose up -d`. Caddy gets its certificate on the first request to the hostname.
 
 The instance believes the `X-Forwarded-For` header only from Caddy's two fixed addresses. Caddy writes
 that header itself and throws away any copy a client sent, so each rider keeps their own rate-limit
@@ -233,7 +247,7 @@ default capacity is 50 riders.
   reload keeps the room sockets open (`stream_close_delay`). To reload:
 
   ```bash
-  docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
+  sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
     --address unix//config/caddy/admin.sock
   ```
 
@@ -262,10 +276,11 @@ IPv6 client land in separate rate-limit buckets (challenge and room join), both 
 upstream and over an IPv6 hop to the instance. It checks that a Caddy reload under two riders drops
 neither socket, that an idle lobby socket stays open for three minutes, and that no client address
 reaches the logs. Last comes the error-log test. It takes about six minutes and prints `PASS`/`FAIL`
-lines only:
+lines only. `-g docker` runs it as you with the `docker` group for this one command, so its client
+containers still run as your uid, as they do in development:
 
 ```bash
-bash apps/instance/deploy/vps/smoke.sh
+sudo -g docker bash apps/instance/deploy/vps/smoke.sh
 ```
 
 Run it on the box before go/no-go **with the real stack down**, because it uses the same subnets, and
@@ -322,11 +337,18 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    `main`, and refuses a lightweight tag, an unsigned tag, a tag signed by any key but the pinned one,
    and a tag whose commit is not on `main`.
 2. It checks the tagged commit out, so the compose file and the Caddyfile are the tag's. The clone must
-   have no changes to tracked files.
+   have no changes to tracked files. From here until the new image is up, a `FAIL` checks the commit
+   that is running out again (the one `.deployed` records; with none, where the clone was), so a
+   refused deploy leaves the clone as it found it.
 3. It verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
    start an image whose CVE scan fails**.
 4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first. If
-   the new image does not answer `/ready`, it rolls back by itself.
+   the new image does not answer `/ready`, it rolls back by itself. The room counts and the snapshot
+   use the compose file of the commit that is running, not the new tag's. The snapshot is taken
+   whenever `.deployed` records an image, even when nothing is running (an instance you stopped by
+   hand still has data the migration moves on). If `docker compose ps` fails and no image is
+   recorded, there is nothing to take the snapshot with, and the deploy is refused even with
+   `--interrupt-rides`.
 5. It starts the backup service and Caddy, and **reloads** Caddy's config. A reload keeps every open
    socket, so a Caddyfile change never needs a restart.
 6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
@@ -360,7 +382,13 @@ output is lost when the connection drops.
 bash apps/instance/deploy/vps/deploy.sh --rollback
 ```
 
-This goes back to the previous image and the previous tag's checkout. It restores the pre-deploy
+This goes back to the previous image and the previous tag's checkout. It does not take `.deployed`'s
+word for where that is. Before anything stops, it verifies the previous tag again as a deploy does
+(signed by the pinned key, carrying its own name, its commit on `main`). It does this from the clone,
+without fetching, so a rollback does not wait on origin. It refuses unless that tag points at the
+previous commit and the previous image is the one built from it. The one exception is an instance
+that was running before `deploy.sh` first ran: that instance came from no tag, and the rollback to it
+says that there is no signature to check. It restores the pre-deploy
 snapshot first, because the new build's migrations may have moved the database on. Anything written
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
 long it took.
@@ -450,7 +478,100 @@ If `--deploy` fetched the tag and the tag then failed a check, it deletes the ta
 so a corrected tag of that name on origin is not refused later. A tag that was in your clone before is
 never deleted.
 
-## 7. The off-box backup and the restore drill
+## 7. Alerting off the box
+
+The box tells you when it is down and when someone is on it, from outside it: an alert must still arrive
+when the box cannot send one. Four free services do the telling, each set up in **your own account**,
+never in the repository: **Grafana Cloud Free** (metrics and alert rules, delivering by email and ntfy),
+**healthchecks.io** (the daily check's dead man's switch), **Better Stack Free** (an uptime monitor on the
+public hostname) and **ntfy** (pushes to your phone). Contact points, notification policies, topics and
+ping URLs live in those accounts and your password manager. None of them is written in the repository, an
+issue or a pull request.
+
+There is no error tracker that captures requests, and no fail2ban or CrowdSec: each would keep riders'
+addresses. `check.sh --inside` fails if one is installed or running.
+
+### 7.1 What runs
+
+- **Alloy**, the `alloy` service in `compose.yaml` (a Docker Hardened Image, pinned by digest). It scrapes
+  the instance's `/metrics` with the instance's metrics token, its `/ready`, Caddy's internal metrics
+  listener and the host's numbers, keeps only the metric names on the allowlist in
+  `apps/instance/deploy/vps/alloy/config.alloy`, and writes them to your Grafana Cloud stack with a token
+  that can only write metrics. **Metrics only: it sends no logs.** It publishes no port, its reporting to
+  Grafana is off, and its HTTP server (it has no switch that turns it off) listens only on its own
+  container's loopback.
+- **`host-metrics.sh`**, every minute on a timer: what only the host can see (the fullest disk, the bytes
+  sent, container restarts, an image that is not the one `compose.yaml` pins, a listening socket out of
+  place, unattended-upgrades failing), written to `/var/lib/onyourleft/host-metrics/` for Alloy. The image,
+  listener and upgrade numbers come from `check.sh`'s own checks.
+- **`login-push.sh`**, from sshd's and sudo's PAM session stacks: an ntfy push on every SSH login and every
+  `sudo`. The message is one of two fixed sentences: **no username, address, host name or command**. It is
+  `optional`, so a push that fails never blocks a login, and it waits at most five seconds for ntfy.
+  It runs as root, and Ubuntu's sshd stack loads each user's `~/.pam_environment` (`pam_env.so
+  user_readenv=1`), so a user could set any variable in the hook's environment. So `alerting.sh`
+  puts its line **first** in each stack, above `pam_env`, with `type=open_session`, so it never runs
+  at session close, when that environment is loaded. The hook is a `/bin/sh` script with no test
+  seam that reads nothing from its environment but the PAM type and service. `login-push.drill.sh`
+  plants `LD_PRELOAD`, `BASH_ENV` and the rest on a real Ubuntu 24.04 login and shows that none of
+  them runs as root.
+- **`daily-check.sh`**, once a day on a timer: `check.sh --inside`. All `PASS` pings your healthchecks.io
+  check; any `FAIL` sends a generic ntfy push instead and no ping, so healthchecks.io alerts too. Read
+  what failed on the box, over the tailnet.
+
+### 7.2 The alert rules
+
+`apps/instance/deploy/alerting/rules.yaml` holds the rules, in Grafana's provisioning format: the instance
+down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
+listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
+stale, a mail send failure and a mail budget refusal. **Every rule alerts on no data**: a metric that stops
+arriving is an alert. The file has no contact point, receiver or notification policy; you set those in
+the stack.
+
+To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source
+(its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
+notification policy at an email contact point and an ntfy one.
+
+### 7.3 Set it up
+
+On the box, over the tailnet, once the stack has started (the instance makes its metrics token on its
+first start):
+
+1. Put your ntfy topic's URL and your healthchecks.io check's ping URL into two root-only files, typing
+   or pasting each from your password manager (nothing is echoed, and the shell history keeps nothing):
+
+   ```bash
+   sudo install -d -m 700 /etc/onyourleft
+   sudo tee /etc/onyourleft/ntfy-url > /dev/null
+   sudo tee /etc/onyourleft/healthchecks-url > /dev/null
+   ```
+
+   End each with Enter, then Ctrl-D.
+2. Make a Grafana Cloud access policy token with the `metrics:write` scope only, and put it in
+   `secrets-alloy/remote-write-token` beside `compose.yaml` the same way:
+
+   ```bash
+   sudo install -d -m 700 apps/instance/deploy/vps/secrets-alloy
+   sudo tee apps/instance/deploy/vps/secrets-alloy/remote-write-token > /dev/null
+   ```
+
+3. Run `alerting.sh`. It copies the scripts to `/usr/local/lib/onyourleft/` (root's: PAM and the timers
+   never run the checkout, which the ops user can write), hooks the push into PAM, turns the two timers
+   on, makes `secrets-alloy/` and its files Alloy's (uid 473, mode 0400) with a copy of the instance's
+   metrics token, and checks the two root-only files. It prints `PASS`/`FAIL` lines and nothing else, and
+   a second run changes nothing:
+
+   ```bash
+   sudo bash apps/instance/deploy/vps/alerting.sh
+   ```
+
+4. Start Alloy (`sudo docker compose up -d alloy`), then run `check.sh --inside` (section 4.2).
+5. **Fire drill.** Stop the instance (`sudo docker compose stop instance`) and note when the email, the ntfy
+   push and the uptime monitor each fire; start it again. Log in over SSH and run `sudo true`, and note
+   each push. Record the timings only, never a screenshot or a value.
+
+Run `alerting.sh` again whenever the instance makes a new metrics token: Alloy reads its own copy.
+
+## 8. The off-box backup and the restore drill
 
 The `backup` service keeps a few local snapshots on the box (section 5). **restic** copies them off the
 box every 6 hours, encrypted on the box before anything leaves it, to a **Backblaze B2** bucket over B2's
@@ -483,7 +604,7 @@ of them), `pre-deploy/` (the snapshots `deploy.sh` takes for a rollback, which i
 of them, and not by age) and a snapshot still being written are all left out. So once a newer local
 snapshot no longer holds something a rider erased, no new restic snapshot holds it either.
 
-### 7.1 Once: the bucket and its key
+### 8.1 Once: the bucket and its key
 
 With the B2 command-line tool on your own computer (not on the box), signed in with the account's
 master key, which never goes on the box:
@@ -492,14 +613,14 @@ master key, which never goes on the box:
 2. Its lifecycle rule: **`daysFromHidingToDeleting: 21` and nothing else** (no
    `daysFromUploadingToHiding`, and for the whole bucket: an empty `fileNamePrefix`). A file restic
    prunes, or a stolen key hides or uploads over, is kept for 21 days before B2 deletes it. 21 is the
-   longest the privacy policy allows (7.3), and `check.sh --inside` reads the rule back from B2 and FAILs
+   longest the privacy policy allows (8.3), and `check.sh --inside` reads the rule back from B2 and FAILs
    a longer one, a second one, or none.
 3. The **box's key**, **made with the CLI**, limited to that one bucket, with exactly `listBuckets`,
    `listFiles`, `readFiles` and `writeFiles`: **no `deleteFiles`**, and nothing else either (no
    `writeBuckets`, which could shorten the lifecycle rule, and none of the retention capabilities).
    Without `deleteFiles` the key can hide a file but never delete one, so a stolen key cannot destroy
    the history. `check.sh --inside` FAILs a key with any capability but those four.
-4. The **drill's key**, for the monthly drill (7.5) on your own computer: the same bucket, with only
+4. The **drill's key**, for the monthly drill (8.5) on your own computer: the same bucket, with only
    `listBuckets`, `listFiles` and `readFiles`. It cannot write, hide or delete anything, and the drill
    needs no more, because it restores with `--no-lock`. **Never copy the box's key off the box.**
 
@@ -512,12 +633,12 @@ hide. Record the answer in the pull request that sets the box up (`PASS` or `FAI
 work, prune **off the box**: make a second key for the same bucket with `deleteFiles`, keep it only on
 your own computer, run `bash apps/instance/deploy/vps/restic.sh forget` from a clone there with that
 key in its own `secrets-restic/`, and turn the box's forget off:
-`sudo systemctl disable --now onyourleft-restic-forget.timer`. **The retention bound in 7.3 then holds
+`sudo systemctl disable --now onyourleft-restic-forget.timer`. **The retention bound in 8.3 then holds
 only as long as that off-box forget runs at least every 6 hours**, which a person cannot keep up: if it
 comes to this, the bound and the privacy policy's sentence need the owner's decision before the first
 backup holds rider data.
 
-### 7.2 Once: the credentials folder
+### 8.2 Once: the credentials folder
 
 In `apps/instance/deploy/vps/` on the box, make `secrets-restic/`, owned by uid 1000 (restic runs as
 that user), the folder mode 0700 and every file 0600. Git ignores it and `REL003` refuses it:
@@ -542,7 +663,7 @@ password manager before the first backup.
 and 0600 (a file typed in with `sudo` and the default umask is readable by every user on the box), or if
 any running container but restic mounts it.
 
-### 7.3 Build, initialise, schedule
+### 8.3 Build, initialise, schedule
 
 ```bash
 sudo bash apps/instance/deploy/vps/restic.sh build            # after each deploy, too (check.sh FAILs until you do)
@@ -574,7 +695,7 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   2026-12-06): every snapshot of the last day, and the newest of each day for **7 days**, then
   `--prune` with `--max-unused 0` (restic's default of 5% would leave a partly-used pack, and the erased
   data in it, in the repository indefinitely; the cost is that each prune rewrites those packs). B2 then
-  keeps each pruned file hidden for **21 days** (7.1) before it deletes it. So data erased from the
+  keeps each pruned file hidden for **21 days** (8.1) before it deletes it. So data erased from the
   instance is off the box for **at most 29 days and 18 hours**, inside the privacy policy's 30 days:
 
   | From the erasure | At most |
@@ -595,14 +716,14 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
 Every line `restic.sh` prints is `PASS` or `FAIL`; restic's own output goes to the journal
 (`journalctl -u onyourleft-restic-backup`), which stays on the box.
 
-### 7.4 Recover files a stolen key hid or overwrote
+### 8.4 Recover files a stolen key hid or overwrote
 
 A key without `deleteFiles` can still **hide** files, which makes restic's repository look as if they
 were gone, and it can **upload over** a file: a new version under the same name, which makes the good
-version no longer the current one. B2 keeps a hidden or superseded version for 21 days (7.1), so **act
+version no longer the current one. B2 keeps a hidden or superseded version for 21 days (8.1), so **act
 within 21 days**. With the account's master key, on your own computer:
 
-1. Delete the key that may be stolen (`b2 key delete`), make a new one as in 7.1, and put it in
+1. Delete the key that may be stolen (`b2 key delete`), make a new one as in 8.1, and put it in
    `secrets-restic/b2-credentials`. Rotate the restic password too if the box itself was reached.
 2. List every version in the bucket: `b2 ls --recursive --versions` on the bucket.
 3. **Hidden files**: the entries whose action is `hide`. Un-hide each: `b2 file unhide` on the bucket
@@ -629,7 +750,7 @@ as for the drill: the newest complete snapshot is recent, and the count has not 
 it within 7 days; a fortnightly drill; or a longer hide window, which the privacy policy's 30 days does
 not leave room for.
 
-### 7.5 The restore drill, monthly
+### 8.5 The restore drill, monthly
 
 `apps/instance/deploy/vps/restore-drill.sh` restores the latest snapshot on a **throwaway local Docker
 host** (your own computer, never the box), starts the instance on it, and signs in as a dedicated
@@ -663,7 +784,7 @@ node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin ht
    image, put it on an encrypted volume too).
 2. Build the two images from the tag the box runs (`apps/instance/Dockerfile` and
    `apps/instance/deploy/vps/restic/Dockerfile`).
-3. `secrets-restic/` beside the script on the drill machine, with the **drill's read-only key** (7.1),
+3. `secrets-restic/` beside the script on the drill machine, with the **drill's read-only key** (8.1),
    never the box's, plus `ping-drill`, the drill's own healthchecks.io ping URL. The drill checks that
    folder as it checks the work directory: so the clone, or at least that folder, must be on an
    encrypted disk, outside every sync folder and excluded from backup (`tmutil addexclusion` on the

@@ -144,7 +144,8 @@ printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/i
     printf 'side\n' > side.txt && fixture_git add side.txt && fixture_git commit --quiet -m side &&
     signed "${PINNED}" hosted-v1.0.4 &&
     fixture_git checkout --quiet main &&
-    printf 'three\n' > three.txt && fixture_git add three.txt && fixture_git commit --quiet -m three &&
+    printf 'three\n' > three.txt && printf 'services: {} # three\n' > apps/instance/deploy/vps/compose.yaml &&
+    fixture_git add three.txt apps/instance/deploy/vps/compose.yaml && fixture_git commit --quiet -m three &&
     signed "${PINNED}" hosted-v1.1.0 &&
     fixture_git update-ref refs/tags/hosted-v1.0.5 "$(fixture_git rev-parse refs/tags/hosted-v1.0.0)" &&
     fixture_git push --quiet origin main --tags
@@ -169,6 +170,18 @@ printf 'docker %s|%s\n' "${OYL_INSTANCE_IMAGE:-}" "$*" >> "${FAKE_LOG}"
 # The lock is fd 9 in deploy.sh: a docker that inherits it (and a daemon it
 # leaves behind) would hold the lock after deploy.sh ends (#3864).
 { : >&9; } 2> /dev/null && printf 'fd9-open docker %s\n' "$*" >> "${FAKE_LOG}"
+# Which compose file a call read: its first line (#3854).
+file=''
+previous=''
+for arg in "$@"; do
+  [ "${previous}" = -f ] && file="${arg}"
+  previous="${arg}"
+done
+case "$*" in
+  *' ps -q instance'*) printf 'compose-file ps|%s\n' "$(head -n 1 "${file}" 2> /dev/null)" >> "${FAKE_LOG}" ;;
+  *' exec -T instance node -e '*oyl_instance_rooms_running*) printf 'compose-file rooms|%s\n' "$(head -n 1 "${file}" 2> /dev/null)" >> "${FAKE_LOG}" ;;
+  *'cli.ts backup '*) printf 'compose-file backup|%s\n' "$(head -n 1 "${file}" 2> /dev/null)" >> "${FAKE_LOG}" ;;
+esac
 # compose.yaml's `image: ${OYL_INSTANCE_IMAGE:?...}`: Compose reads the whole
 # file for every command, and stops when the value is empty.
 if [ "${1:-}" = compose ] && [ -z "${OYL_INSTANCE_IMAGE:-}" ]; then
@@ -191,7 +204,9 @@ case "$*" in
   *' up -d backup caddy'*) [ "${FAKE_REST:-}" = fail ] && exit 1; exit 0 ;;
   *'exec -T caddy caddy reload '*) [ "${FAKE_RELOAD:-}" = fail ] && exit 1; exit 0 ;;
   *'instance-key rotate'*) [ "${FAKE_ROTATE:-}" = fail ] && exit 1; exit 0 ;;
-  *'cli.ts backup '*) printf '{"snapshot":"/backups/pre-deploy/snapshot-test"}\n'; exit 0 ;;
+  *'cli.ts backup '*)
+    [ "${FAKE_SNAPSHOT:-}" = fail ] && exit 1
+    printf '{"snapshot":"/backups/pre-deploy/snapshot-test"}\n'; exit 0 ;;
   'inspect --format '*) printf 'onyourleft-instance:compose-only\n'; exit 0 ;;
 esac
 exit 0
@@ -558,12 +573,12 @@ else
   bad 'a recorded deploy with nothing running that does not come up ready is a FAIL, not a PASS'
 fi
 
-# A later deploy refused after its checkout leaves the clone on its commit;
-# the same tag again puts the deployed commit's compose file and Caddyfile back
-# before it reloads anything.
+# A clone left on another commit (by hand, or by a deploy.sh from before
+# #3854 put it back after a refusal): the same tag again puts the deployed
+# commit's compose file and Caddyfile back before it reloads anything.
 new_box
 run_deploy hosted-v1.0.0
-FAKE_CVE=fail run_deploy hosted-v1.1.0
+git -C "${BOX}" checkout --quiet --detach "${GOOD2}" > /dev/null 2>&1
 moved="$(git -C "${BOX}" rev-parse HEAD)"
 run_deploy hosted-v1.0.0
 if [ "${moved}" = "${GOOD2}" ] && [ "${code}" -eq 0 ] && [ "$(tail -n 1 <<< "${out}")" = "${ALREADY}" ] &&
@@ -633,6 +648,209 @@ if [ "${code}" -eq 0 ] && log_has '|build ' && log_has 'verify-dhi' && grep -q '
   fi
 else
   bad 'no git, docker or step-4 script call is made with the lock fd open (the runs did not complete)'
+fi
+
+# --- snapshots in every case (#3854) -------------------------------------------
+
+# A previous image recorded and the instance stopped by hand: `ps` lists
+# nothing, and the snapshot is taken all the same, with the previous image.
+new_box
+run_deploy hosted-v1.0.0
+: > "${FAKE_LOG}"
+run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && clean_output && grep -qF 'PASS rides -- no instance is running' <<< "${out}" &&
+  log_has "docker onyourleft-instance:${GOOD}|compose --project-directory" &&
+  grep -q "^docker onyourleft-instance:${GOOD}|.*cli.ts backup /backups/pre-deploy" "${FAKE_LOG}" &&
+  grep -qF 'PASS snapshot -- taken before anything changed' <<< "${out}" && [ "$(box_state snapshot)" = snapshot-test ]; then
+  ok 'with an image recorded and nothing running, the pre-deploy snapshot is still taken'
+else
+  bad 'with an image recorded and nothing running, the pre-deploy snapshot is still taken'
+fi
+
+# --interrupt-rides past a failing `ps` with nothing recorded: no previous
+# image to snapshot with, so it is refused, and nothing is started.
+new_box
+FAKE_PS=fail run_deploy hosted-v1.0.0 --interrupt-rides
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL snapshot -- docker compose could not say what is running and .deployed records no image' <<< "${out}" &&
+  ! log_has ' up ' && ! log_has ' stop ' && [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok '--interrupt-rides past a failing docker compose ps with nothing recorded is refused, as no snapshot can be taken'
+else
+  bad '--interrupt-rides past a failing docker compose ps with nothing recorded is refused, as no snapshot can be taken'
+fi
+
+# The reads before anything changes use the RUNNING tag's compose file, not
+# the one the new tag's checkout brought (hosted-v1.1.0 changes it).
+new_box
+run_deploy hosted-v1.0.0
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && grep -qxF 'compose-file ps|services: {}' "${FAKE_LOG}" &&
+  grep -qxF 'compose-file rooms|services: {}' "${FAKE_LOG}" &&
+  grep -qxF 'compose-file backup|services: {}' "${FAKE_LOG}" && ! grep -q '^compose-file .*# three' "${FAKE_LOG}" &&
+  [ "$(head -n 1 "${BOX}/apps/instance/deploy/vps/compose.yaml")" = 'services: {} # three' ]; then
+  ok "ps, the room counts and the snapshot read the running tag's compose file, not the new tag's"
+else
+  out="$(grep '^compose-file' "${FAKE_LOG}")"
+  bad "ps, the room counts and the snapshot read the running tag's compose file, not the new tag's"
+fi
+
+new_box
+run_deploy hosted-v1.0.0
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 FAKE_SNAPSHOT=fail run_deploy hosted-v1.1.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL snapshot -- the pre-deploy snapshot failed, so nothing was changed' <<< "${out}" &&
+  ! log_has ' up -d --wait ' && [ "$(box_state commit)" = "${GOOD}" ]; then
+  ok 'a pre-deploy snapshot that fails stops the deploy before anything is started'
+else
+  bad 'a pre-deploy snapshot that fails stops the deploy before anything is started'
+fi
+
+# --- the HEAD assertion (#3854) ----------------------------------------------
+
+# A checkout that reports success but leaves HEAD elsewhere (a post-checkout
+# hook moving it) is caught only by the assertion after it.
+new_box
+cat > "${BOX}/.git/hooks/post-checkout" << HOOK
+#!/usr/bin/env bash
+[ "\$2" = "${GOOD}" ] && git update-ref --no-deref HEAD "${GOOD}~1"
+exit 0
+HOOK
+chmod +x "${BOX}/.git/hooks/post-checkout"
+run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL checkout -- what is checked out is not the verified commit' <<< "${out}" &&
+  ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has ' up '; then
+  ok 'a checkout that leaves HEAD off the verified commit is refused before the build'
+else
+  bad 'a checkout that leaves HEAD off the verified commit is refused before the build'
+fi
+
+# --- the clone back on the running commit after a FAIL (#3854) ---------------
+
+BACK='PASS checkout -- the clone is back on the commit that is running'
+for refusal in CVE ROOMS SNAPSHOT; do
+  new_box
+  run_deploy hosted-v1.0.0
+  case "${refusal}" in
+    CVE) FAKE_RUNNING=1 FAKE_CVE=fail run_deploy hosted-v1.1.0 ;;
+    ROOMS) FAKE_RUNNING=1 FAKE_ROOMS=1 run_deploy hosted-v1.1.0 ;;
+    SNAPSHOT) FAKE_RUNNING=1 FAKE_SNAPSHOT=fail run_deploy hosted-v1.1.0 ;;
+  esac
+  if [ "${code}" -ne 0 ] && clean_output && [ "$(tail -n 1 <<< "${out}")" = "${BACK}" ] &&
+    [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] && [ "$(box_state commit)" = "${GOOD}" ]; then
+    ok "a deploy refused after its checkout (${refusal}) puts the clone back on the running commit"
+  else
+    bad "a deploy refused after its checkout (${refusal}) puts the clone back on the running commit"
+  fi
+done
+
+# With nothing recorded, back where the clone was before: here main.
+new_box
+before="$(git -C "${BOX}" rev-parse HEAD)"
+BACK_FIRST='PASS checkout -- the clone is back where it was; no deploy is recorded'
+FAKE_CVE=fail run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && [ "$(tail -n 1 <<< "${out}")" = "${BACK_FIRST}" ] && [ "${before}" = "${GOOD2}" ] &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${before}" ]; then
+  ok 'a first deploy refused after its checkout puts the clone back where it was'
+else
+  bad 'a first deploy refused after its checkout puts the clone back where it was'
+fi
+
+new_box
+FAKE_NEVER_READY="onyourleft-instance:${GOOD}" run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL ready -- the new image did not answer /ready' <<< "${out}" &&
+  [ "$(tail -n 1 <<< "${out}")" = "${BACK_FIRST}" ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD2}" ]; then
+  ok 'a first deploy that never answers /ready, with nothing to roll back to, puts the clone back'
+else
+  bad 'a first deploy that never answers /ready, with nothing to roll back to, puts the clone back'
+fi
+
+# Once the new image is up it is what runs: a last step that fails leaves the
+# clone on the new commit, which .deployed records.
+new_box
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 FAKE_RELOAD=fail run_deploy hosted-v1.1.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL caddy --' <<< "${out}" && ! grep -qF "${BACK}" <<< "${out}" &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD2}" ] && [ "$(box_state commit)" = "${GOOD2}" ]; then
+  ok 'a last step that fails after the new image is up leaves the clone on the new, running commit'
+else
+  bad 'a last step that fails after the new image is up leaves the clone on the new, running commit'
+fi
+
+# --- --rollback verifies the previous tag again (#3854) ---------------------
+
+# deployed_pair: hosted-v1.0.0 then hosted-v1.1.0, so .deployed's previous is
+# the first; `set_state <key> <value>` then edits one line of it.
+deployed_pair() {
+  new_box
+  run_deploy hosted-v1.0.0
+  FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+  : > "${FAKE_LOG}"
+}
+set_state() {
+  local file="${BOX}/apps/instance/deploy/vps/.deployed"
+  sed "s|^$1=.*|$1=$2|" "${file}" > "${file}.new" && mv "${file}.new" "${file}"
+}
+expect_rollback_refused() {
+  local name="$1" text="$2"
+  FAKE_RUNNING=1 run_deploy --rollback
+  if [ "${code}" -ne 0 ] && clean_output && grep -qF "FAIL ${text}" <<< "${out}" &&
+    ! log_has ' stop ' && ! log_has 'cli.ts restore' && ! log_has ' up ' &&
+    [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD2}" ]; then
+    ok "${name}"
+  else
+    bad "${name}"
+  fi
+}
+
+deployed_pair
+set_state previous_tag hosted-v1.0.3
+expect_rollback_refused '--rollback to a previous tag signed by another key is refused before anything stops' \
+  'signature -- the tag is not signed by the pinned release key'
+deployed_pair
+set_state previous_tag hosted-v1.0.1
+expect_rollback_refused '--rollback to a previous tag that is lightweight is refused' 'tag -- a lightweight tag'
+deployed_pair
+set_state previous_commit "$(commit_of hosted-v1.0.4)"
+set_state previous "onyourleft-instance:$(commit_of hosted-v1.0.4)"
+expect_rollback_refused '--rollback to a previous commit its tag does not point at is refused' \
+  'rollback -- the previous tag does not point at the previous commit'
+deployed_pair
+set_state previous onyourleft-instance:elsewhere
+expect_rollback_refused '--rollback to an image not built from the previous commit is refused' \
+  'rollback -- the previous image recorded is not the one built from the previous commit'
+deployed_pair
+set_state previous_tag ''
+expect_rollback_refused '--rollback with a previous commit but no previous tag is refused' \
+  'rollback -- .deployed records a previous commit or tag without the other'
+deployed_pair
+git -C "${BOX}" tag -d hosted-v1.0.0 > /dev/null 2>&1
+expect_rollback_refused '--rollback whose previous tag is gone from the clone is refused' 'tag -- not found'
+
+# The re-verification needs nothing from origin: a rollback cannot wait for it.
+deployed_pair
+git -C "${BOX}" remote set-url origin "${tmp}/no-such-origin.git"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && clean_output &&
+  grep -qF 'PASS rollback -- the previous tag verified again: signed by the pinned release key, its commit on main' <<< "${out}" &&
+  grep -qE '^PASS rollback -- the previous image is ready' <<< "${out}" && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ]; then
+  ok '--rollback verifies the previous tag again from the clone, with origin out of reach'
+else
+  bad '--rollback verifies the previous tag again from the clone, with origin out of reach'
+fi
+
+# An instance that was running before deploy.sh first ran came from no tag:
+# the rollback to it says plainly that there is no signature to check.
+new_box
+FAKE_RUNNING=1 run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && clean_output &&
+  grep -qF 'PASS rollback -- the previous image was running before deploy.sh first ran; it came from no tag, so there is no signature to check' <<< "${out}" &&
+  [ "$(cat "${FAKE_CURRENT}")" = onyourleft-instance:compose-only ]; then
+  ok '--rollback to an image that came from no tag says there is no signature to check'
+else
+  bad '--rollback to an image that came from no tag says there is no signature to check'
 fi
 
 # One run at a time: with the lock held, a second run stops before anything.

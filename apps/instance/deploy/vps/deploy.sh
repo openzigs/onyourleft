@@ -41,7 +41,10 @@
 #      all of which leave a stack that is already up as it is. It prints PASS
 #      only when every one of them passed.
 #   3. Checks the verified commit out (detached; the tree must be clean), so
-#      the compose file, the Caddyfile and the Dockerfile are the tag's.
+#      the compose file, the Caddyfile and the Dockerfile are the tag's. From
+#      here until the new image is up, any FAIL checks the commit that is
+#      running out again (the one .deployed records; with none, where the
+#      clone was), so a refused deploy leaves the clone as it found it.
 #   4. Verifies the Docker Hardened Image the Dockerfile's final stage is built
 #      on and keeps its VEX document (scripts/verify-dhi-image.sh), builds the
 #      image from the tagged commit, and REFUSES TO START IT when its CVE scan
@@ -53,9 +56,15 @@
 #      says so, in counts only. `--interrupt-rides` is the one way past this,
 #      for a security fix that cannot wait. A running instance whose counts
 #      cannot be read, and a `docker compose ps` that fails, are treated as
-#      rides on the box.
+#      rides on the box. These reads, and step 6's snapshot, use the compose
+#      file of the commit that is running, saved before step 3's checkout,
+#      never the new tag's.
 #   6. Takes a snapshot of the data into OYL_BACKUP_DIR/pre-deploy, with the
-#      image that is running, before anything changes.
+#      previous image, before anything changes: whenever a previous image is
+#      recorded, whatever `ps` said (an instance stopped by hand still has
+#      data the migration will move on). A `ps` that failed with no image
+#      recorded leaves nothing to take it with, and is refused, even with
+#      --interrupt-rides.
 #   7. Brings the stack up on the new image: compose runs `migrate` to
 #      completion first, then the instance, which must answer /ready within
 #      OYL_DEPLOY_READY_SECONDS (default 120). If it does not, it rolls back by
@@ -75,8 +84,13 @@
 #
 # --rollback returns to the previous image (and the previous tag's checkout),
 # with the pre-deploy snapshot restored first, because the new build's
-# migrations may have moved the database on. It stops on running rooms as
-# step 5 does, with the same --interrupt-rides. It prints how long it took.
+# migrations may have moved the database on. It does not take .deployed's
+# word for where that is: it verifies the previous tag again, from the clone
+# and without a fetch (a rollback cannot wait on origin), as step 2 does, and
+# refuses unless the tag points at the previous commit and the previous image
+# is the one built from it. An image that was running before deploy.sh first
+# ran came from no tag; the rollback to it says so. It stops on running rooms
+# as step 5 does, with the same --interrupt-rides. It prints how long it took.
 #
 # Needs git, gpg (with the owner's PUBLIC key imported), flock (util-linux), Docker with Compose,
 # and what steps 4's scripts need: cosign, regctl, trivy and jq. A filled-in
@@ -102,11 +116,33 @@ started_at="$(date +%s)"
 ROOT=''
 WORK=''
 VERIFIED_COMMIT=''
+# The compose file of the commit that is running, saved before any checkout.
+RUNNING_DIR=''
+RUNNING_COMPOSE=''
+# The commit a FAIL checks out again, and how the PASS line names it: set at
+# step 3, cleared once the new image is up.
+RESTORE=''
+RESTORE_SAYS=''
 
 pass() { printf 'PASS %s\n' "$1"; }
 stop() {
   printf 'FAIL %s\n' "$1"
+  restore_checkout
   exit 1
+}
+
+# restore_checkout: after a FAIL between step 3 and the new image being up,
+# the clone back on the commit it is to be on. Never calls stop.
+restore_checkout() {
+  local commit="${RESTORE}"
+  [ -n "${commit}" ] || return 0
+  RESTORE=''
+  if git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" > /dev/null 2>&1 &&
+    [ "$(git -C "${ROOT}" rev-parse HEAD 2> /dev/null)" = "${commit}" ]; then
+    printf 'PASS checkout -- %s\n' "${RESTORE_SAYS}"
+  else
+    printf 'FAIL checkout -- the clone could not be put back on the commit it was on: check it out by hand (.deployed names it) before the next deploy\n'
+  fi
 }
 say() { printf 'deploy: %s\n' "$1" >&2; }
 elapsed() { printf '%s' "$(($(date +%s) - started_at))"; }
@@ -116,18 +152,45 @@ elapsed() { printf '%s' "$(($(date +%s) - started_at))"; }
 git() { command git "$@" 9>&-; }
 docker() { command docker "$@" 9>&-; }
 
-# The build's work directory, made in step 4.
-trap 'if [ -n "${WORK}" ]; then rm -rf "${WORK}"; fi' EXIT
+# The build's work directory, made in step 4, and the running compose file's.
+trap 'rm -rf ${WORK:+"${WORK}"} ${RUNNING_DIR:+"${RUNNING_DIR}"}' EXIT
 
 # compose <image> <args...>: every compose call goes through here. compose.yaml
 # has `image: ${OYL_INSTANCE_IMAGE:?...}`, and Compose reads the whole file for
 # every command, `ps` and `exec` too, so a call without it fails before it does
 # anything. An empty <image> is refused here for the same reason.
-compose() {
-  local image="$1"
-  shift
-  [ -n "${image}" ] || return 1
-  OYL_INSTANCE_IMAGE="${image}" docker compose --project-directory "${HERE}" -f "${HERE}/compose.yaml" "$@"
+compose() { compose_with "${HERE}/compose.yaml" "$@"; }
+
+# running_compose <image> <args...>: the same, with the compose file of the
+# commit that is running (save_running_compose), for the reads and the
+# snapshot before anything changes. --project-directory stays this directory,
+# so .env and the relative paths in the file are the same ones.
+running_compose() { compose_with "${RUNNING_COMPOSE}" "$@"; }
+
+compose_with() {
+  local file="$1" image="$2"
+  shift 2
+  [ -n "${image}" ] && [ -n "${file}" ] || return 1
+  OYL_INSTANCE_IMAGE="${image}" docker compose --project-directory "${HERE}" -f "${file}" "$@"
+}
+
+# save_running_compose: the compose file of the commit .deployed records, or,
+# with none recorded, the one checked out now, copied aside before step 3
+# rewrites it.
+save_running_compose() {
+  local commit prefix
+  RUNNING_DIR="$(mktemp -d)" || stop 'compose -- could not make a work directory'
+  RUNNING_COMPOSE="${RUNNING_DIR}/compose.yaml"
+  commit="$(state commit)"
+  if [ -n "${commit}" ]; then
+    if ! prefix="$(git -C "${HERE}" rev-parse --show-prefix 2> /dev/null)" ||
+      ! git -C "${ROOT}" show "${commit}:${prefix}compose.yaml" > "${RUNNING_COMPOSE}" 2> /dev/null; then
+      stop "compose -- the running commit's compose file could not be read from the clone"
+    fi
+  else
+    cp "${HERE}/compose.yaml" "${RUNNING_COMPOSE}" ||
+      stop 'compose -- the compose file could not be copied aside'
+  fi
 }
 
 # running_image: the image for the reads before anything changes, `ps` and the
@@ -201,7 +264,7 @@ signed_by_pinned() {
 
 # verify_tag <tag> <pinned>: every refusal in step 2. Sets VERIFIED_COMMIT.
 verify_tag() {
-  local tag="$1" pinned="$2" object status commit
+  local tag="$1" pinned="$2"
   VERIFIED_COMMIT=''
   case "${tag}" in
     v*) stop "tag -- a v* tag is a product release (the app and the self-hosters' image), never a hosted deploy: deploy a hosted-v<major>.<minor>.<patch> tag (oyl-release makes them)" ;;
@@ -212,6 +275,15 @@ verify_tag() {
     '+refs/heads/main:refs/remotes/origin/main' "refs/tags/${tag}:refs/tags/${tag}" > /dev/null 2>&1 ||
     stop 'fetch -- the tag or main could not be fetched from origin, or the tag here differs from origin'
   pass 'fetch -- the tag and main fetched from origin'
+  verify_local "${tag}" "${pinned}"
+}
+
+# verify_local <tag> <pinned>: step 2's checks of a tag in the clone, with no
+# fetch: the object, its signature, its name and its commit on origin's main
+# as last fetched. Sets VERIFIED_COMMIT.
+verify_local() {
+  local tag="$1" pinned="$2" object status commit
+  VERIFIED_COMMIT=''
   object="$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}")" ||
     stop 'tag -- not found after the fetch'
   [ "$(git -C "${ROOT}" cat-file -t "${object}")" = tag ] ||
@@ -307,7 +379,7 @@ rides_check() {
   local interrupt="$1" counts rooms riders
   RUNNING=''
   PS_FAILED=''
-  if ! RUNNING="$(compose "$(running_image)" ps -q instance 2> /dev/null)"; then
+  if ! RUNNING="$(running_compose "$(running_image)" ps -q instance 2> /dev/null)"; then
     RUNNING=''
     PS_FAILED=1
     [ -n "${interrupt}" ] && {
@@ -320,7 +392,7 @@ rides_check() {
     pass 'rides -- no instance is running, so no ride is interrupted'
     return 0
   fi
-  if ! counts="$(compose "$(running_image)" exec -T instance node -e "${RIDES_JS}" 2> /dev/null)" ||
+  if ! counts="$(running_compose "$(running_image)" exec -T instance node -e "${RIDES_JS}" 2> /dev/null)" ||
     ! [[ "${counts}" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
     [ -n "${interrupt}" ] && {
       pass 'rides -- the counts could not be read; going on because of --interrupt-rides'
@@ -401,6 +473,30 @@ finish() {
   pass 'deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run again'
 }
 
+# verify_previous <tag> <commit> <image>: --rollback's checks of where
+# .deployed says to go back to, before anything stops.
+verify_previous() {
+  local tag="$1" commit="$2" image="$3" pinned
+  if [ -z "${tag}" ] && [ -z "${commit}" ]; then
+    # Nothing recorded at all is back_to's refusal to make.
+    [ -n "${image}" ] || return 0
+    pass 'rollback -- the previous image was running before deploy.sh first ran; it came from no tag, so there is no signature to check'
+    return 0
+  fi
+  [ -n "${tag}" ] && [ -n "${commit}" ] ||
+    stop 'rollback -- .deployed records a previous commit or tag without the other; nothing was changed'
+  [ "${image}" = "${IMAGE_REPOSITORY}:${commit}" ] ||
+    stop 'rollback -- the previous image recorded is not the one built from the previous commit; nothing was changed'
+  command -v gpg > /dev/null 2>&1 || stop 'preflight -- gpg is not installed'
+  pinned="$(pinned_fingerprint)" ||
+    stop 'trust anchor -- release-key-fingerprint.txt holds no single key fingerprint'
+  hosted_tag "${tag}" || stop 'tag -- the previous tag recorded is not a hosted deploy tag'
+  verify_local "${tag}" "${pinned}"
+  [ "${VERIFIED_COMMIT}" = "${commit}" ] ||
+    stop 'rollback -- the previous tag does not point at the previous commit recorded; nothing was changed'
+  pass 'rollback -- the previous tag verified again: signed by the pinned release key, its commit on main'
+}
+
 # back_to <image> <commit> <snapshot> <tag>: the rollback, by hand or after a
 # deploy that did not come up ready.
 back_to() {
@@ -471,7 +567,10 @@ main() {
   flock -n 9 ||
     stop 'lock -- another deploy.sh is running on this box; wait for it to end, then read .deployed'
 
+  save_running_compose
+
   if [ "${mode}" = rollback ]; then
+    verify_previous "$(state previous_tag)" "$(state previous_commit)" "$(state previous)"
     rides_check "${interrupt}"
     back_to "$(state previous)" "$(state previous_commit)" "$(state snapshot)" "$(state previous_tag)"
     exit 0
@@ -497,6 +596,12 @@ main() {
     exit 0
   fi
 
+  RESTORE="$(state commit)"
+  RESTORE_SAYS='the clone is back on the commit that is running'
+  if [ -z "${RESTORE}" ]; then
+    RESTORE="$(git -C "${ROOT}" rev-parse --verify --quiet HEAD)"
+    RESTORE_SAYS='the clone is back where it was; no deploy is recorded'
+  fi
   check_out "${commit}"
   image="${IMAGE_REPOSITORY}:${commit}"
   build_and_scan "${commit}" "${image}"
@@ -510,10 +615,15 @@ main() {
     previous="$(docker inspect --format '{{.Config.Image}}' "${RUNNING}" 2> /dev/null)" || previous=''
   fi
 
-  # A `ps` that failed (and --interrupt-rides) may hide a running instance:
-  # snapshot whenever there is a previous image, and stop if that fails.
-  if [ -n "${previous}" ] && { [ -n "${RUNNING}" ] || [ -n "${PS_FAILED}" ]; }; then
-    taken="$(compose "${previous}" run --rm --no-deps --entrypoint node backup \
+  # A `ps` that failed (and --interrupt-rides) may hide a running instance,
+  # and one that lists nothing may be an instance stopped by hand: snapshot
+  # whenever there is a previous image, and stop if that fails. With no
+  # previous image and a `ps` that failed, there is nothing to take it with.
+  if [ -z "${previous}" ] && [ -n "${PS_FAILED}" ]; then
+    stop 'snapshot -- docker compose could not say what is running and .deployed records no image, so no pre-deploy snapshot can be taken: nothing was changed'
+  fi
+  if [ -n "${previous}" ]; then
+    taken="$(running_compose "${previous}" run --rm --no-deps --entrypoint node backup \
       src/operator/cli.ts backup /backups/pre-deploy --keep 3 2> /dev/null)" ||
       stop 'snapshot -- the pre-deploy snapshot failed, so nothing was changed'
     snapshot="$(printf '%s' "${taken}" | sed -n 's/.*"snapshot":"[^"]*\/\(snapshot-[^"]*\)".*/\1/p')"
@@ -527,8 +637,11 @@ main() {
     if [ -n "${previous}" ]; then
       back_to "${previous}" "${previous_commit}" "${snapshot}" "${previous_tag}"
     fi
+    restore_checkout
     exit 1
   fi
+  # The new image is what runs now: its commit stays checked out.
+  RESTORE=''
   pass 'ready -- the new image answers /ready'
   # Recorded before the rest, so a Caddy that does not come up still leaves
   # a rollback to the image before.

@@ -589,6 +589,12 @@ check "an ops user without sudo: preflight FAIL, nothing changed" \
   '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight" <<< "${out}" && [ ! -s "${S}/actions" ]'
 
 new_box
+printf 'sudo docker\n' > "${S}/groups"
+run_bootstrap
+check "an ops user in the docker group: preflight FAIL, nothing changed" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight -- the ops user is in the docker group" <<< "${out}" && [ ! -s "${S}/actions" ]'
+
+new_box
 : > "${ROOT}/home/ops/.ssh/authorized_keys"
 run_bootstrap
 check "an ops user with no key: preflight FAIL, nothing changed" \

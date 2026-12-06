@@ -15,7 +15,10 @@
 # What it does, in order:
 #
 #   1. Preflight: root, Ubuntu, the ops user exists with an authorized key and
-#      sudo. It never creates the user or touches a key.
+#      sudo, and is NOT in the `docker` group: that group is root without a
+#      password (a container can mount `/`), so a stolen SSH key alone would
+#      be root, with no sudo and no sudo push. It never creates the user,
+#      changes a group or touches a key.
 #   2. The Docker and Tailscale apt repositories, each with its signing key
 #      PINNED BY FINGERPRINT: the downloaded key's fingerprint is compared with
 #      the constant below, and a mismatch stops the run with FAIL before the
@@ -154,6 +157,9 @@ preflight() {
   case " $(id -nG "${OPS_USER}" 2> /dev/null) " in
     *" sudo "*) ;;
     *) stop "preflight" "the ops user is not in the sudo group" ;;
+  esac
+  case " $(id -nG "${OPS_USER}" 2> /dev/null) " in
+    *" docker "*) stop "preflight" "the ops user is in the docker group, which is root without a password; take it out (gpasswd -d)" ;;
   esac
   id="$(sed -n 's/^ID=//p' "${R}/etc/os-release" 2> /dev/null | tr -d '"')"
   codename="$(sed -n 's/^VERSION_CODENAME=//p' "${R}/etc/os-release" 2> /dev/null | tr -d '"')"

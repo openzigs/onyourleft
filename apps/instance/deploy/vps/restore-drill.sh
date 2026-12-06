@@ -301,7 +301,7 @@ wipe() {
   if [ "${left}" -eq 0 ]; then
     pass 'wipe -- the restored data, the containers and the volumes are gone'
   else
-    fail "wipe -- ${left} thing(s) left behind: remove them by hand (docs/self-hosting/vps.md section 7.5)"
+    fail "wipe -- ${left} thing(s) left behind: remove them by hand (docs/self-hosting/vps.md section 8.5)"
   fi
 }
 

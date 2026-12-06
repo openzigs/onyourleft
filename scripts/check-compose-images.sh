@@ -78,6 +78,8 @@ OYL_RESTIC_IMAGE=${RESTIC_PLACEHOLDER}
 OYL_VPS_HOSTNAME=instance.example.org
 OYL_INSTANCE_CONTACT_EMAIL=contact@example.org
 OYL_BACKUP_DIR=/nonexistent/backups
+OYL_ALLOY_REMOTE_WRITE_URL=https://prometheus.example.org/api/prom/push
+OYL_ALLOY_REMOTE_WRITE_USER=000000
 EOF
 
 # Compose reads COMPOSE_FILE, COMPOSE_PROFILES and any OYL_ variable from the

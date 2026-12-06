@@ -53,7 +53,7 @@
 # check.sh's age line and the restore drill use tagged snapshots only.
 #
 # THE RETENTION is the RESTIC_KEEP_DAYS setting below; the docs' bounds are
-# worked from it (docs/self-hosting/vps.md section 7.3).
+# worked from it (docs/self-hosting/vps.md section 8.3).
 #
 # OYL_VPS_TEST_ROOT is for the suite (restic.test.sh) and empty on the box: a
 # directory standing in for `/`.
@@ -75,7 +75,7 @@ IMAGE_REPOSITORY='onyourleft-restic'
 # so they hold while backups run; a missed backup is a missed ping.
 RESTIC_KEEP_DAYS=7
 RETENTION=(--keep-within 1d --keep-within-daily "${RESTIC_KEEP_DAYS}d")
-# B2's half, set by hand on the bucket (docs/self-hosting/vps.md section 7.1):
+# B2's half, set by hand on the bucket (docs/self-hosting/vps.md section 8.1):
 # its lifecycle rule deletes a file VPS_B2_HIDDEN_DAYS (21, lib.sh) days after
 # it is hidden, which is the window in which files a stolen key hid can be
 # un-hidden. check.sh --inside reads the rule back from B2 and FAILs a longer
@@ -115,7 +115,7 @@ usage() {
 credentials_present() {
   local file
   for file in repository restic-password b2-credentials; do
-    [ -s "${SECRETS}/${file}" ] || stop "credentials -- secrets-restic/${file} is missing or empty (docs/self-hosting/vps.md section 7.2)"
+    [ -s "${SECRETS}/${file}" ] || stop "credentials -- secrets-restic/${file} is missing or empty (docs/self-hosting/vps.md section 8.2)"
   done
 }
 

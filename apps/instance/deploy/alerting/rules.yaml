@@ -1,0 +1,411 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The hosted box's alert rules (#3732, epic #3507), as Grafana-managed alert
+# rules in Grafana's provisioning format, for the owner's Grafana Cloud stack.
+# Alloy (apps/instance/deploy/vps/alloy/config.alloy) sends the metrics they
+# read; nothing else does.
+#
+# Written in YAML's JSON form, so the suite reads it with JSON.parse and no
+# YAML library: apps/instance/src/vps-alerting.test.ts holds every rule to
+# the issue -- each alerts on no data and on an error, each reads only
+# metrics on Alloy's allowlist, and the file names no contact point, receiver,
+# notification policy or URL.
+#
+# ⚠️ NO CONTACT POINT, RECEIVER OR NOTIFICATION POLICY BELONGS HERE. Who is
+# told, by email and by ntfy, is set in the owner's own account and kept in
+# private notes (the hosted deploy rules, apps/instance/CLAUDE.md). This file
+# says only WHEN to alert.
+#
+# To import it: replace ${OYL_GRAFANA_PROMETHEUS_UID} with the UID of the
+# stack's Prometheus data source (its settings page shows it), then
+# Alerting > Alert rules > Import in the stack. docs/self-hosting/vps.md says
+# more. The AI spend alarm joins these once #3513's series exists.
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "On Your Left hosted box",
+      "folder": "On Your Left",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "oyl-instance-down",
+          "title": "The instance is down",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": { "refId": "A", "expr": "min(up{job=\"instance\"})", "instant": true }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "lt", "params": [1] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "5m",
+          "annotations": { "summary": "Alloy has not scraped the instance's /metrics for 5 minutes." },
+          "labels": { "area": "outage" }
+        },
+        {
+          "uid": "oyl-instance-not-ready",
+          "title": "The instance is not ready",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": { "refId": "A", "expr": "min(probe_success)", "instant": true }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "lt", "params": [1] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "5m",
+          "annotations": { "summary": "The instance's /ready has not answered 200 for 5 minutes." },
+          "labels": { "area": "outage" }
+        },
+        {
+          "uid": "oyl-caddy-down",
+          "title": "Caddy is down",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": { "refId": "A", "expr": "min(up{job=\"caddy\"})", "instant": true }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "lt", "params": [1] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "5m",
+          "annotations": { "summary": "Alloy has not scraped Caddy's metrics listener for 5 minutes." },
+          "labels": { "area": "outage" }
+        },
+        {
+          "uid": "oyl-disk-over-80",
+          "title": "The disk is over 80% full",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": { "refId": "A", "expr": "max(oyl_host_disk_used_ratio)", "instant": true }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0.8] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "5m",
+          "annotations": {
+            "summary": "The fullest of / and Docker's data root is over 80%. Four local snapshots live on this disk, so free space should stay near five times the data."
+          },
+          "labels": { "area": "outage" }
+        },
+        {
+          "uid": "oyl-container-restarts",
+          "title": "A container restarted",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 1800, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(oyl_host_container_restarts_total[15m]))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": { "summary": "Docker restarted a container of the stack in the last 15 minutes." },
+          "labels": { "area": "outage" }
+        },
+        {
+          "uid": "oyl-image-drift",
+          "title": "A running image is not the one compose.yaml pins",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": { "refId": "A", "expr": "max(oyl_host_image_drift)", "instant": true }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "10m",
+          "annotations": {
+            "summary": "An image running on the box differs from compose.yaml's digest or .env's instance image (check.sh's image line), for longer than a deploy takes."
+          },
+          "labels": { "area": "intrusion" }
+        },
+        {
+          "uid": "oyl-new-listener",
+          "title": "A new listening socket",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": { "refId": "A", "expr": "max(oyl_host_unexpected_listeners)", "instant": true }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "2m",
+          "annotations": {
+            "summary": "Something listens publicly that is not 80 or 443, or sshd listens off the tailnet (check.sh's listener lines)."
+          },
+          "labels": { "area": "intrusion" }
+        },
+        {
+          "uid": "oyl-unattended-upgrades",
+          "title": "unattended-upgrades failed",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "max(oyl_host_unattended_upgrades_failed)",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "30m",
+          "annotations": {
+            "summary": "unattended-upgrades is off, has not run in 2 days, or its last run failed."
+          },
+          "labels": { "area": "intrusion" }
+        },
+        {
+          "uid": "oyl-egress-volume",
+          "title": "The box sent more than 4 GiB in an hour",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 7200, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(oyl_host_network_transmit_bytes_total[1h]))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [4294967296] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "More than 4 GiB left the box in the last hour: above the 150-rider ceiling's room traffic, and the size of a copy of the data. Revisit with #3516's load run."
+          },
+          "labels": { "area": "intrusion" }
+        },
+        {
+          "uid": "oyl-host-metrics-stale",
+          "title": "The host's numbers are stale",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "time() - max(oyl_host_metrics_written_seconds)",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [600] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "host-metrics.sh has not written for 10 minutes, so the disk, restart, drift, listener, upgrade and egress rules read old numbers."
+          },
+          "labels": { "area": "outage" }
+        },
+        {
+          "uid": "oyl-mail-failed",
+          "title": "A mail could not be sent",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 1800, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(oyl_mail_failed_total[15m]))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "The SMTP mailer failed a send in the last 15 minutes; the instance's `mail` log line has the code."
+          },
+          "labels": { "area": "outage" }
+        },
+        {
+          "uid": "oyl-mail-budget-refused",
+          "title": "The day's mail budget refused a send",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 1800, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(oyl_mail_budget_refused_total[15m]))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "The day's send budget was spent and a mail was refused in the last 15 minutes."
+          },
+          "labels": { "area": "outage" }
+        }
+      ]
+    }
+  ]
+}
