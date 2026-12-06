@@ -51,10 +51,12 @@ services:
     # memory ceiling below.
     tmpfs:
       - /tmp:size=96m
-    # Runs for minutes, four times a day, beside the instance, backup and
-    # caddy on the 4 GB box (#3516), whose ceilings hold 3 328 MiB: with this
-    # one the four hold 3 712 MiB, and the host keeps 384 MiB even if every
-    # ceiling were reached at once.
+    # Runs for minutes, eight times a day (backup, then forget), beside every
+    # service compose.yaml runs all the time on the 4 GB box (#3516): today
+    # instance, backup and caddy, whose ceilings hold 3 328 MiB, so with this
+    # one 3 712 MiB, and the host keeps 384 MiB even if every ceiling were
+    # reached at once. vps-compose.test.ts sums whatever compose.yaml runs, so
+    # a service added there that breaks the 384 MiB fails it.
     mem_limit: 384m
     pids_limit: 128
     volumes:

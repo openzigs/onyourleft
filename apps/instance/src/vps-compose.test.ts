@@ -661,11 +661,15 @@ describe('deploy/vps/restic.compose.yaml — the off-box backup (#3731)', () => 
     // The /tmp tmpfs counts against the ceiling: two 16 MiB packs and room.
     expect(Number(tmpfs)).toBeGreaterThanOrEqual(64);
     expect(Number(tmpfs)).toBeLessThan(memory);
-    const together = ['instance', 'backup', 'caddy'].reduce(
+    // Every service compose.yaml runs all the time (migrate has finished
+    // before the others start), whatever is added to it later, with restic.
+    const running = SERVICE_NAMES.filter((name) => name !== 'migrate');
+    expect(running).toEqual(expect.arrayContaining(['instance', 'backup', 'caddy']));
+    const together = running.reduce(
       (sum, name) => sum + mebibytes(setting('mem_limit', service(name))),
       memory,
     );
-    // The host keeps at least 384 MiB with all four at their ceilings.
+    // The host keeps at least 384 MiB with all of them at their ceilings.
     expect(together).toBeLessThanOrEqual(4096 - 384);
   });
 

@@ -20,7 +20,7 @@ import {
   TEST_ORIGIN,
   type IdentityInstance,
 } from '../auth/identity-testing.ts';
-import { runDrill } from './drill-client.ts';
+import { runDrill, urlAllowed, why } from './drill-client.ts';
 
 let world: IdentityInstance | undefined;
 let directory: string | undefined;
@@ -161,6 +161,54 @@ describe('the restore drill’s client — #3731', () => {
     });
     const missing = await drill(w, ['read-back', ...against(w, join(dir, 'absent.pem'))]);
     expect(missing).toEqual({ code: 1, lines: ['FAIL key -- the key file could not be read'] });
+  });
+
+  it('refuses plain http to anything but this computer or a Compose service, before a key is read', async () => {
+    const { world: w, directory: dir } = await setUp();
+    for (const url of [
+      'http://box.example.org',
+      'http://192.0.2.10:8787',
+      'http://3232235777',
+      'ftp://box.example.org',
+      'box.example.org',
+    ]) {
+      expect(urlAllowed(url), url).toBe(false);
+      const answer = await drill(w, [
+        'enroll',
+        '--url',
+        url,
+        '--origin',
+        TEST_ORIGIN,
+        '--key',
+        join(dir, 'absent.pem'),
+      ]);
+      expect(answer, url).toEqual({
+        code: 1,
+        lines: [
+          'FAIL enroll -- --url must be https, or http only to this computer or a Compose service name',
+        ],
+      });
+    }
+    for (const url of [
+      'https://box.example.org',
+      'http://127.0.0.1:8787',
+      'http://localhost:8787',
+      'http://[::1]:8787',
+      'http://instance:8787',
+    ]) {
+      expect(urlAllowed(url), url).toBe(true);
+    }
+  });
+
+  it('prints a server error code only when it is a plain code', () => {
+    const answer = (code: string) => ({
+      status: 400,
+      body: new TextEncoder().encode(JSON.stringify({ error: { code } })),
+    });
+    expect(why(answer('invalid_request'))).toBe('400 invalid_request');
+    expect(why(answer('pasted text\nFAIL forged line https://x'))).toBe('400');
+    expect(why(answer('x'.repeat(65)))).toBe('400');
+    expect(why({ status: 502, body: new TextEncoder().encode('<html>') })).toBe('502');
   });
 
   it('refuses anything but its three commands and their flags', async () => {

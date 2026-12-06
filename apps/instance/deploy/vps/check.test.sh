@@ -90,9 +90,14 @@ case "$(basename "$0")" in
       compose)
         # restic.compose.yaml (#3731): `run … restic snapshots` and `config restic`.
         case "$*" in
-          *restic.compose.yaml*' snapshots '*)
+          *restic.compose.yaml*' snapshots '*'--tag oyl-complete '*)
             [ -e "${F}/restic-fails" ] && exit 1
             cat "${F}/restic-snapshots"
+            ;;
+          # Untagged: every snapshot, with one newer that restic left
+          # incomplete; check.sh must never ask for these.
+          *restic.compose.yaml*' snapshots '*)
+            printf '[{"time":"2026-12-06T11:59:00Z","tree":"cc33","paths":["/backups"],"hostname":"onyourleft","id":"dd44","short_id":"dd44"}]\n'
             ;;
           *restic.compose.yaml*' config restic') cat "${F}/restic-config" 2> /dev/null ;;
         esac
@@ -124,6 +129,11 @@ case "$(basename "$0")" in
     esac
     ;;
   stat) cat "${F}/stat-$(basename "$(last "$@")")" 2> /dev/null ;;
+  # A logging grep, for the case that holds no value is on its command line.
+  grep)
+    printf '%s\n' "$*" >> "${F}/grep-args"
+    exec /usr/bin/grep "$@"
+    ;;
   openssl)
     case "$1" in
       x509) cat "${F}/cert-issuer" 2> /dev/null ;;
@@ -152,6 +162,11 @@ case "$(basename "$0")" in
         printf '%s\n' "$*" > "${F}/b2-args"
         cat > "${F}/b2-config"
         cat "${F}/b2-authorize" 2> /dev/null
+        ;;
+      *b2_list_buckets*)
+        printf '%s\n' "$*" > "${F}/b2-list-args"
+        cat > "${F}/b2-list-config"
+        cat "${F}/b2-buckets" 2> /dev/null
         ;;
       *' http://'*) cat "${F}/http-redirect" 2> /dev/null ;;
       *' -D - '*) cat "${F}/https-headers" 2> /dev/null ;;
@@ -353,7 +368,10 @@ CADDY_DIGEST="${CADDY_IMAGE##*@}"
 stack_fixtures() {
   mkdir -p "${ROOT}${DEPLOY}/secrets"
   cp "${HERE}/compose.yaml" "${ROOT}${DEPLOY}/compose.yaml"
-  printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_VPS_HOSTNAME=box.example.org\n' > "${ROOT}${DEPLOY}/.env"
+  printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_VPS_HOSTNAME=box.example.org\nOYL_RESTIC_IMAGE=onyourleft-restic:0123456789ab\n' \
+    > "${ROOT}${DEPLOY}/.env"
+  printf 'tag=hosted-v1\ncommit=0123456789abcdef0123456789abcdef01234567\nimage=onyourleft-instance:v1\n' \
+    > "${ROOT}${DEPLOY}/.deployed"
   printf 'fixture-secret-key-value\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
   printf 'fixture-metrics-token-value\n' > "${ROOT}${DEPLOY}/secrets/metrics-token"
   printf '1000\n' | put stat-secrets
@@ -396,6 +414,8 @@ restic_fixtures() {
     > "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
   printf 'fixture-restic-password\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
   printf 'https://hc-ping.example.org/fixture-backup\n' > "${ROOT}${DEPLOY}/secrets-restic/ping-backup"
+  printf '1000 700\n' | put stat-secrets-restic
+  for file in b2-credentials restic-password ping-backup; do printf '1000 600\n' | put "stat-${file}"; done
   printf '%s\n' "${NOW}" | put now
   snapshot_at 2026-12-06T09:15:02.123456789Z
   put restic-config << 'EOF'
@@ -412,7 +432,28 @@ services:
     image: onyourleft-restic:0123456789ab
     read_only: true
 EOF
-  b2_answer '"listBuckets", "listFiles", "readFiles", "shareFiles", "writeFiles"' '"fixturebucketid"'
+  b2_answer '"writeFiles", "listBuckets", "listFiles", "readFiles"' '"fixturebucketid"'
+  b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+}
+
+# b2_rules <rules>: b2_list_buckets's answer, the bucket's lifecycle rules varied.
+b2_rules() {
+  put b2-buckets << EOF
+{
+  "buckets": [
+    {
+      "accountId": "fixtureaccount",
+      "bucketId": "fixturebucketid",
+      "bucketName": "fixture-bucket",
+      "bucketType": "allPrivate",
+      "lifecycleRules": [
+        $1
+      ],
+      "revision": 3
+    }
+  ]
+}
+EOF
 }
 
 # snapshot_at <time>: restic's `snapshots --json` with one snapshot at that time.
@@ -435,7 +476,7 @@ b2_answer() {
     ],
     "namePrefix": null
   },
-  "apiUrl": "https://api000.backblazeb2.example.org",
+  "apiUrl": "https://api000.backblazeb2.com",
   "authorizationToken": "fixture-session-token",
   "downloadUrl": "https://f000.backblazeb2.example.org",
   "recommendedPartSize": 100000000
@@ -474,8 +515,11 @@ INSIDE_NAMES=(
   "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
   "inside: no container's environment holds a secret value"
   "inside: a per-source cap of 256 connections on 80 and 443, both families, logging nothing"
-  "inside: the newest restic snapshot is under 7 hours old"
-  "inside: the B2 key is limited to one bucket and cannot delete files"
+  "inside: the newest complete restic snapshot is under 7 hours old"
+  "inside: the restic image is the one built at the deployed commit"
+  "inside: secrets-restic/ is uid 1000 and 0700, its files 0600, mounted by restic only"
+  "inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket"
+  "inside: the B2 bucket deletes a hidden file within 21 days, and hides nothing itself"
   "inside: the backup and restic environments hold no secret"
 )
 
@@ -895,7 +939,8 @@ run_inside
 # The off-box backup's three find the deploy folder and the backup service
 # through the stack, so they fail with it (#3731).
 expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}" \
-  "${INSIDE_NAMES[24]}" "${INSIDE_NAMES[25]}" "${INSIDE_NAMES[26]}"
+  "${INSIDE_NAMES[24]}" "${INSIDE_NAMES[25]}" "${INSIDE_NAMES[26]}" "${INSIDE_NAMES[27]}" "${INSIDE_NAMES[28]}" \
+  "${INSIDE_NAMES[29]}"
 
 new_inside
 printf '0\n' | put stat-secrets
@@ -926,7 +971,7 @@ expect "inside: the secret key in the instance's environment" "${STACK_ENV_NAME}
 new_inside
 printf 'BACKUP_SEED=fixture-secret-key-value\n' >> "${F}/container-c3.env"
 run_inside
-expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}" "${INSIDE_NAMES[26]}"
+expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}" "${INSIDE_NAMES[29]}"
 
 new_inside
 printf 'SMTP_PASSWORD=hunter2\n' >> "${F}/container-c1.env"
@@ -1003,8 +1048,11 @@ expect "inside: the cap's unit is not enabled, so a reboot loses it" "${CAP_NAME
 
 # The off-box backup (#3731): each line has fixtures that turn it, and only it, red.
 RESTIC_AGE_NAME="${INSIDE_NAMES[24]}"
-B2_KEY_NAME="${INSIDE_NAMES[25]}"
-BACKUP_ENV_NAME="${INSIDE_NAMES[26]}"
+RESTIC_IMAGE_NAME="${INSIDE_NAMES[25]}"
+RESTIC_SECRETS_NAME="${INSIDE_NAMES[26]}"
+B2_KEY_NAME="${INSIDE_NAMES[27]}"
+B2_RULE_NAME="${INSIDE_NAMES[28]}"
+BACKUP_ENV_NAME="${INSIDE_NAMES[29]}"
 
 new_inside
 snapshot_at 2026-12-06T05:00:01Z
@@ -1044,17 +1092,131 @@ expect "inside: a B2 key with deleteFiles" "${B2_KEY_NAME}"
 new_inside
 b2_answer '"listBuckets", "listFiles", "readFiles", "writeFiles"' null
 run_inside
-expect "inside: a B2 key for every bucket" "${B2_KEY_NAME}"
+expect "inside: a B2 key for every bucket" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+
+# An allow-list: any capability beyond the four is a FAIL, whichever it is,
+# and so is one of the four missing.
+for extra in writeBuckets bypassGovernance writeFileRetentions shareFiles; do
+  new_inside
+  b2_answer "\"listBuckets\", \"listFiles\", \"readFiles\", \"writeFiles\", \"${extra}\"" '"fixturebucketid"'
+  run_inside
+  expect "inside: a B2 key with ${extra} as well" "${B2_KEY_NAME}"
+done
+new_inside
+b2_answer '"listBuckets", "listFiles", "writeFiles"' '"fixturebucketid"'
+run_inside
+expect "inside: a B2 key without readFiles" "${B2_KEY_NAME}"
 
 new_inside
 : | put b2-authorize
 run_inside
-expect "inside: B2 did not answer" "${B2_KEY_NAME}"
+expect "inside: B2 did not answer" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
 
 new_inside
 rm "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
 run_inside
-expect "inside: no B2 credentials file" "${B2_KEY_NAME}"
+expect "inside: no B2 credentials file" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+
+# The bucket's lifecycle rule (owner decision of 2026-12-06: at most 21 days).
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 1, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a rule of 1 day passes"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 22, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a rule of 22 days is longer than the policy allows" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 30, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: the old 30-day rule fails" "${B2_RULE_NAME}"
+new_inside
+b2_rules ''
+run_inside
+expect "inside: no lifecycle rule: hidden files kept for ever" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": null, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a rule that never deletes a hidden file" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": 7, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a rule that hides live files itself" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": null, "fileNamePrefix": "data/" }'
+run_inside
+expect "inside: a rule for part of the bucket only" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }, { "daysFromHidingToDeleting": 400, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a second rule beside the right one" "${B2_RULE_NAME}"
+new_inside
+: | put b2-buckets
+run_inside
+expect "inside: B2 did not list the bucket" "${B2_RULE_NAME}"
+new_inside
+edit "${F}/b2-authorize" 's#https://api000.backblazeb2.com#https://api000.backblazeb2.example.org#'
+run_inside
+expect "inside: a session whose API host is not B2's gets no token" "${B2_RULE_NAME}"
+if [ ! -e "${F}/b2-list-config" ]; then ok "inside: nothing sent to an API host that is not B2's"; else bad "inside: nothing sent to an API host that is not B2's"; fi
+new_inside
+run_inside
+if grep -qxF 'header = "Authorization: fixture-session-token"' "${F}/b2-list-config" 2> /dev/null &&
+  grep -qxF 'data = "{\"accountId\":\"fixtureaccount\",\"bucketId\":\"fixturebucketid\"}"' "${F}/b2-list-config" &&
+  ! grep -qF fixture-session-token "${F}/b2-list-args" && grep -qF 'https://api000.backblazeb2.com/b2api/v2/b2_list_buckets' "${F}/b2-list-args"; then
+  ok "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
+else
+  bad "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
+fi
+
+# secrets-restic/: modes, owner and mounts.
+new_inside
+printf '1000 755\n' | put stat-secrets-restic
+run_inside
+expect "inside: secrets-restic/ others can list" "${RESTIC_SECRETS_NAME}"
+new_inside
+printf '0 644\n' | put stat-restic-password
+run_inside
+expect "inside: a restic credential typed in with sudo and the default umask" "${RESTIC_SECRETS_NAME}"
+new_inside
+printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n/srv/backups|/backups\n%s/secrets-restic|/run/secrets/restic\n' "${DEPLOY}" \
+  | put container-c3.mounts
+run_inside
+expect "inside: secrets-restic/ mounted on the backup service" "${RESTIC_SECRETS_NAME}"
+new_inside
+printf 'c1\nc2\nc3\nc4\n' | put docker-ps
+printf 'restic|onyourleft-restic:0123456789ab|sha256:ccc3|%s/restic.compose.yaml\n' "${DEPLOY}" | put container-c4.info
+printf '%s/secrets-restic|/run/secrets/restic\n' "${DEPLOY}" | put container-c4.mounts
+run_inside
+if ! grep -qF "FAIL ${RESTIC_SECRETS_NAME}" <<< "${out}"; then
+  ok "inside: a running restic container may mount it"
+else
+  bad "inside: a running restic container may mount it"
+fi
+new_inside
+rm -rf "${ROOT}${DEPLOY}/secrets-restic"
+run_inside
+expect "inside: no secrets-restic/" "${RESTIC_SECRETS_NAME}" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+
+# The restic image after a deploy.
+new_inside
+printf 'tag=hosted-v2\ncommit=fedcba9876543210fedcba9876543210fedcba98\nimage=onyourleft-instance:v2\n' > "${ROOT}${DEPLOY}/.deployed"
+run_inside
+expect "inside: a deploy since restic.sh build" "${RESTIC_IMAGE_NAME}"
+new_inside
+edit "${ROOT}${DEPLOY}/.env" '/^OYL_RESTIC_IMAGE=/d'
+run_inside
+expect "inside: restic never built" "${RESTIC_IMAGE_NAME}"
+new_inside
+rm "${ROOT}${DEPLOY}/.deployed"
+run_inside
+expect "inside: no deploy recorded" "${RESTIC_IMAGE_NAME}"
+
+# The newest snapshot restic left incomplete does not count.
+new_inside
+snapshot_at 2026-12-06T04:00:00Z
+run_inside
+expect "inside: an old complete snapshot fails though a newer incomplete one exists" "${RESTIC_AGE_NAME}"
 
 new_inside
 run_inside
@@ -1093,6 +1255,39 @@ new_inside
 : | put restic-config
 run_inside
 expect "inside: restic.compose.yaml that Compose cannot read" "${BACKUP_ENV_NAME}"
+
+# A one-line secret ending in `==` (base64) is searched for whole, never as
+# "=" (#3731's cycle 2: a false FAIL), in both copies of the search.
+new_inside
+printf 'Zml4dHVyZS1yZXN0aWMtcGFzc3dvcmQ==\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
+printf 'Zml4dHVyZS1zZWNyZXQta2V5LXZhbHVl==\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
+run_inside
+expect "inside: secrets ending in == are not a false FAIL"
+new_inside
+printf 'Zml4dHVyZS1yZXN0aWMtcGFzc3dvcmQ==\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
+printf 'Zml4dHVyZS1zZWNyZXQta2V5LXZhbHVl==\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
+printf 'SEED=Zml4dHVyZS1yZXN0aWMtcGFzc3dvcmQ==\n' >> "${F}/container-c3.env"
+printf 'OTHER=Zml4dHVyZS1zZWNyZXQta2V5LXZhbHVl==\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: such a secret under another name is still found, by both searches" "${STACK_ENV_NAME}" "${BACKUP_ENV_NAME}"
+
+# No secret value is ever on grep's command line: a logging grep sees every
+# call, and none holds a value from either secrets folder.
+new_inside
+ln -s fake "${tmp}/bin/grep"
+printf 'BACKUP_SEED=fixture-secret-key-value\n' >> "${F}/container-c3.env"
+run_inside
+rm "${tmp}/bin/grep"
+leaked=0
+for value in fixture-restic-password fixture-application-key-value K004fixturekeyid fixture-secret-key-value \
+  fixture-metrics-token-value hc-ping.example.org fixture-session-token; do
+  grep -qF -- "${value}" "${F}/grep-args" 2> /dev/null && leaked=$((leaked + 1))
+done
+if [ -s "${F}/grep-args" ] && [ "${leaked}" -eq 0 ] && grep -qF "FAIL ${BACKUP_ENV_NAME}" <<< "${out}"; then
+  ok "inside: no secret value on grep's command line, and the search still finds one"
+else
+  bad "inside: no secret value on grep's command line, and the search still finds one (${leaked} leaked)"
+fi
 
 # --- outside ---------------------------------------------------------------
 

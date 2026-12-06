@@ -125,12 +125,19 @@ interface Answer {
   readonly body: Uint8Array;
 }
 
-/** The error code of an answer's JSON body, or its status. */
-function why(answer: Answer): string {
+/**
+ * The error code of an answer's JSON body, or its status. A restored
+ * instance's answer can carry text an attacker wrote into the data, and this
+ * line is the kind that gets pasted into a pull request, so a code is printed
+ * only when it is a plain code.
+ */
+export function why(answer: Answer): string {
   try {
     const code = (JSON.parse(utf8Decode(answer.body) ?? '') as { error?: { code?: unknown } }).error
       ?.code;
-    if (typeof code === 'string') return `${String(answer.status)} ${code}`;
+    if (typeof code === 'string' && /^[a-z0-9_]{1,64}$/.test(code)) {
+      return `${String(answer.status)} ${code}`;
+    }
   } catch {
     // Not JSON: the status says enough.
   }
@@ -402,6 +409,31 @@ function flags(args: readonly string[]): Map<string, string> | undefined {
 }
 
 /** Runs one drill command; answers its exit code: 0 done, 1 a step failed, 2 a usage error. */
+/**
+ * Whether the client may send the session token to `raw`. The token travels
+ * in a header outside the sealed envelope, so plain http is refused unless
+ * the request stays on this computer (loopback) or on a Compose network,
+ * whose service names are one label (the drill's own `http://instance:8787`).
+ * A mistyped `http://` for the real instance is refused, not sent in clear.
+ */
+export function urlAllowed(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'https:') return true;
+  if (url.protocol !== 'http:') return false;
+  const host = url.hostname;
+  return (
+    host === 'localhost' ||
+    host === '[::1]' ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    /^[a-z][a-z0-9-]*$/i.test(host)
+  );
+}
+
 export async function runDrill(args: readonly string[], options: DrillOptions): Promise<number> {
   const { out } = options;
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
@@ -416,8 +448,14 @@ export async function runDrill(args: readonly string[], options: DrillOptions): 
       out.line(USAGE);
       return 2;
     }
+    const url = (given.get('--url') ?? '').replace(/\/+$/, '');
+    if (!urlAllowed(url)) {
+      throw new DrillFailure(
+        `${command} -- --url must be https, or http only to this computer or a Compose service name`,
+      );
+    }
     const instance: Instance = {
-      url: (given.get('--url') ?? '').replace(/\/+$/, ''),
+      url,
       origin: given.get('--origin') ?? '',
       key: await signingKeyFrom(given.get('--key') ?? ''),
       now,

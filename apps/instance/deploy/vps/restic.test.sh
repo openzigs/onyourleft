@@ -11,6 +11,13 @@
 # SHA-256 of a small synthetic tarball in place of restic's, so the source
 # check is the real one over bytes this suite controls.
 #
+# When OYL_TEST_RESTIC names a restic binary (restic 0.20.0, the version
+# restic/Dockerfile pins), the last block runs the REAL restic through the
+# same fake `docker`, over a local repository, with /backups mapped to the
+# fixture's snapshot folder: what restic itself keeps out of a snapshot. CI
+# has no restic binary, so there it prints SKIP and the argument checks above
+# it stand alone.
+#
 # Every case asserts that stdout is PASS/FAIL lines only and holds no
 # credential and no ping URL; the ping cases also assert that the URL reached
 # curl on its standard input and never in its arguments. Synthetic values
@@ -21,6 +28,9 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The real restic is for the last block only; every other case is the stub's.
+REAL_RESTIC="${OYL_TEST_RESTIC:-}"
+unset OYL_TEST_RESTIC
 
 pass=0
 fail=0
@@ -64,10 +74,15 @@ new_case() {
     printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "$*" >> "%s/calls"\n[ ! -e "%s/fail-%s" ]\n' \
       "${script}" "${F}" "${F}" "${script}" > "${REPO}/scripts/${script}.sh"
   done
-  # verify-dhi-image.sh keeps a VEX document where --vex-dir says.
-  # shellcheck disable=SC2016 # the stand-in's own code, expanded when it runs
-  printf '#!/usr/bin/env bash\nprintf "verify-dhi-image %%s\\n" "$*" >> "%s/calls"\n[ ! -e "%s/fail-verify-dhi-image" ] || exit 1\nmkdir -p "$2" && : > "$2/base.vex.json"\n' \
-    "${F}" "${F}" > "${REPO}/scripts/verify-dhi-image.sh"
+  # verify-dhi-image.sh keeps a VEX document where --vex-dir says, and fails
+  # for the compiler (golang) or the final base (static) on its own flag.
+  cat > "${REPO}/scripts/verify-dhi-image.sh" << STANDIN
+#!/usr/bin/env bash
+printf 'verify-dhi-image %s\\n' "\$*" >> "${F}/calls"
+case "\$*" in *dhi/golang:*) which=golang ;; *) which=static ;; esac
+[ ! -e "${F}/fail-verify-\${which}" ] || exit 1
+[ "\$1" != --vex-dir ] || { mkdir -p "\$2" && : > "\$2/base.vex.json"; }
+STANDIN
   (
     cd "${REPO}" &&
       git init -q &&
@@ -77,6 +92,17 @@ new_case() {
   COMMIT="$(git -C "${REPO}" rev-parse HEAD)"
   printf 'tag=v1\ncommit=%s\nimage=onyourleft-instance:v1\n' "${COMMIT}" > "${V}/.deployed"
   printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_BACKUP_DIR=/srv/backups\n' > "${V}/.env"
+  # The backup service's folder, under the test root: two complete local
+  # snapshots, one being written, and deploy.sh's pre-deploy copies.
+  B="${tmp}/root/srv/backups"
+  OLD=snapshot-2026-12-01T00-00-00-000Z
+  NEW=snapshot-2026-12-01T06-00-00-000Z
+  mkdir -p "${B}/${OLD}" "${B}/${NEW}" "${B}/.partial-snapshot-2026-12-01T12-00-00-000Z" \
+    "${B}/pre-deploy/snapshot-2026-11-01T00-00-00-000Z"
+  printf 'old\n' > "${B}/${OLD}/instance.sqlite"
+  printf 'new\n' > "${B}/${NEW}/instance.sqlite"
+  printf 'partial\n' > "${B}/.partial-snapshot-2026-12-01T12-00-00-000Z/instance.sqlite"
+  printf 'erased rider\n' > "${B}/pre-deploy/snapshot-2026-11-01T00-00-00-000Z/instance.sqlite"
   mkdir -p "${V}/secrets-restic"
   printf 's3:https://s3.example.org/fixture-bucket\n' > "${V}/secrets-restic/repository"
   printf 'fixture-restic-password\n' > "${V}/secrets-restic/restic-password"
@@ -106,9 +132,39 @@ case "$(basename "$0")" in
           [ "${args[i]}" = --metadata-file ] && printf '{}\n' > "${args[i + 1]}"
         done
         ;;
-      compose\ *) [ -e "${F}/fail-restic" ] && exit 1 ;;
+      compose\ *)
+        [ -e "${F}/fail-restic" ] && exit 1
+        if [ -n "${OYL_TEST_RESTIC:-}" ]; then
+          # The real restic, given the arguments after `restic`, with
+          # /backups read as the fixture's folder (anchoring kept).
+          args=()
+          seen=0
+          for arg in "$@"; do
+            if [ "${seen}" = 1 ]; then args+=("${arg//\/backups/${OYL_FAKE_BACKUPS}}"); fi
+            [ "${seen}" = 0 ] && [ "${arg}" = restic ] && seen=1
+          done
+          RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password RESTIC_CACHE_DIR="${F}/cache" \
+            "${OYL_TEST_RESTIC}" "${args[@]}"
+          exit $?
+        fi
+        case " $* " in
+          *' restic backup '*)
+            printf '{"message_type":"summary","files_new":1,"snapshot_id":"%s"}\n' \
+              5e1f0c0ffee0d00d5e1f0c0ffee0d00d5e1f0c0ffee0d00d5e1f0c0ffee0d00d
+            [ -e "${F}/exit-3" ] && exit 3
+            ;;
+          *' restic tag '*) [ -e "${F}/fail-tag" ] && exit 1 ;;
+        esac
+        ;;
     esac
     exit 0
+    ;;
+  stat)
+    # A path listed in stat-as answers as given there: another owner, or a
+    # mode, that the suite cannot make with chown.
+    line="$(grep -F "${*: -1}|" "${F}/stat-as" 2> /dev/null | head -n 1)"
+    if [ -n "${line}" ]; then printf '%s\n' "${line#*|}"; exit 0; fi
+    PATH="${OYL_FAKE_PATH}" exec stat "$@"
     ;;
   curl)
     printf 'curl %s\n' "$*" >> "${F}/calls"
@@ -132,11 +188,21 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in docker curl systemctl; do ln -s fake "${tmp}/bin/${name}"; done
+  for name in docker curl systemctl stat; do ln -s fake "${tmp}/bin/${name}"; done
 }
 
 run() {
-  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${tmp}/root" bash "${V}/restic.sh" "$@" 2> /dev/null)"
+  local real_path="${PATH}"
+  out="$(OYL_FAKE_PATH="${real_path}" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_FAKE_BACKUPS="${B}" \
+    OYL_VPS_TEST_ROOT="${tmp}/root" bash "${V}/restic.sh" "$@" 2> /dev/null)"
+  code=$?
+}
+
+# guard: the timers' guard as a timer runs it, with the fake stat.
+guard() {
+  local real_path="${PATH}"
+  out="$(OYL_FAKE_PATH="${real_path}" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" \
+    bash "${tmp}/root/usr/local/sbin/onyourleft-restic-guard" 2> /dev/null)"
   code=$?
 }
 
@@ -176,11 +242,53 @@ calls() { cat "${F}/calls" 2> /dev/null; }
 
 new_case
 run backup
-expect "backup: restic backs the snapshots up, then pings its check" 0 '^PASS backup -- its check pinged$'
-if grep -qE "^docker compose --project-directory ${V} -f ${V}/restic.compose.yaml run --rm -T restic backup .*--host onyourleft --exclude /backups/\.partial-\* /backups$" <<< "$(calls)"; then
-  ok "backup: one restic backup of /backups, as host onyourleft, with partial snapshots excluded"
+expect "backup: restic backs the newest snapshot up, tags it complete, then pings its check" 0 '^PASS backup -- its check pinged$'
+if grep -qE "^docker compose --project-directory ${V} -f ${V}/restic.compose.yaml run --rm -T restic backup --quiet --json .*--host onyourleft --exclude /backups/\.partial-\* --exclude /backups/pre-deploy --exclude /backups/${OLD} /backups$" <<< "$(calls)"; then
+  ok "backup: /backups as host onyourleft, with partial snapshots, pre-deploy/ and every older snapshot excluded"
 else
-  bad "backup: one restic backup of /backups, as host onyourleft, with partial snapshots excluded"
+  bad "backup: /backups as host onyourleft, with partial snapshots, pre-deploy/ and every older snapshot excluded"
+fi
+if grep -qE "run --rm -T restic tag --quiet .* --add oyl-complete 5e1f0c0ffee0d00d5e1f0c0ffee0d00d5e1f0c0ffee0d00d5e1f0c0ffee0d00d$" <<< "$(calls)" &&
+  [ "$(grep -n ' restic tag ' <<< "$(calls)" | cut -d : -f 1)" -gt "$(grep -n ' restic backup ' <<< "$(calls)" | cut -d : -f 1)" ]; then
+  ok "backup: the snapshot restic named is tagged complete, after the backup"
+else
+  bad "backup: the snapshot restic named is tagged complete, after the backup"
+fi
+
+new_case
+: > "${F}/exit-3"
+run backup
+expect "backup: restic's exit 3 (a file unread) is a FAIL" 1 '^FAIL backup -- restic failed \(exit 3\)'
+if ! grep -q ' restic tag ' <<< "$(calls)" && [ ! -e "${F}/pinged" ]; then
+  ok "backup: an incomplete snapshot is never tagged complete, and nothing is pinged"
+else
+  bad "backup: an incomplete snapshot is never tagged complete, and nothing is pinged"
+fi
+
+new_case
+: > "${F}/fail-tag"
+run backup
+expect "backup: a snapshot that could not be tagged is a FAIL" 1 '^FAIL backup -- the snapshot could not be tagged complete'
+if [ ! -e "${F}/pinged" ]; then ok "backup: no ping when the tag failed"; else bad "backup: no ping when the tag failed"; fi
+
+new_case
+rm -rf "${B:?}/${OLD}" "${B:?}/${NEW}"
+run backup
+expect "backup: a folder with no complete local snapshot is a FAIL, before restic" 1 '^FAIL backup -- the snapshot folder holds no complete local snapshot yet$'
+if ! grep -q '^docker' <<< "$(calls)"; then ok "backup: no restic run with nothing to copy"; else bad "backup: no restic run with nothing to copy"; fi
+
+new_case
+printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\n' > "${V}/.env"
+run backup
+expect "backup: no OYL_BACKUP_DIR in .env is a FAIL, before restic" 1 '^FAIL backup -- \.env names no snapshot folder'
+
+new_case
+mkdir "${B}/snapshot-x*" "${B}/${NEW}-later"
+run backup
+if grep -qE " --exclude /backups/${OLD} /backups$" <<< "$(calls)" && ! grep -qF 'snapshot-x*' <<< "$(calls)" && ! grep -qF -- "-later" <<< "$(calls)"; then
+  ok "backup: a folder not named as the backup service names them is never put in a pattern"
+else
+  bad "backup: a folder not named as the backup service names them is never put in a pattern"
 fi
 if grep -qxF "url = \"${PING_URL}\"" "${F}/pinged" 2> /dev/null && ! grep -qF -- "${PING_URL}" <<< "$(calls)"; then
   ok "backup: the ping URL reached curl on stdin, never in its arguments"
@@ -219,7 +327,7 @@ expect "backup: a ping that fails is a FAIL" 1 '^FAIL backup -- done, but its ch
 new_case
 run forget
 expect "forget: forgets by the retention, prunes, then pings its own check" 0 '^PASS forget -- its check pinged$'
-if grep -qE "run --rm -T restic forget .*--host onyourleft --keep-last 4 --keep-within-daily 7d --prune --max-unused 0$" <<< "$(calls)" &&
+if grep -qE "run --rm -T restic forget .*--host onyourleft --keep-within 1d --keep-within-daily 7d --prune --max-unused 0$" <<< "$(calls)" &&
   grep -qF 'url = "https://hc-ping.example.org/0d7c1f5e-forget-fixture"' "${F}/pinged" 2> /dev/null; then
   ok "forget: the stated retention, --prune, and the forget check's ping"
 else
@@ -246,7 +354,7 @@ timer_ok() {
   local name="$1" calendar="$2" step="$3"
   grep -qxF "OnCalendar=${calendar}" "${units}/${name}.timer" 2> /dev/null &&
     grep -qxF 'Persistent=true' "${units}/${name}.timer" &&
-    grep -qxF "ExecStart=/usr/bin/env bash ${V}/restic.sh ${step}" "${units}/${name}.service" 2> /dev/null &&
+    grep -qxF "ExecStart=/usr/bin/env bash \"${V}/restic.sh\" ${step}" "${units}/${name}.service" 2> /dev/null &&
     grep -qxF 'Type=oneshot' "${units}/${name}.service"
 }
 if timer_ok onyourleft-restic-backup '*-*-* 00/6:15:00' backup; then
@@ -254,11 +362,12 @@ if timer_ok onyourleft-restic-backup '*-*-* 00/6:15:00' backup; then
 else
   bad "timers: the backup every 6 hours"
 fi
-if timer_ok onyourleft-restic-forget 'Sun *-*-* 03:15:00' forget && timer_ok onyourleft-restic-check 'Sun *-*-* 04:45:00' check; then
-  ok "timers: forget and check weekly, check after forget"
+if timer_ok onyourleft-restic-forget '*-*-* 00/6:45:00' forget && timer_ok onyourleft-restic-check 'Sun *-*-* 04:45:00' check; then
+  ok "timers: forget half an hour after each backup, check weekly"
 else
-  bad "timers: forget and check weekly, check after forget"
+  bad "timers: forget half an hour after each backup, check weekly"
 fi
+
 if grep -qxF 'systemctl enable --now onyourleft-restic-backup.timer onyourleft-restic-forget.timer onyourleft-restic-check.timer' <<< "$(calls)"; then
   ok "timers: all three enabled and started"
 else
@@ -269,6 +378,39 @@ if ! grep -rqE 'Environment|secrets-restic|hc-ping' "${units}"; then
 else
   bad "timers: no unit holds a credential or a ping URL"
 fi
+if [ "$(cat "${units}"/*.service | grep -c '^ExecStartPre=/usr/bin/env bash /usr/local/sbin/onyourleft-restic-guard$')" = 3 ] &&
+  [ -x "${tmp}/root/usr/local/sbin/onyourleft-restic-guard" ]; then
+  ok "timers: every service runs the guard, written outside the clone, before restic.sh"
+else
+  bad "timers: every service runs the guard, written outside the clone, before restic.sh"
+fi
+guard
+if [ "${code}" -eq 0 ] && [ -z "${out}" ]; then ok "guard: passes the clone as installed"; else bad "guard: passes the clone as installed"; fi
+chmod o+w "${V}/restic.sh"
+guard
+if [ "${code}" -eq 1 ] && grep -q '^FAIL timers -- the clone is not owned by root' <<< "${out}"; then
+  ok "guard: refuses a restic.sh others can write to"
+else
+  bad "guard: refuses a restic.sh others can write to"
+fi
+chmod o-w "${V}/restic.sh"
+printf '%s|4242 4242 755\n' "${V}/lib.sh" > "${F}/stat-as"
+guard
+if [ "${code}" -eq 1 ]; then ok "guard: refuses a lib.sh owned by another user"; else bad "guard: refuses a lib.sh owned by another user"; fi
+read -r own_uid own_gid _ <<< "$(stat -c '%u %g %a' "${REPO}" 2> /dev/null || stat -f '%u %g %Lp' "${REPO}")"
+printf '%s|%s 4242 775\n' "${REPO}/.git" "${own_uid}" > "${F}/stat-as"
+guard
+if [ "${code}" -eq 1 ]; then ok "guard: refuses a .git a foreign group can write to"; else bad "guard: refuses a .git a foreign group can write to"; fi
+printf '%s|0 %s 775\n' "${REPO}/.git" "${own_gid}" > "${F}/stat-as"
+guard
+if [ "${code}" -eq 0 ]; then ok "guard: accepts root's, group-writable by the owner's own group"; else bad "guard: accepts root's, group-writable by the owner's own group"; fi
+
+new_case
+chmod o+w "${V}"
+run install-timers
+expect "timers: not installed over a clone others can write to" 1 '^FAIL timers -- the clone is not owned by root or its owner'
+if ! grep -q '^systemctl' <<< "$(calls)"; then ok "timers: nothing enabled over such a clone"; else bad "timers: nothing enabled over such a clone"; fi
+chmod o-w "${V}"
 
 # --- build ------------------------------------------------------------------------
 
@@ -287,13 +429,15 @@ if [ "$(cat "${F}/context" 2> /dev/null)" = restic-0.20.0.tar.gz ]; then
 else
   bad "build: the build context holds the source tarball and nothing else"
 fi
-if grep -qE '^verify-dhi-image --vex-dir .* ghcr\.io/openzigs/dhi/static:' <<< "$(calls)" &&
+if grep -qE '^verify-dhi-image ghcr\.io/openzigs/dhi/golang:' <<< "$(calls)" &&
+  ! grep -qE '^verify-dhi-image --vex-dir .*golang' <<< "$(calls)" &&
+  grep -qE '^verify-dhi-image --vex-dir .* ghcr\.io/openzigs/dhi/static:' <<< "$(calls)" &&
   grep -q '^check-build-provenance ' <<< "$(calls)" &&
   grep -qE "^scan-image-cves --vex .*base\.vex\.json onyourleft-restic:${COMMIT:0:12}$" <<< "$(calls)" &&
   grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t onyourleft-restic:${COMMIT:0:12} " <<< "$(calls)"; then
-  ok "build: verifies the final base, checks the provenance, scans with the VEX document"
+  ok "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 else
-  bad "build: verifies the final base, checks the provenance, scans with the VEX document"
+  bad "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 fi
 run build
 if [ "$(grep -c '^OYL_RESTIC_IMAGE=' "${V}/.env")" = 1 ]; then
@@ -337,10 +481,16 @@ expect "build: an image whose CVE scan fails is not used" 1 '^FAIL CVE scan -- '
 if ! grep -q '^OYL_RESTIC_IMAGE=' "${V}/.env"; then ok "build: .env untouched after a failed scan"; else bad "build: .env untouched after a failed scan"; fi
 
 new_case
-: > "${F}/fail-verify-dhi-image"
+: > "${F}/fail-verify-static"
 run build
 expect "build: a base that does not verify is refused before the build" 1 '^FAIL base image -- '
 if ! grep -q '^docker buildx' <<< "$(calls)"; then ok "build: nothing built on an unverified base"; else bad "build: nothing built on an unverified base"; fi
+
+new_case
+: > "${F}/fail-verify-golang"
+run build
+expect "build: a compiler image that does not verify is refused before the build" 1 '^FAIL compiler image -- '
+if ! grep -q '^docker buildx' <<< "$(calls)"; then ok "build: nothing built with an unverified compiler"; else bad "build: nothing built with an unverified compiler"; fi
 
 # --- usage ------------------------------------------------------------------------
 
@@ -349,6 +499,43 @@ run
 if [ "${code}" -eq 2 ]; then ok "no command is a usage error"; else bad "no command is a usage error"; fi
 run prune-everything
 if [ "${code}" -eq 2 ] && ! grep -q '^docker' <<< "$(calls)"; then ok "an unknown command is a usage error and runs nothing"; else bad "an unknown command is a usage error and runs nothing"; fi
+
+# --- the real restic, when given -----------------------------------------------
+
+if [ -n "${REAL_RESTIC}" ] && grep -q '^restic 0\.20\.' <<< "$("${REAL_RESTIC}" version 2> /dev/null)"; then
+  export OYL_TEST_RESTIC="${REAL_RESTIC}"
+  new_case
+  run init
+  run backup
+  expect "real restic: a backup through restic.sh" 0 '^PASS backup -- its check pinged$'
+  listed="$(RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password "${OYL_TEST_RESTIC}" ls --no-lock latest 2> /dev/null)"
+  if grep -q "/${NEW}/instance.sqlite$" <<< "${listed}" && ! grep -q '/pre-deploy' <<< "${listed}" &&
+    ! grep -q "/${OLD}" <<< "${listed}" && ! grep -q '/\.partial-' <<< "${listed}"; then
+    ok "real restic: the snapshot holds the newest local snapshot, and nothing of pre-deploy/, older ones or a partial"
+  else
+    bad "real restic: the snapshot holds the newest local snapshot, and nothing of pre-deploy/, older ones or a partial"
+  fi
+  if [ "$(RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password "${OYL_TEST_RESTIC}" snapshots --no-lock --json --tag oyl-complete 2> /dev/null | grep -o '"id"' | wc -l | tr -d ' ')" = 1 ]; then
+    ok "real restic: the snapshot is tagged complete"
+  else
+    bad "real restic: the snapshot is tagged complete"
+  fi
+  # A nested folder named pre-deploy is data, not deploy.sh's: kept.
+  mkdir -p "${B}/snapshot-2026-12-01T18-00-00-000Z/blobs/pre-deploy"
+  printf 'kept\n' > "${B}/snapshot-2026-12-01T18-00-00-000Z/blobs/pre-deploy/f"
+  run backup
+  listed="$(RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password "${OYL_TEST_RESTIC}" ls --no-lock latest 2> /dev/null)"
+  if grep -q '/blobs/pre-deploy/f$' <<< "${listed}"; then
+    ok "real restic: the exclusion is anchored to the top-level pre-deploy/ only"
+  else
+    bad "real restic: the exclusion is anchored to the top-level pre-deploy/ only"
+  fi
+  run forget
+  expect "real restic: forget with the retention and --max-unused 0 runs" 0 '^PASS forget -- its check pinged$'
+  unset OYL_TEST_RESTIC
+else
+  printf 'SKIP real restic: set OYL_TEST_RESTIC to a restic 0.20 binary to run it\n'
+fi
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

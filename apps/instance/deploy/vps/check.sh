@@ -690,8 +690,45 @@ check_stack_secrets() {
   fi
 }
 
+# secret_values <file>: what to search for, one a line: the file's content as
+# one line, and, for a file of several lines (the B2 credentials file), the
+# value of each `name = value` line. Only a name that is a name splits, and a
+# value never starts with `=`, so a one-line secret ending in `==` is searched
+# for whole and never as `=`. Builtins only: no value is in a process's
+# arguments.
+secret_values() {
+  local whole line lines=0
+  whole=''
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line%$'\r'}"
+    [ -n "${line}" ] || continue
+    lines=$((lines + 1))
+    whole+="${line}"
+  done < "$1"
+  [ -n "${whole}" ] || return 0
+  printf '%s\n' "${whole}"
+  [ "${lines}" -gt 1 ] || return 0
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*([^=[:space:]].*)$ ]] || continue
+    line="${BASH_REMATCH[1]}"
+    line="${line%"${line##*[![:space:]]}"}"
+    printf '%s\n' "${line}"
+  done < "$1"
+}
+
+# holds_secret_of <file> <text>: true when the text holds any value the file
+# does. grep reads the values from a file descriptor and the text on stdin,
+# so neither is on its command line.
+holds_secret_of() {
+  local values
+  values="$(secret_values "$1" 2> /dev/null)"
+  [ -n "${values}" ] || return 1
+  grep -qF -f <(printf '%s\n' "${values}") <<< "$2"
+}
+
 check_stack_environment() {
-  local source id env line name value file secret found=0
+  local source id env line name value file found=0
   source="$(secrets_source)"
   for id in $(docker ps -aq 2> /dev/null); do
     env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
@@ -706,15 +743,7 @@ check_stack_environment() {
     if [ -n "${source}" ]; then
       while IFS= read -r file; do
         [ -n "${file}" ] || continue
-        secret="$(tr -d '\r\n' < "${file}" 2> /dev/null)"
-        [ -n "${secret}" ] && grep -qF -- "${secret}" <<< "${env}" && found=$((found + 1))
-    # A credentials file holds its values after an `=` on lines of their own
-    # (the B2 key's file has three lines), so each value is searched for too.
-    while IFS= read -r line; do
-      case "${line}" in *=*) ;; *) continue ;; esac
-      value="$(sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' <<< "${line}")"
-      [ -n "${value}" ] && [ "${value}" != "${secret}" ] && grep -qF -- "${value}" <<< "${env}" && found=$((found + 1))
-    done < "${file}"
+        holds_secret_of "${file}" "${env}" && found=$((found + 1))
       done < <(find "${R}${source}" -type f 2> /dev/null)
     fi
   done
@@ -746,14 +775,17 @@ deploy_dir() {
 }
 
 check_restic_snapshot() {
-  local name='inside: the newest restic snapshot is under 7 hours old' deploy json time epoch newest=0 age
+  local name='inside: the newest complete restic snapshot is under 7 hours old' deploy json time epoch newest=0 age
   deploy="$(deploy_dir)"
   if [ -z "${deploy}" ]; then
     vps_fail "${name}" "the stack is not running"
     return
   fi
-  # --no-lock: a read that leaves nothing behind in the repository.
-  if ! json="$(vps_restic "${deploy}" snapshots --json --no-lock --host "${VPS_RESTIC_HOST}" --latest 1 2> /dev/null)"; then
+  # --no-lock: a read that leaves nothing behind in the repository. Only a
+  # snapshot restic.sh tagged complete counts: one restic left incomplete
+  # (exit 3) is not a backup.
+  if ! json="$(vps_restic "${deploy}" snapshots --json --no-lock --host "${VPS_RESTIC_HOST}" \
+    --tag "${VPS_RESTIC_COMPLETE_TAG}" --latest 1 2> /dev/null)"; then
     vps_fail "${name}" "restic could not list the snapshots; run restic.sh backup and read its journal"
     return
   fi
@@ -763,7 +795,7 @@ check_restic_snapshot() {
   done < <(grep -oE '"time": *"[^"]+"' <<< "${json}" | sed -E 's/^"time": *"//; s/"$//')
   age=$(($(date +%s) - newest))
   if [ "${newest}" -eq 0 ]; then
-    vps_fail "${name}" "the repository holds no snapshot of this host"
+    vps_fail "${name}" "the repository holds no complete snapshot of this host"
   elif [ "${age}" -lt "${RESTIC_MAX_AGE_SECONDS}" ] && [ "${age}" -gt -300 ]; then
     vps_pass "${name}"
   else
@@ -771,41 +803,127 @@ check_restic_snapshot() {
   fi
 }
 
-# The B2 key restic uses may write and hide files but never delete one, so a
-# stolen key cannot destroy the history: what it hides, the bucket keeps for
-# 30 days. Asked of B2 itself, with the key from its file. The key reaches
-# curl on its standard input, never its arguments, and nothing B2 answered is
-# printed: the answer holds a session token.
-check_b2_key() {
-  local name='inside: the B2 key is limited to one bucket and cannot delete files' deploy file id key answer capabilities
+# The B2 key restic uses holds exactly the four capabilities the runbook
+# grants (an allow-list: writeBuckets could shorten the lifecycle rule,
+# deleteFiles or the retention ones could destroy the history), on one bucket.
+# What it hides, the bucket keeps for VPS_B2_HIDDEN_DAYS days, and the second
+# line reads that rule back. Asked of B2 itself, with the key from its file.
+# The key and the session token reach curl on its standard input, never its
+# arguments, and nothing B2 answered is printed: the answers hold the token.
+B2_CAPABILITIES='listBuckets,listFiles,readFiles,writeFiles'
+check_b2() {
+  local key_name='inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket'
+  local rule_name="inside: the B2 bucket deletes a hidden file within ${VPS_B2_HIDDEN_DAYS} days, and hides nothing itself"
+  local deploy file id key answer capabilities account bucket api token buckets rules days
   deploy="$(deploy_dir)"
   file="${R}${deploy}/secrets-restic/b2-credentials"
   if [ -z "${deploy}" ] || [ ! -f "${file}" ]; then
-    vps_fail "${name}" "secrets-restic/b2-credentials not found"
+    vps_fail "${key_name}" "secrets-restic/b2-credentials not found"
+    vps_fail "${rule_name}" "the key could not be read"
     return
   fi
   id="$(sed -n 's/^[[:space:]]*aws_access_key_id[[:space:]]*=[[:space:]]*//p' "${file}" | head -n 1 | tr -d '\r\t ')"
   key="$(sed -n 's/^[[:space:]]*aws_secret_access_key[[:space:]]*=[[:space:]]*//p' "${file}" | head -n 1 | tr -d '\r\t ')"
   case "${id}:${key}" in
     :* | *: | *'"'* | *\\*)
-      vps_fail "${name}" "secrets-restic/b2-credentials holds no key in the AWS credentials format"
+      vps_fail "${key_name}" "secrets-restic/b2-credentials holds no key in the AWS credentials format"
+      vps_fail "${rule_name}" "the key could not be read"
       return
       ;;
   esac
   answer="$(printf 'user = "%s:%s"\n' "${id}" "${key}" |
     curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${B2_AUTHORIZE}" 2> /dev/null | tr -d ' \t\r\n')"
   key=''
-  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${answer}" | head -n 1)"
+  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${answer}" | head -n 1 |
+    sed 's/^"capabilities":\[//; s/\]$//; s/"//g' | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)"
+  bucket="$(grep -oE '"bucketId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
   if [ -z "${capabilities}" ]; then
-    vps_fail "${name}" "B2 did not say what the key may do"
-  elif grep -q '"deleteFiles"' <<< "${capabilities}"; then
-    vps_fail "${name}" "the key has deleteFiles; make one without it (docs/self-hosting/vps.md section 7)"
-  elif ! grep -qE '"bucketId":"[^"]+"' <<< "${answer}"; then
-    vps_fail "${name}" "the key is not limited to one bucket"
+    vps_fail "${key_name}" "B2 did not say what the key may do"
+  elif [ "${capabilities}" != "${B2_CAPABILITIES}" ]; then
+    vps_fail "${key_name}" "the key's capabilities are not exactly those four; make one as docs/self-hosting/vps.md section 7.1 says"
+  elif [ -z "${bucket}" ]; then
+    vps_fail "${key_name}" "the key is not limited to one bucket"
   else
-    vps_pass "${name}"
+    vps_pass "${key_name}"
   fi
+
+  # The lifecycle rule, from b2_list_buckets with the session the sign-in
+  # gave. Its API host must be B2's own, so the token goes nowhere else.
+  account="$(grep -oE '"accountId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  api="$(grep -oE '"apiUrl":"https://api[0-9]*\.backblazeb2\.com"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  token="$(grep -oE '"authorizationToken":"[^"\\]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
   answer=''
+  if [ -z "${account}" ] || [ -z "${bucket}" ] || [ -z "${api}" ] || [ -z "${token}" ]; then
+    vps_fail "${rule_name}" "B2's sign-in gave no session for one bucket"
+    return
+  fi
+  buckets="$(printf 'header = "Authorization: %s"\ndata = "{\\"accountId\\":\\"%s\\",\\"bucketId\\":\\"%s\\"}"\n' \
+    "${token}" "${account}" "${bucket}" |
+    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${api}/b2api/v2/b2_list_buckets" 2> /dev/null | tr -d ' \t\r\n')"
+  token=''
+  rules="$(grep -oE '"lifecycleRules":\[[^]]*\]' <<< "${buckets}" | head -n 1)"
+  days="$(grep -oE '"daysFromHidingToDeleting":[0-9]+' <<< "${rules}" | head -n 1 | cut -d : -f 2)"
+  if [ -z "${rules}" ]; then
+    vps_fail "${rule_name}" "B2 did not give the bucket's lifecycle rules"
+  elif [ "$(grep -o '{' <<< "${rules}" | wc -l | tr -d ' ')" != 1 ] || ! grep -qF '"fileNamePrefix":""' <<< "${rules}" ||
+    ! grep -qF '"daysFromUploadingToHiding":null' <<< "${rules}"; then
+    vps_fail "${rule_name}" "the bucket needs one lifecycle rule, for every file, that hides nothing itself (docs/self-hosting/vps.md section 7.1)"
+  elif [ -z "${days}" ] || [ "${days}" -lt 1 ] || [ "${days}" -gt "${VPS_B2_HIDDEN_DAYS}" ]; then
+    vps_fail "${rule_name}" "the rule keeps a hidden file for ever or longer than ${VPS_B2_HIDDEN_DAYS} days (docs/self-hosting/vps.md section 7.1)"
+  else
+    vps_pass "${rule_name}"
+  fi
+}
+
+# secrets-restic/ is restic's alone: uid 1000 and 0700, each file uid 1000 and
+# 0600 (they are typed in by hand, and a default umask makes them readable by
+# every user on the box), and no running container but restic mounts it.
+check_restic_secrets() {
+  local name='inside: secrets-restic/ is uid 1000 and 0700, its files 0600, mounted by restic only'
+  local deploy dir file files=0 bad=0 id mounts service rest
+  deploy="$(deploy_dir)"
+  dir="${R}${deploy}/secrets-restic"
+  if [ -z "${deploy}" ] || [ ! -d "${dir}" ]; then
+    vps_fail "${name}" "secrets-restic/ not found"
+    return
+  fi
+  [ "$(stat -c '%u %a' "${dir}" 2> /dev/null)" = '1000 700' ] || bad=$((bad + 1))
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    files=$((files + 1))
+    [ "$(stat -c '%u %a' "${file}" 2> /dev/null)" = '1000 600' ] || bad=$((bad + 1))
+  done < <(find "${dir}" -mindepth 1 2> /dev/null)
+  for id in $(docker ps -aq 2> /dev/null); do
+    mounts="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null)"
+    grep -qF "${deploy}/secrets-restic|" <<< "${mounts}" || continue
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = restic ] || bad=$((bad + 1))
+  done
+  if [ "${files}" -gt 0 ] && [ "${bad}" -eq 0 ]; then
+    vps_pass "${name}"
+  elif [ "${files}" -eq 0 ]; then
+    vps_fail "${name}" "it holds nothing"
+  else
+    vps_fail "${name}" "${bad} problem(s): chown -R 1000:1000, chmod 700 on the folder and 600 on each file"
+  fi
+}
+
+# The image .env names for restic is the one restic.sh build made at the
+# commit deploy.sh last verified. A deploy does not rebuild it, so after one
+# this FAILs until `restic.sh build` is run: otherwise a fix the deploy
+# carried for restic or its base would silently not reach the backups.
+check_restic_image() {
+  local name='inside: the restic image is the one built at the deployed commit' deploy image commit
+  deploy="$(deploy_dir)"
+  image="$([ -n "${deploy}" ] && sed -n 's/^OYL_RESTIC_IMAGE=//p' "${R}${deploy}/.env" 2> /dev/null | tail -n 1)"
+  commit="$([ -n "${deploy}" ] && sed -n 's/^commit=//p' "${R}${deploy}/.deployed" 2> /dev/null | head -n 1)"
+  if [ -z "${commit}" ]; then
+    vps_fail "${name}" "no deploy is recorded (.deployed)"
+  elif [ "${image}" = "onyourleft-restic:${commit:0:12}" ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "run restic.sh build after a deploy (docs/self-hosting/vps.md section 7.3)"
+  fi
 }
 
 # restic_environment <deploy dir>: the restic service's environment as
@@ -823,7 +941,7 @@ restic_environment() {
 # secret in their environment: no secret-named variable, and no value from
 # the instance's secrets or restic's credentials under any name.
 check_backup_environments() {
-  local name='inside: the backup and restic environments hold no secret' deploy id service rest backup='' restic env line var value file secret found=0
+  local name='inside: the backup and restic environments hold no secret' deploy id service rest backup='' restic env line var value file found=0
   deploy="$(deploy_dir)"
   for id in $(stack_ids); do
     IFS='|' read -r service rest <<< "$(stack_info "${id}")"
@@ -848,15 +966,7 @@ check_backup_environments() {
   done <<< "${env}"
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
-    secret="$(tr -d '\r\n' < "${file}" 2> /dev/null)"
-    [ -n "${secret}" ] && grep -qF -- "${secret}" <<< "${env}" && found=$((found + 1))
-    # A credentials file holds its values after an `=` on lines of their own
-    # (the B2 key's file has three lines), so each value is searched for too.
-    while IFS= read -r line; do
-      case "${line}" in *=*) ;; *) continue ;; esac
-      value="$(sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' <<< "${line}")"
-      [ -n "${value}" ] && [ "${value}" != "${secret}" ] && grep -qF -- "${value}" <<< "${env}" && found=$((found + 1))
-    done < "${file}"
+    holds_secret_of "${file}" "${env}" && found=$((found + 1))
   done < <({
     source="$(secrets_source)"
     [ -n "${source}" ] && find "${R}${source}" -type f 2> /dev/null
@@ -888,7 +998,9 @@ inside() {
   check_stack_secrets
   check_stack_environment
   check_restic_snapshot
-  check_b2_key
+  check_restic_image
+  check_restic_secrets
+  check_b2
   check_backup_environments
 }
 

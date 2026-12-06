@@ -6,11 +6,21 @@
 # Each case runs the real restore-drill.sh, copied with lib.sh beside it into a
 # fixture folder with a synthetic `secrets-restic/`, with fakes first on PATH:
 # `docker` (which keeps the drill projects' volumes as files, so `down -v`
-# really removes them and a leftover is seen), `uname`, `fdesetup`, `tmutil`,
-# `findmnt`, `lsblk` and `curl`. The fake `docker` plays restic's restore (it
-# writes local snapshot folders where the drill mounted /restore), the
-# instance's restore and verify, and the drill client's read-back, each
+# really removes them and a leftover is seen), `uname`, `df`, `diskutil`,
+# `tmutil`, `findmnt`, `lsblk` and `curl`. The fake `docker` plays restic's
+# restore (it writes local snapshot folders where the drill mounted /restore),
+# the instance's restore and verify, and the drill client's read-back, each
 # failing when the case says so.
+#
+# Two things the fake does NOT play. Before the drill's first command on each
+# Compose file it runs the REAL `docker compose config` over that file (the
+# real compose.yaml and restic.compose.yaml, copied beside the script) with the
+# drill's own drill.env, and fails as Compose would: a variable compose.yaml
+# requires that drill.env does not set fails this suite, not the owner's
+# drill. That needs Docker with Compose on the machine; CI's runner has it.
+# And when OYL_TEST_RESTIC names a restic 0.20 binary, the last block makes a
+# real local repository, makes it READ-ONLY, and lets the drill's own restic
+# arguments run against it.
 #
 # Every case asserts that stdout is PASS/FAIL lines only and names no fixture
 # value, and the cases that get past the hygiene check also assert the wipe
@@ -21,6 +31,13 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REAL_DOCKER="$(command -v docker || true)"
+REAL_RESTIC="${OYL_TEST_RESTIC:-}"
+unset OYL_TEST_RESTIC
+if [ -z "${REAL_DOCKER}" ] || ! "${REAL_DOCKER}" compose version > /dev/null 2>&1; then
+  printf 'restore-drill.test.sh: needs Docker with Compose, for the real docker compose config\n' >&2
+  exit 1
+fi
 
 pass=0
 fail=0
@@ -47,12 +64,13 @@ SECRET_VALUES=("${PING_URL}" hc-ping.example.org fixture-restic-password K004fix
 
 new_case() {
   cleanup
-  tmp="$(mktemp -d)"
+  # Resolved, as the drill resolves the paths it checks.
+  tmp="$(cd "$(mktemp -d)" && pwd -P)"
   F="${tmp}/fix"
   V="${tmp}/vps"
   WORK="${tmp}/home/drill-work"
   mkdir -p "${F}" "${V}/secrets-restic" "${tmp}/bin" "${WORK}" "${tmp}/home"
-  cp "${HERE}/restore-drill.sh" "${HERE}/lib.sh" "${V}/"
+  cp "${HERE}/restore-drill.sh" "${HERE}/lib.sh" "${HERE}/compose.yaml" "${HERE}/restic.compose.yaml" "${V}/"
   printf 's3:https://s3.example.org/fixture-bucket\n' > "${V}/secrets-restic/repository"
   printf 'fixture-restic-password\n' > "${V}/secrets-restic/restic-password"
   printf '[default]\naws_access_key_id = K004fixturekeyid\naws_secret_access_key = fixture-application-key-value\n' \
@@ -60,9 +78,9 @@ new_case() {
   printf '%s\n' "${PING_URL}" > "${V}/secrets-restic/ping-drill"
   # The fake never reads it: a stand-in, not a key.
   printf 'a stand-in for the drill athlete key\n' > "${tmp}/drill-athlete.pem"
-  # A Mac with FileVault on and the work directory excluded from Time Machine.
+  # A Mac with FileVault on every volume, and the work directory and
+  # secrets-restic/ excluded from Time Machine.
   printf 'Darwin\n' > "${F}/uname"
-  : > "${F}/filevault-on"
   : > "${F}/tm-excluded"
   write_fakes
 }
@@ -83,12 +101,28 @@ value_after() {
 }
 case "$(basename "$0")" in
   uname) cat "${F}/uname" ;;
-  fdesetup) [ -e "${F}/filevault-on" ] && printf 'true\n' && exit 0; printf 'false\n'; exit 1 ;;
-  tmutil)
-    if [ -e "${F}/tm-excluded" ]; then printf '[Excluded]    %s\n' "$2"; else printf '[Included]    %s\n' "$2"; fi
+  # A path under a prefix listed in `external` is on another volume.
+  df)
+    dev=/dev/disk3s5
+    while IFS= read -r prefix; do
+      [ -n "${prefix}" ] && case "${args[n - 1]}/" in "${prefix}/"*) dev=/dev/disk9s1 ;; esac
+    done < "${F}/external" 2> /dev/null
+    printf 'Filesystem 512-blocks Used Available Capacity Mounted on\n%s 100 1 99 1%% /Volumes/x\n' "${dev}"
     ;;
-  findmnt) printf '/dev/mapper/root\n' ;;
-  lsblk) cat "${F}/lsblk" 2> /dev/null ;;
+  diskutil)
+    if [ -e "${F}/filevault-off-$(basename "$2")" ]; then printf '   FileVault:                 No\n'; else printf '   FileVault:                 Yes\n'; fi
+    ;;
+  tmutil)
+    if [ -e "${F}/tm-excluded" ] && ! grep -qxF "$2" "${F}/tm-included" 2> /dev/null; then
+      printf '[Excluded]    %s\n' "$2"
+    else
+      printf '[Included]    %s\n' "$2"
+    fi
+    ;;
+  findmnt)
+    if [ "${args[n - 1]}" = /var/lib/docker ] && [ -e "${F}/docker-root-plain" ]; then printf '/dev/sdb1\n'; else printf '/dev/mapper/root\n'; fi
+    ;;
+  lsblk) if [ "${args[n - 1]}" = /dev/sdb1 ]; then printf 'part\ndisk\n'; else cat "${F}/lsblk" 2> /dev/null; fi ;;
   curl)
     cat >> "${F}/pinged"
     printf 'curl %s\n' "$*" >> "${F}/calls"
@@ -97,6 +131,7 @@ case "$(basename "$0")" in
     printf 'docker %s\n' "$*" >> "${F}/calls"
     project="$(value_after -p)"
     case "$*" in
+      info\ *) printf '/var/lib/docker\n'; exit 0 ;;
       volume\ ls*)
         p="$(value_after --filter)"
         p="${p#label=com.docker.compose.project=}"
@@ -105,6 +140,18 @@ case "$(basename "$0")" in
         ;;
       ps\ -aq*) exit 0 ;;
     esac
+    # The real Compose's reading of the file, once per file and case.
+    file="$(value_after -f)"
+    if [ -n "${file}" ] && [ ! -e "${F}/config-$(basename "${file}")" ] && [ -n "$(value_after --env-file)" ]; then
+      if "${OYL_REAL_DOCKER}" compose -p "${project}" --project-directory "$(value_after --project-directory)" -f "${file}" \
+        --env-file "$(value_after --env-file)" config -q > /dev/null 2> "${F}/config-error"; then
+        printf 'ok\n' > "${F}/config-$(basename "${file}")"
+      else
+        printf 'failed\n' > "${F}/config-$(basename "${file}")"
+        exit 1
+      fi
+    fi
+    [ "$(cat "${F}/config-$(basename "${file}")" 2> /dev/null)" = failed ] && exit 1
     case "$*" in
       *' down -v '*)
         [ -e "${F}/sticky-${project}" ] || rm -f "${F}/volume-${project}"
@@ -114,6 +161,26 @@ case "$(basename "$0")" in
         [ -e "${F}/fail-restic" ] && exit 1
         mount="$(value_after -v)"
         host="${mount%%:/restore}"
+        if [ -n "${OYL_TEST_RESTIC:-}" ]; then
+          # The drill's own restic arguments, against the real read-only
+          # repository; the snapshot's /backups is read as the fixture's.
+          rargs=()
+          seen=0
+          for arg in "$@"; do
+            if [ "${seen}" = 1 ]; then
+              case "${arg}" in latest) arg="latest:${OYL_FAKE_SRC}" ;; /restore) arg="${host}" ;; esac
+              rargs+=("${arg}")
+            fi
+            [ "${seen}" = 0 ] && [ "${arg}" = restic ] && seen=1
+          done
+          # A restore that tries to lock a read-only repository retries for
+          # minutes: a minute is enough to call that a failure.
+          limit=()
+          command -v timeout > /dev/null 2>&1 && limit=(timeout 60)
+          RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password RESTIC_CACHE_DIR="${F}/cache" \
+            ${limit[@]+"${limit[@]}"} "${OYL_TEST_RESTIC}" "${rargs[@]}"
+          exit $?
+        fi
         if [ ! -e "${F}/no-snapshot" ]; then
           mkdir -p "${host}/backups/snapshot-2026-12-06T06-00-00-000Z" "${host}/backups/snapshot-2026-12-06T12-00-00-000Z"
         fi
@@ -147,11 +214,12 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in docker uname fdesetup tmutil findmnt lsblk curl; do ln -s fake "${tmp}/bin/${name}"; done
+  for name in docker uname df diskutil tmutil findmnt lsblk curl; do ln -s fake "${tmp}/bin/${name}"; done
 }
 
 run() {
   out="$(HOME="${tmp}/home" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_DRILL_WORK_DIR="${WORK}" \
+    OYL_REAL_DOCKER="${REAL_DOCKER}" OYL_FAKE_SRC="${tmp}/src" \
     OYL_DRILL_KEY_FILE="${tmp}/drill-athlete.pem" OYL_INSTANCE_IMAGE=onyourleft-instance:v1 \
     OYL_RESTIC_IMAGE=onyourleft-restic:v1 bash "${V}/restore-drill.sh" "$@" 2> /dev/null)"
   code=$?
@@ -207,6 +275,22 @@ if [ "$(cat "${F}/restored-snapshot" 2> /dev/null)" = /backups/snapshot-2026-12-
 else
   bad "the drill restores the newest local snapshot restic brought back"
 fi
+if grep -qE '^docker compose -p onyourleft-drill-restic .* run --rm -T -v .*:/restore restic restore latest --no-lock --host onyourleft --tag oyl-complete --target /restore$' "${F}/calls"; then
+  ok "restic restores with --no-lock (a read-only key works) and only a snapshot tagged complete"
+else
+  bad "restic restores with --no-lock (a read-only key works) and only a snapshot tagged complete"
+fi
+if [ "$(cat "${F}/config-compose.yaml" 2> /dev/null)" = ok ] && [ "$(cat "${F}/config-restic.compose.yaml" 2> /dev/null)" = ok ]; then
+  ok "drill.env sets every variable compose.yaml and restic.compose.yaml require (the real docker compose config)"
+else
+  bad "drill.env sets every variable compose.yaml and restic.compose.yaml require (the real docker compose config)"
+  sed 's/^/     | /' "${F}/config-error" 2> /dev/null
+fi
+if [ "$(grep -c '^PASS hygiene -- ' <<< "${out}")" = 4 ]; then
+  ok "the hygiene check passes the work directory, secrets-restic/ and Docker's data root"
+else
+  bad "the hygiene check passes the work directory, secrets-restic/ and Docker's data root"
+fi
 if grep -qxF "url = \"${PING_URL}\"" "${F}/pinged" 2> /dev/null && ! grep -qF -- "${PING_URL}" "${F}/calls"; then
   ok "the drill pings its check, the URL on curl's stdin"
 else
@@ -252,7 +336,7 @@ done
 
 # Hygiene: each untrue is a FAIL before Docker is touched.
 new_case
-rm "${F}/filevault-on"
+: > "${F}/filevault-off-disk3s5"
 run
 expect "an unencrypted disk stops the drill first" 1 'hygiene|'
 if [ ! -e "${F}/calls" ]; then ok "an unencrypted disk: no docker call"; else bad "an unencrypted disk: no docker call"; fi
@@ -280,6 +364,7 @@ new_case
 printf 'Linux\n' > "${F}/uname"
 printf 'crypt\npart\ndisk\n' > "${F}/lsblk"
 printf 'Signature: 8a477f597d28d172789f06886806bc55\n# a restore drill\n' > "${WORK}/CACHEDIR.TAG"
+printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${V}/secrets-restic/CACHEDIR.TAG"
 run
 expect "Linux: dm-crypt under the disk and a CACHEDIR.TAG pass" 0 ''
 
@@ -295,6 +380,60 @@ printf 'Linux\n' > "${F}/uname"
 printf 'crypt\n' > "${F}/lsblk"
 run
 expect "Linux: no CACHEDIR.TAG stops the drill" 1 'hygiene|'
+
+# A variable compose.yaml newly requires and drill.env does not set stops the
+# drill at its first Compose command, and this suite sees it.
+new_case
+# shellcheck disable=SC2016 # a Compose variable, for Compose to read
+printf '\nx-drill-probe: ${OYL_A_NEW_REQUIRED_SETTING:?set it}\n' >> "${V}/compose.yaml"
+run
+expect "a variable compose.yaml requires and drill.env lacks fails the drill" 1 'cli restore|'
+wiped "a variable compose.yaml requires"
+
+# FileVault is read for the volume each path is on, not the boot volume.
+new_case
+printf '%s\n' "${WORK}" > "${F}/external"
+: > "${F}/filevault-off-disk9s1"
+run
+expect "a work directory on a volume FileVault does not cover stops the drill" 1 'hygiene|'
+if [ ! -e "${F}/calls" ]; then ok "an unencrypted work volume: no docker call"; else bad "an unencrypted work volume: no docker call"; fi
+
+new_case
+printf '%s\n' "${V}/secrets-restic" > "${F}/external"
+: > "${F}/filevault-off-disk9s1"
+run
+expect "secrets-restic/ on a volume FileVault does not cover stops the drill" 1 'hygiene|'
+
+new_case
+printf '%s\n' "${V}/secrets-restic" > "${F}/tm-included"
+run
+expect "secrets-restic/ that Time Machine backs up stops the drill" 1 'hygiene|'
+
+new_case
+mv "${V}" "${tmp}/home/Library/CloudStorage/Drive/vps" 2> /dev/null || { mkdir -p "${tmp}/home/Library/CloudStorage/Drive" && mv "${V}" "${tmp}/home/Library/CloudStorage/Drive/vps"; }
+V="${tmp}/home/Library/CloudStorage/Drive/vps"
+run
+expect "secrets-restic/ in a clone inside a sync folder stops the drill" 1 'hygiene|'
+
+new_case
+rm -rf "${V}/secrets-restic"
+run
+expect "no secrets-restic/ stops the drill at hygiene" 1 'hygiene|'
+
+new_case
+printf '%s\n' "${tmp}/home" > "${F}/external"
+: > "${F}/filevault-off-disk9s1"
+run
+expect "a Mac whose home volume (Docker Desktop's disk image) is not encrypted stops the drill" 1 'hygiene|'
+
+new_case
+printf 'Linux\n' > "${F}/uname"
+printf 'crypt\npart\ndisk\n' > "${F}/lsblk"
+printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${WORK}/CACHEDIR.TAG"
+printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${V}/secrets-restic/CACHEDIR.TAG"
+: > "${F}/docker-root-plain"
+run
+expect "Linux: Docker's data root on an unencrypted disk stops the drill" 1 'hygiene|'
 
 # Setup: what the drill needs, before it starts.
 new_case
@@ -312,6 +451,39 @@ wiped "a folder an earlier drill left"
 new_case
 run extra
 if [ "${code}" -eq 2 ] && [ ! -e "${F}/calls" ]; then ok "an argument is a usage error"; else bad "an argument is a usage error"; fi
+
+# --- the real restic, against a READ-ONLY repository, when given ------------------
+
+if [ -n "${REAL_RESTIC}" ] && grep -q '^restic 0\.20\.' <<< "$("${REAL_RESTIC}" version 2> /dev/null)"; then
+  new_case
+  export OYL_TEST_RESTIC="${REAL_RESTIC}"
+  real() { RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password "${REAL_RESTIC}" "$@"; }
+  mkdir -p "${tmp}/src/backups/snapshot-2026-12-06T06-00-00-000Z"
+  printf 'complete\n' > "${tmp}/src/backups/snapshot-2026-12-06T06-00-00-000Z/instance.sqlite"
+  real init -q > /dev/null 2>&1
+  id="$(real backup -q --json --host onyourleft "${tmp}/src/backups" 2> /dev/null | grep -oE '"snapshot_id":"[0-9a-f]{64}"' | cut -d '"' -f 4)"
+  real tag -q --add oyl-complete "${id}" > /dev/null 2>&1
+  # A newer snapshot restic left untagged (as after its exit 3).
+  mkdir -p "${tmp}/src/backups/snapshot-2026-12-06T12-00-00-000Z"
+  printf 'incomplete\n' > "${tmp}/src/backups/snapshot-2026-12-06T12-00-00-000Z/instance.sqlite"
+  real backup -q --host onyourleft "${tmp}/src/backups" > /dev/null 2>&1
+  chmod -R a-w "${F}/repo"
+  run
+  chmod -R u+w "${F}/repo"
+  unset OYL_TEST_RESTIC
+  if grep -qE '^PASS restic restore -- the latest snapshot, in [0-9]+ s$' <<< "${out}"; then
+    ok "real restic: the drill's restore runs against a repository it cannot write to"
+  else
+    bad "real restic: the drill's restore runs against a repository it cannot write to"
+  fi
+  if [ "$(cat "${F}/restored-snapshot" 2> /dev/null)" = /backups/snapshot-2026-12-06T06-00-00-000Z ]; then
+    ok "real restic: the drill restores the snapshot tagged complete, not a newer untagged one"
+  else
+    bad "real restic: the drill restores the snapshot tagged complete, not a newer untagged one"
+  fi
+else
+  printf 'SKIP real restic: set OYL_TEST_RESTIC to a restic 0.20 binary to run it\n'
+fi
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

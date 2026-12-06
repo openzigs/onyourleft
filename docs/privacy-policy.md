@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-04.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-06.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from. It is the policy linked from the app's About page and from its
 Google Play and App Store listings, and those links point at this file
@@ -406,8 +406,9 @@ reasons. If the moderator has recorded no decision twelve months after the repor
 instance erases the same details then, and keeps the same rest
 ([#1923](https://github.com/openzigs/onyourleft/issues/1923)). **A backup of the instance
 taken before that erasure still holds what was erased, for a limited time.** The project's own
-instance keeps no backup for longer than 30 days; a backup is read only to restore the instance,
-and the instance erases whatever is due again when it starts after a restore
+instance keeps no backup for longer than 30 days. A backup is read only to restore the instance
+and, once a month, to test that a restore works; the copy that test makes is erased when the test
+ends. The instance erases whatever is due again when it starts after a restore
 ([#1381](https://github.com/openzigs/onyourleft/issues/1381)). The project's own
 instance does not store your internet address with it: it counts reports from one address in memory
 only, for at most an hour.

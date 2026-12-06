@@ -340,6 +340,16 @@ vps_leaked() {
 # hostname was, so `forget` and `snapshots` see one series.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_RESTIC_HOST=onyourleft
+# The tag restic.sh adds to a snapshot once restic exited 0. check.sh's age
+# line and the restore drill read tagged snapshots only, so one restic left
+# incomplete (exit 3) is never taken for a good one.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_RESTIC_COMPLETE_TAG=oyl-complete
+# The most days B2's lifecycle rule may keep a hidden file before deleting it
+# (owner decision of 2026-12-06): restic.sh says how it makes the retention
+# bound, and check.sh --inside FAILs a rule that keeps one longer.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_B2_HIDDEN_DAYS=21
 
 # vps_restic <deploy dir> <restic args...>: one restic command, in its own
 # container, from restic.compose.yaml beside compose.yaml. The project

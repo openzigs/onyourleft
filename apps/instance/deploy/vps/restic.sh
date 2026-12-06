@@ -8,7 +8,7 @@
 #   sudo bash restic.sh build            # build the restic image, once per deploy
 #   sudo bash restic.sh init             # make the repository, once
 #   sudo bash restic.sh backup           # every 6 hours, from a systemd timer
-#   sudo bash restic.sh forget           # weekly: forget by the retention, and prune
+#   sudo bash restic.sh forget           # every 6 hours: forget by the retention, and prune
 #   sudo bash restic.sh check            # weekly: check, reading a part of the data
 #   sudo bash restic.sh install-timers   # write and enable the three timers
 #
@@ -28,7 +28,7 @@
 #                       aws_access_key_id = <key id>
 #                       aws_secret_access_key = <application key>
 #   ping-backup       the healthchecks.io ping URL of the 6-hourly backup
-#   ping-forget       ... of the weekly forget and prune
+#   ping-forget       ... of the forget and prune, every 6 hours
 #   ping-check        ... of the weekly check
 #
 # restic reads the first three inside its container; the ping URLs are read
@@ -37,19 +37,23 @@
 #
 # The schedules are host systemd timers (install-timers), because the image
 # has no shell for a loop: every 6 hours `backup`, then a ping on success;
-# weekly `forget --prune`, then its ping; weekly `check
-# --read-data-subset=5%`, then its ping. A missed run is a missed ping, and
-# healthchecks.io says so.
+# half an hour after each backup `forget --prune`, then its ping; weekly
+# `check --read-data-subset=5%`, then its ping. A missed run is a missed ping,
+# and healthchecks.io says so. Each timer first runs a guard that install-timers
+# writes outside the clone (root's), which refuses to run this clone as root
+# unless it is owned by root or by the user who owned it at install, and no one
+# else can write to it.
 #
-# THE RETENTION (`forget`): the newest 4 snapshots (a day of them) and the
-# newest of each day for 7 days. `forget` runs weekly, so a snapshot is in the
-# repository for at most 14 days; B2 then keeps a pruned file hidden for 30
-# days before its lifecycle rule deletes it (daysFromHidingToDeleting: 30,
-# the window in which files a stolen key hid can be un-hidden). So data
-# erased from the instance can persist off the box for up to 45 days
-# (docs/self-hosting/vps.md section 7). The prune runs with `--max-unused 0`:
-# restic's default (5%) leaves a partly-used pack alone, so chunks of erased
-# data could stay in the repository past the 14 days; 0 repacks them all.
+# WHAT IS COPIED: the NEWEST complete local snapshot only. The older local
+# ones (a day of them), `pre-deploy/` (deploy.sh's rollback aid, kept by count
+# and not by age) and a `.partial-*` still being written are excluded, so data
+# erased from the instance stops being copied within one local interval. A
+# restic snapshot is tagged complete only after restic exited 0; one restic
+# left incomplete (exit 3, a file it could not read) stays untagged, and
+# check.sh's age line and the restore drill use tagged snapshots only.
+#
+# THE RETENTION is the RESTIC_KEEP_DAYS setting below; the docs' bounds are
+# worked from it (docs/self-hosting/vps.md section 7.3).
 #
 # OYL_VPS_TEST_ROOT is for the suite (restic.test.sh) and empty on the box: a
 # directory standing in for `/`.
@@ -65,8 +69,26 @@ ROOT="$(cd "${HERE}/../../../.." && pwd)"
 SECRETS="${HERE}/secrets-restic"
 DOCKERFILE="${HERE}/restic/Dockerfile"
 IMAGE_REPOSITORY='onyourleft-restic'
-# The two weekly commands' retention, and the share of the data `check` reads.
-RETENTION=(--keep-last 4 --keep-within-daily 7d)
+# ---- THE RETENTION: one setting (owner decision of 2026-12-06) ---------------
+# Every snapshot of the last day, and the newest of each day for this many
+# days. Both are counted back from the NEWEST snapshot, which is restic's rule,
+# so they hold while backups run; a missed backup is a missed ping.
+RESTIC_KEEP_DAYS=7
+RETENTION=(--keep-within 1d --keep-within-daily "${RESTIC_KEEP_DAYS}d")
+# B2's half, set by hand on the bucket (docs/self-hosting/vps.md section 7.1):
+# its lifecycle rule deletes a file VPS_B2_HIDDEN_DAYS (21, lib.sh) days after
+# it is hidden, which is the window in which files a stolen key hid can be
+# un-hidden. check.sh --inside reads the rule back from B2 and FAILs a longer
+# one or none. With `forget` every 6 hours, data erased from the instance is
+# off the box for at most 29 days and 18 hours: up to 6 hours until a newer
+# local snapshot replaces the one holding it, up to 7 days and 12 hours in the
+# restic set, VPS_B2_HIDDEN_DAYS hidden, and up to a day for B2's daily
+# lifecycle run. That is inside the privacy policy's 30 days. The prune runs
+# with `--max-unused 0`: restic's default (5%) leaves a partly-used pack alone,
+# so chunks of erased data could outlive the bound; 0 repacks them all.
+# -------------------------------------------------------------------------------
+# The share of the data each weekly `check` reads: a random 5%, not a rotation,
+# so about half of it has been read after a quarter and about 93% after a year.
 CHECK_SUBSET='5%'
 # Two uploads at a time: restic.compose.yaml's /tmp holds two packs.
 CONNECTIONS=(-o s3.connections=2)
@@ -93,7 +115,7 @@ usage() {
 credentials_present() {
   local file
   for file in repository restic-password b2-credentials; do
-    [ -s "${SECRETS}/${file}" ] || stop "credentials -- secrets-restic/${file} is missing or empty (docs/self-hosting/vps.md section 7)"
+    [ -s "${SECRETS}/${file}" ] || stop "credentials -- secrets-restic/${file} is missing or empty (docs/self-hosting/vps.md section 7.2)"
   done
 }
 
@@ -106,10 +128,55 @@ run_restic() {
   started="$(date +%s)"
   vps_restic "${HERE}" "$@" >&2 || stop "${step} -- restic failed; its own output is on stderr (from a timer, in the journal)"
   pass "${step} -- done in $(seconds_since "${started}") s"
-  if [ -n "${ping}" ]; then
-    vps_ping "${SECRETS}/${ping}" || stop "${step} -- done, but its check could not be pinged (secrets-restic/${ping})"
-    pass "${step} -- its check pinged"
-  fi
+  [ -z "${ping}" ] || ping_check "${step}" "${ping}"
+}
+
+# ping_check <step> <ping file>
+ping_check() {
+  vps_ping "${SECRETS}/$2" || stop "$1 -- done, but its check could not be pinged (secrets-restic/$2)"
+  pass "$1 -- its check pinged"
+}
+
+# env_value <name>: the name's value in `.env` beside this file, or nothing.
+env_value() { sed -n "s/^$1=//p" "${HERE}/.env" 2> /dev/null | tail -n 1; }
+
+# backup: the newest complete local snapshot, and nothing else of /backups;
+# then the restic snapshot is tagged complete, then the ping.
+backup() {
+  local dir name names=() newest excludes=() started status id
+  credentials_present
+  dir="$(env_value OYL_BACKUP_DIR)"
+  [ -n "${dir}" ] && [ -d "${R}${dir}" ] ||
+    stop 'backup -- .env names no snapshot folder (OYL_BACKUP_DIR) on this box'
+  while IFS= read -r name; do
+    [ -n "${name}" ] || continue
+    # The names the backup service writes; anything else is not one, and a
+    # name goes into an --exclude pattern below.
+    [[ "${name}" =~ ^snapshot-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9-]+Z$ ]] || continue
+    names+=("${name}")
+  done < <(cd "${R}${dir}" 2> /dev/null && find . -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' | sed 's#^\./##' | LC_ALL=C sort)
+  [ "${#names[@]}" -gt 0 ] || stop 'backup -- the snapshot folder holds no complete local snapshot yet'
+  newest="${names[${#names[@]} - 1]}"
+  for name in "${names[@]}"; do
+    [ "${name}" = "${newest}" ] || excludes+=(--exclude "/backups/${name}")
+  done
+  WORK="$(mktemp -d)" || stop 'backup -- could not make a work directory'
+  started="$(date +%s)"
+  # Anchored patterns: /backups/pre-deploy is that top-level folder only.
+  vps_restic "${HERE}" backup --quiet --json "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" --host "${VPS_RESTIC_HOST}" \
+    --exclude '/backups/.partial-*' --exclude /backups/pre-deploy ${excludes[@]+"${excludes[@]}"} /backups \
+    > "${WORK}/summary"
+  status=$?
+  cat "${WORK}/summary" >&2
+  # Exit 3 left a snapshot with some files unread. It stays untagged.
+  [ "${status}" -eq 0 ] ||
+    stop "backup -- restic failed (exit ${status}); any snapshot it left is not tagged complete, and its own output is on stderr (from a timer, in the journal)"
+  id="$(grep '"message_type":"summary"' "${WORK}/summary" | grep -oE '"snapshot_id":"[0-9a-f]{64}"' | tail -n 1 | cut -d '"' -f 4)"
+  [ -n "${id}" ] || stop 'backup -- restic named no snapshot'
+  vps_restic "${HERE}" tag --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" --add "${VPS_RESTIC_COMPLETE_TAG}" "${id}" >&2 ||
+    stop 'backup -- the snapshot could not be tagged complete, so nothing will use it'
+  pass "backup -- done in $(seconds_since "${started}") s"
+  ping_check backup ping-backup
 }
 
 # --- build --------------------------------------------------------------------
@@ -136,7 +203,7 @@ set_env() {
 }
 
 build() {
-  local deployed head version sha base image document vex=()
+  local deployed head version sha base bases image document vex=()
   # Only at the commit deploy.sh verified: its signed tag is the only way code
   # reaches the box, and that includes the Dockerfile this builds.
   deployed="$( [ -f "${HERE}/.deployed" ] && sed -n 's/^commit=//p' "${HERE}/.deployed" | head -n 1)"
@@ -160,9 +227,18 @@ build() {
     stop 'source -- the tarball is not the one restic/Dockerfile pins'
   pass 'source -- the tarball matches its pinned SHA-256'
 
-  base="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { image = $i; break } } END { print image }' \
-    "${DOCKERFILE}")"
+  # Every FROM image, in order: the compiler, then the final base.
+  bases="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { print $i; break } }' "${DOCKERFILE}")"
+  base="$(tail -n 1 <<< "${bases}")"
   [ -n "${base}" ] || stop 'base image -- restic/Dockerfile names none'
+  # The compiler makes the binary, so its signature is checked here too; its
+  # VEX document is not kept, since it speaks for the compiler image only.
+  while IFS= read -r image; do
+    [ -n "${image}" ] && [ "${image}" != "${base}" ] || continue
+    bash "${ROOT}/scripts/verify-dhi-image.sh" "${image}" > /dev/null 2>&1 ||
+      stop 'compiler image -- the Docker Hardened Image did not verify'
+    pass 'compiler image -- verified'
+  done <<< "${bases}"
   bash "${ROOT}/scripts/verify-dhi-image.sh" --vex-dir "${WORK}/vex" "${base}" > /dev/null 2>&1 ||
     stop 'base image -- the Docker Hardened Image did not verify'
   pass 'base image -- verified, and its VEX document kept'
@@ -190,6 +266,44 @@ build() {
 # --- the timers ---------------------------------------------------------------
 
 UNIT_DIR="${R}/etc/systemd/system"
+# The guard each timer runs first, as root, from outside the clone.
+GUARD=/usr/local/sbin/onyourleft-restic-guard
+
+# owner_mode <path>: "uid gid mode" (Linux stat, or a Mac's for the suite).
+owner_mode() { stat -c '%u %g %a' "$1" 2> /dev/null || stat -f '%u %g %Lp' "$1" 2> /dev/null; }
+
+# write_guard: the guard script, with the clone's paths and owner fixed in it
+# now. It runs before restic.sh does, and refuses when any of those paths is
+# owned by someone other than root or that owner, or is writable by others, or
+# by a group that is not the owner's group.
+write_guard() {
+  local uid gid path paths=''
+  read -r uid gid _ <<< "$(owner_mode "${ROOT}")"
+  [ -n "${uid}" ] || stop 'timers -- could not read who owns the clone'
+  for path in "${ROOT}" "${ROOT}/.git" "${HERE}" "${HERE}/restic.sh" "${HERE}/lib.sh" "${HERE}/restic.compose.yaml"; do
+    paths+=" $(printf '%q' "${path}")"
+  done
+  mkdir -p "${R}${GUARD%/*}" || return 1
+  cat > "${R}${GUARD}.new" << EOF || return 1
+#!/usr/bin/env bash
+# Written by restic.sh install-timers (#3731). Run it again rather than edit this.
+# Refuses to let a timer run the clone's restic.sh as root unless every path
+# below is owned by root or uid ${uid}, and none is writable by others or by a
+# group other than gid ${gid}.
+bad=0
+for path in${paths}; do
+  read -r uid gid mode <<< "\$(stat -c '%u %g %a' "\${path}" 2> /dev/null || stat -f '%u %g %Lp' "\${path}" 2> /dev/null)"
+  case "\${uid}" in 0 | ${uid}) ;; *) bad=1 ;; esac
+  case "\${mode}" in '' | *[!0-7]*) bad=1; continue ;; esac
+  [ \$((8#\${mode} & 2)) -eq 0 ] || bad=1
+  if [ \$((8#\${mode} & 16)) -ne 0 ]; then
+    case "\${gid}" in 0 | ${gid}) ;; *) bad=1 ;; esac
+  fi
+done
+[ "\${bad}" -eq 0 ] || { printf 'FAIL timers -- the clone is not owned by root or its installer, or others can write to it: not run as root\n'; exit 1; }
+EOF
+  chmod 755 "${R}${GUARD}.new" && mv "${R}${GUARD}.new" "${R}${GUARD}"
+}
 
 # unit <name> <description> <step> <calendar>: a oneshot service that runs
 # this script's <step>, and the timer that starts it.
@@ -204,7 +318,8 @@ After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env bash ${HERE}/restic.sh ${step}
+ExecStartPre=/usr/bin/env bash ${GUARD}
+ExecStart=/usr/bin/env bash "${HERE}/restic.sh" ${step}
 EOF
   cat > "${UNIT_DIR}/${name}.timer" << EOF
 # Written by restic.sh install-timers (#3731). Run it again rather than edit this.
@@ -224,18 +339,23 @@ EOF
 install_timers() {
   [ -n "${R}" ] || [ "$(id -u)" = 0 ] || stop 'timers -- run it as root'
   mkdir -p "${UNIT_DIR}" || stop 'timers -- no systemd unit folder'
+  write_guard || stop 'timers -- could not write the guard'
+  bash "${R}${GUARD}" > /dev/null 2>&1 ||
+    stop 'timers -- the clone is not owned by root or its owner, or others can write to it'
   # A quarter past every sixth hour; the local snapshot is taken on the
   # service's own interval, and a snapshot still being written is skipped.
   unit onyourleft-restic-backup 'the off-box backup to B2 (restic backup)' backup '*-*-* 00/6:15:00' ||
     stop 'timers -- could not write the backup timer'
-  unit onyourleft-restic-forget 'the weekly forget and prune (restic forget --prune)' forget 'Sun *-*-* 03:15:00' ||
+  # Half an hour after each backup, so nothing outlives the retention by more
+  # than one backup interval.
+  unit onyourleft-restic-forget 'the forget and prune (restic forget --prune)' forget '*-*-* 00/6:45:00' ||
     stop 'timers -- could not write the forget timer'
   unit onyourleft-restic-check 'the weekly check of the off-box backup (restic check)' check 'Sun *-*-* 04:45:00' ||
     stop 'timers -- could not write the check timer'
   systemctl daemon-reload > /dev/null 2>&1 || stop 'timers -- systemctl daemon-reload failed'
   systemctl enable --now onyourleft-restic-backup.timer onyourleft-restic-forget.timer \
     onyourleft-restic-check.timer > /dev/null 2>&1 || stop 'timers -- the timers could not be enabled'
-  pass 'timers -- backup every 6 hours, forget and check weekly, enabled'
+  pass 'timers -- backup and forget every 6 hours, check weekly, behind the clone guard, enabled'
 }
 
 # --- main ---------------------------------------------------------------------
@@ -244,10 +364,7 @@ install_timers() {
 case "$1" in
   build) build ;;
   init) run_restic init '' init ;;
-  backup)
-    run_restic backup ping-backup backup --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" \
-      --host "${VPS_RESTIC_HOST}" --exclude '/backups/.partial-*' /backups
-    ;;
+  backup) backup ;;
   forget)
     run_restic forget ping-forget forget --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" \
       --host "${VPS_RESTIC_HOST}" "${RETENTION[@]}" --prune --max-unused 0

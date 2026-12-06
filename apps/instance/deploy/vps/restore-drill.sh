@@ -22,16 +22,22 @@
 #
 # and restic's credentials in `secrets-restic/` beside this file, as on the box
 # (restic.sh says what each file is), with one more: `ping-drill`, the drill's
-# healthchecks.io ping URL. A read-only B2 key is enough here.
+# healthchecks.io ping URL. A READ-ONLY B2 key is enough, and is the one to use
+# (listBuckets, listFiles, readFiles): restic restores with --no-lock, so it
+# writes nothing to the repository. Never the box's write-and-hide key.
 #
 # In order, one PASS or FAIL line each, stopping at the first FAIL:
 #
-#   1. Hygiene: the work directory's disk is encrypted (FileVault on a Mac,
-#      dm-crypt under it on Linux), and the directory is outside every sync
-#      folder and excluded from backup (Time Machine's exclusion on a Mac, a
-#      CACHEDIR.TAG on Linux). Either untrue is a FAIL before anything runs:
-#      the restore holds every rider's data.
-#   2. restic restores the latest snapshot into the work directory.
+#   1. Hygiene: the work directory's disk is encrypted (FileVault on that
+#      volume on a Mac, dm-crypt under it on Linux), and the directory is
+#      outside every sync folder and excluded from backup (Time Machine's
+#      exclusion on a Mac, a CACHEDIR.TAG on Linux). The same for
+#      `secrets-restic/`, which opens every rider's data. Docker's data root,
+#      where the restored volume is written, is on an encrypted disk too (on a
+#      Mac, Docker Desktop's disk image is under the home folder, so the home
+#      folder's volume). Any of them untrue is a FAIL before anything runs.
+#   2. restic restores the latest snapshot restic.sh tagged complete into
+#      the work directory; one restic left incomplete is never restored.
 #   3. `cli.ts restore` restores its newest local snapshot into a new volume,
 #      and `cli.ts verify` reads it back.
 #   4. The instance starts on it, and makes its own keys there: the box's
@@ -81,7 +87,11 @@ since() { printf '%s' "$(($(date +%s) - $1))"; }
 disk_encrypted() {
   local source
   case "$(uname -s)" in
-    Darwin) fdesetup isactive > /dev/null 2>&1 ;;
+    # FileVault of the volume the path is on, not only the boot volume's.
+    Darwin)
+      source="$(df -P "$1" 2> /dev/null | awk 'NR == 2 { print $1 }')"
+      [ -n "${source}" ] && grep -qE '^[[:space:]]*FileVault:[[:space:]]+Yes$' <<< "$(diskutil info "${source}" 2> /dev/null)"
+      ;;
     Linux)
       source="$(findmnt -no SOURCE --target "$1" 2> /dev/null)"
       [ -n "${source}" ] && grep -qx crypt <<< "$(lsblk -sno TYPE "${source}" 2> /dev/null)"
@@ -117,7 +127,7 @@ excluded_from_backup() {
 }
 
 hygiene() {
-  local work
+  local work secrets root
   if [ -z "${OYL_DRILL_WORK_DIR:-}" ] || ! work="$(cd "${OYL_DRILL_WORK_DIR}" 2> /dev/null && pwd -P)"; then
     fail 'hygiene -- OYL_DRILL_WORK_DIR is not a directory'
     return 1
@@ -132,6 +142,26 @@ hygiene() {
     pass 'hygiene -- the work directory is outside every sync folder and excluded from backup'
   else
     fail 'hygiene -- the work directory is in a sync folder or not excluded from backup (tmutil addexclusion, or a CACHEDIR.TAG)'
+    return 1
+  fi
+  # restic's credentials, here for the drill: kept as the restore is.
+  secrets="$(cd "${HERE}/secrets-restic" 2> /dev/null && pwd -P)" || secrets=''
+  if [ -n "${secrets}" ] && disk_encrypted "${secrets}" && outside_sync "${secrets}" && excluded_from_backup "${secrets}"; then
+    pass 'hygiene -- secrets-restic/ is on an encrypted disk, outside every sync folder and excluded from backup'
+  else
+    fail 'hygiene -- secrets-restic/ is missing, or not on an encrypted disk, or in a sync folder, or not excluded from backup'
+    return 1
+  fi
+  # Where Docker writes the restored volume.
+  if [ "$(uname -s)" = Darwin ]; then
+    root="$(cd "${HOME:-/nonexistent}" 2> /dev/null && pwd -P)" || root=''
+  else
+    root="$(docker info --format '{{.DockerRootDir}}' 2> /dev/null)"
+  fi
+  if [ -n "${root}" ] && disk_encrypted "${root}"; then
+    pass "hygiene -- Docker's data root is on an encrypted disk"
+  else
+    fail "hygiene -- Docker's data root is not on an encrypted disk, or could not be read"
     return 1
   fi
   DRILL="${work}/onyourleft-drill"
@@ -159,13 +189,25 @@ preflight() {
   fi
   if ! { mkdir -p "${DRILL}/restored/backups" "${DRILL}/stack/secrets" "${DRILL}/stack/caddy" &&
     chmod 700 "${DRILL}" "${DRILL}/stack/secrets" &&
-    printf '%s\n' "OYL_INSTANCE_IMAGE=${OYL_INSTANCE_IMAGE}" "OYL_RESTIC_IMAGE=${OYL_RESTIC_IMAGE}" \
-      "OYL_VPS_HOSTNAME=${DRILL_HOST}" "OYL_INSTANCE_CONTACT_EMAIL=drill@${DRILL_HOST}" \
-      "OYL_BACKUP_DIR=${DRILL}/restored/backups" > "${DRILL}/drill.env"; }; then
+    drill_env > "${DRILL}/drill.env"; }; then
     fail 'setup -- the drill folder could not be made'
     return 1
   fi
   pass 'setup -- images, key and credentials present'
+}
+
+# drill_env: every variable compose.yaml and restic.compose.yaml require
+# (`:?`), for the drill: Compose reads the whole file for every command, so
+# one missing stops the drill. Placeholders where the drill never uses the
+# service: alloy (#3840) is never started here, so it ships nothing.
+# restore-drill.test.sh runs the real `docker compose config` over both files
+# with this, so a newly required variable fails the suite, not the drill.
+drill_env() {
+  printf '%s\n' "OYL_INSTANCE_IMAGE=${OYL_INSTANCE_IMAGE}" "OYL_RESTIC_IMAGE=${OYL_RESTIC_IMAGE}" \
+    "OYL_VPS_HOSTNAME=${DRILL_HOST}" "OYL_INSTANCE_CONTACT_EMAIL=drill@${DRILL_HOST}" \
+    "OYL_BACKUP_DIR=${DRILL}/restored/backups" \
+    "OYL_ALLOY_REMOTE_WRITE_URL=https://${DRILL_HOST}/drill-placeholder" \
+    "OYL_ALLOY_REMOTE_WRITE_USER=drill-placeholder"
 }
 
 # --- the drill's two projects ----------------------------------------------------
@@ -187,8 +229,9 @@ restic_drill() {
 drill() {
   local at snapshot verified line seen=0 client=1
   at="$(date +%s)"
+  # --no-lock: a restore that writes nothing, so a read-only key works.
   restic_drill run --rm -T -v "${DRILL}/restored:/restore" restic \
-    restore latest --host "${VPS_RESTIC_HOST}" --target /restore >&2 ||
+    restore latest --no-lock --host "${VPS_RESTIC_HOST}" --tag "${VPS_RESTIC_COMPLETE_TAG}" --target /restore >&2 ||
     { fail 'restic restore -- the latest snapshot did not restore'; return 1; }
   pass "restic restore -- the latest snapshot, in $(since "${at}") s"
 
