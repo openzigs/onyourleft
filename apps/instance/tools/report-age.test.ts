@@ -260,6 +260,10 @@ describe('the arithmetic', () => {
     expect(summary.farFirst).toBeCloseTo(1 / 3, 12);
     expect(summary.level).toBeCloseTo(1 / 3, 12);
     expect(summary.atLeastATenth).toBeCloseTo(1 / 3, 12);
+    // The sizes are 0, 0.05 and 0.25, whoever was ahead.
+    expect(summary.sizeSeconds.p50).toBeCloseTo(0.05, 12);
+    expect(summary.sizeSeconds.p99).toBeCloseTo(0.25, 12);
+    expect(pairSummary([], 0, 1).sizeSeconds).toEqual({ p50: null, p95: null, p99: null });
   });
 
   it('runs a field over several races and reports every rider and every pair', () => {

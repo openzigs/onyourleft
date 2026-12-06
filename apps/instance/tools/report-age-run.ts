@@ -459,6 +459,12 @@ export interface PairSummary {
   readonly level: number;
   /** The share of races whose gap, either way, was at least {@link PUBLISHED_GAP_SECONDS}. */
   readonly atLeastATenth: number;
+  /** The size of the gap, whoever was ahead: the figure half, 95 % and 99 % of races were within. */
+  readonly sizeSeconds: {
+    readonly p50: number | null;
+    readonly p95: number | null;
+    readonly p99: number | null;
+  };
 }
 
 /** Two riders' finish gaps over a set of races. */
@@ -473,6 +479,7 @@ export function pairSummary(races: readonly RaceResult[], near: number, far: num
     seconds.push(gap);
     metres.push(gap * (gap >= 0 ? b.finishSpeed : a.finishSpeed));
   }
+  const sizes = seconds.map((gap) => Math.abs(gap));
   const share = (test: (gap: number) => boolean): number =>
     seconds.length === 0 ? 0 : seconds.filter(test).length / seconds.length;
   return {
@@ -485,6 +492,11 @@ export function pairSummary(races: readonly RaceResult[], near: number, far: num
     farFirst: share((gap) => gap < 0),
     level: share((gap) => gap === 0),
     atLeastATenth: share((gap) => Math.abs(gap) >= PUBLISHED_GAP_SECONDS),
+    sizeSeconds: {
+      p50: percentile(sizes, 50),
+      p95: percentile(sizes, 95),
+      p99: percentile(sizes, 99),
+    },
   };
 }
 
