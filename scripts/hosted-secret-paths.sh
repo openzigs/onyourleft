@@ -24,6 +24,13 @@
 #     line that matches decides, as in `.gitignore`. So a refusing line placed
 #     after a `!` line wins again.
 #   * `*` matches anything, `/` included. That is wider than git's `*`.
+#     Except in the LAST part of a glob with a `/` in it (#3805), where it
+#     stops at `/` as git's does: `apps/instance/deploy/*/secrets*` would
+#     otherwise refuse every file under a `secrets-docs/` that a `!` line
+#     re-allows. The list loses nothing by it, and the suite holds it so:
+#     every such last part either ends in `*`, so a directory it matches is
+#     refused first with everything under it, or follows `**/`, which still
+#     crosses any number of directories.
 #
 # So the rule refuses everything the list's lines make `.gitignore` ignore, and
 # occasionally more; never less.
@@ -83,7 +90,7 @@ HOSTED_SECRET_MATCHED=""
 # if it names no refusing glob (only comments, or only `!` lines), so a caller
 # can fail closed on either: an empty list would pass over everything.
 hosted_secret_load() {
-  local list="$1" line glob pattern negate kind refusing=0
+  local list="$1" line glob pattern negate kind last refusing=0
   _HS_NEGATE=()
   _HS_KIND=()
   _HS_PATTERN=()
@@ -116,6 +123,13 @@ hosted_secret_load() {
       '**/'*) kind=tail pattern="${pattern#'**/'}" ;;
       */*) kind=path ;;
       *) kind=base ;;
+    esac
+    # The last part of an anchored glob: each `*` in it stops at `/` (#3805),
+    # as an extglob `*([!/])`, which hosted_secret_match turns on.
+    case "${kind}" in path | dir)
+      last="${pattern##*/}"
+      pattern="${pattern%/*}/${last//\*/*([!/])}"
+      ;;
     esac
     _HS_NEGATE+=("${negate}")
     _HS_KIND+=("${kind}")
@@ -255,10 +269,12 @@ _hosted_secret_unwrap() {
 # line can re-allow a path below it, as `.gitignore` cannot re-include a file
 # below an ignored directory (#3761). Then the path itself, as a file.
 hosted_secret_match() {
-  local path="$1" status=1 was_on=0 dir="" rest="$1"
+  local path="$1" status=1 was_on=0 ext_was_on=0 dir="" rest="$1"
   # Not `shopt -p` in a command substitution: that is a subshell per path.
   shopt -q nocasematch && was_on=1
-  shopt -s nocasematch
+  shopt -q extglob && ext_was_on=1
+  # extglob for the `*([!/])` hosted_secret_load writes (#3805).
+  shopt -s nocasematch extglob
   # Start below the directory the last path left clean, when this one is in it.
   if [ -n "${_HS_CLEAN_DIR}" ] && [ "${path:0:$((${#_HS_CLEAN_DIR} + 1))}" = "${_HS_CLEAN_DIR}/" ]; then
     dir="${_HS_CLEAN_DIR}"
@@ -278,5 +294,6 @@ hosted_secret_match() {
     _hosted_secret_unwrap "${path}" 0 && status=0
   fi
   [ "${was_on}" -eq 1 ] || shopt -u nocasematch
+  [ "${ext_was_on}" -eq 1 ] || shopt -u extglob
   return "${status}"
 }

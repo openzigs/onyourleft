@@ -64,8 +64,12 @@ fail_closed() {
 # read as the next commit's header, and every file after it in its commit was
 # read from the wrong commit or not at all. A name cannot hold a nonce drawn
 # after it was written, and `check_name` refuses the name itself. The header
-# was the byte 0x01 until #3761, and a plain `/` until #3780.
+# was the byte 0x01 until #3761, and a plain `/` until #3780. Held to 32 hex
+# characters, not only 32 (#3805): anything else is a draw that failed.
 nonce="$(od -An -N16 -tx1 /dev/urandom 2> /dev/null | tr -d ' \n')"
+case "${nonce}" in
+  *[!0-9a-f]*) nonce="" ;;
+esac
 [ "${#nonce}" -eq 32 ] || fail_closed "could not draw a random commit marker from /dev/urandom"
 COMMIT_HEADER="/${nonce}/"
 

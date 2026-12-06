@@ -2060,7 +2060,7 @@ expect_allowed() {
 listed_globs="$(secret_entries | awk '{print $1}')"
 for required in '.mcp.json' '**/.cursor/mcp.json' '**/.vscode/mcp.json' '.claude.json' \
   '*.pem' '*.ppk' 'id_rsa*' 'id_dsa*' 'id_ecdsa*' 'id_ed25519*' '*_ed25519' \
-  '*.env' '.env.*' 'apps/instance/deploy/*/secrets/' 'apps/instance/deploy/*/.deployed' \
+  '*.env' '.env.*' 'apps/instance/deploy/*/secrets*' 'apps/instance/deploy/*/.deployed*' \
   'restic-password*' '.restic-password*' 'restic_password*' 'rclone.conf' \
   '.b2_account_info' 'b2_account_info' '*.tfstate*' '*.tfvars' '*.tfvars.json' \
   '.dev.vars' '.netrc'; do
@@ -2073,12 +2073,14 @@ done
 
 # The allow-list is EXACTLY these (#3738 criterion 3). `!*.example` let
 # `id_rsa.example` through, and one more `!` line is how that comes back.
-expected_allowing="$(printf '%s\n' '!*.env.example' '!.mcp.json.example' \
+# #3805 added the one directory the deploy prefix `secrets*` must not refuse.
+expected_allowing="$(printf '%s\n' '!apps/instance/deploy/*/secrets-docs/' \
+  '!*.env.example' '!.mcp.json.example' \
   '!restic-password*.example' '!*.tfstate*.example' '!id_*.pub')"
 if [ "$(allowing_entries | awk '{print $1}')" = "${expected_allowing}" ]; then
-  ok "hosted-secret-paths.txt re-allows exactly the templates and id_*.pub"
+  ok "hosted-secret-paths.txt re-allows exactly secrets-docs/, the templates and id_*.pub"
 else
-  not_ok "hosted-secret-paths.txt re-allows exactly the templates and id_*.pub" \
+  not_ok "hosted-secret-paths.txt re-allows exactly secrets-docs/, the templates and id_*.pub" \
     "got: $(allowing_entries | awk '{print $1}' | tr '\n' ' ')"
 fi
 
@@ -2090,6 +2092,23 @@ if [ -z "${duplicates}" ]; then
 else
   not_ok "hosted-secret-paths.txt names no glob twice" "twice: ${duplicates}"
 fi
+
+# A `*` in the last part of an anchored glob stops at `/` (#3805), which loses
+# nothing only while that last part ends in `*` (a directory it matches is
+# refused first) or follows `**/` (which crosses directories still). A glob
+# such as `apps/instance/deploy/*/x*.key` would lose `vps/xa/b.key`.
+while read -r glob _; do
+  glob="${glob#!}"
+  case "${glob%/}" in '**/'*) continue ;; */*) ;; *) continue ;; esac
+  last="${glob%/}"
+  last="${last##*/}"
+  case "${last}" in *'*'*) ;; *) continue ;; esac
+  case "${glob%/}" in
+    *'*' | *'/**/'"${last}") ok "hosted-secret-paths.txt: ${glob} loses nothing to the last part's stop at /" ;;
+    *) not_ok "hosted-secret-paths.txt: ${glob} loses nothing to the last part's stop at /" \
+      "a * in its last part neither ends it nor follows **/" ;;
+  esac
+done < <(secret_entries)
 
 # Every line has two samples, the second in another directory, and for a glob
 # not anchored at the root, at another depth: a rule matched against the whole
@@ -2300,6 +2319,40 @@ track_in_fixture "${dir_near_misses[@]}"
 run_fixture
 expect_allowed "below a directory that is not refused:" "${dir_near_misses[@]}"
 
+# Under a deploy, a secret name is refused BY PREFIX (#3805): any file or
+# directory whose name starts with `secrets` or `.deployed`. Two rounds of copy
+# suffixes kept missing names (an archive, `secrets copy 2/`, `secrets (copy)/`),
+# so the list stopped naming them. The one name meant to be committed,
+# `secrets-docs/`, is re-allowed by a `!` line, as a directory only; a file of
+# that name, and anything under it the list refuses by its own name, is not.
+deploy_prefix=(apps/instance/deploy/vps/secrets.tar.gz apps/instance/deploy/home/secrets.zip
+  apps/instance/deploy/vps/secrets apps/instance/deploy/vps/.deployed-2026-12-05
+  'apps/instance/deploy/vps/secrets copy 2/instance-secret-key'
+  'apps/instance/deploy/vps/secrets (copy)/instance-secret-key'
+  'apps/instance/deploy/home/secrets - Copy/b2/application-key'
+  apps/instance/deploy/vps/secrets_old/instance-secret-key
+  apps/instance/deploy/home/secrets-backup/b2/application-key
+  apps/instance/deploy/vps/secrets-docs/server.pem)
+# Not a name that only holds `secrets` somewhere else in it, nor one outside a
+# deploy's own directory, nor a template under `secrets-docs/`.
+deploy_prefix_near_misses=(apps/instance/deploy/vps/rotate-secrets.sh
+  apps/instance/deploy/vps/my.secrets apps/instance/deploy/secrets.md docs/secrets.md
+  apps/instance/src/secrets.ts apps/instance/deploy/vps/deployed.txt
+  apps/instance/deploy/home/secrets-docs/instance.env.example)
+new_fixture
+track_in_fixture "${deploy_prefix[@]}" "${deploy_prefix_near_misses[@]}"
+run_fixture
+expect_refused "a deploy name that starts with a secret name:" "${deploy_prefix[@]}"
+expect_allowed "a deploy name that does not start with a secret name:" \
+  "${deploy_prefix_near_misses[@]}"
+# A FILE named `secrets-docs`: the `!` line is a directory glob, so it does not
+# re-allow it. On its own fixture: the path above is a directory.
+deploy_prefix_file=(apps/instance/deploy/vps/secrets-docs)
+new_fixture
+track_in_fixture "${deploy_prefix_file[@]}"
+run_fixture
+expect_refused "a file named like the re-allowed directory:" "${deploy_prefix_file[@]}"
+
 # The unwrapping has a bound and checks each form once (#3761). Every form is a
 # piece of the name, but vim's swap file strips a `.` as well as `.swp`, so a
 # name of many dots and many `.swp`s used to unwrap to 2^n forms and run for
@@ -2370,9 +2423,10 @@ expect_allowed "a name with exactly 64 copy forms of an ordinary name:" "${edge_
 
 # A directory glob matches a directory only (#3780), as in `.gitignore`: a FILE
 # named `secrets` in a deploy, or `caddy_data`, is not what `secrets/` and
-# `caddy_data/` refuse. One case per kind of directory glob: anchored (`dir`)
-# and at any depth (`dirtail`).
-dir_globs_as_files=(apps/instance/deploy/vps/secrets ops/caddy_data caddy_config)
+# `caddy_data/` refuse. At any depth (`dirtail`) here; the anchored kind
+# (`dir`) is `!apps/instance/deploy/*/secrets-docs/`, which re-allows the
+# directory and not a file of that name (#3805, in `deploy_prefix` above).
+dir_globs_as_files=(ops/caddy_data caddy_config)
 new_fixture
 track_in_fixture "${dir_globs_as_files[@]}"
 run_fixture
@@ -2409,11 +2463,26 @@ check_committable() {
 }
 for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}" \
   "${editor_copies[@]}" "${named_copies[@]}" "${below_ignored_dir[@]}" "${key_templates[@]}" \
-  "${name_as_dir[@]}" "${copied_dirs[@]}"; do
+  "${name_as_dir[@]}" "${copied_dirs[@]}" "${deploy_prefix[@]}" "${deploy_prefix_file[@]}"; do
   check_ignored "${sample}"
 done
 for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}" "${dir_near_misses[@]}" \
-  "${dir_globs_as_files[@]}"; do
+  "${dir_globs_as_files[@]}" "${deploy_prefix_near_misses[@]}"; do
+  check_committable "${sample}"
+done
+# The file-manager and logrotate copy names `*.[0-9]`, `*-old` and `* copy`
+# are ignored as FILES anywhere, and as DIRECTORIES only under the deploy tree
+# (#3805): a `docs/v1.2/` or `release-1.0/` directory must stay committable.
+# Their lines open the file, so every later line still ignores a name that
+# ends like one (`id_rsa.1/`, `restic-password-old/`, `.claude/scratch.1/`).
+for sample in notes.1 docs/notes.md-old 'docs/notes copy' .claude/scratch.1/notes.txt \
+  apps/instance/deploy/vps/conf.2/notes.txt apps/instance/deploy/vps/conf-old/notes.txt \
+  'apps/instance/deploy/home/conf copy/notes.txt' id_rsa.1/notes.txt \
+  backup/restic-password-old/notes.txt 'ops/.env.prod copy/notes.txt' infra/x.tfstate.2/y.txt; do
+  check_ignored "${sample}"
+done
+for sample in docs/v1.2/readme.md release-1.0/notes.md tools/archive-old/readme.md \
+  'docs/screens copy/readme.md' apps/web/public/v2.0/index.html; do
   check_committable "${sample}"
 done
 # A signing key name stays ignored whatever `!` line the section above it gains
@@ -2565,12 +2634,13 @@ rm -rf "${copy_dir}"
 cleanup_fixture
 
 # A near miss is not a hit: id_rsa.pub is a public key, a name that merely
-# contains .env is not an env file, a similarly-named file is not a deploy's
-# secrets directory, and a `.bak` of a name the list does not refuse is fine.
+# contains .env is not an env file, a name that merely contains `secrets` is
+# not a deploy's secrets (one that STARTS with it is, since #3805), and a `.bak`
+# of a name the list does not refuse is fine.
 new_fixture
 track_in_fixture deploy/id_rsa.pub environment.txt \
-  apps/instance/deploy/vps/secrets-readme.md notes.md.bak .envrc.md my_rsa_notes.md
-assert_clean "REL003 does not flag id_rsa.pub, environment.txt, secrets-readme.md or notes.md.bak"
+  apps/instance/deploy/vps/readme-secrets.md notes.md.bak .envrc.md my_rsa_notes.md
+assert_clean "REL003 does not flag id_rsa.pub, environment.txt, readme-secrets.md or notes.md.bak"
 
 # --- The hooks and the range check (#3738 criteria 5 and 6) -------------------
 #
@@ -2792,6 +2862,19 @@ expect_status "the range check refuses a file a merge commit adds" 1 $? "${out}"
   "REL003: .dev.vars: added in ${merged}"
 out="$(cd "${fixture_root}" && bash "${SECRET_PATHS}" sideways 2>&1)"
 expect_status "the range check fails closed on an unknown mode" 2 $? "${out}" "usage"
+# The commit marker's nonce is 32 HEX characters, not merely 32 (#3805): an `od`
+# that prints something else is a draw that failed. A stand-in `od` first on
+# PATH, printing 32 characters that are not all hex, and one printing 3 bytes.
+od_dir="$(mktemp -d)"
+for od_out in 'zz zz zz zz zz zz zz zz zz zz zz zz zz zz zz zz' 'ab cd ef'; do
+  printf '#!/bin/sh\nprintf %%s\\\\n %q\n' "${od_out}" > "${od_dir}/od"
+  chmod +x "${od_dir}/od"
+  out="$(cd "${fixture_root}" && PATH="${od_dir}:${PATH}" bash "${SECRET_PATHS}" range \
+    "${head}" "${head}" 2>&1)"
+  expect_status "the range check fails closed on a nonce that is not 32 hex: ${od_out:0:8}" 2 $? \
+    "${out}" "could not draw a random commit marker"
+done
+rm -rf "${od_dir}"
 # A secret renamed into place reads as the add it is (`--no-renames`; the #3758
 # security review): added under a harmless name, `git mv`'d to `.mcp.json` in a
 # later commit, and deleted in a third. With rename detection on, which is
