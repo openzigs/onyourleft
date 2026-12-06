@@ -404,6 +404,14 @@ export interface WorkoutSession {
   observeHeartRate(reading: HeartRateSample): void;
   pause(now: Seconds): void;
   resume(now: Seconds): void;
+  /**
+   * Nothing ticked between `from` and `now`: the app was suspended — #3842.
+   * The workout's clock stops at `from` and runs on from `now`. Writes
+   * nothing itself, and unlike {@link pause} does not ease the trainer: it
+   * held the last target throughout, and the next tick asks for the one at
+   * `from` again, which is that target. @see WorkoutPlayer.suspended
+   */
+  suspended(from: Seconds, now: Seconds): void;
   /** The trainer link dropped. Pauses; loses nothing. */
   linkLost(now: Seconds): void;
   /**
@@ -1101,6 +1109,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       changed();
     },
 
+    suspended(from: Seconds, now: Seconds): void {
+      player.suspended(from, now);
+      changed();
+    },
+
     linkLost(now: Seconds): void {
       player.linkLost(now);
       lastOffered = undefined;
@@ -1336,6 +1349,7 @@ function asWorkoutPlayer(test: ThresholdTestPlayer): WorkoutPlayer {
     tick: (now, rider) => test.tick(now, rider),
     pause: (now) => test.pause(now),
     resume: (now) => test.resume(now),
+    suspended: (from, now) => test.suspended(from, now),
     acknowledge: (written) => test.acknowledge(written),
     writeFailed: () => test.writeFailed(),
     linkLost: (now) => test.linkLost(now),

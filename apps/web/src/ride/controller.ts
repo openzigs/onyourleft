@@ -648,6 +648,18 @@ export type WorkoutCarryOn = 'reconnecting' | 'pedal' | 'refused' | 'resumed';
  */
 export const CARRY_ON_NOTICE_SECONDS = 30;
 
+/**
+ * The longest a workout's clock runs between two of its ticks — #3842. The
+ * Ride screen ticks once a second; a gap longer than this is the app having
+ * been suspended (the power button, another app in front), when nothing ran
+ * and nothing was written, and the trainer held the last target. The
+ * workout's clock stops for such a gap rather than running on through it, so
+ * the first tick back asks for the target the rider was on, never one
+ * several steps up. A pick: long enough that a slow tick is not taken for a
+ * suspension, and well short of a ramp's one-minute step.
+ */
+export const WORKOUT_TICK_GAP_SECONDS = 5;
+
 /** Re-plans during the ride, as the screen reads them (#1244). */
 export interface RideReplanSnapshot {
   /** An accepted move waiting for the next block: its sentence, and *Keep the plan*. */
@@ -4160,6 +4172,8 @@ export function createRideController(options: RideControllerOptions): RideContro
           readonly lastAt: number;
         }
       | undefined;
+    /** When {@link workoutTick} last ran — #3842. @see WORKOUT_TICK_GAP_SECONDS */
+    lastTickAt: UnixSeconds | undefined;
   }
 
   /**
@@ -4390,6 +4404,18 @@ export function createRideController(options: RideControllerOptions): RideContro
     if (workout === undefined) {
       return;
     }
+    // ⚠️ #3842, trainer control (CLAUDE.md §6). A suspended app runs no tick
+    // and writes nothing, so the trainer holds the last target; a clock that
+    // ran on through that put the first tick back several steps up a ramp, in
+    // one write. The clock stops for the gap instead, so this tick asks for
+    // the target the trainer already holds. The session takes off only the
+    // part of the gap its clock was running for, so a resume inside it (a
+    // paused ride, control taken back) is not wound back.
+    const last = workout.lastTickAt;
+    if (last !== undefined && at - last > WORKOUT_TICK_GAP_SECONDS) {
+      workout.session.suspended(rideSeconds(last), rideSeconds(at));
+    }
+    workout.lastTickAt = at;
     workout.session.tick(rideSeconds(at));
     sampleForGraph(workout, at);
     logWorkoutBlock(workout);
@@ -5691,6 +5717,7 @@ export function createRideController(options: RideControllerOptions): RideContro
             : NO_BLOCKS,
         blocksAfter: undefined,
         blockPower: undefined,
+        lastTickAt: undefined,
       };
       workout = started;
       // #2307: a threshold test, to estimate from once the ride is saved.
