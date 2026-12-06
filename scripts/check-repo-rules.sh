@@ -1784,7 +1784,7 @@ REL005_IMAGE_KEY='(^|[^A-Za-z0-9_.-])["'"'"']?image["'"'"']?[[:space:]]*:'
 REL005_COMPLEX_IMAGE_KEY='^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]*["'"'"']?image(["'"'"'[:space:]]|$)'
 # A double-quoted key with an escape (`"\x69mage":`) spells any name YAML
 # can, so what it names cannot be read here.
-REL005_ESCAPED_KEY='"[^"]*\\[^"]*"[[:space:]]*:|^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+"[^"]*\\'
+REL005_ESCAPED_KEY='"[^"]*[\\][^"]*"[[:space:]]*:|^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+"[^"]*[\\]'
 _rel005_compose() {
   local file="$1" relative line number=0 value
   relative="${file#"${ROOT}"/}"
