@@ -156,6 +156,14 @@ if [ -n "${FAKE_BOX:-}" ]; then
   fi
   exit "${PIPESTATUS[0]}"
 fi
+# FAKE_SSH_CONTROL: a box whose lines carry terminal control bytes (escape
+# sequences, a bell, a carriage return, a C1 CSI raw and UTF-8 encoded, a tab),
+# the last line with no newline.
+if [ -n "${FAKE_SSH_CONTROL:-}" ]; then
+  printf 'PASS box -- \033]0;t\007\033[2Jcleared\r\302\233x\233y\tz\n'
+  printf 'FAIL last\033[0m'
+  exit 1
+fi
 # FAKE_SSH_SILENT: nothing came from the box (it was never reached).
 if [ -z "${FAKE_SSH_SILENT:-}" ]; then
   printf 'PASS trust anchor -- one release key fingerprint pinned\n'
@@ -444,7 +452,7 @@ fi
 new_clone
 FAKE_SSH_CODE=255 run_release 0.4.1
 if [ "${code}" -eq 255 ] && clean_output && grep -qxF 'PASS deploy -- done, in 3 s' <<< "${out}" &&
-  [ "$(tail -n 1 <<< "${out}")" = 'FAIL ssh -- the connection dropped; the deploy may have finished on the box -- check .deployed there, or run oyl-release --deploy <version>, which does nothing if it is already deployed' ] &&
+  [ "$(tail -n 1 <<< "${out}")" = 'FAIL ssh -- the connection dropped; the deploy may have finished on the box -- check .deployed there, or run oyl-release --deploy <version>, which finishes it if it is already deployed' ] &&
   ! grep -qF 'not reached' <<< "${out}"; then
   ok 'exit 255 after lines from the box says the connection dropped and the deploy may have finished'
 else
@@ -457,6 +465,19 @@ if [ "${code}" -eq 255 ] && clean_output &&
   ok 'exit 255 after lines from a rollback says it may have finished, and to check .deployed'
 else
   bad 'exit 255 after lines from a rollback says it may have finished, and to check .deployed'
+fi
+
+# Control bytes from the box never reach the owner's terminal (#3864): every
+# byte but printable ASCII is dropped from each line before it is printed.
+new_clone
+FAKE_SSH_CONTROL=1 run_release --rollback
+expected="PASS box -- ]0;t[2Jclearedxyz
+FAIL last[0m"
+if [ "${code}" -eq 1 ] && [ "${out}" = "${expected}" ] && ! LC_ALL=C grep -q '[^ -~]' <<< "${out}"; then
+  ok "control bytes in the box's lines are dropped before they reach the terminal"
+else
+  out="$(printf '%s' "${out}" | od -c | head -n 8)"
+  bad "control bytes in the box's lines are dropped before they reach the terminal"
 fi
 
 new_clone
