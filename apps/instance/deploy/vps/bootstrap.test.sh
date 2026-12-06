@@ -83,7 +83,9 @@ log() { printf '%s %s\n' "$(basename "$0")" "$*" >> "${S}/actions"; }
 last() { local a; for a in "$@"; do :; done; printf '%s' "${a}"; }
 unit_field() { awk -v u="$1" -v f="$2" '$1 == u { print $f }' "${S}/units"; }
 unit_set() {
-  awk -v u="$1" -v e="$2" -v a="$3" '$1 == u { if (e != "") $2 = e; if (a != "") $3 = a } { print }' \
+  # A unit the box does not have yet (one bootstrap.sh writes) is added.
+  awk -v u="$1" -v e="$2" -v a="$3" '$1 == u { if (e != "") $2 = e; if (a != "") $3 = a; seen = 1 } { print }
+    END { if (!seen) print u, (e != "" ? e : "disabled"), (a != "" ? a : "inactive") }' \
     "${S}/units" > "${S}/units.new"
   mv "${S}/units.new" "${S}/units"
 }
@@ -147,7 +149,34 @@ case "$(basename "$0")" in
         ;;
       disable) log "$@"; unit_set "$3" disabled inactive ;;
       start) log "$@"; unit_set "$2" "" active ;;
-      restart | daemon-reload) log "$@" ;;
+      restart | daemon-reload)
+        log "$@"
+        # The connection cap's unit runs the script bootstrap.sh wrote, with
+        # the fake iptables below (#3814).
+        if [ "$1" = restart ] && [ "$2" = onyourleft-connection-cap.service ]; then
+          sh "${R}/usr/local/sbin/onyourleft-connection-cap" || exit 1
+          unit_set "$2" "" active
+        fi
+        ;;
+    esac
+    ;;
+  iptables | ip6tables)
+    # Each family's DOCKER-USER chain, kept as `-S` prints it.
+    f="${S}/$(basename "$0")"
+    [ -e "${S}/$(basename "$0")-broken" ] && exit 1
+    case "$1" in
+      -S) cat "${f}" ;;
+      -C) shift 2; grep -qxF -- "-A DOCKER-USER $*" "${f}" ;;
+      -I)
+        shift 3
+        log "$(basename "$0")" -I "$@"
+        { head -n 1 "${f}"; printf '%s\n' "-A DOCKER-USER $*"; tail -n +2 "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
+        ;;
+      -D)
+        shift 2
+        log "$(basename "$0")" -D "$@"
+        grep -vxF -- "-A DOCKER-USER $*" "${f}" > "${f}.new"; mv "${f}.new" "${f}"
+        ;;
     esac
     ;;
   sshd) [ ! -e "${S}/sshd-invalid" ] ;;
@@ -252,7 +281,7 @@ FAKE
   chmod +x "${tmp}/bin/fake"
   local name
   for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd tailscale loginctl passwd \
-    swapon swapoff sysctl journalctl ufw ip ss; do
+    swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -333,6 +362,8 @@ EOF
   printf '2\n' > "${S}/sysctl-fs.suid_dumpable"
   # The owner is logged in over the tailnet already.
   session 3 "${TS4}"
+  # Docker's DOCKER-USER chain as Docker leaves it: empty but for its RETURN.
+  printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | tee "${S}/iptables" > "${S}/ip6tables"
 }
 
 run_bootstrap() {
@@ -419,6 +450,13 @@ check "first run: auth.log, the login records and the journal are purged" \
   '[ ! -s "${ROOT}/var/log/auth.log" ] && [ ! -e "${ROOT}/var/log/auth.log.1" ] && [ ! -s "${ROOT}/var/log/wtmp" ] && [ ! -s "${ROOT}/var/log/btmp" ] && [ ! -s "${ROOT}/var/log/lastlog" ] && [ ! -s "${S}/journal" ]'
 check "first run: the window is recorded as closed and purged" '[ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
 
+check "first run: the connection cap is first in DOCKER-USER, for both families, refusing above 256 a source" \
+  'for f in iptables ip6tables; do m=32; [ "$f" = ip6tables ] && m=64; [ "$(sed -n 2p "${S}/$f")" = "-A DOCKER-USER -p tcp --syn -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above 256 --connlimit-mask $m --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset" ] || exit 1; [ "$(sed -n 3p "${S}/$f")" = "-A DOCKER-USER -j RETURN" ] || exit 1; done'
+check "first run: nothing in DOCKER-USER logs" '! grep -qE -- "-j (LOG|NFLOG|ULOG)" "${S}/iptables" "${S}/ip6tables"'
+check "first run: the cap's unit runs after Docker, with it, and is enabled" \
+  'u="${ROOT}/etc/systemd/system/onyourleft-connection-cap.service"; grep -qx "After=docker.service" "$u" && grep -qx "PartOf=docker.service" "$u" && grep -qx "WantedBy=docker.service" "$u" && grep -qx "ExecStart=/usr/local/sbin/onyourleft-connection-cap" "$u" && grep -q "^onyourleft-connection-cap.service enabled" "${S}/units" && [ -x "${ROOT}/usr/local/sbin/onyourleft-connection-cap" ]'
+check "first run: the cap step passes, as changed" 'grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}"'
+
 # --- a second run changes nothing ----------------------------------------------
 
 find "${ROOT}" "${S}" -exec touch -t 200001010000 {} +
@@ -432,6 +470,30 @@ check "second run: rewrites no file" '[ -z "${newer}" ]'
 check "second run: adds no file" '[ "${before_files}" = "${after_files}" ]'
 check "second run: runs no command that changes the box" '[ "$(wc -l < "${S}/actions")" -eq "${before_actions}" ]'
 check "second run: reports nothing as changed" '! grep -q "(changed)" <<< "${out}"'
+
+# --- the connection cap (#3814) --------------------------------------------------
+
+# A reboot: Docker starts with its chain empty, before the unit runs.
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | tee "${S}/iptables" > "${S}/ip6tables"
+run_bootstrap
+check "after a reboot that lost the cap: the next run puts it back, both families" \
+  '[ "${code}" -eq 0 ] && grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}" && [ "$(grep -c -- "--comment onyourleft-connection-cap" "${S}/iptables")" -eq 1 ] && [ "$(grep -c -- "--comment onyourleft-connection-cap" "${S}/ip6tables")" -eq 1 ]'
+
+new_box
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -p tcp --syn -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above 64 --connlimit-mask 32 --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n-A DOCKER-USER -j RETURN\n' \
+  > "${S}/iptables"
+run_bootstrap
+check "an older cap (another number) is replaced, and exactly one is left" \
+  '[ "${code}" -eq 0 ] && [ "$(grep -c -- "--comment onyourleft-connection-cap" "${S}/iptables")" -eq 1 ] && grep -q -- "--connlimit-above 256 " "${S}/iptables" && ! grep -q -- "--connlimit-above 64 " "${S}/iptables"'
+
+new_box
+: > "${S}/ip6tables-broken"
+run_bootstrap
+check "ip6tables refuses: FAIL and stop, before the window or ufw is touched" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL per-source connection cap" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && [ -z "$(sshd_dropin)" ] && pass_or_fail_only && no_values'
+
+out="$(code_lines "${BOOTSTRAP}" | grep -nE -- '-j (LOG|NFLOG|ULOG)|--log-prefix')"
+check "static: the cap logs nothing" '[ -z "${out}" ]'
 
 # --- pinned keys ----------------------------------------------------------------
 
