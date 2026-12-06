@@ -151,7 +151,7 @@ describe('the modelled uniform input delay', () => {
     expect(rider(result, 1).finishSeconds).toBe(rider(result, 0).finishSeconds);
   });
 
-  it('by mapped time is escaped by a client that stamps its reports earlier', () => {
+  it('by mapped time is escaped by a client that backdates its reports', () => {
     const result = race(
       [
         { roundTripMs: 250, phaseMs: 100 },
@@ -187,6 +187,39 @@ describe('the modelled uniform input delay', () => {
     expect(delay.take(0, 10_000)).toBeUndefined();
     delay.arrive(0, report(5, 2500), 2550);
     expect(delay.take(0, 10_000)?.sequence).toBe(5);
+  });
+
+  it('by mapped time is still escaped whole with `lateMs` brought down to the delay', () => {
+    // One rider, 50 ms each way. A report sent at 400 sets the clock; the next
+    // is sent at 900, stamped `backdateMs` older, and arrives at 950. How long
+    // after arriving is it held before a tick may ride it? `undefined` when
+    // the room's window refuses it.
+    const heldMs = (backdateMs: number, lateMs: number): number | undefined => {
+      for (let waited = 0; waited <= 400; waited += 10) {
+        const delay = createInputDelay({ delayMs: 300, on: 'mapped' }, 1, {
+          lateMs,
+          earlyMs: DEFAULT_REPORT_SLACK.earlyMs,
+        });
+        delay.arrive(0, { sequence: 1, atMs: 400, sentMs: 400, powerWatts: 200 }, 450);
+        delay.arrive(0, { sequence: 2, atMs: 900 - backdateMs, sentMs: 900, powerWatts: 200 }, 950);
+        if (delay.take(0, 950 + waited)?.sequence === 2) return waited;
+      }
+      return undefined;
+    };
+    // An honest report waits out the whole delay, whatever `lateMs` is.
+    expect(heldMs(0, DEFAULT_REPORT_SLACK.lateMs)).toBe(300);
+    expect(heldMs(0, 300)).toBe(300);
+    // Backdated by the delay, it waits for nothing: and `lateMs` at the delay
+    // admits it just the same, so that does not close the escape.
+    expect(heldMs(300, DEFAULT_REPORT_SLACK.lateMs)).toBe(0);
+    expect(heldMs(300, 300)).toBe(0);
+    // A backdate past the delay buys nothing more, and one past `lateMs` is refused.
+    expect(heldMs(1000, DEFAULT_REPORT_SLACK.lateMs)).toBe(0);
+    expect(heldMs(301, 300)).toBeUndefined();
+    // Only a `lateMs` under the delay takes any of it back, and then only the
+    // difference: the gain is the least of the backdate, the delay and `lateMs`.
+    expect(heldMs(100, 100)).toBe(200);
+    expect(heldMs(100, 300)).toBe(200);
   });
 });
 

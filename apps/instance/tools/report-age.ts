@@ -15,7 +15,7 @@
  * **`--delay`** puts the proposed uniform input delay in front of the room
  * (a model: nothing in the room is changed), by the report's mapped time or
  * by the instant it was truly sent. **`--backdate`** makes a rider a modified
- * client that stamps its reports that much earlier.
+ * client that stamps its reports that much older than they are.
  *
  * Prints ONE JSON object: the inputs, each rider's report age at the tick,
  * and every pair's finish gaps. It carries nothing of any person or machine.

@@ -69,6 +69,10 @@ import {
   UNSET_CLIENT_CLOCK,
   type ClientClock,
 } from '../src/room/core/clock.ts';
+// `room-testing.ts` is the room core's test support ("never mounted"). This
+// tool is never mounted either, and takes from it only the wire-format client
+// and the ticket table, so that a report here is encoded as the room's own
+// tests encode one.
 import { admitByTable, helloText, reportText } from '../src/room/core/room-testing.ts';
 import { createRoom, type Outbound } from '../src/room/core/room.ts';
 import { DEFAULT_REPORT_SLACK, roomSettings } from '../src/room/core/settings.ts';
@@ -79,8 +83,10 @@ export interface ModelRider {
   /** The rider's round trip to the room, in milliseconds: half of it each way. */
   readonly roundTripMs: number;
   /**
-   * A modified client: every report after its first is stamped this much
-   * EARLIER than it was sent. 0, or absent, is an honest client.
+   * A modified client: every report after its first is BACKDATED by this
+   * much, that is stamped this much older than it is. The room judges such a
+   * stamp against its slack's `lateMs`; `earlyMs` is for a stamp in the
+   * future. 0, or absent, is an honest client.
    */
   readonly backdateMs?: number;
   /** The phase of its reports against the room's tick; drawn from the seed when absent. */
@@ -190,6 +196,11 @@ export function createInputDelay(
       lastSequence[rider] = report.sequence;
       const next = afterAdmitting(clock, report.atMs, nowMs);
       clocks[rider] = next;
+      // The mapped time is fixed here, with the offset as it is on arrival. A
+      // room applying the rule at the tick would use the offset as it is THEN,
+      // which can only have fallen since, by at most the jitter (10 ms in the
+      // spike's runs): a held report would look that much older, never
+      // younger. Weigh that before reusing this model with a larger jitter.
       held[rider]?.push({
         report,
         oldAtMs: delay.on === 'sent' ? report.sentMs : report.atMs + (next.offsetMs ?? 0),

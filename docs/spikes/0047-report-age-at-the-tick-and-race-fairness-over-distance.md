@@ -5,7 +5,8 @@
 - **Issue**: [#3751](https://github.com/openzigs/onyourleft/issues/3751). Parent
   [#16](https://github.com/openzigs/onyourleft/issues/16)
 - **Harness**: `apps/instance/tools/report-age-run.ts` at commit **`767a307cf`**, run by
-  `apps/instance/tools/report-age.ts`. The room is `apps/instance/src/room/core/` as it is on `main`
+  `apps/instance/tools/report-age.ts`. Later commits change comments in it and add test cases, and
+  nothing it computes. The room is `apps/instance/src/room/core/` as it is on `main`
   at `3360cff8d`, unchanged
 - **Status of this document**: a **spike write-up**. It decides nothing. §8 is a recommendation, and
   the decision is the owner's, to be recorded on #16
@@ -49,16 +50,19 @@
 4. ⚠️ **The spread is several times the mean, and distance is not what makes it.** Two identical
    riders at the **same** 10 ms round trip finished **0.124 s apart (one standard
    deviation)** with drafting off, and at least a tenth apart in **15.6 % of races**. A
-   change of power takes effect at the next tick, so a gap is either nothing or most of a tick's
-   worth of sprint, and which one a rider gets depends on where their reports fall against the
-   tick (§6). Distance only moves the odds: from 15.6 % of races to about 20 %.
+   change of power takes effect at the next tick, so most gaps are either nothing or most of a
+   tick's worth of sprint, and which one a rider gets depends on where their reports fall against
+   the tick (§6). Between those two riders 72.3 % of races were level, 15.6 % a tenth or more
+   apart, and the other 12.1 % apart by something under a tenth. Distance only moves the odds:
+   from 15.6 % of races a tenth or more apart to about 20 %.
 5. ⚠️ **The uniform input delay, read as #3751 words it, equalises nobody.** `clock.ts` maps a
    report's time by the fastest delivery it has seen, so a mapped time is about when the report
    **arrived**. "At least 300 ms before the tick, in mapped time" made every rider's power 300 ms
-   older and left the gap between near and far where it was: **0.040 s to 0.042 s** against
+   older and did not reduce the gap between near and far: **0.040 s to 0.042 s** against
    0.032 s to 0.037 s (§5.1).
-6. ⚠️ **And it gives a modified client what the room withholds today.** A client that stamps its
-   reports 300 ms early, well inside `DEFAULT_REPORT_SLACK`'s 5 000 ms, escaped the delay whole: its
+6. ⚠️ **And it gives a modified client what the room withholds today.** A client that backdates
+   its reports by 300 ms (stamps them 300 ms older than they are), well inside the 5 000 ms that
+   `DEFAULT_REPORT_SLACK.lateMs` allows a late stamp, escaped the delay whole: its
    reports were **51 to 559 ms** old at the tick against an honest rider's **351 to 854 ms**, and
    it finished **0.095 s (1.33 m) ahead** on average, first in **42.5 %**
    of races against 8.4 %. In the room as it is, the same client gained nothing
@@ -95,7 +99,7 @@
 | Race | **11 530 m**: what one rider alone covers in **1 200 s** at the steady power, through the room |
 | Riders | **75 kg** each. **250 W** steady, varied by up to 10 % either way each second on one trace the whole field shares (from the race's seed). **800 W** from the sprint's cue to the line |
 | The sprint | Cued by the tick on which the room first holds a rider within **200 m** of the line, plus a part of a second from the seed, so that it does not fall on the tick. It took the field from 9.6 m/s to **14.0 m/s** at the line: 4.4 m/s, where #3751's arithmetic assumes 3 |
-| Races | **1 000** for each row, seeds 1 to 1 000, each with its own phases, trace and cue. #3751 asks for at least 20; §4.3 gives the first 20 by themselves |
+| Races | **1 000** for each row, seeds 1 to 1 000, each with its own phases, trace and cue. #3751 asks for at least 20; §4.3 gives a run of 20 by itself |
 | Input delay | *D* = **300 ms** (#3751's proposal) |
 
 ### 2.3 Two cues for the sprint, because they answer different questions
@@ -223,9 +227,12 @@ Cued by a `frame`:
 - ⚠️ **This is four identical riders who do not react to each other.** It shows the direction the
   draft pushes a timing gap, not what a field of real riders does with it.
 
-### 4.3 The first 20 races, as #3751 asks at the least
+### 4.3 Twenty races, as #3751 asks at the least
 
-Three riders at 10, 100 and 250 ms, seeds 1 to 20, cued by the `clock`.
+A **separate run** of three riders at 10, 100 and 250 ms, seeds 1 to 20, cued by the `clock`. These
+are not the first 20 races of the tables above: a rider's phases are drawn from the race's seed
+and the rider's place in the field, so the 250 ms rider here, third of three, does not ride the
+races of the 250 ms rider there, fourth of four.
 
 Drafting off:
 
@@ -282,7 +289,7 @@ mapping removes.
 
 - **Every rider's power is 300 ms older**, and the far rider's is still 120 ms older than the near
   rider's.
-- **The finish gap is unchanged**: 0.040 s to 0.042 s between 10 and 250 ms, against 0.032 s to 0.037 s
+- **The finish gap is not reduced**: 0.040 s to 0.042 s between 10 and 250 ms, against 0.032 s to 0.037 s
   with no delay.
 
 ### 5.2 By the instant it was truly sent, which the room does not have
@@ -344,9 +351,10 @@ Cued by the `clock`, drafting on:
    simulation and stays instant; what moves is how far the room's answer trails it, and so how far
    a correction pulls.
 2. ⚠️ **By mapped time, a client that shifts its timestamps escapes it.** Two riders at 100 ms, one
-   honest and one whose reports after the first are stamped 300 ms early (marked `*`). The first
-   report sets the clock; every later one maps 300 ms earlier and is still far inside the 5 000 ms
-   the room allows a late report.
+   honest and one whose reports after the first are backdated by 300 ms, that is stamped 300 ms
+   older than they are (marked `*`). The first report sets the clock; every later one maps 300 ms
+   older and is still far inside the 5 000 ms the room allows a late stamp (`lateMs`; `earlyMs` is
+   for a stamp in the future, and plays no part here).
 
    | Round trip | One way | Age p50 | Age p99 | Least | Most | Ticks coasted |
    |--:|--:|--:|--:|--:|--:|--:|
@@ -364,8 +372,10 @@ Cued by the `clock`, drafting on:
    | 100 ms / 100 ms* (riders 0, 1) | **+0.003 s** | 0.004 s | 0.136 s | +0.05 m | −0.36 / +1.37 s | 14.2 % | 14.5 % | 71.3 % | 16.2 % | 0.31 / 0.33 s |
 
    **Today the timestamp buys nothing**, because rule 1 rides the latest admitted report and reads
-   `atMs` only to admit it. With the delay it buys the whole of *D*, up to the 5 000 ms of
-   `lateMs`. That is the warning in `clock.ts` (*"a client decides its own timeline"*) made into a
+   `atMs` only to admit it. With the delay, a backdate of *B* buys the least of *B*, *D* and
+   `lateMs`: up to the whole of *D*, for any *D* within `lateMs`, and nothing beyond *D*, because
+   the latest report to arrive then already qualifies. So bringing `lateMs` down to *D* takes
+   nothing back (§8). That is the warning in `clock.ts` (*"a client decides its own timeline"*) made into a
    figure: **0.095 s, 1.33 m, on average**, more than twice what 240 ms of round
    trip cost in §4.1.
 3. **By send time, the room needs something it does not have.** No message of the room protocol
@@ -376,7 +386,7 @@ Cued by the `clock`, drafting on:
 
 ---
 
-## 6. Why a gap is nothing, or a whole tick's worth
+## 6. Why most gaps are nothing, or a whole tick's worth
 
 The room rides one report a tick. A rider who starts a sprint sends their first sprint report
 within 500 ms; it arrives a one-way delay later; and it is ridden from the **next tick**. Two
@@ -384,8 +394,16 @@ identical riders either have that report in before the same tick, and finish lev
 misses it and sprints **one whole second late**. Here that second was worth about 0.33 s, some
 4.6 m, at the line.
 
-- That is why **about 70 % of pairs finish level** and the rest are a third of a second apart,
-  rather than everybody being a few hundredths apart.
+- That is why **about 70 % of pairs finish level** and most of the rest are about a third of a
+  second apart, rather than everybody being a few hundredths apart.
+- **It is not every gap.** In §4.1's `clock` table, the share of races with a gap that was not
+  nothing and was under a tenth was **12.1 %** between the two riders at 10 ms and **12.3 % to
+  14.4 %** between 10 and 250 ms (100 % less the "Level" and "A tenth or more" columns). Those
+  gaps ran from under 0.001 s to 0.095 s, half of them under about 0.03 s, and the gaps of a tenth
+  or more sat between 0.27 s and 0.33 s for eight in ten of them. The small ones were counted and
+  not traced to a cause. The likely one is that two riders at different phases have the room ride
+  slightly different samples of the varying power before the sprint, even when their sprints land
+  on the same tick.
 - **Distance changes the odds of missing the tick, not the size of the miss.** A rider 120 ms
   farther one way misses about 120 times in 1 000 more often. 0.12 × 0.33 s is the 0.04 s of §4.1.
 - **A rider at the same distance misses it too**, by phase alone: that is the control pair.
@@ -446,9 +464,16 @@ it would have to say:
   is the one that counts"* would hold, but the position would be of power at least *D* old.
 - **ADR 0028 D-2 rule 1**: *"latest report admitted since the previous tick"* (as `room.ts` has
   it) would become "latest admitted report at least *D* old". The window on `atMs`, which is today
-  only a guard against a stale replay, would start to decide **when a rider's power counts**, and
-  so `DEFAULT_REPORT_SLACK.lateMs` would have to come down to about *D* or the timestamp is worth
-  the difference (§5.3).
+  only a guard against a stale replay, would start to decide **when a rider's power counts**.
+  ⚠️ **Lowering `DEFAULT_REPORT_SLACK.lateMs` does not close that.** A client that backdates by *B*
+  gains the least of *B*, *D* and `lateMs`, so with `lateMs` at *D* a backdate of *D* still
+  escapes the whole delay: through this pull request's `createInputDelay` at `lateMs: 300`, a
+  report backdated by 300 ms is admitted and handed to the next tick with no wait, where an honest
+  one waits 300 ms (`report-age.test.ts` §"is still escaped whole with `lateMs` brought down to
+  the delay"). `lateMs` would have to come down to about the jitter a path is allowed, some tens
+  of milliseconds, and that refuses honest reports on a bad path. So a (b) ADR has to **drop the
+  mapped reading** and take a report's age from something the client's stamp cannot move (§5.2),
+  which is the next item.
 - **The protocol**: a way for the room to measure a rider's one-way delay, which is a new message
   and a new `PROTOCOL_VERSION`, and a rule for a client that answers it slowly.
 
@@ -498,4 +523,5 @@ node tools/report-age.ts --rtt 100,100 --backdate 0,300 --races 1000 --no-drafti
 Each prints one JSON object, and the thirteen are in
 `apps/instance/tools/results/report-age/`, named for their row. The same arguments give the same
 object on every run: every draw is from the seed. A row of 1 000 races of four riders took about
-seven minutes of one core with eight running at once.
+seven minutes of one core with eight running at once, and about five minutes (295 s) run by
+itself.

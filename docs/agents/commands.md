@@ -707,7 +707,8 @@ docker exec <container> node src/operator/cli.ts load-accounts erase
 # and every pair's finish gaps. `--delay 300 --delay-on mapped|sent` puts the
 # proposed uniform input delay in front of the room, as a model: nothing in the
 # room changes. NOT a gate, and it needs no instance and no network. Run on
-# 2026-12-05: 1 000 twenty-minute races of four riders take about five minutes.
+# 2026-12-05: 1 000 twenty-minute races of four riders took about five minutes
+# (295 s) by themselves, and about seven with eight such rows running at once.
 pnpm --filter @onyourleft/instance run report-age --rtt 10,100,250 --races 20
 
 # #1235's round-trip measurement (spike 0023): a throwaway device starts an
