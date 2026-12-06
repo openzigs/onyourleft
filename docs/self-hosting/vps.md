@@ -5,9 +5,9 @@ internet, with TLS on the box itself ([#3507](https://github.com/openzigs/onyour
 is written for any self-hoster, and it names no provider and no host: wherever a value is yours, it says
 `<host>`, `<ops user>` or `<box address>`.
 
-This first section covers the accounts and the host: hardening the accounts before you create any, the
-bootstrap that hardens the box, and the checklist that proves it. The compose file, backups and
-alerting come in later sections.
+It covers the accounts and the host (hardening the accounts before you create any, the bootstrap that
+hardens the box, and the checklist that proves it) and then the compose stack: the instance behind
+Caddy, which ends TLS on the box. Off-box backups and alerting come in later sections.
 
 ## 1. Before you create the first provider account
 
@@ -140,7 +140,10 @@ It checks that:
 - the CAA record pins your ACME account (`accounturi`) and the validation methods
   (`validationmethods`);
 - a validating resolver sets the DNSSEC AD flag on the answer (`OYL_VPS_VALIDATING_RESOLVER`, default
-  `one.one.one.one`).
+  `one.one.one.one`);
+- once the stack runs (section 5): HTTP redirects to HTTPS, the certificate is issued by Let's Encrypt,
+  HSTS is sent without `includeSubDomains` or `preload`, no `Alt-Svc` header offers HTTP/3, and
+  `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate.
 
 ### 4.2 On the box
 
@@ -155,7 +158,10 @@ It checks ufw (deny incoming, logging off, only the three rules, and each of the
 nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
 two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
 and that **no public address** is in `/var/log` (the binary login records included), the journal or
-any container's logs. The tailnet's own range, the box's own addresses, its gateway and resolvers, and
+any container's logs. Once the stack runs (section 5) it also checks that Docker publishes only Caddy's
+80/tcp and 443/tcp, that every running image is the one `compose.yaml` pins (and the instance image the
+one `.env` names), that the secrets folder is owned by uid 1000 with mode 0600 files and is mounted on
+the instance alone, and that no container's environment holds a secret. The tailnet's own range, the box's own addresses, its gateway and resolvers, and
 the time servers it asked (in the journal and `/var/log` only) are not a rider's, and are left out.
 
 Expect the journal line to `FAIL` on the first real run: `tailscaled` writes the public endpoints of
@@ -168,3 +174,88 @@ less, not to skip its lines.
 Quote the `PASS`/`FAIL` lines and how long the run took, and nothing else: no raw command output, no
 addresses, no tailnet or machine names, no versions, no console screenshots. The checklist's output is
 written to be safe to quote; anything you add by hand is not checked.
+
+## 5. The compose stack
+
+`apps/instance/deploy/vps/compose.yaml` runs four services: the deploy's `migrate` step, the `instance`,
+a `backup` that snapshots locally, and `caddy`, which ends TLS on the box with a Let's Encrypt
+certificate. There is no tunnel. **Only Caddy publishes a port**, and only TCP 80 and 443, on IPv4 and
+IPv6. HTTP/3 is off, so nothing listens on UDP. Every image is a Docker Hardened Image: Caddy is pinned by
+digest from the project's mirror, and the instance image is built on the box from an owner-signed tag.
+The runtime image has no shell, so no service starts one.
+
+### 5.1 Set it up
+
+In `apps/instance/deploy/vps/` on the box:
+
+1. Copy `instance.env.example` to `.env` and fill it in: the image you built, the public hostname
+   (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, and a backup directory. **`.env` holds no
+   secret.** The instance makes its secret key and metrics token itself, in `secrets/`, the first time it
+   starts (ADR 0080 D-4).
+2. Make the two folders the instance's user (uid 1000) writes:
+
+   ```bash
+   mkdir -p secrets <backup directory>
+   sudo chown 1000:1000 secrets <backup directory>
+   sudo chmod 700 secrets
+   ```
+
+3. Start it: `docker compose up -d`. Caddy gets its certificate on the first request to the hostname.
+
+The instance believes the `X-Forwarded-For` header only from Caddy's two fixed addresses. Caddy writes
+that header itself and throws away any copy a client sent, so each rider keeps their own rate-limit
+bucket on IPv4 and on IPv6. Registration is by invitation, rooms are private, and the room ceilings
+are set in the compose file: 200 room sockets, 150 riders seated and 30 rooms running. A room's own
+default capacity is 50 riders.
+
+### 5.2 What Caddy does
+
+- **No access log**, and Caddy's error log is thrown away. On every 5xx Caddy logs the whole request,
+  including the client's address and headers, even with no access log configured. `smoke.sh` stops the
+  instance, gets 5xx answers, and checks that Caddy's output holds neither the client's address nor a
+  marker header.
+- **HSTS without `includeSubDomains` or `preload`**, so it binds this hostname only and can be taken back.
+- **Let's Encrypt only**: no ZeroSSL fallback, which the CAA record would refuse anyway.
+- **`/metrics`, `/admin` and `/setup` answer 404** on the public origin.
+- **No admin API on the network.** Caddy's admin endpoint is a unix socket inside its own container,
+  there so that a config change can be a reload rather than a restart. A restart drops every ride; a
+  reload keeps the room sockets open (`stream_close_delay`). To reload:
+
+  ```bash
+  docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
+    --address unix//config/caddy/admin.sock
+  ```
+
+- Caddy's own metrics are on port 9180 inside the project's network, which nothing publishes.
+
+### 5.3 The admin pages and the first-run setup
+
+They are never on the public origin. The instance's admin listener is not published either: reach it
+over SSH on the tailnet, forwarded to the instance's fixed address on the compose network
+(`172.30.90.20` unless you changed the subnet), then open `http://localhost:8788/setup` or `/admin` on
+your own computer:
+
+```bash
+ssh -L 8788:172.30.90.20:8788 <ops user>@<the box's tailnet name>
+```
+
+The listener closes a connection from Caddy's addresses unread, and believes no client-address header.
+
+### 5.4 Prove it: `smoke.sh`
+
+`apps/instance/deploy/vps/smoke.sh` brings the same compose file and Caddyfile up under a project of its
+own, with Caddy's own CA (`tls internal`) for `instance.example.org` in place of Let's Encrypt and no
+published port. Its clients run in containers on the deploy's network with fixed addresses. It checks
+the edge, the open-file limits, that a client-sent `X-Forwarded-For` is ignored, and that an IPv4 and an
+IPv6 client land in separate rate-limit buckets (challenge and room join), both through the committed
+upstream and over an IPv6 hop to the instance. It checks that a Caddy reload under two riders drops
+neither socket, that an idle lobby socket stays open for three minutes, and that no client address
+reaches the logs. Last comes the error-log test. It takes about six minutes and prints `PASS`/`FAIL`
+lines only:
+
+```bash
+bash apps/instance/deploy/vps/smoke.sh
+```
+
+Run it on the box before go/no-go **with the real stack down**, because it uses the same subnets, and
+quote its `PASS` lines in the pull request.

@@ -28,14 +28,15 @@ import { recordingSessionId, workoutId, type WorkoutRecord } from '@onyourleft/s
 import { ATHLETE_A } from '@onyourleft/store/testing';
 
 import { roomPortOver } from '../net/room-port';
-import { ManualClock, ScriptedRoom } from '../net/testing';
+import { RETURN_GRACE_MS } from '../net/room-session';
+import { frameRider, ManualClock, ScriptedForeground, ScriptedRoom } from '../net/testing';
 import type { RecordingCheckpointStore } from '../recording/recorder';
 import { createRideController, type RideController } from '../ride/controller';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { GameView, type GamePort } from './GameView';
 import type { GameRenderer } from './port';
-import { ROOM_REFUSED_TEXT } from './room-ride';
+import { ROOM_GONE_TEXT, ROOM_LOST_TEXT, ROOM_REFUSED_TEXT } from './room-ride';
 import { rollingRoute } from './route-fixtures-testing';
 import { gameTrainerPortOver } from './trainer-port';
 
@@ -211,5 +212,175 @@ describe('an owner ending a room sends nothing to a rider’s trainer — #2612'
     await frames(8);
     expect(own.getSnapshot().sampleCount).toBeGreaterThan(samples);
     expect(written.slice(beforeTheClose)).toEqual([]);
+  });
+});
+
+/**
+ * #3750: the app goes to the background mid-room and comes back. The link
+ * died while it was away with no close event; on return the session finds it
+ * dead and rejoins on a fresh ticket — or, away past the rejoin window, gives
+ * the seat up. The trainer is sent the same octets, write for write, as the
+ * same ride with no interruption: a lost or restored link changes no
+ * resistance and no ERG target.
+ */
+describe('the app going to the background mid-room sends nothing to the trainer — #3750', () => {
+  type Interruption = 'none' | 'back-in-20-s' | 'away-past-the-window';
+
+  interface Ridden {
+    readonly written: readonly (readonly number[])[];
+    readonly room: ScriptedRoom;
+    readonly text: string;
+    readonly samplesGrew: boolean;
+    readonly lostShown: boolean;
+  }
+
+  async function rideThroughTheRoom(interruption: Interruption): Promise<Ridden> {
+    pending = [];
+    nowMs = 1_000_000;
+    clock = new ManualClock();
+    const { transport, bench } = createSimulator({
+      devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A' })],
+    });
+    const written: number[][] = [];
+    const own = createRideController({
+      transport,
+      store: CHECKPOINTS,
+      athleteId: ATHLETE_A,
+      newSessionId: () => recordingSessionId('ride-3750'),
+      now: () => bench.now,
+      openTrainer: simulatedOpenTrainer(bench, { written }),
+    });
+    controller = own;
+    await own.pair('trainer');
+    await own.requestTrainerControl();
+    await own.start();
+    expect(own.startWorkout(steady, THRESHOLD)).toBe(true);
+
+    const room = new ScriptedRoom();
+    const foreground = new ScriptedForeground();
+    mounted = await mount(
+      <GameView
+        port={pedalling()}
+        trainer={gameTrainerPortOver(own)}
+        renderer={() => Promise.resolve(blankRenderer())}
+        now={() => nowMs}
+        riderMass={kilograms(72)}
+        room={roomPortOver((mass) => room.link(mass), {
+          timers: clock,
+          now: () => nowMs,
+          wallNow: clock.wallNow,
+          foreground,
+        })}
+        roomId="room-1"
+      />,
+    );
+    await settle();
+    const ride = queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      (button.textContent ?? '').startsWith('Ride '),
+    );
+    await act(async () => {
+      ride?.click();
+      await Promise.resolve();
+    });
+    await flush();
+    room.accept();
+    room.welcome(0);
+
+    let tick = 0;
+    let lostShown = false;
+    /** `count` animation frames; the room sends a frame each second while its socket is open. */
+    async function frames(count: number): Promise<void> {
+      for (let index = 0; index < count; index += 1) {
+        const next = pending.shift();
+        if (next === undefined) throw new Error('the ride stopped asking for frames');
+        nowMs += FRAME_MS;
+        await clock.advance(FRAME_MS);
+        await act(async () => {
+          if (Math.floor(nowMs / 1000) > Math.floor((nowMs - FRAME_MS) / 1000)) {
+            bench.advance(seconds(1));
+            await own.tick(bench.now);
+            // Another rider only: this rider is never corrected.
+            if (room.socket.open) room.frame((tick += 1), [frameRider(1, tick * 8)]);
+          }
+          next(nowMs);
+          await Promise.resolve();
+        });
+        await settle();
+        if ((mounted?.container.textContent ?? '').includes(ROOM_LOST_TEXT)) lostShown = true;
+      }
+    }
+
+    await frames(12);
+    const samples = own.getSnapshot().sampleCount;
+    if (interruption !== 'none') {
+      // Away: the socket dies with no close event, the page is frozen, and
+      // only the wall clock moves.
+      foreground.hide();
+      room.dieSilently();
+      clock.suspend(interruption === 'back-in-20-s' ? 20_000 : 70_000);
+      await act(async () => {
+        foreground.show();
+        await Promise.resolve();
+      });
+    }
+    await frames(Math.ceil(RETURN_GRACE_MS / FRAME_MS) + 1);
+    if (interruption === 'back-in-20-s') {
+      // Back in the same seat, on a fresh ticket.
+      expect(room.tickets).toHaveLength(2);
+      await act(async () => {
+        room.accept();
+        room.welcome(0);
+        await Promise.resolve();
+      });
+    }
+    await frames(16);
+    const after = own.getSnapshot();
+    expect(after.phase).toBe('recording');
+    expect(after.workout).toBeDefined();
+    return {
+      // Copied while riding: the controller's later dispose writes its release here.
+      written: written.map((octets) => [...octets]),
+      room,
+      text: mounted.container.textContent ?? '',
+      samplesGrew: after.sampleCount > samples,
+      lostShown,
+    };
+  }
+
+  /** The same ride with no interruption, ridden once for both cases. */
+  let twin: Promise<Ridden> | undefined;
+  const uninterrupted = (): Promise<Ridden> => (twin ??= rideThroughTheRoom('none'));
+
+  it('rejoins after 20 s away with the trainer sent the same octets as the ride with no interruption', async () => {
+    const control = await uninterrupted();
+    mounted?.unmount();
+    mounted = undefined;
+    controller?.dispose();
+    controller = undefined;
+    const back = await rideThroughTheRoom('back-in-20-s');
+    // Non-vacuity: the twin wrote, kept one link, and was never told it was lost.
+    expect(control.written.length).toBeGreaterThan(0);
+    expect(control.room.tickets).toHaveLength(1);
+    expect(control.lostShown).toBe(false);
+    // The interrupted ride was lost, said so in one line, and came back.
+    expect(back.lostShown).toBe(true);
+    expect(back.room.sockets).toHaveLength(2);
+    expect(back.text).not.toContain(ROOM_LOST_TEXT);
+    expect(back.samplesGrew).toBe(true);
+    expect(back.written).toEqual(control.written);
+  });
+
+  it('gives the seat up after 70 s away, says so, and sends the trainer the same octets as the ride with no interruption', async () => {
+    const control = await uninterrupted();
+    mounted?.unmount();
+    mounted = undefined;
+    controller?.dispose();
+    controller = undefined;
+    const away = await rideThroughTheRoom('away-past-the-window');
+    expect(away.text).toContain(ROOM_GONE_TEXT);
+    expect(away.room.tickets).toHaveLength(1);
+    expect(away.samplesGrew).toBe(true);
+    expect(control.written.length).toBeGreaterThan(0);
+    expect(away.written).toEqual(control.written);
   });
 });

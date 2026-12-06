@@ -421,6 +421,9 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   reserveMailSend: {
     notAScopedRead: 'a write, instance-wide: the day’s count of mail sends (#3734), no athlete',
   },
+  mailSendsOn: {
+    notAScopedRead: 'instance-wide: the day’s count of mail sends (#3781), a number, no athlete',
+  },
   oweRecoveryNotice: {
     notAScopedRead:
       'a write: the notice the identity could not send for the athlete it names (#3743)',
@@ -431,6 +434,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   settleOwedRecoveryNotice: {
     notAScopedRead: 'a write, by the athlete and address of the notice that was sent (#3743)',
+  },
+  dropOwedRecoveryNoticesBefore: {
+    notAScopedRead:
+      'a write, instance-wide: the age limit on owed notices (#3781), by their moment alone; it returns a count, no row',
   },
   openAdminSessionWithCode: {
     notAScopedRead:

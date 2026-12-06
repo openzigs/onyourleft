@@ -36,6 +36,10 @@
 #   apps/instance/deploy/home/**
 #                           ... but for the home deploy, whose compose file,
 #                           deploy.sh and env template the instance's tests read
+#   apps/instance/deploy/vps/compose.yaml, caddy/Caddyfile, instance.env.example
+#                           ... and the VPS deploy's three files that
+#                           vps-compose.test.ts reads (#3729)
+#   .github/dependabot.yml  which vps-compose.test.ts reads too (#3729)
 #   package.json  pnpm-lock.yaml  pnpm-workspace.yaml  .npmrc  .nvmrc
 #                           what the install resolves, its policies and Node
 #   tsconfig*.json  eslint.config.*  vite.config.*  vitest.config.*
@@ -112,6 +116,12 @@ affects() {
   case "$1" in
     apps/web/* | apps/mobile/* | packages/*) return 0 ;;
     apps/instance/deploy/home/*) return 0 ;;
+    # A web test reads the image exception list (#3776), so a change to it counts.
+    apps/instance/deploy/image-exceptions.txt) return 0 ;;
+    # vps-compose.test.ts reads these (#3729).
+    apps/instance/deploy/vps/compose.yaml | apps/instance/deploy/vps/caddy/Caddyfile) return 0 ;;
+    apps/instance/deploy/vps/instance.env.example) return 0 ;;
+    .github/dependabot.yml) return 0 ;;
     apps/instance/deploy/*) return 1 ;;
     apps/instance/*) return 0 ;;
     .github/workflows/*) return 0 ;;

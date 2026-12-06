@@ -89,9 +89,16 @@ export async function joinRoom(
   url: string,
   roomId: string,
   ticket: string | undefined,
-  options: { readonly perMessageDeflate?: boolean; readonly protocol?: number } = {},
+  options: {
+    readonly perMessageDeflate?: boolean;
+    readonly protocol?: number;
+    /** The upgrade's `?rejoin=` (#3793), exactly as given: a test may hand a malformed one. */
+    readonly rejoinToken?: string;
+  } = {},
 ): Promise<RoomClient> {
-  const socket = new WebSocket(`${url}/v1/rooms/${roomId}/socket`, {
+  const query =
+    options.rejoinToken === undefined ? '' : `?rejoin=${encodeURIComponent(options.rejoinToken)}`;
+  const socket = new WebSocket(`${url}/v1/rooms/${roomId}/socket${query}`, {
     perMessageDeflate: options.perMessageDeflate ?? true,
   });
   const messages: RoomMessage[] = [];

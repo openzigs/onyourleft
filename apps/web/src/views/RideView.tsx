@@ -612,6 +612,10 @@ function LiveRide({
           onReplansOff={() => {
             controller.switchReplansOff();
           }}
+          // #3619: the rider's ERG switch, while the workout offers it.
+          onErgSwitch={(on) => {
+            controller.setWorkoutErg(on);
+          }}
           rideInProgress={rideInProgress(snapshot.phase)}
           onStart={async (record, choices) => {
             // #3682: a threshold test the address offers with a starting point

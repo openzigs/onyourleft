@@ -20,9 +20,14 @@
  * A task that throws is swallowed: the mailer has logged its own failure
  * without the address (`mail/smtp-mailer.ts`), and anything else is logged
  * by its NAME alone (`log.ts` §`logUnhandled`). Nothing a task does reaches a
- * response. At most {@link MAIL_QUEUE_LIMIT} wait: one more is dropped and
- * logged, so a flood the rate limits let through cannot grow memory without
+ * response. At most {@link MAIL_QUEUE_LIMIT} wait: one more is dropped,
+ * logged and counted (`onDropped`, `/metrics`' `oyl_mail_queue_dropped_total`,
+ * #3781), so a flood the rate limits let through cannot grow memory without
  * bound.
+ *
+ * A stop waits for the queue a short, bounded time ({@link MailQueue.drain},
+ * #3781): long enough for a mail in hand to go and its code to be stored,
+ * never as long as a mail server that has stopped answering would take.
  */
 
 import { logEvent, logUnhandled, type LogSink } from '../log.ts';
@@ -35,15 +40,27 @@ export interface MailQueue {
   enqueue(task: () => Promise<void>): boolean;
   /** Resolves once every task queued so far has run (for a test, and for a stop). */
   settled(): Promise<void>;
+  /**
+   * Waits for every task queued so far, for at most `boundMs` (#3781):
+   * `true` if they all ran, `false` if the bound came first. The bound's
+   * timer is cleared either way, so a drain holds no process open.
+   */
+  drain(boundMs: number): Promise<boolean>;
 }
 
-export function createMailQueue(log: LogSink | undefined, limit = MAIL_QUEUE_LIMIT): MailQueue {
+export function createMailQueue(
+  log: LogSink | undefined,
+  limit = MAIL_QUEUE_LIMIT,
+  /** Called once for each task dropped because {@link MAIL_QUEUE_LIMIT} were waiting (#3781). */
+  onDropped?: () => void,
+): MailQueue {
   let tail: Promise<void> = Promise.resolve();
   let waiting = 0;
   return {
     enqueue(task) {
       if (waiting >= limit) {
         if (log !== undefined) logEvent(log, 'mail', { state: 'refused', code: 'queue-full' });
+        onDropped?.();
         return false;
       }
       waiting += 1;
@@ -59,5 +76,16 @@ export function createMailQueue(log: LogSink | undefined, limit = MAIL_QUEUE_LIM
       return true;
     },
     settled: () => tail,
+    drain(boundMs) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const bound = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(false);
+        }, boundMs);
+      });
+      return Promise.race([tail.then(() => true), bound]).finally(() => {
+        clearTimeout(timer);
+      });
+    },
   };
 }

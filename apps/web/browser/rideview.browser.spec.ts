@@ -4225,8 +4225,10 @@ test.describe('Stop the test — #3677', () => {
  * effort with the longest cue on the list (`?workout=twenty-test-cue`,
  * "Twenty minutes start now, at your pace.") and with none
  * (`?workout=twenty-test`). *Stop the
- * test*'s top edge, and the time left under the line, are at the same `y`
- * both times, and the cue is not clipped. At the three sizes #3681 measures.
+ * test*'s top edge, and the line under the cue, are at the same `y` both
+ * times, and the cue is not clipped. At the three sizes #3681 measures.
+ * #3766: the time left in the test is the card's first reading now, above the
+ * cue, so the line measured under it is the one that follows it ("Now: …").
  */
 test.describe('a threshold test’s cue line — #3685', () => {
   for (const { viewport, text200 } of PROTOCOL_SIZES) {
@@ -4236,7 +4238,7 @@ test.describe('a threshold test’s cue line — #3685', () => {
         query: string,
       ): Promise<{
         readonly stop: number;
-        readonly left: number;
+        readonly under: number;
         readonly cue: string;
         readonly clipped: boolean;
       }> => {
@@ -4249,12 +4251,14 @@ test.describe('a threshold test’s cue line — #3685', () => {
         const stop = await page
           .getByRole('button', { name: 'Stop the test', exact: true })
           .boundingBox();
-        const left = await page.locator('[data-oyl-test-left]').boundingBox();
-        if (stop === null || left === null) throw new Error('no Stop the test or no time left');
+        const under = await page.locator('[data-oyl-test-cue] + *').boundingBox();
+        if (stop === null || under === null) {
+          throw new Error('no Stop the test or no line under the cue');
+        }
         const line = page.locator('[data-oyl-test-cue]');
         return {
           stop: stop.y,
-          left: left.y,
+          under: under.y,
           cue: (await page.locator('[data-oyl-test-cue-text]').textContent()) ?? '',
           clipped: await line.evaluate(
             (element) =>
@@ -4267,12 +4271,12 @@ test.describe('a threshold test’s cue line — #3685', () => {
       const cue = await measure('?workout=twenty-test-cue');
       console.log(
         `#3685 cue line — ${size}: Stop the test at ${none.stop.toFixed(1)} / ${cue.stop.toFixed(1)}, ` +
-          `time left at ${none.left.toFixed(1)} / ${cue.left.toFixed(1)} (no cue / cue)`,
+          `the line under it at ${none.under.toFixed(1)} / ${cue.under.toFixed(1)} (no cue / cue)`,
       );
       expect(none.cue).toBe('');
       expect(cue.cue).toBe('Twenty minutes start now, at your pace.');
       expect(cue.stop).toBeCloseTo(none.stop, 0);
-      expect(cue.left, 'the line under the cue moved').toBeCloseTo(none.left, 0);
+      expect(cue.under, 'the line under the cue moved').toBeCloseTo(none.under, 0);
       expect(cue.clipped).toBe(false);
     });
   }

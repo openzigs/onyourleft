@@ -545,7 +545,10 @@ apps/                 AGPL-3.0-or-later, without exception
                         500 ms that is also the keepalive — never a position
                         — and reconnecting by itself with a fresh ticket on a
                         bounded backoff, giving up inside the room's 60 s
-                        rejoin window), `snapshots.ts` (other riders drawn
+                        rejoin window; since #3750 also after four silent
+                        frame intervals, and at once when the app comes
+                        back to the front, through `foreground-port.ts`),
+                        `snapshots.ts` (other riders drawn
                         1.5 frames behind the room's clock, between the two
                         frames that bracket it, never past the newest),
                         `correction.ts` (the rider moved toward the room's
@@ -928,5 +931,9 @@ apps/                 AGPL-3.0-or-later, without exception
                         nothing; its every string is `text.ts`. ⚠️ One place
                         writes an offered threshold: `analysis/set-threshold-
                         power.ts`, used by its "From your rides" card and the
-                        Ride screen's test offer alike — never a second writer
+                        Ride screen's test offer alike — never a second writer.
+                        Since #3684 its *Before you start* step (`step=ready`,
+                        `views/find-threshold/BeforeYouStart.tsx`) is the only
+                        link to the Ride screen; its times and starting point
+                        are `before-you-start.ts`'s, from the templates
 ```

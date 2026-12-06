@@ -1,3 +1,24 @@
+# A file manager's ` copy`, a person's `-old` and logrotate's numbered `.1`
+# (#3780): ignored as FILES anywhere, and as DIRECTORIES only in the deploy
+# tree (#3805), so a `docs/v1.2/` or `release-1.0/` directory is never ignored
+# without a word. The `!` lines re-include the directories; they come FIRST in
+# this file, so every later line still ignores a name that ends like one
+# (`id_rsa.1/`, `.env.prod copy/`): the last matching line wins. REL003 refuses
+# a copy of a refused name, file or directory, wherever it is. A copy of a
+# directory ABOVE the deploy's secrets (`apps/instance/deploy copy/`,
+# `apps/instance-old/`, `apps.1/`) is not ignored by these lines: the hosted
+# section's deploy lines below start `apps*/instance*/deploy*/`, so its
+# secrets are ignored, and refused, all the same (#3805).
+*.[0-9]
+*-old
+* copy
+!*.[0-9]/
+!*-old/
+!* copy/
+apps/instance/deploy/**/*.[0-9]/
+apps/instance/deploy/**/*-old/
+apps/instance/deploy/**/* copy/
+
 node_modules/
 dist/
 build/
@@ -46,8 +67,9 @@ apps/web/tools/group-ride-harness/results/
 # the pre-commit and pre-push hooks in `.githooks/`, CI's check of every file a
 # pull request's commits add, and the suite's `git check-ignore` cases. The
 # suite fails if the two differ. The `!` lines are the committed forms: a
-# template of an env file or of the MCP config, and a public key; the deploy's
-# public keys are refused again after them, because the last match wins.
+# deploy's `secrets-docs/` (#3805), a template of an env file or of the MCP
+# config, and a public key; the deploy's public keys are refused again after
+# them, because the last match wins.
 .mcp.json
 **/.cursor/mcp.json
 **/.vscode/mcp.json
@@ -61,8 +83,15 @@ id_ed25519*
 *_ed25519
 *.env
 .env.*
-apps/instance/deploy/*/secrets/
-apps/instance/deploy/*/.deployed
+apps*/instance*/deploy*/*/secrets*
+!apps*/instance*/deploy*/*/secrets-docs/
+.deployed*
+instance-secret-key
+setup-code
+metrics-token
+smtp-password
+discord-bot-token
+application-key
 restic-password*
 .restic-password*
 restic_password*
@@ -82,8 +111,8 @@ setup-log-*.md
 *.setup-log
 *.token
 grafana-*.json
-apps/instance/deploy/**/known_hosts
-apps/instance/deploy/**/ssh_config
+known_hosts
+ssh_config
 caddy_data/
 caddy_config/
 tailscaled.state
@@ -98,11 +127,16 @@ id_rsa*.example
 id_dsa*.example
 id_ecdsa*.example
 id_ed25519*.example
-apps/instance/deploy/**/*.pub
+apps*/instance*/deploy*/**/*.pub
+deploy_ed25519.pub
 # An editor or backup copy of any of them is ignored as well (REL003 refuses a
 # copy of a refused name), and so is every other: a `.bak`, an editor's `~`, a
 # merge tool's `.orig`, nano's `.save`, vim's swap files and Emacs's autosave,
-# and since #3761 `.old`, a rejected patch hunk's `.rej` and `.tmp`.
+# and since #3761 `.old`, a rejected patch hunk's `.rej` and `.tmp`. Since #3780
+# `.backup`; `-old`, a file manager's ` copy` and logrotate's `.1` (one digit;
+# REL003 refuses any number of them) are at the top of this file, files only
+# outside the deploy tree (#3805). `*~` already ignores the numbered `.~1~`
+# that `cp --backup=numbered` writes and vim's undo file `.name.un~`.
 *.bak
 *~
 *.orig
@@ -113,6 +147,7 @@ apps/instance/deploy/**/*.pub
 *.old
 *.rej
 *.tmp
+*.backup
 \#*#
 
 # Signing material (#95, #1761): the names `scripts/check-repo-rules.sh`

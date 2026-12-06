@@ -155,7 +155,8 @@ const OTHER_DEVICE_KEY = 'b2'.repeat(32);
 /**
  * The account-change log behind {@link SCRIPTED_DEVICES} (#1208): this device
  * linked the other, and the other then gave a recovery address and made a
- * link code — two notices on this device until it acknowledges them.
+ * link code — three notices on this device until it acknowledges them: the
+ * key its code added (#3744), the address and the other's code.
  */
 export const SCRIPTED_ACCOUNT_CHANGES: readonly AccountChangeEntry[] = [
   {
@@ -383,8 +384,11 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
           ? {
               kind: 'read',
               changes: held.changes,
+              // As the instance tells them (#3744): a key added, to every key but itself.
               notices: held.changes.filter(
-                (entry) => entry.id > held.acknowledgedThrough && entry.actorKey !== me,
+                (entry) =>
+                  entry.id > held.acknowledgedThrough &&
+                  (entry.kind === 'key_added' ? entry.subjectKey !== me : entry.actorKey !== me),
               ),
               acknowledgedThrough: held.acknowledgedThrough,
             }

@@ -27,6 +27,17 @@
  * ticket and anything that is not a ticket (a session token included) are all
  * `undefined`, which the room answers `ticket-refused` without saying which.
  *
+ * ## The rejoin token — #3793
+ *
+ * A ticket is minted with a second random text beside it, the **rejoin
+ * token**, which the client puts on its socket's upgrade
+ * (`…/socket?rejoin=<token>`). {@link TicketBook.holderOf} reads whose ticket
+ * it stands for WITHOUT spending anything, so the Node router can tell a
+ * rider coming back to a held seat from a stranger before any hello
+ * (`room/node/router.ts`). It admits nobody — the hello still needs the
+ * ticket, which a URL never carries — and it dies with its ticket: spent,
+ * expired or swept. What a copy of it buys is said in the router's header.
+ *
  * ## Mounted by both adapters (#780, #781)
  *
  * The book names no platform: the ticket's random text comes from the
@@ -46,17 +57,25 @@ export const TICKET_LIFETIME_MS = 30_000;
 interface Held extends Admission {
   readonly roomId: string;
   readonly expiresAtMs: number;
+  readonly rejoinToken: string;
 }
 
 export interface MintedTicket {
   readonly ticket: string;
   /** Unix milliseconds. */
   readonly expiresAtMs: number;
+  /** For the socket's upgrade (#3793): names this ticket's athlete to the router, and admits nobody. */
+  readonly rejoinToken: string;
 }
 
 export interface TicketBook {
   mint(roomId: string, admission: Admission): MintedTicket;
   admitterFor(roomId: string): Admit;
+  /**
+   * The athlete whose unspent, unexpired ticket for `roomId` was minted with
+   * `rejoinToken` (#3793), or `undefined`. Spends nothing.
+   */
+  holderOf(roomId: string, rejoinToken: string): string | undefined;
 }
 
 /**
@@ -65,9 +84,16 @@ export interface TicketBook {
  */
 export function createTicketBook(now: () => number, token: () => string): TicketBook {
   const held = new Map<string, Held>();
+  /** Each held ticket again, by its rejoin token: what {@link TicketBook.holderOf} reads, dropped with its ticket. */
+  const byRejoinToken = new Map<string, Held>();
+
+  function drop(ticket: string, entry: Held): void {
+    held.delete(ticket);
+    byRejoinToken.delete(entry.rejoinToken);
+  }
 
   function sweep(at: number): void {
-    for (const [ticket, entry] of held) if (entry.expiresAtMs <= at) held.delete(ticket);
+    for (const [ticket, entry] of held) if (entry.expiresAtMs <= at) drop(ticket, entry);
   }
 
   return {
@@ -75,15 +101,18 @@ export function createTicketBook(now: () => number, token: () => string): Ticket
       const at = now();
       sweep(at);
       const ticket = token();
+      const rejoinToken = token();
       const expiresAtMs = at + TICKET_LIFETIME_MS;
-      held.set(ticket, { ...admission, roomId, expiresAtMs });
-      return { ticket, expiresAtMs };
+      const entry: Held = { ...admission, roomId, expiresAtMs, rejoinToken };
+      held.set(ticket, entry);
+      byRejoinToken.set(rejoinToken, entry);
+      return { ticket, expiresAtMs, rejoinToken };
     },
     admitterFor(roomId) {
       return (ticket) => {
         const entry = held.get(ticket);
         if (entry === undefined) return undefined;
-        held.delete(ticket);
+        drop(ticket, entry);
         if (entry.roomId !== roomId || entry.expiresAtMs <= now()) return undefined;
         return {
           athleteId: entry.athleteId,
@@ -92,6 +121,13 @@ export function createTicketBook(now: () => number, token: () => string): Ticket
           ...(entry.blocks === undefined ? {} : { blocks: entry.blocks }),
         };
       };
+    },
+    holderOf(roomId, rejoinToken) {
+      const entry = byRejoinToken.get(rejoinToken);
+      if (entry === undefined || entry.roomId !== roomId || entry.expiresAtMs <= now()) {
+        return undefined;
+      }
+      return entry.athleteId;
     },
   };
 }

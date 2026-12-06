@@ -16,6 +16,7 @@
     "operator": "node src/operator/cli.ts",
     "tunnel-soak": "node tools/tunnel-soak.ts",
     "race-load": "node tools/race-load.ts",
+    "report-age": "node tools/report-age.ts",
     "replan-round-trip": "node tools/replan-round-trip.ts"
   },
   "dependencies": {
@@ -30,7 +31,7 @@
     "kysely": "0.29.6",
     "nodemailer": "10.6.3",
     "uqr": "0.1.3",
-    "ws": "8.22.0"
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@types/ws": "8.18.2",

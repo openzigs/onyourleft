@@ -275,6 +275,26 @@ describe('the room code is a bearer secret — #784', () => {
     w.rooms.sweepRateLimits();
     expect(w.rooms.heldRateLimitKeys()).toBe(0);
   });
+
+  it('counts tries whose address is unknown, in one bucket: none skips the limit (#3744)', async () => {
+    const w = await open({
+      roomLimits: { ...DEFAULT_ROOM_LIMITS, joinsPerAddress: { limit: 3, windowMs: 60_000 } },
+    });
+    const outcomes: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      // A fresh athlete each time, so only the per-address limit can refuse.
+      const fresh = await rider(w);
+      const caller = {
+        athleteId: fresh.athleteId,
+        deviceKey: 'key',
+        tokenSha256: 'token',
+        standing: 'active' as const,
+      };
+      const joined = await w.rooms.join(caller, { code: '0' }, { address: null });
+      outcomes.push(joined.ok ? 'ok' : joined.code);
+    }
+    expect(outcomes).toEqual(['not_found', 'not_found', 'not_found', 'rate_limited']);
+  });
 });
 
 describe('who may enter a rider’s room — #784', () => {

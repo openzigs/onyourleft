@@ -100,6 +100,12 @@ bash scripts/check-pr-text.test.sh
 bash apps/instance/deploy/vps/bootstrap.test.sh
 bash apps/instance/deploy/vps/check.test.sh
 
+# The VPS compose stack proved through real requests (#3729): Docker and
+# Compose 2.24+, about six minutes, PASS/FAIL lines only. Not in CI: it
+# builds the instance image and runs the whole stack. Its compose and
+# Caddyfile lines are held in CI by apps/instance/src/vps-compose.test.ts.
+bash apps/instance/deploy/vps/smoke.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by
@@ -701,6 +707,16 @@ pnpm --filter @onyourleft/instance run race-load ride --url https://… --room �
 docker exec -i <container> node src/operator/cli.ts load-accounts add < public-keys.txt
 docker exec <container> node src/operator/cli.ts load-accounts erase
 
+# #3751's report-age model (spike 0047): races of identical riders through the
+# shipped room core on a VIRTUAL clock, with a network delay added per rider
+# (`--rtt`, one round trip a rider). Prints each rider's report age at the tick
+# and every pair's finish gaps. `--delay 300 --delay-on mapped|sent` puts the
+# proposed uniform input delay in front of the room, as a model: nothing in the
+# room changes. NOT a gate, and it needs no instance and no network. Run on
+# 2026-12-05: 1 000 twenty-minute races of four riders took about five minutes
+# (295 s) by themselves, and about seven with eight such rows running at once.
+pnpm --filter @onyourleft/instance run report-age --rtt 10,100,250 --races 20
+
 # #1235's round-trip measurement (spike 0023): a throwaway device starts an
 # analysis job, follows it to its decrypted result and times every leg it can
 # see, sealed by default, `--transport plaintext` against an instance with no
@@ -802,16 +818,35 @@ npm view typescript-eslint peerDependencies.typescript
 # image must be pinned by digest (IMG005) and is pulled as its own step, so a
 # registry that will not serve it is IMG004 -- the registry, named -- rather
 # than an IMG001 that reads like a broken Dockerfile. Since #1231 every base
-# image must come from the project's GHCR mirror, ghcr.io/openzigs/ (IMG008),
-# never Docker Hub (§4c). ⚠️ Since #852 that is
+# image must come from the project's GHCR mirror (IMG008), never Docker Hub
+# (§4c), and since #3778 from its Docker Hardened Images, ghcr.io/openzigs/dhi/. ⚠️ Since #852 that is
 # EVERY `FROM`, in any case, with options such as `--platform=` before the
 # image; a stage naming an earlier stage, and `scratch`, are not base images.
 # Until then it read the first line beginning `FROM` alone. A base image already
 # on the machine is not pulled again. Removes the container and the image
 # whatever happens. About 1 s with the base image cached and 2 s without on a
 # developer's machine, and 10 to 15 s on the CI runner, measured 2026-09-29.
-# In CI since #771 (§4c).
+# In CI since #771 (§4c). Since #3776, for the shell-less Docker Hardened Image
+# base: no `RUN` in the final stage (IMG010, read before any pull), and the
+# built image runs as `node`, uid 1000, never root (IMG011). Since #3778 the
+# build runs as `docker buildx build` with BUILDX_METADATA_PROVENANCE=max and
+# --metadata-file, and every image BuildKit's provenance says the build
+# resolved -- each FROM, COPY --from=, RUN --mount from= and # syntax= image,
+# however the Dockerfile spells it -- must be a pin verify-dhi-pins.sh verifies
+# (IMG012, scripts/check-build-provenance.sh, BPV001-005). REL005 reads the
+# Dockerfile's text and can drift from BuildKit's parser; this cannot.
 bash scripts/check-instance-image.sh
+# The provenance reader's suite: jq and a stand-in pin listing, no Docker.
+bash scripts/check-build-provenance.test.sh
+
+# The VPS compose files as Docker Compose resolves them (#3729, #3806's second
+# security review): the authoritative half of REL005's compose reader. Every
+# service's image a pinned ghcr.io/openzigs/dhi/ image or the instance image's
+# placeholder, service keys on an allow-list, no `type: image` volume. Needs
+# `docker compose` (no daemon: `config` only parses) and jq, and fails without
+# them. Its suite runs the real Compose over throwaway trees, about 10 s.
+bash scripts/check-compose-images.sh
+bash scripts/check-compose-images.test.sh
 
 # Its own suite (#841). A fake `docker`, `curl` and `sleep` go first on PATH,
 # the way check-third-party-notices.test.sh fakes `pnpm`, so it needs no Docker
@@ -843,13 +878,31 @@ bash scripts/make-instance-bundle.sh ghcr.io/openzigs/onyourleft-instance@sha256
 # the zip and reads the folder's mode back.
 bash scripts/make-instance-bundle.test.sh
 
-# The mirror's script and its suite (#1231). The script copies Docker Hub's
-# official image, by the digest the Dockerfile pins, to ghcr.io/openzigs/, and
-# needs skopeo and a GHCR login with `packages: write`, so it is run by
-# .github/workflows/mirror-base-image.yml and not by hand. The suite fakes
-# `skopeo` and needs neither; it runs in the required `checks` shard.
-bash scripts/mirror-base-image.sh
-bash scripts/mirror-base-image.test.sh
+# Docker Hardened Images (#3776). verify-dhi-image.sh checks an image pinned by
+# digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its
+# signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
+# and prints PASS or FAIL per image (DHI001-006; since #3778, DHI006: the
+# signed payload must name dhi/<name> and carry the tag given). mirror-dhi-image.sh verifies
+# on dhi.io, copies by digest, with the linux/amd64 attestations only, to
+# ghcr.io/openzigs/dhi/, and verifies the copy (DHM001-005); --list prints
+# the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
+# mirror-base-image.yml's `dhi` job on main holds, so they are not run by
+# hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
+# --vex document clears, printing counts only (CVE001-002); it needs Trivy and
+# is run by scan-instance-image.yml. The three suites fake their tools and
+# run in the required `checks` shard. verify-dhi-pins.sh (#3778) is the one
+# of them that needs no login: it verifies every ghcr.io/openzigs/dhi/ pin
+# the Dockerfile and deploy/vps/ name, anonymously, in the required `checks`
+# shard (DHP001-003), so a pin is trusted because it verifies, not by its path.
+# Needs cosign, regctl and jq; its suite needs none.
+bash scripts/verify-dhi-pins.sh
+bash scripts/verify-dhi-pins.test.sh
+bash scripts/verify-dhi-image.sh [--vex-dir DIR] <registry>/<name>:<tag>@sha256:<digest>...
+bash scripts/mirror-dhi-image.sh [--list] [<name>:<tag>[@sha256:<digest>]...]
+bash scripts/scan-image-cves.sh [--vex FILE]... <image>
+bash scripts/verify-dhi-image.test.sh
+bash scripts/mirror-dhi-image.test.sh
+bash scripts/scan-image-cves.test.sh
 
 # The basemap build's suite (#1557). build.sh itself is run by hand on the
 # owner's machine (apps/web/tools/basemap/README.md); its suite fakes `curl`,
@@ -900,7 +953,7 @@ bash deploy.sh --image ghcr.io/openzigs/onyourleft-instance@sha256:<digest>
 | `SPIKE003` | `docs/spikes/` is absent, or holds no write-up. ⚠️ This is what stops the two above passing over nothing: a rule that walks a path which is not there reports clean for ever, which is `LIC006`'s reason applied to a directory and #142's shape applied to a selector — failing closed against *deleting* the directory and **open** against *renaming* it. The directory is therefore **asserted**, as `check-wiring.mjs` asserts `WATCHED_PREFIXES` and as `ASSET005` asserts the manifest is present. Measured 2026-09-23: removing its two `report` calls turns exactly two of the suite's 206 cases red and nothing else; pointing the walk at a suffix nothing uses makes it fire on this repository |
 | `REL001` | signing key material is committed anywhere — by name (`.jks`, `.keystore`, `.p12`, `.pfx`, `.key`, `keystore.properties`, and since #1761 iOS's `.mobileprovision` and `.cer`) **or** by content (a `PRIVATE KEY` block in a file with an innocent name, which is how an App Store Connect `.p8` key is caught). `.gitignore` ignores the same names. #95, and the one rule here whose violation cannot be undone by fixing it. ⚠️ Since #229 both halves walk the **same** prune list every other rule walks: it used to keep its own, which excluded `fixtures` and kept `coverage`, so a `.jks` under `packages/fit/fixtures/` was invisible while a PEM beside it was reported |
 | `REL002` | any Gradle file under `apps/mobile/android` declares a target API level below **36**, or the project declares none at all. Checked here rather than in Gradle because CI does not build Android — a rule that only fires inside a build nobody runs never fires. ⚠️ Since #95 it reads **every** Gradle file and follows the value rather than the filename: it used to open `variables.gradle`, take the first match and pass silently when that file was absent, so deleting it, overriding the ext property with a literal in `app/build.gradle`, appending a lower value below a compliant one, and AGP's current `targetSdk` spelling were four green regressions |
-| `REL003` | a **tracked** file (`git ls-files`, so a `git add -f` past `.gitignore` is caught) matches a hosted-setup secret path in `scripts/hosted-secret-paths.txt`, read by `scripts/hosted-secret-paths.sh` with `.gitignore`'s meaning (a glob with no `/` matches a name at any depth, `**/` the end of a path, `/**/` any number of directories, a trailing `/` a directory, and the last matching line wins): the MCP configs (`.mcp.json` at any depth, `.cursor/` and `.vscode/` `mcp.json`, `.claude.json`), `*.pem`, `*.ppk`, `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*_ed25519`, `*.env`, `.env.*`, every deploy's `secrets/` and `.deployed`, restic, rclone and B2 credential files, Terraform state and variables, `.dev.vars`, `.netrc`, and since #3726 setup, drill and check logs, `*.token`, `grafana-*.json` exports, the deploy's `known_hosts`, `ssh_config` and `*.pub` (refused again below the `!` lines), Caddy's `caddy_data/` and `caddy_config/`, `tailscaled.state` and exported Tailscale policy files. **In any case** (`nocasematch`), **as a backup** (`.bak`, `~`, and since #3761 `.old`, `.rej`, `.tmp`, `.swn`), and **as a directory** with everything under it (`id_rsa_keys/`, a copied `secrets.bak/`, #3761). Only the `!` lines re-allow, and the list's are an allow-list: `*.env.example`, `.mcp.json.example`, the two template names #3724 allowed, and `id_*.pub`; never anything under `secrets/`. **Fails closed**: it is silent only where there is no `.git` (a tarball); a `.git` git cannot read (a corrupt index, a bad `GIT_DIR`, no git), a missing list or matcher, or a list naming nothing is a finding. The suite tracks both samples of every line, in upper case and as backups, checks `.gitignore` ignores the same samples and holds the list's globs verbatim and in order, and runs the hooks and the range check below. #3724, #3738 |
+| `REL003` | a **tracked** file (`git ls-files`, so a `git add -f` past `.gitignore` is caught) matches a hosted-setup secret path in `scripts/hosted-secret-paths.txt`, read by `scripts/hosted-secret-paths.sh` with `.gitignore`'s meaning (a glob with no `/` matches a name at any depth, `**/` the end of a path, `/**/` any number of directories, a trailing `/` a directory, and the last matching line wins): the MCP configs (`.mcp.json` at any depth, `.cursor/` and `.vscode/` `mcp.json`, `.claude.json`), `*.pem`, `*.ppk`, `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*_ed25519`, `*.env`, `.env.*`, every deploy's `secrets` **by prefix** (any file or directory in a deploy whose name starts with it, so `secrets.tar.gz` and `secrets copy 2/` too, #3805; the deploy's lines take `apps*/instance*/deploy*/` as a prefix too, so a copy of a directory above them, `deploy copy/`, `instance-old/` or `apps.1/`, holds nothing they refuse), and **by name at any depth** what a deploy's `secrets/` holds (`instance-secret-key`, `setup-code`, `metrics-token`, `smtp-password`, `discord-bot-token`, `application-key`), `.deployed*`, `known_hosts`, `ssh_config` and the deploy's key `deploy_ed25519.pub`, so a copy of a deploy directory moved elsewhere (`ops/vps.1/`) is refused too (#3805), restic, rclone and B2 credential files, Terraform state and variables, `.dev.vars`, `.netrc`, and since #3726 setup, drill and check logs, `*.token`, `grafana-*.json` exports, the deploy's `*.pub` (refused again below the `!` lines), Caddy's `caddy_data/` and `caddy_config/`, `tailscaled.state` and exported Tailscale policy files. **In any case** (`nocasematch`), **as a backup** (`.bak`, `~`, and since #3761 `.old`, `.rej`, `.tmp`, `.swn`; since #3780 `.backup`, `-old`, ` copy`, a numbered `.1` or `.~1~`, and vim's `.name.un~`), and **as a directory** with everything under it (`id_rsa_keys/`, a copied `secrets.bak/` or `secrets copy/`, #3761); a directory glob matches a directory only, and a `*` in the last part of a glob with a `/` stops at `/` as git's does (#3805). `.gitignore` ignores `*.[0-9]`, `*-old` and `* copy` as files anywhere and as directories only in the deploy tree (#3805), so `docs/v1.2/` stays committable. Only the `!` lines re-allow, and the list's are an allow-list: a deploy's `secrets-docs/` directory (#3805), `*.env.example`, `.mcp.json.example`, the two template names #3724 allowed, and `id_*.pub`; never anything under `secrets/`. **Fails closed**: it is silent only where there is no `.git` (a tarball); a `.git` git cannot read (a corrupt index, a bad `GIT_DIR`, no git), a missing list or matcher, or a list naming nothing is a finding, and so is a path more than 32 directories deep or longer than 4096 characters, which is refused without being matched (#3805: matching time grows with a power of the depth, and with the length of the names). The suite tracks both samples of every line, in upper case and as backups, checks `.gitignore` ignores the same samples and holds the list's globs verbatim and in order, and runs the hooks and the range check below. #3724, #3738 |
 | `REL004` | a real deployment value in `apps/instance/deploy/`, `docs/self-hosting/`, `.github/`, `docs/agents/`, `docs/operating-an-instance.md` or a file directly inside `apps/instance/` (the last four since #3737): a public IPv4 or IPv6 address, a healthchecks ping URL with a UUID, an `ntfy.sh/<topic>` URL, a `*.ts.net` name, a `*.grafana.net` stack, a Backblaze key ID or key, a Resend `re_` key, or the project's real hostname; and that hostname anywhere in `apps/`, `packages/` or `scripts/` (source and tests stay host-neutral; an ADR or an issue may name it). Fails closed (#3737): a file in those every-kind paths that holds a NUL byte (UTF-16, a binary) is a finding of its own, every grep reads with `-a` so a stray byte cannot make a file "binary" and skipped, the walk there prunes only `.git` and `node_modules` (a deploy's `build/` is read), and a pattern library that does not load is a finding. Allowed: RFC 1918, RFC 5737, loopback, link-local, `0.0.0.0/8`, `224.0.0.0/3`, ULA, `2001:db8::/32`, the tailnet range written as exactly `100.64.0.0/10`, Tailscale's MagicDNS resolver `100.100.100.100` (the same on every tailnet), the tile host, and a placeholder (`<…>`, `${…}`, a label starting `your-`, or the label `example`). The one key-shaped item that may be committed is the public release-signing key's **fingerprint**, the trust anchor for `git verify-tag`: no pattern matches one, and a near-miss pins it. The patterns are `scripts/deploy-values.sh`, which `scripts/check-pr-text.sh` reads too; the cases are `scripts/deploy-values.cases.sh`, one red and one near-miss per kind, which both suites read. A finding names the file, line and kind, **never the value**, because the CI log is public. Every path read for every kind is asserted present. #3726, #3737 |
 | `XML001` | `--` appears inside an XML comment in a non-generated `.xml` file, which XML 1.0 §2.5 forbids and no parser accepts. #225 — the rule exists because `AndroidManifest.xml` shipped in #87 with three of them and passed every gate here for months, until the first Gradle build ever run failed on it |
 | `XML002` | an XML comment is never closed — the `DOC002` failure mode in XML, where the scanner's state sticks, everything after it is silently skipped, and a parser drops every element that follows |

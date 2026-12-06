@@ -12,6 +12,7 @@ import { NO_READING } from '../game/hud/fields';
 import type { RideWorkoutSnapshot } from '../ride/controller';
 import { durationText } from '../workouts/library';
 
+import { ON_A_FLAT_ROAD } from './erg-switch-text';
 import { nowNext, stepSentence, type StepView } from './now-next';
 import { protocolSentence } from './test-protocol-text';
 
@@ -35,7 +36,9 @@ import { protocolSentence } from './test-protocol-text';
  *
  * "Now: …", the cadence cue, "Holding … W." and its two other forms, and the
  * status line "Riding — 14 min of 30 min" moved into the card from
- * `ride/WorkoutPanel.tsx` §`riding` without a word changed: the readings are
+ * `ride/WorkoutPanel.tsx` §`riding` without a word changed (#3658), and
+ * #3619 has since given the holding sentence a fourth form, `ON_A_FLAT_ROAD`,
+ * for a free stretch ridden as a flat road: the readings are
  * a larger copy, and the sentence is the statement of what the machine
  * holds (trainer-control text). The status line is last and muted: the
  * graph's caption carries the clock too.
@@ -67,6 +70,8 @@ const STATUS_TEXT: Readonly<Record<RideWorkoutSnapshot['status'], string>> = {
 /** The card's three labels — DRAFT for the owner (#3658). */
 export const TARGET_LABEL = 'Target';
 export const LEFT_LABEL = 'Left in this block';
+/** #3766: the 20-minute effort's one clock, in the Target slot (the words #3685 gave it). */
+export const LEFT_IN_TEST_LABEL = 'Left in the test';
 const NEXT_LABEL = 'Next';
 
 /** What follows the last block, after {@link NEXT_LABEL}. */
@@ -85,7 +90,9 @@ function raisedText(workout: RideWorkoutSnapshot): string {
 
 /**
  * What the trainer holds, in one sentence — moved here from `WorkoutPanel`
- * unchanged.
+ * unchanged (#3658), then given its `ON_A_FLAT_ROAD` form by #3619: on the
+ * flat road of a free stretch the trainer holds no target, so there are no
+ * watts to name.
  *
  * ⚠️ #605's review: `holdingWatts` is the writer's last ACKNOWLEDGED write,
  * and it outlives a lost link — the workout does too (`controller.ts`
@@ -95,11 +102,13 @@ function raisedText(workout: RideWorkoutSnapshot): string {
  * is the statement about the machine.
  */
 function holdingSentence(workout: RideWorkoutSnapshot, hasControl: boolean): string {
-  return workout.holdingWatts === undefined
-    ? 'The trainer has not confirmed a target yet.'
-    : hasControl
-      ? `Holding ${String(workout.holdingWatts)} W.${raisedText(workout)}`
-      : `The trainer was last set to ${String(workout.holdingWatts)} W.`;
+  return workout.flatRoad === true
+    ? ON_A_FLAT_ROAD
+    : workout.holdingWatts === undefined
+      ? 'The trainer has not confirmed a target yet.'
+      : hasControl
+        ? `Holding ${String(workout.holdingWatts)} W.${raisedText(workout)}`
+        : `The trainer was last set to ${String(workout.holdingWatts)} W.`;
 }
 
 /**
@@ -164,8 +173,13 @@ export interface WorkoutNowProps {
    * the pace guide in the band's place. The card then draws no `Target`
    * reading: the trainer is sent no target to pace by, and the effort's
    * screen says "Target" nowhere. "Holding … W." still says what it holds.
+   *
+   * #3766: and the time left in the test (`test-guidance.ts`
+   * §`timeLeftSeconds`) is drawn in the Target reading's slot, as the card's
+   * only clock. The effort is one block, so "Left in this block" said the same
+   * time beside it; the card now draws only one of the two.
    */
-  readonly selfPaced?: boolean;
+  readonly selfPaced?: { readonly leftInTestSeconds: number } | undefined;
 }
 
 /**
@@ -205,12 +219,7 @@ function NowReading({
   );
 }
 
-function Drawn({
-  workout,
-  hasControl,
-  testGuidance,
-  selfPaced = false,
-}: WorkoutNowProps): JSX.Element {
+function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps): JSX.Element {
   const step = workout.status === 'finished' ? undefined : nowNext(workout);
   const now =
     workout.nowRiding === undefined ? null : (
@@ -263,20 +272,31 @@ function Drawn({
   return (
     <div className="oyl-workout-now" data-oyl-workout-now="">
       <div className="oyl-workout-now__readings">
-        {selfPaced ? null : (
+        {selfPaced === undefined ? (
+          <>
+            <NowReading
+              label={TARGET_LABEL}
+              value={target === undefined ? NO_READING : String(target)}
+              unit={target === undefined ? undefined : 'W'}
+              heard={`${TARGET_LABEL}: ${target === undefined ? 'none confirmed' : `${String(target)} W`}`}
+            />
+            <NowReading
+              label={LEFT_LABEL}
+              value={left === undefined ? NO_READING : formatDuration(left)}
+              unit={undefined}
+              heard={`${LEFT_LABEL}: ${left === undefined ? 'none' : formatDuration(left)}`}
+            />
+          </>
+        ) : (
+          // #3766: the 20-minute effort — no Target (#3685), and the test's
+          // time left in its slot as the one clock: the effort is one block.
           <NowReading
-            label={TARGET_LABEL}
-            value={target === undefined ? NO_READING : String(target)}
-            unit={target === undefined ? undefined : 'W'}
-            heard={`${TARGET_LABEL}: ${target === undefined ? 'none confirmed' : `${String(target)} W`}`}
+            label={LEFT_IN_TEST_LABEL}
+            value={formatDuration(selfPaced.leftInTestSeconds)}
+            unit={undefined}
+            heard={`${LEFT_IN_TEST_LABEL}: ${formatDuration(selfPaced.leftInTestSeconds)}`}
           />
         )}
-        <NowReading
-          label={LEFT_LABEL}
-          value={left === undefined ? NO_READING : formatDuration(left)}
-          unit={undefined}
-          heard={`${LEFT_LABEL}: ${left === undefined ? 'none' : formatDuration(left)}`}
-        />
       </div>
       {protocol}
       {testGuidance}

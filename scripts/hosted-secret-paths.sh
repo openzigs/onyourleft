@@ -24,6 +24,13 @@
 #     line that matches decides, as in `.gitignore`. So a refusing line placed
 #     after a `!` line wins again.
 #   * `*` matches anything, `/` included. That is wider than git's `*`.
+#     Except in the LAST part of a glob with a `/` in it (#3805), where it
+#     stops at `/` as git's does: `apps/instance/deploy/*/secrets*` would
+#     otherwise refuse every file under a `secrets-docs/` that a `!` line
+#     re-allows. The list loses nothing by it, and the suite holds it so:
+#     every such last part either ends in `*`, so a directory it matches is
+#     refused first with everything under it, or follows `**/`, which still
+#     crosses any number of directories.
 #
 # So the rule refuses everything the list's lines make `.gitignore` ignore, and
 # occasionally more; never less.
@@ -39,8 +46,11 @@
 #     it, whether or not a directory glob names that directory.
 #   * An editor or backup copy of a refused name is refused: `.mcp.json.bak`,
 #     `server.pem~`, `prod.env.orig`, `prod.env.save`, `.old`, `.rej`, `.tmp`,
-#     vim's `.prod.env.swp`, `.swo` and `.swn`, Emacs's `#prod.env#`. So is a
-#     copied directory (`secrets.bak/`, #3761). The copy's name is unwrapped and
+#     vim's `.prod.env.swp`, `.swo` and `.swn`, Emacs's `#prod.env#`; and since
+#     #3780 `.backup`, `-old`, a file manager's ` copy`, a numbered `.1` (as
+#     logrotate writes) or `.~1~` (as `cp --backup=numbered` does), and vim's
+#     undo file `.prod.env.un~`. So is a copied directory (`secrets.bak/`,
+#     `secrets copy/`, #3761). The copy's name is unwrapped and
 #     checked again, as many times as it unwraps (`.mcp.json.bak~`), each form
 #     once, and at most HOSTED_SECRET_MAX_COPIES forms: a name with more is
 #     refused, because a crafted name could otherwise unwrap for hours (#3761).
@@ -51,15 +61,30 @@
 #   hosted_secret_match "deploy/id_rsa" && echo "refused by ${HOSTED_SECRET_MATCHED}"
 
 # The suffixes an editor or backup copy of a refused name carries; the name is
-# checked again with each taken off (#3738, #3761). vim's `.swp`, `.swo` and
-# `.swn` also take a leading `.` off, and Emacs's `#name#` is unwrapped
-# separately. `.gitignore` ignores every one of them after the list's section.
-HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~' '.orig' '.save' '.swp' '.swo' '.swn' '.old' '.rej' '.tmp')
+# checked again with each taken off (#3738, #3761, #3780). vim's `.swp`, `.swo`,
+# `.swn` and `.un~` also take a leading `.` off; Emacs's `#name#` and the
+# numbered `.1` and `.~1~` are unwrapped separately. `.gitignore` ignores every
+# one of them after the list's section.
+HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~' '.orig' '.save' '.swp' '.swo' '.swn' '.old' '.rej' '.tmp'
+  '.backup' '-old' ' copy' '.un~')
 
 # The most forms one name is unwrapped to. An ordinary copy has two or three.
 # Every form is a piece of the name, so even a crafted name has a finite
 # number, but it can be thousands; past this many the name is refused (#3761).
 HOSTED_SECRET_MAX_COPIES=64
+
+# The most directories a path may be below the root; a deeper path is refused
+# without being matched (#3805). Each directory above a path is decided in
+# turn, and each `*` of an anchored glob crosses `/`, so the time to match one
+# path grows with a power of its depth: 300 directories took half a minute on
+# bash 3.2. The deepest tracked path is a dozen directories down.
+HOSTED_SECRET_MAX_DEPTH=32
+
+# The longest path, in characters, that is matched; a longer one is refused
+# without being matched (#3805). The depth bound alone does not bound the time:
+# 32 directories of 4 KB names took over a minute. 4096 is git's own PATH_MAX;
+# the longest tracked path is about a hundred characters.
+HOSTED_SECRET_MAX_LENGTH=4096
 
 # One entry per list line, in list order: whether it re-allows (1) or refuses
 # (0), the kind of match, and the pattern bash's `case` compares.
@@ -78,7 +103,7 @@ HOSTED_SECRET_MATCHED=""
 # if it names no refusing glob (only comments, or only `!` lines), so a caller
 # can fail closed on either: an empty list would pass over everything.
 hosted_secret_load() {
-  local list="$1" line glob pattern negate kind refusing=0
+  local list="$1" line glob pattern negate kind last refusing=0
   _HS_NEGATE=()
   _HS_KIND=()
   _HS_PATTERN=()
@@ -111,6 +136,13 @@ hosted_secret_load() {
       '**/'*) kind=tail pattern="${pattern#'**/'}" ;;
       */*) kind=path ;;
       *) kind=base ;;
+    esac
+    # The last part of an anchored glob: each `*` in it stops at `/` (#3805),
+    # as an extglob `*([!/])`, which hosted_secret_match turns on.
+    case "${kind}" in path | dir)
+      last="${pattern##*/}"
+      pattern="${pattern%/*}/${last//\*/*([!/])}"
+      ;;
     esac
     _HS_NEGATE+=("${negate}")
     _HS_KIND+=("${kind}")
@@ -172,7 +204,7 @@ _hosted_secret_decide() {
 # HOSTED_SECRET_MAX_COPIES forms the path is refused rather than unwrapped
 # further (#3761). Expects nocasematch to be on.
 _hosted_secret_unwrap() {
-  local is_dir="$2" dir="" copies seen name suffix stem form forms n=0
+  local is_dir="$2" dir="" copies seen name suffix stem number form forms n=0
   case "$1" in */*) dir="${1%/*}/" ;; esac
   copies=("${1##*/}")
   seen="/${copies[0]}/"
@@ -192,8 +224,9 @@ _hosted_secret_unwrap() {
         ?*"${suffix}")
           stem="${name:0:$((${#name} - ${#suffix}))}"
           forms=("${stem}")
-          # vim's swap file for `prod.env` is `.prod.env.swp`.
-          case "${suffix}" in .swp | .swo | .swn)
+          # vim's swap file for `prod.env` is `.prod.env.swp`, its undo file
+          # `.prod.env.un~`.
+          case "${suffix}" in .swp | .swo | .swn | .un~)
             case "${stem}" in .?*) forms+=("${stem#.}") ;; esac
             ;;
           esac
@@ -207,17 +240,33 @@ _hosted_secret_unwrap() {
           ;;
       esac
     done
-    # Emacs's autosave of `prod.env` is `#prod.env#`.
-    case "${name}" in '#'?*'#')
-      stem="${name#?}"
-      form="${stem%?}"
+    # Emacs's autosave of `prod.env` is `#prod.env#`, and a numbered copy
+    # `prod.env.1` (logrotate) or `prod.env.~1~` (`cp --backup=numbered`), any
+    # number of digits (#3780). The `.~N~` form is tested first: `a.1x.~1~`
+    # would otherwise read as `.N` with `1x.~1~` for its number.
+    form=""
+    case "${name}" in
+      '#'?*'#')
+        stem="${name#?}"
+        form="${stem%?}"
+        ;;
+      ?*'.~'[0-9]*'~')
+        stem="${name%'~'}"
+        number="${stem##*.~}"
+        case "${number}" in *[!0-9]*) ;; *) form="${stem%.~*}" ;; esac
+        ;;
+      ?*.[0-9]*)
+        number="${name##*.}"
+        case "${number}" in '' | *[!0-9]*) ;; *) form="${name%.*}" ;; esac
+        ;;
+    esac
+    if [ -n "${form}" ]; then
       case "${seen}" in *"/${form}/"*) ;; *)
         copies+=("${form}")
         seen="${seen}${form}/"
         ;;
       esac
-      ;;
-    esac
+    fi
     n=$((n + 1))
   done
   return 1
@@ -232,11 +281,33 @@ _hosted_secret_unwrap() {
 # directory it is: one that is refused refuses everything under it, and no `!`
 # line can re-allow a path below it, as `.gitignore` cannot re-include a file
 # below an ignored directory (#3761). Then the path itself, as a file.
+# A path more than HOSTED_SECRET_MAX_DEPTH directories deep, or longer than
+# HOSTED_SECRET_MAX_LENGTH characters, is refused as it is, rather than matched
+# for minutes (#3805).
 hosted_secret_match() {
-  local path="$1" status=1 was_on=0 dir="" rest="$1"
+  local path="$1" status=1 was_on=0 ext_was_on=0 dir="" rest="$1" depth=0
+  if [ "${#path}" -gt "${HOSTED_SECRET_MAX_LENGTH}" ]; then
+    HOSTED_SECRET_MATCHED="longer than ${HOSTED_SECRET_MAX_LENGTH} characters (#3805)"
+    return 0
+  fi
+  # Counted a directory at a time and no further than the bound: a
+  # `${path//[!\/]/}` over the whole path takes minutes on bash 3.2 for a long
+  # one, which is what the bound is for.
+  while [ "${depth}" -le "${HOSTED_SECRET_MAX_DEPTH}" ]; do
+    case "${rest}" in */*) ;; *) break ;; esac
+    rest="${rest#*/}"
+    depth=$((depth + 1))
+  done
+  if [ "${depth}" -gt "${HOSTED_SECRET_MAX_DEPTH}" ]; then
+    HOSTED_SECRET_MATCHED="more than ${HOSTED_SECRET_MAX_DEPTH} directories deep (#3805)"
+    return 0
+  fi
+  rest="${path}"
   # Not `shopt -p` in a command substitution: that is a subshell per path.
   shopt -q nocasematch && was_on=1
-  shopt -s nocasematch
+  shopt -q extglob && ext_was_on=1
+  # extglob for the `*([!/])` hosted_secret_load writes (#3805).
+  shopt -s nocasematch extglob
   # Start below the directory the last path left clean, when this one is in it.
   if [ -n "${_HS_CLEAN_DIR}" ] && [ "${path:0:$((${#_HS_CLEAN_DIR} + 1))}" = "${_HS_CLEAN_DIR}/" ]; then
     dir="${_HS_CLEAN_DIR}"
@@ -256,5 +327,6 @@ hosted_secret_match() {
     _hosted_secret_unwrap "${path}" 0 && status=0
   fi
   [ "${was_on}" -eq 1 ] || shopt -u nocasematch
+  [ "${ext_was_on}" -eq 1 ] || shopt -u extglob
   return "${status}"
 }
