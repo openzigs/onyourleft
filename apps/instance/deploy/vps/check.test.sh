@@ -1,0 +1,1137 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Tests for check.sh beside this file (#3728).
+#
+# Each case runs the real check.sh over fixture outputs: fake `ufw`, `sshd`,
+# `ss`, `docker`, `journalctl`, `dig`, `nc`, `curl` and the rest first on PATH,
+# each printing a file from the case's fixture directory, and a directory
+# standing in for `/` (OYL_VPS_TEST_ROOT) for the logs and config files. One
+# all-good fixture is green; every FAIL line check.sh can print has at least one
+# fixture that turns it, and only it, red. Every case also asserts that the
+# output is PASS/FAIL lines only and holds none of the fixture's addresses,
+# tailnet name or version strings.
+#
+# ⚠️ Synthetic values only. "Public" addresses are the RFC 5737 and RFC 3849
+# documentation ranges, which check.sh counts as public for exactly this
+# reason, and names are example.org. The tailnet's IPv4 range has no
+# documentation block, so its addresses, and the two public addresses just
+# outside it on either side that prove the exclusion is not wider than
+# 100.64.0.0/10, are built from their octets when the suite runs. No real
+# address is written anywhere, here or in check.sh.
+#
+# Run: bash apps/instance/deploy/vps/check.test.sh
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="${HERE}/check.sh"
+
+pass=0
+fail=0
+tmp=""
+out=""
+code=0
+
+cleanup() { [ -n "${tmp}" ] && rm -rf "${tmp}"; }
+trap cleanup EXIT
+
+ok() {
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "$1"
+}
+bad() {
+  fail=$((fail + 1))
+  printf 'FAIL %s\n' "$1"
+  printf '%s\n' "${out}" | sed 's/^/     | /'
+}
+
+octets() { printf '%d.%d.%d.%d' "$1" "$2" "$3" "$4"; }
+TS4="$(octets 100 64 0 7)"
+CGNAT_FIRST="$(octets 100 64 0 0)"
+CGNAT_LAST="$(octets 100 127 255 255)"
+BELOW_CGNAT="$(octets 100 63 255 255)"
+ABOVE_CGNAT="$(octets 100 128 0 0)"
+
+# Values that must never appear in check.sh's output.
+SECRET_VALUES=(203.0.113.9 192.0.2.10 192.0.2.53 192.0.2.1 198.51.100.123 198.51.100.7
+  2001:db8:bad::9 2001:db8:10::10 fd7a:115c:a1e0 "${TS4}" "${BELOW_CGNAT}" "${ABOVE_CGNAT}"
+  your-tailnet OpenSSH_9 acme.example.org)
+
+# The fake for every command check.sh runs: it prints a fixture file.
+write_fake() {
+  mkdir -p "${tmp}/bin"
+  cat > "${tmp}/bin/fake" << 'FAKE'
+#!/usr/bin/env bash
+F="${OYL_FAKE_FIX}"
+last() { local a; for a in "$@"; do :; done; printf '%s' "${a}"; }
+case "$(basename "$0")" in
+  id) cat "${F}/uid" ;;
+  ufw) cat "${F}/ufw-status" ;;
+  tailscale) cat "${F}/tailscale-prefs" ;;
+  sshd) cat "${F}/sshd-T" ;;
+  ss) cat "${F}/ss" ;;
+  systemctl) cat "${F}/uu-enabled" ;;
+  apt-config) cat "${F}/apt-config" ;;
+  sysctl) cat "${F}/sysctl-$2" ;;
+  swapon) cat "${F}/swapon" ;;
+  journalctl) cat "${F}/journal" ;;
+  docker)
+    case "$1" in
+      info) cat "${F}/docker-logdriver" ;;
+      network)
+        case "$*" in
+          *EnableIPv6*) cat "${F}/docker-bridge-ipv6" ;;
+          *host_binding_ipv4*) cat "${F}/docker-bridge-hostip" ;;
+        esac
+        ;;
+      ps)
+        case "$*" in
+          *label=com.docker.compose.project*) cat "${F}/docker-ps-stack" ;;
+          *--format*) cat "${F}/docker-ps-ports" ;;
+          *) cat "${F}/docker-ps" ;;
+        esac
+        ;;
+      logs) cat "${F}/container-$2.log" ;;
+      inspect)
+        case "$*" in
+          *Config.Image*) cat "${F}/container-$(last "$@").info" 2> /dev/null ;;
+          *Mounts*) cat "${F}/container-$(last "$@").mounts" 2> /dev/null ;;
+          *Config.Env*) cat "${F}/container-$(last "$@").env" 2> /dev/null ;;
+          *) cat "${F}/container-$(last "$@").name" ;;
+        esac
+        ;;
+      image) cat "${F}/image-$(last "$@").digests" 2> /dev/null ;;
+    esac
+    ;;
+  stat) cat "${F}/stat-$(basename "$(last "$@")")" 2> /dev/null ;;
+  openssl)
+    case "$1" in
+      x509) cat "${F}/cert-issuer" 2> /dev/null ;;
+    esac
+    ;;
+  ip)
+    case "$*" in
+      '-o addr show scope global') cat "${F}/ip-addr" ;;
+      'route show default') cat "${F}/ip-route4" ;;
+      '-6 route show default') cat "${F}/ip-route6" ;;
+    esac
+    ;;
+  dig)
+    case "$*" in
+      '+short A '*) cat "${F}/dig-A" ;;
+      '+short AAAA '*) cat "${F}/dig-AAAA" ;;
+      '+short CAA '*) cat "${F}/dig-CAA-$3" 2> /dev/null || true ;;
+      '+dnssec +adflag A '*) cat "${F}/dig-dnssec" ;;
+    esac
+    ;;
+  curl)
+    case "$*" in
+      *ips-v4*) cat "${F}/cf-v4" ;;
+      *ips-v6*) cat "${F}/cf-v6" ;;
+      *' http://'*) cat "${F}/http-redirect" 2> /dev/null ;;
+      *' -D - '*) cat "${F}/https-headers" 2> /dev/null ;;
+      *' https://'*) cat "${F}/status-$(basename "$(last "$@")")" 2> /dev/null ;;
+      *) exit 22 ;;
+    esac
+    ;;
+  nc)
+    if [ "$1" = -h ]; then
+      printf 'usage: nc [-46] [-w timeout] destination port\n'
+      exit 1
+    fi
+    args=("$@")
+    n="${#args[@]}"
+    printf '%s %s\n' "${args[n - 2]}" "${args[n - 1]}" >> "${F}/probed"
+    grep -qxF "${args[n - 2]} ${args[n - 1]}" "${F}/open"
+    ;;
+esac
+FAKE
+  chmod +x "${tmp}/bin/fake"
+  local name
+  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl; do
+    ln -s fake "${tmp}/bin/${name}"
+  done
+}
+
+# subst <file...>: put the built addresses in place of their tokens.
+subst() {
+  local f
+  for f in "$@"; do
+    sed -e "s/@TS4@/${TS4}/g" -e "s/@CGNAT_FIRST@/${CGNAT_FIRST}/g" -e "s/@CGNAT_LAST@/${CGNAT_LAST}/g" \
+      -e "s/@BELOW_CGNAT@/${BELOW_CGNAT}/g" -e "s/@ABOVE_CGNAT@/${ABOVE_CGNAT}/g" "${f}" > "${f}.subst"
+    mv "${f}.subst" "${f}"
+  done
+}
+
+# put <fixture file>: write stdin as a fixture file, tokens replaced.
+put() {
+  mkdir -p "$(dirname "${F}/$1")"
+  cat > "${F}/$1"
+  subst "${F}/$1"
+}
+
+# pad <text> <width>: the text, then NUL bytes up to the width.
+pad() {
+  printf '%s' "$1"
+  [ "$(($2 - ${#1}))" -le 0 ] || head -c "$(($2 - ${#1}))" /dev/zero
+}
+# utmp_record <line> <user> <host>: one wtmp/btmp record as glibc lays it out
+# on x86-64 (384 bytes): type, pid, line[32], id[4], user[32], host[256],
+# then exit status, session, time and address, all zero here.
+utmp_record() {
+  printf '\007\000\000\000\000\000\000\000'
+  pad "$1" 32
+  pad "$(printf '%s' "${1#pts/}" | cut -c 1-4)" 4
+  pad "$2" 32
+  pad "$3" 256
+  head -c 52 /dev/zero
+}
+# lastlog_record <line> <host>: one lastlog record (292 bytes): time, line[32],
+# host[256].
+lastlog_record() {
+  head -c 4 /dev/zero
+  pad "$1" 32
+  pad "$2" 256
+}
+
+# --- inside ----------------------------------------------------------------
+
+new_inside() {
+  cleanup
+  tmp="$(mktemp -d)"
+  write_fake
+  F="${tmp}/fix"
+  ROOT="${tmp}/root"
+  mkdir -p "${F}" "${ROOT}/var/log/journal" "${ROOT}/var/lib/apt/periodic" "${ROOT}/etc/docker" \
+    "${ROOT}/run/systemd/resolve" "${ROOT}/etc/default"
+  printf 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\n' > "${ROOT}/etc/default/ufw"
+  printf '{\n  "RunSSH": false\n}\n' | put tailscale-prefs
+  printf '127.0.0.1\n' | put docker-bridge-hostip
+
+  printf '0\n' | put uid
+  put ufw-status << 'EOF'
+Status: active
+Logging: off
+Default: deny (incoming), allow (outgoing), deny (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+80/tcp                     ALLOW IN    Anywhere
+443/tcp                    ALLOW IN    Anywhere
+22/tcp on tailscale0       ALLOW IN    Anywhere
+80/tcp (v6)                ALLOW IN    Anywhere (v6)
+443/tcp (v6)               ALLOW IN    Anywhere (v6)
+22/tcp (v6) on tailscale0  ALLOW IN    Anywhere (v6)
+EOF
+  put sshd-T << 'EOF'
+port 22
+listenaddress @TS4@:22
+listenaddress [fd7a:115c:a1e0::7]:22
+permitrootlogin no
+passwordauthentication no
+kbdinteractiveauthentication no
+versionaddendum none
+EOF
+  put ss << 'EOF'
+tcp   LISTEN 0      4096   @TS4@:22                 0.0.0.0:*    users:(("sshd",pid=900,fd=3))
+tcp   LISTEN 0      4096   [fd7a:115c:a1e0::7]:22   [::]:*       users:(("sshd",pid=900,fd=4))
+tcp   LISTEN 0      4096   0.0.0.0:80               0.0.0.0:*    users:(("docker-proxy",pid=1200,fd=7))
+tcp   LISTEN 0      4096   [::]:80                  [::]:*       users:(("docker-proxy",pid=1201,fd=7))
+tcp   LISTEN 0      4096   0.0.0.0:443              0.0.0.0:*    users:(("docker-proxy",pid=1202,fd=7))
+tcp   LISTEN 0      4096   [::]:443                 [::]:*       users:(("docker-proxy",pid=1203,fd=7))
+tcp   LISTEN 0      4096   127.0.0.1:8787           0.0.0.0:*    users:(("docker-proxy",pid=1204,fd=7))
+tcp   LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=600,fd=15))
+tcp   LISTEN 0      4096   @TS4@:41000              0.0.0.0:*    users:(("tailscaled",pid=700,fd=20))
+udp   UNCONN 0      0      127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=600,fd=14))
+udp   UNCONN 0      0      192.0.2.10%eth0:68       0.0.0.0:*    users:(("systemd-network",pid=500,fd=22))
+udp   UNCONN 0      0      [fe80::1]%eth0:546       [::]:*       users:(("systemd-network",pid=500,fd=23))
+udp   UNCONN 0      0      0.0.0.0:41641            0.0.0.0:*    users:(("tailscaled",pid=700,fd=9))
+udp   UNCONN 0      0      [::]:41641               [::]:*       users:(("tailscaled",pid=700,fd=10))
+EOF
+  printf 'enabled\n' | put uu-enabled
+  put apt-config << 'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+Unattended-Upgrade::Allowed-Origins "";
+Unattended-Upgrade::Allowed-Origins:: "${distro_id}:${distro_codename}";
+Unattended-Upgrade::Origins-Pattern "";
+Unattended-Upgrade::Origins-Pattern:: "origin=Ubuntu,archive=${distro_codename}-security";
+Unattended-Upgrade::Origins-Pattern:: "origin=Docker,archive=${distro_codename}";
+Unattended-Upgrade::Origins-Pattern:: "origin=Tailscale,codename=${distro_codename}";
+EOF
+  printf '|/bin/false\n' | put sysctl-kernel.core_pattern
+  printf '0\n' | put sysctl-fs.suid_dumpable
+  : | put swapon
+  printf 'local\n' | put docker-logdriver
+  printf 'true\n' | put docker-bridge-ipv6
+  printf 'c1\n' | put docker-ps
+  # The private ranges are not public: Docker's bridge pool, and the other two.
+  printf 'caddy: serving on :443, client @TS4@ healthy\nupstream 172.17.0.2:8787 via 10.0.0.5 and 192.168.1.20\n' \
+    | put container-c1.log
+  printf '/caddy\n' | put container-c1.name
+  put ip-addr << 'EOF'
+2: eth0    inet 192.0.2.10/24 metric 100 brd 192.0.2.255 scope global dynamic eth0\       valid_lft 86000sec preferred_lft 86000sec
+2: eth0    inet6 2001:db8:10::10/64 scope global \       valid_lft forever preferred_lft forever
+EOF
+  printf 'default via 192.0.2.1 dev eth0 proto dhcp src 192.0.2.10 metric 100\n' | put ip-route4
+  printf 'default via fe80::1 dev eth0 proto ra metric 100 pref medium\n' | put ip-route6
+  put journal << 'EOF'
+2026-12-04T21:00:00+0000 box systemd-timesyncd[500]: Contacted time server 198.51.100.123:123 (ntp.example.org).
+2026-12-04T21:00:01+0000 box systemd-networkd[501]: eth0: DHCPv4 address 192.0.2.10/24, gateway 192.0.2.1 acquired from 192.0.2.1
+2026-12-04T21:00:02+0000 box systemd-resolved[600]: Using degraded feature set UDP instead of UDP+EDNS0 for DNS server 192.0.2.53.
+2026-12-04T21:00:03+0000 box sshd[901]: Accepted publickey for ops from @TS4@ port 50122 ssh2
+2026-12-04T21:00:04+0000 box sshd[902]: Accepted publickey for ops from fd7a:115c:a1e0::9 port 50123 ssh2
+2026-12-04T21:00:05+0000 box tailscaled[700]: peers: @CGNAT_FIRST@ @CGNAT_LAST@ box.your-tailnet.ts.net
+2026-12-04T21:00:06+0000 box sshd[903]: Server listening on fd7a:115c:a1e0::7 port 22 (OpenSSH_9.6p1)
+2026-12-04T21:00:07+0000 box kernel: eth0: link up at 21:00:07, mac 52:54:00:12:34:56
+EOF
+  daemon_json '"ipv6":true,"ip6tables":true'
+  # The login records, binary and NUL-padded as on a box, holding only the
+  # tailnet's addresses. A `pts/0` terminal and a user name ending in a digit
+  # sit right before each address.
+  utmp_record pts/0 ops2 "${TS4}" > "${ROOT}/var/log/wtmp"
+  utmp_record ssh:notty ops2 "${TS4}" > "${ROOT}/var/log/btmp"
+  { head -c 292000 /dev/zero; lastlog_record pts/0 "${TS4}"; } > "${ROOT}/var/log/lastlog"
+  touch "${ROOT}/var/lib/apt/periodic/unattended-upgrades-stamp"
+  printf 'nameserver 127.0.0.53\noptions edns0 trust-ad\n' > "${ROOT}/etc/resolv.conf"
+  printf 'nameserver 192.0.2.53\n' > "${ROOT}/run/systemd/resolve/resolv.conf"
+  printf '2026-12-04T21:00:03.000000+00:00 box sshd[901]: Accepted publickey for ops from @TS4@ port 50122 ssh2\n' \
+    > "${ROOT}/var/log/auth.log"
+  printf '2026-12-04T21:00:00.000000+00:00 box systemd-timesyncd[500]: Contacted time server 198.51.100.123:123 (ntp.example.org).\n2026-12-04T21:00:01.000000+00:00 box cloud-init[400]: address 192.0.2.10 via 192.0.2.1, resolver 192.0.2.53, 2001:db8:10::10\n' \
+    > "${ROOT}/var/log/syslog"
+  printf '2026-12-04 21:00:00 status installed libexample:amd64 2.6.1.1.4-1\n' > "${ROOT}/var/log/dpkg.log"
+  printf 'Dec  4 20:00:00 box sshd[800]: Accepted publickey for ops from @TS4@ port 40000 ssh2\n' > "${tmp}/rotated"
+  # The journal's own files are binary and are read through journalctl, so a
+  # stray address in one must not count twice or be read raw.
+  printf 'MESSAGE=Contacted time server 198.51.100.123:123\n' > "${ROOT}/var/log/journal/system.journal"
+  subst "${ROOT}/var/log/auth.log" "${tmp}/rotated"
+  gzip -c "${tmp}/rotated" > "${ROOT}/var/log/auth.log.2.gz"
+  stack_fixtures
+}
+
+# The compose stack (#3729): caddy (c1), the instance (c2) and the backup
+# (c3), running the COMMITTED compose.yaml from a deploy folder, with the
+# instance's secrets folder beside it.
+DEPLOY=/srv/onyourleft/apps/instance/deploy/vps
+CADDY_IMAGE="$(sed -n 's/^ *image: \(ghcr\.io\/openzigs\/dhi\/caddy:.*\)$/\1/p' "${HERE}/compose.yaml")"
+CADDY_DIGEST="${CADDY_IMAGE##*@}"
+stack_fixtures() {
+  mkdir -p "${ROOT}${DEPLOY}/secrets"
+  cp "${HERE}/compose.yaml" "${ROOT}${DEPLOY}/compose.yaml"
+  printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_VPS_HOSTNAME=box.example.org\n' > "${ROOT}${DEPLOY}/.env"
+  printf 'fixture-secret-key-value\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
+  printf 'fixture-metrics-token-value\n' > "${ROOT}${DEPLOY}/secrets/metrics-token"
+  printf '1000\n' | put stat-secrets
+  printf '1000 600\n' | put stat-instance-secret-key
+  printf '1000 600\n' | put stat-metrics-token
+  printf 'c1\nc2\nc3\n' | put docker-ps
+  printf 'c1\nc2\nc3\n' | put docker-ps-stack
+  printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
+    'instance|8787/tcp' 'backup|8787/tcp' | put docker-ps-ports
+  printf 'caddy|%s|sha256:aaa1|%s/compose.yaml\n' "${CADDY_IMAGE}" "${DEPLOY}" | put container-c1.info
+  printf 'instance|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c2.info
+  printf 'backup|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c3.info
+  printf 'ghcr.io/openzigs/dhi/caddy@%s\n' "${CADDY_DIGEST}" | put image-sha256:aaa1.digests
+  printf '/var/lib/docker/volumes/onyourleft_caddy_data/_data|/data\n%s/caddy|/etc/caddy\n' "${DEPLOY}" \
+    | put container-c1.mounts
+  printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n%s/secrets|/run/secrets/onyourleft\n' "${DEPLOY}" \
+    | put container-c2.mounts
+  printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n/srv/backups|/backups\n' | put container-c3.mounts
+  printf 'PATH=/usr/local/bin\nXDG_DATA_HOME=/data\nOYL_VPS_HOSTNAME=box.example.org\n' | put container-c1.env
+  printf '%s\n' PATH=/usr/local/bin OYL_INSTANCE_SECRETS_DIR=/run/secrets/onyourleft \
+    OYL_INSTANCE_ORIGIN=https://box.example.org OYL_INSTANCE_REGISTRATION=invite \
+    OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE=/run/secrets/onyourleft/discord-bot-token \
+    OYL_INSTANCE_METRICS_TOKEN= | put container-c2.env
+  printf 'PATH=/usr/local/bin\n' | put container-c3.env
+  printf 'instance: listening on :8787\n' | put container-c2.log
+  printf '/instance\n' | put container-c2.name
+  printf 'backup: snapshot written\n' | put container-c3.log
+  printf '/backup\n' | put container-c3.name
+}
+
+# daemon_json <ipv6 part>: the bootstrap's daemon.json, the IPv6 part varied.
+daemon_json() {
+  printf '{"log-driver":"local","log-opts":{"max-size":"10m"},%s,"ip":"127.0.0.1","default-network-opts":{"bridge":{"com.docker.network.bridge.host_binding_ipv4":"127.0.0.1"}}}\n' \
+    "$1" > "${ROOT}/etc/docker/daemon.json"
+}
+
+INSIDE_NAMES=(
+  "inside: ufw active, default deny incoming"
+  "inside: ufw logging off"
+  "inside: ufw allows only 80/tcp, 443/tcp and 22/tcp on tailscale0"
+  "inside: sshd password and keyboard-interactive auth off"
+  "inside: sshd root login off"
+  "inside: sshd listens only on the tailnet"
+  "inside: nothing public listens but 80 and 443"
+  "inside: unattended-upgrades on for security, Docker and Tailscale"
+  "inside: unattended-upgrades ran in the last 2 days"
+  "inside: core dumps off"
+  "inside: swap off"
+  "inside: docker log driver local with max-size"
+  "inside: docker IPv6 and ip6tables on"
+  "inside: no public address in /var/log"
+  "inside: no public address in the journal"
+  "inside: no public address in container logs"
+  "inside: ufw covers IPv6"
+  "inside: Tailscale SSH off"
+  "inside: docker publishes ports on loopback unless told otherwise"
+  "inside: docker publishes only caddy's 80/tcp and 443/tcp, as compose.yaml does"
+  "inside: running images match compose.yaml's digests"
+  "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
+  "inside: no container's environment holds a secret value"
+)
+
+run_inside() {
+  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${ROOT}" bash "${CHECK}" --inside 2>&1)"
+  code=$?
+}
+
+# expect <case> <expected FAIL name...>: the run's FAIL lines are exactly
+# these, every other line is PASS, the exit says so, and no value leaked.
+expect() {
+  local name="$1" want got line value
+  shift
+  want="$(printf '%s\n' "$@" | sed '/^$/d' | sort)"
+  got="$(printf '%s\n' "${out}" | sed -n 's/^FAIL //p' | sed 's/ -- .*//' | sort)"
+  while IFS= read -r line; do
+    case "${line}" in
+      'PASS '* | 'FAIL '*) ;;
+      *)
+        bad "${name}: a line that is neither PASS nor FAIL"
+        return
+        ;;
+    esac
+  done <<< "${out}"
+  for value in "${SECRET_VALUES[@]}"; do
+    if grep -qF -- "${value}" <<< "${out}"; then
+      bad "${name}: the output names a fixture value"
+      return
+    fi
+  done
+  if [ "${got}" != "${want}" ]; then
+    bad "${name}: expected FAIL lines [${want//$'\n'/; }], got [${got//$'\n'/; }]"
+    return
+  fi
+  if { [ -z "${want}" ] && [ "${code}" -ne 0 ]; } || { [ -n "${want}" ] && [ "${code}" -eq 0 ]; }; then
+    bad "${name}: exit ${code} does not match the FAIL lines"
+    return
+  fi
+  ok "${name}"
+}
+
+# edit <fixture> <sed expression>: change one fixture file.
+edit() {
+  sed -e "$2" "$1" > "$1.edit"
+  mv "$1.edit" "$1"
+}
+
+new_inside
+run_inside
+expect "inside: the all-good fixture is green"
+if [ "$(grep -c '^PASS ' <<< "${out}")" -eq "${#INSIDE_NAMES[@]}" ]; then
+  ok "inside: the all-good fixture prints one PASS per check (${#INSIDE_NAMES[@]})"
+else
+  bad "inside: the all-good fixture prints one PASS per check"
+fi
+
+new_inside
+printf '1000\n' | put uid
+run_inside
+expect "inside: not root is one FAIL and nothing else" "inside: running as root"
+
+new_inside
+edit "${F}/ufw-status" 's/^Default: deny (incoming)/Default: allow (incoming)/'
+run_inside
+expect "inside: ufw default allow incoming" "${INSIDE_NAMES[0]}"
+
+new_inside
+edit "${F}/ufw-status" 's/^Status: active/Status: inactive/'
+run_inside
+expect "inside: ufw inactive" "${INSIDE_NAMES[0]}"
+
+new_inside
+edit "${F}/ufw-status" 's/^Logging: off/Logging: on (low)/'
+run_inside
+expect "inside: ufw logging on" "${INSIDE_NAMES[1]}"
+
+new_inside
+printf '443/udp                    ALLOW IN    Anywhere\n' >> "${F}/ufw-status"
+run_inside
+expect "inside: ufw allows 443/udp (HTTP/3)" "${INSIDE_NAMES[2]}"
+
+new_inside
+edit "${F}/ufw-status" 's/^22\/tcp on tailscale0      /22\/tcp                   /'
+run_inside
+expect "inside: ufw allows 22 on every interface" "${INSIDE_NAMES[2]}"
+
+new_inside
+printf '8787/tcp                   LIMIT IN    Anywhere\n' >> "${F}/ufw-status"
+run_inside
+expect "inside: ufw LIMIT counts as allowing" "${INSIDE_NAMES[2]}"
+
+new_inside
+printf '3306/tcp                   DENY IN     Anywhere\n' >> "${F}/ufw-status"
+run_inside
+expect "inside: a ufw DENY rule is not an allow"
+
+new_inside
+edit "${F}/sshd-T" 's/^passwordauthentication no/passwordauthentication yes/'
+run_inside
+expect "inside: sshd password auth on" "${INSIDE_NAMES[3]}"
+
+new_inside
+edit "${F}/sshd-T" 's/^kbdinteractiveauthentication no/kbdinteractiveauthentication yes/'
+run_inside
+expect "inside: sshd keyboard-interactive auth on" "${INSIDE_NAMES[3]}"
+
+new_inside
+edit "${F}/sshd-T" 's/^permitrootlogin no/permitrootlogin prohibit-password/'
+run_inside
+expect "inside: sshd root login by key" "${INSIDE_NAMES[4]}"
+
+new_inside
+edit "${F}/ss" 's/\[fd7a:115c:a1e0::7\]:22 /10.0.0.5:22             /'
+run_inside
+expect "inside: sshd also on a private address" "${INSIDE_NAMES[5]}"
+
+new_inside
+edit "${F}/ss" "s/${TS4}:22  /0.0.0.0:22/"
+run_inside
+expect "inside: sshd on every address" "${INSIDE_NAMES[5]}" "${INSIDE_NAMES[6]}"
+
+new_inside
+grep -v 'sshd' "${F}/ss" > "${F}/ss.edit" && mv "${F}/ss.edit" "${F}/ss"
+run_inside
+expect "inside: no sshd listener at all" "${INSIDE_NAMES[5]}"
+
+new_inside
+printf 'tcp   LISTEN 0      4096   0.0.0.0:8787             0.0.0.0:*    users:(("docker-proxy",pid=1300,fd=7))\n' >> "${F}/ss"
+run_inside
+expect "inside: the instance published on every address" "${INSIDE_NAMES[6]}"
+
+new_inside
+printf 'udp   UNCONN 0      0      [::]:443                 [::]:*       users:(("docker-proxy",pid=1301,fd=7))\n' >> "${F}/ss"
+run_inside
+expect "inside: 443/udp listening (HTTP/3)" "${INSIDE_NAMES[6]}"
+
+new_inside
+printf 'tcp   LISTEN 0      4096   192.0.2.10:9100          0.0.0.0:*    users:(("node_exporter",pid=1302,fd=3))\n' >> "${F}/ss"
+run_inside
+expect "inside: a service on the public address" "${INSIDE_NAMES[6]}"
+
+new_inside
+printf 'udp   UNCONN 0      0      0.0.0.0:5353             0.0.0.0:*    users:(("avahi-daemon",pid=1303,fd=12))\n' >> "${F}/ss"
+run_inside
+expect "inside: a public UDP service that is not exempt" "${INSIDE_NAMES[6]}"
+
+new_inside
+printf 'tcp   LISTEN 0      4096   0.0.0.0:41000            0.0.0.0:*    users:(("tailscaled",pid=700,fd=21))\n' >> "${F}/ss"
+run_inside
+expect "inside: tailscaled's exemption is for its UDP socket only, not a public TCP one" "${INSIDE_NAMES[6]}"
+
+new_inside
+printf 'disabled\n' | put uu-enabled
+run_inside
+expect "inside: unattended-upgrades disabled" "${INSIDE_NAMES[7]}"
+
+new_inside
+edit "${F}/apt-config" '/origin=Tailscale/d'
+run_inside
+expect "inside: unattended-upgrades without the Tailscale origin" "${INSIDE_NAMES[7]}"
+
+new_inside
+edit "${F}/apt-config" '/origin=Docker/d'
+run_inside
+expect "inside: unattended-upgrades without the Docker origin" "${INSIDE_NAMES[7]}"
+
+new_inside
+edit "${F}/apt-config" '/security/d'
+run_inside
+expect "inside: unattended-upgrades without the security origin" "${INSIDE_NAMES[7]}"
+
+new_inside
+touch -t 202001010000 "${ROOT}/var/lib/apt/periodic/unattended-upgrades-stamp"
+run_inside
+expect "inside: unattended-upgrades last ran long ago" "${INSIDE_NAMES[8]}"
+
+new_inside
+printf '|/usr/lib/systemd/systemd-coredump %%P %%u\n' | put sysctl-kernel.core_pattern
+run_inside
+expect "inside: core dumps go to systemd-coredump" "${INSIDE_NAMES[9]}"
+
+new_inside
+printf '2\n' | put sysctl-fs.suid_dumpable
+run_inside
+expect "inside: setuid processes dump core" "${INSIDE_NAMES[9]}"
+
+new_inside
+printf '/swap.img file 2G 0B -2\n' | put swapon
+run_inside
+expect "inside: a swap file is on" "${INSIDE_NAMES[10]}"
+
+new_inside
+printf 'json-file\n' | put docker-logdriver
+run_inside
+expect "inside: docker logs to json-file" "${INSIDE_NAMES[11]}"
+
+new_inside
+sed 's/"log-opts":{"max-size":"10m"},//' "${ROOT}/etc/docker/daemon.json" > "${tmp}/d" && mv "${tmp}/d" "${ROOT}/etc/docker/daemon.json"
+run_inside
+expect "inside: docker's local driver has no max-size" "${INSIDE_NAMES[11]}"
+
+new_inside
+printf 'false\n' | put docker-bridge-ipv6
+run_inside
+expect "inside: docker's bridge has no IPv6" "${INSIDE_NAMES[12]}"
+
+new_inside
+daemon_json '"ipv6":true,"ip6tables":false'
+run_inside
+expect "inside: docker with ip6tables off" "${INSIDE_NAMES[12]}"
+
+new_inside
+sed 's/^IPV6=yes/IPV6=no/' "${ROOT}/etc/default/ufw" > "${tmp}/u" && mv "${tmp}/u" "${ROOT}/etc/default/ufw"
+run_inside
+expect "inside: ufw with IPV6=no" "${INSIDE_NAMES[16]}"
+
+for v6 in '80/tcp (v6)' '443/tcp (v6)' '22/tcp (v6) on tailscale0'; do
+  new_inside
+  grep -vF "${v6}  " "${F}/ufw-status" > "${F}/ufw-status.edit" && mv "${F}/ufw-status.edit" "${F}/ufw-status"
+  run_inside
+  expect "inside: ufw without the rule ${v6}" "${INSIDE_NAMES[16]}"
+done
+
+new_inside
+edit "${F}/ufw-status" 's/^22\/tcp.* on tailscale0 .*$/&   # ssh over the tailnet/'
+[ "$(grep -c '# ssh over the tailnet$' "${F}/ufw-status")" -eq 2 ] || bad "inside: the comment fixture holds two commented rules"
+run_inside
+expect "inside: a ufw rule with a comment is read like one without"
+
+new_inside
+printf '{\n  "RunSSH": true\n}\n' | put tailscale-prefs
+run_inside
+expect "inside: Tailscale SSH on" "${INSIDE_NAMES[17]}"
+
+new_inside
+: | put tailscale-prefs
+run_inside
+expect "inside: Tailscale's prefs cannot be read" "${INSIDE_NAMES[17]}"
+
+new_inside
+printf '0.0.0.0\n' | put docker-bridge-hostip
+run_inside
+expect "inside: docker's bridge publishes on every address" "${INSIDE_NAMES[18]}"
+
+new_inside
+sed 's/"ip":"127.0.0.1",//' "${ROOT}/etc/docker/daemon.json" > "${tmp}/d" && mv "${tmp}/d" "${ROOT}/etc/docker/daemon.json"
+run_inside
+expect "inside: daemon.json has no loopback default for the default bridge" "${INSIDE_NAMES[18]}"
+
+new_inside
+sed 's/,"default-network-opts":[^}]*}}//' "${ROOT}/etc/docker/daemon.json" > "${tmp}/d" && mv "${tmp}/d" "${ROOT}/etc/docker/daemon.json"
+run_inside
+expect "inside: daemon.json has no loopback default for compose's networks" "${INSIDE_NAMES[18]}"
+
+# The address grep. Each source has a fixture with one rider's address in it.
+new_inside
+printf '2026-12-04T22:00:00.000000+00:00 box sshd[999]: Connection closed by 203.0.113.9 port 4242\n' \
+  >> "${ROOT}/var/log/auth.log"
+run_inside
+expect "inside: an address in auth.log" "${INSIDE_NAMES[13]}"
+
+new_inside
+printf 'Dec  4 19:00:00 box sshd[700]: Failed password for root from 2001:db8:bad::9 port 22 ssh2\n' \
+  | gzip -c > "${ROOT}/var/log/auth.log.3.gz"
+run_inside
+expect "inside: an address in a rotated, compressed log" "${INSIDE_NAMES[13]}"
+
+new_inside
+printf '2026-12-04T22:00:00.000000+00:00 box sshd[999]: invalid user systemd-timesyncd[1]: from 203.0.113.9\n' \
+  >> "${ROOT}/var/log/syslog"
+run_inside
+expect "inside: a line that only mentions timesyncd is still read" "${INSIDE_NAMES[13]}"
+
+new_inside
+mkdir -p "${ROOT}/var/log/caddy"
+printf '{"level":"error","request":{"remote_ip":"203.0.113.9","client_ip":"203.0.113.9"}}\n' \
+  > "${ROOT}/var/log/caddy/error.log"
+run_inside
+expect "inside: an address in a log below /var/log" "${INSIDE_NAMES[13]}"
+
+new_inside
+printf '2026-12-04T22:00:00+0000 box sshd[999]: Accepted publickey for ops from 2001:db8:bad::9 port 4242 ssh2\n' \
+  >> "${F}/journal"
+run_inside
+expect "inside: an IPv6 address in the journal" "${INSIDE_NAMES[14]}"
+
+new_inside
+printf '2026-12-04T22:00:00+0000 box sshd[999]: Accepted publickey for ops from 203.0.113.9 port 4242 ssh2\n' \
+  >> "${F}/journal"
+run_inside
+expect "inside: an IPv4 address in the journal" "${INSIDE_NAMES[14]}"
+
+new_inside
+printf '2026-12-04T22:00:00+0000 box sshd[999]: Connection from @BELOW_CGNAT@ port 4242\n' >> "${F}/journal"
+subst "${F}/journal"
+run_inside
+expect "inside: the address just below the tailnet range is public" "${INSIDE_NAMES[14]}"
+
+new_inside
+printf '2026-12-04T22:00:00+0000 box sshd[999]: Connection from @ABOVE_CGNAT@ port 4242\n' >> "${F}/journal"
+subst "${F}/journal"
+run_inside
+expect "inside: the address just above the tailnet range is public" "${INSIDE_NAMES[14]}"
+
+new_inside
+printf '2026-12-04T22:00:00+0000 box sshd[999]: Connection from face:2001:db8:bad::9 port 4242\n' >> "${F}/journal"
+run_inside
+expect "inside: an IPv6 address glued to a word is still found" "${INSIDE_NAMES[14]}"
+
+# The login records are binary, NUL-padded. Before the fix the NULs were
+# deleted, which glued `pts/0`'s digit or a user name's last digit to the
+# address and hid it.
+new_inside
+{ head -c 292000 /dev/zero; lastlog_record pts/0 203.0.113.9; } > "${ROOT}/var/log/lastlog"
+run_inside
+expect "inside: an address in lastlog after pts/0 (binary, NUL-padded)" "${INSIDE_NAMES[13]}"
+
+new_inside
+utmp_record ssh:notty rider7 203.0.113.9 >> "${ROOT}/var/log/btmp"
+run_inside
+expect "inside: an address in btmp after a user name ending in a digit" "${INSIDE_NAMES[13]}"
+
+new_inside
+utmp_record pts/0 rider7 203.0.113.9 > "${ROOT}/var/log/wtmp.1"
+run_inside
+expect "inside: an address in a rotated wtmp, after pts/0 and a user name ending in a digit" "${INSIDE_NAMES[13]}"
+
+new_inside
+utmp_record pts/1 ops2 2001:db8:bad::9 >> "${ROOT}/var/log/wtmp"
+run_inside
+expect "inside: an IPv6 address in wtmp" "${INSIDE_NAMES[13]}"
+
+# A container's log is not the journal: a line laid out like timesyncd's is
+# whatever the application printed, and is read.
+new_inside
+printf '2026-12-04T22:00:00+0000 box systemd-timesyncd[1]: request from 203.0.113.9\n' >> "${F}/container-c1.log"
+run_inside
+expect "inside: a container line that looks like timesyncd's is still read" "${INSIDE_NAMES[15]}"
+
+new_inside
+printf '203.0.113.9 - - [04/Dec/2026:22:00:00 +0000] "GET / HTTP/1.1" 200\n' >> "${F}/container-c1.log"
+run_inside
+expect "inside: an address in a container's log" "${INSIDE_NAMES[15]}"
+
+new_inside
+printf 'c1\nc2\n' | put docker-ps
+printf 'instance: listening\n' | put container-c2.log
+printf '/instance\n' | put container-c2.name
+printf 'request from [2001:db8:bad::9]:5000\n' >> "${F}/container-c2.log"
+run_inside
+expect "inside: an address in the second container's log" "${INSIDE_NAMES[15]}"
+if grep -q -- '-- in instance$' <<< "${out}"; then
+  ok "inside: a container FAIL names the container"
+else
+  bad "inside: a container FAIL names the container"
+fi
+
+# The compose stack (#3729): each line has fixtures that turn it, and only it, red.
+STACK_PORTS_NAME="${INSIDE_NAMES[19]}"
+STACK_IMAGES_NAME="${INSIDE_NAMES[20]}"
+STACK_SECRETS_NAME="${INSIDE_NAMES[21]}"
+STACK_ENV_NAME="${INSIDE_NAMES[22]}"
+
+new_inside
+printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
+  'instance|127.0.0.1:8788->8788/tcp, 8787/tcp' 'backup|8787/tcp' | put docker-ps-ports
+run_inside
+expect "inside: the instance publishes a port, even on loopback" "${STACK_PORTS_NAME}"
+
+new_inside
+printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp, 0.0.0.0:443->443/udp' \
+  'instance|8787/tcp' 'backup|8787/tcp' | put docker-ps-ports
+run_inside
+expect "inside: caddy publishes 443/udp" "${STACK_PORTS_NAME}"
+
+new_inside
+printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp' 'instance|8787/tcp' 'backup|8787/tcp' \
+  | put docker-ps-ports
+run_inside
+expect "inside: caddy publishes no IPv6 binding" "${STACK_PORTS_NAME}"
+
+new_inside
+printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
+  'instance|8787/tcp' 'backup|8787/tcp' '|0.0.0.0:9000->9000/tcp' | put docker-ps-ports
+run_inside
+expect "inside: a container outside the stack publishes a port" "${STACK_PORTS_NAME}"
+
+new_inside
+printf 'caddy|ghcr.io/openzigs/dhi/caddy:2.11.9-debian13|sha256:aaa1|%s/compose.yaml\n' "${DEPLOY}" \
+  | put container-c1.info
+run_inside
+expect "inside: caddy runs a tag, not the pinned digest" "${STACK_IMAGES_NAME}"
+
+new_inside
+printf 'ghcr.io/openzigs/dhi/caddy@sha256:%s\n' "$(printf '0%.0s' $(seq 1 64))" | put image-sha256:aaa1.digests
+run_inside
+expect "inside: the image caddy runs is not the one the digest names" "${STACK_IMAGES_NAME}"
+
+new_inside
+edit "${ROOT}${DEPLOY}/compose.yaml" 's/@sha256:[0-9a-f]*/@sha256:1111111111111111111111111111111111111111111111111111111111111111/'
+run_inside
+expect "inside: compose.yaml pins another digest than the one running" "${STACK_IMAGES_NAME}"
+
+new_inside
+printf 'instance|onyourleft-instance:v0|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c2.info
+run_inside
+expect "inside: the instance runs another image than .env names" "${STACK_IMAGES_NAME}"
+
+new_inside
+printf 'backup|onyourleft-instance:v1|sha256:ccc3|%s/compose.yaml\n' "${DEPLOY}" | put container-c3.info
+run_inside
+expect "inside: the backup runs another build of the instance image" "${STACK_IMAGES_NAME}"
+
+new_inside
+: | put docker-ps-stack
+run_inside
+expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}"
+
+new_inside
+printf '0\n' | put stat-secrets
+run_inside
+expect "inside: the secrets folder is owned by root" "${STACK_SECRETS_NAME}"
+
+new_inside
+printf '1000 644\n' | put stat-metrics-token
+run_inside
+expect "inside: a secret file readable by others" "${STACK_SECRETS_NAME}"
+
+new_inside
+printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n%s/secrets|/run/secrets/onyourleft\n' "${DEPLOY}" \
+  | put container-c3.mounts
+run_inside
+expect "inside: the secrets folder mounted on the backup" "${STACK_SECRETS_NAME}"
+
+new_inside
+rm -f "${ROOT}${DEPLOY}/secrets/"*
+run_inside
+expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}"
+
+new_inside
+printf 'OYL_INSTANCE_SECRET_KEY=0123456789abcdef\n' >> "${F}/container-c2.env"
+run_inside
+expect "inside: the secret key in the instance's environment" "${STACK_ENV_NAME}"
+
+new_inside
+printf 'BACKUP_SEED=fixture-secret-key-value\n' >> "${F}/container-c3.env"
+run_inside
+expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}"
+
+new_inside
+printf 'SMTP_PASSWORD=hunter2\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: a password in caddy's environment" "${STACK_ENV_NAME}"
+if grep -qE 'hunter2|0123456789abcdef|fixture-secret-key-value' <<< "${out}"; then
+  bad "inside: a secret FAIL prints no secret"
+else
+  ok "inside: a secret FAIL prints no secret"
+fi
+
+# --- outside ---------------------------------------------------------------
+
+HOST=box.example.org
+SCAN_PORTS_EXPECTED="21 22 23 25 53 80 110 111 135 139 143 443 445 465 587 993 995 2375 2376 2377 3000 3306 4317 4318 5000 5432 6379 7946 8000 8080 8443 8787 9000 9090 9100 9443 11434 12345"
+
+new_outside() {
+  cleanup
+  tmp="$(mktemp -d)"
+  write_fake
+  F="${tmp}/fix"
+  ROOT="${tmp}/root"
+  mkdir -p "${F}" "${ROOT}"
+  printf '192.0.2.10\n' | put dig-A
+  printf '2001:db8:10::10\n' | put dig-AAAA
+  printf '0 issue "letsencrypt.org; accounturi=https://acme.example.org/acct/1; validationmethods=http-01"\n0 issuewild ";"\n' \
+    | put dig-CAA-example.org
+  printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\n;; flags: qr rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1\n' \
+    | put dig-dnssec
+  printf '198.51.100.0/24\n' | put cf-v4
+  printf '2001:db8:cf::/48\n' | put cf-v6
+  # The last line is the IPv6 route probe: the validating resolver's name, 443.
+  printf '192.0.2.10 80\n192.0.2.10 443\n2001:db8:10::10 80\n2001:db8:10::10 443\none.one.one.one 443\n' | put open
+  EXPECT4=192.0.2.10
+  EXPECT6=2001:db8:10::10
+  # The edge (#3729): what Caddy answers.
+  printf '308 https://%s/' "${HOST}" | put http-redirect
+  printf "issuer=C = US, O = Let's Encrypt, CN = R11\n" | put cert-issuer
+  printf 'HTTP/2 200\r\ncontent-type: application/json\r\nstrict-transport-security: max-age=31536000\r\n\r\n' \
+    | put https-headers
+  for path in metrics admin setup; do printf '404' | put "status-${path}"; done
+}
+
+OUTSIDE_A="outside: A resolves to the box"
+OUTSIDE_AAAA="outside: AAAA resolves to the box"
+OUTSIDE_DNS="outside: DNS only, no address in Cloudflare's ranges"
+OUTSIDE_22_4="outside: IPv4 22 closed"
+OUTSIDE_ONLY_4="outside: IPv4 only 80 and 443 answer"
+OUTSIDE_22_6="outside: IPv6 22 closed"
+OUTSIDE_ONLY_6="outside: IPv6 only 80 and 443 answer"
+OUTSIDE_CAA="outside: CAA with accounturi and validationmethods"
+OUTSIDE_DNSSEC="outside: DNSSEC AD flag set by a validating resolver"
+OUTSIDE_REDIRECT="outside: HTTP redirects to HTTPS"
+OUTSIDE_ISSUER="outside: the certificate is issued by Let's Encrypt"
+OUTSIDE_HSTS="outside: HSTS without includeSubDomains or preload"
+OUTSIDE_H3="outside: no Alt-Svc offering h3"
+OUTSIDE_404="outside: /metrics, /admin and /setup answer 404"
+
+run_outside() {
+  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_EXPECT_IPV4="${EXPECT4}" \
+    OYL_VPS_EXPECT_IPV6="${EXPECT6}" bash "${CHECK}" --outside "${HOST}" 2>&1)"
+  code=$?
+}
+
+new_outside
+run_outside
+expect "outside: the all-good fixture is green"
+if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 14 ]; then
+  ok "outside: the all-good fixture prints one PASS per check (14)"
+else
+  bad "outside: the all-good fixture prints one PASS per check"
+fi
+
+new_outside
+printf '192.0.2.11\n' | put dig-A
+run_outside
+expect "outside: A names another address" "${OUTSIDE_A}"
+
+new_outside
+EXPECT4=""
+run_outside
+expect "outside: no expected IPv4 given" "${OUTSIDE_A}"
+
+new_outside
+printf '192.0.2.10\n192.0.2.11\n' | put dig-A
+run_outside
+expect "outside: A names the box and another address" "${OUTSIDE_A}"
+
+new_outside
+EXPECT4=192.0.2.10,192.0.2.11
+run_outside
+expect "outside: A misses one of the box's addresses" "${OUTSIDE_A}"
+
+new_outside
+printf '2001:db8:10::11\n' | put dig-AAAA
+run_outside
+expect "outside: AAAA names another address" "${OUTSIDE_AAAA}"
+
+new_outside
+EXPECT6=""
+run_outside
+expect "outside: no expected IPv6 given" "${OUTSIDE_AAAA}"
+
+new_outside
+: | put dig-AAAA
+run_outside
+expect "outside: no AAAA record, so nothing to scan over IPv6" "${OUTSIDE_AAAA}" "${OUTSIDE_22_6}" "${OUTSIDE_ONLY_6}"
+
+new_outside
+printf '198.51.100.7\n' | put dig-A
+printf '198.51.100.7 80\n198.51.100.7 443\n' >> "${F}/open"
+EXPECT4=198.51.100.7
+run_outside
+expect "outside: A in Cloudflare's range (proxied)" "${OUTSIDE_DNS}"
+
+new_outside
+printf '2001:db8:cf::7\n' | put dig-AAAA
+EXPECT6=2001:db8:cf::7
+printf '2001:db8:cf::7 80\n' >> "${F}/open"
+run_outside
+expect "outside: AAAA in Cloudflare's range (proxied)" "${OUTSIDE_DNS}"
+
+new_outside
+rm -f "${F}/cf-v4" "${F}/cf-v6"
+run_outside
+expect "outside: Cloudflare's ranges cannot be fetched" "${OUTSIDE_DNS}"
+
+new_outside
+printf '192.0.2.10 22\n' >> "${F}/open"
+run_outside
+expect "outside: 22 answers over IPv4" "${OUTSIDE_22_4}" "${OUTSIDE_ONLY_4}"
+
+new_outside
+printf '2001:db8:10::10 22\n' >> "${F}/open"
+run_outside
+expect "outside: 22 answers over IPv6" "${OUTSIDE_22_6}" "${OUTSIDE_ONLY_6}"
+
+# Every port in the list is knocked on, at every address of both families:
+# the fake nc records each probe. Dropping a port from check.sh's list turns
+# this red.
+new_outside
+run_outside
+missed=""
+for port in ${SCAN_PORTS_EXPECTED}; do
+  grep -qxF "192.0.2.10 ${port}" "${F}/probed" || missed="${missed} IPv4:${port}"
+  grep -qxF "2001:db8:10::10 ${port}" "${F}/probed" || missed="${missed} IPv6:${port}"
+done
+if [ -z "${missed}" ]; then
+  ok "outside: every port in the scan list is knocked on, over IPv4 and IPv6"
+else
+  out="not scanned:${missed}"
+  bad "outside: every port in the scan list is knocked on, over IPv4 and IPv6"
+fi
+
+# And any of them answering, other than 80 and 443, is a FAIL: one port from
+# each kind in the list.
+for port in 21 3306 2375 8787 11434; do
+  new_outside
+  printf '192.0.2.10 %s\n' "${port}" >> "${F}/open"
+  run_outside
+  expect "outside: port ${port} answers over IPv4" "${OUTSIDE_ONLY_4}"
+done
+
+new_outside
+printf '2001:db8:10::10 8787\n' >> "${F}/open"
+run_outside
+expect "outside: the instance's port answers over IPv6" "${OUTSIDE_ONLY_6}"
+
+# No IPv6 route from where the scan runs: the IPv6 scan could not have seen
+# anything, so it is a FAIL and never a PASS. IPv4 is still scanned.
+new_outside
+grep -v '^one.one.one.one ' "${F}/open" > "${F}/open.edit" && mv "${F}/open.edit" "${F}/open"
+run_outside
+expect "outside: no IPv6 route from here" "${OUTSIDE_22_6}" "${OUTSIDE_ONLY_6}"
+if grep -q -- '-- no IPv6 route from here' <<< "${out}" && ! grep -q '^2001:db8:10::10 ' "${F}/probed"; then
+  ok "outside: no IPv6 route from here: says so, and knocks on no IPv6 port"
+else
+  bad "outside: no IPv6 route from here: says so, and knocks on no IPv6 port"
+fi
+
+new_outside
+rm -f "${F}/dig-CAA-example.org"
+run_outside
+expect "outside: no CAA record" "${OUTSIDE_CAA}"
+
+new_outside
+printf '0 issue "letsencrypt.org; validationmethods=http-01"\n' | put dig-CAA-example.org
+run_outside
+expect "outside: CAA without accounturi" "${OUTSIDE_CAA}"
+
+new_outside
+printf '0 issue "letsencrypt.org; accounturi=https://acme.example.org/acct/1"\n' | put dig-CAA-example.org
+run_outside
+expect "outside: CAA without validationmethods" "${OUTSIDE_CAA}"
+
+new_outside
+printf '0 issue "letsencrypt.org; accounturi=https://acme.example.org/acct/1; validationmethods=http-01"\n0 issue "pki.example.org"\n' \
+  | put dig-CAA-example.org
+run_outside
+expect "outside: a second CA with no account pinned" "${OUTSIDE_CAA}"
+
+new_outside
+printf '0 issuewild "letsencrypt.org; accounturi=https://acme.example.org/acct/1; validationmethods=http-01"\n' \
+  | put dig-CAA-example.org
+run_outside
+expect "outside: CAA with only an issuewild record, however pinned" "${OUTSIDE_CAA}"
+
+new_outside
+printf '0 issuewild ";"\n' | put dig-CAA-example.org
+run_outside
+expect "outside: CAA that only refuses wildcards" "${OUTSIDE_CAA}"
+
+new_outside
+printf '0 issue "pki.example.org"\n' | put "dig-CAA-${HOST}"
+run_outside
+expect "outside: the host's own CAA set governs, not its parent's" "${OUTSIDE_CAA}"
+
+new_outside
+printf ';; flags: qr rd ra; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1\n' | put dig-dnssec
+run_outside
+expect "outside: no AD flag" "${OUTSIDE_DNSSEC}"
+
+new_outside
+printf ';; flags: qr aa rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1\n' | put dig-dnssec
+run_outside
+expect "outside: an authoritative answer is not a validated one" "${OUTSIDE_DNSSEC}"
+
+# The edge (#3729): each line has a fixture that turns it, and only it, red.
+new_outside
+printf '200 ' | put http-redirect
+run_outside
+expect "outside: HTTP answered without a redirect" "${OUTSIDE_REDIRECT}"
+
+new_outside
+printf '308 https://other.example.org/' | put http-redirect
+run_outside
+expect "outside: HTTP redirects to another host" "${OUTSIDE_REDIRECT}"
+
+new_outside
+printf '301 http://%s/' "${HOST}" | put http-redirect
+run_outside
+expect "outside: HTTP redirects to HTTP" "${OUTSIDE_REDIRECT}"
+
+new_outside
+printf 'issuer=C = AT, O = ZeroSSL, CN = ZeroSSL ECC Domain Secure Site CA\n' | put cert-issuer
+run_outside
+expect "outside: a certificate from another CA" "${OUTSIDE_ISSUER}"
+
+new_outside
+: | put cert-issuer
+run_outside
+expect "outside: no certificate read" "${OUTSIDE_ISSUER}"
+
+new_outside
+printf 'HTTP/2 200\r\nstrict-transport-security: max-age=31536000; includeSubDomains\r\n\r\n' | put https-headers
+run_outside
+expect "outside: HSTS with includeSubDomains" "${OUTSIDE_HSTS}"
+
+new_outside
+printf 'HTTP/2 200\r\nstrict-transport-security: max-age=31536000; preload\r\n\r\n' | put https-headers
+run_outside
+expect "outside: HSTS with preload" "${OUTSIDE_HSTS}"
+
+new_outside
+printf 'HTTP/2 200\r\ncontent-type: text/plain\r\n\r\n' | put https-headers
+run_outside
+expect "outside: no HSTS" "${OUTSIDE_HSTS}"
+
+new_outside
+printf 'HTTP/2 200\r\nstrict-transport-security: max-age=31536000\r\nalt-svc: h3=":443"; ma=2592000\r\n\r\n' \
+  | put https-headers
+run_outside
+expect "outside: Alt-Svc offers h3" "${OUTSIDE_H3}"
+
+new_outside
+: | put https-headers
+run_outside
+expect "outside: no answer over HTTPS fails both header lines" "${OUTSIDE_HSTS}" "${OUTSIDE_H3}"
+
+for path in metrics admin setup; do
+  new_outside
+  printf '401' | put "status-${path}"
+  run_outside
+  expect "outside: /${path} answers something else than 404" "${OUTSIDE_404}"
+done
+
+out="$(bash "${CHECK}" 2>&1)"
+code=$?
+if [ "${code}" -eq 2 ]; then ok "no mode is a usage error"; else bad "no mode is a usage error"; fi
+
+for host in -x @192.0.2.53 '+short' 'box example.org' 'box;example.org'; do
+  new_outside
+  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" bash "${CHECK}" --outside "${host}" 2>&1)"
+  code=$?
+  if [ "${code}" -eq 2 ] && [ ! -e "${F}/probed" ]; then
+    ok "outside: a host that dig would read as an option or two words is a usage error (${host})"
+  else
+    bad "outside: a host that dig would read as an option or two words is a usage error (${host})"
+  fi
+done
+new_outside
+out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_VALIDATING_RESOLVER=-x bash "${CHECK}" --outside "${HOST}" 2>&1)"
+code=$?
+if [ "${code}" -eq 2 ]; then ok "outside: a resolver that dig would read as an option is a usage error"; else bad "outside: a resolver that dig would read as an option is a usage error"; fi
+
+printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
+[ "${fail}" -eq 0 ]

@@ -299,14 +299,14 @@ export const IDENTITY_ROUTES: readonly Route[] = [
         'a room’s riders see each other: blocking inside a room is room moderation, #789’s (ADR 0028 D-6.4)',
     },
     summary:
-      'A ticket for one room’s WebSocket hello: single use, 30 seconds. The socket never carries the session token. A public room needs an eligible account (`GET /v1/auth/account`); a room a rider made needs its creator or a rider who joined it by its code, while it is open (#784).',
+      'A ticket for one room’s WebSocket hello: single use, 30 seconds. The socket never carries the session token. A public room needs an eligible account (`GET /v1/auth/account`); a room a rider made needs its creator or a rider who joined it by its code, while it is open (#784). `rejoinToken` goes on the socket’s upgrade as `?rejoin=…` (#3793): it tells a full instance that the socket is a rider coming back to a seat they hold, it admits nobody, and it ends with its ticket.',
     identity: true,
     auth: 'session',
     request: object({ declaredMassKilograms: { type: 'number' } }),
     errors: ['unauthenticated', 'validation_failed', 'not_eligible', 'not_found'],
     response: {
       contentType: 'application/json',
-      schema: object({ ticket: string, expiresAt: integer }),
+      schema: object({ ticket: string, expiresAt: integer, rejoinToken: string }),
     },
     handle: async (context) =>
       answer(
@@ -317,7 +317,11 @@ export const IDENTITY_ROUTES: readonly Route[] = [
         ),
         // Unix seconds, like every other expiresAt here; rounded down, so a
         // client never believes a ticket outlives the book that holds it.
-        (minted) => ({ ticket: minted.ticket, expiresAt: Math.floor(minted.expiresAtMs / 1000) }),
+        (minted) => ({
+          ticket: minted.ticket,
+          expiresAt: Math.floor(minted.expiresAtMs / 1000),
+          rejoinToken: minted.rejoinToken,
+        }),
       ),
   },
   {
@@ -406,7 +410,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     reaches: 'own',
     admitsPending: true,
     summary:
-      'This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked and recovery address added or cleared, each with the device key that authorised it; this device’s mark; and the notices — every entry another key made since this device last acknowledged. Sealed only.',
+      'This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked and recovery address added or cleared, each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). Sealed only.',
     identity: true,
     auth: 'session',
     sealed: 'only',

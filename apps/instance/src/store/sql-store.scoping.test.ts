@@ -224,7 +224,8 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'a write; scoping is recovery-addresses.test.ts’s (three athletes)',
   },
   recoverAccount: {
-    notAScopedRead: 'recovery: the code or the token is what names the athlete (#773, #1194)',
+    notAScopedRead:
+      'recovery: the code or the token is what names the athlete (#773, #1194); its `noticeTo` is that athlete’s addresses alone, held by recovery-notice.test.ts (#3743)',
   },
   getRoom: { notAScopedRead: 'a room belongs to no athlete' },
   getRoomCourse: { notAScopedRead: 'a room’s course belongs to the room, not to an athlete' },
@@ -416,6 +417,27 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   anyAthlete: {
     notAScopedRead:
       'whether ANY athlete exists (#2784, ADR 0080 D-3): a yes or no, no row of anybody',
+  },
+  reserveMailSend: {
+    notAScopedRead: 'a write, instance-wide: the day’s count of mail sends (#3734), no athlete',
+  },
+  mailSendsOn: {
+    notAScopedRead: 'instance-wide: the day’s count of mail sends (#3781), a number, no athlete',
+  },
+  oweRecoveryNotice: {
+    notAScopedRead:
+      'a write: the notice the identity could not send for the athlete it names (#3743)',
+  },
+  listOwedRecoveryNotices: {
+    notAScopedRead:
+      'the instance’s own retry of owed notices (#3743): read only by the mail queue, which mails each to its own address; no route returns a row',
+  },
+  settleOwedRecoveryNotice: {
+    notAScopedRead: 'a write, by the athlete and address of the notice that was sent (#3743)',
+  },
+  dropOwedRecoveryNoticesBefore: {
+    notAScopedRead:
+      'a write, instance-wide: the age limit on owed notices (#3781), by their moment alone; it returns a count, no row',
   },
   openAdminSessionWithCode: {
     notAScopedRead:

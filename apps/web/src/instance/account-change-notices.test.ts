@@ -14,6 +14,7 @@ import {
   formatIsoDay,
   formatTime,
   keyName,
+  newKeyToRevoke,
   noticeText,
   REVOKE_MARK_TEXT,
   revokeKeyName,
@@ -276,5 +277,52 @@ describe('the device list after a revoke (#1193)', () => {
   it('has words for every mark, and says the codes are unchanged', () => {
     expect(Object.keys(REVOKE_MARK_TEXT).sort()).toEqual(['added-since', 'linked-by-revoked']);
     expect(AFTER_REVOKE_TEXT).toContain('your recovery codes are unchanged');
+  });
+});
+
+describe('the key a notice offers to revoke in one tap (#3744)', () => {
+  const live = (publicKey: string, thisDevice = false) => ({
+    publicKey,
+    addedAt: 100,
+    revokedAt: null,
+    thisDevice,
+  });
+  const keys = [
+    live('mine', true),
+    { ...live('linked'), addedAt: 200 },
+    { ...live('gone'), addedAt: 200, revokedAt: 500 },
+  ];
+  const added = (subjectKey: string, via: AccountChangeEntry['via'] = 'link_code') =>
+    entry({ kind: 'key_added', actorKey: 'mine', subjectKey, via });
+
+  it('is the live key a link code added', () => {
+    expect(newKeyToRevoke(added('linked'), keys)?.publicKey).toBe('linked');
+  });
+
+  it('is never a key added before this device, or with no device marked as this one (#3799)', () => {
+    // A third device, linked after the rider's second: the second's addition
+    // is old news to it, and only a key linked after it gets the one tap.
+    const third = [
+      { ...live('first'), addedAt: 100 },
+      { ...live('second'), addedAt: 200 },
+      { ...live('third', true), addedAt: 300 },
+      { ...live('fourth'), addedAt: 400 },
+      { ...live('same-second'), addedAt: 300 },
+    ];
+    expect(newKeyToRevoke(added('second'), third)).toBeUndefined();
+    expect(newKeyToRevoke(added('same-second'), third)).toBeUndefined();
+    expect(newKeyToRevoke(added('fourth'), third)?.publicKey).toBe('fourth');
+    // A list that names no key as this device offers nothing.
+    const unmarked = third.map((key) => ({ ...key, thisDevice: false }));
+    expect(newKeyToRevoke(added('fourth'), unmarked)).toBeUndefined();
+  });
+
+  it('is never this device, a revoked key, a key the list does not hold, or a key recovery added', () => {
+    expect(newKeyToRevoke(added('mine'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(added('gone'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(added('unlisted'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(added('linked', 'recovery_code'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(added('linked', 'email_token'), keys)).toBeUndefined();
+    expect(newKeyToRevoke(entry({ kind: 'link_code_minted' }), keys)).toBeUndefined();
   });
 });

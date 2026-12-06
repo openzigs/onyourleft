@@ -1,0 +1,86 @@
+{
+  "inputs": {
+    "riders": [
+      {
+        "roundTripMs": 100
+      },
+      {
+        "roundTripMs": 100,
+        "backdateMs": 300
+      }
+    ],
+    "races": 1000,
+    "seed": 1,
+    "raceSeconds": 1200,
+    "massKilograms": 75,
+    "steadyWatts": 250,
+    "sprintWatts": 800,
+    "sprintMetres": 200,
+    "sprintOn": "clock",
+    "jitterMs": 10,
+    "drafting": false,
+    "inputDelay": {
+      "delayMs": 300,
+      "on": "mapped"
+    }
+  },
+  "courseLengthMetres": 11530,
+  "riders": [
+    {
+      "roundTripMs": 100,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 605,
+        "p99": 846,
+        "minimum": 351,
+        "maximum": 854
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.601790531561,
+      "meanFinishSpeed": 13.993955880396783
+    },
+    {
+      "roundTripMs": 100,
+      "backdateMs": 300,
+      "ageMs": {
+        "p50": 299,
+        "p99": 550,
+        "minimum": 51,
+        "maximum": 559
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.5068344968347,
+      "meanFinishSpeed": 14.010978906488631
+    }
+  ],
+  "pairs": [
+    {
+      "near": 0,
+      "far": 1,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": -0.09495603472604762,
+        "standardDeviation": 0.14562289357058633,
+        "minimum": -0.36500547153559637,
+        "maximum": 0.6656434044284651
+      },
+      "gapMetres": {
+        "mean": -1.3265709686466454,
+        "standardDeviation": 2.034734103980197,
+        "minimum": -5.0831632769016,
+        "maximum": 9.336385276614722
+      },
+      "nearFirst": 0.084,
+      "farFirst": 0.425,
+      "level": 0.491,
+      "atLeastATenth": 0.317,
+      "sizeSeconds": {
+        "p50": 0.003215164574839946,
+        "p95": 0.3213956855718152,
+        "p99": 0.3548645827056589
+      }
+    }
+  ]
+}

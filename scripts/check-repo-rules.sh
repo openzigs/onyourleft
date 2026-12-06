@@ -51,6 +51,21 @@
 #           topic, a tailnet name, a Grafana stack, a B2 or Resend key, the
 #           project's hostname) in apps/instance/deploy/ or docs/self-hosting/,
 #           and no real hostname in source or tests (#3726)
+#   REL005  every image apps/instance/Dockerfile and apps/instance/deploy/vps/
+#           name is a Docker Hardened Image from ghcr.io/openzigs/dhi/, pinned
+#           by digest, or is named with its reason in
+#           apps/instance/deploy/image-exceptions.txt (#3776); under
+#           deploy/vps/ a compose image is an `image:` line or a finding, and
+#           a file of a type it does not read is a finding (#3729)
+#   WF002   the Docker Hub credential (DOCKERHUB_TOKEN, DOCKERHUB_USERNAME) is
+#           read only by the `dhi` job of mirror-base-image.yml, which runs on
+#           main and never on a pull request, from the `dhi-mirror`
+#           environment's secrets (never a `vars.` fallback); no other job
+#           names that environment, and no workflow that names the credential
+#           has a pull_request or pull_request_target trigger (#3776, #3803)
+#   WF003   rules.yml's `checks` job runs scripts/verify-dhi-pins.sh in its
+#           `Checks, concurrently` step, the check that makes REL005's and
+#           IMG008's trust in ghcr.io/openzigs/dhi/ sound (#3778)
 #   XML001  no "--" inside an XML comment (#225)
 #   XML002  no XML comment left unclosed (#225)
 #   XML003  no CDATA section left unclosed -- the construct that used to switch
@@ -468,6 +483,123 @@ if [ -d "${ROOT}/.github/workflows" ]; then
     fi
   done < <(find "${ROOT}/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) -print)
 fi
+
+# --- WF002: the Docker Hub credential belongs to one job (#3776) --------------
+# The owner's update of 2026-12-05 on #3776: the read-only Docker Hub token
+# (the repository secret DOCKERHUB_TOKEN and the variable DOCKERHUB_USERNAME)
+# is used only by mirror-base-image.yml's `dhi` job, on main (a push, a
+# schedule or by hand), never on a pull request, and no other workflow may
+# name either. A repository secret is readable by any workflow on a push or a
+# same-repo pull request, so this is the only lock there is: without it a
+# later workflow could read the token, or the `dhi` job could lose its `if:`
+# and run beside a pull request's code.
+#
+# The `if:` is not enough on its own: a same-repository pull request that
+# edits the workflow runs its OWN copy, `if:` included, with the repository's
+# secrets. So a workflow that names the credential may not have a
+# `pull_request` or `pull_request_target` trigger at all -- as a key under
+# `on:`, an item of an `on:` list, or inline (`on: pull_request`,
+# `on: [push, pull_request]`). An `if:` that compares github.event_name with
+# 'pull_request' is not a trigger and is not matched.
+#
+# Since the owner's ruling of 2026-12-05 on #3803 the credential is the
+# secrets of the GitHub environment `dhi-mirror`, which only `main` can deploy
+# to. So the `dhi` job must carry `environment: dhi-mirror` (without it the
+# job would read nothing, or a repository secret of the same name, which the
+# owner deletes after the first mirror run with the environment), must not
+# fall back to a `vars.` value, and no other job in any workflow may name the
+# environment.
+#
+# Comment lines are skipped, because a workflow's header may name the secret
+# to explain who may use it; a use is on a line that is not a comment.
+# Scoped to .github/workflows/, like WF001.
+WF002_MIRROR='mirror-base-image.yml'
+WF002_NAMES='DOCKERHUB_(TOKEN|USERNAME)'
+WF002_ENVIRONMENT='dhi-mirror'
+WF002_PR_EVENT="[\"']?pull_request(_target)?[\"']?"
+WF002_TRIGGERS="^[[:space:]]*(-[[:space:]]*)?${WF002_PR_EVENT}[[:space:]]*(:.*)?\$|^[\"']?on[\"']?:.*(^|[^A-Za-z0-9_])pull_request"
+
+check_dockerhub_credential() {
+  local workflow relative number start end job guarded uses
+  [ -d "${ROOT}/.github/workflows" ] || return 0
+  while IFS= read -r workflow; do
+    [ -n "${workflow}" ] || continue
+    relative="${workflow#"${ROOT}"/}"
+    start=0
+    end=0
+    if [ "${workflow##*/}" = "${WF002_MIRROR}" ]; then
+      start="$(grep -nE '^  dhi:[[:space:]]*$' "${workflow}" | head -n 1 | cut -d: -f1)"
+      start="${start:-0}"
+      if [ "${start}" -gt 0 ]; then
+        end="$(tail -n +"$((start + 1))" "${workflow}" | grep -nE '^  [A-Za-z0-9_-]+:' | head -n 1 | cut -d: -f1)"
+        if [ -n "${end}" ]; then end=$((start + end)); else end=$(($(wc -l < "${workflow}") + 1)); fi
+        job="$(sed -n "${start},$((end - 1))p" "${workflow}")"
+        guarded=1
+        [[ "${job}" == *"github.event_name != 'pull_request'"* ]] || guarded=0
+        [[ "${job}" == *"github.ref == 'refs/heads/main'"* ]] || guarded=0
+        if [ "${guarded}" -eq 0 ]; then
+          report WF002 "${relative}:${start}: the dhi job reads the Docker Hub credential but is not limited to main and refused on a pull request (if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'); a pull request's code would run beside the token (#3776)"
+        fi
+        if ! grep -qE "^    environment:[[:space:]]*${WF002_ENVIRONMENT}[[:space:]]*\$" <<< "${job}"; then
+          report WF002 "${relative}:${start}: the dhi job does not run in the ${WF002_ENVIRONMENT} environment (environment: ${WF002_ENVIRONMENT}); the Docker Hub credential is that environment's secrets, which only main can deploy to (#3803)"
+        fi
+      fi
+    fi
+    uses="$(grep -vE '^[[:space:]]*#' "${workflow}" | grep -cE "${WF002_NAMES}" || true)"
+    if [ "${uses:-0}" -gt 0 ]; then
+      while IFS=: read -r number _; do
+        [ -n "${number}" ] || continue
+        report WF002 "${relative}:${number}: a workflow that names the Docker Hub credential has a pull_request or pull_request_target trigger; a same-repository pull request runs its own copy of the workflow, if: and all, beside the repository secret (#3776)"
+      done < <(grep -nE "${WF002_TRIGGERS}" "${workflow}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
+    fi
+    while IFS=: read -r number _; do
+      [ -n "${number}" ] || continue
+      if [ "${start}" -gt 0 ] && [ "${number}" -gt "${start}" ] && [ "${number}" -lt "${end}" ]; then
+        continue
+      fi
+      report WF002 "${relative}:${number}: names the Docker Hub credential outside the dhi job of ${WF002_MIRROR}; only that job, on main, may read DOCKERHUB_TOKEN and DOCKERHUB_USERNAME (#3776)"
+    done < <(grep -nE "${WF002_NAMES}" "${workflow}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
+    while IFS=: read -r number _; do
+      [ -n "${number}" ] || continue
+      report WF002 "${relative}:${number}: reads the Docker Hub credential from vars.; it is the ${WF002_ENVIRONMENT} environment's secrets only, with no fallback (#3803)"
+    done < <(grep -nE "vars\.${WF002_NAMES}" "${workflow}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
+    while IFS=: read -r number _; do
+      [ -n "${number}" ] || continue
+      if [ "${start}" -gt 0 ] && [ "${number}" -gt "${start}" ] && [ "${number}" -lt "${end}" ]; then
+        continue
+      fi
+      report WF002 "${relative}:${number}: names the ${WF002_ENVIRONMENT} environment outside the dhi job of ${WF002_MIRROR}; only that job may use it, since its secrets are the Docker Hub credential (#3803)"
+    done < <(grep -nE "(^|[^A-Za-z0-9_-])${WF002_ENVIRONMENT}([^A-Za-z0-9_-]|\$)" "${workflow}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
+  done < <(find "${ROOT}/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) -print | LC_ALL=C sort)
+}
+
+check_dockerhub_credential
+
+# --- WF003: the DHI pins are verified in the required check (#3778) ----------
+# REL005 and IMG008 accept an image because its NAME is under
+# ghcr.io/openzigs/dhi/, and that is sound only because
+# scripts/verify-dhi-pins.sh verifies every such pin in the required `checks`
+# shard: any branch's workflow with `packages: write` could push to that path.
+# Without this rule, deleting the one line that runs it from rules.yml left
+# every other check green (#3803's review). So the `checks` job's
+# `Checks, concurrently` step must carry it, as its own entry. Skipped when
+# rules.yml or scripts/verify-dhi-pins.sh is absent: without the first there
+# is no required check for the line to be missing from, and without the
+# second the line would run nothing, which the shard itself fails on.
+WF003_WORKFLOW='.github/workflows/rules.yml'
+WF003_ENTRY="^[[:space:]]+'DHI pins'[[:space:]]+'bash scripts/verify-dhi-pins\.sh'[[:space:]]*\$"
+
+check_dhi_pins_step() {
+  local workflow="${ROOT}/${WF003_WORKFLOW}" job step
+  [ -f "${workflow}" ] && [ -f "${ROOT}/scripts/verify-dhi-pins.sh" ] || return 0
+  job="$(awk '/^  checks:[[:space:]]*$/ { inside = 1; next } inside && /^  [A-Za-z0-9_-]+:/ { exit } inside' "${workflow}")"
+  step="$(printf '%s\n' "${job}" | awk '/^      - name: Checks, concurrently[[:space:]]*$/ { inside = 1; next } inside && /^      - / { exit } inside')"
+  if ! grep -qE "${WF003_ENTRY}" <<< "${step}"; then
+    report WF003 "${WF003_WORKFLOW}: the checks job's 'Checks, concurrently' step does not run 'DHI pins' 'bash scripts/verify-dhi-pins.sh'; without it a pin under ghcr.io/openzigs/dhi/ is trusted unverified (#3778)"
+  fi
+}
+
+check_dhi_pins_step
 
 # --- ADR001 / ADR002: ADR numbering and naming --------------------------------
 #
@@ -1159,6 +1291,24 @@ check_no_hosted_secrets_tracked() {
 
 check_no_hosted_secrets_tracked
 
+# Not a rule, a notice (#3761): the hooks in `.githooks/` refuse a secret path
+# and a deployment value BEFORE a commit leaves the machine, and they run only
+# once a clone sets `core.hooksPath` to `.githooks`. Nothing else says when a
+# clone has not, so this does, on stderr, without changing the exit status.
+# Only for this script's own checkout (not a fixture the suite points it at),
+# and not in CI, which runs no hooks and checks the range instead.
+notice_hooks_path() {
+  local hooks_path
+  [ -z "${CI:-}" ] || return 0
+  [ "${ROOT}" = "$(cd "${HOSTED_SECRET_DIR}/.." && pwd)" ] || return 0
+  [ -e "${ROOT}/.git" ] && [ -d "${ROOT}/.githooks" ] || return 0
+  hooks_path="$(git -C "${ROOT}" config --get core.hooksPath 2> /dev/null)"
+  case "${hooks_path}" in .githooks | .githooks/ | "${ROOT}/.githooks" | "${ROOT}/.githooks/") return 0 ;; esac
+  printf 'check-repo-rules: note: core.hooksPath is %s, not .githooks, so the hooks that refuse a secret path or a deployment value before a commit leaves this machine (REL003, REL004) do not run. Turn them on: git config core.hooksPath .githooks (CONTRIBUTING.md; git then reads no hook from .git/hooks).\n' \
+    "${hooks_path:-unset}" >&2
+}
+notice_hooks_path
+
 # --- REL004: no real deployment value in a host-neutral template (#3726) ------
 # The security review of 2026-12-04 let the hosted server build-out be public
 # only as HOST-NEUTRAL templates carrying no value from the real deployment.
@@ -1289,6 +1439,550 @@ check_no_deployment_values() {
 }
 
 check_no_deployment_values
+
+# --- REL005: the hosted box runs Docker Hardened Images (#3776) ----------------
+# The owner's ruling of 2026-12-05 on #3776: every container the hosted box
+# runs is a Docker Hardened Image (DHI), copied by digest, with its signature
+# and attestations, to ghcr.io/openzigs/dhi/ by mirror-base-image.yml -- the
+# one place that logs in to dhi.io -- after scripts/verify-dhi-image.sh has
+# verified it. The box, CI and every Dockerfile pull only that copy.
+#
+# So every image reference in apps/instance/Dockerfile and under
+# apps/instance/deploy/vps/ -- a Dockerfile's (or Containerfile's) `FROM`,
+# `COPY --from=`, `RUN --mount=...,from=` and `# syntax=` (#3778), and a
+# compose file's `image:` -- must be one of:
+#
+#   * `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:<64 hex>`, one path segment
+#     and the tag required since #3778: that is the shape the mirror writes
+#     and the shape scripts/verify-dhi-pins.sh lists and verifies in the
+#     required check, so a pin this accepts is a pin that is verified, signed
+#     name and tag included;
+#   * an earlier stage of the same Dockerfile (or a `COPY --from=` stage
+#     index);
+#   * in a compose file, the instance image itself, `${OYL_INSTANCE_IMAGE}` or
+#     `${OYL_INSTANCE_IMAGE:?message}` (a `:-` default would run an unpinned image),
+#     which is built from apps/instance/Dockerfile and so held to this rule
+#     there;
+#   * an image whose repository is named in IMAGE_EXCEPTIONS, with the issue
+#     that approved it and the reason -- still pinned by digest.
+#
+# Anything else is a finding: a Docker Hub image, a tag without a digest,
+# `scratch`, an image from a build argument this cannot read, an unlisted
+# repository. A malformed exception line is a finding too, and so is a
+# missing exception file or Dockerfile, for SPIKE003's reason: a rule over a
+# path that is not there reports clean for ever.
+#
+# Not the home deploy (apps/instance/deploy/home/): it is not the hosted box,
+# and its cloudflared, tailscale, ollama and valhalla images are out of
+# #3776's scope.
+IMAGE_EXCEPTIONS='apps/instance/deploy/image-exceptions.txt'
+DHI_MIRROR_SHAPE='^ghcr\.io/openzigs/dhi/[a-z0-9]+([._-][a-z0-9]+)*:[A-Za-z0-9_][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}$'
+rel005_exceptions=' '
+# A flag REL005 reads (#3803's second review): `--name` or `--name=value`, the
+# value without a quote, a backslash or a backtick (either escape character).
+REL005_FLAG='^--[a-z]+(-[a-z]+)*(=[^"'"'"'\\`]*)?$'
+
+# _rel005_repository <reference>: the repository a reference names, without
+# its tag or digest, with Docker Hub's implicit registry and `library/` made
+# explicit, so `restic/restic:0.18` and `docker.io/restic/restic` are one.
+_rel005_repository() {
+  local reference="${1%%@*}" last first
+  last="${reference##*/}"
+  case "${last}" in
+    *:*) reference="${reference%:*}" ;;
+  esac
+  first="${reference%%/*}"
+  if [ "${first}" = "${reference}" ]; then
+    reference="docker.io/library/${reference}"
+  else
+    case "${first}" in
+      *.* | *:* | localhost) ;;
+      *) reference="docker.io/${reference}" ;;
+    esac
+  fi
+  printf '%s' "${reference}" | tr '[:upper:]' '[:lower:]'
+}
+
+_rel005_load_exceptions() {
+  local file="${ROOT}/${IMAGE_EXCEPTIONS}" line number=0 repository issue reason
+  if [ ! -f "${file}" ]; then
+    report REL005 "${IMAGE_EXCEPTIONS}: not found; it is where an image that is not a Docker Hardened Image is named, with the issue that approved it, and without it every such image is refused (#3776)"
+    return 0
+  fi
+  while IFS= read -r line || [ -n "${line}" ]; do
+    number=$((number + 1))
+    case "${line}" in
+      '' | '#'*) continue ;;
+    esac
+    read -r repository issue reason <<< "${line}"
+    # Lower case, no digest, and no tag: a colon only in a registry's port.
+    if ! [[ "${repository}" =~ ^[a-z0-9]+([._:/-][a-z0-9]+)*$ ]] || [[ "${repository##*/}" == *:* ]] ||
+      ! [[ "${issue}" =~ ^#[0-9]+$ ]] || [ -z "${reason}" ]; then
+      report REL005 "${IMAGE_EXCEPTIONS}:${number}: not '<repository> #<issue> <reason>' (a repository without tag or digest, the issue that approved it, and why it has no Docker Hardened Image) (#3776)"
+      continue
+    fi
+    rel005_exceptions+="$(_rel005_repository "${repository}") "
+  done < "${file}"
+}
+
+# _rel005_image <relative path> <line> <reference> <what>: one reference.
+_rel005_image() {
+  local relative="$1" number="$2" reference="$3" what="$4"
+  case "${reference}" in
+    '')
+      report REL005 "${relative}:${number}: ${what} names no image (#3776)"
+      return 0 ;;
+    *'$'*)
+      report REL005 "${relative}:${number}: ${what} ${reference} comes from a variable, so which image it is cannot be checked; name the image (#3776)"
+      return 0 ;;
+  esac
+  if ! [[ "${reference}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+    report REL005 "${relative}:${number}: ${what} ${reference} is not pinned by digest (@sha256:...); a tag is mutable (#3776)"
+    return 0
+  fi
+  [[ "${reference}" =~ ${DHI_MIRROR_SHAPE} ]] && return 0
+  case "${rel005_exceptions}" in
+    *" $(_rel005_repository "${reference}") "*) return 0 ;;
+  esac
+  report REL005 "${relative}:${number}: ${what} ${reference} is not a Docker Hardened Image from the project's mirror (ghcr.io/openzigs/dhi/<name>:<tag>@sha256:...), nor named in ${IMAGE_EXCEPTIONS} (#3776)"
+}
+
+# _rel005_ascii <line>: true when it holds only printable ASCII and tabs.
+# _rel005_no_control <line>: true when it holds no control character but tab.
+# In the C locale, so a byte is a byte whatever the caller's locale is.
+_rel005_ascii() {
+  local LC_ALL=C
+  [[ "$1" != *[!\ -~$'\t']* ]]
+}
+_rel005_no_control() {
+  local LC_ALL=C line="${1//$'\t'/}"
+  [[ "${line}" != *[[:cntrl:]]* ]]
+}
+
+# _rel005_stage_or_image <relative> <line> <reference> <what> <stages>: a
+# `--from=` or `from=` value, which may name an earlier stage (or a stage
+# index) instead of an image.
+_rel005_stage_or_image() {
+  local lowered
+  lowered="$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')"
+  [[ "${lowered}" =~ ^[0-9]+$ ]] && return 0
+  case "$5" in
+    *" ${lowered} "*) [ -n "${lowered}" ] && return 0 ;;
+  esac
+  _rel005_image "$1" "$2" "$3" "$4"
+}
+
+# _rel005_instruction <instruction>: one instruction, its continuation lines
+# already joined, read for the images it pulls. Called from _rel005_dockerfile,
+# whose relative, first and stages it reads and writes.
+_rel005_instruction() {
+  local words index image lowered earlier option field fields instruction
+  read -r -a words <<< "$1"
+  [ "${#words[@]}" -gt 0 ] || return 0
+  instruction="$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')"
+  if [ "${instruction}" = onbuild ]; then
+    words=("${words[@]:1}")
+    instruction="$(printf '%s' "${words[0]:-}" | tr '[:upper:]' '[:lower:]')"
+  fi
+  # Fail closed (#3778, #3803's review): a line whose first word is not an
+  # instruction is something this reader does not understand -- `// syntax=`,
+  # which BuildKit runs as the frontend, a heredoc's body, a continuation
+  # Docker joined and this did not -- so it is a finding, not a pass.
+  case "${instruction}" in
+    add | arg | cmd | copy | entrypoint | env | expose | from | healthcheck | label | maintainer | \
+      run | shell | stopsignal | user | volume | workdir) ;;
+    *)
+      report REL005 "${relative}:${first}: '${words[0]:-}' is not a Dockerfile instruction, so what the line pulls cannot be read; REL005 refuses a line it cannot read rather than pass it (#3778)"
+      return 0 ;;
+  esac
+  # A heredoc anywhere (#3778; #3803's second review): BuildKit takes any word
+  # shaped `[digits]<<[-]name` as one, so `<<` in an instruction is refused
+  # outright rather than matched against a pattern that might miss a form.
+  for option in "${words[@]:1}"; do
+    case "${option}" in
+      *'<<'*)
+        report REL005 "${relative}:${first}: a heredoc (${option}) is not read by REL005, so its lines cannot be checked; write the instruction without one (#3778)"
+        return 0 ;;
+    esac
+  done
+  # The flags, as Docker finds them: the leading words that start with `--`.
+  # Each must be a plain lower-case name and, after `=`, a value with no
+  # quote, no backslash and no backtick (#3803's second review): BuildKit
+  # strips quotes from a flag (`--"from"=<image>`) and reads `--mount`'s value
+  # as CSV (`"from=<image>"`), and this reader does neither.
+  for option in "${words[@]:1}"; do
+    case "${option}" in
+      --*) ;;
+      *) break ;;
+    esac
+    if ! [[ "${option}" =~ ${REL005_FLAG} ]]; then
+      report REL005 "${relative}:${first}: the flag ${option} is not a plain --name=value (a quote, a backslash or a backtick in it, or a name that is not lower case); BuildKit unquotes a flag and this reader does not, so it is refused (#3778)"
+      return 0
+    fi
+  done
+  case "${instruction}" in
+    from)
+      index=1
+      while [ "${index}" -lt "${#words[@]}" ] && [[ "${words[${index}]}" == --* ]]; do
+        index=$((index + 1))
+      done
+      image="${words[${index}]:-}"
+      lowered="$(printf '%s' "${image}" | tr '[:upper:]' '[:lower:]')"
+      earlier="${stages}"
+      if [ "$(printf '%s' "${words[$((index + 1))]:-}" | tr '[:upper:]' '[:lower:]')" = as ] &&
+        [ -n "${words[$((index + 2))]:-}" ]; then
+        stages+="$(printf '%s' "${words[$((index + 2))]}" | tr '[:upper:]' '[:lower:]') "
+      fi
+      case "${earlier}" in
+        *" ${lowered} "*) [ -n "${lowered}" ] && return 0 ;;
+      esac
+      _rel005_image "${relative}" "${first}" "${image}" FROM ;;
+    copy | add)
+      for option in "${words[@]:1}"; do
+        case "${option}" in
+          --from=*) _rel005_stage_or_image "${relative}" "${first}" "${option#--from=}" 'COPY --from=' "${stages}" ;;
+        esac
+      done ;;
+    run)
+      for option in "${words[@]:1}"; do
+        case "${option}" in
+          --mount=*) ;;
+          --*) continue ;;
+          *) break ;;
+        esac
+        IFS=, read -r -a fields <<< "${option#--mount=}"
+        for field in ${fields[@]+"${fields[@]}"}; do
+          case "$(printf '%s' "${field}" | tr '[:upper:]' '[:lower:]')" in
+            from=*) _rel005_stage_or_image "${relative}" "${first}" "${field#*=}" 'RUN --mount from=' "${stages}" ;;
+          esac
+        done
+      done ;;
+  esac
+}
+
+# _rel005_dockerfile <file>: every image it pulls. #3778 (#3779's review, F3,
+# and #3803's): read as Docker reads it, checked with `docker buildx build
+# --check` on each form below --
+#   * the leading parser directives, before the first instruction, comment or
+#     blank line, and nowhere else: `# syntax=<image>`, which BuildKit RUNS as
+#     the frontend that reads the rest of the file, and `# escape=`, which
+#     changes the continuation character. Any other directive there
+#     (`# check=`, a new one) is a finding: this reader does not know it;
+#   * a `# syntax=` line anywhere else is checked as well, though Docker
+#     ignores it there: a comment shaped like one costs a reword, a directive
+#     missed costs an unchecked image;
+#   * an instruction continued over several lines (`COPY \` then
+#     `--from=<image> ...`) is joined first, as Docker joins it, comment lines
+#     and blank lines inside it skipped as Docker skips them, and is reported
+#     at its first line; one still open at the end of the file is read too;
+#   * `RUN --mount=...,from=<image>,...`, which mounts an image's files;
+#   * `ONBUILD`, which carries any of these into a later build;
+#   * and a line whose first word is not an instruction -- `// syntax=` and
+#     `{"syntax": ...}` among them -- is a finding (_rel005_instruction).
+# #3803's second review found five more forms (a word split by a
+# continuation, in a stage name or a flag name; a quoted --mount field; a form
+# feed between flags), so the reader no longer tries to follow every form
+# BuildKit accepts. It accepts a narrow language and refuses the rest: a
+# continuation between two words only, a flag with no quote, backslash or
+# backtick, no control character, a printable-ASCII instruction line, and no
+# `<<` at all. It is the fast, local check. The authoritative one is IMG012
+# (scripts/check-instance-image.sh, scripts/check-build-provenance.sh), which
+# reads BuildKit's own provenance of the build in the required check.
+_rel005_dockerfile() {
+  local file="$1" relative line number=0 first=0 joined='' escape="\\" leading=1 key value split=0
+  local stages=' '
+  relative="${file#"${ROOT}"/}"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    number=$((number + 1))
+    line="${line%$'\r'}"
+    # Space and tab are the only whitespace this reader splits on, and Docker
+    # splits on any Unicode space (#3803's second review: a form feed between
+    # two flags). So a control character anywhere is a finding, and an
+    # instruction line must be printable ASCII; a comment may hold other text.
+    if ! _rel005_no_control "${line}"; then
+      report REL005 "${relative}:${number}: a control character (a form feed, a vertical tab, a carriage return mid-line); Docker reads it as a space and this reader does not, so the file is refused (#3778)"
+    elif ! [[ "${line}" =~ ^[\ $'\t']*# ]] && ! _rel005_ascii "${line}"; then
+      report REL005 "${relative}:${number}: an instruction line that is not printable ASCII; Docker splits words on any Unicode space and this reader on space and tab only, so it is refused (#3778)"
+    fi
+    if [ "${leading}" = 1 ]; then
+      if [[ "${line}" =~ ^[\ $'\t']*#[\ $'\t']*([A-Za-z][A-Za-z0-9]*)[\ $'\t']*=[\ $'\t']*(.*[^\ $'\t'])[\ $'\t']*$ ]]; then
+        key="$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"
+        value="${BASH_REMATCH[2]}"
+        case "${key}" in
+          syntax) _rel005_image "${relative}" "${number}" "${value}" '# syntax=' ;;
+          escape)
+            case "${value}" in
+              "\\") escape="\\" ;;
+              '`') escape='`' ;;
+              *) report REL005 "${relative}:${number}: # escape= names neither \\ nor \`, which Docker refuses (#3778)" ;;
+            esac ;;
+          *) report REL005 "${relative}:${number}: parser directive # ${key}= is not one REL005 reads (# syntax= and # escape= are), so the file is refused rather than read differently from Docker (#3778)" ;;
+        esac
+        continue
+      fi
+      leading=0
+    fi
+    if [[ "${line}" =~ ^[\ $'\t']*#[\ $'\t']*[Ss][Yy][Nn][Tt][Aa][Xx][\ $'\t']*=[\ $'\t']*([^\ $'\t']*) ]]; then
+      _rel005_image "${relative}" "${number}" "${BASH_REMATCH[1]}" '# syntax='
+      continue
+    fi
+    # A comment line, and a blank one, is dropped, as Docker drops it, inside
+    # a continued instruction or outside one: a comment ending in the escape
+    # character continues nothing, and a blank line ends nothing.
+    if [[ "${line}" =~ ^[\ $'\t']*(#|$) ]]; then
+      continue
+    fi
+    # Docker joins a continued line to the next with NOTHING between them, so
+    # `--fr\` then `om=<image>` is `--from=<image>`, and `FROM install\` then
+    # `er.example/x` is another image (#3803's second review). The join below
+    # is Docker's, and a continuation must also fall between two words: the
+    # continued line ends in a space or tab before the escape character, or the
+    # next line starts with one. Anything else is refused, not re-read.
+    if [ -n "${joined}" ]; then
+      if [ "${split}" = 1 ] && ! [[ "${line}" =~ ^[\ $'\t'] ]]; then
+        report REL005 "${relative}:${number}: a line continuation splits a word (Docker joins the two lines with nothing between them); end the line before with a space before the escape character, or indent this one (#3778)"
+      fi
+    else
+      first="${number}"
+    fi
+    if [[ "${line}" =~ ^(.*)"${escape}"[\ $'\t']*$ ]]; then
+      joined+="${BASH_REMATCH[1]}"
+      split=1
+      [[ "${BASH_REMATCH[1]}" =~ [\ $'\t']$ ]] && split=0
+      continue
+    fi
+    _rel005_instruction "${joined}${line}"
+    joined=''
+    split=0
+  done < "${file}"
+  [ -z "${joined}" ] || _rel005_instruction "${joined}"
+}
+
+# _rel005_compose <file>: every `image:` in it, its anchor and quotes read
+# past. A line reader cannot read YAML, so since #3729 (#3779's review, F4)
+# it reads ONE form and refuses the rest, failing closed:
+#
+#   * `image: <reference>` on a line of its own, the key bare, is the form;
+#   * an alias as the value (`image: *name`) is refused: its anchor may be set
+#     on a key that is not `image:`, where nothing here reads it;
+#   * any other line with `image` as a key -- quoted (`"image":`), a space
+#     before the colon (`image :`), a complex key (`? image`), or inside a
+#     flow mapping (`{image: ...}`) -- is refused as a form REL005 does not
+#     read;
+#   * `build:` (with `dockerfile_inline:` or any Dockerfile name),
+#     `extends:` and `include:` are refused under deploy/vps/, wherever on the
+#     line the key stands (a flow mapping, a `? build` complex key): each can
+#     bring an image in from text or a file this does not read;
+#   * a double-quoted key with an escape (`"\x69mage":`) is refused, for it
+#     can spell any key.
+#   * since #3806's security review, before a comment is skipped: a line with a
+#     control character (a carriage return) or anything but printable ASCII
+#     (U+0085, U+2028) is refused, for YAML ends a line, and so a comment, at
+#     each of those and this reader does not;
+#   * a complex key (`?`) in any form (`? |-`, `? >-`, a bare `?` with the key
+#     on the next line) is refused: its key can be written over several lines;
+#   * an alias anywhere but a merge key's `<<: *name` (`*name : ...` uses an
+#     anchored scalar as the key) and a tag (`!!binary aW1hZ2U=:` is `image`)
+#     are refused, for each can make a key this reader does not see.
+#
+# A merge key (`<<: *name`) is not refused: the mapping its anchor names is
+# in the same file, and its own `image:` line is read where it is written.
+REL005_COMPOSE_REFUSED='(^|[^A-Za-z0-9_.-])["'"'"']?(build|extends|include)["'"'"']?[[:space:]]*:'
+REL005_COMPLEX_REFUSED='^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+["'"'"']?(build|extends|include)(["'"'"'[:space:]]|$)'
+REL005_IMAGE_KEY='(^|[^A-Za-z0-9_.-])["'"'"']?image["'"'"']?[[:space:]]*:'
+REL005_COMPLEX_IMAGE_KEY='^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]*["'"'"']?image(["'"'"'[:space:]]|$)'
+# A double-quoted key with an escape (`"\x69mage":`) spells any name YAML
+# can, so what it names cannot be read here.
+REL005_ESCAPED_KEY='"[^"]*[\\][^"]*"[[:space:]]*:|^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+"[^"]*[\\]'
+REL005_COMPLEX_KEY='(^[[:space:]]*(-[[:space:]]+)*|[{,[][[:space:]]*)[?]([[:space:]]|$)'
+# A `type:` key (a long-form volume's) whose value is not, on the same line, a
+# type that mounts no image: `type: image` mounts one and runs its files
+# (#3806's second security review), and a value on the next line or behind an
+# anchor or a tag is a form this reader does not read.
+REL005_TYPE_KEY='(^|[^A-Za-z0-9_.-])["'"'"']?type["'"'"']?[[:space:]]*:'
+REL005_TYPE_OK='(^|[^A-Za-z0-9_.-])type:[[:space:]]+(volume|bind|tmpfs)([[:space:]]*[,}]|[[:space:]]*$|[[:space:]]+#)'
+REL005_TYPE_IMAGE='(^|[^A-Za-z0-9_.-])["'"'"']?type["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?image(["'"'"'[:space:],}]|$)'
+REL005_ALIAS='(^|[[:space:]{,[])[*][^][:space:]{},[]'
+REL005_MERGE='^[[:space:]]*(-[[:space:]]+)?<<:[[:space:]]*[*][A-Za-z0-9_.-]+[[:space:]]*$'
+REL005_TAG='(^|[[:space:]{,[])!'
+# _rel005_flow_open <line>: true when a `{` or `[` on the line is not closed on
+# it (or a `}` or `]` closes one opened before), counted outside quotes, a
+# `${...}` and a comment. A flow collection over several lines can hold a
+# complex key whose `?`, name and `:` are each on their own line (#3806's
+# second security review), and the committed file has none.
+_rel005_flow_open() {
+  local LC_ALL=C line="$1" depth=0 quote='' variable=0 i c previous=' '
+  for ((i = 0; i < ${#line}; i++)); do
+    c="${line:i:1}"
+    if [ -n "${quote}" ]; then
+      if [ "${quote}" = '"' ] && [ "${c}" = "\\" ]; then
+        i=$((i + 1))
+      elif [ "${c}" = "${quote}" ]; then
+        quote=''
+      fi
+    elif [ "${variable}" -gt 0 ]; then
+      case "${c}" in
+        '{') variable=$((variable + 1)) ;;
+        '}') variable=$((variable - 1)) ;;
+      esac
+    else
+      case "${c}" in
+        '"' | "'") quote="${c}" ;;
+        '$') [ "${line:i+1:1}" = '{' ] && { variable=1; i=$((i + 1)); } ;;
+        '#') [[ "${previous}" == [[:space:]] ]] && break ;;
+        '{' | '[') depth=$((depth + 1)) ;;
+        '}' | ']') depth=$((depth - 1)) ;;
+      esac
+    fi
+    previous="${c}"
+  done
+  [ "${depth}" -ne 0 ] || [ "${variable}" -ne 0 ]
+}
+
+_rel005_compose() {
+  local file="$1" relative line number=0 value
+  relative="${file#"${ROOT}"/}"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    number=$((number + 1))
+    if ! _rel005_no_control "${line}"; then
+      report REL005 "${relative}:${number}: a control character (a carriage return mid-line); YAML ends a line there, a comment with it, and this reader does not, so the file is refused (#3729)"
+      continue
+    elif ! _rel005_ascii "${line}"; then
+      report REL005 "${relative}:${number}: a line that is not printable ASCII; YAML ends a line, a comment with it, at U+0085, U+2028 and U+2029 and this reader does not, so the file is refused (#3729)"
+      continue
+    fi
+    [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+    if [[ "${line}" =~ ${REL005_ESCAPED_KEY} ]]; then
+      report REL005 "${relative}:${number}: a double-quoted key with an escape can spell \`image\` or \`build\` in a way REL005 does not read; write the key bare (#3729)"
+      continue
+    fi
+    if [[ "${line}" =~ ${REL005_COMPOSE_REFUSED} ]] || [[ "${line}" =~ ${REL005_COMPLEX_REFUSED} ]]; then
+      report REL005 "${relative}:${number}: \`${BASH_REMATCH[2]}:\` can bring in an image REL005 does not read; under deploy/vps/ every image is an \`image:\` line (#3729)"
+      continue
+    fi
+    if [[ "${line}" =~ ${REL005_TYPE_KEY} ]] && ! [[ "${line}" =~ ${REL005_TYPE_OK} ]]; then
+      report REL005 "${relative}:${number}: a \`type:\` that is not \`volume\`, \`bind\` or \`tmpfs\` on its own line; \`type: image\` mounts an image REL005 does not read, and runs its files (#3729)"
+      continue
+    fi
+    if _rel005_flow_open "${line}"; then
+      report REL005 "${relative}:${number}: a \`{\` or \`[\` that does not close on its line; a flow collection over several lines can hold a key REL005 does not read (\`{ ?\` / \`image\` / \`: ...\`); write it on one line or as a block (#3729)"
+      continue
+    fi
+    if ! [[ "${line}" =~ ^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*(.*)$ ]]; then
+      if [[ "${line}" =~ ${REL005_IMAGE_KEY} ]] || [[ "${line}" =~ ${REL005_COMPLEX_IMAGE_KEY} ]]; then
+        report REL005 "${relative}:${number}: names \`image\` as a key in a form REL005 does not read; write \`image: <reference>\` on a line of its own (#3729)"
+      elif [[ "${line}" =~ ${REL005_COMPLEX_KEY} ]]; then
+        report REL005 "${relative}:${number}: a complex key (\`?\`) can write \`image\` or \`build\` over several lines, which REL005 does not read; write the key bare (#3729)"
+      elif [[ "${line}" =~ ${REL005_ALIAS} ]] && ! [[ "${line}" =~ ${REL005_MERGE} ]]; then
+        report REL005 "${relative}:${number}: an alias other than a merge key's \`<<: *name\` can make a key REL005 does not read (\`*name : ...\`); write the key (#3729)"
+      elif [[ "${line}" =~ ${REL005_TAG} ]]; then
+        report REL005 "${relative}:${number}: a tag (\`!...\`) can make a key REL005 does not read (\`!!binary\` spells any name); write the key bare (#3729)"
+      fi
+      continue
+    fi
+    value="${BASH_REMATCH[2]}"
+    value="${value%%[[:space:]]#*}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [[ "${value}" =~ ^\&[^[:space:]]+[[:space:]]+(.*)$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    fi
+    value="${value#[\"\']}"
+    value="${value%[\"\']}"
+    case "${value}" in
+      '*'*)
+        report REL005 "${relative}:${number}: image: ${value} is an alias, whose anchor REL005 may not read; write the image (#3729)"
+        continue ;;
+    esac
+    if [[ "${value}" =~ ^\$\{OYL_INSTANCE_IMAGE(:\?[^}]*)?\}$ ]]; then
+      continue
+    fi
+    _rel005_image "${relative}" "${number}" "${value}" 'image:'
+  done < "${file}"
+}
+
+check_hardened_images() {
+  local file line number
+  _rel005_load_exceptions
+  if [ -f "${ROOT}/apps/instance/Dockerfile" ]; then
+    _rel005_dockerfile "${ROOT}/apps/instance/Dockerfile"
+  else
+    report REL005 "apps/instance/Dockerfile: not found, so no base image was checked; if it moved, move REL005 with it (#3776)"
+  fi
+  # #3806's security review: find -type f passes a symbolic link by, and docker
+  # compose follows one, so `compose.override.yaml -> ../elsewhere.yaml` ran
+  # an image no line here read. No link anywhere under deploy/.
+  while IFS= read -r file; do
+    _rel005_ignored "${file}" ||
+      report REL005 "${file#"${ROOT}"/}: a symbolic link, which compose and Docker follow to a file REL005 does not read; commit the file itself (#3729)"
+  done < <([ -d "${ROOT}/apps/instance/deploy" ] && find "${ROOT}/apps/instance/deploy" \( -name .git -o -name node_modules \) -prune -o -type l -print | LC_ALL=C sort)
+  # #3806's second security review: a long-form volume of `type: image`
+  # mounts an image and runs its files. deploy/vps/'s compose files are read
+  # line by line below; every other file under deploy/ is held to no such
+  # line at all.
+  while IFS= read -r file; do
+    case "${file}" in
+      "${ROOT}/apps/instance/deploy/vps/"*.yaml | "${ROOT}/apps/instance/deploy/vps/"*.yml) continue ;;
+    esac
+    number=0
+    while IFS= read -r line || [ -n "${line}" ]; do
+      number=$((number + 1))
+      [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+      if [[ "${line}" =~ ${REL005_TYPE_IMAGE} ]]; then
+        report REL005 "${file#"${ROOT}"/}:${number}: \`type: image\` mounts an image no rule reads, and runs its files; under deploy/ no volume is an image (#3729)"
+      fi
+    done < "${file}"
+  done < <([ -d "${ROOT}/apps/instance/deploy" ] && find "${ROOT}/apps/instance/deploy" \( -name .git -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)
+  [ -d "${ROOT}/apps/instance/deploy/vps" ] || return 0
+  while IFS= read -r file; do
+    case "${file##*/}" in
+      *.dockerignore) ;;
+      Dockerfile | Dockerfile.* | *.Dockerfile | Containerfile | Containerfile.* | *.Containerfile)
+        _rel005_dockerfile "${file}" ;;
+      *.yaml | *.yml) _rel005_compose "${file}" ;;
+      # The types that hold no image REL005 must read: scripts, Caddy's
+      # config, the .env template, prose (#3729).
+      *.sh | Caddyfile | *.env.example | *.md | *.txt) ;;
+      *)
+        # Fail closed (#3779's review, F4): a type REL005 does not read may
+        # name an image it never sees -- a compose.json, a Kubernetes or
+        # Nomad file. What git ignores is the box's own (`.env`, secrets)
+        # and never in a commit, so it is left alone.
+        _rel005_ignored "${file}" ||
+          report REL005 "${file#"${ROOT}"/}: a file type REL005 does not read, so an image in it would not be checked; give it a type REL005 reads, or teach REL005 to read it (#3729)" ;;
+    esac
+  done < <(find "${ROOT}/apps/instance/deploy/vps" \( -name .git -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)
+}
+
+# _rel005_ignored <file>: true when git ignores the file. False when there is
+# no git, so a bare tree reports it.
+_rel005_ignored() {
+  git -C "${ROOT}" check-ignore -q -- "${1#"${ROOT}"/}" 2> /dev/null
+}
+
+# _rel005_build_contexts: no workflow passes a named build context
+# (`docker build --build-context`, docker/build-push-action's
+# `build-contexts:`). One can replace a stage or an image the Dockerfile names
+# without touching the Dockerfile, so REL005 would read one build and the
+# workflow run another (#3729, #3803's third review).
+_rel005_build_contexts() {
+  local file relative line number
+  [ -d "${ROOT}/.github/workflows" ] || return 0
+  while IFS= read -r file; do
+    relative="${file#"${ROOT}"/}"
+    number=0
+    while IFS= read -r line || [ -n "${line}" ]; do
+      number=$((number + 1))
+      [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+      case "${line}" in
+        *--build-context* | *build-contexts:*)
+          report REL005 "${relative}:${number}: a named build context can replace a stage or an image the Dockerfile names, past REL005 and the image check's provenance; build from the Dockerfile alone (#3729)" ;;
+      esac
+    done < "${file}"
+  done < <(find "${ROOT}/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) | LC_ALL=C sort)
+}
+
+check_hardened_images
+_rel005_build_contexts
 
 # --- XML001 / XML002 / XML003 / XML004: XML a parser will accept --------------
 #

@@ -23,7 +23,11 @@ import { ridingSnapshot, stubRideController } from '../ride/testing';
 import { FIND_THRESHOLD_ROUTE, hrefFor, matchHash } from '../shell/routes';
 import { useRoute } from '../shell/useRoute';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
-import { hrefForRidingBuiltIn } from '../workouts/built-in-ride';
+import {
+  builtInRideFromQuery,
+  hrefForRidingBuiltIn,
+  startingPointBy,
+} from '../workouts/built-in-ride';
 import {
   CHOOSE_OTHER,
   FIND_IT_BEFORE,
@@ -99,6 +103,31 @@ function suggestion(): HTMLElement | null {
 const label = <T extends string>(choices: readonly (readonly [T, string])[], key: T): string =>
   choices.find(([each]) => each === key)?.[1] ?? '';
 
+/** Answer the three questions on the screen, as the rider does: by pressing the radios. */
+async function answerHere(
+  riding: (typeof RIDING_CHOICES)[number][0] = 'most-weeks',
+): Promise<void> {
+  await activateWithKeyboard(radio('riding', label(RIDING_CHOICES, riding)));
+  await settle();
+  await activateWithKeyboard(radio('paced', label(PACED_CHOICES, 'well')));
+  await settle();
+  await activateWithKeyboard(radio('time', label(TIME_CHOICES, 'hour')));
+  for (let turn = 0; turn < 3; turn += 1) await settle();
+}
+
+/** The browser's Back, until the address is `hash`. */
+async function backTo(hash: string): Promise<void> {
+  for (let turn = 0; globalThis.location.hash !== hash; turn += 1) {
+    if (turn > 10) throw new Error(`never back at ${hash}`);
+    globalThis.history.back();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 10);
+    });
+    await settle();
+  }
+  for (let turn = 0; turn < 3; turn += 1) await settle();
+}
+
 describe('Find your threshold — #3683', () => {
   it('answers the three questions by keyboard; the suggestion appears and the address holds them', async () => {
     await open();
@@ -169,6 +198,42 @@ describe('Find your threshold — #3683', () => {
     expect(choose?.className).toContain('oyl-button--secondary');
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toHaveLength(1);
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)[0]?.textContent).toBe(GO_TO_RIDE);
+  });
+
+  it('a plain press marks the entry as the app’s; a press for a new tab is left to the browser — #3746', async () => {
+    await open(undefined);
+    await answerHere();
+    const answered = globalThis.location.hash;
+    const go = queryAll<HTMLAnchorElement>(document, PRIMARY_BUTTON_SELECTOR)[0];
+    if (go === undefined) throw new Error('no primary');
+    const href = hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(160));
+    expect(go.getAttribute('href')).toBe(href);
+    const ride = builtInRideFromQuery(matchHash(href).query);
+    if (ride === undefined) throw new Error('no ride');
+
+    for (const modifier of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey'] as const) {
+      const press = new MouseEvent('click', { bubbles: true, cancelable: true, [modifier]: true });
+      go.dispatchEvent(press);
+      expect(press.defaultPrevented, modifier).toBe(false);
+    }
+    const middle = new MouseEvent('click', { bubbles: true, cancelable: true, button: 1 });
+    go.dispatchEvent(middle);
+    expect(middle.defaultPrevented).toBe(false);
+    // The browser's own navigations for those presses land as a task.
+    for (let turn = 0; turn < 3; turn += 1) await settle();
+    expect(globalThis.location.hash).toBe(href);
+    expect(startingPointBy(ride, globalThis.history.state)).toBe('link');
+
+    // Back to the answers the rider pressed, whose entry keeps its mark.
+    await backTo(answered);
+    const again = queryAll<HTMLAnchorElement>(document, PRIMARY_BUTTON_SELECTOR)[0];
+    if (again === undefined) throw new Error('no primary after Back');
+    const plain = new MouseEvent('click', { bubbles: true, cancelable: true });
+    again.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(true);
+    expect(globalThis.location.hash).toBe(href);
+    expect(startingPointBy(ride, globalThis.history.state)).toBe('app');
+    for (let turn = 0; turn < 3; turn += 1) await settle();
   });
 
   it('a reload at that address shows the same suggestion with the same radios checked', async () => {
@@ -252,14 +317,28 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
     power: Array.from({ length: 1260 }, () => watts(power)),
   });
 
-  async function follow(record: AthleteRecord, rides: readonly StubAnalysisRide[] = []) {
-    globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
+  /**
+   * Answer here and follow the primary. `answered` `'here'` presses the
+   * radios, as a rider does; `'in a link'` opens the screen at an address
+   * that already holds the answers (#3771's review).
+   */
+  async function follow(
+    record: AthleteRecord,
+    rides: readonly StubAnalysisRide[] = [],
+    answered: 'here' | 'in a link' = 'here',
+    riding: (typeof RIDING_CHOICES)[number][0] = 'most-weeks',
+  ) {
+    globalThis.location.hash =
+      answered === 'here'
+        ? '#/workouts/find-threshold'
+        : `#/workouts/find-threshold?riding=${riding}&paced=well&time=hour`;
     // A controllable trainer, as `RideBuiltIn.test.tsx` gives the Ride screen,
     // so its *Ride* is drawn for whatever the address offers.
     const stub = stubRideController(ridingSnapshot());
     const analysis = stubAnalysis(OWNER, rides, record);
     mounted = await mount(<Shell analysis={analysis} controller={stub.controller} />);
     for (let turn = 0; turn < 5; turn += 1) await settle();
+    if (answered === 'here') await answerHere(riding);
     // The six weeks of rides are read too, before the primary is followed.
     for (let turn = 0; document.querySelector('[data-oyl-rides-read]') === null; turn += 1) {
       if (turn > 50) throw new Error('the rides were never read');
@@ -305,12 +384,18 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
     expect(rideTest()).toBeDefined();
   });
 
-  it('falls through from rides over the ceiling to the mass, then the answer', async () => {
-    // 240 W for 21 minutes gives 228 W from the rides, over 200 W: the 70 kg
-    // mass's 175 W is next, ahead of the answer's 160 W.
-    await follow({ ...athlete(), mass: kilograms(70) }, [rideAt(240)]);
-    expect(globalThis.location.hash).toContain('from=175');
-    expect(rideTest()).toBeDefined();
+  it('takes the rides’ starting point over 200 W too: the screen’s own is not held to a link’s ceiling — #3746', async () => {
+    // 240 W for 21 minutes gives 228 W from the rides, over the 200 W a
+    // link may carry with no threshold set. This screen worked it out, so
+    // the Ride screen offers it, and Ride rides it.
+    const { stub } = await follow({ ...athlete(), mass: kilograms(70) }, [rideAt(240)]);
+    expect(globalThis.location.hash).toContain('from=230');
+    const ride = rideTest();
+    expect(ride).toBeDefined();
+    await activateWithKeyboard(ride as HTMLButtonElement);
+    await settle();
+    expect(stub.calls.startWorkoutWith[0]?.thresholdPower).toBe(230);
+    expect(stub.calls.startWorkoutWith[0]?.choices).toMatchObject({ against: 'starting-point' });
   });
 
   it('carries no starting point until the rider’s record is read, then the one it gives', async () => {
@@ -340,11 +425,12 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
     );
   });
 
-  it('a starting point from mass over the Ride screen’s 200 W ceiling falls through to the answer’s, never clamped', async () => {
-    // 90 kg × 2.5 W/kg is 225 W, which the Ride screen would refuse with no
-    // threshold set: the answer's own 160 W is sent instead, and offered.
+  it('a starting point from mass over a link’s 200 W ceiling is offered as it is, never clamped — #3746', async () => {
+    // 90 kg × 2.5 W/kg is 225 W, which the Ride screen refuses from a link
+    // with no threshold set, and offers from this screen.
     await follow({ ...athlete(), mass: kilograms(90) });
-    expect(globalThis.location.hash).toContain('from=160');
+    expect(globalThis.location.hash).toContain('from=225');
+    expect(document.querySelector('[data-oyl-starting-point]')?.textContent).toContain('225 W');
     expect(rideTest()).toBeDefined();
     mounted?.unmount();
     // Under it, the mass's own: 70 kg × 2.5 is 175 W.

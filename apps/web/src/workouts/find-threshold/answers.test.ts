@@ -4,7 +4,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { answersFromQuery, answersQuery, hrefForAnswers, type Answers } from './answers';
+import {
+  answersFromQuery,
+  answersQuery,
+  hrefForAnswers,
+  ridingChosenHere,
+  type Answers,
+} from './answers';
 import { PACED_CHOICES, RIDING_CHOICES, TIME_CHOICES } from './text';
 
 /** Every combination, each answer present or not: 5 × 4 × 3 = 60. */
@@ -48,5 +54,18 @@ describe('the answers in the address — #3683', () => {
     expect(answersFromQuery('riding=Most-Weeks&paced=&time=hours')).toEqual({});
     expect(answersFromQuery(undefined)).toEqual({});
     expect(answersFromQuery('')).toEqual({});
+  });
+});
+
+describe('whether the riding answer was pressed here — #3771’s review', () => {
+  it('is only for the mark of this very answer', () => {
+    expect(ridingChosenHere('trains-or-races', { oylRidingChosenHere: 'trains-or-races' })).toBe(
+      true,
+    );
+    expect(ridingChosenHere('trains-or-races', { oylRidingChosenHere: 'most-weeks' })).toBe(false);
+    for (const state of [null, undefined, {}, 'trains-or-races', 1]) {
+      expect(ridingChosenHere('trains-or-races', state), JSON.stringify(state)).toBe(false);
+    }
+    expect(ridingChosenHere(undefined, { oylRidingChosenHere: 'most-weeks' })).toBe(false);
   });
 });

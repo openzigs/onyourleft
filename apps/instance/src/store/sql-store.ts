@@ -76,6 +76,18 @@ import type {
 
 export type { SessionScope, SyncKind } from './schema.ts';
 
+/**
+ * A notice of recovery owed to an address (#3743, migration 0053): what
+ * happened (`auth/recovery-mail.ts`' `RecoveryChange`s, which the store does
+ * not interpret) and when, Unix seconds.
+ */
+export interface OwedRecoveryNotice {
+  readonly athleteId: string;
+  readonly address: string;
+  readonly changes: readonly string[];
+  readonly at: number;
+}
+
 export interface Athlete {
   readonly id: string;
   readonly displayName: string;
@@ -478,9 +490,13 @@ export interface Recovery {
   readonly revokeOtherKeys: boolean;
 }
 
-/** What a `recover` did: `unbound` when its mailed token's address is gone or still held. */
+/**
+ * What a `recover` did: `unbound` when its mailed token's address is gone or still held.
+ * `noticeTo` is every address that was ESTABLISHED when the key was added, read before
+ * a reset cleared it (#3743): where the notice of the recovery goes.
+ */
 export type RecoveryOutcome =
-  | Take<{ readonly athleteId: string }>
+  | Take<{ readonly athleteId: string; readonly noticeTo: readonly string[] }>
   | { readonly outcome: 'unbound' }
   | { readonly outcome: 'key_in_use' };
 
@@ -2820,6 +2836,42 @@ export interface SqlStore {
   /** Whether the instance holds any athlete at all (ADR 0080 D-3's unclaimed rule). */
   anyAthlete(): Promise<boolean>;
   /**
+   * Take one send from the UTC `day`'s mail budget of `limit` (#3734): `true`
+   * and counted when there was one left, `false` and nothing written when
+   * there was not. One statement, so two sends racing for the last place
+   * take it once; every earlier day's row is deleted in the same transaction.
+   */
+  reserveMailSend(day: string, limit: number): Promise<boolean>;
+  /**
+   * How many sends the UTC `day`'s budget has taken so far (#3781, the Fable
+   * review of #3796): what tells the mailer whether the day's recovery share
+   * is under pressure. Reads only; a day with no row is `0`.
+   */
+  mailSendsOn(day: string): Promise<number>;
+  /**
+   * Keep a notice of recovery the day's mail budget refused (#3743): owed to
+   * `address`, of `athleteId`'s account. A notice already owed to the same
+   * address gains `changes`, so one row an address is all the table ever
+   * holds, and takes the new notice's moment (#3781, the Fable review of
+   * #3796): the age limit ({@link SqlStore.dropOwedRecoveryNoticesBefore})
+   * goes by the row's newest change, so a change that joins a row nearly a
+   * week old is not deleted with it a day later, unsent.
+   */
+  oweRecoveryNotice(notice: OwedRecoveryNotice): Promise<void>;
+  /** Every notice still owed, the oldest first: at most `limit`. */
+  listOwedRecoveryNotices(limit: number): Promise<readonly OwedRecoveryNotice[]>;
+  /**
+   * The notice `owed` has gone: delete its row, unless a change joined it
+   * since it was read, which leaves it owed.
+   */
+  settleOwedRecoveryNotice(owed: OwedRecoveryNotice): Promise<void>;
+  /**
+   * Delete, unsent, every notice owed since before `at` (Unix seconds,
+   * #3781): the age limit that keeps an address from staying in the table
+   * for good when the mail cannot go. Answers how many it deleted.
+   */
+  dropOwedRecoveryNoticesBefore(at: number): Promise<number>;
+  /**
    * One page of the suspended accounts, most recently suspended first (#961):
    * at most `limit` of them after the (suspendedAt, id) position `after`, in
    * that order, or the first when it is `undefined`.
@@ -4857,6 +4909,19 @@ function storeOver(
             if (taken.outcome !== 'taken') return { outcome: taken.outcome };
             athleteId = taken.athleteId;
           }
+          // #3743: the addresses told of this recovery, read before the
+          // options below can clear them — a reset clears every address, and
+          // the rider must still hear of it at the ones they had.
+          const noticeTo = (
+            await trx
+              .selectFrom('recovery_email')
+              .select(['address', 'confirmed_at'])
+              .where('athlete_id', '=', athleteId)
+              .orderBy('address')
+              .execute()
+          )
+            .filter((row) => isEstablished({ confirmedAt: row.confirmed_at }, heldSince))
+            .map((row) => row.address);
           await trx
             .insertInto('device_key')
             .values({
@@ -4892,7 +4957,7 @@ function storeOver(
           if (recovery.resetCodeSha256s !== undefined) {
             await resetIn(trx, athleteId, at, publicKey, recovery.resetCodeSha256s);
           }
-          return { outcome: 'taken', athleteId };
+          return { outcome: 'taken', athleteId, noticeTo };
         }),
       ),
 
@@ -8431,6 +8496,95 @@ function storeOver(
         const row = await db.selectFrom('athlete').select('id').limit(1).executeTakeFirst();
         return row !== undefined;
       }),
+
+    oweRecoveryNotice: (notice) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const held = await trx
+            .selectFrom('owed_recovery_notice')
+            .select('changes')
+            .where('athlete_id', '=', notice.athleteId)
+            .where('address', '=', notice.address)
+            .executeTakeFirst();
+          const changes = [
+            ...new Set([...(held?.changes.split(',') ?? []), ...notice.changes]),
+          ].join(',');
+          await trx
+            .insertInto('owed_recovery_notice')
+            .values({
+              athlete_id: notice.athleteId,
+              address: notice.address,
+              changes,
+              at: notice.at,
+            })
+            .onConflict((conflict) =>
+              conflict.columns(['athlete_id', 'address']).doUpdateSet({ changes, at: notice.at }),
+            )
+            .execute();
+        }),
+      ),
+
+    listOwedRecoveryNotices: (limit) =>
+      exclusive(async () => {
+        const rows = await db
+          .selectFrom('owed_recovery_notice')
+          .selectAll()
+          .orderBy('at')
+          .orderBy('athlete_id')
+          .orderBy('address')
+          .limit(limit)
+          .execute();
+        return rows.map((row) => ({
+          athleteId: row.athlete_id,
+          address: row.address,
+          changes: row.changes.split(','),
+          at: row.at,
+        }));
+      }),
+
+    settleOwedRecoveryNotice: (owed) =>
+      exclusive(async () => {
+        await db
+          .deleteFrom('owed_recovery_notice')
+          .where('athlete_id', '=', owed.athleteId)
+          .where('address', '=', owed.address)
+          .where('changes', '=', owed.changes.join(','))
+          .execute();
+      }),
+
+    dropOwedRecoveryNoticesBefore: (at) =>
+      exclusive(async () => {
+        const result = await db
+          .deleteFrom('owed_recovery_notice')
+          .where('at', '<', at)
+          .executeTakeFirst();
+        return Number(result.numDeletedRows);
+      }),
+
+    mailSendsOn: (day) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('mail_send_budget')
+          .select('sent')
+          .where('day', '=', day)
+          .executeTakeFirst();
+        return row?.sent ?? 0;
+      }),
+
+    reserveMailSend: (day, limit) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          await trx.deleteFrom('mail_send_budget').where('day', '<', day).execute();
+          // Inserted at 1, or 1 added, only while under the limit: no row
+          // returned is a refusal, and nothing was written.
+          const taken = await sql<{ sent: number }>`insert into mail_send_budget (day, sent)
+            select ${day}, 1 where ${limit} > 0
+            on conflict (day) do update set sent = sent + 1
+            where mail_send_budget.sent < ${limit}
+            returning sent`.execute(trx);
+          return taken.rows.length > 0;
+        }),
+      ),
 
     getAnalysisSetting: () =>
       exclusive(async () => {

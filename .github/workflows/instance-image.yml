@@ -31,7 +31,8 @@
 # a commit, and the two images the build tooling itself runs (binfmt, BuildKit)
 # by digest. WF001 holds: no trigger that runs with secrets on a fork's code.
 #
-# ⚠️ A pull request runs publish and pull-only, like mirror-base-image.yml, so
+# ⚠️ A pull request runs publish and pull-only (as mirror-base-image.yml did
+# until #3776 took its pull request trigger away), so
 # the pipeline is proven on the change that alters it; it pushes only a
 # `sha-` candidate tag and promotes nothing. A fork's pull request has a
 # read-only token and no OIDC token, so it is skipped rather than failing.

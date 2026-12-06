@@ -18,7 +18,7 @@ import { NO_READING } from '../game/hud/fields';
 import type { RideWorkoutSnapshot } from '../ride/controller';
 import { mount, settle, type Mounted } from '../testing/mount';
 
-import { LEFT_LABEL, TARGET_LABEL, WorkoutNow } from './WorkoutNow';
+import { LEFT_IN_TEST_LABEL, LEFT_LABEL, TARGET_LABEL, WorkoutNow } from './WorkoutNow';
 
 let mounted: Mounted | undefined;
 afterEach(() => {
@@ -238,5 +238,97 @@ describe('what the card is not — #3658', () => {
     const broken = { ...snapshot(), timeline: undefined } as unknown as RideWorkoutSnapshot;
     const root = await render(broken);
     expect(root.innerHTML).toBe('');
+  });
+});
+
+describe('the 20-minute effort says its time left once — #3766', () => {
+  /** The 20-minute test's effort: one block of 1200 s, 480 s in, so 12:00 left. */
+  const effort = (): RideWorkoutSnapshot =>
+    snapshot(
+      {
+        elapsedSeconds: 600 + 480,
+        holdingWatts: 50,
+        nowRiding: '20 min free ride',
+        test: { kind: 'twenty-minute', stage: 'effort', endedBy: undefined, over: undefined },
+      },
+      [
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.5) },
+        { kind: 'free-ride', seconds: seconds(1200) },
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.5) },
+      ],
+    );
+
+  async function renderPaced(workout: RideWorkoutSnapshot, left: number): Promise<HTMLElement> {
+    mounted = await mount(
+      <WorkoutNow workout={workout} hasControl selfPaced={{ leftInTestSeconds: left }} />,
+    );
+    await settle();
+    return mounted.container;
+  }
+
+  it('draws "Left in the test" in the Target slot, and no "Left in this block" beside it', async () => {
+    const root = await renderPaced(effort(), 720);
+    const readings = [...root.querySelectorAll('[data-oyl-workout-now-reading]')];
+    expect(readings.map((each) => each.getAttribute('data-oyl-workout-now-reading'))).toEqual([
+      LEFT_IN_TEST_LABEL,
+    ]);
+    expect(reading(root, LEFT_IN_TEST_LABEL)).toEqual({
+      value: '12:00',
+      unit: '',
+      heard: 'Left in the test: 12:00',
+    });
+    // The time is drawn once and heard once: the effort is one block, so the
+    // block's own time left would be the same 12:00 a second time.
+    const drawn = [...root.querySelectorAll('.oyl-reading__value')].map((each) => each.textContent);
+    expect(drawn.filter((each) => each === '12:00')).toHaveLength(1);
+    const heard = [...root.querySelectorAll('.oyl-visually-hidden')].map(
+      (each) => each.textContent ?? '',
+    );
+    expect(heard.filter((each) => each.includes('12:00'))).toEqual(['Left in the test: 12:00']);
+    expect(root.textContent).not.toContain(LEFT_LABEL);
+    expect(root.textContent).not.toContain(TARGET_LABEL);
+  });
+
+  it('is the test’s time left, not the block’s, when the two differ', async () => {
+    // The card shows what the guidance says, never the block's own clock.
+    const root = await renderPaced(effort(), 65);
+    expect(reading(root, LEFT_IN_TEST_LABEL).value).toBe('1:05');
+    expect(root.textContent).not.toContain('12:00');
+  });
+
+  it('without selfPaced: the Target and the block’s time left, as before', async () => {
+    const root = await render(effort());
+    expect(
+      [...root.querySelectorAll('[data-oyl-workout-now-reading]')].map((each) =>
+        each.getAttribute('data-oyl-workout-now-reading'),
+      ),
+    ).toEqual([TARGET_LABEL, LEFT_LABEL]);
+    expect(reading(root, LEFT_LABEL).value).toBe('12:00');
+  });
+
+  it('finished: the test’s guidance under the protocol sentence and above "Now: …"', async () => {
+    mounted = await mount(
+      <WorkoutNow
+        workout={snapshot({
+          status: 'finished',
+          elapsedSeconds: 1800,
+          test: { kind: 'twenty-minute', stage: 'cool-down', endedBy: undefined, over: undefined },
+        })}
+        hasControl
+        testGuidance={<p data-oyl-test-cue="">The 20 minutes are done.</p>}
+      />,
+    );
+    await settle();
+    const root = mounted.container;
+    expect(root.querySelector('[data-oyl-workout-now]')).toBeNull();
+    const paragraphs = [...root.querySelectorAll(':scope > p')];
+    expect(paragraphs.map((each) => each.textContent)).toEqual([
+      'Finished — 30 min of 30 min',
+      'The 20 minutes are over. Spin easy.',
+      'The 20 minutes are done.',
+      'Now: 2 min at 105%',
+      'Holding 263 W.',
+    ]);
+    expect(paragraphs[2]?.hasAttribute('data-oyl-test-cue')).toBe(true);
   });
 });

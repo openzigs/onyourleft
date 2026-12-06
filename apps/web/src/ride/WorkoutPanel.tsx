@@ -145,7 +145,6 @@ import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
 import { startingPointSentence, testControl } from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
 import { shownCue, TEST_CUES, testGuidance } from '../workout/test-guidance';
-import { Reading } from '../design/Reading';
 import { WorkoutNow } from '../workout/WorkoutNow';
 import {
   REPLAN_KEEP_BUTTON,
@@ -745,10 +744,15 @@ export function WorkoutPanel({
           workout={workout}
           hasControl={trainer.hasControl}
           // #3685: the 20-minute effort's pace guide takes the band's place,
-          // and the card draws no Target reading beside it.
-          selfPaced={guidance?.pace !== undefined}
-          // #3685: the test's cue, its time left and the ramp's step, in the
-          // card between the protocol sentence and "Now: …".
+          // and the card draws no Target reading beside it. #3766: the test's
+          // time left is drawn in that slot, as the card's one clock.
+          selfPaced={
+            guidance?.pace === undefined || guidance.timeLeftSeconds === undefined
+              ? undefined
+              : { leftInTestSeconds: guidance.timeLeftSeconds }
+          }
+          // #3685: the test's cue and the ramp's step, in the card between the
+          // protocol sentence and "Now: …".
           testGuidance={
             <>
               {guidanceInput === undefined ? null : (
@@ -767,14 +771,6 @@ export function WorkoutPanel({
                       {text}
                     </span>
                   ))}
-                </p>
-              )}
-              {guidance?.timeLeftSeconds === undefined ? null : (
-                // #3685: the 20-minute effort's time left, large. #3658's now card
-                // holds the block's readings; this one is the test's, in the card.
-                <p data-oyl-test-left="">
-                  Left in the test{' '}
-                  <Reading value={formatDuration(guidance.timeLeftSeconds)} size="metric" />
                 </p>
               )}
               {guidanceInput?.rampStep === undefined ? null : (

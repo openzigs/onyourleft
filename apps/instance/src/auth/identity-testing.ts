@@ -75,7 +75,13 @@ import { createSealed, sha256, type Sealed } from '../sealed/sealed.ts';
 import { sealFor } from '../sealed/sealed-testing.ts';
 import { matchPath } from '../handler.ts';
 import { ROUTES } from '../routes.ts';
-import { createIdentity, DEFAULT_LIMITS, type Identity, type IdentityOptions } from './identity.ts';
+import {
+  createIdentity,
+  DEFAULT_LIMITS,
+  type Identity,
+  type IdentityOptions,
+  type RecoveryMailer,
+} from './identity.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { createRouting } from '../routing/routing.ts';
 import type { RoutingEngine } from '../routing/valhalla.ts';
@@ -159,6 +165,8 @@ export interface IdentityInstance {
   readonly mail: { address: string; token: string; subject: string; text: string }[];
   /** Mail a code confirming a recovery address would have sent (#865, #1194). */
   readonly confirmations: { address: string; token: string; subject: string; text: string }[];
+  /** Notices of recovery the instance would have sent (#3743). */
+  readonly notices: { address: string; subject: string; text: string }[];
   /**
    * POST or GET a JSON body; answers the status and the parsed body.
    *
@@ -253,8 +261,12 @@ export interface IdentityInstance {
 
 export async function startIdentityInstance(
   options: Partial<Omit<IdentityOptions, 'store' | 'origin' | 'now' | 'emailRecovery'>> & {
-    /** `'failing'`: email recovery on, with a mail transport that rejects every send. */
-    emailRecovery?: boolean | 'failing';
+    /**
+     * `'failing'`: email recovery on, with a mail transport that rejects every
+     * send. A function: on, with the mailer it makes over the world's store —
+     * the real SMTP mailer at a test's fake server (#3734).
+     */
+    emailRecovery?: boolean | 'failing' | ((store: SqlStore) => RecoveryMailer);
     /**
      * What the identity sees in place of the real store — for putting a
      * check-then-write race in a known order, which two concurrent calls in
@@ -394,6 +406,7 @@ export async function startIdentityInstance(
   const store = await openSqlStore(path);
   const mail: { address: string; token: string; subject: string; text: string }[] = [];
   const confirmations: { address: string; token: string; subject: string; text: string }[] = [];
+  const notices: { address: string; subject: string; text: string }[] = [];
   const {
     emailRecovery,
     storeSeenBy,
@@ -439,16 +452,21 @@ export async function startIdentityInstance(
       // that limit sets it.
       // And since #1192 every test of a sealed route is a sealed request, so
       // the sealed limits are not what these tests measured either.
+      // And one athlete's daily count of addresses given (the Fable review of
+      // #3769) would be what the hourly confirmation tests measured. A test
+      // of it sets it; a test's own `limits` replaces every one of these.
       limits: {
         ...DEFAULT_LIMITS,
         registrationPerAddress: { limit: 10_000, windowMs: 60_000 },
         sealedPerSession: { limit: 10_000, windowMs: 60_000 },
         sessionlessSealedPerAddress: { limit: 10_000, windowMs: 60_000 },
+        confirmationRequestsPerAthletePerDay: 10_000,
       },
       ...rest,
       store: storeSeenBy === undefined ? store : storeSeenBy(store),
       origin,
       now: () => clock.ms,
+      ...(typeof emailRecovery === 'function' ? { emailRecovery: emailRecovery(store) } : {}),
       ...(emailRecovery === true || emailRecovery === 'failing'
         ? {
             emailRecovery: {
@@ -460,6 +478,11 @@ export async function startIdentityInstance(
               confirm: (address, token, written) => {
                 if (emailRecovery === 'failing') return Promise.reject(new Error('no mail'));
                 confirmations.push({ address, token, ...written });
+                return Promise.resolve();
+              },
+              notice: (address, written) => {
+                if (emailRecovery === 'failing') return Promise.reject(new Error('no mail'));
+                notices.push({ address, ...written });
                 return Promise.resolve();
               },
             },
@@ -823,6 +846,10 @@ export async function startIdentityInstance(
     const text = await response.text();
     const body = text === '' ? null : (JSON.parse(text) as unknown);
     remember(callOptions.body, body, signers.get(response));
+    // #3743: every mail is sent after its request is answered. A test reads
+    // `mail` straight after `call`, so `call` waits for the queue; a test of
+    // the queue itself uses `request`, which does not.
+    await identity.mailSettled();
     return { status: response.status, body };
   };
 
@@ -855,6 +882,7 @@ export async function startIdentityInstance(
     tactics,
     admin: madeAdmin.value,
     confirmations,
+    notices,
     call,
     request,
     answeringAs: (path, answer) => async (request) => {

@@ -127,8 +127,23 @@ export type FromWorker =
        */
       readonly unheldRoom?: string;
     }
-  /** This worker's seats on the road changed (#3749): counts only. */
-  | { readonly type: 'seats'; readonly seated: number; readonly held: number }
+  /**
+   * This worker's seats on the road changed (#3749): the counts, and since
+   * #3793 whose the held ones are — a room id and an athlete id each — so the
+   * router can tell that rider's socket from a stranger's before its hello.
+   * Held in memory only, and written to no log.
+   */
+  | {
+      readonly type: 'seats';
+      readonly seated: number;
+      readonly held: number;
+      readonly holders: readonly (readonly [roomId: string, athleteId: string])[];
+    }
+  /**
+   * A socket taken on probation has been seated (#3793): a rider is back in
+   * their seat, and its probation place is free for the next one.
+   */
+  | { readonly type: 'probation-seated'; readonly socketId: string }
   /** May a hello take a new seat? (#3749) Answered `seat-granted`. */
   | { readonly type: 'seat-take'; readonly id: number }
   /** A `seat-granted` `ok` is given back: its hello has been handled, and `seats` sent first. */

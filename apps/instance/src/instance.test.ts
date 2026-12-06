@@ -10,7 +10,7 @@
 
 import { spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo, type Socket } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -31,13 +31,20 @@ import { RETRY_PERIOD_MS } from './history/history.ts';
 import { startInstance, type InstanceOptions, type StartedInstance } from './instance.ts';
 import type { SweepTimers } from './node-listener.ts';
 import { freeLoopbackPort, testConfig } from './instance-testing.ts';
+import { ROOM_LOST } from './room/close-codes.ts';
 import { joinRoom, type RoomClient } from './room/node/router-testing.ts';
 import { until } from './room/node/node-room-testing.ts';
 import { readDiscordTokenFile, readServerConfig, type ServerConfig } from './server-config.ts';
 import { migrateForDeploy, migratingMarker, openServingStore } from './store/serving.ts';
 import type { SyncItemWrite } from './store/sql-store.ts';
-import { deviceKeyFixture, migrateAllBut, registrationFixture } from './store/testing/index.ts';
-import type { Caller } from './auth/identity.ts';
+import {
+  deviceKeyFixture,
+  migrateAllBut,
+  registrationFixture,
+  seedWorld,
+} from './store/testing/index.ts';
+import { startSmtpFake } from './mail/testing/smtp-fake.ts';
+import { OWED_NOTICE_MAX_AGE_SECONDS, type Caller } from './auth/identity.ts';
 import { RIDE_INPUT } from './analysis/agent-testing.ts';
 import { MASKING_ITEM_KEY, type MaskingItemBody } from './analysis/hosted.ts';
 import { importSecretKey, sealHostedKey } from './analysis/hosted-key.ts';
@@ -122,7 +129,7 @@ async function start(
   extra: {
     config?: Partial<Config>;
     resolve?: Resolver;
-    timing?: Pick<InstanceOptions, 'now' | 'sweepTimers' | 'defaultCountdownMs'>;
+    timing?: Pick<InstanceOptions, 'now' | 'sweepTimers' | 'defaultCountdownMs' | 'mailDrainMs'>;
     hosted?: Pick<InstanceOptions, 'hostedFetch'>;
     voice?: Pick<InstanceOptions, 'discordFetch' | 'voiceInviteWaitMs'>;
   } = {},
@@ -255,7 +262,7 @@ describe('the running instance forgets every rate-limited address when its windo
     // #784: the rooms' sweep is armed beside it, on the next ten-minute
     // boundary, through the same timers. Held apart here, so what follows
     // reads the rate limits' alone.
-    expect(pending).toHaveLength(4);
+    expect(pending).toHaveLength(5);
     const roomsSweep = pending.find((entry) => entry.at % ROOM_SWEEP_PERIOD_MS === 0);
     expect(roomsSweep?.at).toBe(Math.ceil(clock.ms / ROOM_SWEEP_PERIOD_MS) * ROOM_SWEEP_PERIOD_MS);
     pending.splice(pending.indexOf(roomsSweep!), 1);
@@ -271,6 +278,11 @@ describe('the running instance forgets every rate-limited address when its windo
       Math.ceil(clock.ms / NOTICE_RETENTION_SWEEP_PERIOD_MS) * NOTICE_RETENTION_SWEEP_PERIOD_MS,
     );
     pending.splice(pending.indexOf(noticeSweep!), 1);
+    // #3781: and the owed recovery notices' hourly try, with SMTP off too,
+    // since it deletes what is past its age limit: on the next hour as well.
+    const owedSweep = pending.find((entry) => entry.at % 3_600_000 === 0);
+    expect(owedSweep?.at).toBe(Math.ceil(clock.ms / 3_600_000) * 3_600_000);
+    pending.splice(pending.indexOf(owedSweep!), 1);
     await signIn(instance.url, 'Ann Rider', Math.floor(clock.ms / 1000));
     const held = instance.heldRateLimitKeys();
     expect(held).toBeGreaterThan(1);
@@ -293,8 +305,9 @@ describe('the running instance forgets every rate-limited address when its windo
     expect(pending).toHaveLength(1);
     await instance.stop();
     running = undefined;
-    // Every sweep is stopped: the rate limits', the rooms', the jobs' and the notices'.
-    expect(cleared).toBe(4);
+    // Every sweep is stopped: the rate limits', the rooms', the jobs', the
+    // notices' and the owed recovery notices'.
+    expect(cleared).toBe(5);
     expect(pending).toHaveLength(0);
   });
 });
@@ -510,6 +523,177 @@ describe('the entry point opens the store — #780 (from #861: every identity ro
   });
 });
 
+describe('the SMTP mailer, wired — #3734', () => {
+  it('tries the notices it owes once it starts, and again every hour (#3743)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    // Three athletes, each owed a notice of recovery.
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    const owed = await seeding.listOwedRecoveryNotices(10);
+    await seeding.close();
+    expect(owed).toHaveLength(3);
+    // A mail server on the loopback address whose certificate the instance
+    // does not trust: each try reaches it, fails its handshake as `tls`, and
+    // leaves every notice owed for the next.
+    const server = await startSmtpFake({ tls: 'implicit' });
+    try {
+      const clock = { ms: 1_790_000_000_000 };
+      const pending: { at: number; run: () => void }[] = [];
+      const timers: SweepTimers = {
+        now: () => clock.ms,
+        setTimeout: (run, delayMs) => {
+          const entry = { at: clock.ms + delayMs, run };
+          pending.push(entry);
+          return entry;
+        },
+        clearTimeout: (handle) => {
+          const at = pending.indexOf(handle as { at: number; run: () => void });
+          if (at >= 0) pending.splice(at, 1);
+        },
+      };
+      const mail = {
+        host: '127.0.0.1',
+        port: server.port,
+        tls: 'implicit' as const,
+        user: 'mailer',
+        password: 'synthetic-password-opens-nothing',
+        from: 'recovery@example.org',
+        dailyBudget: 80,
+      };
+      const { instance, lines } = await start(
+        path,
+        { mail },
+        { timing: { now: () => clock.ms, sweepTimers: timers } },
+      );
+      await instance.opened;
+      const failedTls = () =>
+        lines.filter((line) => line === '{"event":"mail","state":"failed","code":"tls"}').length;
+      await until(() => failedTls() === 1, 'the first try', WAIT_MS);
+      // The next hour's boundary: every sweep due then runs, the owed notices' among them.
+      const hour = Math.ceil(clock.ms / 3_600_000) * 3_600_000;
+      clock.ms = hour;
+      for (const entry of pending.filter((each) => each.at === hour)) entry.run();
+      await until(() => failedTls() === 2, 'the hourly try', WAIT_MS);
+      await running?.stop();
+      running = undefined;
+      const after = await openSqlStore(path);
+      expect(await after.listOwedRecoveryNotices(10)).toEqual(owed);
+      await after.close();
+      expect(lines.join('\n')).not.toContain('@example.org');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('with SMTP off, still deletes a notice owed past its age limit (#3781)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    const [first] = await seeding.listOwedRecoveryNotices(10);
+    await seeding.close();
+    // A week and a second after the seeded notices were owed.
+    const clock = { ms: (first!.at + OWED_NOTICE_MAX_AGE_SECONDS + 1) * 1000 };
+    const { instance } = await start(path, {}, { timing: { now: () => clock.ms } });
+    await instance.opened;
+    const owedNow = async () => {
+      const reading = await openSqlStore(path);
+      try {
+        return await reading.listOwedRecoveryNotices(10);
+      } finally {
+        await reading.close();
+      }
+    };
+    const started = Date.now();
+    while ((await owedNow()).length > 0) {
+      if (Date.now() - started > WAIT_MS) throw new Error('timed out waiting for the age limit');
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    expect(await owedNow()).toEqual([]);
+  });
+
+  it('a stop waits for a mail in hand, but no longer than its bound (#3781)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    await seeding.close();
+    // A mail server that accepts the connection and never greets: the
+    // mailer would wait its 10 s greeting timeout on the first owed notice.
+    const server = await startSmtpFake({ tls: 'starttls', silent: true });
+    try {
+      const mail = {
+        host: '127.0.0.1',
+        port: server.port,
+        tls: 'starttls' as const,
+        user: 'mailer',
+        password: 'synthetic-password-opens-nothing',
+        from: 'recovery@example.org',
+        dailyBudget: 80,
+      };
+      // The seeded notices' own time, so none is past its age limit.
+      const { instance } = await start(
+        path,
+        { mail },
+        { timing: { now: () => 1_790_000_000_000, mailDrainMs: 400 } },
+      );
+      await instance.opened;
+      await until(() => server.connections() === 1, 'the first owed notice', WAIT_MS);
+      const stopping = Date.now();
+      await running?.stop();
+      running = undefined;
+      const took = Date.now() - stopping;
+      // It waited for the mail queue, and gave up at the bound, not the server's timeout.
+      expect(took).toBeGreaterThanOrEqual(350);
+      expect(took).toBeLessThan(4_000);
+    } finally {
+      await server.close();
+    }
+  });
+
+  const recoverEmail = (url: string) =>
+    fetch(`${url}/v1/auth/recover/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ address: 'nobody@example.org' }),
+    });
+  const token = 't'.repeat(40);
+  const scrape = async (url: string) =>
+    (await fetch(`${url}/metrics`, { headers: { authorization: `Bearer ${token}` } })).text();
+
+  it('configured, turns email recovery on and counts mail in /metrics; unconfigured, the route is not_found as before', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const mail = {
+      host: 'smtp.example.org',
+      port: 465,
+      tls: 'implicit' as const,
+      user: 'mailer',
+      password: 'synthetic-password-opens-nothing',
+      from: 'recovery@example.org',
+      dailyBudget: 80,
+    };
+    const { instance } = await start(path, { metrics: true, metricsToken: token, mail });
+    expect((await recoverEmail(instance.url)).status).toBe(204);
+    const metrics = await scrape(instance.url);
+    expect(metrics).toContain('\noyl_mail_sent_total 0\n');
+    expect(metrics).toContain('\noyl_mail_failed_total 0\n');
+    expect(metrics).toContain('\noyl_mail_budget_refused_total 0\n');
+    // #3781: the mail queue's drops, wired from the identity.
+    expect(metrics).toContain('\noyl_mail_queue_dropped_total 0\n');
+    // The Fable review of #3796: recovery codes the per-athlete cap dropped.
+    expect(metrics).toContain('\noyl_mail_recovery_capped_total 0\n');
+    await running?.stop();
+    running = undefined;
+
+    const { instance: plain } = await start(path, { metrics: true, metricsToken: token });
+    const refused = await recoverEmail(plain.url);
+    expect(refused.status).toBe(404);
+    expect(await scrape(plain.url)).not.toContain('oyl_mail_');
+  });
+});
+
 describe('an instance’s ceilings on rooms, on the running instance — #3749', () => {
   /** A real instance with one group ride open, `ride`, and these ceilings. */
   async function ceilinged(overrides: Partial<ServerConfig>, rooms: readonly string[] = ['ride']) {
@@ -604,6 +788,45 @@ describe('an instance’s ceilings on rooms, on the running instance — #3749',
       type: 'welcome',
       riderId: first?.type === 'welcome' ? first.riderId : -1,
     });
+  });
+
+  it('knows a rider coming back by the rejoin token of their ticket: a stranger’s socket a moment old makes way — #3793', async () => {
+    const { instance } = await ceilinged({
+      roomCeilings: { sockets: 2, rooms: undefined, seated: undefined },
+    });
+    const ann = await seat(instance.url, 'Ann');
+    const bob = await seat(instance.url, 'Bob');
+    await until(() => welcomedIn(ann.client) && welcomedIn(bob.client), 'two welcomes', WAIT_MS);
+    ann.client.socket.terminate();
+    await until(() => instance.router.counts().sockets === 1, 'ann’s socket to go', WAIT_MS);
+    // Her ticket first, so that the strangers' sockets are as young as can be
+    // when she comes back: far younger than the router's minimum age.
+    const answer = await fetch(`${instance.url}/v1/rooms/ride/ticket`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${ann.rider.sessionToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ declaredMassKilograms: 72 }),
+    });
+    expect(answer.status).toBe(200);
+    const minted = (await answer.json()) as { ticket: string; rejoinToken: string };
+    // Two sockets that say nothing: her freed place, and the one probation
+    // place her held seat opens.
+    for (let i = 0; i < 2; i += 1)
+      clients.push(await joinRoom(wsUrl(instance.url), 'ride', undefined));
+    expect(instance.router.counts().sockets).toBe(3);
+    const again = await joinRoom(wsUrl(instance.url), 'ride', minted.ticket, {
+      rejoinToken: minted.rejoinToken,
+    });
+    clients.push(again);
+    const first = ann.client.messages.find((m) => m.type === 'welcome');
+    await until(() => again.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(again.messages[0]).toMatchObject({
+      type: 'welcome',
+      riderId: first?.type === 'welcome' ? first.riderId : -1,
+    });
+    expect(instance.router.refusals()).toEqual({});
   });
 
   it('answers instance_full for a new room at the rooms ceiling, stores no route, and starts no other room', async () => {
@@ -986,6 +1209,256 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
       expect((await fresh.getRoomCourse('race-1'))?.raceStartedAt).not.toBeNull();
     } finally {
       await fresh.close();
+    }
+  });
+});
+
+const UPGRADE_HEADERS =
+  'Host: instance.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' +
+  'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n';
+
+/**
+ * One upgrade request on a raw socket, as a client that follows no URL rules
+ * sends it: what was answered, whole, once the instance has closed the
+ * connection — or what had arrived by `WELCOMES_WAIT_MS`, with `closed` false.
+ */
+function rawUpgrade(port: number, target: string): Promise<{ answer: string; closed: boolean }> {
+  return new Promise((resolve) => {
+    let answer = '';
+    const socket = connect(port, '127.0.0.1');
+    const late = setTimeout(() => {
+      socket.destroy();
+      resolve({ answer, closed: false });
+    }, WELCOMES_WAIT_MS);
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      answer += chunk;
+    });
+    socket.on('error', () => undefined);
+    socket.once('close', () => {
+      clearTimeout(late);
+      resolve({ answer, closed: true });
+    });
+    socket.write(`GET ${target} HTTP/1.1\r\n${UPGRADE_HEADERS}`);
+  });
+}
+
+/**
+ * An upgrade request whose sender is gone before it can be answered: the
+ * request written, and the connection reset (a TCP RST) as soon as it is. `then`
+ * is sent first when the instance answers the handshake, for a peer that
+ * misbehaves only once it has been accepted.
+ */
+function upgradeThenReset(port: number, requestLine: string, then?: Buffer): Promise<void> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => undefined);
+    socket.once('close', () => resolve());
+    if (then === undefined) {
+      socket.write(`${requestLine}\r\n${UPGRADE_HEADERS}`, () => socket.resetAndDestroy());
+      return;
+    }
+    const late = setTimeout(() => socket.resetAndDestroy(), WELCOMES_WAIT_MS);
+    socket.once('data', () => {
+      clearTimeout(late);
+      socket.write(then, () => socket.resetAndDestroy());
+    });
+    socket.write(`${requestLine}\r\n${UPGRADE_HEADERS}`);
+  });
+}
+
+describe('an upgrade the instance refuses never ends it', () => {
+  let spawned: ChildProcessByStdio<null, Readable, Readable> | undefined;
+  afterEach(() => {
+    if (spawned?.exitCode === null && spawned.signalCode === null) spawned.kill('SIGKILL');
+    spawned = undefined;
+  });
+
+  /**
+   * The instance as `serve.ts` runs it, in a process of its own — what an
+   * error nothing handles ends is that process, with every room in it — with
+   * one ride open, `ride-1`, and Ann seated in it on a real socket.
+   */
+  async function instanceWithARide(env: Readonly<Record<string, string>> = {}) {
+    const dir = await freshDirectory();
+    const path = join(dir, 'instance.sqlite');
+    await migrateForDeploy(path);
+    const report = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      expect(
+        await runCommand(
+          ['room-open', 'ride-1', '--kind', 'ride', '--length', '100000', '--countdown', '0'],
+          { database: path },
+        ),
+      ).toBe(0);
+    } finally {
+      report.mockRestore();
+    }
+    const port = await freeLoopbackPort();
+    const child = spawn(process.execPath, [MAIN], {
+      cwd: INSTANCE,
+      env: {
+        ...process.env,
+        OYL_INSTANCE_COMMIT: COMMIT,
+        OYL_INSTANCE_PORT: String(port),
+        OYL_INSTANCE_DATABASE: path,
+        OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
+        OYL_INSTANCE_REGISTRATION: 'open',
+        OYL_INSTANCE_ROOM_WORKERS: '1',
+        ...env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    spawned = child;
+    let printed = '';
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', (chunk: Buffer | string) => {
+        printed += chunk.toString();
+      });
+    }
+    const listening = listeningOn(child);
+    listening.catch(() => undefined);
+    const url = `http://127.0.0.1:${String(port)}`;
+    expect(await listening).toBe(url);
+    const ann = await signIn(url, 'Ann');
+    const annSocket = await joinRoom(
+      wsUrl(url),
+      'ride-1',
+      await ticket(url, ann.sessionToken, 'ride-1'),
+    );
+    clients.push(annSocket);
+    await until(() => annSocket.messages.length > 0, 'a welcome', WELCOMES_WAIT_MS);
+    annSocket.report(1, 200);
+    return { child, port, url, annSocket, printed: () => printed };
+  }
+
+  /** The same process, still serving; and the ride Ann is in, still sending frames. */
+  async function stillUp(world: Awaited<ReturnType<typeof instanceWithARide>>): Promise<void> {
+    const frames = (): number => world.annSocket.messages.filter((m) => m.type === 'frame').length;
+    const framesBefore = frames();
+    // A frame a second: by the next one, an error raised by the requests above has been.
+    await until(() => frames() > framesBefore, 'a frame afterwards', ACROSS_THE_LINE_WAIT_MS);
+    expect(world.child.exitCode, world.printed()).toBeNull();
+    expect(world.child.signalCode).toBeNull();
+    expect((await fetch(`${world.url}/health`)).status).toBe(200);
+    expect(world.annSocket.socket.readyState).toBe(world.annSocket.socket.OPEN);
+  }
+
+  it('answers a target that is no URL 400 and closes it, stays up with a ride under way, and prints nothing of it', async () => {
+    const world = await instanceWithARide();
+    const printedBefore = world.printed().length;
+    // Each is a request-target Node's HTTP parser passes on and the URL parser
+    // refuses; the last carries a query, which is no more printed than a path.
+    const targets = ['//', '//[', '//x:y/', '/\\', '//[oyl-probe?ticket=oyl-probe-secret'];
+    for (const target of targets) {
+      const { answer, closed } = await rawUpgrade(world.port, target);
+      expect(answer.split('\r\n')[0], target).toBe('HTTP/1.1 400 Bad Request');
+      expect(closed, target).toBe(true);
+    }
+    await stillUp(world);
+
+    // All it printed since is the `/health` asked just above: a record a
+    // refused upgrade printed, whatever it held, would be a line more.
+    const since = world.printed().slice(printedBefore);
+    for (const fragment of ['oyl-probe', '127.0.0.1']) {
+      expect(since.includes(fragment), `printed: ${fragment}`).toBe(false);
+    }
+    const records = since
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { event?: unknown; route?: unknown });
+    expect(records.map(({ event, route }) => [event, route])).toEqual([['request', '/health']]);
+  });
+
+  it.each([
+    ['a target that is no URL (400)', 'GET //[ HTTP/1.1'],
+    ['a POST to a room’s socket (400)', 'POST /v1/rooms/ride-1/socket HTTP/1.1'],
+    ['a room there is none of (404)', 'GET /v1/rooms/no-such-room/socket HTTP/1.1'],
+    ['a room’s socket, handed to its worker', 'GET /v1/rooms/ride-1/socket HTTP/1.1'],
+    ['a path that is no room’s socket', 'GET /nothing HTTP/1.1'],
+  ])('stays up when the peer resets the connection after asking for %s', async (_, requestLine) => {
+    const world = await instanceWithARide();
+    for (let sent = 0; sent < 8; sent += 1) await upgradeThenReset(world.port, requestLine);
+    await stillUp(world);
+  });
+
+  it('stays up when a peer refused in words, the instance full, sends a frame no client may and resets', async () => {
+    // One socket and no more: Ann's. The next is accepted only to be told why not.
+    const world = await instanceWithARide({ OYL_INSTANCE_MAX_ROOM_SOCKETS: '1' });
+    // A text frame that is not masked, which a server must refuse (RFC 6455 §5.1).
+    const unmasked = Buffer.from([0x81, 0x01, 0x41]);
+    for (let sent = 0; sent < 4; sent += 1) {
+      await upgradeThenReset(world.port, 'GET /v1/rooms/ride-1/socket HTTP/1.1', unmasked);
+      await upgradeThenReset(world.port, 'GET /v1/rooms/ride-1/socket HTTP/1.1');
+    }
+    await stillUp(world);
+  });
+
+  it('stays up when a worker dies holding sockets whose peers have reset, and tells the riders it held', async () => {
+    const world = await instanceWithARide();
+    // Sockets handed to the worker and answered by it, which the router keeps a copy of.
+    const held = await Promise.all(
+      Array.from(
+        { length: 4 },
+        () =>
+          new Promise<Socket>((resolve) => {
+            const socket = connect(world.port, '127.0.0.1');
+            socket.on('error', () => undefined);
+            socket.once('data', () => resolve(socket));
+            socket.write(`GET /v1/rooms/ride-1/socket HTTP/1.1\r\n${UPGRADE_HEADERS}`);
+          }),
+      ),
+    );
+    const found = spawnSync('pgrep', ['-P', String(world.child.pid)], { encoding: 'utf8' });
+    const workers = found.stdout.split('\n').filter((line) => line !== '');
+    expect(workers).toHaveLength(1);
+    const worker = Number(workers[0]);
+    // The worker is stopped, so it never says the sockets closed; then they
+    // are reset, and it is killed: the router writes each copy a close frame.
+    process.kill(worker, 'SIGSTOP');
+    await Promise.all(
+      held.map(
+        (socket) =>
+          new Promise<void>((done) => {
+            socket.once('close', () => done());
+            socket.resetAndDestroy();
+          }),
+      ),
+    );
+    process.kill(worker, 'SIGKILL');
+    expect(await world.annSocket.closed).toEqual(ROOM_LOST);
+    // A moment for an error the writes raised to be thrown, were nobody listening.
+    await new Promise((done) => setTimeout(done, 250));
+    expect(world.child.exitCode, world.printed()).toBeNull();
+    expect(world.child.signalCode).toBeNull();
+    expect((await fetch(`${world.url}/health`)).status).toBe(200);
+  });
+
+  it('closes the socket, and stays up, if the router’s upgrade throws', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const { instance, lines } = await start(path);
+    // Every line the start itself logs, logged.
+    await Promise.all([instance.opened, instance.hostedKeyReported, instance.keysMaintained]);
+    const printedBefore = lines.length;
+    vi.spyOn(instance.router, 'upgrade').mockImplementation(() => {
+      throw new Error('oyl-probe');
+    });
+    try {
+      const { port } = instance.listening.server.address() as AddressInfo;
+      expect(await rawUpgrade(port, '/v1/rooms/ride-1/socket')).toEqual({
+        answer: '',
+        closed: true,
+      });
+      expect((await fetch(`${instance.url}/health`)).status).toBe(200);
+      // All it logged since is the `/health` asked just above: nothing of the
+      // request that got no further, nor of what was thrown.
+      const records = lines
+        .slice(printedBefore)
+        .map((line) => JSON.parse(line) as { event?: unknown; route?: unknown });
+      expect(records.map(({ event, route }) => [event, route])).toEqual([['request', '/health']]);
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 });
