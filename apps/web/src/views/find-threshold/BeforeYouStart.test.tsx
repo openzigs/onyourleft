@@ -147,6 +147,8 @@ describe('Before you start — #3684', () => {
 
   it('with no threshold, 75 kg, riding now and then: 150 W from the answers and the weight', async () => {
     await open(stubAnalysis(OWNER, [], athlete({ mass: kilograms(75) })));
+    // The owner's ruling on #3797 (2026-12-06), so the watts are not read as a threshold.
+    expect(startingPointSection()?.querySelector('h3')?.textContent).toBe('Where the test starts');
     expect(startingPointSection()?.textContent).toContain(
       '150 W, from your answers and your weight.',
     );

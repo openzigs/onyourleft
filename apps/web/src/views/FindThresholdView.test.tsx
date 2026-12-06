@@ -11,7 +11,7 @@
  * drawn, and the links in it.
  */
 
-import { kilograms, RAMP_TEST, unixSeconds, watts } from '@onyourleft/domain';
+import { kilograms, RAMP_TEST, seconds, unixSeconds, watts } from '@onyourleft/domain';
 import { activityId, athleteId, type AthleteRecord } from '@onyourleft/store';
 import type { JSX } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -42,6 +42,7 @@ import {
 } from '../workouts/find-threshold/text';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { workoutStub } from '../workouts/testing';
+import { THRESHOLD_TEMPLATES } from './find-threshold/BeforeYouStart';
 import { FindThresholdView } from './FindThresholdView';
 import { RideView } from './RideView';
 import { WorkoutsView } from './WorkoutsView';
@@ -170,7 +171,7 @@ describe('Find your threshold — #3683', () => {
     // The 20-minute test cannot be ridden self-paced yet (#3686), so the ramp, and no other.
     expect(queryAll(shown ?? document, 'h3').map((each) => each.textContent)).toEqual([
       'Ramp test · about 30 minutes',
-      'Or: 20-minute test · about an hour',
+      'Or: 20-minute test · about 50 minutes',
     ]);
     expect(shown?.textContent).toContain(TWENTY_MINUTE_NOT_OFFERED_NOTE);
     const links = queryAll<HTMLAnchorElement>(shown ?? document, 'a');
@@ -198,7 +199,7 @@ describe('Find your threshold — #3683', () => {
     await settle();
     const shown = suggestion();
     expect(queryAll(shown ?? document, 'h3').map((each) => each.textContent)).toEqual([
-      '20-minute test · about an hour',
+      '20-minute test · about 50 minutes',
       'Or: Ramp test · about 30 minutes',
     ]);
     const choose = queryAll<HTMLAnchorElement>(shown ?? document, 'a').find(
@@ -212,6 +213,37 @@ describe('Find your threshold — #3683', () => {
     expect(choose?.className).toContain('oyl-button--secondary');
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toHaveLength(1);
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)[0]?.textContent).toBe(NEXT_BEFORE_YOU_START);
+  });
+
+  it('says each test’s length from its template, as the step’s Time does — owner’s ruling on #3797', async () => {
+    // A ramp whose warm-up is two minutes longer and a 20-minute test whose
+    // cool-down is ten minutes longer: both headings follow, with no number typed.
+    const [warmUp] = RAMP_TEST.template.warmUp;
+    const [coolDown] = THRESHOLD_TEMPLATES['twenty-minute'].coolDown;
+    if (warmUp === undefined || coolDown?.kind !== 'ramp') {
+      throw new Error('no warm-up, or the cool-down is not a ramp');
+    }
+    const templates = {
+      ramp: { ...RAMP_TEST.template, warmUp: [{ ...warmUp, seconds: seconds(600) }] },
+      'twenty-minute': {
+        ...THRESHOLD_TEMPLATES['twenty-minute'],
+        coolDown: [{ ...coolDown, seconds: seconds(coolDown.seconds + 600) }],
+      },
+    };
+    globalThis.location.hash =
+      '#/workouts/find-threshold?riding=now-and-then&paced=no&time=half-hour';
+    mounted = await mount(
+      <FindThresholdView
+        analysis={undefined}
+        query="riding=now-and-then&paced=no&time=half-hour"
+        templates={templates}
+      />,
+    );
+    await settle();
+    expect(queryAll(suggestion() ?? document, 'h3').map((each) => each.textContent)).toEqual([
+      'Ramp test · about 35 minutes',
+      'Or: 20-minute test · about 60 minutes',
+    ]);
   });
 
   it('a plain press marks the entry as the app’s; a press for a new tab is left to the browser — #3746', async () => {

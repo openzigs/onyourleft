@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 
 import { bannedWordIn } from '../../privacy/no-medical-wording';
 import {
+  aboutMinutes,
   linkStartingPoint,
   riddenAgainst,
   timeText,
@@ -61,6 +62,23 @@ describe('the step’s Time, from the template’s own seconds — #3684 rule 4'
         'a cool-down.',
     );
     expect(timeText('ramp', rampWithWarmUp(11))).toContain('an 11-minute warm-up');
+  });
+
+  it('says one length, the headings’ and the Time’s alike — owner’s ruling on #3797', () => {
+    // The ramp's 42 minutes as written are every step to 24; most riders
+    // stop after 12 to 15 of them, and the warm-up and cool-down are counted.
+    expect(aboutMinutes('ramp', RAMP_TEST.template)).toBe(30);
+    expect(aboutMinutes('ramp', rampWithWarmUp(10))).toBe(35);
+    expect(aboutMinutes('twenty-minute', TWENTY_MINUTE_TEST.template)).toBe(50);
+    for (const [test, template] of [
+      ['ramp', RAMP_TEST.template],
+      ['ramp', rampWithWarmUp(10)],
+      ['twenty-minute', TWENTY_MINUTE_TEST.template],
+    ] as const) {
+      expect(timeText(test, template)).toMatch(
+        new RegExp(`^About ${String(aboutMinutes(test, template))} minutes: `),
+      );
+    }
   });
 
   it('says the 20-minute test’s hard minutes and effort from its blocks', () => {

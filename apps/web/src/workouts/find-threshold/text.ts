@@ -51,14 +51,18 @@ export const TIME_CHOICES: readonly (readonly [TimeToday, string])[] = [
 
 export const SUGGESTION_HEADING = 'Our suggestion';
 
-/** A test's name and length, as its heading says them. */
-export const TEST_TITLES: Readonly<Record<ThresholdTestKind, string>> = {
-  ramp: 'Ramp test · about 30 minutes',
-  'twenty-minute': '20-minute test · about an hour',
-};
+/**
+ * A test's name and length, as its heading says them. `minutes` is
+ * `before-you-start.ts` §`aboutMinutes`, from the template's own seconds,
+ * the same number the *Before you start* step's Time says (owner's ruling on
+ * #3797, 2026-12-06: the two had drifted apart).
+ */
+export function testTitle(test: ThresholdTestKind, minutes: number): string {
+  return `${TEST_NAMES[test]} · about ${String(minutes)} minutes`;
+}
 
-export function otherTitle(test: ThresholdTestKind): string {
-  return `Or: ${TEST_TITLES[test]}`;
+export function otherTitle(test: ThresholdTestKind, minutes: number): string {
+  return `Or: ${testTitle(test, minutes)}`;
 }
 
 export const RAMP_REASONS: readonly string[] = [
@@ -173,7 +177,11 @@ export const CALIBRATION =
   "This app does not run your trainer's calibration. If your trainer has one in its maker's " +
   'app, run it after ten minutes of riding, then come back.';
 
-export const STARTING_POINT_HEADING = 'Your starting point';
+/**
+ * The owner's ruling on #3797, 2026-12-06: "Where the test starts", so the
+ * watts under it are not read as the rider's threshold before the test.
+ */
+export const STARTING_POINT_HEADING = 'Where the test starts';
 
 /** Where a starting point came from, in words (`startingPoint`'s `from`). */
 export const STARTING_POINT_FROM: Readonly<

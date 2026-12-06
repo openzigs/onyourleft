@@ -75,7 +75,7 @@ const sum = (blocks: readonly TemplateBlock[], of: (block: TemplateBlock) => num
 const minutes = (seconds: number): number => Math.round(seconds / 60);
 
 /** A whole number of minutes to the nearest five, for "about N minutes". */
-const aboutMinutes = (seconds: number): number => Math.round(seconds / 300) * 5;
+const toNearestFive = (seconds: number): number => Math.round(seconds / 300) * 5;
 
 /** "a" or "an" before a number said aloud: an 8, an 11, an 18, an 80-something. */
 function article(value: number): string {
@@ -117,27 +117,51 @@ function rampStepsForMostRiders(template: ThresholdTest['template']): {
 }
 
 /**
+ * How long the test takes in all, in seconds, from `template`'s own seconds:
+ * for the ramp, the warm-up, the steps most riders ride
+ * ({@link rampStepsForMostRiders}, the middle of its range) and the
+ * cool-down; for the 20-minute test, every block.
+ */
+function totalSeconds(test: ThresholdTestKind, template: ThresholdTest['template']): number {
+  const warmUp = sum(template.warmUp, blockSeconds);
+  const coolDown = sum(template.coolDown, blockSeconds);
+  if (test === 'ramp') {
+    const { low, high, stepSeconds } = rampStepsForMostRiders(template);
+    return warmUp + ((low + high) / 2) * stepSeconds + coolDown;
+  }
+  return warmUp + sum(template.mainSet.blocks, blockSeconds) + coolDown;
+}
+
+/**
+ * The "about N minutes" a test takes, to the nearest five: the one number
+ * the step's Time ({@link timeText}) and the Find your threshold screen's
+ * headings (`text.ts` §`testTitle`) both say, so the two cannot drift apart
+ * (owner's ruling on #3797, 2026-12-06).
+ */
+export function aboutMinutes(test: ThresholdTestKind, template: ThresholdTest['template']): number {
+  return toNearestFive(totalSeconds(test, template));
+}
+
+/**
  * The step's "Time": how long the test takes in all, and its parts, from
  * `template`'s own seconds.
  */
 export function timeText(test: ThresholdTestKind, template: ThresholdTest['template']): string {
   const warmUp = sum(template.warmUp, blockSeconds);
-  const coolDown = sum(template.coolDown, blockSeconds);
+  const about = String(aboutMinutes(test, template));
   if (test === 'ramp') {
     const { low, high, stepSeconds } = rampStepsForMostRiders(template);
-    const total = warmUp + ((low + high) / 2) * stepSeconds + coolDown;
     const warm = minutes(warmUp);
     return (
-      `About ${String(aboutMinutes(total))} minutes: ${article(warm)} ${String(warm)}-minute ` +
+      `About ${about} minutes: ${article(warm)} ${String(warm)}-minute ` +
       `warm-up, ${String(minutes(low * stepSeconds))} to ${String(minutes(high * stepSeconds))} ` +
       'minutes of steps for most riders, then a cool-down.'
     );
   }
   const effort = sum(template.mainSet.blocks, blockSeconds);
   const hard = minutes(sum(template.warmUp, hardSeconds));
-  const total = warmUp + effort + coolDown;
   return (
-    `About ${String(aboutMinutes(total))} minutes: a warm-up with ${String(hard)} hard ` +
+    `About ${about} minutes: a warm-up with ${String(hard)} hard ` +
     `minute${hard === 1 ? '' : 's'} in it, ${String(minutes(effort))} minutes at your own pace, ` +
     'then a cool-down.'
   );
@@ -204,7 +228,7 @@ export interface RiddenAgainst {
   readonly startingPoint: Extract<StartingPoint, { kind: 'starting-point' }> | undefined;
   /** `startingPoint`'s reason for refusing what was typed; the primary is then no link. */
   readonly refused: string | undefined;
-  /** Whether the step shows the "Your starting point" section. */
+  /** Whether the step shows the "Where the test starts" section. */
   readonly showsStartingPoint: boolean;
   /** The `from` the primary's address carries: only when ridden from a starting point. */
   readonly rideFrom: Watts | undefined;

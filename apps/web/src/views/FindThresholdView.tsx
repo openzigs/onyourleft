@@ -30,6 +30,7 @@ import {
   stepFor,
   type Answers,
 } from '../workouts/find-threshold/answers';
+import { aboutMinutes } from '../workouts/find-threshold/before-you-start';
 import { recommend, type Context } from '../workouts/find-threshold/recommend';
 import {
   CHOOSE_OTHER,
@@ -46,12 +47,16 @@ import {
   RIDING_QUESTION,
   setFromHistoryText,
   SUGGESTION_HEADING,
-  TEST_TITLES,
+  testTitle,
   TIME_CHOICES,
   TIME_QUESTION,
   yoursIsSetText,
 } from '../workouts/find-threshold/text';
-import { BeforeYouStart, type BeforeYouStartProps } from './find-threshold/BeforeYouStart';
+import {
+  BeforeYouStart,
+  THRESHOLD_TEMPLATES,
+  type BeforeYouStartProps,
+} from './find-threshold/BeforeYouStart';
 
 /**
  * Find your threshold — #3683, under the epic #3675: three questions, the
@@ -162,6 +167,10 @@ export function FindThresholdView({
     [answers],
   );
   const suggestion = recommend(answers, context);
+  // The length each heading says, from the same templates and by the same
+  // rule as the step's Time (owner's ruling on #3797, 2026-12-06).
+  const minutesOf = (test: ThresholdTestKind): number =>
+    aboutMinutes(test, (templates ?? THRESHOLD_TEMPLATES)[test]);
   const [threshold, setThreshold] = useState<Watts | undefined>(undefined);
   const [mass, setMass] = useState<Kilograms | undefined>(undefined);
   // Whether the rider's own record has been read (or could not be): until it
@@ -312,7 +321,7 @@ export function FindThresholdView({
       {suggestion === undefined ? null : (
         <section aria-labelledby={ids.suggestion} data-oyl-suggestion="">
           <h2 id={ids.suggestion}>{SUGGESTION_HEADING}</h2>
-          <h3>{TEST_TITLES[suggestion.test]}</h3>
+          <h3>{testTitle(suggestion.test, minutesOf(suggestion.test))}</h3>
           <ul>
             {suggestion.reasons.map((reason) => (
               <li key={reason}>{reason}</li>
@@ -326,7 +335,7 @@ export function FindThresholdView({
               {NEXT_BEFORE_YOU_START}
             </ButtonLink>
           </p>
-          <h3>{otherTitle(suggestion.other.test)}</h3>
+          <h3>{otherTitle(suggestion.other.test, minutesOf(suggestion.other.test))}</h3>
           <p>{suggestion.other.note}</p>
           {suggestion.other.offered ? (
             <p>
