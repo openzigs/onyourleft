@@ -51,15 +51,27 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FALLBACK_COMMITS=50
 found=0
-# What opens a commit in the two `git log` walks below. A path git tracks is
-# relative and never starts with `/` (git refuses one), so no name can be read
-# as a header. It was the byte 0x01, which a name can start with (#3761).
-COMMIT_HEADER=/
 
 fail_closed() {
   printf 'check-secret-paths: %s; refusing, because a check that could not run is not a pass (#3738)\n' "$1" >&2
   exit 2
 }
+
+# What opens a commit in the two `git log` walks below: `/`, a nonce drawn for
+# this run, and `/`. A path git writes never starts with `/` (it refuses one),
+# but a tree built by hand can hold a name that does, and git log prints it as
+# it is (#3780). With a fixed header such a name, `/<the parent's sha>`, was
+# read as the next commit's header, and every file after it in its commit was
+# read from the wrong commit or not at all. A name cannot hold a nonce drawn
+# after it was written, and `check_name` refuses the name itself. The header
+# was the byte 0x01 until #3761, and a plain `/` until #3780. Held to 32 hex
+# characters, not only 32 (#3805): anything else is a draw that failed.
+nonce="$(od -An -N16 -tx1 /dev/urandom 2> /dev/null | tr -d ' \n')"
+case "${nonce}" in
+  *[!0-9a-f]*) nonce="" ;;
+esac
+[ "${#nonce}" -eq 32 ] || fail_closed "could not draw a random commit marker from /dev/urandom"
+COMMIT_HEADER="/${nonce}/"
 
 # shellcheck source=scripts/hosted-secret-paths.sh
 if ! . "${SCRIPT_DIR}/hosted-secret-paths.sh" 2> /dev/null \
@@ -86,6 +98,23 @@ check_path() {
       "$1" "$2" "${HOSTED_SECRET_MATCHED}" >&2
     found=$((found + 1))
   fi
+}
+
+# check_name <path> <where>: 1, with a finding, if the path holds a name with a
+# `/` in it: one that starts or ends with `/`, or two together. git never writes
+# such a tree (`git fsck` calls it fullPathname, and a host that checks what it
+# receives refuses it), so it was built by hand, and nothing in it can be read
+# by its path (#3780). 0 otherwise.
+check_name() {
+  case "$1" in
+    /* | */ | *//*)
+      printf 'REL003: %s: %s, and a name in it holds a \x60/\x60, which git never writes: a tree built by hand, refused unread (#3780)\n' \
+        "$1" "$2" >&2
+      found=$((found + 1))
+      return 1
+      ;;
+  esac
+  return 0
 }
 
 # check_content <revision prefix> <path> <where>: REL004 over one file as a
@@ -148,7 +177,10 @@ check_changed_content() {
         commit="${record#"${COMMIT_HEADER}"}"
         after_header=1
         ;;
-      *) check_content "${commit}:" "${record}" "in ${commit:0:12}" ;;
+      *)
+        check_name "${record}" "in ${commit:0:12}" \
+          && check_content "${commit}:" "${record}" "in ${commit:0:12}"
+        ;;
     esac
   done < "${out}"
   rm -f "${out}"
@@ -165,7 +197,7 @@ check_added() {
     rm -f "${out}"
     fail_closed "git log $* failed"
   fi
-  # Records are NUL-separated: "/<sha>" opens a commit (see COMMIT_HEADER), and
+  # Records are NUL-separated: "/<nonce>/<sha>" opens a commit (COMMIT_HEADER), and
   # the names that follow it are its added paths. git puts a newline before the
   # first of them only, so only that one loses a leading newline: a name of
   # its own may start with one.
@@ -180,7 +212,10 @@ check_added() {
         commit="${record#"${COMMIT_HEADER}"}"
         after_header=1
         ;;
-      *) check_path "${record}" "added in ${commit:0:12}" ;;
+      *)
+        check_name "${record}" "added in ${commit:0:12}" \
+          && check_path "${record}" "added in ${commit:0:12}"
+        ;;
     esac
   done < "${out}"
   rm -f "${out}"
@@ -215,6 +250,13 @@ case "${mode}" in
     # and its URL; the hook passes them on.
     remote="${2:-}"
     [ -n "${remote}" ] || fail_closed "usage: check-secret-paths.sh pre-push <remote> <url>, as git runs the pre-push hook"
+    # This remote's tracking refs, named EXACTLY (#3780). `--remotes=<remote>`
+    # reads its argument as a glob, and pushed to a URL or path git passes that
+    # instead of a name: a push to the path `m*` excluded every commit already
+    # on `mirror`'s tracking refs. A remote's name cannot hold a glob character
+    # (git refuses one), so escaping changes nothing for a name; a URL now
+    # matches no tracking ref, and the whole pushed history is read.
+    remote_refs="refs/remotes/$(printf '%s' "${remote}" | sed 's/[][\\*?]/\\&/g')/*"
     # One line per ref: <local ref> <local sha> <remote ref> <remote sha>.
     while read -r _ local_sha _ remote_sha; do
       [ -n "${local_sha:-}" ] || continue
@@ -225,10 +267,10 @@ case "${mode}" in
         # not already on THIS remote's tracking refs (#3761). Not every
         # remote's: a commit another remote has (a fork, a mirror) is not on
         # this one, and this push publishes it here. Pushing to a URL, no
-        # tracking ref matches (`--remotes=<url>/*`), so the whole history of
-        # what is pushed is read: slower, never less.
-        check_added "${local_sha}" --not --remotes="${remote}"
-        check_changed_content "${local_sha}" --not --remotes="${remote}"
+        # tracking ref matches, so the whole history of what is pushed is
+        # read: slower, never less.
+        check_added "${local_sha}" --not --glob="${remote_refs}"
+        check_changed_content "${local_sha}" --not --glob="${remote_refs}"
       else
         check_added "${remote_sha}..${local_sha}"
         check_changed_content "${remote_sha}..${local_sha}"

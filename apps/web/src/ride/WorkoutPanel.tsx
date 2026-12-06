@@ -141,11 +141,11 @@ import {
   workoutRescueDetail,
   workoutRescueHeadline,
 } from '../workout/rescue-text';
+import { ERG_IS_OFF, ERG_OFF_BUTTON, ERG_ON_BUTTON } from '../workout/erg-switch-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
 import { startingPointSentence, testControl } from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
 import { shownCue, TEST_CUES, testGuidance } from '../workout/test-guidance';
-import { Reading } from '../design/Reading';
 import { WorkoutNow } from '../workout/WorkoutNow';
 import {
   REPLAN_KEEP_BUTTON,
@@ -247,6 +247,12 @@ export interface WorkoutPanelProps {
    */
   readonly onReplansOff?: (() => void) | undefined;
   /**
+   * The rider's ERG switch — #3619, `RideController.setWorkoutErg`. Shown on
+   * the controls row while the snapshot offers it
+   * (`RideWorkoutSnapshot.ergSwitch`); absent, never shown.
+   */
+  readonly onErgSwitch?: ((on: boolean) => void) | undefined;
+  /**
    * Whether a ride is in progress — #1244's review. The per-ride switch goes
    * back to off whenever this changes, so *"off at the start of every ride"*
    * holds for a rider who switched it on and started no workout.
@@ -330,6 +336,7 @@ export function WorkoutPanel({
   replansAvailable,
   onKeepPlan,
   onReplansOff,
+  onErgSwitch,
   rideInProgress,
   announcements,
   announcementPreference,
@@ -627,6 +634,23 @@ export function WorkoutPanel({
               {REPLAN_OFF_BUTTON}
             </Button>
           )}
+          {/*
+            #3619: the ERG switch, on the row of the controls that change
+            what the trainer is doing. Only where the trainer can ride a flat
+            road; the name says what the press does.
+          */}
+          {workout.ergSwitch === undefined || onErgSwitch === undefined ? null : (
+            <Button
+              variant="secondary"
+              size="ride"
+              type="button"
+              onClick={() => {
+                onErgSwitch(workout.ergSwitch === 'off');
+              }}
+            >
+              {workout.ergSwitch === 'off' ? ERG_ON_BUTTON : ERG_OFF_BUTTON}
+            </Button>
+          )}
         </div>
         {control?.line === undefined ? null : (
           // #3677: what the test's control does now, under it, and its
@@ -634,6 +658,12 @@ export function WorkoutPanel({
           <p id={TEST_CONTROL_LINE_ID} data-oyl-kept-visible="" data-oyl-test-control-line="">
             {control.line}
           </p>
+        )}
+        {workout.ergSwitch !== 'off' ? null : (
+          // The answer to the rider's own press, so it is `live` (#445).
+          <StatusMessage tone="info" live>
+            {ERG_IS_OFF}
+          </StatusMessage>
         )}
         {workout.carryOn === undefined ? null : (
           // #2669: a trainer that dropped and is being got back, or is back.
@@ -745,10 +775,15 @@ export function WorkoutPanel({
           workout={workout}
           hasControl={trainer.hasControl}
           // #3685: the 20-minute effort's pace guide takes the band's place,
-          // and the card draws no Target reading beside it.
-          selfPaced={guidance?.pace !== undefined}
-          // #3685: the test's cue, its time left and the ramp's step, in the
-          // card between the protocol sentence and "Now: …".
+          // and the card draws no Target reading beside it. #3766: the test's
+          // time left is drawn in that slot, as the card's one clock.
+          selfPaced={
+            guidance?.pace === undefined || guidance.timeLeftSeconds === undefined
+              ? undefined
+              : { leftInTestSeconds: guidance.timeLeftSeconds }
+          }
+          // #3685: the test's cue and the ramp's step, in the card between the
+          // protocol sentence and "Now: …".
           testGuidance={
             <>
               {guidanceInput === undefined ? null : (
@@ -767,14 +802,6 @@ export function WorkoutPanel({
                       {text}
                     </span>
                   ))}
-                </p>
-              )}
-              {guidance?.timeLeftSeconds === undefined ? null : (
-                // #3685: the 20-minute effort's time left, large. #3658's now card
-                // holds the block's readings; this one is the test's, in the card.
-                <p data-oyl-test-left="">
-                  Left in the test{' '}
-                  <Reading value={formatDuration(guidance.timeLeftSeconds)} size="metric" />
                 </p>
               )}
               {guidanceInput?.rampStep === undefined ? null : (

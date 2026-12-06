@@ -409,13 +409,14 @@ services:
   # is recorded in the database. `docker compose stop backup` lets a run in
   # progress finish, within the grace period.
   #
-  # ⚠️ The command asks the IMAGE whether it has `backup-loop` (#2606
-  # review): `deploy.sh --rollback` starts the previous image with this
-  # file, and an image from before #2606 does not know the command — it
-  # would exit at once, restart, and take no backup again. Such an image
-  # runs the shell loop it always ran, which now stops on SIGTERM between
-  # runs (its sleep is waited on, so the trap is not held up). `exec` makes
-  # Node the container's first process, so `docker compose stop` reaches it.
+  # Exec form, no shell (#3776): the instance image is to run on a Docker
+  # Hardened Image, which has none, so nothing in this file may start `sh`
+  # in it (home-compose.test.ts holds every service to that). Compose fills
+  # in the two settings from .env before the container starts. Until #3776
+  # this was a `sh -c` that ran the old shell loop on an image from before
+  # #2606, for `deploy.sh --rollback`; every deploy since 2026-11-14 has
+  # `backup-loop`, so a rollback starts one that does. Node is the
+  # container's first process, so `docker compose stop` reaches it.
   backup:
     <<: *instance-image
     depends_on:
@@ -425,20 +426,17 @@ services:
     healthcheck:
       disable: true
     stop_grace_period: 120s
-    entrypoint: ['sh', '-c']
     command:
-      - >-
-        if grep -q "'backup-loop'" src/operator/run.ts; then
-        exec node src/operator/cli.ts backup-loop /backups --keep "$${OYL_BACKUP_KEEP}" --copy-to /offbox --interval "$${OYL_BACKUP_INTERVAL_SECONDS}";
-        fi;
-        trap 'exit 0' TERM;
-        while true; do
-        node src/operator/cli.ts backup /backups --keep "$${OYL_BACKUP_KEEP}" --copy-to /offbox;
-        sleep "$${OYL_BACKUP_INTERVAL_SECONDS}" & wait $$!;
-        done
-    environment:
-      OYL_BACKUP_KEEP: ${OYL_BACKUP_KEEP:-14}
-      OYL_BACKUP_INTERVAL_SECONDS: ${OYL_BACKUP_INTERVAL_SECONDS:-21600}
+      - node
+      - src/operator/cli.ts
+      - backup-loop
+      - /backups
+      - --keep
+      - ${OYL_BACKUP_KEEP:-14}
+      - --copy-to
+      - /offbox
+      - --interval
+      - ${OYL_BACKUP_INTERVAL_SECONDS:-21600}
     volumes:
       - data:/data
       - ${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to a directory on this machine for the snapshots}:/backups

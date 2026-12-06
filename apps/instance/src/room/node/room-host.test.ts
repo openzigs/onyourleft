@@ -17,7 +17,7 @@ import { admitByTable, FLAT_COURSE, helloText, reportText } from '../core/room-t
 import { roomSettings, type RoomSettings } from '../core/settings.ts';
 import { serveHost, silentPeer, until } from './node-room-testing.ts';
 import type { RaceStarter } from '../room-plan.ts';
-import { RoomHost, type HostOptions, type RoomResult } from './room-host.ts';
+import { RoomHost, type HostOptions, type RoomResult, type SeatCounts } from './room-host.ts';
 
 /**
  * The bound of a wait inside a case that has Vitest's 5 s (#2567). A wait
@@ -35,6 +35,7 @@ async function hosted(
   settings: RoomSettings,
   options: Partial<HostOptions>,
   startedBy: RaceStarter = 'any-seated-rider',
+  probation: () => boolean = () => false,
 ) {
   const host = new RoomHost({
     now: () => Date.now(),
@@ -51,6 +52,7 @@ async function hosted(
       accepted.push(ws);
     },
     startedBy,
+    probation,
   );
   cleanups.push(async () => {
     await host.stop({ code: 1001, reason: 'server-stopping' }, 200);
@@ -530,7 +532,7 @@ describe('an instance’s ceilings, as one host applies them — #3749', () => {
   it('asks the ceiling beside the ticket, refuses a new seat it says no to, and gives back each yes', async () => {
     let room = 1;
     let released = 0;
-    const told: { seated: number; held: number }[] = [];
+    const told: SeatCounts[] = [];
     const { host, url } = await hosted(ride(), {
       seatCeiling: {
         take: () => {
@@ -559,9 +561,11 @@ describe('an instance’s ceilings, as one host applies them — #3749', () => {
     // Ann drops: her seat is held, and still counted.
     ann.socket.terminate();
     await until(() => told.length === 2, 'the held seat to be told', WAIT_MS);
+    // #3793: and whose it is — the room and the athlete — so the router can
+    // tell her socket from a stranger's when she comes back.
     expect(told).toEqual([
-      { seated: 1, held: 0 },
-      { seated: 1, held: 1 },
+      { seated: 1, held: 0, holders: [] },
+      { seated: 1, held: 1, holders: [['conformance', 'ann']] },
     ]);
   });
 });
@@ -569,6 +573,36 @@ describe('an instance’s ceilings, as one host applies them — #3749', () => {
 describe('what an instance’s ceilings take, given back — #3749’s review', () => {
   const ride = () =>
     roomSettings({ kind: 'ride', ridingPosition: 'hoods', course: FLAT_COURSE, countdownMs: 0 });
+
+  it('says a seat is no longer held before it says its probation socket is seated — #3810’s review', async () => {
+    // What the router is told, in the order it is told it: with the place
+    // freed first it had a free place and the old count of held seats, and
+    // took one socket too many until the seats arrived.
+    const told: string[] = [];
+    let probation = false;
+    const { url } = await hosted(
+      ride(),
+      {
+        onSeats: ({ held }) => told.push(`seats held ${String(held)}`),
+        onProbationSeated: (socketId) => told.push(`probation-seated ${socketId}`),
+      },
+      undefined,
+      () => probation,
+    );
+    const ann = client(url);
+    await ann.open;
+    ann.socket.send(helloText('ticket-ann'));
+    await until(() => told.length === 1, 'ann’s seat told', WAIT_MS);
+    ann.socket.terminate();
+    await until(() => told.length === 2, 'the held seat told', WAIT_MS);
+    // She comes back on a socket the router took past its ceiling.
+    probation = true;
+    const annAgain = client(url);
+    await annAgain.open;
+    annAgain.socket.send(helloText('ticket-ann'));
+    await until(() => told.length === 4, 'her rejoin told', WAIT_MS);
+    expect(told).toEqual(['seats held 0', 'seats held 1', 'seats held 0', 'probation-seated s2']);
+  });
 
   it('gives a seat grant back when its socket went away while the ticket was being looked up', async () => {
     let released = 0;
@@ -595,15 +629,15 @@ describe('what an instance’s ceilings take, given back — #3749’s review', 
   });
 
   it('tells the router none of a room’s seats once the room is let go', async () => {
-    const told: { seated: number; held: number }[] = [];
+    const told: SeatCounts[] = [];
     const { host, url } = await hosted(ride(), { onSeats: (seats) => told.push(seats) });
     const ann = client(url);
     await ann.open;
     ann.socket.send(helloText('ticket-ann'));
     await until(() => told.length === 1, 'ann’s seat told', WAIT_MS);
-    expect(told.at(-1)).toEqual({ seated: 1, held: 0 });
+    expect(told.at(-1)).toEqual({ seated: 1, held: 0, holders: [] });
     expect(host.end('conformance')).toBe(true);
-    expect(told.at(-1)).toEqual({ seated: 0, held: 0 });
+    expect(told.at(-1)).toEqual({ seated: 0, held: 0, holders: [] });
   });
 
   it('cuts off a socket closed at its hello deadline whose peer never answers the close', async () => {

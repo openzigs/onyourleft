@@ -1,0 +1,249 @@
+{
+  "inputs": {
+    "riders": [
+      {
+        "roundTripMs": 10
+      },
+      {
+        "roundTripMs": 10
+      },
+      {
+        "roundTripMs": 100
+      },
+      {
+        "roundTripMs": 250
+      }
+    ],
+    "races": 1000,
+    "seed": 1,
+    "raceSeconds": 1200,
+    "massKilograms": 75,
+    "steadyWatts": 250,
+    "sprintWatts": 800,
+    "sprintMetres": 200,
+    "sprintOn": "clock",
+    "jitterMs": 10,
+    "drafting": true,
+    "inputDelay": {
+      "delayMs": 300,
+      "on": "sent"
+    }
+  },
+  "courseLengthMetres": 11530,
+  "riders": [
+    {
+      "roundTripMs": 10,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 552,
+        "p99": 794,
+        "minimum": 300,
+        "maximum": 799
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1176.516201571065,
+      "meanFinishSpeed": 14.317809802426108
+    },
+    {
+      "roundTripMs": 10,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 558,
+        "p99": 798,
+        "minimum": 300,
+        "maximum": 799
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1176.5146974288593,
+      "meanFinishSpeed": 14.311211868630112
+    },
+    {
+      "roundTripMs": 100,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 543,
+        "p99": 795,
+        "minimum": 300,
+        "maximum": 799
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1176.5165042074807,
+      "meanFinishSpeed": 14.314990635617773
+    },
+    {
+      "roundTripMs": 250,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 545,
+        "p99": 795,
+        "minimum": 300,
+        "maximum": 799
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1176.5151764244285,
+      "meanFinishSpeed": 14.312654296699671
+    }
+  ],
+  "pairs": [
+    {
+      "near": 0,
+      "far": 1,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": -0.0015041422066028646,
+        "standardDeviation": 0.03454254428692093,
+        "minimum": -0.1227579316050651,
+        "maximum": 0.13902278485466013
+      },
+      "gapMetres": {
+        "mean": -0.022308831585797825,
+        "standardDeviation": 0.5088746101069144,
+        "minimum": -1.824303839927294,
+        "maximum": 2.1062759285207533
+      },
+      "nearFirst": 0.135,
+      "farFirst": 0.165,
+      "level": 0.7,
+      "atLeastATenth": 0.012,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.0808578448861681,
+        "p99": 0.1032186365898724
+      }
+    },
+    {
+      "near": 0,
+      "far": 2,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.0003026364158238266,
+        "standardDeviation": 0.03442371594510133,
+        "minimum": -0.13444133585221607,
+        "maximum": 0.13902278485466013
+      },
+      "gapMetres": {
+        "mean": 0.004473693815388256,
+        "standardDeviation": 0.5075161816799526,
+        "minimum": -1.9722999501138774,
+        "maximum": 2.1062759285207533
+      },
+      "nearFirst": 0.144,
+      "farFirst": 0.151,
+      "level": 0.705,
+      "atLeastATenth": 0.009,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.08078606017079437,
+        "p99": 0.09745046190028006
+      }
+    },
+    {
+      "near": 0,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": -0.0010251466378192618,
+        "standardDeviation": 0.03546987471868135,
+        "minimum": -0.13996246669853463,
+        "maximum": 0.13255638884447762
+      },
+      "gapMetres": {
+        "mean": -0.01518731285212465,
+        "standardDeviation": 0.5223268488252057,
+        "minimum": -2.0913266947256894,
+        "maximum": 1.9743304997197555
+      },
+      "nearFirst": 0.151,
+      "farFirst": 0.162,
+      "level": 0.687,
+      "atLeastATenth": 0.013,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.0821216198798993,
+        "p99": 0.10460001723208734
+      }
+    },
+    {
+      "near": 1,
+      "far": 2,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.0018067786224266911,
+        "standardDeviation": 0.03510522224685261,
+        "minimum": -0.11861776644354904,
+        "maximum": 0.1227579316050651
+      },
+      "gapMetres": {
+        "mean": 0.026778234676615255,
+        "standardDeviation": 0.5172470520323091,
+        "minimum": -1.7569874480815455,
+        "maximum": 1.843335745818511
+      },
+      "nearFirst": 0.16,
+      "farFirst": 0.143,
+      "level": 0.697,
+      "atLeastATenth": 0.017,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.08176762168523055,
+        "p99": 0.1091067916074735
+      }
+    },
+    {
+      "near": 1,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.0004789955687836027,
+        "standardDeviation": 0.03401825843817859,
+        "minimum": -0.10978580013966166,
+        "maximum": 0.12062941529802629
+      },
+      "gapMetres": {
+        "mean": 0.007116288111646111,
+        "standardDeviation": 0.5006837396342585,
+        "minimum": -1.6133950545785776,
+        "maximum": 1.8173706234336162
+      },
+      "nearFirst": 0.158,
+      "farFirst": 0.149,
+      "level": 0.693,
+      "atLeastATenth": 0.011,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.07912210295717159,
+        "p99": 0.10162328729438741
+      }
+    },
+    {
+      "near": 2,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": -0.0013277830536430884,
+        "standardDeviation": 0.034876491322600026,
+        "minimum": -0.14547858855235063,
+        "maximum": 0.12062941529802629
+      },
+      "gapMetres": {
+        "mean": -0.019643214289848953,
+        "standardDeviation": 0.5137668704526351,
+        "minimum": -2.172757002141999,
+        "maximum": 1.8173706234336162
+      },
+      "nearFirst": 0.14,
+      "farFirst": 0.15,
+      "level": 0.71,
+      "atLeastATenth": 0.016,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.08249644319448635,
+        "p99": 0.10534366069009593
+      }
+    }
+  ]
+}

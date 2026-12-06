@@ -207,6 +207,7 @@ import { browserRoutingGraphConfig } from './routing/browser-graph';
 import { routingTiers } from './routing/tiers';
 import { valhallaBrowserProvider } from './routing/valhalla-browser-provider';
 import { rideSummaryOf } from './ride-analysis/ride-summary';
+import { documentForegroundPort } from './net/foreground-port';
 import { createRoomPort, type RoomPort } from './net/room-port';
 import { createRoomsPort, type RoomsPort } from './net/rooms-port';
 import type { AthleteMassPort } from './athlete/store-port';
@@ -1566,7 +1567,8 @@ function buildBlocksPort(): BlocksPort | undefined {
  * one instance module (ADR 0036 D-3 (a)); a device signed in to none sends
  * nothing and rides alone. A joined room holds the ride controller's
  * foreground service in the Android shell, so the socket survives the screen
- * going off (#524).
+ * going off (#524). The page's own visibility and `online` are its app state
+ * (#3750): a room looks at its link when the app comes back to the front.
  *
  * `undefined` where there is no `localStorage` to read a sign-in from.
  */
@@ -1577,6 +1579,7 @@ function buildRoomPort(rideController: RideController | undefined): RoomPort | u
     // #1210: the ticket is sealed, signed by this device's key (ADR 0047 D-7 phase 2).
     loadedFrom: loadedFrom(),
     signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
+    foreground: documentForegroundPort({ document, window }),
     ...(rideController === undefined ? {} : { keepAlive: () => rideController.keepAliveForRoom() }),
   });
 }

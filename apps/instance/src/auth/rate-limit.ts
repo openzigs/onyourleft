@@ -119,3 +119,27 @@ export function addressKey(address: string): string {
     .map((group) => group.replace(/^0+(?=.)/, ''))
     .join(':')}::/64`;
 }
+
+/** The one bucket every request whose client address is not known is counted in (#3744). */
+export const UNKNOWN_ADDRESS_KEY = 'unknown';
+
+/**
+ * The key a per-address limit counts a request under: {@link addressKey} of
+ * its client address, or {@link UNKNOWN_ADDRESS_KEY} when the adapter did not
+ * know the address.
+ *
+ * ⚠️ **The rule (#3744): no per-address limit skips a request because its
+ * address is unknown.** Every such request is counted, in one shared bucket.
+ * Until #3744 the challenge, the email-recovery request and the room join let
+ * a request with no address through their per-address limit (#861's review
+ * chose that, so that clients with no address would not block each other),
+ * and a reviewer who remembers that is reading the old file. The trade is
+ * stated in `docs/moderation.md` §"A request whose address is unknown": an
+ * adapter that cannot tell addresses apart refuses past one address's
+ * allowance, rather than letting an unbounded number of requests through.
+ * The Node adapter knows the address of every request whose socket is still
+ * open (`node-listener.ts`), so on it the bucket holds next to nothing.
+ */
+export function clientKey(address: string | null): string {
+  return address === null ? UNKNOWN_ADDRESS_KEY : addressKey(address);
+}

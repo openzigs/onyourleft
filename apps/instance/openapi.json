@@ -3352,7 +3352,7 @@
     "/v1/auth/account-changes": {
       "get": {
         "operationId": "listAccountChanges",
-        "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked and recovery address added or cleared, each with the device key that authorised it; this device’s mark; and the notices — every entry another key made since this device last acknowledged. Sealed only.",
+        "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked and recovery address added or cleared, each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). Sealed only.",
         "security": [
           {
             "session": []
@@ -11519,7 +11519,7 @@
     "/v1/rooms/{roomId}/ticket": {
       "post": {
         "operationId": "createRoomTicket",
-        "summary": "A ticket for one room’s WebSocket hello: single use, 30 seconds. The socket never carries the session token. A public room needs an eligible account (`GET /v1/auth/account`); a room a rider made needs its creator or a rider who joined it by its code, while it is open (#784).",
+        "summary": "A ticket for one room’s WebSocket hello: single use, 30 seconds. The socket never carries the session token. A public room needs an eligible account (`GET /v1/auth/account`); a room a rider made needs its creator or a rider who joined it by its code, while it is open (#784). `rejoinToken` goes on the socket’s upgrade as `?rejoin=…` (#3793): it tells a full instance that the socket is a rider coming back to a seat they hold, it admits nobody, and it ends with its ticket.",
         "parameters": [
           {
             "name": "roomId",
@@ -11569,11 +11569,15 @@
                     },
                     "expiresAt": {
                       "type": "integer"
+                    },
+                    "rejoinToken": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "ticket",
-                    "expiresAt"
+                    "expiresAt",
+                    "rejoinToken"
                   ],
                   "additionalProperties": false
                 }

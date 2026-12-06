@@ -15,10 +15,17 @@
 
 import type { TrainerControl } from '@onyourleft/sensors/protocol';
 
-import type { WorkoutTrainer } from './session';
+import { FLAT_ROAD, type WorkoutTrainer } from './session';
 
-export function workoutTrainerOver(control: TrainerControl): WorkoutTrainer {
+/**
+ * `canRideFlat` is what the session is told of Target Setting bit 13 (#3619),
+ * `false` unless a test says otherwise; give it the simulator's own answer
+ * (`supportsSimulation`) so the two agree.
+ */
+export function workoutTrainerOver(control: TrainerControl, canRideFlat = false): WorkoutTrainer {
   return {
+    canRideFlat: () => canRideFlat,
+    rideFlat: () => control.setSimulationParameters(FLAT_ROAD),
     setTargetPower: (target) => control.setTargetPower(target),
     stop: () => control.stop(),
     targetPower: () => control.targetPower(),

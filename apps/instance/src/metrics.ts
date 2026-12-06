@@ -15,7 +15,7 @@
  * | `oyl_instance_room_sockets_ceiling`, `oyl_instance_rooms_running_ceiling`, `oyl_instance_riders_seated_ceiling` | none — #3749's ceilings, each written only when the operator set it |
  * | `oyl_http_requests_total` | `route` (the PATTERN, `/v1/rooms/{roomId}/ticket`), `status` |
  * | `oyl_http_refusals_total` | `route`, `reason` (the error code, `errors.ts`) |
- * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total` | none — only with a mailer configured (#3734) |
+ * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | none — only with a mailer configured (#3734, #3781) |
  *
  * ⚠️ **No label is ever an athlete id, a display name, a room id or a
  * coordinate.** A label value is only ever one of: a route PATTERN from the
@@ -92,13 +92,16 @@ function line(name: string, labels: Readonly<Record<string, string | number>>, v
 
 /**
  * The SMTP mailer's three counters (#3734, `mail/smtp-mailer.ts`
- * §`MailCounters`). Written with NO label at all: there is nothing about a
- * send that could be one without naming a rider or the provider.
+ * §`MailCounters`), the mail queue's drops and the per-athlete cap's (#3781). Written with NO label
+ * at all: there is nothing about a send that could be one without naming a
+ * rider or the provider.
  */
 export interface MailNumbers {
   readonly sent: number;
   readonly failed: number;
   readonly refused: number;
+  readonly dropped: number;
+  readonly capped: number;
 }
 
 /**
@@ -197,6 +200,16 @@ export function renderMetrics(
       'Mails refused before any connection because the day’s send budget was spent.',
     );
     out.push(`oyl_mail_budget_refused_total ${String(mail.refused)}`);
+    counter(
+      'oyl_mail_queue_dropped_total',
+      'Mails dropped before any lookup or send because the mail queue was full.',
+    );
+    out.push(`oyl_mail_queue_dropped_total ${String(mail.dropped)}`);
+    counter(
+      'oyl_mail_recovery_capped_total',
+      'Recovery codes not mailed because one athlete reached the day’s cap while the recovery share was under pressure.',
+    );
+    out.push(`oyl_mail_recovery_capped_total ${String(mail.capped)}`);
   }
   return `${out.join('\n')}\n`;
 }

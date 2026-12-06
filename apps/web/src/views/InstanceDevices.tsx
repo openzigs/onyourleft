@@ -7,6 +7,7 @@ import { StatusMessage } from '../design/StatusMessage';
 import {
   AFTER_REVOKE_TEXT,
   formatIsoDay,
+  newKeyToRevoke,
   noticeText,
   REVOKE_MARK_TEXT,
   revokeKeyName,
@@ -30,6 +31,10 @@ import { keyFingerprint } from '../instance/sync-port';
  *   `account-change-notices.ts`'s words, and stays until the rider presses
  *   {@link ACCOUNT_NOTICES_TEXT.acknowledge}. That moves this device's mark
  *   only: the instance moves the mark of the session's key, never one named.
+ * - **A key added with a link code** (#3744) is revoked from its notice in
+ *   ONE tap ({@link ACCOUNT_NOTICES_TEXT.revokeAdded}), while it is live:
+ *   the rider who did not link it is not sent looking for it in the list.
+ *   Every existing device is told of it, the one that minted the code too.
  * - **A revoke** is offered for every other live key — never this device's,
  *   which would sign it out. So it is never offered for the last key, which
  *   needs a recovery code; the instance's `last_device` is still said. Once
@@ -45,6 +50,8 @@ export const ACCOUNT_NOTICES_TEXT = {
   label: 'Changes to your account',
   acknowledge: 'I have read these',
   revoke: (name: string) => `Revoke ${name}`,
+  /** On a notice of a key a link code added (#3744): one tap, no confirmation. */
+  revokeAdded: (name: string) => `Not mine: revoke ${name}`,
   confirm: (name: string) =>
     `Revoke ${name}? Its sign-ins end, and the link codes it made stop working. It cannot be added back.`,
   confirmRevoke: 'Revoke it',
@@ -132,9 +139,28 @@ export function InstanceDevices({
         <div className="oyl-instance__notices">
           <h3>{ACCOUNT_NOTICES_TEXT.label}</h3>
           <ul>
-            {notices.map((notice) => (
-              <li key={notice.id}>{noticeText(notice, keys, thisDevice)}</li>
-            ))}
+            {notices.map((notice) => {
+              const added = newKeyToRevoke(notice, devices.devices);
+              return (
+                <li key={notice.id}>
+                  {noticeText(notice, keys, thisDevice)}
+                  {added === undefined ? null : (
+                    <>
+                      {' '}
+                      {/* Secondary, not danger: a danger button belongs in a modal
+                          dialog (#1002), and this one is one tap by design. */}
+                      <Button
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => void revoke(added.publicKey)}
+                      >
+                        {ACCOUNT_NOTICES_TEXT.revokeAdded(revokeKeyName(added, keys))}
+                      </Button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
           <Button variant="secondary" disabled={busy} onClick={() => void acknowledge()}>
             {ACCOUNT_NOTICES_TEXT.acknowledge}
