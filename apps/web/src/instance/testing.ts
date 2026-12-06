@@ -235,6 +235,8 @@ export const SCRIPTED_COMPARISON_CODE = '482913';
 
 export function scriptedInstance(options: ScriptedInstanceOptions = {}): ScriptedInstance {
   const calls: string[] = [];
+  /** #3753: the codes not yet typed back, in this port's memory, as the real port holds them. */
+  let unkeptCodes: readonly string[] | undefined;
   const scripted: ScriptedInstance = {
     calls,
     held: {
@@ -482,6 +484,10 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
         held.addresses = held.addresses.filter((each) => each !== target);
         return Promise.resolve({ kind: 'done' } as const);
       },
+      unkeptRecoveryCodes: () => unkeptCodes,
+      holdRecoveryCodes: (codes) => {
+        unkeptCodes = codes === undefined || codes.length === 0 ? undefined : [...codes];
+      },
       recoveryNudgeDismissed: () => scripted.held.nudgeDismissed,
       dismissRecoveryNudge: () => {
         calls.push('dismissRecoveryNudge');
@@ -493,6 +499,7 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
       },
       disconnect: () => {
         calls.push('disconnect');
+        unkeptCodes = undefined;
         scripted.held.connected = false;
         return Promise.resolve();
       },
