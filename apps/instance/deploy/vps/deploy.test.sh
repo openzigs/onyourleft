@@ -118,11 +118,13 @@ printf 'services: {}\n' > "${V}/compose.yaml"
 printf 'FROM ghcr.io/example/base:1@sha256:%064d AS build\nFROM ghcr.io/example/runtime:1@sha256:%064d\n' 0 1 > "${SEED}/apps/instance/Dockerfile"
 cat > "${SEED}/scripts/verify-dhi-image.sh" << 'STUB'
 printf 'verify-dhi %s\n' "$*" >> "${FAKE_LOG}"
+{ : >&9; } 2> /dev/null && printf 'fd9-open verify-dhi\n' >> "${FAKE_LOG}"
 [ "${FAKE_VERIFY:-}" = fail ] && exit 1
 mkdir -p "$2" && printf '{}' > "$2/runtime.vex.json"
 STUB
 cat > "${SEED}/scripts/scan-image-cves.sh" << 'STUB'
 printf 'scan %s\n' "$*" >> "${FAKE_LOG}"
+{ : >&9; } 2> /dev/null && printf 'fd9-open scan\n' >> "${FAKE_LOG}"
 [ "${FAKE_CVE:-}" = fail ] && exit 1
 exit 0
 STUB
@@ -164,6 +166,9 @@ done
 cat > "${BIN}/docker" << 'FAKE'
 #!/usr/bin/env bash
 printf 'docker %s|%s\n' "${OYL_INSTANCE_IMAGE:-}" "$*" >> "${FAKE_LOG}"
+# The lock is fd 9 in deploy.sh: a docker that inherits it (and a daemon it
+# leaves behind) would hold the lock after deploy.sh ends (#3864).
+{ : >&9; } 2> /dev/null && printf 'fd9-open docker %s\n' "$*" >> "${FAKE_LOG}"
 # compose.yaml's `image: ${OYL_INSTANCE_IMAGE:?...}`: Compose reads the whole
 # file for every command, and stops when the value is empty.
 if [ "${1:-}" = compose ] && [ -z "${OYL_INSTANCE_IMAGE:-}" ]; then
@@ -178,9 +183,13 @@ case "$*" in
     [ "${FAKE_METRICS:-}" = fail ] && exit 1
     printf '%s %s' "${FAKE_ROOMS:-0}" "${FAKE_RIDERS:-0}"; exit 0 ;;
   *' exec -T instance node -e '*/ready*)
+    # Nothing started yet, or stopped by hand: nothing answers.
+    [ -s "${FAKE_CURRENT}" ] || exit 1
     [ -n "${FAKE_NEVER_READY:-}" ] && [ "$(cat "${FAKE_CURRENT}")" = "${FAKE_NEVER_READY}" ] && exit 1
     exit 0 ;;
   *' up -d --wait '*) printf '%s' "${OYL_INSTANCE_IMAGE:-}" > "${FAKE_CURRENT}"; exit 0 ;;
+  *' up -d backup caddy'*) [ "${FAKE_REST:-}" = fail ] && exit 1; exit 0 ;;
+  *'exec -T caddy caddy reload '*) [ "${FAKE_RELOAD:-}" = fail ] && exit 1; exit 0 ;;
   *'instance-key rotate'*) [ "${FAKE_ROTATE:-}" = fail ] && exit 1; exit 0 ;;
   *'cli.ts backup '*) printf '{"snapshot":"/backups/pre-deploy/snapshot-test"}\n'; exit 0 ;;
   'inspect --format '*) printf 'onyourleft-instance:compose-only\n'; exit 0 ;;
@@ -196,8 +205,15 @@ if ! command -v flock > /dev/null 2>&1; then
 exec perl -e 'use Fcntl qw(:flock); open(my $fh, ">&=", $ARGV[0]) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1; exit 0' "$2"
 FAKE
 fi
+# git is real, behind a wrapper that notes a call made with fd 9 open.
+REAL_GIT="$(command -v git)"
+cat > "${BIN}/git" << 'FAKE'
+#!/usr/bin/env bash
+{ : >&9; } 2> /dev/null && printf 'fd9-open git %s\n' "$*" >> "${FAKE_LOG}"
+exec "${REAL_GIT}" "$@"
+FAKE
 chmod +x "${BIN}"/*
-export FAKE_LOG="${tmp}/log" FAKE_CURRENT="${tmp}/current"
+export FAKE_LOG="${tmp}/log" FAKE_CURRENT="${tmp}/current" REAL_GIT
 
 # new_box: a fresh clone of origin at main, with .env and secrets/.
 BOX=""
@@ -448,21 +464,26 @@ else
   bad '--rollback restores the snapshot and returns to the previous image and checkout, timed'
 fi
 
-# The same tag twice (a retry after a dropped connection) changes nothing, so
-# --rollback still reaches the version before it.
+# The same tag twice (a retry after a dropped connection) builds nothing and
+# leaves .deployed as it was, so --rollback still reaches the version before
+# it. It runs the steps after the record again (#3864), and an instance that
+# answers /ready is not restarted.
+ALREADY='PASS deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run again'
 new_box
 run_deploy hosted-v1.0.0
 FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 recorded="$(cat "${BOX}/apps/instance/deploy/vps/.deployed")"
 : > "${FAKE_LOG}"
 FAKE_RUNNING=1 run_deploy hosted-v1.1.0
-if [ "${code}" -eq 0 ] && clean_output &&
-  [ "$(tail -n 1 <<< "${out}")" = 'PASS deploy -- that tag is already deployed; nothing changed' ] &&
-  ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has ' up ' && ! log_has ' stop ' &&
+if [ "${code}" -eq 0 ] && clean_output && [ "$(tail -n 1 <<< "${out}")" = "${ALREADY}" ] &&
+  grep -qF 'PASS ready -- the deployed image answers /ready' <<< "${out}" &&
+  ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has ' up -d --wait ' && ! log_has ' stop ' &&
+  log_has "docker onyourleft-instance:${GOOD2}|compose --project-directory" &&
+  log_has ' up -d backup caddy' && log_has 'exec -T caddy caddy reload ' &&
   [ "$(cat "${BOX}/apps/instance/deploy/vps/.deployed")" = "${recorded}" ]; then
-  ok 'the tag already deployed, deployed again, builds and starts nothing and leaves .deployed as it was'
+  ok 'the tag already deployed, deployed again, builds nothing, restarts nothing that is ready, and leaves .deployed as it was'
 else
-  bad 'the tag already deployed, deployed again, builds and starts nothing and leaves .deployed as it was'
+  bad 'the tag already deployed, deployed again, builds nothing, restarts nothing that is ready, and leaves .deployed as it was'
 fi
 : > "${FAKE_LOG}"
 FAKE_RUNNING=1 run_deploy --rollback
@@ -471,6 +492,147 @@ if [ "${code}" -eq 0 ] && [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${
   ok 'after the same tag twice, --rollback still returns to the version before'
 else
   bad 'after the same tag twice, --rollback still returns to the version before'
+fi
+
+# A deploy recorded in .deployed whose last steps did not finish (#3864): the
+# same tag again finishes it, and passes only when they all pass.
+for step in REST RELOAD; do
+  new_box
+  case "${step}" in
+    REST) FAKE_REST=fail run_deploy hosted-v1.0.0 ;;
+    RELOAD) FAKE_RELOAD=fail run_deploy hosted-v1.0.0 ;;
+  esac
+  first="${code}"
+  recorded="$(cat "${BOX}/apps/instance/deploy/vps/.deployed")"
+  : > "${FAKE_LOG}"
+  case "${step}" in
+    REST) FAKE_REST=fail run_deploy hosted-v1.0.0 ;;
+    RELOAD) FAKE_RELOAD=fail run_deploy hosted-v1.0.0 ;;
+  esac
+  if [ "${first}" -ne 0 ] && [ "$(box_state commit)" = "${GOOD}" ] && [ "${code}" -ne 0 ] && clean_output &&
+    grep -qE '^FAIL (stack|caddy) --' <<< "${out}" && ! grep -qF 'PASS deploy --' <<< "${out}" &&
+    ! log_has '|build '; then
+    ok "a recorded deploy whose ${step} step fails, retried while it still fails, is a FAIL and never a PASS"
+  else
+    bad "a recorded deploy whose ${step} step fails, retried while it still fails, is a FAIL and never a PASS"
+  fi
+  : > "${FAKE_LOG}"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -eq 0 ] && clean_output && [ "$(tail -n 1 <<< "${out}")" = "${ALREADY}" ] &&
+    grep -qF 'PASS caddy -- config reloaded, no restart' <<< "${out}" &&
+    log_has "docker onyourleft-instance:${GOOD}|compose --project-directory ${BOX}/apps/instance/deploy/vps -f ${BOX}/apps/instance/deploy/vps/compose.yaml up -d backup caddy" &&
+    log_has "docker onyourleft-instance:${GOOD}|compose --project-directory ${BOX}/apps/instance/deploy/vps -f ${BOX}/apps/instance/deploy/vps/compose.yaml exec -T caddy caddy reload " &&
+    ! log_has '|build ' && [ "$(cat "${BOX}/apps/instance/deploy/vps/.deployed")" = "${recorded}" ]; then
+    ok "a recorded deploy whose ${step} step failed is finished by the same tag again"
+  else
+    bad "a recorded deploy whose ${step} step failed is finished by the same tag again"
+  fi
+done
+
+# .deployed names the commit, but nothing is running (stopped by hand, or a
+# reboot before the rest came up): the same tag again starts it, and checks
+# /ready before it passes.
+new_box
+run_deploy hosted-v1.0.0
+recorded="$(cat "${BOX}/apps/instance/deploy/vps/.deployed")"
+: > "${FAKE_CURRENT}"
+: > "${FAKE_LOG}"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && [ "$(tail -n 1 <<< "${out}")" = "${ALREADY}" ] &&
+  grep -qF 'PASS ready -- the deployed image started again and answers /ready' <<< "${out}" &&
+  log_has "docker onyourleft-instance:${GOOD}|compose --project-directory ${BOX}/apps/instance/deploy/vps -f ${BOX}/apps/instance/deploy/vps/compose.yaml up -d --wait " &&
+  [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] && ! log_has '|build ' &&
+  [ "$(cat "${BOX}/apps/instance/deploy/vps/.deployed")" = "${recorded}" ]; then
+  ok 'a recorded deploy with nothing running is started again by the same tag, and checked ready'
+else
+  bad 'a recorded deploy with nothing running is started again by the same tag, and checked ready'
+fi
+: > "${FAKE_CURRENT}"
+: > "${FAKE_LOG}"
+FAKE_NEVER_READY="onyourleft-instance:${GOOD}" run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL ready -- the deployed image did not answer /ready' <<< "${out}" &&
+  ! grep -qF 'PASS deploy --' <<< "${out}" && ! log_has ' up -d backup caddy' &&
+  [ "$(cat "${BOX}/apps/instance/deploy/vps/.deployed")" = "${recorded}" ]; then
+  ok 'a recorded deploy with nothing running that does not come up ready is a FAIL, not a PASS'
+else
+  bad 'a recorded deploy with nothing running that does not come up ready is a FAIL, not a PASS'
+fi
+
+# A later deploy refused after its checkout leaves the clone on its commit;
+# the same tag again puts the deployed commit's compose file and Caddyfile back
+# before it reloads anything.
+new_box
+run_deploy hosted-v1.0.0
+FAKE_CVE=fail run_deploy hosted-v1.1.0
+moved="$(git -C "${BOX}" rev-parse HEAD)"
+run_deploy hosted-v1.0.0
+if [ "${moved}" = "${GOOD2}" ] && [ "${code}" -eq 0 ] && [ "$(tail -n 1 <<< "${out}")" = "${ALREADY}" ] &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ]; then
+  ok 'the same tag again checks the deployed commit out before it runs the steps after the record'
+else
+  bad 'the same tag again checks the deployed commit out before it runs the steps after the record'
+fi
+
+# The shortcut comes after every check of step 2 (#3864): a tag on the
+# deployed commit that fails one is refused, never "already deployed".
+for refused in 'hosted-v1.0.1:tag -- a lightweight tag' 'hosted-v1.0.2:signature -- the tag has no good signature' \
+  'hosted-v1.0.3:signature -- the tag is not signed by the pinned release key' \
+  'hosted-v1.0.5:tag -- the signed tag object is named for a different tag'; do
+  new_box
+  run_deploy hosted-v1.0.0
+  recorded="$(cat "${BOX}/apps/instance/deploy/vps/.deployed")"
+  : > "${FAKE_LOG}"
+  run_deploy "${refused%%:*}"
+  if [ "$(commit_of "${refused%%:*}")" = "${GOOD}" ] && [ "${code}" -ne 0 ] && clean_output &&
+    grep -qF "FAIL ${refused#*:}" <<< "${out}" && ! grep -qF 'already deployed' <<< "${out}" &&
+    ! log_has ' up ' && [ "$(cat "${BOX}/apps/instance/deploy/vps/.deployed")" = "${recorded}" ]; then
+    ok "a tag on the deployed commit that fails verification is refused, not already deployed (${refused%%:*})"
+  else
+    bad "a tag on the deployed commit that fails verification is refused, not already deployed (${refused%%:*})"
+  fi
+done
+
+# The lock file is the owner's alone (#3864): made under umask 077 whatever
+# the caller's umask.
+new_box
+umask 022
+run_deploy hosted-v1.0.0
+lock="${BOX}/apps/instance/deploy/vps/.deployed.lock"
+if [ "${code}" -eq 0 ] && [ -f "${lock}" ] && [ -n "$(find "${lock}" -prune -perm 0600)" ]; then
+  ok 'the lock file is made readable and writable by the owner only'
+else
+  bad 'the lock file is made readable and writable by the owner only'
+fi
+
+# No git, docker or step-4 script runs with the lock's fd 9 open, so nothing
+# they leave running holds the lock after deploy.sh ends (#3864). First the
+# probe itself, with fd 9 open, so its silence below means something.
+: > "${FAKE_LOG}"
+(
+  exec 9>> "${tmp}/probe.lock"
+  PATH="${BIN}:${PATH}" docker version > /dev/null 2>&1
+  PATH="${BIN}:${PATH}" git --version > /dev/null 2>&1
+)
+if log_has 'fd9-open docker version' && log_has 'fd9-open git --version'; then
+  ok 'the fd 9 probe sees an open fd 9 in docker and git'
+else
+  out="$(cat "${FAKE_LOG}")"
+  bad 'the fd 9 probe sees an open fd 9 in docker and git'
+fi
+new_box
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && log_has '|build ' && log_has 'verify-dhi' && grep -q '^scan ' "${FAKE_LOG}"; then
+  if ! log_has 'fd9-open'; then
+    ok 'no git, docker or step-4 script call is made with the lock fd open'
+  else
+    out="$(grep -F 'fd9-open' "${FAKE_LOG}" | head -n 5)"
+    bad 'no git, docker or step-4 script call is made with the lock fd open'
+  fi
+else
+  bad 'no git, docker or step-4 script call is made with the lock fd open (the runs did not complete)'
 fi
 
 # One run at a time: with the lock held, a second run stops before anything.

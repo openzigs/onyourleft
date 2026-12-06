@@ -331,15 +331,22 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    socket, so a Caddyfile change never needs a restart.
 6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
 
-A tag whose commit `.deployed` already records as deployed changes nothing. `deploy.sh` prints
-`PASS deploy -- that tag is already deployed; nothing changed` and exits 0, with no build and no
-restart, and `.deployed` stays as it was, so `--rollback` still goes back to the version before. Running
-a deploy again after a dropped connection is therefore safe.
+A tag whose commit `.deployed` already records as deployed is not built again, and `.deployed` stays
+as it was, so `--rollback` still goes back to the version before. `.deployed` is written before step 5,
+so a deploy whose last steps failed (Caddy did not reload, say) is recorded but not finished. Running
+the same tag again finishes it: `deploy.sh` checks the recorded commit out, starts the recorded image
+only if it does not answer `/ready`, starts the backup service and Caddy, and reloads Caddy's config. It
+prints `PASS deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run
+again` only when every one of those passed, and a `FAIL` line otherwise. On a stack that is already up,
+with nothing in `.env` changed, none of them restarts anything. Running a deploy again after a dropped connection, or after a failed
+last step, is therefore safe.
 
 Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.deployed.lock` beside
 `.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
 while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
-that held it ends, however it ends.
+that held it ends, however it ends: nothing `deploy.sh` starts is handed the lock. `deploy.sh` makes the
+lock file readable by its owner only. A lock file made by an earlier `deploy.sh` keeps the mode it was
+made with; `chmod 600 .deployed.lock` once.
 
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
@@ -407,7 +414,8 @@ tracked files, is not on `main`, or is behind or ahead of origin's `main`, or a 
 here or on origin. It signs the tag with the key pinned in `release-key-fingerprint.txt` and checks it as
 `deploy.sh` does; a tag that fails that check is deleted and never pushed. Then it pushes that one tag
 and no other, even with git's `push.followTags` set. It runs `deploy.sh <tag>` in the box's clone,
-prints its `PASS` and `FAIL` lines as they come, and exits with its exit code. Exit 255 is ssh's own:
+prints its `PASS` and `FAIL` lines as they come, with every byte but printable ASCII dropped so that
+nothing from the box can send your terminal an escape sequence, and exits with its exit code. Exit 255 is ssh's own:
 the box was not reached, or the connection dropped (below).
 
 `--deploy` makes no tag and pushes nothing. It fetches the tag from origin and checks it on your
@@ -429,7 +437,8 @@ the command `oyl-release` sends ignores the hang-up and the broken pipe. You los
 then comes with a line that says the connection dropped and the deploy or rollback may have finished on
 the box. `oyl-release` says the box "was not reached" only when nothing at all came from it. SSH in and
 read `.deployed` beside `deploy.sh`, or run `docker compose ps`, to see how it ended. After a deploy
-you can also run `oyl-release --deploy <version>`: if that tag is already deployed, it changes nothing.
+you can also run `oyl-release --deploy <version>`: if that tag is already deployed, it builds nothing
+and finishes the deploy's last steps (section 6.2).
 On a connection you do not trust, SSH in and run `deploy.sh` by hand inside `tmux` or `screen`
 (section 6.2).
 

@@ -66,7 +66,9 @@
 # the pinned key, the name, a commit on origin's main -- and only then runs
 # step 4. It never makes, signs, moves or pushes a tag, and checks nothing else
 # of this clone; a tag it fetched that fails is deleted here again. On the box,
-# a tag already deployed changes nothing.
+# a tag already deployed is not built again: deploy.sh runs the steps after its
+# record again, which finishes a deploy that stopped after it, and changes
+# nothing on a stack that is already up.
 #
 # --rollback runs `deploy.sh --rollback` on the box the same way, and nothing
 # else: no tag and no check of this clone, because a rollback cannot wait.
@@ -156,7 +158,10 @@ hosted_tag() {
 # ssh's own failure is exit 255, both when the box is never reached and when
 # the connection drops part-way. The lines are passed through a reader that
 # notes whether any came from the box: after one, deploy.sh may still be
-# running there, or have finished, and the FAIL line says so.
+# running there, or have finished, and the FAIL line says so. The reader drops
+# every byte of a line but printable ASCII before it prints it, as deploy.sh's
+# lines are: what comes from the box cannot drive the owner's terminal with an
+# escape sequence (#3864).
 on_box() {
   local host="$1" what=deploy command code received line
   shift
@@ -171,7 +176,7 @@ on_box() {
   ssh -- "${host}" "${command}" | {
     received=''
     while IFS= read -r line || [ -n "${line}" ]; do
-      printf '%s\n' "${line}"
+      printf '%s\n' "$(printf '%s' "${line}" | LC_ALL=C tr -d '\000-\037\177-\377')"
       received=1
     done
     [ -n "${received}" ]
@@ -182,7 +187,7 @@ on_box() {
   elif [ "${code}" -eq 255 ] && [ "${what}" = rollback ]; then
     printf 'FAIL ssh -- the connection dropped; the rollback may have finished on the box -- check .deployed there before you run anything again\n'
   elif [ "${code}" -eq 255 ]; then
-    printf 'FAIL ssh -- the connection dropped; the deploy may have finished on the box -- check .deployed there, or run oyl-release --deploy <version>, which does nothing if it is already deployed\n'
+    printf 'FAIL ssh -- the connection dropped; the deploy may have finished on the box -- check .deployed there, or run oyl-release --deploy <version>, which finishes it if it is already deployed\n'
   fi
   exit "${code}"
 }
