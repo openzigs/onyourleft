@@ -177,6 +177,17 @@ export type SensorErrorCode =
    */
   | 'forget-timed-out'
   /**
+   * The link came up, and the stack could not list what the device serves —
+   * #3713. Android discovers a peripheral's services AFTER it reports the
+   * link, and a read, write or notification asked for before that discovery
+   * has finished fails as though the characteristic did not exist. Raised by
+   * the Capacitor transport once discovery has failed, or gone unanswered,
+   * twice in a row. Its own code because what helps is different from a link
+   * that never came up: the stack's view of the device is stale, and turning
+   * Bluetooth off and on is what clears it.
+   */
+  | 'services-unresolved'
+  /**
    * `forget` let go of the device here, and the stack refused to let go of its
    * own hold on it — #718's review. Raised as a {@link ForgetUnconfirmedError}
    * by a transport whose refusal is not a permission, so a caller can tell a

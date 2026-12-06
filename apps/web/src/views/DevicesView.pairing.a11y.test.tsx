@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { deviceId } from '@onyourleft/sensors';
 
 import { auditAccessibility, formatViolations, tabbableElements } from '../a11y/audit';
+import { servicesNotRead } from '../ride/pairing-words';
 import { PAIRING_STEPS } from '../ride/SensorPairing';
 import { ridingSnapshot, stubRideController } from '../ride/testing';
 import type { CapabilityProbe } from '../support/bluetooth-support';
@@ -91,6 +92,31 @@ describe('the Devices screen, pairing', () => {
     expect(document.querySelector('summary')?.textContent).toBe(
       'What this phone can and cannot do',
     );
+  });
+
+  it('says a trainer whose services could not be read in words a rider can act on — #3713', async () => {
+    const stub = stubRideController(ridingSnapshot());
+    stub.set({ pairingError: servicesNotRead('KICKR 1F2A') });
+    const shell = capacitorShellSupport({
+      availability: async () => Promise.resolve({ kind: 'available' }),
+      notice: (availability) => permissionNotice(availability, 'android'),
+      mayShowDeviceList,
+    });
+    mounted = await mount(
+      <main>
+        <h1>Devices</h1>
+        <DevicesView capabilities={CAPABLE} shell={shell} controller={stub.controller} />
+      </main>,
+    );
+    await settle();
+    expectClean('Devices in the Android shell, a trainer whose services could not be read');
+    // Announced, as every pairing failure is, and in the rider's words.
+    const status = [...document.querySelectorAll('[role="status"], [aria-live]')].find((each) =>
+      each.textContent?.includes('could not read what it offers'),
+    );
+    expect(status, 'the failure is in a live region').toBeDefined();
+    expect(status?.textContent).toContain('Turn Bluetooth off and on');
+    expect(status?.textContent).not.toMatch(/characteristic/i);
   });
 
   it('is walked by keyboard: pairing first, then each forget, then the disclosure', async () => {

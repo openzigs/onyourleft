@@ -79,8 +79,9 @@ export interface ScriptedStack {
   /**
    * Plugin calls that are received and never answered (#1825), by method
    * name: `requestDevice`, `connect`, `getServices`, `startNotifications`,
-   * `write`, `requestConnectionPriority` or `disconnect`. The call is recorded
-   * first, as `initializeNeverAnswers` records its own.
+   * `write`, `requestConnectionPriority`, `disconnect` or (#3713)
+   * `discoverServices`. The call is recorded first, as `initializeNeverAnswers`
+   * records its own.
    */
   readonly neverAnswers?: ReadonlySet<string>;
   /**
@@ -100,6 +101,21 @@ export interface ScriptedStack {
   /** #1435: what `readRssi` answers, in dBm — or rejects with. */
   readonly rssi?: number;
   readonly rssiRejectsWith?: unknown;
+  /**
+   * #3713: the service discovery Android starts when the link comes up
+   * finishes only once this settles. Until then the table is EMPTY, and
+   * `read`, `startNotifications`, `write` and `writeWithoutResponse` reject
+   * with {@link CHARACTERISTIC_NOT_FOUND_MESSAGE} — while `connect` has
+   * already resolved, which is what the plugin's *"Already connected."* does on
+   * the tablet. Absent, the table is there the moment `connect` resolves.
+   */
+  readonly discoveryWaitsFor?: Promise<void>;
+  /**
+   * #3713: how many `discoverServices` calls reject with `Service discovery
+   * failed.` before one succeeds. `neverAnswers` with `discoverServices` is
+   * the call that is received and never answered.
+   */
+  readonly discoveryFailures?: number;
 }
 
 export interface ScriptedPort extends CapacitorBlePort {
@@ -136,6 +152,13 @@ const DEFAULT_DEVICE: PluginDevice = { deviceId: 'AA:BB:CC:DD:EE:FF', name: 'Scr
  */
 export const NOT_INITIALIZED_MESSAGE = 'Bluetooth LE not initialized.';
 
+/**
+ * What the plugin says for a characteristic its service table does not hold —
+ * #3713. Byte-for-byte `Device.kt`'s (8.3.0) `read`, `write` and
+ * `setNotifications`, and the message the rider read on the tablet.
+ */
+export const CHARACTERISTIC_NOT_FOUND_MESSAGE = 'Characteristic not found.';
+
 export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
   const calls: string[] = [];
   const writes: ScriptedWrite[] = [];
@@ -144,6 +167,12 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
   let lastRequest: PluginDeviceRequest | undefined;
   /** Whether `initialize()` has RESOLVED. A rejected one leaves this false. */
   let started = false;
+  /** #3713: whether the service table is filled. @see ScriptedStack.discoveryWaitsFor */
+  let discovered = stack.discoveryWaitsFor === undefined;
+  void stack.discoveryWaitsFor?.then(() => {
+    discovered = true;
+  });
+  let discoveryFailures = stack.discoveryFailures ?? 0;
 
   const reject = async (value: unknown): Promise<never> => {
     // `Promise.reject` rather than `throw`, so this double cannot accidentally
@@ -173,6 +202,8 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
   const never = (): Promise<never> => new Promise<never>(() => undefined);
   /** Whether `method` is scripted never to answer (#1825). */
   const silent = (method: string): boolean => stack.neverAnswers?.has(method) === true;
+  /** #3713: a call that needs the service table, made before it is filled. */
+  const notFound = (): Promise<never> => reject(new Error(CHARACTERISTIC_NOT_FOUND_MESSAGE));
 
   return {
     get calls() {
@@ -284,6 +315,24 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
       return Promise.resolve();
     },
 
+    async discoverServices(deviceId) {
+      calls.push(`discoverServices:${deviceId}`);
+      if (!started) {
+        return notInitialized();
+      }
+      if (silent('discoverServices')) {
+        return never();
+      }
+      if (discoveryFailures > 0) {
+        discoveryFailures -= 1;
+        return reject(new Error('Service discovery failed.'));
+      }
+      if (stack.discoveryWaitsFor !== undefined) {
+        await stack.discoveryWaitsFor;
+      }
+      discovered = true;
+    },
+
     async getServices(deviceId) {
       calls.push(`getServices:${deviceId}`);
       if (!started) {
@@ -327,6 +376,9 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
       if (!started) {
         return notInitialized();
       }
+      if (!discovered) {
+        return notFound();
+      }
       const value = stack.reads?.[`${service}|${characteristic}`];
       if (value === undefined) {
         return reject(new Error('characteristic not readable'));
@@ -338,6 +390,9 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
       calls.push(`startNotifications:${service}|${characteristic}`);
       if (!started) {
         return notInitialized();
+      }
+      if (!discovered) {
+        return notFound();
       }
       listeners.set(`${service}|${characteristic}`, onValue);
       if (silent('startNotifications')) {
@@ -369,6 +424,9 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
       if (!started) {
         return notInitialized();
       }
+      if (!discovered) {
+        return notFound();
+      }
       writes.push({ service, characteristic, value });
       if (silent('write')) {
         return never();
@@ -386,6 +444,9 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
       calls.push(`writeWithoutResponse:${service}|${characteristic}`);
       if (!started) {
         return notInitialized();
+      }
+      if (!discovered) {
+        return notFound();
       }
       writes.push({ service, characteristic, value });
       return Promise.resolve();
