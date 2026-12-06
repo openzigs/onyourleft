@@ -51,8 +51,9 @@ services:
     # container cannot take sshd and the tailnet down with it. Sized for the
     # beta's 4 GB box (#3516): the instance 2560m, above #3516's 2 GiB
     # room-worker alarm so the alarm fires before the kernel kills it; backup
-    # and migrate 512m; caddy 256m. The three that run together hold at most
-    # 3.25 GiB, leaving the rest to the host. Revisit with #3516's load run.
+    # and migrate 512m; caddy and alloy 256m each. The four that run together
+    # hold at most 3.5 GiB, leaving the rest to the host. Revisit with #3516's
+    # load run.
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -197,7 +198,7 @@ services:
   # TLS on the box (#3507). The Caddyfile is the folder `caddy/` beside this
   # file, read-only; a folder, not the file, so an edit that replaces the file
   # (git does) is seen by a reload. Reload without dropping a ride:
-  #   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
+  #   sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile \
   #     --address unix//config/caddy/admin.sock
   # The DHI runs as uid 65532 and owns /data/caddy and /config/caddy in the
   # image, which Docker copies into the two volumes on their first use.
@@ -251,6 +252,56 @@ services:
         ipv4_address: 172.30.90.10
         ipv6_address: fd6f:796c:7670::10
 
+  # Alerting off the box (#3732): Grafana Alloy scrapes the instance's
+  # /metrics, its /ready, Caddy's internal metrics listener and the host's
+  # numbers (host-metrics.sh), keeps only the allowlisted metric names, and
+  # writes them to the owner's Grafana Cloud stack. Metrics only: no logs. The
+  # alert rules are apps/instance/deploy/alerting/rules.yaml; contact points
+  # live in the owner's account, never here.
+  #
+  # It runs as the image's own user, uid 473 (#3776), which cannot read the
+  # instance's secrets folder (uid 1000, 0600) and must not: that folder is
+  # mounted on the instance alone (#3729). Alloy's two tokens are files in a
+  # folder of its own, `secrets-alloy/`, uid 473 and 0400, mounted here and
+  # nowhere else: the instance's metrics token, copied there by alerting.sh,
+  # and the Grafana Cloud token that can only write metrics.
+  #
+  # NO published port and no UI on the network: Alloy has no switch that
+  # turns its HTTP server off, so it listens on its own container's loopback,
+  # which nothing outside the container reaches, with the support bundle off.
+  alloy:
+    image: ghcr.io/openzigs/dhi/alloy:1.22.0-debian13@sha256:c70f3ea56ae856f02ee8bfad2ef08b281fd23bafe544bfb05ce14eb243bd021e
+    depends_on:
+      - instance
+      - caddy
+    restart: unless-stopped
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --server.http.disable-support-bundle
+    environment:
+      # Where the metrics go, and the stack's user for it: from `.env`. Not
+      # secrets; the token is the file below.
+      OYL_ALLOY_REMOTE_WRITE_URL: ${OYL_ALLOY_REMOTE_WRITE_URL:?set OYL_ALLOY_REMOTE_WRITE_URL in .env to your Grafana Cloud Prometheus push URL}
+      OYL_ALLOY_REMOTE_WRITE_USER: ${OYL_ALLOY_REMOTE_WRITE_USER:?set OYL_ALLOY_REMOTE_WRITE_USER in .env to your Grafana Cloud Prometheus user}
+    # Hardened as migrate above. Alloy writes only its data volume (the
+    # remote_write queue), which Docker makes uid 473's from the image.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 128
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      - ./secrets-alloy:/run/secrets/alloy:ro
+      # Written by host-metrics.sh on the host (alerting.sh installs its timer).
+      - /var/lib/onyourleft/host-metrics:/host-metrics:ro
+      - alloy_data:/var/lib/alloy/data
+
 networks:
   # A fixed subnet in each family, so Caddy's and the instance's addresses can
   # be fixed, with IPv6 on so Caddy can reach the instance over either and
@@ -270,3 +321,5 @@ volumes:
   # socket. Not backed up: a lost certificate is issued again.
   caddy_data:
   caddy_config:
+  # Alloy's remote_write queue: what it has not yet sent. Not backed up.
+  alloy_data:

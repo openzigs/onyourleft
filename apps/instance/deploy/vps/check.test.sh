@@ -56,7 +56,8 @@ ABOVE_CGNAT="$(octets 100 128 0 0)"
 # Values that must never appear in check.sh's output.
 SECRET_VALUES=(203.0.113.9 192.0.2.10 192.0.2.53 192.0.2.1 198.51.100.123 198.51.100.7
   2001:db8:bad::9 2001:db8:10::10 fd7a:115c:a1e0 "${TS4}" "${BELOW_CGNAT}" "${ABOVE_CGNAT}"
-  your-tailnet OpenSSH_9 acme.example.org)
+  your-tailnet OpenSSH_9 acme.example.org your-topic your-check fixture-metrics-token-value
+  fixture-remote-write-token prometheus.example.org)
 
 # The fake for every command check.sh runs: it prints a fixture file.
 write_fake() {
@@ -72,10 +73,11 @@ case "$(basename "$0")" in
   sshd) cat "${F}/sshd-T" ;;
   ss) cat "${F}/ss" ;;
   systemctl)
-    # A unit's own answer when the case wrote one (#3814), else the
+    # A unit's own answer when the case wrote one (#3732), else the
     # unattended-upgrades fixture, as before.
     if [ -f "${F}/systemctl-$1-$2" ]; then cat "${F}/systemctl-$1-$2"; else cat "${F}/uu-enabled"; fi
     ;;
+  dpkg-query) cat "${F}/dpkg" 2> /dev/null ;;
   iptables) cat "${F}/iptables-4" 2> /dev/null ;;
   ip6tables) cat "${F}/iptables-6" 2> /dev/null ;;
   apt-config) cat "${F}/apt-config" ;;
@@ -94,6 +96,7 @@ case "$(basename "$0")" in
       ps)
         case "$*" in
           *label=com.docker.compose.project*) cat "${F}/docker-ps-stack" ;;
+          *'{{.Image}}'*) cat "${F}/docker-ps-images" 2> /dev/null ;;
           *--format*) cat "${F}/docker-ps-ports" ;;
           *) cat "${F}/docker-ps" ;;
         esac
@@ -110,7 +113,14 @@ case "$(basename "$0")" in
       image) cat "${F}/image-$(last "$@").digests" 2> /dev/null ;;
     esac
     ;;
-  stat) cat "${F}/stat-$(basename "$(last "$@")")" 2> /dev/null ;;
+  stat)
+    # By the file's folder and name when the case wrote that (#3732: the
+    # instance's and Alloy's secrets folders both hold a metrics-token), else
+    # by its name.
+    p="$(last "$@")"
+    k="$(basename "$(dirname "${p}")")-$(basename "${p}")"
+    if [ -f "${F}/stat-${k}" ]; then cat "${F}/stat-${k}"; else cat "${F}/stat-$(basename "${p}")" 2> /dev/null; fi
+    ;;
   openssl)
     case "$1" in
       x509) cat "${F}/cert-issuer" 2> /dev/null ;;
@@ -155,7 +165,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl iptables ip6tables; do
+  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl dpkg-query iptables ip6tables; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -332,6 +342,8 @@ EOF
 DEPLOY=/srv/onyourleft/apps/instance/deploy/vps
 CADDY_IMAGE="$(sed -n 's/^ *image: \(ghcr\.io\/openzigs\/dhi\/caddy:.*\)$/\1/p' "${HERE}/compose.yaml")"
 CADDY_DIGEST="${CADDY_IMAGE##*@}"
+ALLOY_IMAGE="$(sed -n 's/^ *image: \(ghcr\.io\/openzigs\/dhi\/alloy:.*\)$/\1/p' "${HERE}/compose.yaml")"
+ALLOY_DIGEST="${ALLOY_IMAGE##*@}"
 stack_fixtures() {
   mkdir -p "${ROOT}${DEPLOY}/secrets"
   cp "${HERE}/compose.yaml" "${ROOT}${DEPLOY}/compose.yaml"
@@ -341,10 +353,10 @@ stack_fixtures() {
   printf '1000\n' | put stat-secrets
   printf '1000 600\n' | put stat-instance-secret-key
   printf '1000 600\n' | put stat-metrics-token
-  printf 'c1\nc2\nc3\n' | put docker-ps
-  printf 'c1\nc2\nc3\n' | put docker-ps-stack
+  printf 'c1\nc2\nc3\nc4\n' | put docker-ps
+  printf 'c1\nc2\nc3\nc4\n' | put docker-ps-stack
   printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
-    'instance|8787/tcp' 'backup|8787/tcp' | put docker-ps-ports
+    'instance|8787/tcp' 'backup|8787/tcp' 'alloy|12345/tcp' | put docker-ps-ports
   printf 'caddy|%s|sha256:aaa1|%s/compose.yaml\n' "${CADDY_IMAGE}" "${DEPLOY}" | put container-c1.info
   printf 'instance|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c2.info
   printf 'backup|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c3.info
@@ -364,6 +376,47 @@ stack_fixtures() {
   printf '/instance\n' | put container-c2.name
   printf 'backup: snapshot written\n' | put container-c3.log
   printf '/backup\n' | put container-c3.name
+  alerting_fixtures
+}
+
+# Alerting (#3732): Alloy (c4) with its own secrets folder, the PAM hook, the
+# owner's two root-only files, the timers and a fresh host-metrics file.
+alerting_fixtures() {
+  mkdir -p "${ROOT}${DEPLOY}/secrets-alloy" "${ROOT}/etc/pam.d" "${ROOT}/etc/onyourleft" \
+    "${ROOT}/usr/local/lib/onyourleft" "${ROOT}/var/lib/onyourleft/host-metrics"
+  printf 'fixture-metrics-token-value\n' > "${ROOT}${DEPLOY}/secrets-alloy/metrics-token"
+  printf 'fixture-remote-write-token\n' > "${ROOT}${DEPLOY}/secrets-alloy/remote-write-token"
+  printf '473\n' | put stat-secrets-alloy
+  printf '473 400\n' | put stat-secrets-alloy-metrics-token
+  printf '473 400\n' | put stat-secrets-alloy-remote-write-token
+  printf 'alloy|%s|sha256:ddd4|%s/compose.yaml\n' "${ALLOY_IMAGE}" "${DEPLOY}" | put container-c4.info
+  printf 'ghcr.io/openzigs/dhi/alloy@%s\n' "${ALLOY_DIGEST}" | put image-sha256:ddd4.digests
+  printf '%s/alloy|/etc/alloy\n%s/secrets-alloy|/run/secrets/alloy\n/var/lib/onyourleft/host-metrics|/host-metrics\n' \
+    "${DEPLOY}" "${DEPLOY}" | put container-c4.mounts
+  printf '%s\n' PATH=/usr/local/bin OYL_ALLOY_REMOTE_WRITE_URL=https://prometheus.example.org/api/prom/push \
+    OYL_ALLOY_REMOTE_WRITE_USER=000000 | put container-c4.env
+  printf 'level=error msg="fixture"\n' | put container-c4.log
+  printf '/alloy\n' | put container-c4.name
+  printf '%s\n' "${CADDY_IMAGE}" onyourleft-instance:v1 onyourleft-instance:v1 "${ALLOY_IMAGE}" | put docker-ps-images
+  printf 'openssh-server install ok installed\nufw install ok installed\n' | put dpkg
+  local stack
+  for stack in sshd sudo; do
+    printf '%s\n' '# PAM configuration for the fixture.' \
+      '# The login and sudo push (#3732), written by alerting.sh. First, above pam_env: see alerting.sh.' \
+      'session optional pam_exec.so quiet seteuid type=open_session /usr/local/lib/onyourleft/login-push.sh' \
+      '@include common-auth' \
+      'session    required     pam_env.so user_readenv=1 envfile=/etc/default/locale' \
+      '@include common-session' > "${ROOT}/etc/pam.d/${stack}"
+  done
+  printf '#!/bin/sh\n' > "${ROOT}/usr/local/lib/onyourleft/login-push.sh"
+  printf '0 755\n' | put stat-login-push.sh
+  printf 'https://ntfy.example.org/your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url"
+  printf 'https://hc-ping.example.org/your-check\n' > "${ROOT}/etc/onyourleft/healthchecks-url"
+  printf '0 600\n' | put stat-ntfy-url
+  printf '0 600\n' | put stat-healthchecks-url
+  printf 'enabled\n' | put systemctl-is-enabled-onyourleft-daily-check.timer
+  printf 'enabled\n' | put systemctl-is-enabled-onyourleft-host-metrics.timer
+  printf 'oyl_host_metrics_written_seconds 1\n' > "${ROOT}/var/lib/onyourleft/host-metrics/onyourleft.prom"
 }
 
 # daemon_json <ipv6 part>: the bootstrap's daemon.json, the IPv6 part varied.
@@ -397,6 +450,10 @@ INSIDE_NAMES=(
   "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
   "inside: no container's environment holds a secret value"
   "inside: a per-source cap of 256 connections on 80 and 443, both families, logging nothing"
+  "inside: no fail2ban, CrowdSec or request-capturing error tracker"
+  "inside: SSH logins and sudo push through PAM, the topic in a root-only file"
+  "inside: the daily check and host metrics run on timers, the ping URL in a root-only file"
+  "inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
 )
 
 run_inside() {
@@ -758,6 +815,10 @@ STACK_PORTS_NAME="${INSIDE_NAMES[19]}"
 STACK_IMAGES_NAME="${INSIDE_NAMES[20]}"
 STACK_SECRETS_NAME="${INSIDE_NAMES[21]}"
 STACK_ENV_NAME="${INSIDE_NAMES[22]}"
+TRACKERS_NAME="${INSIDE_NAMES[24]}"
+PUSHES_NAME="${INSIDE_NAMES[25]}"
+TIMERS_NAME="${INSIDE_NAMES[26]}"
+ALLOY_NAME="${INSIDE_NAMES[27]}"
 
 new_inside
 printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
@@ -812,7 +873,7 @@ expect "inside: the backup runs another build of the instance image" "${STACK_IM
 new_inside
 : | put docker-ps-stack
 run_inside
-expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}"
+expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}" "${ALLOY_NAME}"
 
 new_inside
 printf '0\n' | put stat-secrets
@@ -833,7 +894,8 @@ expect "inside: the secrets folder mounted on the backup" "${STACK_SECRETS_NAME}
 new_inside
 rm -f "${ROOT}${DEPLOY}/secrets/"*
 run_inside
-expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}"
+# Alloy's copy of the metrics token is now not the instance's (there is none).
+expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}" "${ALLOY_NAME}"
 
 new_inside
 printf 'OYL_INSTANCE_SECRET_KEY=0123456789abcdef\n' >> "${F}/container-c2.env"
@@ -854,6 +916,182 @@ if grep -qE 'hunter2|0123456789abcdef|fixture-secret-key-value' <<< "${out}"; th
 else
   ok "inside: a secret FAIL prints no secret"
 fi
+
+# Alerting (#3732): each line has fixtures that turn it, and only it, red.
+
+new_inside
+printf 'fail2ban install ok installed\n' >> "${F}/dpkg"
+run_inside
+expect "inside: fail2ban installed" "${TRACKERS_NAME}"
+
+new_inside
+printf 'crowdsec-firewall-bouncer-iptables install ok installed\n' >> "${F}/dpkg"
+run_inside
+expect "inside: a CrowdSec bouncer installed" "${TRACKERS_NAME}"
+
+new_inside
+printf 'fail2ban deinstall ok config-files\n' >> "${F}/dpkg"
+run_inside
+expect "inside: fail2ban removed, its config left, is not installed"
+
+new_inside
+mkdir -p "${ROOT}/etc/crowdsec"
+run_inside
+expect "inside: CrowdSec's folder, whatever installed it" "${TRACKERS_NAME}"
+
+new_inside
+mkdir -p "${ROOT}/usr/bin" && : > "${ROOT}/usr/bin/fail2ban-server"
+run_inside
+expect "inside: fail2ban's server, whatever installed it" "${TRACKERS_NAME}"
+
+for image in getsentry/sentry:24.1.0 glitchtip/glitchtip:v4 crowdsecurity/crowdsec:v1.6.0 \
+  ghcr.io/example/fail2ban:1 sentry:9; do
+  new_inside
+  printf '%s\n' "${image}" >> "${F}/docker-ps-images"
+  run_inside
+  expect "inside: a container running ${image}" "${TRACKERS_NAME}"
+done
+
+new_inside
+printf 'ghcr.io/sentry-mirror/app:1\n' >> "${F}/docker-ps-images"
+run_inside
+expect "inside: an image whose folder alone says sentry is not one"
+
+new_inside
+printf '@include common-session\n' > "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's PAM stack has no push" "${PUSHES_NAME}"
+
+new_inside
+sed -e 's/^session optional/# session optional/' "${ROOT}/etc/pam.d/sudo" > "${tmp}/sudo" && mv "${tmp}/sudo" "${ROOT}/etc/pam.d/sudo"
+run_inside
+expect "inside: sudo's push commented out" "${PUSHES_NAME}"
+
+new_inside
+sed -e 's#/usr/local/lib/onyourleft/login-push.sh#/home/ops/login-push.sh#' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" \
+  && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's push runs a copy the ops user can write" "${PUSHES_NAME}"
+
+new_inside
+sed -e 's/session optional/session required/' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: a required push could block a login" "${PUSHES_NAME}"
+
+# The hook below `pam_env.so user_readenv=1` runs as root with the user's
+# ~/.pam_environment in its environment.
+new_inside
+grep -v 'login-push' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" \
+  && printf 'session optional pam_exec.so quiet seteuid type=open_session /usr/local/lib/onyourleft/login-push.sh\n' >> "${tmp}/sshd" \
+  && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's push below pam_env, where a user's environment reaches it" "${PUSHES_NAME}"
+
+# At session close pam_env has run: a hook that runs then gets the user's
+# environment however high it sits.
+new_inside
+sed -e 's/ type=open_session / /' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's push runs at session close too" "${PUSHES_NAME}"
+
+# Under sudo the real uid is the user's: without seteuid the hook cannot read
+# the root-only topic, and no sudo push is sent.
+new_inside
+sed -e 's/ seteuid / /' "${ROOT}/etc/pam.d/sudo" > "${tmp}/sudo" && mv "${tmp}/sudo" "${ROOT}/etc/pam.d/sudo"
+run_inside
+expect "inside: sudo's push runs as the user, who cannot read the topic" "${PUSHES_NAME}"
+
+new_inside
+printf '#!/usr/bin/env bash\n' > "${ROOT}/usr/local/lib/onyourleft/login-push.sh"
+run_inside
+expect "inside: the installed hook runs under bash, which sources BASH_ENV" "${PUSHES_NAME}"
+
+new_inside
+printf '1000 755\n' | put stat-login-push.sh
+run_inside
+expect "inside: the installed hook is the ops user's" "${PUSHES_NAME}"
+
+new_inside
+printf '0 777\n' | put stat-login-push.sh
+run_inside
+expect "inside: the installed hook is writable by anyone" "${PUSHES_NAME}"
+
+new_inside
+printf '0 644\n' | put stat-ntfy-url
+run_inside
+expect "inside: the topic file readable by others" "${PUSHES_NAME}"
+
+new_inside
+rm -f "${ROOT}/etc/onyourleft/ntfy-url"
+run_inside
+expect "inside: no topic file" "${PUSHES_NAME}"
+
+new_inside
+printf 'disabled\n' | put systemctl-is-enabled-onyourleft-daily-check.timer
+run_inside
+expect "inside: the daily check's timer off" "${TIMERS_NAME}"
+
+new_inside
+printf 'disabled\n' | put systemctl-is-enabled-onyourleft-host-metrics.timer
+run_inside
+expect "inside: the host metrics timer off" "${TIMERS_NAME}"
+
+new_inside
+printf '1000 600\n' | put stat-healthchecks-url
+run_inside
+expect "inside: the ping URL file is the ops user's" "${TIMERS_NAME}"
+
+new_inside
+touch -t 202001010000 "${ROOT}/var/lib/onyourleft/host-metrics/onyourleft.prom"
+run_inside
+expect "inside: the host metrics are stale" "${TIMERS_NAME}"
+
+new_inside
+rm -f "${ROOT}/var/lib/onyourleft/host-metrics/onyourleft.prom"
+run_inside
+expect "inside: no host metrics written" "${TIMERS_NAME}"
+
+new_inside
+printf 'c1\nc2\nc3\n' | put docker-ps-stack
+run_inside
+expect "inside: alloy is not running" "${ALLOY_NAME}"
+
+new_inside
+printf '0\n' | put stat-secrets-alloy
+run_inside
+expect "inside: Alloy's secrets folder is root's" "${ALLOY_NAME}"
+
+new_inside
+printf '473 644\n' | put stat-secrets-alloy-remote-write-token
+run_inside
+expect "inside: Alloy's remote-write token readable by others" "${ALLOY_NAME}"
+
+new_inside
+printf '1000 400\n' | put stat-secrets-alloy-metrics-token
+run_inside
+expect "inside: Alloy's copy of the metrics token is not Alloy's" "${ALLOY_NAME}"
+
+new_inside
+rm -f "${ROOT}${DEPLOY}/secrets-alloy/remote-write-token"
+run_inside
+expect "inside: no remote-write token" "${ALLOY_NAME}"
+
+new_inside
+printf 'fixture-metrics-token-stale\n' > "${ROOT}${DEPLOY}/secrets-alloy/metrics-token"
+run_inside
+expect "inside: Alloy's scrape token is not the instance's" "${ALLOY_NAME}"
+
+new_inside
+printf '/var/lib/docker/volumes/onyourleft_caddy_data/_data|/data\n%s/secrets-alloy|/run/secrets/alloy\n' "${DEPLOY}" \
+  | put container-c1.mounts
+run_inside
+expect "inside: Alloy's secrets mounted on caddy" "${ALLOY_NAME}"
+
+new_inside
+printf '%s/alloy|/etc/alloy\n%s/secrets|/run/secrets/onyourleft\n%s/secrets-alloy|/run/secrets/alloy\n' \
+  "${DEPLOY}" "${DEPLOY}" "${DEPLOY}" | put container-c4.mounts
+run_inside
+expect "inside: the instance's secrets mounted on alloy" "${STACK_SECRETS_NAME}"
 
 # The connection cap (#3814): each fixture turns it, and only it, red.
 CAP_NAME="${INSIDE_NAMES[23]}"

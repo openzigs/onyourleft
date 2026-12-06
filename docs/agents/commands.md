@@ -100,6 +100,20 @@ bash scripts/check-pr-text.test.sh
 bash apps/instance/deploy/vps/bootstrap.test.sh
 bash apps/instance/deploy/vps/check.test.sh
 
+# The hosted box's alerting (#3732): the PAM login push, the daily check,
+# host-metrics.sh and alerting.sh, with a fake `curl` that records what would
+# leave the box. CI's `checks` shard runs it. The alert rules and Alloy's
+# configuration are held by apps/instance/src/vps-alerting.test.ts, and the
+# instance's /metrics labels by apps/instance/src/metrics-labels.test.ts.
+bash apps/instance/deploy/vps/alerting.test.sh
+
+# The PAM login hook against a hostile ~/.pam_environment on a real Ubuntu
+# 24.04 sshd and sudo (#3840's security review): LD_PRELOAD, BASH_ENV, PATH
+# and the old test seam planted by the ops user, then a login and a sudo.
+# Needs Docker and the network (apt); not in CI. Run it on any change to
+# login-push.sh or to the PAM line alerting.sh writes.
+bash apps/instance/deploy/vps/login-push.drill.sh
+
 # The VPS compose stack proved through real requests (#3729): Docker and
 # Compose 2.24+, about six minutes, PASS/FAIL lines only. Not in CI: it
 # builds the instance image and runs the whole stack. Its compose and
