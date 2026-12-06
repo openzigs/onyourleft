@@ -26,6 +26,7 @@
  * | `breaks-away` | as `steady`, but rides {@link BREAK_WATTS} for {@link BREAK_FROM_SECONDS}–{@link BREAK_TO_SECONDS}: a real break off the front (#3502) |
  * | `presses-when-told` | as `steady`, but presses pull off only once the cue line has said `pull-off` in their pull (#3443) |
  * | `sits-in` | as `steady`, but sits in from the press: never takes the front, and is passed over (#3446) |
+ * | `brief-stop` | as `absent`, but the stop is {@link BRIEF_STOP_FROM_SECONDS}–{@link BRIEF_STOP_TO_SECONDS}: a stop and a start again short enough to ride twice in one case (#3760) |
  *
  * ⚠️ **A wheel-holder has a brake, and a rider on a trainer has none.** Where
  * the wheel rule asks for less than nothing (in the shelter of the line down
@@ -58,6 +59,10 @@
  * reads the rotation's own pull time and presses on it, so it never showed
  * that on a climb the cue was never selected and such a rider pulled for the
  * whole climb.
+ *
+ * `brief-stop` is #3760's, and has no pass mark: the `absent` rider's start
+ * again is at 240 s, past what a case that rides twice can reach, so nothing
+ * compared two runs of a rejoin.
  */
 
 import {
@@ -106,6 +111,7 @@ export const SCRIPTED_RIDERS = [
   'breaks-away',
   'presses-when-told',
   'sits-in',
+  'brief-stop',
 ] as const;
 
 /** One of {@link SCRIPTED_RIDERS}. */
@@ -159,6 +165,24 @@ export const CLIMB_STOP_FROM_SECONDS = 180;
 
 /** When the `climb-stop` rider starts again: **three minutes** later, as the `absent` rider does. */
 export const CLIMB_STOP_TO_SECONDS = 360;
+
+/**
+ * When the `brief-stop` rider stops pedalling, seconds into the ride: **12**
+ * (#3760). Early, so that the stop, the group's wait, the start again and
+ * the rejoin are all over inside a minute, and a case can ride the whole of
+ * it twice (`main.test.ts`).
+ *
+ * ⚠️ A rider on a trainer has no brake: stopped, they coast. On a climb that
+ * is a standstill within seconds, and the stop drops them off the wheel; on
+ * level road {@link BRIEF_STOP_TO_SECONDS} comes before they are off it, and
+ * there is no rejoin to score. The case rides a course that climbs from
+ * 100 m. On the fixture courses, level for their first kilometre, this rider
+ * only eases, and has no pass mark.
+ */
+export const BRIEF_STOP_FROM_SECONDS = 12;
+
+/** When the `brief-stop` rider starts again: **18 s** later. */
+export const BRIEF_STOP_TO_SECONDS = 30;
 
 /** How far under the group's speed the `never-presses` rider fades once their pull's time is up, km/h. */
 export const FADE_KMH = 3;
@@ -573,6 +597,10 @@ export function riderAction(who: ScriptedRider, moment: RiderMoment): RiderActio
       return { ...riding, ...wheelHolder(moment, 0, 0), press: toldToPullOff(group) };
     case 'sits-in':
       return { ...riding, ...wheelHolder(moment, 0, 0), sitsIn: true };
+    case 'brief-stop':
+      return seconds >= BRIEF_STOP_FROM_SECONDS && seconds < BRIEF_STOP_TO_SECONDS
+        ? { wanted: 0, brakes: false, stopped: true, press: false }
+        : { ...riding, ...wheelHolder(moment, 0, 0), press: pullIsUp(group) };
     default:
       return who satisfies never;
   }

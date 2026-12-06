@@ -2348,7 +2348,8 @@ for write. The log is kept with the ride as `RideFacts.pacerModel` under
 
 | Module | What it decides |
 |---|---|
-| `room-session.ts` | one room, joined and kept joined: the hello and its single-use ticket, a power report every 500 ms (which is also the keepalive, ADR 0037 D-8.1), and rejoining with a fresh ticket inside the room's 60 s window. Refusals are final; a lost socket is retried |
+| `room-session.ts` | one room, joined and kept joined: the hello and its single-use ticket, a power report every 500 ms (which is also the keepalive, ADR 0037 D-8.1), and rejoining with a fresh ticket inside the room's 60 s window. Refusals are final; a lost socket is retried. Since [#3750](https://github.com/openzigs/onyourleft/issues/3750) four frame intervals with no frame, while the page is visible, are a lost link too, and the app coming back to the front looks at the link at once: a dead one is rejoined with the backoff reset, or given up when the rider was away past the window on a clock that kept running |
+| `foreground-port.ts` | since #3750, whether the app is in front of the rider and when it comes back: the page's `visibilitychange` (what the shell's resume reaches the page as) and `online`. `main.tsx` hands it to the room port, so nothing under `net/` imports a native plugin |
 | `room-port.ts` | what the game may ask of a room, and the one production implementation. It mints the ticket and opens the socket **through `instance/instance-transport.ts`**, the one module the client may reach an instance through (ADR 0036 D-3 (a)) |
 | `snapshots.ts` | the room's frames, drawn 1.5 frames behind so a rider is interpolated rather than extrapolated |
 | `interest.ts` | which K of the room's riders are drawn, with hysteresis so the set does not flicker |

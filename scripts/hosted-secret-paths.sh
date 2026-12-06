@@ -39,8 +39,11 @@
 #     it, whether or not a directory glob names that directory.
 #   * An editor or backup copy of a refused name is refused: `.mcp.json.bak`,
 #     `server.pem~`, `prod.env.orig`, `prod.env.save`, `.old`, `.rej`, `.tmp`,
-#     vim's `.prod.env.swp`, `.swo` and `.swn`, Emacs's `#prod.env#`. So is a
-#     copied directory (`secrets.bak/`, #3761). The copy's name is unwrapped and
+#     vim's `.prod.env.swp`, `.swo` and `.swn`, Emacs's `#prod.env#`; and since
+#     #3780 `.backup`, `-old`, a file manager's ` copy`, a numbered `.1` (as
+#     logrotate writes) or `.~1~` (as `cp --backup=numbered` does), and vim's
+#     undo file `.prod.env.un~`. So is a copied directory (`secrets.bak/`,
+#     `secrets copy/`, #3761). The copy's name is unwrapped and
 #     checked again, as many times as it unwraps (`.mcp.json.bak~`), each form
 #     once, and at most HOSTED_SECRET_MAX_COPIES forms: a name with more is
 #     refused, because a crafted name could otherwise unwrap for hours (#3761).
@@ -51,10 +54,12 @@
 #   hosted_secret_match "deploy/id_rsa" && echo "refused by ${HOSTED_SECRET_MATCHED}"
 
 # The suffixes an editor or backup copy of a refused name carries; the name is
-# checked again with each taken off (#3738, #3761). vim's `.swp`, `.swo` and
-# `.swn` also take a leading `.` off, and Emacs's `#name#` is unwrapped
-# separately. `.gitignore` ignores every one of them after the list's section.
-HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~' '.orig' '.save' '.swp' '.swo' '.swn' '.old' '.rej' '.tmp')
+# checked again with each taken off (#3738, #3761, #3780). vim's `.swp`, `.swo`,
+# `.swn` and `.un~` also take a leading `.` off; Emacs's `#name#` and the
+# numbered `.1` and `.~1~` are unwrapped separately. `.gitignore` ignores every
+# one of them after the list's section.
+HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~' '.orig' '.save' '.swp' '.swo' '.swn' '.old' '.rej' '.tmp'
+  '.backup' '-old' ' copy' '.un~')
 
 # The most forms one name is unwrapped to. An ordinary copy has two or three.
 # Every form is a piece of the name, so even a crafted name has a finite
@@ -172,7 +177,7 @@ _hosted_secret_decide() {
 # HOSTED_SECRET_MAX_COPIES forms the path is refused rather than unwrapped
 # further (#3761). Expects nocasematch to be on.
 _hosted_secret_unwrap() {
-  local is_dir="$2" dir="" copies seen name suffix stem form forms n=0
+  local is_dir="$2" dir="" copies seen name suffix stem number form forms n=0
   case "$1" in */*) dir="${1%/*}/" ;; esac
   copies=("${1##*/}")
   seen="/${copies[0]}/"
@@ -192,8 +197,9 @@ _hosted_secret_unwrap() {
         ?*"${suffix}")
           stem="${name:0:$((${#name} - ${#suffix}))}"
           forms=("${stem}")
-          # vim's swap file for `prod.env` is `.prod.env.swp`.
-          case "${suffix}" in .swp | .swo | .swn)
+          # vim's swap file for `prod.env` is `.prod.env.swp`, its undo file
+          # `.prod.env.un~`.
+          case "${suffix}" in .swp | .swo | .swn | .un~)
             case "${stem}" in .?*) forms+=("${stem#.}") ;; esac
             ;;
           esac
@@ -207,17 +213,33 @@ _hosted_secret_unwrap() {
           ;;
       esac
     done
-    # Emacs's autosave of `prod.env` is `#prod.env#`.
-    case "${name}" in '#'?*'#')
-      stem="${name#?}"
-      form="${stem%?}"
+    # Emacs's autosave of `prod.env` is `#prod.env#`, and a numbered copy
+    # `prod.env.1` (logrotate) or `prod.env.~1~` (`cp --backup=numbered`), any
+    # number of digits (#3780). The `.~N~` form is tested first: `a.1x.~1~`
+    # would otherwise read as `.N` with `1x.~1~` for its number.
+    form=""
+    case "${name}" in
+      '#'?*'#')
+        stem="${name#?}"
+        form="${stem%?}"
+        ;;
+      ?*'.~'[0-9]*'~')
+        stem="${name%'~'}"
+        number="${stem##*.~}"
+        case "${number}" in *[!0-9]*) ;; *) form="${stem%.~*}" ;; esac
+        ;;
+      ?*.[0-9]*)
+        number="${name##*.}"
+        case "${number}" in '' | *[!0-9]*) ;; *) form="${name%.*}" ;; esac
+        ;;
+    esac
+    if [ -n "${form}" ]; then
       case "${seen}" in *"/${form}/"*) ;; *)
         copies+=("${form}")
         seen="${seen}${form}/"
         ;;
       esac
-      ;;
-    esac
+    fi
     n=$((n + 1))
   done
   return 1

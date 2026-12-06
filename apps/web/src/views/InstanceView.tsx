@@ -107,6 +107,16 @@ export const VOICE_CHAT_IS_DISCORD =
   'Discord username and picture. If you link your Discord account, the instance keeps your ' +
   'Discord id with your account.';
 
+/**
+ * Shared devices — #3744. Kept visible, before sign-in and after it: a family
+ * tablet signed in as one rider rides, syncs and races as that rider, and
+ * nothing here signs in a second one beside them.
+ */
+export const ONE_RIDER_PER_INSTALL =
+  'This app holds one rider’s account: one install, one rider. There is no account switching, ' +
+  'so on a device you share, every ride, sync and room is the signed-in rider’s. Another rider ' +
+  'needs the app on a device of their own.';
+
 /** Disconnecting — #777's criterion, in words. Kept visible. */
 export const DISCONNECT_KEEPS_RIDES =
   'Disconnecting removes the instance’s address and this device’s sign-in from this device, and ' +
@@ -122,6 +132,7 @@ export const INSTANCE_KEPT_VISIBLE: readonly string[] = [
   INSTANCE_BELONGS_TO_ITS_OPERATOR,
   PUBLIC_ROOMS_ADULTS_ONLY,
   VOICE_CHAT_IS_DISCORD,
+  ONE_RIDER_PER_INSTALL,
 ];
 
 /** And once connected — #666. */
@@ -149,6 +160,7 @@ function ReceivesList(): JSX.Element {
       <p>{INSTANCE_BELONGS_TO_ITS_OPERATOR}</p>
       <p>{PUBLIC_ROOMS_ADULTS_ONLY}</p>
       <p>{VOICE_CHAT_IS_DISCORD}</p>
+      <p>{ONE_RIDER_PER_INSTALL}</p>
     </>
   );
 }

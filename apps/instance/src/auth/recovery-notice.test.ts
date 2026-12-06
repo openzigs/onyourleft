@@ -17,7 +17,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { RECOVER_PURPOSE } from '@onyourleft/domain';
 
-import { RECOVERY_ADDRESS_HOLD_SECONDS, type RecoveryMailer } from './identity.ts';
+import {
+  OWED_NOTICE_MAX_AGE_SECONDS,
+  RECOVERY_ADDRESS_HOLD_SECONDS,
+  type RecoveryMailer,
+} from './identity.ts';
+import { MAIL_QUEUE_LIMIT } from './mail-queue.ts';
 import { mailMoment, type RecoveryMailText } from './recovery-mail.ts';
 import {
   startIdentityInstance,
@@ -293,5 +298,96 @@ describe('a notice outside the app on recovery (#3743, NIST SP 800-63B-4)', () =
     });
     expect(refused.status).toBe(401);
     expect(w.notices).toEqual([]);
+  });
+});
+
+describe('owed notices age out, and a full mail queue is counted (#3781)', () => {
+  /** A notice owed to `address` of `athleteId`, written as the identity writes one. */
+  const owe = (w: IdentityInstance, athleteId: string, address: string, at: number) =>
+    w.freshRead((store) =>
+      store.oweRecoveryNotice({ athleteId, address, changes: ['key_added'], at }),
+    );
+  const owedAddresses = async (w: IdentityInstance) =>
+    (await w.freshRead((store) => store.listOwedRecoveryNotices(10))).map((each) => each.address);
+
+  it('with SMTP off, a notice owed past the age limit is deleted unsent, and one at the limit stays', async () => {
+    const w = await start({ emailRecovery: false });
+    expect(w.identity.emailRecoveryEnabled).toBe(false);
+    const anna = await register(w);
+    const now = Math.floor(w.clock.ms / 1000);
+    await owe(w, anna.athleteId, 'old@example.org', now - OWED_NOTICE_MAX_AGE_SECONDS - 1);
+    await owe(w, anna.athleteId, 'due@example.org', now - OWED_NOTICE_MAX_AGE_SECONDS);
+    await owe(w, anna.athleteId, 'new@example.org', now);
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(await owedAddresses(w)).toEqual(['due@example.org', 'new@example.org']);
+    // A second later the one at the limit is past it.
+    w.clock.ms += 1000;
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(await owedAddresses(w)).toEqual(['new@example.org']);
+    expect(w.notices).toEqual([]);
+  });
+
+  it('a change that joins a row nearly a week old restarts its age, so it is not deleted unsent a day later (the Fable review of #3796)', async () => {
+    const w = await start({ emailRecovery: false });
+    const anna = await register(w);
+    const now = Math.floor(w.clock.ms / 1000);
+    // Owed for six days, an hour short of the limit.
+    await owe(w, anna.athleteId, 'anna@example.org', now - OWED_NOTICE_MAX_AGE_SECONDS + 3600);
+    // Recovered again: the new change joins the old row.
+    await w.freshRead((store) =>
+      store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        changes: ['codes_replaced'],
+        at: now,
+      }),
+    );
+    // A day later the old change alone would be past the limit; the row is not.
+    w.clock.ms += 24 * 60 * 60 * 1000;
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([
+      {
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        changes: ['key_added', 'codes_replaced'],
+        at: now,
+      },
+    ]);
+  });
+
+  it('a task the full queue drops is counted once, and none that it ran', async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let noticesTried = 0;
+    const mailer: RecoveryMailer = {
+      confirm: () => Promise.resolve(),
+      send: () => Promise.resolve(),
+      // A mail server that does not answer until the test lets it.
+      notice: async () => {
+        noticesTried += 1;
+        await gate;
+      },
+    };
+    let dropped = 0;
+    const w = await start({
+      emailRecovery: () => mailer,
+      onMailDropped: () => {
+        dropped += 1;
+      },
+    });
+    const anna = await register(w);
+    await owe(w, anna.athleteId, 'anna@example.org', Math.floor(w.clock.ms / 1000));
+    // The first try waits on the server; the queue holds the limit, and one more is dropped.
+    for (let n = 0; n <= MAIL_QUEUE_LIMIT; n += 1) w.identity.sendOwedNotices();
+    expect(dropped).toBe(1);
+    release();
+    await w.identity.mailSettled();
+    expect(noticesTried).toBe(1);
+    expect(dropped).toBe(1);
   });
 });

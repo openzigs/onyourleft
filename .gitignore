@@ -102,7 +102,10 @@ apps/instance/deploy/**/*.pub
 # An editor or backup copy of any of them is ignored as well (REL003 refuses a
 # copy of a refused name), and so is every other: a `.bak`, an editor's `~`, a
 # merge tool's `.orig`, nano's `.save`, vim's swap files and Emacs's autosave,
-# and since #3761 `.old`, a rejected patch hunk's `.rej` and `.tmp`.
+# and since #3761 `.old`, a rejected patch hunk's `.rej` and `.tmp`. Since #3780
+# `.backup`, `-old`, a file manager's ` copy`, and logrotate's `.1` (one digit
+# here; REL003 refuses any number of them). `*~` already ignores the numbered
+# `.~1~` that `cp --backup=numbered` writes and vim's undo file `.name.un~`.
 *.bak
 *~
 *.orig
@@ -113,6 +116,10 @@ apps/instance/deploy/**/*.pub
 *.old
 *.rej
 *.tmp
+*.backup
+*-old
+* copy
+*.[0-9]
 \#*#
 
 # Signing material (#95, #1761): the names `scripts/check-repo-rules.sh`

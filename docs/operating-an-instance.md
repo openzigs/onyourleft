@@ -44,7 +44,7 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `instance-full`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes). `worker="router"` counts what the main process refused itself, before any worker: a socket or a room past [its ceiling](#ceilings-on-rooms) |
 | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
-| `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, and mails the [daily budget](#email-recovery) refused before connecting. Alert on any failure or budget refusal |
+| `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, mails the [daily budget](#email-recovery) refused before connecting, mails dropped because the mail queue was full (#3781), and recovery codes not mailed because one account reached its cap while the recovery share was under pressure (#3781). Alert on any failure, budget refusal, drop or cap |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
 only a route pattern, a status, an error code or close reason, a worker's index or a quantile —
@@ -74,6 +74,22 @@ daily budget (#3734). Every other line, a `200` request included, is
 not kept. They are **gone when the instance restarts**, and are never written to the database or a
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
+
+## Inside the container: there is no shell
+
+The instance image is moving to a **Docker Hardened Image**
+([#3776](https://github.com/openzigs/onyourleft/issues/3776)), which has no shell and no package
+manager, so `docker compose exec instance sh` (or `bash`) will not work and nothing in this guide
+asks for it. Every operator command is Node, which the image does have:
+`docker compose exec instance node src/operator/cli.ts <command>`, as each section here shows.
+
+To look around inside a running container anyway, use **Docker Debug**
+(`docker debug <container>`), which attaches a toolbox shell to the container without changing the
+image. Where Docker Debug is not available (Docker Engine on a server, without Docker Desktop), start
+a throwaway container that shares the instance's processes, network and volumes, from an image that
+has a shell:
+`docker run --rm -it --pid container:<container> --network container:<container> --volumes-from <container> <an image with a shell> sh`.
+Either one leaves the running instance as it was.
 
 ## Sizing
 
@@ -919,10 +935,17 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   of 80), which is the recovery codes'. However many confirmations go first, a rider who has lost
   their devices can still be mailed a code, and a rider whose account was recovered is still told. One
   account may also give at most three addresses a UTC day; over that, or once the confirmations' share
-  is spent, the answer is `rate_limited`, the same as the hourly limit's.
+  is spent, the answer is `rate_limited`, the same as the hourly limit's. And once the day's count
+  has reached half the recovery codes' share (36 of 80), one account is mailed at most three more
+  recovery codes that UTC day, whichever of its addresses was asked for (#3781): a few addresses asked
+  for in turn cannot spend the recovery codes' share. Below that count nobody is capped, because the
+  route needs no sign-in: a stranger who knows a rider's address cannot stop her recovery mail by
+  asking for it a few times. The cap is counted after the request is answered, so a request over it
+  answers as every other does, no mail goes, and it is logged as `refused` `athlete-cap` and counted
+  in `oyl_mail_recovery_capped_total`. Seeing either means somebody was pushing the recovery share.
 - **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
   `connection`, `tls` (a certificate refused is `tls`), `auth`, `refused-by-server`, `protocol` or
-  `other`) or `refused` (`budget`, or `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
+  `other`) or `refused` (`budget`, `athlete-cap` above, or `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
   which quote the address. A recovery request whose mail failed answers as an unknown address does
   and stores no code.
 
@@ -930,7 +953,10 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
 answers `204` at once, the same way and in the same time whether or not the address is a rider's:
 looking it up, making the code, talking to the mail server and storing the code all happen afterwards,
 in the instance's mail queue, one mail at a time. A failure there is swallowed and logged without the
-address. At most 100 mails wait; one more is dropped and logged as `refused` `queue-full`.
+address. At most 100 mails wait; one more is dropped, logged as `refused` `queue-full` and counted in
+`oyl_mail_queue_dropped_total`. Stopping the instance waits up to 3 seconds for the queue to empty
+(#3781), well inside Docker's stop grace, so a mail in hand usually goes and its code is stored; a mail
+still waiting after that is lost with the process.
 
 **A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
 account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
@@ -940,7 +966,10 @@ removed. It carries no code and no link. Each notice counts against the daily bu
 tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
 database as owed, with the moment of the change, and sent when the budget allows (the instance tries
 every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
-what it was owed.
+what it was owed. **A notice still owed after 7 days is deleted unsent** (#3781), with SMTP turned off
+too: the row holds the address, so a long mail outage, or mail switched off, cannot keep it for good.
+A later change owed to the same address joins the row and restarts its 7 days, so it is not deleted
+with an older one; the notice then gives the moment of the newest change.
 
 **Before the first send, lock down the mail provider account** (#3743). Write down that each step
 is done, but never the values: no key, key ID, account ID or DNS record goes in the repository, an
@@ -994,6 +1023,11 @@ gave it clears it; after that it is established. A recovery code is mailed only 
 address, and a mailed code is refused `address_unbound` at redemption if its address has since been
 cleared. Clearing an established address (`POST /v1/auth/recovery-email/clear`) and the full reset
 (`POST /v1/auth/recovery/reset`) each need a recovery code or a code mailed to an established address.
+
+**A recovery code is twenty-four characters, in six groups of four: 118.9 bits** (#3744). It lives
+until it is used or replaced, and the instance keeps only its SHA-256, which OWASP ASVS 5.0 V6.5.2
+allows for a secret of 112 bits or more. The sixteen-character codes issued before #3744 (79 bits)
+still work as they are; a rider who wants the longer kind replaces their codes with the full reset.
 
 ## Voice on Discord
 
@@ -1203,9 +1237,11 @@ snapshot and remove an older one. A run that fails is recorded and the loop carr
   `EPERM`, for example while a scanner holds the folder) is retried a few times.
 - **A snapshot taken for "back up now" does not hold that request as waiting**, so restoring it does
   not ask for another backup.
-- **On a rollback** to an image from before `backup-loop` existed, the service checks whether the
-  image has the command. If it does not, it runs the old shell loop, so backups carry on. That loop
-  now stops on `docker compose stop` between runs.
+- **The service starts no shell** ([#3776](https://github.com/openzigs/onyourleft/issues/3776)):
+  the instance image is moving to a Docker Hardened Image, which has none, so the command is
+  `backup-loop` in exec form. Until #3776 it fell back to a shell loop on an image from before
+  `backup-loop` existed (2026-11-14); a rollback now needs an image from after that date, which every
+  deploy since has been.
 - **The off-box copy has a watchdog** (#2626). The copy runs in a process of its own, and if it has
   not finished in 15 minutes, or in the snapshot's size at 1 MB/s when that is longer, it is killed.
   A share that stops answering during the copy then costs that run's copy: the run's record says

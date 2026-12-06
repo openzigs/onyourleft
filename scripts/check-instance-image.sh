@@ -25,15 +25,16 @@
 # time), so it is NOT in `check:repo`, the bare-clone set.
 #
 # ⚠️ **The one outside service it needs is the base image's registry** (#841),
-# and since #1231 that is the project's own GHCR mirror, ghcr.io/openzigs/,
-# not Docker Hub. The base image is pulled whenever this machine does not
-# already hold it -- on every CI run, because a runner starts empty. On
-# 2026-10-09 Docker Hub turned the required check red three times (a
-# `toomanyrequests` pull limit, then auth timeouts) although GitHub's own page
-# says its limit is not applied to GitHub-hosted runners, so the Dockerfile now
-# names the mirror, by the same digest, and IMG008 keeps it there.
-# `.github/workflows/mirror-base-image.yml` (scripts/mirror-base-image.sh)
-# copies the image across; the digest pin is what makes a copy safe to trust.
+# and that is the project's own GHCR mirror, not Docker Hub. The base image is
+# pulled whenever this machine does not already hold it -- on every CI run,
+# because a runner starts empty. On 2026-10-09 Docker Hub turned the required
+# check red three times (a `toomanyrequests` pull limit, then auth timeouts),
+# so the Dockerfile names the mirror (#1231). Since #3778 the bases are Docker
+# Hardened Images, and the mirror is ghcr.io/openzigs/dhi/, which
+# `.github/workflows/mirror-base-image.yml`'s `dhi` job fills from dhi.io
+# (scripts/mirror-dhi-image.sh); IMG008 keeps every base there. The digest pin
+# is what makes a copy safe to trust, and scripts/verify-dhi-pins.sh, beside
+# this in the required check, verifies each pin's signature.
 # What is left is an OUTAGE of ghcr.io, and that is what IMG004 names: the pull
 # is its own step, before the build, so a registry that is down reads as the
 # registry being down rather than as a Dockerfile that stopped building.
@@ -48,9 +49,17 @@
 #   IMG005  the Dockerfile's base image is not pinned by digest
 #   IMG006  the migrate step (`node src/operator/cli.ts migrate`) failed in the image
 #   IMG007  /ready is not `ready`: the store did not open, or a room worker is down
-#   IMG008  a base image is not from the project's GHCR mirror, ghcr.io/openzigs/ (#1231)
+#   IMG008  a base image is not a Docker Hardened Image from the project's GHCR
+#           mirror, ghcr.io/openzigs/dhi/ (#1231, #3778)
 #   IMG009  a layer of the image holds an env file or a secrets folder, or its
 #           configuration sets a secret (scripts/check-image-layers.sh, #2786)
+#   IMG010  the final stage has a `RUN`: it is to run on a Docker Hardened
+#           Image, which has no shell to run one with (#3776)
+#   IMG011  the image runs as root: its user must be `node`, uid 1000, the
+#           owner of /data and of the deploy's secrets directory (#3776)
+#   IMG012  BuildKit's provenance of the build names an image that is not a
+#           verified Docker Hardened Image pin, or cannot be read
+#           (scripts/check-build-provenance.sh, #3778)
 #
 # Its own suite, with a fake `docker` on PATH and no Docker needed:
 #   bash scripts/check-instance-image.test.sh
@@ -63,17 +72,20 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TAG="onyourleft-instance:check-$$"
 NAME="onyourleft-instance-check-$$"
 VOLUME="onyourleft-instance-check-$$"
+METADATA="$(mktemp)"
 # How long the container has to report healthy. The HEALTHCHECK's own interval
 # is 30 s with a 5 s start period; this asks every second instead of waiting on
 # it, by running the image's own probe with `docker exec`.
 DEADLINE_SECONDS=30
-# The one registry a base image may come from (#1231, IMG008).
-MIRROR='ghcr.io/openzigs/'
+# The one place a base image may come from (#1231, IMG008): since #3778 the
+# Docker Hardened Images mirrored there, not the Docker Hub copies beside them.
+MIRROR='ghcr.io/openzigs/dhi/'
 
 cleanup() {
   docker rm -f "${NAME}" >/dev/null 2>&1 || true
   docker volume rm -f "${VOLUME}" >/dev/null 2>&1 || true
   docker image rm -f "${TAG}" >/dev/null 2>&1 || true
+  rm -f "${METADATA}"
 }
 trap cleanup EXIT
 
@@ -102,13 +114,28 @@ commit="$(git -C "${ROOT}" rev-parse HEAD)" || fail 'could not read the commit w
 # which is the direction a check should fail in. A last line with no newline
 # after it is read too (#864): `read` returns non-zero on it while still
 # filling `line`, so a bare `while read` skipped an unpinned final `FROM`.
+#
+# #3776: the same walk notes the line of each `RUN` in the stage it is in, so
+# a `RUN` in the FINAL stage is IMG010 -- before any pull or build, because on
+# a shell-less base the build's own error would only say that /bin/sh is not
+# there. A `RUN` in an earlier stage builds on that stage's base, which may
+# have a shell (the `-dev` variant does).
 bases=()
 stages=' '
 from_lines=0
+final_run=''
+line_number=0
 while IFS= read -r line || [ -n "${line}" ]; do
+  line_number=$((line_number + 1))
   read -r -a words <<< "${line}"
   [ "${#words[@]}" -gt 0 ] || continue
-  [ "$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')" = from ] || continue
+  instruction="$(printf '%s' "${words[0]}" | tr '[:upper:]' '[:lower:]')"
+  if [ "${instruction}" = run ]; then
+    final_run="${final_run:-${line_number}}"
+    continue
+  fi
+  [ "${instruction}" = from ] || continue
+  final_run=''
   from_lines=$((from_lines + 1))
   index=1
   while [ "${index}" -lt "${#words[@]}" ] && [[ "${words[${index}]}" == --* ]]; do
@@ -133,8 +160,10 @@ while IFS= read -r line || [ -n "${line}" ]; do
     *) fail "IMG005 apps/instance/Dockerfile's base image is not pinned by digest: ${image:-(a FROM line with no image)}" ;;
   esac
   # #1231: from the mirror, never from Docker Hub -- whose bare `node:...` is
-  # Docker Hub too. The slash is part of the prefix, so a look-alike owner
-  # (`ghcr.io/openzigs.example/`) is not the mirror.
+  # Docker Hub too -- and since #3778 from its dhi/ path, never the Docker Hub
+  # copies once mirrored beside it (`ghcr.io/openzigs/node`). The slash is part
+  # of the prefix, so a look-alike (`ghcr.io/openzigs.example/`,
+  # `ghcr.io/openzigs/dhi-node`) is not the mirror.
   case "${image}" in
     "${MIRROR}"*) bases+=("${image}") ;;
     *) fail "IMG008 apps/instance/Dockerfile's base image is not from the project's mirror (${MIRROR}): ${image}" ;;
@@ -142,17 +171,41 @@ while IFS= read -r line || [ -n "${line}" ]; do
 done < "${ROOT}/apps/instance/Dockerfile"
 [ "${from_lines}" -gt 0 ] ||
   fail "IMG005 apps/instance/Dockerfile's base image is not pinned by digest: (no FROM line)"
+[ -z "${final_run}" ] ||
+  fail "IMG010 apps/instance/Dockerfile:${final_run}: a RUN in the final stage, whose Docker Hardened Image base has no shell to run it; do it in the build stage and COPY the result (#3776)."
 for base in ${bases[@]+"${bases[@]}"}; do
   if ! docker image inspect "${base}" >/dev/null 2>&1; then
     docker pull --quiet "${base}" >/dev/null ||
-      fail "IMG004 the base image ${base} could not be pulled. That is ${base%%/*}, the project's mirror (an outage, no network, or the image not yet mirrored -- .github/workflows/mirror-base-image.yml), not a defect in apps/instance -- re-run once it answers."
+      fail "IMG004 the base image ${base} could not be pulled. That is ${base%%/*}, the project's mirror (an outage, no network, or the image not yet mirrored -- the dhi job of .github/workflows/mirror-base-image.yml), not a defect in apps/instance -- re-run once it answers."
   fi
 done
 
-if ! docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${commit}" \
+# #3778 (#3803's second review): the build records its provenance, and every
+# image in it must be a verified pin. REL005 and the walk above read the
+# Dockerfile's spelling; this reads BuildKit's account of what the solve
+# actually resolved -- every FROM, COPY --from=, RUN --mount from= and
+# # syntax= image, however it was written -- so a form a bash reader misses
+# cannot pull an image past the required check. BUILDX_METADATA_PROVENANCE=max
+# puts the SLSA provenance, with every material, in the --metadata-file; it is
+# read from the build's own history, so it needs no attestation exporter and
+# works on the runner's default `docker` driver.
+if ! BUILDX_METADATA_PROVENANCE=max docker buildx build --quiet --load \
+  --metadata-file "${METADATA}" --build-arg "OYL_INSTANCE_COMMIT=${commit}" \
   -f "${ROOT}/apps/instance/Dockerfile" -t "${TAG}" "${ROOT}" >/dev/null; then
   fail 'IMG001 apps/instance/Dockerfile did not build.'
 fi
+bash "${ROOT}/scripts/check-build-provenance.sh" "${METADATA}" >/dev/null ||
+  fail 'IMG012 the build resolved an image that is not a verified Docker Hardened Image pin, or its provenance could not be read: check-build-provenance says which, above.'
+
+# #3776: the server runs as `node`, uid 1000, never as root: the owner of
+# /data (the Dockerfile's `COPY --chown=1000:1000`) and of the deploy's
+# secrets directory. Read from the built image, as Docker will run it.
+user="$(docker inspect --format '{{.Config.User}}' "${TAG}")" ||
+  fail 'IMG011 could not read the image'"'"'s user.'
+case "${user}" in
+  node | 1000 | node:node | 1000:1000) ;;
+  *) fail "IMG011 the image runs as ${user:-root (no USER)}, not as node (uid 1000)." ;;
+esac
 
 # #2786: every layer, not the finished filesystem, read for a deploy's `.env`
 # and `secrets/` before anything runs. The release workflow asks the same of

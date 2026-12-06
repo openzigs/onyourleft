@@ -112,6 +112,8 @@ affects() {
   case "$1" in
     apps/web/* | apps/mobile/* | packages/*) return 0 ;;
     apps/instance/deploy/home/*) return 0 ;;
+    # A web test reads the image exception list (#3776), so a change to it counts.
+    apps/instance/deploy/image-exceptions.txt) return 0 ;;
     apps/instance/deploy/*) return 1 ;;
     apps/instance/*) return 0 ;;
     .github/workflows/*) return 0 ;;

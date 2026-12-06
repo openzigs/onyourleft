@@ -137,12 +137,13 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-two scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-three scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
 `fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three
 minutes on a climb, #3405, #3466's `sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's
 wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
-efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, #3443's `presses-when-told` and #3446's `sits-in`)
+efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, #3443's `presses-when-told`,
+#3446's `sits-in` and #3760's `brief-stop`, whose stop and start again a case rides twice)
 over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
 `presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
 for its whole length, and **`holds-target.flat.test.ts` rides #3593's road** (one 4 % climb, then
