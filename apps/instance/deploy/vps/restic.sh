@@ -143,7 +143,7 @@ env_value() { sed -n "s/^$1=//p" "${HERE}/.env" 2> /dev/null | tail -n 1; }
 # backup: the newest complete local snapshot, and nothing else of /backups;
 # then the restic snapshot is tagged complete, then the ping.
 backup() {
-  local dir name names=() newest excludes=() started status id
+  local dir name names=() newest taken excludes=() started status id
   credentials_present
   dir="$(env_value OYL_BACKUP_DIR)"
   [ -n "${dir}" ] && [ -d "${R}${dir}" ] ||
@@ -157,6 +157,11 @@ backup() {
   done < <(cd "${R}${dir}" 2> /dev/null && find . -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' | sed 's#^\./##' | LC_ALL=C sort)
   [ "${#names[@]}" -gt 0 ] || stop 'backup -- the snapshot folder holds no complete local snapshot yet'
   newest="${names[${#names[@]} - 1]}"
+  # A stalled backup service leaves the same old snapshot newest: copying it
+  # again would keep every ping green while nothing new is backed up.
+  taken="$(vps_snapshot_epoch "${newest}")" || stop 'backup -- the newest local snapshot has a name the backup service does not write'
+  [ $(($(date +%s) - taken)) -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] ||
+    stop 'backup -- the newest local snapshot is over 7 hours old: the backup service has stopped (docker compose ps backup)'
   for name in "${names[@]}"; do
     [ "${name}" = "${newest}" ] || excludes+=(--exclude "/backups/${name}")
   done
@@ -177,6 +182,39 @@ backup() {
     stop 'backup -- the snapshot could not be tagged complete, so nothing will use it'
   pass "backup -- done in $(seconds_since "${started}") s"
   ping_check backup ping-backup
+}
+
+# forget: the retention over the snapshots tagged complete only, so one restic
+# left incomplete never counts as a day's snapshot or as the newest. Those
+# untagged ones are never kept: each is forgotten by its id once it is over 6
+# hours old (a younger one may be a backup between its end and its tag), and
+# the prune that follows removes their data with the rest.
+forget() {
+  local json line time='' id ids=() now
+  credentials_present
+  json="$(vps_restic "${HERE}" snapshots --json --quiet --no-lock --host "${VPS_RESTIC_HOST}" --tag '' 2> /dev/null)" ||
+    stop 'forget -- restic could not list the incomplete snapshots; its own output is in the journal'
+  now="$(date +%s)"
+  while IFS= read -r line; do
+    case "${line}" in
+      '"time":'*)
+        line="${line#\"time\":\"}"
+        time="$(vps_iso_epoch "${line%\"}")" || time=''
+        ;;
+      '"id":'*)
+        id="${line:6:64}"
+        [ -n "${time}" ] && [ $((now - time)) -gt 21600 ] && ids+=("${id}")
+        time=''
+        ;;
+    esac
+  done < <(grep -oE '"time":"[^"]+"|"id":"[0-9a-f]{64}"' <<< "${json}")
+  if [ "${#ids[@]}" -gt 0 ]; then
+    vps_restic "${HERE}" forget --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" "${ids[@]}" >&2 ||
+      stop 'forget -- the incomplete snapshots could not be forgotten'
+    pass "forget -- ${#ids[@]} incomplete snapshot(s) forgotten"
+  fi
+  run_restic forget ping-forget forget --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" \
+    --host "${VPS_RESTIC_HOST}" --tag "${VPS_RESTIC_COMPLETE_TAG}" "${RETENTION[@]}" --prune --max-unused 0
 }
 
 # --- build --------------------------------------------------------------------
@@ -280,7 +318,10 @@ write_guard() {
   local uid gid path paths=''
   read -r uid gid _ <<< "$(owner_mode "${ROOT}")"
   [ -n "${uid}" ] || stop 'timers -- could not read who owns the clone'
-  for path in "${ROOT}" "${ROOT}/.git" "${HERE}" "${HERE}/restic.sh" "${HERE}/lib.sh" "${HERE}/restic.compose.yaml"; do
+  # The clone, its .git, every folder from it down to this one (a writable
+  # one could swap this folder for another), and what a run reads here.
+  for path in "${ROOT}" "${ROOT}/.git" "${ROOT}/apps" "${ROOT}/apps/instance" "${ROOT}/apps/instance/deploy" "${HERE}" \
+    "${HERE}/restic.sh" "${HERE}/lib.sh" "${HERE}/restic.compose.yaml" "${HERE}/.env"; do
     paths+=" $(printf '%q' "${path}")"
   done
   mkdir -p "${R}${GUARD%/*}" || return 1
@@ -365,10 +406,7 @@ case "$1" in
   build) build ;;
   init) run_restic init '' init ;;
   backup) backup ;;
-  forget)
-    run_restic forget ping-forget forget --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" \
-      --host "${VPS_RESTIC_HOST}" "${RETENTION[@]}" --prune --max-unused 0
-    ;;
+  forget) forget ;;
   check)
     run_restic check ping-check check --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" \
       "--read-data-subset=${CHECK_SUBSET}"

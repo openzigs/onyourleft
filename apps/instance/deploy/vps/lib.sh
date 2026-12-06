@@ -345,6 +345,16 @@ VPS_RESTIC_HOST=onyourleft
 # incomplete (exit 3) is never taken for a good one.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_RESTIC_COMPLETE_TAG=oyl-complete
+# The newest LOCAL snapshot (the backup service's) older than this means the
+# backup service has stopped: restic would copy the same old one every 6
+# hours with every ping green. restic.sh backup and check.sh --inside FAIL.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS=$((7 * 3600))
+# The fewest days B2 may keep a hidden file: the window in which files a stolen
+# key hid or overwrote can be recovered (docs/self-hosting/vps.md section 8.4).
+# A shorter one leaves too little time to notice and undo it.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_B2_HIDDEN_DAYS_MIN=14
 # The most days B2's lifecycle rule may keep a hidden file before deleting it
 # (owner decision of 2026-12-06): restic.sh says how it makes the retention
 # bound, and check.sh --inside FAILs a rule that keeps one longer.
@@ -378,6 +388,14 @@ vps_ping() {
   case "${url}" in *'"'* | *\\* | *' '*) return 1 ;; esac
   printf 'url = "%s"\n' "${url}" |
     curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 -o /dev/null --config - > /dev/null 2>&1
+}
+
+# vps_snapshot_epoch <name>: when the backup service took a local snapshot,
+# from its name (snapshot-2026-12-06T06-00-00-000Z), as Unix seconds. False
+# for any other name.
+vps_snapshot_epoch() {
+  [[ "$1" =~ ^snapshot-([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2})-([0-9]{2})-([0-9]{2})-([0-9]{3})Z$ ]] || return 1
+  vps_iso_epoch "${BASH_REMATCH[1]}T${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}.${BASH_REMATCH[5]}Z"
 }
 
 # vps_iso_epoch <time>: an RFC 3339 time as restic writes it (fractional

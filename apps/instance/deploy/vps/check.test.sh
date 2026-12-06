@@ -380,7 +380,7 @@ ALLOY_DIGEST="${ALLOY_IMAGE##*@}"
 stack_fixtures() {
   mkdir -p "${ROOT}${DEPLOY}/secrets"
   cp "${HERE}/compose.yaml" "${ROOT}${DEPLOY}/compose.yaml"
-  printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_VPS_HOSTNAME=box.example.org\nOYL_RESTIC_IMAGE=onyourleft-restic:0123456789ab\n' \
+  printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_VPS_HOSTNAME=box.example.org\nOYL_RESTIC_IMAGE=onyourleft-restic:0123456789ab\nOYL_BACKUP_DIR=/srv/backups\n' \
     > "${ROOT}${DEPLOY}/.env"
   printf 'tag=hosted-v1\ncommit=0123456789abcdef0123456789abcdef01234567\nimage=onyourleft-instance:v1\n' \
     > "${ROOT}${DEPLOY}/.deployed"
@@ -471,6 +471,9 @@ restic_fixtures() {
   for file in b2-credentials restic-password ping-backup; do printf '1000 600\n' | put "stat-${file}"; done
   printf '%s\n' "${NOW}" | put now
   snapshot_at 2026-12-06T09:15:02.123456789Z
+  # The backup service's local snapshots: the newest 3 hours old.
+  mkdir -p "${ROOT}/srv/backups/snapshot-2026-12-06T03-00-00-000Z" "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z" \
+    "${ROOT}/srv/backups/pre-deploy"
   put restic-config << 'EOF'
 name: onyourleft-restic
 services:
@@ -572,11 +575,11 @@ INSIDE_NAMES=(
   "inside: SSH logins and sudo push through PAM, the topic in a root-only file"
   "inside: the daily check and host metrics run on timers, the ping URL in a root-only file"
   "inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
-  "inside: the newest complete restic snapshot is under 7 hours old"
+  "inside: the newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old"
   "inside: the restic image is the one built at the deployed commit"
   "inside: secrets-restic/ is uid 1000 and 0700, its files 0600, mounted by restic only"
   "inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket"
-  "inside: the B2 bucket deletes a hidden file within 21 days, and hides nothing itself"
+  "inside: the B2 bucket deletes a hidden file after 14 to 21 days, and hides nothing itself"
   "inside: the backup and restic environments hold no secret"
 )
 
@@ -1356,10 +1359,16 @@ run_inside
 expect "inside: no B2 credentials file" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
 
 # The bucket's lifecycle rule (owner decision of 2026-12-06: at most 21 days).
+for days in 1 13; do
+  new_inside
+  b2_rules "{ \"daysFromHidingToDeleting\": ${days}, \"daysFromUploadingToHiding\": null, \"fileNamePrefix\": \"\" }"
+  run_inside
+  expect "inside: a rule of ${days} day(s) leaves too little time to recover" "${B2_RULE_NAME}"
+done
 new_inside
-b2_rules '{ "daysFromHidingToDeleting": 1, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+b2_rules '{ "daysFromHidingToDeleting": 14, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
 run_inside
-expect "inside: a rule of 1 day passes"
+expect "inside: a rule of 14 days passes"
 new_inside
 b2_rules '{ "daysFromHidingToDeleting": 22, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
 run_inside
@@ -1432,6 +1441,11 @@ else
   bad "inside: a running restic container may mount it"
 fi
 new_inside
+printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n/srv/backups|/backups\n%s/secrets-restic/restic-password|/run/one-file\n' "${DEPLOY}" \
+  | put container-c3.mounts
+run_inside
+expect "inside: one file of secrets-restic/ mounted on the backup service" "${RESTIC_SECRETS_NAME}"
+new_inside
 rm -rf "${ROOT}${DEPLOY}/secrets-restic"
 run_inside
 expect "inside: no secrets-restic/" "${RESTIC_SECRETS_NAME}" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
@@ -1449,6 +1463,26 @@ new_inside
 rm "${ROOT}${DEPLOY}/.deployed"
 run_inside
 expect "inside: no deploy recorded" "${RESTIC_IMAGE_NAME}"
+
+# A stalled backup service: restic's snapshots stay fresh, the local one does not.
+new_inside
+rm -rf "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z"
+mkdir -p "${ROOT}/srv/backups/snapshot-2026-12-06T05-00-01-000Z"
+run_inside
+expect "inside: a local snapshot 6 h 59 min 59 s old passes"
+new_inside
+rm -rf "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z"
+mkdir -p "${ROOT}/srv/backups/snapshot-2026-12-06T05-00-00-000Z"
+run_inside
+expect "inside: the backup service stopped: the newest local snapshot is 7 hours old" "${RESTIC_AGE_NAME}"
+new_inside
+rm -rf "${ROOT}/srv/backups/"snapshot-*
+run_inside
+expect "inside: no local snapshot at all" "${RESTIC_AGE_NAME}"
+new_inside
+edit "${ROOT}${DEPLOY}/.env" '/^OYL_BACKUP_DIR=/d'
+run_inside
+expect "inside: no OYL_BACKUP_DIR in .env" "${RESTIC_AGE_NAME}"
 
 # The newest snapshot restic left incomplete does not count.
 new_inside

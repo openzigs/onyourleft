@@ -613,8 +613,9 @@ master key, which never goes on the box:
 2. Its lifecycle rule: **`daysFromHidingToDeleting: 21` and nothing else** (no
    `daysFromUploadingToHiding`, and for the whole bucket: an empty `fileNamePrefix`). A file restic
    prunes, or a stolen key hides or uploads over, is kept for 21 days before B2 deletes it. 21 is the
-   longest the privacy policy allows (8.3), and `check.sh --inside` reads the rule back from B2 and FAILs
-   a longer one, a second one, or none.
+   longest the privacy policy allows (8.3). It is also the window in which files a stolen key hid can be
+   recovered (8.4), so it must not be short either: `check.sh --inside` reads the rule back from B2 and
+   FAILs one under 14 days or over 21, a second one, or none.
 3. The **box's key**, **made with the CLI**, limited to that one bucket, with exactly `listBuckets`,
    `listFiles`, `readFiles` and `writeFiles`: **no `deleteFiles`**, and nothing else either (no
    `writeBuckets`, which could shorten the lifecycle rule, and none of the retention capabilities).
@@ -685,12 +686,16 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   shell, so the schedule is the host's, not a loop in a container. Each run pings its own
   healthchecks.io check **on success only**, so a missed or failed run shows as a missed ping. It also
   writes a guard, `/usr/local/sbin/onyourleft-restic-guard`, which every timer runs first: it refuses to
-  run the clone's `restic.sh` as root unless the clone, its `.git`, the deploy folder and the scripts
-  restic runs are owned by root or by the clone's owner at install time, and no one else can write to
-  them.
+  run the clone's `restic.sh` as root unless the clone, its `.git`, every folder from the clone down to
+  the deploy folder, the scripts restic runs and `.env` are owned by root or by the clone's owner at
+  install time, and no one else can write to them.
+- **A stopped backup service** is a `FAIL`, not a quiet copy of the same old data: `backup` refuses, and
+  sends no ping, when the newest local snapshot is 7 hours old or more, and `check.sh --inside`'s age line
+  checks the local snapshot as well as restic's.
 - **A backup that restic could not finish** (exit 3: a file it could not read) is a `FAIL` with no ping,
-  and the snapshot it left is never tagged complete. `check.sh --inside` and the restore drill read only
-  the snapshots `restic.sh` tagged complete, so they never take that one for a backup.
+  and the snapshot it left is never tagged complete. `check.sh --inside`, the restore drill and the
+  retention read only the snapshots `restic.sh` tagged complete, so none of them takes that one for a
+  backup. `forget` removes an untagged snapshot once it is over 6 hours old.
 - **The retention** (`forget`, the one setting `RESTIC_KEEP_DAYS` in `restic.sh`; owner decision of
   2026-12-06): every snapshot of the last day, and the newest of each day for **7 days**, then
   `--prune` with `--max-unused 0` (restic's default of 5% would leave a partly-used pack, and the erased

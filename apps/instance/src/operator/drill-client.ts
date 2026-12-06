@@ -412,11 +412,12 @@ function flags(args: readonly string[]): Map<string, string> | undefined {
 /**
  * Whether the client may send the session token to `raw`. The token travels
  * in a header outside the sealed envelope, so plain http is refused unless
- * the request stays on this computer (loopback) or on a Compose network,
- * whose service names are one label (the drill's own `http://instance:8787`).
- * A mistyped `http://` for the real instance is refused, not sent in clear.
+ * the request stays on this computer (loopback) or, for `read-back` only, on
+ * the drill's Compose network, whose service names are one label (the drill's
+ * own `http://instance:8787`). `enroll` runs by hand against the real
+ * instance, so a mistyped `http://` there is refused, not sent in clear.
  */
-export function urlAllowed(raw: string): boolean {
+export function urlAllowed(raw: string, serviceName = false): boolean {
   let url: URL;
   try {
     url = new URL(raw);
@@ -430,7 +431,7 @@ export function urlAllowed(raw: string): boolean {
     host === 'localhost' ||
     host === '[::1]' ||
     /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
-    /^[a-z][a-z0-9-]*$/i.test(host)
+    (serviceName && host !== 'localhost' && /^[a-z][a-z0-9-]*$/i.test(host))
   );
 }
 
@@ -449,9 +450,11 @@ export async function runDrill(args: readonly string[], options: DrillOptions): 
       return 2;
     }
     const url = (given.get('--url') ?? '').replace(/\/+$/, '');
-    if (!urlAllowed(url)) {
+    if (!urlAllowed(url, command === 'read-back')) {
       throw new DrillFailure(
-        `${command} -- --url must be https, or http only to this computer or a Compose service name`,
+        command === 'read-back'
+          ? `${command} -- --url must be https, or http only to this computer or a Compose service name`
+          : `${command} -- --url must be https, or http only to this computer`,
       );
     }
     const instance: Instance = {

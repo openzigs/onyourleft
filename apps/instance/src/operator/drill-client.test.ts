@@ -163,7 +163,7 @@ describe('the restore drill’s client — #3731', () => {
     expect(missing).toEqual({ code: 1, lines: ['FAIL key -- the key file could not be read'] });
   });
 
-  it('refuses plain http to anything but this computer or a Compose service, before a key is read', async () => {
+  it('refuses plain http to anything but this computer (or, for read-back, a Compose service), before a key is read', async () => {
     const { world: w, directory: dir } = await setUp();
     for (const url of [
       'http://box.example.org',
@@ -184,17 +184,41 @@ describe('the restore drill’s client — #3731', () => {
       ]);
       expect(answer, url).toEqual({
         code: 1,
-        lines: [
-          'FAIL enroll -- --url must be https, or http only to this computer or a Compose service name',
-        ],
+        lines: ['FAIL enroll -- --url must be https, or http only to this computer'],
       });
     }
+    // A one-label name is the drill's Compose service: read-back only.
+    expect(urlAllowed('http://instance:8787')).toBe(false);
+    expect(urlAllowed('http://instance:8787', true)).toBe(true);
+    const enroll = await drill(w, [
+      'enroll',
+      '--url',
+      'http://instance:8787',
+      '--origin',
+      TEST_ORIGIN,
+      '--key',
+      join(dir, 'absent.pem'),
+    ]);
+    expect(enroll.lines).toEqual([
+      'FAIL enroll -- --url must be https, or http only to this computer',
+    ]);
+    const readBack = await drill(w, [
+      'read-back',
+      '--url',
+      'http://box.example.org',
+      '--origin',
+      TEST_ORIGIN,
+      '--key',
+      join(dir, 'absent.pem'),
+    ]);
+    expect(readBack.lines).toEqual([
+      'FAIL read-back -- --url must be https, or http only to this computer or a Compose service name',
+    ]);
     for (const url of [
       'https://box.example.org',
       'http://127.0.0.1:8787',
       'http://localhost:8787',
       'http://[::1]:8787',
-      'http://instance:8787',
     ]) {
       expect(urlAllowed(url), url).toBe(true);
     }

@@ -897,7 +897,8 @@ deploy_dir() {
 }
 
 check_restic_snapshot() {
-  local name='inside: the newest complete restic snapshot is under 7 hours old' deploy json time epoch newest=0 age
+  local name='inside: the newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old'
+  local deploy json time epoch newest=0 age dir local_name taken=0
   deploy="$(deploy_dir)"
   if [ -z "${deploy}" ]; then
     vps_fail "${name}" "the stack is not running"
@@ -918,10 +919,23 @@ check_restic_snapshot() {
   age=$(($(date +%s) - newest))
   if [ "${newest}" -eq 0 ]; then
     vps_fail "${name}" "the repository holds no complete snapshot of this host"
-  elif [ "${age}" -lt "${RESTIC_MAX_AGE_SECONDS}" ] && [ "${age}" -gt -300 ]; then
+  elif [ "${age}" -ge "${RESTIC_MAX_AGE_SECONDS}" ] || [ "${age}" -le -300 ]; then
+    vps_fail "${name}" "see the backup timer: systemctl status onyourleft-restic-backup.timer"
+    return
+  fi
+  # The local snapshot too: a stalled backup service leaves restic copying
+  # the same old one, every restic snapshot fresh and every ping green.
+  dir="$(sed -n 's/^OYL_BACKUP_DIR=//p' "${R}${deploy}/.env" 2> /dev/null | tail -n 1)"
+  local_name="$([ -n "${dir}" ] && cd "${R}${dir}" 2> /dev/null && find . -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' |
+    sed 's#^\./##' | LC_ALL=C sort | tail -n 1)"
+  [ -n "${local_name}" ] && taken="$(vps_snapshot_epoch "${local_name}")" || taken=0
+  age=$(($(date +%s) - taken))
+  if [ "${taken}" -eq 0 ]; then
+    vps_fail "${name}" "no local snapshot in OYL_BACKUP_DIR (.env); see docker compose ps backup"
+  elif [ "${age}" -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] && [ "${age}" -gt -300 ]; then
     vps_pass "${name}"
   else
-    vps_fail "${name}" "see the backup timer: systemctl status onyourleft-restic-backup.timer"
+    vps_fail "${name}" "the newest local snapshot is old: the backup service has stopped (docker compose ps backup)"
   fi
 }
 
@@ -935,7 +949,7 @@ check_restic_snapshot() {
 B2_CAPABILITIES='listBuckets,listFiles,readFiles,writeFiles'
 check_b2() {
   local key_name='inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket'
-  local rule_name="inside: the B2 bucket deletes a hidden file within ${VPS_B2_HIDDEN_DAYS} days, and hides nothing itself"
+  local rule_name="inside: the B2 bucket deletes a hidden file after ${VPS_B2_HIDDEN_DAYS_MIN} to ${VPS_B2_HIDDEN_DAYS} days, and hides nothing itself"
   local deploy file id key answer capabilities account bucket api token buckets rules days
   deploy="$(deploy_dir)"
   file="${R}${deploy}/secrets-restic/b2-credentials"
@@ -990,8 +1004,10 @@ check_b2() {
   elif [ "$(grep -o '{' <<< "${rules}" | wc -l | tr -d ' ')" != 1 ] || ! grep -qF '"fileNamePrefix":""' <<< "${rules}" ||
     ! grep -qF '"daysFromUploadingToHiding":null' <<< "${rules}"; then
     vps_fail "${rule_name}" "the bucket needs one lifecycle rule, for every file, that hides nothing itself (docs/self-hosting/vps.md section 8.1)"
-  elif [ -z "${days}" ] || [ "${days}" -lt 1 ] || [ "${days}" -gt "${VPS_B2_HIDDEN_DAYS}" ]; then
+  elif [ -z "${days}" ] || [ "${days}" -gt "${VPS_B2_HIDDEN_DAYS}" ]; then
     vps_fail "${rule_name}" "the rule keeps a hidden file for ever or longer than ${VPS_B2_HIDDEN_DAYS} days (docs/self-hosting/vps.md section 8.1)"
+  elif [ "${days}" -lt "${VPS_B2_HIDDEN_DAYS_MIN}" ]; then
+    vps_fail "${rule_name}" "the rule deletes a hidden file within ${VPS_B2_HIDDEN_DAYS_MIN} days, too soon to recover one a stolen key hid (docs/self-hosting/vps.md section 8.4)"
   else
     vps_pass "${rule_name}"
   fi
@@ -1002,7 +1018,7 @@ check_b2() {
 # every user on the box), and no running container but restic mounts it.
 check_restic_secrets() {
   local name='inside: secrets-restic/ is uid 1000 and 0700, its files 0600, mounted by restic only'
-  local deploy dir file files=0 bad=0 id mounts service rest
+  local deploy dir file files=0 bad=0 id mounts service rest source found
   deploy="$(deploy_dir)"
   dir="${R}${deploy}/secrets-restic"
   if [ -z "${deploy}" ] || [ ! -d "${dir}" ]; then
@@ -1017,7 +1033,12 @@ check_restic_secrets() {
   done < <(find "${dir}" -mindepth 1 2> /dev/null)
   for id in $(docker ps -aq 2> /dev/null); do
     mounts="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null)"
-    grep -qF "${deploy}/secrets-restic|" <<< "${mounts}" || continue
+    # The folder, or any one file in it.
+    found=0
+    while IFS='|' read -r source rest; do
+      case "${source}" in "${deploy}/secrets-restic" | "${deploy}/secrets-restic/"*) found=1 ;; esac
+    done <<< "${mounts}"
+    [ "${found}" -eq 1 ] || continue
     IFS='|' read -r service rest <<< "$(stack_info "${id}")"
     [ "${service}" = restic ] || bad=$((bad + 1))
   done

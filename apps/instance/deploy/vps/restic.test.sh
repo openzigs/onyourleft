@@ -103,6 +103,8 @@ STANDIN
   printf 'new\n' > "${B}/${NEW}/instance.sqlite"
   printf 'partial\n' > "${B}/.partial-snapshot-2026-12-01T12-00-00-000Z/instance.sqlite"
   printf 'erased rider\n' > "${B}/pre-deploy/snapshot-2026-11-01T00-00-00-000Z/instance.sqlite"
+  # "Now" is 2026-12-01T08:00:00Z: the newest local snapshot is 2 hours old.
+  printf '1796112000\n' > "${F}/now"
   mkdir -p "${V}/secrets-restic"
   printf 's3:https://s3.example.org/fixture-bucket\n' > "${V}/secrets-restic/repository"
   printf 'fixture-restic-password\n' > "${V}/secrets-restic/restic-password"
@@ -148,6 +150,7 @@ case "$(basename "$0")" in
           exit $?
         fi
         case " $* " in
+          *' restic snapshots '*"--tag  "*) cat "${F}/untagged" 2> /dev/null || printf '[]\n' ;;
           *' restic backup '*)
             printf '{"message_type":"summary","files_new":1,"snapshot_id":"%s"}\n' \
               5e1f0c0ffee0d00d5e1f0c0ffee0d00d5e1f0c0ffee0d00d5e1f0c0ffee0d00d
@@ -158,6 +161,9 @@ case "$(basename "$0")" in
         ;;
     esac
     exit 0
+    ;;
+  date)
+    if [ "$*" = +%s ] && [ -f "${F}/now" ]; then cat "${F}/now"; else PATH="${OYL_FAKE_PATH}" exec date "$@"; fi
     ;;
   stat)
     # A path listed in stat-as answers as given there: another owner, or a
@@ -188,7 +194,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in docker curl systemctl stat; do ln -s fake "${tmp}/bin/${name}"; done
+  for name in docker curl systemctl stat date; do ln -s fake "${tmp}/bin/${name}"; done
 }
 
 run() {
@@ -327,11 +333,47 @@ expect "backup: a ping that fails is a FAIL" 1 '^FAIL backup -- done, but its ch
 new_case
 run forget
 expect "forget: forgets by the retention, prunes, then pings its own check" 0 '^PASS forget -- its check pinged$'
-if grep -qE "run --rm -T restic forget .*--host onyourleft --keep-within 1d --keep-within-daily 7d --prune --max-unused 0$" <<< "$(calls)" &&
+if grep -qE "run --rm -T restic forget .*--host onyourleft --tag oyl-complete --keep-within 1d --keep-within-daily 7d --prune --max-unused 0$" <<< "$(calls)" &&
   grep -qF 'url = "https://hc-ping.example.org/0d7c1f5e-forget-fixture"' "${F}/pinged" 2> /dev/null; then
-  ok "forget: the stated retention, --prune, and the forget check's ping"
+  ok "forget: the stated retention over complete snapshots only, --prune, and the forget check's ping"
 else
-  bad "forget: the stated retention, --prune, and the forget check's ping"
+  bad "forget: the stated retention over complete snapshots only, --prune, and the forget check's ping"
+fi
+if grep -qE "run --rm -T restic snapshots --json --quiet --no-lock --host onyourleft --tag $" <<< "$(calls)" &&
+  ! grep -qE 'restic forget --quiet .*[0-9a-f]{64}' <<< "$(calls)"; then
+  ok "forget: asks for the incomplete snapshots, and forgets none when there are none"
+else
+  bad "forget: asks for the incomplete snapshots, and forgets none when there are none"
+fi
+
+# Snapshots restic left incomplete (untagged): forgotten by id once over 6
+# hours old; a younger one may be a backup not yet tagged.
+new_case
+printf '[{"time":"2026-11-30T23:00:00Z","tree":"aa","paths":["/backups"],"hostname":"onyourleft","id":"%s","short_id":"aa"},{"time":"2026-12-01T07:00:00.5+00:00","tree":"bb","paths":["/backups"],"hostname":"onyourleft","id":"%s","short_id":"bb"}]\n' \
+  "$(printf 'a%.0s' $(seq 64))" "$(printf 'b%.0s' $(seq 64))" > "${F}/untagged"
+run forget
+expect "forget: an incomplete snapshot over 6 hours old is forgotten, then the retention" 0 '^PASS forget -- its check pinged$'
+if grep -qE "run --rm -T restic forget --quiet --retry-lock 30m -o s3.connections=2 a{64}$" <<< "$(calls)" &&
+  grep -qxF 'PASS forget -- 1 incomplete snapshot(s) forgotten' <<< "${out}" &&
+  [ "$(grep -n ' restic forget --quiet .*a\{64\}' <<< "$(calls)" | cut -d : -f 1)" -lt "$(grep -n -- '--prune' <<< "$(calls)" | cut -d : -f 1)" ]; then
+  ok "forget: the old one by its id, before the prune; the one an hour old kept"
+else
+  bad "forget: the old one by its id, before the prune; the one an hour old kept"
+fi
+
+# A stalled backup service: the newest local snapshot stays the same.
+new_case
+printf '%s\n' $((1796112000 + 5 * 3600 - 1)) > "${F}/now"
+run backup
+expect "backup: a local snapshot 6 h 59 min 59 s old is copied" 0 '^PASS backup -- its check pinged$'
+new_case
+printf '%s\n' $((1796112000 + 5 * 3600)) > "${F}/now"
+run backup
+expect "backup: a local snapshot 7 hours old means the backup service stopped" 1 '^FAIL backup -- the newest local snapshot is over 7 hours old'
+if ! grep -q ' restic backup ' <<< "$(calls)" && [ ! -e "${F}/pinged" ]; then
+  ok "backup: nothing copied and nothing pinged when the backup service stopped"
+else
+  bad "backup: nothing copied and nothing pinged when the backup service stopped"
 fi
 
 new_case
@@ -394,6 +436,12 @@ else
   bad "guard: refuses a restic.sh others can write to"
 fi
 chmod o-w "${V}/restic.sh"
+for path in "${V}/.env" "${REPO}/apps" "${REPO}/apps/instance/deploy"; do
+  chmod o+w "${path}"
+  guard
+  if [ "${code}" -eq 1 ]; then ok "guard: refuses ${path#"${REPO}"/} others can write to"; else bad "guard: refuses ${path#"${REPO}"/} others can write to"; fi
+  chmod o-w "${path}"
+done
 printf '%s|4242 4242 755\n' "${V}/lib.sh" > "${F}/stat-as"
 guard
 if [ "${code}" -eq 1 ]; then ok "guard: refuses a lib.sh owned by another user"; else bad "guard: refuses a lib.sh owned by another user"; fi
