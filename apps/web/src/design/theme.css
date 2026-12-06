@@ -2174,6 +2174,16 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 /*
+ * #3687: every answer and way on in the offer at least 48 × 48 CSS px, as on
+ * Find your threshold — the rider is on the bike, just off a maximal effort.
+ * `rideview.browser.spec.ts` measures it.
+ */
+.oyl-threshold-offer .oyl-button {
+  min-height: 3rem;
+  min-width: 3rem;
+}
+
+/*
  * AN EMPTY STATE — #943 (`design/EmptyState.tsx`). A drawing, a heading, the
  * screen's own sentences and one action, in that order, on a quiet surface so
  * it reads as one thing rather than three paragraphs and a button.

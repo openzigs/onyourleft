@@ -92,6 +92,7 @@ import {
 import type { Box, RideViewControl, RideViewMeasurement, RideViewNotice } from './rideview-harness';
 import { attachSharedPageOnFailure, releaseSharedPage, sharedPage } from './shared-load';
 
+import { PRIMARY_BUTTON_SELECTOR } from '../src/a11y/button-hierarchy';
 import { AA_TEXT, contrastRatio } from '../src/design/contrast';
 import { paletteColours, THEMES } from '../src/design/tokens';
 import { decodePng } from '../src/game/model-bytes-testing';
@@ -3795,6 +3796,98 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
   expect(seen.tops[1] ?? 0).toBeGreaterThan(seen.tops[0] ?? 0);
   expect(set).toBeGreaterThanOrEqual(seen.row - 1);
 });
+
+/*
+ * #3687 — the threshold result made complete: a reading, three facts, the
+ * two answers and when to test again; an "at least"; and "No estimate this
+ * time" with its way on. At each size the issue names, in each state: the
+ * result card's *Done* stays the screen's one primary and in view, the two
+ * answers are the same width (stacked on a phone), no sentence of the offer
+ * is clipped, and every button and link in it is at least 48 × 48 CSS px.
+ */
+const RESULT_SIZES = [
+  { viewport: TABLET, text: 1 },
+  { viewport: PHONE_UPRIGHT, text: 1 },
+  { viewport: { name: 'a small tablet — 1024×600', width: 1024, height: 600 }, text: 1 },
+  { viewport: { ...TABLET, name: 'a landscape tablet at 200 % text — 1280×800' }, text: 2 },
+] as const;
+
+for (const state of ['ramp', 'at-least', 'refused'] as const) {
+  for (const { viewport, text } of RESULT_SIZES) {
+    test(`#3687 — the threshold result (${state}) — Done the one primary, 48 px targets, nothing clipped — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport, `?ride=saved&test=${state}`);
+      if (text === 2) {
+        await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      }
+      const offer = page.locator('[data-oyl-threshold-offer]');
+      await expect(offer).toBeVisible();
+      const seen = await page.evaluate((selector) => {
+        const primaries = [...document.querySelectorAll<HTMLElement>(selector)];
+        const section = document.querySelector('[data-oyl-threshold-offer]');
+        const box = (element: Element) => element.getBoundingClientRect();
+        return {
+          primaries: primaries.map((each) => ({
+            name: each.textContent ?? '',
+            top: box(each).top,
+            bottom: box(each).bottom,
+          })),
+          targets: [...(section?.querySelectorAll('button, a') ?? [])].map((each) => ({
+            name: each.textContent ?? '',
+            width: box(each).width,
+            height: box(each).height,
+          })),
+          answers: [
+            ...(section?.querySelectorAll('.oyl-threshold-offer__answers button') ?? []),
+          ].map((each) => ({ width: box(each).width, top: box(each).top })),
+          clipped: [...(section?.querySelectorAll('p, dt, dd, h3') ?? [])]
+            .filter((each) => each.scrollWidth > each.clientWidth + 1)
+            .map((each) => each.textContent ?? ''),
+          sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          viewportHeight: window.innerHeight,
+        };
+      }, PRIMARY_BUTTON_SELECTOR);
+
+      expect(seen.primaries.map((each) => each.name)).toEqual(['Done']);
+      // The offer is drawn after Done, so however tall it is it cannot push Done down.
+      const doneButton = page.locator(`.oyl-main ${PRIMARY_BUTTON_SELECTOR}`);
+      expect(
+        await doneButton.evaluate(
+          (button) =>
+            (button.compareDocumentPosition(
+              document.querySelector('[data-oyl-threshold-offer]') as Node,
+            ) &
+              Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+        ),
+        'the offer comes before Done',
+      ).toBe(true);
+      // In view as the screen opens at 100 % text; at 200 % the header and
+      // the ride controls above it fill the first screen in any state (the
+      // same 1501 px with the offer at its shortest), so it is one scroll away.
+      if (text === 2) await doneButton.scrollIntoViewIfNeeded();
+      const done = await doneButton.boundingBox();
+      expect(done?.y ?? -1, 'Done is above the viewport').toBeGreaterThanOrEqual(0);
+      expect(
+        (done?.y ?? 0) + (done?.height ?? Infinity),
+        'Done is below the fold',
+      ).toBeLessThanOrEqual(seen.viewportHeight);
+      expect(seen.targets.length, 'the offer has nothing to press').toBeGreaterThan(0);
+      for (const target of seen.targets) {
+        expect(target.width, `“${target.name}” is under 48 px wide`).toBeGreaterThanOrEqual(48);
+        expect(target.height, `“${target.name}” is under 48 px high`).toBeGreaterThanOrEqual(48);
+      }
+      if (state !== 'refused') {
+        const [set, keep] = seen.answers;
+        expect(Math.abs((set?.width ?? 0) - (keep?.width ?? -10))).toBeLessThanOrEqual(1);
+        if (viewport.width <= 412) expect(keep?.top ?? 0).toBeGreaterThan(set?.top ?? 0);
+      }
+      expect(seen.clipped, 'a sentence of the offer is clipped').toEqual([]);
+      expect(seen.sideways, 'the page scrolls sideways').toBeLessThanOrEqual(0);
+    });
+  }
+}
 
 /*
  * #3626, the owner's ruling of 2026-12-02: a stopped ramp test whose estimate
