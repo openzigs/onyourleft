@@ -120,6 +120,16 @@ bash apps/instance/deploy/vps/login-push.drill.sh
 # Caddyfile lines are held in CI by apps/instance/src/vps-compose.test.ts.
 bash apps/instance/deploy/vps/smoke.sh
 
+# The hosted deploy's suite (#3730): the real deploy.sh in a fixture repository,
+# with tags signed by two throwaway OpenPGP keys it makes, real git and gpg, and
+# a fake `docker`. Each refused tag (lightweight, unsigned, another key, off
+# `main`) builds nothing; a good one is built, CVE-scanned, started, recorded
+# and rolled back. It also holds .github/workflows/ to calling no VPS deploy
+# and naming no SSH key, tailnet key or provider token. Needs gpg. CI's
+# `checks` shard runs it. The deploy itself runs only on the box, by the owner:
+# docs/self-hosting/vps.md section 6.
+bash apps/instance/deploy/vps/deploy.test.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by
@@ -897,8 +907,10 @@ bash scripts/make-instance-bundle.test.sh
 # signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
 # and prints PASS or FAIL per image (DHI001-006; since #3778, DHI006: the
 # signed payload must name dhi/<name> and carry the tag given). mirror-dhi-image.sh verifies
-# on dhi.io, copies by digest, with the linux/amd64 attestations only, to
-# ghcr.io/openzigs/dhi/, and verifies the copy (DHM001-005); --list prints
+# on dhi.io, copies by digest, with only the linux/amd64 provenance, SBOM and
+# VEX attestations the verifier checks, to ghcr.io/openzigs/dhi/, writes each
+# GHCR referrer list in one put and reads it back (#3855: DHI_COPY_JOBS,
+# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES), and verifies the copy (DHM001-005); --list prints
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no

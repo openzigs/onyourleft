@@ -78,6 +78,8 @@ case "$(basename "$0")" in
     if [ -f "${F}/systemctl-$1-$2" ]; then cat "${F}/systemctl-$1-$2"; else cat "${F}/uu-enabled"; fi
     ;;
   dpkg-query) cat "${F}/dpkg" 2> /dev/null ;;
+  iptables) cat "${F}/iptables-4" 2> /dev/null ;;
+  ip6tables) cat "${F}/iptables-6" 2> /dev/null ;;
   apt-config) cat "${F}/apt-config" ;;
   sysctl) cat "${F}/sysctl-$2" ;;
   swapon) cat "${F}/swapon" ;;
@@ -163,7 +165,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl dpkg-query; do
+  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl dpkg-query iptables ip6tables; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -302,6 +304,15 @@ EOF
 2026-12-04T21:00:07+0000 box kernel: eth0: link up at 21:00:07, mac 52:54:00:12:34:56
 EOF
   daemon_json '"ipv6":true,"ip6tables":true'
+  # The connection cap (#3814), as `iptables -S DOCKER-USER` prints it on a
+  # box: bootstrap.sh's rule first, Docker's own RETURN after it.
+  for family in 4 6; do
+    mask=32
+    [ "${family}" = 6 ] && mask=64
+    printf -- '-N DOCKER-USER\n-A DOCKER-USER -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above 256 --connlimit-mask %s --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n-A DOCKER-USER -j RETURN\n' \
+      "${mask}" | put "iptables-${family}"
+  done
+  printf 'enabled\n' | put systemctl-is-enabled-onyourleft-connection-cap.service
   # The login records, binary and NUL-padded as on a box, holding only the
   # tailnet's addresses. A `pts/0` terminal and a user name ending in a digit
   # sit right before each address.
@@ -438,6 +449,7 @@ INSIDE_NAMES=(
   "inside: running images match compose.yaml's digests"
   "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
   "inside: no container's environment holds a secret value"
+  "inside: a per-source cap of 256 connections on 80 and 443, both families, logging nothing"
   "inside: no fail2ban, CrowdSec or request-capturing error tracker"
   "inside: SSH logins and sudo push through PAM, the topic in a root-only file"
   "inside: the daily check and host metrics run on timers, the ping URL in a root-only file"
@@ -803,10 +815,10 @@ STACK_PORTS_NAME="${INSIDE_NAMES[19]}"
 STACK_IMAGES_NAME="${INSIDE_NAMES[20]}"
 STACK_SECRETS_NAME="${INSIDE_NAMES[21]}"
 STACK_ENV_NAME="${INSIDE_NAMES[22]}"
-TRACKERS_NAME="${INSIDE_NAMES[23]}"
-PUSHES_NAME="${INSIDE_NAMES[24]}"
-TIMERS_NAME="${INSIDE_NAMES[25]}"
-ALLOY_NAME="${INSIDE_NAMES[26]}"
+TRACKERS_NAME="${INSIDE_NAMES[24]}"
+PUSHES_NAME="${INSIDE_NAMES[25]}"
+TIMERS_NAME="${INSIDE_NAMES[26]}"
+ALLOY_NAME="${INSIDE_NAMES[27]}"
 
 new_inside
 printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
@@ -1080,6 +1092,69 @@ printf '%s/alloy|/etc/alloy\n%s/secrets|/run/secrets/onyourleft\n%s/secrets-allo
   "${DEPLOY}" "${DEPLOY}" "${DEPLOY}" | put container-c4.mounts
 run_inside
 expect "inside: the instance's secrets mounted on alloy" "${STACK_SECRETS_NAME}"
+
+# The connection cap (#3814): each fixture turns it, and only it, red.
+CAP_NAME="${INSIDE_NAMES[23]}"
+
+new_inside
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | put iptables-4
+run_inside
+expect "inside: no cap for IPv4" "${CAP_NAME}"
+
+new_inside
+printf -- '-N DOCKER-USER\n' | put iptables-6
+run_inside
+expect "inside: no cap for IPv6" "${CAP_NAME}"
+
+new_inside
+: | put iptables-6
+run_inside
+expect "inside: ip6tables has no DOCKER-USER chain" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--connlimit-above 256/--connlimit-above 20000/'
+run_inside
+expect "inside: a cap too high to protect Caddy" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-6" 's/--connlimit-mask 64/--connlimit-mask 128/'
+run_inside
+expect "inside: an IPv6 cap per address, which one /64 walks around" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--dports 80,443/--dports 80/'
+run_inside
+expect "inside: a cap on 80 alone" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/-j REJECT --reject-with tcp-reset/-j ACCEPT/'
+run_inside
+expect "inside: a matching rule that accepts" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/-j REJECT --reject-with tcp-reset/-j MARK --set-mark 1/'
+run_inside
+expect "inside: a matching rule whose target does not stop the packet" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/ -m conntrack --ctstate DNAT//'
+run_inside
+expect "inside: a matching rule that does not match Docker's forwarded connections" "${CAP_NAME}"
+
+new_inside
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n%s\n' "$(grep -- '--comment' "${F}/iptables-4")" | put iptables-4
+run_inside
+expect "inside: the cap after Docker's RETURN, where no packet reaches it" "${CAP_NAME}"
+
+new_inside
+printf -- '-A DOCKER-USER -p tcp -m multiport --dports 80,443 -j LOG --log-prefix "conn "\n' >> "${F}/iptables-6"
+run_inside
+expect "inside: a LOG rule in the chain" "${CAP_NAME}"
+
+new_inside
+printf 'disabled\n' | put systemctl-is-enabled-onyourleft-connection-cap.service
+run_inside
+expect "inside: the cap's unit is not enabled, so a reboot loses it" "${CAP_NAME}"
 
 # --- outside ---------------------------------------------------------------
 

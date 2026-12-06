@@ -11,7 +11,7 @@
  * drawn, and the links in it.
  */
 
-import { kilograms, RAMP_TEST, unixSeconds, watts } from '@onyourleft/domain';
+import { kilograms, RAMP_TEST, seconds, unixSeconds, watts } from '@onyourleft/domain';
 import { activityId, athleteId, type AthleteRecord } from '@onyourleft/store';
 import type { JSX } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -33,7 +33,9 @@ import {
   FIND_IT_BEFORE,
   FIND_IT_LINK,
   GO_TO_RIDE,
+  NEXT_BEFORE_YOU_START,
   PACED_CHOICES,
+  RETEST_LINK,
   RIDING_CHOICES,
   SUGGESTION_HEADING,
   TIME_CHOICES,
@@ -41,6 +43,7 @@ import {
 } from '../workouts/find-threshold/text';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { workoutStub } from '../workouts/testing';
+import { THRESHOLD_TEMPLATES } from './find-threshold/BeforeYouStart';
 import { FindThresholdView } from './FindThresholdView';
 import { RideView } from './RideView';
 import { WorkoutsView } from './WorkoutsView';
@@ -114,6 +117,20 @@ async function answerHere(
   for (let turn = 0; turn < 3; turn += 1) await settle();
 }
 
+/** Press the suggestion's *Next: before you start*, as a rider does, and wait for the step — #3684. */
+async function pressNext(): Promise<void> {
+  const next = queryAll<HTMLAnchorElement>(document, 'a').find(
+    (each) => each.textContent === NEXT_BEFORE_YOU_START,
+  );
+  if (next === undefined) throw new Error('no Next');
+  await activateWithKeyboard(next);
+  for (let turn = 0; document.querySelector('[data-oyl-before-you-start]') === null; turn += 1) {
+    if (turn > 20) throw new Error('the step was never drawn');
+    await settle();
+  }
+  for (let turn = 0; turn < 3; turn += 1) await settle();
+}
+
 /** The browser's Back, until the address is `hash`. */
 async function backTo(hash: string): Promise<void> {
   for (let turn = 0; globalThis.location.hash !== hash; turn += 1) {
@@ -155,16 +172,16 @@ describe('Find your threshold — #3683', () => {
     // The 20-minute test cannot be ridden self-paced yet (#3686), so the ramp, and no other.
     expect(queryAll(shown ?? document, 'h3').map((each) => each.textContent)).toEqual([
       'Ramp test · about 30 minutes',
-      'Or: 20-minute test · about an hour',
+      'Or: 20-minute test · about 50 minutes',
     ]);
     expect(shown?.textContent).toContain(TWENTY_MINUTE_NOT_OFFERED_NOTE);
     const links = queryAll<HTMLAnchorElement>(shown ?? document, 'a');
-    expect(links.map((each) => each.textContent)).toEqual([GO_TO_RIDE]);
+    expect(links.map((each) => each.textContent)).toEqual([NEXT_BEFORE_YOU_START]);
     expect(links.map((each) => each.textContent)).not.toContain(CHOOSE_OTHER);
-    // No threshold set, so the address carries a starting point (#3682): the
-    // answer's own, with no mass recorded and no rides.
+    // #3684: to the Before you start step for the suggested test, never
+    // straight to the Ride screen.
     expect(links[0]?.getAttribute('href')).toBe(
-      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(160)),
+      '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour&test=ramp&step=ready',
     );
     // The screen's one primary, in every state (#668's rule).
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toEqual([links[0]]);
@@ -183,25 +200,57 @@ describe('Find your threshold — #3683', () => {
     await settle();
     const shown = suggestion();
     expect(queryAll(shown ?? document, 'h3').map((each) => each.textContent)).toEqual([
-      '20-minute test · about an hour',
+      '20-minute test · about 50 minutes',
       'Or: Ramp test · about 30 minutes',
     ]);
     const choose = queryAll<HTMLAnchorElement>(shown ?? document, 'a').find(
       (each) => each.textContent === CHOOSE_OTHER,
     );
-    // No store, so no threshold: the answer's starting point, 200 W.
+    // #3684: the other test's own Before you start step.
     expect(choose?.getAttribute('href')).toBe(
-      hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, watts(200)),
+      '#/workouts/find-threshold?riding=trains-or-races&paced=well&time=hour&test=ramp&step=ready',
     );
     // A secondary: the screen still has one primary, the suggested test's.
     expect(choose?.className).toContain('oyl-button--secondary');
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toHaveLength(1);
-    expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)[0]?.textContent).toBe(GO_TO_RIDE);
+    expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)[0]?.textContent).toBe(NEXT_BEFORE_YOU_START);
+  });
+
+  it('says each test’s length from its template, as the step’s Time does — owner’s ruling on #3797', async () => {
+    // A ramp whose warm-up is two minutes longer and a 20-minute test whose
+    // cool-down is ten minutes longer: both headings follow, with no number typed.
+    const [warmUp] = RAMP_TEST.template.warmUp;
+    const [coolDown] = THRESHOLD_TEMPLATES['twenty-minute'].coolDown;
+    if (warmUp === undefined || coolDown?.kind !== 'ramp') {
+      throw new Error('no warm-up, or the cool-down is not a ramp');
+    }
+    const templates = {
+      ramp: { ...RAMP_TEST.template, warmUp: [{ ...warmUp, seconds: seconds(600) }] },
+      'twenty-minute': {
+        ...THRESHOLD_TEMPLATES['twenty-minute'],
+        coolDown: [{ ...coolDown, seconds: seconds(coolDown.seconds + 600) }],
+      },
+    };
+    globalThis.location.hash =
+      '#/workouts/find-threshold?riding=now-and-then&paced=no&time=half-hour';
+    mounted = await mount(
+      <FindThresholdView
+        analysis={undefined}
+        query="riding=now-and-then&paced=no&time=half-hour"
+        templates={templates}
+      />,
+    );
+    await settle();
+    expect(queryAll(suggestion() ?? document, 'h3').map((each) => each.textContent)).toEqual([
+      'Ramp test · about 35 minutes',
+      'Or: 20-minute test · about 60 minutes',
+    ]);
   });
 
   it('a plain press marks the entry as the app’s; a press for a new tab is left to the browser — #3746', async () => {
     await open(undefined);
     await answerHere();
+    await pressNext();
     const answered = globalThis.location.hash;
     const go = queryAll<HTMLAnchorElement>(document, PRIMARY_BUTTON_SELECTOR)[0];
     if (go === undefined) throw new Error('no primary');
@@ -343,6 +392,8 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
       if (turn > 50) throw new Error('the rides were never read');
       await settle();
     }
+    // #3684: through the Before you start step.
+    await pressNext();
     const link = primary();
     if (link === undefined) throw new Error('no primary');
     await activateWithKeyboard(link);
@@ -411,7 +462,8 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
           }),
       },
     };
-    globalThis.location.hash = '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour';
+    globalThis.location.hash =
+      '#/workouts/find-threshold?riding=most-weeks&paced=well&time=hour&test=ramp&step=ready';
     mounted = await mount(<Routed analysis={slow} />);
     await settle();
     expect(primary()?.getAttribute('href')).toBe(
@@ -453,18 +505,41 @@ describe('the way in from the Workouts screen — #3683', () => {
     );
     await settle();
     await settle();
-    return document.querySelector<HTMLElement>('[data-oyl-find-threshold-line]');
+    return document.querySelector<HTMLElement>('[data-oyl-find-threshold-aside]');
   }
 
-  it('opens the built-in list with a line to Find your threshold for a rider with none set', async () => {
+  it('puts a link to Find your threshold beside the list’s caption for a rider with none set', async () => {
     const line = await builtIns('list=built-in');
     expect(line?.textContent).toBe(`${FIND_IT_BEFORE} ${FIND_IT_LINK}`);
     expect(line?.querySelector('a')?.getAttribute('href')).toBe(hrefFor(FIND_THRESHOLD_ROUTE));
+    // The owner's ruling of 2026-12-05 on #3721: on the caption's own line,
+    // and not in the name the caption gives the list.
+    const caption = line?.closest('p');
+    const list = document.querySelector('[data-oyl-built-ins] ul[aria-labelledby]');
+    const name = document.getElementById(list?.getAttribute('aria-labelledby') ?? '');
+    expect(caption?.contains(name ?? null)).toBe(true);
+    expect(name?.textContent).not.toContain(FIND_IT_BEFORE);
+    expect(name?.textContent).not.toContain(FIND_IT_LINK);
   });
 
-  it('leaves it out for a rider with a threshold, unless the list is filtered to tests', async () => {
+  it('keeps it for a rider with none on the tests filter', async () => {
+    const line = await builtIns('list=built-in&category=test');
+    expect(line?.textContent).toBe(`${FIND_IT_BEFORE} ${FIND_IT_LINK}`);
+  });
+
+  it('leaves it out for a rider with a threshold, who has “Retest your threshold” on the tests filter only', async () => {
     expect(await builtIns('list=built-in', 230)).toBeNull();
     mounted?.unmount();
-    expect(await builtIns('list=built-in&category=test', 230)).not.toBeNull();
+    // The owner's ruling of 2026-12-05 on #3721: a rider with a threshold
+    // keeps a way in, in the same place, while the list is filtered to tests.
+    const retest = await builtIns('list=built-in&category=test', 230);
+    expect(retest?.textContent).toBe(RETEST_LINK);
+    const link = retest?.querySelector('a');
+    expect(link?.textContent).toBe(RETEST_LINK);
+    expect(link?.getAttribute('href')).toBe(hrefFor(FIND_THRESHOLD_ROUTE));
+    const list = document.querySelector('[data-oyl-built-ins] ul[aria-labelledby]');
+    const name = document.getElementById(list?.getAttribute('aria-labelledby') ?? '');
+    expect(retest?.closest('p')?.contains(name ?? null)).toBe(true);
+    expect(name?.textContent).not.toContain(RETEST_LINK);
   });
 });

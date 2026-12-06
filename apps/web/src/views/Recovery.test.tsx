@@ -155,6 +155,32 @@ describe('Recover my account, on the Connect screen — #3742', () => {
     expect(text()).toContain(CODES[0]);
   });
 
+  it('keeps the codes when the rider leaves the screen before typing one back, and only until then (#3753)', async () => {
+    const scripted = scriptedInstance({
+      recoverAnswer: { kind: 'connected', recoveryCodes: CODES },
+    });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    await recoverWith('aaaa-bbbb', true);
+    expect(text()).toContain(CODES[0]);
+    // To another screen and back: the shell unmounts this one.
+    mounted.unmount();
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain(CODES[0]);
+    await typeInto(
+      fieldLabelled<HTMLInputElement>(RECOVERY_CODES_TEXT.typeBackLabel),
+      CODES[1] ?? '',
+    );
+    await submitNamed(RECOVERY_CODES_TEXT.done);
+    expect(text()).not.toContain(CODES[0]);
+    mounted.unmount();
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).not.toContain(CODES[0]);
+    expect(scripted.port.unkeptRecoveryCodes()).toBeUndefined();
+  });
+
   it('keeps those new codes when the rider then connects with the card, which brings none', async () => {
     const scripted = scriptedInstance({
       recoverAnswer: { kind: 'refused', text: 'Not signed in afterwards.', recoveryCodes: CODES },
@@ -261,6 +287,45 @@ describe('the recovery codes, hard to lose — #3742', () => {
     expect(done).toHaveBeenCalledOnce();
   });
 
+  it('asks the keyboard to learn nothing from a code box: no autocomplete, autocorrect or spellcheck (#3753)', async () => {
+    const box = (label: string): HTMLInputElement => fieldLabelled<HTMLInputElement>(label);
+    const quiet = (input: HTMLInputElement): Record<string, string | null> => ({
+      autocomplete: input.getAttribute('autocomplete'),
+      autocorrect: input.getAttribute('autocorrect'),
+      autocapitalize: input.getAttribute('autocapitalize'),
+      spellcheck: input.getAttribute('spellcheck'),
+    });
+    const off = {
+      autocomplete: 'off',
+      autocorrect: 'off',
+      autocapitalize: 'off',
+      spellcheck: 'false',
+    };
+    mounted = await mount(
+      <RecoveryCodesPanel codes={CODES} onDone={() => undefined} out={out()} />,
+    );
+    expect(quiet(box(RECOVERY_CODES_TEXT.typeBackLabel))).toEqual(off);
+    mounted.unmount();
+
+    mounted = await mount(<InstanceView port={scriptedInstance().port} />);
+    await settle();
+    await openDisclosure(RECOVER_TEXT.summary);
+    expect(quiet(box(RECOVER_TEXT.codeLabel))).toEqual(off);
+    mounted.unmount();
+
+    const established: RecoveryAddress = {
+      address: 'old@example.org',
+      confirmedAt: 1_780_000_000,
+      heldUntil: null,
+      boundByKey: null,
+    };
+    mounted = await mount(
+      <InstanceView port={scriptedInstance({ connected: true, addresses: [established] }).port} />,
+    );
+    await settle();
+    expect(quiet(box(RECOVERY_ADDRESSES_TEXT.stepUpLabel('old@example.org')))).toEqual(off);
+  });
+
   it('says plainly what uninstalling costs', async () => {
     mounted = await mount(
       <RecoveryCodesPanel codes={CODES} onDone={() => undefined} out={out()} />,
@@ -303,6 +368,22 @@ describe('the one-device nudge — #3742', () => {
     );
     await settle();
     expect(text()).not.toContain(RECOVERY_NUDGE_TEXT.lead);
+  });
+
+  it('is still shown beside an address in its first week, which recovers nothing yet (#3753)', async () => {
+    const held: RecoveryAddress = {
+      address: 'anna@example.org',
+      confirmedAt: 1_790_000_000,
+      heldUntil: 1_790_604_800,
+      boundByKey: 'a1'.repeat(32),
+    };
+    mounted = await mount(
+      <InstanceView
+        port={scriptedInstance({ connected: true, devices: ONE_DEVICE, addresses: [held] }).port}
+      />,
+    );
+    await settle();
+    expect(text()).toContain(RECOVERY_NUDGE_TEXT.lead);
   });
 
   it('counts a revoked key as gone', async () => {
@@ -391,6 +472,42 @@ describe('recovery addresses — #3742', () => {
     await submitNamed(RECOVERY_ADDRESSES_TEXT.clear('old@example.org'));
     expect(scripted.calls).toContain(`clearRecoveryAddress old@example.org ${CODES[0] ?? ''}`);
     expect(text()).toContain(RECOVERY_ADDRESSES_TEXT.none);
+  });
+
+  it('says what is true of a first-week address another device gave: only it clears it, or revoking it does (#3753)', async () => {
+    const other: InstanceDevice = {
+      publicKey: 'b2'.repeat(32),
+      addedAt: 1_789_000_000,
+      lastUsedAt: null,
+      revokedAt: null,
+      thisDevice: false,
+    };
+    const elsewhere: RecoveryAddress = {
+      address: 'theirs@example.org',
+      confirmedAt: 1_790_000_000,
+      heldUntil: 1_790_604_800,
+      boundByKey: other.publicKey,
+    };
+    const unknown: RecoveryAddress = {
+      address: 'older@example.org',
+      confirmedAt: 1_790_000_000,
+      heldUntil: 1_790_604_800,
+      boundByKey: null,
+    };
+    const scripted = scriptedInstance({
+      connected: true,
+      devices: [...ONE_DEVICE, other],
+      addresses: [elsewhere, unknown],
+    });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain(RECOVERY_ADDRESSES_TEXT.givenElsewhere);
+    expect(text()).toContain(RECOVERY_ADDRESSES_TEXT.givenUnknown);
+    // No press this device cannot make: neither row offers a clear, and nothing says "past its first week".
+    expect(() => buttonNamed(RECOVERY_ADDRESSES_TEXT.clear('theirs@example.org'))).toThrow();
+    expect(() => buttonNamed(RECOVERY_ADDRESSES_TEXT.clear('older@example.org'))).toThrow();
+    expect(text()).not.toContain('past its first week');
+    expect(scripted.calls.some((call) => call.startsWith('clearRecoveryAddress'))).toBe(false);
   });
 
   it('is drawn only for a device signed in', async () => {

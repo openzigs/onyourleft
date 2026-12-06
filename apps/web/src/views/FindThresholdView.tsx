@@ -3,12 +3,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX, type MouseEvent } from 'react';
 
 import {
-  RAMP_TEST,
-  startingPoint,
-  TWENTY_MINUTE_TEST,
   unixSeconds,
   type Kilograms,
-  type RidingLately,
   type ThresholdTestKind,
   type Watts,
 } from '@onyourleft/domain';
@@ -25,25 +21,24 @@ import { StatusMessage } from '../design/StatusMessage';
 import { THRESHOLD_OFFER_TEXT } from '../ride/ThresholdOffer';
 import { hrefFor, routeById } from '../shell/routes';
 import {
-  hrefForRidingBuiltIn,
-  rideFromAppStartingPoint,
-  STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD,
-} from '../workouts/built-in-ride';
-import {
   answersFromQuery,
   chooseAnswers,
+  goWithin,
+  hrefForAnswers,
+  questionsOf,
   ridingChosenHere,
+  stepFor,
   type Answers,
 } from '../workouts/find-threshold/answers';
+import { aboutMinutes } from '../workouts/find-threshold/before-you-start';
 import { recommend, type Context } from '../workouts/find-threshold/recommend';
 import {
   CHOOSE_OTHER,
-  GO_TO_RIDE,
   HISTORY_HEADING,
   INTRO,
   KNOW_HEADING,
   KNOW_LINK,
-  ON_THE_RIDE_SCREEN,
+  NEXT_BEFORE_YOU_START,
   otherTitle,
   PACED_CHOICES,
   PACED_QUESTION,
@@ -52,54 +47,59 @@ import {
   RIDING_QUESTION,
   setFromHistoryText,
   SUGGESTION_HEADING,
-  TEST_TITLES,
+  testTitle,
   TIME_CHOICES,
   TIME_QUESTION,
   yoursIsSetText,
 } from '../workouts/find-threshold/text';
-import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
+import {
+  BeforeYouStart,
+  THRESHOLD_TEMPLATES,
+  type BeforeYouStartProps,
+} from './find-threshold/BeforeYouStart';
 
 /**
  * Find your threshold — #3683, under the epic #3675: three questions, the
  * test this app suggests and why, the other test for a rider who prefers it,
  * a starting point from the rider's own rides when there is one, and the way
- * to the Analysis screen for a rider who knows their number.
+ * to the Analysis screen for a rider who knows their number. Then — #3684 —
+ * the *Before you start* step for the chosen test
+ * (`find-threshold/BeforeYouStart.tsx`), whose primary goes to the Ride
+ * screen.
  *
  * ## It rides nothing and writes nothing by itself
  *
  * The answers are the address (`workouts/find-threshold/answers.ts`), so a
  * radio pressed is a navigation: Back undoes it, a reload keeps it, and
  * nothing is held between screens. The suggestion's primary is a link to the
- * Ride screen, where the rider presses *Ride*. The one write is *Set N W as
- * my threshold* on the "From your rides" card, made only by that press and
- * through `analysis/set-threshold-power.ts`, the writer the Ride screen's
- * test offer uses too.
+ * *Before you start* step (`step=ready&test=…`), and that step's primary is a
+ * link to the Ride screen, where the rider presses *Ride*. The one write is
+ * *Set N W as my threshold* on the "From your rides" card, made only by that
+ * press and through `analysis/set-threshold-power.ts`, the writer the Ride
+ * screen's test offer uses too.
  *
- * ## Until #3684
+ * ## The step is drawn only for a test that can be ridden as written
  *
- * The *Before you start* step is #3684's. Until it exists the primary goes
- * straight to the Ride screen's address for the test
- * (`hrefForRidingBuiltIn`) and says so, and the card's *Ride a test from it*,
- * which links to that step, is not drawn.
+ * `step=ready` with a test is the step only when the three questions are
+ * answered (the starting point needs the `riding` answer) and the test is one
+ * this screen offers: the 20-minute test is not, until #3686 lets the trainer
+ * hold no target in its effort, and the step's sentence about the trainer
+ * would be false. Anything else draws the questions.
  *
- * ## A rider with no threshold is sent with a starting point
+ * ## The `riding` answer's mark goes with the rider
  *
- * The Ride screen refuses every workout to a rider with no threshold but a
- * threshold test whose address carries a starting point (#3682). So for that
- * rider the links to the Ride screen carry one ({@link startFrom}), or the
- * primary would lead to the refusal, which links back here. A rider with a
- * threshold is sent without one, and rides the test from their own. #3746:
- * the starting point is this screen's own, so a press marks it as the app's
- * ({@link rideFromHere}) and the Ride screen does not hold it to a link's
- * ceiling.
+ * ⚠️ Trainer safety (#3771's review): the step sends a starting point worked
+ * out from the `riding` answer as the app's own only when the rider pressed
+ * that answer here (`ridingChosenHere`). A plain press of *Next* or *Choose
+ * this test instead* goes through `goWithin`, which carries that mark to the
+ * step's entry; a press for a new tab is the browser's, and its entry has no
+ * mark, so the step sends the link's number (`before-you-start.ts`).
  *
- * ⚠️ Trainer safety (#3771's review): only when every input to it is the
- * app's. The `riding` answer scales it (up to 3.0 W/kg), and the answers are
- * the address, so a link can carry one the rider never gave. The mark goes
- * only on a number worked out from an answer the rider pressed here
- * (`ridingChosenHere`) and from a record that was read. Otherwise the number
- * is sent as a link's ({@link startFromForLink}): no mark, and never above
- * the 200 W a link may carry with no threshold set.
+ * ## Not yet: *Ride a test from it*
+ *
+ * #3683's "From your rides" card was to gain a link to the step with that
+ * number. The step already starts a rider with no threshold from their rides
+ * (`startingPoint`'s first source), so the link is left out; see #3684's PR.
  *
  * ## The suggestion is not announced
  *
@@ -120,6 +120,8 @@ export interface FindThresholdViewProps {
    * answer #3686 will give, to draw the screen as it will be then.
    */
   readonly context?: Context | undefined;
+  /** The tests' templates, for the step's times; the real ones when absent. A test hands in a double. */
+  readonly templates?: BeforeYouStartProps['templates'];
 }
 
 /**
@@ -128,88 +130,20 @@ export interface FindThresholdViewProps {
  */
 const NOT_YET: Context = { selfPacedRideable: false };
 
-const TEMPLATES: Readonly<Record<ThresholdTestKind, typeof RAMP_TEST.template>> = {
-  ramp: RAMP_TEST.template,
-  'twenty-minute': TWENTY_MINUTE_TEST.template,
-};
-
-/** The Ride screen's address for a test, from `from` when the rider has no threshold (#3682). */
-function rideHref(test: ThresholdTestKind, from: Watts | undefined): string {
-  return hrefForRidingBuiltIn(TEMPLATES[test], EMPTY_TAILOR_DRAFT, from);
-}
-
 /**
- * The link's press, when it carries a starting point — #3746: the starting
- * point is this screen's own, so the press goes through
- * `rideFromAppStartingPoint`, which marks the history entry as the app's and
- * keeps the link ceiling (110 % of a threshold, 200 W with none) out of its
- * way, as the owner's ruling of 2026-12-04 says. A press that opens a new tab
- * or window is left to the browser: that page reads the address as a link's,
- * and refuses a starting point over the ceiling with a sentence.
+ * The press of a link to the *Before you start* step: a plain press goes
+ * through `goWithin`, which carries the `riding` answer's mark to the step's
+ * entry (#3771's review). A press for a new tab or window is left to the
+ * browser, and that page's entry carries no mark.
  */
-function rideFromHere(
-  test: ThresholdTestKind,
-  from: Watts | undefined,
-): ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined {
-  if (from === undefined) return undefined;
-  return (event) => {
+function toStep(answers: Answers, test: ThresholdTestKind) {
+  return (event: MouseEvent<HTMLAnchorElement>): void => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
     }
     event.preventDefault();
-    rideFromAppStartingPoint(TEMPLATES[test], EMPTY_TAILOR_DRAFT, from);
+    goWithin(stepFor(answers, test), {}, globalThis.history.state);
   };
-}
-
-/**
- * The starting point the links carry for a rider with no threshold: the
- * domain's own (`startingPoint`, from their rides, their recorded mass, or
- * their answer), which errs low.
- *
- * #3746: not held to the Ride screen's link ceiling. The press marks it as the
- * app's ({@link rideFromHere}), and until #3746 one from rides or mass above
- * 200 W was dropped here for the answer's alone, because the Ride screen
- * refused it as a link's.
- */
-function startFrom(
-  riding: RidingLately,
-  mass: Kilograms | undefined,
-  fromHistory: Watts | undefined,
-): Watts | undefined {
-  const point = startingPoint({ ridingLately: riding, mass, fromHistory });
-  return point.kind === 'starting-point' ? point.watts : undefined;
-}
-
-/**
- * The starting point for a link the Ride screen holds to its ceiling: the
- * order {@link startFrom} uses, with each source over
- * {@link STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD} **ignored, not
- * clamped**, as `startingPoint` itself treats a history estimate above its own
- * ceiling. The order falls through to the answer alone, whose picks are all at
- * or under it, so the link is never one the Ride screen refuses and never a
- * number the rider's own data did not give. What every link from this screen
- * carried before #3746, and what one still carries whose answer came in the
- * address or whose record could not be read (#3771's review).
- */
-function startFromForLink(
-  riding: RidingLately,
-  mass: Kilograms | undefined,
-  fromHistory: Watts | undefined,
-): Watts | undefined {
-  for (const input of [
-    { ridingLately: riding, mass, fromHistory },
-    { ridingLately: riding, mass },
-    { ridingLately: riding },
-  ]) {
-    const point = startingPoint(input);
-    if (
-      point.kind === 'starting-point' &&
-      point.watts <= STARTING_POINT_LINK_MAXIMUM_WITHOUT_THRESHOLD
-    ) {
-      return point.watts;
-    }
-  }
-  return undefined;
 }
 
 type HistoryAnswer = 'accepted' | 'failed';
@@ -219,6 +153,7 @@ export function FindThresholdView({
   query,
   now,
   context = NOT_YET,
+  templates,
 }: FindThresholdViewProps): JSX.Element {
   const answers = useMemo(() => answersFromQuery(query), [query]);
   // #3771's review: whether the rider pressed the `riding` answer here, read
@@ -232,6 +167,10 @@ export function FindThresholdView({
     [answers],
   );
   const suggestion = recommend(answers, context);
+  // The length each heading says, from the same templates and by the same
+  // rule as the step's Time (owner's ruling on #3797, 2026-12-06).
+  const minutesOf = (test: ThresholdTestKind): number =>
+    aboutMinutes(test, (templates ?? THRESHOLD_TEMPLATES)[test]);
   const [threshold, setThreshold] = useState<Watts | undefined>(undefined);
   const [mass, setMass] = useState<Kilograms | undefined>(undefined);
   // Whether the rider's own record has been read (or could not be): until it
@@ -242,6 +181,8 @@ export function FindThresholdView({
   // no number is marked as the app's from it.
   const [athleteFailed, setAthleteFailed] = useState(false);
   const [history, setHistory] = useState<LoadedHistoryThreshold | undefined>(undefined);
+  // Whether the six weeks of rides were read, or could not be.
+  const [ridesRead, setRidesRead] = useState(false);
   const [answer, setAnswer] = useState<HistoryAnswer | undefined>(undefined);
   // A ref, not state: two presses inside one render both see the same state.
   const busy = useRef(false);
@@ -275,10 +216,14 @@ export function FindThresholdView({
       });
     void loadHistoryThreshold(analysis, at)
       .then((loaded) => {
-        if (live) setHistory(loaded);
+        if (live) {
+          setHistory(loaded);
+          setRidesRead(true);
+        }
       })
       .catch(() => {
         // Rides that cannot be read offer no starting point; the rest stands.
+        if (live) setRidesRead(true);
       });
     return () => {
       live = false;
@@ -300,31 +245,45 @@ export function FindThresholdView({
   }
 
   const choose = (change: Answers): void => {
-    chooseAnswers({ ...answers, ...change }, change, globalThis.history.state);
+    chooseAnswers({ ...questionsOf(answers), ...change }, change, globalThis.history.state);
   };
 
   const offered = history?.kind === 'starting-point' ? history : undefined;
-  // #3682: no threshold — none set, or no store to hold one — and the
-  // answers given: the Ride screen offers the test from this.
-  // #3771's review: the app's own only when the answer is the rider's press
-  // here and the record was read (or there is no store to read); else a
-  // link's, which the Ride screen holds to its ceiling.
-  const appOwn = ridingIsTheRiders && !athleteFailed;
-  const from =
-    (analysis === undefined || athleteRead) &&
-    threshold === undefined &&
-    answers.riding !== undefined
-      ? (appOwn ? startFrom : startFromForLink)(answers.riding, mass, offered?.thresholdPower)
+  // #3684: the step, for a test this screen offers once all three are answered.
+  const chosen =
+    answers.step === 'ready' && suggestion !== undefined && answers.riding !== undefined
+      ? answers.test === suggestion.test ||
+        (answers.test === suggestion.other.test && suggestion.other.offered)
+        ? answers.test
+        : undefined
       : undefined;
-  const pressFor = (test: ThresholdTestKind) => (appOwn ? rideFromHere(test, from) : undefined);
+
+  if (chosen !== undefined && answers.riding !== undefined) {
+    return (
+      <div className="oyl-find-threshold" data-oyl-rides-read={ridesRead ? '' : undefined}>
+        <BeforeYouStart
+          // A new test is a new step: what was typed for the other is not carried.
+          key={chosen}
+          test={chosen}
+          answers={{ ...answers, riding: answers.riding }}
+          threshold={threshold}
+          mass={mass}
+          fromHistory={offered?.thresholdPower}
+          // The number waits on the record and the rides, so it does not
+          // change under a rider about to press.
+          read={analysis === undefined || (athleteRead && ridesRead)}
+          readFailed={athleteFailed}
+          ridingIsTheRiders={ridingIsTheRiders}
+          templates={templates}
+        />
+      </div>
+    );
+  }
 
   return (
     // `data-oyl-rides-read` once the six weeks of rides were read, whatever they held:
     // a test waits on it before saying the "From your rides" card is absent.
-    <div
-      className="oyl-find-threshold"
-      data-oyl-rides-read={history === undefined ? undefined : ''}
-    >
+    <div className="oyl-find-threshold" data-oyl-rides-read={ridesRead ? '' : undefined}>
       <p>{INTRO}</p>
       {threshold === undefined ? null : <p>{yoursIsSetText(threshold)}</p>}
 
@@ -362,26 +321,28 @@ export function FindThresholdView({
       {suggestion === undefined ? null : (
         <section aria-labelledby={ids.suggestion} data-oyl-suggestion="">
           <h2 id={ids.suggestion}>{SUGGESTION_HEADING}</h2>
-          <h3>{TEST_TITLES[suggestion.test]}</h3>
+          <h3>{testTitle(suggestion.test, minutesOf(suggestion.test))}</h3>
           <ul>
             {suggestion.reasons.map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
           </ul>
           <p>
-            <ButtonLink href={rideHref(suggestion.test, from)} onClick={pressFor(suggestion.test)}>
-              {GO_TO_RIDE}
+            <ButtonLink
+              href={hrefForAnswers(stepFor(answers, suggestion.test))}
+              onClick={toStep(answers, suggestion.test)}
+            >
+              {NEXT_BEFORE_YOU_START}
             </ButtonLink>
           </p>
-          <p className="oyl-muted">{ON_THE_RIDE_SCREEN}</p>
-          <h3>{otherTitle(suggestion.other.test)}</h3>
+          <h3>{otherTitle(suggestion.other.test, minutesOf(suggestion.other.test))}</h3>
           <p>{suggestion.other.note}</p>
           {suggestion.other.offered ? (
             <p>
               <ButtonLink
                 variant="secondary"
-                href={rideHref(suggestion.other.test, from)}
-                onClick={pressFor(suggestion.other.test)}
+                href={hrefForAnswers(stepFor(answers, suggestion.other.test))}
+                onClick={toStep(answers, suggestion.other.test)}
               >
                 {CHOOSE_OTHER}
               </ButtonLink>

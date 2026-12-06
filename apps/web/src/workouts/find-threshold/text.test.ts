@@ -28,14 +28,20 @@ function strings(value: unknown): string[] {
   return [];
 }
 
-const ALL = Object.values(TEXT).flatMap(strings);
+// The headings take a test and its minutes, so the walk above cannot ask
+// them; today's lengths (`before-you-start.ts` §`aboutMinutes`) are added.
+const ALL = [
+  ...Object.values(TEXT).flatMap(strings),
+  TEXT.testTitle('ramp', 30),
+  TEXT.otherTitle('twenty-minute', 50),
+];
 const MARKS = /\b(?:NP|TSS|IF|CTL|ATL|TSB|FTP)\b/;
 
 describe('the Find your threshold wording — #3683', () => {
   it('reads every string, functions included', () => {
     expect(ALL.length).toBeGreaterThan(30);
     expect(ALL).toContain('Set 228 W as my threshold');
-    expect(ALL).toContain('Or: 20-minute test · about an hour');
+    expect(ALL).toContain('Or: 20-minute test · about 50 minutes');
   });
 
   it.each(ALL)('“%s” carries no mark, banned word or claim', (text) => {

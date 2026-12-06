@@ -42,6 +42,8 @@ import {
   CADENCE_HISTORY_SECONDS,
   CARRY_ON_RAMP_SECONDS,
   createWorkoutSession,
+  FLAT_ROAD,
+  FLAT_ROAD_REFUSED,
   LARGEST_RAISE_WATTS,
   raiseRefusedText,
   RELEASE_INCOMPLETE,
@@ -93,6 +95,16 @@ const MEASURED_TRAINER = () =>
     retainsTargetsThroughStop: true,
     minTargetPower: watts(FLOOR_WATTS),
   });
+
+/**
+ * What a hand-built trainer double says of Target Setting bit 13 — #3619: it
+ * cannot ride a flat road, so a free stretch is eased to the floor, which is
+ * what every double here was written against.
+ */
+const NO_FLAT_ROAD: Pick<WorkoutTrainer, 'canRideFlat' | 'rideFlat'> = {
+  canRideFlat: () => false,
+  rideFlat: () => Promise.reject(new Error('this double cannot ride a flat road')),
+};
 
 /** A `0x05` Set Target Power write, as octets: op code, then sint16 little-endian. */
 const targetWrite = (target: number): number[] => [SET_TARGET_POWER, target & 0xff, target >> 8];
@@ -519,6 +531,7 @@ describe('the trainer is eased whenever the rider is not riding to a target — 
       thresholdPower: THRESHOLD,
       powerFloor: watts(FLOOR_WATTS),
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: (target) => {
           asked.push(target);
           return refuse
@@ -558,6 +571,7 @@ describe('ending the workout releases the trainer — #372', () => {
       thresholdPower: THRESHOLD,
       powerFloor: trainer.powerRange.minimum,
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: (target) => trainer.control.setTargetPower(target),
         stop: () => trainer.control.stop(),
         targetPower: () => trainer.control.targetPower(),
@@ -634,6 +648,7 @@ describe('ending the workout releases the trainer — #372', () => {
       thresholdPower: THRESHOLD,
       powerFloor: trainer.powerRange.minimum,
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: (target) => trainer.control.setTargetPower(target),
         stop: () => trainer.control.stop(),
         targetPower: () => trainer.control.targetPower(),
@@ -1003,6 +1018,7 @@ describe('a workout target under the trainer’s minimum is written as that mini
       thresholdPower: THRESHOLD,
       powerFloor: trainer.powerRange.minimum,
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: (target) =>
           refuse
             ? Promise.reject(new SensorError('control-rejected', 'the machine refused op code 0x5'))
@@ -1397,6 +1413,7 @@ describe('a raise of more than 50 W to the trainer’s minimum is refused only w
       thresholdPower: THRESHOLD,
       powerFloor: watts(150),
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower,
         stop: () => Promise.resolve(),
         targetPower: () => ({ kind: 'none' }),
@@ -1624,6 +1641,7 @@ describe('a target the ride controller held back — #721, #724', () => {
       thresholdPower: THRESHOLD,
       powerFloor: watts(FLOOR_WATTS),
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: () => Promise.reject(new TargetHeldBack('forget-running', reason)),
         stop: () => trainer.control.stop(),
         targetPower: () => trainer.control.targetPower(),
@@ -1660,6 +1678,7 @@ describe('a target held back by one of the game handle’s holds — #729', () =
       thresholdPower: THRESHOLD,
       powerFloor: watts(FLOOR_WATTS),
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: () => Promise.reject(new TargetHeldBack(hold, reason)),
         stop: () => trainer.control.stop(),
         targetPower: () => trainer.control.targetPower(),
@@ -1753,6 +1772,7 @@ describe('an acknowledged, unchanged target is written once — #542', () => {
       thresholdPower: THRESHOLD,
       powerFloor: watts(FLOOR_WATTS),
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: (target) => {
           asked.push(target);
           return new Promise((resolve, reject) => {
@@ -1805,6 +1825,7 @@ describe('an acknowledged, unchanged target is written once — #542', () => {
       thresholdPower: THRESHOLD,
       powerFloor: watts(FLOOR_WATTS),
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: (target) => {
           asked.push(target);
           return new Promise((resolve) => {
@@ -1855,6 +1876,7 @@ describe('an acknowledged, unchanged target is written once — #542', () => {
       powerFloor: watts(FLOOR_WATTS),
       onChange: (state) => heldSeen.push(state.player.held),
       control: {
+        ...NO_FLAT_ROAD,
         setTargetPower: (target) => {
           asked.push(target);
           return new Promise((resolve) => {
@@ -2007,6 +2029,7 @@ describe('the end of a workout asks for a step-down to the floor — #2348', () 
     const answers: Array<(value: number) => void> = [];
     let release: WorkoutRelease = { stop: { kind: 'stopped' }, steppedDown: true };
     const control: WorkoutTrainer = {
+      ...NO_FLAT_ROAD,
       setTargetPower: (target) => {
         calls.push(['set', target]);
         return new Promise((resolve) => {
@@ -2162,5 +2185,264 @@ describe('the end of a workout asks for a step-down to the floor — #2348', () 
 
     expect(riding.state().lastFault).toBe(RELEASE_INCOMPLETE);
     expect(riding.state().holding).toBe(FLOOR_WATTS);
+  });
+});
+
+/** FTMS Set Indoor Bike Simulation Parameters — #3619. */
+const SET_SIMULATION = 0x11;
+type Wired = { readonly wire: readonly { direction: string; bytes: readonly number[] }[] };
+/** Every write since `from`, as octets. */
+const writesSince = (trainer: Wired, from: number): number[][] =>
+  trainer.wire
+    .slice(from)
+    .filter((entry) => entry.direction === 'write')
+    .map((entry) => [...entry.bytes]);
+/** A `0x11`'s grade, octets 3 and 4: sint16 little-endian, 0.01 % (FTMS 4.16.2.18). */
+const gradeOf = (write: readonly number[]): number => (write[3] ?? 0) + ((write[4] ?? 0) << 8);
+
+/** A session over the simulator, told the simulator's own answer about bit 13. */
+async function flatLoop(blocks: readonly WorkoutBlock[], supportsSimulation = true) {
+  const trainer = await connectSimulatedTrainer({
+    spec: ftmsTrainer({
+      id: 'kickr',
+      retainsTargetsThroughStop: true,
+      minTargetPower: watts(FLOOR_WATTS),
+      supportsSimulation,
+    }),
+  });
+  await trainer.control.requestControl();
+  const session = createWorkoutSession({
+    timeline: expandWorkout(workout(blocks)),
+    thresholdPower: THRESHOLD,
+    control: workoutTrainerOver(trainer.control, supportsSimulation),
+    powerFloor: trainer.powerRange.minimum,
+  });
+  return { trainer, session };
+}
+
+describe('a free stretch is a flat road, not the ERG floor, where the trainer can ride one — #3619', () => {
+  // ⚠️ The floor is still ERG: a trainer holding it LOWERS resistance as the
+  // rider pushes, so a free sprint could not be ridden as one. Every case reads
+  // the wire and the device through the #44 simulator's own control point.
+
+  it('a free-ride block on a machine with bit 13: one 0x11 at grade 0 and no 0x05 for its length, then 0x05 again', async () => {
+    const { trainer, session } = await flatLoop([
+      steady(4, 0.6),
+      { kind: 'free-ride', seconds: seconds(6) },
+      steady(4, 0.6),
+    ]);
+    session.start(seconds(0));
+    await ride(session, 0, 3);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(150);
+    const before = trainer.wire.length;
+
+    await ride(session, 4, 9);
+    const free = writesSince(trainer, before);
+    expect(free.map((write) => write[0])).toStrictEqual([SET_SIMULATION]);
+    expect(gradeOf(free[0] ?? [])).toBe(0);
+    // Read from the device: a flat road, and no ERG target at all.
+    expect(trainer.gradeOnTheTrainer()).toBe(0);
+    expect(trainer.targetPowerOnTheTrainer()).toBeUndefined();
+    expect(session.state().flatRoad).toBe(true);
+    expect(session.state().holding).toBeUndefined();
+
+    // The next block asks for the same 150 W it asked before the free ride,
+    // and it is written again: the machine is not holding it any more.
+    const afterFree = trainer.wire.length;
+    await ride(session, 10, 12);
+    expect(writesSince(trainer, afterFree)).toStrictEqual([targetWrite(150)]);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(150);
+    expect(session.state().flatRoad).toBe(false);
+    expect(session.state().holding).toBe(150);
+  });
+
+  it('a free-ride block on a machine without bit 13 still writes the floor, once, and no 0x11 — #441', async () => {
+    const { trainer, session } = await flatLoop(
+      [steady(4, 0.6), { kind: 'free-ride', seconds: seconds(6) }, steady(4, 0.6)],
+      false,
+    );
+    session.start(seconds(0));
+    await ride(session, 0, 3);
+    const before = trainer.wire.length;
+
+    await ride(session, 4, 9);
+    expect(writesSince(trainer, before)).toStrictEqual([targetWrite(FLOOR_WATTS)]);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(FLOOR_WATTS);
+    expect(session.state().flatRoad).toBe(false);
+    expect(session.state().holding).toBe(FLOOR_WATTS);
+  });
+
+  it('a short hard stretch is ridden on the flat road, and the stretches either side in ERG', async () => {
+    const { trainer, session } = await flatLoop([steady(4, 0.6), steady(15, 2.0), steady(4, 0.6)]);
+    session.start(seconds(0));
+    await ride(session, 0, 3);
+    const before = trainer.wire.length;
+
+    await ride(session, 4, 18);
+    // 500 W for 15 s is never written: the sprint is a flat road…
+    expect(writesSince(trainer, before).map((write) => write[0])).toStrictEqual([SET_SIMULATION]);
+    expect(trainer.gradeOnTheTrainer()).toBe(0);
+    // …while the workout's clock and block went on as planned.
+    expect(session.state().player.elapsed).toBe(18);
+    expect(session.state().player.segment?.block).toBe(1);
+
+    const after = trainer.wire.length;
+    await ride(session, 19, 21);
+    expect(writesSince(trainer, after)).toStrictEqual([targetWrite(150)]);
+  });
+
+  it('a stretch of 21 s at twice threshold is held in ERG: over the limit', async () => {
+    const { trainer, session } = await flatLoop([steady(21, 2.0)]);
+    session.start(seconds(0));
+    await ride(session, 0, 5);
+    expect(writesSince(trainer, 0).map((write) => write[0])).not.toContain(SET_SIMULATION);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(500);
+  });
+
+  it('a flat road the machine refuses is followed by the floor at once, and not asked again in that stretch', async () => {
+    const { trainer } = await flatLoop([steady(1, 1.0)]);
+    const flat: number[] = [];
+    const session = createWorkoutSession({
+      timeline: expandWorkout(
+        workout([steady(3, 1.0), { kind: 'free-ride', seconds: seconds(6) }]),
+      ),
+      thresholdPower: THRESHOLD,
+      powerFloor: trainer.powerRange.minimum,
+      control: {
+        ...workoutTrainerOver(trainer.control, true),
+        rideFlat: () => {
+          flat.push(1);
+          return Promise.reject(new SensorError('control-rejected', 'the machine refused 0x11'));
+        },
+      },
+    });
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(250);
+
+    // The refusal's own tick, not the next one: not one second left on 250 W
+    // with nothing judging cadence (#441).
+    await ride(session, 3, 3);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(FLOOR_WATTS);
+    await ride(session, 4, 8);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(FLOOR_WATTS);
+    expect(flat).toHaveLength(1);
+    expect(session.state().lastFault).toBe(FLAT_ROAD_REFUSED);
+  });
+
+  it('the only simulation a workout writes is grade 0', () => {
+    expect(FLAT_ROAD.grade).toBe(0);
+    expect(Object.isFrozen(FLAT_ROAD)).toBe(true);
+  });
+});
+
+describe('the rider’s ERG switch — #3619', () => {
+  const twoBlocks = (supportsSimulation = true) =>
+    flatLoop([steady(6, 0.6), steady(30, 0.8)], supportsSimulation);
+
+  it('off: the clock and the block move on, the trainer is on a flat road, and no 0x05 is written', async () => {
+    const { trainer, session } = await twoBlocks();
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(150);
+
+    expect(session.setErg(false)).toBe(true);
+    const before = trainer.wire.length;
+    await ride(session, 3, 12);
+
+    const off = writesSince(trainer, before);
+    expect(off.map((write) => write[0])).toStrictEqual([SET_SIMULATION]);
+    expect(off.some((write) => write[0] === SET_TARGET_POWER)).toBe(false);
+    expect(trainer.gradeOnTheTrainer()).toBe(0);
+    expect(session.state().ergOff).toBe(true);
+    expect(session.state().flatRoad).toBe(true);
+    // Elapsed and the block index kept moving, through the 6 s boundary.
+    expect(session.state().player.elapsed).toBe(12);
+    expect(session.state().player.segment?.block).toBe(1);
+    expect(session.state().player.status).toBe('running');
+  });
+
+  it('on again: the next tick writes the CURRENT block’s target', async () => {
+    const { trainer, session } = await twoBlocks();
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    session.setErg(false);
+    await ride(session, 3, 12);
+    const before = trainer.wire.length;
+
+    expect(session.setErg(true)).toBe(true);
+    await ride(session, 13, 15);
+    expect(writesSince(trainer, before)).toStrictEqual([targetWrite(200)]);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(200);
+    expect(session.state().ergOff).toBe(false);
+    expect(session.state().holding).toBe(200);
+  });
+
+  it('on again inside the same block writes its target, though the player had it acknowledged before', async () => {
+    const { trainer, session } = await twoBlocks();
+    session.start(seconds(0));
+    await ride(session, 0, 1);
+    session.setErg(false);
+    await ride(session, 2, 3);
+    const before = trainer.wire.length;
+    session.setErg(true);
+    await ride(session, 4, 5);
+    expect(writesSince(trainer, before)).toStrictEqual([targetWrite(150)]);
+  });
+
+  it('is refused on a machine without bit 13, and the workout goes on in ERG', async () => {
+    const { trainer, session } = await twoBlocks(false);
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    expect(session.setErg(false)).toBe(false);
+    expect(session.state().ergOff).toBe(false);
+    await ride(session, 3, 8);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(200);
+    expect(writesSince(trainer, 0).some((write) => write[0] === SET_SIMULATION)).toBe(false);
+  });
+
+  it('is refused once the workout is over', async () => {
+    const { session } = await twoBlocks();
+    session.start(seconds(0));
+    session.stop();
+    expect(session.setErg(false)).toBe(false);
+  });
+
+  it('a flat road overtaken by ERG coming back is never written over the target', async () => {
+    // The flat road waits for the writer to go idle. Switched back on first,
+    // the target is written and the flat road must be dropped: written after
+    // it, it would take the machine out of ERG in a block that is in ERG.
+    const { trainer, session } = await twoBlocks();
+    session.start(seconds(0));
+    trainer.stall();
+    session.tick(seconds(0));
+    session.setErg(false);
+    session.tick(seconds(1));
+    session.setErg(true);
+    session.tick(seconds(2));
+    trainer.release();
+    await session.settled();
+    await flush();
+
+    expect(writesSince(trainer, 0).some((write) => write[0] === SET_SIMULATION)).toBe(false);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(150);
+    expect(session.state().flatRoad).toBe(false);
+  });
+
+  it('tells no stall rescue while ERG is off: nothing it would ease is on the machine', async () => {
+    const { session } = await twoBlocks();
+    session.start(seconds(0));
+    await ride(session, 0, 2, (second) => ({
+      at: seconds(second),
+      cadence: revolutionsPerMinute(90),
+    }));
+    session.setErg(false);
+    // Cadence collapses: in ERG this is the spiral, and the rescue would act.
+    await ride(session, 3, 20, (second) => ({
+      at: seconds(second),
+      cadence: revolutionsPerMinute(30),
+    }));
+    expect(session.state().player.rescue).toBeDefined();
+    expect(session.state().rescue).toBeUndefined();
   });
 });

@@ -936,8 +936,12 @@ rather than a form to fill in, and the style is set as tokens before any art is 
   bottom margin and adds 32 px to a card, and every primary below the cards moves down by that
   per card above it and by no more (`list-detail.browser.spec.ts` §"#941", against
   `reflow.html?shape=off`, with `?shape=tall` as the control; §"#982" publishes how many cards
-  fit before scrolling). Activities draws no trace on its cards: a ride's line is location data under
-  [ADR 0004](adr/0004-privacy-and-location.md), and drawing one on a list is its own question.
+  fit before scrolling). ⚠️ **Since [#3665](https://github.com/openzigs/onyourleft/issues/3665) a
+  workout's card is `workouts/WorkoutCard.tsx`** on both Workouts lists: the name, the length as a
+  `Reading`, one muted line of facts and a 64 px profile on one fixed 150 % scale
+  (`block-chart.ts` §`CARD_TOP_SHARE`) with its 100 % rule labelled. The whole card is the name's
+  link target, and the zone key follows the list. Activities draws no trace on its cards: a ride's
+  line is location data under [ADR 0004](adr/0004-privacy-and-location.md), and drawing one on a list is its own question.
 - **Every ride is a card, at every width** ([#1041](https://github.com/openzigs/onyourleft/issues/1041)).
   The Activities table (#660's `library/layout.ts`, a table from 32 rem) is gone: each ride is a
   card in a grid, one column on a phone and more where the pane is wider (`theme.css`

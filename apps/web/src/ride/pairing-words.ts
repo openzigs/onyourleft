@@ -99,6 +99,18 @@ export function linkNotMade(name: string): string {
 }
 
 /**
+ * The link came up and Bluetooth could not list what the device serves, twice
+ * — #3713. Android's view of the device is stale, so the first thing to try is
+ * the radio itself; the device second.
+ */
+export function servicesNotRead(name: string): string {
+  return (
+    `${name} connected, but Bluetooth could not read what it offers. Turn Bluetooth off and on ` +
+    `again, then pair it again. If that does not help, turn ${name} off and on as well.`
+  );
+}
+
+/**
  * What a failed *Pair* says. `name` is the chosen device's advertised name,
  * already on the screen, and only read for a failure after the chooser.
  */
@@ -117,6 +129,9 @@ export function pairingFailureWords(error: unknown, step: PairingStep, name: str
       return PRESS_AGAIN;
     case 'connection-budget-exceeded':
       return TOO_MANY_DEVICES;
+    case 'services-unresolved':
+      // Only a connect raises it, so it is always the linking half.
+      return servicesNotRead(name);
     case 'adapter-unavailable':
       // ⚠️ The Android transport reports a connect that failed as
       // `adapter-unavailable` (`apps/mobile/src/ble/transport.ts` §`connect`),

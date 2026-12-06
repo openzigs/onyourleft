@@ -101,6 +101,17 @@ describe('every built-in is a card — #2304', () => {
   });
 });
 
+describe('every built-in card is drawn on the cards’ one scale — #3665', () => {
+  it('puts its threshold rule at the same height on every card, however hard the workout', () => {
+    // 100 % of the 150 % top: a third of the drawing's height down from it.
+    expect(new Set(BUILT_IN_CARDS.map((card) => card.chart.rule))).toEqual(
+      new Set(['M0 33.33L1000 33.33']),
+    );
+    // Including the ones that peak above the top, which are clipped to it.
+    expect(BUILT_IN_CARDS.some((card) => (card.hardestPercent ?? 0) > 150)).toBe(true);
+  });
+});
+
 describe('a length choice — #2304', () => {
   it('is the domain’s five lengths', () => {
     expect(LENGTH_CHOICES).toEqual(TEMPLATE_LENGTHS_MINUTES);

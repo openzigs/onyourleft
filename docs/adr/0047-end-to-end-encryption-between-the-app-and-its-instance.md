@@ -1652,3 +1652,22 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   device that recovers holds the newest key, so it offers no one-tap for keys linked before the
   recovery; those stay behind the two-step revoke. It adds no authority: a live key could already
   revoke another with a session alone (R1). The body above is not edited. (#3744)
+- **2026-12-05** — **Accepted (owner, 2026-12-05): D-8 gains a retry for a full reset whose answer
+  was lost** (#3753, the owner's ruling of 2026-12-05 on #3789). A `recover` with the reset may be
+  asked again when its answer never reached the device: the instance replaces the codes once more
+  and answers them, rather than `key_in_use`. Only a recovery code qualifies, never a mailed token
+  (#3795). The retry must come from the same device key the reset added, carry the same code that
+  added it, within ten minutes of the key's addition and before that key first signs in, with
+  nothing done on the account by any other key since. It may be repeated inside that window, each
+  retry voiding the set before it. It applies no other option: a retry that also asks for
+  `revokeOtherKeys` is refused `key_in_use`. It sends no mail, because the first reset already told
+  every address. A key alone is still not enough. The body above is not edited. (#3753)
+- **2026-12-05** — **Accepted (owner, 2026-12-05): the D-8 reset retry also takes the mailed token
+  that made the reset** (#3795, from the security review of #3789). The entry above admits a
+  recovery code only, because a reset voids every outstanding mailed token in the same second it
+  spends one, so the time alone cannot say which token added the key. Migration 0054 records it
+  instead: `recover` writes the key it added on the one token it spent
+  (`email_recovery_token.added_key`). A retry with a mailed token must carry that token, and every
+  other condition of the entry above applies unchanged. A token the reset voided, any other token,
+  or a key alone is still refused `key_in_use`, and the column goes with its row when the athlete is
+  erased. The body above is not edited. (#3795)

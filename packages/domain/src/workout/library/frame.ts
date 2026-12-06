@@ -73,7 +73,7 @@ export const COOL_DOWN: readonly WorkoutBlock[] = [
   { kind: 'ramp', seconds: minutes(5), from: share(0.6), to: share(0.45), label: 'Cool-down' },
 ];
 
-/** The cool-down, then three minutes of free riding with the trainer released. */
+/** The cool-down, then three minutes of free riding with the trainer eased off. */
 export const COOL_DOWN_FREE_FINISH: readonly WorkoutBlock[] = [
   ...COOL_DOWN,
   { kind: 'free-ride', seconds: minutes(3), label: 'Free ride' },

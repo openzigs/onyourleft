@@ -7,8 +7,8 @@ is written for any self-hoster, and it names no provider and no host: wherever a
 
 It covers the accounts and the host (hardening the accounts before you create any, the bootstrap that
 hardens the box, and the checklist that proves it), then the compose stack: the instance behind
-Caddy, which ends TLS on the box, and then alerting off the box (section 6). Off-box backups come in a
-later section.
+Caddy, which ends TLS on the box, the deploy of a signed tag (section 6), and then alerting off the box
+(section 7). Off-box backups come in a later section.
 
 ## 1. Before you create the first provider account
 
@@ -39,7 +39,7 @@ account names, not the provider's account or project IDs (the hosted deploy rule
 - The ops user **must not be in the `docker` group**. That group is root without a password: anyone in
   it can start a container that mounts `/`. Outside it, a stolen SSH key is not root on its own. Root
   also takes the sudo password, which is in your password manager, and every `sudo` sends a push
-  (section 6). That is why every Docker command below runs with `sudo`. The bootstrap stops if the
+  (section 7). That is why every Docker command below runs with `sudo`. The bootstrap stops if the
   ops user is in the group.
 - A **Tailscale** account (the free Personal plan is enough) and Tailscale on the computer you work
   from. After the bootstrap, SSH to the box works **only over the tailnet**. A tailnet node's key
@@ -65,6 +65,11 @@ What it does, in short (the script's header says why for each):
   publishes bind **loopback** unless its compose file names a public address. **ufw does not govern a
   port Docker publishes**: Docker writes its own firewall rules, past ufw's. So the loopback default is
   what keeps a published port private, and a compose file names `0.0.0.0` only for 80 and 443;
+- caps how many connections one source may hold open to 80 and 443 at once: 256 from one IPv4 address
+  or one IPv6 /64, refused with a TCP reset above that, in Docker's `DOCKER-USER` chain for both
+  families (ufw does not see a published port's traffic). Enough idle connections from one address
+  would otherwise stop Caddy answering anyone else. Nothing is logged. A unit,
+  `onyourleft-connection-cap.service`, puts the rule back each time Docker starts;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
@@ -163,11 +168,13 @@ It checks ufw (deny incoming, logging off, only the three rules, and each of the
 `IPV6=yes`), sshd (no password or root login, listening on the tailnet only), Tailscale SSH off, that
 nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
 two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
+the per-source connection cap on 80 and 443 for both families (first in `DOCKER-USER`, its unit
+enabled, and no rule in the chain logging),
 and that **no public address** is in `/var/log` (the binary login records included), the journal or
 any container's logs. Once the stack runs (section 5) it also checks that Docker publishes only Caddy's
 80/tcp and 443/tcp, that every running image is the one `compose.yaml` pins (and the instance image the
 one `.env` names), that the secrets folder is owned by uid 1000 with mode 0600 files and is mounted on
-the instance alone, and that no container's environment holds a secret. Once alerting is set up (section 6)
+the instance alone, and that no container's environment holds a secret. Once alerting is set up (section 7)
 it checks that no fail2ban, CrowdSec or request-capturing error tracker is installed or running, that SSH
 logins and `sudo` push through PAM with the topic in a root-only file, that the daily check and host
 metrics timers are on with the ping URL in a root-only file and the host's numbers fresh, and that
@@ -190,7 +197,7 @@ written to be safe to quote; anything you add by hand is not checked.
 
 `apps/instance/deploy/vps/compose.yaml` runs five services: the deploy's `migrate` step, the `instance`,
 a `backup` that snapshots locally, `caddy`, which ends TLS on the box with a Let's Encrypt
-certificate, and `alloy`, which sends the box's metrics off it (section 6). There is no tunnel. **Only Caddy publishes a port**, and only TCP 80 and 443, on IPv4 and
+certificate, and `alloy`, which sends the box's metrics off it (section 7). There is no tunnel. **Only Caddy publishes a port**, and only TCP 80 and 443, on IPv4 and
 IPv6. HTTP/3 is off, so nothing listens on UDP. Every image is a Docker Hardened Image: Caddy is pinned by
 digest from the project's mirror, and the instance image is built on the box from an owner-signed tag.
 The runtime image has no shell, so no service starts one.
@@ -201,7 +208,7 @@ In `apps/instance/deploy/vps/` on the box:
 
 1. Copy `instance.env.example` to `.env` and fill it in: the image you built, the public hostname
    (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, a backup directory, and your Grafana Cloud
-   stack's Prometheus push URL and user (section 6). **`.env` holds no
+   stack's Prometheus push URL and user (section 7). **`.env` holds no
    secret.** The instance makes its secret key and metrics token itself, in `secrets/`, the first time it
    starts (ADR 0080 D-4).
 2. Make the two folders the instance's user (uid 1000) writes:
@@ -273,7 +280,73 @@ sudo -g docker bash apps/instance/deploy/vps/smoke.sh
 Run it on the box before go/no-go **with the real stack down**, because it uses the same subnets, and
 quote its `PASS` lines in the pull request.
 
-## 6. Alerting off the box
+## 6. Deploy a signed tag: `deploy.sh`
+
+`apps/instance/deploy/vps/deploy.sh` is the only way a new build reaches the box. You run it on the box,
+over the tailnet. No workflow runs it and no workflow holds anything it needs. It builds **only a tag
+signed by the release key** whose fingerprint is committed in
+`apps/instance/deploy/vps/release-key-fingerprint.txt`, and no flag, variable or fallback skips that
+check.
+
+### 6.1 Once: the release key
+
+1. Make an OpenPGP signing key on your own computer, never on the box. The private key stays there and
+   in your backups. It never goes into the repository and never onto the box.
+2. Commit its **full fingerprint**, and only that, in `release-key-fingerprint.txt`, in a pull request.
+   Until that line is a real fingerprint, `deploy.sh` refuses every tag.
+3. Import the **public** key into the keyring of the user who deploys on the box
+   (`gpg --import <public key file>`), and check that `gpg --fingerprint` shows the fingerprint you
+   committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
+4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`.
+
+Sign each release on your own computer with `git tag -s <tag> <commit on main>` and push the tag.
+
+`deploy.sh` reads the fingerprint from the copy that is running, which is the copy the last verified tag
+checked out. So a new fingerprint takes effect only after a tag signed by the **old** key has brought it
+to the box.
+
+### 6.2 Deploy
+
+**Deploy when the rooms list is empty.** A deploy restarts the instance. A rider in a group ride sees
+the room close, and the ride carries on if the rider is back within the 60-second rejoin window. **A
+race does not resume**, so everyone in it loses that race. `deploy.sh` reads how many rooms are running
+from the instance's metrics before it stops anything. If any room is running, it stops and prints the
+counts. `--interrupt-rides` is the only way past that, for a security fix that cannot wait.
+
+```bash
+bash apps/instance/deploy/vps/deploy.sh <tag>
+```
+
+In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
+
+1. It fetches the tag and `main`, and refuses a lightweight tag, an unsigned tag, a tag signed by any
+   key but the pinned one, and a tag whose commit is not on `main`.
+2. It checks the tagged commit out, so the compose file and the Caddyfile are the tag's. The clone must
+   have no changes to tracked files.
+3. It verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
+   start an image whose CVE scan fails**.
+4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first. If
+   the new image does not answer `/ready`, it rolls back by itself.
+5. It starts the backup service and Caddy, and **reloads** Caddy's config. A reload keeps every open
+   socket, so a Caddyfile change never needs a restart.
+6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
+
+### 6.3 Roll back
+
+```bash
+bash apps/instance/deploy/vps/deploy.sh --rollback
+```
+
+This goes back to the previous image and the previous tag's checkout. It restores the pre-deploy
+snapshot first, because the new build's migrations may have moved the database on. Anything written
+since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
+long it took.
+
+Like a deploy, it first reads the running instance's room counts and stops if any room is running,
+or if the counts or `docker compose ps` cannot be read. Wait for the rooms list to empty, or add
+`--interrupt-rides` when the rollback cannot wait.
+
+## 7. Alerting off the box
 
 The box tells you when it is down and when someone is on it, from outside it: an alert must still arrive
 when the box cannot send one. Four free services do the telling, each set up in **your own account**,
@@ -286,7 +359,7 @@ issue or a pull request.
 There is no error tracker that captures requests, and no fail2ban or CrowdSec: each would keep riders'
 addresses. `check.sh --inside` fails if one is installed or running.
 
-### 6.1 What runs
+### 7.1 What runs
 
 - **Alloy**, the `alloy` service in `compose.yaml` (a Docker Hardened Image, pinned by digest). It scrapes
   the instance's `/metrics` with the instance's metrics token, its `/ready`, Caddy's internal metrics
@@ -313,7 +386,7 @@ addresses. `check.sh --inside` fails if one is installed or running.
   check; any `FAIL` sends a generic ntfy push instead and no ping, so healthchecks.io alerts too. Read
   what failed on the box, over the tailnet.
 
-### 6.2 The alert rules
+### 7.2 The alert rules
 
 `apps/instance/deploy/alerting/rules.yaml` holds the rules, in Grafana's provisioning format: the instance
 down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
@@ -326,7 +399,7 @@ To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack'
 (its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
 notification policy at an email contact point and an ntfy one.
 
-### 6.3 Set it up
+### 7.3 Set it up
 
 On the box, over the tailnet, once the stack has started (the instance makes its metrics token on its
 first start):

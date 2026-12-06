@@ -39,7 +39,7 @@ import {
   type BlockDraft,
   type BuildRefusal,
 } from '../workouts/build';
-import { blockChartPaths, type BlockChartPaths } from '../workouts/block-chart';
+import { blockChartPaths, CARD_TOP_SHARE, type BlockChartPaths } from '../workouts/block-chart';
 import { BlockChart } from '../workouts/BlockChart';
 import {
   builtInFilterFromQuery,
@@ -49,10 +49,10 @@ import {
   workoutsListOf,
   type WorkoutsList,
 } from '../workouts/built-in';
-import { blockText, workoutRow, type WorkoutRow } from '../workouts/library';
+import { blockText, hardestFact, workoutRow, type WorkoutRow } from '../workouts/library';
 import { WORKOUT_LIST_LIMIT, type WorkoutPort } from '../workouts/store-port';
 import { exportedWorkout, workoutFromFile } from '../workouts/transfer';
-import { WorkoutCardArt } from '../workouts/WorkoutCardArt';
+import { WorkoutCard } from '../workouts/WorkoutCard';
 import {
   CREATE_HEADING_ID,
   CreateLink,
@@ -60,7 +60,7 @@ import {
   SELECTED_HEADING_ID,
 } from '../shell/ListDetail';
 import { hrefFor, hrefForSelection, routeById } from '../shell/routes';
-import { BuiltInDetail, BuiltInWorkouts } from './BuiltInWorkouts';
+import { BuiltInDetail, BuiltInWorkouts, ClearBuiltInFilters } from './BuiltInWorkouts';
 
 /**
  * Workouts (#14) — the ones this device holds, and building a new one.
@@ -286,7 +286,8 @@ export function WorkoutsView({
           return {
             row: workoutRow(record, timeline),
             record,
-            chart: blockChartPaths(timeline.segments),
+            // #3665: every card on one scale, so two cards compare.
+            chart: blockChartPaths(timeline.segments, { topShare: CARD_TOP_SHARE }),
           };
         }),
       );
@@ -583,29 +584,23 @@ export function WorkoutsView({
             <p className="oyl-muted" id={listCaptionId}>
               Workouts saved on this device, newest first.
             </p>
-            {/* The cards' zones, each by number and name, once for the list. */}
-            <ZoneKey zones={cardZones} />
             <ul className="oyl-pane-list" aria-labelledby={listCaptionId}>
               {entries.map(({ row, chart }) => (
-                <li
+                <WorkoutCard
                   key={row.id}
-                  className="oyl-pane-list__item oyl-shape-card tw:grid tw:grid-cols-1"
-                >
-                  <a
-                    className="tw:justify-self-start"
-                    href={hrefForSelection(routeById('workouts'), row.id)}
-                    data-oyl-select={row.id}
-                    aria-current={row.id === selected ? 'true' : undefined}
-                  >
-                    {row.name}
-                  </a>
-                  <p className="oyl-muted tw:mb-0">
-                    {row.duration} · hardest: {hardestText(row)}
-                  </p>
-                  <WorkoutCardArt chart={chart} />
-                </li>
+                  id={row.id}
+                  name={row.name}
+                  href={hrefForSelection(routeById('workouts'), row.id)}
+                  current={row.id === selected}
+                  totalSeconds={row.totalSeconds}
+                  facts={hardestFact(row.hardestPercent, 'Hardest')}
+                  chart={chart}
+                />
               ))}
             </ul>
+            {/* The cards' zones, each by number and name, once for the list —
+                after it since #3665, so the first card is not pushed down. */}
+            <ZoneKey zones={cardZones} />
           </>
         )}
       </div>
@@ -732,6 +727,12 @@ export function WorkoutsView({
       route={routeById('workouts')}
       selection={selected}
       listLabel={shownList === 'saved' ? 'Saved workouts' : 'Built-in workouts'}
+      // #3784: on the heading's line, so a filter adds no line over the cards.
+      listAction={
+        shownList === 'saved' ? undefined : (
+          <ClearBuiltInFilters filter={filter} selected={selected} />
+        )
+      }
       detailLabel="Workout"
       backLabel="All workouts"
       detailWithoutSelection

@@ -6,10 +6,17 @@
  * Every assertion is on what reached the simulated trainer's control point,
  * as `0x05` Set Target Power writes read off the wire, never on the session's
  * state alone. The safety claim is the issue's: in a ramp, the first stall
- * verdict in the effort, or *Stop the test*, eases the trainer to its floor
- * once, and **nothing above that floor is written afterwards**. Before #3677
- * the ordinary player answered a stall with relief and then the full, higher
+ * verdict in the effort, or *Stop the test*, eases the trainer off once, and
+ * **nothing above its floor is written afterwards**. Before #3677 the
+ * ordinary player answered a stall with relief and then the full, higher
  * target, again and again to the cap.
+ *
+ * How it eases off depends on the trainer (#3619, owner ruling 2026-12-05 on
+ * #3719): the ramp's cool-down is a free-ride block, so a trainer that takes
+ * simulation parameters (Target Setting bit 13) is put on a flat road (`0x11`)
+ * and one that does not is eased to its ERG floor (`0x05` at the floor). Most
+ * cases here ride the second; the block "on a trainer that can ride a flat
+ * road" rides the first.
  *
  * ⚠️ No test here can prove a real trainer lets go: that is the owner's ride
  * on #733.
@@ -34,6 +41,8 @@ import { createWorkoutSession, type WorkoutSession } from './session';
 import { workoutTrainerOver } from './session-testing';
 
 const SET_TARGET_POWER = 0x05;
+/** Set Indoor Bike Simulation Parameters: the flat road of a free stretch (#3619). */
+const SET_SIMULATION = 0x11;
 const THRESHOLD = watts(250);
 /** The machine's own minimum, so an ease to it is a number a test can tell from any target. */
 const FLOOR = 50;
@@ -56,19 +65,31 @@ function targetsWritten(wire: Wire, from = 0): number[] {
     .map((entry) => (entry.bytes[1] ?? 0) | ((entry.bytes[2] ?? 0) << 8));
 }
 
-async function rig(options: { readonly test?: ThresholdTest } = { test: RAMP_TEST }) {
+/** The op codes written since `from`, in order. */
+function opCodesWritten(wire: Wire, from = 0): number[] {
+  return wire
+    .slice(from)
+    .filter((entry) => entry.direction === 'write')
+    .map((entry) => entry.bytes[0] ?? -1);
+}
+
+async function rig(
+  options: { readonly test?: ThresholdTest; readonly canRideFlat?: boolean } = { test: RAMP_TEST },
+) {
+  const canRideFlat = options.canRideFlat ?? false;
   const trainer = await connectSimulatedTrainer({
     spec: ftmsTrainer({
       id: 'kickr',
       retainsTargetsThroughStop: true,
       minTargetPower: watts(FLOOR),
+      supportsSimulation: canRideFlat,
     }),
   });
   await trainer.control.requestControl();
   const session = createWorkoutSession({
     timeline: expandWorkout(tailorWorkout(RAMP_TEST.template, {})),
     thresholdPower: THRESHOLD,
-    control: workoutTrainerOver(trainer.control),
+    control: workoutTrainerOver(trainer.control, canRideFlat),
     powerFloor: trainer.powerRange.minimum,
     test: options.test,
   });
@@ -159,6 +180,47 @@ describe('a ramp is released at the first stall verdict, and nothing higher is w
     // The free ride's release, the ease to the floor, and no target.
     expect(targetsWritten(trainer.wire, mark).filter((target) => target > FLOOR)).toEqual([]);
     expect(session.state().test?.endedBy).toBeUndefined();
+  });
+});
+
+describe('on a trainer that can ride a flat road, the effort’s end is a flat road — #3677, #3619', () => {
+  it('Stop the test on step 7: the next command is the flat road, and no target above the floor follows', async () => {
+    const { trainer, session } = await rig({ test: RAMP_TEST, canRideFlat: true });
+    session.start(seconds(0));
+    await ride(session, 0, stepStarts(7) + 30);
+    await flush(session);
+    const mark = trainer.wire.length;
+    session.finishEffort(seconds(stepStarts(7) + 31));
+    await flush(session);
+    await ride(session, stepStarts(7) + 32, THE_END + 5);
+    await flush(session);
+
+    const ops = opCodesWritten(trainer.wire, mark);
+    expect(ops[0], `written after the press: ${ops.join(', ')}`).toBe(SET_SIMULATION);
+    // Once for the cool-down, not once a tick.
+    expect(ops.filter((op) => op === SET_SIMULATION)).toHaveLength(1);
+    const after = targetsWritten(trainer.wire, mark);
+    expect(after.filter((target) => target > FLOOR)).toEqual([]);
+    expect(session.state().test?.endedBy).toBe('done');
+  });
+
+  it('stalls on step 9: the next command is the flat road, and no target above the floor follows', async () => {
+    const { trainer, session } = await rig({ test: RAMP_TEST, canRideFlat: true });
+    session.start(seconds(0));
+    const collapse = stepStarts(9) + 15;
+    await ride(session, 0, collapse - 1);
+    await flush(session);
+    const mark = trainer.wire.length;
+    await ride(session, collapse, THE_END + 5, collapsingFrom(collapse, collapse + 40));
+    await flush(session);
+
+    const ops = opCodesWritten(trainer.wire, mark);
+    expect(ops[0], `written after the collapse: ${ops.join(', ')}`).toBe(SET_SIMULATION);
+    // Once for the cool-down, not once a tick.
+    expect(ops.filter((op) => op === SET_SIMULATION)).toHaveLength(1);
+    const after = targetsWritten(trainer.wire, mark);
+    expect(after.filter((target) => target > FLOOR)).toEqual([]);
+    expect(session.state().test?.endedBy).toBe('stalled');
   });
 });
 
