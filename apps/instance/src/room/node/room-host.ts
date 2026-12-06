@@ -153,7 +153,12 @@ export interface HostOptions {
   readonly seatCeiling?: SeatCeiling;
   /** This host's seats changed (#3749): how many are on the road, and how many of those are held. */
   readonly onSeats?: (seats: SeatCounts) => void;
-  /** A socket taken on probation was welcomed (#3793): the router frees its probation place. */
+  /**
+   * A socket taken on probation was welcomed (#3793): the router frees its
+   * probation place. Told AFTER {@link onSeats} has said the seat is no longer
+   * held (#3810's review): told first, the router had a place free and the
+   * old count of held seats, and took one socket too many in between.
+   */
   readonly onProbationSeated?: (socketId: string) => void;
   /**
    * Wall milliseconds a socket has to be seated in before it is closed
@@ -406,6 +411,8 @@ export class RoomHost {
   #toldSeats = '[0,0,[]]';
   /** Each room's seats on the road, as `#reportSeats` last counted them. */
   readonly #roomSeats = new Map<string, SeatCounts>();
+  /** Sockets on probation welcomed since the seats were last counted: told once they are. */
+  readonly #seatedOnProbation: string[] = [];
   #stopping = false;
 
   constructor(options: HostOptions) {
@@ -800,9 +807,19 @@ export class RoomHost {
   /**
    * Counts `hosted`'s seats on the road again — only its own, so a tick costs
    * one room's seats and not the host's — and tells {@link HostOptions.onSeats}
-   * the host's when they changed. A room let go counts none.
+   * the host's when they changed. A room let go counts none. Then, and only
+   * then, each socket on probation that was welcomed since is told to
+   * {@link HostOptions.onProbationSeated}: the seats first, so the router
+   * never has the place free while it still counts the seat as held.
    */
   #reportSeats(hosted: HostedRoom): void {
+    this.#tellSeats(hosted);
+    for (const socketId of this.#seatedOnProbation.splice(0)) {
+      this.#options.onProbationSeated?.(socketId);
+    }
+  }
+
+  #tellSeats(hosted: HostedRoom): void {
     if (this.#options.onSeats === undefined) return;
     if (this.#rooms.get(hosted.roomId) === hosted) {
       let seated = 0;
@@ -883,7 +900,7 @@ export class RoomHost {
           connection.seated = true;
           if (connection.deadline !== undefined) clearTimeout(connection.deadline);
           connection.deadline = undefined;
-          if (connection.probation) this.#options.onProbationSeated?.(connection.socketId);
+          if (connection.probation) this.#seatedOnProbation.push(connection.socketId);
         }
         connection.sent += 1;
         connection.socket.send(encodeMessage(o.message));

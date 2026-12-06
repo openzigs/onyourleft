@@ -104,9 +104,17 @@ import type {
  *   *known rejoiner*. Its place is never evicted for a stranger, at any age;
  *   it evicts the oldest place that is not a known rejoiner's, at any age; and
  *   it replaces its own earlier place, so one held seat is one such place
- *   however many sockets its rider opens. A socket with no token, or one that
- *   proves nothing, is treated exactly as before, so an app from before the
- *   token loses nothing. ⚠️ The token admits nobody and is not the ticket: a
+ *   however many sockets its rider opens. ⚠️ A place is known only while its
+ *   seat is STILL held, asked again at each decision (#3810's review): a rider
+ *   who parks a silent token socket and takes her seat back on another has
+ *   left a stranger's place, which the next rejoiner takes. A socket with no
+ *   token, or one that proves nothing, is a stranger's, under the minimum age
+ *   as before — with one cost an app from before the token does bear: a known
+ *   rejoiner may take its place while it is younger than that age, in the
+ *   round trip before its hello. That is bounded to once per held seat per
+ *   minimum age, so a rider who holds a seat cannot keep such a socket out by
+ *   opening token sockets one after another: her next is refused instead,
+ *   and tries again. ⚠️ The token admits nobody and is not the ticket: a
  *   copy of it — it is in a URL, which a proxy may log — buys, for the
  *   ticket's thirty seconds, one socket's precedence for a place whose hello
  *   still needs the ticket, and that socket takes the place of its rider's
@@ -303,7 +311,12 @@ interface ProbationPlace {
   evicted: boolean;
   /** When it was taken, by {@link RouterOptions.now}: younger than the minimum age, it is not evicted (#3770). */
   readonly since: number;
-  /** The held seat its socket is known to be coming back to, as {@link holderKey} (#3793): never evicted for a stranger. */
+  /**
+   * The held seat its socket was known to be coming back to when it was taken,
+   * as {@link holderKey} (#3793): never evicted for a stranger WHILE that seat
+   * is still held ({@link RoomRouter} §`#stillHeld`), and a stranger's place
+   * once it is not.
+   */
   readonly rejoins: string | undefined;
 }
 
@@ -429,6 +442,13 @@ export class RoomRouter {
   #arriving = 0;
   /** Places taken on probation, oldest first (#3749). */
   readonly #probation = new Set<ProbationPlace>();
+  /**
+   * When each held seat's rider last had a stranger's place that was younger
+   * than the minimum age, by {@link holderKey} and {@link RouterOptions.now}
+   * (#3810's review): one such eviction per seat per minimum age. An entry
+   * older than that is dropped at the next one written.
+   */
+  readonly #youngEvictions = new Map<string, number>();
   #nextRequest = 0;
   #stopping = false;
 
@@ -761,8 +781,14 @@ export class RoomRouter {
     const athleteId = rejoiner(roomId, token);
     if (athleteId === undefined) return undefined;
     const key = holderKey(roomId, athleteId);
-    for (const slot of this.#slots) if (slot.alive && slot.holders.has(key)) return key;
-    return undefined;
+    return this.#stillHeld(key) ? key : undefined;
+  }
+
+  /** Whether a live worker holds the seat `key` names ({@link holderKey}) right now. */
+  #stillHeld(key: string | undefined): boolean {
+    if (key === undefined) return false;
+    for (const slot of this.#slots) if (slot.alive && slot.holders.has(key)) return true;
+    return false;
   }
 
   /** `place` leaves the probation set, and its socket is let go: by its worker, or here if it has none yet. */
@@ -791,6 +817,14 @@ export class RoomRouter {
    *
    * A known rejoiner's own earlier place is not a second place: it is the one
    * evicted for this socket, whatever its age, since both are one rider's.
+   *
+   * ⚠️ "Known" is asked of the held seats NOW, for the places and for this
+   * socket alike (#3810's review), never read from when a place was taken or
+   * a token was looked up: a seat stops being held when its rider is seated
+   * again on another socket, and a place that stayed known past that could be
+   * evicted by nobody and kept the next rejoiner out. A known rejoiner takes a
+   * stranger's place younger than the minimum age once per held seat per
+   * minimum age (`#youngEvictions`), and is refused the next time.
    */
   #takeSocketPlace(
     mayEvict: boolean,
@@ -805,9 +839,10 @@ export class RoomRouter {
     const now = (this.#options.now ?? (() => performance.now()))();
     let own: ProbationPlace | undefined;
     let oldestStranger: ProbationPlace | undefined;
+    const known = this.#stillHeld(rejoins) ? rejoins : undefined;
     for (const each of this.#probation) {
-      if (rejoins !== undefined && each.rejoins === rejoins) own ??= each;
-      if (each.rejoins === undefined) oldestStranger ??= each;
+      if (known !== undefined && each.rejoins === known) own ??= each;
+      else if (!this.#stillHeld(each.rejoins)) oldestStranger ??= each;
     }
     if (own !== undefined || this.#probation.size >= held) {
       if (!mayEvict) return 'later';
@@ -820,12 +855,20 @@ export class RoomRouter {
       if (leaving === undefined) {
         if (oldestStranger === undefined) return undefined;
         const minAge = this.#options.probationMinAgeMs ?? DEFAULT_PROBATION_MIN_AGE_MS;
-        if (rejoins === undefined && now - oldestStranger.since < minAge) return undefined;
+        if (now - oldestStranger.since < minAge) {
+          if (known === undefined) return undefined;
+          const last = this.#youngEvictions.get(known);
+          if (last !== undefined && now - last < minAge) return undefined;
+          for (const [key, at] of this.#youngEvictions) {
+            if (now - at >= minAge) this.#youngEvictions.delete(key);
+          }
+          this.#youngEvictions.set(known, now);
+        }
         leaving = oldestStranger;
       }
       this.#evict(leaving);
     }
-    const place: ProbationPlace = { evicted: false, since: now, rejoins };
+    const place: ProbationPlace = { evicted: false, since: now, rejoins: known };
     this.#probation.add(place);
     return place;
   }

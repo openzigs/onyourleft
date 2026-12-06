@@ -145,7 +145,11 @@ socket's address (`?rejoin=…`), so a proxy's access log may show it, and it is
 its ticket is used or 30 seconds old. An app from before the token, and any socket whose token
 proves no held seat, is treated as a stranger until its hello: when those places are all taken the
 oldest such socket that has not said hello is let go (`4007`) for the newcomer, so a stranger
-keeping quiet cannot keep a rider out of their seat. A stranger's socket
+keeping quiet cannot keep a rider out of their seat. A socket is known by its token only while its
+rider's seat is still held: once the rider is seated again, any other socket they left open with the
+token is a stranger's. An app from before the token bears one cost: a rider known by their token may
+take its socket's place in its first 2 seconds, before its hello arrives, at most once per held seat
+in any 2 seconds; it reads the `4007` as a lost connection and tries again. A stranger's socket
 in such a place is not let go for another stranger in its first **2 seconds**, so that a burst of new sockets cannot
 push out a rider who is still saying hello (the newcomer is refused instead, and a rider who
 holds a seat tries again), and a socket for a

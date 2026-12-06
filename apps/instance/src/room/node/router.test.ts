@@ -837,6 +837,145 @@ describe('a rider rejoining a held seat past the socket ceiling — #3749’s re
     await until(() => harness?.router.counts().sockets === 3, 'her first socket to go', WAIT_MS);
   });
 
+  /**
+   * Ann and Bob seated under a socket ceiling of 2, both dropped — two seats
+   * held, so two probation places — and two sockets that say nothing in the
+   * places they left. The router's clock is the test's.
+   */
+  async function twoHeldSeats(options: Partial<RouterOptions> = {}) {
+    const clock = { now: 0 };
+    harness = await startRouter({
+      workers: 1,
+      ceilings: { sockets: 2 },
+      probationMinAgeMs: 1_000,
+      now: () => clock.now,
+      rejoiner: rejoinerByTable,
+      ...options,
+    });
+    const ann = await join('held', 'ticket-ann');
+    const bob = await join('held', 'ticket-bob');
+    await until(() => welcomed(ann) && welcomed(bob), 'both welcomes', WAIT_MS);
+    ann.socket.terminate();
+    bob.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 0, 'both sockets to go', WAIT_MS);
+    await join('held', undefined);
+    await join('held', undefined);
+    return { clock, router: harness.router };
+  }
+
+  it('does not keep a parked token socket’s place known once its rider is seated again: the next rejoiner takes it — #3810’s review', async () => {
+    const { router } = await twoHeldSeats();
+    // Ann parks a socket with her token and says nothing: a known place.
+    const parked = await join('held', undefined, true, tokenOf('ann'));
+    // She takes her seat back on a second socket, with no token: her seat is
+    // no longer held, so one seat is held (Bob's) and one place is taken — by
+    // a socket that was known by a seat nobody holds any more.
+    const annSeated = await join('held', 'ticket-ann');
+    expect(await firstMessage(annSeated, 'ann’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 0,
+    });
+    await router.metrics();
+    expect(parked.messages).toEqual([]);
+    // Bob comes back in the same instant, with his token. The parked socket
+    // is a stranger's now: it goes for him, young as it is.
+    const bobAgain = await join('held', 'ticket-bob', true, tokenOf('bob'));
+    expect(await firstMessage(bobAgain, 'bob’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 1,
+    });
+    expect(await firstMessage(parked, 'the parked socket let go')).toEqual(INSTANCE_FULL);
+  });
+
+  it('asks again whether a socket’s own seat is still held when it takes its place late — #3810’s review', async () => {
+    // Ann's first token socket waits in its lookup; every other lookup answers.
+    let release: (() => void) | undefined;
+    let gateNext = false;
+    const { clock, router } = await twoHeldSeats({
+      lookup: async (roomId) => {
+        if (gateNext) {
+          gateNext = false;
+          await new Promise<void>((done) => {
+            release = done;
+          });
+        }
+        return { kind: 'open', plan: ridePlan(roomId) };
+      },
+    });
+    // Two strangers take both probation places.
+    const first = await join('held', undefined);
+    const second = await join('held', undefined);
+    // Known by her token when it is read, and made to wait for its place.
+    gateNext = true;
+    const waiting = joinRoom(harness?.url ?? '', 'held', undefined, {
+      perMessageDeflate: true,
+      rejoinToken: tokenOf('ann'),
+    });
+    await until(() => release !== undefined, 'her first socket in its lookup', WAIT_MS);
+    // Meanwhile she is seated on another socket: her seat is not held now.
+    const annSeated = await join('held', 'ticket-ann', true, tokenOf('ann'));
+    expect(await firstMessage(annSeated, 'ann’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 0,
+    });
+    expect(await firstMessage(first, 'the oldest stranger let go for her')).toEqual(INSTANCE_FULL);
+    await first.closed;
+    await router.metrics();
+    // A second later a new stranger has the one place Bob's held seat opens.
+    clock.now = 1_000;
+    const before = router.counts().sockets;
+    second.socket.terminate();
+    await until(() => router.counts().sockets === before - 1, 'the other stranger to go', WAIT_MS);
+    const young = await join('held', undefined);
+    // Her waiting socket takes its place now. Its token named a seat that was
+    // held when it was read and is not any more: it is a stranger's, and the
+    // young socket is not let go for it.
+    release?.();
+    const late = await waiting;
+    clients.push(late);
+    expect(await firstMessage(late, 'the late socket’s answer')).toEqual(INSTANCE_FULL);
+    expect(young.messages).toEqual([]);
+  });
+
+  it('lets a held seat’s rider take a stranger’s young place once per minimum age, not each time she reopens — #3810’s review', async () => {
+    const { clock, router } = await twoHeldSeats();
+    // Two sockets with no token, as an app from before the token opens them,
+    // in the round trip before their hellos.
+    const older = await join('held', undefined);
+    const newer = await join('held', undefined);
+    // Ann's token socket takes the older one's place at age 0: once.
+    const once = await join('held', undefined, true, tokenOf('ann'));
+    expect(await firstMessage(older, 'the older socket let go')).toEqual(INSTANCE_FULL);
+    await older.closed;
+    // She closes it, a socket with no token takes the place again, and she
+    // opens another: inside the minimum age it is refused, and evicts nobody.
+    once.socket.terminate();
+    await until(() => router.counts().sockets === 3, 'her socket to go', WAIT_MS);
+    const again = await join('held', undefined);
+    clock.now = 999;
+    const twice = await join('held', undefined, true, tokenOf('ann'));
+    expect(await firstMessage(twice, 'her second token socket’s answer')).toEqual(INSTANCE_FULL);
+    expect(newer.messages).toEqual([]);
+    expect(again.messages).toEqual([]);
+    // Bob has taken no young place: his token still does, in the same instant.
+    const bob = await join('held', 'ticket-bob', true, tokenOf('bob'));
+    expect(await firstMessage(bob, 'bob’s answer')).toMatchObject({ type: 'welcome', riderId: 1 });
+    expect(await firstMessage(newer, 'the newer socket let go for bob')).toEqual(INSTANCE_FULL);
+    await router.metrics();
+    // A minimum age after her first, hers does again — from a place taken
+    // this instant, so it is the token and not the place's age that takes it.
+    clock.now = 1_000;
+    again.socket.terminate();
+    await until(() => router.counts().sockets === 3, 'the last stranger to go', WAIT_MS);
+    const fresh = await join('held', undefined);
+    const annAgain = await join('held', 'ticket-ann', true, tokenOf('ann'));
+    expect(await firstMessage(annAgain, 'ann’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 0,
+    });
+    expect(await firstMessage(fresh, 'the fresh socket let go for her')).toEqual(INSTANCE_FULL);
+  });
+
   it('refuses a socket past the ceiling for a room no worker holds, and places no room for it — #3793', async () => {
     const { clock, squatter } = await heldSeatWithSquatter();
     clock.now = 1_000;
