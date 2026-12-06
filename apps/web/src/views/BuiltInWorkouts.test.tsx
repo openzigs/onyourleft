@@ -30,7 +30,7 @@ import {
   settle,
   type Mounted,
 } from '../testing/mount';
-import { hrefForWorkouts } from '../workouts/built-in';
+import { BUILT_IN_CARDS, hrefForWorkouts } from '../workouts/built-in';
 import type { WorkoutStore } from '../workouts/store-port';
 import { workoutStub, type WorkoutStub } from '../workouts/testing';
 import { WorkoutsView } from './WorkoutsView';
@@ -178,15 +178,52 @@ describe('the built-ins are listed with nothing saved and no instance — #2304'
     ]);
   });
 
-  it('says on each card the length, the category, the hardest share and the shape', async () => {
+  it('says on each card the length as a reading, the category and the hardest share — #3665', async () => {
     await open();
     const card = builtIns().querySelector('[data-oyl-built-in="sweet-spot-2x20"]');
+    // The name, the length, one muted line of facts, and the rule's label.
     expect(card?.textContent).toBe(
-      'Sweet spot, two by twenty' +
-        '1 h 5 min · Sweet spot · hardest: 89% of threshold' +
-        '10 min ramping 45% to 70%, 2 × 20 min at 89%, 5 min at 55%, 5 min ramping 60% to 45%',
+      'Sweet spot, two by twenty' + '1 h 5 min' + 'Sweet spot · hardest 89% of threshold' + '100%',
     );
+    // "1 h 5 min" is two value-unit pairs, each a reading (#1000).
+    const readings = queryAll(card as HTMLElement, '.oyl-reading');
+    expect(
+      readings.map((reading) => [
+        reading.querySelector('.oyl-reading__value')?.textContent,
+        reading.querySelector('.oyl-reading__unit')?.textContent,
+      ]),
+    ).toEqual([
+      ['1', 'h'],
+      ['5', 'min'],
+    ]);
     expect(builtIns().textContent).not.toMatch(/\d\s?W\b/);
+  });
+
+  it('says a heart-rate target on the card that holds one', async () => {
+    await open();
+    const card = builtIns().querySelector('[data-oyl-built-in="endurance-heart-rate"]');
+    expect(card?.querySelector('.oyl-workout-card__facts')?.textContent).toMatch(
+      /^Endurance · hardest \d+% of threshold · heart-rate target$/,
+    );
+  });
+});
+
+/*
+ * #3665: the shape sentence left the card. It is not lost: every built-in's
+ * detail — the pane its card opens — says it, in the same words.
+ */
+describe('every built-in’s shape sentence is on its detail — #3665', () => {
+  it('is on no card, and on the detail of every one', async () => {
+    await open();
+    for (const card of BUILT_IN_CARDS) {
+      expect(builtIns().textContent, card.id).not.toContain(card.shape);
+    }
+    for (const card of BUILT_IN_CARDS) {
+      globalThis.location.hash = hrefForWorkouts({}, card.id);
+      await settle();
+      const detail = document.querySelector(`[data-oyl-built-in-detail="${card.template.id}"]`);
+      expect(detail?.textContent, card.id).toContain(card.shape);
+    }
   });
 });
 
@@ -221,6 +258,29 @@ describe('filtering changes which cards render — #2304', () => {
     await settle();
     expect(cardNames()).toEqual(['Endurance by heart rate', 'Low endurance by heart rate']);
     expect(box.checked).toBe(true);
+  });
+
+  it('combines all three filters, in the rendered list and in the address — #3665', async () => {
+    await open();
+    await chooseOption(select('Category'), 'endurance');
+    await settle();
+    const endurance = cardNames();
+    expect(endurance.length).toBeGreaterThan(2);
+    const box = builtIns().querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (box === null) throw new Error('no heart-rate filter');
+    box.click();
+    await settle();
+    expect(cardNames()).toEqual(['Endurance by heart rate', 'Low endurance by heart rate']);
+    expect(globalThis.location.hash).toBe(
+      '#/workouts?list=built-in&category=endurance&heart-rate=yes',
+    );
+    // A length neither is filed under leaves none, and says so.
+    await chooseOption(select('Length'), '30');
+    await settle();
+    expect(cardNames()).toEqual([]);
+    expect(globalThis.location.hash).toBe(
+      '#/workouts?list=built-in&category=endurance&length=30&heart-rate=yes',
+    );
   });
 
   it('says when nothing matches, and offers to clear', async () => {

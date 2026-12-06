@@ -43,6 +43,7 @@ import {
   type GeographicPosition,
   type RoutePoint,
   type UnixSeconds,
+  type Watts,
   type WorkoutBlock,
 } from '@onyourleft/domain';
 import {
@@ -950,11 +951,18 @@ export function PopulatedShell({
   populated,
   capabilities = NO_BLUETOOTH,
   failedRead,
+  thresholdPower,
   ...extras
 }: {
   readonly populated: boolean;
   /** #2261: a channel of the ride whose every read fails. @see detailPort */
   readonly failedRead?: StreamChannel | undefined;
+  /**
+   * #3665: the rider's own threshold power, read through the analysis port.
+   * Neither walk sets one, so the Workouts list's "No threshold? Find it"
+   * (#3683) is in both; a caller sets it to lay out the list without it.
+   */
+  readonly thresholdPower?: Watts | undefined;
 } & PopulatedShellExtras): JSX.Element {
   // Before anything below renders, so a route builder mounted in this same
   // render reads it; once, so a re-render never rewrites a rider's edits.
@@ -1028,6 +1036,9 @@ export function PopulatedShell({
                 },
               },
         ),
+        thresholdPower === undefined
+          ? undefined
+          : { id: ATHLETE, displayName: 'You', createdAt: unixSeconds(NOW), thresholdPower },
       )}
       segments={stubSegments(
         ATHLETE,

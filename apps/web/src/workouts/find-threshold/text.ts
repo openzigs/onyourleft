@@ -110,9 +110,20 @@ export function setFromHistoryText(power: Watts): string {
 export const KNOW_HEADING = 'I know my number';
 export const KNOW_LINK = 'Set it on the Analysis screen';
 
-/** The Workouts screen's line over its built-ins, and the link in it. */
-export const FIND_IT_BEFORE = 'Don’t know your threshold?';
-export const FIND_IT_LINK = 'Find it.';
+/**
+ * Beside the Workouts screen's built-in list caption, for a rider with no
+ * threshold, and the link in it: one short line (owner ruling 2026-12-05 on
+ * #3721), so the list's first workout is not pushed down.
+ */
+export const FIND_IT_BEFORE = 'No threshold?';
+export const FIND_IT_LINK = 'Find it';
+
+/**
+ * In the same place, for a rider WITH a threshold while the list is filtered
+ * to tests: their way back in to choose a test (owner ruling 2026-12-05 on
+ * #3721). Draft wording for the owner.
+ */
+export const RETEST_LINK = 'Retest your threshold';
 
 /** The Ride screen's workout panel, under its no-threshold sentence. */
 export const FIND_YOURS_BEFORE = 'Don’t know it?';
