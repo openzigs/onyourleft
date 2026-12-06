@@ -2060,7 +2060,9 @@ expect_allowed() {
 listed_globs="$(secret_entries | awk '{print $1}')"
 for required in '.mcp.json' '**/.cursor/mcp.json' '**/.vscode/mcp.json' '.claude.json' \
   '*.pem' '*.ppk' 'id_rsa*' 'id_dsa*' 'id_ecdsa*' 'id_ed25519*' '*_ed25519' \
-  '*.env' '.env.*' 'apps*/instance*/deploy*/*/secrets*' 'apps*/instance*/deploy*/*/.deployed*' \
+  '*.env' '.env.*' 'apps*/instance*/deploy*/*/secrets*' '.deployed*' \
+  'instance-secret-key' 'setup-code' 'metrics-token' 'smtp-password' 'discord-bot-token' \
+  'application-key' \
   'restic-password*' '.restic-password*' 'restic_password*' 'rclone.conf' \
   '.b2_account_info' 'b2_account_info' '*.tfstate*' '*.tfvars' '*.tfvars.json' \
   '.dev.vars' '.netrc'; do
@@ -2338,7 +2340,8 @@ deploy_prefix=(apps/instance/deploy/vps/secrets.tar.gz apps/instance/deploy/home
 deploy_prefix_near_misses=(apps/instance/deploy/vps/rotate-secrets.sh
   apps/instance/deploy/vps/my.secrets apps/instance/deploy/secrets.md docs/secrets.md
   apps/instance/src/secrets.ts apps/instance/deploy/vps/deployed.txt
-  apps/instance/deploy/home/secrets-docs/instance.env.example)
+  apps/instance/deploy/home/secrets-docs/instance.env.example apps/instance/src/setup/setup-code.ts
+  apps/instance/src/setup/setup-code.test.ts)
 new_fixture
 track_in_fixture "${deploy_prefix[@]}" "${deploy_prefix_near_misses[@]}"
 run_fixture
@@ -2411,6 +2414,60 @@ else
     "not ignored: ${corpus_unignored}"
 fi
 
+# A copy of a deploy directory MOVED out of the deploy tree under a copy's
+# name (#3805, second review): `ops/vps.1/`, `deploy-old/` at the root,
+# `apps/instance/vps-old/`. `.gitignore` no longer ignores a copy-named
+# directory outside the deploy tree, so the files a deploy's `secrets/` holds,
+# its `.deployed` and its SSH client files are refused and ignored by their own
+# names at any depth, and a copy of one of those names is a copy like any other.
+moved_copies=(apps/instance/vps-old/secrets/instance-secret-key
+  deploy-old/vps/secrets/instance-secret-key ops/vps.1/.deployed
+  'backup/home copy/secrets/b2/application-key' 'apps/deploy copy/vps/known_hosts'
+  ops/secrets/instance-secret-key.1 'ops/secrets/setup-code copy' backup/metrics-token.bak
+  apps/instance/deploy/vps/secrets-docs/instance-secret-key)
+new_fixture
+track_in_fixture "${moved_copies[@]}"
+run_fixture
+expect_refused "a deploy secret moved out of the deploy tree:" "${moved_copies[@]}"
+
+# The same shape as one case each: every deploy secret file under a copy of
+# `vps`, `home`, `deploy` or `instance`, made with each copy ending, and put
+# at the root, under `ops/`, `backup/` or `apps/instance/`.
+moved_corpus=()
+for secret in secrets/instance-secret-key secrets/b2/application-key secrets/discord-bot-token \
+  secrets/setup-code secrets/metrics-token secrets/smtp-password .deployed known_hosts ssh/ssh_config; do
+  for place in '' ops/ backup/ apps/instance/; do
+    for ending in ' copy' '-old' '.1' ' - Copy'; do
+      moved_corpus+=("${place}vps${ending}/${secret}" "${place}home${ending}/${secret}"
+        "${place}deploy${ending}/vps/${secret}" "${place}instance${ending}/deploy/vps/${secret}")
+    done
+  done
+done
+new_fixture
+track_in_fixture "${moved_corpus[@]}"
+run_fixture
+corpus_unrefused=""
+for path in "${moved_corpus[@]}"; do
+  rel003_reported "${fixture_out}" "${path}" || corpus_unrefused="${corpus_unrefused}${path}; "
+done
+if [ -z "${corpus_unrefused}" ]; then
+  ok "REL003 refuses all ${#moved_corpus[@]} deploy secrets in a copy moved out of the deploy tree"
+else
+  not_ok "REL003 refuses all ${#moved_corpus[@]} deploy secrets in a copy moved out of the deploy tree" \
+    "not refused: ${corpus_unrefused}"
+fi
+corpus_unignored=""
+for path in "${moved_corpus[@]}"; do
+  git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${path}" ||
+    corpus_unignored="${corpus_unignored}${path}; "
+done
+if [ -z "${corpus_unignored}" ]; then
+  ok ".gitignore ignores all ${#moved_corpus[@]} deploy secrets in a copy moved out of the deploy tree"
+else
+  not_ok ".gitignore ignores all ${#moved_corpus[@]} deploy secrets in a copy moved out of the deploy tree" \
+    "not ignored: ${corpus_unignored}"
+fi
+
 # A path more than 32 directories deep is refused without being matched
 # (#3805): matching one takes time that grows with a power of its depth, and a
 # pull request of such paths would hold the range check and a contributor's
@@ -2439,6 +2496,44 @@ for edge in "${depth_over}" "${depth_attack}"; do
     not_ok "REL003 refuses a path deeper than 32 directories by the bound: ${edge%%/*}/" "${fixture_out}"
   fi
 done
+
+# And a path longer than 4096 characters, git's own PATH_MAX (#3805): the depth
+# bound alone does not bound the time, because a hand-built tree can hold names
+# of any length. Exactly 4096 is matched as usual; 4097 is refused, though it
+# holds no secret. In the index only (`--cacheinfo`): no file system holds a
+# name this long, and REL003 reads `git ls-files`.
+long_path() {
+  local length="$1" out="$2" name=""
+  while [ $((${#out} + 202)) -lt "${length}" ]; do
+    out="${out}/$(printf 'a%.0s' $(seq 200))"
+  done
+  while [ $((${#out} + 1 + ${#name})) -lt "${length}" ]; do
+    name="${name}b"
+  done
+  printf '%s' "${out}/${name}"
+}
+length_edge="$(long_path 4096 notes)"
+length_over="$(long_path 4097 docs)"
+new_fixture
+git -C "${fixture_root}" init -q
+length_blob="$(printf 'placeholder, not a secret\n' | git -C "${fixture_root}" hash-object -w --stdin)"
+for path in "${length_edge}" "${length_over}"; do
+  git -C "${fixture_root}" update-index --add --cacheinfo "100644,${length_blob},${path}"
+done
+run_fixture
+if [ "${#length_edge}" -eq 4096 ] && [ "${#length_over}" -eq 4097 ]; then
+  ok "the length bound's fixtures are 4096 and 4097 characters long"
+else
+  not_ok "the length bound's fixtures are 4096 and 4097 characters long" \
+    "got ${#length_edge} and ${#length_over}"
+fi
+expect_allowed "a path exactly 4096 characters long:" "${length_edge}"
+if grep -qF -- "REL003: ${length_over}: tracked, and it matches the hosted-secret path \`longer than 4096 characters" \
+  <<< "${fixture_out}"; then
+  ok "REL003 refuses a path longer than 4096 characters by the bound"
+else
+  not_ok "REL003 refuses a path longer than 4096 characters by the bound" "$(head -c 2000 <<< "${fixture_out}")"
+fi
 
 # The unwrapping has a bound and checks each form once (#3761). Every form is a
 # piece of the name, but vim's swap file strips a `.` as well as `.swp`, so a
@@ -2551,7 +2646,7 @@ check_committable() {
 for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}" \
   "${editor_copies[@]}" "${named_copies[@]}" "${below_ignored_dir[@]}" "${key_templates[@]}" \
   "${name_as_dir[@]}" "${copied_dirs[@]}" "${deploy_prefix[@]}" "${deploy_prefix_file[@]}" \
-  "${copied_parents[@]}"; do
+  "${copied_parents[@]}" "${moved_copies[@]}"; do
   check_ignored "${sample}"
 done
 for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}" "${dir_near_misses[@]}" \
@@ -3274,7 +3369,7 @@ cleanup_fixture
 # `/**/` globs and Caddy's state one directory glob each.
 for required in '.claude.json' '*.check.log' 'drill-*.txt' 'setup-log.txt' 'setup-log-*.txt' \
   'setup-log-*.md' '*.setup-log' '*.token' \
-  'grafana-*.json' 'apps*/instance*/deploy*/**/known_hosts' 'apps*/instance*/deploy*/**/ssh_config' \
+  'grafana-*.json' 'known_hosts' 'ssh_config' \
   'apps*/instance*/deploy*/**/*.pub' 'caddy_data/' 'caddy_config/' \
   'tailscaled.state' '*.hujson' 'tailscale-acl*.json'; do
   if grep -qxF -- "${required}" <<< "$(secret_entries | awk '{print $1}')"; then

@@ -80,6 +80,12 @@ HOSTED_SECRET_MAX_COPIES=64
 # bash 3.2. The deepest tracked path is a dozen directories down.
 HOSTED_SECRET_MAX_DEPTH=32
 
+# The longest path, in characters, that is matched; a longer one is refused
+# without being matched (#3805). The depth bound alone does not bound the time:
+# 32 directories of 4 KB names took over a minute. 4096 is git's own PATH_MAX;
+# the longest tracked path is about a hundred characters.
+HOSTED_SECRET_MAX_LENGTH=4096
+
 # One entry per list line, in list order: whether it re-allows (1) or refuses
 # (0), the kind of match, and the pattern bash's `case` compares.
 _HS_NEGATE=()
@@ -275,10 +281,15 @@ _hosted_secret_unwrap() {
 # directory it is: one that is refused refuses everything under it, and no `!`
 # line can re-allow a path below it, as `.gitignore` cannot re-include a file
 # below an ignored directory (#3761). Then the path itself, as a file.
-# A path more than HOSTED_SECRET_MAX_DEPTH directories deep is refused as it
-# is, rather than matched for minutes (#3805).
+# A path more than HOSTED_SECRET_MAX_DEPTH directories deep, or longer than
+# HOSTED_SECRET_MAX_LENGTH characters, is refused as it is, rather than matched
+# for minutes (#3805).
 hosted_secret_match() {
   local path="$1" status=1 was_on=0 ext_was_on=0 dir="" rest="$1" depth=0
+  if [ "${#path}" -gt "${HOSTED_SECRET_MAX_LENGTH}" ]; then
+    HOSTED_SECRET_MATCHED="longer than ${HOSTED_SECRET_MAX_LENGTH} characters (#3805)"
+    return 0
+  fi
   # Counted a directory at a time and no further than the bound: a
   # `${path//[!\/]/}` over the whole path takes minutes on bash 3.2 for a long
   # one, which is what the bound is for.

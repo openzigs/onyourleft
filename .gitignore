@@ -85,7 +85,13 @@ id_ed25519*
 .env.*
 apps*/instance*/deploy*/*/secrets*
 !apps*/instance*/deploy*/*/secrets-docs/
-apps*/instance*/deploy*/*/.deployed*
+.deployed*
+instance-secret-key
+setup-code
+metrics-token
+smtp-password
+discord-bot-token
+application-key
 restic-password*
 .restic-password*
 restic_password*
@@ -105,8 +111,8 @@ setup-log-*.md
 *.setup-log
 *.token
 grafana-*.json
-apps*/instance*/deploy*/**/known_hosts
-apps*/instance*/deploy*/**/ssh_config
+known_hosts
+ssh_config
 caddy_data/
 caddy_config/
 tailscaled.state
