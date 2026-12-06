@@ -85,9 +85,15 @@ import type {
  *   probation place is taken the OLDEST probation socket that has not said
  *   hello is evicted (`refuse instance-full`) for the newcomer (#3749's
  *   review): a stranger keeping quiet cannot keep a rider from their held
- *   seat. Only a flood of new sockets inside one round trip of the rider's
- *   own hello could. The riders-seated ceiling is the worker's to apply at
- *   hello, from the router's count ({@link RoomRouter.counts}).
+ *   seat. Two limits on that (#3770): a probation socket younger than
+ *   {@link RouterOptions.probationMinAgeMs} is never evicted, so a flood of
+ *   new sockets inside one round trip of a rider's own hello cannot push the
+ *   rider out — the newcomer is refused instead, and a rider who holds a seat
+ *   tries again (`apps/web` §`room-session.ts`); and the eviction is decided
+ *   only after the room is looked up and its own refusals are given, so a
+ *   socket for a room that does not exist, is over or could not start evicts
+ *   nobody. The riders-seated ceiling is the worker's to apply at hello, from
+ *   the router's count ({@link RoomRouter.counts}).
  * - A ticket that is missing, wrong or spent is the ROOM's refusal, at hello
  *   (`room-host.ts`, `close-codes.ts`).
  *
@@ -193,7 +199,22 @@ export interface RouterOptions {
   readonly respawn?: boolean;
   /** The instance's ceilings (#3749). None unless the operator set them. */
   readonly ceilings?: InstanceCeilings;
+  /**
+   * How long a probation socket is safe from eviction once it is taken
+   * (#3770): {@link DEFAULT_PROBATION_MIN_AGE_MS} unless a test says otherwise.
+   */
+  readonly probationMinAgeMs?: number;
+  /** The router's clock for {@link probationMinAgeMs}, in milliseconds. `performance.now` unless a test hands its own. */
+  readonly now?: () => number;
 }
+
+/**
+ * How long a socket taken on probation past the socket ceiling cannot be
+ * evicted (#3770): long enough for a rider on a slow mobile link to be handed
+ * on, see the handshake answered and say hello — about one round trip and the
+ * router's own work, with margin. Once it has said hello its worker keeps it.
+ */
+export const DEFAULT_PROBATION_MIN_AGE_MS = 2_000;
 
 export interface WorkerStatus {
   readonly index: number;
@@ -242,6 +263,8 @@ interface ProbationPlace {
   slot?: Slot;
   socketId?: string;
   evicted: boolean;
+  /** When it was taken, by {@link RouterOptions.now}: younger than the minimum age, it is not evicted (#3770). */
+  readonly since: number;
 }
 
 const WORKER_MODULE = fileURLToPath(new URL('./worker-main.ts', import.meta.url));
@@ -642,19 +665,22 @@ export class RoomRouter {
     // #3749: the socket ceiling first — it does not depend on the room, so a
     // socket past it costs no lookup — and counted from here (`#arriving`)
     // until it is handed on or refused, so two sockets in their lookups at
-    // once cannot both pass its last place.
-    const place = this.#takeSocketPlace();
-    if (place === undefined) {
+    // once cannot both pass its last place. #3770: a socket that could have a
+    // place only by evicting one is looked up first, with none (`later`).
+    const taken = this.#takeSocketPlace(false);
+    if (taken === undefined) {
       this.#refuseInWords(request, socket, head, 'instance-full');
       return;
     }
     this.#arriving += 1;
+    const held = { place: taken };
     let handed: { slot: Slot; message: ToWorker; socketId: string } | undefined;
     try {
-      handed = await this.#prepare(roomId, request, socket, head, place);
+      handed = await this.#prepare(roomId, request, socket, head, held);
     } finally {
       this.#arriving -= 1;
-      if (handed === undefined && place !== true) this.#probation.delete(place);
+      const place = held.place;
+      if (handed === undefined && typeof place === 'object') this.#probation.delete(place);
     }
     if (handed === undefined) return;
     const { slot, message, socketId } = handed;
@@ -676,19 +702,32 @@ export class RoomRouter {
    * Whether a socket may be taken under the socket ceiling (#3749): `true` for
    * a place of its own, a {@link ProbationPlace} past the ceiling while seats
    * are held, or `undefined` for none.
+   *
+   * When every probation place is taken, one may be had only by evicting the
+   * oldest. Without `mayEvict` — before the room is looked up — that answers
+   * `later`; with it, the oldest is evicted, unless it is younger than
+   * {@link RouterOptions.probationMinAgeMs}, when it answers `undefined`
+   * (#3770). A caller that asks with `mayEvict` is already counted in
+   * `#arriving`, and is not counted against itself.
    */
-  #takeSocketPlace(): true | ProbationPlace | undefined {
+  #takeSocketPlace(mayEvict: boolean): true | ProbationPlace | 'later' | undefined {
     const most = this.#options.ceilings?.sockets;
-    if (most === undefined || this.counts().sockets < most) return true;
+    const counted = mayEvict ? 1 : 0;
+    if (most === undefined || this.counts().sockets - counted < most) return true;
     let held = 0;
     for (const each of this.#slots) if (each.alive) held += each.held;
     if (held === 0) return undefined;
+    const now = (this.#options.now ?? (() => performance.now()))();
     if (this.#probation.size >= held) {
+      if (!mayEvict) return 'later';
       // Every probation place is taken: the oldest is evicted for this one,
       // which may be the rider whose seat it is (#3749's review). Its worker
-      // leaves it alone if it is seated or saying hello.
+      // leaves it alone if it is seated or saying hello — and the router
+      // leaves it alone while it is younger than the minimum age (#3770).
       const oldest = this.#probation.values().next().value;
       if (oldest === undefined) return undefined;
+      const minAge = this.#options.probationMinAgeMs ?? DEFAULT_PROBATION_MIN_AGE_MS;
+      if (now - oldest.since < minAge) return undefined;
       this.#probation.delete(oldest);
       if (oldest.slot !== undefined && oldest.socketId !== undefined) {
         this.#post(oldest.slot, { type: 'evict', socketId: oldest.socketId });
@@ -696,7 +735,7 @@ export class RoomRouter {
         oldest.evicted = true;
       }
     }
-    const place: ProbationPlace = { evicted: false };
+    const place: ProbationPlace = { evicted: false, since: now };
     this.#probation.add(place);
     return place;
   }
@@ -711,7 +750,7 @@ export class RoomRouter {
     request: IncomingMessage,
     socket: Duplex,
     head: Buffer,
-    place: true | ProbationPlace,
+    held: { place: true | ProbationPlace | 'later' },
   ): Promise<{ slot: Slot; message: ToWorker; socketId: string } | undefined> {
     const { found, ending } = await this.#lookUp(roomId);
     if (found.kind === 'unknown') {
@@ -732,6 +771,18 @@ export class RoomRouter {
       this.#refuseInWords(request, socket, head, 'instance-full');
       return undefined;
     }
+    // #3770: a socket that needs an eviction for its place is given one only
+    // now, past the room's own refusals — a room that does not exist, is over
+    // or could not start costs nobody their place.
+    if (held.place === 'later') {
+      const taken = this.#takeSocketPlace(true);
+      if (taken === undefined || taken === 'later') {
+        this.#refuseInWords(request, socket, head, 'instance-full');
+        return undefined;
+      }
+      held.place = taken;
+    }
+    const place = held.place;
     const slot = this.#place(roomId);
     if (slot === undefined) {
       refuseHttp(socket, 503, 'Service Unavailable');

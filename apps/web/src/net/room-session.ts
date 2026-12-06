@@ -8,9 +8,11 @@
  * ```text
  * connecting ──welcome──▶ joined ──socket closes, or frames stop──▶ lost ──backoff, fresh ticket──▶ connecting
  *     │                      │                                     │
- *     └──refuse / 4001–4006──┼──▶ refused                          └──past the rejoin window──▶ gone
+ *     └──refuse / 4001–4007──┼──▶ refused                          └──past the rejoin window──▶ gone
  *                            └──back in front, link dead──▶ lost ──at once, backoff reset──▶ connecting
  * ```
+ *
+ * Once welcomed, `instance-full` (4007) is not final: see "Rejoin".
  *
  * Nothing here names a socket, a timer or a clock: they arrive as a
  * {@link RoomLink}, a {@link RoomTimers} and a `now`, so the whole machine is
@@ -48,6 +50,12 @@
  * road for its rejoin window (#779, 60 s by default) and coasts them at 0 W
  * meanwhile; past {@link REJOIN_GIVE_UP_MS} this stops trying, because the
  * room would seat a rider who came back later as somebody new at 0 m.
+ *
+ * While it holds a seat — the room has welcomed it, and it is inside that
+ * window — `instance-full` is a lost connection too (#3770): an instance at its
+ * socket ceiling can refuse a rejoin when strangers' sockets arrive within one
+ * round trip of it, and the seat is still the rider's, so the session tries
+ * again with the same backoff. Before any welcome it is final, as before.
  *
  * ## The app in the background — #3750
  *
@@ -155,7 +163,8 @@ const TICKET_REFUSALS_RETRIED = 2;
  * Close codes a room ends a connection with that mean "do not come back" (`close-codes.ts`).
  * 4007 is `instance-full` (#3749): the rider is told, and nothing more is asked
  * of the instance until they ask again — never a retry loop against a box
- * that is already carrying all it can.
+ * that is already carrying all it can. Except while the session holds a seat
+ * (#3770): then it is retried with the backoff, inside the rejoin window only.
  */
 const FINAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4004, 4005, 4006, 4007]);
 
@@ -823,6 +832,15 @@ export class RoomSession {
           // An instance on an older version: say hello again in it, at once.
           this.#protocol = oldest;
           void this.#connect();
+          return;
+        }
+        const full =
+          refusedWith === 'instance-full' || (refusedWith === undefined && code === 4007);
+        if (full && this.#welcomes > 0) {
+          // #3770: the room still holds this rider's seat; strangers' sockets
+          // filled the instance's spare places a moment before this rejoin.
+          // Lost, not refused: tried again with the backoff, inside the window.
+          this.#lose();
           return;
         }
         if (refusedWith !== undefined) {
