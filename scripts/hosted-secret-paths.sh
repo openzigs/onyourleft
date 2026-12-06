@@ -24,6 +24,13 @@
 #     line that matches decides, as in `.gitignore`. So a refusing line placed
 #     after a `!` line wins again.
 #   * `*` matches anything, `/` included. That is wider than git's `*`.
+#     Except in the LAST part of a glob with a `/` in it (#3805), where it
+#     stops at `/` as git's does: `apps/instance/deploy/*/secrets*` would
+#     otherwise refuse every file under a `secrets-docs/` that a `!` line
+#     re-allows. The list loses nothing by it, and the suite holds it so:
+#     every such last part either ends in `*`, so a directory it matches is
+#     refused first with everything under it, or follows `**/`, which still
+#     crosses any number of directories.
 #
 # So the rule refuses everything the list's lines make `.gitignore` ignore, and
 # occasionally more; never less.
@@ -66,6 +73,19 @@ HOSTED_SECRET_BACKUP_SUFFIXES=('.bak' '~' '.orig' '.save' '.swp' '.swo' '.swn' '
 # number, but it can be thousands; past this many the name is refused (#3761).
 HOSTED_SECRET_MAX_COPIES=64
 
+# The most directories a path may be below the root; a deeper path is refused
+# without being matched (#3805). Each directory above a path is decided in
+# turn, and each `*` of an anchored glob crosses `/`, so the time to match one
+# path grows with a power of its depth: 300 directories took half a minute on
+# bash 3.2. The deepest tracked path is a dozen directories down.
+HOSTED_SECRET_MAX_DEPTH=32
+
+# The longest path, in characters, that is matched; a longer one is refused
+# without being matched (#3805). The depth bound alone does not bound the time:
+# 32 directories of 4 KB names took over a minute. 4096 is git's own PATH_MAX;
+# the longest tracked path is about a hundred characters.
+HOSTED_SECRET_MAX_LENGTH=4096
+
 # One entry per list line, in list order: whether it re-allows (1) or refuses
 # (0), the kind of match, and the pattern bash's `case` compares.
 _HS_NEGATE=()
@@ -83,7 +103,7 @@ HOSTED_SECRET_MATCHED=""
 # if it names no refusing glob (only comments, or only `!` lines), so a caller
 # can fail closed on either: an empty list would pass over everything.
 hosted_secret_load() {
-  local list="$1" line glob pattern negate kind refusing=0
+  local list="$1" line glob pattern negate kind last refusing=0
   _HS_NEGATE=()
   _HS_KIND=()
   _HS_PATTERN=()
@@ -116,6 +136,13 @@ hosted_secret_load() {
       '**/'*) kind=tail pattern="${pattern#'**/'}" ;;
       */*) kind=path ;;
       *) kind=base ;;
+    esac
+    # The last part of an anchored glob: each `*` in it stops at `/` (#3805),
+    # as an extglob `*([!/])`, which hosted_secret_match turns on.
+    case "${kind}" in path | dir)
+      last="${pattern##*/}"
+      pattern="${pattern%/*}/${last//\*/*([!/])}"
+      ;;
     esac
     _HS_NEGATE+=("${negate}")
     _HS_KIND+=("${kind}")
@@ -254,11 +281,33 @@ _hosted_secret_unwrap() {
 # directory it is: one that is refused refuses everything under it, and no `!`
 # line can re-allow a path below it, as `.gitignore` cannot re-include a file
 # below an ignored directory (#3761). Then the path itself, as a file.
+# A path more than HOSTED_SECRET_MAX_DEPTH directories deep, or longer than
+# HOSTED_SECRET_MAX_LENGTH characters, is refused as it is, rather than matched
+# for minutes (#3805).
 hosted_secret_match() {
-  local path="$1" status=1 was_on=0 dir="" rest="$1"
+  local path="$1" status=1 was_on=0 ext_was_on=0 dir="" rest="$1" depth=0
+  if [ "${#path}" -gt "${HOSTED_SECRET_MAX_LENGTH}" ]; then
+    HOSTED_SECRET_MATCHED="longer than ${HOSTED_SECRET_MAX_LENGTH} characters (#3805)"
+    return 0
+  fi
+  # Counted a directory at a time and no further than the bound: a
+  # `${path//[!\/]/}` over the whole path takes minutes on bash 3.2 for a long
+  # one, which is what the bound is for.
+  while [ "${depth}" -le "${HOSTED_SECRET_MAX_DEPTH}" ]; do
+    case "${rest}" in */*) ;; *) break ;; esac
+    rest="${rest#*/}"
+    depth=$((depth + 1))
+  done
+  if [ "${depth}" -gt "${HOSTED_SECRET_MAX_DEPTH}" ]; then
+    HOSTED_SECRET_MATCHED="more than ${HOSTED_SECRET_MAX_DEPTH} directories deep (#3805)"
+    return 0
+  fi
+  rest="${path}"
   # Not `shopt -p` in a command substitution: that is a subshell per path.
   shopt -q nocasematch && was_on=1
-  shopt -s nocasematch
+  shopt -q extglob && ext_was_on=1
+  # extglob for the `*([!/])` hosted_secret_load writes (#3805).
+  shopt -s nocasematch extglob
   # Start below the directory the last path left clean, when this one is in it.
   if [ -n "${_HS_CLEAN_DIR}" ] && [ "${path:0:$((${#_HS_CLEAN_DIR} + 1))}" = "${_HS_CLEAN_DIR}/" ]; then
     dir="${_HS_CLEAN_DIR}"
@@ -278,5 +327,6 @@ hosted_secret_match() {
     _hosted_secret_unwrap "${path}" 0 && status=0
   fi
   [ "${was_on}" -eq 1 ] || shopt -u nocasematch
+  [ "${ext_was_on}" -eq 1 ] || shopt -u extglob
   return "${status}"
 }
