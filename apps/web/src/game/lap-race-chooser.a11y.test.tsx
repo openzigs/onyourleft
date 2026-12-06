@@ -224,10 +224,12 @@ describe('#1907 — the lap race in the chooser', () => {
       [...(loadout?.children ?? [])]
         .map((each) => each.classList[0] ?? '')
         .filter((name) => name !== 'oyl-chooser__loadout-title' && name !== 'oyl-chooser__help');
-    // Not a loop: the reason is the loadout's last line, under every control.
-    expect(parts().at(-1)).toBe('oyl-game__lap-race');
+    // Not a loop: the reason is the loadout's last line, under every control
+    // but the closed *Advanced* row, which is always the panel's last (#3647).
+    expect(parts().at(-1)).toBe('oyl-advanced');
+    expect(parts().at(-2)).toBe('oyl-game__lap-race');
     expect(parts().indexOf('oyl-game__lap-race')).toBeGreaterThan(
-      parts().indexOf('oyl-game__wind'),
+      parts().indexOf('oyl-game__ghost'),
     );
     await activateWithKeyboard(card(LOOP) as HTMLElement);
     // A loop: the race comes first, so a tablet shows its switch without a scroll.
@@ -284,11 +286,18 @@ describe('#1907 — the lap race in the chooser', () => {
       `${BOT_TIERS.map((tier) => `${BOT_TIER_TEXT[tier]} ${BOT_TIER_WATTS_PER_KILOGRAM[tier].toFixed(1)}`).join(', ')} watts per kilogram: what each bot can hold for a whole race, at or a little under it.`,
     );
     // #2329: why a bot's figure in the race moves round its tier, in words,
-    // right after the tiers and outside each chip's description.
-    const explained = document.getElementById(
+    // outside each chip's description — and since #3647 behind the panel's ⓘ,
+    // its last paragraph, rather than under the chips.
+    const tiersHint = document.getElementById(
       tierRadio(BOT_TIER_TEXT.hard)?.getAttribute('aria-describedby') ?? '',
-    )?.nextElementSibling;
-    expect(explained?.tagName).toBe('P');
+    );
+    expect(tiersHint?.nextElementSibling?.tagName).not.toBe('P');
+    expect(document.querySelector('.oyl-game__lap-race')?.textContent).not.toContain(
+      LAP_RACE_CHOICE_TEXT.tierLive,
+    );
+    const explained = [
+      ...document.querySelectorAll('.oyl-chooser__loadout details.oyl-chooser__help p'),
+    ].at(-1);
     expect(explained?.textContent).toBe(
       'The figure beside a bot in the race moves around that. Riding on its own, a bot holds it ' +
         'on the flat, eases downhill and goes harder on climbs. On a wheel it sits in and rides ' +
@@ -320,8 +329,9 @@ describe('#1907 — the lap race in the chooser', () => {
       expect(document.activeElement).toBe(control);
     }
     expect(formatViolations(auditAccessibility(document))).toBe('');
-    // #3642: pressed, the way to Settings opens the group that holds the setting.
-    expect(await pressSettingsLink(settings[0])).toBe('Games and world');
+    // #3642: pressed, the way to Settings opens the group that holds the setting,
+    // and (#3645) the section that holds it is named as help there.
+    expect(await pressSettingsLink(settings[0], 'Help in a lap race')).toBe('Games and world');
   });
 
   it('says nothing about the world when Settings chose the realistic one: a race rides it (#1971)', async () => {

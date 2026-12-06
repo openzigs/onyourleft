@@ -45,7 +45,10 @@ since [#2272](https://github.com/openzigs/onyourleft/issues/2272) — `bash scri
 beside `lint` in the concurrent step (§"Lint, a project per process — #2272"), and — since
 [#3205](https://github.com/openzigs/onyourleft/issues/3205) — `node scripts/check-commit-identity.mjs`
 as a `checks` step of its own before the install, with its suite `bash
-scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205").
+scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205"), and —
+since [#3738](https://github.com/openzigs/onyourleft/issues/3738) — `bash scripts/check-secret-paths.sh
+range` as the `checks` step after it, its cases in `check-repo-rules.test.sh` (§"Secret paths added in
+the range — #3738").
 ⚠️ **Since #1280 it takes no coverage and publishes none**: the coverage table and the HTML
 artefact are the NIGHTLY workflow's (§"The nightly job — #866"), where the two reporting steps
 still cannot fail the job: the run where coverage moved unexpectedly is exactly the one whose
@@ -101,23 +104,63 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   auth outage, which a logged-in pull goes through too, left a fork's pull request unauthenticated,
   and was the job's one secret — it was the stop-gap from 2026-10-09 to #1231's mirror, and both its
   steps are gone. (c), accepting re-runs, leaves `main` red on a day nobody chose. The mirror fixes
-  both failures, needs no secret in the required job, and a fork pulls the same image:
-  `apps/instance/Dockerfile` builds from `ghcr.io/openzigs/node:<tag>@<digest>`, **Docker Hub's own
-  digest**, unchanged, and `IMG008` (`scripts/check-instance-image.sh`) fails any base image from
-  elsewhere — a bare `node:…`, `docker.io/…`, another GHCR owner. `.github/workflows/mirror-base-image.yml`
-  copies it (`scripts/mirror-base-image.sh`: `skopeo copy --all --preserve-digests` by the pinned
-  digest, then a read-back from GHCR by that digest). That workflow is **not a required check** and
-  holds the run's own `GITHUB_TOKEN` with `packages: write` and `contents: read`, nothing more; it
-  runs on a push to `main` or a pull request that touches the Dockerfile, the script or itself (a
-  fork's or Dependabot's is skipped: its token cannot push), copies only a digest GHCR does not already serve, and by hand. Why a mirror is safe to trust: the
-  Dockerfile pins the digest, and a registry cannot serve other bytes under one, so a tampered tag
-  cannot change a build. ⚠️ **Do not prune the mirror's untagged versions** (a cleanup policy would break builds of older commits); swapping the `FROM` back to Docker Hub's `node` at the same digest is a valid local fallback. ⚠️ **The GHCR package must be PUBLIC** — the required job and a
-  self-hoster both pull it anonymously, and GHCR creates a package private, changeable only by its
-  owner in the package's settings. Until it is public every pull outside the mirror workflow fails
-  as `IMG004`, naming `ghcr.io`. ⚠️ **To move the base image**: change the digest (and tag) in both
-  `FROM` lines to Docker Hub's, read with `docker buildx imagetools inspect node:<tag>`; that pull
-  request's own run of the mirror workflow copies it across before a re-run of its required check
-  pulls it.
+  both failures, needs no secret in the required job, and a fork pulls the same image. Until #3778
+  the mirror was of Docker Hub's own `node` image (`ghcr.io/openzigs/node`, copied by a `mirror` job
+  and `scripts/mirror-base-image.sh`, both retired); since #3778 it is of the Docker Hardened Images
+  in the next entry: `apps/instance/Dockerfile` builds from `ghcr.io/openzigs/dhi/node:<tag>@<digest>`,
+  **dhi.io's own digest**, unchanged, and `IMG008` (`scripts/check-instance-image.sh`) fails any base
+  image from elsewhere — a bare `node:…`, `docker.io/…`, another GHCR owner, the retired
+  `ghcr.io/openzigs/node`. Why a mirror is safe to trust: the Dockerfile pins the digest, and a
+  registry cannot serve other bytes under one, so a tampered tag cannot change a build; and the
+  required check verifies every pinned digest's signature (`scripts/verify-dhi-pins.sh`).
+  ⚠️ **Do not prune the mirror's untagged versions** (a cleanup policy would break builds of older
+  commits). ⚠️ **The GHCR package must be PUBLIC** — the required job and a self-hoster both pull it
+  anonymously, and GHCR creates a package private, changeable only by its owner in the package's
+  settings. Until it is public every pull outside the mirror workflow fails as `IMG004`, naming
+  `ghcr.io`. ⚠️ **To move the base image**: the owner runs the mirror workflow by hand on `main` with
+  `dhi_images` (`<name>:<tag>` each), and a pull request pins the references it prints in both
+  `FROM` lines.
+- **Docker Hardened Images: the hosted box's images, verified and mirrored**
+  ([#3776](https://github.com/openzigs/onyourleft/issues/3776), the owner's ruling of 2026-12-05).
+  Every image `apps/instance/Dockerfile` and `apps/instance/deploy/vps/` name must be a DHI from
+  `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:…`, or named with its reason and approving issue in
+  `apps/instance/deploy/image-exceptions.txt` (restic): `REL005` in `check-repo-rules.sh`, which
+  since #3778 also reads a continued instruction, `RUN --mount=…,from=`, `# syntax=`, `ONBUILD` and
+  a `Containerfile`, and fails closed on a line whose first word is not an instruction (`// syntax=`,
+  a heredoc) and on a leading parser directive other than `# syntax=` and `# escape=`. Since #3803's
+  second review it reads a narrower language rather than chasing BuildKit's parser: a continuation
+  that splits a word, a quote, backslash or backtick in a flag, a control character, a non-ASCII
+  instruction line and any `<<` are refused. Since #3729 (#3779's review, F4) it fails closed on a
+  compose file under `deploy/vps/` too: an image is an `image: <reference>` line, and an alias on it,
+  `image` as a key in any other form, `build:`, `extends:`, `include:` and a file type it does not
+  read are findings. Two security reviews on #3806 found forms that line reader passed, so the
+  compose half has an authoritative check too: `scripts/check-compose-images.sh` (the `compose images`
+  entry of the `checks` shard, with its suite) asks `docker compose config --format json`, with every
+  profile on and placeholder values, for the model the box would run, from the directory's own file
+  set and from `compose.yaml` with each other YAML file beside it. It fails unless every service's
+  image is a pinned mirror image or the instance image's placeholder, every service key is on an
+  allow-list, no volume is of `type: image`, and no other `image` key is anywhere; and it fails
+  closed when Compose is missing or refuses the file. For the Dockerfile it is the fast check; the authoritative one is
+  `IMG012` in the required image check, which builds with `BUILDX_METADATA_PROVENANCE=max` and
+  fails unless every image BuildKit's provenance says the build resolved is a pin
+  `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to
+  build, the shell-less runtime image to run), and the required `checks` shard verifies every such
+  pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP003`, each attestation's statement tied
+  to the pinned manifest by `DHI007`): a name under `dhi/` proves nothing, because any branch's
+  workflow could push there. `WF003` fails if that step leaves the `checks` job. `mirror-base-image.yml`'s `dhi` job (one per image,
+  listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
+  workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
+  runs its own copy of a workflow, `if:` and all, with the repository's secrets, so `WF002` also
+  fails any workflow that names the credential and has a `pull_request` trigger of either kind.
+  Since #3803 (owner ruling 2026-12-05) both are secrets of the `dhi-mirror` environment, which
+  only `main` can deploy to: `WF002` fails a `dhi` job without `environment: dhi-mirror`, a `vars.`
+  fallback, and any other job that names the environment.
+  It verifies each image on dhi.io (`scripts/verify-dhi-image.sh`, against the committed key
+  `scripts/dhi/dhi-2.pub`), copies it by digest with its attestations, and verifies the copy. The CVE
+  scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
+  published rather than when the tree does, so it runs on image-changing pull requests, on `main`
+  and daily. Since #3778 it passes the final stage's base's VEX document (`--vex`), fetched and
+  verified by `verify-dhi-image.sh --vex-dir`.
 - **The published image is its own workflow, and not a gate**
   ([#2786](https://github.com/openzigs/onyourleft/issues/2786)).
   [`.github/workflows/instance-image.yml`](../../.github/workflows/instance-image.yml) builds the
@@ -284,9 +327,40 @@ Locally (an Apple M4 Pro, 4 144 MB limit, run alone), on the same tree: the whol
 died at the limit after 124 s; the split run passed in 107 to 154 s, `apps/web` peaking at
 3 309 MB sampled and **2 740 MB live** (the largest heap left after a mark-compact, from
 `--trace-gc`), `apps/instance` 1 353 MB, every package 200 to 530 MB, the rest 178 MB. Given 8 GB,
-the whole-tree process peaked at 5 357 MB. ⚠️ **`apps/web` is now the margin**: one program, so
-splitting its files across processes would not shrink it. When its line nears the limit, the next
-lever is a smaller program — `apps/web/tsconfig.json` split in two — not a bigger heap.
+the whole-tree process peaked at 5 357 MB.
+
+⚠️ **`apps/web` is seven processes since #3741, and the sentence that stood here, "splitting its
+files across processes would not shrink it", was wrong.** By 2026-12-04 the one `apps/web` process
+peaked at 4 023 MB of its 4 192 MB limit (95 %), and a small change to `main` pushed it into exit
+134. The program is one (`apps/web/tsconfig.json` is the only tsconfig under it, so there is no
+tsconfig to split by), and loading it costs about 1.6 GB before a single file is linted (one file:
+1 643 MB). Past that the heap grows with the files a process lints: `apps/web/src/game`'s 811 files
+alone peaked at 3 222 MB, its `browser/` 173 files at 2 681 MB, `src/camera`'s 133 at 2 080 MB.
+`scripts/lint.sh` therefore gives `apps/web` several processes, chosen by measured peak:
+`slices_of` in that script names them, each takes what its paths name except what an earlier slice
+named, and the last takes the rest of the project, so a file is linted once and a new directory is
+linted by the last process until it is named. The owner's ruling was to split the process and not
+to raise `--max-old-space-size`; the target is a peak of at most about 75 % of the limit (3 144 MB).
+
+Same tree (2 315 `apps/web` files before and after, none twice, the same paths and no message),
+local, an Apple M4 Pro, 4 192 MB limit:
+
+| Process | Files | Peak heap | Peak RSS |
+|---|--:|--:|--:|
+| Before: all of `apps/web` | 2 315 | 4 023 MB | 4 318 MB |
+| slice 1, `src/game/[a-o]*` | 245 | 2 544 MB | 3 297 MB |
+| slice 2, `src/game/[p-z]*` | 245 | 2 763 MB | 3 307 MB |
+| slice 3, the rest of `src/game/` and `src/views/` | 493 | 2 787 MB | 3 763 MB |
+| slice 4, `browser/` and `src/camera/` | 306 | 2 545 MB | 3 365 MB |
+| slice 5, `tools/`, `src/ride`, `design`, `shell` | 409 | 2 647 MB | 3 279 MB |
+| slice 6, ten more `src/` directories | 341 | 2 620 MB | 2 999 MB |
+| slice 7, the rest of `apps/web` | 276 | 2 441 MB | 2 769 MB |
+
+The largest, 2 787 MB, is 66 % of the limit. The seven took about 85 s together, the same as the
+one process (85 s): each pays its program load, and each holds far less garbage. ⚠️ **Re-measure
+before moving a line of `slices_of`, and when a slice's `lint-memory:` line nears 3 144 MB, add a
+slice rather than raise the limit.** The 1.6 GB every slice pays grows with the program, and the
+lever that would shrink it is a second tsconfig under `apps/web`, not a bigger heap.
 
 #### The merge queue — #2198
 
@@ -2029,8 +2103,11 @@ From #1231's stop-gap of 2026-10-09 to its GHCR mirror there was a third, `Log i
 (with a `Log out of Docker Hub` at the end of the job), reading a read-only Docker Hub token, the
 repository secret `DOCKERHUB_TOKEN`, and the repository variable `DOCKERHUB_USERNAME`. Both steps
 are gone: the base image is pulled anonymously from `ghcr.io` (§"Its pull-rate limit DID apply
-here"), so the job holds no secret. The secret and the variable can be deleted from the
-repository's settings; nothing reads them.
+here"), so the job holds no secret. Since #3776 the `dhi` job of `mirror-base-image.yml` is the one
+place that reads the token, and `WF002` keeps it so. Since the owner's ruling of 2026-12-05 on #3803
+it reads `DOCKERHUB_TOKEN` and `DOCKERHUB_USERNAME` as the secrets of the GitHub environment
+`dhi-mirror`, which only `main` can deploy to, with no `vars.` fallback; the repository-level copies
+are deleted once a mirror run with the environment has passed.
 
 > ⚠️ **The workflow's `name:` and its last job's `name:` are both `Repository rules`, and `main`
 > requires a status check whose context is exactly that string.** Rename either and the required
@@ -2824,7 +2901,7 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   `concurrency` group never cancels a merge-queue or `main` run, and the merge queue's
   `check_response_timeout_minutes` is 60. No repository setting moves the fifteen minutes, so the
   answer is to ask for a macOS runner less often.
-- **The filter is the `changes` job** (`iOS change filter`, `ubuntu-latest`, seconds) and
+- **The filter is the `changes` job** (`Change filter` since #3767, `ubuntu-latest`, seconds) and
   [`scripts/ios-affected.sh`](../../scripts/ios-affected.sh), which `ios` `needs` and runs on only
   when it wrote exactly `ios=true`. It diffs, with `--no-renames` so that a file moved out of the
   app counts as the deletion it is, against the test merge's first parent on a pull request (the
@@ -2921,6 +2998,46 @@ noise; the figure the stop is held against is the slowest. The runner's CPU was 
 The slowest, 771 s, is 729 s inside the 1 500 s stop. ⚠️ **When a row of this table brings `ios`
 within five minutes of its stop**, find the slow step in that run's log; do not lengthen the stop.
 
+#### The web shards on a pull request — #3767
+
+⚠️ **Since [#3767](https://github.com/openzigs/onyourleft/issues/3767) a pull request can skip
+`tests-1` to `tests-4` and `browser-1` to `browser-5`**, and a reviewer who remembers all nineteen
+checks on every pull request is reading the old file. The owner's request of 2026-12-05: a pull
+request that touches only shell scripts, docs or deploy files spent about 40 runner-minutes on those
+nine shards and added to the queue that was timing merge-queue runs out.
+
+- **Pull requests only.** The nine jobs `needs: changes` and run on
+  `github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'`. **The merge queue
+  and every push to `main` run them whatever changed**, so nothing reaches `main` untested; a skip
+  that should not have been one costs a queue entry, never a red `main`. An output the filter did
+  not write is not `'false'`, so it runs them.
+- **The filter** is a second step of the `changes` job,
+  [`scripts/web-affected.sh`](../../scripts/web-affected.sh). On a pull request it diffs the test
+  merge against its first parent, with `--no-renames`; on any other event it writes `web=true`
+  without reading anything. What it cannot read runs, as `ios-affected.sh`'s does.
+- **The rule, wide on purpose.** A change runs them when it touches `apps/web/**`, `apps/mobile/**`
+  or `packages/**` (Markdown included: the suite reads `apps/mobile/README.md`); `apps/instance/**`,
+  whose tests are `tests-2`'s and which the browser gate starts, except `deploy/` outside `home/`
+  (the instance's tests read the home compose file, `deploy.sh` and the env template); the
+  install's manifests, lockfile, `.npmrc` and `.nvmrc`; the root `tsconfig*.json` and the eslint,
+  vite, vitest and playwright configs; every file under `.github/workflows/`; `ASSETS.toml`,
+  `README.md`, `COPYRIGHT`, `LICENSE`, `LICENSES/` and `.env.example`; every document directly
+  under `docs/` (the privacy suite scans each); and the documents and scripts a test reads, named
+  in the script's `DOCS_READ` and `SCRIPTS_READ`. Nothing else: the agent guides but `ci.md`, most
+  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/`, the rest of `.github/`.
+- **The lists cannot drift silently.** `web-affected.test.sh`, in `checks`, scans every test and
+  browser spec for a literal path (`'../../../../docs/x.md'`, `join(ROOT, 'docs', 'x.md')`,
+  `'scripts/x.mjs'`) and fails on a file it reads that the rule leaves out, and on a script that a
+  web shard runs through `package.json` (`check:a11y-suite`). A path built from a variable is
+  outside that scan; the merge queue still runs it.
+- **How a skip is reported.** The nine checks show as skipped; the `changes` job's summary says
+  `Web tests and browser gate: SKIPPED.` with how many paths changed; `Repository rules` prints
+  each as `skipped, as allowed`. Its `SKIP_ALLOWED` adds the nine only when the event is
+  `pull_request`, `changes` succeeded and `web` is exactly `false`; under `merge_group` and `push`
+  that half is empty, so a skipped test shard fails the required check there. `checks` and `lint`
+  always run. `nightly-split.test.ts` pins the nine `if:`s, their `needs`, the filter step and the
+  `SKIP_ALLOWED` line; `check-shard-results.test.sh` holds the list as it is rendered.
+
 #### Commit identity — #3205
 
 Every other gate reads the **tree**. A commit's author, committer and trailers are not in it, and a
@@ -2957,6 +3074,37 @@ author or committer name or email, any trailer, or its message.
   queue's field or sits behind `event_name != 'pull_request'`; `nightly-split.test.ts` holds both.
 - **Locally**: `PRIVATE_TERMS_FILE=<your copy> node scripts/check-commit-identity.mjs --base
   origin/main --head HEAD` (§4a). It read the whole history of `main` clean on 2026-11-25.
+
+#### Secret paths added in the range — #3738
+
+`REL003` reads the tip's index, and a secret path added in one commit and deleted in the next is in
+the history all the same, which a merge commit keeps. The step after `Commit identity`, `Secret paths
+added in the range`, runs `bash scripts/check-secret-paths.sh range "$RANGE_BASE" "$RANGE_HEAD"` and
+fails on any path in `scripts/hosted-secret-paths.txt` that **any** commit of the range adds (`git
+log -m --no-renames --diff-filter=A`), merges included.
+
+- **The range is `Commit identity`'s**, read the same way, and on a push falls back on the same
+  conditions to the last 50 commits that add a path (`-n` counts after `--diff-filter=A`), so at
+  least the last 50 commits and usually more. Since [#3761](https://github.com/openzigs/onyourleft/issues/3761)
+  only on a push: under a pull request or a merge-queue entry (`GITHUB_EVENT_NAME`, the runner's own)
+  the base is always known, and one that does not resolve exits 2. It reads the pull request's payload as that step does, each read falling back
+  to the queue's field; `nightly-split.test.ts` holds both and allows the two steps alone.
+- **It fetches again**: `Commit identity` fetched commit objects only (`tree:0`), and the names a
+  commit adds are in its trees. `git fetch --refetch --filter=blob:none` brings every commit and tree
+  without blobs, about 10 MB for this repository (6 641 commits and 41 000 trees on 2026-12-04).
+  `--refetch` because a negotiated fetch would see the commits already here and send no trees.
+- **It fails closed**: a head it cannot read, a base it cannot read outside a push, a shallow clone
+  (a walk stops at the boundary; `Commit identity` unshallows first, #3761), or a list or matcher it
+  cannot load, exits 2.
+- The same script is the `pre-commit` and `pre-push` hooks in `.githooks/`, on once per clone with
+  `git config core.hooksPath .githooks` (`CONTRIBUTING.md`). There it also runs `REL004`'s content
+  rule (#3726) over the staged copy and each pushed commit's files. This step does not: it fetched
+  no blobs, and `REL004` reads the tip in `Checks, concurrently`. A new branch's push is read against
+  the tracking refs of the remote it goes to, not every remote's (#3761), named exactly: a push to a
+  URL or path, `m*` included, matches no tracking ref and reads the whole pushed history (#3780).
+  A name in a tree that holds a `/` is refused in both walks: git never writes one, and `git fsck`
+  calls it `fullPathname` (#3780). The hooks run only where
+  a clone has turned them on, which `check-repo-rules.sh` notes outside CI when it has not.
 
 #### Browser shard 4's headroom — #3544
 

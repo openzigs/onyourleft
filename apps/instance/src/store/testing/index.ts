@@ -426,6 +426,13 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       expiresAt: 1_790_000_900,
       address: `${athlete}@example.org`,
     });
+    // Migration 0053's (#3743): a notice of recovery the budget refused.
+    await store.oweRecoveryNotice({
+      athleteId: athlete,
+      address: `${athlete}@example.org`,
+      changes: ['key_added'],
+      at: 1_790_000_380,
+    });
     // Migration 0007's (#83): each blocks both others, and reports the one after
     // them. Both, so erasing one athlete — which also removes the blocks OF
     // them — still leaves every other athlete a block of their own.

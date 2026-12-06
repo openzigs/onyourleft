@@ -10,9 +10,12 @@
  * | `oyl_rooms` | `worker` |
  * | `oyl_room_tick_lateness_ms` | `worker`, `quantile` (0.5, 0.99) — spike 0013's first thing to fail at saturation |
  * | `oyl_room_worker_resident_bytes` | `worker` |
- * | `oyl_room_refusals_total` | `worker`, `reason` (`close-codes.ts`'s reasons) |
+ * | `oyl_room_refusals_total` | `worker` (or `router`, for what the router refuses itself), `reason` (`close-codes.ts`'s reasons) |
+ * | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | none — #3749's counts |
+ * | `oyl_instance_room_sockets_ceiling`, `oyl_instance_rooms_running_ceiling`, `oyl_instance_riders_seated_ceiling` | none — #3749's ceilings, each written only when the operator set it |
  * | `oyl_http_requests_total` | `route` (the PATTERN, `/v1/rooms/{roomId}/ticket`), `status` |
  * | `oyl_http_refusals_total` | `route`, `reason` (the error code, `errors.ts`) |
+ * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | none — only with a mailer configured (#3734, #3781) |
  *
  * ⚠️ **No label is ever an athlete id, a display name, a room id or a
  * coordinate.** A label value is only ever one of: a route PATTERN from the
@@ -31,6 +34,18 @@ export interface WorkerNumbers {
   readonly tickLatenessP50Ms: number | null;
   readonly tickLatenessP99Ms: number | null;
   readonly rssBytes: number;
+  readonly refusals: Readonly<Record<string, number>>;
+}
+
+/** The instance's ceilings on rooms and what they are measured against (#3749). */
+export interface InstanceNumbers {
+  readonly ceilings: {
+    readonly sockets?: number | undefined;
+    readonly rooms?: number | undefined;
+    readonly seated?: number | undefined;
+  };
+  readonly counts: { readonly sockets: number; readonly rooms: number; readonly seated: number };
+  /** What the router refused itself, by reason: `worker="router"`. */
   readonly refusals: Readonly<Record<string, number>>;
 }
 
@@ -75,8 +90,30 @@ function line(name: string, labels: Readonly<Record<string, string | number>>, v
   return `${name}{${rendered}} ${String(value)}`;
 }
 
-/** The whole document. A label value that is not safe throws, and the endpoint answers 500. */
-export function renderMetrics(workers: readonly WorkerNumbers[], http: HttpCounters): string {
+/**
+ * The SMTP mailer's three counters (#3734, `mail/smtp-mailer.ts`
+ * §`MailCounters`), the mail queue's drops and the per-athlete cap's (#3781). Written with NO label
+ * at all: there is nothing about a send that could be one without naming a
+ * rider or the provider.
+ */
+export interface MailNumbers {
+  readonly sent: number;
+  readonly failed: number;
+  readonly refused: number;
+  readonly dropped: number;
+  readonly capped: number;
+}
+
+/**
+ * The whole document. A label value that is not safe throws, and the endpoint answers 500.
+ * `mail` is the mailer's counters, only where the operator configured one.
+ */
+export function renderMetrics(
+  workers: readonly WorkerNumbers[],
+  http: HttpCounters,
+  instance?: InstanceNumbers,
+  mail?: MailNumbers,
+): string {
   const out: string[] = [];
   const gauge = (name: string, help: string) => {
     out.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`);
@@ -110,6 +147,39 @@ export function renderMetrics(workers: readonly WorkerNumbers[], http: HttpCount
       out.push(line('oyl_room_refusals_total', { worker: w.index, reason }, count));
     }
   }
+  if (instance !== undefined) {
+    for (const [reason, count] of Object.entries(instance.refusals)) {
+      out.push(line('oyl_room_refusals_total', { worker: 'router', reason }, count));
+    }
+    // #3749: each count, and its ceiling only where the operator set one.
+    for (const [name, help, count, ceiling] of [
+      [
+        'oyl_instance_room_sockets',
+        'Room sockets held, seated or not.',
+        instance.counts.sockets,
+        instance.ceilings.sockets,
+      ],
+      [
+        'oyl_instance_rooms_running',
+        'Rooms running on a room worker.',
+        instance.counts.rooms,
+        instance.ceilings.rooms,
+      ],
+      [
+        'oyl_instance_riders_seated',
+        'Riders seated across every room, connected or holding their seat.',
+        instance.counts.seated,
+        instance.ceilings.seated,
+      ],
+    ] as const) {
+      gauge(name, help);
+      out.push(`${name} ${String(count)}`);
+      if (ceiling !== undefined) {
+        gauge(`${name}_ceiling`, `The operator's ceiling on ${name}.`);
+        out.push(`${name}_ceiling ${String(ceiling)}`);
+      }
+    }
+  }
   counter('oyl_http_requests_total', 'HTTP requests, by route pattern and status.');
   for (const [key, count] of http.requests()) {
     const [route = 'none', status = '0'] = key.split(' ');
@@ -119,6 +189,27 @@ export function renderMetrics(workers: readonly WorkerNumbers[], http: HttpCount
   for (const [key, count] of http.refusals()) {
     const [route = 'none', reason = 'unknown'] = key.split(' ');
     out.push(line('oyl_http_refusals_total', { route, reason }, count));
+  }
+  if (mail !== undefined) {
+    counter('oyl_mail_sent_total', 'Mails the SMTP server accepted.');
+    out.push(`oyl_mail_sent_total ${String(mail.sent)}`);
+    counter('oyl_mail_failed_total', 'Mails the SMTP mailer could not send.');
+    out.push(`oyl_mail_failed_total ${String(mail.failed)}`);
+    counter(
+      'oyl_mail_budget_refused_total',
+      'Mails refused before any connection because the day’s send budget was spent.',
+    );
+    out.push(`oyl_mail_budget_refused_total ${String(mail.refused)}`);
+    counter(
+      'oyl_mail_queue_dropped_total',
+      'Mails dropped before any lookup or send because the mail queue was full.',
+    );
+    out.push(`oyl_mail_queue_dropped_total ${String(mail.dropped)}`);
+    counter(
+      'oyl_mail_recovery_capped_total',
+      'Recovery codes not mailed because one athlete reached the day’s cap while the recovery share was under pressure.',
+    );
+    out.push(`oyl_mail_recovery_capped_total ${String(mail.capped)}`);
   }
   return `${out.join('\n')}\n`;
 }

@@ -22,7 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { StoreHarness } from '@onyourleft/store/testing';
 
 import { ALL_ROUTES, type RouteId } from '../shell/routes';
-import { openRoute, visitSettingsGroups } from '../testing/hierarchy-walk';
+import { openRoute, visitEverySelection } from '../testing/hierarchy-walk';
 import type { Mounted } from '../testing/mount';
 import { emptyTransferPort } from '../testing/transfer-port';
 
@@ -75,8 +75,9 @@ describe('#1038 — every file picker is named with the words on its button', ()
           }
         };
         check();
-        // #3642: Settings' pickers are in its groups, each checked while it is open.
-        if (route.id === 'settings') await visitSettingsGroups(check);
+        // #3642, #3648: Settings' pickers are in its groups and Files' in its
+        // Import job, each checked while it is open.
+        await visitEverySelection(route, check);
         expect(faults).toEqual([]);
       });
     }

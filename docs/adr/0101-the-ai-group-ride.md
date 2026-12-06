@@ -1128,6 +1128,38 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   (D-6.1), no bot rides differently, and the rider's physics is not touched (D-4.5). Built in
   `apps/web/src/game/group-ride/ride-group.ts`, `apps/web/src/game/lap-race/pack-layout.ts`
   and `packages/domain/src/group-ride/cues.ts`, `GROUP_RIDE_CODE_VERSION` 14. (#3622)
+- **2026-12-02** — **D-4.4's and D-6.11's *"the group waits"* is no longer what a paused ride
+  does: pausing the ride freezes the whole group.** The owner's ruling of 2026-12-01, from a
+  tablet ride: *pausing the ride freezes the whole group ride, the bots included; nothing
+  moves until the rider resumes.* D-4.4 and D-6.11 had the caller say the rider has stopped
+  while the recording under the ride is paused or the power reading is not live, and the line
+  then waited, at a speed with no lower limit. A rider who paused saw the others ride on,
+  slow and wait as if the ride was still going.
+  1. **A paused ride is not stepped.** While the recording under the ride is paused, by the
+     rider or by the recorder's auto-pause, the group's clock, every bot's place and speed, the
+     rotation's timers (the pull, the dwells), the cue selector's clock and limits, the
+     ledger and the plan's place in it, and the log all stand still. Nothing is said and
+     nothing is booked for the time.
+  2. **On resume it carries on from the tick it stopped at**, with no catch-up and no wait:
+     a ride paused for a minute is, tick for tick, the ride that was not paused. Only where
+     the rider is has moved, if they rolled on while it was paused, and the line reads them
+     from there.
+  3. **A power reading that is not live, with the ride not paused, is as it was**: the caller
+     says the rider has stopped, the line waits, and no cue is selected (D-6.11). That is now
+     all the caller says it for.
+  4. **The drawing**: a paused group is drawn standing, each bot where the last tick left it.
+  5. **The rider has no draft from a paused group** (the review of the build): a group that
+     stands shelters nobody who is still rolling.
+  **The maintainer's choices, for the owner to rule on.** (a) The pause is the recording's,
+  as D-4.4 read it: the rider's own pause and the recorder's auto-pause alike. (b) A cue on
+  the line when the ride is paused stays there through it, its shown time being the group's
+  clock. (c) The rules still take the word that a rider has stopped with a live reading (a
+  wait the rider is told of, the entry of 2026-12-01); the game no longer says it, so in
+  the game a line that waits and says so is one whose rider is more than 15 m off the wheel,
+  or a regroup over a crest.
+  Nothing here sets, moves or reads a trainer target (D-6.1), and the rider's physics is not
+  touched (D-4.5). Built in `apps/web/src/game/group-ride/ride-group.ts`
+  (`GroupRideSessionStep.paused`) and `GameView.tsx`, `GROUP_RIDE_CODE_VERSION` 15. (#3621)
 - **2026-12-02** — **The entry of 2026-12-01 on what the rider is told of a wait, narrowed: the
   line is *waiting for you* only while the rider is off the back.** The owner's tablet ride of
   2026-12-02, on a no-drop ride: the *Group* field read *Waiting for you* with the rider on the
@@ -1161,3 +1193,184 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   `packages/domain/src/group-ride/no-drop.ts` (`noDropWaitingForRider`, `noDropPacedToRider`)
   and `apps/web/src/game/` `group-ride/ride-group.ts` and `hud/group-ride-hud.ts`. What a ride
   keeps is unchanged, so `GROUP_RIDE_CODE_VERSION` is not raised for it. (#3632)
+- **2026-12-03** — **A paused ride holds the rider too: item 2 of the entry of 2026-12-02 is
+  narrowed.** From the owner's tablet ride of 2026-12-03 on that entry's build: paused with
+  the HUD's *Pause* at seat 5 of 8, three feet off the wheel, and resumed thirty seconds
+  later first on the road with the whole line behind and no draft. The group had been held
+  and the rider had not. The HUD's *Pause* stops the game's loop, and the first frame after
+  *Resume* owed the rider's simulation the whole pause: it rode up to ten seconds of it at
+  the rider's power in that one frame (its bound on a stall), while the group was still
+  held, because the recording under the ride resumes some frames after the press. The same
+  was owed at an auto-pause, more slowly: the rider's simulation went on coasting through a
+  line that stood.
+  1. **While a group ride is paused the rider stands with the group.** The rider's
+     simulation runs no step while the recording under the ride is paused, by the rider or
+     by the recorder's auto-pause: their place on the road and their speed are held. So
+     item 2's *"only where the rider is has moved, if they rolled on while it was paused"*
+     no longer happens in the game; the session still reads the rider it is handed.
+  2. **None of the HUD's *Pause* is ridden on a group ride.** At *Resume* the time the loop
+     was stopped is passed with nobody riding it, and the first frame rides one frame, from
+     the speed the rider had. On a ride with no recording under it too.
+  3. **The ride's own clock is the wall clock still**: it counts the pause, as on every
+     ride. The group's clock does not, as on 2026-12-02.
+  **The maintainer's choices, for the owner to rule on.** (a) Every ride with no group
+  resumes as it did: its first frame after *Resume* still rides up to ten seconds of the
+  pause at once, the bot or the race beside it riding the same. Whether that should go the
+  same way is the owner's. (b) A group ride begun over a recording that is already paused
+  (a recovered ride, or one paused on the Ride screen) stands still, rider and group, until
+  that recording is resumed on the Ride screen, and nothing on the game's screen says why.
+  Before this entry the group alone stood for the whole ride. A notice needs wording.
+  D-4.5 holds as it is worded: the group reads the rider and writes nothing of theirs; it is
+  the game that does not step them. Nothing here sets, moves or reads a trainer target
+  (D-6.1): the grade sent is the grade of the road where the rider stands. Built in
+  `apps/web/src/game/simulation.ts` (`skipTo`) and `GameView.tsx`; no rule of the line is
+  changed, so `GROUP_RIDE_CODE_VERSION` stays 15. (#3621)
+- **2026-12-03** — **A group ride standing under the rider's own pause says so, and offers the
+  resume.** The owner's ruling of 2026-12-03 on choice (b) of the entry above: *a group ride
+  started over an already-paused recording shows a notice, with a Resume control, following
+  the room ride's recording-paused notice; it is not shown during an auto-pause, which
+  pedalling clears.*
+  1. **Which pause.** The rider's own: one they made with *Pause* on the Ride screen before
+     the game, which only a resume ends. The recorder's automatic pause is not said: the
+     rider's pedalling ends it. A recovered ride comes back under an automatic pause, so it
+     too sets off at the first pedal stroke and is not said.
+  2. **What is shown.** On the HUD's notices, *Ride paused: Resume it to set off.*, and under
+     it a button, *Resume ride*, at the ride's control size. Said once through the HUD's one
+     live region as it appears. Pressing it resumes the recording, as the Ride screen's
+     *Resume* does: it is the rider's own press, so #516 (a pause is never resumed for the
+     rider) holds.
+  3. **When it is not shown.** While the HUD's own *Pause* holds the ride, whose *Resume* is in
+     view; through the frames a resume pressed in the game takes to answer; and on a ride
+     with no group, which is not held by a paused recording.
+  4. **The speed shown** (the re-review's finding): while the rider stands with a held group
+     the HUD reads no speed. The simulation keeps the speed they had and rides on from it.
+  **Draft wording, for the owner:** the three strings in item 2
+  (`hud/group-ride-hud.ts` §`GROUP_RIDE_PAUSED_TEXT`). Solo rides after *Pause* and *Resume*
+  (choice (a) above) are the owner's separate issue and are not changed here. Nothing here
+  sets, moves or reads a trainer target (D-6.1). Built in `GameView.tsx`,
+  `game/trainer-port.ts` (`recordingPausedByRider`) and `ride/controller.ts`
+  (`pausedByRider`). (#3621)
+- **2026-12-03** — **D-3.5's rider's pull has a length the rider sets while they ride, and
+  D-3.7's inputs grow by one.** *Proposed, for the owner's ruling on the five questions below.*
+  The owner's request on the tablet ride of 2026-12-02: *"should be able to dynamically set
+  pull length while riding"*. Until now the rider's pull was 30 s (15 s on the first ride), the
+  pull-off was asked for at it and once more 10 s later, and the next rider came through 15 s
+  after that; the rider could only end a pull (*Pull off left*) or take none (*Sit in*).
+  **What is changed:**
+  1. **The rider's pull is as long as they choose, from 10 s to 2 min in steps of 10 s.** Two
+     buttons on the ride screen, either side of the length now (*Pull length 30 s*), under
+     *Sit in*: *Shorter pull* and *Longer pull*, each the ride-time 48 px, reached by the tab
+     order, and unavailable (and saying so) at its end of the range. A pad steps it too: the
+     D-pad's up and the right shoulder longer, its down and the left shoulder shorter, and the
+     Android shell's numbered buttons 6 and 5. Under the touch lock a tap is refused, as a tap
+     on *Pause* is, and a pad still steps it.
+  2. **It takes effect on the pull running.** On the front, the pull's end moves: the strip's
+     countdown, the pull-off ask, its one repeat and the next rider coming through are all
+     measured from the new end. A longer pull whose new end is still to come is asked for
+     afresh there, whatever was asked at the old end. A shorter one whose new end is already
+     past ends now: it is asked for at once, and the 10 s and the 15 s are counted from then,
+     so a rider is never brought round the second they shorten it. Where the pull is over
+     already and its asks are under way, nothing moves. Off the front, it is the length of
+     the rider's next pull.
+  3. **No bot's pull is changed** (D-3.4): a bot's is drawn when it reaches the front, from its
+     own strength, its reserve and the line's seed.
+  4. **The new length is said**, *Pull length 40 seconds.*, through the HUD's one live region at
+     the cue's rank (D-5.5): several presses inside the announcer's window are one sentence,
+     the length they ended on, and a cue selected after it is said in its place. It is the
+     rider's own choice read
+     back, not a cue: it is not on the cue line and has no sound. D-5.4's "no cue carries a
+     number" is about a figure for the rider to reach, and is kept.
+  5. **The ride keeps each change** with its ride time and its length
+     (`GroupRideFact.presses`, `pull-length`), so a replay hands the line the lengths it was
+     ridden with. `GROUP_RIDE_CODE_VERSION` is 16 (15 is #3635's): a ride on which no length
+     is changed is ridden as under 14.
+  It reaches no trainer (D-6.5): a press is an input to the rotation and to nothing else, and
+  `group-ride-cannot-reach-trainer.test.tsx` presses it through a ride and holds every write
+  to the same ride's without a group.
+  **For the owner to rule on:**
+  1. **On a phone the control is not drawn.** A third row under *Pull off left* and *Sit in*
+     does not fit: measured, the actions panel ran 24 px below an 844×390 stage and 31 px
+     or more below 736×360, losing both of the control's own buttons, and stood over the rider at
+     360×800 and 360×752; and beside the pair there is no room in a panel 256 px wide. The
+     trainer line already gave way there to the pair (#3496). On a phone a pad still steps
+     the length; a rider with no pad rides at 30 s, as before. On the tablet it is drawn.
+     **Recommended:** accept it for now, and take question 2.
+  2. **A default in the setup is not built.** The issue has it as optional. It is what would
+     give a phone's rider the choice by touch, before the ride, and spare every rider the same
+     presses each ride. **Recommended:** a follow-up issue: a *Your pull* stepper beside the
+     group's size, kept on the device with the rest of the choice.
+  3. **The range and the step**, 10 s to 2 min by 10 s, the issue's own example.
+     **Recommended:** as built.
+  4. **The pad's buttons**, above. None is read by anything else on a group ride.
+     **Recommended:** as built, until the owner has ridden with a pad.
+  5. **The wording:** *Pull length*, *Shorter pull*, *Longer pull*, *30 s*, and *Pull length 40
+     seconds.* **Recommended:** as built.
+  Built in `packages/domain/src/group-ride/rotation.ts` (`RotationView.riderPullMs`),
+  `apps/web/src/game/group-ride/rider-input.ts` and `ride-group.ts`, and
+  `apps/web/src/game/hud/GroupRideControls.tsx`. (#3631)
+- **2026-12-03** — **D-3.6's strip says how far off the rider's turn on the front is, and D-5's
+  cues say when the line has moved up and when the turn is about to begin.** *Proposed, for the
+  owner's ruling on the three questions below.* The owner's tablet ride of 2026-12-03, with the
+  entry above installed: *"How do I know where I am supposed to be in line. I can see where I
+  am but I don't know when I should be moving up."* In a rotating line the rider holds the
+  wheel ahead and the line moves up under them each time the front pulls off, so *In line N of
+  8* counts down by itself; nothing said when their turn was coming.
+  **What is added, none of it a rule of the line:**
+  1. **The strip's look-ahead.** Under the place, for a rider on a wheel with a turn coming:
+     *Front in 2 riders · ~50 s*, and *You're next · ~20 s* with one rider ahead. The count is
+     the members ahead of the rider in the line's order. The time is what is left of the pull
+     running and, for each bot after it, the pull the rotation plans for it (D-3.4: its
+     strength and what is left of its reserve now), without the ±10 % it is drawn with when it
+     reaches the front; so it is an estimate, drawn to the nearest five seconds, and to the
+     nearest minute from two minutes. A tired bot pulls off early and the reading falls with
+     it. It never reads nought or less: a pull that is overdue (a bend, a climb, a line that
+     waits) has nothing left, and with under three seconds to count the time is not drawn. It
+     is hidden while the rider pulls (the pull's own countdown is the reading, D-3.6), for a
+     rider who sits in (no turn is coming), for one off the line, beside *Waiting for you* and
+     on a drop ride's warning. A screen reader hears it in words, *Front in 2 riders, about 50
+     seconds*, in the place's own definition. **It is not a live region** (D-5.3): no second
+     of it reaches the announcer.
+  2. **`line-up`, a new event** (D-5.2's list grows by one): in the window the front pulls
+     off and the rider, on a wheel, becomes **third** in the line: *Line moving up: you are
+     third.* It is the last change before the one that makes them next, so it is said once a
+     turn. The other changes that move the rider up are on the strip and are not said (the
+     coordinator's decision of 2026-12-03: said for every change, the clean rider's fixture
+     ride measured 2.67 cues a minute against D-5's stated ceiling of 2.5, and the owner had
+     found the sounds busy; said for this one it measures 2.13, where it was 1.87). Not for a
+     rider who sits in; not for a seat gained along the road with the same front, which is
+     `move-up`'s and the strip's (the entry of 2026-12-02). `learn` only, as `next-up` is, and
+     never during a hard effort.
+  3. **`next-up` is said about ten seconds before the rider's turn**, once a turn, where it
+     was said the moment they reached the second wheel, a whole pull (some 30 s) before it. A
+     rider who reaches the second wheel with less than ten seconds of the pull ahead left is
+     told at once. Its sentence is D-5.2's draft, unchanged: *You are next on the front.*
+  **D-5.4, "no cue carries a number", is kept.** `line-up` is said at one place only, so its
+  sentence names that place in a word and the cue carries nothing but its kind; and the
+  ceiling of 2.5 cues a minute is as it was.
+  **For the owner to rule on:**
+  1. **The wording.** *Front in N riders · ~X s*, *You're next · ~X s*, *Line moving up: you
+     are third.* (the issue drafted *"Line moving up: you're 4th."*, said for each change; a
+     word keeps every cue free of digits), and *You are next on the front.* kept as it was
+     (the issue drafted *"You're next on the front"*). **Recommended:** as built.
+  2. **The levels.** Both cues are `learn`'s. A rider at `remind` or `quiet` has the strip's
+     look-ahead and `your-pull`, and no ten-second warning. **Recommended:** as built, until
+     the owner has ridden it; adding `next-up` to `remind` is one line.
+  3. **The gap gives way to the look-ahead.** The strip's detail holds one phrase. On a wheel
+     and within the 2 m band of `close-gap`, it is now the look-ahead where it was *Gap 0.6
+     m*; past the band it is the gap, as before. **Recommended:** as built.
+  **The version is raised, to 17** (15 is #3635's and 16 is #3631's; the coordinator's
+  decision of 2026-12-03 on the review of PR 3673). Nothing the line decides or a bot rides is
+  changed, no input to the rules is added, and the look-ahead is read from the rotation and
+  written nowhere. But a replay must say the cues the ride was ridden with, which is why 8 was
+  raised (#3501): `next-up` is said some 20 s later than it was, `line-up` is new, and a
+  correction kept with the ride (`GroupRideFact.corrections`) is kept a window later where
+  one of them is said in the window it would have been.
+  **`line-up` is not said in a line of fewer than six** (five bots and the rider): in a
+  smaller one the rider is third one or two pulls after their own, so it would be said every
+  turn, on the smallest groups and on the first ride's line of three bots. Measured on the
+  ceiling test's road with three bots: 2.93 cues a minute with it, 2.5 without. And
+  `next-up` is once for the pull it announces the end of, so a role that flickers off the
+  second wheel and back in those ten seconds does not say it twice; and the look-ahead
+  counts nothing for a bot that is tired already, which pulls off in its first window.
+  Built in `packages/domain/src/group-ride/turn-ahead.ts` and `cues.ts`, and
+  `apps/web/src/game/hud/group-ride-hud.ts`, `GROUP_RIDE_CODE_VERSION` 17. (#3655)

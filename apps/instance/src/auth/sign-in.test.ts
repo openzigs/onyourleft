@@ -6,7 +6,13 @@
  * back through a SECOND store on the same file, or from the file's bytes.
  */
 
-import { contentHashOf, RECORD_FORMAT, signActivityRecord, LINK_PURPOSE } from '@onyourleft/domain';
+import {
+  contentHashOf,
+  RECORD_FORMAT,
+  signActivityRecord,
+  LINK_PURPOSE,
+  SEALED_PATH,
+} from '@onyourleft/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { sha256Hex } from './crypto.ts';
@@ -17,6 +23,7 @@ import {
   testDevice,
   type IdentityInstance,
 } from './identity-testing.ts';
+import { sealFor } from '../sealed/sealed-testing.ts';
 
 let world: IdentityInstance | undefined;
 afterEach(async () => {
@@ -315,13 +322,23 @@ describe('what the rate limits hold after the merge with #889 and #891 — #892'
     w.clock.ms = minuteEnd;
     w.identity.sweepRateLimits();
     // The test harness's registration limit is a minute long; the three
-    // confirmation limits are an hour long, and still held.
-    expect(w.identity.heldRateLimitKeys()).toBe(3);
+    // hourly confirmation limits are an hour long, and still held, and so is
+    // the athlete's count of addresses given today.
+    expect(w.identity.heldRateLimitKeys()).toBe(4);
     const hourEnd = (Math.floor(w.clock.ms / 3_600_000) + 1) * 3_600_000;
     w.clock.ms = hourEnd - 1;
     w.identity.sweepRateLimits();
-    expect(w.identity.heldRateLimitKeys()).toBe(3);
+    expect(w.identity.heldRateLimitKeys()).toBe(4);
     w.clock.ms = hourEnd;
+    w.identity.sweepRateLimits();
+    // The day's count (the Fable review of #3769) is keyed by an athlete id,
+    // never an address: it is held to the end of the UTC day, and no longer.
+    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    const dayEnd = (Math.floor(w.clock.ms / 86_400_000) + 1) * 86_400_000;
+    w.clock.ms = dayEnd - 1;
+    w.identity.sweepRateLimits();
+    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    w.clock.ms = dayEnd;
     w.identity.sweepRateLimits();
     expect(w.identity.heldRateLimitKeys()).toBe(0);
   });
@@ -354,7 +371,9 @@ describe('rate limits on /v1/auth/challenge', () => {
     expect((await w.signIn(device)).status).toBe(200);
   });
 
-  it('gives a client whose address is unknown no shared per-address bucket (#861’s review)', async () => {
+  it('skips no request whose address is unknown: they share one bucket, and past it are refused (#3744)', async () => {
+    // ⚠️ #861's review let such a request through the per-address limit; #3744
+    // counts it, in the one `unknown` bucket (`rate-limit.ts` §`clientKey`).
     const w = await start({
       limits: { ...DEFAULT_LIMITS, challengePerAddress: { limit: 2, windowMs: 60_000 } },
     });
@@ -367,12 +386,46 @@ describe('rate limits on /v1/auth/challenge', () => {
         }),
         { address: null },
       );
-    // One busy client with no address…
-    for (let n = 0; n < 5; n += 1) {
-      expect((await ask(n.toString(16).padStart(2, '0').repeat(32))).status).toBe(200);
+    const statuses: number[] = [];
+    for (let n = 0; n < 3; n += 1) {
+      statuses.push((await ask(n.toString(16).padStart(2, '0').repeat(32))).status);
     }
-    // …and another is still answered.
-    expect((await ask('ab'.repeat(32))).status).toBe(200);
+    expect(statuses).toEqual([200, 200, 429]);
+    // A client whose address is known keeps its own allowance.
+    expect(
+      (await w.call('POST', '/v1/auth/challenge', { body: { publicKey: 'ab'.repeat(32) } })).status,
+    ).toBe(200);
+  });
+
+  it('counts an email-recovery request whose address is unknown against the one unknown bucket (#3744)', async () => {
+    const w = await start({ emailRecovery: true });
+    const limit = DEFAULT_LIMITS.challengePerAddress.limit;
+    // Through the route, as a device sends it (#3799's review): sealed, to the
+    // handler with no client address, so this also shows the sealed dispatch
+    // hands the outer request's unknown address through to the route.
+    const ask = async (address: string): Promise<number> => {
+      const sealed = await sealFor(w, {
+        method: 'POST',
+        path: '/v1/auth/recover/email',
+        body: { address },
+        signer: null,
+      });
+      const response = await w.instance.handler(
+        new Request(`http://instance.invalid${SEALED_PATH}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(sealed.envelope),
+        }),
+        { address: null },
+      );
+      expect(response.status).toBe(200);
+      return (await sealed.openReply(await response.json())).status;
+    };
+    const statuses: number[] = [];
+    // Each request names a different mailbox, so only the per-client limit can refuse it.
+    for (let n = 0; n <= limit; n += 1) statuses.push(await ask(`rider${String(n)}@example.org`));
+    expect(statuses.slice(0, limit).every((status) => status === 204)).toBe(true);
+    expect(statuses.at(-1)).toBe(429);
   });
 
   it('refuses one address past its limit, whatever key it names', async () => {

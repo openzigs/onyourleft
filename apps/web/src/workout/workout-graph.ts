@@ -17,14 +17,24 @@
  *
  * ## Three lanes, one above another, each with its numbers
  *
- * 1. **The plan**: every block as a bar, as wide as it is long and as tall as
- *    its target — `block-chart.ts`'s drawing, on a scale whose top is THIS
- *    workout's hardest target, so the bars use the lane. The part ridden is
- *    an OUTLINE and the part to come is FILLED, so the two are told apart by
- *    shape and not by colour (SC 1.4.1), and a line with a cap marks now.
- *    ⚠️ No threshold rule is drawn here: on this scale it would leave the
- *    lane on any workout that stays under threshold, and a line with no
- *    label was the one mark the key did not explain.
+ * 1. **The plan** (#3660): every block as a bar, as wide as it is long and as
+ *    tall as its target — `block-chart.ts`'s drawing — ridden and to come
+ *    alike, each in its zone's colour. Ridden and to come are told apart by
+ *    POSITION and SHAPE, not by colour or opacity (SC 1.4.1): a progress rail
+ *    under the drawing is filled from the start to now and an outline after
+ *    it, and a cased line with a cap stands at now between them. The block
+ *    being ridden is outlined. The scale is LABELLED: its top is
+ *    {@link planTopShare} — never under {@link CHART_TOP_SHARE}, rounded up to
+ *    the next quarter — so the dashed rules at 50 %, 100 % and, where the lane
+ *    reaches past it, 150 % are always inside the lane, and each carries its
+ *    number ({@link PlanLanePaths.rules}). Under the rail, a time axis
+ *    ({@link PlanLanePaths.axis}).
+ *
+ *    ⚠️ **Cased marks.** Now, its cap and the current block's outline are
+ *    `ink` over a wider `surface` stroke of the same path, so whatever zone
+ *    fill they cross they touch `surface` on both sides: `ink` on `surface`
+ *    is a declared pair, where `ink` on the light zones was not (1.15:1 on
+ *    `bandThreshold` in the dark palette).
  * 2. **Heart rate**, only while a heart-rate hold has been running inside the
  *    window: the chosen range as a band between two dashed edges, and heart
  *    rate as a line in it.
@@ -59,8 +69,8 @@
  *   two shapes; the sentence and the lane's numbers say both. Every block
  *   still to come stays drawn as the plan asks.
  *
- * ⚠️ **A block already finished is drawn as the plan asked for it**, as an
- * outline. What the trainer held through it is in the third lane for as long
+ * ⚠️ **A block already finished is drawn as the plan asked for it**, in its
+ * zone's colour. What the trainer held through it is in the third lane for as long
  * as the window reaches back, and nowhere after that: the snapshot keeps
  * {@link TRACE_MAX_SAMPLES} samples and no more.
  *
@@ -114,6 +124,7 @@
  */
 
 import {
+  BAND_COUNT,
   blockChartPaths,
   CHART_HEIGHT,
   CHART_TOP_SHARE,
@@ -139,10 +150,56 @@ export const HEART_RATE_LANE_HEIGHT = 60;
 export const TRACE_LANE_HEIGHT = 100;
 
 /**
- * How much of the plan lane's height the workout's hardest target takes. The
- * rest is room above it for the now mark's cap.
+ * The plan lane's progress rail, in drawing units: a bar {@link RAIL_HEIGHT}
+ * tall and, under it, a tick {@link TICK_LENGTH} long at each step of the time
+ * axis. Its own drawing, under the plan's and as wide.
  */
-export const PLAN_FILL_SHARE = 0.85;
+export const RAIL_HEIGHT = 6;
+export const TICK_LENGTH = 4;
+export const RAIL_DRAWING_HEIGHT = RAIL_HEIGHT + TICK_LENGTH;
+
+/** The plan's scale: its top is rounded UP to a multiple of this share of threshold. */
+export const PLAN_SCALE_STEP = 0.25;
+
+/** The shares of threshold a rule is drawn at, where the lane reaches past them. */
+export const PLAN_RULE_SHARES = [0.5, 1, 1.5] as const;
+
+/** The most numbers the time axis writes. */
+export const AXIS_MAX_LABELS = 8;
+
+/** The most ticks the time axis draws, however long the workout. */
+export const AXIS_MAX_TICKS = 2 * AXIS_MAX_LABELS;
+
+/**
+ * Past this share of the lane, now's clock is written to the LEFT of the
+ * line, so it never runs off the lane's right edge.
+ */
+export const ELAPSED_FLIP_FRACTION = 0.85;
+
+/**
+ * How much of the lane one character of the axis is taken to cover: at the
+ * widths the Ride screen lays the plan out at (250–400 px), and where
+ * `theme.css` thins the axis out — a lane under 18rem, which is every lane at
+ * twice the text size. A number whose extent, so measured, meets now's clock
+ * is not written ({@link AxisLabel.crowded}: not written where thinned), so
+ * the two never overlap. `rideview.browser.spec.ts` §"#3660" measures that at
+ * 1280×800, at 390 px and at twice the text size.
+ */
+export const AXIS_CHARACTER_SHARE = 0.033;
+export const AXIS_CROWDED_CHARACTER_SHARE = 0.064;
+
+/**
+ * The most `<path>`s the plan lane draws, its two drawings together, however
+ * long the workout — #3660:
+ *
+ * - the plan's bands and every free ride: {@link BAND_COUNT} + 1;
+ * - what a re-plan replaced, and a target held instead's three shapes: 4;
+ * - the scale's rules: one per {@link PLAN_RULE_SHARES};
+ * - the block being ridden, outlined over its casing: 2;
+ * - now and its cap, each over its casing: 4;
+ * - the rail's track, its fill, and the axis's ticks as one path: 3.
+ */
+export const PLAN_LANE_MAX_SHAPES = BAND_COUNT + 1 + 4 + PLAN_RULE_SHARES.length + 2 + 4 + 3;
 
 /**
  * How far in from the top and the bottom of the third lane its scale's two
@@ -284,14 +341,42 @@ export function withTraceSample(
   return [...kept.slice(-(TRACE_MAX_SAMPLES - 1)), sample];
 }
 
+/** A rule across the plan lane at a share of threshold, and the number written beside it. */
+export interface PlanRule {
+  readonly share: number;
+  readonly d: string;
+  /** Where it is drawn, 0 at the top of the lane to 1 at the bottom. */
+  readonly at: number;
+  /** "100%", written in the lane's gutter. */
+  readonly label: string;
+  /** The watts that share is of the rider's threshold, where one is known: the 100 % rule's only. */
+  readonly watts: string | undefined;
+}
+
+/** A number on the plan lane's time axis. */
+export interface AxisLabel {
+  /** Where it is, 0 to 1 across the lane. */
+  readonly at: number;
+  readonly text: string;
+  /** The first, the middle and the last: still written where the lane is narrow or the text large. */
+  readonly keep: boolean;
+  /** From its tick (the first), about it, or up to it (the last): so it never leaves the lane. */
+  readonly align: 'start' | 'middle' | 'end';
+  /** Meets now's clock where the axis is thinned ({@link AXIS_CROWDED_CHARACTER_SHARE}): not written there. */
+  readonly crowded: boolean;
+}
+
 /** The plan lane. */
 export interface PlanLanePaths {
   /**
-   * The part still to ride, as the plan asks: filled, band by band. While
+   * The WHOLE plan as it asks, ridden and to come alike, filled band by band
+   * (#3660). While nothing is held instead this is the same object from one
+   * tick to the next for as long as the timeline and the scale stand
+   * ({@link planBlocks}): a second's tick does not build it again. While
    * {@link heldInstead} reports, the rest of the block being ridden is NOT in
-   * here — it is {@link asked} and {@link held}.
+   * here — it is {@link asked} and {@link heldArea}.
    */
-  readonly toCome: BlockChartPaths;
+  readonly blocks: BlockChartPaths;
   /**
    * The rest of the block being ridden at the height the PLAN asks, as an
    * outline, while the trainer holds something else. Empty otherwise.
@@ -304,15 +389,35 @@ export interface PlanLanePaths {
    */
   readonly heldArea: string;
   readonly heldEdge: string;
-  /** The part ridden, as one outline. */
-  readonly done: string;
   /** What a re-plan replaced, as one outline. Empty when nothing was. */
   readonly replaced: string;
-  /** Now: a line the height of the lane, and the cap on top of it. */
+  /** The share of threshold the lane's top stands for. @see planTopShare */
+  readonly topShare: number;
+  /** The scale's rules, lowest first: 50 %, 100 %, and 150 % where the lane reaches past it. */
+  readonly rules: readonly PlanRule[];
+  /**
+   * The block being ridden, outlined: its own shape, a slope on a ramp. Empty
+   * outside a block, and while {@link heldInstead} reports — the dashed
+   * outline of what is asked marks that block then, and a solid one over it
+   * would hide its dashes.
+   */
+  readonly current: string;
+  /** Now: a line the height of the lane, and the cap on top of it. Each is drawn over its casing. */
   readonly now: string;
   readonly nowCap: string;
   /** Where now is, 0 to 1 across the lane — for a test to read rather than parse a path. */
   readonly nowFraction: number;
+  /** The rail under the drawing: its whole track, and the part filled, from the start to now. */
+  readonly railTrack: string;
+  readonly railFill: string;
+  /** A tick under the rail at each step of the time axis, as one path. */
+  readonly ticks: string;
+  /** The time axis's step, in seconds. @see axisStepSeconds */
+  readonly axisStepSeconds: number;
+  /** The numbers under the ticks, at most {@link AXIS_MAX_LABELS}; the last says "min". */
+  readonly axis: readonly AxisLabel[];
+  /** Now's clock, under the rail beside the line: on its left past {@link ELAPSED_FLIP_FRACTION}. */
+  readonly elapsed: { readonly at: number; readonly text: string; readonly flipped: boolean };
 }
 
 /** The heart-rate lane. */
@@ -589,6 +694,8 @@ function splitAt(
   return { before, after };
 }
 
+const NOTHING: readonly BlockChartSegment[] = [];
+
 /** Every part of a block chart as one path, for a shape drawn as an outline. */
 function outlineOf(paths: BlockChartPaths): string {
   return paths.bands.join('') + paths.freeRide;
@@ -615,10 +722,9 @@ function planLane(input: WorkoutGraphInput): PlanLanePaths {
       : undefined;
   const segments = input.timeline.segments;
   const replaced = input.replaced ?? [];
-  // The scale's top is this workout's own hardest target — and what the
-  // trainer holds or a re-plan replaced, where either is higher — so the bars
-  // use the lane. With no target anywhere (a workout of free rides) it is the
-  // block chart's own.
+  // The scale's top is from this workout's own hardest target — and what the
+  // trainer holds or a re-plan replaced, where either is higher — so nothing
+  // drawn leaves the lane. @see planTopShare
   const hardest = [...segments, ...replaced].reduce(
     (most, segment) =>
       Math.max(
@@ -628,8 +734,7 @@ function planLane(input: WorkoutGraphInput): PlanLanePaths {
       ),
     Math.max(heldShare ?? 0, askedShare ?? 0),
   );
-  const topShare =
-    hardest > 0 ? Math.max(hardest, FREE_RIDE_DRAWN_SHARE) / PLAN_FILL_SHARE : CHART_TOP_SHARE;
+  const topShare = planTopShare(hardest);
   // ⚠️ The lane's width is the LONGER of the plan and what it replaced
   // (#1244's review). A re-plan that shortens a workout leaves an outline
   // that ends after the plan does; on the plan's own scale it ran past the
@@ -637,13 +742,14 @@ function planLane(input: WorkoutGraphInput): PlanLanePaths {
   // off. Everything in the lane shares this one scale.
   const span = replaced.reduce((latest, segment) => Math.max(latest, segment.endsAt), total);
   const scale = { endSeconds: span, topShare };
-  const { before, after } = splitAt(segments, elapsed);
   // While the trainer holds something else, the rest of the block being
   // ridden is taken out of the filled part and drawn as two shapes instead.
+  // Only then is the plan cut at now; otherwise it is drawn whole, once.
+  const { before, after } =
+    held === undefined ? { before: NOTHING, after: NOTHING } : splitAt(segments, elapsed);
   const riding = held === undefined ? undefined : after[0];
   // ⚠️ No outline where what was asked is not known: an eased hold.
   const outlined = held?.plannedWatts === undefined ? undefined : riding;
-  const toCome = riding === undefined ? after : after.slice(1);
   const fraction = span > 0 && Number.isFinite(elapsed / span) ? elapsed / span : 0;
   const x = fraction * CHART_WIDTH;
   let heldArea = '';
@@ -656,8 +762,18 @@ function planLane(input: WorkoutGraphInput): PlanLanePaths {
     heldEdge = `M${x0} ${top}H${x1}`;
     heldArea = `M${x0} ${ground}L${x0} ${top}H${x1}L${x1} ${ground}Z`;
   }
+  const y = (share: number): number => PLAN_LANE_HEIGHT - (share / topShare) * PLAN_LANE_HEIGHT;
+  const threshold =
+    input.thresholdWatts !== undefined &&
+    Number.isFinite(input.thresholdWatts) &&
+    input.thresholdWatts > 0
+      ? input.thresholdWatts
+      : undefined;
   return {
-    toCome: blockChartPaths(toCome, scale),
+    blocks:
+      riding === undefined
+        ? onScale(PLAN_BLOCKS, segments, scale, () => blockChartPaths(segments, scale))
+        : blockChartPaths([...before, ...after.slice(1)], scale),
     asked:
       outlined === undefined
         ? ''
@@ -673,14 +789,209 @@ function planLane(input: WorkoutGraphInput): PlanLanePaths {
           ),
     heldArea,
     heldEdge,
-    done: outlineOf(blockChartPaths(before, scale)),
-    replaced: outlineOf(blockChartPaths(replaced, scale)),
+    replaced: onScale(PLAN_REPLACED, replaced, scale, () =>
+      outlineOf(blockChartPaths(replaced, scale)),
+    ),
+    topShare,
+    rules: PLAN_RULE_SHARES.filter((share) => share < topShare).map((share) => ({
+      share,
+      d: `M0 ${coordinate(y(share))}H${coordinate(CHART_WIDTH)}`,
+      at: y(share) / PLAN_LANE_HEIGHT,
+      label: `${String(Math.round(share * 100))}%`,
+      watts: share === 1 && threshold !== undefined ? watts(Math.round(threshold)) : undefined,
+    })),
+    current: held === undefined ? currentOutline(input, span, y) : '',
     now: `M${coordinate(x)} 0L${coordinate(x)} ${coordinate(PLAN_LANE_HEIGHT)}`,
     nowCap: `M${coordinate(x - CAP_HALF_WIDTH)} 0L${coordinate(x + CAP_HALF_WIDTH)} 0L${coordinate(
       x,
     )} ${coordinate(CAP_HEIGHT)}Z`,
     nowFraction: fraction,
+    railTrack: `M0 0H${coordinate(CHART_WIDTH)}V${coordinate(RAIL_HEIGHT)}H0Z`,
+    railFill: fraction > 0 ? `M0 0H${coordinate(x)}V${coordinate(RAIL_HEIGHT)}H0Z` : '',
+    ...timeAxis(span, fraction, elapsed),
   };
+}
+
+/**
+ * The share of threshold the plan lane's top stands for — #3660: the hardest
+ * thing drawn on it, never under {@link CHART_TOP_SHARE}, rounded UP to the
+ * next {@link PLAN_SCALE_STEP}. So the 100 % rule is always inside the lane,
+ * at the same height on every workout that stays under 125 %, and the top is
+ * a round number a rider can read against the labelled rules.
+ */
+export function planTopShare(hardest: number): number {
+  const top = Math.max(CHART_TOP_SHARE, Number.isFinite(hardest) ? hardest : 0);
+  // The small allowance keeps 1.25 at 1.25 rather than a float's 1.5.
+  return Math.ceil(top / PLAN_SCALE_STEP - 1e-9) * PLAN_SCALE_STEP;
+}
+
+/**
+ * The time axis's step, from how long the lane is — #3660: a minute up to ten
+ * minutes, five up to an hour, ten up to two, half an hour beyond.
+ */
+export function axisStepSeconds(totalSeconds: number): number {
+  const minutes = totalSeconds / 60;
+  return 60 * (minutes <= 10 ? 1 : minutes <= 60 ? 5 : minutes <= 120 ? 10 : 30);
+}
+
+/**
+ * The ticks and the numbers of the time axis, and now's clock beside the line.
+ *
+ * Bounded however long the workout: a tick at every step while there are at
+ * most {@link AXIS_MAX_TICKS}, every second or third step past that, and a
+ * number on at most {@link AXIS_MAX_LABELS} of the ticks; the last says
+ * "min". No number is written where now's clock stands
+ * ({@link AXIS_CHARACTER_SHARE}), so the two never overlap.
+ */
+function timeAxis(
+  span: number,
+  fraction: number,
+  elapsed: number,
+): Pick<PlanLanePaths, 'ticks' | 'axisStepSeconds' | 'axis' | 'elapsed'> {
+  const step = axisStepSeconds(span);
+  const flipped = fraction > ELAPSED_FLIP_FRACTION;
+  const elapsedLabel = { at: fraction, text: formatDuration(elapsed), flipped };
+  if (!(span > 0) || !Number.isFinite(span)) {
+    return { ticks: '', axisStepSeconds: step, axis: [], elapsed: elapsedLabel };
+  }
+  const steps = Math.floor(span / step + 1e-9) + 1;
+  const tickEvery = Math.ceil(steps / AXIS_MAX_TICKS);
+  const ticked: number[] = [];
+  for (let index = 0; index < steps; index += tickEvery) {
+    ticked.push((index * step) / span);
+  }
+  const labelEvery = Math.ceil(ticked.length / AXIS_MAX_LABELS);
+  const labelled = ticked.filter((_, index) => index % labelEvery === 0);
+  const middle = Math.round((labelled.length - 1) / 2);
+  /** The stretch of the lane a text covers, `share` a character, beside now's line. */
+  const clock = (share: number): readonly [number, number] => {
+    const width = (elapsedLabel.text.length + 0.5) * share;
+    return flipped ? [fraction - width, fraction] : [fraction, fraction + width];
+  };
+  /** A number's stretch, by how it is aligned: from the start, about its tick, or to the end. */
+  const stretch = (label: AxisLabel, share: number): readonly [number, number] => {
+    const width = label.text.length * share;
+    return label.align === 'start'
+      ? [label.at, label.at + width]
+      : label.align === 'end'
+        ? [label.at - width, label.at]
+        : [label.at - width / 2, label.at + width / 2];
+  };
+  const meets = (a: readonly [number, number], b: readonly [number, number]): boolean =>
+    a[0] < b[1] && b[0] < a[1];
+  const minutesAt = (at: number): string => String(Math.round((at * span) / 60));
+  /** The labels with the last saying "min", each aligned so it stays inside the lane. */
+  const written = (from: readonly { at: number; keep: boolean }[]): readonly AxisLabel[] =>
+    from.map(({ at, keep }, index) => {
+      const last = index === from.length - 1;
+      const text = last ? `${minutesAt(at)} min` : minutesAt(at);
+      const half = (text.length * AXIS_CHARACTER_SHARE) / 2;
+      const align = at - half <= 0 ? 'start' : at + half >= 1 ? 'end' : 'middle';
+      const label = { at, text, keep, align, crowded: false } as const;
+      return {
+        ...label,
+        crowded: meets(
+          stretch(label, AXIS_CROWDED_CHARACTER_SHARE),
+          clock(AXIS_CROWDED_CHARACTER_SHARE),
+        ),
+      };
+    });
+  // A number that meets now's clock is not written; the one that is then
+  // last says "min", which makes it wider, so the test is made again.
+  let kept = labelled.map((at, index) => ({
+    at,
+    keep: index === 0 || index === middle || index === labelled.length - 1,
+  }));
+  let axis = written(kept);
+  for (;;) {
+    // Clear of now's clock, and of the number kept after it — the last,
+    // widened by its "min", can reach back over the one before. From the end.
+    const clear: AxisLabel[] = [];
+    for (const label of [...axis].reverse()) {
+      const own = stretch(label, AXIS_CHARACTER_SHARE);
+      const after = clear[0];
+      if (
+        !meets(own, clock(AXIS_CHARACTER_SHARE)) &&
+        (after === undefined || !meets(own, stretch(after, AXIS_CHARACTER_SHARE)))
+      ) {
+        clear.unshift(label);
+      }
+    }
+    if (clear.length === axis.length) break;
+    kept = kept.filter((_, index) => clear.includes(axis[index] as AxisLabel));
+    axis = written(kept);
+  }
+  return {
+    ticks: ticked
+      .map(
+        (at) =>
+          `M${coordinate(at * CHART_WIDTH)} ${coordinate(RAIL_HEIGHT)}V${coordinate(
+            RAIL_DRAWING_HEIGHT,
+          )}`,
+      )
+      .join(''),
+    axisStepSeconds: step,
+    axis,
+    elapsed: elapsedLabel,
+  };
+}
+
+/**
+ * The outline of the block being ridden — #3660: the segment now falls in,
+ * as its own shape, so a ramp's outline follows its slope. Empty outside one.
+ */
+function currentOutline(
+  input: WorkoutGraphInput,
+  span: number,
+  y: (share: number) => number,
+): string {
+  const segment = segmentNow(input.timeline.segments, input.elapsedSeconds);
+  if (segment === undefined || !(span > 0)) {
+    return '';
+  }
+  const from = segment.from ?? FREE_RIDE_DRAWN_SHARE;
+  const to = segment.to ?? FREE_RIDE_DRAWN_SHARE;
+  if (!Number.isFinite(from) || !Number.isFinite(to)) {
+    return '';
+  }
+  const x0 = coordinate((segment.startsAt / span) * CHART_WIDTH);
+  const x1 = coordinate((segment.endsAt / span) * CHART_WIDTH);
+  const ground = coordinate(PLAN_LANE_HEIGHT);
+  return `M${x0} ${ground}L${x0} ${coordinate(y(from))}L${x1} ${coordinate(y(to))}L${x1} ${ground}Z`;
+}
+
+/**
+ * Path data built once per array and scale — #3660. The plan's bands and what
+ * a re-plan replaced depend on the timeline and the scale and on nothing the
+ * clock moves, so a second's tick hands back the SAME object, and
+ * `WorkoutGraph.memo.test.tsx` holds that it is not built again.
+ */
+const PLAN_BLOCKS = new WeakMap<object, OnScale<BlockChartPaths>>();
+const PLAN_REPLACED = new WeakMap<object, OnScale<string>>();
+
+interface OnScale<T> {
+  readonly endSeconds: number;
+  readonly topShare: number;
+  readonly drawn: T;
+}
+
+function onScale<T>(
+  cache: WeakMap<object, OnScale<T>>,
+  segments: readonly BlockChartSegment[],
+  scale: { readonly endSeconds: number; readonly topShare: number },
+  build: () => T,
+): T {
+  const cached = cache.get(segments);
+  if (
+    cached !== undefined &&
+    cached.endSeconds === scale.endSeconds &&
+    cached.topShare === scale.topShare
+  ) {
+    return cached.drawn;
+  }
+  const drawn = build();
+  cache.set(segments, { endSeconds: scale.endSeconds, topShare: scale.topShare, drawn });
+  return drawn;
 }
 
 /** The samples the two lower lanes draw: finite, in order, and inside the window. */
@@ -1123,7 +1434,36 @@ export interface LaneLabel {
   readonly reading: string;
 }
 
-export const GRAPH_TITLE_PLAN = 'Whole workout';
+export const GRAPH_TITLE_PLAN = 'Workout';
+
+/**
+ * Which block of the timeline is being ridden, counting from one, and how
+ * many there are — #3660. A block is a segment of the expanded timeline, so
+ * each effort and each recovery of an interval set is a block of its own, as
+ * the plan lane draws them. `undefined` before the start and after the end.
+ */
+export function blockNumber(
+  input: WorkoutGraphInput,
+): { readonly number: number; readonly of: number } | undefined {
+  const segments = input.timeline.segments;
+  const segment = segmentNow(segments, input.elapsedSeconds);
+  return segment === undefined
+    ? undefined
+    : { number: segments.indexOf(segment) + 1, of: segments.length };
+}
+
+/**
+ * The plan lane's numbers — #3660: the clock against the total and the block
+ * being ridden; "Paused" first while the clock is stopped.
+ */
+function planReading(input: WorkoutGraphInput): string {
+  const block = blockNumber(input);
+  return [
+    ...(isPaused(input) ? ['Paused'] : []),
+    `${formatDuration(input.elapsedSeconds)} of ${formatDuration(input.timeline.totalSeconds)}`,
+    ...(block === undefined ? [] : [`block ${String(block.number)} of ${String(block.of)}`]),
+  ].join(' · ');
+}
 export const GRAPH_TITLE_HEART_RATE = 'Heart rate';
 /**
  * ⚠️ "min", not "minutes": measured, not taste. At 1280×800 a paused hold has
@@ -1191,9 +1531,7 @@ export function workoutGraphLabels(input: WorkoutGraphInput): {
   return {
     plan: {
       title: GRAPH_TITLE_PLAN,
-      reading: `${formatDuration(input.elapsedSeconds)} of ${formatDuration(
-        input.timeline.totalSeconds,
-      )}`,
+      reading: planReading(input),
     },
     heartRate: !lane
       ? undefined
@@ -1252,7 +1590,7 @@ export function workoutStripLines(input: WorkoutGraphInput): readonly [string, .
  */
 export function workoutGraphText(
   input: WorkoutGraphInput,
-  options: { readonly range?: boolean } = {},
+  options: { readonly range?: boolean; readonly scale?: boolean } = {},
 ): string {
   // `range: false` is the HUD strip in a pause (#1313): it draws no dashed
   // range, so its name does not give one. It still draws the heart rate.
@@ -1262,6 +1600,10 @@ export function workoutGraphText(
       Math.max(0, input.elapsedSeconds),
     )} of ${durationText(input.timeline.totalSeconds)} ridden.`,
   ];
+  const block = blockNumber(input);
+  if (block !== undefined) {
+    parts.push(`Riding block ${String(block.number)} of ${String(block.of)}.`);
+  }
   const left = leftInBlock(input);
   if (left !== undefined) {
     parts.push(`${left} left in this block.`);
@@ -1290,6 +1632,13 @@ export function workoutGraphText(
   if (finite(now.power)) {
     parts.push(`Your power: ${String(Math.round(now.power))} W.`);
   }
+  // The plan lane's scale writes it beside its 100 % rule (#3660). `scale:
+  // false` is the HUD strip, which draws no plan.
+  if (options.scale !== false && finite(input.thresholdWatts) && input.thresholdWatts > 0) {
+    parts.push(
+      `The plan is drawn as a share of threshold, ${String(Math.round(input.thresholdWatts))} W.`,
+    );
+  }
   // ⚠️ While the heart-rate lane is DRAWN — a hold inside the window — and
   // not only while one is running: the name says every number on the image.
   const range = rangedSamples(windowed(input)).at(-1)?.range;
@@ -1312,5 +1661,9 @@ export function workoutGraphText(
 /** The HUD strip's name: the graph's, without what the strip does not draw. */
 export function workoutStripName(input: WorkoutGraphInput): string {
   // No outline: the strip draws none. No range while paused: it draws no dashed range (#1313).
-  return workoutGraphText({ ...input, replaced: undefined }, { range: !isPaused(input) });
+  // No scale: the strip draws no plan (#3660).
+  return workoutGraphText(
+    { ...input, replaced: undefined },
+    { range: !isPaused(input), scale: false },
+  );
 }

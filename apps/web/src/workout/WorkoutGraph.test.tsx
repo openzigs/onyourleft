@@ -31,9 +31,11 @@ import { BLOCK_CHART_PAINTS } from '../workouts/BlockChart';
 
 import {
   GRAPH_KEY_REPLACED,
+  PLAN_LANE_MAX_SHAPES,
   workoutGraphKey,
   workoutGraphLabels,
   workoutGraphText,
+  workoutStripName,
   workoutStripText,
   type WorkoutGraphInput,
   type WorkoutTraceSample,
@@ -113,9 +115,17 @@ describe('the running workout’s graph — #1307', () => {
   it('draws the plan ridden and to come, now, the target and the power', () => {
     const classes = classesOf(rendered(<WorkoutGraph workout={input()} />));
     for (const expected of [
-      'oyl-workout-graph__done',
+      'oyl-workout-graph__now-casing',
       'oyl-workout-graph__now',
+      'oyl-workout-graph__now-cap-casing',
       'oyl-workout-graph__now-cap',
+      'oyl-workout-graph__current-casing',
+      'oyl-workout-graph__current',
+      'oyl-workout-graph__rule',
+      'oyl-workout-graph__threshold',
+      'oyl-workout-graph__rail',
+      'oyl-workout-graph__rail-fill',
+      'oyl-workout-graph__ticks',
       'oyl-workout-graph__target',
       'oyl-workout-graph__target-edge',
       'oyl-workout-graph__power',
@@ -126,9 +136,34 @@ describe('the running workout’s graph — #1307', () => {
     }
     // No hold, no re-plan, nothing held instead: none of those is drawn.
     expect(classes.filter((name) => /range|heart-rate|replaced|asked|held/.test(name))).toEqual([]);
-    // ⚠️ And no threshold rule: an unlabelled dashed line was the one mark the
-    // key did not explain.
+    // #3660: no outline of the part ridden — it keeps its zone's colour — and
+    // the block chart's own unlabelled rule is not drawn: the lane's are labelled.
+    expect(classes).not.toContain('oyl-workout-graph__done');
     expect(classes).not.toContain('oyl-block-chart__rule');
+  });
+
+  it('draws each cased mark as two paths, the surface casing first and the ink line over it — #3660', () => {
+    const paths = [
+      ...rendered(<WorkoutGraph workout={input()} />).querySelectorAll(
+        '[data-oyl-lane="plan"] .oyl-workout-graph__svg path',
+      ),
+    ];
+    const names = paths.map((path) => path.getAttribute('class') ?? '');
+    for (const mark of ['now', 'now-cap', 'current']) {
+      const casing = names.indexOf(`oyl-workout-graph__${mark}-casing`);
+      const line = names.indexOf(`oyl-workout-graph__${mark}`);
+      expect(casing, mark).toBeGreaterThanOrEqual(0);
+      expect(line, mark).toBe(casing + 1);
+      // The same shape: the casing is the line's own path, wider.
+      expect(paths[casing]?.getAttribute('d'), mark).toBe(paths[line]?.getAttribute('d'));
+    }
+    // Over everything else in the lane: nothing is drawn across them.
+    expect(names.at(-1)).toBe('oyl-workout-graph__now-cap');
+    // And no filter, no opacity: two strokes.
+    for (const path of paths) {
+      expect(path.getAttribute('filter'), path.getAttribute('class') ?? '').toBeNull();
+      expect(path.getAttribute('opacity'), path.getAttribute('class') ?? '').toBeNull();
+    }
   });
 
   it('draws one drawing a lane, each under its caption, in order', () => {
@@ -146,7 +181,10 @@ describe('the running workout’s graph — #1307', () => {
       'trace',
     ]);
     for (const lane of lanes) {
-      expect(lane.querySelectorAll('svg')).toHaveLength(1);
+      // The plan lane has its rail under its drawing (#3660).
+      expect(lane.querySelectorAll('svg')).toHaveLength(
+        lane.getAttribute('data-oyl-lane') === 'plan' ? 2 : 1,
+      );
       const caption = lane.querySelector('.oyl-workout-graph__caption');
       const svg = lane.querySelector('svg');
       if (caption === null || svg === null) throw new Error('a lane is missing a part');
@@ -160,9 +198,19 @@ describe('the running workout’s graph — #1307', () => {
     const root = rendered(<WorkoutGraph workout={workout} />);
     const labels = workoutGraphLabels(workout);
     expect(textOf(root, '[data-oyl-lane="plan"] .oyl-workout-graph__caption span')).toEqual([
-      'Whole workout',
-      '5:00 of 25:00',
+      'Workout',
+      '5:00 of 25:00 · block 1 of 3',
     ]);
+    // #3660: the plan's scale, each number beside its rule, 100 % with the
+    // rider's watts; and the time axis under the rail, with now's clock.
+    const scale = [...root.querySelectorAll('[data-oyl-lane="plan"] .oyl-workout-graph__scale')];
+    expect(scale.map((each) => each.textContent)).toEqual(['50%', '100% · 250\u00a0W']);
+    expect(scale.map((each) => each.getAttribute('style'))).toEqual(['top:60.00%', 'top:20.00%']);
+    expect(textOf(root, '.oyl-workout-graph__tick')).toEqual(['0', '10', '15', '25 min']);
+    expect(textOf(root, '.oyl-workout-graph__elapsed')).toEqual(['5:00']);
+    expect(root.querySelector('.oyl-workout-graph__elapsed')?.getAttribute('style')).toBe(
+      'left:20.00%',
+    );
     expect(textOf(root, '[data-oyl-lane="trace"] .oyl-workout-graph__caption span')).toEqual([
       labels.trace.title,
       'Target 150 W · You 145 W',
@@ -317,6 +365,22 @@ describe('the running workout’s graph — #1307', () => {
     expect(root.querySelectorAll('path').length).toBeLessThanOrEqual(
       BLOCK_CHART_MAX_SHAPES + WORKOUT_GRAPH_PAINTS.length,
     );
+    // #3660: the plan lane — its drawing and its rail — is at most
+    // PLAN_LANE_MAX_SHAPES paths, held instead or not.
+    for (const holdingWatts of [150, 300, 125]) {
+      const lane = rendered(
+        <WorkoutGraph
+          workout={input({
+            timeline,
+            elapsedSeconds: 150_000,
+            holdingWatts,
+            replaced: timeline.segments,
+          })}
+        />,
+      ).querySelectorAll('[data-oyl-lane="plan"] path');
+      expect(lane.length, `${String(holdingWatts)} W`).toBeGreaterThan(10);
+      expect(lane.length, `${String(holdingWatts)} W`).toBeLessThanOrEqual(PLAN_LANE_MAX_SHAPES);
+    }
     const strip = rendered(
       <WorkoutStrip workout={input({ timeline, elapsedSeconds: 150_000, trace: trace(RANGE) })} />,
     );
@@ -354,8 +418,12 @@ describe('the HUD’s strip as markup — #1307', () => {
     const root = rendered(<WorkoutStrip workout={workout} />);
     const image = root.querySelector('[role="img"]');
     expect(root.querySelectorAll('[role="img"]')).toHaveLength(1);
-    // The name is still the whole sentence: the strip is smaller, not quieter.
-    expect(image?.getAttribute('aria-label')).toBe(workoutGraphText(workout));
+    // The name is still the whole sentence: the strip is smaller, not quieter —
+    // all but the plan lane's scale, which the strip does not draw (#3660).
+    expect(image?.getAttribute('aria-label')).toBe(workoutStripName(workout));
+    expect(workoutGraphText(workout)).toBe(
+      `${workoutStripName(workout)} The plan is drawn as a share of threshold, 250 W.`,
+    );
     expect(image?.getAttribute('data-oyl-workout-graph')).toBe('hud');
     // `oyl-hud__plan-svg`: the size of the thing it replaces (#1169).
     expect(image?.getAttribute('class')).toBe('oyl-workout-strip oyl-hud__plan-svg');

@@ -46,6 +46,7 @@ import {
 } from '../shell/ListDetail';
 import {
   hrefFor,
+  hrefForFileJob,
   hrefForSelection,
   routeById,
   ROUTE_BUILDER_ROUTE,
@@ -594,8 +595,8 @@ export function RoutesView({
                   help={
                     <>
                       <p>
-                        {ROUTES_IMPORT_MEANS} <a href={hrefFor(routeById('transfer'))}>Files</a> is
-                        where those go.
+                        {ROUTES_IMPORT_MEANS} <a href={hrefForFileJob('import')}>Files</a> is where
+                        those go.
                       </p>
                       {/*
           ⚠️ The threshold is shown in the rider's own units (#238) while the

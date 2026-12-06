@@ -23,8 +23,12 @@ import {
   type WorkoutRescue,
 } from '@onyourleft/domain';
 import { athleteId as toAthleteId, workoutId, type WorkoutRecord } from '@onyourleft/store';
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { recordingOutput } from '../game/audio-testing';
+import { DEFAULT_CUES, writeCuePreference } from '../game/cue-preference';
+import type { PreferenceStorage } from '../game/hud/announce-preference';
 import { workoutStub } from '../workouts/testing';
 import {
   activateWithKeyboard,
@@ -343,6 +347,57 @@ describe('one press, and where it starts — #3616', () => {
   });
 });
 
+describe('the workout’s sounds, as Settings left them — #3663', () => {
+  it('plays the block notes and no tone with only the master on, chosen after the panel mounted', async () => {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const output = recordingOutput();
+    const twoBlocks: readonly WorkoutBlock[] = [
+      { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.95) },
+    ];
+    const timeline = expandWorkout({ name: 'Sweet spot', blocks: twoBlocks });
+    const panel = (workout: RideWorkoutSnapshot | undefined, power: number) => (
+      <WorkoutPanel
+        trainer={trainer()}
+        workout={workout}
+        port={workoutStub(ATHLETE, [record()])}
+        thresholdPower={watts(250)}
+        onStart={() => undefined}
+        onEnd={() => undefined}
+        power={power}
+        sounds={output}
+        announcements={store}
+      />
+    );
+    const view = await render({ sounds: output, announcements: store, power: 150 });
+    // The rider turns sounds on in Settings while this panel is mounted, and
+    // touches nothing else: the defaults of the tone and the block notes.
+    writeCuePreference(store, { ...DEFAULT_CUES, enabled: true });
+    await act(async () => {
+      buttonSaying(view.container, 'Ride Sweet spot')?.click();
+      await Promise.resolve();
+    });
+    expect(output.calls).toEqual([{ kind: 'resume' }]);
+    await view.rerender(panel(running({ elapsedSeconds: 30, timeline }), 150));
+    await view.rerender(panel(running({ elapsedSeconds: 31, timeline }), 190));
+    await view.rerender(
+      panel(running({ elapsedSeconds: 600, nowRiding: '5 min at 95%', timeline }), 230),
+    );
+    await settle();
+    expect(output.calls.filter((call) => call.kind === 'playCue')).toEqual([
+      expect.objectContaining({ cue: 'interval' }),
+    ]);
+    expect(output.count('startTone')).toBe(0);
+    expect(output.count('setTone')).toBe(0);
+  });
+});
+
 describe('while one is running', () => {
   it('reports the block, the clock and what the trainer confirmed', async () => {
     const view = await render({ workout: running() });
@@ -598,6 +653,59 @@ describe('what a stalled rider sees first — #605', () => {
       (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(end, notice)).toBe(true);
     expect(follows(notice, holding)).toBe(true);
+  });
+});
+
+describe('the Now card, in #605’s order — #3658', () => {
+  it('comes after End workout, the notices and the sounds, and before the band', async () => {
+    const storage = new Map<string, string>();
+    const announcements = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+    };
+    writeCuePreference(announcements, { ...DEFAULT_CUES, enabled: true });
+    const view = await render({
+      announcements,
+      sounds: recordingOutput(),
+      workout: running({
+        fault: 'The trainer did not accept the last target.',
+        thresholdWatts: 250,
+        hasControl: true,
+        targetConfirmed: true,
+        live: { power: 150, heartRate: undefined, cadence: 90 },
+      }),
+    });
+    const section = view.container.querySelector('section');
+    const end = buttonSaying(section ?? view.container, 'End workout');
+    const notice = section?.querySelector('.oyl-status');
+    const sounds = section?.querySelector('[role="group"][aria-label="Sounds"]');
+    const card = section?.querySelector('[data-oyl-workout-now]');
+    const band = section?.querySelector('[data-oyl-target-band]');
+    if (
+      end === undefined ||
+      notice === null ||
+      notice === undefined ||
+      sounds === null ||
+      sounds === undefined ||
+      card === null ||
+      card === undefined ||
+      band === null ||
+      band === undefined
+    ) {
+      throw new Error('the running section is missing a part');
+    }
+    const follows = (a: Node, b: Node): boolean =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(end, notice)).toBe(true);
+    expect(follows(notice, sounds)).toBe(true);
+    expect(follows(sounds, card)).toBe(true);
+    expect(follows(card, band)).toBe(true);
+    // Every sentence the section read before is in the card.
+    expect(card.textContent).toContain('Now: 10 min at 60%');
+    expect(card.textContent).toContain('Holding 150 W.');
+    expect(card.textContent).toContain('Riding — 2 min of 10 min');
   });
 });
 

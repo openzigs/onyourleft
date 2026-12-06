@@ -94,6 +94,24 @@
  * without waking this object, so there is nothing to write here — and nothing
  * here may answer a text "ping", which would be billed.
  *
+ * ## An instance's ceilings do not apply here — #3749
+ *
+ * The Node host's three ceilings (`room/node/router.ts` §`InstanceCeilings`)
+ * protect ONE box: its CPU, its memory and its upload. Here each room is an
+ * object of its own, which the platform places, bounds and bills per object,
+ * so there is no box to protect and no instance-wide count to read:
+ *
+ * - **Riders seated** — not applied: this object passes the core no
+ *   `MayTakeSeat`, and the core's own capacity (`room-full`) is the bound.
+ *   `room/conformance.test.ts` holds that the core with no ceiling is what
+ *   this adapter sends, beside the Node adapter WITH one.
+ * - **Rooms running** — not applied: the platform runs as many objects as are
+ *   asked for, and the Worker in front (#790) is where a spending cap would go.
+ * - **Room sockets held** — the platform's: an object has its own limit on
+ *   sockets, and a hibernated socket bills no duration while it waits.
+ * - **The hello deadline** — not applied: a socket that never says hello
+ *   lets the object hibernate, as a quiet lobby does.
+ *
  * ## What this does not decide
  *
  * - **Which room an object serves, and where its course comes from.** The

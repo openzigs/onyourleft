@@ -35,7 +35,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { StoreHarness } from '@onyourleft/store/testing';
 
 import { ALL_ROUTES, type RouteDefinition, type RouteId } from '../shell/routes';
-import { openRoute, selectFixtureItem, visitSettingsGroups } from '../testing/hierarchy-walk';
+import { openRoute, selectFixtureItem, visitEverySelection } from '../testing/hierarchy-walk';
 import type { Mounted } from '../testing/mount';
 import { emptyTransferPort } from '../testing/transfer-port';
 
@@ -97,13 +97,13 @@ async function sectionsOf(route: RouteDefinition, populated: boolean): Promise<S
   if (main === null) throw new Error('the shell rendered no main');
   const sections = sectionProse(main);
   helpsMet += main.querySelectorAll('.oyl-section-help').length;
-  if (route.id === 'settings') {
-    // #3642: every group, on both walks, not only the fixture's selection.
-    await visitSettingsGroups(() => {
-      sections.push(...sectionProse(main));
-      helpsMet += main.querySelectorAll('.oyl-section-help').length;
-    });
-  } else if (populated && (await selectFixtureItem(route))) {
+  // #3642, #3648: every Settings group and every Files job, on both walks,
+  // not only the fixture's selection.
+  const walked = await visitEverySelection(route, () => {
+    sections.push(...sectionProse(main));
+    helpsMet += main.querySelectorAll('.oyl-section-help').length;
+  });
+  if (!walked && populated && (await selectFixtureItem(route))) {
     sections.push(...sectionProse(main));
   }
   mounted.unmount();

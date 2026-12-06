@@ -10,14 +10,21 @@
  * be counted.
  */
 
+import { Profiler } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { expandWorkout, seconds, thresholdShare } from '@onyourleft/domain';
 
 import { mount } from '../testing/mount';
+import { blockChartPaths } from '../workouts/block-chart';
 
 import * as graph from './workout-graph';
 import { WorkoutGraph, WorkoutStrip } from './WorkoutGraph';
+
+vi.mock('../workouts/block-chart', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../workouts/block-chart')>();
+  return { ...original, blockChartPaths: vi.fn(original.blockChartPaths) };
+});
 
 vi.mock('./workout-graph', async (importOriginal) => {
   const original = await importOriginal<typeof import('./workout-graph')>();
@@ -161,4 +168,67 @@ describe('the graph and the strip are worked out again only when what they read 
       mounted.unmount();
     });
   }
+});
+
+/**
+ * #3660: the plan's bands depend on the timeline and its scale, and on
+ * nothing the clock moves. Ten ticks a second apart, each handed over four
+ * times as the controller's notifications do: the graph is worked out once a
+ * tick, and the bands are built ONCE, the same object every tick.
+ */
+describe('the plan’s bands are not built again on a tick — #3660', () => {
+  it('ten snapshots a second apart: one build of the bands, one drawing a tick', async () => {
+    const timeline = expandWorkout({
+      name: 'ticking',
+      blocks: [
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.9) },
+      ],
+    });
+    const at = (elapsedSeconds: number, trace: readonly graph.WorkoutTraceSample[]) => ({
+      elapsedSeconds,
+      timeline,
+      holdingWatts: 150,
+      thresholdWatts: 250,
+      trace,
+      live: { power: 148, heartRate: undefined },
+    });
+    const built = vi.mocked(blockChartPaths);
+    const drawn = vi.mocked(graph.workoutGraphPaths);
+    const ofThisPlan = (): number =>
+      built.mock.calls.filter(([segments]) => segments === timeline.segments).length;
+    let commits = 0;
+    const onRender = (): void => {
+      commits += 1;
+    };
+    const before = drawn.mock.calls.length;
+    let trace: readonly graph.WorkoutTraceSample[] = [];
+    const mounted = await mount(
+      <Profiler id="graph" onRender={onRender}>
+        <WorkoutGraph workout={at(300, trace)} />
+      </Profiler>,
+    );
+    const bands = drawn.mock.results.at(-1)?.value as graph.WorkoutGraphPaths | undefined;
+    for (let tick = 1; tick <= 10; tick += 1) {
+      trace = graph.withTraceSample(trace, { ...SAMPLE, at: 300 + tick });
+      for (let notification = 0; notification < 4; notification += 1) {
+        await mounted.rerender(
+          <Profiler id="graph" onRender={onRender}>
+            <WorkoutGraph workout={at(300 + tick, trace)} />
+          </Profiler>,
+        );
+      }
+      const latest = drawn.mock.results.at(-1)?.value as graph.WorkoutGraphPaths | undefined;
+      // The same object, so the same path strings, tick after tick.
+      expect(latest?.plan.blocks, `tick ${String(tick)}`).toBe(bands?.plan.blocks);
+      expect(latest?.plan.nowFraction).toBeCloseTo((300 + tick) / 1200, 6);
+    }
+    // Worked out once for the mount and once a tick — not once a notification…
+    expect(drawn.mock.calls.length - before).toBe(11);
+    // …and the bands built once in all.
+    expect(ofThisPlan()).toBe(1);
+    // One commit per handing-over, never more.
+    expect(commits).toBeLessThanOrEqual(1 + 10 * 4);
+    mounted.unmount();
+  });
 });

@@ -139,7 +139,13 @@ import type { RideMetricId } from '../ride/metrics';
 import { metricSentence, metricText, presentationFor } from '../ride/MetricGrid';
 import type { RoutePort } from '../routes/store-port';
 import { useRideSnapshot } from '../ride/useRideController';
-import { hrefFor, hrefForActivity, hrefForGameRoute, routeById } from '../shell/routes';
+import {
+  hrefFor,
+  hrefForActivity,
+  hrefForFileJob,
+  hrefForGameRoute,
+  routeById,
+} from '../shell/routes';
 import { useUnits } from '../units/context';
 import {
   formatDistance,
@@ -300,7 +306,7 @@ function GettingStarted({
           <a href={hrefFor(routeById('workouts'))}>Follow a workout</a> on a smart trainer.
         </li>
         <li>
-          <a href={hrefFor(routeById('transfer'))}>Bring rides in</a> from a FIT, GPX or TCX file.
+          <a href={hrefForFileJob('import')}>Bring rides in</a> from a FIT, GPX or TCX file.
         </li>
       </ul>
     </section>

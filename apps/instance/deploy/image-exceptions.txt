@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Images the hosted box may run that are NOT Docker Hardened Images (#3776).
+#
+# REL005 (scripts/check-repo-rules.sh) refuses every image apps/instance/Dockerfile
+# and apps/instance/deploy/vps/ name unless it is a Docker Hardened Image from the
+# project's mirror, ghcr.io/openzigs/dhi/<name>@sha256:..., or its repository is
+# named here. An image named here is still pinned by digest: REL005 refuses a tag.
+#
+# One entry per line:  <repository> #<issue that approved it> <why there is no DHI>
+# The repository has no tag and no digest; Docker Hub's `restic/restic` and
+# `docker.io/restic/restic` are the same entry. Removing an entry while an image
+# still uses it turns REL005 red.
+
+# DHI has no restic image (catalog checked 2026-12-05). The owner's ruling of
+# 2026-12-05 on #3776: the upstream image, pinned by digest, as a named
+# exception, and scanned for CVEs. Used by the off-box backup (#3731).
+docker.io/restic/restic #3776 DHI has no restic image; the upstream image, digest-pinned and CVE-scanned, by the owner's ruling of 2026-12-05
+

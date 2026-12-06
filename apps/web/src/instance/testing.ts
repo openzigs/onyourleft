@@ -46,6 +46,8 @@ import type {
   InstancePort,
   InstanceState,
   KeysOutcome,
+  RecoverOutcome,
+  RecoveryAddress,
   RenameOutcome,
 } from './instance-port';
 import {
@@ -102,8 +104,17 @@ export interface ScriptedInstance {
     changes: readonly AccountChangeEntry[];
     /** This device's mark in it (#1208): the notices are the other keys' entries after it. */
     acknowledgedThrough: number;
+    /** The athlete's recovery addresses (#3742), as the device list answers them. */
+    addresses: readonly RecoveryAddress[];
+    /** An address given and awaiting its mailed code (#3742), or `undefined`. */
+    pendingAddress: string | undefined;
+    /** Whether the one-device nudge was set aside on this device (#3742). */
+    nudgeDismissed: boolean;
   };
 }
+
+/** The code a scripted instance "mails" to a recovery address (#3742). */
+export const SCRIPTED_MAILED_CODE = 'mnpq-rstv';
 
 /** A fingerprint a scripted card carries: 52 base32 characters, padding bits clear. */
 export const SCRIPTED_FINGERPRINT = `${'ABCD'.repeat(12)}EFGA`;
@@ -144,7 +155,8 @@ const OTHER_DEVICE_KEY = 'b2'.repeat(32);
 /**
  * The account-change log behind {@link SCRIPTED_DEVICES} (#1208): this device
  * linked the other, and the other then gave a recovery address and made a
- * link code — two notices on this device until it acknowledges them.
+ * link code — three notices on this device until it acknowledges them: the
+ * key its code added (#3744), the address and the other's code.
  */
 export const SCRIPTED_ACCOUNT_CHANGES: readonly AccountChangeEntry[] = [
   {
@@ -210,6 +222,12 @@ export interface ScriptedInstanceOptions {
   readonly claimAnswer?: ClaimOutcome;
   /** What `signInAsOwner` answers, when not a plain success (#2823). */
   readonly ownerSignInAnswer?: ConnectOutcome;
+  /** What `recover` answers (#3742), when not a plain success. */
+  readonly recoverAnswer?: RecoverOutcome;
+  /** The devices the instance holds, when not {@link SCRIPTED_DEVICES}. */
+  readonly devices?: readonly InstanceDevice[];
+  /** The recovery addresses it holds (#3742); none unless given. */
+  readonly addresses?: readonly RecoveryAddress[];
 }
 
 /** The six digits a scripted claim shows (#2823). */
@@ -226,12 +244,15 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
       displayName: 'Rider',
       sourceUrl:
         'https://github.com/openzigs/onyourleft/tree/0123456789abcdef0123456789abcdef01234567',
-      devices: SCRIPTED_DEVICES,
+      devices: options.devices ?? SCRIPTED_DEVICES,
       pin: options.pin,
       termsVersion: null,
       termsRead: undefined,
       changes: SCRIPTED_ACCOUNT_CHANGES,
       acknowledgedThrough: 0,
+      addresses: options.addresses ?? [],
+      pendingAddress: undefined,
+      nudgeDismissed: false,
     },
     port: {
       current: () => {
@@ -349,7 +370,7 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
       devices: () => {
         calls.push('devices');
         const answer: DevicesOutcome = scripted.held.connected
-          ? { kind: 'listed', devices: scripted.held.devices }
+          ? { kind: 'listed', devices: scripted.held.devices, addresses: scripted.held.addresses }
           : { kind: 'unavailable', text: 'not connected' };
         return Promise.resolve(answer);
       },
@@ -361,8 +382,11 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
           ? {
               kind: 'read',
               changes: held.changes,
+              // As the instance tells them (#3744): a key added, to every key but itself.
               notices: held.changes.filter(
-                (entry) => entry.id > held.acknowledgedThrough && entry.actorKey !== me,
+                (entry) =>
+                  entry.id > held.acknowledgedThrough &&
+                  (entry.kind === 'key_added' ? entry.subjectKey !== me : entry.actorKey !== me),
               ),
               acknowledgedThrough: held.acknowledgedThrough,
             }
@@ -414,6 +438,54 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
         if (options.renameAnswer !== undefined) return Promise.resolve(options.renameAnswer);
         scripted.held.displayName = name;
         return Promise.resolve({ kind: 'renamed', displayName: name } as const);
+      },
+      recover: (card, recoveryCode, reset) => {
+        calls.push(`recover ${card} ${recoveryCode}${reset ? ' reset' : ''}`);
+        const answer: RecoverOutcome = options.recoverAnswer ?? { kind: 'connected' };
+        if (answer.kind === 'connected') scripted.held.connected = true;
+        return Promise.resolve(answer);
+      },
+      addRecoveryAddress: (address) => {
+        calls.push(`addRecoveryAddress ${address}`);
+        scripted.held.pendingAddress = address.trim();
+        return Promise.resolve({ kind: 'done' } as const);
+      },
+      confirmRecoveryAddress: (code) => {
+        calls.push(`confirmRecoveryAddress ${code}`);
+        const { held } = scripted;
+        if (held.pendingAddress === undefined || code.trim() !== SCRIPTED_MAILED_CODE) {
+          return Promise.resolve({ kind: 'refused', text: 'not the mailed code' } as const);
+        }
+        const at = 1_790_600_000;
+        held.addresses = [
+          ...held.addresses,
+          {
+            address: held.pendingAddress,
+            confirmedAt: at,
+            heldUntil: at + 7 * 86_400,
+            boundByKey: held.devices.find((each) => each.thisDevice)?.publicKey ?? null,
+          },
+        ];
+        held.pendingAddress = undefined;
+        return Promise.resolve({ kind: 'done' } as const);
+      },
+      clearRecoveryAddress: (address, recoveryCode) => {
+        calls.push(`clearRecoveryAddress ${address} ${recoveryCode}`);
+        const { held } = scripted;
+        const target = held.addresses.find((each) => each.address === address);
+        if (target === undefined) {
+          return Promise.resolve({ kind: 'refused', text: 'no such address' } as const);
+        }
+        if (target.heldUntil === null && recoveryCode.trim() === '') {
+          return Promise.resolve({ kind: 'refused', text: 'step-up required' } as const);
+        }
+        held.addresses = held.addresses.filter((each) => each !== target);
+        return Promise.resolve({ kind: 'done' } as const);
+      },
+      recoveryNudgeDismissed: () => scripted.held.nudgeDismissed,
+      dismissRecoveryNudge: () => {
+        calls.push('dismissRecoveryNudge');
+        scripted.held.nudgeDismissed = true;
       },
       markTermsRead: (version) => {
         calls.push(`markTermsRead ${version}`);
