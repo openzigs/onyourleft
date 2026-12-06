@@ -1794,10 +1794,51 @@ REL005_COMPLEX_IMAGE_KEY='^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]*["'"'"']?i
 # A double-quoted key with an escape (`"\x69mage":`) spells any name YAML
 # can, so what it names cannot be read here.
 REL005_ESCAPED_KEY='"[^"]*[\\][^"]*"[[:space:]]*:|^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+"[^"]*[\\]'
-REL005_COMPLEX_KEY='^[[:space:]]*(-[[:space:]]+)*[?]([[:space:]]|$)'
+REL005_COMPLEX_KEY='(^[[:space:]]*(-[[:space:]]+)*|[{,[][[:space:]]*)[?]([[:space:]]|$)'
+# A `type:` key (a long-form volume's) whose value is not, on the same line, a
+# type that mounts no image: `type: image` mounts one and runs its files
+# (#3806's second security review), and a value on the next line or behind an
+# anchor or a tag is a form this reader does not read.
+REL005_TYPE_KEY='(^|[^A-Za-z0-9_.-])["'"'"']?type["'"'"']?[[:space:]]*:'
+REL005_TYPE_OK='(^|[^A-Za-z0-9_.-])type:[[:space:]]+(volume|bind|tmpfs)([[:space:]]*[,}]|[[:space:]]*$|[[:space:]]+#)'
+REL005_TYPE_IMAGE='(^|[^A-Za-z0-9_.-])["'"'"']?type["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?image(["'"'"'[:space:],}]|$)'
 REL005_ALIAS='(^|[[:space:]{,[])[*][^][:space:]{},[]'
 REL005_MERGE='^[[:space:]]*(-[[:space:]]+)?<<:[[:space:]]*[*][A-Za-z0-9_.-]+[[:space:]]*$'
 REL005_TAG='(^|[[:space:]{,[])!'
+# _rel005_flow_open <line>: true when a `{` or `[` on the line is not closed on
+# it (or a `}` or `]` closes one opened before), counted outside quotes, a
+# `${...}` and a comment. A flow collection over several lines can hold a
+# complex key whose `?`, name and `:` are each on their own line (#3806's
+# second security review), and the committed file has none.
+_rel005_flow_open() {
+  local LC_ALL=C line="$1" depth=0 quote='' variable=0 i c previous=' '
+  for ((i = 0; i < ${#line}; i++)); do
+    c="${line:i:1}"
+    if [ -n "${quote}" ]; then
+      if [ "${quote}" = '"' ] && [ "${c}" = "\\" ]; then
+        i=$((i + 1))
+      elif [ "${c}" = "${quote}" ]; then
+        quote=''
+      fi
+    elif [ "${variable}" -gt 0 ]; then
+      case "${c}" in
+        '{') variable=$((variable + 1)) ;;
+        '}') variable=$((variable - 1)) ;;
+      esac
+    else
+      case "${c}" in
+        '"' | "'") quote="${c}" ;;
+        '$') [ "${line:i+1:1}" = '{' ] && { variable=1; i=$((i + 1)); } ;;
+        '#') [[ "${previous}" == [[:space:]] ]] && break ;;
+        '{' | '[') depth=$((depth + 1)) ;;
+        '}' | ']') depth=$((depth - 1)) ;;
+      esac
+    fi
+    previous="${c}"
+  done
+  [ "${depth}" -ne 0 ] || [ "${variable}" -ne 0 ]
+}
+
 _rel005_compose() {
   local file="$1" relative line number=0 value
   relative="${file#"${ROOT}"/}"
@@ -1817,6 +1858,14 @@ _rel005_compose() {
     fi
     if [[ "${line}" =~ ${REL005_COMPOSE_REFUSED} ]] || [[ "${line}" =~ ${REL005_COMPLEX_REFUSED} ]]; then
       report REL005 "${relative}:${number}: \`${BASH_REMATCH[2]}:\` can bring in an image REL005 does not read; under deploy/vps/ every image is an \`image:\` line (#3729)"
+      continue
+    fi
+    if [[ "${line}" =~ ${REL005_TYPE_KEY} ]] && ! [[ "${line}" =~ ${REL005_TYPE_OK} ]]; then
+      report REL005 "${relative}:${number}: a \`type:\` that is not \`volume\`, \`bind\` or \`tmpfs\` on its own line; \`type: image\` mounts an image REL005 does not read, and runs its files (#3729)"
+      continue
+    fi
+    if _rel005_flow_open "${line}"; then
+      report REL005 "${relative}:${number}: a \`{\` or \`[\` that does not close on its line; a flow collection over several lines can hold a key REL005 does not read (\`{ ?\` / \`image\` / \`: ...\`); write it on one line or as a block (#3729)"
       continue
     fi
     if ! [[ "${line}" =~ ^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*(.*)$ ]]; then
@@ -1852,7 +1901,7 @@ _rel005_compose() {
 }
 
 check_hardened_images() {
-  local file
+  local file line number
   _rel005_load_exceptions
   if [ -f "${ROOT}/apps/instance/Dockerfile" ]; then
     _rel005_dockerfile "${ROOT}/apps/instance/Dockerfile"
@@ -1866,6 +1915,23 @@ check_hardened_images() {
     _rel005_ignored "${file}" ||
       report REL005 "${file#"${ROOT}"/}: a symbolic link, which compose and Docker follow to a file REL005 does not read; commit the file itself (#3729)"
   done < <([ -d "${ROOT}/apps/instance/deploy" ] && find "${ROOT}/apps/instance/deploy" \( -name .git -o -name node_modules \) -prune -o -type l -print | LC_ALL=C sort)
+  # #3806's second security review: a long-form volume of `type: image`
+  # mounts an image and runs its files. deploy/vps/'s compose files are read
+  # line by line below; every other file under deploy/ is held to no such
+  # line at all.
+  while IFS= read -r file; do
+    case "${file}" in
+      "${ROOT}/apps/instance/deploy/vps/"*.yaml | "${ROOT}/apps/instance/deploy/vps/"*.yml) continue ;;
+    esac
+    number=0
+    while IFS= read -r line || [ -n "${line}" ]; do
+      number=$((number + 1))
+      [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+      if [[ "${line}" =~ ${REL005_TYPE_IMAGE} ]]; then
+        report REL005 "${file#"${ROOT}"/}:${number}: \`type: image\` mounts an image no rule reads, and runs its files; under deploy/ no volume is an image (#3729)"
+      fi
+    done < "${file}"
+  done < <([ -d "${ROOT}/apps/instance/deploy" ] && find "${ROOT}/apps/instance/deploy" \( -name .git -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)
   [ -d "${ROOT}/apps/instance/deploy/vps" ] || return 0
   while IFS= read -r file; do
     case "${file##*/}" in

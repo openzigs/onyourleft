@@ -5519,6 +5519,46 @@ for link in vps/compose.override.yaml home/compose.yaml; do
     "apps/instance/deploy/${link}: a symbolic link"
 done
 
+# #3806's second security review: a complex key inside a flow collection that
+# spans lines, and an image mounted as a volume. `docker compose config`
+# resolved each to an unpinned image (or an inline Dockerfile).
+for form in 'evil: { ?|  image|: docker.io/library/nginx:1 }' \
+  'evil: { ?|  "image"|: docker.io/library/nginx:1 }' \
+  '<<: { ?|  image|: docker.io/library/nginx:1 }' \
+  '<<: [ ?|  image|: docker.io/library/nginx:1 ]' \
+  'evil: { ?|  build|: {context: ., dockerfile_inline: "FROM docker.io/library/nginx:1"} }' \
+  'evil: {|  ? image|  : docker.io/library/nginx:1 }'; do
+  new_fixture
+  IFS='|' read -r -a lines <<< "${form}"
+  vps_compose "${lines[@]}"
+  assert_violation "a flow collection over several lines fails: ${form%%|*}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a \`{\` or \`[\` that does not close on its line"
+done
+for form in 'x: { ? a }' 'x: [a, ? b]' 'x: [a,? b]'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "a complex key after { [ or , fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a complex key"
+done
+for form in '- type: image' '- "type": "image"' "- {type: image, source: docker.io/library/nginx:1, target: /x}" \
+  '- type:' '- type: &t image' '- type: !!str image'; do
+  new_fixture
+  vps_compose "volumes:" "  ${form}" "    source: docker.io/library/nginx:1" "    target: /x"
+  assert_violation "a volume type that is not volume, bind or tmpfs on its line fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:4: a \`type:\` that is not"
+done
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/home"
+printf 'services:\n  x:\n    volumes:\n      - type: image\n        source: nginx\n        target: /x\n' \
+  > "${fixture_root}/apps/instance/deploy/home/compose.yaml"
+assert_violation "type: image anywhere else under deploy/ fails" REL005 \
+  "apps/instance/deploy/home/compose.yaml:4: \`type: image\` mounts an image"
+new_fixture
+vps_compose "image: ${DHI_RUN}" "command: ['node', 'a', '\${X:-[}']" 'entrypoint: ["a", "{"]' \
+  "x: {a: [b, c]} # [ in a comment" "volumes:" "  - type: bind" "    source: ." "    target: /x" \
+  "  - {type: tmpfs, target: /y}" "  - type: volume # data" "environment:" "  A: \${X:-[}"
+assert_clean "a flow collection closed on its line, brackets in quotes, a variable and a comment, and bind, tmpfs and volume types pass"
+
 new_fixture
 vps_compose "build:" "  dockerfile_inline: FROM docker.io/library/nginx:1"
 assert_violation "a build: with dockerfile_inline: fails at the build:" REL005 \

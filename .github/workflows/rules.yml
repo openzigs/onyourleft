@@ -391,6 +391,12 @@ jobs:
       #   could push there; this is what makes REL005 and IMG008's trust in it
       #   sound. cosign and regctl come from the step before this one. Its
       #   suite uses a stand-in verifier and no registry.
+      #   compose images -- #3729 (#3806's second security review). The VPS
+      #   compose files as `docker compose config` resolves them, held to the
+      #   Docker Hardened Image rule: the authoritative half of REL005's line
+      #   reader, which two reviews in a row got past. Compose is on the
+      #   standard runner; `config` needs no daemon, no registry and no
+      #   secret. Its suite runs the real Compose over throwaway trees.
       #   DHI verify and mirror script tests, CVE scan script tests -- #3776.
       #   The suites of the scripts mirror-base-image.yml's `dhi` job and
       #   scan-instance-image.yml run, neither of which runs on every pull
@@ -476,6 +482,8 @@ jobs:
           'instance bundle script tests' 'bash scripts/make-instance-bundle.test.sh'
           'DHI pins' 'bash scripts/verify-dhi-pins.sh'
           'DHI pins script tests' 'bash scripts/verify-dhi-pins.test.sh'
+          'compose images' 'bash scripts/check-compose-images.sh'
+          'compose images checker tests' 'bash scripts/check-compose-images.test.sh'
           'DHI verify script tests' 'bash scripts/verify-dhi-image.test.sh'
           'DHI mirror script tests' 'bash scripts/mirror-dhi-image.test.sh'
           'CVE scan script tests' 'bash scripts/scan-image-cves.test.sh'

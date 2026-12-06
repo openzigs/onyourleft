@@ -135,6 +135,65 @@ function durationMs(text: string): number {
 }
 
 describe('deploy/vps/compose.yaml — what is published (#3729)', () => {
+  // #3806's second security review: REL005 reads `image:` lines, and Compose
+  // has other keys that bring in an image (`build`, a `type: image` volume,
+  // `models`, `provider`). Every key each service uses is named here, so a
+  // new one fails until someone reads it; scripts/check-compose-images.sh
+  // holds the resolved model to an allow-list as well.
+  it('gives each service exactly the keys it is known to use, and no other', () => {
+    const keys = (name: string): string[] =>
+      [...service(name).matchAll(/^ {4}([^\s#][^:]*):/gm)].map((match) => match[1] ?? '').sort();
+    const hardening = ['cap_drop', 'mem_limit', 'pids_limit', 'read_only', 'security_opt'];
+    const expected: Record<string, string[]> = {
+      migrate: ['<<', 'command', 'healthcheck', 'restart', 'tmpfs', 'volumes', ...hardening],
+      instance: [
+        '<<',
+        'depends_on',
+        'environment',
+        'networks',
+        'restart',
+        'stop_grace_period',
+        'tmpfs',
+        'ulimits',
+        'volumes',
+        ...hardening,
+      ],
+      backup: [
+        '<<',
+        'command',
+        'depends_on',
+        'healthcheck',
+        'restart',
+        'stop_grace_period',
+        'tmpfs',
+        'volumes',
+        ...hardening,
+      ],
+      caddy: [
+        'depends_on',
+        'environment',
+        'image',
+        'networks',
+        'ports',
+        'restart',
+        'ulimits',
+        'volumes',
+        ...hardening,
+      ],
+    };
+    for (const name of SERVICE_NAMES) {
+      expect(keys(name), name).toEqual([...(expected[name] ?? [])].sort());
+    }
+    // The anchor the three merge is the image and nothing else.
+    expect(
+      /^x-instance-image: &instance-image\n((?: {2}.*\n| *#.*\n)+)/m
+        .exec(COMPOSE)?.[1]
+        ?.split('\n')
+        .filter((line) => /^ {2}[^\s#]/.test(line))
+        .map((line) => line.trim().split(':')[0]),
+    ).toEqual(['image']);
+  });
+
   it('runs migrate, instance, backup and caddy, and no tunnel', () => {
     expect(SERVICE_NAMES).toEqual(['migrate', 'instance', 'backup', 'caddy']);
     expect(CODE).not.toMatch(/cloudflared|tailscale\/tailscale/);

@@ -829,6 +829,15 @@ bash scripts/check-instance-image.sh
 # The provenance reader's suite: jq and a stand-in pin listing, no Docker.
 bash scripts/check-build-provenance.test.sh
 
+# The VPS compose files as Docker Compose resolves them (#3729, #3806's second
+# security review): the authoritative half of REL005's compose reader. Every
+# service's image a pinned ghcr.io/openzigs/dhi/ image or the instance image's
+# placeholder, service keys on an allow-list, no `type: image` volume. Needs
+# `docker compose` (no daemon: `config` only parses) and jq, and fails without
+# them. Its suite runs the real Compose over throwaway trees, about 10 s.
+bash scripts/check-compose-images.sh
+bash scripts/check-compose-images.test.sh
+
 # Its own suite (#841). A fake `docker`, `curl` and `sleep` go first on PATH,
 # the way check-third-party-notices.test.sh fakes `pnpm`, so it needs no Docker
 # and waits for nothing; every IMG id has a case that goes red. 71 cases on

@@ -133,7 +133,14 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   instruction line and any `<<` are refused. Since #3729 (#3779's review, F4) it fails closed on a
   compose file under `deploy/vps/` too: an image is an `image: <reference>` line, and an alias on it,
   `image` as a key in any other form, `build:`, `extends:`, `include:` and a file type it does not
-  read are findings. It is the fast check; the authoritative one is
+  read are findings. Two security reviews on #3806 found forms that line reader passed, so the
+  compose half has an authoritative check too: `scripts/check-compose-images.sh` (the `compose images`
+  entry of the `checks` shard, with its suite) asks `docker compose config --format json`, with every
+  profile on and placeholder values, for the model the box would run, from the directory's own file
+  set and from `compose.yaml` with each other YAML file beside it. It fails unless every service's
+  image is a pinned mirror image or the instance image's placeholder, every service key is on an
+  allow-list, no volume is of `type: image`, and no other `image` key is anywhere; and it fails
+  closed when Compose is missing or refuses the file. For the Dockerfile it is the fast check; the authoritative one is
   `IMG012` in the required image check, which builds with `BUILDX_METADATA_PROVENANCE=max` and
   fails unless every image BuildKit's provenance says the build resolved is a pin
   `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to
