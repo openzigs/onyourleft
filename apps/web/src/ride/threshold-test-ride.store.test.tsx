@@ -23,6 +23,7 @@ import {
   type HeartRateHoldContext,
   type WorkoutTemplate,
 } from '@onyourleft/domain';
+import { deviceId } from '@onyourleft/sensors';
 import { createSimulator, ftmsTrainer, type SimulatorBench } from '@onyourleft/sensors/simulator';
 import {
   activityId,
@@ -549,6 +550,30 @@ describe('after the effort, the trainer is described one way only — #3832', ()
     });
     expect(targetSentences()).toEqual(['has been released']);
     expect(document.body.textContent?.split(TEST_OVER_REASON)).toHaveLength(2);
+    on.controller.dispose();
+  });
+
+  it('the ramp, its release confirmed and then control taken away: no longer "released"', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await rideTo(on, stepStarts(5));
+    on.controller.finishTestEffort();
+    await on.ride(3);
+    mounted = await mount(rideView(on));
+    await settle();
+    expect(on.controller.getSnapshot().workout?.test?.over).toBe(TEST_OVER_REASON);
+    // The machine takes control away (0xFF). The session's `holding` outlives
+    // it, still the floor; only the control client's own word has changed.
+    on.bench.device(deviceId('kickr')).script({ kind: 'control-permission-lost' });
+    on.bench.advance(seconds(1));
+    await settle();
+    expect(on.controller.getSnapshot().trainer.hasControl).toBe(false);
+    expect(on.controller.getSnapshot().workout?.test?.over).toBeUndefined();
+    // The card says what is true now: this app has no control. No sentence
+    // about a target, and not the one about a release.
+    expect(document.body.textContent).toContain('This app does not have control of the trainer.');
+    expect(targetSentences()).not.toContain('has been released');
+    expect(document.body.textContent).not.toContain('has been released');
     on.controller.dispose();
   });
 
