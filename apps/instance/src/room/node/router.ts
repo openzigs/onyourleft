@@ -634,9 +634,23 @@ export class RoomRouter {
    * A `node:http` server's `upgrade` event. Answers `true` when the path was a
    * room socket (handled, one way or another), `false` when it was not the
    * router's, so the caller can refuse it.
+   *
+   * ⚠️ **It must not throw.** It runs inside the server's `upgrade` listener,
+   * where nothing catches: an error here ends the instance's process, and
+   * every room with it. The request-target is whatever a client typed, and
+   * Node's HTTP parser passes on targets the URL parser refuses (`//`, `/\`),
+   * so one that is no URL is answered 400 here — handled — and nothing of it
+   * is logged.
    */
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-    const roomId = ROOM_SOCKET_PATH.exec(new URL(request.url ?? '/', 'http://x').pathname)?.[1];
+    let pathname: string;
+    try {
+      pathname = new URL(request.url ?? '/', 'http://x').pathname;
+    } catch {
+      refuseHttp(socket, 400, 'Bad Request');
+      return true;
+    }
+    const roomId = ROOM_SOCKET_PATH.exec(pathname)?.[1];
     if (roomId === undefined) return false;
     stopReading(socket);
     void this.#route(roomId, request, socket, head).catch(() => {

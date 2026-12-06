@@ -10,7 +10,7 @@
 
 import { spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1169,6 +1169,123 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
       expect((await fresh.getRoomCourse('race-1'))?.raceStartedAt).not.toBeNull();
     } finally {
       await fresh.close();
+    }
+  });
+});
+
+/**
+ * One upgrade request on a raw socket, as a client that follows no URL rules
+ * sends it: what was answered, whole, once the instance has closed the
+ * connection — or what had arrived by `WELCOMES_WAIT_MS`, with `closed` false.
+ */
+function rawUpgrade(port: number, target: string): Promise<{ answer: string; closed: boolean }> {
+  return new Promise((resolve) => {
+    let answer = '';
+    const socket = connect(port, '127.0.0.1');
+    const late = setTimeout(() => {
+      socket.destroy();
+      resolve({ answer, closed: false });
+    }, WELCOMES_WAIT_MS);
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      answer += chunk;
+    });
+    socket.on('error', () => undefined);
+    socket.once('close', () => {
+      clearTimeout(late);
+      resolve({ answer, closed: true });
+    });
+    socket.write(
+      `GET ${target} HTTP/1.1\r\nHost: instance.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+        'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
+    );
+  });
+}
+
+describe('an upgrade whose target is no URL', () => {
+  let spawned: ChildProcessByStdio<null, Readable, Readable> | undefined;
+  afterEach(() => {
+    if (spawned?.exitCode === null && spawned.signalCode === null) spawned.kill('SIGKILL');
+    spawned = undefined;
+  });
+
+  it('is answered 400 and closed, the instance stays up, a ride under way goes on, and nothing of the target is printed', async () => {
+    const dir = await freshDirectory();
+    const path = join(dir, 'instance.sqlite');
+    await migrateForDeploy(path);
+    const report = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      expect(
+        await runCommand(
+          ['room-open', 'ride-1', '--kind', 'ride', '--length', '100000', '--countdown', '0'],
+          { database: path },
+        ),
+      ).toBe(0);
+    } finally {
+      report.mockRestore();
+    }
+    const port = await freeLoopbackPort();
+    // The instance as `serve.ts` runs it, in a process of its own: what an
+    // error nothing catches ends is that process, with every room in it.
+    const child = spawn(process.execPath, [MAIN], {
+      cwd: INSTANCE,
+      env: {
+        ...process.env,
+        OYL_INSTANCE_COMMIT: COMMIT,
+        OYL_INSTANCE_PORT: String(port),
+        OYL_INSTANCE_DATABASE: path,
+        OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
+        OYL_INSTANCE_REGISTRATION: 'open',
+        OYL_INSTANCE_ROOM_WORKERS: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    spawned = child;
+    let printed = '';
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', (chunk: Buffer | string) => {
+        printed += chunk.toString();
+      });
+    }
+    const listening = listeningOn(child);
+    listening.catch(() => undefined);
+    const url = `http://127.0.0.1:${String(port)}`;
+    expect(await listening).toBe(url);
+    const ann = await signIn(url, 'Ann');
+    const annSocket = await joinRoom(
+      wsUrl(url),
+      'ride-1',
+      await ticket(url, ann.sessionToken, 'ride-1'),
+    );
+    clients.push(annSocket);
+    await until(() => annSocket.messages.length > 0, 'a welcome', WELCOMES_WAIT_MS);
+
+    const printedBefore = printed.length;
+    // Each is a request-target Node's HTTP parser passes on and the URL parser
+    // refuses; the last carries a query, which is no more printed than a path.
+    const targets = ['//', '//[', '//x:y/', '/\\', '//[oyl-probe?ticket=oyl-probe-secret'];
+    for (const target of targets) {
+      const { answer, closed } = await rawUpgrade(port, target);
+      expect(answer.split('\r\n')[0], target).toBe('HTTP/1.1 400 Bad Request');
+      expect(closed, target).toBe(true);
+    }
+
+    // The same process, still serving; and the ride Ann is in, still sending frames.
+    expect(child.exitCode).toBeNull();
+    expect(child.signalCode).toBeNull();
+    expect((await fetch(`${url}/health`)).status).toBe(200);
+    const framesBefore = annSocket.messages.filter((m) => m.type === 'frame').length;
+    annSocket.report(1, 200);
+    await until(
+      () => annSocket.messages.filter((m) => m.type === 'frame').length > framesBefore,
+      'a frame after the refused upgrades',
+      ACROSS_THE_LINE_WAIT_MS,
+    );
+    expect(annSocket.socket.readyState).toBe(annSocket.socket.OPEN);
+
+    const since = printed.slice(printedBefore);
+    for (const fragment of [...targets, 'oyl-probe', '127.0.0.1']) {
+      expect(since.includes(fragment), `printed: ${JSON.stringify(fragment)}`).toBe(false);
     }
   });
 });
