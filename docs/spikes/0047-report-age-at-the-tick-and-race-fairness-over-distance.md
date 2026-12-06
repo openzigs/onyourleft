@@ -339,7 +339,7 @@ Cued by the `clock`, drafting on:
 
 ### 5.3 What it costs
 
-1. **Everyone's own power takes effect 300 ms later.** Age at the tick goes from 5 to 505 ms for
+1. **Everyone's own power takes effect 300 ms later.** Age at the tick goes from 6 to 514 ms for
    the nearest rider to 300 to 800 ms (the tables above). The rider's own screen is the client's
    simulation and stays instant; what moves is how far the room's answer trails it, and so how far
    a correction pulls.
