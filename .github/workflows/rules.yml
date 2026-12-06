@@ -39,7 +39,10 @@
 #            the app launched in a booted simulator and still running 30 s on;
 #            since #3615 only when the change can affect the app
 #   changes  since #3615, the filter that decides whether `ios` runs: a
-#            diff and scripts/ios-affected.sh, seconds on `ubuntu-latest`
+#            diff and scripts/ios-affected.sh, seconds on `ubuntu-latest`;
+#            since #3767 also whether a PULL REQUEST runs `tests-1` to
+#            `tests-4` and `browser-1` to `browser-5`, through
+#            scripts/web-affected.sh (the merge queue and `main` always do)
 #
 # ⚠️ A new gate goes INSIDE one of those shards. A new job is a new shard, and
 # a shard the `rules` job does not `needs` is a gate that cannot block a merge:
@@ -366,23 +369,50 @@ jobs:
       #   so it is waiting rather than working and belongs here. The instance's
       #   Vitest project needs no step: it is one more project in the `tests`
       #   shard's run (docs/agents/ci.md section 4c says what that cost). ⚠️ The pull is
-      #   from ghcr.io/openzigs/, the project's mirror of Docker Hub's image
-      #   (#1231, IMG008), anonymous; the one registry this workflow needs that
-      #   nothing else does. An outage of it turns this red as IMG004, which
+      #   from ghcr.io/openzigs/dhi/, the project's mirror of the Docker
+      #   Hardened Images (#1231, #3778, IMG008), anonymous; the one registry
+      #   this workflow needs that nothing else does. An outage of it turns this red as IMG004, which
       #   names the registry rather than the Dockerfile (#841, docs/agents/ci.md
       #   section 4c). Its suite fakes `docker` on PATH and needs no Docker.
+      #   Since #3778 the build records BuildKit's provenance, and every image
+      #   the solve resolved must be a pin `DHI pins` verifies (IMG012,
+      #   scripts/check-build-provenance.sh): the authoritative half of REL005,
+      #   which cannot be misled by how the Dockerfile spells an image. The
+      #   build provenance checker tests are its suite: jq, no Docker.
       #   image layer checker and instance bundle script tests -- #2786. The
       #   suites of the two scripts instance-image.yml runs on the published
       #   image; plain bash, tar and zip, no Docker. The instance image check
       #   above runs the layer checker for real, on its own build, as IMG009.
-      #   mirror script tests -- #1231. The suite of the script
-      #   mirror-base-image.yml runs; a fake `skopeo`, no registry.
+      #   DHI pins -- #3778 (#3779's review, F2). Every
+      #   ghcr.io/openzigs/dhi/ image the Dockerfile and deploy/vps/ pin is
+      #   verified here, on GHCR, anonymously: Docker's signature, the signed
+      #   name and tag, and the attestations (scripts/verify-dhi-image.sh). A
+      #   name under that path proves nothing, since any branch's workflow
+      #   could push there; this is what makes REL005 and IMG008's trust in it
+      #   sound. cosign and regctl come from the step before this one. Its
+      #   suite uses a stand-in verifier and no registry.
+      #   compose images -- #3729 (#3806's second security review). The VPS
+      #   compose files as `docker compose config` resolves them, held to the
+      #   Docker Hardened Image rule: the authoritative half of REL005's line
+      #   reader, which two reviews in a row got past. Compose is on the
+      #   standard runner; `config` needs no daemon, no registry and no
+      #   secret. Its suite runs the real Compose over throwaway trees.
+      #   DHI verify and mirror script tests, CVE scan script tests -- #3776.
+      #   The suites of the scripts mirror-base-image.yml's `dhi` job and
+      #   scan-instance-image.yml run, neither of which runs on every pull
+      #   request: a fake `cosign`, `regctl` and `trivy`, no registry.
       #   basemap build script tests -- #1557. The suite of
       #   apps/web/tools/basemap/build.sh; fake `curl`, `git`, `java` and
       #   `mvn`, no network and no tiles.
       #   valhalla build and upload script tests -- #2320. The suites of
       #   apps/web/tools/valhalla/build-graph.sh (a fake `docker`) and
       #   upload.sh (a fake `aws` and `curl`): no image, no bucket, no network.
+      #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
+      #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
+      #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
+      #   for `/`, and synthetic fixtures only. No box, no network, no secret.
+      #   `vps shellcheck` reads those scripts; it is its own entry because
+      #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
       # Every one of these is also what it was before #651 in every other way:
       # the same command, and its failure fails the job. Most checkers need
@@ -399,6 +429,25 @@ jobs:
       # ⚠️ Nor, since #1285, `playwright install`: it was here because it is
       # mostly a download, and it is in each browser shard now (`browser-1` and
       # `browser-2` since #1362), the jobs that drive a browser.
+      # For `DHI pins` below (#3778): the verifier's two tools, the versions
+      # mirror-base-image.yml's dhi job uses, pinned by version AND by
+      # SHA-256 from each release's own checksum list (read on 2026-12-05):
+      # a release URL can be re-pointed, a checksum cannot.
+      - name: Install cosign and regctl
+        run: |
+          bin="${RUNNER_TEMP}/dhi-bin"
+          mkdir -p "${bin}"
+          curl -fsSL --retry 3 -o "${bin}/cosign" \
+            https://github.com/sigstore/cosign/releases/download/v2.6.6/cosign-linux-amd64
+          curl -fsSL --retry 3 -o "${bin}/regctl" \
+            https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64
+          printf '%s  %s\n' \
+            5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905 "${bin}/cosign" \
+            3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc "${bin}/regctl" |
+            sha256sum --check --strict
+          chmod +x "${bin}/cosign" "${bin}/regctl"
+          printf '%s\n' "${bin}" >> "${GITHUB_PATH}"
+
       - name: Checks, concurrently
         run: >-
           bash scripts/run-concurrently.sh
@@ -428,15 +477,26 @@ jobs:
           'demo build' 'pnpm --filter @onyourleft/web run build:demo'
           'instance image' 'bash scripts/check-instance-image.sh'
           'instance image checker tests' 'bash scripts/check-instance-image.test.sh'
+          'build provenance checker tests' 'bash scripts/check-build-provenance.test.sh'
           'image layer checker tests' 'bash scripts/check-image-layers.test.sh'
           'instance bundle script tests' 'bash scripts/make-instance-bundle.test.sh'
-          'mirror script tests' 'bash scripts/mirror-base-image.test.sh'
+          'DHI pins' 'bash scripts/verify-dhi-pins.sh'
+          'DHI pins script tests' 'bash scripts/verify-dhi-pins.test.sh'
+          'compose images' 'bash scripts/check-compose-images.sh'
+          'compose images checker tests' 'bash scripts/check-compose-images.test.sh'
+          'DHI verify script tests' 'bash scripts/verify-dhi-image.test.sh'
+          'DHI mirror script tests' 'bash scripts/mirror-dhi-image.test.sh'
+          'CVE scan script tests' 'bash scripts/scan-image-cves.test.sh'
           'basemap build script tests' 'bash apps/web/tools/basemap/build.test.sh'
           'valhalla build script tests' 'bash apps/web/tools/valhalla/build-graph.test.sh'
           'valhalla upload script tests' 'bash apps/web/tools/valhalla/upload.test.sh'
           'shard results checker tests' 'bash scripts/check-shard-results.test.sh'
           'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
+          'web change filter tests' 'bash scripts/web-affected.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
+          'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
+          'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
+          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as
@@ -614,6 +674,9 @@ jobs:
   # gate, leaves these three jobs.
   tests-1:
     name: Tests (1 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop, and docs/agents/ci.md section 4c "Shards
     # -- #1285". ⚠️ NOT a bound on a Vitest hang: Vitest cannot interrupt a
@@ -705,6 +768,9 @@ jobs:
 
   tests-2:
     name: Tests (2 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -789,6 +855,9 @@ jobs:
 
   tests-3:
     name: Tests (3 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -831,6 +900,9 @@ jobs:
 
   tests-4:
     name: Tests (4 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -928,6 +1000,9 @@ jobs:
   # #2376" has the measurements.
   browser-1:
     name: Browser gate (1 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop. The stops nested inside this one, on the
     # slower runner (docs/agents/ci.md section 4c "Shards -- #1285" has the
@@ -1077,6 +1152,9 @@ jobs:
   # `test:browser:shard-2` runs the `chromium` project over its own spec files.
   browser-2:
     name: Browser gate (2 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1125,6 +1203,9 @@ jobs:
   # have the CPU to themselves.
   browser-3:
     name: Browser gate (3 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1171,6 +1252,9 @@ jobs:
   # runs the `chromium` project over its own spec files.
   browser-4:
     name: Browser gate (4 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1217,6 +1301,9 @@ jobs:
   # runs the `chromium` project over its own spec files.
   browser-5:
     name: Browser gate (5 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1275,18 +1362,30 @@ jobs:
   # group and the commit before the push on `main`, and anything it cannot
   # read builds. Its suite runs in the `checks` shard.
   #
+  # Since #3767 it decides the Vitest and browser shards too, on a PULL REQUEST
+  # only: scripts/web-affected.sh writes `web=false` when the pull request's
+  # diff holds no path that can affect what they test (apps/web, apps/mobile,
+  # packages/, apps/instance outside deploy/ -- less its home deploy, which the
+  # instance's tests read -- the install, the root configuration, every
+  # workflow, and each document and script a test reads), and `web=true` on
+  # every other event. Those nine shards run on any answer but exactly 'false',
+  # and on any event but `pull_request` whatever it says: the merge queue and
+  # `main` test every change. Its suite, which derives the files the tests
+  # read, runs in the `checks` shard.
+  #
   # It is a shard like the others, in `rules`'s `needs:`, so a filter that
   # failed fails the required check rather than allowing a skip. It reads
   # `github.event.before` and the queue's `base_sha` and nothing from the
   # pull_request payload: a pull request's base is the test merge's own parent.
   # It installs nothing, and fetches the base commit's trees and not its blobs.
   changes:
-    name: iOS change filter
+    name: Change filter
     runs-on: ubuntu-latest
     # A checkout, one fetch and a diff: seconds. Five minutes is a stop.
     timeout-minutes: 5
     outputs:
       ios: ${{ steps.filter.outputs.ios }}
+      web: ${{ steps.web.outputs.web }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1304,6 +1403,14 @@ jobs:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           PUSH_BASE: ${{ github.event.before }}
         run: bash scripts/ios-affected.sh
+
+      # Writes `web=true` or `web=false`, and the reason to this job's summary.
+      # Every event but `pull_request` is `web=true` (#3767).
+      - name: Can this pull request affect the web tests and the browser gate
+        id: web
+        env:
+          EVENT: ${{ github.event_name }}
+        run: bash scripts/web-affected.sh
 
   # --- Shard 12 of 12: the iOS app, built and launched in a simulator (#1756) ---
   #
@@ -1518,8 +1625,13 @@ jobs:
   #   `changes` job succeeded AND wrote exactly 'false'. Then a skipped `ios`
   #   passes, and the log of this job says it was skipped as allowed. A failed
   #   or cancelled `ios` still fails; so does a skipped one on any other
-  #   answer, an empty one included; and every other shard is as strict as
-  #   before.
+  #   answer, an empty one included.
+  #
+  #   And since #3767 the nine Vitest and browser shards, on a PULL REQUEST
+  #   only, when the same `changes` job succeeded AND its `web` output is
+  #   exactly 'false'. Under `merge_group` and `push` that part is empty, so
+  #   a skipped test shard fails the check there whatever the filter said.
+  #   Every other shard (`checks`, `lint`, `changes`) is as strict as before.
   #
   # No `continue-on-error` anywhere in this file, for the same reason: on a job
   # it reports a failure here as `success`.
@@ -1539,5 +1651,5 @@ jobs:
       - name: Every shard succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIP_ALLOWED: ${{ needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '' }}
+          SKIP_ALLOWED: ${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}
         run: bash scripts/check-shard-results.sh

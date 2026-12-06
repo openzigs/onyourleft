@@ -545,7 +545,10 @@ apps/                 AGPL-3.0-or-later, without exception
                         500 ms that is also the keepalive — never a position
                         — and reconnecting by itself with a fresh ticket on a
                         bounded backoff, giving up inside the room's 60 s
-                        rejoin window), `snapshots.ts` (other riders drawn
+                        rejoin window; since #3750 also after four silent
+                        frame intervals, and at once when the app comes
+                        back to the front, through `foreground-port.ts`),
+                        `snapshots.ts` (other riders drawn
                         1.5 frames behind the room's clock, between the two
                         frames that bracket it, never past the newest),
                         `correction.ts` (the rider moved toward the room's

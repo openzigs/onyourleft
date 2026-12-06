@@ -83,12 +83,7 @@ import { adminCodeSha256 } from '../admin/code.ts';
 import { ADMIN_CONTENT_SECURITY_POLICY, adminResponse } from '../admin/headers.ts';
 import { INVITE_LIFETIME_SECONDS, readableCode } from '../auth/identity.ts';
 import type { OwnerClaim } from '../auth/owner-claim.ts';
-import {
-  addressKey,
-  createRateLimiter,
-  sweepPeriodMs,
-  type RateLimit,
-} from '../auth/rate-limit.ts';
+import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from '../auth/rate-limit.ts';
 import {
   analysisModelNameProblem,
   REGISTRATION_MODES,
@@ -592,7 +587,7 @@ export function createSetup(options: SetupOptions): Setup {
       return page(formRefusedPage(), 403);
     }
     // Counted before any code is looked at, so the Nth attempt is refused even with the right code.
-    const addressAllowed = perAddress.allow(addressKey(client.address ?? 'unknown'));
+    const addressAllowed = perAddress.allow(clientKey(client.address));
     if (!addressAllowed || !overall.allow('all')) {
       refuse('rate_limited');
       return page(lockedPage(options.name, 'too-many'), 429, { 'retry-after': '60' });

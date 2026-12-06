@@ -30,6 +30,12 @@
 # shard must succeed, as before. The `changes` job is itself a shard, so a
 # filter that failed fails the check rather than allowing anything.
 #
+# Since #3767 the list can name ten: on a PULL REQUEST whose filter
+# (scripts/web-affected.sh) wrote `web=false`, the `rules` job adds the four
+# Vitest shards and the five browser shards. Under `merge_group` and `push` it
+# adds none of them, so a skipped test shard fails there. The list is
+# space-separated, and a leading or doubled space is no entry.
+#
 # ⚠️ No shard at all fails as well (SHARD002). An aggregating job whose `needs:`
 # was emptied would otherwise succeed over nothing, which is the vacuous pass.
 #

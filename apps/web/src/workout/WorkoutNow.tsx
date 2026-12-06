@@ -70,6 +70,8 @@ const STATUS_TEXT: Readonly<Record<RideWorkoutSnapshot['status'], string>> = {
 /** The card's three labels — DRAFT for the owner (#3658). */
 export const TARGET_LABEL = 'Target';
 export const LEFT_LABEL = 'Left in this block';
+/** #3766: the 20-minute effort's one clock, in the Target slot (the words #3685 gave it). */
+export const LEFT_IN_TEST_LABEL = 'Left in the test';
 const NEXT_LABEL = 'Next';
 
 /** What follows the last block, after {@link NEXT_LABEL}. */
@@ -171,8 +173,13 @@ export interface WorkoutNowProps {
    * the pace guide in the band's place. The card then draws no `Target`
    * reading: the trainer is sent no target to pace by, and the effort's
    * screen says "Target" nowhere. "Holding … W." still says what it holds.
+   *
+   * #3766: and the time left in the test (`test-guidance.ts`
+   * §`timeLeftSeconds`) is drawn in the Target reading's slot, as the card's
+   * only clock. The effort is one block, so "Left in this block" said the same
+   * time beside it; the card now draws only one of the two.
    */
-  readonly selfPaced?: boolean;
+  readonly selfPaced?: { readonly leftInTestSeconds: number } | undefined;
 }
 
 /**
@@ -212,12 +219,7 @@ function NowReading({
   );
 }
 
-function Drawn({
-  workout,
-  hasControl,
-  testGuidance,
-  selfPaced = false,
-}: WorkoutNowProps): JSX.Element {
+function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps): JSX.Element {
   const step = workout.status === 'finished' ? undefined : nowNext(workout);
   const now =
     workout.nowRiding === undefined ? null : (
@@ -270,20 +272,31 @@ function Drawn({
   return (
     <div className="oyl-workout-now" data-oyl-workout-now="">
       <div className="oyl-workout-now__readings">
-        {selfPaced ? null : (
+        {selfPaced === undefined ? (
+          <>
+            <NowReading
+              label={TARGET_LABEL}
+              value={target === undefined ? NO_READING : String(target)}
+              unit={target === undefined ? undefined : 'W'}
+              heard={`${TARGET_LABEL}: ${target === undefined ? 'none confirmed' : `${String(target)} W`}`}
+            />
+            <NowReading
+              label={LEFT_LABEL}
+              value={left === undefined ? NO_READING : formatDuration(left)}
+              unit={undefined}
+              heard={`${LEFT_LABEL}: ${left === undefined ? 'none' : formatDuration(left)}`}
+            />
+          </>
+        ) : (
+          // #3766: the 20-minute effort — no Target (#3685), and the test's
+          // time left in its slot as the one clock: the effort is one block.
           <NowReading
-            label={TARGET_LABEL}
-            value={target === undefined ? NO_READING : String(target)}
-            unit={target === undefined ? undefined : 'W'}
-            heard={`${TARGET_LABEL}: ${target === undefined ? 'none confirmed' : `${String(target)} W`}`}
+            label={LEFT_IN_TEST_LABEL}
+            value={formatDuration(selfPaced.leftInTestSeconds)}
+            unit={undefined}
+            heard={`${LEFT_IN_TEST_LABEL}: ${formatDuration(selfPaced.leftInTestSeconds)}`}
           />
         )}
-        <NowReading
-          label={LEFT_LABEL}
-          value={left === undefined ? NO_READING : formatDuration(left)}
-          unit={undefined}
-          heard={`${LEFT_LABEL}: ${left === undefined ? 'none' : formatDuration(left)}`}
-        />
       </div>
       {protocol}
       {testGuidance}

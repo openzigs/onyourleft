@@ -44,6 +44,7 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `instance-full`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes). `worker="router"` counts what the main process refused itself, before any worker: a socket or a room past [its ceiling](#ceilings-on-rooms) |
 | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
+| `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, mails the [daily budget](#email-recovery) refused before connecting, mails dropped because the mail queue was full (#3781), and recovery codes not mailed because one account reached its cap while the recovery share was under pressure (#3781). Alert on any failure, budget refusal, drop or cap |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
 only a route pattern, a status, an error code or close reason, a worker's index or a quantile —
@@ -68,10 +69,27 @@ A line is a problem when it is one of a closed list (`log.ts` §`isProblem`): a 
 `analysis-model`, `picture-model` or `history-index` `off` for a reason other than `not-set` (each is
 optional, so one never set is not a problem, #2859), `instance-keys` not `ready`, a
 `hosted-model-key` that is `no-secret` or `unreadable`, `voice` off for a reason other than
-`not-set`, and a `room-socket-closed` for `room-lost`. Every other line, a `200` request included, is
+`not-set`, a `room-socket-closed` for `room-lost`, and a `mail` that `failed` or was `refused` by the
+daily budget (#3734). Every other line, a `200` request included, is
 not kept. They are **gone when the instance restarts**, and are never written to the database or a
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
+
+## Inside the container: there is no shell
+
+The instance image is moving to a **Docker Hardened Image**
+([#3776](https://github.com/openzigs/onyourleft/issues/3776)), which has no shell and no package
+manager, so `docker compose exec instance sh` (or `bash`) will not work and nothing in this guide
+asks for it. Every operator command is Node, which the image does have:
+`docker compose exec instance node src/operator/cli.ts <command>`, as each section here shows.
+
+To look around inside a running container anyway, use **Docker Debug**
+(`docker debug <container>`), which attaches a toolbox shell to the container without changing the
+image. Where Docker Debug is not available (Docker Engine on a server, without Docker Desktop), start
+a throwaway container that shares the instance's processes, network and volumes, from an image that
+has a shell:
+`docker run --rm -it --pid container:<container> --network container:<container> --volumes-from <container> <an image with a shell> sh`.
+Either one leaves the running instance as it was.
 
 ## Sizing
 
@@ -114,13 +132,28 @@ else stops the instance at start-up, naming the variable.
 At a ceiling the next join is refused **before anything in the room changes**: the app is sent
 `refuse instance-full` and the socket is closed `4007` ([close codes](#room-close-codes)), and it
 tells the rider *"This instance is full. Try again in a few minutes."* and asks nothing more until
-they try again. An app from before the ceilings (room protocol 5, still seated until the next store
+they try again. A rider who already holds a seat in the room is the exception: the app reads the
+refusal as a lost connection and tries again with its backoff, inside the seat's rejoin window. An app from before the ceilings (room protocol 5, still seated until the next store
 release) cannot read that refusal: it is sent the `4007` close alone, reads it as a lost
-connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is never refused by a ceiling**: their held
+connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is not kept out by a ceiling**: their held
 seat is already counted, and a socket past the socket ceiling is still taken, one per held seat,
-on condition that it rejoins one. Before its hello nobody can tell a rejoin from a stranger, so
-when those places are all taken the oldest socket in them that has not said hello is let go
-(`4007`) for the newcomer: a stranger keeping quiet cannot keep a rider out of their seat. A socket
+on condition that it rejoins one, in a room that is running. The app puts a **rejoin token** on such
+a socket, which the instance sent it beside the ticket: by it the instance knows the rider before
+their hello, lets the oldest stranger's socket in those places go (`4007`) for them at once, and
+never lets theirs go for a stranger. The token is not the ticket and seats nobody; it is in the
+socket's address (`?rejoin=…`), so a proxy's access log may show it, and it is worth nothing once
+its ticket is used or 30 seconds old. An app from before the token, and any socket whose token
+proves no held seat, is treated as a stranger until its hello: when those places are all taken the
+oldest such socket that has not said hello is let go (`4007`) for the newcomer, so a stranger
+keeping quiet cannot keep a rider out of their seat. A socket is known by its token only while its
+rider's seat is still held: once the rider is seated again, any other socket they left open with the
+token is a stranger's. An app from before the token bears one cost: a rider known by their token may
+take its socket's place in its first 2 seconds, before its hello arrives, at most once per held seat
+in any 2 seconds; it reads the `4007` as a lost connection and tries again. A stranger's socket
+in such a place is not let go for another stranger in its first **2 seconds**, so that a burst of new sockets cannot
+push out a rider who is still saying hello (the newcomer is refused instead, and a rider who
+holds a seat tries again), and a socket for a
+room that does not exist or is over, or whose room worker was not ready, lets nobody go. A socket
 that is not seated **10 seconds** after it opens is closed `1008 hello-expected`, so the socket
 ceiling is spent on riders; a socket the room closes whose app does not answer the close within
 **1 second** is cut off, so it stops counting then. `/metrics` shows each count
@@ -703,7 +736,8 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   setup, drill and check logs (`setup-log.txt`, `setup-log-*.txt`, `setup-log-*.md`,
   `*.setup-log`, `drill-*.txt`, `*.check.log`), `*.token`, `grafana-*.json` exports, the deploy's
   `known_hosts`, `ssh_config` and `*.pub`, Caddy's `caddy_data/` and `caddy_config/`,
-  `tailscaled.state` and exported Tailscale policy files; and a `.bak` or `~` backup of any of them. A committed template holds
+  `tailscaled.state` and exported Tailscale policy files; a `.bak` or `~` backup of any of them;
+  and anything under a directory with one of those names. A committed template holds
   placeholders only, and only these names are allowed: `*.env.example` (`instance.env.example`),
   `.mcp.json.example`, `restic-password*.example` and `*.tfstate*.example`. Nothing under a
   `secrets/` directory is ever a template. The list is `scripts/hosted-secret-paths.txt`.
@@ -889,13 +923,97 @@ plaintext key route exists. `model-key set`, the operator command, is unchanged.
 
 ## Email recovery
 
-Email recovery is off unless the operator hands the instance a mailer; `apps/instance/src/instance.ts`
-hands none today, so every email-recovery route answers `not_found` on a running instance. Whoever
-writes one, read this first (#1194, ADR 0047 D-8).
+Email recovery is off unless you configure SMTP; with `OYL_INSTANCE_SMTP_HOST` empty, every
+email-recovery route answers `not_found` (#1194, ADR 0047 D-8).
+
+**Turning it on (#3734).** Set `OYL_INSTANCE_SMTP_HOST`, `OYL_INSTANCE_SMTP_TLS` (`implicit` or
+`starttls`), `OYL_INSTANCE_SMTP_USER` and `OYL_INSTANCE_SMTP_FROM`, and put the SMTP password, alone,
+in the file `smtp-password` in `OYL_INSTANCE_SECRETS_DIR`: never in `.env`. `.env.example` says what
+each one takes. Anything wrong refuses to start, naming the variable and never its value. The mailer
+(`apps/instance/src/mail/smtp-mailer.ts`, over `nodemailer`):
+
+- **always uses TLS with the certificate verified.** There is no plaintext setting; with `starttls`, a
+  server that does not offer STARTTLS is refused before the password or any address is sent. Connecting,
+  the greeting and a stalled send each time out.
+- **keeps a global daily send budget**, `OYL_INSTANCE_MAIL_DAILY_BUDGET` (80 unless set; keep it under
+  your provider's daily limit). Every mail counts, confirmations and recovery codes alike, per UTC
+  day, in the database, so a restart does not reset it. Over it, a send is refused before any
+  connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
+  does. A send that fails still counts: the provider may have counted it.
+- **keeps a share of that budget for recovery codes, and a share for notices.** A confirmation mail
+  goes to an address the caller chose, so confirmations stop short of the budget: recovery codes stop
+  a tenth short (72 of 80), which is the notices' alone, and confirmations a further quarter short (52
+  of 80), which is the recovery codes'. However many confirmations go first, a rider who has lost
+  their devices can still be mailed a code, and a rider whose account was recovered is still told. One
+  account may also give at most three addresses a UTC day; over that, or once the confirmations' share
+  is spent, the answer is `rate_limited`, the same as the hourly limit's. And once the day's count
+  has reached half the recovery codes' share (36 of 80), one account is mailed at most three more
+  recovery codes that UTC day, whichever of its addresses was asked for (#3781): a few addresses asked
+  for in turn cannot spend the recovery codes' share. Below that count nobody is capped, because the
+  route needs no sign-in: a stranger who knows a rider's address cannot stop her recovery mail by
+  asking for it a few times. The cap is counted after the request is answered, so a request over it
+  answers as every other does, no mail goes, and it is logged as `refused` `athlete-cap` and counted
+  in `oyl_mail_recovery_capped_total`. Seeing either means somebody was pushing the recovery share.
+- **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
+  `connection`, `tls` (a certificate refused is `tls`), `auth`, `refused-by-server`, `protocol` or
+  `other`) or `refused` (`budget`, `athlete-cap` above, or `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
+  which quote the address. A recovery request whose mail failed answers as an unknown address does
+  and stores no code.
+
+**Every mail goes out after its request is answered (#3743).** `POST /v1/auth/recover/email`
+answers `204` at once, the same way and in the same time whether or not the address is a rider's:
+looking it up, making the code, talking to the mail server and storing the code all happen afterwards,
+in the instance's mail queue, one mail at a time. A failure there is swallowed and logged without the
+address. At most 100 mails wait; one more is dropped, logged as `refused` `queue-full` and counted in
+`oyl_mail_queue_dropped_total`. Stopping the instance waits up to 3 seconds for the queue to empty
+(#3781), well inside Docker's stop grace, so a mail in hand usually goes and its code is stored; a mail
+still waiting after that is lost with the process.
+
+**A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
+account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
+(the full reset, or a recovery that chose it), every address that was established at that moment
+gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
+removed. It carries no code and no link. Each notice counts against the daily budget, and may use the
+tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
+database as owed, with the moment of the change, and sent when the budget allows (the instance tries
+every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
+what it was owed. **A notice still owed after 7 days is deleted unsent** (#3781), with SMTP turned off
+too: the row holds the address, so a long mail outage, or mail switched off, cannot keep it for good.
+A later change owed to the same address joins the row and restarts its 7 days, so it is not deleted
+with an older one; the notice then gives the moment of the newest change.
+
+**Before the first send, lock down the mail provider account** (#3743). Write down that each step
+is done, but never the values: no key, key ID, account ID or DNS record goes in the repository, an
+issue or a pull request.
+
+1. Make an API key or SMTP credential that **can only send**, restricted to the one sending domain,
+   and use it as `OYL_INSTANCE_SMTP_USER` and `smtp-password`. Never use an account-wide key.
+2. Turn on **two-factor authentication or a passkey** on the provider account.
+3. Publish **SPF**, **DKIM** and a **DMARC** policy for the sending domain, and confirm with the
+   provider's own check that all three pass before the first rider's mail.
+4. Check **what the provider keeps of sent mail.** Many keep every message, body included, for weeks
+   (a 30-day retention is common). A recovery code lives 30 minutes and a confirmation code 24 hours,
+   so a kept copy is nearly always expired, but anyone who can read that store inside the window can
+   use the code. Where the provider allows it, turn off or shorten the storage of message content, and
+   make sure the sending credential from step 1 cannot read sent mail.
+
+Email recovery is a way back into an account, **not a way to sign in**: say *recover*, never "sign in
+by email", wherever it is described (NIST SP 800-63B-4 does not count a mailbox as an
+authenticator).
+
+The mailer refuses, before any send, an address that nodemailer's parser would read as a different
+mailbox (a comma, semicolon, quote or angle bracket
+that changes who receives it). It greets the server (EHLO) with the domain of
+`OYL_INSTANCE_SMTP_FROM`, never the machine's host name, which relays copy into a header every
+recipient can read.
+
+Whoever writes another mailer, read the rest of this section first.
 
 **A mailer sends the text the instance gives it, as it is.** `RecoveryMailer.send` and `.confirm`
 (`apps/instance/src/auth/identity.ts`) receive the address, the token, and a subject and a plain-text
-body the instance wrote (`apps/instance/src/auth/recovery-mail.ts`). The token is a **code the rider
+body the instance wrote (`apps/instance/src/auth/recovery-mail.ts`); `.notice` (#3743) receives the
+address and the text alone, with no token, and a mailer whose budget refused it throws an error named
+`MailBudgetSpent`, so the instance keeps the notice owed. The token is a **code the rider
 types into the app**. The mail must hold **no link of any kind**: no `https:` URL on the instance's
 origin or any other, no custom URL scheme, no Android App Link. A link opened in a browser sends the
 code through whatever sits between the rider and the box (Cloudflare's edge, behind the tunnel) in
@@ -916,6 +1034,11 @@ gave it clears it; after that it is established. A recovery code is mailed only 
 address, and a mailed code is refused `address_unbound` at redemption if its address has since been
 cleared. Clearing an established address (`POST /v1/auth/recovery-email/clear`) and the full reset
 (`POST /v1/auth/recovery/reset`) each need a recovery code or a code mailed to an established address.
+
+**A recovery code is twenty-four characters, in six groups of four: 118.9 bits** (#3744). It lives
+until it is used or replaced, and the instance keeps only its SHA-256, which OWASP ASVS 5.0 V6.5.2
+allows for a secret of 112 bits or more. The sixteen-character codes issued before #3744 (79 bits)
+still work as they are; a rider who wants the longer kind replaces their codes with the full reset.
 
 ## Voice on Discord
 
@@ -1003,7 +1126,7 @@ the same on the Node server and the Durable Object:
 | 4004 | `room-full` | the room holds its capacity |
 | 4005 | `room-closed` | finished or closed — or a race that was interrupted and cannot resume |
 | 4006 | `replaced` | the same athlete connected again; the newer socket is the rider |
-| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow — never a rider rejoining their own seat |
+| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow. A rider rejoining their own seat is not kept out by it: the app tries again inside the seat's rejoin window |
 | 4008 | `too-slow` | the client stopped reading, and its unsent bytes passed the limit (256 KiB) |
 
 On the Node server each such close is also a line in the instance's log (#1400), `room-socket-closed`
@@ -1125,9 +1248,11 @@ snapshot and remove an older one. A run that fails is recorded and the loop carr
   `EPERM`, for example while a scanner holds the folder) is retried a few times.
 - **A snapshot taken for "back up now" does not hold that request as waiting**, so restoring it does
   not ask for another backup.
-- **On a rollback** to an image from before `backup-loop` existed, the service checks whether the
-  image has the command. If it does not, it runs the old shell loop, so backups carry on. That loop
-  now stops on `docker compose stop` between runs.
+- **The service starts no shell** ([#3776](https://github.com/openzigs/onyourleft/issues/3776)):
+  the instance image is moving to a Docker Hardened Image, which has none, so the command is
+  `backup-loop` in exec form. Until #3776 it fell back to a shell loop on an image from before
+  `backup-loop` existed (2026-11-14); a rollback now needs an image from after that date, which every
+  deploy since has been.
 - **The off-box copy has a watchdog** (#2626). The copy runs in a process of its own, and if it has
   not finished in 15 minutes, or in the snapshot's size at 1 MB/s when that is longer, it is killed.
   A share that stops answering during the copy then costs that run's copy: the run's record says

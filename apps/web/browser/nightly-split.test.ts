@@ -182,6 +182,26 @@ const REQUIRED_CHECK = 'Repository rules';
 const IOS_CONDITION = "needs.changes.outputs.ios == 'true'";
 
 /**
+ * The condition the Vitest and browser shards run on since #3767: every event
+ * but a pull request, and a pull request unless the filter wrote exactly
+ * 'false' -- so an output it did not write runs them.
+ */
+const WEB_CONDITION = "github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'";
+
+/** The shards that condition gates: every Vitest shard and every browser shard. */
+const WEB_SHARDS = [
+  'tests-1',
+  'tests-2',
+  'tests-3',
+  'tests-4',
+  'browser-1',
+  'browser-2',
+  'browser-3',
+  'browser-4',
+  'browser-5',
+];
+
+/**
  * The shards as they were last measured — #1285 (the one job, until then:
  * #1280).
  *
@@ -1100,6 +1120,13 @@ describe('the required check is one job over every shard — #1285', () => {
    * and gates nothing of its own: the shards that do the work are the others.
    */
   const FILTER = 'changes';
+  /**
+   * The verdict's allowance, as the `rules` job writes it: `ios` when the
+   * filter said `ios=false` (#3615), and the nine web shards when a pull
+   * request's filter said `web=false` (#3767).
+   */
+  const SKIP_ALLOWED =
+    "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
   const working = new Map([...shards].filter(([id]) => id !== FILTER));
 
   /** What a job runs: every `run:` line, with a concurrent step's commands unfolded. */
@@ -1198,15 +1225,29 @@ describe('the required check is one job over every shard — #1285', () => {
     const verdict = steps.find((step) => step.includes('check-shard-results.sh')) ?? '';
     expect(verdict).not.toMatch(/^ +(if|shell|continue-on-error):/m);
     expect(uncommented(aggregate).match(/^ +(if|shell):/gm)).toHaveLength(1);
-    // Across the file: the job-level `if:` above and `ios`'s (#3615, the case
-    // below) are the only conditions (the Docker logout's `always()` left with
-    // the Docker Hub login, #1231). Any step-level `if:` can skip a gate
-    // command in a shard and the shard still succeeds.
+    // Across the file: the job-level `if:` above, the nine web shards'
+    // (#3767) and `ios`'s (#3615), the cases below, are the only conditions
+    // (the Docker logout's `always()` left with the Docker Hub login, #1231).
+    // Any step-level `if:` can skip a gate command in a shard and the shard
+    // still succeeds.
     expect(
       uncommented(workflow)
         .match(/^ +if: .+$/gm)
         ?.map((line) => line.trim()),
-    ).toEqual([`if: ${IOS_CONDITION}`, 'if: always()']);
+    ).toEqual([
+      ...WEB_SHARDS.map(() => `if: ${WEB_CONDITION}`),
+      `if: ${IOS_CONDITION}`,
+      'if: always()',
+    ]);
+    // Each a job-level one, on the job it is meant for.
+    for (const [id, job] of shards) {
+      const expected = WEB_SHARDS.includes(id)
+        ? WEB_CONDITION
+        : id === 'ios'
+          ? IOS_CONDITION
+          : undefined;
+      expect(jobField(job, 'if'), id).toBe(expected);
+    }
     expect(uncommented(workflow)).not.toMatch(/^ +shell:/m);
     // A stop of its own, so it cannot be what hangs the required check.
     expect(Number(jobField(aggregate, 'timeout-minutes'))).toBeLessThanOrEqual(5);
@@ -1219,7 +1260,10 @@ describe('the required check is one job over every shard — #1285', () => {
     const ios = jobs.get('ios') ?? '';
     expect(jobField(ios, 'needs')).toBe(FILTER);
     expect(jobField(ios, 'if')).toBe(IOS_CONDITION);
-    expect(commandsOf(filter)).toEqual(['bash scripts/ios-affected.sh']);
+    expect(commandsOf(filter)).toEqual([
+      'bash scripts/ios-affected.sh',
+      'bash scripts/web-affected.sh',
+    ]);
     expect(filter).toMatch(/^ {6}ios: \$\{\{ steps\.filter\.outputs\.ios \}\}$/m);
     // A pull request is read against the test merge's first parent, which a
     // checkout of one commit does not have.
@@ -1236,10 +1280,45 @@ describe('the required check is one job over every shard — #1285', () => {
     // The verdict allows a skipped `ios` only when the filter SUCCEEDED and
     // said 'false'; check-shard-results.test.sh holds that the allowance
     // passes a skip and still fails a failure or a cancel.
-    expect(aggregate).toContain(
-      "          SKIP_ALLOWED: ${{ needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '' }}\n",
-    );
+    expect(aggregate).toContain(`          SKIP_ALLOWED: ${SKIP_ALLOWED}\n`);
     expect(uncommented(workflow).match(/SKIP_ALLOWED/g)).toHaveLength(1);
+  });
+
+  it('skips the Vitest and browser shards only on a pull request, on the filter’s word — #3767', () => {
+    const filter = jobs.get(FILTER) ?? '';
+    // Every Vitest shard and every browser shard, and nothing else: `checks`
+    // carries the repository rules and the shell suites, and `lint` is lint.
+    const gated = [...shards].filter(([, job]) => jobField(job, 'if') === WEB_CONDITION);
+    expect(gated.map(([id]) => id).sort()).toEqual([...WEB_SHARDS].sort());
+    expect([...shards.keys()].filter((id) => /^(tests|browser)-\d+$/.test(id)).sort()).toEqual(
+      [...WEB_SHARDS].sort(),
+    );
+    for (const id of WEB_SHARDS) {
+      expect(jobField(jobs.get(id) ?? '', 'needs'), id).toBe(FILTER);
+    }
+    for (const id of ['checks', 'lint']) {
+      expect(jobField(jobs.get(id) ?? '', 'if'), id).toBeUndefined();
+      expect(jobField(jobs.get(id) ?? '', 'needs'), id).toBeUndefined();
+    }
+    // The answer is the web step's output, read from its own step id; the
+    // step is given the event and nothing from the pull_request payload.
+    expect(filter).toMatch(/^ {6}web: \$\{\{ steps\.web\.outputs\.web \}\}$/m);
+    const step = /^ {6}- name: Can this pull request affect[^\n]*\n((?: {8}.*\n)+)/m.exec(
+      filter,
+    )?.[1];
+    expect(step).toMatch(/^ {8}id: web$/m);
+    expect(step).toMatch(/^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m);
+    expect(step).toMatch(/^ {8}run: bash scripts\/web-affected\.sh$/m);
+    // Its suite runs in a shard that is not one it gates.
+    expect(
+      [...shards].filter(([id]) => !WEB_SHARDS.includes(id)).flatMap(([, job]) => commandsOf(job)),
+    ).toContain('bash scripts/web-affected.test.sh');
+    // The verdict allows their skip only on a pull request whose filter
+    // succeeded and said exactly 'false': under merge_group and push that
+    // half is empty, so a skipped test shard fails the required check there.
+    expect(SKIP_ALLOWED).toContain(
+      `github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && '${WEB_SHARDS.join(' ')}' || ''`,
+    );
   });
 
   it('runs every command the one job ran, each in exactly one shard — nothing left the required check', () => {
@@ -1417,7 +1496,7 @@ describe('the required check is one job over every shard — #1285', () => {
     // smaller number here.
     // `ios` (#1756) has the table of its own, §"The iOS shard — #1756": it
     // ran on three commits of its own, not on the rows of the shared table.
-    // The iOS change filter (#3615) does a diff in seconds and is held to a
+    // The change filter (#3615, #3767) does two diffs in seconds and is held to a
     // five-minute stop in the case that pins it.
     const measured = measuredShards();
     const measuredIos = measuredShards('ios-measurements');

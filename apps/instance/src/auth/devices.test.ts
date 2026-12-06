@@ -25,6 +25,8 @@ import {
   EMAIL_RECOVERY_LIFETIME_SECONDS,
   LINK_CODE_LIFETIME_SECONDS,
   RECOVERY_ADDRESS_HOLD_SECONDS,
+  RECOVERY_CODE_LENGTH,
+  recoveryCodeSha256,
 } from './identity.ts';
 import {
   startIdentityInstance,
@@ -407,6 +409,67 @@ describe('recovery codes (ruling Q1)', () => {
     expect(codeOf((await recover(await testDevice(), 'zzzz-zzzz-zzzz-zzzz')).body)).toBe(
       'code_unknown',
     );
+  });
+
+  it('are at least 112 bits: twenty-four of the 31-letter alphabet, in six groups of four (#3744, ASVS 5.0 V6.5.2)', async () => {
+    expect(RECOVERY_CODE_LENGTH * Math.log2(31)).toBeGreaterThanOrEqual(112);
+    const w = await start();
+    const rider = await registered(w);
+    for (const code of rider.recoveryCodes) {
+      expect(code).toMatch(/^[a-hj-km-np-z2-9]{4}(?:-[a-hj-km-np-z2-9]{4}){5}$/);
+    }
+    // The replacements a full reset mints are the same length.
+    const reset = await w.call('POST', '/v1/auth/recovery/reset', {
+      token: rider.token,
+      body: { recoveryCode: rider.recoveryCodes[0] },
+    });
+    expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+    const replaced = (reset.body as { recoveryCodes: string[] }).recoveryCodes;
+    expect(replaced).toHaveLength(10);
+    for (const code of replaced) {
+      expect(code.replace(/-/g, '')).toHaveLength(RECOVERY_CODE_LENGTH);
+    }
+  });
+
+  it('still accept a sixteen-character code minted before #3744, read back through the recover route', async () => {
+    const w = await start();
+    const old = await testDevice();
+    const earlier = 'abcd-efgh-jkmn-pqrs';
+    const earlierSha256 = await sha256Hex('abcdefghjkmnpqrs');
+    await w.freshRead((store) =>
+      store.registerAthlete({
+        athlete: {
+          id: 'athlete-before-3744',
+          displayName: 'Rider',
+          createdAt: 1_790_000_000,
+          registrationState: 'active',
+        },
+        key: {
+          publicKey: old.publicKey,
+          athleteId: 'athlete-before-3744',
+          addedAt: 1_790_000_000,
+          revokedAt: null,
+        },
+        recoveryCodeSha256s: [earlierSha256],
+      }),
+    );
+    const replacement = await testDevice();
+    const recovered = await w.call('POST', '/v1/auth/recover', {
+      body: {
+        ...(await replacement.statement(await w.nonceFor(replacement), {
+          purpose: RECOVER_PURPOSE,
+        })),
+        recoveryCode: earlier,
+      },
+    });
+    expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+    expect((await w.signIn(replacement)).body.athleteId).toBe('athlete-before-3744');
+    // And the operator's reading of a typed code takes both lengths, and no other.
+    expect(await recoveryCodeSha256(earlier.toUpperCase())).toBe(earlierSha256);
+    expect(await recoveryCodeSha256('abcd-efgh-jkmn-pqrs-tuvw-xyz2')).toBe(
+      await sha256Hex('abcdefghjkmnpqrstuvwxyz2'),
+    );
+    expect(await recoveryCodeSha256('abcd-efgh-jkmn-pqrs-tuvw')).toBeUndefined();
   });
 });
 

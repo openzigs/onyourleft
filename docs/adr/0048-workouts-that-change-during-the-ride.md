@@ -949,3 +949,25 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     Q8 (the starting points and ranges, approved as picks to revisit after the owner's test ride)
     are recorded on #3676. **`BANNED_WORDS` is unchanged**, and so is the rest of D-12. The body
     above is not edited. (#3676)
+- **2026-12-05** — **A starting point from a link has a ceiling, and the app's own does not.** The
+  owner ruled on [#3714](https://github.com/openzigs/onyourleft/pull/3714)
+  ([comment](https://github.com/openzigs/onyourleft/pull/3714#issuecomment-7419443574)) on
+  2026-12-04, as a trainer-safety ruling, that the Q5 starting point of the entry above, when it
+  comes from the Ride screen's address (`from`), is checked against the rider's own threshold
+  power: **above 110 % of it, or above 200 W with no threshold set, it is refused** through the
+  refused-address path, with a sentence, and **never clamped**. 110 % is whole watts, rounded
+  down. Starting points the app works out itself (*Start again lower*'s `lowerStartingPoint`, and
+  the *Find your threshold* screen) are unaffected. [#3746](https://github.com/openzigs/onyourleft/issues/3746)
+  applies the ruling in three places. A threshold that **could not be read** is unknown, not
+  absent, so a link's starting point is refused while it is unknown, and is not held to the
+  200 W for a rider with none. A threshold read again (a new version or port) does not let the
+  old ceiling apply while the new read is pending. And the app's own starting point is told
+  apart by a mark on the history entry the app made, which an address cannot carry; it is still
+  held to the typed bounds and to a threshold test. The mark exempts only while the rider has no
+  threshold: once one is set, the entry is held to a link's ceiling. *Find your threshold*'s
+  number is the app's only when every input to it is: its `riding` answer pressed on that screen
+  (marked on its own entry the same way) and the rider's record read. An answer that came in the
+  screen's address, or a record that could not be read, gives a link's number, at most 200 W with
+  no threshold set (#3771's review). **This does not license** a starting point on
+  any workout but a threshold test, a clamp, or an exemption carried in an address (a query key
+  or a hash flag). The body above is not edited. (#3746)

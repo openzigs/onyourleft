@@ -71,8 +71,10 @@ import { useOwnThresholds } from '../analysis/own-thresholds';
 import { LOCAL_ATHLETE } from '../local-athlete';
 import {
   builtInRideFromQuery,
-  hrefForRidingBuiltIn,
   offeredWorkout,
+  rideFromAppStartingPoint,
+  startingPointBy,
+  THRESHOLD_UNREADABLE,
 } from '../workouts/built-in-ride';
 import type { RecoverableRide } from '../recording/recovery';
 import type { RecordingSessionId } from '@onyourleft/store';
@@ -222,6 +224,14 @@ function LiveRide({
    * `onStart` below; nothing writes it to the workouts store.
    */
   const ride = useMemo(() => builtInRideFromQuery(query), [query]);
+  // #3746: whether the app chose the address's starting point, read from the
+  // history entry it made — never from the address, which any link can hold.
+  // The entry is marked before its `hashchange` reaches the router, so it is
+  // read here with the query it came with.
+  const startingPointFrom = useMemo(
+    () => (ride === undefined ? 'link' : startingPointBy(ride, globalThis.history.state)),
+    [ride],
+  );
   const offered = useMemo(
     () =>
       ride === undefined
@@ -239,9 +249,20 @@ function LiveRide({
               own.heartRate,
               Date.now() / 1000,
               // #3682: the ceiling on a link's starting point is the rider's own.
-              thresholdPower,
+              // #3746: and a threshold that could not be read refuses one.
+              own.failed ? THRESHOLD_UNREADABLE : thresholdPower,
+              startingPointFrom,
             ),
-    [ride, workouts, analysis, own.heartRate, own.read, thresholdPower],
+    [
+      ride,
+      workouts,
+      analysis,
+      own.heartRate,
+      own.read,
+      own.failed,
+      thresholdPower,
+      startingPointFrom,
+    ],
   );
   /*
    * The owner's tablet check of 2026-12-02: *"When going into a workout not
@@ -644,13 +665,14 @@ function LiveRide({
           }}
           // #3682: end the workout, then offer the same test lower. The
           // address is the state (`workouts/built-in-ride.ts`), so the offer
-          // is a new address; nothing is started.
+          // is a new address; nothing is started. #3746: the app's own
+          // starting point, which the link ceiling does not hold back.
           onStartAgainLower={
             ride === undefined
               ? undefined
               : (lower) => {
                   controller.endWorkout();
-                  globalThis.location.hash = hrefForRidingBuiltIn(ride.template, ride.draft, lower);
+                  rideFromAppStartingPoint(ride.template, ride.draft, lower);
                 }
           }
         />

@@ -2,11 +2,13 @@
 
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
 
 import manifest from '../package.json' with { type: 'json' };
 import { readConfig } from './config.ts';
 import { InstanceRefusal, startInstance } from './instance.ts';
 import { logEvent, type LogSink } from './log.ts';
+import { SMTP_PASSWORD_FILE, type SmtpPasswordFile } from './mail/smtp-settings.ts';
 import { readDiscordTokenFile, readServerConfig } from './server-config.ts';
 import { resolveSecrets } from './setup/secrets.ts';
 
@@ -87,6 +89,22 @@ if (!secrets.ok) {
   process.exit(1);
 }
 
+// #3734: the SMTP password, from its file in the secrets folder and never the
+// environment, read only when a mailer is configured. A read that throws is
+// `unreadable`, and what it said is dropped.
+const secretsDirectory = process.env.OYL_INSTANCE_SECRETS_DIR?.trim();
+let smtpPasswordFile: SmtpPasswordFile = { kind: 'unset' };
+if (process.env.OYL_INSTANCE_SMTP_HOST?.trim() && secretsDirectory) {
+  try {
+    smtpPasswordFile = {
+      kind: 'read',
+      text: readFileSync(join(secretsDirectory, SMTP_PASSWORD_FILE), 'utf8'),
+    };
+  } catch {
+    smtpPasswordFile = { kind: 'unreadable' };
+  }
+}
+
 const server = readServerConfig(
   {
     database: process.env.OYL_INSTANCE_DATABASE,
@@ -112,6 +130,16 @@ const server = readServerConfig(
     adminPages: process.env.OYL_INSTANCE_ADMIN_PAGES,
     adminLoopbackPort: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PORT,
     adminAddresses: process.env.OYL_INSTANCE_ADMIN_ADDRESSES,
+    mail: {
+      host: process.env.OYL_INSTANCE_SMTP_HOST,
+      port: process.env.OYL_INSTANCE_SMTP_PORT,
+      tls: process.env.OYL_INSTANCE_SMTP_TLS,
+      user: process.env.OYL_INSTANCE_SMTP_USER,
+      from: process.env.OYL_INSTANCE_SMTP_FROM,
+      dailyBudget: process.env.OYL_INSTANCE_MAIL_DAILY_BUDGET,
+      secretsDirectory,
+      passwordFile: smtpPasswordFile,
+    },
   },
   availableParallelism(),
 );

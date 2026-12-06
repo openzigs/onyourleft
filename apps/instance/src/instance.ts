@@ -64,6 +64,7 @@ import {
 } from './setup/setup-code.ts';
 import { isSetupPath } from './setup/setup-routes.ts';
 import { HttpCounters, renderMetrics } from './metrics.ts';
+import { createSmtpMailer, MailCounters } from './mail/smtp-mailer.ts';
 import { errorResponse } from './errors.ts';
 import { listen, sweepOnBoundaries, type Listening, type SweepTimers } from './node-listener.ts';
 import { assessReadiness, type MigrationState } from './readiness.ts';
@@ -88,6 +89,16 @@ import { createSync, type Sync } from './sync/sync.ts';
 import { createDiscordClient } from './voice/discord.ts';
 import { createRoomVoice, type RoomVoice } from './voice/room-voice.ts';
 import { createVoiceModeration, type VoiceModeration } from './voice/voice-moderation.ts';
+
+/** How often the instance sends the notices of recovery it owes (#3743): every hour. */
+const OWED_NOTICE_PERIOD_MS = 60 * 60_000;
+/**
+ * How long a stop waits for the mail queue (#3781): a mail in hand usually
+ * goes in a second or two, and Docker's own default grace is 10 s, which the
+ * rooms and the store need some of. A mail still waiting after it is lost
+ * with the process, as it would have been before the queue.
+ */
+export const MAIL_DRAIN_MS = 3_000;
 
 /**
  * The running instance, put together (#780, #791): the store opened (never
@@ -180,6 +191,8 @@ export interface InstanceOptions {
    * same code at either length.
    */
   readonly defaultCountdownMs?: number;
+  /** How long a stop waits for the mail queue (#3781): {@link MAIL_DRAIN_MS} unless a test's. */
+  readonly mailDrainMs?: number;
   /** A new room's id: `rooms.ts`'s, from the CSPRNG, unless a test's (#2702). */
   readonly roomId?: () => string;
   /** The `fetch` the hosted model is reached through: the platform's unless a test's. */
@@ -400,6 +413,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let startWritten: Promise<void> = Promise.resolve();
   let stopping = false;
   const counters = new HttpCounters();
+  // #3734: the mailer's counters, only where the operator configured one.
+  const mailCounters = server.mail === undefined ? undefined : new MailCounters();
 
   const lookup = async (roomId: string): Promise<RoomLookup> => {
     if (store === undefined) return { kind: 'unknown' };
@@ -486,6 +501,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     ceilings: server.roomCeilings,
     lookup,
     admit: (roomId, ticket) => identity?.admitterFor(roomId)(ticket),
+    // #3793: whose ticket a socket's rejoin token stands for, before its hello.
+    rejoiner: (roomId, rejoinToken) => identity?.rejoinerOf(roomId, rejoinToken),
     onResult: async (roomId, result) => {
       await store?.putResult({ roomId, ...result });
     },
@@ -535,11 +552,16 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           metrics: async (authorization: string | null) => {
             if (!bearerMatches(authorization, server.metricsToken)) return undefined;
             const workers = await router.metrics();
-            return renderMetrics(workers, counters, {
-              ceilings: router.ceilings(),
-              counts: router.counts(),
-              refusals: router.refusals(),
-            });
+            return renderMetrics(
+              workers,
+              counters,
+              {
+                ceilings: router.ceilings(),
+                counts: router.counts(),
+                refusals: router.refusals(),
+              },
+              mailCounters,
+            );
           },
         }
       : {}),
@@ -771,6 +793,29 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         now,
         // #2784 (ADR 0080 D-3): no stranger's account before the owner claims it.
         refuseWhileUnclaimed: setupOn,
+        // #3743: where a queued mail's unexpected failure is logged.
+        log,
+        // #3781: a mail the full queue dropped, counted in /metrics.
+        ...(mailCounters === undefined
+          ? {}
+          : {
+              onMailDropped: () => {
+                mailCounters.dropped += 1;
+              },
+            }),
+        // #3734: email recovery, only where the operator configured SMTP;
+        // without it every email-recovery route answers `not_found`.
+        ...(server.mail === undefined || mailCounters === undefined
+          ? {}
+          : {
+              emailRecovery: createSmtpMailer({
+                settings: server.mail,
+                budget: store,
+                log,
+                counters: mailCounters,
+                now,
+              }),
+            }),
       });
       // #1195: sync (#37, #38, #776, #35), and ONLY where the instance holds
       // keys. Every sync route is sealed-only (ADR 0047 D-7, the owner's D-14
@@ -1090,11 +1135,24 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         { periodMs: NOTICE_RETENTION_SWEEP_PERIOD_MS, run: eraseNoticeDetails },
         options.sweepTimers,
       );
+      // #3743: a notice of recovery the day's mail budget refused is owed in
+      // the store; once now, for whatever a restart left, and every hour
+      // after, so it goes at the latest in the next UTC day's first hour.
+      // With SMTP off too (#3781): nothing is sent then, but a notice past
+      // its age limit is still deleted, so switching mail off cannot keep an
+      // address in the store for good.
+      const owing = identity;
+      owing.sendOwedNotices();
+      const stopSendingOwedNotices = sweepOnBoundaries(
+        { periodMs: OWED_NOTICE_PERIOD_MS, run: () => owing.sendOwedNotices() },
+        options.sweepTimers,
+      );
       stopSweeping = () => {
         stopRateLimitSweep();
         stopEndingRooms();
         stopSweepingJobs();
         stopErasingNoticeDetails();
+        stopSendingOwedNotices();
       };
     }
     // #2609: the owner's analysis settings, read and written through Operate.
@@ -1392,6 +1450,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       await router.stop();
       await listening.close();
       await adminLoopback?.close();
+      // #3781: a mail in hand gets a short, bounded time to go and its code
+      // to be stored, before the store closes; never a stalled server's.
+      await identity?.drainMail(options.mailDrainMs ?? MAIL_DRAIN_MS);
       await history?.idle();
       // #2641: the refusals counted since the last minute, before the store goes.
       await admin?.flushRefusals();

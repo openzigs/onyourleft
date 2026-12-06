@@ -627,26 +627,32 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     return { world, send, first, second, other };
   }
 
-  it('shows a device the changes another key made, and not its own', async () => {
-    const { first, second } = await twoDevices();
-    // The first device minted the code that added the second: on the SECOND
-    // those are another key's changes, so notices; on the first, its own.
+  it('shows a device the changes another key made, and a key its own code added, and nothing else of its own', async () => {
+    const { first, second, other } = await twoDevices();
+    // The first device minted the code that added the second. On the SECOND
+    // the mint is another key's change, so a notice, and its own addition is
+    // not (#3744); on the first, the mint is its own and the key its code
+    // added is a notice — the one that offers a one-tap revoke.
     const seen = await second.port.accountChanges();
     expect(seen.kind).toBe('read');
     if (seen.kind !== 'read') return;
-    expect(seen.notices.map((entry) => entry.kind)).toEqual(['link_code_minted', 'key_added']);
+    expect(seen.notices.map((entry) => entry.kind)).toEqual(['link_code_minted']);
     expect(seen.acknowledgedThrough).toBe(0);
     const own = await first.port.accountChanges();
-    expect(own).toMatchObject({ kind: 'read', notices: [] });
+    expect(own.kind === 'read' ? own.notices : []).toEqual([
+      expect.objectContaining({ kind: 'key_added', via: 'link_code', subjectKey: other }),
+    ]);
     expect(own.kind === 'read' ? own.changes.length : 0).toBe(2);
   });
 
   it('moves only this device’s mark when it acknowledges, read back on both devices', async () => {
     const { first, second } = await twoDevices();
-    // A change by the second key, so the FIRST device has a notice too.
+    // A change by the second key, so the FIRST device has a notice of it, after
+    // the one of the key its own code added (#3744).
     expect((await second.port.linkCode()).kind).toBe('shown');
     const before = await first.port.accountChanges();
     expect(before.kind === 'read' ? before.notices.map((entry) => entry.kind) : []).toEqual([
+      'key_added',
       'link_code_minted',
     ]);
     const seen = await second.port.accountChanges();
@@ -665,7 +671,10 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     expect(await first.port.accountChanges()).toMatchObject({
       kind: 'read',
       acknowledgedThrough: 0,
-      notices: [expect.objectContaining({ kind: 'link_code_minted' })],
+      notices: [
+        expect.objectContaining({ kind: 'key_added' }),
+        expect.objectContaining({ kind: 'link_code_minted' }),
+      ],
     });
   });
 

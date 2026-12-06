@@ -329,7 +329,8 @@ const SERVER_SIDE_CLOSES: ReadonlySet<string> = new Set(['room-lost']);
  *   is optional, and not set is not a problem); the instance keys not `ready`; a hosted model key
  *   held with no secret or one that will not open; voice turned off by a
  *   refusal (not merely unset); a refusal to serve over migrations;
- * - a room socket closed for a server-side reason (`room-lost`).
+ * - a room socket closed for a server-side reason (`room-lost`);
+ * - a mail the SMTP mailer could not send, or the day's budget refused (#3734).
  *
  * `docs/operating-an-instance.md` has a sentence for each.
  */
@@ -362,6 +363,9 @@ export function isProblem(line: Readonly<Record<string, unknown>>): boolean {
       return state === 'off' && code !== 'not-set';
     case 'room-socket-closed':
       return typeof line.reason === 'string' && SERVER_SIDE_CLOSES.has(line.reason);
+    case 'mail':
+      // #3734: a recovery mail the transport failed, or the day's budget refused.
+      return state === 'failed' || state === 'refused';
     default:
       return false;
   }

@@ -19,6 +19,7 @@ import {
   DEFAULT_MAXIMUM_BUFFERED_BYTES,
   DEFAULT_PING_INTERVAL_MS,
 } from './room/node/room-host.ts';
+import { readSmtpSettings, type RawSmtpSettings, type SmtpSettings } from './mail/smtp-settings.ts';
 import type { DiscordSettings } from './voice/discord.ts';
 
 export interface RawServerConfig {
@@ -42,6 +43,8 @@ export interface RawServerConfig {
   readonly adminPages?: string | undefined;
   readonly adminLoopbackPort?: string | undefined;
   readonly adminAddresses?: string | undefined;
+  /** The SMTP mailer's variables and password file (#3734): `mail/smtp-settings.ts` reads them. */
+  readonly mail?: RawSmtpSettings | undefined;
 }
 
 /**
@@ -150,6 +153,11 @@ export interface ServerConfig {
    * addresses a tunnel admin sign-in is taken from; empty, any.
    */
   readonly adminAddresses: readonly string[];
+  /**
+   * The SMTP mailer (#3734): `undefined` — email recovery off, every route of
+   * it `not_found` — unless `OYL_INSTANCE_SMTP_HOST` is set.
+   */
+  readonly mail: SmtpSettings | undefined;
 }
 
 export type ServerConfigResult =
@@ -421,7 +429,12 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
     }
   }
 
-  if (problems.length > 0) return { ok: false, problems };
+  // #3734: no mailer unless the host is set; anything else wrong is a
+  // refusal, naming the variable and never its value.
+  const mail = readSmtpSettings(raw.mail ?? {});
+  if (!mail.ok) problems.push(...mail.problems);
+
+  if (problems.length > 0 || !mail.ok) return { ok: false, problems };
   return {
     ok: true,
     config: {
@@ -443,6 +456,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       adminPages,
       adminLoopbackPort,
       adminAddresses,
+      mail: mail.settings,
     },
   };
 }

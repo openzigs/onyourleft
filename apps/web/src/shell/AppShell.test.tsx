@@ -23,7 +23,12 @@ import {
   type RoutePoint,
 } from '@onyourleft/domain';
 import { athleteId, riderChoiceOf, type AthleteRecord, type KitColour } from '@onyourleft/store';
-import { ATHLETE_A, createStoreHarness, seedAthletes } from '@onyourleft/store/testing';
+import {
+  ATHLETE_A,
+  createStoreHarness,
+  seedAthletes,
+  type StoreHarness,
+} from '@onyourleft/store/testing';
 
 import type { AthleteKitColourPort } from '../athlete/kit-colour-port';
 import type { AthleteRiderBodyPort } from '../athlete/rider-body-port';
@@ -39,7 +44,14 @@ import { stubLibrary } from '../library/testing';
 import { manualSchedule, scriptedCamera } from '../camera/testing';
 import type { GamePort, RidableRoute } from '../game/GameView';
 import type { GameRenderer } from '../game/port';
-import { activateWithKeyboard, mount, settle, typeInto, type Mounted } from '../testing/mount';
+import {
+  activateWithKeyboard,
+  mount,
+  readsSettled,
+  settle,
+  typeInto,
+  type Mounted,
+} from '../testing/mount';
 import { idleSnapshot, stubRideController } from '../ride/testing';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import type { ShellSupport } from '../support/shell-support-port';
@@ -1007,8 +1019,25 @@ describe('the kit colour reaches the ride (#623)', () => {
  *
  * Deleting `riderBody={kit.body}` from the shell's `<GameView>`, or the
  * settings screen's `onRiderBodyChange`, turns the frame assertion red.
+ *
+ * ⚠️ **#3759: each case's shells, store and stubbed globals are this block's
+ * `afterEach`'s to undo, not the case's last lines.** A case that failed half
+ * way left its shell in the document, and the next case found that shell's
+ * radio and failed too, for nothing it did. And the save is waited for as a
+ * promise ({@link readsSettled}), never as a number of `settle` turns: the
+ * write is a real IndexedDB transaction on a fresh connection, which an idle
+ * machine finishes inside one turn and a loaded CI runner may not.
  */
 describe('the chosen rider reaches the ride (#2839)', () => {
+  const shells: Mounted[] = [];
+  const harnesses: StoreHarness[] = [];
+
+  afterEach(async () => {
+    for (const shell of shells.splice(0)) shell.unmount();
+    for (const harness of harnesses.splice(0)) await harness.destroy();
+    vi.unstubAllGlobals();
+  });
+
   it('one choice on the settings screen sets the rider drawn and the calorie sex, through a reload', async () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -1017,6 +1046,7 @@ describe('the chosen rider reaches the ride (#2839)', () => {
     });
     vi.stubGlobal('cancelAnimationFrame', () => undefined);
     const harness = createStoreHarness();
+    harnesses.push(harness);
     await seedAthletes(harness);
     await harness.write(async (store) => {
       await store.setAthleteRider(ATHLETE_A, 'male');
@@ -1064,17 +1094,23 @@ describe('the chosen rider reaches the ride (#2839)', () => {
       }),
     };
 
+    // A spy that calls through, so the test can wait for the save it started.
+    const setAthleteRider = vi.fn<AthleteRiderBodyPort['store']['setAthleteRider']>(
+      async (id, rider) => harness.write(async (store) => store.setAthleteRider(id, rider)),
+    );
     const riderPort: AthleteRiderBodyPort = {
       athleteId: ATHLETE_A,
-      store: {
-        setAthleteRider: async (id, rider) =>
-          harness.write(async (store) => store.setAthleteRider(id, rider)),
-      },
+      store: { setAthleteRider },
     };
+    // The calorie panel reads the row when it mounts; a spy, so that read is
+    // over before the test's own reads close the connection under it.
+    const getAthlete = vi.fn<CalorieInputsPort['store']['getAthlete']>(async (id) =>
+      harness.read(async (store) => store.getAthlete(id)),
+    );
     const calorieInputs: CalorieInputsPort = {
       athleteId: ATHLETE_A,
       store: {
-        getAthlete: async (id) => harness.read(async (store) => store.getAthlete(id)),
+        getAthlete,
         setAthleteBirthYear: async (id, year) =>
           harness.write(async (store) => store.setAthleteBirthYear(id, year)),
       },
@@ -1092,7 +1128,9 @@ describe('the chosen rider reaches the ride (#2839)', () => {
         riderBody={riderChoiceOf(await harness.read(async (store) => store.getAthlete(ATHLETE_A)))}
       />,
     );
+    shells.push(shell);
     await settle();
+    await readsSettled(getAthlete);
     // The stored calorie sex is the choice shown, and the panel says so.
     expect(document.querySelector<HTMLInputElement>('#oyl-rider-body-male')?.checked).toBe(true);
     expect(document.body.textContent).toContain(calorieSexReading('male'));
@@ -1104,7 +1142,8 @@ describe('the chosen rider reaches the ride (#2839)', () => {
       document.querySelector<HTMLInputElement>('#oyl-rider-body-female')?.click();
       await Promise.resolve();
     });
-    await settle();
+    expect(setAthleteRider).toHaveBeenCalledTimes(1);
+    await readsSettled(setAthleteRider);
     expect(document.body.textContent).toContain(RIDER_BODY_SAVED);
     expect(document.querySelector<HTMLInputElement>('#oyl-rider-body-female')?.checked).toBe(true);
     // The calorie panel follows without a reload.
@@ -1144,6 +1183,7 @@ describe('the chosen rider reaches the ride (#2839)', () => {
 
     // A reload: a fresh shell given the row as `main.tsx` reads it.
     shell.unmount();
+    shells.splice(shells.indexOf(shell), 1);
     globalThis.location.hash = '#/settings/selected/you';
     const reloaded = await mount(
       <AppShell
@@ -1153,21 +1193,20 @@ describe('the chosen rider reaches the ride (#2839)', () => {
         riderBody={riderChoiceOf(await harness.read(async (store) => store.getAthlete(ATHLETE_A)))}
       />,
     );
+    shells.push(reloaded);
     await settle();
     expect(document.querySelector<HTMLInputElement>('#oyl-rider-body-female')?.checked).toBe(true);
     expect(document.body.textContent).toContain(calorieSexReading('female'));
-    reloaded.unmount();
-    await harness.destroy();
-    vi.unstubAllGlobals();
   });
 
   it('offers no choice where there is no store to keep it in, and says which rider is drawn', async () => {
+    // No shell is left over from an earlier case: this case reads the whole document.
+    expect(document.querySelector('main')).toBeNull();
     globalThis.location.hash = '#/settings/selected/you';
-    const shell = await mount(<AppShell capabilities={NO_BLUETOOTH} />);
+    shells.push(await mount(<AppShell capabilities={NO_BLUETOOTH} />));
     await settle();
 
     expect(document.querySelector('input[name="oyl-rider-body"]')).toBeNull();
     expect(document.body.textContent).toContain('You are drawn as the male rider.');
-    shell.unmount();
   });
 });

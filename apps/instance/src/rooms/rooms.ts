@@ -139,12 +139,7 @@ import { MAXIMUM_LAPS } from '@onyourleft/protocol';
 
 import { randomHex } from '../auth/crypto.ts';
 import type { Caller, Outcome } from '../auth/identity.ts';
-import {
-  addressKey,
-  createRateLimiter,
-  sweepPeriodMs,
-  type RateLimit,
-} from '../auth/rate-limit.ts';
+import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from '../auth/rate-limit.ts';
 import { sha256Hex, type BlobStore } from '../blob/blob-store.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
 import type { ClientInfo } from '../route-kit.ts';
@@ -734,8 +729,8 @@ export function createRooms(options: RoomsOptions): Rooms {
       // Counted BEFORE the code is looked at, right or wrong, so a guesser
       // pays for every guess. Both limits are counted whatever the other says.
       const byAthlete = joinsPerAthlete.allow(caller.athleteId);
-      const byAddress =
-        client.address === null ? true : joinsPerAddress.allow(addressKey(client.address));
+      // An address the adapter did not know is counted too (#3744, `clientKey`).
+      const byAddress = joinsPerAddress.allow(clientKey(client.address));
       if (!byAthlete || !byAddress) return refuse('rate_limited');
       const typed = normaliseRoomCode(body.code);
       // A code that cannot be one, one nobody made, and one whose room is

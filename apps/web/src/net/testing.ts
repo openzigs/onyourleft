@@ -29,6 +29,7 @@ import {
 import { PHYSICS_VERSION } from '@onyourleft/physics';
 
 import type { InstanceSocketEvents } from '../instance/instance-transport';
+import type { ForegroundPort } from './foreground-port';
 import type {
   RoomLink,
   RoomReportAnswer,
@@ -40,10 +41,23 @@ import type {
 /** Timers that fire only when the test says time has passed. */
 export class ManualClock implements RoomTimers {
   #now = 0;
+  /** Time the device spent suspended: on the wall clock, and on no other (#3750). */
+  #slept = 0;
   #next = 1;
   readonly #pending = new Map<number, { readonly at: number; readonly run: () => void }>();
 
   now = (): number => this.#now;
+
+  /** A clock that kept running while the app was suspended (#3750): `now` plus every {@link suspend}. */
+  wallNow = (): number => this.#now + this.#slept;
+
+  /**
+   * The app is suspended for `ms` (#3750): no timer fires and `now` does not
+   * move, as a frozen WebView's do not, while {@link wallNow} moves on by `ms`.
+   */
+  suspend(ms: number): void {
+    this.#slept += ms;
+  }
 
   setTimeout(run: () => void, ms: number): unknown {
     const handle = this.#next;
@@ -78,6 +92,37 @@ export class ManualClock implements RoomTimers {
 /** Lets every settled promise run its continuations. */
 export async function flush(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await Promise.resolve();
+}
+
+/** The app's state, played by hand (#3750): hidden, shown, the network back. */
+export class ScriptedForeground implements ForegroundPort {
+  #shown = true;
+  readonly #listeners = new Set<() => void>();
+
+  isForeground = (): boolean => this.#shown;
+
+  onForegroundReturn(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  /** How many returns are being listened for. */
+  get listening(): number {
+    return this.#listeners.size;
+  }
+
+  /** The app goes to the background. */
+  hide(): void {
+    this.#shown = false;
+  }
+
+  /** The app comes back in front of the rider. */
+  show(): void {
+    this.#shown = true;
+    for (const listener of [...this.#listeners]) listener();
+  }
 }
 
 /** One socket the client opened on the scripted room. */
@@ -209,6 +254,14 @@ export class ScriptedRoom {
   /** A race's standings, in the room's order, gaps to this socket's rider (#1347). */
   standings(tick: number, riders: readonly StandingsRider[]): void {
     this.send({ type: 'standings', tick, riders });
+  }
+
+  /**
+   * The newest socket dies with no close event (#3750): a phone's link gone
+   * while its app was in the background. Nothing reaches either side again.
+   */
+  dieSilently(): void {
+    this.socket.open = false;
   }
 
   /** The room (or the tunnel in front of it) closes the newest socket. */
