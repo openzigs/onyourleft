@@ -39,7 +39,8 @@
 #      back inside the rejoin window, so with any room running it stops and
 #      says so, in counts only. `--interrupt-rides` is the one way past this,
 #      for a security fix that cannot wait. A running instance whose counts
-#      cannot be read is treated as one with rides on it.
+#      cannot be read, and a `docker compose ps` that fails, are treated as
+#      rides on the box.
 #   6. Takes a snapshot of the data into OYL_BACKUP_DIR/pre-deploy, with the
 #      image that is running, before anything changes.
 #   7. Brings the stack up on the new image: compose runs `migrate` to
@@ -54,7 +55,8 @@
 #
 # --rollback returns to the previous image (and the previous tag's checkout),
 # with the pre-deploy snapshot restored first, because the new build's
-# migrations may have moved the database on. It prints how long it took.
+# migrations may have moved the database on. It stops on running rooms as
+# step 5 does, with the same --interrupt-rides. It prints how long it took.
 #
 # Needs git, gpg (with the owner's PUBLIC key imported), Docker with Compose,
 # and what steps 4's scripts need: cosign, regctl, trivy and jq. A filled-in
@@ -91,7 +93,26 @@ elapsed() { printf '%s' "$(($(date +%s) - started_at))"; }
 # The build's work directory, made in step 4.
 trap 'if [ -n "${WORK}" ]; then rm -rf "${WORK}"; fi' EXIT
 
-compose() { docker compose --project-directory "${HERE}" -f "${HERE}/compose.yaml" "$@"; }
+# compose <image> <args...>: every compose call goes through here. compose.yaml
+# has `image: ${OYL_INSTANCE_IMAGE:?...}`, and Compose reads the whole file for
+# every command, `ps` and `exec` too, so a call without it fails before it does
+# anything. An empty <image> is refused here for the same reason.
+compose() {
+  local image="$1"
+  shift
+  [ -n "${image}" ] || return 1
+  OYL_INSTANCE_IMAGE="${image}" docker compose --project-directory "${HERE}" -f "${HERE}/compose.yaml" "$@"
+}
+
+# running_image: the image for the reads before anything changes, `ps` and the
+# counts: the one .deployed says is running. On a box with no .deployed yet, a
+# name that is never started: `ps` and `exec` need the file to parse, and do
+# not use the image.
+running_image() {
+  local image
+  image="$(state image)"
+  printf '%s' "${image:-${IMAGE_REPOSITORY}:not-recorded}"
+}
 
 state() { [ -f "${STATE}" ] && sed -n "s/^$1=//p" "${STATE}" | head -n 1; }
 
@@ -188,8 +209,11 @@ check_out() {
   local commit="$1"
   [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ] ||
     stop 'checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
-  git -C "${ROOT}" checkout --quiet --detach "${commit}" ||
+  # `^{commit}`: a local branch named for the id would win over the bare id.
+  git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" ||
     stop 'checkout -- the verified commit could not be checked out'
+  [ "$(git -C "${ROOT}" rev-parse HEAD 2> /dev/null)" = "${commit}" ] ||
+    stop 'checkout -- what is checked out is not the verified commit'
   pass 'checkout -- the verified commit is checked out'
 }
 
@@ -238,15 +262,29 @@ fetch("http://127.0.0.1:8787/metrics", { headers: { authorization: `Bearer ${tok
 }, () => process.exit(1));
 '
 
-# rides_check <interrupt>: before anything stops the running instance.
+# rides_check <interrupt>: before anything stops the running instance. Sets
+# RUNNING to the instance's container, and PS_FAILED when `compose ps` could
+# not say: that is treated as rides on the box, as unreadable counts are.
+RUNNING=''
+PS_FAILED=''
 rides_check() {
-  local interrupt="$1" running counts rooms riders
-  running="$(compose ps -q instance 2> /dev/null)"
-  if [ -z "${running}" ]; then
+  local interrupt="$1" counts rooms riders
+  RUNNING=''
+  PS_FAILED=''
+  if ! RUNNING="$(compose "$(running_image)" ps -q instance 2> /dev/null)"; then
+    RUNNING=''
+    PS_FAILED=1
+    [ -n "${interrupt}" ] && {
+      pass 'rides -- docker compose could not say what is running; going on because of --interrupt-rides'
+      return 0
+    }
+    stop 'rides -- docker compose could not say what is running; treated as rides on it (--interrupt-rides goes on regardless)'
+  fi
+  if [ -z "${RUNNING}" ]; then
     pass 'rides -- no instance is running, so no ride is interrupted'
     return 0
   fi
-  if ! counts="$(compose exec -T instance node -e "${RIDES_JS}" 2> /dev/null)" ||
+  if ! counts="$(compose "$(running_image)" exec -T instance node -e "${RIDES_JS}" 2> /dev/null)" ||
     ! [[ "${counts}" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
     [ -n "${interrupt}" ] && {
       pass 'rides -- the counts could not be read; going on because of --interrupt-rides'
@@ -268,16 +306,18 @@ rides_check() {
 
 # --- 7. the stack -------------------------------------------------------------
 
+# ready <image>
 ready() {
-  compose exec -T instance node -e \
+  compose "$1" exec -T instance node -e \
     "fetch('http://127.0.0.1:8787/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" \
     > /dev/null 2>&1
 }
 
+# wait_ready <image>
 wait_ready() {
   local waited=0
   while [ "${waited}" -lt "${READY_SECONDS}" ]; do
-    ready && return 0
+    ready "$1" && return 0
     sleep 2
     waited=$((waited + 2))
   done
@@ -286,17 +326,17 @@ wait_ready() {
 
 # start <image>: migrate, then the instance, and whether it came up ready.
 start() {
-  OYL_INSTANCE_IMAGE="$1" compose up -d --wait --wait-timeout "${READY_SECONDS}" instance > /dev/null 2>&1 &&
-    wait_ready
+  compose "$1" up -d --wait --wait-timeout "${READY_SECONDS}" instance > /dev/null 2>&1 &&
+    wait_ready "$1"
 }
 
 # the_rest <image>: the backup service and Caddy, and Caddy's config reloaded.
 # `up` leaves a Caddy whose service did not change running; the reload is what
 # makes it read a changed Caddyfile, and it drops no socket.
 the_rest() {
-  OYL_INSTANCE_IMAGE="$1" compose up -d backup caddy > /dev/null 2>&1 ||
+  compose "$1" up -d backup caddy > /dev/null 2>&1 ||
     stop 'stack -- the backup service or Caddy did not start'
-  OYL_INSTANCE_IMAGE="$1" compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile \
+  compose "$1" exec -T caddy caddy reload --config /etc/caddy/Caddyfile \
     --address unix//config/caddy/admin.sock > /dev/null 2>&1 ||
     stop 'caddy -- the config did not reload; see docker compose logs caddy'
   pass 'caddy -- config reloaded, no restart'
@@ -313,14 +353,14 @@ back_to() {
   fi
   # The backup service too: it must not open the database while a restore
   # replaces it.
-  OYL_INSTANCE_IMAGE="${image}" compose stop instance backup > /dev/null 2>&1 || true
+  compose "${image}" stop instance backup > /dev/null 2>&1 || true
   if [ -n "${snapshot}" ]; then
-    OYL_INSTANCE_IMAGE="${image}" compose run --rm --no-deps --entrypoint node backup \
+    compose "${image}" run --rm --no-deps --entrypoint node backup \
       src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force > /dev/null 2>&1 ||
       stop 'rollback -- the pre-deploy snapshot did not restore; the data is as the failed deploy left it (docs/operating-an-instance.md, "Restore")'
     # A restore ends by rotating the instance's encryption key (#1189, ADR
     # 0047 D-5), in the one service that holds the secrets.
-    if OYL_INSTANCE_IMAGE="${image}" compose run --rm --no-deps -T instance node \
+    if compose "${image}" run --rm --no-deps -T instance node \
       src/operator/cli.ts instance-key rotate > /dev/null 2>&1; then
       pass 'rollback -- the pre-deploy snapshot restored and the instance key rotated'
     else
@@ -338,7 +378,7 @@ back_to() {
 
 main() {
   local mode='' tag='' interrupt='' pinned commit image previous previous_tag previous_commit
-  local snapshot='' running taken
+  local snapshot='' taken
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --rollback) mode=rollback ;;
@@ -389,15 +429,16 @@ main() {
   previous="$(state image)"
   previous_tag="$(state tag)"
   previous_commit="$(state commit)"
-  running="$(compose ps -q instance 2> /dev/null)"
-  if [ -z "${previous}" ] && [ -n "${running}" ]; then
-    previous="$(docker inspect --format '{{.Config.Image}}' "${running}" 2> /dev/null)" || previous=''
-  fi
 
   rides_check "${interrupt}"
+  if [ -z "${previous}" ] && [ -n "${RUNNING}" ]; then
+    previous="$(docker inspect --format '{{.Config.Image}}' "${RUNNING}" 2> /dev/null)" || previous=''
+  fi
 
-  if [ -n "${previous}" ] && [ -n "${running}" ]; then
-    taken="$(OYL_INSTANCE_IMAGE="${previous}" compose run --rm --no-deps --entrypoint node backup \
+  # A `ps` that failed (and --interrupt-rides) may hide a running instance:
+  # snapshot whenever there is a previous image, and stop if that fails.
+  if [ -n "${previous}" ] && { [ -n "${RUNNING}" ] || [ -n "${PS_FAILED}" ]; }; then
+    taken="$(compose "${previous}" run --rm --no-deps --entrypoint node backup \
       src/operator/cli.ts backup /backups/pre-deploy --keep 3 2> /dev/null)" ||
       stop 'snapshot -- the pre-deploy snapshot failed, so nothing was changed'
     snapshot="$(printf '%s' "${taken}" | sed -n 's/.*"snapshot":"[^"]*\/\(snapshot-[^"]*\)".*/\1/p')"

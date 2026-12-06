@@ -322,3 +322,7 @@ This goes back to the previous image and the previous tag's checkout. It restore
 snapshot first, because the new build's migrations may have moved the database on. Anything written
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
 long it took.
+
+Like a deploy, it first reads the running instance's room counts and stops if any room is running,
+or if the counts or `docker compose ps` cannot be read. Wait for the rooms list to empty, or add
+`--interrupt-rides` when the rollback cannot wait.

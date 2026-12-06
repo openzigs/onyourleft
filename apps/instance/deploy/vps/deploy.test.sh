@@ -12,7 +12,8 @@
 # the wrong-key case proves the fingerprint decides and not the keyring.
 #
 # `git` and `gpg` are real. `docker` is a fake first on PATH that logs every
-# call and answers from FAKE_* settings; `trivy`, `jq`, `cosign` and `regctl`
+# call and answers from FAKE_* settings. Like Compose on the real compose.yaml,
+# it refuses every `compose` call made without OYL_INSTANCE_IMAGE; `trivy`, `jq`, `cosign` and `regctl`
 # are empty fakes (deploy.sh checks they are installed), and the fixture's
 # scripts/verify-dhi-image.sh and scan-image-cves.sh are stand-ins that log.
 #
@@ -157,8 +158,16 @@ done
 cat > "${BIN}/docker" << 'FAKE'
 #!/usr/bin/env bash
 printf 'docker %s|%s\n' "${OYL_INSTANCE_IMAGE:-}" "$*" >> "${FAKE_LOG}"
+# compose.yaml's `image: ${OYL_INSTANCE_IMAGE:?...}`: Compose reads the whole
+# file for every command, and stops when the value is empty.
+if [ "${1:-}" = compose ] && [ -z "${OYL_INSTANCE_IMAGE:-}" ]; then
+  printf 'required variable OYL_INSTANCE_IMAGE is missing a value\n' >&2
+  exit 1
+fi
 case "$*" in
-  *' ps -q instance'*) [ "${FAKE_RUNNING:-}" = 1 ] && printf 'c0ffee\n'; exit 0 ;;
+  *' ps -q instance'*)
+    [ "${FAKE_PS:-}" = fail ] && exit 1
+    [ "${FAKE_RUNNING:-}" = 1 ] && printf 'c0ffee\n'; exit 0 ;;
   *' exec -T instance node -e '*oyl_instance_rooms_running*)
     [ "${FAKE_METRICS:-}" = fail ] && exit 1
     printf '%s %s' "${FAKE_ROOMS:-0}" "${FAKE_RIDERS:-0}"; exit 0 ;;
@@ -346,6 +355,49 @@ else
   bad 'a running instance whose counts cannot be read is treated as one with rides on it'
 fi
 
+new_box
+FAKE_RUNNING=1 FAKE_ROOMS=1 FAKE_PS=fail run_deploy v-good
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL rides -- docker compose could not say what is running; treated as rides on it' <<< "${out}" &&
+  ! log_has ' up ' && ! log_has 'cli.ts backup' && ! log_has ' stop '; then
+  ok 'a docker compose ps that fails is treated as rides on the box'
+else
+  bad 'a docker compose ps that fails is treated as rides on the box'
+fi
+
+new_box
+run_deploy v-good
+FAKE_PS=fail run_deploy v-good2 --interrupt-rides
+if [ "${code}" -eq 0 ] &&
+  grep -qF 'PASS rides -- docker compose could not say what is running; going on because of --interrupt-rides' <<< "${out}" &&
+  log_has 'cli.ts backup /backups/pre-deploy' && [ "$(box_state snapshot)" = snapshot-test ]; then
+  ok 'past a docker compose ps that fails, --interrupt-rides still takes the pre-deploy snapshot'
+else
+  bad 'past a docker compose ps that fails, --interrupt-rides still takes the pre-deploy snapshot'
+fi
+
+# With a .deployed: the reads go to Compose with the running image set.
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=7 run_deploy v-good2
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- 2 room(s) running and 7 rider(s) seated' <<< "${out}" &&
+  log_has "docker onyourleft-instance:${GOOD}|compose --project-directory" &&
+  ! log_has "docker onyourleft-instance:${GOOD2}|compose " && [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ]; then
+  ok 'a second deploy reads the rooms through Compose with the running image, and stops on them'
+else
+  bad 'a second deploy reads the rooms through Compose with the running image, and stops on them'
+fi
+
+new_box
+git -C "${BOX}" branch "${GOOD}" "$(commit_of v-side)" > /dev/null 2>&1
+run_deploy v-good
+if [ "${code}" -eq 0 ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] &&
+  [ ! -f "${BOX}/side.txt" ]; then
+  ok 'a local branch named for the verified id does not replace the verified commit'
+else
+  bad 'a local branch named for the verified id does not replace the verified commit'
+fi
+
 # --- rollback -----------------------------------------------------------------
 
 new_box
@@ -394,6 +446,32 @@ if [ "${code}" -eq 0 ] && grep -qF 'the key rotation did not complete' <<< "${ou
   ok '--rollback whose key rotation fails says so without guessing why, and carries on'
 else
   bad '--rollback whose key rotation fails says so without guessing why, and carries on'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 FAKE_ROOMS=3 FAKE_RIDERS=4 run_deploy --rollback
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- 3 room(s) running and 4 rider(s) seated' <<< "${out}" &&
+  ! log_has ' stop ' && ! log_has 'cli.ts restore' && ! log_has ' up ' &&
+  [ "$(box_state image)" = "onyourleft-instance:${GOOD2}" ]; then
+  ok '--rollback stops on running rooms before anything is stopped'
+else
+  bad '--rollback stops on running rooms before anything is stopped'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+: > "${FAKE_LOG}"
+FAKE_PS=fail run_deploy --rollback
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL rides -- docker compose could not say what is running' <<< "${out}" &&
+  ! log_has ' stop ' && ! log_has 'cli.ts restore' && ! log_has ' up ' &&
+  [ "$(box_state image)" = "onyourleft-instance:${GOOD2}" ]; then
+  ok '--rollback treats a docker compose ps that fails as rides on the box'
+else
+  bad '--rollback treats a docker compose ps that fails as rides on the box'
 fi
 
 new_box
