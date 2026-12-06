@@ -50,19 +50,23 @@
 #      push.followTags cannot add another).
 #   4. Runs `deploy.sh <tag>` in the box's clone over SSH, streaming its
 #      PASS/FAIL lines, and exits with deploy.sh's exit code (255 is ssh's own:
-#      the box was not reached). The remote command ignores SIGPIPE and SIGHUP
-#      before it starts deploy.sh, so a dropped connection cannot stop a deploy
-#      or a rollback half way; its lines are lost, and the box carries on.
+#      the box was not reached, or, after lines from it, the connection
+#      dropped). The remote command ignores SIGPIPE and SIGHUP before it starts
+#      deploy.sh, so a dropped connection cannot stop a deploy or a rollback
+#      half way; its lines are lost, and the box carries on. Ctrl-C ends only
+#      the local ssh: a started deploy cannot be stopped from this computer.
 #
 # An interrupt (Ctrl-C) after step 2 has signed and before step 3 has pushed
 # leaves the signed tag in this clone only. A re-run refuses it and says how
 # to delete it (`git tag -d <tag>`); nothing reached origin or the box.
 #
 # --deploy <version> deploys a hosted tag that is on origin already, pushed by
-# an earlier run that the box refused (rooms running, say). It fetches that
-# tag, verifies it here as step 2 does -- the pinned key, the name, a commit
-# on origin's main -- and only then runs step 4. It never makes, signs, moves
-# or pushes a tag, and checks nothing else of this clone.
+# an earlier run that the box refused (rooms running, say), or whose
+# connection dropped. It fetches that tag, verifies it here as step 2 does --
+# the pinned key, the name, a commit on origin's main -- and only then runs
+# step 4. It never makes, signs, moves or pushes a tag, and checks nothing else
+# of this clone; a tag it fetched that fails is deleted here again. On the box,
+# a tag already deployed changes nothing.
 #
 # --rollback runs `deploy.sh --rollback` on the box the same way, and nothing
 # else: no tag and no check of this clone, because a rollback cannot wait.
@@ -81,7 +85,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANCHOR="${HERE}/release-key-fingerprint.txt"
 ROOT=''
 CLONE_PATH=''
-# The tag this run made, while it is not on origin: what refuse deletes.
+# The tag this run made (until it is pushed), or fetched for --deploy: what
+# refuse deletes. Once the checks pass, on_box runs and exits; refuse is not
+# reached again.
 MADE_TAG=''
 
 pass() { printf 'PASS %s\n' "$1"; }
@@ -144,19 +150,39 @@ hosted_tag() {
 # %q quotes them for the remote shell all the same. SIGPIPE and SIGHUP are
 # ignored first, and an ignored signal stays ignored across `exec`: when the
 # connection drops, deploy.sh's next line goes nowhere and it carries on,
-# rather than dying between a stop and a start.
+# rather than dying between a stop and a start. Ctrl-C here ends only the
+# local ssh, for the same reason: a started deploy cannot be stopped from here.
+#
+# ssh's own failure is exit 255, both when the box is never reached and when
+# the connection drops part-way. The lines are passed through a reader that
+# notes whether any came from the box: after one, deploy.sh may still be
+# running there, or have finished, and the FAIL line says so.
 on_box() {
-  local host="$1" command code
+  local host="$1" what=deploy command code received line
   shift
+  [ "$1" != --rollback ] || what=rollback
   command="trap '' PIPE HUP; cd -- $(printf '%q' "${CLONE_PATH}") 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec bash apps/instance/deploy/vps/deploy.sh"
   while [ "$#" -gt 0 ]; do
     command="${command} $(printf '%q' "$1")"
     shift
   done
-  ssh -- "${host}" "${command}"
-  code=$?
-  if [ "${code}" -eq 255 ]; then
+  # The reader runs in a subshell of its own: its status (0 when a line came)
+  # is how it says so.
+  ssh -- "${host}" "${command}" | {
+    received=''
+    while IFS= read -r line || [ -n "${line}" ]; do
+      printf '%s\n' "${line}"
+      received=1
+    done
+    [ -n "${received}" ]
+  }
+  code="${PIPESTATUS[0]}" received="${PIPESTATUS[1]}"
+  if [ "${code}" -eq 255 ] && [ "${received}" -ne 0 ]; then
     printf 'FAIL ssh -- the box was not reached over SSH (OYL_VPS_SSH_HOST names the Host alias)\n'
+  elif [ "${code}" -eq 255 ] && [ "${what}" = rollback ]; then
+    printf 'FAIL ssh -- the connection dropped; the rollback may have finished on the box -- check .deployed there before you run anything again\n'
+  elif [ "${code}" -eq 255 ]; then
+    printf 'FAIL ssh -- the connection dropped; the deploy may have finished on the box -- check .deployed there, or run oyl-release --deploy <version>, which does nothing if it is already deployed\n'
   fi
   exit "${code}"
 }
@@ -233,26 +259,31 @@ sign_and_verify() {
 
 # fetch_and_verify <tag> <pinned>: --deploy's checks of a tag pushed before.
 # The fetch does not overwrite a different local tag of that name: it fails.
+# A tag this run fetched, and not one that was here before, is deleted again
+# if it fails a check, so a corrected tag on origin is not refused later as
+# differing from it.
 fetch_and_verify() {
-  local tag="$1" pinned="$2" remote
+  local tag="$1" pinned="$2" remote had=
   remote="$(git -C "${ROOT}" ls-remote --tags origin "refs/tags/${tag}")" ||
     stop 'deploy -- origin could not be asked for its tags'
   [ -n "${remote}" ] ||
     stop 'deploy -- no tag of that name on origin: make and push one with oyl-release <version>'
+  if git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}" > /dev/null; then had=1; fi
   git -C "${ROOT}" fetch --quiet --no-tags origin \
     '+refs/heads/main:refs/remotes/origin/main' "refs/tags/${tag}:refs/tags/${tag}" > /dev/null ||
     stop 'fetch -- the tag or main could not be fetched from origin, or the tag here differs from origin'
+  [ -n "${had}" ] || MADE_TAG="${tag}"
   [ "$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}")" = "${remote%%[[:space:]]*}" ] ||
-    stop 'fetch -- the tag here is not the one on origin'
+    refuse 'fetch -- the tag here is not the one on origin'
   pass 'fetch -- the tag and main fetched from origin'
   verify_signed "${tag}" "${pinned}"
   git -C "${ROOT}" merge-base --is-ancestor "${VERIFIED_COMMIT}" refs/remotes/origin/main ||
-    stop 'tag -- its commit is not reachable from main'
+    refuse 'tag -- its commit is not reachable from main'
   pass 'tag -- the signed object carries the requested name and its commit is on main'
 }
 
-# refuse <message>: the tag this run made deleted (never one from origin),
-# then FAIL.
+# refuse <message>: the tag this run made or fetched deleted (never one that
+# was here before, and never anything on origin), then FAIL.
 refuse() {
   [ -z "${MADE_TAG}" ] || git -C "${ROOT}" tag -d "${MADE_TAG}" > /dev/null 2>&1
   stop "$1"

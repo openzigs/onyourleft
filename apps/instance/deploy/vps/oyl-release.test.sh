@@ -156,8 +156,11 @@ if [ -n "${FAKE_BOX:-}" ]; then
   fi
   exit "${PIPESTATUS[0]}"
 fi
-printf 'PASS trust anchor -- one release key fingerprint pinned\n'
-printf 'PASS deploy -- done, in 3 s\n'
+# FAKE_SSH_SILENT: nothing came from the box (it was never reached).
+if [ -z "${FAKE_SSH_SILENT:-}" ]; then
+  printf 'PASS trust anchor -- one release key fingerprint pinned\n'
+  printf 'PASS deploy -- done, in 3 s\n'
+fi
 exit "${FAKE_SSH_CODE:-0}"
 FAKE
 # gpg as git calls it (`-bsau <key>`), with the key git asks for, the pinned
@@ -428,11 +431,32 @@ else
 fi
 
 new_clone
-FAKE_SSH_CODE=255 run_release 0.4.0
-if [ "${code}" -eq 255 ] && clean_output && grep -qF 'FAIL ssh -- the box was not reached' <<< "${out}"; then
+FAKE_SSH_SILENT=1 FAKE_SSH_CODE=255 run_release 0.4.0
+if [ "${code}" -eq 255 ] && clean_output && grep -qF 'FAIL ssh -- the box was not reached' <<< "${out}" &&
+  ! grep -qF 'connection dropped' <<< "${out}"; then
   ok 'an ssh that cannot reach the box is exit 255, with a FAIL line'
 else
   bad 'an ssh that cannot reach the box is exit 255, with a FAIL line'
+fi
+
+# Exit 255 after lines from the box: the connection dropped, and deploy.sh may
+# have finished there. Never "not reached".
+new_clone
+FAKE_SSH_CODE=255 run_release 0.4.1
+if [ "${code}" -eq 255 ] && clean_output && grep -qxF 'PASS deploy -- done, in 3 s' <<< "${out}" &&
+  [ "$(tail -n 1 <<< "${out}")" = 'FAIL ssh -- the connection dropped; the deploy may have finished on the box -- check .deployed there, or run oyl-release --deploy <version>, which does nothing if it is already deployed' ] &&
+  ! grep -qF 'not reached' <<< "${out}"; then
+  ok 'exit 255 after lines from the box says the connection dropped and the deploy may have finished'
+else
+  bad 'exit 255 after lines from the box says the connection dropped and the deploy may have finished'
+fi
+new_clone
+FAKE_SSH_CODE=255 run_release --rollback
+if [ "${code}" -eq 255 ] && clean_output &&
+  [ "$(tail -n 1 <<< "${out}")" = 'FAIL ssh -- the connection dropped; the rollback may have finished on the box -- check .deployed there before you run anything again' ]; then
+  ok 'exit 255 after lines from a rollback says it may have finished, and to check .deployed'
+else
+  bad 'exit 255 after lines from a rollback says it may have finished, and to check .deployed'
 fi
 
 new_clone
@@ -532,6 +556,23 @@ deploy_refused '--deploy of a ref renamed onto another signed tag object is refu
 deploy_refused '--deploy of a signed tag whose commit is not on main is refused' \
   'tag -- its commit is not reachable from main' 0.0.9
 deploy_refused '--deploy of a v<version> is refused' "version -- v* is the product releases' tag series" v0.1.0
+
+# A tag this run fetched that fails a check is deleted again, so a corrected
+# tag of that name on origin is not refused later as differing from it.
+for refused in '0.8.0 signature -- the tag is not signed by the pinned release key' \
+  '0.0.9 tag -- its commit is not reachable from main'; do
+  version="${refused%% *}"
+  new_clone
+  git -C "${CLONE}" tag -d "hosted-v${version}" > /dev/null 2>&1
+  run_release --deploy "${version}"
+  if [ "${code}" -ne 0 ] && grep -qF -- "FAIL ${refused#* }" <<< "${out}" && origin_unchanged &&
+    [ "$(ssh_calls)" -eq 0 ] && no_local_tag "hosted-v${version}" &&
+    ! no_local_tag hosted-v0.1.0; then
+    ok "--deploy deletes a tag it fetched that fails its check (hosted-v${version})"
+  else
+    bad "--deploy deletes a tag it fetched that fails its check (hosted-v${version})"
+  fi
+done
 
 new_clone
 fixture_git -C "${CLONE}" tag -f -a -m other hosted-v0.1.0 HEAD~1 > /dev/null 2>&1

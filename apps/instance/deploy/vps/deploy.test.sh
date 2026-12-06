@@ -187,6 +187,15 @@ case "$*" in
 esac
 exit 0
 FAKE
+if ! command -v flock > /dev/null 2>&1; then
+  # macOS has no flock(1). The stand-in makes the same flock(2) call on the
+  # same open file, for the one form deploy.sh uses: `flock -n <fd>`.
+  cat > "${BIN}/flock" << 'FAKE'
+#!/usr/bin/env bash
+[ "${1:-}" = -n ] || exit 64
+exec perl -e 'use Fcntl qw(:flock); open(my $fh, ">&=", $ARGV[0]) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1; exit 0' "$2"
+FAKE
+fi
 chmod +x "${BIN}"/*
 export FAKE_LOG="${tmp}/log" FAKE_CURRENT="${tmp}/current"
 
@@ -437,6 +446,58 @@ if [ "${code}" -eq 0 ] && clean_output && grep -qE '^PASS rollback -- the previo
   ok '--rollback restores the snapshot and returns to the previous image and checkout, timed'
 else
   bad '--rollback restores the snapshot and returns to the previous image and checkout, timed'
+fi
+
+# The same tag twice (a retry after a dropped connection) changes nothing, so
+# --rollback still reaches the version before it.
+new_box
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+recorded="$(cat "${BOX}/apps/instance/deploy/vps/.deployed")"
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && clean_output &&
+  [ "$(tail -n 1 <<< "${out}")" = 'PASS deploy -- that tag is already deployed; nothing changed' ] &&
+  ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has ' up ' && ! log_has ' stop ' &&
+  [ "$(cat "${BOX}/apps/instance/deploy/vps/.deployed")" = "${recorded}" ]; then
+  ok 'the tag already deployed, deployed again, builds and starts nothing and leaves .deployed as it was'
+else
+  bad 'the tag already deployed, deployed again, builds and starts nothing and leaves .deployed as it was'
+fi
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] && [ "$(box_state tag)" = hosted-v1.0.0 ]; then
+  ok 'after the same tag twice, --rollback still returns to the version before'
+else
+  bad 'after the same tag twice, --rollback still returns to the version before'
+fi
+
+# One run at a time: with the lock held, a second run stops before anything.
+new_box
+run_deploy hosted-v1.0.0
+recorded="$(cat "${BOX}/apps/instance/deploy/vps/.deployed")"
+: > "${FAKE_LOG}"
+held="$(
+  exec 9>> "${BOX}/apps/instance/deploy/vps/.deployed.lock"
+  PATH="${BIN}:${PATH}" flock -n 9 || exit 1
+  run_deploy hosted-v1.1.0 9>&-
+  printf '%s\n%s' "${code}" "${out}"
+)"
+out="$(tail -n +2 <<< "${held}")"
+if [ -n "${held}" ] && [ "$(head -n 1 <<< "${held}")" -ne 0 ] &&
+  grep -qF 'FAIL lock -- another deploy.sh is running on this box' <<< "${out}" && clean_output &&
+  ! log_has '|build ' && ! log_has ' up ' && ! log_has ' stop ' &&
+  [ "$(cat "${BOX}/apps/instance/deploy/vps/.deployed")" = "${recorded}" ]; then
+  ok 'a second deploy.sh while one holds the lock stops at once, changing nothing'
+else
+  bad 'a second deploy.sh while one holds the lock stops at once, changing nothing'
+fi
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && [ "$(box_state tag)" = hosted-v1.1.0 ]; then
+  ok 'the lock goes with the run that held it: the next run deploys'
+else
+  bad 'the lock goes with the run that held it: the next run deploys'
 fi
 
 new_box

@@ -111,7 +111,8 @@ bash apps/instance/deploy/vps/smoke.sh
 # a fake `docker`. Each refused tag (a `v*` product release, a name outside
 # `hosted-v<major>.<minor>.<patch>`, lightweight, unsigned, another key, off
 # `main`) builds nothing; a good one is built, CVE-scanned, started, recorded
-# and rolled back. It also holds .github/workflows/ to calling no VPS deploy
+# and rolled back. The tag already deployed changes nothing, and a second run
+# while one holds the lock stops at once. It also holds .github/workflows/ to calling no VPS deploy
 # and naming no SSH key, tailnet key or provider token. Needs gpg. CI's
 # `checks` shard runs it. The deploy itself runs only on the box, by the owner:
 # docs/self-hosting/vps.md section 6.

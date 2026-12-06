@@ -328,6 +328,16 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    socket, so a Caddyfile change never needs a restart.
 6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
 
+A tag whose commit `.deployed` already records as deployed changes nothing. `deploy.sh` prints
+`PASS deploy -- that tag is already deployed; nothing changed` and exits 0, with no build and no
+restart, and `.deployed` stays as it was, so `--rollback` still goes back to the version before. Running
+a deploy again after a dropped connection is therefore safe.
+
+Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.deployed.lock` beside
+`.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
+while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
+that held it ends, however it ends.
+
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
 it carries on, and you reattach to see how it ended. Without one, a dropped session can stop
@@ -395,7 +405,7 @@ here or on origin. It signs the tag with the key pinned in `release-key-fingerpr
 `deploy.sh` does; a tag that fails that check is deleted and never pushed. Then it pushes that one tag
 and no other, even with git's `push.followTags` set. It runs `deploy.sh <tag>` in the box's clone,
 prints its `PASS` and `FAIL` lines as they come, and exits with its exit code. Exit 255 is ssh's own:
-the box was not reached.
+the box was not reached, or the connection dropped (below).
 
 `--deploy` makes no tag and pushes nothing. It fetches the tag from origin and checks it on your
 computer as `deploy.sh` will: signed by the pinned key, carrying its own name, on `main`. Only then does
@@ -412,6 +422,18 @@ the tag exists here but not on origin. Delete it with `git tag -d hosted-v<versi
 `deploy.sh` only when you type it.
 
 If the connection drops during a deploy or a rollback, `deploy.sh` carries on to the end on the box:
-the command `oyl-release` sends ignores the hang-up and the broken pipe. You lose its output. SSH in
-and read `.deployed` beside `deploy.sh`, or run `docker compose ps`, to see how it ended. On a
-connection you do not trust, SSH in and run `deploy.sh` by hand inside `tmux` or `screen` (section 6.2).
+the command `oyl-release` sends ignores the hang-up and the broken pipe. You lose its output. Exit 255
+then comes with a line that says the connection dropped and the deploy or rollback may have finished on
+the box. `oyl-release` says the box "was not reached" only when nothing at all came from it. SSH in and
+read `.deployed` beside `deploy.sh`, or run `docker compose ps`, to see how it ended. After a deploy
+you can also run `oyl-release --deploy <version>`: if that tag is already deployed, it changes nothing.
+On a connection you do not trust, SSH in and run `deploy.sh` by hand inside `tmux` or `screen`
+(section 6.2).
+
+**Ctrl-C ends only the `ssh` on your computer.** Once `deploy.sh` has started on the box, nothing on your
+computer can stop it: it carries on to the end, as after a dropped connection. To see how it ended, SSH
+in and read `.deployed`.
+
+If `--deploy` fetched the tag and the tag then failed a check, it deletes the tag from your clone again,
+so a corrected tag of that name on origin is not refused later. A tag that was in your clone before is
+never deleted.
