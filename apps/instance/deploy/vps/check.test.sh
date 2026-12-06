@@ -894,6 +894,16 @@ run_inside
 expect "inside: a matching rule that accepts" "${CAP_NAME}"
 
 new_inside
+edit "${F}/iptables-4" 's/-j REJECT --reject-with tcp-reset/-j MARK --set-mark 1/'
+run_inside
+expect "inside: a matching rule whose target does not stop the packet" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/ -m conntrack --ctstate DNAT//'
+run_inside
+expect "inside: a matching rule that does not match Docker's forwarded connections" "${CAP_NAME}"
+
+new_inside
 printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n%s\n' "$(grep -- '--comment' "${F}/iptables-4")" | put iptables-4
 run_inside
 expect "inside: the cap after Docker's RETURN, where no packet reaches it" "${CAP_NAME}"
