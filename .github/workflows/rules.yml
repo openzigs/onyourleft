@@ -418,6 +418,8 @@ jobs:
       #   vps deploy tests -- #3730. The suite of the hosted deploy.sh: real git
       #   and gpg over a fixture repository with throwaway keys it makes, a fake
       #   `docker`, and the check that no workflow here reaches the box.
+      #   vps release tests -- #3849. The suite of the owner's one-command
+      #   release: the same fixture kind, a fake `ssh`, no box and no network.
       #   `vps shellcheck` reads those scripts; it is its own entry because
       #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
@@ -506,6 +508,7 @@ jobs:
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
           'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'
           'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
+          'vps release tests' 'bash apps/instance/deploy/vps/oyl-release.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as

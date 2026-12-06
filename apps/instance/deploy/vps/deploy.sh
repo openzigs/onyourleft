@@ -3,7 +3,7 @@
 #
 # deploy.sh -- the hosted box's deploy: only an owner-signed tag (#3730, epic #3507).
 #
-#   bash apps/instance/deploy/vps/deploy.sh <tag>              # deploy a signed tag
+#   bash apps/instance/deploy/vps/deploy.sh hosted-v1.2.3      # deploy a signed tag
 #   bash apps/instance/deploy/vps/deploy.sh --rollback         # back to the previous image
 #   ... --interrupt-rides                                      # with either: see step 5
 #
@@ -18,7 +18,11 @@
 #   1. Reads the trust anchor: the owner's release-signing key's FINGERPRINT,
 #      committed beside this file in release-key-fingerprint.txt, and read from
 #      the copy that is running now -- the one the last verified tag brought.
-#   2. Fetches the tag and `main` from origin and refuses, with a FAIL:
+#   2. Refuses any tag but a hosted deploy's: hosted-v<major>.<minor>.<patch>
+#      (an optional -suffix, no leading zeros, at most 128 characters). A v*
+#      tag is a product release -- the app and the self-hosters' image, which
+#      release.yml and instance-image.yml build -- and is never deployed here.
+#      Then fetches the tag and `main` from origin and refuses, with a FAIL:
 #        * a lightweight tag (no tag object, so nothing signed);
 #        * an annotated tag with no signature;
 #        * a tag whose signature is not good, or is good but made by any key
@@ -27,6 +31,15 @@
 #        * a tag that does not point at a commit, or whose commit is not
 #          reachable from `main`.
 #      There is NO flag, variable or fallback that skips this step.
+#      A verified tag whose commit `.deployed` already records as deployed is
+#      not built again, and `.deployed` is left as it is, so a second run of
+#      the same tag (a retry after a dropped connection) cannot make the deploy
+#      its own rollback target. `.deployed` is written before the last steps of
+#      7, so a retry runs them again instead (#3864): it checks the recorded
+#      commit out, starts the recorded image only if it does not answer
+#      /ready, starts the backup service and Caddy and reloads Caddy's config,
+#      all of which leave a stack that is already up as it is. It prints PASS
+#      only when every one of them passed.
 #   3. Checks the verified commit out (detached; the tree must be clean), so
 #      the compose file, the Caddyfile and the Dockerfile are the tag's.
 #   4. Verifies the Docker Hardened Image the Dockerfile's final stage is built
@@ -53,12 +66,19 @@
 #      the snapshot, in `.deployed` beside this file (git ignores it), and
 #      prints how long the deploy took.
 #
+# One run at a time: a deploy or a rollback holds an flock(1) lock on
+# .deployed.lock beside this file (git ignores it; made owner-only), and a
+# second run that finds it held stops at once with a FAIL. The kernel drops
+# the lock when the run ends, however it ends. The lock is fd 9, and no git,
+# docker or step-4 script is given it, so nothing they leave running (git's
+# background gc, say) holds it after this run ends.
+#
 # --rollback returns to the previous image (and the previous tag's checkout),
 # with the pre-deploy snapshot restored first, because the new build's
 # migrations may have moved the database on. It stops on running rooms as
 # step 5 does, with the same --interrupt-rides. It prints how long it took.
 #
-# Needs git, gpg (with the owner's PUBLIC key imported), Docker with Compose,
+# Needs git, gpg (with the owner's PUBLIC key imported), flock (util-linux), Docker with Compose,
 # and what steps 4's scripts need: cosign, regctl, trivy and jq. A filled-in
 # `.env` and the `secrets/` folder beside compose.yaml (docs/self-hosting/vps.md).
 #
@@ -74,6 +94,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE="${HERE}/.deployed"
+LOCK="${HERE}/.deployed.lock"
 ANCHOR="${HERE}/release-key-fingerprint.txt"
 READY_SECONDS="${OYL_DEPLOY_READY_SECONDS:-120}"
 IMAGE_REPOSITORY='onyourleft-instance'
@@ -89,6 +110,11 @@ stop() {
 }
 say() { printf 'deploy: %s\n' "$1" >&2; }
 elapsed() { printf '%s' "$(($(date +%s) - started_at))"; }
+
+# The lock's fd 9 closed for every git and docker call: a process they leave
+# behind would otherwise hold the lock after this run ends.
+git() { command git "$@" 9>&-; }
+docker() { command docker "$@" 9>&-; }
 
 # The build's work directory, made in step 4.
 trap 'if [ -n "${WORK}" ]; then rm -rf "${WORK}"; fi' EXIT
@@ -125,7 +151,7 @@ write_state() {
 }
 
 usage() {
-  printf 'usage: deploy.sh <tag> [--interrupt-rides]\n       deploy.sh --rollback [--interrupt-rides]\n' >&2
+  printf 'usage: deploy.sh hosted-v<major>.<minor>.<patch> [--interrupt-rides]\n       deploy.sh --rollback [--interrupt-rides]\n' >&2
   exit 2
 }
 
@@ -143,6 +169,15 @@ pinned_fingerprint() {
 }
 
 # --- 2. the tag ---------------------------------------------------------------
+
+# hosted_tag <name>: true when the name is a hosted deploy's tag,
+# hosted-v<major>.<minor>.<patch> with an optional -suffix: no leading zeros,
+# at most 128 characters, and a name git takes. v* is the product releases'
+# series (the app and the self-hosters' image), never a hosted deploy's.
+hosted_tag() {
+  local re='^hosted-v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z]+([.][0-9A-Za-z]+)*)?$'
+  [ "${#1}" -le 128 ] && [[ "$1" =~ ${re} ]] && git check-ref-format "refs/tags/$1"
+}
 
 # signed_by_pinned <status>: true when gpg's status lines say the signature is
 # good and every key that made it is the pinned one. VALIDSIG's last field is
@@ -168,10 +203,11 @@ signed_by_pinned() {
 verify_tag() {
   local tag="$1" pinned="$2" object status commit
   VERIFIED_COMMIT=''
-  if ! [[ "${tag}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] ||
-    ! git check-ref-format "refs/tags/${tag}"; then
-    stop 'tag -- not a tag name deploy.sh takes (letters, digits, dot, dash, underscore)'
-  fi
+  case "${tag}" in
+    v*) stop "tag -- a v* tag is a product release (the app and the self-hosters' image), never a hosted deploy: deploy a hosted-v<major>.<minor>.<patch> tag (oyl-release makes them)" ;;
+  esac
+  hosted_tag "${tag}" ||
+    stop 'tag -- not a hosted deploy tag: hosted-v<major>.<minor>.<patch>, an optional -suffix, no leading zeros, at most 128 characters'
   git -C "${ROOT}" fetch --quiet --no-tags origin \
     '+refs/heads/main:refs/remotes/origin/main' "refs/tags/${tag}:refs/tags/${tag}" > /dev/null 2>&1 ||
     stop 'fetch -- the tag or main could not be fetched from origin, or the tag here differs from origin'
@@ -226,7 +262,7 @@ build_and_scan() {
   base="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { image = $i; break } } END { print image }' \
     "${ROOT}/apps/instance/Dockerfile")"
   [ -n "${base}" ] || stop 'base image -- apps/instance/Dockerfile names none'
-  bash "${ROOT}/scripts/verify-dhi-image.sh" --vex-dir "${WORK}/vex" "${base}" > /dev/null 2>&1 ||
+  bash "${ROOT}/scripts/verify-dhi-image.sh" --vex-dir "${WORK}/vex" "${base}" > /dev/null 2>&1 9>&- ||
     stop 'base image -- the Docker Hardened Image did not verify'
   pass 'base image -- verified, and its VEX document kept'
   say 'building the image'
@@ -238,7 +274,7 @@ build_and_scan() {
     [ -f "${document}" ] && vex+=(--vex "${document}")
   done
   [ "${#vex[@]}" -gt 0 ] || stop 'CVE scan -- no VEX document was kept for the base image'
-  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${image}" > /dev/null 2>&1 ||
+  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${image}" > /dev/null 2>&1 9>&- ||
     stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run: not started'
   pass 'CVE scan -- no critical or high CVE with a fix'
 }
@@ -342,6 +378,29 @@ the_rest() {
   pass 'caddy -- config reloaded, no restart'
 }
 
+# finish <commit>: the tag .deployed records, deployed again. Nothing is built
+# and .deployed is not written; the steps after the record run again, and each
+# leaves a stack that is already up as it is: the checkout (a later deploy
+# refused after its own leaves the clone on its commit), the instance started
+# only when it does not answer /ready (compose recreates nothing unchanged),
+# then the backup service and Caddy, and Caddy's config reloaded.
+finish() {
+  local commit="$1" image
+  image="$(state image)"
+  [ -n "${image}" ] || stop 'deploy -- .deployed records that commit but no image; deploy another tag, or --rollback'
+  check_out "${commit}"
+  if ready "${image}"; then
+    pass 'ready -- the deployed image answers /ready'
+  else
+    say 'the deployed image does not answer /ready: starting it'
+    start "${image}" ||
+      stop "ready -- the deployed image did not answer /ready within ${READY_SECONDS} s; see docker compose logs instance, or deploy.sh --rollback"
+    pass 'ready -- the deployed image started again and answers /ready'
+  fi
+  the_rest "${image}"
+  pass 'deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run again'
+}
+
 # back_to <image> <commit> <snapshot> <tag>: the rollback, by hand or after a
 # deploy that did not come up ready.
 back_to() {
@@ -378,7 +437,8 @@ back_to() {
 
 main() {
   local mode='' tag='' interrupt='' pinned commit image previous previous_tag previous_commit
-  local snapshot='' taken
+  local snapshot='' taken caller_umask
+  caller_umask="$(umask)"
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --rollback) mode=rollback ;;
@@ -402,6 +462,14 @@ main() {
     stop 'preflight -- no secrets/ beside compose.yaml, owned by uid 1000 (docs/self-hosting/vps.md)'
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
+  command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'
+  # Fd 9 stays open, and the lock held, until this process ends. Made
+  # owner-only: any account that can open it can take the lock.
+  umask 077
+  exec 9>> "${LOCK}" || stop 'lock -- the lock file beside .deployed could not be opened'
+  umask "${caller_umask}"
+  flock -n 9 ||
+    stop 'lock -- another deploy.sh is running on this box; wait for it to end, then read .deployed'
 
   if [ "${mode}" = rollback ]; then
     rides_check "${interrupt}"
@@ -421,6 +489,13 @@ main() {
   verify_tag "${tag}" "${pinned}"
   commit="${VERIFIED_COMMIT}"
   [ -n "${commit}" ] || stop 'tag -- not verified'
+  # The same commit again is no new deploy: rebuilding it would record it as
+  # its own previous image and lose the way back. It finishes the one recorded.
+  # After verify_tag, never before: a tag is trusted only once it passed.
+  if [ "${commit}" = "$(state commit)" ]; then
+    finish "${commit}"
+    exit 0
+  fi
 
   check_out "${commit}"
   image="${IMAGE_REPOSITORY}:${commit}"
