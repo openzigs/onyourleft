@@ -276,6 +276,13 @@ signed by the release key** whose fingerprint is committed in
 `apps/instance/deploy/vps/release-key-fingerprint.txt`, and no flag, variable or fallback skips that
 check.
 
+**Hosted deploys have their own tag series: `hosted-v<major>.<minor>.<patch>`**, for example
+`hosted-v0.10.0`, with an optional `-suffix`, no leading zeros and at most 128 characters. `v*` tags
+are the product releases: the app, and the instance image self-hosters run. A `v*` tag starts
+`release.yml` and `instance-image.yml`; a `hosted-v*` tag starts no workflow. `deploy.sh` refuses
+every `v*` tag, even one signed by the release key, so a product release is never deployed to the box
+by mistake, and a server fix that cannot wait needs no app version.
+
 ### 6.1 Once: the release key
 
 1. Make an OpenPGP signing key on your own computer, never on the box. The private key stays there and
@@ -287,7 +294,8 @@ check.
    committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
 4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`.
 
-Sign each release on your own computer with `git tag -s <tag> <commit on main>` and push the tag.
+Sign each release on your own computer with `git tag -s hosted-v<version> <commit on main>` and push
+the tag, or let `oyl-release` do both and the deploy (section 6.4).
 
 `deploy.sh` reads the fingerprint from the copy that is running, which is the copy the last verified tag
 checked out. So a new fingerprint takes effect only after a tag signed by the **old** key has brought it
@@ -302,13 +310,14 @@ from the instance's metrics before it stops anything. If any room is running, it
 counts. `--interrupt-rides` is the only way past that, for a security fix that cannot wait.
 
 ```bash
-bash apps/instance/deploy/vps/deploy.sh <tag>
+bash apps/instance/deploy/vps/deploy.sh hosted-v<major>.<minor>.<patch>
 ```
 
 In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 
-1. It fetches the tag and `main`, and refuses a lightweight tag, an unsigned tag, a tag signed by any
-   key but the pinned one, and a tag whose commit is not on `main`.
+1. It refuses a `v*` tag and any other name that is not a hosted deploy tag. It fetches the tag and
+   `main`, and refuses a lightweight tag, an unsigned tag, a tag signed by any key but the pinned one,
+   and a tag whose commit is not on `main`.
 2. It checks the tagged commit out, so the compose file and the Caddyfile are the tag's. The clone must
    have no changes to tracked files.
 3. It verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
@@ -318,6 +327,22 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 5. It starts the backup service and Caddy, and **reloads** Caddy's config. A reload keeps every open
    socket, so a Caddyfile change never needs a restart.
 6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
+
+A tag whose commit `.deployed` already records as deployed changes nothing. `deploy.sh` prints
+`PASS deploy -- that tag is already deployed; nothing changed` and exits 0, with no build and no
+restart, and `.deployed` stays as it was, so `--rollback` still goes back to the version before. Running
+a deploy again after a dropped connection is therefore safe.
+
+Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.deployed.lock` beside
+`.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
+while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
+that held it ends, however it ends.
+
+A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
+hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
+it carries on, and you reattach to see how it ended. Without one, a dropped session can stop
+`deploy.sh` between two steps. `oyl-release` (section 6.4) protects its own run from that, but its
+output is lost when the connection drops.
 
 ### 6.3 Roll back
 
@@ -333,3 +358,82 @@ long it took.
 Like a deploy, it first reads the running instance's room counts and stops if any room is running,
 or if the counts or `docker compose ps` cannot be read. Wait for the rooms list to empty, or add
 `--interrupt-rides` when the rollback cannot wait.
+
+### 6.4 From your own computer: `oyl-release`
+
+`apps/instance/deploy/vps/oyl-release.sh` does a release in one command on your own computer: it signs
+the tag, pushes it, and runs `deploy.sh` on the box over the tailnet. No workflow runs it. It needs your
+release key, whose passphrase gpg asks for, and your own SSH key, so nothing happens without you.
+
+Once, in your shell's profile (never in a file you commit):
+
+```bash
+export OYL_VPS_SSH_HOST=<your SSH config Host alias for the box>
+export OYL_VPS_CLONE=<path of the box's clone>   # optional; default onyourleft, in the login directory; no ~
+alias oyl-release='bash <path of your clone>/apps/instance/deploy/vps/oyl-release.sh'
+```
+
+The alias names a `Host` entry in your own `~/.ssh/config`, which holds the box's tailnet name, the
+user and the key. The repository never holds any of them.
+
+Release, from a clone on `main` with no changes to tracked files and level with origin's `main`:
+
+```bash
+oyl-release <version>            # for example 0.10.0, which makes and deploys hosted-v0.10.0
+```
+
+The version is the bare number, or the whole `hosted-v` tag name. A `v…` version is refused: that is
+the product releases' series, and its tag would start the app's release.
+
+Deploy a hosted tag that is on origin already, pushed by an earlier run that the box refused (rooms
+running, for example):
+
+```bash
+oyl-release --deploy <version>   # for example 0.10.0
+```
+
+Roll back:
+
+```bash
+oyl-release --rollback
+```
+
+A release refuses, before it pushes anything or reaches the box, when `OYL_VPS_SSH_HOST` is not set,
+`OYL_VPS_CLONE` is not a plain path, the version does not make a hosted tag, the clone has changes to
+tracked files, is not on `main`, or is behind or ahead of origin's `main`, or a tag of that name exists
+here or on origin. It signs the tag with the key pinned in `release-key-fingerprint.txt` and checks it as
+`deploy.sh` does; a tag that fails that check is deleted and never pushed. Then it pushes that one tag
+and no other, even with git's `push.followTags` set. It runs `deploy.sh <tag>` in the box's clone,
+prints its `PASS` and `FAIL` lines as they come, and exits with its exit code. Exit 255 is ssh's own:
+the box was not reached, or the connection dropped (below).
+
+`--deploy` makes no tag and pushes nothing. It fetches the tag from origin and checks it on your
+computer as `deploy.sh` will: signed by the pinned key, carrying its own name, on `main`. Only then does
+it run `deploy.sh <tag>` on the box. A tag of that version already on origin makes a plain
+`oyl-release <version>` refuse and point you to `--deploy`.
+
+If you interrupt a release (Ctrl-C) after it has signed the tag and before it has pushed it, the signed
+tag is left in your clone only, and nothing reached origin or the box. Running it again refuses, because
+the tag exists here but not on origin. Delete it with `git tag -d hosted-v<version>` and run
+`oyl-release <version>` again.
+
+`--rollback` runs `deploy.sh --rollback` the same way and checks nothing on your computer. Add
+`--interrupt-rides` to any of the three only when it cannot wait (sections 6.2 and 6.3): it is passed to
+`deploy.sh` only when you type it.
+
+If the connection drops during a deploy or a rollback, `deploy.sh` carries on to the end on the box:
+the command `oyl-release` sends ignores the hang-up and the broken pipe. You lose its output. Exit 255
+then comes with a line that says the connection dropped and the deploy or rollback may have finished on
+the box. `oyl-release` says the box "was not reached" only when nothing at all came from it. SSH in and
+read `.deployed` beside `deploy.sh`, or run `docker compose ps`, to see how it ended. After a deploy
+you can also run `oyl-release --deploy <version>`: if that tag is already deployed, it changes nothing.
+On a connection you do not trust, SSH in and run `deploy.sh` by hand inside `tmux` or `screen`
+(section 6.2).
+
+**Ctrl-C ends only the `ssh` on your computer.** Once `deploy.sh` has started on the box, nothing on your
+computer can stop it: it carries on to the end, as after a dropped connection. To see how it ended, SSH
+in and read `.deployed`.
+
+If `--deploy` fetched the tag and the tag then failed a check, it deletes the tag from your clone again,
+so a corrected tag of that name on origin is not refused later. A tag that was in your clone before is
+never deleted.
