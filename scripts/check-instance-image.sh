@@ -194,8 +194,17 @@ if ! BUILDX_METADATA_PROVENANCE=max docker buildx build --quiet --load \
   -f "${ROOT}/apps/instance/Dockerfile" -t "${TAG}" "${ROOT}" >/dev/null; then
   fail 'IMG001 apps/instance/Dockerfile did not build.'
 fi
-bash "${ROOT}/scripts/check-build-provenance.sh" "${METADATA}" >/dev/null ||
+# #3729 (#3803's third review): the checker's own lines stay in the log, so
+# CI shows what the provenance held; and every base the Dockerfile names must
+# be among what it resolved, which catches a builder that records fewer
+# images than it used -- the one failure the checker cannot see by itself.
+provenance="$(bash "${ROOT}/scripts/check-build-provenance.sh" "${METADATA}")" ||
   fail 'IMG012 the build resolved an image that is not a verified Docker Hardened Image pin, or its provenance could not be read: check-build-provenance says which, above.'
+printf '%s\n' "${provenance}"
+for base in ${bases[@]+"${bases[@]}"}; do
+  grep -qxF -- "check-build-provenance: resolved ${base}, a verified pin" <<< "${provenance}" ||
+    fail "IMG012 apps/instance/Dockerfile builds from ${base}, but the build's provenance does not name it, so the record is incomplete."
+done
 
 # #3776: the server runs as `node`, uid 1000, never as root: the owner of
 # /data (the Dockerfile's `COPY --chown=1000:1000`) and of the deploy's

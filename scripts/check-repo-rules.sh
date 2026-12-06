@@ -54,7 +54,9 @@
 #   REL005  every image apps/instance/Dockerfile and apps/instance/deploy/vps/
 #           name is a Docker Hardened Image from ghcr.io/openzigs/dhi/, pinned
 #           by digest, or is named with its reason in
-#           apps/instance/deploy/image-exceptions.txt (#3776)
+#           apps/instance/deploy/image-exceptions.txt (#3776); under
+#           deploy/vps/ a compose image is an `image:` line or a finding, and
+#           a file of a type it does not read is a finding (#3729)
 #   WF002   the Docker Hub credential (DOCKERHUB_TOKEN, DOCKERHUB_USERNAME) is
 #           read only by the `dhi` job of mirror-base-image.yml, which runs on
 #           main and never on a pull request, from the `dhi-mirror`
@@ -1757,13 +1759,127 @@ _rel005_dockerfile() {
 }
 
 # _rel005_compose <file>: every `image:` in it, its anchor and quotes read
-# past, an alias (`*name`) skipped because its anchor is read where it is set.
+# past. A line reader cannot read YAML, so since #3729 (#3779's review, F4)
+# it reads ONE form and refuses the rest, failing closed:
+#
+#   * `image: <reference>` on a line of its own, the key bare, is the form;
+#   * an alias as the value (`image: *name`) is refused: its anchor may be set
+#     on a key that is not `image:`, where nothing here reads it;
+#   * any other line with `image` as a key -- quoted (`"image":`), a space
+#     before the colon (`image :`), a complex key (`? image`), or inside a
+#     flow mapping (`{image: ...}`) -- is refused as a form REL005 does not
+#     read;
+#   * `build:` (with `dockerfile_inline:` or any Dockerfile name),
+#     `extends:` and `include:` are refused under deploy/vps/, wherever on the
+#     line the key stands (a flow mapping, a `? build` complex key): each can
+#     bring an image in from text or a file this does not read;
+#   * a double-quoted key with an escape (`"\x69mage":`) is refused, for it
+#     can spell any key.
+#   * since #3806's security review, before a comment is skipped: a line with a
+#     control character (a carriage return) or anything but printable ASCII
+#     (U+0085, U+2028) is refused, for YAML ends a line, and so a comment, at
+#     each of those and this reader does not;
+#   * a complex key (`?`) in any form (`? |-`, `? >-`, a bare `?` with the key
+#     on the next line) is refused: its key can be written over several lines;
+#   * an alias anywhere but a merge key's `<<: *name` (`*name : ...` uses an
+#     anchored scalar as the key) and a tag (`!!binary aW1hZ2U=:` is `image`)
+#     are refused, for each can make a key this reader does not see.
+#
+# A merge key (`<<: *name`) is not refused: the mapping its anchor names is
+# in the same file, and its own `image:` line is read where it is written.
+REL005_COMPOSE_REFUSED='(^|[^A-Za-z0-9_.-])["'"'"']?(build|extends|include)["'"'"']?[[:space:]]*:'
+REL005_COMPLEX_REFUSED='^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+["'"'"']?(build|extends|include)(["'"'"'[:space:]]|$)'
+REL005_IMAGE_KEY='(^|[^A-Za-z0-9_.-])["'"'"']?image["'"'"']?[[:space:]]*:'
+REL005_COMPLEX_IMAGE_KEY='^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]*["'"'"']?image(["'"'"'[:space:]]|$)'
+# A double-quoted key with an escape (`"\x69mage":`) spells any name YAML
+# can, so what it names cannot be read here.
+REL005_ESCAPED_KEY='"[^"]*[\\][^"]*"[[:space:]]*:|^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+"[^"]*[\\]'
+REL005_COMPLEX_KEY='(^[[:space:]]*(-[[:space:]]+)*|[{,[][[:space:]]*)[?]([[:space:]]|$)'
+# A `type:` key (a long-form volume's) whose value is not, on the same line, a
+# type that mounts no image: `type: image` mounts one and runs its files
+# (#3806's second security review), and a value on the next line or behind an
+# anchor or a tag is a form this reader does not read.
+REL005_TYPE_KEY='(^|[^A-Za-z0-9_.-])["'"'"']?type["'"'"']?[[:space:]]*:'
+REL005_TYPE_OK='(^|[^A-Za-z0-9_.-])type:[[:space:]]+(volume|bind|tmpfs)([[:space:]]*[,}]|[[:space:]]*$|[[:space:]]+#)'
+REL005_TYPE_IMAGE='(^|[^A-Za-z0-9_.-])["'"'"']?type["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?image(["'"'"'[:space:],}]|$)'
+REL005_ALIAS='(^|[[:space:]{,[])[*][^][:space:]{},[]'
+REL005_MERGE='^[[:space:]]*(-[[:space:]]+)?<<:[[:space:]]*[*][A-Za-z0-9_.-]+[[:space:]]*$'
+REL005_TAG='(^|[[:space:]{,[])!'
+# _rel005_flow_open <line>: true when a `{` or `[` on the line is not closed on
+# it (or a `}` or `]` closes one opened before), counted outside quotes, a
+# `${...}` and a comment. A flow collection over several lines can hold a
+# complex key whose `?`, name and `:` are each on their own line (#3806's
+# second security review), and the committed file has none.
+_rel005_flow_open() {
+  local LC_ALL=C line="$1" depth=0 quote='' variable=0 i c previous=' '
+  for ((i = 0; i < ${#line}; i++)); do
+    c="${line:i:1}"
+    if [ -n "${quote}" ]; then
+      if [ "${quote}" = '"' ] && [ "${c}" = "\\" ]; then
+        i=$((i + 1))
+      elif [ "${c}" = "${quote}" ]; then
+        quote=''
+      fi
+    elif [ "${variable}" -gt 0 ]; then
+      case "${c}" in
+        '{') variable=$((variable + 1)) ;;
+        '}') variable=$((variable - 1)) ;;
+      esac
+    else
+      case "${c}" in
+        '"' | "'") quote="${c}" ;;
+        '$') [ "${line:i+1:1}" = '{' ] && { variable=1; i=$((i + 1)); } ;;
+        '#') [[ "${previous}" == [[:space:]] ]] && break ;;
+        '{' | '[') depth=$((depth + 1)) ;;
+        '}' | ']') depth=$((depth - 1)) ;;
+      esac
+    fi
+    previous="${c}"
+  done
+  [ "${depth}" -ne 0 ] || [ "${variable}" -ne 0 ]
+}
+
 _rel005_compose() {
   local file="$1" relative line number=0 value
   relative="${file#"${ROOT}"/}"
   while IFS= read -r line || [ -n "${line}" ]; do
     number=$((number + 1))
-    [[ "${line}" =~ ^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*(.*)$ ]] || continue
+    if ! _rel005_no_control "${line}"; then
+      report REL005 "${relative}:${number}: a control character (a carriage return mid-line); YAML ends a line there, a comment with it, and this reader does not, so the file is refused (#3729)"
+      continue
+    elif ! _rel005_ascii "${line}"; then
+      report REL005 "${relative}:${number}: a line that is not printable ASCII; YAML ends a line, a comment with it, at U+0085, U+2028 and U+2029 and this reader does not, so the file is refused (#3729)"
+      continue
+    fi
+    [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+    if [[ "${line}" =~ ${REL005_ESCAPED_KEY} ]]; then
+      report REL005 "${relative}:${number}: a double-quoted key with an escape can spell \`image\` or \`build\` in a way REL005 does not read; write the key bare (#3729)"
+      continue
+    fi
+    if [[ "${line}" =~ ${REL005_COMPOSE_REFUSED} ]] || [[ "${line}" =~ ${REL005_COMPLEX_REFUSED} ]]; then
+      report REL005 "${relative}:${number}: \`${BASH_REMATCH[2]}:\` can bring in an image REL005 does not read; under deploy/vps/ every image is an \`image:\` line (#3729)"
+      continue
+    fi
+    if [[ "${line}" =~ ${REL005_TYPE_KEY} ]] && ! [[ "${line}" =~ ${REL005_TYPE_OK} ]]; then
+      report REL005 "${relative}:${number}: a \`type:\` that is not \`volume\`, \`bind\` or \`tmpfs\` on its own line; \`type: image\` mounts an image REL005 does not read, and runs its files (#3729)"
+      continue
+    fi
+    if _rel005_flow_open "${line}"; then
+      report REL005 "${relative}:${number}: a \`{\` or \`[\` that does not close on its line; a flow collection over several lines can hold a key REL005 does not read (\`{ ?\` / \`image\` / \`: ...\`); write it on one line or as a block (#3729)"
+      continue
+    fi
+    if ! [[ "${line}" =~ ^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*(.*)$ ]]; then
+      if [[ "${line}" =~ ${REL005_IMAGE_KEY} ]] || [[ "${line}" =~ ${REL005_COMPLEX_IMAGE_KEY} ]]; then
+        report REL005 "${relative}:${number}: names \`image\` as a key in a form REL005 does not read; write \`image: <reference>\` on a line of its own (#3729)"
+      elif [[ "${line}" =~ ${REL005_COMPLEX_KEY} ]]; then
+        report REL005 "${relative}:${number}: a complex key (\`?\`) can write \`image\` or \`build\` over several lines, which REL005 does not read; write the key bare (#3729)"
+      elif [[ "${line}" =~ ${REL005_ALIAS} ]] && ! [[ "${line}" =~ ${REL005_MERGE} ]]; then
+        report REL005 "${relative}:${number}: an alias other than a merge key's \`<<: *name\` can make a key REL005 does not read (\`*name : ...\`); write the key (#3729)"
+      elif [[ "${line}" =~ ${REL005_TAG} ]]; then
+        report REL005 "${relative}:${number}: a tag (\`!...\`) can make a key REL005 does not read (\`!!binary\` spells any name); write the key bare (#3729)"
+      fi
+      continue
+    fi
     value="${BASH_REMATCH[2]}"
     value="${value%%[[:space:]]#*}"
     value="${value%"${value##*[![:space:]]}"}"
@@ -1773,7 +1889,9 @@ _rel005_compose() {
     value="${value#[\"\']}"
     value="${value%[\"\']}"
     case "${value}" in
-      '*'*) continue ;;
+      '*'*)
+        report REL005 "${relative}:${number}: image: ${value} is an alias, whose anchor REL005 may not read; write the image (#3729)"
+        continue ;;
     esac
     if [[ "${value}" =~ ^\$\{OYL_INSTANCE_IMAGE(:\?[^}]*)?\}$ ]]; then
       continue
@@ -1783,13 +1901,37 @@ _rel005_compose() {
 }
 
 check_hardened_images() {
-  local file
+  local file line number
   _rel005_load_exceptions
   if [ -f "${ROOT}/apps/instance/Dockerfile" ]; then
     _rel005_dockerfile "${ROOT}/apps/instance/Dockerfile"
   else
     report REL005 "apps/instance/Dockerfile: not found, so no base image was checked; if it moved, move REL005 with it (#3776)"
   fi
+  # #3806's security review: find -type f passes a symbolic link by, and docker
+  # compose follows one, so `compose.override.yaml -> ../elsewhere.yaml` ran
+  # an image no line here read. No link anywhere under deploy/.
+  while IFS= read -r file; do
+    _rel005_ignored "${file}" ||
+      report REL005 "${file#"${ROOT}"/}: a symbolic link, which compose and Docker follow to a file REL005 does not read; commit the file itself (#3729)"
+  done < <([ -d "${ROOT}/apps/instance/deploy" ] && find "${ROOT}/apps/instance/deploy" \( -name .git -o -name node_modules \) -prune -o -type l -print | LC_ALL=C sort)
+  # #3806's second security review: a long-form volume of `type: image`
+  # mounts an image and runs its files. deploy/vps/'s compose files are read
+  # line by line below; every other file under deploy/ is held to no such
+  # line at all.
+  while IFS= read -r file; do
+    case "${file}" in
+      "${ROOT}/apps/instance/deploy/vps/"*.yaml | "${ROOT}/apps/instance/deploy/vps/"*.yml) continue ;;
+    esac
+    number=0
+    while IFS= read -r line || [ -n "${line}" ]; do
+      number=$((number + 1))
+      [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+      if [[ "${line}" =~ ${REL005_TYPE_IMAGE} ]]; then
+        report REL005 "${file#"${ROOT}"/}:${number}: \`type: image\` mounts an image no rule reads, and runs its files; under deploy/ no volume is an image (#3729)"
+      fi
+    done < "${file}"
+  done < <([ -d "${ROOT}/apps/instance/deploy" ] && find "${ROOT}/apps/instance/deploy" \( -name .git -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)
   [ -d "${ROOT}/apps/instance/deploy/vps" ] || return 0
   while IFS= read -r file; do
     case "${file##*/}" in
@@ -1797,11 +1939,50 @@ check_hardened_images() {
       Dockerfile | Dockerfile.* | *.Dockerfile | Containerfile | Containerfile.* | *.Containerfile)
         _rel005_dockerfile "${file}" ;;
       *.yaml | *.yml) _rel005_compose "${file}" ;;
+      # The types that hold no image REL005 must read: scripts, Caddy's
+      # config, the .env template, prose (#3729).
+      *.sh | Caddyfile | *.env.example | *.md | *.txt) ;;
+      *)
+        # Fail closed (#3779's review, F4): a type REL005 does not read may
+        # name an image it never sees -- a compose.json, a Kubernetes or
+        # Nomad file. What git ignores is the box's own (`.env`, secrets)
+        # and never in a commit, so it is left alone.
+        _rel005_ignored "${file}" ||
+          report REL005 "${file#"${ROOT}"/}: a file type REL005 does not read, so an image in it would not be checked; give it a type REL005 reads, or teach REL005 to read it (#3729)" ;;
     esac
   done < <(find "${ROOT}/apps/instance/deploy/vps" \( -name .git -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)
 }
 
+# _rel005_ignored <file>: true when git ignores the file. False when there is
+# no git, so a bare tree reports it.
+_rel005_ignored() {
+  git -C "${ROOT}" check-ignore -q -- "${1#"${ROOT}"/}" 2> /dev/null
+}
+
+# _rel005_build_contexts: no workflow passes a named build context
+# (`docker build --build-context`, docker/build-push-action's
+# `build-contexts:`). One can replace a stage or an image the Dockerfile names
+# without touching the Dockerfile, so REL005 would read one build and the
+# workflow run another (#3729, #3803's third review).
+_rel005_build_contexts() {
+  local file relative line number
+  [ -d "${ROOT}/.github/workflows" ] || return 0
+  while IFS= read -r file; do
+    relative="${file#"${ROOT}"/}"
+    number=0
+    while IFS= read -r line || [ -n "${line}" ]; do
+      number=$((number + 1))
+      [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+      case "${line}" in
+        *--build-context* | *build-contexts:*)
+          report REL005 "${relative}:${number}: a named build context can replace a stage or an image the Dockerfile names, past REL005 and the image check's provenance; build from the Dockerfile alone (#3729)" ;;
+      esac
+    done < "${file}"
+  done < <(find "${ROOT}/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) | LC_ALL=C sort)
+}
+
 check_hardened_images
+_rel005_build_contexts
 
 # --- XML001 / XML002 / XML003 / XML004: XML a parser will accept --------------
 #

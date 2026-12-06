@@ -100,6 +100,12 @@ bash scripts/check-pr-text.test.sh
 bash apps/instance/deploy/vps/bootstrap.test.sh
 bash apps/instance/deploy/vps/check.test.sh
 
+# The VPS compose stack proved through real requests (#3729): Docker and
+# Compose 2.24+, about six minutes, PASS/FAIL lines only. Not in CI: it
+# builds the instance image and runs the whole stack. Its compose and
+# Caddyfile lines are held in CI by apps/instance/src/vps-compose.test.ts.
+bash apps/instance/deploy/vps/smoke.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by
@@ -832,6 +838,15 @@ npm view typescript-eslint peerDependencies.typescript
 bash scripts/check-instance-image.sh
 # The provenance reader's suite: jq and a stand-in pin listing, no Docker.
 bash scripts/check-build-provenance.test.sh
+
+# The VPS compose files as Docker Compose resolves them (#3729, #3806's second
+# security review): the authoritative half of REL005's compose reader. Every
+# service's image a pinned ghcr.io/openzigs/dhi/ image or the instance image's
+# placeholder, service keys on an allow-list, no `type: image` volume. Needs
+# `docker compose` (no daemon: `config` only parses) and jq, and fails without
+# them. Its suite runs the real Compose over throwaway trees, about 10 s.
+bash scripts/check-compose-images.sh
+bash scripts/check-compose-images.test.sh
 
 # Its own suite (#841). A fake `docker`, `curl` and `sleep` go first on PATH,
 # the way check-third-party-notices.test.sh fakes `pnpm`, so it needs no Docker

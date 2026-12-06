@@ -85,9 +85,29 @@ case "$(basename "$0")" in
           *host_binding_ipv4*) cat "${F}/docker-bridge-hostip" ;;
         esac
         ;;
-      ps) cat "${F}/docker-ps" ;;
+      ps)
+        case "$*" in
+          *label=com.docker.compose.project*) cat "${F}/docker-ps-stack" ;;
+          *--format*) cat "${F}/docker-ps-ports" ;;
+          *) cat "${F}/docker-ps" ;;
+        esac
+        ;;
       logs) cat "${F}/container-$2.log" ;;
-      inspect) cat "${F}/container-$(last "$@").name" ;;
+      inspect)
+        case "$*" in
+          *Config.Image*) cat "${F}/container-$(last "$@").info" 2> /dev/null ;;
+          *Mounts*) cat "${F}/container-$(last "$@").mounts" 2> /dev/null ;;
+          *Config.Env*) cat "${F}/container-$(last "$@").env" 2> /dev/null ;;
+          *) cat "${F}/container-$(last "$@").name" ;;
+        esac
+        ;;
+      image) cat "${F}/image-$(last "$@").digests" 2> /dev/null ;;
+    esac
+    ;;
+  stat) cat "${F}/stat-$(basename "$(last "$@")")" 2> /dev/null ;;
+  openssl)
+    case "$1" in
+      x509) cat "${F}/cert-issuer" 2> /dev/null ;;
     esac
     ;;
   ip)
@@ -109,6 +129,9 @@ case "$(basename "$0")" in
     case "$*" in
       *ips-v4*) cat "${F}/cf-v4" ;;
       *ips-v6*) cat "${F}/cf-v6" ;;
+      *' http://'*) cat "${F}/http-redirect" 2> /dev/null ;;
+      *' -D - '*) cat "${F}/https-headers" 2> /dev/null ;;
+      *' https://'*) cat "${F}/status-$(basename "$(last "$@")")" 2> /dev/null ;;
       *) exit 22 ;;
     esac
     ;;
@@ -126,7 +149,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale; do
+  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -285,6 +308,47 @@ EOF
   printf 'MESSAGE=Contacted time server 198.51.100.123:123\n' > "${ROOT}/var/log/journal/system.journal"
   subst "${ROOT}/var/log/auth.log" "${tmp}/rotated"
   gzip -c "${tmp}/rotated" > "${ROOT}/var/log/auth.log.2.gz"
+  stack_fixtures
+}
+
+# The compose stack (#3729): caddy (c1), the instance (c2) and the backup
+# (c3), running the COMMITTED compose.yaml from a deploy folder, with the
+# instance's secrets folder beside it.
+DEPLOY=/srv/onyourleft/apps/instance/deploy/vps
+CADDY_IMAGE="$(sed -n 's/^ *image: \(ghcr\.io\/openzigs\/dhi\/caddy:.*\)$/\1/p' "${HERE}/compose.yaml")"
+CADDY_DIGEST="${CADDY_IMAGE##*@}"
+stack_fixtures() {
+  mkdir -p "${ROOT}${DEPLOY}/secrets"
+  cp "${HERE}/compose.yaml" "${ROOT}${DEPLOY}/compose.yaml"
+  printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_VPS_HOSTNAME=box.example.org\n' > "${ROOT}${DEPLOY}/.env"
+  printf 'fixture-secret-key-value\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
+  printf 'fixture-metrics-token-value\n' > "${ROOT}${DEPLOY}/secrets/metrics-token"
+  printf '1000\n' | put stat-secrets
+  printf '1000 600\n' | put stat-instance-secret-key
+  printf '1000 600\n' | put stat-metrics-token
+  printf 'c1\nc2\nc3\n' | put docker-ps
+  printf 'c1\nc2\nc3\n' | put docker-ps-stack
+  printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
+    'instance|8787/tcp' 'backup|8787/tcp' | put docker-ps-ports
+  printf 'caddy|%s|sha256:aaa1|%s/compose.yaml\n' "${CADDY_IMAGE}" "${DEPLOY}" | put container-c1.info
+  printf 'instance|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c2.info
+  printf 'backup|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c3.info
+  printf 'ghcr.io/openzigs/dhi/caddy@%s\n' "${CADDY_DIGEST}" | put image-sha256:aaa1.digests
+  printf '/var/lib/docker/volumes/onyourleft_caddy_data/_data|/data\n%s/caddy|/etc/caddy\n' "${DEPLOY}" \
+    | put container-c1.mounts
+  printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n%s/secrets|/run/secrets/onyourleft\n' "${DEPLOY}" \
+    | put container-c2.mounts
+  printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n/srv/backups|/backups\n' | put container-c3.mounts
+  printf 'PATH=/usr/local/bin\nXDG_DATA_HOME=/data\nOYL_VPS_HOSTNAME=box.example.org\n' | put container-c1.env
+  printf '%s\n' PATH=/usr/local/bin OYL_INSTANCE_SECRETS_DIR=/run/secrets/onyourleft \
+    OYL_INSTANCE_ORIGIN=https://box.example.org OYL_INSTANCE_REGISTRATION=invite \
+    OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE=/run/secrets/onyourleft/discord-bot-token \
+    OYL_INSTANCE_METRICS_TOKEN= | put container-c2.env
+  printf 'PATH=/usr/local/bin\n' | put container-c3.env
+  printf 'instance: listening on :8787\n' | put container-c2.log
+  printf '/instance\n' | put container-c2.name
+  printf 'backup: snapshot written\n' | put container-c3.log
+  printf '/backup\n' | put container-c3.name
 }
 
 # daemon_json <ipv6 part>: the bootstrap's daemon.json, the IPv6 part varied.
@@ -313,6 +377,10 @@ INSIDE_NAMES=(
   "inside: ufw covers IPv6"
   "inside: Tailscale SSH off"
   "inside: docker publishes ports on loopback unless told otherwise"
+  "inside: docker publishes only caddy's 80/tcp and 443/tcp, as compose.yaml does"
+  "inside: running images match compose.yaml's digests"
+  "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
+  "inside: no container's environment holds a secret value"
 )
 
 run_inside() {
@@ -669,6 +737,108 @@ else
   bad "inside: a container FAIL names the container"
 fi
 
+# The compose stack (#3729): each line has fixtures that turn it, and only it, red.
+STACK_PORTS_NAME="${INSIDE_NAMES[19]}"
+STACK_IMAGES_NAME="${INSIDE_NAMES[20]}"
+STACK_SECRETS_NAME="${INSIDE_NAMES[21]}"
+STACK_ENV_NAME="${INSIDE_NAMES[22]}"
+
+new_inside
+printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
+  'instance|127.0.0.1:8788->8788/tcp, 8787/tcp' 'backup|8787/tcp' | put docker-ps-ports
+run_inside
+expect "inside: the instance publishes a port, even on loopback" "${STACK_PORTS_NAME}"
+
+new_inside
+printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp, 0.0.0.0:443->443/udp' \
+  'instance|8787/tcp' 'backup|8787/tcp' | put docker-ps-ports
+run_inside
+expect "inside: caddy publishes 443/udp" "${STACK_PORTS_NAME}"
+
+new_inside
+printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp' 'instance|8787/tcp' 'backup|8787/tcp' \
+  | put docker-ps-ports
+run_inside
+expect "inside: caddy publishes no IPv6 binding" "${STACK_PORTS_NAME}"
+
+new_inside
+printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
+  'instance|8787/tcp' 'backup|8787/tcp' '|0.0.0.0:9000->9000/tcp' | put docker-ps-ports
+run_inside
+expect "inside: a container outside the stack publishes a port" "${STACK_PORTS_NAME}"
+
+new_inside
+printf 'caddy|ghcr.io/openzigs/dhi/caddy:2.11.9-debian13|sha256:aaa1|%s/compose.yaml\n' "${DEPLOY}" \
+  | put container-c1.info
+run_inside
+expect "inside: caddy runs a tag, not the pinned digest" "${STACK_IMAGES_NAME}"
+
+new_inside
+printf 'ghcr.io/openzigs/dhi/caddy@sha256:%s\n' "$(printf '0%.0s' $(seq 1 64))" | put image-sha256:aaa1.digests
+run_inside
+expect "inside: the image caddy runs is not the one the digest names" "${STACK_IMAGES_NAME}"
+
+new_inside
+edit "${ROOT}${DEPLOY}/compose.yaml" 's/@sha256:[0-9a-f]*/@sha256:1111111111111111111111111111111111111111111111111111111111111111/'
+run_inside
+expect "inside: compose.yaml pins another digest than the one running" "${STACK_IMAGES_NAME}"
+
+new_inside
+printf 'instance|onyourleft-instance:v0|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c2.info
+run_inside
+expect "inside: the instance runs another image than .env names" "${STACK_IMAGES_NAME}"
+
+new_inside
+printf 'backup|onyourleft-instance:v1|sha256:ccc3|%s/compose.yaml\n' "${DEPLOY}" | put container-c3.info
+run_inside
+expect "inside: the backup runs another build of the instance image" "${STACK_IMAGES_NAME}"
+
+new_inside
+: | put docker-ps-stack
+run_inside
+expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}"
+
+new_inside
+printf '0\n' | put stat-secrets
+run_inside
+expect "inside: the secrets folder is owned by root" "${STACK_SECRETS_NAME}"
+
+new_inside
+printf '1000 644\n' | put stat-metrics-token
+run_inside
+expect "inside: a secret file readable by others" "${STACK_SECRETS_NAME}"
+
+new_inside
+printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n%s/secrets|/run/secrets/onyourleft\n' "${DEPLOY}" \
+  | put container-c3.mounts
+run_inside
+expect "inside: the secrets folder mounted on the backup" "${STACK_SECRETS_NAME}"
+
+new_inside
+rm -f "${ROOT}${DEPLOY}/secrets/"*
+run_inside
+expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}"
+
+new_inside
+printf 'OYL_INSTANCE_SECRET_KEY=0123456789abcdef\n' >> "${F}/container-c2.env"
+run_inside
+expect "inside: the secret key in the instance's environment" "${STACK_ENV_NAME}"
+
+new_inside
+printf 'BACKUP_SEED=fixture-secret-key-value\n' >> "${F}/container-c3.env"
+run_inside
+expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}"
+
+new_inside
+printf 'SMTP_PASSWORD=hunter2\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: a password in caddy's environment" "${STACK_ENV_NAME}"
+if grep -qE 'hunter2|0123456789abcdef|fixture-secret-key-value' <<< "${out}"; then
+  bad "inside: a secret FAIL prints no secret"
+else
+  ok "inside: a secret FAIL prints no secret"
+fi
+
 # --- outside ---------------------------------------------------------------
 
 HOST=box.example.org
@@ -693,6 +863,12 @@ new_outside() {
   printf '192.0.2.10 80\n192.0.2.10 443\n2001:db8:10::10 80\n2001:db8:10::10 443\none.one.one.one 443\n' | put open
   EXPECT4=192.0.2.10
   EXPECT6=2001:db8:10::10
+  # The edge (#3729): what Caddy answers.
+  printf '308 https://%s/' "${HOST}" | put http-redirect
+  printf "issuer=C = US, O = Let's Encrypt, CN = R11\n" | put cert-issuer
+  printf 'HTTP/2 200\r\ncontent-type: application/json\r\nstrict-transport-security: max-age=31536000\r\n\r\n' \
+    | put https-headers
+  for path in metrics admin setup; do printf '404' | put "status-${path}"; done
 }
 
 OUTSIDE_A="outside: A resolves to the box"
@@ -704,6 +880,11 @@ OUTSIDE_22_6="outside: IPv6 22 closed"
 OUTSIDE_ONLY_6="outside: IPv6 only 80 and 443 answer"
 OUTSIDE_CAA="outside: CAA with accounturi and validationmethods"
 OUTSIDE_DNSSEC="outside: DNSSEC AD flag set by a validating resolver"
+OUTSIDE_REDIRECT="outside: HTTP redirects to HTTPS"
+OUTSIDE_ISSUER="outside: the certificate is issued by Let's Encrypt"
+OUTSIDE_HSTS="outside: HSTS without includeSubDomains or preload"
+OUTSIDE_H3="outside: no Alt-Svc offering h3"
+OUTSIDE_404="outside: /metrics, /admin and /setup answer 404"
 
 run_outside() {
   out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_EXPECT_IPV4="${EXPECT4}" \
@@ -714,8 +895,8 @@ run_outside() {
 new_outside
 run_outside
 expect "outside: the all-good fixture is green"
-if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 9 ]; then
-  ok "outside: the all-good fixture prints one PASS per check (9)"
+if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 14 ]; then
+  ok "outside: the all-good fixture prints one PASS per check (14)"
 else
   bad "outside: the all-good fixture prints one PASS per check"
 fi
@@ -873,6 +1054,65 @@ new_outside
 printf ';; flags: qr aa rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1\n' | put dig-dnssec
 run_outside
 expect "outside: an authoritative answer is not a validated one" "${OUTSIDE_DNSSEC}"
+
+# The edge (#3729): each line has a fixture that turns it, and only it, red.
+new_outside
+printf '200 ' | put http-redirect
+run_outside
+expect "outside: HTTP answered without a redirect" "${OUTSIDE_REDIRECT}"
+
+new_outside
+printf '308 https://other.example.org/' | put http-redirect
+run_outside
+expect "outside: HTTP redirects to another host" "${OUTSIDE_REDIRECT}"
+
+new_outside
+printf '301 http://%s/' "${HOST}" | put http-redirect
+run_outside
+expect "outside: HTTP redirects to HTTP" "${OUTSIDE_REDIRECT}"
+
+new_outside
+printf 'issuer=C = AT, O = ZeroSSL, CN = ZeroSSL ECC Domain Secure Site CA\n' | put cert-issuer
+run_outside
+expect "outside: a certificate from another CA" "${OUTSIDE_ISSUER}"
+
+new_outside
+: | put cert-issuer
+run_outside
+expect "outside: no certificate read" "${OUTSIDE_ISSUER}"
+
+new_outside
+printf 'HTTP/2 200\r\nstrict-transport-security: max-age=31536000; includeSubDomains\r\n\r\n' | put https-headers
+run_outside
+expect "outside: HSTS with includeSubDomains" "${OUTSIDE_HSTS}"
+
+new_outside
+printf 'HTTP/2 200\r\nstrict-transport-security: max-age=31536000; preload\r\n\r\n' | put https-headers
+run_outside
+expect "outside: HSTS with preload" "${OUTSIDE_HSTS}"
+
+new_outside
+printf 'HTTP/2 200\r\ncontent-type: text/plain\r\n\r\n' | put https-headers
+run_outside
+expect "outside: no HSTS" "${OUTSIDE_HSTS}"
+
+new_outside
+printf 'HTTP/2 200\r\nstrict-transport-security: max-age=31536000\r\nalt-svc: h3=":443"; ma=2592000\r\n\r\n' \
+  | put https-headers
+run_outside
+expect "outside: Alt-Svc offers h3" "${OUTSIDE_H3}"
+
+new_outside
+: | put https-headers
+run_outside
+expect "outside: no answer over HTTPS fails both header lines" "${OUTSIDE_HSTS}" "${OUTSIDE_H3}"
+
+for path in metrics admin setup; do
+  new_outside
+  printf '401' | put "status-${path}"
+  run_outside
+  expect "outside: /${path} answers something else than 404" "${OUTSIDE_404}"
+done
 
 out="$(bash "${CHECK}" 2>&1)"
 code=$?
