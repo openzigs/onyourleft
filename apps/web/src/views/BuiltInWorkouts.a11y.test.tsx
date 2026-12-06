@@ -164,7 +164,13 @@ describe('every filter is a labelled 48 px control — #2304', () => {
       ),
     ).toEqual(['Category', 'Length']);
     const box = (form as HTMLElement).querySelector('input[type="checkbox"]');
-    expect(box?.closest('label')?.textContent).toBe('Heart-rate target');
+    expect(box?.closest('label')?.textContent).toBe('Target');
+    // #3784: its group's name is above it, as each select's label is.
+    const group = box?.closest('[role="group"]');
+    const named = group?.getAttribute('aria-labelledby') ?? '';
+    expect(named).not.toBe('');
+    expect(document.getElementById(named)?.textContent).toBe('Heart rate');
+    expect(group?.firstElementChild?.id).toBe(named);
     // Nothing in the form but those three.
     expect(queryAll(form as HTMLElement, 'input, select, button, a')).toHaveLength(3);
   });

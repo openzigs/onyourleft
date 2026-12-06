@@ -2030,6 +2030,30 @@ ul.oyl-sections.oyl-game-courses__list {
   margin-top: 0;
 }
 
+/*
+ * A list heading with an action on its line — #3784, Workouts' *Clear
+ * filters* (`shell/ListDetail.tsx` §`listAction`). The wrapper takes the
+ * heading's margins, as `.oyl-section-head` does, so the heading stays level
+ * with the detail's (#730) and the list under it does not move.
+ */
+.oyl-pane-head {
+  align-items: baseline;
+  column-gap: var(--oyl-space-sm);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin: var(--oyl-space-xl) 0 var(--oyl-space-sm);
+}
+
+.oyl-pane-head:first-child,
+.oyl-pane-skip + .oyl-pane-head {
+  margin-top: 0;
+}
+
+.oyl-pane-head > h2 {
+  margin: 0;
+}
+
 /* One item of a pane's list: its link, and a line of facts. */
 .oyl-pane-list {
   list-style: none;
@@ -2200,7 +2224,11 @@ ul.oyl-sections.oyl-game-courses__list {
  * THE BUILT-IN WORKOUTS' FILTERS ON ONE ROW — #3665: each label above its
  * control, the three side by side, wrapping on a phone; on three rows they
  * took about 190 px of the tablet's list pane before the first workout. The
- * checkbox's row is level with the selects' boxes, under no label of its own.
+ * checkbox's row is level with the selects' boxes, and since #3784 it has its
+ * group's label above it as they do ("Heart rate" over "Target"): with its
+ * whole name beside the box it was 161 px in DejaVu Sans, and a long choice
+ * in a select beside it ("Race simulation", "90 min or more") wrapped the row
+ * in the tablet's 360 px pane.
  */
 .oyl-filters {
   align-items: flex-end;
@@ -2216,7 +2244,8 @@ ul.oyl-sections.oyl-game-courses__list {
   max-width: 100%;
 }
 
-.oyl-filters > p > label:first-child {
+.oyl-filters > p > label:first-child,
+.oyl-filters > p > span:first-child {
   line-height: 1.25;
 }
 

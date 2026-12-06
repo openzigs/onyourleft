@@ -60,7 +60,7 @@ import {
   SELECTED_HEADING_ID,
 } from '../shell/ListDetail';
 import { hrefFor, hrefForSelection, routeById } from '../shell/routes';
-import { BuiltInDetail, BuiltInWorkouts } from './BuiltInWorkouts';
+import { BuiltInDetail, BuiltInWorkouts, ClearBuiltInFilters } from './BuiltInWorkouts';
 
 /**
  * Workouts (#14) — the ones this device holds, and building a new one.
@@ -727,6 +727,12 @@ export function WorkoutsView({
       route={routeById('workouts')}
       selection={selected}
       listLabel={shownList === 'saved' ? 'Saved workouts' : 'Built-in workouts'}
+      // #3784: on the heading's line, so a filter adds no line over the cards.
+      listAction={
+        shownList === 'saved' ? undefined : (
+          <ClearBuiltInFilters filter={filter} selected={selected} />
+        )
+      }
       detailLabel="Workout"
       backLabel="All workouts"
       detailWithoutSelection
