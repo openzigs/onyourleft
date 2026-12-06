@@ -1,0 +1,426 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# deploy.sh -- the hosted box's deploy: only an owner-signed tag (#3730, epic #3507).
+#
+#   bash apps/instance/deploy/vps/deploy.sh <tag>              # deploy a signed tag
+#   bash apps/instance/deploy/vps/deploy.sh --rollback         # back to the previous image
+#   ... --interrupt-rides                                      # with either: see step 5
+#
+# Run on the box, by the owner, over the tailnet, from the box's own clone of
+# the repository. No workflow calls it and no workflow holds anything it needs
+# (deploy.test.sh asserts that of .github/workflows/).
+#
+# What a deploy does, in order. Each step prints one PASS or FAIL line, and the
+# first FAIL stops it with a non-zero exit. Nothing is built before step 2 has
+# passed, and nothing is stopped before step 5 has.
+#
+#   1. Reads the trust anchor: the owner's release-signing key's FINGERPRINT,
+#      committed beside this file in release-key-fingerprint.txt, and read from
+#      the copy that is running now -- the one the last verified tag brought.
+#   2. Fetches the tag and `main` from origin and refuses, with a FAIL:
+#        * a lightweight tag (no tag object, so nothing signed);
+#        * an annotated tag with no signature;
+#        * a tag whose signature is not good, or is good but made by any key
+#          other than the pinned one (the keyring may hold others: the
+#          fingerprint is what decides, not the keyring);
+#        * a tag that does not point at a commit, or whose commit is not
+#          reachable from `main`.
+#      There is NO flag, variable or fallback that skips this step.
+#   3. Checks the verified commit out (detached; the tree must be clean), so
+#      the compose file, the Caddyfile and the Dockerfile are the tag's.
+#   4. Verifies the Docker Hardened Image the Dockerfile's final stage is built
+#      on and keeps its VEX document (scripts/verify-dhi-image.sh), builds the
+#      image from the tagged commit, and REFUSES TO START IT when its CVE scan
+#      fails (scripts/scan-image-cves.sh: a critical or high CVE with a fix).
+#   5. Reads how many rooms are running and riders seated from the running
+#      instance's /metrics, inside its container. An interrupted race does not
+#      resume, and a group ride survives a restart only if its riders are
+#      back inside the rejoin window, so with any room running it stops and
+#      says so, in counts only. `--interrupt-rides` is the one way past this,
+#      for a security fix that cannot wait. A running instance whose counts
+#      cannot be read is treated as one with rides on it.
+#   6. Takes a snapshot of the data into OYL_BACKUP_DIR/pre-deploy, with the
+#      image that is running, before anything changes.
+#   7. Brings the stack up on the new image: compose runs `migrate` to
+#      completion first, then the instance, which must answer /ready within
+#      OYL_DEPLOY_READY_SECONDS (default 120). If it does not, it rolls back by
+#      itself and exits 1. Then the backup service and Caddy, and Caddy's
+#      config is RELOADED, never restarted, so a Caddyfile change keeps every
+#      open socket.
+#   8. Records the deployed tag, commit and image, and the previous ones and
+#      the snapshot, in `.deployed` beside this file (git ignores it), and
+#      prints how long the deploy took.
+#
+# --rollback returns to the previous image (and the previous tag's checkout),
+# with the pre-deploy snapshot restored first, because the new build's
+# migrations may have moved the database on. It prints how long it took.
+#
+# Needs git, gpg (with the owner's PUBLIC key imported), Docker with Compose,
+# and what steps 4's scripts need: cosign, regctl, trivy and jq. A filled-in
+# `.env` and the `secrets/` folder beside compose.yaml (docs/self-hosting/vps.md).
+#
+# Prints PASS/FAIL lines on stdout and nothing else there: no tag, commit,
+# fingerprint, address or count of anything but rooms and riders. Progress
+# goes to stderr.
+
+set -uo pipefail
+
+# Everything is in functions and the last line calls main: step 3 checks a new
+# commit out, which may rewrite this very file, and bash reads a script as it
+# runs it. A function's body is read whole before it runs.
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE="${HERE}/.deployed"
+ANCHOR="${HERE}/release-key-fingerprint.txt"
+READY_SECONDS="${OYL_DEPLOY_READY_SECONDS:-120}"
+IMAGE_REPOSITORY='onyourleft-instance'
+started_at="$(date +%s)"
+ROOT=''
+WORK=''
+VERIFIED_COMMIT=''
+
+pass() { printf 'PASS %s\n' "$1"; }
+stop() {
+  printf 'FAIL %s\n' "$1"
+  exit 1
+}
+say() { printf 'deploy: %s\n' "$1" >&2; }
+elapsed() { printf '%s' "$(($(date +%s) - started_at))"; }
+
+# The build's work directory, made in step 4.
+trap 'if [ -n "${WORK}" ]; then rm -rf "${WORK}"; fi' EXIT
+
+compose() { docker compose --project-directory "${HERE}" -f "${HERE}/compose.yaml" "$@"; }
+
+state() { [ -f "${STATE}" ] && sed -n "s/^$1=//p" "${STATE}" | head -n 1; }
+
+# write_state <key=value>...: the whole file, owner-only.
+write_state() {
+  (
+    umask 077
+    printf '%s\n' "$@" > "${STATE}"
+  ) || stop 'state -- could not write .deployed beside deploy.sh'
+}
+
+usage() {
+  printf 'usage: deploy.sh <tag> [--interrupt-rides]\n       deploy.sh --rollback [--interrupt-rides]\n' >&2
+  exit 2
+}
+
+# --- 1. the trust anchor ------------------------------------------------------
+
+# pinned_fingerprint: the one fingerprint in the anchor file, upper case with
+# no spaces, or nothing when the file has none or more than one.
+pinned_fingerprint() {
+  local lines
+  [ -f "${ANCHOR}" ] || return 1
+  lines="$(sed -e 's/#.*//' -e 's/[[:space:]]//g' "${ANCHOR}" | grep -v '^$' | tr 'a-f' 'A-F')"
+  [ "$(grep -c . <<< "${lines}")" -eq 1 ] || return 1
+  [[ "${lines}" =~ ^([0-9A-F]{40}|[0-9A-F]{64})$ ]] || return 1
+  printf '%s' "${lines}"
+}
+
+# --- 2. the tag ---------------------------------------------------------------
+
+# signed_by_pinned <status>: true when gpg's status lines say the signature is
+# good and every key that made it is the pinned one. VALIDSIG's last field is
+# the PRIMARY key's fingerprint (a subkey may sign); without it, the signing
+# key's own.
+signed_by_pinned() {
+  local status="$1" pinned="$2" line fields primary seen=''
+  grep -q '^\[GNUPG:\] GOODSIG ' <<< "${status}" || return 1
+  if grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) ' <<< "${status}"; then
+    return 1
+  fi
+  while IFS= read -r line; do
+    case "${line}" in '[GNUPG:] VALIDSIG '*) ;; *) continue ;; esac
+    read -r -a fields <<< "${line}"
+    primary="${fields[11]:-${fields[2]:-}}"
+    [ "$(printf '%s' "${primary}" | tr 'a-f' 'A-F')" = "${pinned}" ] || return 1
+    seen=1
+  done <<< "${status}"
+  [ -n "${seen}" ]
+}
+
+# verify_tag <tag> <pinned>: every refusal in step 2. Sets VERIFIED_COMMIT.
+verify_tag() {
+  local tag="$1" pinned="$2" object status commit
+  VERIFIED_COMMIT=''
+  if ! [[ "${tag}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] ||
+    ! git check-ref-format "refs/tags/${tag}"; then
+    stop 'tag -- not a tag name deploy.sh takes (letters, digits, dot, dash, underscore)'
+  fi
+  git -C "${ROOT}" fetch --quiet --no-tags origin \
+    '+refs/heads/main:refs/remotes/origin/main' "refs/tags/${tag}:refs/tags/${tag}" > /dev/null 2>&1 ||
+    stop 'fetch -- the tag or main could not be fetched from origin, or the tag here differs from origin'
+  pass 'fetch -- the tag and main fetched from origin'
+  object="$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}")" ||
+    stop 'tag -- not found after the fetch'
+  [ "$(git -C "${ROOT}" cat-file -t "${object}")" = tag ] ||
+    stop 'tag -- a lightweight tag: only a signed annotated tag is deployed'
+  [ "$(git -C "${ROOT}" cat-file -p "${object}" | sed -n 's/^type //p' | head -n 1)" = commit ] ||
+    stop 'tag -- it does not point at a commit'
+  # gpg's status lines are on stderr with --raw; stdout is thrown away.
+  if ! status="$(git -C "${ROOT}" verify-tag --raw "${object}" 2>&1 > /dev/null)"; then
+    stop 'signature -- the tag has no good signature'
+  fi
+  signed_by_pinned "${status}" "${pinned}" ||
+    stop 'signature -- the tag is not signed by the pinned release key'
+  pass 'signature -- a good signature by the pinned release key'
+  # verify-tag checks the signature over the object, not the name asked for:
+  # a ref renamed onto an older signed tag object would pass it. The object's
+  # own name must be the one requested.
+  [ "$(git -C "${ROOT}" cat-file -p "${object}" | sed -n 's/^tag //p' | head -n 1)" = "${tag}" ] ||
+    stop 'tag -- the signed tag object is named for a different tag than the one requested'
+  pass 'tag -- the signed object carries the requested name'
+  commit="$(git -C "${ROOT}" rev-parse --verify --quiet "${object}^{commit}")" ||
+    stop 'tag -- its commit could not be read'
+  git -C "${ROOT}" merge-base --is-ancestor "${commit}" refs/remotes/origin/main ||
+    stop 'tag -- its commit is not reachable from main'
+  pass 'tag -- its commit is reachable from main'
+  VERIFIED_COMMIT="${commit}"
+}
+
+# --- 3. the checkout ----------------------------------------------------------
+
+check_out() {
+  local commit="$1"
+  [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ] ||
+    stop 'checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
+  git -C "${ROOT}" checkout --quiet --detach "${commit}" ||
+    stop 'checkout -- the verified commit could not be checked out'
+  pass 'checkout -- the verified commit is checked out'
+}
+
+# --- 4. build and scan --------------------------------------------------------
+
+build_and_scan() {
+  local commit="$1" image="$2" base document vex=()
+  WORK="$(mktemp -d)" || stop 'build -- could not make a work directory'
+  # The final stage's base, as scan-instance-image.yml reads it.
+  base="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { image = $i; break } } END { print image }' \
+    "${ROOT}/apps/instance/Dockerfile")"
+  [ -n "${base}" ] || stop 'base image -- apps/instance/Dockerfile names none'
+  bash "${ROOT}/scripts/verify-dhi-image.sh" --vex-dir "${WORK}/vex" "${base}" > /dev/null 2>&1 ||
+    stop 'base image -- the Docker Hardened Image did not verify'
+  pass 'base image -- verified, and its VEX document kept'
+  say 'building the image'
+  docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${commit}" \
+    -f "${ROOT}/apps/instance/Dockerfile" -t "${image}" "${ROOT}" > /dev/null 2>&1 ||
+    stop 'build -- the image did not build'
+  pass 'build -- the image is built from the tagged commit'
+  for document in "${WORK}"/vex/*.vex.json; do
+    [ -f "${document}" ] && vex+=(--vex "${document}")
+  done
+  [ "${#vex[@]}" -gt 0 ] || stop 'CVE scan -- no VEX document was kept for the base image'
+  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${image}" > /dev/null 2>&1 ||
+    stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run: not started'
+  pass 'CVE scan -- no critical or high CVE with a fix'
+}
+
+# --- 5. rides -----------------------------------------------------------------
+
+# Inside the instance's container (its image has no shell, so node): the
+# metrics token from the secrets folder, never printed, and two counts out.
+# shellcheck disable=SC2016 # JavaScript, not shell
+RIDES_JS='
+const token = require("node:fs").readFileSync(process.env.OYL_INSTANCE_SECRETS_DIR + "/metrics-token", "utf8").trim();
+fetch("http://127.0.0.1:8787/metrics", { headers: { authorization: `Bearer ${token}` } }).then(async (r) => {
+  if (!r.ok) process.exit(1);
+  const body = await r.text();
+  const count = (name) => {
+    const m = body.match(new RegExp(`^${name} (\\d+)$`, "m"));
+    if (m === null) process.exit(1);
+    return m[1];
+  };
+  process.stdout.write(`${count("oyl_instance_rooms_running")} ${count("oyl_instance_riders_seated")}`);
+}, () => process.exit(1));
+'
+
+# rides_check <interrupt>: before anything stops the running instance.
+rides_check() {
+  local interrupt="$1" running counts rooms riders
+  running="$(compose ps -q instance 2> /dev/null)"
+  if [ -z "${running}" ]; then
+    pass 'rides -- no instance is running, so no ride is interrupted'
+    return 0
+  fi
+  if ! counts="$(compose exec -T instance node -e "${RIDES_JS}" 2> /dev/null)" ||
+    ! [[ "${counts}" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+    [ -n "${interrupt}" ] && {
+      pass 'rides -- the counts could not be read; going on because of --interrupt-rides'
+      return 0
+    }
+    stop 'rides -- the running instance did not give its room counts; treated as rides on it (--interrupt-rides goes on regardless)'
+  fi
+  rooms="${BASH_REMATCH[1]}"
+  riders="${BASH_REMATCH[2]}"
+  if [ "${rooms}" -gt 0 ]; then
+    [ -n "${interrupt}" ] && {
+      pass "rides -- interrupting ${rooms} room(s) running and ${riders} rider(s) seated (--interrupt-rides)"
+      return 0
+    }
+    stop "rides -- ${rooms} room(s) running and ${riders} rider(s) seated: a race does not resume after a restart. Deploy when the rooms list is empty, or pass --interrupt-rides for a fix that cannot wait"
+  fi
+  pass 'rides -- no room is running'
+}
+
+# --- 7. the stack -------------------------------------------------------------
+
+ready() {
+  compose exec -T instance node -e \
+    "fetch('http://127.0.0.1:8787/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" \
+    > /dev/null 2>&1
+}
+
+wait_ready() {
+  local waited=0
+  while [ "${waited}" -lt "${READY_SECONDS}" ]; do
+    ready && return 0
+    sleep 2
+    waited=$((waited + 2))
+  done
+  return 1
+}
+
+# start <image>: migrate, then the instance, and whether it came up ready.
+start() {
+  OYL_INSTANCE_IMAGE="$1" compose up -d --wait --wait-timeout "${READY_SECONDS}" instance > /dev/null 2>&1 &&
+    wait_ready
+}
+
+# the_rest <image>: the backup service and Caddy, and Caddy's config reloaded.
+# `up` leaves a Caddy whose service did not change running; the reload is what
+# makes it read a changed Caddyfile, and it drops no socket.
+the_rest() {
+  OYL_INSTANCE_IMAGE="$1" compose up -d backup caddy > /dev/null 2>&1 ||
+    stop 'stack -- the backup service or Caddy did not start'
+  OYL_INSTANCE_IMAGE="$1" compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile \
+    --address unix//config/caddy/admin.sock > /dev/null 2>&1 ||
+    stop 'caddy -- the config did not reload; see docker compose logs caddy'
+  pass 'caddy -- config reloaded, no restart'
+}
+
+# back_to <image> <commit> <snapshot> <tag>: the rollback, by hand or after a
+# deploy that did not come up ready.
+back_to() {
+  local image="$1" commit="$2" snapshot="$3" tag="$4"
+  [ -n "${image}" ] || stop 'rollback -- there is no previous image recorded in .deployed'
+  docker image inspect "${image}" > /dev/null 2>&1 || stop 'rollback -- the previous image is no longer on this box'
+  if [ -n "${commit}" ]; then
+    check_out "${commit}"
+  fi
+  # The backup service too: it must not open the database while a restore
+  # replaces it.
+  OYL_INSTANCE_IMAGE="${image}" compose stop instance backup > /dev/null 2>&1 || true
+  if [ -n "${snapshot}" ]; then
+    OYL_INSTANCE_IMAGE="${image}" compose run --rm --no-deps --entrypoint node backup \
+      src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force > /dev/null 2>&1 ||
+      stop 'rollback -- the pre-deploy snapshot did not restore; the data is as the failed deploy left it (docs/operating-an-instance.md, "Restore")'
+    # A restore ends by rotating the instance's encryption key (#1189, ADR
+    # 0047 D-5), in the one service that holds the secrets.
+    if OYL_INSTANCE_IMAGE="${image}" compose run --rm --no-deps -T instance node \
+      src/operator/cli.ts instance-key rotate > /dev/null 2>&1; then
+      pass 'rollback -- the pre-deploy snapshot restored and the instance key rotated'
+    else
+      pass 'rollback -- the pre-deploy snapshot restored; the key rotation did not complete (no keys, or no secret, or a failure): rotate by hand, docs/operating-an-instance.md, "The instance'"'"'s keys"'
+    fi
+  fi
+  start "${image}" || stop 'rollback -- the previous image did not come back ready either; see docker compose logs instance'
+  the_rest "${image}"
+  write_state "tag=${tag}" "commit=${commit}" "image=${image}" 'previous=' 'previous_tag=' \
+    'previous_commit=' 'snapshot='
+  pass "rollback -- the previous image is ready, in $(elapsed) s"
+}
+
+# --- main ---------------------------------------------------------------------
+
+main() {
+  local mode='' tag='' interrupt='' pinned commit image previous previous_tag previous_commit
+  local snapshot='' running taken
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --rollback) mode=rollback ;;
+      --interrupt-rides) interrupt=1 ;;
+      -*) usage ;;
+      *)
+        [ -z "${tag}" ] || usage
+        tag="$1"
+        ;;
+    esac
+    shift
+  done
+  if [ "${mode}" = rollback ]; then
+    [ -z "${tag}" ] || usage
+  else
+    [ -n "${tag}" ] || usage
+  fi
+
+  [ -f "${HERE}/.env" ] || stop 'preflight -- no .env beside compose.yaml: copy instance.env.example and fill it in'
+  [ -d "${HERE}/secrets" ] ||
+    stop 'preflight -- no secrets/ beside compose.yaml, owned by uid 1000 (docs/self-hosting/vps.md)'
+  ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
+    stop 'preflight -- deploy.sh runs from a clone of the repository'
+
+  if [ "${mode}" = rollback ]; then
+    rides_check "${interrupt}"
+    back_to "$(state previous)" "$(state previous_commit)" "$(state snapshot)" "$(state previous_tag)"
+    exit 0
+  fi
+
+  local tool
+  for tool in gpg docker trivy jq cosign regctl; do
+    command -v "${tool}" > /dev/null 2>&1 || stop "preflight -- ${tool} is not installed"
+  done
+
+  pinned="$(pinned_fingerprint)" ||
+    stop 'trust anchor -- release-key-fingerprint.txt holds no single key fingerprint'
+  pass 'trust anchor -- one release key fingerprint pinned'
+
+  verify_tag "${tag}" "${pinned}"
+  commit="${VERIFIED_COMMIT}"
+  [ -n "${commit}" ] || stop 'tag -- not verified'
+
+  check_out "${commit}"
+  image="${IMAGE_REPOSITORY}:${commit}"
+  build_and_scan "${commit}" "${image}"
+
+  previous="$(state image)"
+  previous_tag="$(state tag)"
+  previous_commit="$(state commit)"
+  running="$(compose ps -q instance 2> /dev/null)"
+  if [ -z "${previous}" ] && [ -n "${running}" ]; then
+    previous="$(docker inspect --format '{{.Config.Image}}' "${running}" 2> /dev/null)" || previous=''
+  fi
+
+  rides_check "${interrupt}"
+
+  if [ -n "${previous}" ] && [ -n "${running}" ]; then
+    taken="$(OYL_INSTANCE_IMAGE="${previous}" compose run --rm --no-deps --entrypoint node backup \
+      src/operator/cli.ts backup /backups/pre-deploy --keep 3 2> /dev/null)" ||
+      stop 'snapshot -- the pre-deploy snapshot failed, so nothing was changed'
+    snapshot="$(printf '%s' "${taken}" | sed -n 's/.*"snapshot":"[^"]*\/\(snapshot-[^"]*\)".*/\1/p')"
+    [ -n "${snapshot}" ] || stop 'snapshot -- the pre-deploy snapshot named no snapshot, so nothing was changed'
+    pass 'snapshot -- taken before anything changed'
+  fi
+
+  say 'starting the new image'
+  if ! start "${image}"; then
+    printf 'FAIL ready -- the new image did not answer /ready within %s s\n' "${READY_SECONDS}"
+    if [ -n "${previous}" ]; then
+      back_to "${previous}" "${previous_commit}" "${snapshot}" "${previous_tag}"
+    fi
+    exit 1
+  fi
+  pass 'ready -- the new image answers /ready'
+  # Recorded before the rest, so a Caddy that does not come up still leaves
+  # a rollback to the image before.
+  write_state "tag=${tag}" "commit=${commit}" "image=${image}" "previous=${previous}" \
+    "previous_tag=${previous_tag}" "previous_commit=${previous_commit}" "snapshot=${snapshot}"
+  the_rest "${image}"
+  pass "deploy -- done, in $(elapsed) s"
+}
+
+main "$@"
+exit $?
