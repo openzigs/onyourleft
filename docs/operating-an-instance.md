@@ -1122,7 +1122,7 @@ the same on the Node server and the Durable Object:
 | 4004 | `room-full` | the room holds its capacity |
 | 4005 | `room-closed` | finished or closed — or a race that was interrupted and cannot resume |
 | 4006 | `replaced` | the same athlete connected again; the newer socket is the rider |
-| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow — never a rider rejoining their own seat |
+| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow. A rider rejoining their own seat is not kept out by it: the app tries again inside the seat's rejoin window |
 | 4008 | `too-slow` | the client stopped reading, and its unsent bytes passed the limit (256 KiB) |
 
 On the Node server each such close is also a line in the instance's log (#1400), `room-socket-closed`
