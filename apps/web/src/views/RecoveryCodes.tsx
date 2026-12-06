@@ -204,6 +204,7 @@ export function RecoveryCodesPanel({
             id={typeBackId}
             autoComplete="off"
             autoCapitalize="off"
+            autoCorrect="off"
             spellCheck={false}
             value={typed}
             onChange={(event) => {
