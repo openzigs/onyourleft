@@ -106,6 +106,16 @@ bash apps/instance/deploy/vps/check.test.sh
 # Caddyfile lines are held in CI by apps/instance/src/vps-compose.test.ts.
 bash apps/instance/deploy/vps/smoke.sh
 
+# The hosted deploy's suite (#3730): the real deploy.sh in a fixture repository,
+# with tags signed by two throwaway OpenPGP keys it makes, real git and gpg, and
+# a fake `docker`. Each refused tag (lightweight, unsigned, another key, off
+# `main`) builds nothing; a good one is built, CVE-scanned, started, recorded
+# and rolled back. It also holds .github/workflows/ to calling no VPS deploy
+# and naming no SSH key, tailnet key or provider token. Needs gpg. CI's
+# `checks` shard runs it. The deploy itself runs only on the box, by the owner:
+# docs/self-hosting/vps.md section 6.
+bash apps/instance/deploy/vps/deploy.test.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by

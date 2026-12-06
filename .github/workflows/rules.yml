@@ -411,6 +411,9 @@ jobs:
       #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
       #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
       #   for `/`, and synthetic fixtures only. No box, no network, no secret.
+      #   vps deploy tests -- #3730. The suite of the hosted deploy.sh: real git
+      #   and gpg over a fixture repository with throwaway keys it makes, a fake
+      #   `docker`, and the check that no workflow here reaches the box.
       #   `vps shellcheck` reads those scripts; it is its own entry because
       #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
@@ -497,6 +500,7 @@ jobs:
           'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
+          'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as
