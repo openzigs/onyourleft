@@ -25,7 +25,7 @@ export const RECOVERY_WORKOUTS: readonly WorkoutTemplate[] = [
   {
     id: 'recovery-spin-ups',
     name: 'Easy spin with spin-ups',
-    summary: 'Very easy riding broken by short spin-ups with the trainer released.',
+    summary: 'Very easy riding broken by short spin-ups with the trainer eased off.',
     category: 'recovery',
     warmUp: EASY_WARM_UP,
     mainSet: {
@@ -42,7 +42,7 @@ export const RECOVERY_WORKOUTS: readonly WorkoutTemplate[] = [
   {
     id: 'recovery-free-finish',
     name: 'Recovery ride, free finish',
-    summary: 'Easy riding that ends with the trainer released.',
+    summary: 'Easy riding that ends with the trainer eased off.',
     category: 'recovery',
     warmUp: EASY_WARM_UP,
     mainSet: {

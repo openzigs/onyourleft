@@ -27,7 +27,7 @@ export const SPRINT_WORKOUTS: readonly WorkoutTemplate[] = [
   {
     id: 'sprint-6x15',
     name: 'Sprints, six by fifteen seconds',
-    summary: 'Fifteen-second sprints with the trainer released, each followed by easy spinning.',
+    summary: 'Fifteen-second sprints with the trainer eased off, each followed by easy spinning.',
     category: 'sprint',
     warmUp: WARM_UP_WITH_OPENERS,
     mainSet: {
@@ -44,7 +44,7 @@ export const SPRINT_WORKOUTS: readonly WorkoutTemplate[] = [
   {
     id: 'sprint-8x10',
     name: 'Sprints, eight by ten seconds',
-    summary: 'Ten-second sprints with the trainer released, each followed by easy spinning.',
+    summary: 'Ten-second sprints with the trainer eased off, each followed by easy spinning.',
     category: 'sprint',
     warmUp: WARM_UP_WITH_OPENERS,
     mainSet: {
@@ -61,7 +61,7 @@ export const SPRINT_WORKOUTS: readonly WorkoutTemplate[] = [
   {
     id: 'sprint-10x20',
     name: 'Sprints, ten by twenty seconds',
-    summary: 'Twenty-second sprints with the trainer released, each followed by easy spinning.',
+    summary: 'Twenty-second sprints with the trainer eased off, each followed by easy spinning.',
     category: 'sprint',
     warmUp: WARM_UP_WITH_OPENERS,
     mainSet: {
@@ -79,7 +79,7 @@ export const SPRINT_WORKOUTS: readonly WorkoutTemplate[] = [
     id: 'sprint-endurance-base',
     name: 'Endurance with sprints',
     summary:
-      'Steady endurance riding with a fifteen-second sprint, trainer released, every ten minutes.',
+      'Steady endurance riding with a fifteen-second sprint, trainer eased off, every ten minutes.',
     category: 'sprint',
     warmUp: WARM_UP_WITH_OPENERS,
     mainSet: {
