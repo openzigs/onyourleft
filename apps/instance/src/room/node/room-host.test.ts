@@ -17,7 +17,7 @@ import { admitByTable, FLAT_COURSE, helloText, reportText } from '../core/room-t
 import { roomSettings, type RoomSettings } from '../core/settings.ts';
 import { serveHost, silentPeer, until } from './node-room-testing.ts';
 import type { RaceStarter } from '../room-plan.ts';
-import { RoomHost, type HostOptions, type RoomResult } from './room-host.ts';
+import { RoomHost, type HostOptions, type RoomResult, type SeatCounts } from './room-host.ts';
 
 /**
  * The bound of a wait inside a case that has Vitest's 5 s (#2567). A wait
@@ -530,7 +530,7 @@ describe('an instance’s ceilings, as one host applies them — #3749', () => {
   it('asks the ceiling beside the ticket, refuses a new seat it says no to, and gives back each yes', async () => {
     let room = 1;
     let released = 0;
-    const told: { seated: number; held: number }[] = [];
+    const told: SeatCounts[] = [];
     const { host, url } = await hosted(ride(), {
       seatCeiling: {
         take: () => {
@@ -559,9 +559,11 @@ describe('an instance’s ceilings, as one host applies them — #3749', () => {
     // Ann drops: her seat is held, and still counted.
     ann.socket.terminate();
     await until(() => told.length === 2, 'the held seat to be told', WAIT_MS);
+    // #3793: and whose it is — the room and the athlete — so the router can
+    // tell her socket from a stranger's when she comes back.
     expect(told).toEqual([
-      { seated: 1, held: 0 },
-      { seated: 1, held: 1 },
+      { seated: 1, held: 0, holders: [] },
+      { seated: 1, held: 1, holders: [['conformance', 'ann']] },
     ]);
   });
 });
@@ -595,15 +597,15 @@ describe('what an instance’s ceilings take, given back — #3749’s review', 
   });
 
   it('tells the router none of a room’s seats once the room is let go', async () => {
-    const told: { seated: number; held: number }[] = [];
+    const told: SeatCounts[] = [];
     const { host, url } = await hosted(ride(), { onSeats: (seats) => told.push(seats) });
     const ann = client(url);
     await ann.open;
     ann.socket.send(helloText('ticket-ann'));
     await until(() => told.length === 1, 'ann’s seat told', WAIT_MS);
-    expect(told.at(-1)).toEqual({ seated: 1, held: 0 });
+    expect(told.at(-1)).toEqual({ seated: 1, held: 0, holders: [] });
     expect(host.end('conformance')).toBe(true);
-    expect(told.at(-1)).toEqual({ seated: 0, held: 0 });
+    expect(told.at(-1)).toEqual({ seated: 0, held: 0, holders: [] });
   });
 
   it('cuts off a socket closed at its hello deadline whose peer never answers the close', async () => {

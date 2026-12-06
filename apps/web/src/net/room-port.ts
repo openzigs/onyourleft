@@ -211,9 +211,14 @@ function instanceRoomLink(
         body: { declaredMassKilograms },
       });
       if (isSealedRequired(answer)) return { kind: 'refused', reason: 'cannot-seal' };
-      const ticket = (answer.body as { ticket?: unknown } | null)?.ticket;
+      const body = answer.body as { ticket?: unknown; rejoinToken?: unknown } | null;
+      const ticket = body?.ticket;
       if (answer.status === 200 && typeof ticket === 'string' && ticket !== '') {
-        return { kind: 'ticket', ticket };
+        // #3793: an instance from before the rejoin token sends none.
+        const rejoinToken = body?.rejoinToken;
+        return typeof rejoinToken === 'string'
+          ? { kind: 'ticket', ticket, rejoinToken }
+          : { kind: 'ticket', ticket };
       }
       return refusalFor(answer.status) ?? { kind: 'unreachable' };
     },
@@ -228,10 +233,16 @@ function instanceRoomLink(
       if (isSealedRequired(answer)) return { kind: 'refused' };
       return reportAnswerFor(answer.status);
     },
-    open: (roomId, events) => {
+    open: (roomId, events, rejoinToken) => {
       const session = heldInstanceSession(options.storage, options.send);
       if (session === undefined) throw new Error('not signed in to an instance');
-      return instanceRoomSocket(session.http.origin, roomId, events, options.openSocket);
+      return instanceRoomSocket(
+        session.http.origin,
+        roomId,
+        events,
+        options.openSocket,
+        rejoinToken,
+      );
     },
   };
 }

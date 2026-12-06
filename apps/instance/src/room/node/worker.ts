@@ -65,7 +65,8 @@ const host = new RoomHost({
   pingIntervalMs: settings.pingIntervalMs,
   ...(settings.helloDeadlineMs === undefined ? {} : { helloDeadlineMs: settings.helloDeadlineMs }),
   // #3749: the instance's seat ceiling is the router's, which sees every worker.
-  onSeats: ({ seated, held }) => send({ type: 'seats', seated, held }),
+  onSeats: ({ seated, held, holders }) => send({ type: 'seats', seated, held, holders }),
+  onProbationSeated: (socketId) => send({ type: 'probation-seated', socketId }),
   ...(settings.seatCeiling === true
     ? {
         seatCeiling: {

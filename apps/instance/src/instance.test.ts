@@ -789,6 +789,45 @@ describe('an instance’s ceilings on rooms, on the running instance — #3749',
     });
   });
 
+  it('knows a rider coming back by the rejoin token of their ticket: a stranger’s socket a moment old makes way — #3793', async () => {
+    const { instance } = await ceilinged({
+      roomCeilings: { sockets: 2, rooms: undefined, seated: undefined },
+    });
+    const ann = await seat(instance.url, 'Ann');
+    const bob = await seat(instance.url, 'Bob');
+    await until(() => welcomedIn(ann.client) && welcomedIn(bob.client), 'two welcomes', WAIT_MS);
+    ann.client.socket.terminate();
+    await until(() => instance.router.counts().sockets === 1, 'ann’s socket to go', WAIT_MS);
+    // Her ticket first, so that the strangers' sockets are as young as can be
+    // when she comes back: far younger than the router's minimum age.
+    const answer = await fetch(`${instance.url}/v1/rooms/ride/ticket`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${ann.rider.sessionToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ declaredMassKilograms: 72 }),
+    });
+    expect(answer.status).toBe(200);
+    const minted = (await answer.json()) as { ticket: string; rejoinToken: string };
+    // Two sockets that say nothing: her freed place, and the one probation
+    // place her held seat opens.
+    for (let i = 0; i < 2; i += 1)
+      clients.push(await joinRoom(wsUrl(instance.url), 'ride', undefined));
+    expect(instance.router.counts().sockets).toBe(3);
+    const again = await joinRoom(wsUrl(instance.url), 'ride', minted.ticket, {
+      rejoinToken: minted.rejoinToken,
+    });
+    clients.push(again);
+    const first = ann.client.messages.find((m) => m.type === 'welcome');
+    await until(() => again.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(again.messages[0]).toMatchObject({
+      type: 'welcome',
+      riderId: first?.type === 'welcome' ? first.riderId : -1,
+    });
+    expect(instance.router.refusals()).toEqual({});
+  });
+
   it('answers instance_full for a new room at the rooms ceiling, stores no route, and starts no other room', async () => {
     const { instance, path } = await ceilinged(
       { roomCeilings: { sockets: undefined, rooms: 1, seated: undefined } },

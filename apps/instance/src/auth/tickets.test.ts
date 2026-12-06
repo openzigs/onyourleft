@@ -46,23 +46,33 @@ async function rider(w: IdentityInstance, displayName: string) {
   };
 }
 
+/** What the ticket route answers: the ticket, and the rejoin token beside it (#3793). */
+async function mintedFor(
+  w: IdentityInstance,
+  token: string,
+  mass: number,
+  room = ROOM,
+): Promise<{ ticket: string; rejoinToken: string }> {
+  const answer = await w.call('POST', `/v1/rooms/${room}/ticket`, {
+    token,
+    body: { declaredMassKilograms: mass },
+  });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  const body = answer.body as { ticket: string; expiresAt: number; rejoinToken: string };
+  // Unix SECONDS, like every other expiresAt in the API (#861's review).
+  expect(Number.isInteger(body.expiresAt)).toBe(true);
+  expect(body.expiresAt * 1000 - w.clock.ms).toBeGreaterThan(0);
+  expect(body.expiresAt * 1000 - w.clock.ms).toBeLessThanOrEqual(30_000);
+  return { ticket: body.ticket, rejoinToken: body.rejoinToken };
+}
+
 async function ticketFor(
   w: IdentityInstance,
   token: string,
   mass: number,
   room = ROOM,
 ): Promise<string> {
-  const answer = await w.call('POST', `/v1/rooms/${room}/ticket`, {
-    token,
-    body: { declaredMassKilograms: mass },
-  });
-  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-  const body = answer.body as { ticket: string; expiresAt: number };
-  // Unix SECONDS, like every other expiresAt in the API (#861's review).
-  expect(Number.isInteger(body.expiresAt)).toBe(true);
-  expect(body.expiresAt * 1000 - w.clock.ms).toBeGreaterThan(0);
-  expect(body.expiresAt * 1000 - w.clock.ms).toBeLessThanOrEqual(30_000);
-  return body.ticket;
+  return (await mintedFor(w, token, mass, room)).ticket;
 }
 
 describe('a room ticket (#772)', () => {
@@ -166,6 +176,54 @@ describe('a room ticket (#772)', () => {
     const late = await ticketFor(w, anna.token, 70);
     w.clock.ms += TICKET_LIFETIME_MS + 1;
     expect(refused(room.receive(4, helloText(late), 0), 4), 'expired').toBe(true);
+  });
+});
+
+describe('a ticket’s rejoin token (#3793)', () => {
+  it('names its ticket’s athlete for its room, as often as it is asked, and spends nothing', async () => {
+    const w = await withRoom();
+    const anna = await rider(w, 'Anna');
+    const { ticket, rejoinToken } = await mintedFor(w, anna.token, 70);
+    // What a URL can carry: unpadded base64url, and not the ticket.
+    expect(rejoinToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(rejoinToken).not.toBe(ticket);
+    expect(w.identity.rejoinerOf(ROOM, rejoinToken)).toBe(anna.athleteId);
+    expect(w.identity.rejoinerOf(ROOM, rejoinToken), 'asked again').toBe(anna.athleteId);
+    // Asking spent nothing: the ticket still admits her, once.
+    expect(w.identity.admitterFor(ROOM)(ticket)?.athleteId).toBe(anna.athleteId);
+  });
+
+  it('admits nobody: presented as a ticket it is refused, and its ticket is still good', async () => {
+    const w = await withRoom();
+    const anna = await rider(w, 'Anna');
+    const { ticket, rejoinToken } = await mintedFor(w, anna.token, 70);
+    expect(w.identity.admitterFor(ROOM)(rejoinToken)).toBeUndefined();
+    expect(w.identity.admitterFor(ROOM)(ticket)?.athleteId).toBe(anna.athleteId);
+  });
+
+  it('names nobody for another room, for the ticket itself, or for a token nobody minted', async () => {
+    const w = await withRoom();
+    const anna = await rider(w, 'Anna');
+    const { ticket, rejoinToken } = await mintedFor(w, anna.token, 70);
+    expect(w.identity.rejoinerOf('room-2', rejoinToken), 'another room').toBeUndefined();
+    expect(w.identity.rejoinerOf(ROOM, ticket), 'the ticket').toBeUndefined();
+    expect(w.identity.rejoinerOf(ROOM, anna.token), 'the session token').toBeUndefined();
+    expect(w.identity.rejoinerOf(ROOM, 'x'.repeat(43)), 'made up').toBeUndefined();
+  });
+
+  it('ends with its ticket: once that is spent, has expired, or was refused for another room', async () => {
+    const w = await withRoom();
+    const anna = await rider(w, 'Anna');
+    const spent = await mintedFor(w, anna.token, 70);
+    expect(w.identity.admitterFor(ROOM)(spent.ticket)).toBeDefined();
+    expect(w.identity.rejoinerOf(ROOM, spent.rejoinToken), 'spent').toBeUndefined();
+    // A ticket presented to the wrong room is spent there, and its token with it.
+    const misused = await mintedFor(w, anna.token, 70);
+    expect(w.identity.admitterFor('room-2')(misused.ticket)).toBeUndefined();
+    expect(w.identity.rejoinerOf(ROOM, misused.rejoinToken), 'misused').toBeUndefined();
+    const late = await mintedFor(w, anna.token, 70);
+    w.clock.ms += TICKET_LIFETIME_MS;
+    expect(w.identity.rejoinerOf(ROOM, late.rejoinToken), 'expired').toBeUndefined();
   });
 });
 

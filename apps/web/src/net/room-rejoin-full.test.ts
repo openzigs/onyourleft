@@ -44,6 +44,7 @@ interface RouterTesting {
     ceilings: { sockets: number };
     probationMinAgeMs: number;
     now: () => number;
+    rejoiner?: (roomId: string, rejoinToken: string) => string | undefined;
   }): Promise<RouterHarness>;
   joinRoom(url: string, roomId: string, ticket: string | undefined): Promise<RoomClient>;
 }
@@ -158,5 +159,100 @@ describe('a rider holding a seat is refused instance-full, and gets back in — 
     expect(status()).toMatchObject({ kind: 'joined', riderId: 0 });
     expect(await squatter.closed).toEqual({ code: 4007, reason: 'instance-full' });
     expect(sockets).toHaveLength(3);
+  });
+});
+
+describe('a rider holding a seat is known to a full instance before the hello — #3793', () => {
+  it('carries the ticket’s rejoin token on the upgrade, and is seated on the first try while the stranger’s socket is still young', async () => {
+    const testing = (await import(
+      /* @vite-ignore */ new URL(
+        '../../../instance/src/room/node/router-testing.ts',
+        import.meta.url,
+      ).href
+    )) as RouterTesting;
+    // What the instance's ticket book would have minted beside Ann's ticket,
+    // and reads back for the router: whose ticket it stands for, in this room.
+    const rejoinToken = 'rejoin-token-of-ann-'.padEnd(43, 'a');
+    const asked: string[] = [];
+    harness = await testing.startRouter({
+      workers: 1,
+      ceilings: { sockets: 2 },
+      probationMinAgeMs: 1_000,
+      // The router's clock never moves: no probation socket ever comes of age.
+      now: () => 0,
+      rejoiner: (roomId, token) => {
+        asked.push(token);
+        return roomId === 'held' && token === rejoinToken ? 'ann' : undefined;
+      },
+    });
+    const { url, router } = harness;
+    const origin = url.replace(/^ws:/, 'http:');
+    const stranger = async (ticket: string | undefined): Promise<RoomClient> => {
+      const client = await testing.joinRoom(url, 'held', ticket);
+      strangers.push(client);
+      return client;
+    };
+    const sockets: InstanceSocket[] = [];
+    const closes: number[] = [];
+    let ticketGate: Promise<void> = Promise.resolve();
+    const link: RoomLink = {
+      ticket: async () => {
+        await ticketGate;
+        return { kind: 'ticket', ticket: 'ticket-ann', rejoinToken };
+      },
+      // The production path from here: the session hands the answer's token
+      // to `open`, and the client's one socket module puts it on the upgrade.
+      open: (roomId, events, token) => {
+        const socket = instanceRoomSocket(
+          origin,
+          roomId,
+          {
+            ...events,
+            onClose: (code, reason) => {
+              closes.push(code);
+              events.onClose(code, reason);
+            },
+          },
+          undefined,
+          token,
+        );
+        sockets.push(socket);
+        return socket;
+      },
+      report: () => Promise.resolve({ kind: 'refused' }),
+    };
+    const port = roomPortOver(() => link, {});
+    connection = port.join({
+      roomId: 'held',
+      declaredMassKilograms: 70,
+      sample: () => ({ powerWatts: 150 }),
+    });
+    const status = (): RoomSessionStatus => (connection as RoomConnection).status();
+    await until(() => status().kind === 'joined', 'ann’s welcome');
+    const bob = await stranger('ticket-bob');
+    await until(() => bob.messages.some((m) => m.type === 'welcome'), 'bob’s welcome');
+
+    let openGate = (): void => undefined;
+    ticketGate = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    sockets[0]?.close(4000, 'dropped');
+    await until(() => status().kind === 'lost', 'ann lost');
+    await until(() => router.counts().sockets === 1, 'ann’s socket to go');
+    await stranger(undefined);
+    const squatter = await stranger(undefined);
+    expect(router.counts().sockets).toBe(3);
+
+    // Her rejoin: the squatter's place is hers though it will never be old
+    // enough for a stranger to take, and nothing was refused on the way.
+    openGate();
+    await until(() => status().kind === 'joined', 'ann back in her seat');
+    expect(status()).toMatchObject({ kind: 'joined', riderId: 0 });
+    expect(await squatter.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(router.refusals()).toEqual({});
+    expect(closes).toEqual([4000]);
+    expect(sockets).toHaveLength(2);
+    // The router read the token off her upgrade — past the ceiling, where it matters.
+    expect(asked).toContain(rejoinToken);
   });
 });

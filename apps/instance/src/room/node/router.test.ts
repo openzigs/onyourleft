@@ -6,7 +6,7 @@
  */
 
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,8 @@ import { WebSocket } from 'ws';
 import { encodeMessage, type Frame } from '@onyourleft/protocol';
 
 import { logEvent, REDACTED } from '../../log.ts';
-import { helloText } from '../core/room-testing.ts';
+import { admitByTable, helloText } from '../core/room-testing.ts';
+import { MAXIMUM_PENDING_AUTO_PONGS } from './auto-pongs.ts';
 import { silentPeer, until } from './node-room-testing.ts';
 import {
   closeFrameBytes,
@@ -24,6 +25,7 @@ import {
   roomHash,
   RoomRouter,
   type RoomLookup,
+  type RouterOptions,
 } from './router.ts';
 import {
   joinRoom,
@@ -48,15 +50,54 @@ afterEach(async () => {
   harness = undefined;
 });
 
-async function join(roomId: string, ticket: string | undefined, perMessageDeflate = true) {
+async function join(
+  roomId: string,
+  ticket: string | undefined,
+  perMessageDeflate = true,
+  rejoinToken?: string,
+) {
   if (harness === undefined) throw new Error('no router');
-  const client = await joinRoom(harness.url, roomId, ticket, { perMessageDeflate });
+  const client = await joinRoom(harness.url, roomId, ticket, {
+    perMessageDeflate,
+    ...(rejoinToken === undefined ? {} : { rejoinToken }),
+  });
   clients.push(client);
   return client;
 }
 
 /** Whether the room has welcomed `client`: its answer to a seat, where a refusal is not. */
 const welcomed = (client: RoomClient): boolean => client.messages.some((m) => m.type === 'welcome');
+
+/**
+ * The first thing `client` was sent — a welcome, or a refusal in words —
+ * waited for by name and inside {@link WAIT_MS}, so a case that expects one
+ * and gets the other fails on its assertion and not on Vitest's own clock.
+ */
+async function firstMessage(client: RoomClient, what: string) {
+  await until(() => client.messages.length > 0, what, WAIT_MS);
+  return client.messages[0];
+}
+
+const INSTANCE_FULL = { type: 'refuse', reason: 'instance-full' };
+
+/** A test worker module beside this file. */
+const fixture = (name: string): string => fileURLToPath(new URL(`./${name}`, import.meta.url));
+
+/** A room id the router places on worker `index` of two live workers. */
+function roomOn(index: number): string {
+  for (let n = 0; ; n += 1) {
+    const roomId = `room-${String(n)}`;
+    if (roomHash(roomId) % 2 === index) return roomId;
+  }
+}
+
+/**
+ * A rejoin token as the ticket book would read it (#3793): `rejoin-token-of-<athlete>`
+ * stands for that athlete's unspent ticket, for the room `held` only.
+ */
+const tokenOf = (athlete: string): string => `rejoin-token-of-${athlete}`;
+const rejoinerByTable = (roomId: string, token: string): string | undefined =>
+  roomId === 'held' ? /^rejoin-token-of-([a-z]+)$/.exec(token)?.[1] : undefined;
 
 function framesWith(client: RoomClient, riders: number): Frame[] {
   return client.messages.filter(
@@ -630,20 +671,20 @@ describe('the counts give back what they took — #3749’s review', () => {
   });
 });
 
-describe('a rider rejoining a held seat past the socket ceiling — #3749’s review, #3770', () => {
+describe('a rider rejoining a held seat past the socket ceiling — #3749’s review, #3770, #3793', () => {
   /**
    * Ann and Bob seated under a socket ceiling of 2, Ann dropped, and two
    * sockets that say nothing in her freed place and the one probation place
    * her held seat opens. The router's clock is the test's.
    */
-  async function heldSeatWithSquatter(lookup?: (roomId: string) => Promise<RoomLookup>) {
+  async function heldSeatWithSquatter(options: Partial<RouterOptions> = {}) {
     const clock = { now: 0 };
     harness = await startRouter({
       workers: 1,
       ceilings: { sockets: 2 },
       probationMinAgeMs: 1_000,
       now: () => clock.now,
-      ...(lookup === undefined ? {} : { lookup }),
+      ...options,
     });
     const ann = await join('held', 'ticket-ann');
     const bob = await join('held', 'ticket-bob');
@@ -671,8 +712,11 @@ describe('a rider rejoining a held seat past the socket ceiling — #3749’s re
     const { clock, squatter } = await heldSeatWithSquatter();
     clock.now = 999;
     const early = await join('held', 'ticket-ann');
+    // Waited for as a message, whichever it is: were the young socket evicted
+    // for her she would be welcomed, and this fails here and says so.
+    expect(await firstMessage(early, 'the early rejoin’s answer')).toEqual(INSTANCE_FULL);
     expect(await early.closed).toEqual({ code: 4007, reason: 'instance-full' });
-    expect(early.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+    expect(early.messages).toEqual([INSTANCE_FULL]);
     // The young socket kept its place, and still holds it once it is old enough
     // for the next newcomer to take.
     expect(harness?.router.counts().sockets).toBe(3);
@@ -684,15 +728,16 @@ describe('a rider rejoining a held seat past the socket ceiling — #3749’s re
   });
 
   it('evicts nobody for a socket to a room that does not exist, or is over — #3770', async () => {
-    const { clock, squatter } = await heldSeatWithSquatter((roomId) =>
-      Promise.resolve(
-        roomId === 'nowhere'
-          ? { kind: 'unknown' }
-          : roomId === 'over'
-            ? { kind: 'ended' }
-            : { kind: 'open', plan: ridePlan(roomId) },
-      ),
-    );
+    const { clock, squatter } = await heldSeatWithSquatter({
+      lookup: (roomId) =>
+        Promise.resolve(
+          roomId === 'nowhere'
+            ? { kind: 'unknown' }
+            : roomId === 'over'
+              ? { kind: 'ended' }
+              : { kind: 'open', plan: ridePlan(roomId) },
+        ),
+    });
     clock.now = 1_000;
     await expect(join('nowhere', undefined)).rejects.toThrow('upgrade answered 404');
     const over = await join('over', undefined);
@@ -704,6 +749,286 @@ describe('a rider rejoining a held seat past the socket ceiling — #3749’s re
     await until(() => annAgain.messages.length > 0, 'ann’s answer', WAIT_MS);
     expect(annAgain.messages[0]).toMatchObject({ type: 'welcome', riderId: 0 });
     expect(await squatter.closed).toEqual({ code: 4007, reason: 'instance-full' });
+  });
+
+  it('lets the seat’s owner in at once against a stranger who takes the probation place again each time it comes of age — #3793', async () => {
+    const { clock, squatter: first } = await heldSeatWithSquatter({ rejoiner: rejoinerByTable });
+    let squatter = first;
+    for (let round = 1; round <= 4; round += 1) {
+      // The stranger's next socket arrives the moment the last one may be evicted…
+      clock.now = round * 1_000;
+      const next = await join('held', undefined);
+      expect(await firstMessage(squatter, 'the last squatter evicted')).toEqual(INSTANCE_FULL);
+      squatter = next;
+      // …so a rejoin with no token finds a place too young to take, every
+      // round: the probe of #3792's review, which kept the owner out.
+      const unknown = await join('held', 'ticket-ann');
+      expect(await firstMessage(unknown, 'the rejoin with no token')).toEqual(INSTANCE_FULL);
+    }
+    // With her ticket's rejoin token she is known before her hello: the
+    // stranger's place goes to her, young as it is.
+    const annAgain = await join('held', 'ticket-ann', true, tokenOf('ann'));
+    expect(await firstMessage(annAgain, 'ann’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 0,
+    });
+    expect(await firstMessage(squatter, 'the squatter evicted for her')).toEqual(INSTANCE_FULL);
+  });
+
+  it('never evicts a known rejoiner’s place for a stranger, however old it is — #3793', async () => {
+    const { clock, squatter } = await heldSeatWithSquatter({ rejoiner: rejoinerByTable });
+    // Ann's socket is known by its token, and has not said hello yet.
+    const ann = await join('held', undefined, true, tokenOf('ann'));
+    expect(await firstMessage(squatter, 'the squatter evicted')).toEqual(INSTANCE_FULL);
+    clock.now = 60_000;
+    const stranger = await join('held', undefined);
+    expect(await firstMessage(stranger, 'the stranger’s answer')).toEqual(INSTANCE_FULL);
+    expect(ann.messages).toEqual([]);
+    ann.socket.send(helloText('ticket-ann'));
+    expect(await firstMessage(ann, 'ann’s answer')).toMatchObject({ type: 'welcome', riderId: 0 });
+    expect(harness?.router.counts().sockets).toBe(3);
+  });
+
+  it('takes a token that proves no held seat in the room for a stranger’s — #3793', async () => {
+    const asked: string[] = [];
+    const { squatter } = await heldSeatWithSquatter({
+      // A book that would call any token it does not know Ann's: only a token
+      // that is never looked up, or an athlete with no held seat, is refused.
+      rejoiner: (roomId, token) => {
+        asked.push(token);
+        return rejoinerByTable(roomId, token) ?? 'ann';
+      },
+    });
+    const malformed = ['short', 'rejoin.token.of.ann!', 'rejoin token of ann', 'x'.repeat(129)];
+    const provingNothing = [
+      // Bob is seated and connected: he holds no seat he could be coming back to.
+      tokenOf('bob'),
+      // Cat has a ticket for the room and no seat in it.
+      tokenOf('cat'),
+      ...malformed,
+    ];
+    for (const token of provingNothing) {
+      const client = await join('held', undefined, true, token);
+      expect(await firstMessage(client, `the answer to ${token}`), token).toEqual(INSTANCE_FULL);
+    }
+    // No malformed token reached the book, and the young squatter kept its place.
+    expect(asked).toEqual([tokenOf('bob'), tokenOf('cat')]);
+    expect(squatter.messages).toEqual([]);
+    expect(harness?.router.refusals()).toEqual({ 'instance-full': provingNothing.length });
+    const annAgain = await join('held', 'ticket-ann', true, tokenOf('ann'));
+    expect(await firstMessage(annAgain, 'ann’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 0,
+    });
+  });
+
+  it('gives one held seat one known place: a rider’s second socket takes the place of their first — #3793', async () => {
+    const { squatter } = await heldSeatWithSquatter({ rejoiner: rejoinerByTable });
+    const first = await join('held', undefined, true, tokenOf('ann'));
+    expect(await firstMessage(squatter, 'the squatter evicted')).toEqual(INSTANCE_FULL);
+    // The one place her held seat opens is her own first socket's: it goes,
+    // rather than her second socket being refused for want of a stranger's.
+    const second = await join('held', 'ticket-ann', true, tokenOf('ann'));
+    expect(await firstMessage(second, 'her second socket’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 0,
+    });
+    expect(await firstMessage(first, 'her first socket let go')).toEqual(INSTANCE_FULL);
+    await until(() => harness?.router.counts().sockets === 3, 'her first socket to go', WAIT_MS);
+  });
+
+  it('refuses a socket past the ceiling for a room no worker holds, and places no room for it — #3793', async () => {
+    const { clock, squatter } = await heldSeatWithSquatter();
+    clock.now = 1_000;
+    // Every probation place is taken, and the squatter is old enough to evict:
+    // a socket for a room nobody is in has no seat to come back to there.
+    const elsewhere = await join('elsewhere', undefined);
+    expect(await firstMessage(elsewhere, 'the answer for a room not running')).toEqual(
+      INSTANCE_FULL,
+    );
+    expect(harness?.router.counts()).toMatchObject({ sockets: 3, rooms: 1 });
+    expect(harness?.router.holds('elsewhere')).toBe(false);
+    expect(squatter.messages).toEqual([]);
+    // The same with a probation place free, which is then given back: the
+    // squatter leaves, and the next socket for the held room still has it.
+    squatter.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 2, 'the squatter to go', WAIT_MS);
+    const again = await join('elsewhere', undefined);
+    expect(await firstMessage(again, 'the answer with a place free')).toEqual(INSTANCE_FULL);
+    expect(harness?.router.counts()).toMatchObject({ sockets: 2, rooms: 1 });
+    const annAgain = await join('held', 'ticket-ann');
+    expect(await firstMessage(annAgain, 'ann’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 0,
+    });
+  });
+
+  it('frees a seated rider’s probation place at once, so the next rejoiner is not made to wait for it — #3793', async () => {
+    const clock = { now: 0 };
+    harness = await startRouter({
+      workers: 1,
+      ceilings: { sockets: 2 },
+      probationMinAgeMs: 1_000,
+      now: () => clock.now,
+    });
+    const ann = await join('held', 'ticket-ann');
+    const bob = await join('held', 'ticket-bob');
+    await until(() => welcomed(ann) && welcomed(bob), 'both welcomes', WAIT_MS);
+    // Both drop, and two sockets that say nothing fill the ceiling.
+    ann.socket.terminate();
+    bob.socket.terminate();
+    await until(() => harness?.router.counts().sockets === 0, 'both sockets to go', WAIT_MS);
+    await join('held', undefined);
+    await join('held', undefined);
+    const annAgain = await join('held', 'ticket-ann');
+    expect(await firstMessage(annAgain, 'ann’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 0,
+    });
+    // The worker's messages are read in order: once it has answered this,
+    // the router has heard that Ann is seated and one seat is held, not two.
+    await harness.router.metrics();
+    // Bob comes back in the same instant. One seat is held and Ann's place
+    // would fill its one probation place, far too young to evict.
+    const bobAgain = await join('held', 'ticket-bob');
+    expect(await firstMessage(bobAgain, 'bob’s answer')).toMatchObject({
+      type: 'welcome',
+      riderId: 1,
+    });
+    expect(harness.router.refusals()).toEqual({});
+  });
+});
+
+describe('a place freed by an eviction is not lost with its socket — #3793', () => {
+  const settings = { compression: false, maxBufferedBytes: 256 * 1024, pingIntervalMs: 0 };
+  const home = roomOn(0);
+  const away = roomOn(1);
+
+  it('evicts nobody for a socket answered 503 because its worker died before it was ready', async () => {
+    const clock = { now: 0 };
+    const admit = admitByTable();
+    // Worker 0 is real; worker 1 never says it is ready.
+    const router = new RoomRouter({
+      workers: 2,
+      respawn: false,
+      ceilings: { sockets: 3 },
+      probationMinAgeMs: 1_000,
+      now: () => clock.now,
+      workerModule: fixture('second-unready-worker-testing.ts'),
+      worker: settings,
+      lookup: (roomId) => Promise.resolve({ kind: 'open', plan: ridePlan(roomId) }),
+      admit: (_roomId, ticket) => admit(ticket),
+    });
+    const started = router.start();
+    const server = createServer();
+    server.on('upgrade', (request, socket, head) => {
+      if (!router.upgrade(request, socket, head)) socket.destroy();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const url = `ws://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+    const answer = (joining: Promise<RoomClient>): Promise<string> =>
+      joining.then(
+        (client) => {
+          clients.push(client);
+          return 'opened';
+        },
+        (error: unknown) => (error as Error).message,
+      );
+    const here = async (ticket: string | undefined) => {
+      const client = await joinRoom(url, home, ticket);
+      clients.push(client);
+      return client;
+    };
+    try {
+      // The other room's first socket places it on worker 1, and waits there.
+      const early = answer(joinRoom(url, away, undefined));
+      await until(() => router.counts().sockets === 1, 'the first socket waiting', WAIT_MS);
+      const ann = await here('ticket-ann');
+      const bob = await here('ticket-bob');
+      await until(() => welcomed(ann) && welcomed(bob), 'both welcomes', WAIT_MS);
+      ann.socket.terminate();
+      await until(() => router.counts().sockets === 2, 'ann’s socket to go', WAIT_MS);
+      await here(undefined);
+      const squatter = await here(undefined);
+      expect(router.counts().sockets).toBe(4);
+      clock.now = 1_000;
+      // Past the ceiling with the one probation place taken: this socket
+      // needs the squatter's place, and its worker is not ready.
+      const late = answer(joinRoom(url, away, undefined));
+      await until(() => router.counts().sockets === 5, 'the late socket waiting', WAIT_MS);
+      const pid = router.workers()[1]?.pid;
+      if (pid === undefined) throw new Error('no second worker');
+      process.kill(pid, 'SIGKILL');
+      expect(await early).toBe('upgrade answered 503');
+      expect(await late).toBe('upgrade answered 503');
+      await started;
+      expect(router.counts().sockets).toBe(3);
+      expect(router.refusals()).toEqual({});
+      // The squatter was asked to leave by nobody: worker 0 has evicted no
+      // socket by the time it answers this, which it reads after any eviction.
+      const [metrics] = await router.metrics();
+      expect(metrics?.refusals).toEqual({});
+      expect(squatter.messages).toEqual([]);
+      // It was evictable all along: the seat's owner takes its place.
+      const annAgain = await here('ticket-ann');
+      expect(await firstMessage(annAgain, 'ann’s answer')).toMatchObject({
+        type: 'welcome',
+        riderId: 0,
+      });
+      expect(await firstMessage(squatter, 'the squatter evicted for ann')).toEqual(INSTANCE_FULL);
+    } finally {
+      for (const client of clients.splice(0)) client.socket.terminate();
+      await router.stop(500);
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
+  it('gives back a place taken late when the hand-over of its socket fails', async () => {
+    const clock = { now: 0 };
+    // Worker 0 is real; worker 1 is ready, alive, and takes no socket.
+    harness = await startRouter({
+      workers: 2,
+      respawn: false,
+      ceilings: { sockets: 2 },
+      probationMinAgeMs: 1_000,
+      now: () => clock.now,
+      workerModule: fixture('second-handoff-fails-worker-testing.ts'),
+    });
+    const { router } = harness;
+    const pid = router.workers()[1]?.pid;
+    try {
+      await until(
+        () => router.workers()[1]?.connected === false,
+        'the second worker’s channel to close',
+        WAIT_MS,
+      );
+      // A first socket leaves the other room placed on worker 1, held by nobody.
+      await expect(join(away, undefined)).rejects.toThrow('upgrade answered 503');
+      await until(() => router.counts().sockets === 0, 'the first socket uncounted', WAIT_MS);
+      const ann = await join(home, 'ticket-ann');
+      const bob = await join(home, 'ticket-bob');
+      await until(() => welcomed(ann) && welcomed(bob), 'both welcomes', WAIT_MS);
+      ann.socket.terminate();
+      await until(() => router.counts().sockets === 1, 'ann’s socket to go', WAIT_MS);
+      await join(home, undefined);
+      const squatter = await join(home, undefined);
+      expect(router.counts().sockets).toBe(3);
+      clock.now = 1_000;
+      // This socket takes the squatter's place late, and is then not handed on.
+      await expect(join(away, undefined)).rejects.toThrow('upgrade answered 503');
+      expect(await firstMessage(squatter, 'the squatter evicted')).toEqual(INSTANCE_FULL);
+      await until(() => router.counts().sockets === 2, 'both sockets uncounted', WAIT_MS);
+      // In the same instant Ann comes back. Were that place still taken it
+      // would be far too young to evict, and she would be refused.
+      const annAgain = await join(home, 'ticket-ann');
+      expect(await firstMessage(annAgain, 'ann’s answer')).toMatchObject({
+        type: 'welcome',
+        riderId: 0,
+      });
+    } finally {
+      if (pid !== undefined) process.kill(pid, 'SIGKILL');
+    }
   });
 });
 
@@ -846,12 +1171,32 @@ describe('protocol versions 5 and 6, side by side — the owner’s ruling of 20
 });
 
 describe('a peer that pings and never reads — #3785', () => {
-  it('is terminated by its room worker once its unsent pongs pass the bound', async () => {
+  it('is terminated by its room worker once its unsent pongs pass the bound, having read none of them', async () => {
     harness = await startRouter({ workers: 1 });
     const flooder = await join('flood', undefined);
-    // It reads nothing from here on, so every pong the worker answers with
-    // stays queued on the worker's side; it keeps sending pings regardless.
+    let pongsRead = 0;
+    flooder.socket.on('pong', () => {
+      pongsRead += 1;
+    });
+    // It reads nothing from here on, and keeps sending pings regardless.
+    // `pause()` alone does not make that true (#3787's review, #3793): Node
+    // goes on reading from the kernel into the paused stream's buffer, and
+    // `ws` hands those pongs over when the socket closes. So the handle's own
+    // read is stopped, as `router.ts` §`stopReading` does, and the byte count
+    // below is what shows that nothing was read.
+    // ⚠️ Not reading is still not what trips the bound here: `ws` counts a
+    // pong as pending until its write has completed, so more pings than the
+    // bound arriving in one read pass it whether or not the peer reads. A
+    // peer that reads each pong before its next ping is the case below.
+    const raw = (
+      flooder.socket as unknown as {
+        _socket: Socket & { _handle: { readStop(): number; reading: boolean } };
+      }
+    )._socket;
     flooder.socket.pause();
+    raw._handle.reading = false;
+    raw._handle.readStop();
+    const readBefore = raw.bytesRead;
     const payload = Buffer.alloc(125);
     const ping = (): void => {
       // A write's callback has `null` for success, and an error once the
@@ -870,5 +1215,23 @@ describe('a peer that pings and never reads — #3785', () => {
     await until(() => closed !== undefined, 'the flooding peer to be cut off', WAIT_MS);
     // Terminated, not closed: no close frame, so 1006.
     expect(closed?.code).toBe(1006);
+    expect(pongsRead).toBe(0);
+    expect(raw.bytesRead).toBe(readBefore);
+    await until(() => harness?.router.counts().sockets === 0, 'the socket uncounted', WAIT_MS);
+  });
+
+  it('leaves alone a peer that reads each pong before its next ping, for several times the bound', async () => {
+    harness = await startRouter({ workers: 1 });
+    const pinger = await join('steady', undefined);
+    const pings = MAXIMUM_PENDING_AUTO_PONGS * 3;
+    let pongsRead = 0;
+    pinger.socket.on('pong', () => {
+      pongsRead += 1;
+      if (pongsRead < pings) pinger.socket.ping(Buffer.alloc(125));
+    });
+    pinger.socket.ping(Buffer.alloc(125));
+    await until(() => pongsRead === pings, 'every pong read', WAIT_MS);
+    expect(pinger.socket.readyState).toBe(WebSocket.OPEN);
+    expect(harness.router.counts().sockets).toBe(1);
   });
 });
