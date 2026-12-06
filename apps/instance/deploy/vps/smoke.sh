@@ -188,7 +188,10 @@ if ! replace_once "${WORK}/caddy/Caddyfile" \
   vps_fail "smoke: the Caddyfile's issuer swapped for tls internal" "the issuer line is not there exactly once"
   exit 1
 fi
-printf 'services:\n  caddy:\n    ports: !reset []\n' > "${WORK}/compose.smoke.yaml"
+# Alloy (#3732) is not started: it writes off the box, which a smoke run has
+# no account for, and its own suites are vps-alerting.test.ts and
+# alerting.test.sh. A profile no run turns on keeps it down.
+printf 'services:\n  caddy:\n    ports: !reset []\n  alloy:\n    profiles: [smoke-never]\n' > "${WORK}/compose.smoke.yaml"
 
 IMAGE="${OYL_SMOKE_INSTANCE_IMAGE:-}"
 if [ -z "${IMAGE}" ]; then
@@ -211,6 +214,8 @@ OYL_INSTANCE_IMAGE=${IMAGE}
 OYL_VPS_HOSTNAME=${HOST}
 OYL_INSTANCE_CONTACT_EMAIL=contact@example.org
 OYL_BACKUP_DIR=${WORK}/backups
+OYL_ALLOY_REMOTE_WRITE_URL=https://prometheus.example.org/api/prom/push
+OYL_ALLOY_REMOTE_WRITE_USER=000000
 EOF
 
 say "starting the stack"

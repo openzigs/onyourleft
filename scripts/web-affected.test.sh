@@ -78,6 +78,12 @@ assert_classify true apps/instance/deploy/vps/compose.yaml
 assert_classify true apps/instance/deploy/vps/caddy/Caddyfile
 assert_classify true apps/instance/deploy/vps/instance.env.example
 assert_classify false apps/instance/deploy/vps/smoke.sh
+# And the alerting files vps-alerting.test.ts reads (#3732), and not the rest.
+assert_classify true apps/instance/deploy/alerting/rules.yaml
+assert_classify true apps/instance/deploy/vps/alloy/config.alloy
+assert_classify true apps/instance/deploy/vps/host-metrics.sh
+assert_classify false apps/instance/deploy/vps/login-push.sh
+assert_classify false apps/instance/deploy/vps/alerting.test.sh
 
 # The install and the root configuration.
 assert_classify true package.json
