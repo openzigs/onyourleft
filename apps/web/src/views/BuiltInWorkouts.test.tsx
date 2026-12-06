@@ -110,6 +110,13 @@ function builtIns(): HTMLElement {
   return section;
 }
 
+/** The list pane: since #3784 *Clear filters* is on its heading's line, outside the list. */
+function listPane(): HTMLElement {
+  const pane = document.querySelector<HTMLElement>('[data-oyl-pane="list"]');
+  if (pane === null) throw new Error('no list pane on this screen');
+  return pane;
+}
+
 /** The names on the built-in cards, as drawn. */
 function cardNames(): string[] {
   return queryAll(builtIns(), '[data-oyl-built-in] a').map((link) => link.textContent ?? '');
@@ -245,7 +252,7 @@ describe('filtering changes which cards render — #2304', () => {
     expect(cardNames()).toEqual(['Sweet spot, rising block', 'Sweet spot, one long block']);
     expect(globalThis.location.hash).toBe('#/workouts?list=built-in&category=sweet-spot&length=45');
 
-    await follow(linkSaying(builtIns(), 'Clear filters'));
+    await follow(linkSaying(listPane(), 'Clear filters'));
     expect(cardNames()).toHaveLength(BUILT_IN_WORKOUTS.length);
     expect(globalThis.location.hash).toBe('#/workouts?list=built-in');
   });
@@ -288,8 +295,40 @@ describe('filtering changes which cards render — #2304', () => {
     await open();
     expect(cardNames()).toEqual([]);
     expect(builtIns().textContent).toContain('No built-in workout matches these filters.');
-    expect(linkSaying(builtIns(), 'Clear filters').getAttribute('href')).toBe(
+    expect(linkSaying(listPane(), 'Clear filters').getAttribute('href')).toBe(
       '#/workouts?list=built-in',
+    );
+  });
+
+  /*
+   * #3784: a line of its own under the caption put the tablet's first card
+   * under y = 480 of 800 (`list-detail.browser.spec.ts` measures that); here,
+   * that the link is on the heading's line, beside "Built-in workouts", and
+   * only while the list is filtered.
+   */
+  it('puts Clear filters on the list heading’s line, only while filtered — #3784', async () => {
+    globalThis.location.hash = '#/workouts?list=built-in&category=test';
+    await open();
+    const clear = linkSaying(listPane(), 'Clear filters');
+    const line = clear.parentElement;
+    expect(line?.classList.contains('oyl-pane-head')).toBe(true);
+    expect(line?.querySelector(':scope > h2')?.textContent).toBe('Built-in workouts');
+    expect(builtIns().contains(clear)).toBe(false);
+    expect(queryAll(listPane(), 'a').filter((a) => a.textContent === 'Clear filters')).toHaveLength(
+      1,
+    );
+
+    await follow(clear);
+    expect(globalThis.location.hash).toBe('#/workouts?list=built-in');
+    expect(cardNames()).toHaveLength(BUILT_IN_WORKOUTS.length);
+    expect(queryAll(listPane(), 'a').some((a) => a.textContent === 'Clear filters')).toBe(false);
+  });
+
+  it('keeps the chosen workout on Clear filters, as every link the list draws does — #3784', async () => {
+    globalThis.location.hash = hrefForWorkouts({ heartRate: true }, 'built-in:ramp-test');
+    await open();
+    expect(linkSaying(listPane(), 'Clear filters').getAttribute('href')).toBe(
+      hrefForWorkouts({}, 'built-in:ramp-test'),
     );
   });
 
@@ -365,7 +404,7 @@ describe('browsing writes nothing — #2304', () => {
     await follow(linkSaying(builtIns(), 'Threshold, two by twenty'));
     await chooseOption(select('Length'), '60');
     await settle();
-    await follow(linkSaying(builtIns(), 'Clear filters'));
+    await follow(linkSaying(listPane(), 'Clear filters'));
     await follow(linkSaying(builtIns(), 'Ramp test'));
     expect(document.querySelector('[data-oyl-built-in-detail="ramp-test"]')).not.toBeNull();
 
