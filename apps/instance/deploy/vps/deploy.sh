@@ -168,6 +168,12 @@ verify_tag() {
   signed_by_pinned "${status}" "${pinned}" ||
     stop 'signature -- the tag is not signed by the pinned release key'
   pass 'signature -- a good signature by the pinned release key'
+  # verify-tag checks the signature over the object, not the name asked for:
+  # a ref renamed onto an older signed tag object would pass it. The object's
+  # own name must be the one requested.
+  [ "$(git -C "${ROOT}" cat-file -p "${object}" | sed -n 's/^tag //p' | head -n 1)" = "${tag}" ] ||
+    stop 'tag -- the signed tag object is named for a different tag than the one requested'
+  pass 'tag -- the signed object carries the requested name'
   commit="$(git -C "${ROOT}" rev-parse --verify --quiet "${object}^{commit}")" ||
     stop 'tag -- its commit could not be read'
   git -C "${ROOT}" merge-base --is-ancestor "${commit}" refs/remotes/origin/main ||
@@ -318,7 +324,7 @@ back_to() {
       src/operator/cli.ts instance-key rotate > /dev/null 2>&1; then
       pass 'rollback -- the pre-deploy snapshot restored and the instance key rotated'
     else
-      pass 'rollback -- the pre-deploy snapshot restored; the key was not rotated (no keys yet)'
+      pass 'rollback -- the pre-deploy snapshot restored; the key rotation did not complete (no keys, or no secret, or a failure): rotate by hand, docs/operating-an-instance.md, "The instance'"'"'s keys"'
     fi
   fi
   start "${image}" || stop 'rollback -- the previous image did not come back ready either; see docker compose logs instance'

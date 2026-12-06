@@ -137,6 +137,7 @@ printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/i
     fixture_git checkout --quiet main &&
     printf 'three\n' > three.txt && fixture_git add three.txt && fixture_git commit --quiet -m three &&
     signed "${PINNED}" v-good2 &&
+    fixture_git update-ref refs/tags/v-renamed "$(fixture_git rev-parse refs/tags/v-good)" &&
     fixture_git push --quiet origin main --tags
 ) > /dev/null 2>&1 || {
   printf 'FAIL the fixture repository was not made\n'
@@ -165,6 +166,7 @@ case "$*" in
     [ -n "${FAKE_NEVER_READY:-}" ] && [ "$(cat "${FAKE_CURRENT}")" = "${FAKE_NEVER_READY}" ] && exit 1
     exit 0 ;;
   *' up -d --wait '*) printf '%s' "${OYL_INSTANCE_IMAGE:-}" > "${FAKE_CURRENT}"; exit 0 ;;
+  *'instance-key rotate'*) [ "${FAKE_ROTATE:-}" = fail ] && exit 1; exit 0 ;;
   *'cli.ts backup '*) printf '{"snapshot":"/backups/pre-deploy/snapshot-test"}\n'; exit 0 ;;
   'inspect --format '*) printf 'onyourleft-instance:compose-only\n'; exit 0 ;;
 esac
@@ -228,6 +230,8 @@ new_box
 expect_refused 'an unsigned annotated tag is refused and nothing is built' 'signature -- the tag has no good signature' v-unsigned
 new_box
 expect_refused 'a tag signed by another key in the keyring is refused' 'signature -- the tag is not signed by the pinned release key' v-other
+new_box
+expect_refused 'a ref renamed onto another signed tag object is refused' 'tag -- the signed tag object is named for a different tag' v-renamed
 new_box
 expect_refused 'a signed tag whose commit is not on main is refused' 'tag -- its commit is not reachable from main' v-side
 new_box
@@ -367,6 +371,29 @@ if [ "${code}" -eq 0 ] && clean_output && grep -qE '^PASS rollback -- the previo
   ok '--rollback restores the snapshot and returns to the previous image and checkout, timed'
 else
   bad '--rollback restores the snapshot and returns to the previous image and checkout, timed'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && log_has 'instance-key rotate' &&
+  grep -qF 'PASS rollback -- the pre-deploy snapshot restored and the instance key rotated' <<< "${out}"; then
+  ok '--rollback rotates the instance key after the restore'
+else
+  bad '--rollback rotates the instance key after the restore'
+fi
+
+new_box
+run_deploy v-good
+FAKE_RUNNING=1 run_deploy v-good2
+FAKE_ROTATE=fail FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && grep -qF 'the key rotation did not complete' <<< "${out}" &&
+  ! grep -qF 'no keys yet' <<< "${out}" && grep -qE '^PASS rollback -- the previous image is ready' <<< "${out}"; then
+  ok '--rollback whose key rotation fails says so without guessing why, and carries on'
+else
+  bad '--rollback whose key rotation fails says so without guessing why, and carries on'
 fi
 
 new_box
