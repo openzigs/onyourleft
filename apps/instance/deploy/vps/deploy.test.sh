@@ -21,8 +21,9 @@
 # fingerprint nor a commit id. Synthetic values only: example.org names.
 #
 # Last, the workflow check: no file under .github/workflows/ calls the VPS
-# deploy or names an SSH key, a tailnet auth key or a provider token, with a
-# fixture that proves the check can find each kind.
+# deploy or the owner's release (oyl-release, #3849) or names an SSH key, a
+# tailnet auth key or a provider token, with a fixture that proves the check
+# can find each kind.
 #
 # Run: bash apps/instance/deploy/vps/deploy.test.sh
 
@@ -498,8 +499,9 @@ fi
 # --- no workflow reaches the box ----------------------------------------------
 
 # workflow_findings <dir>: one line per workflow line that calls the VPS deploy
-# or names an SSH key, a tailnet auth key, a provider token or the hostname.
-WORKFLOW_REFUSED='deploy/vps/deploy\.sh|vps/deploy\.sh|ssh[-_ ]?(private[-_ ]?)?key|ssh-agent|ssh-action|scp-action|id_(rsa|dsa|ecdsa|ed25519)|known_hosts|stricthostkeychecking|(^|[[:space:]"'\''`])(ssh|scp)[[:space:]]+[^[:space:]]+@|tailscale/github-action|ts_authkey|ts_oauth|tailscale_auth|tskey-|hcloud|digitalocean|linode|vultr|scaleway|scw_secret|hetzner|upcloud|contabo|(^|[^a-z])ovh|aws_access_key|aws_secret|b2_application_key|b2_account|backblaze|cloudflare_api_token|cf_api_token|hc-ping|healthchecks\.io|ntfy|oyl_vps_'
+# or oyl-release (not its suite, oyl-release.test.sh, which CI runs), or names
+# an SSH key, a tailnet auth key, a provider token or the hostname.
+WORKFLOW_REFUSED='deploy/vps/deploy\.sh|vps/deploy\.sh|oyl-release(\.sh)?([^.a-z_-]|$)|ssh[-_ ]?(private[-_ ]?)?key|ssh-agent|ssh-action|scp-action|id_(rsa|dsa|ecdsa|ed25519)|known_hosts|stricthostkeychecking|(^|[[:space:]"'\''`])(ssh|scp)[[:space:]]+[^[:space:]]+@|tailscale/github-action|ts_authkey|ts_oauth|tailscale_auth|tskey-|hcloud|digitalocean|linode|vultr|scaleway|scw_secret|hetzner|upcloud|contabo|(^|[^a-z])ovh|aws_access_key|aws_secret|b2_application_key|b2_account|backblaze|cloudflare_api_token|cf_api_token|hc-ping|healthchecks\.io|ntfy|oyl_vps_'
 workflow_findings() {
   grep -rniE -- "${WORKFLOW_REFUSED}" "$1" 2> /dev/null | cut -d: -f1,2
 }
@@ -512,6 +514,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: bash apps/instance/deploy/vps/deploy.sh v1
+      - run: bash apps/instance/deploy/vps/oyl-release.sh v1
+      - run: oyl-release --rollback
+      - run: bash apps/instance/deploy/vps/oyl-release.test.sh
       - uses: webfactory/ssh-agent@0000000000000000000000000000000000000000
       - run: echo "${{ secrets.SSH_PRIVATE_KEY }}" > key
       - run: ssh ops@box.example.org true
@@ -523,7 +528,8 @@ jobs:
       - run: echo "${{ vars.OYL_VPS_HOSTNAME }}"
 BAD
 found="$(workflow_findings "${tmp}/workflows" | wc -l | tr -d ' ')"
-expected="$(($(wc -l < "${tmp}/workflows/bad.yml") - 5))"
+# Every line but the five above the steps and the one that runs the suite.
+expected="$(($(wc -l < "${tmp}/workflows/bad.yml") - 6))"
 if [ "${found}" -eq "${expected}" ]; then
   ok "the workflow check finds each kind in a fixture (${found} of ${expected})"
 else
@@ -533,9 +539,9 @@ fi
 
 out="$(workflow_findings "${REPO}/.github/workflows")"
 if [ -d "${REPO}/.github/workflows" ] && [ -z "${out}" ]; then
-  ok 'no workflow calls the VPS deploy or names an SSH key, tailnet key or provider token'
+  ok 'no workflow calls the VPS deploy or oyl-release, or names an SSH key, tailnet key or provider token'
 else
-  bad 'no workflow calls the VPS deploy or names an SSH key, tailnet key or provider token'
+  bad 'no workflow calls the VPS deploy or oyl-release, or names an SSH key, tailnet key or provider token'
 fi
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"

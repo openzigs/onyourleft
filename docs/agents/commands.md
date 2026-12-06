@@ -116,6 +116,17 @@ bash apps/instance/deploy/vps/smoke.sh
 # docs/self-hosting/vps.md section 6.
 bash apps/instance/deploy/vps/deploy.test.sh
 
+# The owner's one-command release's suite (#3849): the real oyl-release.sh in a
+# fixture repository, real git and gpg with two throwaway keys, and a fake
+# `ssh`. Each refusal (changed clone, not on main, behind or ahead of origin,
+# an existing tag, a bad version, no host alias, a wrong-key tag) pushes
+# nothing and reaches no box; a good run pushes exactly one tag and runs
+# exactly `deploy.sh <tag>`, with its exit code. It also holds the signature
+# check to be deploy.sh's, character for character. Needs gpg. CI's `checks`
+# shard runs it. The release itself runs only on the owner's computer:
+# docs/self-hosting/vps.md section 6.4.
+bash apps/instance/deploy/vps/oyl-release.test.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by

@@ -1,0 +1,400 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Tests for oyl-release.sh beside this file (#3849).
+#
+# Each case runs the real oyl-release.sh, committed into a FIXTURE repository:
+# a bare `origin`, and a fresh clone of it standing in for the owner's computer.
+# Two throwaway OpenPGP keys are made here and deleted at the end: the PINNED
+# key, whose fingerprint the fixture commits as release-key-fingerprint.txt,
+# and an OTHER key. `git` and `gpg` are real. `ssh` is a fake first on PATH
+# that logs its arguments, prints two PASS lines as deploy.sh would, and exits
+# with FAKE_SSH_CODE. The wrong-key case points gpg.program at a wrapper that
+# signs with the OTHER key whatever key git asks for.
+#
+# Every refusal is asserted to leave origin's refs exactly as they were, no
+# tag behind in the clone, and no ssh call. Every run's stdout is PASS/FAIL
+# lines only, holding neither fingerprint, no commit id and not the host.
+# Synthetic values only: example.org names and a made-up alias.
+#
+# Last, the two functions oyl-release.sh shares with deploy.sh are compared
+# with deploy.sh's, so the two cannot drift apart.
+#
+# Run: bash apps/instance/deploy/vps/oyl-release.test.sh
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RELEASE="${HERE}/oyl-release.sh"
+
+pass=0
+fail=0
+tmp=""
+SIGN_HOME=""
+EMPTY_HOME=""
+# The owner's own settings never reach a case.
+unset OYL_VPS_SSH_HOST OYL_VPS_CLONE
+out=""
+code=0
+
+cleanup() {
+  local home
+  for home in "${SIGN_HOME}" "${EMPTY_HOME}"; do
+    [ -n "${home}" ] || continue
+    GNUPGHOME="${home}" gpgconf --kill gpg-agent > /dev/null 2>&1
+    rm -rf "${home}"
+  done
+  [ -n "${tmp}" ] && rm -rf "${tmp}"
+}
+trap cleanup EXIT
+
+ok() {
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "$1"
+}
+bad() {
+  fail=$((fail + 1))
+  printf 'FAIL %s\n' "$1"
+  printf '%s\n' "${out}" | sed 's/^/     | /'
+}
+
+command -v gpg > /dev/null || {
+  printf 'FAIL gpg is needed to make the fixture keys\n'
+  exit 1
+}
+
+# Nothing from the machine's own git configuration: no signing default, no
+# hook path, no identity.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+fixture_git() {
+  git -c user.name=Fixture -c user.email=fixture@example.org -c commit.gpgsign=false \
+    -c tag.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+
+tmp="$(mktemp -d)"
+# A short path: gpg-agent's socket lives in the home.
+SIGN_HOME="$(mktemp -d /tmp/oyl-rel.XXXXXX)"
+EMPTY_HOME="$(mktemp -d /tmp/oyl-nokey.XXXXXX)"
+chmod 700 "${SIGN_HOME}" "${EMPTY_HOME}"
+export GNUPGHOME="${SIGN_HOME}"
+
+fingerprint_of() {
+  gpg --batch --with-colons --list-keys "$1" 2> /dev/null | awk -F: '/^fpr/ { print $10; exit }'
+}
+for who in pinned other; do
+  gpg --batch --quiet --passphrase '' \
+    --quick-gen-key "Release test ${who} <${who}@example.org>" ed25519 sign never > /dev/null 2>&1
+done
+PINNED="$(fingerprint_of pinned@example.org)"
+OTHER="$(fingerprint_of other@example.org)"
+[ "${#PINNED}" -eq 40 ] && [ "${#OTHER}" -eq 40 ] || {
+  printf 'FAIL the fixture keys were not made\n'
+  exit 1
+}
+
+# --- the fixture repository ---------------------------------------------------
+
+ORIGIN="${tmp}/origin.git"
+SEED="${tmp}/seed"
+fixture_git init --quiet --bare --initial-branch=main "${ORIGIN}"
+fixture_git init --quiet --initial-branch=main "${SEED}"
+V="${SEED}/apps/instance/deploy/vps"
+mkdir -p "${V}"
+cp "${RELEASE}" "${V}/oyl-release.sh"
+printf '# The pinned test key.\n%s\n' "$(printf '%s' "${PINNED}" | sed 's/..../& /g')" > "${V}/release-key-fingerprint.txt"
+(
+  cd "${SEED}" || exit 1
+  fixture_git add -A && fixture_git commit --quiet -m one &&
+    fixture_git remote add origin "${ORIGIN}" &&
+    fixture_git -c "user.signingkey=${PINNED}" tag -s -m v0.1.0 v0.1.0 &&
+    fixture_git push --quiet origin main --tags
+) > /dev/null 2>&1 || {
+  printf 'FAIL the fixture repository was not made\n'
+  exit 1
+}
+
+# --- the fakes ----------------------------------------------------------------
+
+BIN="${tmp}/bin"
+mkdir -p "${BIN}"
+cat > "${BIN}/ssh" << 'FAKE'
+#!/usr/bin/env bash
+{
+  printf 'ssh'
+  printf ' <%s>' "$@"
+  printf '\n'
+} >> "${FAKE_LOG}"
+printf 'PASS trust anchor -- one release key fingerprint pinned\n'
+printf 'PASS deploy -- done, in 3 s\n'
+exit "${FAKE_SSH_CODE:-0}"
+FAKE
+# gpg as git calls it (`-bsau <key>`), with the key git asks for, the pinned
+# one, swapped for the OTHER key.
+cat > "${BIN}/gpg-other" << FAKE
+#!/usr/bin/env bash
+args=()
+for arg in "\$@"; do
+  if [ "\${arg}" = "${PINNED}" ]; then args+=("${OTHER}"); else args+=("\${arg}"); fi
+done
+exec gpg "\${args[@]}"
+FAKE
+chmod +x "${BIN}"/*
+export FAKE_LOG="${tmp}/log"
+HOST='box-alias-for-tests'
+
+# new_clone: a fresh clone of origin at main, as the owner's computer has it.
+CLONE=""
+new_clone() {
+  CLONE="${tmp}/clone-$((pass + fail))-${RANDOM}"
+  git clone --quiet "${ORIGIN}" "${CLONE}" > /dev/null 2>&1
+  git -C "${CLONE}" config user.name Fixture
+  git -C "${CLONE}" config user.email fixture@example.org
+  : > "${FAKE_LOG}"
+  ORIGIN_BEFORE="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
+}
+
+# run_release <args...>: stdout in $out, the exit code in $code.
+run_release() {
+  out="$(PATH="${BIN}:${PATH}" OYL_VPS_SSH_HOST="${OYL_VPS_SSH_HOST-${HOST}}" \
+    bash "${CLONE}/apps/instance/deploy/vps/oyl-release.sh" "$@" 2> /dev/null)"
+  code=$?
+}
+
+ssh_calls() { grep -c '^ssh ' "${FAKE_LOG}"; }
+origin_unchanged() {
+  [ "$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')" = "${ORIGIN_BEFORE}" ]
+}
+no_local_tag() { ! git -C "${CLONE}" rev-parse --verify --quiet "refs/tags/$1" > /dev/null; }
+
+# Every run: PASS/FAIL lines only, and no fingerprint, commit id or host.
+clean_output() {
+  local line value
+  while IFS= read -r line; do
+    [ -z "${line}" ] && continue
+    case "${line}" in 'PASS '* | 'FAIL '*) ;; *) return 1 ;; esac
+  done <<< "${out}"
+  for value in "${PINNED}" "${OTHER}" "$(git -C "${CLONE}" rev-parse HEAD)" "${HOST}"; do
+    case "${out}" in *"${value}"*) return 1 ;; esac
+  done
+  return 0
+}
+
+# expect_refused <name> <FAIL text> <args...>: refused, nothing pushed, no tag
+# left here, no ssh.
+expect_refused() {
+  local name="$1" text="$2"
+  shift 2
+  run_release "$@"
+  if [ "${code}" -ne 0 ] && grep -qF -- "FAIL ${text}" <<< "${out}" && origin_unchanged &&
+    no_local_tag v0.2.0 && [ "$(ssh_calls)" -eq 0 ] && clean_output; then
+    ok "${name}"
+  else
+    bad "${name}"
+  fi
+}
+
+# --- step 1: refusals ---------------------------------------------------------
+
+new_clone
+printf 'changed\n' >> "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint.txt"
+expect_refused 'a clone with changes to tracked files is refused' 'clone -- it has changes to tracked files' v0.2.0
+
+new_clone
+printf 'changed\n' > "${CLONE}/staged.txt"
+git -C "${CLONE}" add staged.txt
+expect_refused 'a clone with a staged new file is refused' 'clone -- it has changes to tracked files' v0.2.0
+
+new_clone
+git -C "${CLONE}" checkout --quiet -b topic
+expect_refused 'a clone not on main is refused' 'clone -- not on main' v0.2.0
+
+new_clone
+git -C "${CLONE}" checkout --quiet --detach
+expect_refused 'a detached HEAD is refused' 'clone -- not on main' v0.2.0
+
+new_clone
+(
+  other="${tmp}/pusher-${RANDOM}"
+  git clone --quiet "${ORIGIN}" "${other}" &&
+    printf 'later\n' > "${other}/later.txt" && fixture_git -C "${other}" add later.txt &&
+    fixture_git -C "${other}" commit --quiet -m later && fixture_git -C "${other}" push --quiet origin main
+) > /dev/null 2>&1
+ORIGIN_BEFORE="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
+expect_refused 'a clone behind origin/main is refused' 'clone -- main is not level with origin/main' v0.2.0
+
+new_clone
+printf 'ahead\n' > "${CLONE}/ahead.txt"
+fixture_git -C "${CLONE}" add ahead.txt && fixture_git -C "${CLONE}" commit --quiet -m ahead
+expect_refused 'a clone ahead of origin/main is refused' 'clone -- main is not level with origin/main' v0.2.0
+
+new_clone
+expect_refused 'a version that is a tag on origin already is refused' 'version -- a tag of that name exists here already' v0.1.0
+
+new_clone
+git -C "${CLONE}" tag -d v0.1.0 > /dev/null 2>&1
+run_release v0.1.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL version -- a tag of that name exists on origin already' <<< "${out}" &&
+  origin_unchanged && no_local_tag v0.1.0 && [ "$(ssh_calls)" -eq 0 ]; then
+  ok 'a version on origin but not fetched here is refused'
+else
+  bad 'a version on origin but not fetched here is refused'
+fi
+
+new_clone
+fixture_git -C "${CLONE}" tag v0.2.0
+run_release v0.2.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL version -- a tag of that name exists here already' <<< "${out}" &&
+  origin_unchanged && [ "$(ssh_calls)" -eq 0 ]; then
+  ok 'a version that is a local tag already is refused'
+else
+  bad 'a version that is a local tag already is refused'
+fi
+
+for version in 0.2.0 v0.2 v0.2.0.1 'v0.2.0;true' '../v0.2.0' v0.2.0- vx.2.0; do
+  new_clone
+  expect_refused "a version that is not v<major>.<minor>.<patch> is refused (${version})" 'version -- not a release version' "${version}"
+done
+
+new_clone
+OYL_VPS_SSH_HOST='' expect_refused 'no OYL_VPS_SSH_HOST is refused before anything' 'box -- OYL_VPS_SSH_HOST is not set' v0.2.0
+new_clone
+OYL_VPS_SSH_HOST='-oProxyCommand=true' expect_refused 'an OYL_VPS_SSH_HOST that is an ssh option is refused' 'box -- OYL_VPS_SSH_HOST is not an SSH config Host alias' v0.2.0
+new_clone
+OYL_VPS_SSH_HOST='' expect_refused '--rollback with no OYL_VPS_SSH_HOST is refused' 'box -- OYL_VPS_SSH_HOST is not set' --rollback
+
+for args in '' 'v0.2.0 v0.3.0' '--rollback v0.2.0' '--force v0.2.0'; do
+  new_clone
+  # shellcheck disable=SC2086 # the words are the case
+  run_release ${args}
+  if [ "${code}" -eq 2 ] && origin_unchanged && [ "$(ssh_calls)" -eq 0 ]; then
+    ok "a usage error is exit 2 and does nothing (${args:-no arguments})"
+  else
+    bad "a usage error is exit 2 and does nothing (${args:-no arguments})"
+  fi
+done
+
+# --- step 2: the tag ----------------------------------------------------------
+
+new_clone
+git -C "${CLONE}" config gpg.program "${BIN}/gpg-other"
+expect_refused 'a tag signed by a key other than the pinned one is deleted and never pushed' \
+  'signature -- the tag is not signed by the pinned release key' v0.2.0
+
+new_clone
+cp "${HERE}/release-key-fingerprint.txt" "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint.txt"
+fixture_git -C "${CLONE}" commit --quiet -am placeholder && fixture_git -C "${CLONE}" push --quiet origin main
+ORIGIN_BEFORE="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
+expect_refused 'the committed placeholder anchor refuses every release' 'trust anchor --' v0.2.0
+fixture_git -C "${CLONE}" reset --quiet --hard HEAD~1 && fixture_git -C "${CLONE}" push --quiet --force origin main
+
+new_clone
+GNUPGHOME="${EMPTY_HOME}" run_release v0.2.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL sign -- the tag was not made' <<< "${out}" && origin_unchanged &&
+  no_local_tag v0.2.0 && [ "$(ssh_calls)" -eq 0 ]; then
+  ok 'with no release key in the keyring no tag is made'
+else
+  bad 'with no release key in the keyring no tag is made'
+fi
+
+# --- a release ----------------------------------------------------------------
+
+new_clone
+head="$(git -C "${CLONE}" rev-parse HEAD)"
+# A tag only this clone has: a push of more than the one tag would carry it.
+fixture_git -C "${CLONE}" tag local-only
+run_release v0.2.0
+after="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
+added="$(comm -13 <(printf '%s\n' "${ORIGIN_BEFORE}" | sort) <(printf '%s\n' "${after}" | sort))"
+removed="$(comm -23 <(printf '%s\n' "${ORIGIN_BEFORE}" | sort) <(printf '%s\n' "${after}" | sort))"
+status="$(git -C "${ORIGIN}" verify-tag --raw v0.2.0 2>&1 > /dev/null)"
+if [ "${code}" -eq 0 ] && clean_output && [ -z "${removed}" ] &&
+  [ "$(grep -c . <<< "${added}")" -eq 1 ] && grep -q '^refs/tags/v0.2.0 ' <<< "${added}" &&
+  [ "$(git -C "${ORIGIN}" cat-file -t refs/tags/v0.2.0)" = tag ] &&
+  [ "$(git -C "${ORIGIN}" rev-parse 'refs/tags/v0.2.0^{commit}')" = "${head}" ] &&
+  grep -q "^\[GNUPG:\] VALIDSIG .* ${PINNED}\$" <<< "${status}" &&
+  grep -qF 'PASS push -- the one tag pushed to origin' <<< "${out}"; then
+  ok 'a good run pushes exactly one tag, signed by the pinned key, on main'
+else
+  bad 'a good run pushes exactly one tag, signed by the pinned key, on main'
+fi
+if [ "$(ssh_calls)" -eq 1 ] &&
+  grep -qxF "ssh <--> <${HOST}> <cd onyourleft 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec bash apps/instance/deploy/vps/deploy.sh v0.2.0>" "${FAKE_LOG}" &&
+  grep -qxF 'PASS deploy -- done, in 3 s' <<< "${out}" &&
+  [ "$(tail -n 1 <<< "${out}")" = 'PASS deploy -- done, in 3 s' ]; then
+  ok 'a good run then runs exactly deploy.sh <tag> on the alias, once, and streams its lines'
+else
+  out="${out}
+$(cat "${FAKE_LOG}")"
+  bad 'a good run then runs exactly deploy.sh <tag> on the alias, once, and streams its lines'
+fi
+
+new_clone
+FAKE_SSH_CODE=1 run_release v0.3.0
+if [ "${code}" -eq 1 ] && [ "$(ssh_calls)" -eq 1 ]; then
+  ok "deploy.sh's FAIL exit code is oyl-release's"
+else
+  bad "deploy.sh's FAIL exit code is oyl-release's"
+fi
+
+new_clone
+FAKE_SSH_CODE=255 run_release v0.4.0
+if [ "${code}" -eq 255 ] && clean_output && grep -qF 'FAIL ssh -- the box was not reached' <<< "${out}"; then
+  ok 'an ssh that cannot reach the box is exit 255, with a FAIL line'
+else
+  bad 'an ssh that cannot reach the box is exit 255, with a FAIL line'
+fi
+
+new_clone
+OYL_VPS_CLONE='/srv/a clone' run_release v0.5.0 --interrupt-rides
+if [ "${code}" -eq 0 ] &&
+  grep -qF '<cd /srv/a\ clone 2> /dev/null ||' "${FAKE_LOG}" &&
+  grep -qF 'exec bash apps/instance/deploy/vps/deploy.sh v0.5.0 --interrupt-rides>' "${FAKE_LOG}"; then
+  ok '--interrupt-rides and OYL_VPS_CLONE reach deploy.sh, quoted'
+else
+  out="${out}
+$(cat "${FAKE_LOG}")"
+  bad '--interrupt-rides and OYL_VPS_CLONE reach deploy.sh, quoted'
+fi
+
+# --- rollback -----------------------------------------------------------------
+
+new_clone
+git -C "${CLONE}" checkout --quiet -b anywhere
+printf 'changed\n' >> "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint.txt"
+tags_before="$(git -C "${CLONE}" tag -l)"
+FAKE_SSH_CODE=1 run_release --rollback
+if [ "${code}" -eq 1 ] && origin_unchanged && [ "$(ssh_calls)" -eq 1 ] &&
+  grep -qF 'exec bash apps/instance/deploy/vps/deploy.sh --rollback>' "${FAKE_LOG}" &&
+  [ "$(git -C "${CLONE}" tag -l)" = "${tags_before}" ]; then
+  ok '--rollback runs deploy.sh --rollback on the box, whatever the clone, with its exit code'
+else
+  out="${out}
+$(cat "${FAKE_LOG}")"
+  bad '--rollback runs deploy.sh --rollback on the box, whatever the clone, with its exit code'
+fi
+
+new_clone
+run_release --rollback --interrupt-rides
+if [ "${code}" -eq 0 ] && [ "$(ssh_calls)" -eq 1 ] &&
+  grep -qF 'exec bash apps/instance/deploy/vps/deploy.sh --rollback --interrupt-rides>' "${FAKE_LOG}"; then
+  ok '--rollback --interrupt-rides passes both on'
+else
+  bad '--rollback --interrupt-rides passes both on'
+fi
+
+# --- the same check as deploy.sh ----------------------------------------------
+
+function_body() { awk -v name="$1" '$0 == name "() {" { on = 1 } on { print } on && $0 == "}" { exit }' "$2"; }
+for name in pinned_fingerprint signed_by_pinned; do
+  ours="$(function_body "${name}" "${RELEASE}")"
+  theirs="$(function_body "${name}" "${HERE}/deploy.sh")"
+  if [ -n "${ours}" ] && [ "${ours}" = "${theirs}" ]; then
+    ok "${name} is deploy.sh's, character for character"
+  else
+    out="$(diff <(printf '%s\n' "${ours}") <(printf '%s\n' "${theirs}"))"
+    bad "${name} is deploy.sh's, character for character"
+  fi
+done
+
+printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
+[ "${fail}" -eq 0 ]

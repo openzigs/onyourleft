@@ -287,7 +287,8 @@ check.
    committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
 4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`.
 
-Sign each release on your own computer with `git tag -s <tag> <commit on main>` and push the tag.
+Sign each release on your own computer with `git tag -s <tag> <commit on main>` and push the tag, or
+let `oyl-release` do both and the deploy (section 6.4).
 
 `deploy.sh` reads the fingerprint from the copy that is running, which is the copy the last verified tag
 checked out. So a new fingerprint takes effect only after a tag signed by the **old** key has brought it
@@ -333,3 +334,47 @@ long it took.
 Like a deploy, it first reads the running instance's room counts and stops if any room is running,
 or if the counts or `docker compose ps` cannot be read. Wait for the rooms list to empty, or add
 `--interrupt-rides` when the rollback cannot wait.
+
+### 6.4 From your own computer: `oyl-release`
+
+`apps/instance/deploy/vps/oyl-release.sh` does a release in one command on your own computer: it signs
+the tag, pushes it, and runs `deploy.sh` on the box over the tailnet. No workflow runs it. It needs your
+release key, whose passphrase gpg asks for, and your own SSH key, so nothing happens without you.
+
+Once, in your shell's profile (never in a file you commit):
+
+```bash
+export OYL_VPS_SSH_HOST=<your SSH config Host alias for the box>
+export OYL_VPS_CLONE=<path of the box's clone>   # optional; default onyourleft, in the login directory
+alias oyl-release='bash <path of your clone>/apps/instance/deploy/vps/oyl-release.sh'
+```
+
+The alias names a `Host` entry in your own `~/.ssh/config`, which holds the box's tailnet name, the
+user and the key. The repository never holds any of them.
+
+Release, from a clone on `main` with no changes to tracked files and level with origin's `main`:
+
+```bash
+oyl-release <version>            # for example v0.10.0
+```
+
+Roll back:
+
+```bash
+oyl-release --rollback
+```
+
+A release refuses, before it pushes anything or reaches the box, when `OYL_VPS_SSH_HOST` is not set, the
+version is not `v<major>.<minor>.<patch>` (with an optional `-suffix`), the clone has changes to tracked
+files, is not on `main`, or is behind or ahead of origin's `main`, or a tag of that name exists here or on
+origin. It signs the tag with the key pinned in `release-key-fingerprint.txt` and checks it as
+`deploy.sh` does; a tag that fails that check is deleted and never pushed. Then it pushes that one tag,
+runs `deploy.sh <version>` in the box's clone, prints its `PASS` and `FAIL` lines as they come, and exits
+with its exit code. Exit 255 is ssh's own: the box was not reached.
+
+`--rollback` runs `deploy.sh --rollback` the same way and checks nothing on your computer. Add
+`--interrupt-rides` to either only when it cannot wait (sections 6.2 and 6.3): it is passed to `deploy.sh`
+only when you type it.
+
+Pushing a `v*` tag also starts the tag-triggered workflows (`release.yml` and `instance-image.yml`), as
+pushing it by hand does. They build and publish; neither deploys to the box.
