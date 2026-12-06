@@ -243,6 +243,58 @@ outside() {
     *" ad "*) vps_pass "outside: DNSSEC AD flag set by a validating resolver" ;;
     *) vps_fail "outside: DNSSEC AD flag set by a validating resolver" ;;
   esac
+
+  check_edge "${host}"
+}
+
+# check_edge <host>: what Caddy answers the internet (#3729): HTTP redirects
+# to HTTPS, the certificate is Let's Encrypt's, HSTS without includeSubDomains
+# or preload, no Alt-Svc offering HTTP/3, and the instance's internal paths
+# answer 404. Nothing it read is printed.
+check_edge() {
+  local host="$1" answer issuer headers sts path status not404=""
+  answer="$(curl -sS -o /dev/null --proto '=http,https' --max-time 15 -w '%{http_code} %{redirect_url}' \
+    "http://${host}/" 2> /dev/null)"
+  case "${answer}" in
+    "301 https://${host}/"* | "308 https://${host}/"*) vps_pass "outside: HTTP redirects to HTTPS" ;;
+    *) vps_fail "outside: HTTP redirects to HTTPS" ;;
+  esac
+
+  issuer="$(openssl s_client -connect "${host}:443" -servername "${host}" < /dev/null 2> /dev/null \
+    | openssl x509 -noout -issuer 2> /dev/null)"
+  if grep -qE "O ?= ?Let's Encrypt" <<< "${issuer}"; then
+    vps_pass "outside: the certificate is issued by Let's Encrypt"
+  else
+    vps_fail "outside: the certificate is issued by Let's Encrypt"
+  fi
+
+  headers="$(curl -sS -D - -o /dev/null --proto '=https' --max-time 15 "https://${host}/" 2> /dev/null | tr -d '\r')"
+  sts="$(grep -i '^strict-transport-security:' <<< "${headers}")"
+  if [ -z "${headers}" ]; then
+    vps_fail "outside: HSTS without includeSubDomains or preload" "no answer over HTTPS"
+    vps_fail "outside: no Alt-Svc offering h3" "no answer over HTTPS"
+  else
+    if grep -qi 'max-age=[1-9]' <<< "${sts}" && ! grep -qiE 'includesubdomains|preload' <<< "${sts}"; then
+      vps_pass "outside: HSTS without includeSubDomains or preload"
+    else
+      vps_fail "outside: HSTS without includeSubDomains or preload"
+    fi
+    if grep -qiE '^alt-svc:.*h3' <<< "${headers}"; then
+      vps_fail "outside: no Alt-Svc offering h3"
+    else
+      vps_pass "outside: no Alt-Svc offering h3"
+    fi
+  fi
+
+  for path in /metrics /admin /setup; do
+    status="$(curl -sS -o /dev/null --proto '=https' --max-time 15 -w '%{http_code}' "https://${host}${path}" 2> /dev/null)"
+    [ "${status}" = 404 ] || not404="${not404} ${path}"
+  done
+  if [ -z "${not404}" ]; then
+    vps_pass "outside: /metrics, /admin and /setup answer 404"
+  else
+    vps_fail "outside: /metrics, /admin and /setup answer 404" "not 404:${not404}"
+  fi
 }
 
 # --- inside ----------------------------------------------------------------
@@ -494,6 +546,160 @@ check_addresses() {
   fi
 }
 
+# --- inside: the compose stack (#3729) -----------------------------------------
+
+# The project compose.yaml names (`name: onyourleft`), and the folder its
+# instance service mounts its secrets from.
+STACK_PROJECT=onyourleft
+SECRETS_TARGET=/run/secrets/onyourleft
+# What a running container may publish: caddy's four, and nothing else.
+STACK_PORTS='0.0.0.0:80->80/tcp [::]:80->80/tcp 0.0.0.0:443->443/tcp [::]:443->443/tcp'
+# An environment variable whose name says it holds a secret. *_DIR and *_FILE
+# name where one is, never the secret.
+SECRET_NAME='(SECRET|TOKEN|PASSWORD|PRIVATE|_KEY$)'
+
+# stack_ids: the stack's running containers, one id a line.
+stack_ids() {
+  docker ps -q --filter "label=com.docker.compose.project=${STACK_PROJECT}" 2> /dev/null
+}
+
+# stack_info <id>: `service|configured image|image id|compose files` for one
+# container.
+stack_info() {
+  docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels "com.docker.compose.project.config_files"}}' \
+    "$1" 2> /dev/null
+}
+
+# secrets_source: the host folder the instance mounts at SECRETS_TARGET.
+secrets_source() {
+  local id service rest
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = instance ] || continue
+    docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null \
+      | sed -n "s#^\(.*\)|${SECRETS_TARGET}\$#\1#p" | head -n 1
+    return 0
+  done
+}
+
+check_stack_ports() {
+  local line service ports binding bad=0 seen=""
+  # Every running container on the box, not only the stack's: a port anything
+  # publishes is past ufw.
+  while IFS='|' read -r service ports; do
+    [ -n "${service}${ports}" ] || continue
+    for binding in $(tr ',' ' ' <<< "${ports}"); do
+      case "${binding}" in *'->'*) ;; *) continue ;; esac
+      if [ "${service}" = caddy ] && [[ " ${STACK_PORTS} " == *" ${binding} "* ]]; then
+        seen="${seen} ${binding}"
+      else
+        bad=$((bad + 1))
+      fi
+    done
+  done < <(docker ps --format '{{.Label "com.docker.compose.service"}}|{{.Ports}}' 2> /dev/null)
+  for line in ${STACK_PORTS}; do
+    [[ " ${seen} " == *" ${line} "* ]] || bad=$((bad + 1))
+  done
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "inside: docker publishes only caddy's 80/tcp and 443/tcp, as compose.yaml does"
+  else
+    vps_fail "inside: docker publishes only caddy's 80/tcp and 443/tcp, as compose.yaml does" "${bad} binding(s) differ"
+  fi
+}
+
+check_stack_images() {
+  local id service configured image files compose pinned built digests bad=0 count=0 instance_ids=""
+  for id in $(stack_ids); do
+    IFS='|' read -r service configured image files <<< "$(stack_info "${id}")"
+    count=$((count + 1))
+    compose="${R}${files%%,*}"
+    case "${service}" in
+      migrate | instance | backup)
+        # Built on the box: the image .env names, one image for all three.
+        built="$(sed -n 's/^OYL_INSTANCE_IMAGE=//p' "$(dirname "${compose}")/.env" 2> /dev/null | tail -n 1)"
+        [ -n "${built}" ] && [ "${configured}" = "${built}" ] || bad=$((bad + 1))
+        instance_ids="${instance_ids} ${image}"
+        ;;
+      *)
+        # Pinned in compose.yaml: the same reference, and the image running
+        # is the one that digest names.
+        pinned="$(grep -oE "image: *${configured//./\\.}\$" "${compose}" 2> /dev/null)"
+        digests="$(docker image inspect --format '{{join .RepoDigests " "}}' "${image}" 2> /dev/null)"
+        if [ -z "${pinned}" ] || [[ "${configured}" != *@sha256:* ]] \
+          || [[ " ${digests} " != *" ${configured%%:*}@${configured##*@} "* && " ${digests} " != *" ${configured%%@*}@${configured##*@} "* ]]; then
+          bad=$((bad + 1))
+        fi
+        ;;
+    esac
+  done
+  [ "$(tr ' ' '\n' <<< "${instance_ids}" | sed '/^$/d' | sort -u | wc -l | tr -d ' ')" -le 1 ] || bad=$((bad + 1))
+  if [ "${count}" -gt 0 ] && [ "${bad}" -eq 0 ]; then
+    vps_pass "inside: running images match compose.yaml's digests"
+  elif [ "${count}" -eq 0 ]; then
+    vps_fail "inside: running images match compose.yaml's digests" "the stack is not running"
+  else
+    vps_fail "inside: running images match compose.yaml's digests" "${bad} container(s) differ"
+  fi
+}
+
+check_stack_secrets() {
+  local source owner file mode files=0 bad=0 id mounts
+  source="$(secrets_source)"
+  if [ -z "${source}" ] || [ ! -d "${R}${source}" ]; then
+    vps_fail "inside: the secrets folder is uid 1000 with 0600 files, on the instance only" "the instance's secrets mount not found"
+    return
+  fi
+  owner="$(stat -c '%u' "${R}${source}" 2> /dev/null)"
+  [ "${owner}" = 1000 ] || bad=$((bad + 1))
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    files=$((files + 1))
+    mode="$(stat -c '%u %a' "${file}" 2> /dev/null)"
+    [ "${mode}" = '1000 600' ] || bad=$((bad + 1))
+  done < <(find "${R}${source}" -type f 2> /dev/null)
+  # No other container mounts it.
+  for id in $(docker ps -aq 2> /dev/null); do
+    mounts="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null)"
+    grep -q "^${source}|" <<< "${mounts}" || continue
+    [[ "$(stack_info "${id}")" == instance\|* ]] || bad=$((bad + 1))
+  done
+  if [ "${files}" -gt 0 ] && [ "${bad}" -eq 0 ]; then
+    vps_pass "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
+  elif [ "${files}" -eq 0 ]; then
+    vps_fail "inside: the secrets folder is uid 1000 with 0600 files, on the instance only" "no secret in it yet"
+  else
+    vps_fail "inside: the secrets folder is uid 1000 with 0600 files, on the instance only" "${bad} problem(s)"
+  fi
+}
+
+check_stack_environment() {
+  local source id env line name value file secret found=0
+  source="$(secrets_source)"
+  for id in $(docker ps -aq 2> /dev/null); do
+    env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
+    while IFS= read -r line; do
+      name="${line%%=*}"
+      value="${line#*=}"
+      [ -n "${value}" ] && [ "${name}" != "${line}" ] || continue
+      case "${name}" in *_DIR | *_FILE) continue ;; esac
+      grep -qE "${SECRET_NAME}" <<< "${name}" && found=$((found + 1))
+    done <<< "${env}"
+    # And no secret file's content, under any name.
+    if [ -n "${source}" ]; then
+      while IFS= read -r file; do
+        [ -n "${file}" ] || continue
+        secret="$(tr -d '\r\n' < "${file}" 2> /dev/null)"
+        [ -n "${secret}" ] && grep -qF -- "${secret}" <<< "${env}" && found=$((found + 1))
+      done < <(find "${R}${source}" -type f 2> /dev/null)
+    fi
+  done
+  if [ "${found}" -eq 0 ]; then
+    vps_pass "inside: no container's environment holds a secret value"
+  else
+    vps_fail "inside: no container's environment holds a secret value" "${found} found"
+  fi
+}
+
 inside() {
   if [ "$(id -u)" != 0 ]; then
     vps_fail "inside: running as root" "run it with sudo"
@@ -507,6 +713,10 @@ inside() {
   check_tailscale_ssh
   check_docker
   check_addresses
+  check_stack_ports
+  check_stack_images
+  check_stack_secrets
+  check_stack_environment
 }
 
 usage() {

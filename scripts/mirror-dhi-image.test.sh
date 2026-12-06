@@ -122,7 +122,7 @@ run_mirror node:26.14.0-debian13
 assert_exit 'a tag resolves, verifies, copies and verifies again' 0
 assert_says 'and prints the reference to pin' "PINNED ${RUN}"
 assert_asked 'resolving the tag on dhi.io' 'regctl image digest dhi.io/node:26.14.0-debian13'
-assert_order 'verifying dhi.io'"'"'s image BEFORE copying it' "verify dhi.io/node@${D2}" 'regctl image copy'
+assert_order 'verifying dhi.io'"'"'s image BEFORE copying it' "verify dhi.io/node:26.14.0-debian13@${D2}" 'regctl image copy'
 assert_asked 'copying the index by digest, every platform' \
   "regctl image copy dhi.io/node@${D2} ghcr.io/openzigs/dhi/node:26.14.0-debian13"
 assert_asked 'with the index'"'"'s signature' "regctl image copy --referrers dhi.io/node@${SIG} ghcr.io/openzigs/dhi/node@${SIG}"
@@ -137,21 +137,22 @@ run_mirror "node:26.14.0-debian13@${D2}"
 assert_exit 'a tag with its digest verifies, copies and verifies again' 0
 assert_says 'printing the reference to pin' "PINNED ${RUN}"
 assert_not_asked 'without resolving the tag' 'regctl image digest dhi.io/node:'
-assert_order 'and verifying the copy on GHCR after it' 'regctl image copy' "verify ghcr.io/openzigs/dhi/node@${D2}"
+assert_order 'and verifying the copy on GHCR after it' 'regctl image copy' "verify ${RUN}"
 
 new_fixture
-set_fake unverified "dhi.io/node@${D2}"
+set_fake unverified "dhi.io/node:26.14.0-debian13@${D2}"
 run_mirror node:26.14.0-debian13
 assert_exit 'an image that does not verify on dhi.io fails' 1
-assert_says 'as DHM003' "DHM003 dhi.io/node@${D2} did not verify; it is not copied."
-assert_says 'with the verifier'"'"'s own FAIL line' "FAIL dhi.io/node@${D2}: DHI002"
+assert_says 'as DHM003' "DHM003 dhi.io/node:26.14.0-debian13@${D2} did not verify; it is not copied."
+assert_says 'with the verifier'"'"'s own FAIL line' "FAIL dhi.io/node:26.14.0-debian13@${D2}: DHI002"
 assert_not_asked 'and is not copied' 'regctl image copy'
 
 new_fixture
-set_fake unverified "ghcr.io/openzigs/dhi/node@${D2}"
+set_fake unverified "${RUN}"
 run_mirror node:26.14.0-debian13
 assert_exit 'a copy that does not verify on GHCR fails' 1
-assert_says 'as DHM005' "DHM005 ghcr.io/openzigs/dhi/node@${D2} does not verify after the copy"
+assert_says 'as DHM005' "DHM005 ${RUN} does not verify after the copy"
+assert_says 'saying the copy stays on GHCR and how to remove it' "delete that version in the package's settings on GHCR"
 if grep -qF 'PINNED' <<< "${out}"; then bad 'and prints no reference to pin'; else ok 'and prints no reference to pin'; fi
 
 new_fixture
@@ -223,6 +224,8 @@ assert_exit 'every DHI the Dockerfile names is mirrored' 0
 assert_says 'the build stage' "PINNED ${DEV}"
 assert_says 'and the final stage' "PINNED ${RUN}"
 assert_not_asked 'with no tag lookup: the digest is the pin' 'regctl image digest dhi.io/node:'
+assert_asked 'verifying each with the tag it is pinned under, so its signed tags are checked' "verify ${DEV}"
+assert_asked 'the runtime one too' "verify ${RUN}"
 
 new_fixture
 printf '%s\n' "ghcr.io/openzigs/dhi/node@${D1}" "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/mirrored"
@@ -231,23 +234,23 @@ assert_exit 'digests already mirrored pass' 0
 assert_says 'saying so' "already mirrored ghcr.io/openzigs/dhi/node@${D1}"
 assert_not_asked 'without copying again' 'regctl image copy'
 assert_not_asked 'or asking dhi.io' 'verify dhi.io/'
-assert_asked 'but the copy is still verified' "verify ghcr.io/openzigs/dhi/node@${D1}"
+assert_asked 'but the copy is still verified' "verify ${DEV}"
 
 new_fixture
 printf '%s\n' "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/mirrored"
-printf '%s\n' "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/unverified-until-copy"
+printf '%s\n' "${RUN}" > "${tmp}/fake/unverified-until-copy"
 run_mirror node:26.14.0-debian13
 assert_exit 'a copy on GHCR that does not verify is copied again' 0
-assert_says 'saying so' "ghcr.io/openzigs/dhi/node@${D2} is on GHCR but does not verify; copying it again."
-assert_order 'after verifying dhi.io'"'"'s image' "verify dhi.io/node@${D2}" 'regctl image copy'
+assert_says 'saying so' "${RUN} is on GHCR but does not verify; copying it again."
+assert_order 'after verifying dhi.io'"'"'s image' "verify dhi.io/node:26.14.0-debian13@${D2}" 'regctl image copy'
 assert_says 'and prints the reference to pin' "PINNED ${RUN}"
 
 new_fixture
 printf '%s\n' "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/mirrored"
-printf '%s\n' "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/unverified"
+printf '%s\n' "${RUN}" > "${tmp}/fake/unverified"
 run_mirror node:26.14.0-debian13
 assert_exit 'but a copy that still does not verify after that fails' 1
-assert_says 'as DHM005' "DHM005 ghcr.io/openzigs/dhi/node@${D2} does not verify after the copy"
+assert_says 'as DHM005' "DHM005 ${RUN} does not verify after the copy"
 
 new_fixture
 mkdir -p "${tmp}/repo/apps/instance/deploy/vps"

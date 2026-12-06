@@ -4,6 +4,7 @@
  * #3309: the command, and the file it writes. The rides here are short
  * (`SHORT`, a 1.5 km course of this file's own) so a whole run fits in a
  * case, and the case that runs twice rides `BRIEF`, a fifth of it (#3755);
+ * a stop and the start again after it are ridden twice on `STOP_CLIMB` (#3760);
  * the fixture courses are ridden by `marks.*.test.ts`.
  */
 
@@ -24,7 +25,13 @@ import {
   type RideAsked,
   type RideRecord,
 } from './ride';
-import { ABSENT_FROM_SECONDS, SCRIPTED_RIDERS } from './riders';
+import {
+  ABSENT_FROM_SECONDS,
+  BRIEF_STOP_FROM_SECONDS,
+  BRIEF_STOP_TO_SECONDS,
+  SCRIPTED_RIDERS,
+} from './riders';
+import { rejoinsOf, scoreRide } from './score';
 
 /**
  * 1.5 km: level, a short climb and its descent, level. Synthetic, as every
@@ -58,6 +65,25 @@ const BRIEF: HarnessCourse = {
 
 /** How far the stopped rider's ride is ridden twice, seconds: half a minute into their stop. */
 const STOPPED_UNTIL_SECONDS = 90;
+
+/**
+ * 600 m that climb from 100 m, for the rider whose stop is ridden twice with
+ * their start again (#3760): the `brief-stop` rider stops on the climb, where
+ * a rider who has stopped pedalling is at a standstill and off the wheel
+ * within seconds. On level road they would coast beside the line, and there
+ * would be no rejoin to compare.
+ */
+const STOP_CLIMB: HarnessCourse = {
+  name: 'climb',
+  profile: courseOf([
+    [100, 0],
+    [300, 6],
+    [200, 0],
+  ]),
+};
+
+/** How far the `brief-stop` rider's ride is ridden twice, seconds: 45 s past their start again. */
+const REJOINED_UNTIL_SECONDS = 75;
 
 const shortRide = (asked: RideAsked): RideRecord => rideScripted({ ...asked, course: SHORT });
 
@@ -122,6 +148,39 @@ describe('the group-ride harness', () => {
     const first = ridden();
     expect(first.windows).toHaveLength(STOPPED_UNTIL_SECONDS);
     expect(ridden()).toEqual(first);
+  });
+
+  it('a rider who stops and starts again is the same ride twice, past their rejoin', () => {
+    // #3760: the stop, the wait, the start again and the rejoin, all in 75 s,
+    // so both rides fit one case. What is compared is the record, unrounded.
+    expect(BRIEF_STOP_TO_SECONDS).toBeLessThan(REJOINED_UNTIL_SECONDS - 30);
+    const ridden = (): RideRecord => {
+      const ride = startRide({ rider: 'brief-stop', course: STOP_CLIMB });
+      expect(rideOn(ride, REJOINED_UNTIL_SECONDS)).toBe(false);
+      return recordOf(ride);
+    };
+    const first = ridden();
+    expect(first.windows).toHaveLength(REJOINED_UNTIL_SECONDS);
+    // The ride reaches what the rejoin scores are made of: dropped off the
+    // wheel in the stop, back on it once after the start again, with windows
+    // watched after it; and the group at a crawl while it waited.
+    const [rejoin, ...others] = rejoinsOf(first.windows);
+    expect(others).toEqual([]);
+    expect(rejoin).toBeGreaterThan(BRIEF_STOP_TO_SECONDS);
+    expect(rejoin).toBeLessThanOrEqual(REJOINED_UNTIL_SECONDS - 15);
+    const adrift = first.windows.filter((each) => each.role === 'gapped');
+    expect(adrift.length).toBeGreaterThan(0);
+    expect(adrift.every((each) => each.seconds > BRIEF_STOP_FROM_SECONDS)).toBe(true);
+    const score = scoreRide(first);
+    expect(score.rejoins).toBe(1);
+    expect(score.afterRejoinMostBehindM).toBeGreaterThan(0);
+    expect(score.crawlSeconds).toBeGreaterThan(0);
+    expect(score.crawlCohesion).not.toBeNull();
+    const second = ridden();
+    expect(second).toEqual(first);
+    // The scores too, though the record's equality already says so: these
+    // are the names a difference after a rejoin would show under.
+    expect(scoreRide(second)).toEqual(score);
   });
 
   it('prints a table of numbers, the marks with their reasons, and exits 0 at every mark', async () => {

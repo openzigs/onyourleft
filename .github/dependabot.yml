@@ -105,6 +105,20 @@ updates:
           - 'react-dom'
           - '@types/react*'
 
+  # The hosted VPS deploy's compose file (#3729): Caddy is pinned by tag and
+  # digest, and Dependabot proposes the new pair. `docker-compose`, the docker
+  # family's ecosystem for compose files (the `docker` one reads Dockerfiles). ⚠️ A bump is not ready on its own:
+  # the new digest must be verified and copied to ghcr.io/openzigs/dhi/ first
+  # (run mirror-base-image.yml with `dhi_images`), or the box cannot pull it.
+  - package-ecosystem: docker-compose
+    directory: /apps/instance/deploy/vps
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    labels:
+      - infra
+
   # The pinned actions in `.github/workflows/`. ⚠️ §8 requires a full commit
   # SHA rather than a tag, and Dependabot understands that: it rewrites the SHA
   # and puts the tag in a comment, which is the form the workflow already uses.

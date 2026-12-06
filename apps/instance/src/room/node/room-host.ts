@@ -154,6 +154,13 @@ export interface HostOptions {
   /** This host's seats changed (#3749): how many are on the road, and how many of those are held. */
   readonly onSeats?: (seats: SeatCounts) => void;
   /**
+   * A socket taken on probation was welcomed (#3793): the router frees its
+   * probation place. Told AFTER {@link onSeats} has said the seat is no longer
+   * held (#3810's review): told first, the router had a place free and the
+   * old count of held seats, and took one socket too many in between.
+   */
+  readonly onProbationSeated?: (socketId: string) => void;
+  /**
    * Wall milliseconds a socket has to be seated in before it is closed
    * `1008 hello-expected` (#3749). {@link DEFAULT_HELLO_DEADLINE_MS}; `0` sets none.
    */
@@ -237,6 +244,8 @@ export interface SeatCeiling {
 export interface SeatCounts {
   readonly seated: number;
   readonly held: number;
+  /** Whose the held seats are (#3793): a room id and an athlete id each, in room order. */
+  readonly holders: readonly (readonly [roomId: string, athleteId: string])[];
 }
 
 /** Which seat a room's rider is, and the room's tick now (#789): what a report from the room names. */
@@ -398,10 +407,12 @@ export class RoomHost {
   readonly #lateness: number[] = [];
   readonly #refusals = new Map<string, number>();
   readonly #pinger: TimerHandle | undefined;
-  /** The seats last told to {@link HostOptions.onSeats}, as `seated/held`. */
-  #toldSeats = '0/0';
+  /** The seats last told to {@link HostOptions.onSeats}: the counts and the holders, as JSON. */
+  #toldSeats = '[0,0,[]]';
   /** Each room's seats on the road, as `#reportSeats` last counted them. */
   readonly #roomSeats = new Map<string, SeatCounts>();
+  /** Sockets on probation welcomed since the seats were last counted: told once they are. */
+  readonly #seatedOnProbation: string[] = [];
   #stopping = false;
 
   constructor(options: HostOptions) {
@@ -796,31 +807,43 @@ export class RoomHost {
   /**
    * Counts `hosted`'s seats on the road again — only its own, so a tick costs
    * one room's seats and not the host's — and tells {@link HostOptions.onSeats}
-   * the host's when they changed. A room let go counts none.
+   * the host's when they changed. A room let go counts none. Then, and only
+   * then, each socket on probation that was welcomed since is told to
+   * {@link HostOptions.onProbationSeated}: the seats first, so the router
+   * never has the place free while it still counts the seat as held.
    */
   #reportSeats(hosted: HostedRoom): void {
+    this.#tellSeats(hosted);
+    for (const socketId of this.#seatedOnProbation.splice(0)) {
+      this.#options.onProbationSeated?.(socketId);
+    }
+  }
+
+  #tellSeats(hosted: HostedRoom): void {
     if (this.#options.onSeats === undefined) return;
     if (this.#rooms.get(hosted.roomId) === hosted) {
       let seated = 0;
-      let held = 0;
+      const holders: [string, string][] = [];
       for (const seat of hosted.room.view().seats) {
         if (seat.state === 'connected' || seat.state === 'held') seated += 1;
-        if (seat.state === 'held') held += 1;
+        if (seat.state === 'held') holders.push([hosted.roomId, seat.athleteId]);
       }
-      this.#roomSeats.set(hosted.roomId, { seated, held });
+      this.#roomSeats.set(hosted.roomId, { seated, held: holders.length, holders });
     } else {
       this.#roomSeats.delete(hosted.roomId);
     }
     let seated = 0;
-    let held = 0;
+    const holders: (readonly [string, string])[] = [];
     for (const each of this.#roomSeats.values()) {
       seated += each.seated;
-      held += each.held;
+      holders.push(...each.holders);
     }
-    const told = `${String(seated)}/${String(held)}`;
+    // #3793: the holders are part of what is told, so one rider coming back
+    // as another drops in the same tick — the same counts — is still told.
+    const told = JSON.stringify([seated, holders.length, holders]);
     if (told === this.#toldSeats) return;
     this.#toldSeats = told;
-    this.#options.onSeats({ seated, held });
+    this.#options.onSeats({ seated, held: holders.length, holders });
   }
 
   #closed(hosted: HostedRoom, connection: Connection): void {
@@ -877,6 +900,7 @@ export class RoomHost {
           connection.seated = true;
           if (connection.deadline !== undefined) clearTimeout(connection.deadline);
           connection.deadline = undefined;
+          if (connection.probation) this.#seatedOnProbation.push(connection.socketId);
         }
         connection.sent += 1;
         connection.socket.send(encodeMessage(o.message));

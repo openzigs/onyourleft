@@ -93,6 +93,8 @@ export async function serveHost(
   onAccept?: (ws: WebSocket) => void,
   /** Who may start the race, as a plan would say: `room-plan.ts` §`RaceStarter`. */
   startedBy: RaceStarter = 'any-seated-rider',
+  /** Whether the next socket is handed over as one the router took on probation (#3749). */
+  probation: () => boolean = () => false,
 ): Promise<{ readonly url: string; readonly server: Server; close(): Promise<void> }> {
   const wss = new WebSocketServer({ ...serverOptions, noServer: true });
   const server = createServer();
@@ -101,7 +103,16 @@ export async function serveHost(
     wss.handleUpgrade(request, socket, head, (ws) => {
       socketId += 1;
       onAccept?.(ws);
-      host().accept(ROOM_ID, settings, ws, `s${String(socketId)}`, false, startedBy);
+      host().accept(
+        ROOM_ID,
+        settings,
+        ws,
+        `s${String(socketId)}`,
+        false,
+        startedBy,
+        undefined,
+        probation(),
+      );
     });
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));

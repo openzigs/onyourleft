@@ -2021,7 +2021,7 @@ export async function accountErase(
   const codeSha256 = await recoveryCodeSha256(options.input.trim());
   if (codeSha256 === undefined) {
     throw new CommandError(
-      'Standard input does not hold a recovery code: sixteen letters and digits, as the rider was shown them, hyphens and spaces allowed. Nothing was erased.',
+      'Standard input does not hold a recovery code: twenty-four letters and digits, or sixteen for an older code, as the rider was shown them, hyphens and spaces allowed. Nothing was erased.',
     );
   }
   if (!existsSync(paths.database)) throw new CommandError('There is no database here.');

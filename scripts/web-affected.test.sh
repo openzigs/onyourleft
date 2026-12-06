@@ -73,6 +73,11 @@ assert_classify true apps/instance/deploy/image-exceptions.txt
 assert_classify true apps/instance/deploy/home/deploy.sh
 assert_classify true apps/instance/deploy/home/instance.env.example
 assert_classify true apps/instance/deploy/home/tailscale/serve-funnel.json
+# The VPS deploy's files vps-compose.test.ts reads (#3729), and not the rest.
+assert_classify true apps/instance/deploy/vps/compose.yaml
+assert_classify true apps/instance/deploy/vps/caddy/Caddyfile
+assert_classify true apps/instance/deploy/vps/instance.env.example
+assert_classify false apps/instance/deploy/vps/smoke.sh
 
 # The install and the root configuration.
 assert_classify true package.json
@@ -92,10 +97,11 @@ assert_classify true .github/workflows/rules.yml
 assert_classify true .github/workflows/nightly.yml
 assert_classify true .github/workflows/release.yml
 assert_classify true .github/workflows/instance-image.yml
-# The rest of .github/ is read by nothing that runs.
+# The rest of .github/ is read by nothing that runs, but Dependabot's file,
+# which vps-compose.test.ts reads (#3729).
 assert_classify false .github/ISSUE_TEMPLATE/bug.yml
 assert_classify false .github/pull_request_template.md
-assert_classify false .github/dependabot.yml
+assert_classify true .github/dependabot.yml
 
 # Root files the suite reads.
 assert_classify true ASSETS.toml

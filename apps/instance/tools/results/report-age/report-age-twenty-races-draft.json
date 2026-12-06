@@ -1,0 +1,150 @@
+{
+  "inputs": {
+    "riders": [
+      {
+        "roundTripMs": 10
+      },
+      {
+        "roundTripMs": 100
+      },
+      {
+        "roundTripMs": 250
+      }
+    ],
+    "races": 20,
+    "seed": 1,
+    "raceSeconds": 1200,
+    "massKilograms": 75,
+    "steadyWatts": 250,
+    "sprintWatts": 800,
+    "sprintMetres": 200,
+    "sprintOn": "clock",
+    "jitterMs": 10,
+    "drafting": true
+  },
+  "courseLengthMetres": 11530,
+  "riders": [
+    {
+      "roundTripMs": 10,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 262,
+        "p99": 510,
+        "minimum": 8,
+        "maximum": 514
+      },
+      "coastedTicks": 0,
+      "finished": 20,
+      "meanFinishSeconds": 1173.8778285383446,
+      "meanFinishSpeed": 14.384988032254807
+    },
+    {
+      "roundTripMs": 100,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 254,
+        "p99": 505,
+        "minimum": 66,
+        "maximum": 505
+      },
+      "coastedTicks": 0,
+      "finished": 20,
+      "meanFinishSeconds": 1173.8618316521877,
+      "meanFinishSpeed": 14.379378824580675
+    },
+    {
+      "roundTripMs": 250,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 412,
+        "p99": 613,
+        "minimum": 155,
+        "maximum": 613
+      },
+      "coastedTicks": 0,
+      "finished": 20,
+      "meanFinishSeconds": 1173.8454638535377,
+      "meanFinishSpeed": 14.301836416622987
+    }
+  ],
+  "pairs": [
+    {
+      "near": 0,
+      "far": 1,
+      "races": 20,
+      "gapSeconds": {
+        "mean": -0.015996886156722213,
+        "standardDeviation": 0.04027237630378774,
+        "minimum": -0.12302765057393117,
+        "maximum": 0.003819959399606887
+      },
+      "gapMetres": {
+        "mean": -0.23900932076973688,
+        "standardDeviation": 0.6030371967119645,
+        "minimum": -1.8576206896607597,
+        "maximum": 0.05837681059673301
+      },
+      "nearFirst": 0.05,
+      "farFirst": 0.15,
+      "level": 0.8,
+      "atLeastATenth": 0.1,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.11820823798780111,
+        "p99": 0.12302765057393117
+      }
+    },
+    {
+      "near": 0,
+      "far": 2,
+      "races": 20,
+      "gapSeconds": {
+        "mean": -0.03236468480683925,
+        "standardDeviation": 0.04363208957920565,
+        "minimum": -0.1091067916074735,
+        "maximum": 0.03471619712649954
+      },
+      "gapMetres": {
+        "mean": -0.47870013971940156,
+        "standardDeviation": 0.6443211288038383,
+        "minimum": -1.6055576678027783,
+        "maximum": 0.5038910953283506
+      },
+      "nearFirst": 0.05,
+      "farFirst": 0.45,
+      "level": 0.5,
+      "atLeastATenth": 0.1,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.10252206228074101,
+        "p99": 0.1091067916074735
+      }
+    },
+    {
+      "near": 1,
+      "far": 2,
+      "races": 20,
+      "gapSeconds": {
+        "mean": -0.01636779865011704,
+        "standardDeviation": 0.04217157537857868,
+        "minimum": -0.1091067916074735,
+        "maximum": 0.05652111064523524
+      },
+      "gapMetres": {
+        "mean": -0.2418859246398434,
+        "standardDeviation": 0.6208478906188486,
+        "minimum": -1.6055576678027783,
+        "maximum": 0.8333496575628961
+      },
+      "nearFirst": 0.15,
+      "farFirst": 0.3,
+      "level": 0.55,
+      "atLeastATenth": 0.05,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.08563993793495683,
+        "p99": 0.1091067916074735
+      }
+    }
+  ]
+}

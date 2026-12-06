@@ -915,7 +915,7 @@ export interface OwedRecoveryNoticeTable {
   readonly address: string;
   /** The `RecoveryChange`s, joined by commas. */
   readonly changes: string;
-  /** Unix seconds: when the first change still owed happened. */
+  /** Unix seconds: when the newest change still owed happened (#3781: the age limit goes by it). */
   readonly at: number;
 }
 

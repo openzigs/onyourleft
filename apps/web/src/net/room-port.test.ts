@@ -76,6 +76,39 @@ function recordingSockets(): {
 }
 
 describe('the production room port — #782', () => {
+  it('carries the rejoin token the instance sent beside the ticket on the socket’s upgrade, and never in the hello — #3793', async () => {
+    const rejoinToken = 'rejoin-token-'.padEnd(43, 'r');
+    const send = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ ticket: 'the-ticket', expiresAt: 1, rejoinToken }), {
+          status: 200,
+        }),
+      ),
+    );
+    const sockets = recordingSockets();
+    const clock = new ManualClock();
+    createRoomPort({
+      ...NO_CARD_DEVICE,
+      storage: storageWith(SIGNED_IN),
+      send: keylessInstance(send),
+      openSocket: sockets.open,
+      timers: clock,
+      now: clock.now,
+    }).join({ roomId: 'room-1', declaredMassKilograms: 71, sample: () => ({ powerWatts: 0 }) });
+    await settle();
+    expect(sockets.urls).toEqual([
+      `wss://ride.example/v1/rooms/room-1/socket?rejoin=${rejoinToken}`,
+    ]);
+    sockets.events[0]?.onOpen();
+    expect(JSON.parse(sockets.sent[0] ?? '{}')).toMatchObject({
+      type: 'hello',
+      ticket: 'the-ticket',
+    });
+    expect(sockets.sent.join('')).not.toContain(rejoinToken);
+    // The ticket is what admits, and it is never in a URL.
+    expect(sockets.urls.join('')).not.toContain('the-ticket');
+  });
+
   it('mints a ticket over the instance, with the session token and the declared mass', async () => {
     const send = ticketing();
     const sockets = recordingSockets();

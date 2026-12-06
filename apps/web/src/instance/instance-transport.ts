@@ -75,6 +75,10 @@
  *   power in watts, a cadence and the client's own clock; never a position
  *   (`@onyourleft/protocol` has no field for one, and
  *   `net/room-session.test.ts` walks every sent message for a coordinate).
+ * - **The one thing in the socket's query** is the rejoin token the instance
+ *   itself sent beside the ticket (#3793): it goes back to that instance and
+ *   nowhere else, says nothing about the rider or the device, and is not the
+ *   ticket — which is never in a URL.
  *
  * ## A sealed call — #1191
  *
@@ -352,6 +356,13 @@ export function roomPath(
   return `/v1/rooms/${roomId}/${kind}`;
 }
 
+/**
+ * A rejoin token as an instance mints one beside a ticket (#3793,
+ * `apps/instance` §`auth/tickets.ts`): unpadded base64url. It is the only
+ * thing this client ever puts in a socket's query, so nothing else may pass.
+ */
+const REJOIN_TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
+
 /** RFC 6455 §7.4.1: the endpoint received a type of data it cannot accept. */
 const UNSUPPORTED_DATA = 1003;
 
@@ -394,18 +405,31 @@ const platformSocket: OpenInstanceSocket = (url, events) => {
  * Open one room's socket on the instance at `origin`. Throws
  * {@link InstanceUnreachableError} at once, having opened nothing, for an
  * origin `address.ts` refuses or a room id the instance could not route.
+ *
+ * `rejoinToken` is what the instance sent beside the ticket (#3793): it goes
+ * on the upgrade as `?rejoin=…`, where the instance's router reads whose
+ * socket this is before any hello, so a rider coming back to a held seat is
+ * not kept out by strangers' sockets on a full instance. It is not the ticket
+ * and admits nobody. Anything that is not such a token is left off, and the
+ * socket opens without one.
  */
 export function instanceRoomSocket(
   origin: string,
   roomId: string,
   events: InstanceSocketEvents,
   open?: OpenInstanceSocket,
+  rejoinToken?: string,
 ): InstanceSocket {
   const decision = instanceAddress(origin);
   if (decision.kind !== 'accepted' || decision.origin !== origin) {
     throw new InstanceUnreachableError('refused-address');
   }
-  return (open ?? platformSocket)(`${decision.socketOrigin}${roomPath(roomId, 'socket')}`, events);
+  const query =
+    rejoinToken !== undefined && REJOIN_TOKEN.test(rejoinToken) ? `?rejoin=${rejoinToken}` : '';
+  return (open ?? platformSocket)(
+    `${decision.socketOrigin}${roomPath(roomId, 'socket')}${query}`,
+    events,
+  );
 }
 
 // --- Sealed calls — #1191, ADR 0047 D-8, D-9 --------------------------------

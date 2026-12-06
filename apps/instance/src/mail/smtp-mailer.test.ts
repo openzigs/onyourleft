@@ -18,6 +18,7 @@ import { RECOVER_PURPOSE } from '@onyourleft/domain';
 import { sha256Hex } from '../auth/crypto.ts';
 import {
   DEFAULT_LIMITS,
+  OWED_NOTICE_MAX_AGE_SECONDS,
   RECOVERY_ADDRESS_HOLD_SECONDS,
   type IdentityLimits,
 } from '../auth/identity.ts';
@@ -32,6 +33,7 @@ import {
   recoveryMailText,
   recoveryNoticeText,
 } from '../auth/recovery-mail.ts';
+import { isProblem } from '../log.ts';
 import { HttpCounters, renderMetrics } from '../metrics.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import type { SqlStore } from '../store/sql-store.ts';
@@ -42,6 +44,7 @@ import {
   mailDayOf,
   MailNotSent,
   mailShares,
+  recoveryPressureFrom,
   type MailBudgetStore,
   type SmtpMailerOptions,
 } from './smtp-mailer.ts';
@@ -68,7 +71,10 @@ async function fake(options: Parameters<typeof startSmtpFake>[0]): Promise<SmtpF
   return started;
 }
 
-const unlimited: MailBudgetStore = { reserveMailSend: () => Promise.resolve(true) };
+const unlimited: MailBudgetStore = {
+  reserveMailSend: () => Promise.resolve(true),
+  mailSendsOn: () => Promise.resolve(0),
+};
 
 function settingsFor(server: SmtpFake, tls: SmtpTls, dailyBudget = 80): SmtpSettings {
   return {
@@ -172,6 +178,7 @@ describe('the SMTP mailer sends to one mailbox, the one it was given (#3734)', (
             reserved += 1;
             return Promise.resolve(true);
           },
+          mailSendsOn: () => Promise.resolve(0),
         },
       });
       await expect(mailer.send(address, TOKEN, recoveryMailText(TOKEN))).rejects.toBeInstanceOf(
@@ -299,17 +306,25 @@ describe('the SMTP mailer’s log lines and metrics name no rider (#3734)', () =
     }
   });
 
-  it('counts sends, failures and budget refusals in /metrics with no label, so no address', () => {
+  it('counts sends, failures, budget refusals, queue drops and capped recovery codes in /metrics with no label, so no address', () => {
     const counters = new MailCounters();
     counters.sent = 3;
     counters.failed = 2;
     counters.refused = 1;
+    counters.dropped = 4;
+    counters.capped = 5;
     const metrics = renderMetrics([], new HttpCounters(), undefined, counters);
     expect(metrics).toContain('\noyl_mail_sent_total 3\n');
     expect(metrics).toContain('\noyl_mail_failed_total 2\n');
     expect(metrics).toContain('\noyl_mail_budget_refused_total 1\n');
+    // #3781: what the full mail queue dropped.
+    expect(metrics).toContain('\n# TYPE oyl_mail_queue_dropped_total counter\n');
+    expect(metrics).toContain('\noyl_mail_queue_dropped_total 4\n');
+    // The Fable review of #3796: what the per-athlete cap dropped.
+    expect(metrics).toContain('\n# TYPE oyl_mail_recovery_capped_total counter\n');
+    expect(metrics).toContain('\noyl_mail_recovery_capped_total 5\n');
     const mailLines = metrics.split('\n').filter((line) => line.startsWith('oyl_mail_'));
-    expect(mailLines).toHaveLength(3);
+    expect(mailLines).toHaveLength(5);
     for (const line of mailLines) expect(line).not.toMatch(/[{}@]/);
     expect(metrics).not.toContain('@');
     // No mailer configured: no mail metrics at all.
@@ -579,6 +594,91 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
     expect(await tokensOf(w, athleteId)).toHaveLength(1);
   });
 
+  it('under pressure, one athlete is mailed at most three more recovery codes that UTC day, whichever address, each drop a problem line and counted, and another rider still gets hers (#3781)', async () => {
+    const server = await fake({ tls: 'implicit' });
+    // A budget of 10: recovery codes may take 9 of it, and the share is
+    // under pressure from a count of 5. The per-address limit is lifted, so
+    // the per-athlete cap is the only thing that could stop Mallory spending
+    // all nine on her own two addresses.
+    expect(recoveryPressureFrom(10)).toBe(5);
+    const limits: IdentityLimits = {
+      ...DEFAULT_LIMITS,
+      emailRecoveryPerAddress: { limit: 100, windowMs: 60 * 60_000 },
+      registrationPerAddress: { limit: 100, windowMs: 60 * 60_000 },
+      sessionlessSealedPerAddress: { limit: 1000, windowMs: 60_000 },
+      sealedPerSession: { limit: 1000, windowMs: 60_000 },
+    };
+    const { w, athleteId, lines, counters } = await annaWithAddress(server, 10, limits);
+    // Mallory holds two addresses, both confirmed.
+    const mallory = await w.signIn(await testDevice(), { recoveryEmail: 'mallory@example.org' });
+    expect(mallory.status, JSON.stringify(mallory.body)).toBe(200);
+    const malloryToken = mallory.body.sessionToken as string;
+    const confirmLatest = async () => {
+      const mailed = parsed(server.messages.at(-1)!).body.toString('utf8');
+      const confirmed = await w.call('POST', '/v1/auth/recovery-email/confirm', {
+        token: malloryToken,
+        body: { token: /Your confirmation code: (\S+)/.exec(mailed)?.[1] },
+      });
+      expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(204);
+    };
+    await confirmLatest();
+    expect((await give(w, malloryToken, 'mallory-2@example.org')).status).toBe(204);
+    await confirmLatest();
+    // Past both holds, and a minute into a UTC day, so every ask is in it.
+    w.clock.ms += (RECOVERY_ADDRESS_HOLD_SECONDS + 1) * 1000;
+    w.clock.ms = (Math.floor(w.clock.ms / 86_400_000) + 1) * 86_400_000 + 60_000;
+    const mailed = server.messages.length;
+    const answers: number[] = [];
+    for (let n = 0; n < 6; n += 1) {
+      for (const address of ['mallory@example.org', 'mallory-2@example.org']) {
+        answers.push((await ask(w, address)).status);
+      }
+    }
+    // Every ask answered alike: the cap is counted after the answer.
+    expect(answers).toEqual(Array.from({ length: 12 }, () => 204));
+    // Five go before the share is under pressure, three more under it, and
+    // the last four are dropped by the cap: each a problem line, counted.
+    expect(server.messages.length).toBe(mailed + 8);
+    expect(counters.capped).toBe(4);
+    const capped = events(lines).filter((line) => line.code === 'athlete-cap');
+    expect(capped).toEqual(
+      Array.from({ length: 4 }, () => ({ event: 'mail', state: 'refused', code: 'athlete-cap' })),
+    );
+    expect(capped.every((line) => isProblem(line))).toBe(true);
+    expect(lines.join('\n')).not.toContain('mallory');
+    // Anna, who has lost her devices, is still mailed her code.
+    expect((await ask(w, ADDRESS)).status).toBe(204);
+    expect(server.messages.length).toBe(mailed + 9);
+    expect(server.messages.at(-1)?.to).toEqual([ADDRESS]);
+    expect(await tokensOf(w, athleteId)).toHaveLength(1);
+    // The next UTC day, Mallory may be mailed again.
+    w.clock.ms += 86_400_000;
+    expect((await ask(w, 'mallory@example.org')).status).toBe(204);
+    expect(server.messages.length).toBe(mailed + 10);
+  });
+
+  it('a caller with no account who asks three times for a rider’s address cannot stop her own recovery mail (#3781, the Fable review of #3796)', async () => {
+    const server = await fake({ tls: 'implicit' });
+    // The instance's own limits and an ordinary day's budget.
+    const { w, athleteId, lines, counters } = await annaWithAddress(server, 80, DEFAULT_LIMITS);
+    // The first minute of a UTC day: a stranger asks for Anna's address three
+    // times, as many as the per-address limit lets anybody in an hour.
+    w.clock.ms = (Math.floor(w.clock.ms / 86_400_000) + 1) * 86_400_000 + 1_000;
+    const mailed = server.messages.length;
+    for (let n = 0; n < 3; n += 1) expect((await ask(w, ADDRESS)).status).toBe(204);
+    expect(server.messages.length).toBe(mailed + 3);
+    // Anna asks an hour later, and again an hour after that: each is mailed.
+    for (const hour of [1, 2]) {
+      w.clock.ms += 60 * 60_000;
+      expect((await ask(w, ADDRESS)).status).toBe(204);
+      expect(server.messages.length).toBe(mailed + 3 + hour);
+      expect(server.messages.at(-1)?.to).toEqual([ADDRESS]);
+    }
+    expect(await tokensOf(w, athleteId)).toHaveLength(5);
+    expect(counters.capped).toBe(0);
+    expect(events(lines).filter((line) => line.code === 'athlete-cap')).toEqual([]);
+  });
+
   /** Anna's account recovered on a new device with one of her recovery codes: `200`. */
   const recoverWithCode = async (w: IdentityInstance, recoveryCode: string) => {
     const device = await testDevice();
@@ -645,5 +745,23 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
     w.identity.sendOwedNotices();
     await w.identity.mailSettled();
     expect(noticesAt(server)).toHaveLength(1);
+  });
+
+  it('a notice owed past the age limit is deleted unsent, even with the budget free again (#3781)', async () => {
+    const server = await fake({ tls: 'implicit' });
+    const { w, recoveryCodes, counters } = await annaWithAddress(server, 10);
+    await spendTo(w, 10);
+    const at = Math.floor(w.clock.ms / 1000);
+    await recoverWithCode(w, recoveryCodes[0]!);
+    expect(counters.refused).toBe(1);
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toHaveLength(1);
+    // A week and a second on: a new day's budget, which would send it.
+    w.clock.ms = (at + OWED_NOTICE_MAX_AGE_SECONDS + 1) * 1000;
+    const connections = server.connections();
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(noticesAt(server)).toEqual([]);
+    expect(server.connections()).toBe(connections);
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([]);
   });
 });
