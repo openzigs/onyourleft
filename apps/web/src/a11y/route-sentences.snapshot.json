@@ -68,6 +68,7 @@
   "workouts empty": [
     "Workouts",
     "Structured sessions built from blocks.",
+    "No threshold set Find your threshold",
     "Help with Workouts",
     "Targets are a share of your own threshold, so the same workout works whatever shape you are in.",
     "Saved workouts",
@@ -1573,6 +1574,7 @@
   "workouts populated": [
     "Workouts",
     "Structured sessions built from blocks.",
+    "No threshold set Find your threshold",
     "Help with Workouts",
     "Targets are a share of your own threshold, so the same workout works whatever shape you are in.",
     "Saved workouts",

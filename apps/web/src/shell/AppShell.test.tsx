@@ -563,7 +563,11 @@ describe('the line under the title, its help and its notes (#993)', () => {
     expect(main?.querySelector(':scope > .oyl-view-head > h1 + p')?.textContent).toBe(
       route.summary,
     );
-    const help = main?.querySelector(':scope > .oyl-view-head > h1 + p + details.oyl-help');
+    // #3838: on Workouts the threshold card stands between them, on the
+    // title's row; the order is still the title, the line, the help.
+    const help = main?.querySelector(
+      ':scope > .oyl-view-head > h1 + p + [data-oyl-threshold-card] + details.oyl-help',
+    );
     expect(help, 'the help disclosure is not straight after the line').not.toBeNull();
     expect(help?.hasAttribute('open')).toBe(false);
     const summary = help?.querySelector('summary');

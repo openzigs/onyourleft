@@ -7,7 +7,6 @@ import type { Workout } from '@onyourleft/domain';
 import type { OwnThresholds } from '../analysis/own-thresholds';
 import { ZoneKey, zonesPainted } from '../design/ZoneKey';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
-import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import {
   BUILT_IN_CARDS,
   builtInById,
@@ -22,7 +21,6 @@ import {
   type BuiltInFilter,
   type LengthChoice,
 } from '../workouts/built-in';
-import { FIND_IT_BEFORE, FIND_IT_LINK, RETEST_LINK } from '../workouts/find-threshold/text';
 import { hardestFact } from '../workouts/library';
 import { WorkoutCard } from '../workouts/WorkoutCard';
 import { TailorBuiltIn } from './TailorBuiltIn';
@@ -84,16 +82,14 @@ import { TailorBuiltIn } from './TailorBuiltIn';
 export interface BuiltInWorkoutsProps {
   /** The filter in the address. A new object only when the address changes. */
   readonly filter: BuiltInFilter;
-  /** The selected workout's id, kept on every link this list draws. */
-  readonly selected: string | undefined;
   /**
-   * #3683: whether the rider's own threshold power is unset (or not read
-   * yet). Then the list's caption has "No threshold? Find it" beside it, and
-   * a rider with one has "Retest your threshold" there while the list is
-   * filtered to tests — the owner's rulings of 2026-12-05 on #3721, on the
-   * caption's line so the first built-in stays above y = 480 of 800.
+   * The selected workout's id, kept on every link this list draws.
+   *
+   * Since #3838 the way to Find your threshold is not beside this list's
+   * caption but in the screen's header (`workouts/ThresholdCard.tsx`), on
+   * Workouts with no filter chosen and for every rider.
    */
-  readonly noThreshold?: boolean | undefined;
+  readonly selected: string | undefined;
 }
 
 /**
@@ -125,7 +121,6 @@ function factsOf(card: BuiltInCard): string {
 export const BuiltInWorkouts = memo(function BuiltInWorkouts({
   filter,
   selected,
-  noThreshold = false,
 }: BuiltInWorkoutsProps): JSX.Element {
   const captionId = useId();
   const categoryId = useId();
@@ -148,7 +143,8 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
           event.preventDefault();
         }}
       >
-        <p>
+        {/* #3838: cut rather than wrap the row (`theme.css` §`.oyl-filters__category`). */}
+        <p className="oyl-filters__category">
           <label htmlFor={categoryId}>Category</label>
           <select
             id={categoryId}
@@ -207,30 +203,13 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
           </label>
         </p>
       </form>
-      {/* The caption names the list (`aria-labelledby`), so the #3683 link
-          beside it is its own span: it is on the caption's line, not in the
-          list's name. */}
+      {/* The caption names the list (`aria-labelledby`). */}
       <p className="oyl-muted">
         <span id={captionId}>
           {shown.length === BUILT_IN_CARDS.length
             ? `All ${String(BUILT_IN_CARDS.length)} built-in workouts.`
             : `${String(shown.length)} of ${String(BUILT_IN_CARDS.length)} built-in workouts.`}
         </span>
-        {noThreshold ? (
-          <>
-            {' '}
-            <span className="oyl-find-threshold-aside" data-oyl-find-threshold-aside="">
-              {FIND_IT_BEFORE} <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_IT_LINK}</a>
-            </span>
-          </>
-        ) : filter.category === 'test' ? (
-          <>
-            {' '}
-            <span className="oyl-find-threshold-aside" data-oyl-find-threshold-aside="">
-              <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{RETEST_LINK}</a>
-            </span>
-          </>
-        ) : null}
       </p>
       {shown.length === 0 ? (
         <p>No built-in workout matches these filters.</p>

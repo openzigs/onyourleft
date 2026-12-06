@@ -111,19 +111,21 @@ export const KNOW_HEADING = 'I know my number';
 export const KNOW_LINK = 'Set it on the Analysis screen';
 
 /**
- * Beside the Workouts screen's built-in list caption, for a rider with no
- * threshold, and the link in it: one short line (owner ruling 2026-12-05 on
- * #3721), so the list's first workout is not pushed down.
+ * The Workouts screen's threshold card, in the screen's header — #3838, Owner
+ * decision D4 of 2026-12-06: "Find your threshold" for a rider with none set,
+ * "Test my threshold" for one with a threshold, and the threshold beside it.
+ * It replaced #3683's "No threshold? Find it" and #3721's "Retest your
+ * threshold", which were beside the built-in list's caption and, for a rider
+ * with a threshold, there only under the tests filter. The two link texts are
+ * the owner's; the two facts are DRAFT wording for the owner.
  */
-export const FIND_IT_BEFORE = 'No threshold?';
-export const FIND_IT_LINK = 'Find it';
+export const CARD_FIND_LINK = 'Find your threshold';
+export const CARD_TEST_LINK = 'Test my threshold';
+export const CARD_NONE_SET = 'No threshold set';
 
-/**
- * In the same place, for a rider WITH a threshold while the list is filtered
- * to tests: their way back in to choose a test (owner ruling 2026-12-05 on
- * #3721). Draft wording for the owner.
- */
-export const RETEST_LINK = 'Retest your threshold';
+export function cardThresholdText(power: Watts): string {
+  return `Threshold ${String(power)} W`;
+}
 
 /** The Ride screen's workout panel, under its no-threshold sentence. */
 export const FIND_YOURS_BEFORE = 'Don’t know it?';
