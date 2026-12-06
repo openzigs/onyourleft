@@ -18,6 +18,11 @@
  *   sideways at all;
  * - the screen has at most one primary, before the answers and after.
  *
+ * #3684 adds the *Before you start* step at the same sizes: one primary, it
+ * and *Back to the questions* at least 48 × 48, no sideways scroll; and, once,
+ * the whole way: the questions, the step, its primary, and the Ride screen
+ * offering the ramp at the starting point the step said.
+ *
  * jsdom performs no layout, so none of this can be a Vitest test.
  */
 
@@ -68,7 +73,7 @@ async function targets(page: Page) {
  * the radio is checked when the screen draws the new address, not before.
  */
 async function answer(page: Page, name: string): Promise<void> {
-  const radio = page.getByRole('radio', { name });
+  const radio = page.getByRole('radio', { name, exact: true });
   await radio.click();
   await expect(radio).toBeChecked();
 }
@@ -121,4 +126,53 @@ for (const size of SIZES) {
     ).toBeLessThanOrEqual(size.width);
     expect(await sidewaysScroll(page), 'the page scrolls sideways').toBeLessThanOrEqual(0);
   });
+
+  test(`Before you start at ${size.name}: a 48 px primary, one primary, no sideways scroll — #3684`, async ({
+    page,
+  }) => {
+    await open(page, size);
+    await answer(page, 'Now and then');
+    await answer(page, 'No');
+    await answer(page, 'About half an hour');
+    await page.getByRole('link', { name: 'Next: before you start' }).click();
+    await expect(page.locator('[data-oyl-before-you-start]')).toBeVisible();
+    expect(page.url()).toContain('test=ramp&step=ready');
+
+    expect(await primaries(page), 'more than one primary').toBe(1);
+    const primary = page.locator(`.oyl-main ${PRIMARY_BUTTON_SELECTOR}`);
+    await expect(primary).toHaveText('Go to the Ride screen');
+    await primary.scrollIntoViewIfNeeded();
+    for (const control of [primary, page.getByRole('link', { name: 'Back to the questions' })]) {
+      const box = await control.boundingBox();
+      expect(box, 'a control has no box').not.toBeNull();
+      expect(box?.height ?? 0, 'under 48 px high').toBeGreaterThanOrEqual(TARGET);
+      expect(box?.width ?? 0, 'under 48 px wide').toBeGreaterThanOrEqual(TARGET);
+      expect((box?.x ?? 0) + (box?.width ?? 0), 'past the right edge').toBeLessThanOrEqual(
+        size.width,
+      );
+    }
+    expect(await sidewaysScroll(page), 'the page scrolls sideways').toBeLessThanOrEqual(0);
+  });
 }
+
+test('from the questions, through Before you start, the Ride screen offers the test at the same starting point — #3684', async ({
+  page,
+}) => {
+  await open(page, SIZES[0]);
+  await answer(page, 'Now and then');
+  await answer(page, 'No');
+  await answer(page, 'About half an hour');
+  await page.getByRole('link', { name: 'Next: before you start' }).click();
+  const shown = page.locator('[data-oyl-starting-point-here]');
+  await expect(shown).toBeVisible();
+  // "160 W, from your answers. …": the number this step will send.
+  const watts = /^(\d+) W, /.exec((await shown.textContent()) ?? '')?.[1];
+  expect(watts, 'the step says no starting point').toBeDefined();
+  await page.getByRole('link', { name: 'Go to the Ride screen' }).click();
+  await page.waitForURL(/#\/ride\?/);
+  // The Ride screen's own sentence above its Ride, with the same number.
+  const offered = page.locator('[data-oyl-starting-point]');
+  await expect(offered).toBeVisible();
+  await expect(offered).toContainText(`${String(watts)} W`);
+  await expect(page.getByText('Ramp test').first()).toBeVisible();
+});
