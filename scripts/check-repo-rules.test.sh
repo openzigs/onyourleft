@@ -5450,6 +5450,25 @@ for key in 'build: .' 'build:' '- build:' 'dockerfile_inline: FROM nginx' 'exten
   assert_clean "dockerfile_inline: without its build: is just a key"
 done
 
+# #3806's review: build/extends/include and an escaped key, in the forms a line
+# start anchor missed. `docker compose config` accepts every one of them.
+for form in 'svc: {build: {context: ., dockerfile_inline: "FROM docker.io/library/nginx:1"}}' \
+  'svc: {extends: {file: ../home/compose.yaml, service: x}}' 'x: [a, {"build": .}]' \
+  '? build' '- ? "extends"' '? include'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "build, extends or include in a form past the line start fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: \`"
+done
+
+for form in '"\x69mage": docker.io/library/nginx:1' 'svc: {"\x69mage": nginx}' '? "\x69mage"' \
+  '"b\u0075ild": .'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "a double-quoted key with an escape fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a double-quoted key with an escape"
+done
+
 new_fixture
 vps_compose "build:" "  dockerfile_inline: FROM docker.io/library/nginx:1"
 assert_violation "a build: with dockerfile_inline: fails at the build:" REL005 \

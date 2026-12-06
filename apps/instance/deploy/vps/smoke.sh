@@ -419,4 +419,30 @@ else
     "$([ "${fives}" -ge 1 ] && printf 'found in caddy output' || printf 'no 5xx answer was made')"
 fi
 
+# A 5xx is not the only way Caddy writes a request: when the instance dies
+# AFTER it has begun to answer (a restart or a crash mid-response), the reverse
+# proxy logs "aborting with incomplete response" under http.handlers.reverse_proxy,
+# a logger a dial-failure 502 never reaches, with the whole request in it
+# (#3806's review). A stand-in for the instance takes its name on the network,
+# starts a response and resets the connection part-way through it.
+say "the aborted-response test"
+docker run -d --name "${PROJECT}-abort" --network "${NET}" --network-alias instance "${IMAGE}" node -e '
+require("http").createServer((req, res) => {
+  res.writeHead(200, { "content-length": "1000" });
+  res.write("partial");
+  setTimeout(() => { console.log("reset"); req.socket.resetAndDestroy(); }, 300);
+}).listen(8787);' > /dev/null 2>&1
+sleep 2
+client a "${CLIENT_A4}" - "${CADDY4}" -- requests --url "${URL}" --path /health --count 2 \
+  --header "X-Smoke-Marker: ${MARKER}" > /dev/null 2>&1
+sleep 2
+resets="$(docker logs "${PROJECT}-abort" 2> /dev/null | grep -c '^reset$')"
+docker rm -f "${PROJECT}-abort" > /dev/null 2>&1
+if [ "${resets}" -ge 1 ] && ! leaked "$(compose logs --no-color caddy 2>&1)"; then
+  vps_pass "smoke: after a response aborted part-way Caddy's output holds no client address and no request header"
+else
+  vps_fail "smoke: after a response aborted part-way Caddy's output holds no client address and no request header" \
+    "$([ "${resets}" -ge 1 ] && printf 'found in caddy output' || printf 'no response was aborted')"
+fi
+
 [ "${vps_failures}" -eq 0 ]

@@ -1770,21 +1770,32 @@ _rel005_dockerfile() {
 #     flow mapping (`{image: ...}`) -- is refused as a form REL005 does not
 #     read;
 #   * `build:` (with `dockerfile_inline:` or any Dockerfile name),
-#     `extends:` and `include:` are refused under deploy/vps/: each can bring
-#     an image in from text or a file this does not read.
+#     `extends:` and `include:` are refused under deploy/vps/, wherever on the
+#     line the key stands (a flow mapping, a `? build` complex key): each can
+#     bring an image in from text or a file this does not read;
+#   * a double-quoted key with an escape (`"\x69mage":`) is refused, for it
+#     can spell any key.
 #
 # A merge key (`<<: *name`) is not refused: the mapping its anchor names is
 # in the same file, and its own `image:` line is read where it is written.
-REL005_COMPOSE_REFUSED='^[[:space:]]*(-[[:space:]]+)?["'"'"']?(build|extends|include)["'"'"']?[[:space:]]*:'
+REL005_COMPOSE_REFUSED='(^|[^A-Za-z0-9_.-])["'"'"']?(build|extends|include)["'"'"']?[[:space:]]*:'
+REL005_COMPLEX_REFUSED='^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+["'"'"']?(build|extends|include)(["'"'"'[:space:]]|$)'
 REL005_IMAGE_KEY='(^|[^A-Za-z0-9_.-])["'"'"']?image["'"'"']?[[:space:]]*:'
 REL005_COMPLEX_IMAGE_KEY='^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]*["'"'"']?image(["'"'"'[:space:]]|$)'
+# A double-quoted key with an escape (`"\x69mage":`) spells any name YAML
+# can, so what it names cannot be read here.
+REL005_ESCAPED_KEY='"[^"]*\\[^"]*"[[:space:]]*:|^[[:space:]]*(-[[:space:]]+)*[?][[:space:]]+"[^"]*\\'
 _rel005_compose() {
   local file="$1" relative line number=0 value
   relative="${file#"${ROOT}"/}"
   while IFS= read -r line || [ -n "${line}" ]; do
     number=$((number + 1))
     [[ "${line}" =~ ^[[:space:]]*# ]] && continue
-    if [[ "${line}" =~ ${REL005_COMPOSE_REFUSED} ]]; then
+    if [[ "${line}" =~ ${REL005_ESCAPED_KEY} ]]; then
+      report REL005 "${relative}:${number}: a double-quoted key with an escape can spell \`image\` or \`build\` in a way REL005 does not read; write the key bare (#3729)"
+      continue
+    fi
+    if [[ "${line}" =~ ${REL005_COMPOSE_REFUSED} ]] || [[ "${line}" =~ ${REL005_COMPLEX_REFUSED} ]]; then
       report REL005 "${relative}:${number}: \`${BASH_REMATCH[2]}:\` can bring in an image REL005 does not read; under deploy/vps/ every image is an \`image:\` line (#3729)"
       continue
     fi

@@ -35,12 +35,15 @@
 	# `log` directive. And Caddy writes the WHOLE request, address and headers,
 	# to http.log.error on every 5xx even with no access log, so that logger
 	# is discarded with the access logger. smoke.sh stops the instance, makes
-	# 5xx answers, and greps all of Caddy's output for the client's address
-	# and a marker header.
+	# 5xx answers, aborts a response part-way, and greps all of Caddy's output for the client's address
+	# and a marker header. The reverse proxy writes the whole request too when
+	# the instance cuts a response off part-way (restart, crash) and when a
+	# WebSocket upgrade fails, under http.handlers.reverse_proxy, so every
+	# http.handlers logger is discarded as well (#3806).
 	log default {
 		output stderr
 		format json
-		exclude http.log.error http.log.access
+		exclude http.log.error http.log.access http.handlers
 	}
 }
 

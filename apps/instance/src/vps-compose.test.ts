@@ -397,6 +397,9 @@ describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
     const excluded = /^\s*exclude\s+(.*)$/m.exec(GLOBAL)?.[1]?.split(/\s+/) ?? [];
     expect(excluded).toContain('http.log.error');
     expect(excluded).toContain('http.log.access');
+    // The reverse proxy writes the whole request under http.handlers when the
+    // instance cuts a response off part-way (#3806).
+    expect(excluded).toContain('http.handlers');
     expect(GLOBAL).not.toMatch(/^\s*include\b/m);
   });
 
