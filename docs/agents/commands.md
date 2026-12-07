@@ -152,6 +152,12 @@ bash apps/instance/deploy/vps/deploy.test.sh
 # itself runs only on the owner's computer: docs/self-hosting/vps.md section 6.4.
 bash apps/instance/deploy/vps/oyl-release.test.sh
 
+# Both vps suites again with the hosted box's own git, Ubuntu 24.04's package
+# (#3871): newer gits accept options 2.43 does not. Fetches the package from
+# Ubuntu's archive with an apt configuration of its own (no root) and puts it
+# first on PATH; needs an Ubuntu host (CI's runner, or a container).
+bash scripts/with-box-git.sh bash -c "bash apps/instance/deploy/vps/deploy.test.sh && bash apps/instance/deploy/vps/oyl-release.test.sh"
+
 # The off-box backup and its restore drill (#3731), and their suites: restic.sh
 # with real git over a fixture repository and fake `docker`, `curl` and
 # `systemctl`; restore-drill.sh with a fake `docker` that keeps the drill's
