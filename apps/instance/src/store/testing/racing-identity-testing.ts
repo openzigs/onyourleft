@@ -15,6 +15,15 @@
  * `deferred` is the CONTROL: the same store over a connection whose
  * transactions begin DEFERRED, which is what `node-sqlite.ts` rewrites away.
  * It changes this file's connection only; nothing shipped reads it.
+ *
+ * #3925: and in the control the two threads meet a SECOND time, inside the
+ * transaction, between its reads and its first write: each has read under its
+ * own snapshot before either writes, so the race the control must see happens
+ * for every athlete rather than whenever the scheduler happens to interleave
+ * the two. Where the race cannot happen (transactions that take the write
+ * lock when they begin), one thread waits at `BEGIN` while the other waits at
+ * the second barrier for it, until the barrier's bound lets it go on alone;
+ * from then on neither waits there, and the control sees no race and fails.
  * Test support, never shipped.
  */
 
@@ -33,6 +42,8 @@ export interface RaceJob {
   readonly deferred: boolean;
   /** One slot per athlete: each side adds one, and both go once it reads two. */
   readonly gate: SharedArrayBuffer;
+  /** The control's second barrier, before each transaction's first write (#3925): as {@link gate}. */
+  readonly writeGate: SharedArrayBuffer;
 }
 
 export interface RaceReport {
@@ -42,23 +53,50 @@ export interface RaceReport {
 
 const job = workerData as RaceJob;
 const gate = new Int32Array(job.gate);
+const writeGate = new Int32Array(job.writeGate);
 const outcomes: string[] = [];
 const errors: string[] = [];
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-function meet(index: number): void {
-  if (Atomics.add(gate, index, 1) === 1) Atomics.notify(gate, index);
-  else Atomics.wait(gate, index, 1, 2_000);
+/** Meet the other thread at `barrier`'s slot `index`; false if it did not come within the bound. */
+function meet(barrier: Int32Array, index: number): boolean {
+  if (Atomics.add(barrier, index, 1) === 1) {
+    Atomics.notify(barrier, index);
+    return true;
+  }
+  return Atomics.wait(barrier, index, 1, 2_000) !== 'timed-out';
 }
+
+/** The athlete this thread is racing on, for the control's second barrier. */
+let racing = 0;
+/** A statement that writes, as Kysely compiles one. */
+const WRITE = /^\s*(insert|update|delete)\b/i;
 
 function connection(): DatabaseSync {
   const database = openDatabase(job.path);
   if (!job.deferred) return database;
-  // What `kyselyDatabase` prepares, with its IMMEDIATE put back to DEFERRED.
+  // Whether the open transaction has met the other thread before writing.
+  let met = true;
+  // Whether the other thread once failed to come to the second barrier: then
+  // it is not waited for again, so a race that cannot happen costs one bound
+  // rather than one an athlete.
+  let alone = false;
+  // What `kyselyDatabase` prepares, with its IMMEDIATE put back to DEFERRED,
+  // and the second barrier before the transaction's first write (#3925).
   return {
     close: () => database.close(),
-    prepare: (sql: string) => database.prepare(sql === 'BEGIN IMMEDIATE' ? 'BEGIN DEFERRED' : sql),
+    prepare: (sql: string) => {
+      if (sql === 'BEGIN IMMEDIATE') {
+        met = false;
+        return database.prepare('BEGIN DEFERRED');
+      }
+      if (!met && !alone && WRITE.test(sql)) {
+        met = true;
+        alone = !meet(writeGate, racing);
+      }
+      return database.prepare(sql);
+    },
   } as unknown as DatabaseSync;
 }
 
@@ -108,7 +146,8 @@ async function run(): Promise<void> {
   );
   for (let index = 0; index < job.count; index += 1) {
     const athleteId = `racer-${index}`;
-    meet(index);
+    racing = index;
+    meet(gate, index);
     try {
       outcomes.push(
         job.operation === 'redeem'
