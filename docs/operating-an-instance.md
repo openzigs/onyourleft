@@ -1089,6 +1089,15 @@ account takeover. Any app on a phone can claim a custom scheme (RFC 8252), and a
 browser wherever the app is not installed or the link is not verified. So do not add a "click here",
 do not wrap the code in a URL, and do not let a mail template turn the code into a link.
 
+**Whoever carries the mail can read the code** (ADR 0047 D-8). Mail is outside the instance's
+sealing: the mail provider, every relay on the way and the rider's own mail host hold the code in
+plaintext while it still works, and a provider that keeps sent mail holds it longer. Choose the mail
+provider as you would the box's host, and guard its account as you guard the box
+([vps.md 5.5](self-hosting/vps.md#55-email-recovery-optional)). **A mail service run by the same company as
+the instance's edge undoes the edge protection** (#3508): sealed requests keep the code from the edge,
+but a code that the same company also carries by mail is one its edge can redeem. The same goes for
+the company that runs the instance's DNS, which can point the name at a box of its own.
+
 ⚠️ **Do not route the instance's mail through Cloudflare Email Routing** — on your sending domain or
 any other. Mail is outside the instance's sealing: whoever carries it reads the code, and a code
 Cloudflare reads is a code its edge can redeem. Tell riders the same: a rider whose own address domain
