@@ -43,9 +43,11 @@
 #            since #3767 also whether a PULL REQUEST runs `tests-1` to
 #            `tests-4` and `browser-1` to `browser-5`, through
 #            scripts/web-affected.sh (the merge queue and `main` always do)
-#   vps      since #3874, the hosted box's shell suites under
-#            apps/instance/deploy/vps/ and their shellcheck, out of `checks`,
-#            which was within a minute of its stop
+#   shell-suites
+#            since #3874, bash suites that need no install, out of
+#            `checks`, which was within a minute of its stop: the hosted
+#            box's under apps/instance/deploy/vps/ and their shellcheck, and
+#            check-repo-rules' fixture suite
 #
 # ⚠️ A new gate goes INSIDE one of those shards. A new job is a new shard, and
 # a shard the `rules` job does not `needs` is a gate that cannot block a merge:
@@ -280,7 +282,8 @@ jobs:
       # coreutils, and `check:repo` still runs them on a bare clone.
       #
       #   check-repo-rules -- LIC001-4, LIC006, SCOPE001, WF001, ADR001-4,
-      #   SPIKE001-3, REL001-4, XML001-4 and ASSET001-7, and its fixture suite.
+      #   SPIKE001-3, REL001-4, XML001-4 and ASSET001-7. Its fixture suite is
+      #   the `shell-suites` shard's since #3874.
       #   check-licence-hashes -- LIC005. A silent edit to a licence text is a
       #   licensing incident, not a typo, and it is the shape of diff a human
       #   reviewer scrolls past.
@@ -427,8 +430,9 @@ jobs:
       # mostly a download, and it is in each browser shard now (`browser-1` and
       # `browser-2` since #1362), the jobs that drive a browser.
       # ⚠️ Nor, since #3874, the hosted box's shell suites under
-      # apps/instance/deploy/vps/ and their shellcheck: they are the `vps`
-      # shard's, and a new one goes there, not here (nightly-split.test.ts).
+      # apps/instance/deploy/vps/ and their shellcheck, or check-repo-rules'
+      # fixture suite: they are the `shell-suites` shard's, and a new suite of the
+      # hosted box goes there, not here (nightly-split.test.ts).
       # For `DHI pins` below (#3778): the verifier's two tools, the versions
       # mirror-base-image.yml's dhi job uses, pinned by version AND by
       # SHA-256 from each release's own checksum list (read on 2026-12-05):
@@ -452,7 +456,6 @@ jobs:
         run: >-
           bash scripts/run-concurrently.sh
           'check-repo-rules' 'bash scripts/check-repo-rules.sh'
-          'check-repo-rules tests' 'bash scripts/check-repo-rules.test.sh'
           'check-licence-hashes' 'bash scripts/check-licence-hashes.sh'
           'check-licence-hashes tests' 'bash scripts/check-licence-hashes.test.sh'
           'check-env-example' 'bash scripts/check-env-example.sh'
@@ -1592,16 +1595,18 @@ jobs:
         timeout-minutes: 8
         run: node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration
 
-  # --- Shard 13 of 13: the hosted box's shell suites (#3874) ----------------------
+  # --- Shard 13 of 13: bash suites that need no install (#3874) -----------------
   #
   # ⚠️ A shard of its own since #3874, and a reviewer who remembers these in
   # `Checks, concurrently` is reading the old file. Each hosted-deploy suite
   # (#3728 bootstrap and checklist, #3732 alerting, #3730 deploy, #3849
   # release) was one more entry in that step, beside forty others on four
   # CPUs, and `checks` took 613 to 676 s of its 720 s stop on `main` on
-  # 2026-12-06, the checklist suite its long pole at 538 to 624 s. The stop
-  # did NOT move. docs/agents/ci.md section 4c "The VPS shard -- #3874" has
-  # the measurements.
+  # 2026-12-06, its long poles the checklist suite (538 to 624 s) and
+  # check-repo-rules' fixture suite (488 to 607 s). Each is one bash process
+  # after another, so here, side by side, they have a CPU each. The stop did
+  # NOT move. docs/agents/ci.md section 4c "The shell-suites shard -- #3874" has the
+  # measurements.
   #
   # What runs here, each with fakes on PATH and synthetic fixtures only, no
   # box, no network and no secret:
@@ -1620,17 +1625,20 @@ jobs:
   #   release: the same fixture kind, a fake `ssh`.
   #   `vps shellcheck` reads those scripts; it is its own entry because
   #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
+  #   check-repo-rules tests -- the fixture suite of check-repo-rules.sh,
+  #   which `checks` runs on the tree. Part of `check:repo`, the bare-clone
+  #   set, so it needs nothing an install would bring.
   #
   # ⚠️ The one working shard with NO install: bash, git, gpg, jq and
   # shellcheck, each on the standard runner image, are all these suites run,
-  # and an install would only add a minute to every run. A suite that comes
-  # to need Node or a dependency fails here by name. A NEW suite under
+  # and an install would only add to every run. A suite that comes to need
+  # Node or a dependency fails here by name. A NEW suite under
   # apps/instance/deploy/vps/ goes in this step: nightly-split.test.ts fails
   # one that runs anywhere else, or nowhere. The runner's own suite,
   # run-concurrently.test.sh, runs in `checks`, which `rules` needs as it
   # needs this one.
-  vps:
-    name: VPS shell suites
+  shell-suites:
+    name: Shell suites
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop.
     timeout-minutes: 12
@@ -1646,9 +1654,10 @@ jobs:
       - name: Record the runner's CPU
         run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
 
-      - name: VPS suites, concurrently
+      - name: Shell suites, concurrently
         run: >-
           bash scripts/run-concurrently.sh
+          'check-repo-rules tests' 'bash scripts/check-repo-rules.test.sh'
           'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
@@ -1698,7 +1707,7 @@ jobs:
   # it reports a failure here as `success`.
   rules:
     name: Repository rules
-    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, changes, ios, vps]
+    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, changes, shell-suites, ios]
     if: always()
     runs-on: ubuntu-latest
     # A checkout and one bash script: seconds. Five minutes is a stop.
