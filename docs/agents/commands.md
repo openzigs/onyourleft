@@ -95,14 +95,14 @@ bash scripts/check-pr-text.test.sh
 
 # The hosted box's bootstrap and security checklist (#3728), and their suites:
 # fake commands on PATH, a directory standing in for `/`, synthetic fixtures.
-# No box and no network. CI's `checks` shard runs both suites and shellchecks
+# No box and no network. CI's `vps` shard runs both suites and shellchecks
 # the scripts. How to run the two scripts for real: docs/self-hosting/vps.md.
 bash apps/instance/deploy/vps/bootstrap.test.sh
 bash apps/instance/deploy/vps/check.test.sh
 
 # The hosted box's alerting (#3732): the PAM login push, the daily check,
 # host-metrics.sh and alerting.sh, with a fake `curl` that records what would
-# leave the box. CI's `checks` shard runs it. The alert rules and Alloy's
+# leave the box. CI's `vps` shard runs it. The alert rules and Alloy's
 # configuration are held by apps/instance/src/vps-alerting.test.ts, and the
 # instance's /metrics labels by apps/instance/src/metrics-labels.test.ts.
 bash apps/instance/deploy/vps/alerting.test.sh
@@ -133,7 +133,7 @@ bash apps/instance/deploy/vps/smoke.sh
 # commit's compose file; a refused deploy puts the clone back on the running
 # commit; --rollback verifies the previous tag again, from the clone (#3854). It also holds .github/workflows/ to calling no VPS deploy
 # and naming no SSH key, tailnet key or provider token. Needs gpg. CI's
-# `checks` shard runs it. The deploy itself runs only on the box, by the owner:
+# `vps` shard runs it. The deploy itself runs only on the box, by the owner:
 # docs/self-hosting/vps.md section 6.
 bash apps/instance/deploy/vps/deploy.test.sh
 
@@ -148,7 +148,7 @@ bash apps/instance/deploy/vps/deploy.test.sh
 # a dropped connection, which must not stop deploy.sh on a stand-in box, and
 # the box's lines printed with every control byte dropped.
 # It also holds the signature check and the tag-name check to be deploy.sh's,
-# character for character. Needs gpg. CI's `checks` shard runs it. The release
+# character for character. Needs gpg. CI's `vps` shard runs it. The release
 # itself runs only on the owner's computer: docs/self-hosting/vps.md section 6.4.
 bash apps/instance/deploy/vps/oyl-release.test.sh
 
