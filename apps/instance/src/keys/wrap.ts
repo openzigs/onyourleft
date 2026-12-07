@@ -25,9 +25,20 @@
  * ({@link unwrapPrivateKey} answers `undefined`) rather than importing as the
  * wrong key. A private key is never anything but a non-extractable
  * `CryptoKey` in memory and ciphertext on disk.
+ *
+ * ## The hybrid role (#3913, ADR 0109 D-4)
+ *
+ * ⚠️ **The X-Wing key's wrap is not PKCS #8.** Its private half is the
+ * 32-byte `raw-seed` Node's WebCrypto exports for `MLKEM768-X25519`, which is
+ * what is sealed, and what is re-imported (`raw-seed`, non-extractable,
+ * `decapsulateBits` only) — under a wrapping key derived under its own `info`,
+ * `oyl-instance-key-wrap-v1 hybrid`, and the AAD's `role: "hybrid"`, so it
+ * cannot be unwrapped as either other role.
  */
 
 import { instanceKeyId, instanceKeyWrapAad, type InstanceKeyRole } from '@onyourleft/domain';
+
+import { generateXWingForWrap, importXWingSeed } from '../auth/crypto.ts';
 
 /** WebCrypto's key type, named without a DOM library or Node's own types. */
 export type InstanceCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
@@ -39,7 +50,11 @@ export const WRAP_IV_BYTES = 12;
 export const WRAP_INFO: Readonly<Record<InstanceKeyRole, string>> = {
   identity: 'oyl-instance-key-wrap-v1 identity',
   encryption: 'oyl-instance-key-wrap-v1 encryption',
+  hybrid: 'oyl-instance-key-wrap-v1 hybrid',
 };
+
+/** The two roles whose private half is PKCS #8. */
+type Pkcs8Role = Exclude<InstanceKeyRole, 'hybrid'>;
 
 const ALGORITHM = {
   identity: { name: 'Ed25519' },
@@ -50,9 +65,9 @@ const ALGORITHM = {
 const PRIVATE_USAGES = {
   identity: ['sign'],
   encryption: ['deriveBits'],
-} as const satisfies Readonly<Record<InstanceKeyRole, readonly string[]>>;
+} as const satisfies Readonly<Record<Pkcs8Role, readonly string[]>>;
 
-/** The two roles' wrapping keys, derived from the operator secret. */
+/** The roles' wrapping keys, derived from the operator secret. */
 export type WrappingKeys = Readonly<Record<InstanceKeyRole, InstanceCryptoKey>>;
 
 /** SHA-256, through WebCrypto. */
@@ -78,14 +93,18 @@ export async function wrappingKeys(secret: Uint8Array): Promise<WrappingKeys> {
       false,
       ['encrypt', 'decrypt'],
     );
-  return { identity: await derive('identity'), encryption: await derive('encryption') };
+  return {
+    identity: await derive('identity'),
+    encryption: await derive('encryption'),
+    hybrid: await derive('hybrid'),
+  };
 }
 
 /** A key just made: its public half, its wrapped private half, and the private key in memory. */
 export interface MadeKey {
   readonly role: InstanceKeyRole;
   readonly keyId: string;
-  /** The raw 32-byte public key. */
+  /** The raw public key: 32 bytes, or an X-Wing key's 1,216. */
   readonly publicKey: Uint8Array;
   readonly iv: Uint8Array;
   readonly wrapped: Uint8Array;
@@ -104,8 +123,8 @@ function pairOf(generated: unknown): {
 }
 
 /**
- * Seal a PKCS #8 private half under a FRESH nonce, bound to its role, key id
- * and origin.
+ * Seal a private half — PKCS #8, or an X-Wing `raw-seed` — under a FRESH
+ * nonce, bound to its role, key id and origin.
  */
 export async function wrapPrivateKey(
   wrapping: WrappingKeys,
@@ -131,6 +150,7 @@ export async function makeKey(
   role: InstanceKeyRole,
   instanceOrigin: string,
 ): Promise<MadeKey> {
+  if (role === 'hybrid') return makeHybridKey(wrapping, instanceOrigin);
   const algorithm = ALGORITHM[role];
   const usages: readonly KeyUsageName[] = role === 'identity' ? ['sign', 'verify'] : ['deriveBits'];
   const pair = pairOf(await crypto.subtle.generateKey(algorithm, true, [...usages]));
@@ -145,6 +165,23 @@ export async function makeKey(
     return { role, keyId, publicKey, iv, wrapped, privateKey };
   } finally {
     pkcs8.fill(0);
+  }
+}
+
+/** An X-Wing key: its 32-byte `raw-seed` is what is wrapped (ADR 0109 D-4). */
+async function makeHybridKey(wrapping: WrappingKeys, instanceOrigin: string): Promise<MadeKey> {
+  const { publicKey, seed } = await generateXWingForWrap();
+  try {
+    const keyId = await instanceKeyId(sha256, publicKey);
+    const { iv, wrapped } = await wrapPrivateKey(
+      wrapping,
+      { role: 'hybrid', keyId, instanceOrigin },
+      seed,
+    );
+    const privateKey = await importXWingSeed(seed);
+    return { role: 'hybrid', keyId, publicKey, iv, wrapped, privateKey };
+  } finally {
+    seed.fill(0);
   }
 }
 
@@ -177,6 +214,7 @@ export async function unwrapPrivateKey(
         new Uint8Array(sealed.wrapped),
       ),
     );
+    if (binding.role === 'hybrid') return await importXWingSeed(pkcs8);
     return await crypto.subtle.importKey('pkcs8', pkcs8, ALGORITHM[binding.role], false, [
       ...PRIVATE_USAGES[binding.role],
     ]);

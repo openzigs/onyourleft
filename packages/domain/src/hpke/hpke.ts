@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * HPKE (RFC 9180), suite DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 /
- * AES-128-GCM, `mode_base` — and the reply derivation of ADR 0047 D-2 (#1188).
+ * HPKE (RFC 9180), `mode_base`, in two suites — and the reply derivation of
+ * ADR 0047 D-2 (#1188):
+ *
+ * - **`x25519`**: DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / AES-128-GCM,
+ *   `0x0020 / 0x0001 / 0x0001` (ADR 0047 D-1);
+ * - **`xwing`**: MLKEM768-X25519 (X-Wing) / HKDF-SHA256 / AES-256-GCM,
+ *   `0x647a / 0x0001 / 0x0002` (ADR 0109 D-1, #3913). Only the KEM and the
+ *   AEAD's `Nk` differ: the key schedule, `Export` and the reply derivation
+ *   are the same lines, run with the suite's own `suite_id` and `Nk`, so the
+ *   reply's `Export` is 32 bytes and its `response_nonce` `max(Nn, Nk)` = 32.
  *
  * ## What is here, and what is not
  *
@@ -38,7 +46,14 @@
 
 import { utf8Encode } from '../identity/utf8';
 import { HpkeError } from './errors';
-import type { HpkePrimitives, X25519KeyPair } from './primitives';
+import { isWellFormedXWingPublicKey } from './xwing-public-key';
+import type {
+  HpkePrimitives,
+  X25519KeyPair,
+  XWingEncapsulation,
+  XWingEncapsulator,
+  XWingRecipientKem,
+} from './primitives';
 
 /** DHKEM(X25519, HKDF-SHA256) (RFC 9180 §7.1). */
 export const HPKE_KEM_ID = 0x0020;
@@ -51,8 +66,16 @@ export const HPKE_MODE_BASE = 0x00;
 
 /** `Nsecret`, `Nenc` and `Npk` for X25519: all 32 (RFC 9180 §7.1). */
 export const X25519_KEY_BYTES = 32;
-/** `Nk` for AES-128-GCM. */
-const KEY_BYTES = 16;
+/** MLKEM768-X25519, X-Wing (draft-ietf-hpke-pq, ADR 0109 D-1). */
+export const HPKE_XWING_KEM_ID = 0x647a;
+/** AES-256-GCM (RFC 9180 §7.3). */
+export const HPKE_AES256_AEAD_ID = 0x0002;
+/** X-Wing's `Nenc`: an ML-KEM-768 ciphertext and an X25519 key. */
+export const XWING_ENC_BYTES = 1120;
+/** X-Wing's `Nsecret`. */
+const XWING_SECRET_BYTES = 32;
+
+export { isWellFormedXWingPublicKey, XWING_PUBLIC_KEY_BYTES } from './xwing-public-key';
 /** `Nn` for AES-128-GCM. */
 const NONCE_BYTES = 12;
 /** `Nh` for HKDF-SHA256. */
@@ -67,23 +90,50 @@ export const HPKE_MESSAGE_LIMIT = (1n << BigInt(8 * NONCE_BYTES)) - 1n;
 
 /** ADR 0047 D-2's exporter label for a reply's secret. */
 export const HPKE_RESPONSE_LABEL = 'oyl response v1';
-/** ADR 0047 D-2: `max(Nn, Nk)` random bytes the instance chooses per reply. */
+/** ADR 0047 D-2: `max(Nn, Nk)` random bytes the instance chooses per reply, in the `x25519` suite. */
 export const HPKE_RESPONSE_NONCE_BYTES = 16;
+/** The same in the `xwing` suite, whose `Nk` is 32 (ADR 0109 D-1). */
+export const HPKE_XWING_RESPONSE_NONCE_BYTES = 32;
 
 const HPKE_VERSION_LABEL = utf8Encode('HPKE-v1');
 const KEM_SUITE_ID = concat(utf8Encode('KEM'), i2osp(HPKE_KEM_ID, 2));
-const HPKE_SUITE_ID = concat(
-  utf8Encode('HPKE'),
-  i2osp(HPKE_KEM_ID, 2),
-  i2osp(HPKE_KDF_ID, 2),
-  i2osp(HPKE_AEAD_ID, 2),
-);
 const EMPTY = new Uint8Array(0);
+
+/** Which of the two suites a context runs. */
+export type HpkeSuiteName = 'x25519' | 'xwing';
+
+/** What differs between the two suites: the KEM's and the AEAD's ids, and `Nk`. */
+export interface HpkeSuite {
+  readonly name: HpkeSuiteName;
+  /** RFC 9180 §5.1's `suite_id`: `"HPKE" || kem_id || kdf_id || aead_id`. */
+  readonly suiteId: Uint8Array;
+  /** The AEAD's key length, which `LabeledExpand` writes into `key`'s derivation too. */
+  readonly nk: 16 | 32;
+}
+
+/** `"HPKE" || I2OSP(kem, 2) || I2OSP(kdf, 2) || I2OSP(aead, 2)`. */
+export function hpkeSuiteId(kemId: number, kdfId: number, aeadId: number): Uint8Array {
+  return concat(utf8Encode('HPKE'), i2osp(kemId, 2), i2osp(kdfId, 2), i2osp(aeadId, 2));
+}
+
+/** The two suites, by name. Each `suite_id` is checked as literal bytes in `hpke.test.ts`. */
+export const HPKE_SUITES: Readonly<Record<HpkeSuiteName, HpkeSuite>> = {
+  x25519: { name: 'x25519', suiteId: hpkeSuiteId(HPKE_KEM_ID, HPKE_KDF_ID, HPKE_AEAD_ID), nk: 16 },
+  xwing: {
+    name: 'xwing',
+    suiteId: hpkeSuiteId(HPKE_XWING_KEM_ID, HPKE_KDF_ID, HPKE_AES256_AEAD_ID),
+    nk: 32,
+  },
+};
+
+const CLASSICAL = HPKE_SUITES.x25519;
 
 // --- The public surface ------------------------------------------------------
 
 /** A request's sending side: seal to the recipient, export a secret. */
 export interface HpkeSenderContext {
+  /** The suite the context was set up in: its reply is derived in the same one. */
+  readonly suite: HpkeSuiteName;
   /** The encapsulated key, which travels in clear with the ciphertext. */
   readonly enc: Uint8Array;
   /** Seals the next message, at the next sequence number. */
@@ -94,6 +144,7 @@ export interface HpkeSenderContext {
 
 /** A request's receiving side: open in order, export a secret. */
 export interface HpkeRecipientContext {
+  readonly suite: HpkeSuiteName;
   readonly enc: Uint8Array;
   /** Opens the next message. A message out of order is `open-failed`. */
   open(aad: Uint8Array, ciphertext: Uint8Array): Promise<Uint8Array>;
@@ -143,8 +194,81 @@ export async function setupBaseRecipient<PrivateKey>(
 }
 
 /**
+ * `SetupBaseS` in the `xwing` suite (ADR 0109 D-1): a fresh X-Wing
+ * encapsulation to `recipientPublicKey` — a 1,216-byte key, whose ML-KEM half
+ * must pass FIPS 203 §7.2's check here as well as in the port — and the key
+ * schedule over `info` with `Nk` 32.
+ *
+ * @throws {HpkeError} `invalid-public-key`.
+ */
+export async function setupXWingSender<PrivateKey>(
+  port: HpkePrimitives<PrivateKey>,
+  kem: XWingEncapsulator,
+  recipientPublicKey: Uint8Array,
+  info: Uint8Array,
+): Promise<HpkeSenderContext> {
+  assertXWingPublicKey(recipientPublicKey);
+  let encapsulation: XWingEncapsulation;
+  try {
+    encapsulation = await kem.xwingEncapsulate(recipientPublicKey);
+  } catch {
+    throw new HpkeError(
+      'invalid-public-key',
+      'the public key was refused by X-Wing: it is not a usable MLKEM768-X25519 key',
+    );
+  }
+  return senderFromEncapsulation(port, HPKE_SUITES.xwing, encapsulation, info, {});
+}
+
+/**
+ * `SetupBaseR` in the `xwing` suite: X-Wing `Decaps` of `enc` with the
+ * instance's private half, and the key schedule over `info`.
+ *
+ * @throws {HpkeError} `invalid-public-key` for an `enc` that is not 1,120 bytes.
+ */
+export async function setupXWingRecipient<PortKey, KemKey>(
+  port: HpkePrimitives<PortKey>,
+  kem: Pick<XWingRecipientKem<KemKey>, 'xwingDecapsulate'>,
+  privateKey: KemKey,
+  enc: Uint8Array,
+  info: Uint8Array,
+  options: Pick<SetupOptions<PortKey>, 'messageLimit'> = {},
+): Promise<HpkeRecipientContext> {
+  if (enc.length !== XWING_ENC_BYTES) {
+    throw new HpkeError(
+      'invalid-public-key',
+      `an X-Wing encapsulated key is ${String(XWING_ENC_BYTES)} bytes`,
+    );
+  }
+  let sharedSecret: Uint8Array;
+  try {
+    sharedSecret = await kem.xwingDecapsulate(privateKey, enc);
+  } catch {
+    throw new HpkeError('invalid-public-key', 'the encapsulated key was refused by X-Wing');
+  }
+  if (sharedSecret.length !== XWING_SECRET_BYTES) {
+    throw new HpkeError('invalid-length', 'an X-Wing shared secret is 32 bytes');
+  }
+  return recipientFromSecret(port, HPKE_SUITES.xwing, sharedSecret, enc, info, options);
+}
+
+function assertXWingPublicKey(publicKey: Uint8Array): void {
+  if (!isWellFormedXWingPublicKey(publicKey)) {
+    throw new HpkeError(
+      'invalid-public-key',
+      'the recipient public key is not a well-formed X-Wing key: 1,216 bytes, its ML-KEM half reduced modulo q',
+    );
+  }
+}
+
+/** The `response_nonce` length of a suite: `max(Nn, Nk)`. */
+export function responseNonceBytes(suite: HpkeSuiteName): number {
+  return suite === 'xwing' ? HPKE_XWING_RESPONSE_NONCE_BYTES : HPKE_RESPONSE_NONCE_BYTES;
+}
+
+/**
  * The instance answers a request it opened (ADR 0047 D-2): a fresh
- * `response_nonce`, and keys from `Export("oyl response v1", 16)` and
+ * `response_nonce`, and keys from `Export("oyl response v1", Nk)` and
  * `enc || response_nonce`. Answering one request twice gives two different
  * keys, because the nonce is drawn here every time.
  */
@@ -152,7 +276,7 @@ export async function sealReply<PrivateKey>(
   port: HpkePrimitives<PrivateKey>,
   request: HpkeRecipientContext,
 ): Promise<HpkeReplySealer> {
-  const responseNonce = port.randomBytes(HPKE_RESPONSE_NONCE_BYTES);
+  const responseNonce = port.randomBytes(responseNonceBytes(request.suite));
   return replySealer(port, request, responseNonce, HPKE_RESPONSE_LABEL);
 }
 
@@ -189,14 +313,58 @@ export async function setupSender<PrivateKey>(
   info: Uint8Array,
   options: SetupOptions<PrivateKey>,
 ): Promise<HpkeSenderContext> {
-  const { sharedSecret, enc } = await encap(port, recipientPublicKey, options.ephemeral);
-  const schedule = await keySchedule(port, sharedSecret, info);
-  const aead = new AeadContext(port, schedule.key, schedule.baseNonce, options.messageLimit);
+  const encapsulation = await encap(port, recipientPublicKey, options.ephemeral);
+  return senderFromEncapsulation(port, CLASSICAL, encapsulation, info, options);
+}
+
+/** @internal A sender from a KEM's output, in `suite`. */
+export async function senderFromEncapsulation<PrivateKey>(
+  port: HpkePrimitives<PrivateKey>,
+  suite: HpkeSuite,
+  encapsulation: XWingEncapsulation,
+  info: Uint8Array,
+  options: Pick<SetupOptions<PrivateKey>, 'messageLimit'>,
+): Promise<HpkeSenderContext> {
+  const schedule = await keyScheduleIn(port, suite, encapsulation.sharedSecret, info);
+  const aead = new AeadContext(
+    port,
+    suite.nk,
+    schedule.key,
+    schedule.baseNonce,
+    options.messageLimit,
+  );
   return {
-    enc: enc.slice(),
+    suite: suite.name,
+    enc: encapsulation.enc.slice(),
     seal: (aad, plaintext) => aead.seal(aad, plaintext),
     export: (exporterContext, length) =>
-      exportSecret(port, schedule.exporterSecret, exporterContext, length),
+      exportSecret(port, suite, schedule.exporterSecret, exporterContext, length),
+  };
+}
+
+/** @internal A recipient from a KEM's shared secret, in `suite`. */
+export async function recipientFromSecret<PrivateKey>(
+  port: HpkePrimitives<PrivateKey>,
+  suite: HpkeSuite,
+  sharedSecret: Uint8Array,
+  enc: Uint8Array,
+  info: Uint8Array,
+  options: Pick<SetupOptions<PrivateKey>, 'messageLimit'>,
+): Promise<HpkeRecipientContext> {
+  const schedule = await keyScheduleIn(port, suite, sharedSecret, info);
+  const aead = new AeadContext(
+    port,
+    suite.nk,
+    schedule.key,
+    schedule.baseNonce,
+    options.messageLimit,
+  );
+  return {
+    suite: suite.name,
+    enc: enc.slice(),
+    open: (aad, ciphertext) => aead.open(aad, ciphertext),
+    export: (exporterContext, length) =>
+      exportSecret(port, suite, schedule.exporterSecret, exporterContext, length),
   };
 }
 
@@ -209,14 +377,7 @@ export async function setupRecipient<PrivateKey>(
   options: Pick<SetupOptions<PrivateKey>, 'messageLimit'>,
 ): Promise<HpkeRecipientContext> {
   const sharedSecret = await decap(port, enc, recipient);
-  const schedule = await keySchedule(port, sharedSecret, info);
-  const aead = new AeadContext(port, schedule.key, schedule.baseNonce, options.messageLimit);
-  return {
-    enc: enc.slice(),
-    open: (aad, ciphertext) => aead.open(aad, ciphertext),
-    export: (exporterContext, length) =>
-      exportSecret(port, schedule.exporterSecret, exporterContext, length),
-  };
+  return recipientFromSecret(port, CLASSICAL, sharedSecret, enc, info, options);
 }
 
 /** @internal The instance's side of a reply, with the nonce and label given. */
@@ -227,7 +388,7 @@ export async function replySealer<PrivateKey>(
   label: string,
 ): Promise<HpkeReplySealer> {
   const keys = await replyKeys(port, request, responseNonce, label);
-  const aead = new AeadContext(port, keys.key, keys.baseNonce, undefined);
+  const aead = new AeadContext(port, nkOf(request.suite), keys.key, keys.baseNonce, undefined);
   return {
     responseNonce: responseNonce.slice(),
     seal: (aad, plaintext) => aead.seal(aad, plaintext),
@@ -242,7 +403,7 @@ export async function replyOpener<PrivateKey>(
   label: string,
 ): Promise<HpkeReplyOpener> {
   const keys = await replyKeys(port, request, responseNonce, label);
-  const aead = new AeadContext(port, keys.key, keys.baseNonce, undefined);
+  const aead = new AeadContext(port, nkOf(request.suite), keys.key, keys.baseNonce, undefined);
   return { open: (aad, ciphertext) => aead.open(aad, ciphertext) };
 }
 
@@ -272,7 +433,7 @@ export async function decap<PrivateKey>(
   return extractAndExpand(port, dh, concat(enc, recipient.publicKey));
 }
 
-/** RFC 9180 §5.1 `KeySchedule`, `mode_base`, no PSK. @internal */
+/** RFC 9180 §5.1 `KeySchedule`, `mode_base`, no PSK, in the `x25519` suite. @internal */
 export async function keySchedule<PrivateKey>(
   port: HpkePrimitives<PrivateKey>,
   sharedSecret: Uint8Array,
@@ -282,15 +443,38 @@ export async function keySchedule<PrivateKey>(
   readonly baseNonce: Uint8Array;
   readonly exporterSecret: Uint8Array;
 }> {
-  const pskIdHash = await labeledExtract(port, HPKE_SUITE_ID, EMPTY, 'psk_id_hash', EMPTY);
-  const infoHash = await labeledExtract(port, HPKE_SUITE_ID, EMPTY, 'info_hash', info);
+  return keyScheduleIn(port, CLASSICAL, sharedSecret, info);
+}
+
+/**
+ * RFC 9180 §5.1 `KeySchedule` with `suite`'s `suite_id` and `Nk` — which a
+ * test may give as a vector's own (ADR 0109 D-3 item 3). @internal
+ */
+export async function keyScheduleIn<PrivateKey>(
+  port: HpkePrimitives<PrivateKey>,
+  suite: Pick<HpkeSuite, 'suiteId' | 'nk'>,
+  sharedSecret: Uint8Array,
+  info: Uint8Array,
+): Promise<{
+  readonly key: Uint8Array;
+  readonly baseNonce: Uint8Array;
+  readonly exporterSecret: Uint8Array;
+}> {
+  const id = suite.suiteId;
+  const pskIdHash = await labeledExtract(port, id, EMPTY, 'psk_id_hash', EMPTY);
+  const infoHash = await labeledExtract(port, id, EMPTY, 'info_hash', info);
   const context = concat(i2osp(HPKE_MODE_BASE, 1), pskIdHash, infoHash);
-  const secret = await labeledExtract(port, HPKE_SUITE_ID, sharedSecret, 'secret', EMPTY);
+  const secret = await labeledExtract(port, id, sharedSecret, 'secret', EMPTY);
   return {
-    key: await labeledExpand(port, HPKE_SUITE_ID, secret, 'key', context, KEY_BYTES),
-    baseNonce: await labeledExpand(port, HPKE_SUITE_ID, secret, 'base_nonce', context, NONCE_BYTES),
-    exporterSecret: await labeledExpand(port, HPKE_SUITE_ID, secret, 'exp', context, HASH_BYTES),
+    key: await labeledExpand(port, id, secret, 'key', context, suite.nk),
+    baseNonce: await labeledExpand(port, id, secret, 'base_nonce', context, NONCE_BYTES),
+    exporterSecret: await labeledExpand(port, id, secret, 'exp', context, HASH_BYTES),
   };
+}
+
+/** `Nk` of a suite by name. */
+function nkOf(suite: HpkeSuiteName): 16 | 32 {
+  return HPKE_SUITES[suite].nk;
 }
 
 /**
@@ -303,22 +487,22 @@ export async function keySchedule<PrivateKey>(
 export async function replyKeys<PrivateKey>(
   port: HpkePrimitives<PrivateKey>,
   request: {
+    readonly suite: HpkeSuiteName;
     readonly enc: Uint8Array;
     export(context: Uint8Array, length: number): Promise<Uint8Array>;
   },
   responseNonce: Uint8Array,
   label: string,
 ): Promise<{ readonly key: Uint8Array; readonly baseNonce: Uint8Array }> {
-  if (responseNonce.length !== HPKE_RESPONSE_NONCE_BYTES) {
-    throw new HpkeError(
-      'invalid-length',
-      `a response nonce is ${String(HPKE_RESPONSE_NONCE_BYTES)} bytes`,
-    );
+  const nonceBytes = responseNonceBytes(request.suite);
+  if (responseNonce.length !== nonceBytes) {
+    throw new HpkeError('invalid-length', `a response nonce is ${String(nonceBytes)} bytes`);
   }
-  const secret = await request.export(utf8Encode(label), KEY_BYTES);
+  const nk = nkOf(request.suite);
+  const secret = await request.export(utf8Encode(label), nk);
   const prk = await extract(port, concat(request.enc, responseNonce), secret);
   return {
-    key: await expand(port, prk, utf8Encode('key'), KEY_BYTES),
+    key: await expand(port, prk, utf8Encode('key'), nk),
     baseNonce: await expand(port, prk, utf8Encode('nonce'), NONCE_BYTES),
   };
 }
@@ -332,8 +516,9 @@ export async function replyKeys<PrivateKey>(
  * together can never compute one nonce. `open` is serialised, and moves the
  * counter only on success, as §5.2's `ContextR.Open` does.
  */
-class AeadContext<PrivateKey> {
+export class AeadContext<PrivateKey> {
   readonly #port: HpkePrimitives<PrivateKey>;
+  readonly #nk: 16 | 32;
   readonly #key: Uint8Array;
   readonly #baseNonce: Uint8Array;
   readonly #limit: bigint;
@@ -342,11 +527,13 @@ class AeadContext<PrivateKey> {
 
   constructor(
     port: HpkePrimitives<PrivateKey>,
+    nk: 16 | 32,
     key: Uint8Array,
     baseNonce: Uint8Array,
     limit: bigint | undefined,
   ) {
     this.#port = port;
+    this.#nk = nk;
     this.#key = key;
     this.#baseNonce = baseNonce;
     this.#limit = limit ?? HPKE_MESSAGE_LIMIT;
@@ -359,7 +546,9 @@ class AeadContext<PrivateKey> {
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
-    return this.#port.aes128GcmSeal(this.#key, nonce, aad, plaintext);
+    return this.#nk === 32
+      ? this.#port.aes256GcmSeal(this.#key, nonce, aad, plaintext)
+      : this.#port.aes128GcmSeal(this.#key, nonce, aad, plaintext);
   }
 
   open(aad: Uint8Array, ciphertext: Uint8Array): Promise<Uint8Array> {
@@ -368,7 +557,10 @@ class AeadContext<PrivateKey> {
       const nonce = computeNonce(this.#baseNonce, this.#sequence);
       let plaintext: Uint8Array;
       try {
-        plaintext = await this.#port.aes128GcmOpen(this.#key, nonce, aad, ciphertext);
+        plaintext =
+          this.#nk === 32
+            ? await this.#port.aes256GcmOpen(this.#key, nonce, aad, ciphertext)
+            : await this.#port.aes128GcmOpen(this.#key, nonce, aad, ciphertext);
       } catch {
         throw new HpkeError(
           'open-failed',
@@ -464,13 +656,14 @@ function isAllZero(bytes: Uint8Array): boolean {
 // --- HKDF on HMAC (RFC 5869) -------------------------------------------------
 
 /** RFC 9180 §5.3 `Context.Export`. */
-async function exportSecret<PrivateKey>(
+export async function exportSecret<PrivateKey>(
   port: HpkePrimitives<PrivateKey>,
+  suite: Pick<HpkeSuite, 'suiteId'>,
   exporterSecret: Uint8Array,
   exporterContext: Uint8Array,
   length: number,
 ): Promise<Uint8Array> {
-  return labeledExpand(port, HPKE_SUITE_ID, exporterSecret, 'sec', exporterContext, length);
+  return labeledExpand(port, suite.suiteId, exporterSecret, 'sec', exporterContext, length);
 }
 
 /** RFC 9180 §4 `LabeledExtract`. */

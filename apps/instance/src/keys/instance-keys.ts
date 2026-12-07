@@ -50,23 +50,50 @@
  * `encryptionKey` — takes no lease. The identity key is also claimed with a
  * guarded insert (`SqlStore.claimIdentityKey`), so a pass that finds another's
  * identity key already there signs with that one rather than making a second.
+ *
+ * ## The third key: X-Wing (#3913, ADR 0109 D-4, D-7)
+ *
+ * The **hybrid** key is an X-Wing (MLKEM768-X25519) key pair, published only
+ * in an `oyl-instance-key-v2` statement beside the classical one, and made and
+ * rotated WITH the X25519 key under the same serial. Three rules:
+ *
+ * - ⚠️ **Making a hybrid key always raises the serial.** A first hybrid key is
+ *   never added beside the classical key at that key's serial: it is a
+ *   ROTATION, a new classical key and the hybrid key together at a new serial,
+ *   so a device holding a negative probe answer for the old serial must probe
+ *   again (D-5's 48-hour bound rests on this).
+ * - **Phase 1 makes a first hybrid key only when asked**: the operator's
+ *   `instance-key rotate --hybrid`, or the early-refuse setting
+ *   (`OYL_INSTANCE_REFUSE_CLASSICAL_SEALING`, {@link InstanceKeysOptions.ensureHybrid}).
+ *   Once one exists, every rotation — the rule's, the operator's, a reset —
+ *   makes a new one with the classical key.
+ * - Without WebCrypto `MLKEM768-X25519` ({@link InstanceKeysOptions.xwing}) a
+ *   pass that would make a hybrid key writes nothing and says
+ *   {@link NO_HYBRID_ALGORITHM_SENTENCE}; the start check (`hybridStartRefusal`)
+ *   refuses to start an instance that holds one.
  */
 
 import {
   base32Unpadded,
   canonicalJson,
+  INSTANCE_HYBRID_KEM,
+  INSTANCE_HYBRID_KEY_PURPOSE,
   INSTANCE_IDENTITY_ROTATION_PURPOSE,
   INSTANCE_KEY_PURPOSE,
   instanceCard,
   instanceIdentityFingerprint,
   instanceIdentityRotationBytes,
+  instanceHybridKeyStatementBytes,
   instanceKeyId,
   instanceKeyStatementBytes,
+  parseInstanceHybridKeyStatement,
   parseInstanceKeyStatement,
   toHex,
+  type InstanceHybridKeyStatement,
   type InstanceIdentityRotation,
   type InstanceKeyStatement,
   type X25519KeyPair,
+  type XWingKeyPair,
 } from '@onyourleft/domain';
 
 import { logEvent, type LogSink } from '../log.ts';
@@ -106,6 +133,13 @@ export const NO_SECRET_SENTENCE =
 /** What every answer says when there is no origin to bind the keys to. */
 export const NO_ORIGIN_SENTENCE =
   'This instance has no keys and no sealed routes: OYL_INSTANCE_ORIGIN is not set.';
+/**
+ * What a pass that would make a hybrid key says when this runtime has no
+ * WebCrypto `MLKEM768-X25519` (ADR 0109 D-2): the operator's way out.
+ */
+export const NO_HYBRID_ALGORITHM_SENTENCE =
+  'This instance cannot make or use its X-Wing (MLKEM768-X25519) key: its Node has no WebCrypto MLKEM768-X25519. Run Node 26.10 or later with OpenSSL 3.5 or later.';
+
 /** What `show` says before any key has been made. */
 export const NO_KEYS_SENTENCE =
   'This instance has made no keys yet: it makes them on its first start with OYL_INSTANCE_SECRET_KEY set, or `operator instance-key init` does.';
@@ -146,7 +180,8 @@ export type InstanceKeyStore = Pick<
 >;
 
 /** Why the instance's keys cannot be used or changed now. */
-export type InstanceKeysProblem = 'no-secret' | 'no-origin' | 'no-keys' | 'unreadable' | 'busy';
+export type InstanceKeysProblem =
+  'no-secret' | 'no-origin' | 'no-keys' | 'unreadable' | 'busy' | 'no-hybrid-algorithm';
 
 /** Why the instance has no usable keys. A fixed sentence each, never a key. */
 export class InstanceKeysUnavailable extends Error {
@@ -162,7 +197,9 @@ export class InstanceKeysUnavailable extends Error {
             ? NO_KEYS_SENTENCE
             : code === 'busy'
               ? KEYS_BUSY_SENTENCE
-              : UNREADABLE_SENTENCE,
+              : code === 'no-hybrid-algorithm'
+                ? NO_HYBRID_ALGORITHM_SENTENCE
+                : UNREADABLE_SENTENCE,
     );
     this.code = code;
   }
@@ -170,7 +207,8 @@ export class InstanceKeysUnavailable extends Error {
 
 /** One statement as served: the members signed, and the signature. */
 export interface ServedStatement {
-  readonly statement: InstanceKeyStatement;
+  /** An `oyl-instance-key-v1` statement, or (#3913) an `oyl-instance-key-v2` one. */
+  readonly statement: InstanceKeyStatement | InstanceHybridKeyStatement;
   /** Ed25519 over the statement's RFC 8785 bytes, lowercase hex. */
   readonly signature: string;
 }
@@ -214,6 +252,13 @@ export interface InstanceKeysShown {
     readonly createdAt: number;
     readonly supersededAt: number | null;
   }[];
+  /** The X-Wing keys held (#3913), as {@link encryptionKeys}. Empty before the first. */
+  readonly hybridKeys: readonly {
+    readonly keyId: string;
+    readonly serial: number;
+    readonly createdAt: number;
+    readonly supersededAt: number | null;
+  }[];
 }
 
 export interface InstanceKeys {
@@ -227,12 +272,24 @@ export interface InstanceKeys {
   readonly configured: boolean;
   /** Apply the rule above, making keys if there are none. Throws {@link InstanceKeysUnavailable}. */
   maintain(): Promise<Maintenance>;
-  /** Make a new encryption key now; `dropOld` deletes every other one at once (D-10). */
+  /**
+   * Make a new encryption key now; `dropOld` deletes every other one at once
+   * (D-10). A hybrid key is made with it when one is held already, or when
+   * `hybrid` asks for the first (ADR 0109 D-4, D-7): same serial, one rotation.
+   */
   rotate(options?: {
     readonly dropOld?: boolean;
     /** Issue a serial above this, whatever the clock says (D-5, a restore). */
     readonly serialAbove?: number;
-  }): Promise<{ readonly keyId: string; readonly serial: number; readonly dropped: number }>;
+    /** Make a hybrid key in this rotation even if none is held yet (#3913). */
+    readonly hybrid?: boolean;
+  }): Promise<{
+    readonly keyId: string;
+    readonly serial: number;
+    readonly dropped: number;
+    /** The hybrid key made in this rotation, if one was. */
+    readonly hybridKeyId?: string;
+  }>;
   /**
    * Make a new identity key. Planned, the OLD key signs an endorsement of the
    * new one; `compromised`, it signs nothing. The old private half is deleted
@@ -256,7 +313,22 @@ export interface InstanceKeys {
    * which `maintain` has not deleted yet. `/v1/sealed` answers that
    * `instance_key_unknown`.
    */
-  encryptionKey(keyId: string): Promise<X25519KeyPair<InstanceCryptoKey> | undefined>;
+  encryptionKey(
+    keyId: string,
+  ): Promise<(X25519KeyPair<InstanceCryptoKey> & { readonly serial: number }) | undefined>;
+  /**
+   * The hybrid key `keyId` as an X-Wing recipient (#3913), under the same
+   * overlap rule as {@link encryptionKey}; `undefined` for a key not held, past
+   * its overlap, or — a box that lost the algorithm — one Node cannot import.
+   */
+  hybridKey(
+    keyId: string,
+  ): Promise<(XWingKeyPair<InstanceCryptoKey> & { readonly serial: number }) | undefined>;
+  /**
+   * Whether this instance holds a current hybrid key (ADR 0109 D-5): what
+   * every sealed reply's mark says, and what the card's flag says.
+   */
+  holdsHybridKey(): Promise<boolean>;
 }
 
 export interface InstanceKeysOptions {
@@ -272,6 +344,44 @@ export interface InstanceKeysOptions {
    * own result stands either way: the lease lapses on its own.
    */
   readonly log?: LogSink;
+  /**
+   * Whether this runtime has WebCrypto `MLKEM768-X25519` (`auth/crypto.ts`
+   * §`xwingAvailable`, asked once at start). `false` unless said: a pass that
+   * would make a hybrid key then writes nothing (#3913).
+   */
+  readonly xwing?: boolean;
+  /**
+   * The early-refuse setting is on (ADR 0109 D-7): a pass that finds no
+   * hybrid key makes one, as a rotation, before anything else.
+   */
+  readonly ensureHybrid?: boolean;
+}
+
+/**
+ * ADR 0109 D-2 and D-7's start check (#3913): the sentence the instance
+ * refuses to start with, or `undefined` to start. Refused when it holds a
+ * hybrid key and has no X-Wing (devices holding the mark would refuse to seal
+ * to it anyway, and a box that starts and fails every sealed request is harder
+ * to diagnose), and when the early-refuse setting is on and it could not hold
+ * one — no X-Wing, or no keys at all — because it would then refuse every
+ * sealed request.
+ */
+export function hybridStartRefusal(state: {
+  readonly holdsHybridKey: boolean;
+  readonly xwing: boolean;
+  readonly refuseClassical: boolean;
+  readonly keyed: boolean;
+}): string | undefined {
+  if (state.holdsHybridKey && !state.xwing) {
+    return `This instance holds an X-Wing key, so it does not start without one: ${NO_HYBRID_ALGORITHM_SENTENCE}`;
+  }
+  if (state.refuseClassical && !state.xwing) {
+    return `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING is on, which needs an X-Wing key: ${NO_HYBRID_ALGORITHM_SENTENCE} Or turn the setting off.`;
+  }
+  if (state.refuseClassical && !state.keyed) {
+    return 'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING is on, which needs an X-Wing key, and this instance has no keys: set OYL_INSTANCE_SECRET_KEY and OYL_INSTANCE_ORIGIN, or turn the setting off.';
+  }
+  return undefined;
 }
 
 /** The serial a new key takes: the clock seeds it, the highest issued floors it (D-5). */
@@ -395,10 +505,41 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
     return rows.reduce((highest, row) => Math.max(highest, row.serial ?? 0), 0);
   }
 
-  function currentOf(rows: readonly InstanceKeyRow[]): InstanceKeyRow | undefined {
+  function currentOf(
+    rows: readonly InstanceKeyRow[],
+    role: 'encryption' | 'hybrid' = 'encryption',
+  ): InstanceKeyRow | undefined {
     return rows
-      .filter((row) => row.role === 'encryption' && row.supersededAt === null)
+      .filter((row) => row.role === role && row.supersededAt === null)
       .sort((a, b) => (b.serial ?? 0) - (a.serial ?? 0))[0];
+  }
+
+  /** A hybrid key made beside `classical`, at ITS serial and time: one rotation (D-4). */
+  async function makeHybrid(classical: InstanceKeyRow): Promise<InstanceKeyRow> {
+    if (options.xwing !== true) throw new InstanceKeysUnavailable('no-hybrid-algorithm');
+    const { wrap, instanceOrigin } = keyed();
+    const made = await makeKey(await wrap, 'hybrid', instanceOrigin);
+    return rowOf(made, classical.createdAt, classical.serial);
+  }
+
+  /**
+   * A rotation (#3913): a new classical key, and with it a hybrid key when
+   * `withHybrid`. The hybrid key is made FIRST, before anything is written, so
+   * a runtime without X-Wing writes nothing at all.
+   */
+  async function rotateWith(
+    highestIssued: number,
+    withHybrid: boolean,
+    serialAbove?: number,
+  ): Promise<{ classical: InstanceKeyRow; hybrid: InstanceKeyRow | undefined }> {
+    if (withHybrid && options.xwing !== true) {
+      throw new InstanceKeysUnavailable('no-hybrid-algorithm');
+    }
+    const classical = await makeEncryption(highestIssued, serialAbove);
+    const hybrid = withHybrid ? await makeHybrid(classical) : undefined;
+    await writer.addEncryptionKey(classical);
+    if (hybrid !== undefined) await writer.addEncryptionKey(hybrid);
+    return { classical, hybrid };
   }
 
   /** The identity key's row and private half; throws `unreadable` if this secret cannot open it. */
@@ -442,8 +583,7 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
       throw new InstanceKeysUnavailable('unreadable');
     }
     const issuedAt = options.now();
-    const statement: InstanceKeyStatement = {
-      purpose: INSTANCE_KEY_PURPOSE,
+    const members = {
       instanceOrigin,
       keyId: key.keyId,
       encryptionKey: toHex(key.publicKey),
@@ -452,7 +592,22 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
       issuedAt,
       notAfter: issuedAt + STATEMENT_LIFE_SECONDS,
     };
-    const signature = await signWith(identity, instanceKeyStatementBytes(statement));
+    let statement: InstanceKeyStatement | InstanceHybridKeyStatement;
+    let bytes: Uint8Array;
+    if (key.role === 'hybrid') {
+      const hybrid: InstanceHybridKeyStatement = {
+        purpose: INSTANCE_HYBRID_KEY_PURPOSE,
+        kem: INSTANCE_HYBRID_KEM,
+        ...members,
+      };
+      statement = hybrid;
+      bytes = instanceHybridKeyStatementBytes(hybrid);
+    } else {
+      const classical: InstanceKeyStatement = { purpose: INSTANCE_KEY_PURPOSE, ...members };
+      statement = classical;
+      bytes = instanceKeyStatementBytes(classical);
+    }
+    const signature = await signWith(identity, bytes);
     await writer.putInstanceKeyStatement(
       {
         keyId: key.keyId,
@@ -499,28 +654,50 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
       }
     }
     let current = currentOf(rows);
+    let currentHybrid = currentOf(rows, 'hybrid');
+    // Once a hybrid key is held, every rotation makes one; the early-refuse
+    // setting asks for the first (ADR 0109 D-7). Its absence then IS a reason
+    // to rotate: a hybrid key is never added at an existing serial (D-4).
+    const wantHybrid = currentHybrid !== undefined || options.ensureHybrid === true;
     let rotated = false;
     const now = options.now();
     if (current === undefined) {
-      current = await makeEncryption(highestSerial(rows));
-      await writer.addEncryptionKey(current);
+      ({ classical: current, hybrid: currentHybrid } = await rotateWith(
+        highestSerial(rows),
+        wantHybrid,
+      ));
       made = true;
-    } else if (now >= current.createdAt + ENCRYPTION_KEY_LIFE_SECONDS) {
-      current = await makeEncryption(highestSerial(rows));
-      await writer.addEncryptionKey(current);
+    } else if (
+      now >= current.createdAt + ENCRYPTION_KEY_LIFE_SECONDS ||
+      (wantHybrid && currentHybrid === undefined)
+    ) {
+      ({ classical: current, hybrid: currentHybrid } = await rotateWith(
+        highestSerial(rows),
+        wantHybrid,
+      ));
       rotated = true;
     }
-    let notAfter = newestNotAfter(await store.listInstanceKeyStatements(), current.keyId);
+    const statements = await store.listInstanceKeyStatements();
+    let notAfter = newestNotAfter(statements, current.keyId);
     let signed = false;
     // A new identity key signs afresh: nothing it signed exists yet.
     if (made || notAfter === undefined || notAfter - now < RESIGN_BELOW_SECONDS) {
       notAfter = await sign(identity.key, current);
       signed = true;
     }
+    let hybridNotAfter: number | undefined;
+    if (currentHybrid !== undefined) {
+      hybridNotAfter = newestNotAfter(statements, currentHybrid.keyId);
+      if (made || hybridNotAfter === undefined || hybridNotAfter - now < RESIGN_BELOW_SECONDS) {
+        // Re-signing needs no X-Wing: only the identity key signs.
+        hybridNotAfter = await sign(identity.key, currentHybrid);
+        signed = true;
+      }
+    }
     rows = await store.listInstanceKeys();
     const expired = rows.filter(
       (row) =>
-        row.role === 'encryption' &&
+        row.role !== 'identity' &&
         row.supersededAt !== null &&
         now >= row.supersededAt + OLD_KEY_KEPT_SECONDS,
     );
@@ -530,8 +707,9 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
     const due = [
       current.createdAt + ENCRYPTION_KEY_LIFE_SECONDS,
       notAfter - RESIGN_BELOW_SECONDS,
+      ...(hybridNotAfter === undefined ? [] : [hybridNotAfter - RESIGN_BELOW_SECONDS]),
       ...kept
-        .filter((row) => row.role === 'encryption' && row.supersededAt !== null)
+        .filter((row) => row.role !== 'identity' && row.supersededAt !== null)
         .map((row) => (row.supersededAt ?? 0) + OLD_KEY_KEPT_SECONDS),
     ];
     return { made, rotated, signed, deleted: expired.length, nextDueAt: Math.min(...due) };
@@ -558,21 +736,28 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
     if (identity === undefined) throw new InstanceKeysUnavailable('no-keys');
     const identityKey = toHex(identity.publicKey);
     const fingerprint = await instanceIdentityFingerprint(sha256, instanceOrigin, identityKey);
-    return {
-      instanceOrigin,
-      identityKey,
-      fingerprint: toHex(fingerprint),
-      fingerprintBase32: base32Unpadded(fingerprint),
-      card: instanceCard(instanceOrigin, fingerprint),
-      encryptionKeys: rows
-        .filter((row) => row.role === 'encryption')
+    const listed = (role: 'encryption' | 'hybrid') =>
+      rows
+        .filter((row) => row.role === role)
         .sort((a, b) => (b.serial ?? 0) - (a.serial ?? 0))
         .map((row) => ({
           keyId: row.keyId,
           serial: row.serial ?? 0,
           createdAt: row.createdAt,
           supersededAt: row.supersededAt,
-        })),
+        }));
+    return {
+      instanceOrigin,
+      identityKey,
+      fingerprint: toHex(fingerprint),
+      fingerprintBase32: base32Unpadded(fingerprint),
+      // The card carries the hybrid-required flag once a hybrid key is held
+      // (ADR 0109 D-5): a device that pins from it holds the mark at once.
+      card: instanceCard(instanceOrigin, fingerprint, {
+        hybridRequired: currentOf(rows, 'hybrid') !== undefined,
+      }),
+      encryptionKeys: listed('encryption'),
+      hybridKeys: listed('hybrid'),
     };
   }
 
@@ -586,16 +771,26 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
         const rows = await store.listInstanceKeys();
         const identity = await identityOf(rows);
         if (identity === undefined) throw new InstanceKeysUnavailable('no-keys');
-        const key = await makeEncryption(highestSerial(rows), rotation.serialAbove);
-        await writer.addEncryptionKey(key);
+        const made = await rotateWith(
+          highestSerial(rows),
+          rotation.hybrid === true || currentOf(rows, 'hybrid') !== undefined,
+          rotation.serialAbove,
+        );
+        const key = made.classical;
         await sign(identity.key, key);
+        if (made.hybrid !== undefined) await sign(identity.key, made.hybrid);
         const old =
           rotation.dropOld === true
-            ? rows.filter((row) => row.role === 'encryption').map((row) => row.keyId)
+            ? rows.filter((row) => row.role !== 'identity').map((row) => row.keyId)
             : [];
         await writer.deleteInstanceKeys(old);
         for (const keyId of old) unwrapped.delete(keyId);
-        return { keyId: key.keyId, serial: key.serial ?? 0, dropped: old.length };
+        return {
+          keyId: key.keyId,
+          serial: key.serial ?? 0,
+          dropped: old.length,
+          ...(made.hybrid === undefined ? {} : { hybridKeyId: made.hybrid.keyId }),
+        };
       }),
 
     rotateIdentity: (rotation) =>
@@ -634,19 +829,28 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
         // The current encryption key's statements went with the old identity: sign it again.
         const current = currentOf(rows);
         if (current !== undefined) await sign(next.key, current);
+        const currentHybrid = currentOf(rows, 'hybrid');
+        if (currentHybrid !== undefined) await sign(next.key, currentHybrid);
         return show();
       }),
 
     reset: () =>
       leased(async () => {
-        const highest = highestSerial(await store.listInstanceKeys());
+        const before = await store.listInstanceKeys();
+        const highest = highestSerial(before);
+        // A reset is a rotation too: an instance that held a hybrid key makes
+        // a new one (ADR 0109 D-7), and with no X-Wing it writes nothing.
+        const withHybrid = currentOf(before, 'hybrid') !== undefined;
+        if (withHybrid && options.xwing !== true) {
+          throw new InstanceKeysUnavailable('no-hybrid-algorithm');
+        }
         await writer.clearInstanceKeys();
         unwrapped.clear();
         const identity = await makeIdentity();
         await writer.putInstanceKey(identity.row);
-        const key = await makeEncryption(highest);
-        await writer.addEncryptionKey(key);
-        await sign(identity.key, key);
+        const made = await rotateWith(highest, withHybrid);
+        await sign(identity.key, made.classical);
+        if (made.hybrid !== undefined) await sign(identity.key, made.hybrid);
         return show();
       }),
 
@@ -660,7 +864,7 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
       const identity = rows.find((row) => row.role === 'identity');
       if (identity === undefined) throw new InstanceKeysUnavailable('no-keys');
       const held = new Map(
-        rows.filter((row) => row.role === 'encryption').map((row) => [row.keyId, row]),
+        rows.filter((row) => row.role !== 'identity').map((row) => [row.keyId, row]),
       );
       const statements = await store.listInstanceKeyStatements();
       const newest = new Map<string, InstanceKeyStatementRow>();
@@ -671,7 +875,8 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
         if (seen === undefined || each.issuedAt > seen.issuedAt) newest.set(each.keyId, each);
       }
       const served = [...newest.values()].flatMap((each) => {
-        const statement = parseInstanceKeyStatement(JSON.parse(each.body));
+        const body: unknown = JSON.parse(each.body);
+        const statement = parseInstanceKeyStatement(body) ?? parseInstanceHybridKeyStatement(body);
         return statement === undefined ? [] : [{ statement, signature: each.signature }];
       });
       served.sort((a, b) => b.statement.serial - a.statement.serial);
@@ -684,6 +889,24 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
       return { identityKey: toHex(identity.publicKey), statements: served, endorsements };
     },
 
+    async hybridKey(keyId) {
+      const row = (await store.listInstanceKeys()).find(
+        (each) => each.role === 'hybrid' && each.keyId === keyId,
+      );
+      if (row === undefined) return undefined;
+      if (row.supersededAt !== null && options.now() >= row.supersededAt + OLD_KEY_KEPT_SECONDS) {
+        return undefined;
+      }
+      const privateKey = await privateOf(row);
+      return privateKey === undefined
+        ? undefined
+        : { publicKey: row.publicKey, privateKey, serial: row.serial ?? 0 };
+    },
+
+    async holdsHybridKey() {
+      return currentOf(await store.listInstanceKeys(), 'hybrid') !== undefined;
+    },
+
     async encryptionKey(keyId) {
       const row = (await store.listInstanceKeys()).find(
         (each) => each.role === 'encryption' && each.keyId === keyId,
@@ -693,7 +916,9 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
         return undefined;
       }
       const privateKey = await privateOf(row);
-      return privateKey === undefined ? undefined : { publicKey: row.publicKey, privateKey };
+      return privateKey === undefined
+        ? undefined
+        : { publicKey: row.publicKey, privateKey, serial: row.serial ?? 0 };
     },
   };
 }

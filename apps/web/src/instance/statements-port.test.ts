@@ -231,6 +231,8 @@ describe('the statements of reasons about this rider (#910)', () => {
       '/v1/auth/challenge',
       '/v1/sealed',
       '/v1/sealed',
+      // #3913: the held session's refusal was plaintext, so a probe goes first.
+      '/v1/sealed',
     ]);
   });
 
@@ -252,6 +254,8 @@ describe('the statements of reasons about this rider (#910)', () => {
       '/v1/instance/keys',
       '/v1/auth/challenge',
       '/v1/sealed',
+      '/v1/sealed',
+      // #3913: the held session's refusal was plaintext, so a probe goes first.
       '/v1/sealed',
     ]);
     expect(await port.read()).toEqual({
@@ -342,6 +346,8 @@ describe('a SUSPENDED rider takes their data out and deletes their account (#151
       '/v1/auth/challenge',
       '/v1/sealed',
       '/v1/sealed',
+      // #3913: the held session's refusal was plaintext, so a probe goes first.
+      '/v1/sealed',
     ]);
   });
 
@@ -358,6 +364,8 @@ describe('a SUSPENDED rider takes their data out and deletes their account (#151
       '/v1/sealed',
       '/v1/instance/keys',
       '/v1/auth/challenge',
+      '/v1/sealed',
+      // #3913: the held session's refusal was plaintext, so a probe goes first.
       '/v1/sealed',
       '/v1/auth/challenge',
       '/v1/sealed',

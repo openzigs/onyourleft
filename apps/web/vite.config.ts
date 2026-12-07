@@ -21,6 +21,7 @@ import react from '@vitejs/plugin-react';
 import { build, defineConfig, type Plugin } from 'vite';
 
 import { POSE_DIRECTORY, POSE_WORKER_CHUNK } from './src/camera/pose-files';
+import { appVersionDefine } from './tools/app-version/app-version';
 import { lazyViewsStayLazy } from './tools/bundle/entry-graph';
 import { captureOutDir, captureStaysOut } from './tools/capture/capture-stays-out';
 import { demoStaysOut } from './tools/demo/demo-stays-out';
@@ -197,6 +198,8 @@ function byteSize(
 }
 
 export default defineConfig({
+  // #3913, ADR 0109 D-7: the release version every sealed request carries.
+  define: appVersionDefine(join(ROOT, '../..')),
   // #530: the pose model's runtime, from this origin. Before the service
   // worker's plugin, which is `enforce: 'post'` anyway, so the file it emits
   // is in the list the precache is derived from — and excluded from it by

@@ -234,7 +234,15 @@ const statusSchema: Schema = {
     /** The instance keys' state by name: `ready`, or why not. */
     keys: {
       type: 'string',
-      enum: ['ready', 'no-secret', 'no-origin', 'no-keys', 'unreadable', 'busy'],
+      enum: [
+        'ready',
+        'no-secret',
+        'no-origin',
+        'no-keys',
+        'unreadable',
+        'busy',
+        'no-hybrid-algorithm',
+      ],
     },
   },
   required: [
@@ -439,7 +447,15 @@ const roomSchema: Schema = {
   additionalProperties: false,
 };
 
-const KEYS_STATES = ['ready', 'no-secret', 'no-origin', 'no-keys', 'unreadable', 'busy'] as const;
+const KEYS_STATES = [
+  'ready',
+  'no-secret',
+  'no-origin',
+  'no-keys',
+  'unreadable',
+  'busy',
+  'no-hybrid-algorithm',
+] as const;
 
 export const OPERATE_ROUTES: readonly Route[] = [
   {

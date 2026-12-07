@@ -696,8 +696,9 @@ export type HostedKeyPut =
 export interface InstanceKeyRow {
   /** 16 lowercase hex: the first 8 bytes of SHA-256 over the public key. */
   readonly keyId: string;
-  readonly role: 'identity' | 'encryption';
-  /** The raw 32-byte public key. */
+  /** `hybrid`: the X-Wing key (#3913, ADR 0109 D-4), serialled with the encryption key. */
+  readonly role: 'identity' | 'encryption' | 'hybrid';
+  /** The raw public key: 32 bytes, or a hybrid key's 1,216. */
   readonly publicKey: Uint8Array;
   readonly iv: Uint8Array;
   readonly wrapped: Uint8Array;
@@ -1995,6 +1996,13 @@ export interface SqlStore {
     at: number,
     forgetBefore: number,
   ): Promise<'recorded' | 'replayed'>;
+  /**
+   * ADR 0109 D-5's tripwire (#3913): remember that `deviceKey` sealed a `v: 2`
+   * request at `at`. Idempotent: the first time is kept.
+   */
+  recordHybridDevice(deviceKey: string, at: number): Promise<void>;
+  /** Whether `deviceKey` has ever sealed a `v: 2` request to this instance. */
+  sealedHybridBefore(deviceKey: string): Promise<boolean>;
   /**
    * Revoke one of this athlete's keys, and every session and unspent link
    * code it holds. `not_found` when the athlete holds no such key.
@@ -4542,6 +4550,25 @@ function storeOver(
           .where('athlete_id', '=', athleteId)
           .where('public_key', '=', publicKey)
           .execute();
+      }),
+
+    recordHybridDevice: (deviceKey, at) =>
+      exclusive(async () => {
+        await db
+          .insertInto('sealed_hybrid_device')
+          .values({ device_key: deviceKey, first_at: at })
+          .onConflict((conflict) => conflict.column('device_key').doNothing())
+          .execute();
+      }),
+
+    sealedHybridBefore: (deviceKey) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('sealed_hybrid_device')
+          .select('device_key')
+          .where('device_key', '=', deviceKey)
+          .executeTakeFirst();
+        return row !== undefined;
       }),
 
     recordSealedRequest: (encSha256, at, forgetBefore) =>
@@ -9231,10 +9258,12 @@ function storeOver(
     addEncryptionKey: (key) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
+          // An encryption key supersedes the current encryption key, and a
+          // hybrid key the current hybrid key (#3913): never each other.
           await trx
             .updateTable('instance_key')
             .set({ superseded_at: key.createdAt })
-            .where('role', '=', 'encryption')
+            .where('role', '=', key.role)
             .where('superseded_at', 'is', null)
             .execute();
           await trx.insertInto('instance_key').values(instanceKeyValues(key)).execute();

@@ -115,6 +115,33 @@
  * The instance key is the caller's: from a statement verified under the
  * identity key the device pinned (#1190). Which routes are called sealed is
  * #1192's.
+ *
+ * ## Which suite, and the probe (#3913, ADR 0109 D-5)
+ *
+ * With {@link SealedCallDependencies.hybrid}, before anything is sealed:
+ *
+ * 1. **A trusted hybrid key** (`oyl-instance-key-v2`): the device sets its
+ *    mark and seals `v: 2` to it.
+ * 2. **The mark and no trusted hybrid key**: the keys are read once more, and
+ *    with still none **nothing is sent** (`no-hybrid-key`): a marked device
+ *    never seals `v: 1` to that instance.
+ * 3. **No mark**: a `v: 1` request goes only once a probe's answer for the
+ *    classical key's serial has been READ, and the device is not in "probes
+ *    only". Otherwise a probe goes first — `POST /v1/sealed/probe`, no body,
+ *    no session, no signature, a fresh `enc` every time — and only a SEALED
+ *    reply answers it: with the mark (or `hybrid: true`) the device sets the
+ *    mark and reads the keys again; **any sealed reply with no mark is a
+ *    negative answer for that serial, whatever it says** — an instance older
+ *    than the build answers the probe's unknown path with a sealed
+ *    `unauthenticated`; a plaintext reply, or none, is no answer, and the
+ *    probe is retried only under the back-off (`hybrid-sealing.ts`).
+ *
+ * After it: every sealed reply's mark is kept (whole answers and stream
+ * events); a `v: 1` request with no readable sealed reply puts the device in
+ * "probes only"; a plaintext `sealed_version_refused` to a `v: 1` request
+ * sends the device back to the probe (once), and is never "update the app" —
+ * it is plaintext, so it may be the edge's (D-7). Every request carries the
+ * app's version in its frame header (`appVersion`, D-7).
  */
 
 import {
@@ -126,13 +153,17 @@ import {
   sealRequest,
   utf8Decode,
   utf8Encode,
+  SEALED_PROBE_PATH,
   type HpkePrimitives,
   type SealedEvent,
   type SealedInstanceKey,
   type SealedRequest,
   type Sha256,
   type SigningKey,
+  type XWingEncapsulator,
 } from '@onyourleft/domain';
+
+import { readHybridState, writeHybridState, type ProbeBackoff } from './hybrid-sealing';
 
 import { instanceAddress } from './address';
 
@@ -190,7 +221,20 @@ export interface InstanceHttp {
 /** Why a request was never made, or never answered. */
 export class InstanceUnreachableError extends Error {
   override readonly name = 'InstanceUnreachableError';
-  constructor(readonly why: 'refused-address' | 'refused-path' | 'no-answer' | 'too-large') {
+  /**
+   * #3913 (ADR 0109 D-5): `waiting-for-instance` — a probe must be answered
+   * first and is waiting under its back-off; `no-hybrid-key` — the device
+   * holds the mark and trusts no post-quantum key. Nothing was sent for either.
+   */
+  constructor(
+    readonly why:
+      | 'refused-address'
+      | 'refused-path'
+      | 'no-answer'
+      | 'too-large'
+      | 'waiting-for-instance'
+      | 'no-hybrid-key',
+  ) {
     super(`The instance could not be reached: ${why}.`);
   }
 }
@@ -507,6 +551,34 @@ export interface SealedCallDependencies {
    * refusal is the answer.
    */
   readonly refreshKey?: (used: SealedInstanceKey) => Promise<SealedInstanceKey | undefined>;
+  /**
+   * The X-Wing suite and the probe (#3913, ADR 0109 D-5). Every app path
+   * hands it in; without it a call is sealed classically as before #3913,
+   * which only a test does.
+   */
+  readonly hybrid?: HybridSealing;
+}
+
+/** What a sealed call needs for ADR 0109 D-5: the suite, the mark and the probe. */
+export interface HybridSealing {
+  /** X-Wing's `Encaps`: `@onyourleft/store`'s `webXWingEncapsulator`. */
+  readonly xwing: XWingEncapsulator;
+  /** The app's version, which every request's frame header carries (D-7). */
+  readonly appVersion?: string;
+  /** Where the mark, the negative answer and "probes only" are kept, by origin. */
+  readonly storage: {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+  };
+  /** The X-Wing key from a TRUSTED `oyl-instance-key-v2` statement, now, or `undefined`. */
+  readonly hybridKey?: SealedInstanceKey;
+  /** The keys read again and judged under the pin: the classical and the hybrid key trusted now. */
+  readonly refresh: () => Promise<{
+    readonly classical?: SealedInstanceKey;
+    readonly hybrid?: SealedInstanceKey;
+  }>;
+  /** This instance's probe back-off: one per port, so every call shares it. */
+  readonly backoff: ProbeBackoff;
 }
 
 export interface SealedCallOptions {
@@ -585,6 +657,12 @@ export interface SealedInstance {
     options?: SealedCallOptions,
   ): Promise<{ readonly status: number; readonly bytes: Uint8Array }>;
   stream(path: string, options: SealedStreamOptions): Promise<SealedStreamResult>;
+  /**
+   * The rider's tap (ADR 0109 D-5): one probe at once, the back-off started
+   * again — `false` when the last tap was too recent and nothing was sent.
+   * Resolves once the probe's answer was read; throws as a call does.
+   */
+  probeNow(): Promise<boolean>;
 }
 
 function isSealedReply(body: unknown): boolean {
@@ -601,6 +679,11 @@ function staleTime(body: unknown): number | undefined {
 /** Whether a plaintext refusal says the instance does not hold the key a request was sealed to. */
 function keyUnknown(body: unknown): boolean {
   return (body as { error?: { code?: unknown } } | null)?.error?.code === 'instance_key_unknown';
+}
+
+/** Whether a plaintext refusal is the early-refuse setting's (ADR 0109 D-7). */
+function versionRefused(body: unknown): boolean {
+  return (body as { error?: { code?: unknown } } | null)?.error?.code === 'sealed_version_refused';
 }
 
 /**
@@ -673,7 +756,128 @@ export function sealedInstance(
       ...(sealing.signingKey === null ? {} : { signer: sealing.signingKey }),
       ...(extra.lastEventId === undefined ? {} : { lastEventId: extra.lastEventId }),
       ...(extra.pastedKey === true ? { minimumPadding: PASTED_KEY_PAD_BYTES } : {}),
+      ...(hybrid === undefined ? {} : { xwing: hybrid.xwing }),
+      ...(hybrid?.appVersion === undefined ? {} : { appVersion: hybrid.appVersion }),
     });
+  }
+
+  // --- ADR 0109 D-5: the suite, the mark and the probe (#3913) ----------------
+
+  const hybrid = sealing.hybrid;
+  let hybridKey = hybrid?.hybridKey;
+  const state = () => (hybrid === undefined ? undefined : readHybridState(hybrid.storage, origin));
+  const keep = (change: Parameters<typeof writeHybridState>[2]) => {
+    if (hybrid !== undefined) writeHybridState(hybrid.storage, origin, change);
+  };
+
+  /** The keys read again: both kept for every later request. */
+  async function refreshed(): Promise<void> {
+    if (hybrid === undefined) return;
+    const keys = await hybrid.refresh();
+    if (keys.classical !== undefined) instanceKey = keys.classical;
+    hybridKey = keys.hybrid;
+    if (hybridKey !== undefined) keep({ hybridRequired: true });
+  }
+
+  /**
+   * One probe, sealed `v: 1` to the classical key: `true` when its answer was
+   * READ (the state is then the answer's), and an `InstanceUnreachableError`
+   * `waiting-for-instance` when there was none — or the back-off says wait.
+   */
+  async function probe(): Promise<void> {
+    if (hybrid === undefined) return;
+    if (!hybrid.backoff.mayProbe(now())) throw new InstanceUnreachableError('waiting-for-instance');
+    const key = instanceKey;
+    const unanswered = (): never => {
+      hybrid.backoff.failed(now());
+      throw new InstanceUnreachableError('waiting-for-instance');
+    };
+    let answer: Awaited<ReturnType<typeof whole>>;
+    for (let attempt = 0; ; attempt += 1) {
+      // A fresh encapsulation every attempt: never the same bytes twice.
+      const sealed = await sealRequest({
+        primitives: sealing.primitives,
+        sha256: sealing.sha256,
+        instanceOrigin: origin,
+        instanceKey: key,
+        sessionToken: null,
+        method: 'POST',
+        path: SEALED_PROBE_PATH,
+        body: null,
+        issuedAt: Math.floor(now() / 1000) + sealing.clock.offsetSeconds(origin),
+        ...(hybrid.appVersion === undefined ? {} : { appVersion: hybrid.appVersion }),
+      });
+      try {
+        answer = await whole(
+          sealed,
+          await post(sealed, undefined, INSTANCE_TIMEOUT_MILLISECONDS),
+          MAXIMUM_INSTANCE_ANSWER_BYTES,
+        );
+      } catch {
+        return unanswered();
+      }
+      // A plaintext answer is no answer: an edge could have written it.
+      if (!answer.sealed) return unanswered();
+      const instanceTime = staleTime(answer.body);
+      if (instanceTime === undefined || attempt > 0) break;
+      learnOffset(instanceTime);
+    }
+    hybrid.backoff.succeeded();
+    const said = answer.body as { hybrid?: unknown } | null;
+    if (answer.hybridRequired || said?.hybrid === true) {
+      keep({ hybridRequired: true, probesOnly: false });
+      await refreshed();
+      return;
+    }
+    // ANY sealed reply opened under the probe's own keys with no mark — an
+    // older instance's sealed `unauthenticated` included — is a negative
+    // answer, for the serial the probe was sealed to and no other.
+    keep({ negativeSerial: key.serial, probesOnly: false });
+  }
+
+  /** The key the next request is sealed to, after the probe when one is owed (D-5). */
+  async function suiteKey(): Promise<SealedInstanceKey> {
+    if (hybrid === undefined) return instanceKey;
+    for (let step = 0; step < 3; step += 1) {
+      if (hybridKey !== undefined) {
+        keep({ hybridRequired: true });
+        return hybridKey;
+      }
+      const held = state();
+      if (held?.hybridRequired === true) {
+        await refreshed();
+        if (hybridKey !== undefined) return hybridKey;
+        throw new InstanceUnreachableError('no-hybrid-key');
+      }
+      if (
+        held?.probesOnly !== true &&
+        instanceKey.serial !== undefined &&
+        held?.negativeSerial === instanceKey.serial
+      ) {
+        return instanceKey;
+      }
+      await probe();
+    }
+    throw new InstanceUnreachableError('waiting-for-instance');
+  }
+
+  /** What a request's answer says for D-5: the mark kept, or "probes only" after none. */
+  function observed(key: SealedInstanceKey, answer: { sealed: boolean; hybridRequired?: boolean }) {
+    if (hybrid === undefined) return;
+    if (answer.sealed && answer.hybridRequired === true) keep({ hybridRequired: true });
+    else if (!answer.sealed && key.hybrid !== true) keep({ probesOnly: true });
+  }
+
+  /** A `v: 1` request that got no answer at all: probes only, then the error as it was. */
+  function unanswered(key: SealedInstanceKey, error: unknown): never {
+    if (
+      error instanceof InstanceUnreachableError &&
+      error.why === 'no-answer' &&
+      key.hybrid !== true
+    ) {
+      keep({ probesOnly: true });
+    }
+    throw error;
   }
 
   async function post(
@@ -719,7 +923,7 @@ export function sealedInstance(
     const raw = await boundedBytes(response, sealedEnvelopeLimit(innerLimit));
     const body = parsed(new TextDecoder().decode(raw));
     if (response.status !== 200)
-      return { status: response.status, body, bytes: raw, sealed: false };
+      return { status: response.status, body, bytes: raw, sealed: false, hybridRequired: false };
     if (!isSealedReply(body)) throw new InstanceUnreachableError('no-answer');
     try {
       const reply = await sealed.openReply(body);
@@ -729,6 +933,7 @@ export function sealedInstance(
         body: parsed(utf8Decode(reply.body) ?? ''),
         bytes: reply.body,
         sealed: true,
+        hybridRequired: reply.hybridRequired,
       };
     } catch (error) {
       if (error instanceof InstanceUnreachableError) throw error;
@@ -756,7 +961,14 @@ export function sealedInstance(
    * key that is not `used`, which every later request is then sealed to.
    */
   async function rekeyed(used: SealedInstanceKey, answer: { sealed: boolean; body: unknown }) {
-    if (answer.sealed || !keyUnknown(answer.body) || sealing.refreshKey === undefined) return false;
+    if (answer.sealed || !keyUnknown(answer.body)) return false;
+    if (used.hybrid === true) {
+      // #3913: the hybrid key was refused: read both keys again.
+      if (hybrid === undefined) return false;
+      await refreshed();
+      return hybridKey !== undefined && hybridKey.keyId !== used.keyId;
+    }
+    if (sealing.refreshKey === undefined) return false;
     const fresh = await sealing.refreshKey(used);
     if (fresh === undefined || fresh.keyId === used.keyId) return false;
     instanceKey = fresh;
@@ -786,12 +998,36 @@ export function sealedInstance(
     );
     const sendTo = async (key: SealedInstanceKey) => {
       const sealed = await seal(key, method, inner, options.body, options.token, options);
-      return whole(sealed, await post(sealed, options.token, timeout), limit);
+      let answer: Awaited<ReturnType<typeof whole>>;
+      try {
+        answer = await whole(sealed, await post(sealed, options.token, timeout), limit);
+      } catch (error) {
+        return unanswered(key, error);
+      }
+      observed(key, answer);
+      return answer;
     };
     const attempt = async () => {
-      const key = instanceKey;
-      const answer = await sendTo(key);
-      return (await rekeyed(key, answer)) ? sendTo(instanceKey) : answer;
+      let key = await suiteKey();
+      let answer = await sendTo(key);
+      if (await rekeyed(key, answer)) {
+        key = await suiteKey();
+        answer = await sendTo(key);
+      }
+      // D-7: plaintext, so maybe the edge's. Never "update the app": read the
+      // keys again and probe — once — and send again under what that says.
+      if (
+        !answer.sealed &&
+        key.hybrid !== true &&
+        hybrid !== undefined &&
+        versionRefused(answer.body)
+      ) {
+        keep({ negativeSerial: undefined, probesOnly: true });
+        await refreshed();
+        key = await suiteKey();
+        answer = await sendTo(key);
+      }
+      return answer;
     };
     const first = await attempt();
     const instanceTime = first.sealed ? staleTime(first.body) : undefined;
@@ -827,23 +1063,30 @@ export function sealedInstance(
         const sealed = await seal(key, options.method ?? 'GET', path, options.body, options.token, {
           ...(options.lastEventId === undefined ? {} : { lastEventId: options.lastEventId }),
         });
-        const response = await post(
-          sealed,
-          options.token,
-          SEALED_STREAM_TIMEOUT_MILLISECONDS,
-          options.signal,
-        );
-        const refused = (response.headers.get('content-type') ?? '').startsWith('text/event-stream')
-          ? undefined
-          : await whole(sealed, response, MAXIMUM_INSTANCE_ANSWER_BYTES);
-        return { sealed, response, refused };
+        let response: Response;
+        let refused: Awaited<ReturnType<typeof whole>> | undefined;
+        try {
+          response = await post(
+            sealed,
+            options.token,
+            SEALED_STREAM_TIMEOUT_MILLISECONDS,
+            options.signal,
+          );
+          refused = (response.headers.get('content-type') ?? '').startsWith('text/event-stream')
+            ? undefined
+            : await whole(sealed, response, MAXIMUM_INSTANCE_ANSWER_BYTES);
+        } catch (error) {
+          return unanswered(key, error);
+        }
+        if (refused !== undefined) observed(key, refused);
+        return { sealed, response, refused, key };
       };
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const key = instanceKey;
+        const key = await suiteKey();
         let sent = await open(key);
         // #2776: sealed again once to a fresh key; that send is not the clock's retry.
         if (sent.refused !== undefined && (await rekeyed(key, sent.refused))) {
-          sent = await open(instanceKey);
+          sent = await open(await suiteKey());
         }
         const { sealed, response, refused: answer } = sent;
         if (answer !== undefined) {
@@ -860,10 +1103,24 @@ export function sealedInstance(
             ...(notice === undefined ? {} : { notice }),
           };
         }
-        const read = await readStream(sealed, response, options);
-        return { ...read, ...(notice === undefined ? {} : { notice }) };
+        const read = await readStream(sealed, response, options, (marked) => {
+          if (marked) keep({ hybridRequired: true });
+        });
+        // A stream whose first event never opened is no readable sealed reply.
+        if (read.opened === 0 && sent.key.hybrid !== true) keep({ probesOnly: true });
+        return {
+          outcome: read.outcome,
+          ...(read.lastEventId === undefined ? {} : { lastEventId: read.lastEventId }),
+          ...(notice === undefined ? {} : { notice }),
+        };
       }
       throw new InstanceUnreachableError('no-answer');
+    },
+
+    async probeNow() {
+      if (hybrid === undefined || !hybrid.backoff.retryNow(now())) return false;
+      await probe();
+      return true;
     },
   };
 }
@@ -873,11 +1130,15 @@ async function readStream(
   sealed: SealedRequest,
   response: Response,
   options: SealedStreamOptions,
-): Promise<Pick<SealedStreamResult, 'outcome' | 'lastEventId'>> {
+  onMark: (hybridRequired: boolean) => void = () => undefined,
+): Promise<Pick<SealedStreamResult, 'outcome' | 'lastEventId'> & { readonly opened: number }> {
   const opener = sealed.streamOpener();
   let lastEventId = options.lastEventId;
+  /** How many events opened: none means no readable sealed reply (ADR 0109 D-5). */
+  let opened = 0;
   const result = (outcome: 'finished' | 'cut') => ({
     outcome,
+    opened,
     ...(lastEventId === undefined ? {} : { lastEventId }),
   });
   if (response.body === null) return result('cut');
@@ -916,6 +1177,8 @@ async function readStream(
         } catch {
           return result('cut');
         }
+        opened += 1;
+        onMark(event.hybridRequired);
         if (event.kind === SEALED_END_KIND) return result('finished');
         lastEventId = event.id;
         options.onEvent({ id: event.id, kind: event.kind, data: utf8Decode(event.data) ?? '' });

@@ -224,6 +224,13 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'email recovery: the token is what names the athlete (#773)',
   },
   touchDeviceKey: { notAScopedRead: 'a write; scoping is sql-store.test.ts’s' },
+  recordHybridDevice: {
+    notAScopedRead: 'a write of a device PUBLIC key that sealed v: 2, the tripwire (#3913)',
+  },
+  sealedHybridBefore: {
+    notAScopedRead:
+      'whether a device PUBLIC key sealed v: 2 (#3913): the key is the caller’s own, after its signature verified',
+  },
   recordSealedRequest: {
     notAScopedRead: 'a write over sealed requests’ `enc`s, which name no athlete (#1191)',
   },

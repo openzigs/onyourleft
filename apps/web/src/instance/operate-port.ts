@@ -134,7 +134,7 @@ export interface OperateLastBackup {
 
 /** The instance keys' state, by the instance's own name for it. */
 export type OperateKeysState =
-  'ready' | 'no-secret' | 'no-origin' | 'no-keys' | 'unreadable' | 'busy';
+  'ready' | 'no-secret' | 'no-origin' | 'no-keys' | 'unreadable' | 'busy' | 'no-hybrid-algorithm';
 
 /** What `GET /v1/operate/status` says (#2604): counts and names, nothing secret. */
 export interface OperateStatus {
@@ -768,8 +768,12 @@ function roomsFrom(answer: InstanceAnswer): OperateRooms | undefined {
 /** The identity key's fingerprint as a rider's device shows it: 52 base32 characters, the card's tail. */
 const FINGERPRINT = /^[A-Z2-7]{52}$/;
 
-/** An instance card, whole: `oyl-instance:`, an origin, `#`, and 52 base32 characters. */
-const CARD = /^oyl-instance:https?:\/\/[A-Za-z0-9.:[\]-]{1,260}#[A-Z2-7]{52}$/;
+/**
+ * An instance card, whole: `oyl-instance:`, an origin, `#`, and 52 base32
+ * characters — and, once the instance holds an X-Wing key, the
+ * hybrid-required flag `-hybrid` (#3913, ADR 0109 D-5).
+ */
+const CARD = /^oyl-instance:https?:\/\/[A-Za-z0-9.:[\]-]{1,260}#[A-Z2-7]{52}(?:-hybrid)?$/;
 
 const KEYS_STATES: readonly OperateKeysState[] = [
   'ready',
@@ -778,6 +782,7 @@ const KEYS_STATES: readonly OperateKeysState[] = [
   'no-keys',
   'unreadable',
   'busy',
+  'no-hybrid-algorithm',
 ];
 
 function keysFrom(answer: InstanceAnswer): OperateKeys | undefined {
@@ -907,7 +912,15 @@ function statusFrom(answer: InstanceAnswer): OperateStatus | undefined {
     !whole(counts.roomsOpen) ||
     !whole(analysis.queued) ||
     !whole(analysis.running) ||
-    !oneOf(body.keys, ['ready', 'no-secret', 'no-origin', 'no-keys', 'unreadable', 'busy'] as const)
+    !oneOf(body.keys, [
+      'ready',
+      'no-secret',
+      'no-origin',
+      'no-keys',
+      'unreadable',
+      'busy',
+      'no-hybrid-algorithm',
+    ] as const)
   ) {
     return undefined;
   }
