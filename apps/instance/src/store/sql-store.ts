@@ -2806,7 +2806,8 @@ export interface SqlStore {
    * nor past its life voided by ending its life at `at`, so registration
    * refuses it as expired. A session already revoked keeps its moment, and a
    * spent invite is left as it was. Every unused link code is spent at `at`
-   * too (#3889), as a key revocation spends one. Answers how many sessions and
+   * too (#3889), as a key revocation spends one, whatever its expiry (#3894):
+   * a fast clock cannot leave one to revive. Answers how many sessions and
    * invites it changed. Admin and setup sessions are `resetOwnerClaim`'s.
    */
   revokeRiderTokens(
@@ -8459,11 +8460,13 @@ function storeOver(
             .executeTakeFirst();
           // #3889: an unused link code is spent at `at`, as a key revocation
           // spends one, so a stolen session cannot have minted a way back in.
+          // Whatever its expiry (#3894): on a new box whose clock runs fast, a
+          // code that `at` counts as expired is live again once the clock is
+          // put right, and spending it cannot extend its life.
           await trx
             .updateTable('link_code')
             .set({ used_at: at })
             .where('used_at', 'is', null)
-            .where('expires_at', '>', at)
             .execute();
           return {
             sessionsRevoked: Number(sessions.numUpdatedRows),
