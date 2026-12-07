@@ -1163,42 +1163,106 @@ else
   bad 'a required value set in the environment instead of .env is not reported missing'
 fi
 
-# security.txt's Expires (#3882): the instance answers 404 for the file once
-# it has passed and keeps running, so a deploy refuses one that has passed, is
-# 30 days away or less, or is not an RFC 3339 time, before the lock and
-# before any docker or git call: nothing was changed, and nothing rolls back.
-# Never the value. Times relative to the real clock, which deploy.sh reads.
+# security.txt (#3882, #3899). The instance answers 404 for the file once its
+# Expires has passed and keeps running, so a deploy refuses one that has
+# passed or is 30 days away or less. And it refuses, at the same place, every
+# setting the instance refuses at start (#3899), which would otherwise pass
+# here, fail /ready and set off the rollback: one set without the other, a
+# contact that is not an https: URL or a mailto: address, an Expires that is
+# not a real RFC 3339 time or is more than a year ahead. Each before the lock
+# and before any docker or git call: nothing was changed, and nothing rolls
+# back. Each names the setting and where its value came from, never the
+# value. Times relative to the real clock, which deploy.sh reads.
 in_days() { perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + $ARGV[0] * 86400))' -- "$1"; }
-EXPIRY_PASSED='FAIL preflight -- OYL_INSTANCE_SECURITY_EXPIRES in .env has passed or is 30 days away or less: set a later time, within the next year, and deploy again; nothing was changed'
-EXPIRY_FORM='FAIL preflight -- OYL_INSTANCE_SECURITY_EXPIRES in .env is not an RFC 3339 time, such as 2027-06-01T00:00:00Z; nothing was changed'
-for case in "$(in_days -400)|has passed|${EXPIRY_PASSED}" "$(in_days 10)|is 10 days away|${EXPIRY_PASSED}" \
-  "$(in_days 29.99)|is just under 30 days away|${EXPIRY_PASSED}" "June 2027|is not an RFC 3339 time|${EXPIRY_FORM}"; do
-  IFS='|' read -r value what said <<< "${case}"
+# A month 13 ahead of the right year, and the rest: what Date.parse refuses.
+in_days_as() { in_days "$1" | sed -E "$2"; }
+CONTACT='https://example.org/security/advisories/new'
+security_refusal() {
+  printf 'FAIL preflight -- %s; nothing was changed' "$1"
+}
+EXPIRY_PASSED="$(security_refusal 'OYL_INSTANCE_SECURITY_EXPIRES (from .env) has passed or is 30 days away or less: set a later time, within the next year, and deploy again')"
+EXPIRY_FORM="$(security_refusal 'OYL_INSTANCE_SECURITY_EXPIRES (from .env) is not an RFC 3339 time, such as 2027-06-01T00:00:00Z')"
+EXPIRY_FAR="$(security_refusal 'OYL_INSTANCE_SECURITY_EXPIRES (from .env) is more than a year ahead, which the instance refuses at start (RFC 9116 section 2.5.5): set a time within the next year')"
+CONTACT_BAD="$(security_refusal 'OYL_INSTANCE_SECURITY_CONTACT (from .env) is not an https: URL or a mailto: address the instance takes')"
+CONTACT_ALONE="$(security_refusal 'OYL_INSTANCE_SECURITY_CONTACT (from .env) is set and OYL_INSTANCE_SECURITY_EXPIRES is not: the instance refuses to start with one alone; set both')"
+EXPIRES_ALONE="$(security_refusal 'OYL_INSTANCE_SECURITY_EXPIRES (from .env) is set and OYL_INSTANCE_SECURITY_CONTACT is not: the instance refuses to start with one alone; set both')"
+# expect_security_refusal <what> <FAIL line> <contact> <expires>: .env sets
+# the two (an empty one not at all), and the deploy is refused before
+# anything, with that line alone, and the values nowhere in its output.
+expect_security_refusal() {
+  local what="$1" said="$2" contact="$3" expires="$4"
   new_box
-  printf 'OYL_INSTANCE_SECURITY_EXPIRES="%s" # renew\n' "${value}" >> "${BOX}/apps/instance/deploy/vps/.env"
+  [ -z "${contact}" ] ||
+    printf 'OYL_INSTANCE_SECURITY_CONTACT="%s"\n' "${contact}" >> "${BOX}/apps/instance/deploy/vps/.env"
+  [ -z "${expires}" ] ||
+    printf 'OYL_INSTANCE_SECURITY_EXPIRES="%s" # renew\n' "${expires}" >> "${BOX}/apps/instance/deploy/vps/.env"
   run_deploy hosted-v1.0.0
   if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "${said}" ] && [ ! -s "${FAKE_LOG}" ] &&
     [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed" ] &&
-    ! grep -qF -- "${value}" "${ERR}"; then
-    ok "a security.txt Expires that ${what} is refused before anything, naming the setting and not the value"
+    { [ -z "${expires}" ] || ! grep -qF -- "${expires}" "${ERR}"; } &&
+    { [ -z "${contact}" ] || ! grep -qF -- "${contact}" "${ERR}"; }; then
+    ok "security.txt ${what}: refused before anything, naming the setting and not the value"
   else
     out="${out}
 $(cat "${FAKE_LOG}")"
-    bad "a security.txt Expires that ${what} is refused before anything, naming the setting and not the value"
+    bad "security.txt ${what}: refused before anything, naming the setting and not the value"
+  fi
+}
+for case in "$(in_days -400)|an Expires that has passed|${EXPIRY_PASSED}" \
+  "$(in_days 10)|an Expires 10 days away|${EXPIRY_PASSED}" \
+  "$(in_days 29.99)|an Expires just under 30 days away|${EXPIRY_PASSED}" \
+  "June 2027|an Expires that is not an RFC 3339 time|${EXPIRY_FORM}" \
+  "$(in_days_as 60 's/^([0-9]{4})-[0-9]{2}-/\1-13-/')|an Expires in month 13|${EXPIRY_FORM}" \
+  "$(in_days_as 60 's/^([0-9]{4})-[0-9]{2}-/\1-00-/')|an Expires in month 00|${EXPIRY_FORM}" \
+  "$(in_days_as 60 's/^([0-9]{4}-[0-9]{2})-[0-9]{2}T/\1-00T/')|an Expires on day 00|${EXPIRY_FORM}" \
+  "$(in_days_as 60 's/T[0-9]{2}:/T25:/')|an Expires at hour 25|${EXPIRY_FORM}" \
+  "$(in_days_as 60 's/:[0-9]{2}Z$/:60Z/')|an Expires at second 60|${EXPIRY_FORM}" \
+  "$(in_days_as 60 's/Z$/+14:30/')|an Expires with an offset past 14:00|${EXPIRY_FORM}" \
+  "$(in_days 380)|an Expires more than a year ahead|${EXPIRY_FAR}"; do
+  IFS='|' read -r value what said <<< "${case}"
+  expect_security_refusal "${what}" "${said}" "${CONTACT}" "${value}"
+done
+# 30 February is no day, in any year.
+expect_security_refusal 'an Expires on 30 February' "${EXPIRY_FORM}" "${CONTACT}" \
+  "$(($(date -u +%Y) + 1))-02-30T00:00:00Z"
+expect_security_refusal 'a contact with no Expires' "${CONTACT_ALONE}" "${CONTACT}" ''
+expect_security_refusal 'an Expires with no contact' "${EXPIRES_ALONE}" '' "$(in_days 60)"
+for case in 'http://example.org/security|http:' 'https://192.0.2.999/|an IPv4 address out of range' \
+  'https://example.org:70000/|a port past 65535' 'https://user:secret@example.org/|a user name and password' \
+  'mailto:security|a mailto: with no domain' 'security@example.org|an address with no mailto:'; do
+  IFS='|' read -r contact what <<< "${case}"
+  expect_security_refusal "a contact that is ${what}" "${CONTACT_BAD}" "${contact}" "$(in_days 60)"
+done
+# The FAIL says where the value came from: the environment's, which Compose
+# reads over .env's, is named as the environment's (#3899 N7).
+new_box
+printf 'OYL_INSTANCE_SECURITY_CONTACT=%s\nOYL_INSTANCE_SECURITY_EXPIRES=%s\n' "${CONTACT}" "$(in_days 60)" >> "${BOX}/apps/instance/deploy/vps/.env"
+OYL_INSTANCE_SECURITY_EXPIRES="$(in_days 5)" run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && [ "${out}" = "${EXPIRY_PASSED/(from .env)/(from the environment)}" ] && [ ! -s "${FAKE_LOG}" ]; then
+  ok "a security.txt FAIL names the environment when the value came from there"
+else
+  bad "a security.txt FAIL names the environment when the value came from there"
+fi
+# Both set and well formed, more than 30 days and less than a year away,
+# deploys, and white space around each is read as the instance trims it; so
+# does neither (every other case here); and Compose's precedence holds: the
+# environment's value over .env's.
+for case in "${CONTACT}|$(in_days 31)|an https: contact and an Expires 31 days away" \
+  "mailto:security@example.org|$(in_days 360)|a mailto: contact and an Expires 360 days away" \
+  " ${CONTACT} | $(in_days 60) |values with white space around them" \
+  "${CONTACT}|$(in_days_as 60 's/Z$/.123456789+14:00/')|an Expires with fractional seconds and an offset of 14:00"; do
+  IFS='|' read -r contact value what <<< "${case}"
+  new_box
+  printf 'OYL_INSTANCE_SECURITY_CONTACT="%s"\nOYL_INSTANCE_SECURITY_EXPIRES="%s"\n' "${contact}" "${value}" >> "${BOX}/apps/instance/deploy/vps/.env"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -eq 0 ] && ! grep -qF 'FAIL' <<< "${out}"; then
+    ok "security.txt with ${what} deploys"
+  else
+    bad "security.txt with ${what} deploys"
   fi
 done
-# More than 30 days away deploys; so does none (every other case here); and
-# Compose's precedence holds: the environment's value over .env's.
 new_box
-printf 'OYL_INSTANCE_SECURITY_EXPIRES=%s\n' "$(in_days 31)" >> "${BOX}/apps/instance/deploy/vps/.env"
-run_deploy hosted-v1.0.0
-if [ "${code}" -eq 0 ] && ! grep -qF 'FAIL' <<< "${out}"; then
-  ok 'a security.txt Expires more than 30 days away deploys'
-else
-  bad 'a security.txt Expires more than 30 days away deploys'
-fi
-new_box
-printf 'OYL_INSTANCE_SECURITY_EXPIRES=%s\n' "$(in_days -1)" >> "${BOX}/apps/instance/deploy/vps/.env"
+printf 'OYL_INSTANCE_SECURITY_CONTACT=%s\nOYL_INSTANCE_SECURITY_EXPIRES=%s\n' "${CONTACT}" "$(in_days -1)" >> "${BOX}/apps/instance/deploy/vps/.env"
 OYL_INSTANCE_SECURITY_EXPIRES="$(in_days 60)" run_deploy hosted-v1.0.0
 if [ "${code}" -eq 0 ] && ! grep -qF 'FAIL' <<< "${out}"; then
   ok "the environment's security.txt Expires is read over .env's, as Compose reads it"

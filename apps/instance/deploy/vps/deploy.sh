@@ -23,14 +23,19 @@
 # hand-written reader quite does, and is the check that decides; its message
 # is never printed, as it may quote .env, only a required name it reports.
 #
-# A deploy, not a rollback, also refuses there a security.txt Expires
-# (OYL_INSTANCE_SECURITY_EXPIRES, from the environment or .env, as Compose
-# reads it) that is not an RFC 3339 time, has passed, or is
-# VPS_SECURITY_TXT_MIN_DAYS (lib.sh: 30) days away or less (#3882): the
-# instance answers 404 for the file once it has passed, so a deploy is where
-# it is renewed. Before the lock, so nothing was changed; never the value.
-# Unset is no file, and nothing to check. A rollback does not ask: it is the
-# way back from a bad deploy, and must not wait on a renewal.
+# A deploy, not a rollback, also refuses there the security.txt settings
+# (OYL_INSTANCE_SECURITY_CONTACT and _EXPIRES, from the environment or .env,
+# as Compose reads them) that the instance refuses at start (#3899): one
+# without the other, a contact that is not an https: URL or a mailto:
+# address, an Expires that is not an RFC 3339 time or is more than a year
+# ahead. Each would otherwise fail /ready minutes later and set off the
+# rollback. And an Expires that has passed or is VPS_SECURITY_TXT_MIN_DAYS
+# (lib.sh: 30) days away or less (#3882): the instance answers 404 for the
+# file once it has passed, so a deploy is where it is renewed. Before the
+# lock, so nothing was changed; the setting and where its value came from,
+# never the value. Neither set is no file, and nothing to check. A rollback
+# does not ask: it is the way back from a bad deploy, and must not wait on a
+# renewal.
 #
 # What a deploy does, in order. Each step prints one PASS or FAIL line, and the
 # first FAIL stops it with a non-zero exit. Nothing is built before step 2 has
@@ -216,8 +221,8 @@ pin_git_config
 # runs it. A function's body is read whole before it runs.
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Read whole now, before step 3's checkout can change it: vps_iso_epoch and
-# VPS_SECURITY_TXT_MIN_DAYS (#3882).
+# Read whole now, before step 3's checkout can change it: vps_iso_epoch,
+# VPS_SECURITY_TXT_MIN_DAYS and the security.txt checks (#3882, #3899).
 # shellcheck source=apps/instance/deploy/vps/lib.sh
 . "${HERE}/lib.sh"
 STATE="${HERE}/.deployed"
@@ -407,17 +412,40 @@ required_unset() {
   printf '%s' "${missing}"
 }
 
-# security_txt_expiry: the deploy's refusal of a security.txt Expires that is
-# not an RFC 3339 time, has passed, or is VPS_SECURITY_TXT_MIN_DAYS days away
-# or less (#3882; the header says why). Unset is no file: nothing to check.
-security_txt_expiry() {
-  local value epoch
-  value="$(env_value OYL_INSTANCE_SECURITY_EXPIRES)"
-  [ -n "${value}" ] || return 0
-  epoch="$(vps_iso_epoch "${value}")" ||
-    stop 'preflight -- OYL_INSTANCE_SECURITY_EXPIRES in .env is not an RFC 3339 time, such as 2027-06-01T00:00:00Z; nothing was changed'
-  [ $((epoch - $(date +%s))) -gt $((VPS_SECURITY_TXT_MIN_DAYS * 86400)) ] ||
-    stop "preflight -- OYL_INSTANCE_SECURITY_EXPIRES in .env has passed or is ${VPS_SECURITY_TXT_MIN_DAYS} days away or less: set a later time, within the next year, and deploy again; nothing was changed"
+# env_from <name>: where env_value found <name>'s value, for a FAIL line to
+# name (#3899): "the environment" or ".env". Never the value.
+env_from() {
+  if [ -n "${!1:-}" ]; then printf 'the environment'; else printf '.env'; fi
+}
+
+# security_txt_preflight: the deploy's refusal of the security.txt settings
+# the instance would refuse at start (#3899; lib.sh,
+# vps_security_txt_refusal), each of which would otherwise pass this
+# preflight, fail /ready, and set off the rollback, the snapshot restore and
+# the key rotation: one set without the other, a Contact that is not an https:
+# URL or a mailto: address, an Expires that is not an RFC 3339 time or is more
+# than a year ahead. And one it would serve, but should not deploy with
+# (#3882; the header says why): an Expires that has passed or is
+# VPS_SECURITY_TXT_MIN_DAYS days away or less. Neither set is no file, and
+# nothing to check. Each FAIL names the setting and where its value came
+# from, never the value.
+security_txt_preflight() {
+  local contact expires refusal c e alone='the instance refuses to start with one alone; set both'
+  contact="$(vps_trim "$(env_value OYL_INSTANCE_SECURITY_CONTACT)")"
+  expires="$(vps_trim "$(env_value OYL_INSTANCE_SECURITY_EXPIRES)")"
+  c="OYL_INSTANCE_SECURITY_CONTACT (from $(env_from OYL_INSTANCE_SECURITY_CONTACT))"
+  e="OYL_INSTANCE_SECURITY_EXPIRES (from $(env_from OYL_INSTANCE_SECURITY_EXPIRES))"
+  refusal="$(vps_security_txt_refusal "${contact}" "${expires}")" || case "${refusal}" in
+    expires-alone) stop "preflight -- ${e} is set and OYL_INSTANCE_SECURITY_CONTACT is not: ${alone}; nothing was changed" ;;
+    contact-alone) stop "preflight -- ${c} is set and OYL_INSTANCE_SECURITY_EXPIRES is not: ${alone}; nothing was changed" ;;
+    contact) stop "preflight -- ${c} is not an https: URL or a mailto: address the instance takes; nothing was changed" ;;
+    form) stop "preflight -- ${e} is not an RFC 3339 time, such as 2027-06-01T00:00:00Z; nothing was changed" ;;
+    far) stop "preflight -- ${e} is more than a year ahead, which the instance refuses at start (RFC 9116 section 2.5.5): set a time within the next year; nothing was changed" ;;
+    *) stop 'preflight -- the security.txt settings are refused; nothing was changed' ;;
+  esac
+  [ -n "${expires}" ] || return 0
+  [ $(($(vps_iso_epoch "${expires}") - $(date +%s))) -gt $((VPS_SECURITY_TXT_MIN_DAYS * 86400)) ] ||
+    stop "preflight -- ${e} has passed or is ${VPS_SECURITY_TXT_MIN_DAYS} days away or less: set a later time, within the next year, and deploy again; nothing was changed"
 }
 
 # compose_reads_env <image> <what>: Compose's own reading of .env against the
@@ -872,7 +900,7 @@ main() {
   missing="$(required_unset "${HERE}/compose.yaml")"
   [ -z "${missing}" ] ||
     stop "preflight -- .env beside compose.yaml gives no value for ${missing}: instance.env.example says what each is"
-  [ "${mode}" = rollback ] || security_txt_expiry
+  [ "${mode}" = rollback ] || security_txt_preflight
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
   ! unsafe_clone_config ||
