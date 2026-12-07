@@ -5,21 +5,24 @@
 # first on PATH (#3871).
 #
 # The hosted box is Ubuntu 24.04 (docs/self-hosting/vps.md), and its git is
-# the release's package, 2.43. CI's runner is Ubuntu 24.04 too, but its image
-# installs a newer git from a PPA, and so does every developer's machine: on
-# #3871 a `git checkout --end-of-options` passed every suite on a newer git and
-# failed every deploy on 2.43. So the `checks` shard runs the vps deploy and
-# release suites through this as well. gpg, flock and bash are the runner's
-# own, which are Ubuntu 24.04's packages already.
+# that release's package, 2.43. Every developer's machine and CI's runner have
+# a newer one (`ubuntu-latest` is a later Ubuntu, and its image adds git from a
+# PPA): on #3871 a `git checkout --end-of-options` passed every suite on a
+# newer git and failed every deploy on 2.43. So the `checks` shard runs the
+# vps deploy and release suites through this as well.
 #
-# It takes the git package from Ubuntu's own archive (the noble, -updates or
-# -security pocket, never a PPA), as the box's `apt` does, with apt checking
-# the archive's signature; unpacks it into a work directory; and points PATH,
-# GIT_EXEC_PATH and GIT_TEMPLATE_DIR at it. Nothing is installed. It refuses to
-# run anywhere but Ubuntu 24.04, and refuses a git that does not report the
-# archive's version.
+# It asks Ubuntu's own archive for the noble (24.04) git package, through an
+# apt configuration of its own in a work directory -- noble, noble-updates
+# and noble-security, signed by the system's Ubuntu archive keyring, which apt
+# checks -- so it needs no root and changes nothing on the machine. It unpacks
+# the package and points PATH, GIT_EXEC_PATH and GIT_TEMPLATE_DIR at it, and
+# refuses a git that does not report the archive's version. The binary runs on
+# a later Ubuntu as well: it needs only libc, zlib and pcre2, and the suites
+# clone over the file system. gpg, flock and bash stay the host's. A container
+# of 24.04 itself would come from Docker Hub, which the required job never
+# asks (docs/agents/ci.md section 4c, #1231).
 #
-# Needs apt (and sudo when not root). Run as CI does:
+# Needs an Ubuntu with apt and dpkg. Run as CI does:
 #   bash scripts/with-box-git.sh bash apps/instance/deploy/vps/deploy.test.sh
 
 set -euo pipefail
@@ -28,28 +31,35 @@ set -euo pipefail
   printf 'usage: with-box-git.sh <command...>\n' >&2
   exit 2
 }
-# shellcheck disable=SC1091 # the running system's, not this repository's
-. /etc/os-release
-[ "${VERSION_CODENAME:-}" = noble ] || {
-  printf 'with-box-git: needs Ubuntu 24.04 (noble), the box'"'"'s release; this is %s\n' "${PRETTY_NAME:-not Ubuntu}" >&2
+keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+command -v apt-get > /dev/null && command -v dpkg-deb > /dev/null && [ -f "${keyring}" ] || {
+  printf 'with-box-git: needs Ubuntu: apt, dpkg and %s\n' "${keyring}" >&2
   exit 1
 }
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-sudo=''
-[ "$(id -u)" -eq 0 ] || sudo=sudo
+arch="$(dpkg --print-architecture)"
+case "${arch}" in
+  amd64 | i386) mirror=http://archive.ubuntu.com/ubuntu ;;
+  *) mirror=http://ports.ubuntu.com/ubuntu-ports ;;
+esac
+mkdir -p "${work}/lists/partial" "${work}/cache/archives/partial" "${work}/parts" "${work}/download"
+for pocket in noble noble-updates noble-security; do
+  printf 'deb [signed-by=%s] %s %s main\n' "${keyring}" "${mirror}" "${pocket}"
+done > "${work}/sources.list"
+apt=(-o "Dir::Etc::SourceList=${work}/sources.list" -o "Dir::Etc::SourceParts=${work}/parts"
+  -o "Dir::State::Lists=${work}/lists" -o "Dir::Cache=${work}/cache" -o Debug::NoLocking=1
+  -o APT::Sandbox::User=root -o "APT::Architecture=${arch}" -o "APT::Architectures::=${arch}")
 
-${sudo} apt-get update -qq > /dev/null
-# The newest version Ubuntu's own archive has, whatever a PPA offers above it.
-version="$(apt-cache madison git |
-  awk -F ' [|] ' '$3 !~ /launchpad/ && $3 ~ / noble(-updates|-security)?\// { print $2; exit }')"
+apt-get "${apt[@]}" update -qq > /dev/null
+version="$(apt-cache "${apt[@]}" madison git | awk -F ' [|] ' '{ print $2; exit }')"
 [ -n "${version}" ] || {
   printf 'with-box-git: Ubuntu'"'"'s archive offers no git for noble\n' >&2
   exit 1
 }
-(cd "${work}" && apt-get download -qq "git=${version}" > /dev/null)
-dpkg-deb -x "${work}"/git_*.deb "${work}/root"
+(cd "${work}/download" && apt-get "${apt[@]}" download -qq "git=${version}" > /dev/null)
+dpkg-deb -x "${work}"/download/git_*.deb "${work}/root"
 
 export PATH="${work}/root/usr/bin:${PATH}"
 export GIT_EXEC_PATH="${work}/root/usr/lib/git-core"

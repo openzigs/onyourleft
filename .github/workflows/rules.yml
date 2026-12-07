@@ -420,14 +420,19 @@ jobs:
       #   `docker`, and the check that no workflow here reaches the box.
       #   vps release tests -- #3849. The suite of the owner's one-command
       #   release: the same fixture kind, a fake `ssh`, no box and no network.
-      #   vps suites, Ubuntu 24.04 git -- #3871. Both suites again, with the
-      #   box's own git: scripts/with-box-git.sh unpacks Ubuntu 24.04's git
-      #   package from Ubuntu's archive (this runner's image has a newer one
-      #   from a PPA) and puts it first on PATH; gpg, flock and bash are the
-      #   runner's, Ubuntu 24.04's own. A `git checkout --end-of-options`
-      #   passed every suite on newer gits and failed every deploy on 2.43.
-      #   Not a container: its image would come from Docker Hub, which the
-      #   required job never asks (docs/agents/ci.md section 4c, #1231).
+      #   Both vps suites run with the box's own git since #3871:
+      #   scripts/with-box-git.sh fetches Ubuntu 24.04's git
+      #   package from Ubuntu's archive (signed, through an apt configuration
+      #   of its own; no root) and puts it first on PATH. This runner is a
+      #   later Ubuntu with a newer git; gpg, flock and bash stay its own. A
+      #   `git checkout --end-of-options` passed every suite on newer gits and
+      #   failed every deploy on 2.43. Not a 24.04 container or runner: the
+      #   image would come from Docker Hub, which the required job never asks
+      #   (docs/agents/ci.md section 4c, #1231), and every shard runs on
+      #   ubuntu-latest (CLAUDE.md section 8, nightly-split.test.ts). In place
+      #   of the runner's git, not beside it: this step's twelve-minute stop
+      #   is already close (`vps checklist tests` alone took over ten minutes
+      #   on the 26.04 runner), and a newer git is what developers run anyway.
       #   `vps shellcheck` reads those scripts; it is its own entry because
       #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
@@ -515,9 +520,8 @@ jobs:
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
           'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'
-          'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
-          'vps release tests' 'bash apps/instance/deploy/vps/oyl-release.test.sh'
-          'vps suites, Ubuntu 24.04 git' 'bash scripts/with-box-git.sh bash -c "bash apps/instance/deploy/vps/deploy.test.sh && bash apps/instance/deploy/vps/oyl-release.test.sh"'
+          'vps deploy tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/deploy.test.sh'
+          'vps release tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/oyl-release.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as

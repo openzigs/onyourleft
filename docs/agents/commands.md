@@ -153,9 +153,9 @@ bash apps/instance/deploy/vps/deploy.test.sh
 bash apps/instance/deploy/vps/oyl-release.test.sh
 
 # Both vps suites again with the hosted box's own git, Ubuntu 24.04's package
-# (#3871): newer gits accept options 2.43 does not. Unpacks the package from
-# Ubuntu's archive and puts it first on PATH; runs only on Ubuntu 24.04 (CI's
-# runner, or an ubuntu:24.04 container), with apt and sudo or root.
+# (#3871): newer gits accept options 2.43 does not. Fetches the package from
+# Ubuntu's archive with an apt configuration of its own (no root) and puts it
+# first on PATH; needs an Ubuntu host (CI's runner, or a container).
 bash scripts/with-box-git.sh bash -c "bash apps/instance/deploy/vps/deploy.test.sh && bash apps/instance/deploy/vps/oyl-release.test.sh"
 
 # Run several commands at once and fail if ANY of them fails (#651). Not a
