@@ -5,7 +5,8 @@
 # backup (#3731, epic #3507). It proves a restore gives a WORKING instance,
 # not only a readable database: the latest restic snapshot comes back from
 # B2, the instance's own restore and verify accept it, the instance starts on
-# it, and the dedicated drill athlete signs in and reads its synced rides back.
+# it, the dedicated drill athlete signs in and reads its synced rides back, and
+# a room opens on it and two clients join it (#3862).
 #
 #   bash apps/instance/deploy/vps/restore-drill.sh
 #
@@ -17,6 +18,9 @@
 #                        sync and backup (checked first; see below)
 #   OYL_DRILL_KEY_FILE   the drill athlete's key (drill.ts keygen), which the
 #                        owner holds off the repository and off the box
+#   OYL_DRILL_SECOND_KEY_FILE
+#                        the second drill athlete's key, held the same way:
+#                        the room's second client (#3862)
 #   OYL_INSTANCE_IMAGE   the instance image, built from the tag the box runs
 #   OYL_RESTIC_IMAGE     the restic image, built from the same tag
 #
@@ -44,7 +48,12 @@
 #      secret is never on this host, so the restored keys cannot be opened.
 #   5. The drill athlete signs in, on a new session, and reads every synced
 #      ride back, record and file (drill.ts read-back).
-#   6. The timings, and the drill's check is pinged.
+#   6. The drill athlete opens a sealed group ride on a synthetic route, the
+#      second drill athlete joins it by its code, a client of each is seated
+#      on a room socket (a ticket the instance issued, the room's welcome),
+#      both leave, and the room is over: its route is deleted before the wipe
+#      (drill.ts room).
+#   7. The timings, and the drill's check is pinged.
 #
 # AFTERWARDS, whatever happened above, it removes the restored data, the
 # containers and the Docker volumes of both drill projects, and CHECKS they
@@ -177,6 +186,10 @@ preflight() {
     fail "setup -- OYL_DRILL_KEY_FILE is not a key file this user can read"
     return 1
   }
+  [ -n "${OYL_DRILL_SECOND_KEY_FILE:-}" ] && [ -r "${OYL_DRILL_SECOND_KEY_FILE}" ] || {
+    fail "setup -- OYL_DRILL_SECOND_KEY_FILE is not a key file this user can read"
+    return 1
+  }
   for file in repository restic-password b2-credentials ping-drill; do
     [ -s "${HERE}/secrets-restic/${file}" ] || {
       fail "setup -- secrets-restic/${file} is missing or empty"
@@ -193,7 +206,7 @@ preflight() {
     fail 'setup -- the drill folder could not be made'
     return 1
   fi
-  pass 'setup -- images, key and credentials present'
+  pass 'setup -- images, keys and credentials present'
 }
 
 # drill_env: every variable compose.yaml and restic.compose.yaml require
@@ -224,10 +237,37 @@ restic_drill() {
     --env-file "${DRILL}/drill.env" "$@"
 }
 
-# --- 2 to 6. the drill ------------------------------------------------------------
+# drill_client <command> <key mount...> -- <drill.ts flags...>: the drill client
+# in the instance image, against the restored instance, each key file mounted
+# read-only. Its PASS and FAIL lines go through to stdout; `seen` is how many
+# PASS lines it printed and `client` its exit.
+seen=0
+client=1
+drill_client() {
+  local command="$1" line mounts=()
+  shift
+  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+    mounts+=(-v "$1")
+    shift
+  done
+  shift
+  seen=0
+  client=1
+  while IFS= read -r line; do
+    case "${line}" in
+      'PASS '*) printf '%s\n' "${line}"; seen=$((seen + 1)) ;;
+      'FAIL '*) printf '%s\n' "${line}"; failed=1 ;;
+      'EXIT '*) client="${line#EXIT }" ;;
+    esac
+  done < <(stack run --rm --no-deps -T ${mounts[@]+"${mounts[@]}"} --entrypoint node backup \
+    src/operator/drill.ts "${command}" --url http://instance:8787 --origin "https://${DRILL_HOST}" "$@" \
+    2> /dev/null; printf 'EXIT %s\n' "$?")
+}
+
+# --- 2 to 7. the drill ------------------------------------------------------------
 
 drill() {
-  local at snapshot verified line seen=0 client=1
+  local at snapshot verified
   at="$(date +%s)"
   # --no-lock: a restore that writes nothing, so a read-only key works.
   restic_drill run --rm -T -v "${DRILL}/restored:/restore" restic \
@@ -257,21 +297,27 @@ drill() {
   pass "start -- the instance is up on the restored data, in $(since "${at}") s"
 
   at="$(date +%s)"
-  while IFS= read -r line; do
-    case "${line}" in
-      'PASS '*) printf '%s\n' "${line}"; seen=$((seen + 1)) ;;
-      'FAIL '*) printf '%s\n' "${line}"; failed=1 ;;
-      'EXIT '*) client="${line#EXIT }" ;;
-    esac
-  done < <(stack run --rm --no-deps -T -v "${OYL_DRILL_KEY_FILE}:/run/drill/key:ro" --entrypoint node backup \
-    src/operator/drill.ts read-back --url http://instance:8787 --origin "https://${DRILL_HOST}" --key /run/drill/key \
-    2> /dev/null; printf 'EXIT %s\n' "$?")
+  drill_client read-back "${OYL_DRILL_KEY_FILE}:/run/drill/key:ro" -- --key /run/drill/key
   # The client prints two PASS lines when it read every ride back, and exits 0.
   if [ "${client}" != 0 ] || [ "${failed}" -ne 0 ] || [ "${seen}" -lt 2 ]; then
     fail "read-back -- the drill athlete's rides were not read back"
     return 1
   fi
   pass "read-back -- in $(since "${at}") s"
+
+  # A room, and two clients in it: it waits a minute or so for the room to be
+  # over once both have left, which is when the instance deletes its route.
+  at="$(date +%s)"
+  drill_client room "${OYL_DRILL_KEY_FILE}:/run/drill/key:ro" \
+    "${OYL_DRILL_SECOND_KEY_FILE}:/run/drill/second-key:ro" -- \
+    --key /run/drill/key --second-key /run/drill/second-key
+  # The client prints four PASS lines when both were seated and the room is
+  # over, and exits 0.
+  if [ "${client}" != 0 ] || [ "${failed}" -ne 0 ] || [ "${seen}" -lt 4 ]; then
+    fail 'room -- two clients did not join a room on the restored instance, or it is not over'
+    return 1
+  fi
+  pass "room -- two clients joined a room on the restored instance, and it is over, in $(since "${at}") s"
 
   if vps_ping "${HERE}/secrets-restic/ping-drill"; then
     pass 'ping -- the drill check pinged'
