@@ -71,7 +71,7 @@ SECRET_VALUES=(203.0.113.9 192.0.2.10 192.0.2.53 192.0.2.1 198.51.100.123 198.51
   your-tailnet OpenSSH_9 acme.example.org your-topic your-check fixture-metrics-token-value
   fixture-remote-write-token prometheus.example.org
   K004fixturekeyid fixture-application-key-value fixture-restic-password fixtureaccount fixturebucketid
-  fixture-bucket fixture-session-token hc-ping.example.org)
+  fixture-bucket fixture-session-token hc-ping.example.org code.example.org security@example.org)
 
 # The fake for every command check.sh runs: it prints a fixture file.
 write_fake() {
@@ -185,6 +185,8 @@ case "$(basename "$0")" in
     case "$*" in
       *ips-v4*) cat "${F}/cf-v4" ;;
       *ips-v6*) cat "${F}/cf-v6" ;;
+      # security.txt (#3733): the body, then curl's -w trailer, as one file.
+      *'/.well-known/security.txt'*) cat "${F}/security-txt" 2> /dev/null || exit 22 ;;
       *b2_authorize_account*)
         printf '%s\n' "$*" > "${F}/b2-args"
         cat > "${F}/b2-config"
@@ -1785,6 +1787,20 @@ new_outside() {
   printf 'HTTP/2 200\r\ncontent-type: application/json\r\nstrict-transport-security: max-age=31536000\r\n\r\n' \
     | put https-headers
   for path in metrics admin setup; do printf '404' | put "status-${path}"; done
+  # security.txt (#3733), read at NOW_OUTSIDE (2026-12-06T12:00:00Z): it
+  # expires in about six months.
+  printf '%s\n' "${NOW_OUTSIDE}" | put now
+  security_txt '2027-06-01T00:00:00.000Z'
+}
+
+# The clock the outside cases run at: 2026-12-06T12:00:00Z.
+NOW_OUTSIDE=1796558400
+
+# security_txt <expires> [trailer]: the file the instance serves, with this
+# Expires, and curl's `-w` trailer (status and content type).
+security_txt() {
+  printf 'Contact: https://code.example.org/security/advisories/new\nExpires: %s\nCanonical: https://%s/.well-known/security.txt\n\n%s\n' \
+    "$1" "${HOST}" "${2:-200 text/plain; charset=utf-8}" | put security-txt
 }
 
 OUTSIDE_A="outside: A resolves to the box"
@@ -1801,6 +1817,7 @@ OUTSIDE_ISSUER="outside: the certificate is issued by Let's Encrypt"
 OUTSIDE_HSTS="outside: HSTS without includeSubDomains or preload"
 OUTSIDE_H3="outside: no Alt-Svc offering h3"
 OUTSIDE_404="outside: /metrics, /admin and /setup answer 404"
+OUTSIDE_SECURITY_TXT="outside: security.txt is valid and more than 30 days from expiry"
 
 run_outside() {
   out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_EXPECT_IPV4="${EXPECT4}" \
@@ -1811,8 +1828,8 @@ run_outside() {
 new_outside
 run_outside
 expect "outside: the all-good fixture is green"
-if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 14 ]; then
-  ok "outside: the all-good fixture prints one PASS per check (14)"
+if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 15 ]; then
+  ok "outside: the all-good fixture prints one PASS per check (15)"
 else
   bad "outside: the all-good fixture prints one PASS per check"
 fi
@@ -2029,6 +2046,85 @@ for path in metrics admin setup; do
   run_outside
   expect "outside: /${path} answers something else than 404" "${OUTSIDE_404}"
 done
+
+# security.txt (#3733): each way it can be wrong turns its line, and only it,
+# red. Ten days left is the case that holds the 30-day threshold.
+new_outside
+security_txt '2026-12-16T12:00:00.000Z'
+run_outside
+expect "outside: security.txt expires in 10 days" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-01-05T12:00:00.000Z'
+run_outside
+expect "outside: security.txt expires in exactly 30 days" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-01-05T12:00:01.000Z'
+run_outside
+expect "outside: security.txt expires in 30 days and a second"
+
+new_outside
+security_txt '2026-12-01T00:00:00.000Z'
+run_outside
+expect "outside: security.txt has expired" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2028-01-01T00:00:00.000Z'
+run_outside
+expect "outside: security.txt expires more than a year ahead" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt 'June 2027'
+run_outside
+expect "outside: security.txt Expires is not an RFC 3339 time" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+rm -f "${F}/security-txt"
+run_outside
+expect "outside: security.txt is not served" "${OUTSIDE_SECURITY_TXT}"
+if grep -q -- '-- not served; set OYL_INSTANCE_SECURITY_CONTACT' <<< "${out}"; then
+  ok "outside: security.txt not served names the settings"
+else
+  bad "outside: security.txt not served names the settings"
+fi
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z' '404 application/json; charset=utf-8'
+run_outside
+expect "outside: security.txt answers 404" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z' '200 text/html; charset=utf-8'
+run_outside
+expect "outside: security.txt is served as HTML" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z'
+edit "${F}/security-txt" 's#^Canonical: https://box#Canonical: https://other#'
+run_outside
+expect "outside: security.txt names another host's file" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z'
+edit "${F}/security-txt" 's#^Contact: https:#Contact: http:#'
+run_outside
+expect "outside: security.txt has no https: or mailto: Contact" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z'
+edit "${F}/security-txt" '1i\
+Expires: 2026-12-10T00:00:00.000Z
+'
+run_outside
+expect "outside: security.txt has two Expires" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z'
+printf 'Contact: mailto:security@example.org\nExpires: 2027-06-01T00:00:00.000Z\nCanonical: https://%s/.well-known/security.txt\n\n200 text/plain\n' "${HOST}" |
+  put security-txt
+run_outside
+expect "outside: security.txt with a mailto: Contact and a bare text/plain"
 
 out="$(bash "${CHECK}" 2>&1)"
 code=$?

@@ -13,6 +13,7 @@ import { OPERATE_ROUTES } from './operate/routes.ts';
 import { pageResponse } from './html.ts';
 import { LEGAL_PAGE_PATH, legalPage } from './legal.ts';
 import { TERMS_PAGE_PATH, termsPage } from './terms.ts';
+import { SECURITY_TXT_PATH, securityTxt } from './security-txt.ts';
 import { assessReadiness } from './readiness.ts';
 import { json, type Route, type Schema } from './route-kit.ts';
 import { HISTORY_ROUTES } from './history/routes.ts';
@@ -149,6 +150,22 @@ export const ROUTES: readonly Route[] = [
       'The terms of service this instance publishes (#909), from the operator’s own file, with the date the version in force took effect — or a page saying it publishes none. HTML, with no script.',
     response: { contentType: 'text/html' },
     handle: ({ config }) => pageResponse(termsPage(config.terms, config.name)),
+  },
+  {
+    method: 'GET',
+    path: SECURITY_TXT_PATH,
+    operationId: 'getSecurityTxt',
+    reaches: 'own',
+    summary:
+      'Where to report a vulnerability in this instance (RFC 9116, #3733): Contact, Expires and Canonical, from the operator’s settings. `not_found` when the operator set none.',
+    errors: ['not_found'],
+    response: { contentType: 'text/plain' },
+    handle: ({ config }) =>
+      config.securityTxt === null
+        ? errorResponse('not_found')
+        : new Response(securityTxt(config.securityTxt), {
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          }),
   },
   {
     method: 'GET',

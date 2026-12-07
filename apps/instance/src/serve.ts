@@ -69,6 +69,10 @@ const http = readConfig({
   termsText,
   termsVersion: process.env.OYL_INSTANCE_TERMS_VERSION,
   termsFileUnreadable,
+  // #3733: security.txt, its Canonical on the origin `readServerConfig` owns.
+  securityContact: process.env.OYL_INSTANCE_SECURITY_CONTACT,
+  securityExpires: process.env.OYL_INSTANCE_SECURITY_EXPIRES,
+  origin: process.env.OYL_INSTANCE_ORIGIN,
 });
 // #2781 (ADR 0080 D-4): the secrets from the environment, else from their
 // files in the secrets folder, made there on the first start. Refused whole

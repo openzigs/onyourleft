@@ -167,6 +167,11 @@ bash scripts/with-box-git.sh bash -c "bash apps/instance/deploy/vps/deploy.test.
 bash apps/instance/deploy/vps/restic.test.sh
 bash apps/instance/deploy/vps/restore-drill.test.sh
 
+# The secrets rotation table in docs/self-hosting/vps-runbooks.md against the
+# secret files the VPS compose files and scripts read, derived from them
+# (#3733). CI's `vps` shard runs it.
+bash apps/instance/deploy/vps/runbooks.test.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by

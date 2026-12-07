@@ -75,6 +75,66 @@ not kept. They are **gone when the instance restarts**, and are never written to
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
 
+## Behind Caddy on a VPS: the client's address and the logs
+
+[#3733](https://github.com/openzigs/onyourleft/issues/3733). The VPS deploy
+([`self-hosting/vps.md`](self-hosting/vps.md)) has Caddy end TLS on the box and pass each request
+to the instance. Four things follow from that.
+
+- **The client-address header.** The instance sees every request arrive from Caddy, so it reads the
+  rider's own address from `X-Forwarded-For` (`OYL_INSTANCE_CLIENT_ADDRESS_HEADER=x-forwarded-for`),
+  and believes it **only** from Caddy's two fixed addresses on the compose network
+  (`OYL_INSTANCE_TRUSTED_PROXIES`, which `compose.yaml` sets to exactly Caddy's IPv4 and IPv6
+  address), and only when it holds one address. Caddy trusts no proxy in front of it (the
+  Caddyfile sets no `trusted_proxies`), so it writes the header from the connection itself and
+  throws away any copy a client sent. Do not add `trusted_proxies`, or put a CDN or another proxy in
+  front, without changing both sides: a header Caddy passes through is one any client can write,
+  and with it any client picks its own rate-limit bucket. `smoke.sh` sends a forged header and
+  checks that it is ignored.
+- **The IPv6 note.** The compose network has IPv6 on (`enable_ipv6`), and Caddy publishes 80 and 443
+  on `::` as well as `0.0.0.0`. Without both, Docker would carry an IPv6 rider to Caddy through its
+  userland proxy, from one IPv4 gateway address, and every IPv6 rider would share one rate-limit
+  bucket. The instance counts an IPv6 address by its /64, because one subscriber is usually handed a
+  whole /64 (`auth/rate-limit.ts` §`addressKey`). `smoke.sh` checks that an IPv4 and an IPv6 client
+  land in separate buckets. Keep `/etc/default/ufw` at `IPV6=yes` and Docker's IPv6 on: the bootstrap
+  and `check.sh --inside` hold both.
+- **Caddy's error log.** On every 5xx answer Caddy logs the whole request, the client's address and
+  headers with it, **even with no access log configured**. So the Caddyfile's `log` block throws away
+  Caddy's error and access logs and its handlers' logs (`exclude http.log.error http.log.access
+  http.handlers`), and keeps only Caddy's own start-up and certificate lines. `smoke.sh`'s last test
+  stops the instance, gets 5xx answers through Caddy, and checks that Caddy's output holds neither
+  the client's address nor a marker header. Run it again after any change to the `log` block.
+- **No addresses in logs, and why.** A rider's IP address says roughly where they are, often their
+  home connection, and a log line outlives the request it describes: it is copied into journals,
+  backups and screenshots. The privacy policy says no address is written to a log, so a line that
+  writes one is a defect, not a convenience. The instance logs a request by its route pattern and
+  never its address (`log.ts`), its rate-limit counts live in memory only and are swept at the end of
+  each window, and `check.sh --inside` fails if a public address is in `/var/log`, the journal or
+  any container's logs. That is also why there is no fail2ban, no CrowdSec and no error tracker that
+  captures requests: each of them works by keeping addresses. Abuse is limited in the instance's own
+  code instead.
+
+## security.txt
+
+[#3733](https://github.com/openzigs/onyourleft/issues/3733). `GET /.well-known/security.txt` (RFC 9116)
+tells a researcher where to report a vulnerability in this instance. It is built from three settings,
+and there is **no default**:
+
+| Setting | Field |
+|---|---|
+| `OYL_INSTANCE_SECURITY_CONTACT` | `Contact`: an `https:` URL, such as a private vulnerability-reporting form, or a `mailto:` address |
+| `OYL_INSTANCE_SECURITY_EXPIRES` | `Expires`: an RFC 3339 time, such as `2027-06-01T00:00:00Z` |
+| `OYL_INSTANCE_ORIGIN` | `Canonical`: this file's own address on the origin |
+
+- **Neither set: `404`.** An instance never publishes a contact its operator did not choose.
+- **One without the other, or no origin, is a refusal to start**, naming what is missing.
+- ⚠️ **An `Expires` in the past, or more than a year ahead, is a refusal to start**, naming
+  `OYL_INSTANCE_SECURITY_EXPIRES` (RFC 9116 asks for less than a year, and an expired file must not
+  be served). So a date left to run out stops the instance at its **next restart**. Renew it well
+  before: on the VPS deploy, `check.sh --outside` fails once 30 days or fewer are left. Set the new
+  date in `.env`, start the instance again so it reads it (on the VPS deploy,
+  [`self-hosting/vps.md`](self-hosting/vps.md) section 5.1 says how), then run `check.sh --outside`.
+
 ## Inside the container: there is no shell
 
 The instance image is moving to a **Docker Hardened Image**
