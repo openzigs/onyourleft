@@ -71,6 +71,7 @@ import * as mailSendBudget from './0052-mail-send-budget.ts';
 import * as owedRecoveryNotice from './0053-owed-recovery-notice.ts';
 import * as tokenAddedKey from './0054-token-added-key.ts';
 import * as hostedSignIn from './0055-hosted-sign-in.ts';
+import * as signInFollowUps from './0056-sign-in-follow-ups.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -134,4 +135,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0053-owed-recovery-notice': owedRecoveryNotice,
   '0054-token-added-key': tokenAddedKey,
   '0055-hosted-sign-in': hostedSignIn,
+  '0056-sign-in-follow-ups': signInFollowUps,
 };

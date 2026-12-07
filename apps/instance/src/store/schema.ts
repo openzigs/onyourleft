@@ -92,6 +92,11 @@ export interface BillingSessionTable {
   readonly token_sha256: string;
   readonly athlete_id: string;
   readonly expires_at: number;
+  /**
+   * The established address whose token opened it, or `null` for a session
+   * opened before migration 0056 (#3918), which answers nobody.
+   */
+  readonly address: Generated<string | null>;
 }
 
 /** An Ed25519 public key an athlete signs with (ADR 0014). */

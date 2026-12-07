@@ -628,6 +628,7 @@ INSIDE_NAMES=(
   "inside: the backup and restic environments hold no secret"
   "inside: security.txt's Expires is more than 30 days away"
   "inside: sshd offers only hybrid post-quantum key exchange"
+  "inside: mail links off until the App Link is verified (#3909)"
 )
 SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
 
@@ -1175,6 +1176,33 @@ if grep -qF -- '-- it has passed or is 30 days away or less; set a later OYL_INS
 else
   bad "inside: security.txt's Expires FAIL names the setting and never the date"
 fi
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
+
+# Mail links stay off until the App Link is verified (#3918, #3909): the
+# running instance's OYL_INSTANCE_TLS_ENDS_ON_BOX, read as the instance
+# reads it. Each way it can be on turns the line, and only it, red.
+MAIL_LINKS_NAME="${INSIDE_NAMES[36]}"
+INSIDE_ONLY='check_mail_links_off'
+for case in 'true|true|x' 'TRUE|in capitals|x' ' true |with spaces|x' 'false|false|' '|empty|'; do
+  IFS='|' read -r value what fails <<< "${case}"
+  new_inside
+  printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=%s\n' "${value}" >> "${F}/container-c2.env"
+  run_inside
+  if [ -n "${fails}" ]; then
+    expect "inside: mail links ${what}" "${MAIL_LINKS_NAME}"
+  else
+    expect "inside: mail links ${what}"
+  fi
+done
+new_inside
+printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: mail links set on a container that is not the instance"
+new_inside
+printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c2.env"
+printf 'c1\nc3\nc4\n' | put docker-ps-stack
+run_inside
+expect "inside: mail links with no instance running"
 INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 # Alerting (#3732): each line has fixtures that turn it, and only it, red.

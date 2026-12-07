@@ -905,6 +905,37 @@ describe('an instance’s ceilings on rooms, on the running instance — #3749',
   });
 });
 
+describe('usernames required need a mailer (#3918)', () => {
+  const mail = {
+    host: '127.0.0.1',
+    port: 1,
+    tls: 'implicit' as const,
+    user: 'mailer',
+    password: 'synthetic-password-opens-nothing',
+    from: 'recovery@example.org',
+    dailyBudget: 80,
+  };
+
+  it('refuses to start with usernames required and no mail, naming both settings, and touches no database', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await expect(start(path, {}, { config: { usernames: 'required' } })).rejects.toThrow(
+      /OYL_INSTANCE_USERNAMES=required.*OYL_INSTANCE_SMTP_/,
+    );
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('starts with usernames required and mail set, and with usernames on and no mail', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const required = await start(path, { mail }, { config: { usernames: 'required' } });
+    expect((await fetch(`${required.instance.url}/instance`)).status).toBe(200);
+    await required.instance.stop();
+    running = undefined;
+    const on = await start(path, {}, { config: { usernames: 'on' } });
+    expect((await fetch(`${on.instance.url}/instance`)).status).toBe(200);
+  });
+});
+
 describe('migrations are a deploy step — #791 criteria 5 and 8', () => {
   it('refuses to start against an un-migrated database, naming the command', async () => {
     const path = join(await freshDirectory(), 'instance.sqlite');

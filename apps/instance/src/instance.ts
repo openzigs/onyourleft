@@ -166,6 +166,10 @@ export class InstanceRefusal extends Error {
   override readonly name = 'InstanceRefusal';
 }
 
+/** Why an instance with `required` usernames and no mailer does not start (#3918). */
+export const USERNAMES_REQUIRED_WITHOUT_MAIL =
+  'OYL_INSTANCE_USERNAMES=required asks every new rider for an email address, and no mail is set up, so every sign-up would be refused: set the OYL_INSTANCE_SMTP_* settings (docs/self-hosting/vps.md, section 5.5), or set OYL_INSTANCE_USERNAMES to on or off.';
+
 export interface InstanceOptions {
   readonly config: Config;
   readonly server: ServerConfig;
@@ -339,6 +343,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
    */
   const exampleOrigin = isTemplateOrigin(options.server.origin);
   const server: ServerConfig = exampleOrigin ? { ...options.server, origin: null } : options.server;
+  // #3918: the `required` sign-up asks every new rider for an address it
+  // must mail, so with no mailer it would refuse every sign-up. Refused here,
+  // before anything is opened, with what to set.
+  if (options.config.usernames === 'required' && server.mail === undefined) {
+    throw new InstanceRefusal(USERNAMES_REQUIRED_WITHOUT_MAIL);
+  }
   const now = options.now ?? (() => Date.now());
   // #2604: what the owner's Status counts its uptime from.
   const startedAt = now();

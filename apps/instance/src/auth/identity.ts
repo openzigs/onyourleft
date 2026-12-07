@@ -1592,6 +1592,8 @@ export function createIdentity(options: IdentityOptions): Identity {
     noticesPerAddress,
     usernameChecks,
     signInMailsPerUsername,
+    // #3918: a billing try's client address, swept as every other key is.
+    billingRedemptions,
     ownerClaimLimiters.perAddress,
     ownerClaimLimiters.overall,
   ];
@@ -1624,6 +1626,9 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.noticesPerAddress,
       limits.usernameChecksPerAddress,
       limits.signInMailsPerUsername,
+      // billingRedemptions' (#3918): the confirmations' limit, listed again
+      // so this list stays one line per limiter.
+      limits.confirmationsPerAddress,
       ownerClaimLimits.perAddress,
       ownerClaimLimits.overall,
     ]),
@@ -2126,6 +2131,11 @@ export function createIdentity(options: IdentityOptions): Identity {
       const byAddress = request.address !== undefined;
       if (byAddress === (request.username !== undefined)) {
         return Promise.resolve(invalid('body', 'must carry an address or a username, not both'));
+      }
+      // #3918: a name is looked up only where the instance takes names, as
+      // every other username route does, so one kept from before is not.
+      if (!byAddress && usernames === 'off') {
+        return Promise.resolve(invalid('username', 'this instance does not take usernames'));
       }
       const given = byAddress
         ? addressOf(request.address, 'address')
