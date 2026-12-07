@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The one Ubuntu 24.04 git package scripts/with-box-git.sh may take from CI's
+# cache without asking Ubuntu's archive (#3884), and the cache's key: the `vps`
+# shard keys its `actions/cache` step on this file's hash.
+#
+# `version` is the package's full version, epoch included, and `sha256-<arch>`
+# the SHA-256 of its .deb for that dpkg architecture, as the archive's signed
+# `Packages` index states it (its `SHA256:` field). A cached file is used only
+# when it hashes to the index's value, or, when the index cannot be read, to
+# the value here. When the archive is reachable and lists this version,
+# with-box-git.sh fails if the two disagree, so a wrong pin goes red in the
+# pull request that makes it.
+#
+# Update it when with-box-git.sh says the archive's git is newer than the pin:
+# the new version and hash are its noble-updates `Packages` record, which the
+# next CI run then checks against the signed index.
+#
+# 1:2.43.0-1ubuntu7.5 read on 2026-12-07 from noble-updates and noble-security
+# main/binary-amd64/Packages.xz (whose SHA-256 matched noble-updates'
+# InRelease), and the .deb downloaded from Launchpad over HTTPS hashed to it.
+version=1:2.43.0-1ubuntu7.5
+sha256-amd64=ed3a35ddf6bc131de8153dcbb66ffacb62285504d4fbb9ee8f6ef0507b71b77e

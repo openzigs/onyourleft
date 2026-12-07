@@ -476,6 +476,7 @@ jobs:
           'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
           'web change filter tests' 'bash scripts/web-affected.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
+          'box git wrapper tests' 'bash scripts/with-box-git.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as
@@ -1674,7 +1675,10 @@ jobs:
   #   through an apt configuration of its own; no root) and puts it first on
   #   PATH. This runner is a later Ubuntu with a newer git; gpg, flock and
   #   bash stay its own. A `git checkout --end-of-options` passed every suite
-  #   on newer gits and failed every deploy on 2.43. Not a 24.04 container or
+  #   on newer gits and failed every deploy on 2.43. Since #3884 the pinned
+  #   package is cached between runs (the step's own comment says how it is
+  #   verified), and the wrapper's suite runs in `checks`, as `scripts/`
+  #   suites do: `vps` runs the hosted box's alone. Not a 24.04 container or
   #   runner: the image would come from Docker Hub, which the required job
   #   never asks (docs/agents/ci.md section 4c, #1231), and every shard runs
   #   on ubuntu-latest (CLAUDE.md section 8, nightly-split.test.ts). In place
@@ -1695,7 +1699,32 @@ jobs:
       - name: Record the runner's CPU
         run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
 
+      # #3884. with-box-git.sh's fetch from Ubuntu's archive failed two
+      # required runs on #3880, a pull request that touches neither suite. The
+      # pinned version's .deb is cached, keyed on scripts/with-box-git.pin,
+      # which names that version and its SHA-256. The script never trusts the
+      # cached file unverified: against the archive's signed index when that
+      # can be read, and against the pin when it cannot; a file that fails
+      # either is refused, and a miss with the archive down still fails. No
+      # `restore-keys`: another pin's package is never a starting point. The
+      # directory exists only once the script has written a verified package
+      # into it, so a run that wrote none saves nothing; the cache is saved
+      # only by a job that succeeded, and a pull request's save is visible to
+      # that pull request alone; `main`'s, to every run.
+      #
+      # Pinned to a full commit SHA, not a tag. Provenance as in the `ios`
+      # shard's Swift package cache:
+      #   gh api repos/actions/cache/git/ref/tags/v6.1.0 --jq .object.sha
+      #   -> 55cc8345863c7cc4c66a329aec7e433d2d1c52a9   (verified 2026-12-01)
+      - name: Cache the box's git package
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/box-git
+          key: box-git-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/with-box-git.pin') }}
+
       - name: VPS suites, concurrently
+        env:
+          WITH_BOX_GIT_CACHE: ${{ runner.temp }}/box-git
         run: >-
           bash scripts/run-concurrently.sh
           'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'

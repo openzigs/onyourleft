@@ -1499,6 +1499,33 @@ describe('the required check is one job over every shard — #1285', () => {
     }
   });
 
+  it('caches the box’s git package in `vps`, keyed on its pin, and runs the wrapper’s suite in `checks` — #3884', () => {
+    // The fetch from Ubuntu's archive failed two required runs on #3880.
+    // with-box-git.sh verifies whatever the cache hands it (its suite holds
+    // that); this holds that the cache is there to hand it anything: a step
+    // keyed on the pin file and nothing broader, pinned to a commit, and the
+    // directory named to the step that runs the wrapper.
+    const vps = jobs.get('vps') ?? '';
+    const cache =
+      /^ {6}- name: .+\n {8}uses: actions\/cache@([0-9a-f]+) .*\n {8}with:\n((?: {10}.+\n)+)/m.exec(
+        vps,
+      );
+    expect(cache?.[1]).toMatch(/^[0-9a-f]{40}$/);
+    const settings = cache?.[2] ?? '';
+    expect(settings).toMatch(/^ {10}path: \$\{\{ runner\.temp \}\}\/box-git$/m);
+    expect(settings).toMatch(
+      /^ {10}key: box-git-.*\$\{\{ hashFiles\('scripts\/with-box-git\.pin'\) \}\}$/m,
+    );
+    expect(settings).not.toMatch(/restore-keys/);
+    const suites = /^ {6}- name: VPS suites, concurrently\n((?: {8}.+\n)+)/m.exec(vps)?.[1] ?? '';
+    expect(suites).toContain('bash scripts/with-box-git.sh ');
+    expect(suites).toMatch(/^ {10}WITH_BOX_GIT_CACHE: \$\{\{ runner\.temp \}\}\/box-git$/m);
+    expect(vps.indexOf('uses: actions/cache@')).toBeLessThan(
+      vps.indexOf('- name: VPS suites, concurrently'),
+    );
+    expect(commandsOf(jobs.get('checks') ?? '')).toContain('bash scripts/with-box-git.test.sh');
+  });
+
   it('installs only the browser the gate launches, and nothing from Ubuntu’s archives — #2207', () => {
     // Every timed-out `Install the pinned Chromium` (three on 2026-11-05) spent
     // its ten minutes in apt: `--with-deps` downloads 21.9 MB of fonts the
