@@ -2,19 +2,22 @@
 
 /**
  * `rider-tokens revoke` (#3886): after a restore from a compromise, every
- * rider session ended and every unused invite voided, in one transaction with
- * an operator log entry that carries the counts and no token.
+ * rider session ended and every unused invite and link code voided (#3889),
+ * in one transaction with an operator log entry that carries the counts and
+ * no token.
  *
  * Run as the CLI runs it (`runCommand`, which `cli.ts` only calls with its
  * arguments and environment), beside a RUNNING instance on the same file, and
  * read back through the paths a rider meets: a revoked session's bearer token
- * on a sealed route, and a voided invite at registration.
+ * on a sealed route, a voided invite at registration, and a voided link code
+ * at `/v1/auth/link`.
  */
 
+import { LINK_PURPOSE } from '@onyourleft/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { sha256Hex } from '../auth/crypto.ts';
-import { testDevice } from '../auth/identity-testing.ts';
+import { testDevice, type TestDevice } from '../auth/identity-testing.ts';
 import {
   codeOf,
   startModerationWorld,
@@ -87,13 +90,34 @@ async function mintInvite(w: ModerationWorld): Promise<string> {
   return (minted.body as { inviteCode: string }).inviteCode;
 }
 
-/** The world's clock moved past the host's, so the instance judges after the command ran. */
-function afterTheCommand(w: ModerationWorld): void {
-  w.clock.ms = Math.max(w.clock.ms, Date.now()) + 60_000;
+async function mintLinkCode(w: ModerationWorld, token: string): Promise<string> {
+  const minted = await w.call('POST', '/v1/auth/link-codes', { token });
+  expect(minted.status).toBe(200);
+  return (minted.body as { linkCode: string }).linkCode;
+}
+
+/** `device` asks to join the athlete whose device minted `linkCode`. */
+async function link(w: ModerationWorld, device: TestDevice, linkCode: string) {
+  return w.call('POST', '/v1/auth/link', {
+    body: {
+      ...(await device.statement(await w.nonceFor(device), { purpose: LINK_PURPOSE })),
+      linkCode,
+    },
+  });
+}
+
+/**
+ * The world's clock set to the very second the last run voided at, as its
+ * operator log entry records it (#3889): a void even one second late would
+ * leave an invite spendable at this moment.
+ */
+function atTheCommand(w: ModerationWorld): void {
+  const entries = rowsOf(w, 'operator_log').filter((row) => row.action === 'rider_tokens_revoked');
+  w.clock.ms = Number(entries.at(-1)?.at) * 1000;
 }
 
 describe('operator rider-tokens revoke (#3886)', () => {
-  it('ends every rider session and voids every unused invite, read back through a sealed route and registration', async () => {
+  it('ends every rider session and voids every unused invite and link code, read back through a sealed route, registration and linking', async () => {
     const w = await start();
     const spent = await mintInvite(w);
     const riderDevice = await testDevice();
@@ -102,6 +126,8 @@ describe('operator rider-tokens revoke (#3886)', () => {
     const riderToken = signedUp.body.sessionToken as string;
     const outstanding = await mintInvite(w);
     const another = await mintInvite(w);
+    // A link code the rider's session minted, as a stolen token could (#3889).
+    const riderLink = await mintLinkCode(w, riderToken);
     // An invite whose life already ended is void already: not counted again.
     const lapsed = await mintInvite(w);
     write(
@@ -133,7 +159,7 @@ describe('operator rider-tokens revoke (#3886)', () => {
     });
 
     // The running instance refuses each bearer token at once, with no restart.
-    afterTheCommand(w);
+    atTheCommand(w);
     expect((await riderAccount(riderToken)).status).toBe(401);
     expect((await w.as(w.owner, 'GET', '/v1/auth/account')).status).toBe(401);
     const sessions = rowsOf(w, 'session');
@@ -149,6 +175,11 @@ describe('operator rider-tokens revoke (#3886)', () => {
     expect(rowsOf(w, 'athlete')).toHaveLength(3);
     expect(rowsOf(w, 'invite_code').filter((row) => row.used_at !== null)).toHaveLength(1);
 
+    // A voided link code adds no device's key to the rider (#3889).
+    const linked = await link(w, await testDevice(), riderLink);
+    expect(codeOf(linked.body)).toBe('code_used');
+    expect(rowsOf(w, 'device_key')).toHaveLength(3);
+
     // Run again, nothing is left to end.
     const twice = await runHere(w, 'rider-tokens', 'revoke');
     expect(JSON.parse(twice.stdout)).toEqual({
@@ -160,7 +191,11 @@ describe('operator rider-tokens revoke (#3886)', () => {
     // A rider is not locked out: their device key signs in again, and the new session works.
     const back = await w.signIn(riderDevice);
     expect(back.status).toBe(200);
-    expect((await riderAccount(back.body.sessionToken as string)).status).toBe(200);
+    const backToken = back.body.sessionToken as string;
+    expect((await riderAccount(backToken)).status).toBe(200);
+    // And a link code minted after the command links a device as before.
+    const fresh = await link(w, await testDevice(), await mintLinkCode(w, backToken));
+    expect(fresh.status).toBe(200);
 
     // One entry a run, from the host, naming no athlete and no token: counts only.
     const entries = rowsOf(w, 'operator_log').filter(
@@ -181,6 +216,43 @@ describe('operator rider-tokens revoke (#3886)', () => {
       }),
     ]);
   });
+
+  it.each([
+    ['the invites’ update', 'invite_code'],
+    ['the link codes’ update', 'link_code'],
+  ])(
+    'keeps nothing when %s fails: every session, invite and link code works as before (#3889)',
+    async (_, table) => {
+      const w = await start();
+      const riderDevice = await testDevice();
+      const signedUp = await w.signIn(riderDevice, { inviteCode: await mintInvite(w) });
+      const riderToken = signedUp.body.sessionToken as string;
+      const outstanding = await mintInvite(w);
+      const riderLink = await mintLinkCode(w, riderToken);
+      // The update after the sessions' fails, inside the command's transaction.
+      write(
+        w,
+        `CREATE TRIGGER refuse_the_void BEFORE UPDATE ON ${table} BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`,
+      );
+
+      const ran = await runHere(w, 'rider-tokens', 'revoke');
+      expect(ran.status).toBe(1);
+      expect(ran.stdout).toBe('');
+      expect(ran.stderr).toBe('the command failed (Error)\n');
+      write(w, 'DROP TRIGGER refuse_the_void');
+
+      // Nothing the command wrote was kept: the sessions' update rolled back too.
+      expect((await w.call('GET', '/v1/auth/account', { token: riderToken })).status).toBe(200);
+      expect((await w.as(w.owner, 'GET', '/v1/auth/account')).status).toBe(200);
+      expect(rowsOf(w, 'session').filter((row) => row.revoked_at !== null)).toEqual([]);
+      expect((await w.signIn(await testDevice(), { inviteCode: outstanding })).status).toBe(200);
+      expect((await link(w, await testDevice(), riderLink)).status).toBe(200);
+      // The attempt is logged as failed, with no counts.
+      expect(
+        rowsOf(w, 'operator_log').filter((row) => row.action === 'rider_tokens_revoked'),
+      ).toEqual([expect.objectContaining({ source: 'cli', outcome: 'failed', detail: null })]);
+    },
+  );
 
   it('refuses anything after `revoke`, and a missing database, writing nothing', async () => {
     const w = await start();

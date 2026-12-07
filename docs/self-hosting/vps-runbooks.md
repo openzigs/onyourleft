@@ -17,9 +17,11 @@ rules in [`docs/agents/instance.md`](../agents/instance.md#hosted-deploy-rules-3
 Every secret the deploy reads, where it lives, how to rotate it, and what stops working until the
 rotation is finished. The first column names each file as it sits beside `compose.yaml` (or under
 `/etc/onyourleft/`): `apps/instance/deploy/vps/runbooks.test.sh` derives the secret files that every file
-in the VPS deploy folder and its subfolders reads (any `secrets-<name>/` folder, any `/run/secrets/<name>/`
-mount, `/etc/onyourleft/`) and that every `*_FILE` constant in `apps/instance/src` names, and fails if
-one of them is missing from this table.
+in the VPS deploy folder and its subfolders reads (`secrets/` or any `secrets-<name>/` folder, directly or
+through a variable, any `/run/secrets/` mount or top-level Compose secret, `/etc/onyourleft/`) and that
+`apps/instance/src` names (every constant declared `*_FILE`, `*_FILE_NAME` or `*_PATH`, and every
+`join` of the secrets folder with a literal), and fails if one of them is missing from this table. A path
+it cannot read whole fails it too ([#3889](https://github.com/openzigs/onyourleft/issues/3889)).
 
 **Each secret is also in your password manager**, so that a lost box loses no credential. Write each new
 value there before you put it on the box, and rotate by typing or pasting it (`sudo tee <file> > /dev/null`,
@@ -58,12 +60,12 @@ with `check.sh --inside` afterwards.
 | the drill's read-only B2 key | the drill machine's `secrets-restic/`, and the password manager | as the box's key, with only `listBuckets`, `listFiles` and `readFiles` | the drill until the new key is written |
 | the drill athlete's key (`OYL_DRILL_KEY_FILE`) | the drill machine only | `drill.ts keygen`, and register the new key on the restored instance at the next drill | the drill until it is registered |
 | the provider accounts (server, DNS, mail, storage, monitoring) | the password manager, each with a passkey or hardware key and no SMS ([vps.md 1](vps.md#1-before-you-create-the-first-provider-account)) | change the password and the recovery codes in the provider's console; revoke every API token and make the ones you need again | whatever an API token was for, until it is made again |
-| Caddy's ACME account key and certificate keys | the `caddy_data` volume on the box | stop Caddy, remove the volume, start Caddy: it registers a new account and is issued new certificates; update the CAA record's `accounturi` first | HTTPS until the certificate is issued, which is seconds when the CAA record names the new account, and refused when it does not |
+| Caddy's ACME account key and certificate keys | the `caddy_data` volume on the box | stop Caddy, remove the volume, start Caddy: it registers a new account and is issued new certificates; update the CAA record's `accounturi` first. **After a compromise, also revoke the old certificates and deactivate the old account** (section 2, step 7): a new certificate does not stop whoever holds an old one's key, which was in `caddy_data`, from passing for the name until it expires | HTTPS until the certificate is issued, which is seconds when the CAA record names the new account, and refused when it does not |
 | every MCP connection and API token an agent used during setup | the agent's user-scope config and the provider's console | revoke them; none is made again (section 4) | nothing the box needs |
 | the git host account and its tokens | the password manager, with a passkey or hardware key and no SMS | change the password and the recovery codes; revoke every personal access token, SSH key and authorised app; check the repository's deploy keys, webhooks and Actions secrets and variables hold nothing you did not add (they should hold no deploy credential at all) | whatever a token was for, until it is made again |
 | the domain registrar account | the password manager, with a passkey or hardware key and no SMS | change the password and the recovery codes; check the name servers, the DS record and the account's contact address are yours, and that the transfer lock is on | nothing, if the records are unchanged |
 | the box's SSH host keys | the box, in `/etc/ssh/` | a new box makes its own. On the same box: remove `/etc/ssh/ssh_host_*`, `sudo ssh-keygen -A`, restart `ssh`. Either way, read the new fingerprint (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) **in the provider's web console**, never over the network, and compare it before you accept it | SSH from your computer refuses the box until you replace its line in `known_hosts` |
-| the operator's admin sign-in: the passkeys for the admin pages, and the owner's device key | your authenticators and the owner's device | revoke each passkey (`admin-passkeys revoke <id>` on the host) and add a new one ([Operating](../operating-an-instance.md#admin-pages-on-the-server-machine)); if the owner's device may be compromised too, `owner-claim reset` and claim the instance again from a clean device | the admin pages until a new passkey is added |
+| the operator's admin sign-in: the passkeys for the admin pages, and the owner's device key | your authenticators and the owner's device | revoke each passkey (`admin-passkeys revoke <id>` on the host) and add a new one ([Operating](../operating-an-instance.md#admin-pages-on-the-server-machine)); if the owner's device may be compromised too, `owner-claim reset` and claim the instance again from a clean device. **`owner-claim reset` is not enough when `OYL_INSTANCE_OWNER_KEY` is set**: that key stays the owner whatever the reset clears, so change it to the clean device's key, or unset it and claim from the setup page, and restart the instance. The reset also ends every admin and setup session (`rider-tokens revoke` ends neither) and clears the claimed owner, so the claim is made again afterwards ([Operating](../operating-an-instance.md#resetting-the-owner-from-the-host)) | the admin pages until a new passkey is added |
 | the instance-key emergency kit | the password manager or paper, **never the box or the backups** ([Operating](../operating-an-instance.md#the-instances-secrets)) | it holds the files in `secrets/`, so it is rotated with them: after `instance-key reset`, download the new kit and destroy every copy of the old one | nothing |
 | the uptime monitor's and the alerting accounts' configuration | the monitoring providers' consoles ([vps.md 7](vps.md#7-alerting-off-the-box)) | after a compromise of an account: check every monitor, check, alert rule, contact point and notification policy still points at you, and none is paused; then run the alerting fire drill again ([vps.md 7.3](vps.md#73-set-it-up)) | an alert you have not checked may not arrive |
 
@@ -85,33 +87,60 @@ login, and the login changes the evidence. Steps 1 to 3 are all done from the pr
    and out, or power the box off in the console. Then **remove its node from the tailnet** in the
    Tailscale admin console. **Stopping Caddy alone contains nothing**: it stops riders' traffic, but
    whoever is on the host keeps its outbound network, every credential on it and its tailnet node.
+   Then check the tailnet's other devices and its access rules (the ACL policy and its tags) for what
+   the box's node could reach: each device it could reach is suspect too, and any device, rule, tag or
+   auth key you did not make is removed.
 3. **Revoke the credentials the box holds that work from anywhere**, each in its provider's console,
    because cutting the box off does not stop a copy of them: the box's B2 key first (it can read the
    whole backup history), the Grafana Cloud metrics write token, the mail relay's credential, the
    healthchecks.io checks whose ping URLs the box holds and the ntfy topic it pushes to, and the
-   instance's own model key at its AI provider if one is set (`model-key set`).
+   instance's own model key at its AI provider if one is set (`model-key set`). Once these are revoked,
+   **tell every rider to revoke the hosted model key they set on the instance**, at their own model
+   provider, by whatever channel you reach them: the old box held the secret that unwraps those keys,
+   and a key revoked now cannot be spent while you restore. They set a new one once the restored
+   instance is back (step 6).
 4. **Rotate every other secret** in section 1, starting with the provider accounts and the release
    key's status. A new box gets new values for every file in 1.1: none is copied from the old box. The
    restic repository is new too (the `restic-password` row).
-5. **Restore to a new box**: bootstrap a fresh VPS ([vps.md 3](vps.md#3-bootstrap-the-box)), deploy the
-   last signed tag you trust, restore the newest restic snapshot from before the incident (the restore
-   drill's steps, [vps.md 8.5](vps.md#85-the-restore-drill-monthly)), then move DNS. **The new box's
-   `caddy_data` volume is a new ACME account**, and the CAA record's `accounturi` still names the old
-   one, so Let's Encrypt refuses to issue: take `accounturi` off the record before you move DNS, and put
-   the new account's URI in once Caddy has its certificate ([vps.md 2.1](vps.md#21-dns)). Never put the
-   old URI back: its key was on the old box. Run `check.sh` both ways, then delete the old box once its
-   image is kept.
-6. **End every rider session and every outstanding invite** on the restored instance, before riders
-   reach it: a token or invite code read on the old box while it served still works on the restored
-   copy (the database holds only each one's hash, so the copy itself leaks none).
-   `docker compose exec instance node src/operator/cli.ts rider-tokens revoke` revokes every rider
-   session and voids every unused invite in one transaction, and logs the two counts
+5. **Restore to a new box, with its edge closed**: bootstrap a fresh VPS
+   ([vps.md 3](vps.md#3-bootstrap-the-box)) and, before anything is deployed, close its edge with a
+   provider firewall rule that drops 80 and 443 in (ufw does not govern a port Docker publishes). Deploy
+   the last signed tag you trust and restore the newest restic snapshot from before the incident (the
+   restore drill's steps, [vps.md 8.5](vps.md#85-the-restore-drill-monthly)). **Do not move DNS or open
+   the edge yet**: until step 6 has run, every token read on the old box works on this copy, and one
+   stolen session can mint a link code and link its holder's own device key.
+6. **End every rider session, invite and link code** on the restored instance, with the edge still
+   closed: a token or code read on the old box while it served still works on the restored copy (the
+   database holds only each one's hash, so the copy itself leaks none). Over the tailnet, on the new box:
+
+   ```bash
+   sudo docker compose exec instance node src/operator/cli.ts rider-tokens revoke
+   sudo docker compose restart instance
+   ```
+
+   The command revokes every rider session and voids every unused invite and link code in one
+   transaction, and logs two counts, sessions and invites
    ([Operating](../operating-an-instance.md#after-a-restore-from-a-compromise-end-every-rider-session-and-invite),
-   [#3886](https://github.com/openzigs/onyourleft/issues/3886)). Riders sign in again with their device
-   keys; mint again any invite you still want sent. Then **tell every rider to revoke the hosted model
-   key they set on the instance**, at their own model provider, and to set a new one: the old box held
-   the secret that unwraps those keys.
-7. **Notify** as the breach runbook says ([#3515](https://github.com/openzigs/onyourleft/issues/3515)):
+   [#3886](https://github.com/openzigs/onyourleft/issues/3886)). The instance refuses a revoked token on
+   its next HTTP request, but a room socket or event stream opened before stays open until it restarts:
+   hence the restart. It ends no admin page or setup session (2 hours at most each): if the admin
+   sign-in may be compromised, rotate it as its row in section 1.2 says. Riders sign in again with their
+   device keys; mint again any invite you still want sent. Then **tell every rider to replace their
+   recovery codes** with the full reset once they are back in, and to set their hosted model key again
+   (step 3): recovery codes survive the restore and never expire, a code spent after the snapshot is
+   unspent again in it, and a recovery code adds a device key with no session.
+7. **Open the edge and move DNS.** **The new box's `caddy_data` volume is a new ACME account**, and the
+   CAA record's `accounturi` still names the old one, so Let's Encrypt refuses to issue: take
+   `accounturi` off the record before you move DNS, and put the new account's URI in once Caddy has its
+   certificate ([vps.md 2.1](vps.md#21-dns)). Never put the old URI back: its key was on the old box.
+   Then **revoke the old certificates and deactivate the old ACME account**: their keys were in the old
+   box's `caddy_data`. Find every certificate issued for the hostname before the incident in the
+   Certificate Transparency logs and revoke each with reason `keyCompromise`, from any ACME client whose
+   account has proven control of the hostname, as the new box's now has. Deactivating the old account
+   needs the old account key: read it from the disk image (step 1) on a machine that is not the box,
+   deactivate the account, and delete that copy. Run `check.sh` both ways, then delete the old box once
+   its image is kept.
+8. **Notify** as the breach runbook says ([#3515](https://github.com/openzigs/onyourleft/issues/3515)):
    the supervisory authority within 72 hours of becoming aware where the law requires it, and riders
    without undue delay when the breach is likely to put them at high risk. Write what happened, what
    data, and what was done, with no value from the deployment in any public text.

@@ -1375,6 +1375,7 @@ is an owner's step — see [issue #733](https://github.com/openzigs/onyourleft/i
 
 ```bash
 docker compose exec instance node src/operator/cli.ts rider-tokens revoke
+docker compose restart instance
 ```
 
 The database holds only each session token's and invite code's SHA-256, so a snapshot leaks none of
@@ -1382,14 +1383,25 @@ them. But a token or code read on the old machine while it served (from a reques
 still works on the restored copy until it expires: a session after 30 days, an invite after 7. When
 the old machine may have been compromised, run this before riders reach the restored instance
 ([#3886](https://github.com/openzigs/onyourleft/issues/3886)). In one transaction it **revokes every
-rider session** not already revoked and **voids every unused invite** (its life ends now, so
-registration refuses it as expired), and writes `rider_tokens_revoked` to the operator log with the
-two counts (`sessions_revoked=…,invites_voided=…`) and nothing else. Its report is the same two
-counts. A running instance refuses the old tokens on its next request, with no restart.
+rider session** not already revoked, **voids every unused invite** (its life ends now, so
+registration refuses it as expired) and **every unused link code**
+([#3889](https://github.com/openzigs/onyourleft/issues/3889); spent, as revoking a device spends the
+ones it minted), and writes `rider_tokens_revoked` to the operator log with two counts
+(`sessions_revoked=…,invites_voided=…`) and nothing else. Its report is the same two counts.
 
-Riders are not locked out: a device signs in again with its own device key, which the restore kept
-(the test signs a rider back in and reads their account with the new session). Invites you still want sent are minted again from Moderation.
-Admin page and setup sessions are `owner-claim reset`'s, below.
+A running instance refuses the old tokens on its next HTTP request. A room socket or an event stream
+opened before the command is not an HTTP request: it stays open until the instance restarts, which
+is why the restart follows the command.
+
+Riders are not locked out: a device signs in again with its own device key, which the restore kept.
+Invites you still want sent are minted again from Moderation.
+
+It does not end an admin page or setup session (each lasts 2 hours at most). Those are
+`owner-claim reset`'s, below, which also clears the claimed owner, so the owner claims the instance
+again afterwards; with `OYL_INSTANCE_OWNER_KEY` set, the reset leaves that key the owner, so change or
+unset it as well. Nor does it touch recovery codes: they never expire, and one spent after the
+snapshot is unspent again in the restore, so riders replace theirs with the full reset once they are
+back in ([the VPS runbooks](self-hosting/vps-runbooks.md#2-incident-the-box-may-be-compromised)).
 
 ## Erasing a rider's account when they email to ask
 
