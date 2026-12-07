@@ -124,7 +124,9 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   ([#3776](https://github.com/openzigs/onyourleft/issues/3776), the owner's ruling of 2026-12-05).
   Every image `apps/instance/Dockerfile` and `apps/instance/deploy/vps/` name must be a DHI from
   `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:…`, or named with its reason and approving issue in
-  `apps/instance/deploy/image-exceptions.txt` (restic): `REL005` in `check-repo-rules.sh`, which
+  `apps/instance/deploy/image-exceptions.txt` (none since #3731, which builds restic from source on DHI
+  images in `deploy/vps/restic/Dockerfile`; a compose file names it as `${OYL_RESTIC_IMAGE}`, as it names
+  the instance image): `REL005` in `check-repo-rules.sh`, which
   since #3778 also reads a continued instruction, `RUN --mount=…,from=`, `# syntax=`, `ONBUILD` and
   a `Containerfile`, and fails closed on a line whose first word is not an instruction (`// syntax=`,
   a heredoc) and on a leading parser directive other than `# syntax=` and `# escape=`. Since #3803's
@@ -3232,10 +3234,10 @@ shard with no column fails it too.
 - **`checks` took 228 to 310 s, 410 s inside its 720 s stop at the slowest**, against 613 to 676 s
   before; its long poles are now `format:check` (177 to 251 s) and `typecheck` (164 to 229 s).
 - **`vps` took 266 to 404 s, the slowest 316 s inside its stop, on the EPYC 7763**, and the
-  checklist suite was 250 to 397 s of it every time: it is the column to watch. ⚠️ #3863 divides
-  that suite in three (`--part`) and adds two suites of its own; under this layout they are `vps`
-  entries too, and `nightly-split.test.ts` fails a suite of `apps/instance/deploy/vps/` that runs
-  anywhere else. Its `host` part keeps nearly all of today's inside cases, which took 416 of the
+  checklist suite was 250 to 397 s of it every time: it is the column to watch. #3863 divides
+  that suite in three (`--part`) and adds two suites of its own, all `vps` entries;
+  `nightly-split.test.ts` fails a suite of `apps/instance/deploy/vps/` that runs anywhere else,
+  and requires the checklist suite as exactly its three parts. Its `host` part keeps nearly all of today's inside cases, which took 416 of the
   suite's 448 s on run 47748193988, so dividing it does not by itself shorten this column.
 - **`bare-clone` took 241 to 282 s**, check-repo-rules' fixture suite 230 to 272 s of it.
 - **Two more runners per required run**: fourteen shard jobs with `ios`, and `rules`, each Linux job

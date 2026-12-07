@@ -622,3 +622,143 @@ describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
     expect([...PUBLIC_SITE.matchAll(/reverse_proxy/g)]).toHaveLength(1);
   });
 });
+
+// --- the off-box backup (#3731) ------------------------------------------------
+
+const RESTIC_COMPOSE = read('../deploy/vps/restic.compose.yaml');
+const RESTIC_CODE = code(RESTIC_COMPOSE);
+const RESTIC_DOCKERFILE = read('../deploy/vps/restic/Dockerfile');
+
+/** `restic.compose.yaml`'s one service block, from its name to the next top-level key. */
+const RESTIC_SERVICE = (() => {
+  const start = RESTIC_CODE.search(/^ {2}restic:\s*$/m);
+  if (start < 0) return '';
+  const rest = RESTIC_CODE.slice(start + '  restic:\n'.length);
+  const end = rest.search(/^\S/m);
+  return end < 0 ? rest : rest.slice(0, end);
+})();
+
+/** A service block's `volumes:` entries, as written. */
+function volumesOf(block: string): string[] {
+  const list = /^ {4}volumes:\n((?: {6}.*\n?)+)/m.exec(block)?.[1] ?? '';
+  return [...list.matchAll(/^ {6}- (.+?)\s*$/gm)].map((match) => match[1] ?? '');
+}
+
+describe('deploy/vps/restic.compose.yaml — the off-box backup (#3731)', () => {
+  it('runs one service, restic, in a project of its own that compose.yaml does not load', () => {
+    expect(/^name: (\S+)$/m.exec(RESTIC_CODE)?.[1]).toBe('onyourleft-restic');
+    expect([...RESTIC_CODE.matchAll(/^ {2}([a-z][a-z0-9_-]*):\s*$/gm)].map((m) => m[1])).toEqual([
+      'restic',
+      'cache',
+    ]);
+    expect(CODE).not.toContain('restic');
+  });
+
+  it('gives restic exactly the keys it is known to use, and no other', () => {
+    const keys = [...RESTIC_SERVICE.matchAll(/^ {4}([^\s#][^:]*):/gm)]
+      .map((m) => m[1] ?? '')
+      .sort();
+    expect(keys).toEqual(
+      [
+        'cap_drop',
+        'environment',
+        'image',
+        'mem_limit',
+        'pids_limit',
+        'read_only',
+        'restart',
+        'security_opt',
+        'volumes',
+      ].sort(),
+    );
+    expect(RESTIC_SERVICE).not.toMatch(/^\s*(ports|expose|network_mode|entrypoint|build):/m);
+  });
+
+  it('runs the image restic.sh built, named in .env, with no default', () => {
+    expect(setting('image', RESTIC_SERVICE)).toMatch(/^\$\{OYL_RESTIC_IMAGE:\?[^}]+\}$/);
+  });
+
+  it('reads each credential from a file it names, and holds none in its environment', () => {
+    const block = /^ {4}environment:\n((?: {6}.*\n)+)/m.exec(RESTIC_SERVICE)?.[1] ?? '';
+    const environment = new Map(
+      [...block.matchAll(/^ {6}([A-Z0-9_]+):\s*(.*)$/gm)].map((m) => [m[1] ?? '', m[2] ?? '']),
+    );
+    expect(Object.fromEntries(environment)).toEqual({
+      RESTIC_REPOSITORY_FILE: '/run/secrets/restic/repository',
+      RESTIC_PASSWORD_FILE: '/run/secrets/restic/restic-password',
+      AWS_SHARED_CREDENTIALS_FILE: '/run/secrets/restic/b2-credentials',
+      RESTIC_CACHE_DIR: '/cache',
+      TMPDIR: '/tmp',
+      GOMEMLIMIT: '288MiB',
+    });
+  });
+
+  it('mounts the snapshots read-only, its own credentials read-only, and its cache: never the instance’s secrets', () => {
+    expect(volumesOf(RESTIC_SERVICE)).toEqual([
+      '${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to the folder the backup service writes its snapshots into}:/backups:ro',
+      './secrets-restic:/run/secrets/restic:ro',
+      'cache:/cache',
+      '/tmp',
+    ]);
+    // The instance's secrets folder, by its host path or its mount point.
+    expect(RESTIC_CODE).not.toMatch(/\.\/secrets:|\/run\/secrets\/onyourleft/);
+  });
+
+  it('keeps the restic password, its credentials and the instance’s secrets out of the backup service', () => {
+    // Exactly the data volume and the snapshot folder: nothing else is mounted
+    // into the service whose output restic copies off the box.
+    expect(volumesOf(service('backup'))).toEqual([
+      'data:/data',
+      '${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to a directory on the box, owned by uid 1000, for the snapshots}:/backups',
+    ]);
+    expect(service('backup')).not.toMatch(/secrets|restic|password/i);
+  });
+
+  it('is hardened as compose.yaml’s services are, and fits beside them on the 4 GB box', () => {
+    expect(setting('cap_drop', RESTIC_SERVICE)).toBe('[ALL]');
+    expect(RESTIC_SERVICE).toMatch(/^ {4}security_opt:\n {6}- no-new-privileges:true$/m);
+    expect(setting('read_only', RESTIC_SERVICE)).toBe('true');
+    expect(RESTIC_CODE).not.toMatch(/^\s*(cap_add|privileged):/m);
+    expect(Number(setting('pids_limit', RESTIC_SERVICE))).toBeLessThanOrEqual(1024);
+    const memory = mebibytes(setting('mem_limit', RESTIC_SERVICE));
+    // The packs waiting for upload are on disk, in an anonymous volume, not
+    // a tmpfs that would count against the ceiling (owner, 2026-12-06).
+    expect(RESTIC_SERVICE).not.toContain('tmpfs:');
+    expect(volumesOf(RESTIC_SERVICE)).toContain('/tmp');
+    expect(memory).toBe(384);
+    // Go's own limit sits below the ceiling, with room for what it does not
+    // count (stacks, the binary): measured peaks are in #3731's PR.
+    const goLimit = /^ {6}GOMEMLIMIT:\s*(\d+)MiB$/m.exec(RESTIC_SERVICE)?.[1];
+    expect(Number(goLimit)).toBeGreaterThan(0);
+    expect(Number(goLimit)).toBeLessThanOrEqual(memory * 0.75);
+    // Every service compose.yaml runs all the time (migrate has finished
+    // before the others start), whatever is added to it later, with restic.
+    const running = SERVICE_NAMES.filter((name) => name !== 'migrate');
+    expect(running).toEqual(expect.arrayContaining(['instance', 'backup', 'caddy']));
+    const together = running.reduce(
+      (sum, name) => sum + mebibytes(setting('mem_limit', service(name))),
+      memory,
+    );
+    // The host keeps at least 384 MiB with all of them at their ceilings.
+    expect(together).toBeLessThanOrEqual(4096 - 384);
+  });
+
+  it('is built from restic’s pinned source on the mirrored Docker Hardened Images, static and with no shell', () => {
+    const froms = [...RESTIC_DOCKERFILE.matchAll(/^FROM (\S+)/gm)].map((m) => m[1] ?? '');
+    expect(froms).toHaveLength(2);
+    expect(froms[0]).toMatch(
+      /^ghcr\.io\/openzigs\/dhi\/golang:[0-9.]+-debian13-dev@sha256:[0-9a-f]{64}$/,
+    );
+    expect(froms[1]).toMatch(/^ghcr\.io\/openzigs\/dhi\/static:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    // The source tarball's SHA-256 is checked before anything unpacked is built.
+    expect(RESTIC_DOCKERFILE).toMatch(
+      /^RUN printf '%s {2}%s\\n' [0-9a-f]{64} \/tmp\/restic-[0-9.]+\.tar\.gz \\\n\s+\| sha256sum -c - \\$/m,
+    );
+    expect(RESTIC_DOCKERFILE).toMatch(/^ENV CGO_ENABLED=0 GOTOOLCHAIN=local /m);
+    // The final stage runs no command: the static image has no shell.
+    const final = RESTIC_DOCKERFILE.slice(RESTIC_DOCKERFILE.lastIndexOf('\nFROM '));
+    expect(final).not.toMatch(/^RUN /m);
+    expect(final).toMatch(/^USER 1000:1000$/m);
+    expect(final).toMatch(/^ENTRYPOINT \["\/usr\/local\/bin\/restic"\]$/m);
+  });
+});

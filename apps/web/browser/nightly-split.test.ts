@@ -1474,6 +1474,13 @@ describe('the required check is one job over every shard — #1285', () => {
       ).not.toEqual([]);
     }
     expect(vps).toContain('shellcheck apps/instance/deploy/vps/*.sh');
+    // The checklist suite runs as its three parts (#3731), each exactly once
+    // and nothing else: a dropped part, or a whole run beside them, would
+    // still pass the prefix match above.
+    const CHECKLIST = 'bash apps/instance/deploy/vps/check.test.sh';
+    expect(
+      vps.filter((command) => command === CHECKLIST || command.startsWith(`${CHECKLIST} `)).sort(),
+    ).toEqual(['host', 'backup', 'outside'].map((part) => `${CHECKLIST} --part ${part}`).sort());
     // Only the hosted box's: a suite from elsewhere slows its long pole, the
     // checklist suite, which is why `bare-clone` is a runner of its own.
     expect(

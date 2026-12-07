@@ -98,7 +98,7 @@ bash scripts/check-pr-text.test.sh
 # No box and no network. CI's `vps` shard runs both suites and shellchecks
 # the scripts. How to run the two scripts for real: docs/self-hosting/vps.md.
 bash apps/instance/deploy/vps/bootstrap.test.sh
-bash apps/instance/deploy/vps/check.test.sh
+bash apps/instance/deploy/vps/check.test.sh   # every case; CI runs --part host, backup and outside side by side
 
 # The hosted box's alerting (#3732): the PAM login push, the daily check,
 # host-metrics.sh and alerting.sh, with a fake `curl` that records what would
@@ -157,6 +157,15 @@ bash apps/instance/deploy/vps/oyl-release.test.sh
 # Ubuntu's archive with an apt configuration of its own (no root) and puts it
 # first on PATH; needs an Ubuntu host (CI's runner, or a container).
 bash scripts/with-box-git.sh bash -c "bash apps/instance/deploy/vps/deploy.test.sh && bash apps/instance/deploy/vps/oyl-release.test.sh"
+
+# The off-box backup and its restore drill (#3731), and their suites: restic.sh
+# with real git over a fixture repository and fake `docker`, `curl` and
+# `systemctl`; restore-drill.sh with a fake `docker` that keeps the drill's
+# volumes as files, so a leftover one is seen. No B2, no network. CI's
+# `vps` shard runs both. The scripts themselves run only on the box and on
+# the owner's throwaway drill machine: docs/self-hosting/vps.md section 8.
+bash apps/instance/deploy/vps/restic.test.sh
+bash apps/instance/deploy/vps/restore-drill.test.sh
 
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every

@@ -1650,13 +1650,19 @@ jobs:
   #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
   #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
   #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
-  #   for `/`.
+  #   for `/`. The checklist suite runs as three entries side by side
+  #   (--part host, backup and outside, #3731): one serial run of every case
+  #   outgrew a twelve-minute stop, which is not raised.
   #   vps alerting tests -- #3732. The suite of the host's side of
   #   alerting: the PAM login push, the daily check, host-metrics.sh and
   #   alerting.sh, with a fake `curl` that records what would leave the box.
   #   vps deploy tests -- #3730. The suite of the hosted deploy.sh: real git
   #   and gpg over a fixture repository with throwaway keys it makes, a fake
   #   `docker`, and the check that no workflow here reaches the box.
+  #   vps off-box backup and restore drill tests -- #3731. The suites of
+  #   restic.sh (real git over a fixture repository, fake `docker`, `curl`
+  #   and `systemctl`) and restore-drill.sh (fake `docker`, `fdesetup`,
+  #   `tmutil` and the rest): no B2, no network, no secret.
   #   vps release tests -- #3849. The suite of the owner's one-command
   #   release: the same fixture kind, a fake `ssh`.
   #   Both run with the box's own git since #3871: scripts/with-box-git.sh
@@ -1690,9 +1696,13 @@ jobs:
           bash scripts/run-concurrently.sh
           'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
-          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
+          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh --part host'
+          'vps checklist backup tests' 'bash apps/instance/deploy/vps/check.test.sh --part backup'
+          'vps checklist outside tests' 'bash apps/instance/deploy/vps/check.test.sh --part outside'
           'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'
           'vps deploy tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/deploy.test.sh'
+          'vps off-box backup tests' 'bash apps/instance/deploy/vps/restic.test.sh'
+          'vps restore drill tests' 'bash apps/instance/deploy/vps/restore-drill.test.sh'
           'vps release tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/oyl-release.test.sh'
 
   # --- The required check ---------------------------------------------------------

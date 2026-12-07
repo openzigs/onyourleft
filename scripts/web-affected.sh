@@ -38,7 +38,9 @@
 #                           deploy.sh and env template the instance's tests read
 #   apps/instance/deploy/vps/compose.yaml, caddy/Caddyfile, instance.env.example
 #                           ... and the VPS deploy's three files that
-#                           vps-compose.test.ts reads (#3729)
+#                           vps-compose.test.ts reads (#3729), and the two of
+#                           the off-box backup it reads too (#3731):
+#                           restic.compose.yaml and restic/Dockerfile
 #   .github/dependabot.yml  which vps-compose.test.ts reads too (#3729)
 #   apps/instance/deploy/alerting/rules.yaml, vps/alloy/config.alloy,
 #   vps/host-metrics.sh     ... and the alerting files vps-alerting.test.ts
@@ -124,6 +126,7 @@ affects() {
     # vps-compose.test.ts reads these (#3729).
     apps/instance/deploy/vps/compose.yaml | apps/instance/deploy/vps/caddy/Caddyfile) return 0 ;;
     apps/instance/deploy/vps/instance.env.example) return 0 ;;
+    apps/instance/deploy/vps/restic.compose.yaml | apps/instance/deploy/vps/restic/Dockerfile) return 0 ;;
     # vps-alerting.test.ts reads these (#3732).
     apps/instance/deploy/alerting/rules.yaml | apps/instance/deploy/vps/alloy/config.alloy) return 0 ;;
     apps/instance/deploy/vps/host-metrics.sh) return 0 ;;

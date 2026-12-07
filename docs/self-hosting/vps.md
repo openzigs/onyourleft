@@ -7,8 +7,8 @@ is written for any self-hoster, and it names no provider and no host: wherever a
 
 It covers the accounts and the host (hardening the accounts before you create any, the bootstrap that
 hardens the box, and the checklist that proves it), then the compose stack: the instance behind
-Caddy, which ends TLS on the box, the deploy of a signed tag (section 6), and then alerting off the box
-(section 7). Off-box backups come in a later section.
+Caddy, which ends TLS on the box, the deploy of a signed tag (section 6), alerting off the box
+(section 7), and the off-box backup with its monthly restore drill (section 8).
 
 ## 1. Before you create the first provider account
 
@@ -182,7 +182,13 @@ it checks that no fail2ban, CrowdSec or request-capturing error tracker is insta
 logins and `sudo` push through PAM with the topic in a root-only file, that the daily check and host
 metrics timers are on with the ping URL in a root-only file and the host's numbers fresh, and that
 Alloy's secrets folder is uid 473 with mode 0400 files, mounted on Alloy alone, holding the instance's own
-metrics token. The tailnet's own range, the box's own addresses, its gateway and resolvers, and
+metrics token.
+Once the off-box backup runs (section 8) it also checks that the newest complete restic snapshot is
+under 7 hours old and the local snapshot it copied under 7 hours old too, that the restic image is the one
+built at the deployed commit, that `secrets-restic/` is uid 1000 and 0700 with 0600 files and mounted by
+restic alone, that the B2 key holds exactly four capabilities on one bucket, that the bucket's lifecycle
+rule deletes a hidden file within 21 days, and that the `backup` and `restic` environments hold no
+secret. The tailnet's own range, the box's own addresses, its gateway and resolvers, and
 the time servers it asked (in the journal and `/var/log` only) are not a rider's, and are left out.
 
 Expect the journal line to `FAIL` on the first real run: `tailscaled` writes the public endpoints of
@@ -611,3 +617,247 @@ Run `alerting.sh` again whenever the instance makes a new metrics token: Alloy r
 **Run `alerting.sh` again after every deploy and rollback.** PAM and the timers run root's copies of the
 scripts in `/usr/local/lib/onyourleft/`. `deploy.sh` runs as you and cannot write those copies, so until
 `alerting.sh` runs they are the previous tag's. A run that finds them current changes nothing.
+
+## 8. The off-box backup and the restore drill
+
+The `backup` service keeps a few local snapshots on the box (section 5). **restic** copies them off the
+box every 6 hours, encrypted on the box before anything leaves it, to a **Backblaze B2** bucket over B2's
+S3 API ([#3731](https://github.com/openzigs/onyourleft/issues/3731)). Once a month, a **restore drill**
+proves the copy gives back a working instance.
+
+There are three places the data is, and they are kept apart:
+
+1. **The local snapshots**, in the backup directory on the box (`OYL_BACKUP_DIR`).
+2. **The restic set** on B2, encrypted with the restic password.
+3. **The provider's daily disk backup** of the whole box. Keep it on: it is the fastest way back from a
+   broken box, and it is not a replacement for the other two.
+
+"Held outside both backup sets" means outside the local snapshots **and** outside the restic/B2 set.
+The restic password and the instance's secret key (`secrets/`) are held that way: in the password
+manager, never in a snapshot, and never mounted into the `backup` or `restic` containers (the instance's
+secrets are mounted into the instance alone, and restic's own credentials into restic alone;
+`apps/instance/src/vps-compose.test.ts` holds both). The provider's disk backup does copy the box's
+disk, `secrets/` included, so treat its access as you treat the box's.
+
+**What is not backed up: a room's route.** A room's route is the creator's own file, real coordinates
+and all, kept only while the room is open. The local snapshot copies the synced files' store
+(`blobs/objects`) and not the rooms' (`blobs/rooms`), so neither the local snapshots nor the restic set
+hold a route. A restored instance does not resume a room, and the creator's app still holds the route.
+`apps/instance/src/operator/commands.test.ts` backs up an instance with an open room and finds no part
+of its route in the snapshot.
+
+**What restic copies: the newest local snapshot, and nothing else.** The older local snapshots (a day
+of them), `pre-deploy/` (the snapshots `deploy.sh` takes for a rollback, which it keeps by count, three
+of them, and not by age), a snapshot still being written, and anything else put in the backup folder are
+all left out: restic leaves out the whole folder and lets only the newest snapshot back in. So once a newer local
+snapshot no longer holds something a rider erased, no new restic snapshot holds it either.
+
+### 8.1 Once: the bucket and its key
+
+With the B2 command-line tool on your own computer (not on the box), signed in with the account's
+master key, which never goes on the box:
+
+1. A **private** bucket, used for nothing else.
+2. Its lifecycle rule: **`daysFromHidingToDeleting: 21` and nothing else** (no
+   `daysFromUploadingToHiding`, and for the whole bucket: an empty `fileNamePrefix`). A file restic
+   prunes, or a stolen key hides or uploads over, is kept for 21 days before B2 deletes it. 21 is the
+   longest the privacy policy allows (8.3). It is also the window in which files a stolen key hid can be
+   recovered (8.4), so it must not be short either: `check.sh --inside` reads the rule back from B2 and
+   FAILs one under 14 days or over 21, a second one, or none.
+3. The **box's key**, **made with the CLI**, limited to that one bucket, with exactly `listBuckets`,
+   `listFiles`, `readFiles` and `writeFiles`: **no `deleteFiles`**, and nothing else either (no
+   `writeBuckets`, which could shorten the lifecycle rule, and none of the retention capabilities).
+   Without `deleteFiles` the key can hide a file but never delete one, so a stolen key cannot destroy
+   the history. `check.sh --inside` FAILs a key with any capability but those four.
+4. The **drill's key**, for the monthly drill (8.5) on your own computer: the same bucket, with only
+   `listBuckets`, `listFiles` and `readFiles`. It cannot write, hide or delete anything, and the drill
+   needs no more, because it restores with `--no-lock`. **Never copy the box's key off the box.**
+
+Check each command's current syntax with `b2 --help`; the tool's flags change between versions. The
+bucket name, the key ID and the key are deployment values: they go in the password manager and in the
+files below, and never in the repository, an issue or a pull request.
+
+**Does `forget --prune` work with that key?** restic removes what it prunes, which this key can only
+hide. Record the answer in the pull request that sets the box up (`PASS` or `FAIL` only). If it does not
+work, prune **off the box**: make a second key for the same bucket with `deleteFiles`, keep it only on
+your own computer, run `bash apps/instance/deploy/vps/restic.sh forget` from a clone there with that
+key in its own `secrets-restic/`, and turn the box's forget off:
+`sudo systemctl disable --now onyourleft-restic-forget.timer`. **The retention bound in 8.3 then holds
+only as long as that off-box forget runs at least every 6 hours**, which a person cannot keep up: if it
+comes to this, the bound and the privacy policy's sentence need the owner's decision before the first
+backup holds rider data.
+
+### 8.2 Once: the credentials folder
+
+In `apps/instance/deploy/vps/` on the box, make `secrets-restic/`, owned by uid 1000 (restic runs as
+that user), the folder mode 0700 and every file 0600. Git ignores it and `REL003` refuses it:
+
+| File | What it holds |
+| --- | --- |
+| `repository` | `s3:https://<the bucket's S3 endpoint>/<bucket>` |
+| `restic-password` | a long random password (`openssl rand -base64 32`); also in the password manager |
+| `b2-credentials` | the key, as an AWS credentials file: a `[default]` line, then `aws_access_key_id = <key ID>` and `aws_secret_access_key = <key>` |
+| `ping-backup` | the healthchecks.io ping URL of the 6-hourly backup |
+| `ping-forget` | the ping URL of the forget and prune, every 6 hours |
+| `ping-check` | the ping URL of the weekly check |
+
+restic reads the first three inside its container, each from its file: nothing is in the environment
+but where each file is. The ping URLs are read by `restic.sh` on the host, because the restic image has
+no shell and no curl, and each goes to curl on its standard input, never on a command line.
+
+**Without the restic password the restic set cannot be read by anyone, you included.** Keep it in the
+password manager before the first backup.
+
+`check.sh --inside` FAILs if `secrets-restic/` is not uid 1000 and 0700, if any file in it is not uid 1000
+and 0600 (a file typed in with `sudo` and the default umask is readable by every user on the box), or if
+any running container but restic mounts it.
+
+### 8.3 Build, initialise, schedule
+
+```bash
+sudo bash apps/instance/deploy/vps/restic.sh build            # after each deploy, too (check.sh FAILs until you do)
+sudo bash apps/instance/deploy/vps/restic.sh init             # once
+sudo bash apps/instance/deploy/vps/restic.sh backup           # the first backup, by hand
+sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
+```
+
+- **`build`** builds the restic image from `restic/Dockerfile` at the commit `deploy.sh` verified and
+  refuses any other checkout. Docker Hardened Images have no restic image, so it is compiled from
+  restic's signed source release, pinned by its SHA-256, on the mirrored DHI Go image, and the static
+  binary copied onto the DHI `static` image, which has no shell. The build is held as the instance
+  image's is: both base images (the Go compiler's and the final one) verified on the box, the build's
+  provenance checked against the mirror's pins, and the image refused if its CVE scan fails. It writes
+  `OYL_RESTIC_IMAGE` into `.env`. A deploy does not rebuild it: `check.sh --inside` FAILs until `build`
+  has run at the deployed commit, so a fix a deploy carries for restic reaches the backups.
+- **`install-timers`** writes three systemd timers and enables them: `backup` every 6 hours (a quarter
+  past), `forget` half an hour after each backup, and `check` on Sunday at 04:45. The image has no
+  shell, so the schedule is the host's, not a loop in a container. Each run pings its own
+  healthchecks.io check **on success only**, so a missed or failed run shows as a missed ping. It also
+  writes a guard, `/usr/local/sbin/onyourleft-restic-guard`, which every timer runs first: it refuses to
+  run the clone's `restic.sh` as root unless the clone, its `.git`, every folder from the clone down to
+  the deploy folder, the scripts restic runs and `.env` are owned by root or by the clone's owner at
+  install time, and no one else can write to them.
+- **A stopped backup service** is a `FAIL`, not a quiet copy of the same old data: `backup` refuses, and
+  sends no ping, when the newest local snapshot is 7 hours old or more, and `check.sh --inside`'s age line
+  checks the local snapshot as well as restic's.
+- **A backup that restic could not finish** (exit 3: a file it could not read) is a `FAIL` with no ping,
+  and the snapshot it left is never tagged complete. `check.sh --inside`, the restore drill and the
+  retention read only the snapshots `restic.sh` tagged complete, so none of them takes that one for a
+  backup. `forget` removes an untagged snapshot once it is over 6 hours old.
+- **The retention** (`forget`, the one setting `RESTIC_KEEP_DAYS` in `restic.sh`; owner decision of
+  2026-12-06): every snapshot of the last day, and the newest of each day for **7 days**, then
+  `--prune` with `--max-unused 0` (restic's default of 5% would leave a partly-used pack, and the erased
+  data in it, in the repository indefinitely; the cost is that each prune rewrites those packs). B2 then
+  keeps each pruned file hidden for **21 days** (8.1) before it deletes it. So data erased from the
+  instance is off the box for **at most 29 days and 18 hours**, inside the privacy policy's 30 days:
+
+  | From the erasure | At most |
+  | --- | --- |
+  | until a newer local snapshot (without it) is the newest, the only one restic copies | 6 hours |
+  | in the restic set: 7 days after the last restic snapshot holding it, then until the next backup and the forget after it | 7 days 12 hours |
+  | hidden on B2, by the lifecycle rule | 21 days |
+  | until B2's daily lifecycle run deletes it | 1 day |
+
+  Two conditions, both of which show up as missed pings: restic counts the 7 days back from the
+  **newest** snapshot, so the bound holds while backups run; and it holds while `forget` runs, every 6
+  hours. A backup or a forget that stops is a missed ping: act on it within days, not weeks.
+- **`check`** runs `restic check --read-data-subset=5%`: the repository's structure every week, and a
+  random 5% of the data read back and checked each time. That is random, not a rotation: after a
+  quarter about half the data has been read at least once, after a year about 93%, and some of it not
+  even then.
+
+Every line `restic.sh` prints is `PASS` or `FAIL`; restic's own output goes to the journal
+(`journalctl -u onyourleft-restic-backup`), which stays on the box.
+
+### 8.4 Recover files a stolen key hid or overwrote
+
+A key without `deleteFiles` can still **hide** files, which makes restic's repository look as if they
+were gone, and it can **upload over** a file: a new version under the same name, which makes the good
+version no longer the current one. B2 keeps a hidden or superseded version for 21 days (8.1), so **act
+within 21 days**. With the account's master key, on your own computer:
+
+1. Delete the key that may be stolen (`b2 key delete`), make a new one as in 8.1, and put it in
+   `secrets-restic/b2-credentials`. Rotate the restic password too if the box itself was reached.
+2. List every version in the bucket: `b2 ls --recursive --versions` on the bucket.
+3. **Hidden files**: the entries whose action is `hide`. Un-hide each: `b2 file unhide` on the bucket
+   and the file's name. This removes the hide marker, and the file is current again.
+4. **Overwritten files**: restic never writes a file name twice (each name is the hash of what it
+   holds), so a name with more than one `upload` version was overwritten. Delete the newer version, by
+   its file ID (`b2 rm` or `b2 delete-file-version`, as the tool's `--help` names it), which needs the
+   master key, and the older, good version is current again.
+5. Run `restic.sh check`, then list the snapshots and see the history is back.
+
+**Rehearse it once** on a scratch file in the bucket: upload one, hide it with the box's key, un-hide
+it; then upload a second version over it with the box's key and delete that version with the master
+key. Record `PASS` and how long each took in the pull request that sets the box up.
+
+**For the owner: the detection window is longer than the recovery window.** Someone with root on the box
+holds the restic password, the box's key and all three ping URLs. They can hide or overwrite every file
+and keep every ping green, and `check.sh --inside` runs on the box they control. The only check they do
+not control is the restore drill, which is monthly: an attack the day after a drill is found up to about
+31 days later, and B2 deletes what it hid or replaced after 21. So, as things stand, **such an attack can
+be found too late to undo**. The provider's disk backup and the riders' own devices (the device is
+canonical) bound what that costs. Ways to close the gap, each the owner's choice: a weekly read-only
+look from your own computer with the drill's key (`restic snapshots --no-lock` with `secrets-restic/`
+as for the drill: the newest complete snapshot is recent, and the count has not dropped), which finds
+it within 7 days; a fortnightly drill; or a longer hide window, which the privacy policy's 30 days does
+not leave room for.
+
+### 8.5 The restore drill, monthly
+
+`apps/instance/deploy/vps/restore-drill.sh` restores the latest snapshot on a **throwaway local Docker
+host** (your own computer, never the box), starts the instance on it, and signs in as a dedicated
+**drill athlete** to read its synced rides back. Afterwards it removes the restored data and the
+Docker volumes, **whatever happened**, and checks they are gone.
+
+**Once, the drill athlete.** On your own computer, from a clone at the tag the box runs, make its key
+and keep the file off the repository and off the box (after `pnpm install` in the clone, on Node 26):
+
+```bash
+node apps/instance/src/operator/drill.ts keygen ~/drill-athlete.pem
+```
+
+Send an invite, and enroll the athlete on the instance with that key, the invite code on standard
+input. It signs in and syncs one synthetic ride, placed at 0 °N 0 °E:
+
+```bash
+node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
+  --key ~/drill-athlete.pem < <file holding the invite code>
+```
+
+**Each month:**
+
+1. On the drill machine: an **encrypted disk** (FileVault on that volume on a Mac, dm-crypt under the
+   disk on Linux) and a work directory **outside every sync folder** (iCloud, Dropbox, OneDrive and the
+   like; on a Mac, not under `Desktop` or `Documents`) and **excluded from backup** (`tmutil
+   addexclusion` on a Mac, a `CACHEDIR.TAG` in it on Linux). The drill checks all of it first and stops
+   with `FAIL` if any is untrue: the restore holds every rider's data. It checks Docker's data root too,
+   where the restored volume is written (on Linux `docker info`'s `DockerRootDir`; on a Mac, Docker
+   Desktop's disk image is under the home folder, so the home folder's volume: if you moved the disk
+   image, put it on an encrypted volume too).
+2. Build the two images from the tag the box runs (`apps/instance/Dockerfile` and
+   `apps/instance/deploy/vps/restic/Dockerfile`).
+3. `secrets-restic/` beside the script on the drill machine, with the **drill's read-only key** (8.1),
+   never the box's, plus `ping-drill`, the drill's own healthchecks.io ping URL. The drill checks that
+   folder as it checks the work directory: so the clone, or at least that folder, must be on an
+   encrypted disk, outside every sync folder and excluded from backup (`tmutil addexclusion` on the
+   folder on a Mac, a `CACHEDIR.TAG` in it on Linux). **Remove the folder when the drill ends**; the
+   password manager holds what is in it between drills.
+4. Run it:
+
+   ```bash
+   OYL_DRILL_WORK_DIR=<work dir> OYL_DRILL_KEY_FILE=~/drill-athlete.pem \
+     OYL_INSTANCE_IMAGE=<instance image> OYL_RESTIC_IMAGE=<restic image> \
+     bash apps/instance/deploy/vps/restore-drill.sh
+   ```
+
+In order, one line each: the hygiene checks; restic restores the latest snapshot tagged complete; `cli.ts restore`
+and `verify`; the instance starts on the restored data and makes its own keys (the box's secret is
+never on the drill machine, so the restored keys cannot be opened, and that is the point); the drill
+athlete signs in and reads back every synced ride, record and file; the timings; the drill's check is
+pinged. Then the wipe line: the restored data, the containers and both drill projects' volumes are
+gone. If the wipe line is `FAIL`, remove what it names by hand (`docker volume ls` with the project
+label `onyourleft-drill` or `onyourleft-drill-restic`) before you do anything else.
+
+The drill prints `PASS`/`FAIL` lines and timings and nothing else. **Those lines are the evidence**:
+quote them, and nothing else, in a pull request or an issue.

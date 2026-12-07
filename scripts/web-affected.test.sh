@@ -78,6 +78,10 @@ assert_classify true apps/instance/deploy/vps/compose.yaml
 assert_classify true apps/instance/deploy/vps/caddy/Caddyfile
 assert_classify true apps/instance/deploy/vps/instance.env.example
 assert_classify false apps/instance/deploy/vps/smoke.sh
+assert_classify true apps/instance/deploy/vps/restic.compose.yaml
+assert_classify true apps/instance/deploy/vps/restic/Dockerfile
+assert_classify false apps/instance/deploy/vps/restic.sh
+assert_classify false apps/instance/deploy/vps/restore-drill.test.sh
 # And the alerting files vps-alerting.test.ts reads (#3732), and not the rest.
 assert_classify true apps/instance/deploy/alerting/rules.yaml
 assert_classify true apps/instance/deploy/vps/alloy/config.alloy

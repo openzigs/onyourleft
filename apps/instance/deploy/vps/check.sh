@@ -13,7 +13,9 @@
 # names where to look (a file, a container), never what it found.
 #
 # This is the skeleton the later pieces of #3507 extend: the compose file,
-# backups and alerting each add their own checks here.
+# backups and alerting each add their own checks here. The off-box backup's
+# three (#3731) ask restic and B2 over the network, with the credentials in
+# secrets-restic/ beside this file, and print nothing either answered.
 #
 # --outside <host> needs `dig`, `nc` and `curl`, and the box's addresses in
 # the environment (never on the command line, where shell history keeps them):
@@ -31,7 +33,9 @@
 # has closed its window that is the only way in.
 #
 # OYL_VPS_TEST_ROOT is for the suite (check.test.sh) and empty on the box: a
-# directory standing in for `/`.
+# directory standing in for `/`. With it set to the suite's fixture (it holds
+# the marker the suite writes, and is not `/`), OYL_VPS_TEST_ONLY may name the
+# inside lines to run (their functions); anywhere else that is ignored.
 
 set -uo pipefail
 
@@ -692,8 +696,45 @@ check_stack_secrets() {
   fi
 }
 
+# secret_values <file>: what to search for, one a line: the file's content as
+# one line, and, for a file of several lines (the B2 credentials file), the
+# value of each `name = value` line. Only a name that is a name splits, and a
+# value never starts with `=`, so a one-line secret ending in `==` is searched
+# for whole and never as `=`. Builtins only: no value is in a process's
+# arguments.
+secret_values() {
+  local whole line lines=0
+  whole=''
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line%$'\r'}"
+    [ -n "${line}" ] || continue
+    lines=$((lines + 1))
+    whole+="${line}"
+  done < "$1"
+  [ -n "${whole}" ] || return 0
+  printf '%s\n' "${whole}"
+  [ "${lines}" -gt 1 ] || return 0
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*([^=[:space:]].*)$ ]] || continue
+    line="${BASH_REMATCH[1]}"
+    line="${line%"${line##*[![:space:]]}"}"
+    printf '%s\n' "${line}"
+  done < "$1"
+}
+
+# holds_secret_of <file> <text>: true when the text holds any value the file
+# does. grep reads the values from a file descriptor and the text on stdin,
+# so neither is on its command line.
+holds_secret_of() {
+  local values
+  values="$(secret_values "$1" 2> /dev/null)"
+  [ -n "${values}" ] || return 1
+  grep -qF -f <(printf '%s\n' "${values}") <<< "$2"
+}
+
 check_stack_environment() {
-  local source id env line name value file secret found=0
+  local source id env line name value file found=0
   source="$(secrets_source)"
   for id in $(docker ps -aq 2> /dev/null); do
     env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
@@ -708,8 +749,7 @@ check_stack_environment() {
     if [ -n "${source}" ]; then
       while IFS= read -r file; do
         [ -n "${file}" ] || continue
-        secret="$(tr -d '\r\n' < "${file}" 2> /dev/null)"
-        [ -n "${secret}" ] && grep -qF -- "${secret}" <<< "${env}" && found=$((found + 1))
+        holds_secret_of "${file}" "${env}" && found=$((found + 1))
       done < <(find "${R}${source}" -type f 2> /dev/null)
     fi
   done
@@ -842,9 +882,284 @@ check_alloy_secrets() {
   fi
 }
 
+# --- inside: the off-box backup (#3731) ----------------------------------------
+
+# The newest restic snapshot must be younger than this: the backup runs every
+# 6 hours, so one missed run is a FAIL here within the hour.
+RESTIC_MAX_AGE_SECONDS=$((7 * 3600))
+# B2's native sign-in, which answers what a key may do. The S3 API cannot say.
+B2_AUTHORIZE='https://api.backblazeb2.com/b2api/v2/b2_authorize_account'
+
+# deploy_dir: the deploy folder on the box (no test root in front), from the
+# compose file a stack container was started from.
+deploy_dir() {
+  local id service rest files
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest rest files <<< "$(stack_info "${id}")"
+    [ -n "${files}" ] || continue
+    dirname "${files%%,*}"
+    return 0
+  done
+}
+
+check_restic_snapshot() {
+  local name='inside: the newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old'
+  local deploy json time epoch newest=0 age dir local_name taken=0
+  deploy="$(deploy_dir)"
+  if [ -z "${deploy}" ]; then
+    vps_fail "${name}" "the stack is not running"
+    return
+  fi
+  # --no-lock: a read that leaves nothing behind in the repository. Only a
+  # snapshot restic.sh tagged complete counts: one restic left incomplete
+  # (exit 3) is not a backup.
+  if ! json="$(vps_restic "${deploy}" snapshots --json --no-lock --host "${VPS_RESTIC_HOST}" \
+    --tag "${VPS_RESTIC_COMPLETE_TAG}" --latest 1 2> /dev/null)"; then
+    vps_fail "${name}" "restic could not list the snapshots; run restic.sh backup and read its journal"
+    return
+  fi
+  while IFS= read -r time; do
+    epoch="$(vps_iso_epoch "${time}")" || continue
+    [ "${epoch}" -gt "${newest}" ] && newest="${epoch}"
+  done < <(grep -oE '"time": *"[^"]+"' <<< "${json}" | sed -E 's/^"time": *"//; s/"$//')
+  age=$(($(date +%s) - newest))
+  if [ "${newest}" -eq 0 ]; then
+    vps_fail "${name}" "the repository holds no complete snapshot of this host"
+    return
+  elif [ "${age}" -ge "${RESTIC_MAX_AGE_SECONDS}" ] || [ "${age}" -le -300 ]; then
+    vps_fail "${name}" "see the backup timer: systemctl status onyourleft-restic-backup.timer"
+    return
+  fi
+  # The local snapshot too: a stalled backup service leaves restic copying
+  # the same old one, every restic snapshot fresh and every ping green.
+  dir="$(sed -n 's/^OYL_BACKUP_DIR=//p' "${R}${deploy}/.env" 2> /dev/null | tail -n 1)"
+  local_name="$([ -n "${dir}" ] && cd "${R}${dir}" 2> /dev/null && find . -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' |
+    sed 's#^\./##' | LC_ALL=C sort | tail -n 1)"
+  [ -n "${local_name}" ] && taken="$(vps_snapshot_epoch "${local_name}")" || taken=0
+  age=$(($(date +%s) - taken))
+  if [ "${taken}" -eq 0 ]; then
+    vps_fail "${name}" "no local snapshot in OYL_BACKUP_DIR (.env); see docker compose ps backup"
+  elif [ "${age}" -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] && [ "${age}" -gt -300 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "the newest local snapshot is old: the backup service has stopped (docker compose ps backup)"
+  fi
+}
+
+# The B2 key restic uses holds exactly the four capabilities the runbook
+# grants (an allow-list: writeBuckets could shorten the lifecycle rule,
+# deleteFiles or the retention ones could destroy the history), on one bucket.
+# What it hides, the bucket keeps for VPS_B2_HIDDEN_DAYS days, and the second
+# line reads that rule back. Asked of B2 itself, with the key from its file.
+# The key and the session token reach curl on its standard input, never its
+# arguments, and nothing B2 answered is printed: the answers hold the token.
+B2_CAPABILITIES='listBuckets,listFiles,readFiles,writeFiles'
+check_b2() {
+  local key_name='inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket'
+  local rule_name="inside: the B2 bucket deletes a hidden file after ${VPS_B2_HIDDEN_DAYS_MIN} to ${VPS_B2_HIDDEN_DAYS} days, and hides nothing itself"
+  local deploy file id key answer capabilities account bucket api token buckets rules days
+  deploy="$(deploy_dir)"
+  file="${R}${deploy}/secrets-restic/b2-credentials"
+  if [ -z "${deploy}" ] || [ ! -f "${file}" ]; then
+    vps_fail "${key_name}" "secrets-restic/b2-credentials not found"
+    vps_fail "${rule_name}" "the key could not be read"
+    return
+  fi
+  id="$(sed -n 's/^[[:space:]]*aws_access_key_id[[:space:]]*=[[:space:]]*//p' "${file}" | head -n 1 | tr -d '\r\t ')"
+  key="$(sed -n 's/^[[:space:]]*aws_secret_access_key[[:space:]]*=[[:space:]]*//p' "${file}" | head -n 1 | tr -d '\r\t ')"
+  case "${id}:${key}" in
+    :* | *: | *'"'* | *\\*)
+      vps_fail "${key_name}" "secrets-restic/b2-credentials holds no key in the AWS credentials format"
+      vps_fail "${rule_name}" "the key could not be read"
+      return
+      ;;
+  esac
+  answer="$(printf 'user = "%s:%s"\n' "${id}" "${key}" |
+    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${B2_AUTHORIZE}" 2> /dev/null | tr -d ' \t\r\n')"
+  key=''
+  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${answer}" | head -n 1 |
+    sed 's/^"capabilities":\[//; s/\]$//; s/"//g' | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)"
+  bucket="$(grep -oE '"bucketId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  if [ -z "${capabilities}" ]; then
+    vps_fail "${key_name}" "B2 did not say what the key may do"
+  elif [ "${capabilities}" != "${B2_CAPABILITIES}" ]; then
+    vps_fail "${key_name}" "the key's capabilities are not exactly those four; make one as docs/self-hosting/vps.md section 8.1 says"
+  elif [ -z "${bucket}" ]; then
+    vps_fail "${key_name}" "the key is not limited to one bucket"
+  else
+    vps_pass "${key_name}"
+  fi
+
+  # The lifecycle rule, from b2_list_buckets with the session the sign-in
+  # gave. Its API host must be B2's own, so the token goes nowhere else.
+  account="$(grep -oE '"accountId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  api="$(grep -oE '"apiUrl":"https://api[0-9]*\.backblazeb2\.com"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  token="$(grep -oE '"authorizationToken":"[^"\\]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  answer=''
+  if [ -z "${account}" ] || [ -z "${bucket}" ] || [ -z "${api}" ] || [ -z "${token}" ]; then
+    vps_fail "${rule_name}" "B2's sign-in gave no session for one bucket"
+    return
+  fi
+  buckets="$(printf 'header = "Authorization: %s"\ndata = "{\\"accountId\\":\\"%s\\",\\"bucketId\\":\\"%s\\"}"\n' \
+    "${token}" "${account}" "${bucket}" |
+    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${api}/b2api/v2/b2_list_buckets" 2> /dev/null | tr -d ' \t\r\n')"
+  token=''
+  rules="$(grep -oE '"lifecycleRules":\[[^]]*\]' <<< "${buckets}" | head -n 1)"
+  days="$(grep -oE '"daysFromHidingToDeleting":[0-9]+' <<< "${rules}" | head -n 1 | cut -d : -f 2)"
+  if [ -z "${rules}" ]; then
+    vps_fail "${rule_name}" "B2 did not give the bucket's lifecycle rules"
+  elif [ "$(grep -o '{' <<< "${rules}" | wc -l | tr -d ' ')" != 1 ] || ! grep -qF '"fileNamePrefix":""' <<< "${rules}" ||
+    ! grep -qF '"daysFromUploadingToHiding":null' <<< "${rules}"; then
+    vps_fail "${rule_name}" "the bucket needs one lifecycle rule, for every file, that hides nothing itself (docs/self-hosting/vps.md section 8.1)"
+  elif [ -z "${days}" ] || [ "${days}" -gt "${VPS_B2_HIDDEN_DAYS}" ]; then
+    vps_fail "${rule_name}" "the rule keeps a hidden file for ever or longer than ${VPS_B2_HIDDEN_DAYS} days (docs/self-hosting/vps.md section 8.1)"
+  elif [ "${days}" -lt "${VPS_B2_HIDDEN_DAYS_MIN}" ]; then
+    vps_fail "${rule_name}" "the rule deletes a hidden file within ${VPS_B2_HIDDEN_DAYS_MIN} days, too soon to recover one a stolen key hid (docs/self-hosting/vps.md section 8.4)"
+  else
+    vps_pass "${rule_name}"
+  fi
+}
+
+# secrets-restic/ is restic's alone: uid 1000 and 0700, each file uid 1000 and
+# 0600 (they are typed in by hand, and a default umask makes them readable by
+# every user on the box), and no running container but restic mounts it.
+check_restic_secrets() {
+  local name='inside: secrets-restic/ is uid 1000 and 0700, its files 0600, mounted by restic only'
+  local deploy dir file files=0 bad=0 id mounts service rest source found
+  deploy="$(deploy_dir)"
+  dir="${R}${deploy}/secrets-restic"
+  if [ -z "${deploy}" ] || [ ! -d "${dir}" ]; then
+    vps_fail "${name}" "secrets-restic/ not found"
+    return
+  fi
+  [ "$(stat -c '%u %a' "${dir}" 2> /dev/null)" = '1000 700' ] || bad=$((bad + 1))
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    files=$((files + 1))
+    [ "$(stat -c '%u %a' "${file}" 2> /dev/null)" = '1000 600' ] || bad=$((bad + 1))
+  done < <(find "${dir}" -mindepth 1 2> /dev/null)
+  for id in $(docker ps -aq 2> /dev/null); do
+    mounts="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null)"
+    # The folder, or any one file in it.
+    found=0
+    while IFS='|' read -r source rest; do
+      case "${source}" in "${deploy}/secrets-restic" | "${deploy}/secrets-restic/"*) found=1 ;; esac
+    done <<< "${mounts}"
+    [ "${found}" -eq 1 ] || continue
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = restic ] || bad=$((bad + 1))
+  done
+  if [ "${files}" -gt 0 ] && [ "${bad}" -eq 0 ]; then
+    vps_pass "${name}"
+  elif [ "${files}" -eq 0 ]; then
+    vps_fail "${name}" "it holds nothing"
+  else
+    vps_fail "${name}" "${bad} problem(s): chown -R 1000:1000, chmod 700 on the folder and 600 on each file"
+  fi
+}
+
+# The image .env names for restic is the one restic.sh build made at the
+# commit deploy.sh last verified. A deploy does not rebuild it, so after one
+# this FAILs until `restic.sh build` is run: otherwise a fix the deploy
+# carried for restic or its base would silently not reach the backups.
+check_restic_image() {
+  local name='inside: the restic image is the one built at the deployed commit' deploy image commit
+  deploy="$(deploy_dir)"
+  image="$([ -n "${deploy}" ] && sed -n 's/^OYL_RESTIC_IMAGE=//p' "${R}${deploy}/.env" 2> /dev/null | tail -n 1)"
+  commit="$([ -n "${deploy}" ] && sed -n 's/^commit=//p' "${R}${deploy}/.deployed" 2> /dev/null | head -n 1)"
+  if [ -z "${commit}" ]; then
+    vps_fail "${name}" "no deploy is recorded (.deployed)"
+  elif [ "${image}" = "onyourleft-restic:${commit:0:12}" ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "run restic.sh build after a deploy (docs/self-hosting/vps.md section 8.3)"
+  fi
+}
+
+# restic_environment <deploy dir>: the restic service's environment as
+# restic.compose.yaml gives it, NAME=value a line. It runs only from a timer,
+# so there is usually no container to inspect: Compose resolves the file.
+restic_environment() {
+  docker compose --project-directory "$1" -f "$1/restic.compose.yaml" config restic 2> /dev/null |
+    awk '/^    environment:$/ { e = 1; next }
+      e && /^      [^ ]/ { line = $0; sub(/^ +/, "", line); k = line; sub(/:.*/, "", k)
+        v = line; sub(/^[^:]*: ?/, "", v); gsub(/^"|"$/, "", v); print k "=" v; next }
+      { e = 0 }'
+}
+
+# The two containers that read the instance's data for a backup hold no
+# secret in their environment: no secret-named variable, and no value from
+# the instance's secrets or restic's credentials under any name.
+check_backup_environments() {
+  local name='inside: the backup and restic environments hold no secret' deploy id service rest backup='' restic env line var value file found=0
+  deploy="$(deploy_dir)"
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = backup ] && backup="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
+  done
+  restic="$([ -n "${deploy}" ] && restic_environment "${deploy}")"
+  if [ -z "${backup}" ]; then
+    vps_fail "${name}" "the backup service is not running"
+    return
+  fi
+  if [ -z "${restic}" ]; then
+    vps_fail "${name}" "restic.compose.yaml could not be read"
+    return
+  fi
+  env="${backup}"$'\n'"${restic}"
+  while IFS= read -r line; do
+    var="${line%%=*}"
+    value="${line#*=}"
+    [ -n "${value}" ] && [ "${var}" != "${line}" ] || continue
+    case "${var}" in *_DIR | *_FILE) continue ;; esac
+    grep -qE "${SECRET_NAME}" <<< "${var}" && found=$((found + 1))
+  done <<< "${env}"
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    holds_secret_of "${file}" "${env}" && found=$((found + 1))
+  done < <({
+    source="$(secrets_source)"
+    [ -n "${source}" ] && find "${R}${source}" -type f 2> /dev/null
+    [ -n "${deploy}" ] && find "${R}${deploy}/secrets-restic" -type f 2> /dev/null
+  })
+  if [ "${found}" -eq 0 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "${found} found"
+  fi
+}
+
+# fixture_root: true only inside check.test.sh's fixture: a test root that
+# holds the marker file the suite writes, and that does not resolve to `/`
+# however it is reached (OYL_VPS_TEST_ROOT=/, or a link to it). A box has no
+# such marker unless root makes one.
+fixture_root() {
+  local real
+  [ -n "${R}" ] && [ -f "${R}/.oyl-check-fixture" ] || return 1
+  real="$(realpath -- "${R}" 2> /dev/null)" || return 1
+  [ -n "${real}" ] && [ "${real}" != / ]
+}
+
 inside() {
   if [ "$(id -u)" != 0 ]; then
     vps_fail "inside: running as root" "run it with sudo"
+    return
+  fi
+  # The suite only: run just the named lines, so a case about one line does
+  # not pay for all of them. Honoured only inside the suite's fixture
+  # (fixture_root), so on the box, whatever is in the environment, every line
+  # runs. A filter that names no check is a FAIL, never an empty clean run.
+  if [ -n "${OYL_VPS_TEST_ONLY:-}" ] && fixture_root; then
+    local only ran=0
+    for only in ${OYL_VPS_TEST_ONLY}; do
+      case "${only}" in
+        check_*) if declare -F "${only}" > /dev/null; then
+          "${only}"
+          ran=$((ran + 1))
+        fi ;;
+      esac
+    done
+    [ "${ran}" -gt 0 ] || vps_fail "inside: OYL_VPS_TEST_ONLY" "it names no check, so nothing was checked"
     return
   fi
   check_ufw
@@ -864,6 +1179,11 @@ inside() {
   check_login_pushes
   check_alerting_timers
   check_alloy_secrets
+  check_restic_snapshot
+  check_restic_image
+  check_restic_secrets
+  check_b2
+  check_backup_environments
 }
 
 usage() {

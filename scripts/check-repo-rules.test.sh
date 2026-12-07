@@ -5891,6 +5891,16 @@ vps_compose "image: \${OYL_INSTANCE_IMAGE:-docker.io/library/node:latest}"
 assert_violation "a default that names another image for the instance variable fails" REL005 \
   "comes from a variable"
 
+# #3731: the restic image built on the box from deploy/vps/restic/Dockerfile.
+new_fixture
+vps_compose "image: \${OYL_RESTIC_IMAGE:?set it}" "image: \${OYL_RESTIC_IMAGE}"
+assert_clean "the restic image by its variable passes"
+
+new_fixture
+vps_compose "image: \${OYL_RESTIC_IMAGE:-restic/restic:0.18.1}"
+assert_violation "a default that names the upstream restic image for the restic variable fails" REL005 \
+  "comes from a variable"
+
 new_fixture
 vps_compose "image: \${PROXY_IMAGE:-caddy:2}"
 assert_violation "any other variable fails, as unreadable" REL005 \

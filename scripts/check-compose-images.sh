@@ -25,7 +25,10 @@
 #     until someone reads them and adds them here;
 #   * each service's `image` either a Docker Hardened Image from the
 #     project's mirror pinned by digest, or exactly the instance image's
-#     placeholder (it is built on the box from a signed tag);
+#     placeholder (it is built on the box from a signed tag), or, for the
+#     service named `restic` only, exactly the restic image's placeholder
+#     (built on the box from restic/Dockerfile, whose bases REL005 holds to
+#     the mirror's pins; #3731);
 #   * no other `image` key and no `type: image` anywhere outside the `x-`
 #     extensions, and every volume a `volume`, `bind` or `tmpfs`.
 #
@@ -42,6 +45,7 @@ set -uo pipefail
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 DIR="${ROOT}/apps/instance/deploy/vps"
 PLACEHOLDER='oyl-compose-check.invalid/instance:placeholder'
+RESTIC_PLACEHOLDER='oyl-compose-check.invalid/restic:placeholder'
 DHI_PINNED='^ghcr\.io/openzigs/dhi/[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}$'
 ALLOWED_SERVICE_KEYS='cap_drop command depends_on entrypoint environment healthcheck image mem_limit networks pids_limit ports read_only restart security_opt stop_grace_period tmpfs ulimits volumes'
 
@@ -70,6 +74,7 @@ trap 'rm -rf "${WORK}"' EXIT
 # the directory's own `.env`, so a box's real values are never read here.
 cat > "${WORK}/env" << EOF
 OYL_INSTANCE_IMAGE=${PLACEHOLDER}
+OYL_RESTIC_IMAGE=${RESTIC_PLACEHOLDER}
 OYL_VPS_HOSTNAME=instance.example.org
 OYL_INSTANCE_CONTACT_EMAIL=contact@example.org
 OYL_BACKUP_DIR=/nonexistent/backups
@@ -95,7 +100,7 @@ check_model() {
     return
   fi
   problems="$(jq -r --arg pinned "${DHI_PINNED}" --arg placeholder "${PLACEHOLDER}" \
-    --arg allowed "${ALLOWED_SERVICE_KEYS}" '
+    --arg restic "${RESTIC_PLACEHOLDER}" --arg allowed "${ALLOWED_SERVICE_KEYS}" '
     ($allowed | split(" ")) as $ok
     | (keys[] | select(. as $k | ["name", "services", "networks", "volumes"] | index($k) | not)
         | select(startswith("x-") | not)
@@ -106,7 +111,8 @@ check_model() {
             | "service \($s): key \(.) is not in the allow-list"),
           (if (.value.image | type) != "string" then "service \($s): names no image"
            elif (.value.image == $placeholder) or (.value.image | test($pinned)) then empty
-           else "service \($s): image \(.value.image) is not a Docker Hardened Image from the project mirror pinned by digest, nor the instance image"
+           elif (.value.image == $restic) and ($s == "restic") then empty
+           else "service \($s): image \(.value.image) is not a Docker Hardened Image from the project mirror pinned by digest, nor the instance image, nor restic'"'"'s own build in its service"
            end),
           (.value.volumes // [] | .[] | select(.type as $t | ["volume", "bind", "tmpfs"] | index($t) | not)
             | "service \($s): a volume of type \(.type) (\(.source // "no source"))")),
