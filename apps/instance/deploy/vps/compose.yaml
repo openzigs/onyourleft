@@ -49,11 +49,13 @@ services:
     # privilege gained through a setuid file, a read-only root with a small
     # /tmp, and memory and process ceilings, so a leak or a runaway in one
     # container cannot take sshd and the tailnet down with it. Sized for the
-    # beta's 4 GB box (#3516): the instance 2560m, above #3516's 2 GiB
-    # room-worker alarm so the alarm fires before the kernel kills it; backup
-    # and migrate 512m; caddy and alloy 256m each. The four that run together
-    # hold at most 3.5 GiB, leaving the rest to the host. Revisit with #3516's
-    # load run.
+    # beta's 4 GB box (#3516): the instance 2304m (owner decision of
+    # 2026-12-06, down from 2560m to make room for restic, #3731), still above
+    # #3516's 2 GiB room-worker alarm so the alarm fires before the kernel
+    # kills it; backup and migrate 512m; caddy and alloy 256m each. The four
+    # that run together hold 3 328 MiB, and restic (restic.compose.yaml, 384m)
+    # brings it to 3 712 MiB, leaving 384 MiB to the host. Revisit with
+    # #3516's load run.
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -141,7 +143,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=64m
-    mem_limit: 2560m
+    mem_limit: 2304m
     pids_limit: 256
     # Two per rider at the proxy and one here: 4 096 is more than ten times
     # the 150-rider ceiling's need on both. Set, not left to the host.

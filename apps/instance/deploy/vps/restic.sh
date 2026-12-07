@@ -119,12 +119,25 @@ credentials_present() {
   done
 }
 
+# clear_leftovers: a restic container a killed run left behind (a reboot, an
+# OOM kill), removed with its anonymous /tmp volume, so the packs it held do
+# not stay on the disk. A running one, another timer's, is left alone.
+clear_leftovers() {
+  local ids
+  ids="$(docker ps -aq --filter "label=com.docker.compose.project=onyourleft-restic" \
+    --filter status=exited --filter status=created --filter status=dead 2> /dev/null)"
+  [ -z "${ids}" ] && return 0
+  # shellcheck disable=SC2086 # one container id a word
+  docker rm -v ${ids} > /dev/null 2>&1 || true
+}
+
 # run_restic <step> <ping file or ''> <restic args...>: one restic command;
 # its PASS line with the time it took, then its check's ping.
 run_restic() {
   local step="$1" ping="$2" started
   shift 2
   credentials_present
+  clear_leftovers
   started="$(date +%s)"
   vps_restic "${HERE}" "$@" >&2 || stop "${step} -- restic failed; its own output is on stderr (from a timer, in the journal)"
   pass "${step} -- done in $(seconds_since "${started}") s"
@@ -166,6 +179,7 @@ backup() {
     [ "${name}" = "${newest}" ] || excludes+=(--exclude "/backups/${name}")
   done
   WORK="$(mktemp -d)" || stop 'backup -- could not make a work directory'
+  clear_leftovers
   started="$(date +%s)"
   # Anchored patterns: /backups/pre-deploy is that top-level folder only.
   vps_restic "${HERE}" backup --quiet --json "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" --host "${VPS_RESTIC_HOST}" \
@@ -192,6 +206,7 @@ backup() {
 forget() {
   local json line time='' id ids=() now
   credentials_present
+  clear_leftovers
   json="$(vps_restic "${HERE}" snapshots --json --quiet --no-lock --host "${VPS_RESTIC_HOST}" --tag '' 2> /dev/null)" ||
     stop 'forget -- restic could not list the incomplete snapshots; its own output is in the journal'
   now="$(date +%s)"

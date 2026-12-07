@@ -125,6 +125,7 @@ case "$(basename "$0")" in
   docker)
     printf 'docker %s\n' "$*" >> "${F}/calls"
     case "$*" in
+      ps\ -aq\ *) cat "${F}/leftovers" 2> /dev/null ;;
       buildx\ build*)
         [ -e "${F}/fail-build" ] && exit 1
         args=("$@")
@@ -260,6 +261,22 @@ if grep -qE "run --rm -T restic tag --quiet .* --add oyl-complete 5e1f0c0ffee0d0
 else
   bad "backup: the snapshot restic named is tagged complete, after the backup"
 fi
+
+# A container a killed run left behind goes, with its /tmp volume, before
+# the next run; one still running is never asked for.
+new_case
+printf 'dead0001\ndead0002\n' > "${F}/leftovers"
+run backup
+if grep -qxF 'docker ps -aq --filter label=com.docker.compose.project=onyourleft-restic --filter status=exited --filter status=created --filter status=dead' <<< "$(calls)" &&
+  grep -qxF 'docker rm -v dead0001 dead0002' <<< "$(calls)" &&
+  [ "$(grep -n '^docker rm -v' <<< "$(calls)" | cut -d : -f 1)" -lt "$(grep -n ' restic backup ' <<< "$(calls)" | cut -d : -f 1)" ]; then
+  ok "backup: a left-behind restic container and its /tmp volume are removed first"
+else
+  bad "backup: a left-behind restic container and its /tmp volume are removed first"
+fi
+new_case
+run forget
+if ! grep -q '^docker rm' <<< "$(calls)"; then ok "forget: nothing removed when nothing was left behind"; else bad "forget: nothing removed when nothing was left behind"; fi
 
 new_case
 : > "${F}/exit-3"

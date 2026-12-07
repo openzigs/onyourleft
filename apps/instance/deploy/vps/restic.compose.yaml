@@ -39,24 +39,26 @@ services:
       # The B2 key, in the AWS shared-credentials format restic's S3 backend reads.
       AWS_SHARED_CREDENTIALS_FILE: /run/secrets/restic/b2-credentials
       RESTIC_CACHE_DIR: /cache
+      # The packs waiting for upload, on disk in the /tmp volume below, not
+      # in memory (owner decision of 2026-12-06).
+      TMPDIR: /tmp
+      # Below mem_limit, so Go collects before the kernel kills. Measured on
+      # a 1.1 GB snapshot and a 1.4 GB repository (#3731's PR): backup,
+      # forget --prune and check all peak under 384 MiB with it.
+      GOMEMLIMIT: 288MiB
     # Hardened as every service in compose.yaml: no capability, no privilege
     # gained, a read-only root. restic writes its cache volume and, for the
-    # packs it is uploading, /tmp.
+    # packs it is uploading, the /tmp volume.
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     read_only: true
-    # The packs being uploaded, two at a time (restic.sh passes
-    # -o s3.connections=2), each up to 16 MiB. A tmpfs counts against the
-    # memory ceiling below.
-    tmpfs:
-      - /tmp:size=96m
     # Runs for minutes, eight times a day (backup, then forget), beside every
-    # service compose.yaml runs all the time on the 4 GB box (#3516): today
-    # instance, backup and caddy, whose ceilings hold 3 328 MiB, so with this
-    # one 3 712 MiB, and the host keeps 384 MiB even if every ceiling were
-    # reached at once. vps-compose.test.ts sums whatever compose.yaml runs, so
-    # a service added there that breaks the 384 MiB fails it.
+    # service compose.yaml runs all the time on the 4 GB box (#3516): instance,
+    # backup, caddy and alloy, whose ceilings hold 3 328 MiB, so with this one
+    # 3 712 MiB, and the host keeps 384 MiB even if every ceiling were reached
+    # at once. vps-compose.test.ts sums whatever compose.yaml runs, so a
+    # service added there that breaks the 384 MiB fails it.
     mem_limit: 384m
     pids_limit: 128
     volumes:
@@ -65,6 +67,13 @@ services:
       # restic's own credentials, uid 1000, files 0600, read-only.
       - ./secrets-restic:/run/secrets/restic:ro
       - cache:/cache
+      # The packs waiting for upload (TMPDIR): an ANONYMOUS volume, on disk
+      # and so outside the memory ceiling. `docker compose run --rm` removes
+      # it with the container after every run, and restic.sh removes any a
+      # killed run left behind, so it holds one run's packs at most (two
+      # uploads at a time, -o s3.connections=2) and never grows. It is in no
+      # backup set: OYL_BACKUP_DIR is the only folder restic copies.
+      - /tmp
 
 volumes:
   # restic's index and tree cache, so a backup does not read the whole

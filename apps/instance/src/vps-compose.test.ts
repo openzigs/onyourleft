@@ -655,7 +655,6 @@ describe('deploy/vps/restic.compose.yaml — the off-box backup (#3731)', () => 
         'read_only',
         'restart',
         'security_opt',
-        'tmpfs',
         'volumes',
       ].sort(),
     );
@@ -676,6 +675,8 @@ describe('deploy/vps/restic.compose.yaml — the off-box backup (#3731)', () => 
       RESTIC_PASSWORD_FILE: '/run/secrets/restic/restic-password',
       AWS_SHARED_CREDENTIALS_FILE: '/run/secrets/restic/b2-credentials',
       RESTIC_CACHE_DIR: '/cache',
+      TMPDIR: '/tmp',
+      GOMEMLIMIT: '288MiB',
     });
   });
 
@@ -684,6 +685,7 @@ describe('deploy/vps/restic.compose.yaml — the off-box backup (#3731)', () => 
       '${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to the folder the backup service writes its snapshots into}:/backups:ro',
       './secrets-restic:/run/secrets/restic:ro',
       'cache:/cache',
+      '/tmp',
     ]);
     // The instance's secrets folder, by its host path or its mount point.
     expect(RESTIC_CODE).not.toMatch(/\.\/secrets:|\/run\/secrets\/onyourleft/);
@@ -705,11 +707,17 @@ describe('deploy/vps/restic.compose.yaml — the off-box backup (#3731)', () => 
     expect(setting('read_only', RESTIC_SERVICE)).toBe('true');
     expect(RESTIC_CODE).not.toMatch(/^\s*(cap_add|privileged):/m);
     expect(Number(setting('pids_limit', RESTIC_SERVICE))).toBeLessThanOrEqual(1024);
-    const tmpfs = /^ {6}- \/tmp:size=(\d+)m$/m.exec(RESTIC_SERVICE)?.[1];
     const memory = mebibytes(setting('mem_limit', RESTIC_SERVICE));
-    // The /tmp tmpfs counts against the ceiling: two 16 MiB packs and room.
-    expect(Number(tmpfs)).toBeGreaterThanOrEqual(64);
-    expect(Number(tmpfs)).toBeLessThan(memory);
+    // The packs waiting for upload are on disk, in an anonymous volume, not
+    // a tmpfs that would count against the ceiling (owner, 2026-12-06).
+    expect(RESTIC_SERVICE).not.toContain('tmpfs:');
+    expect(volumesOf(RESTIC_SERVICE)).toContain('/tmp');
+    expect(memory).toBe(384);
+    // Go's own limit sits below the ceiling, with room for what it does not
+    // count (stacks, the binary): measured peaks are in #3731's PR.
+    const goLimit = /^ {6}GOMEMLIMIT:\s*(\d+)MiB$/m.exec(RESTIC_SERVICE)?.[1];
+    expect(Number(goLimit)).toBeGreaterThan(0);
+    expect(Number(goLimit)).toBeLessThanOrEqual(memory * 0.75);
     // Every service compose.yaml runs all the time (migrate has finished
     // before the others start), whatever is added to it later, with restic.
     const running = SERVICE_NAMES.filter((name) => name !== 'migrate');
