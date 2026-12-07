@@ -155,11 +155,21 @@ describe('security.txt refusals at start (#3733)', () => {
   });
 });
 
+/**
+ * How long {@link start} waits, from its first line, for an answer or an
+ * exit: below Vitest's default limit for a case (5 s, which this suite does
+ * not raise), with room for the `SIGTERM` and the exit its `finally` waits
+ * on, so a hung start fails with what the instance printed rather than as the
+ * runner's own bare message (#3883).
+ */
+const ANSWER_WITHIN_MS = 4_000;
+
 /** `node src/main.ts` with this environment, to its exit or its first answer on `path`. */
 async function start(
   env: Record<string, string>,
   path: string,
 ): Promise<{ readonly code: number | null; readonly printed: string; readonly body?: string }> {
+  const giveUpAt = performance.now() + ANSWER_WITHIN_MS;
   directory = await mkdtemp(join(tmpdir(), 'oyl-security-txt-'));
   const data = join(directory, 'data');
   await mkdir(data);
@@ -191,7 +201,7 @@ async function start(
     }),
   );
   try {
-    for (let i = 0; ; i += 1) {
+    for (;;) {
       if (code !== undefined) return { code, printed };
       const url = /"event":"listening","url":"(http:\/\/[^"]+)"/.exec(printed)?.[1];
       const answer =
@@ -199,7 +209,11 @@ async function start(
           ? undefined
           : await fetch(`${url.replace(/\/$/, '')}${path}`).catch(() => undefined);
       if (answer !== undefined) return { code: null, printed, body: await answer.text() };
-      if (i > 100) throw new Error(`the instance neither answered nor exited: ${printed}`);
+      if (performance.now() > giveUpAt) {
+        throw new Error(
+          `the instance neither answered on ${path} nor exited within ${String(ANSWER_WITHIN_MS)} ms of the test starting it: ${printed}`,
+        );
+      }
       await new Promise((done) => setTimeout(done, 50));
     }
   } finally {
