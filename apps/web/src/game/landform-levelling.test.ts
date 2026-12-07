@@ -569,28 +569,63 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
     }
     return (performance.now() - started) / count;
   };
-  /** Heap growth a build, over 50 builds with no collection in the window. */
-  const heapPerBuild = (land: LandClassMask): number => {
-    builds(land, 300);
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const profiler = new GCProfiler();
-      profiler.start();
-      const before = getHeapStatistics().used_heap_size;
-      builds(land, 50);
-      const after = getHeapStatistics().used_heap_size;
-      if (profiler.stop().statistics.length > 0) continue;
-      return (after - before) / 50;
-    }
-    throw new Error('a collection fell inside every window');
+  /**
+   * Builds in a measured window: about 2 MB of a build's own garbage, so that
+   * a window a collection does not fall in is the usual one.
+   */
+  const BUILDS_A_WINDOW = 10;
+  /** Heap growth a build over a window, or `undefined` if a collection fell in it. */
+  const heapPerBuild = (land: LandClassMask): number | undefined => {
+    const profiler = new GCProfiler();
+    profiler.start();
+    const before = getHeapStatistics().used_heap_size;
+    builds(land, BUILDS_A_WINDOW);
+    const after = getHeapStatistics().used_heap_size;
+    return profiler.stop().statistics.length > 0 ? undefined : (after - before) / BUILDS_A_WINDOW;
   };
+  /** What the levelling may add to a build's heap growth. */
+  const LEVELLING_BYTES_PER_BUILD = 4 * 1024;
+  /** Windows of each kind the medians are taken over. */
+  const WINDOWS = 5;
+  /** Windows tried for them, the two kinds in turn; a window a collection fell in is not kept. */
+  const ATTEMPTS = 40;
+  const median = (values: readonly number[]): number =>
+    [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] as number;
 
   it('allocates no more a build with the town levelled than with nothing mapped', () => {
     // ⚠️ A build allocates already — about 220 KB of small objects, measured
     // on main — and that is not this issue's. What #1547 may not do is add to
     // it: one distance read a vertex, into the lent arrays, and nothing kept.
-    const unlevelled = heapPerBuild(NO_LAND_CLASS);
-    const levelled = heapPerBuild(block.mask);
-    expect(levelled).toBeLessThan(unlevelled + 4 * 1024);
+    builds(NO_LAND_CLASS, 300);
+    builds(block.mask, 300);
+    // #3118: held as the MEDIAN of five windows of each, the two kinds taken
+    // in turn. A single window reads whatever else the process did inside it:
+    // a compiler's one-off made CI read 453 KB a build against 285 KB, and 494
+    // against 450, with nothing changed — and code it drops reads as the heap
+    // shrinking, which could hide an allocation. Two such windows of five move
+    // neither median. Levelling that allocates a build is in every levelled
+    // window, so it moves that median, and fails. ⚠️ What it gives up: an
+    // allocation made once in 25 builds or rarer lands in two windows of five
+    // at most, and is not seen.
+    const unlevelled: number[] = [];
+    const levelled: number[] = [];
+    for (
+      let attempt = 0;
+      attempt < ATTEMPTS && (unlevelled.length < WINDOWS || levelled.length < WINDOWS);
+      attempt += 1
+    ) {
+      const [land, kept] = attempt % 2 === 0 ? [NO_LAND_CLASS, unlevelled] : [block.mask, levelled];
+      const grew = heapPerBuild(land);
+      if (grew !== undefined && kept.length < WINDOWS) kept.push(grew);
+    }
+    const list = (windows: readonly number[]): string =>
+      windows.map((each) => `${Math.round(each)} B`).join(', ');
+    const read = `levelled ${list(levelled)}; unlevelled ${list(unlevelled)}`;
+    expect(
+      Math.min(levelled.length, unlevelled.length),
+      `a collection fell in too many windows: ${read}`,
+    ).toBe(WINDOWS);
+    expect(median(levelled), read).toBeLessThan(median(unlevelled) + LEVELLING_BYTES_PER_BUILD);
   });
 
   it('lends the same four arrays with the town levelled', () => {
