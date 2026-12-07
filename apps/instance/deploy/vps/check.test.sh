@@ -78,8 +78,9 @@ case "$(basename "$0")" in
     if [ -f "${F}/systemctl-$1-$2" ]; then cat "${F}/systemctl-$1-$2"; else cat "${F}/uu-enabled"; fi
     ;;
   dpkg-query) cat "${F}/dpkg" 2> /dev/null ;;
-  iptables) cat "${F}/iptables-4" 2> /dev/null ;;
-  ip6tables) cat "${F}/iptables-6" 2> /dev/null ;;
+  # `-S DOCKER-USER` or `-S FORWARD`.
+  iptables) if [ "$2" = FORWARD ]; then cat "${F}/forward-4"; else cat "${F}/iptables-4"; fi 2> /dev/null ;;
+  ip6tables) if [ "$2" = FORWARD ]; then cat "${F}/forward-6"; else cat "${F}/iptables-6"; fi 2> /dev/null ;;
   apt-config) cat "${F}/apt-config" ;;
   sysctl) cat "${F}/sysctl-$2" ;;
   swapon) cat "${F}/swapon" ;;
@@ -304,13 +305,17 @@ EOF
 2026-12-04T21:00:07+0000 box kernel: eth0: link up at 21:00:07, mac 52:54:00:12:34:56
 EOF
   daemon_json '"ipv6":true,"ip6tables":true'
-  # The connection cap (#3814), as `iptables -S DOCKER-USER` prints it on a
-  # box: bootstrap.sh's rule first, Docker's own RETURN after it.
+  # The connection cap (#3814, #3850), as `iptables -S DOCKER-USER` prints
+  # it on a box (read from real iptables, nft and legacy): bootstrap.sh's
+  # rules and nothing else, as current Docker leaves the chain empty. IPv6
+  # has the /64 cap, then the /48 one.
+  { printf -- '-N DOCKER-USER\n'; cap_rule 256 32; } | put iptables-4
+  { printf -- '-N DOCKER-USER\n'; cap_rule 256 64; cap_rule 1024 48; } | put iptables-6
+  # FORWARD as Docker and tailscaled leave it: tailscaled's jump first, then
+  # Docker's to DOCKER-USER, then the rest.
   for family in 4 6; do
-    mask=32
-    [ "${family}" = 6 ] && mask=64
-    printf -- '-N DOCKER-USER\n-A DOCKER-USER -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above 256 --connlimit-mask %s --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n-A DOCKER-USER -j RETURN\n' \
-      "${mask}" | put "iptables-${family}"
+    printf -- '-P FORWARD DROP\n-A FORWARD -j ts-forward\n-A FORWARD -j DOCKER-USER\n-A FORWARD -j DOCKER-FORWARD\n-A FORWARD -j ufw-before-logging-forward\n' \
+      | put "forward-${family}"
   done
   printf 'enabled\n' | put systemctl-is-enabled-onyourleft-connection-cap.service
   # The login records, binary and NUL-padded as on a box, holding only the
@@ -419,6 +424,13 @@ alerting_fixtures() {
   printf 'oyl_host_metrics_written_seconds 1\n' > "${ROOT}/var/lib/onyourleft/host-metrics/onyourleft.prom"
 }
 
+# cap_rule <above> <mask>: one rule of the connection cap as `iptables -S`
+# prints it. Written here a second time, so that a changed word in lib.sh
+# turns this suite red.
+cap_rule() {
+  printf -- '-A DOCKER-USER -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above %s --connlimit-mask %s --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n' "$1" "$2"
+}
+
 # daemon_json <ipv6 part>: the bootstrap's daemon.json, the IPv6 part varied.
 daemon_json() {
   printf '{"log-driver":"local","log-opts":{"max-size":"10m"},%s,"ip":"127.0.0.1","default-network-opts":{"bridge":{"com.docker.network.bridge.host_binding_ipv4":"127.0.0.1"}}}\n' \
@@ -449,7 +461,7 @@ INSIDE_NAMES=(
   "inside: running images match compose.yaml's digests"
   "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
   "inside: no container's environment holds a secret value"
-  "inside: a per-source cap of 256 connections on 80 and 443, both families, logging nothing"
+  "inside: a per-source cap of 256 connections on 80 and 443 (1024 an IPv6 /48), first in DOCKER-USER, both families, logging nothing"
   "inside: no fail2ban, CrowdSec or request-capturing error tracker"
   "inside: SSH logins and sudo push through PAM, the topic in a root-only file"
   "inside: the daily check and host metrics run on timers, the ping URL in a root-only file"
@@ -1144,7 +1156,84 @@ expect "inside: a matching rule that does not match Docker's forwarded connectio
 new_inside
 printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n%s\n' "$(grep -- '--comment' "${F}/iptables-4")" | put iptables-4
 run_inside
-expect "inside: the cap after Docker's RETURN, where no packet reaches it" "${CAP_NAME}"
+expect "inside: the cap after a RETURN, where no packet reaches it" "${CAP_NAME}"
+
+# A Docker before 28 still adds a RETURN to the chain: after the cap, it is
+# harmless.
+new_inside
+printf -- '-A DOCKER-USER -j RETURN\n' >> "${F}/iptables-4"
+printf -- '-A DOCKER-USER -j RETURN\n' >> "${F}/iptables-6"
+run_inside
+expect "inside: an older Docker's RETURN after the cap is green"
+
+# #3850: the whole rule line, first in the chain. Each of these passed the
+# check #3814 shipped.
+new_inside
+{ head -n 1 "${F}/iptables-4"; printf -- '-A DOCKER-USER -j my-rules\n'; tail -n +2 "${F}/iptables-4"; } | put iptables-4.new
+mv "${F}/iptables-4.new" "${F}/iptables-4"
+run_inside
+expect "inside: a jump to another chain before the cap, which may accept" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/-p tcp -m tcp/-i eth9 -p tcp -m tcp/'
+run_inside
+expect "inside: a cap narrowed by an added match" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--connlimit-saddr/--connlimit-daddr/'
+run_inside
+expect "inside: a cap counted per destination, not per source" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-6" '2s/-m multiport --dports 80,443/-m multiport ! --dports 80,443/'
+run_inside
+expect "inside: a cap inverted to every port but 80 and 443" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--tcp-flags FIN,SYN,RST,ACK SYN/--tcp-flags FIN,SYN,RST,ACK ACK/'
+run_inside
+expect "inside: a cap that never sees a SYN" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--reject-with tcp-reset/--reject-with icmp-port-unreachable/'
+run_inside
+expect "inside: a cap that answers with ICMP, not a TCP reset" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-6" '/--connlimit-mask 48/d'
+run_inside
+expect "inside: no /48 cap for IPv6" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-6" 's/--connlimit-above 1024/--connlimit-above 65536/'
+run_inside
+expect "inside: a /48 cap too high to protect Caddy" "${CAP_NAME}"
+
+new_inside
+cap_rule 64 32 >> "${F}/iptables-4"
+run_inside
+expect "inside: an older cap left further down the chain" "${CAP_NAME}"
+
+# FORWARD must still send packets through DOCKER-USER.
+new_inside
+edit "${F}/forward-4" '/-j DOCKER-USER/d'
+run_inside
+expect "inside: FORWARD no longer jumps to DOCKER-USER (IPv4)" "${CAP_NAME}"
+
+new_inside
+: | put forward-6
+run_inside
+expect "inside: no FORWARD chain to read (IPv6)" "${CAP_NAME}"
+
+new_inside
+edit "${F}/forward-6" 's/-A FORWARD -j DOCKER-USER/-A FORWARD -i eth9 -j DOCKER-USER/'
+run_inside
+expect "inside: FORWARD jumps to DOCKER-USER for one interface only" "${CAP_NAME}"
+
+new_inside
+edit "${F}/forward-4" 's/-A FORWARD -j ts-forward/-A FORWARD -i eth0 -j ACCEPT/'
+run_inside
+expect "inside: FORWARD accepts before it jumps to DOCKER-USER" "${CAP_NAME}"
 
 new_inside
 printf -- '-A DOCKER-USER -p tcp -m multiport --dports 80,443 -j LOG --log-prefix "conn "\n' >> "${F}/iptables-6"

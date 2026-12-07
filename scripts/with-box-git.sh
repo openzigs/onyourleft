@@ -8,7 +8,7 @@
 # that release's package, 2.43. Every developer's machine and CI's runner have
 # a newer one (`ubuntu-latest` is a later Ubuntu, and its image adds git from a
 # PPA): on #3871 a `git checkout --end-of-options` passed every suite on a
-# newer git and failed every deploy on 2.43. So the `checks` shard runs the
+# newer git and failed every deploy on 2.43. So the `vps` shard runs the
 # vps deploy and release suites through this as well.
 #
 # It asks Ubuntu's own archive for the noble (24.04) git package, through an

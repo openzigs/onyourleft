@@ -166,11 +166,15 @@ case "$(basename "$0")" in
     [ -e "${S}/$(basename "$0")-broken" ] && exit 1
     case "$1" in
       -S) cat "${f}" ;;
-      -C) shift 2; grep -qxF -- "-A DOCKER-USER $*" "${f}" ;;
       -I)
+        # -I DOCKER-USER <position> <rule>: the rule goes in at that position
+        # (line 1 is the chain's -N). With ${S}/<family>-loses-inserts the
+        # command reports success and the rule is not there (#3850).
+        n="$3"
         shift 3
-        log "$(basename "$0")" -I "$@"
-        { head -n 1 "${f}"; printf '%s\n' "-A DOCKER-USER $*"; tail -n +2 "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
+        log "$(basename "$0")" -I "${n}" "$@"
+        [ -e "${S}/$(basename "$0")-loses-inserts" ] && exit 0
+        { head -n "${n}" "${f}"; printf '%s\n' "-A DOCKER-USER $*"; tail -n +"$((n + 1))" "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
         ;;
       -D)
         shift 2
@@ -362,8 +366,22 @@ EOF
   printf '2\n' > "${S}/sysctl-fs.suid_dumpable"
   # The owner is logged in over the tailnet already.
   session 3 "${TS4}"
-  # Docker's DOCKER-USER chain as Docker leaves it: empty but for its RETURN.
-  printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | tee "${S}/iptables" > "${S}/ip6tables"
+  # Docker's DOCKER-USER chain as current Docker leaves it: empty. (Docker
+  # before 28 put a RETURN in it; a case below keeps one.)
+  printf -- '-N DOCKER-USER\n' | tee "${S}/iptables" > "${S}/ip6tables"
+}
+
+# cap_rule <above> <mask>: one rule of the connection cap as `iptables -S`
+# prints it (read from real iptables, #3850). Written here a second time, so
+# that a changed word in lib.sh turns this suite red.
+cap_rule() {
+  printf -- '-A DOCKER-USER -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above %s --connlimit-mask %s --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n' "$1" "$2"
+}
+# capped_chains <rules after the cap, the same in both families>: true when
+# each family's chain is -N, then its cap rules in order, then those rules.
+capped_chains() {
+  [ "$(cat "${S}/iptables")" = "$(printf -- '-N DOCKER-USER\n'; cap_rule 256 32; printf '%s' "${1:-}")" ] \
+    && [ "$(cat "${S}/ip6tables")" = "$(printf -- '-N DOCKER-USER\n'; cap_rule 256 64; cap_rule 1024 48; printf '%s' "${1:-}")" ]
 }
 
 run_bootstrap() {
@@ -450,8 +468,7 @@ check "first run: auth.log, the login records and the journal are purged" \
   '[ ! -s "${ROOT}/var/log/auth.log" ] && [ ! -e "${ROOT}/var/log/auth.log.1" ] && [ ! -s "${ROOT}/var/log/wtmp" ] && [ ! -s "${ROOT}/var/log/btmp" ] && [ ! -s "${ROOT}/var/log/lastlog" ] && [ ! -s "${S}/journal" ]'
 check "first run: the window is recorded as closed and purged" '[ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
 
-check "first run: the connection cap is first in DOCKER-USER, for both families, refusing above 256 a source" \
-  'for f in iptables ip6tables; do m=32; [ "$f" = ip6tables ] && m=64; [ "$(sed -n 2p "${S}/$f")" = "-A DOCKER-USER -p tcp --syn -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above 256 --connlimit-mask $m --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset" ] || exit 1; [ "$(sed -n 3p "${S}/$f")" = "-A DOCKER-USER -j RETURN" ] || exit 1; done'
+check "first run: the cap heads DOCKER-USER: 256 a source in both families, and 1024 an IPv6 /48" 'capped_chains'
 check "first run: nothing in DOCKER-USER logs" '! grep -qE -- "-j (LOG|NFLOG|ULOG)" "${S}/iptables" "${S}/ip6tables"'
 check "first run: the cap's unit runs after Docker, with it, and is enabled" \
   'u="${ROOT}/etc/systemd/system/onyourleft-connection-cap.service"; grep -qx "After=docker.service" "$u" && grep -qx "PartOf=docker.service" "$u" && grep -qx "WantedBy=docker.service" "$u" && grep -qx "ExecStart=/usr/local/sbin/onyourleft-connection-cap" "$u" && grep -q "^onyourleft-connection-cap.service enabled" "${S}/units" && [ -x "${ROOT}/usr/local/sbin/onyourleft-connection-cap" ]'
@@ -471,26 +488,64 @@ check "second run: adds no file" '[ "${before_files}" = "${after_files}" ]'
 check "second run: runs no command that changes the box" '[ "$(wc -l < "${S}/actions")" -eq "${before_actions}" ]'
 check "second run: reports nothing as changed" '! grep -q "(changed)" <<< "${out}"'
 
-# --- the connection cap (#3814) --------------------------------------------------
+# --- the connection cap (#3814, #3850) ---------------------------------------------
 
 # A reboot: Docker starts with its chain empty, before the unit runs.
-printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | tee "${S}/iptables" > "${S}/ip6tables"
+printf -- '-N DOCKER-USER\n' | tee "${S}/iptables" > "${S}/ip6tables"
 run_bootstrap
 check "after a reboot that lost the cap: the next run puts it back, both families" \
-  '[ "${code}" -eq 0 ] && grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}" && [ "$(grep -c -- "--comment onyourleft-connection-cap" "${S}/iptables")" -eq 1 ] && [ "$(grep -c -- "--comment onyourleft-connection-cap" "${S}/ip6tables")" -eq 1 ]'
+  '[ "${code}" -eq 0 ] && grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}" && capped_chains'
 
 new_box
-printf -- '-N DOCKER-USER\n-A DOCKER-USER -p tcp --syn -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above 64 --connlimit-mask 32 --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n-A DOCKER-USER -j RETURN\n' \
-  > "${S}/iptables"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | tee "${S}/iptables" > "${S}/ip6tables"
 run_bootstrap
-check "an older cap (another number) is replaced, and exactly one is left" \
-  '[ "${code}" -eq 0 ] && [ "$(grep -c -- "--comment onyourleft-connection-cap" "${S}/iptables")" -eq 1 ] && grep -q -- "--connlimit-above 256 " "${S}/iptables" && ! grep -q -- "--connlimit-above 64 " "${S}/iptables"'
+check "a Docker that still adds a RETURN to DOCKER-USER: the cap goes in before it" \
+  '[ "${code}" -eq 0 ] && capped_chains "-A DOCKER-USER -j RETURN"'
+
+new_box
+{ printf -- '-N DOCKER-USER\n'; cap_rule 64 32; } > "${S}/iptables"
+run_bootstrap
+check "an older cap (another number) is replaced, and exactly one is left" '[ "${code}" -eq 0 ] && capped_chains'
+
+# The box as #3814 left it: IPv6 capped per /64 only.
+new_box
+{ printf -- '-N DOCKER-USER\n'; cap_rule 256 32; } > "${S}/iptables"
+{ printf -- '-N DOCKER-USER\n'; cap_rule 256 64; } > "${S}/ip6tables"
+run_bootstrap
+check "a box with #3814's cap: the /48 cap is added after the /64 one, and nothing doubled" \
+  '[ "${code}" -eq 0 ] && grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}" && capped_chains'
+
+# Something put a rule at the head of the chain, above the cap.
+new_box
+run_bootstrap
+for f in iptables ip6tables; do
+  { head -n 1 "${S}/${f}"; printf -- '-A DOCKER-USER -j my-rules\n'; tail -n +2 "${S}/${f}"; } > "${S}/${f}.new"
+  mv "${S}/${f}.new" "${S}/${f}"
+done
+run_bootstrap
+check "a rule put above the cap: the cap is moved back to the head, the rule kept after it" \
+  '[ "${code}" -eq 0 ] && capped_chains "-A DOCKER-USER -j my-rules"'
+
+# A second copy further down the chain.
+new_box
+run_bootstrap
+cap_rule 256 32 >> "${S}/iptables"
+run_bootstrap
+check "a second copy of the cap further down: removed, one copy left" '[ "${code}" -eq 0 ] && capped_chains'
 
 new_box
 : > "${S}/ip6tables-broken"
 run_bootstrap
 check "ip6tables refuses: FAIL and stop, before the window or ufw is touched" \
   '[ "${code}" -ne 0 ] && grep -q "^FAIL per-source connection cap" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && [ -z "$(sshd_dropin)" ] && pass_or_fail_only && no_values'
+
+# The unit says it ran and the kernel holds no cap: the read-back after it
+# is what catches it (#3850).
+new_box
+: > "${S}/ip6tables-loses-inserts"
+run_bootstrap
+check "the unit succeeds and the cap is not there: FAIL and stop, before the window or ufw is touched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL per-source connection cap -- the cap is not in DOCKER-USER for both families" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && [ -z "$(sshd_dropin)" ] && pass_or_fail_only && no_values'
 
 out="$(code_lines "${BOOTSTRAP}" | grep -nE -- '-j (LOG|NFLOG|ULOG)|--log-prefix')"
 check "static: the cap logs nothing" '[ -z "${out}" ]'

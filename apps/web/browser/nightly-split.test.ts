@@ -1128,6 +1128,11 @@ describe('the required check is one job over every shard — #1285', () => {
   const SKIP_ALLOWED =
     "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
   const working = new Map([...shards].filter(([id]) => id !== FILTER));
+  /**
+   * #3874: the shards that run bash and nothing else, so install nothing:
+   * `check:repo`'s commands, and the hosted box's suites.
+   */
+  const NO_INSTALL = ['bare-clone', 'vps'];
 
   /** What a job runs: every `run:` line, with a concurrent step's commands unfolded. */
   const commandsOf = (job: string): string[] => {
@@ -1373,11 +1378,12 @@ describe('the required check is one job over every shard — #1285', () => {
     const ran = new Map([...working].map(([id, job]) => [id, commandsOf(job)]));
     for (const command of required) {
       const where = [...ran].filter(([, commands]) => commands.includes(command)).map(([id]) => id);
-      // The install is each shard's own, and the browser install each browser
-      // shard's (#1362); everything else runs once.
+      // The install is each shard's own but the two that run bash and
+      // nothing else (#3874), and the browser install each browser shard's
+      // (#1362); everything else runs once.
       const expected =
         command === 'pnpm install --frozen-lockfile'
-          ? working.size
+          ? working.size - NO_INSTALL.length
           : command.includes('playwright install')
             ? shardScripts().length
             : 1;
@@ -1401,6 +1407,89 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(vitest.filter(([, commands]) => commands.includes('pnpm run test:a11y'))).toHaveLength(
       1,
     );
+  });
+
+  it('runs bash and nothing else in the two shards with no install — #3874', () => {
+    for (const id of NO_INSTALL) {
+      const job = jobs.get(id) ?? '';
+      expect(job, id).toMatch(/^ +bash scripts\/run-concurrently\.sh$/m);
+      // The CPU line, and bash scripts through the concurrency runner: no
+      // install, no Node, no build, nothing a missing toolchain would skip.
+      expect(
+        commandsOf(job).filter(
+          (command) =>
+            command !== '>-' &&
+            !command.startsWith('lscpu ') &&
+            !/^bash [\w./-]+\.sh( |$)/.test(command) &&
+            command !== 'shellcheck apps/instance/deploy/vps/*.sh',
+        ),
+        id,
+      ).toEqual([]);
+      // A shard like the others, with no condition: `rules` needs it (the case
+      // above), and the concurrency runner's suite runs in `checks`, which
+      // `rules` needs as well.
+      expect(jobField(job, 'needs'), id).toBeUndefined();
+      expect(jobField(job, 'if'), id).toBeUndefined();
+    }
+    expect(commandsOf(jobs.get('checks') ?? '')).toContain('bash scripts/run-concurrently.test.sh');
+  });
+
+  it('runs `check:repo` in the `bare-clone` shard, command for command — #3874', () => {
+    // The bare-clone set is what a contributor runs as `pnpm run check:repo`;
+    // read from package.json, so a command added there and not here, or here
+    // and not there, is a red case.
+    const { scripts } = JSON.parse(read(ROOT, 'package.json')) as {
+      scripts: Record<string, string>;
+    };
+    const checkRepo = (scripts['check:repo'] ?? '').split(' && ');
+    expect(checkRepo.length).toBeGreaterThanOrEqual(5);
+    const bareClone = commandsOf(jobs.get('bare-clone') ?? '').filter((command) =>
+      command.startsWith('bash '),
+    );
+    expect(bareClone.sort()).toEqual([...checkRepo].sort());
+  });
+
+  it('runs every suite of the hosted box in the `vps` shard, and none anywhere else — #3874', () => {
+    // Each hosted-deploy suite was one more entry in `Checks, concurrently`
+    // until that job was within a minute of its stop. The list is derived
+    // from the directory, so a new suite there that is run nowhere, or run in
+    // `checks` again, is a red case rather than a slower `checks`.
+    const VPS = join(ROOT, 'apps', 'instance', 'deploy', 'vps');
+    const suites = readdirSync(VPS)
+      .filter((name) => name.endsWith('.test.sh'))
+      .map((name) => `apps/instance/deploy/vps/${name}`);
+    expect(suites.length).toBeGreaterThanOrEqual(5);
+    // The deploy and release suites run under the box's own git (#3871):
+    // that wrapper, exactly, is the one prefix a suite may carry.
+    const BOX_GIT = 'bash scripts/with-box-git.sh ';
+    const vps = commandsOf(jobs.get('vps') ?? '').map((command) =>
+      command.startsWith(BOX_GIT) ? command.slice(BOX_GIT.length) : command,
+    );
+    for (const suite of suites) {
+      expect(
+        vps.filter(
+          (command) => command === `bash ${suite}` || command.startsWith(`bash ${suite} `),
+        ),
+        suite,
+      ).not.toEqual([]);
+    }
+    expect(vps).toContain('shellcheck apps/instance/deploy/vps/*.sh');
+    // Only the hosted box's: a suite from elsewhere slows its long pole, the
+    // checklist suite, which is why `bare-clone` is a runner of its own.
+    expect(
+      vps.filter(
+        (command) =>
+          command.startsWith('bash ') && !command.startsWith(`bash apps/instance/deploy/vps/`),
+      ),
+    ).toEqual([]);
+    // And no other shard names the directory in a command.
+    for (const [id, job] of working) {
+      if (id === 'vps') continue;
+      expect(
+        commandsOf(job).filter((command) => command.includes('apps/instance/deploy/vps/')),
+        id,
+      ).toEqual([]);
+    }
   });
 
   it('installs only the browser the gate launches, and nothing from Ubuntu’s archives — #2207', () => {
