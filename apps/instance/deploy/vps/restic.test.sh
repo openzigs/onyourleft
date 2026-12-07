@@ -250,10 +250,10 @@ calls() { cat "${F}/calls" 2> /dev/null; }
 new_case
 run backup
 expect "backup: restic backs the newest snapshot up, tags it complete, then pings its check" 0 '^PASS backup -- its check pinged$'
-if grep -qE "^docker compose --project-directory ${V} -f ${V}/restic.compose.yaml run --rm -T restic backup --quiet --json .*--host onyourleft --exclude /backups/\.partial-\* --exclude /backups/pre-deploy --exclude /backups/${OLD} /backups$" <<< "$(calls)"; then
-  ok "backup: /backups as host onyourleft, with partial snapshots, pre-deploy/ and every older snapshot excluded"
+if grep -qE "^docker compose --project-directory ${V} -f ${V}/restic.compose.yaml run --rm -T restic backup --quiet --json .*--host onyourleft --exclude /backups/\* --exclude !/backups/${NEW} --exclude /backups/pre-deploy /backups$" <<< "$(calls)"; then
+  ok "backup: /backups as host onyourleft, everything excluded but the newest snapshot, pre-deploy/ named too"
 else
-  bad "backup: /backups as host onyourleft, with partial snapshots, pre-deploy/ and every older snapshot excluded"
+  bad "backup: /backups as host onyourleft, everything excluded but the newest snapshot, pre-deploy/ named too"
 fi
 if grep -qE "run --rm -T restic tag --quiet .* --add oyl-complete 5e1f0c0ffee0d00d5e1f0c0ffee0d00d5e1f0c0ffee0d00d5e1f0c0ffee0d00d$" <<< "$(calls)" &&
   [ "$(grep -n ' restic tag ' <<< "$(calls)" | cut -d : -f 1)" -gt "$(grep -n ' restic backup ' <<< "$(calls)" | cut -d : -f 1)" ]; then
@@ -308,7 +308,7 @@ expect "backup: no OYL_BACKUP_DIR in .env is a FAIL, before restic" 1 '^FAIL bac
 new_case
 mkdir "${B}/snapshot-x*" "${B}/${NEW}-later"
 run backup
-if grep -qE " --exclude /backups/${OLD} /backups$" <<< "$(calls)" && ! grep -qF 'snapshot-x*' <<< "$(calls)" && ! grep -qF -- "-later" <<< "$(calls)"; then
+if grep -qE " --exclude !/backups/${NEW} --exclude /backups/pre-deploy /backups$" <<< "$(calls)" && ! grep -qF 'snapshot-x*' <<< "$(calls)" && ! grep -qF -- "-later" <<< "$(calls)"; then
   ok "backup: a folder not named as the backup service names them is never put in a pattern"
 else
   bad "backup: a folder not named as the backup service names them is never put in a pattern"
@@ -570,15 +570,18 @@ if [ "${code}" -eq 2 ] && ! grep -q '^docker' <<< "$(calls)"; then ok "an unknow
 if [ -n "${REAL_RESTIC}" ] && grep -q '^restic 0\.20\.' <<< "$("${REAL_RESTIC}" version 2> /dev/null)"; then
   export OYL_TEST_RESTIC="${REAL_RESTIC}"
   new_case
+  # Something else in the folder: a stray directory and a loose file.
+  mkdir -p "${B}/someone-elses" && printf 'stray\n' > "${B}/someone-elses/f" && printf 'loose\n' > "${B}/loose-file"
   run init
   run backup
   expect "real restic: a backup through restic.sh" 0 '^PASS backup -- its check pinged$'
   listed="$(RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password "${OYL_TEST_RESTIC}" ls --no-lock latest 2> /dev/null)"
   if grep -q "/${NEW}/instance.sqlite$" <<< "${listed}" && ! grep -q '/pre-deploy' <<< "${listed}" &&
-    ! grep -q "/${OLD}" <<< "${listed}" && ! grep -q '/\.partial-' <<< "${listed}"; then
-    ok "real restic: the snapshot holds the newest local snapshot, and nothing of pre-deploy/, older ones or a partial"
+    ! grep -q "/${OLD}" <<< "${listed}" && ! grep -q '/\.partial-' <<< "${listed}" &&
+    ! grep -q 'someone-elses' <<< "${listed}" && ! grep -q 'loose-file' <<< "${listed}"; then
+    ok "real restic: the snapshot holds the newest local snapshot, and nothing of pre-deploy/, older ones, a partial or anything else"
   else
-    bad "real restic: the snapshot holds the newest local snapshot, and nothing of pre-deploy/, older ones or a partial"
+    bad "real restic: the snapshot holds the newest local snapshot, and nothing of pre-deploy/, older ones, a partial or anything else"
   fi
   if [ "$(RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password "${OYL_TEST_RESTIC}" snapshots --no-lock --json --tag oyl-complete 2> /dev/null | grep -o '"id"' | wc -l | tr -d ' ')" = 1 ]; then
     ok "real restic: the snapshot is tagged complete"

@@ -604,7 +604,8 @@ of its route in the snapshot.
 
 **What restic copies: the newest local snapshot, and nothing else.** The older local snapshots (a day
 of them), `pre-deploy/` (the snapshots `deploy.sh` takes for a rollback, which it keeps by count, three
-of them, and not by age) and a snapshot still being written are all left out. So once a newer local
+of them, and not by age), a snapshot still being written, and anything else put in the backup folder are
+all left out: restic leaves out the whole folder and lets only the newest snapshot back in. So once a newer local
 snapshot no longer holds something a rider erased, no new restic snapshot holds it either.
 
 ### 8.1 Once: the bucket and its key

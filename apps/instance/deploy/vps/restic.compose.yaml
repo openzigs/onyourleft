@@ -71,8 +71,12 @@ services:
       # and so outside the memory ceiling. `docker compose run --rm` removes
       # it with the container after every run, and restic.sh removes any a
       # killed run left behind, so it holds one run's packs at most (two
-      # uploads at a time, -o s3.connections=2) and never grows. It is in no
-      # backup set: OYL_BACKUP_DIR is the only folder restic copies.
+      # uploads at a time, -o s3.connections=2) and never grows. It has no
+      # size setting because Docker's local driver can size a volume only by
+      # making it a tmpfs, which would count against mem_limit again: the
+      # bound is restic's own (the packs in flight, each up to 16 MiB), and
+      # the run that made them removes them. It is in no backup set:
+      # OYL_BACKUP_DIR is the only folder restic copies.
       - /tmp
 
 volumes:

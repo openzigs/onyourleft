@@ -156,7 +156,7 @@ env_value() { sed -n "s/^$1=//p" "${HERE}/.env" 2> /dev/null | tail -n 1; }
 # backup: the newest complete local snapshot, and nothing else of /backups;
 # then the restic snapshot is tagged complete, then the ping.
 backup() {
-  local dir name names=() newest taken excludes=() started status id
+  local dir name names=() newest taken started status id
   credentials_present
   dir="$(env_value OYL_BACKUP_DIR)"
   [ -n "${dir}" ] && [ -d "${R}${dir}" ] ||
@@ -175,15 +175,16 @@ backup() {
   taken="$(vps_snapshot_epoch "${newest}")" || stop 'backup -- the newest local snapshot has a name the backup service does not write'
   [ $(($(date +%s) - taken)) -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] ||
     stop 'backup -- the newest local snapshot is over 7 hours old: the backup service has stopped (docker compose ps backup)'
-  for name in "${names[@]}"; do
-    [ "${name}" = "${newest}" ] || excludes+=(--exclude "/backups/${name}")
-  done
   WORK="$(mktemp -d)" || stop 'backup -- could not make a work directory'
   clear_leftovers
   started="$(date +%s)"
-  # Anchored patterns: /backups/pre-deploy is that top-level folder only.
+  # Everything in /backups is left out, then the newest snapshot is let back
+  # in (restic's `!` pattern): an older snapshot, pre-deploy/, a partial one
+  # or anything else someone put in the folder is never copied. Anchored, so
+  # a folder named pre-deploy inside the snapshot is kept. pre-deploy/ is
+  # also named on its own, so no later pattern can let it back in.
   vps_restic "${HERE}" backup --quiet --json "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" --host "${VPS_RESTIC_HOST}" \
-    --exclude '/backups/.partial-*' --exclude /backups/pre-deploy ${excludes[@]+"${excludes[@]}"} /backups \
+    --exclude '/backups/*' --exclude "!/backups/${newest}" --exclude /backups/pre-deploy /backups \
     > "${WORK}/summary"
   status=$?
   cat "${WORK}/summary" >&2
