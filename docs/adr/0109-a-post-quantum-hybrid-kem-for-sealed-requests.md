@@ -20,8 +20,10 @@
   claimed it; 0098 and 0104 stay claimed by the open pull requests #2966 and #3464
 - **Supersedes, once accepted, in part**: [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md)
   D-1 (a second suite beside its one), D-3 (the six-member port and, on the client only, *"there is
-  no new dependency"*), D-4 (a third instance key and its statement), D-6 (the card gains a flag) and
-  D-9 (the envelope's `v`). Also [ADR 0014](0014-portable-identity.md) D-2's *"no cryptography
+  no new dependency"*), D-4 (a third instance key and its statement), D-6 (the card gains a flag), D-8
+  and D-9's list of sessionless inner routes and the routes admitted without a sealed-request
+  statement (both gain the probe, D-5) and D-9 (the envelope's `v`, and two new error codes, D-5
+  and D-7). Also [ADR 0014](0014-portable-identity.md) D-2's *"no cryptography
   dependency"*, for the client's X-Wing encapsulation only (Q2, answered yes). ADR 0047 gains a dated
   `## Amendments` pointer in this pull request ([ADR 0013](0013-adr-amendments.md)); ADR 0014 gains
   one in the pull request that marks this ADR Accepted. No other ADR's body is edited
@@ -90,7 +92,7 @@ device holds the hybrid mark (D-5):**
 | Every sealed request and its reply, on every path, the Cloudflare edge included: account security, sync, AI jobs and keys, moderation, the Operate area (ADR 0047 D-7) | **TLS on iOS before 26**: to the hosted box, Funnel and `tailscale serve`. The app keeps iOS 17 as its floor (owner, 2026-12-07) |
 | Everything at rest: 256-bit symmetric | **Room sockets** (ADR 0047 D-14 Q5 left them unsealed): live race state, and the Discord voice link said in a room's welcome. Through Cloudflare the edge reads them in clear today; elsewhere they are as their TLS |
 | TLS where both ends offer X25519MLKEM768: the hosted box, Funnel and `tailscale serve` to Android and iOS 26 clients | **Unsealed routes** (ADR 0047 D-7 leaves them in plaintext under TLS): as their TLS |
-| | **A device still on `v: 1`**: an app older than the build, or a device in the window D-5 closes |
+| | **A device still on `v: 1`**: an app older than the build, or an unmarked device in the window D-5 bounds to 48 hours |
 | | **Paths the program does not end**: the model provider, S3-compatible storage, SMTP, the device's tile, terrain and routing hosts, Discord's own voice, the tailnet's WireGuard below 1.106 at either end ([#3914](https://github.com/openzigs/onyourleft/issues/3914)). Each is as its far end |
 | | **Signatures over time**: a signed activity record stops proving its author once a quantum computer exists (D-8) |
 
@@ -195,18 +197,28 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
    disagree, the build stops and the owner is asked.
 2. **A malformed public key is refused**: a 1,216-byte key whose ML-KEM-768 half fails FIPS 203's
    encapsulation-key check (a coefficient not reduced modulo q) is refused by **both**
-   implementations, and a device never trusts a statement carrying one. **No X25519 low-order check
-   is needed**, unlike DHKEM's all-zero check in RFC 9180: X-Wing's combiner hashes the X25519
-   ciphertext and public key with both shared secrets, and its security argument rests on ML-KEM's
-   ciphertext alone when X25519 contributes nothing. The test says so, so nobody later adds a check
-   that the drafts do not specify.
+   implementations that can see it, and a device never trusts a statement carrying one. **This is a
+   device-side requirement**: in production Node only decapsulates with the instance's own key, so
+   the device's encapsulation is where a public key from a statement is used. The X-Wing draft
+   requires only FIPS 203 §7.2's encapsulation-key check and **specifies no X25519 check**, unlike
+   DHKEM's all-zero check in RFC 9180. What carries X-Wing's security when X25519 contributes
+   nothing is the ML-KEM shared secret, which the combiner hashes with the X25519 shared secret,
+   ciphertext and public key. The test says so, so nobody later adds a check the draft does not
+   specify.
 3. **The key schedule**: the HPKE-PQ vector `0x647a / 0x0001 / 0x0003`, whose `shared_secret`, `key`,
    `base_nonce`, `exporter_secret` and exports `packages/domain` computes with the vector's own
    `suite_id` **and `Nk` 32**, with no ChaCha20 cipher. `key` depends on `Nk` through
    `LabeledExpand`'s length prefix as well as on `suite_id`, so a swap of `suite_id` alone cannot
    reproduce it (the code review's finding). ChaCha20-Poly1305 and AES-256-GCM both have `Nk` 32, so
-   this vector exercises the length the new suite uses. There is no full vector for
+   this vector exercises the length the new suite uses. There is no published full vector for
    `0x647a / 0x0001 / 0x0002` (spike §3.4); if one is published, it joins the gate.
+   **The production suite id is gated on its own**: the build commits **an independent vector for
+   `0x647a / 0x0001 / 0x0002`**, generated by Go's `crypto/hpke` or by CryptoKit's
+   `XWingMLKEM768X25519_SHA256_AES_GCM_256`, with its provenance (tool, version, date, the
+   generating program) beside it, and checks every field of it including `encryptions`. If neither
+   can be run, the minimum is a literal test that the suite's `suite_id` is the ten bytes
+   `48 50 4b 45 64 7a 00 01 00 02` (`"HPKE"`, KEM, KDF, AEAD), so a wrong id cannot pass because
+   the code and the vector share it.
 4. **The AEAD**: AES-256-GCM, checked by RFC 9180 Appendix A.6's `encryptions` from that vector's
    own `key` and `base_nonce` (which need no P-521 or SHA-512 on our side), beside A.1 for the old
    suite.
@@ -219,9 +231,15 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
 8. **Mutation-verified** under `CLAUDE.md` §5: at minimum, the classical KEM id or the AES-128 AEAD
    id in the new suite's `suite_id`, `Nk` 16 in the new suite, the old `info`, an `Export` length of
    16, sealing classically after the mark was set, sealing anything before the probe's answer was
-   read (D-5), the card flag ignored, the highest `keyId` kept once rather than per statement purpose
-   (D-4), the mark missing from a sealed error reply, and accepting a `v: 2` envelope under a
-   classical key, must each turn a test red.
+   read (D-5), a negative probe answer reused for a higher classical serial, a real request sent
+   after a request that had no readable sealed reply (D-5), the probe sent with a session or with
+   a reused `enc`, the card flag ignored, the highest `keyId` kept once rather than per statement purpose
+   (D-4), the mark missing from a sealed error reply, the tripwire's refusal missing (D-5), and
+   accepting a `v: 2` envelope under a classical key, must each turn a test red.
+9. **Recovering a lost mark**: a device that has sealed `v: 2` and then lost its mark (its stored
+   pin restored from an older copy, say) seals `v: 1`, receives the tripwire's sealed
+   `sealed_downgrade_refused` with the mark inside it, sets the mark, and its next request is
+   `v: 2`. One test, end to end.
 
 ### D-4 — A third instance key, published in a statement old devices skip
 
@@ -261,19 +279,45 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
      device that pins from a flagged card holds the mark before it sends anything**: registration,
      link, recovery and the first sync are all `v: 2`. A card composed on a device (link screen,
      invite) carries the flag when that device holds the mark. The card's exact form is the build's
-     to choose; an app older than the build refuses a card it cannot parse, loudly, which fails
-     closed (`parseInstanceCard`'s `fingerprint` problem).
+     to choose. `parseInstanceCard` refuses any other form, so **an app older than the build cannot
+     newly pin a flagged card**: it refuses it loudly, which fails closed. **Already-pinned old apps
+     keep working**, because they never read the card again.
   2. **A verified hybrid statement** under the pinned identity key.
   3. **The in-ciphertext mark**: every sealed reply from an instance that holds a hybrid key says so
      **inside its ciphertext**, **sealed error replies included**, so an edge cannot avoid it by
      provoking an error.
 - **An existing pin with no flag and no hybrid statement** (a device pinned before the build, or
-  from a card printed before the instance had a hybrid key) **first sends an empty sealed probe**,
-  and **nothing else sealed until it has read the reply's mark**. The probe carries no content, so a
-  recording of it, `v: 1` or not, gives away nothing. If the reply says the instance holds a hybrid
-  key, the device sets the mark and fetches the statements again; if the reply says it does not,
-  the device goes on with `v: 1`. A probe with no readable reply (dropped, or a plaintext error the
-  edge could have written) sends nothing further.
+  from a card printed before the instance had a hybrid key) **first sends a sealed probe**, and
+  **nothing else sealed until it has read the reply's mark**. If the reply says the instance holds a
+  hybrid key, the device sets the mark and fetches the statements again. If it says it does not,
+  the device may seal `v: 1`, **under three limits that bound what an edge gains**:
+  - **A negative answer holds only for the classical key serial it was sealed to.** Hybrid keys are
+    made only at a rotation (D-4), which raises the serial, so before an unmarked device first
+    seals to a classical statement of a **higher** serial it probes again. An edge cannot make it
+    skip that probe; it can only keep serving the old serial's last statement, which ADR 0047 D-5
+    lets verify for **at most 48 hours** after the rotation (plus the box's clock error).
+  - **An unmarked device whose real request gets no readable sealed reply sends only probes** until
+    a probe's reply is read. Every sealed reply carries the mark, so an edge that drops replies to
+    hide it stops the device's content, not the mark.
+  - **A probe with no readable reply** (dropped, or a plaintext error the edge could have written)
+    sends nothing further but another probe.
+- **The probe, specified** (it is a new sessionless inner route, so it extends ADR 0047 D-8 and
+  D-9; see the header):
+  - **A fixed inner path**, `POST /v1/sealed/probe`, with **no body**, and **always sessionless**
+    (no `Authorization`, so the AAD's `tokenSha256` is `null` and the probe ties to no session).
+  - **No sealed-request statement**, like `recover/email` (ADR 0047 D-8): the inner plaintext
+    carries only an **unsigned `issuedAt`**, checked against the same **120 s** window and refused
+    `stale_request`; the AEAD binds it to this `enc`.
+  - **A fresh encapsulation on every attempt**: a retry is a new envelope with a new `enc`, never a
+    resend of the same bytes, so ADR 0047 D-9's replay record never sees it twice.
+  - **ADR 0047 D-9's per-client-address rate limit on sessionless sealed requests** applies, counted
+    before any decapsulation, and the dispatch admits this path, and only this path, beside the
+    named sessionless routes.
+  - **The reply** is sealed and holds only `{ "hybrid": true | false, "serial" }`, the classical
+    serial it was opened under.
+  - **What a later decryption of a `v: 1` probe reveals**: that some device probed this instance at
+    that `issuedAt`, and whether the instance then held a hybrid key. No account, device key,
+    session or content: there is none in it.
 - **The mark survives a re-pin of the same origin**: a rider who scans a new card for the same
   origin keeps it, so a card printed before the hybrid key existed cannot undo it. The operator's way
   out when a box loses the algorithm is D-2's refusal to start, not a cleared mark.
@@ -281,18 +325,22 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
   computer at the time of the request"*. **That is true of the mark, not of the window before it**:
   without the flag and the probe, an edge that strips the `oyl-instance-key-v2` statements could make
   a new device seal its first requests as `v: 1` and record them. The flag closes that window for
-  every device pinned from a current card, and the probe closes it for older pins, at the cost of
-  one round trip once per pin. An edge can still **block** the probe or strip every hybrid statement,
-  which denies service; it cannot make a marked device seal classically.
-- **The instance's side** (*the author's choice*, answering Fable's N7): an instance **refuses `v: 1`
-  from a device key that has already sealed `v: 2` to it**, with a sealed error that carries the
-  mark. The device is known only after opening (ADR 0047 D-8), so this cannot stop the recording of
+  every device pinned from a current card. **For older pins the probe bounds it rather than closes
+  it**: after the instance makes its hybrid key, an unmarked device can seal `v: 1` with content
+  for **at most ADR 0047 D-5's 48 hours** (plus the box's clock error) while an edge serves the old
+  serial's last classical statement, and then it must probe again. The cost is one round trip per
+  older pin per classical serial. An edge can still **block** the probe or strip every hybrid
+  statement, which denies service; it cannot make a marked device seal classically.
+- **The instance's side, the tripwire** (*the author's choice*, answering Fable's N7): an instance
+  **refuses `v: 1` from a device key that has already sealed `v: 2` to it**, with a new sealed error,
+  **`sealed_downgrade_refused`**, that carries the mark. The device is known only after opening (ADR 0047 D-8), so this cannot stop the recording of
   that one request; it turns a forced downgrade into a visible, counted failure rather than a silent
   success, and it covers a device whose client was tampered with or rolled back.
 
 ### D-6 — What it costs on the wire and on the box
 
-- **Each request's `enc` grows from 32 to 1,120 bytes** (about 1,494 base64url characters), and ADR
+- **Each request's `enc` grows from 32 to 1,120 bytes**, from 43 to about 1,494 base64url
+  characters, so **about 1.45 KB more per request** on the wire, and ADR
   0047 D-9's outer body limit, which counts the envelope's own fields, grows with it. AES-256-GCM
   has the same 16-byte tag and 12-byte nonce as AES-128-GCM, so `ct` does not grow.
 - **Each hybrid statement is about 2.4 KB larger** than a classical one, on `GET /v1/instance/keys`.
@@ -300,14 +348,17 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
   adds four rounds per block over AES-128-GCM, which was not measured and is small beside the KEM at
   a sealed body's size. The device pays one encapsulation, 0.6 ms in desktop Chromium with the library, more
   on a phone (not yet measured, D-2 condition 5).
-- **One probe round trip per older pin** (D-5), once.
+- **One probe round trip per older pin per classical serial** (D-5).
 - **The app grows by about 17 KB gzipped**, loaded only when a sealed request is made.
 
 ### D-7 — The rollout, in three phases
 
 1. **Build** ([#3913](https://github.com/openzigs/onyourleft/issues/3913), after acceptance): D-1 to
-   D-6, behind the instance's start check. The instance **counts `v: 1` requests by the app version
-   they state**, from the first build, so the owner can see when D-7 phase 3 is safe (Q4).
+   D-6, behind the instance's start check. **No request states an app version today**, so from the
+   build on every sealed request's inner plaintext carries an **`appVersion`**, in `v: 1` and `v: 2`
+   alike, inside the AEAD where the edge cannot change it. The instance **counts `v: 1` requests by
+   that version**, and counts those with none as *older than the build*, which is as far as an old
+   app can be told apart, so the owner can see when D-7 phase 3 is safe (Q4).
 2. **On by default**, after the phone measurement (D-2 condition 5): every instance with
    `OYL_INSTANCE_SECRET_KEY` makes and serves a hybrid key at its next rotation, and every app
    version from the build seals `v: 2`.
@@ -315,17 +366,25 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
    decision**, once the oldest app version still supported seals `v: 2` (Q4). Until then an old app
    keeps working, classically. **An operator may refuse `v: 1` earlier**, with an operator setting
    (off by default, *the author's choice* of name in the build), for an instance whose riders have
-   all updated; a refused `v: 1` request gets ADR 0047 D-9's plaintext error naming the app update.
+   all updated. A refused `v: 1` request gets a **new plaintext error code, `sealed_version_refused`**,
+   added to ADR 0047 D-9's list, which an app from the build shows as *"Update the app to keep
+   using this instance"* (draft wording). An app older than the build does not know the code and
+   shows its generic error; it cannot be told more, because it is the app that would need to
+   change.
 
 ### D-8 — Signatures move later, on a plan, not in this ADR
 
 Not now: a recording does not expose a signature (Context). The plan, each step a decision of its
-own when its trigger arrives. **The owner re-reads this section on 2027-06-07** (Q5), or earlier
-if Chromium or WebKit ships ML-DSA in WebCrypto, and records the re-read as a dated amendment.
+own when its trigger arrives. **The owner re-reads this section on 2027-06-07** (Q5: the owner
+ruled *"a dated re-read"*; the date is *the author's choice*), or earlier if Chromium or WebKit
+ships ML-DSA in WebCrypto, and records the re-read as a dated amendment.
 
 - **The device key** moves to an **Ed25519 + ML-DSA-65 pair, both signatures required**, when
   Chromium and WebKit ship ML-DSA in WebCrypto. It must stay a non-extractable key (ADR 0014 D-3),
-  which a JavaScript ML-DSA cannot be, so it waits for the platform.
+  which a JavaScript ML-DSA cannot be, so it waits for the platform. ⚠️ **It meets ADR 0014 D-7**:
+  the identity is write-once per athlete, so a new device key cannot simply replace the old one as
+  the same identity. The step needs its own ADR, which supersedes D-7 in part or adds the ML-DSA
+  half beside the Ed25519 key without changing who the athlete is.
 - **The instance identity key** may move first, also to an **Ed25519 + ML-DSA-65 pair with both
   signatures required**: a device accepts a statement only when **both** verify, so the pair is as
   strong as the stronger. Node 26 signs ML-DSA-65, and a device only verifies, which needs no
@@ -341,8 +400,12 @@ if Chromium or WebKit ships ML-DSA in WebCrypto, and records the re-read as a da
   and a verifier still checks version 1 as today. Its **own trigger**: it must run **before** a
   cryptographically relevant quantum computer exists, so it is planned at the first of (a) the
   instance identity key's ML-DSA step above, or (b) the 2027-06-07 re-read finding that a credible
-  date has moved closer. It needs an ADR of its own, which names its relationship to ADR 0014 and
-  ADR 0019.
+  date has moved closer. Trigger (a) has no date of its own, so (b) is the backstop. It needs an
+  ADR of its own, which names its relationship to ADR 0014 and ADR 0019. **Its limits**: a
+  counter-signature is only as trustworthy as the instance that makes it, and on a self-hosted box
+  the rider is usually the operator, so it proves to a third party little more than the rider's own
+  word; and **a rider with no instance gets none**, which ADR 0036 D-3 allows because it is a
+  property added by the instance, not one taken from the device.
 - **Release, image and APK signatures and passkeys** follow their own tooling, each checked at use.
 
 ### D-9 — The owner's questions, answered
@@ -375,18 +438,34 @@ if Chromium or WebKit ships ML-DSA in WebCrypto, and records the re-read as a da
   the vectors of both drafts; if either changes them, the build changes with it.
 - **A gate with steps checked in pieces** (D-3 items 3 and 4), because no full vector exists for
   the suite.
-- **About 1.1 KB more per request**, 2.4 KB more per statement, 32 µs more per request on the box,
-  17 KB more in the app, and one probe round trip per older pin.
+- **About 1.45 KB more per request** in base64url, 2.4 KB more per statement, 32 µs more per
+  request on the box, 17 KB more in the app, and one probe round trip per older pin per classical
+  serial.
 - **A second key to rotate, wrap, back up and restore**, though always with the first, and **a box
   that will not start** if it loses the algorithm after making a hybrid key.
-- **A card old apps cannot read** once it carries the flag.
+- **A card old apps cannot newly pin** once it carries the flag; already-pinned old apps keep
+  working.
+- **The tripwire locks out a downgrade.** A rider who reinstalls an app version older than the
+  build, or a web build rolled back past it, keeps the same device key but seals `v: 1`, and the
+  instance refuses it with `sealed_downgrade_refused` for good. The old app shows its generic
+  error. The way out is to update the app; a release rollback past the build has to account for
+  it.
+- **An instance restored from a backup older than its hybrid key** serves no hybrid statement, and
+  every marked device refuses to seal to it. The way out is the operator's: rotate at once (ADR 0047
+  D-5's `operator restore` already ends with a rotation, which makes the hybrid key), or the
+  instance makes the hybrid key at start when it has the algorithm and finds none. The tripwire's
+  record of which device keys sealed `v: 2` is lost with the restore, which only weakens the
+  tripwire until each device seals `v: 2` again.
+- **A device that loses its mark** recovers through the tripwire's sealed error, which carries the
+  mark (D-3 item 9).
 - **Not everything is quantum-safe**: the right-hand column of the Context table stays as it is.
 
 ### Constraints this places on other work
 
 - A new sealed route needs nothing new: the suite is below the route table.
 - **No code may seal classically to an instance once the device holds the mark**, and **no code may
-  seal anything to an unmarked older pin before the probe's answer is read** (D-5).
+  seal anything to an unmarked older pin before the probe's answer for that classical serial is
+  read** (D-5).
 - **The port's KEM members are the only way into X-Wing**, and no file outside the client port file
   may import the library; `apps/instance` never does (D-2 condition 2).
 - **Nothing calls a path in the Context table's right column quantum-safe**, in the app, the guide

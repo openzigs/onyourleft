@@ -91,7 +91,8 @@ AES-128 key search.
 | **The Android release**: APK signing through `apksigner` (`.github/workflows/release.yml`); the iOS build is signed by Apple's tooling | Classical signatures | No: checked at install |
 | **The apt repositories** the hosted box adds (Docker, Tailscale), pinned by fingerprint | OpenPGP signatures | No |
 | **Mail** (recovery and confirmation codes): the instance to its SMTP server, through `nodemailer` (`apps/instance/src/mail/smtp-mailer.ts`) | STARTTLS or TLS from Node 26, which offers X25519MLKEM768 by default (below); the server's TLS from there to the rider | A recorded code is single-use and expires, so reading it later gains nothing. The address it went to is not secret from the mail provider in any case |
-| **The instance to its model provider** (AI analysis, [ADR 0046](../adr/0046-ai-analysis-on-the-riders-instance-as-a-tool-calling-agent.md); `apps/instance/src/analysis/model.ts`) | HTTPS from Node 26 | **As the provider's TLS**: hybrid if the provider's endpoint offers X25519MLKEM768, classical if not. The request carries ride data and the rider's prompt. Not the program's to change beyond Node's default |
+| **The instance to its model provider** (AI analysis, [ADR 0046](../adr/0046-ai-analysis-on-the-riders-instance-as-a-tool-calling-agent.md); `apps/instance/src/analysis/model.ts`), and a side-camera picture sent to a hosted model (`apps/instance/src/camera/hosted-pictures.ts`) | HTTPS from Node 26 | **As the provider's TLS**: hybrid if the provider's endpoint offers X25519MLKEM768, classical if not. The request carries ride data and the rider's prompt, or a picture of the rider. Not the program's to change beyond Node's default |
+| **The hosted box's metrics push, alerts and daily ping**: Grafana Alloy (`apps/instance/deploy/vps/alloy/config.alloy`, `remote_write`, image `alloy:1.22.0`), and the host scripts `alerting.sh` installs (`daily-check.sh`, `login-push.sh`, `host-metrics.sh`, through `lib.sh`'s `curl`) to the push-notification topic and the daily ping | Alloy: Go's TLS, which offers X25519MLKEM768 by default since Go 1.24; the Go version in that image was not checked. The scripts: the host's `curl` and its OpenSSL, whose version follows the unpinned Ubuntu release | As the far end's TLS, and **not confirmed** for either. What is sent is host metrics, login notices and a liveness ping: no rider content |
 | **The instance to S3-compatible blob storage** (`apps/instance/src/blob/`) | HTTPS from Node 26, SigV4 inside | As the storage provider's TLS. What is uploaded is whatever the blob store holds |
 | **The device to its map tile, terrain and routing hosts** ([ADR 0010](../adr/0010-map-tiles-and-routing.md)) | The web view's TLS | As the host's TLS and the web view's: hybrid on Android and iOS 26 where the host offers it, **classical on iOS 17 and 18**. Which tiles and routes a rider asks for reveals where they ride, a `SECURITY.md` location class |
 | **The Discord voice link** (#875; `apps/instance/src/voice/`) | The instance calls Discord's API over Node 26's TLS with a bot token; riders' voice runs in Discord's own clients under Discord's protocol | The invite travels in a room welcome (§2.1, room sockets). The voice itself is Discord's, not the program's, and is outside anything this spike or ADR 0109 can cover |
@@ -99,7 +100,10 @@ AES-128 key search.
 **Node 26's outbound TLS**: Node 26 bundles OpenSSL 3.5, whose default key-exchange group list puts
 `X25519MLKEM768` first, so every outbound TLS connection the instance makes (the last four rows)
 **offers** the hybrid group with no setting. Whether it is **negotiated** depends on the far end.
-This was read from OpenSSL 3.5's defaults, not observed in a handshake.
+**Observed** on 2026-12-07, for the second revision: a TLS client on Node 26.13.0 (OpenSSL 3.5.9)
+connecting to a local socket sent a ClientHello whose `supported_groups` list `0x11ec`
+(X25519MLKEM768) first, then `0x001d` (X25519), and whose `key_share` carries a 1,216-byte
+`0x11ec` share beside a 32-byte X25519 one (Appendix A).
 
 **What the inventory says**: on today's paths, **one secret is exposed later that the program
 cannot cover by any setting: the X25519 key exchange inside HPKE, on a home instance reached
@@ -319,8 +323,8 @@ Both filed on the owner's answer to ADR 0109 Q6:
 - **The X-Wing draft is not an RFC.** Its codepoint `0x647a` is registered with IANA, but its text, and in
   principle its vectors, can still change; only revision 11 was read.
 - **No live TLS handshake** with the hosted box, Cloudflare or `cloudflared` was observed.
-- **`draft-irtf-cfrg-concrete-hybrid-kems` was not read**, and neither its vectors nor Node 26's
-  outbound default group list was checked in a handshake (§2.2, §4).
+- **`draft-irtf-cfrg-concrete-hybrid-kems` was not read**, nor its vectors (§4). Node 26's outbound
+  offer was observed in a ClientHello (§2.2); what any far end negotiates was not.
 
 ## Appendix A — the probes
 
@@ -356,5 +360,9 @@ for (const [i, v] of vectors.entries()) {
 }
 ```
 
-Its output on 2026-12-07: with no flip, `pk MATCH, ss MATCH` for all three vectors; with
+The ClientHello capture of §2.2 is a `net` server that reads the first record a `tls.connect`
+client sends and lists extensions 10 (`supported_groups`) and 51 (`key_share`). On Node 26.13.0 it
+printed `{"supported_groups":["0x11ec","0x001d","0x0017","0x001e","0x0018","0x0019","0x0100","0x0101"],"key_share":["0x11ec:1216","0x001d:32"]}`.
+
+The X-Wing probe's output on 2026-12-07: with no flip, `pk MATCH, ss MATCH` for all three vectors; with
 `FLIP=ct`, `pk MATCH, ss DIFFER` for all three; with `FLIP=seed`, `pk DIFFER, ss DIFFER` for all three.
