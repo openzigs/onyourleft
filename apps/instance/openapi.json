@@ -12,7 +12,7 @@
     "/.well-known/security.txt": {
       "get": {
         "operationId": "getSecurityTxt",
-        "summary": "Where to report a vulnerability in this instance (RFC 9116, #3733): Contact, Expires and Canonical, from the operator’s settings. `not_found` when the operator set none.",
+        "summary": "Where to report a vulnerability in this instance (RFC 9116, #3733): Contact, Expires and Canonical, from the operator’s settings. `not_found` when the operator set none, and from the moment its Expires passes (#3882): an expired file is never served.",
         "responses": {
           "200": {
             "description": "OK",

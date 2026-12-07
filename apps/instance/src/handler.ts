@@ -462,6 +462,7 @@ export function createHandler(options: HandlerOptions): Handler {
       params,
       client,
       config: options.config,
+      log: options.log,
       version: options.version,
       notices: options.notices,
       specification,

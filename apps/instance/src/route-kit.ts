@@ -14,6 +14,7 @@ import type { Caller, Identity } from './auth/identity.ts';
 import type { Config } from './config.ts';
 import type { History } from './history/history.ts';
 import type { InstanceKeys } from './keys/instance-keys.ts';
+import type { LogSink } from './log.ts';
 import type { Operate } from './operate/operate.ts';
 import type { Rooms } from './rooms/rooms.ts';
 import type { Sealed } from './sealed/sealed.ts';
@@ -148,6 +149,12 @@ export interface RouteContext {
   readonly params: Readonly<Record<string, string>>;
   readonly client: ClientInfo;
   readonly config: Config;
+  /**
+   * The instance's own sink, for a route that says something about the
+   * instance itself (#3882: security.txt's expiry). Every line goes through
+   * `log.ts`'s allowlist, as the handler's own do.
+   */
+  readonly log: LogSink;
   /** The instance's package version. */
   readonly version: string;
   /** The instance's own third-party notices document. */

@@ -304,8 +304,9 @@ export interface Config {
   readonly terms: TermsSettings | null;
   /**
    * What `/.well-known/security.txt` says (#3733, `security-txt.ts`), or
-   * `null` for no file and a `404`: never a default. An `Expires` in the past
-   * or more than a year ahead is a refusal to start.
+   * `null` for no file and a `404`: never a default. An `Expires` more than a
+   * year ahead is a refusal to start; one that has passed starts, and the
+   * route answers `404` from it on (#3882).
    */
   readonly securityTxt: SecurityTxtSettings | null;
 }
