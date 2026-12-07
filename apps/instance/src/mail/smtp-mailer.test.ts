@@ -260,6 +260,27 @@ describe('the SMTP mailer never sends in the clear, nor to a server it cannot ve
     },
   );
 
+  it.each(['implicit', 'starttls'] as const)(
+    'over %s TLS, logs in even when a verified server advertises no AUTH, so it never sends unauthenticated (#3906)',
+    async (tls) => {
+      // A host and port pointed at a receiving MX server: its certificate
+      // verifies, it advertises no AUTH, and it would take mail for its own
+      // domain from anyone.
+      const server = await fake({ tls, offersAuth: false });
+      const { mailer, counters, lines } = mailerFor(server, tls);
+      await expect(mailer.send(ADDRESS, TOKEN, recoveryMailText(TOKEN))).rejects.toMatchObject({
+        name: 'MailNotSent',
+        code: 'auth',
+      });
+      expect(server.commands).toContain('AUTH');
+      expect(server.commands).not.toContain('MAIL');
+      expect(server.commands).not.toContain('RCPT');
+      expect(server.messages).toEqual([]);
+      expect(counters).toMatchObject({ sent: 0, failed: 1 });
+      expect(events(lines)).toEqual([{ event: 'mail', state: 'failed', code: 'auth' }]);
+    },
+  );
+
   it('gives up on a server that never greets, by its greeting timeout', async () => {
     const server = await fake({ tls: 'implicit', silent: true });
     const { mailer, lines } = mailerFor(server, 'implicit', {
