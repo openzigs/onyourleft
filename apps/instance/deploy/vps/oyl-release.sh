@@ -65,6 +65,11 @@
 #      input to `sudo -S`: never in an argument, never printed, never stored.
 #      `-k` makes sudo read it even when it holds a cached credential, so the
 #      line is never left for deploy.sh, whose standard input is /dev/null.
+#      It is asked for before step 2, so a mistyped one costs no signed and
+#      pushed tag, and an empty one is refused here, never sent. Owner
+#      decision 2026-12-06 (#3871): this, and not `ssh -t` with sudo asking on
+#      the box, and no passwordless sudo rule; the password is typed for every
+#      deploy and rollback.
 #
 # An interrupt (Ctrl-C) after step 2 has signed and before step 3 has pushed
 # leaves the signed tag in this clone only. A re-run refuses it and says how
@@ -101,6 +106,8 @@ CLONE_PATH=''
 # refuse deletes. Once the checks pass, on_box runs and exits; refuse is not
 # reached again.
 MADE_TAG=''
+# The sudo password (ask_password), until on_box has sent it. Never exported.
+PASSWORD=''
 
 pass() { printf 'PASS %s\n' "$1"; }
 stop() {
@@ -167,8 +174,8 @@ hosted_tag() {
 # rather than dying between a stop and a start. Ctrl-C here ends only the
 # local ssh, for the same reason: a started deploy cannot be stopped from here.
 #
-# The sudo password is read from standard input before ssh starts, with no
-# echo on a terminal, and is ssh's standard input: the one line sudo -S reads.
+# The sudo password (ask_password) is ssh's standard input: the one line
+# sudo -S reads, and then the input closes.
 # A sudo that refuses (a wrong password, or no rule for the docker group)
 # prints nothing on stdout, so a non-zero exit with no line from the box says
 # that deploy.sh never started.
@@ -179,14 +186,13 @@ hosted_tag() {
 # running there, or have finished, and the FAIL line says so. The reader drops
 # every byte of a line but printable ASCII before it prints it, as deploy.sh's
 # lines are: what comes from the box cannot drive the owner's terminal with an
-# escape sequence (#3864).
+# escape sequence (#3864). Its standard error (deploy.sh's progress, sudo's
+# refusal, ssh's own) goes through the same filter, newlines kept, on to
+# stderr here.
 on_box() {
-  local host="$1" what=deploy command code received line password
+  local host="$1" what=deploy command code received line
   shift
   [ "$1" != --rollback ] || what=rollback
-  IFS= read -r -s -p 'oyl-release: the sudo password of your user on the box: ' password ||
-    stop 'sudo -- no sudo password was given: deploy.sh runs on the box under sudo -g docker (docs/self-hosting/vps.md section 6.4)'
-  [ ! -t 0 ] || printf '\n' >&2
   command="trap '' PIPE HUP; cd -- $(printf '%q' "${CLONE_PATH}") 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec sudo -k -S -p '' -g docker bash -c 'trap \"\" PIPE HUP; exec bash \"\$0\" \"\$@\" < /dev/null' apps/instance/deploy/vps/deploy.sh"
   while [ "$#" -gt 0 ]; do
     command="${command} $(printf '%q' "$1")"
@@ -194,7 +200,13 @@ on_box() {
   done
   # The reader runs in a subshell of its own: its status (0 when a line came)
   # is how it says so.
-  printf '%s\n' "${password}" | ssh -- "${host}" "${command}" | {
+  # ssh's stdout to fd 3, the reader; its stderr through the filter. The
+  # group exits with ssh's status.
+  {
+    printf '%s\n' "${PASSWORD}" | ssh -- "${host}" "${command}" 2>&1 >&3 3>&- |
+      LC_ALL=C tr -d '\000-\011\013-\037\177-\377' >&2 3>&-
+    exit "${PIPESTATUS[1]}"
+  } 3>&1 | {
     received=''
     while IFS= read -r line || [ -n "${line}" ]; do
       printf '%s\n' "$(printf '%s' "${line}" | LC_ALL=C tr -d '\000-\037\177-\377')"
@@ -202,8 +214,8 @@ on_box() {
     done
     [ -n "${received}" ]
   }
-  code="${PIPESTATUS[1]}" received="${PIPESTATUS[2]}"
-  password=''
+  code="${PIPESTATUS[0]}" received="${PIPESTATUS[1]}"
+  PASSWORD=''
   if [ "${code}" -ne 0 ] && [ "${code}" -ne 255 ] && [ "${received}" -ne 0 ]; then
     printf 'FAIL sudo -- deploy.sh did not start on the box: sudo refused it (a wrong password, or no sudo rule for the docker group; ssh printed why)\n'
   elif [ "${code}" -eq 255 ] && [ "${received}" -ne 0 ]; then
@@ -214,6 +226,19 @@ on_box() {
     printf 'FAIL ssh -- the connection dropped; the deploy may have finished on the box -- check .deployed there, or run oyl-release --deploy <version>, which finishes it if it is already deployed\n'
   fi
   exit "${code}"
+}
+
+# ask_password: the sudo password of the owner's user on the box, into
+# PASSWORD, read before anything is signed, pushed or sent. `-s` is
+# load-bearing: without it a terminal echoes the password as it is typed
+# (oyl-release.test.sh types it on a pseudo-terminal to hold that). An empty
+# one is refused here and never sent: sudo would count it a failed attempt.
+ask_password() {
+  IFS= read -r -s -p 'oyl-release: the sudo password of your user on the box: ' PASSWORD ||
+    stop 'sudo -- no sudo password was given: deploy.sh runs on the box under sudo -g docker (docs/self-hosting/vps.md section 6.4)'
+  [ ! -t 0 ] || printf '\n' >&2
+  [ -n "${PASSWORD}" ] ||
+    stop 'sudo -- the sudo password was empty; nothing was sent to the box'
 }
 
 # --- 1. the clone and the version ---------------------------------------------
@@ -354,6 +379,7 @@ main() {
     stop 'box -- OYL_VPS_CLONE is not a plain path (letters, digits, dot, slash, dash, underscore, space; not starting with a dash; no ~)'
 
   if [ "${mode}" = rollback ]; then
+    ask_password
     if [ -n "${interrupt}" ]; then on_box "${host}" --rollback "${interrupt}"; fi
     on_box "${host}" --rollback
   fi
@@ -376,6 +402,9 @@ main() {
   pinned="$(pinned_fingerprint)" ||
     stop 'trust anchor -- release-key-fingerprint.txt holds no single key fingerprint'
   pass 'trust anchor -- one release key fingerprint pinned'
+
+  # Before the tag is signed and pushed: a mistyped password costs nothing.
+  ask_password
 
   if [ "${mode}" = deploy ]; then
     fetch_and_verify "${tag}" "${pinned}"

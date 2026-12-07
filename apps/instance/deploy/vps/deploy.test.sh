@@ -191,9 +191,11 @@ printf 'docker %s|%s\n' "${OYL_INSTANCE_IMAGE:-}" "$*" >> "${FAKE_LOG}"
 { : >&9; } 2> /dev/null && printf 'fd9-open docker %s\n' "$*" >> "${FAKE_LOG}"
 # Which compose file a call read: its first line (#3854).
 file=''
+project=''
 previous=''
 for arg in "$@"; do
   [ "${previous}" = -f ] && file="${arg}"
+  [ "${previous}" = --project-directory ] && project="${arg}"
   previous="${arg}"
 done
 case "$*" in
@@ -208,6 +210,24 @@ if [ "${1:-}" = compose ] && [ -z "${OYL_INSTANCE_IMAGE:-}" ]; then
   exit 1
 fi
 case "$*" in
+  # Compose's own reading of .env (#3871). FAKE_CONFIG=missing:<NAME> answers
+  # as Compose does for an empty required value; FAKE_CONFIG=parse as for a
+  # line it cannot parse, and quotes the whole .env, on both outputs, the worst
+  # a message could do. FAKE_CONFIG_ON: only for the compose file whose first
+  # line holds that text.
+  *' config -q'*)
+    if [ -n "${FAKE_CONFIG:-}" ] &&
+      { [ -z "${FAKE_CONFIG_ON:-}" ] || head -n 1 "${file}" | grep -F -- "${FAKE_CONFIG_ON}" > /dev/null; }; then
+      case "${FAKE_CONFIG}" in
+        missing:*) printf 'error while interpolating services.alloy.environment.X: required variable %s is missing a value: set it\n' "${FAKE_CONFIG#missing:}" >&2 ;;
+        parse)
+          cat "${project}/.env"
+          printf 'failed to read %s/.env: %s\n' "${project}" "$(cat "${project}/.env")" >&2
+          ;;
+      esac
+      exit 1
+    fi
+    exit 0 ;;
   *' ps -q instance'*)
     [ "${FAKE_PS:-}" = fail ] && exit 1
     [ "${FAKE_RUNNING:-}" = 1 ] && printf 'c0ffee\n'; exit 0 ;;
@@ -266,10 +286,12 @@ new_box() {
   : > "${FAKE_CURRENT}"
 }
 
-# run_deploy <args...>: stdout in $out, the exit code in $code.
+# run_deploy <args...>: stdout in $out, the exit code in $code, stderr in the
+# file ERR.
+ERR="${tmp}/stderr"
 run_deploy() {
   out="$(PATH="${BIN}:${PATH}" GNUPGHOME="${BOX_HOME}" OYL_DEPLOY_READY_SECONDS=2 \
-    bash "${BOX}/apps/instance/deploy/vps/deploy.sh" "$@" 2> /dev/null)"
+    bash "${BOX}/apps/instance/deploy/vps/deploy.sh" "$@" 2> "${ERR}")"
   code=$?
 }
 
@@ -1137,6 +1159,175 @@ else
   out="${out}
 $(cat "${FAKE_LOG}")"
   bad "a tag whose compose file needs a value .env lacks is refused after the checkout, before the build, naming it"
+fi
+
+# A rollback whose Caddy or Alloy step fails (#3871) has still happened: the
+# previous image runs, and .deployed says so. A second --rollback has no
+# previous image to go to and restores nothing; the newer tag deployed again
+# is a new deploy, built, never "already deployed"; and the tag gone back to,
+# deployed again, finishes the last steps.
+for step in RELOAD ALLOY; do
+  new_box
+  run_deploy hosted-v1.0.0
+  FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+  : > "${FAKE_LOG}"
+  case "${step}" in
+    RELOAD) FAKE_RUNNING=1 FAKE_RELOAD=fail run_deploy --rollback ;;
+    ALLOY) FAKE_RUNNING=1 FAKE_ALLOY=fail run_deploy --rollback ;;
+  esac
+  if [ "${code}" -ne 0 ] && clean_output && grep -qF 'PASS rollback -- the pre-deploy snapshot restored' <<< "${out}" &&
+    grep -qE '^FAIL (caddy|alloy) --' <<< "$(tail -n 1 <<< "${out}")" &&
+    [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] &&
+    [ "$(box_state tag)" = hosted-v1.0.0 ] && [ "$(box_state commit)" = "${GOOD}" ] &&
+    [ "$(box_state image)" = "onyourleft-instance:${GOOD}" ] && [ -z "$(box_state previous)" ] &&
+    [ -z "$(box_state snapshot)" ]; then
+    ok "a rollback whose ${step} step fails is recorded in .deployed all the same"
+  else
+    out="${out}
+$(cat "${BOX}/apps/instance/deploy/vps/.deployed" 2> /dev/null)"
+    bad "a rollback whose ${step} step fails is recorded in .deployed all the same"
+  fi
+  : > "${FAKE_LOG}"
+  FAKE_RUNNING=1 run_deploy --rollback
+  if [ "${code}" -ne 0 ] && clean_output && grep -qxF 'FAIL rollback -- there is no previous image recorded in .deployed' <<< "${out}" &&
+    ! log_has 'cli.ts restore' && ! log_has ' stop instance' && ! log_has ' up ' &&
+    [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] && [ "$(box_state commit)" = "${GOOD}" ]; then
+    ok "after a rollback whose ${step} step failed, a second --rollback restores nothing again"
+  else
+    out="${out}
+$(cat "${FAKE_LOG}")"
+    bad "after a rollback whose ${step} step failed, a second --rollback restores nothing again"
+  fi
+  : > "${FAKE_LOG}"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -eq 0 ] && clean_output && [ "$(tail -n 1 <<< "${out}")" = "${ALREADY}" ] &&
+    grep -qF 'PASS caddy -- config reloaded, no restart' <<< "${out}" && grep -qF 'PASS alloy -- started' <<< "${out}" &&
+    ! log_has '|build ' && ! log_has 'cli.ts restore'; then
+    ok "after a rollback whose ${step} step failed, the tag gone back to, deployed again, finishes the last steps"
+  else
+    bad "after a rollback whose ${step} step failed, the tag gone back to, deployed again, finishes the last steps"
+  fi
+  # The newer tag straight after the failed rollback, on a box of its own.
+  new_box
+  run_deploy hosted-v1.0.0
+  FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+  case "${step}" in
+    RELOAD) FAKE_RUNNING=1 FAKE_RELOAD=fail run_deploy --rollback ;;
+    ALLOY) FAKE_RUNNING=1 FAKE_ALLOY=fail run_deploy --rollback ;;
+  esac
+  : > "${FAKE_LOG}"
+  FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+  if [ "${code}" -eq 0 ] && clean_output && ! grep -qF "${ALREADY}" <<< "${out}" &&
+    grep -qE '^PASS deploy -- done' <<< "$(tail -n 1 <<< "${out}")" && log_has '|build ' &&
+    [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD2}" ] && [ "$(box_state commit)" = "${GOOD2}" ]; then
+    ok "after a rollback whose ${step} step failed, the newer tag is deployed anew, never \"already deployed\""
+  else
+    bad "after a rollback whose ${step} step failed, the newer tag is deployed anew, never \"already deployed\""
+  fi
+done
+
+# A commit read from .deployed is never taken as an option by git (#3871):
+# `--output=<path>` there makes git diff (Alloy's config check) or git show
+# (the running compose file) write no file.
+new_box
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+sed -i.bak "s|^previous_commit=.*|previous_commit=--output=${tmp}/written-by-diff|" "${BOX}/apps/instance/deploy/vps/.deployed"
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && [ "$(tail -n 1 <<< "${out}")" = "${ALREADY}" ] && [ ! -e "${tmp}/written-by-diff" ] &&
+  grep -qF ' --force-recreate alloy' <<< "$(alloy_line "onyourleft-instance:${GOOD2}")"; then
+  ok 'a previous commit in .deployed that is a git option writes no file, and Alloy is recreated'
+else
+  bad 'a previous commit in .deployed that is a git option writes no file, and Alloy is recreated'
+fi
+new_box
+run_deploy hosted-v1.0.0
+mkdir -p "${tmp}/written-by-show:apps/instance/deploy/vps"
+sed -i.bak "s|^commit=.*|commit=--output=${tmp}/written-by-show|" "${BOX}/apps/instance/deploy/vps/.deployed"
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF "FAIL compose -- the running commit's compose file could not be read from the clone" <<< "${out}" &&
+  [ ! -e "${tmp}/written-by-show:apps/instance/deploy/vps/compose.yaml" ] && ! log_has '|build '; then
+  ok 'a commit in .deployed that is a git option writes no file through git show, and is refused'
+else
+  out="${out}
+code ${code}; $(ls "${tmp}/written-by-show:apps/instance/deploy/vps"); $(grep -c '|build ' "${FAKE_LOG}")"
+  bad 'a commit in .deployed that is a git option writes no file through git show, and is refused'
+fi
+
+# Docker Compose's own reading of .env decides, once Docker is reachable
+# (#3871). The early check now reads as Compose does the three forms it used to
+# refuse: a value that starts with `#`, a value that is only ` # ...`, and
+# `NAME: value`.
+for form in '#x' ' # only this' ':'; do
+  new_box
+  case "${form}" in
+    :) printf '%s\nOYL_ALLOY_REMOTE_WRITE_URL: https://push.example.org/api/prom/push\nOYL_ALLOY_REMOTE_WRITE_USER: 000000\n' "${ENV_BASE}" ;;
+    *) printf '%s\nOYL_ALLOY_REMOTE_WRITE_URL=%s\nOYL_ALLOY_REMOTE_WRITE_USER=%s\n' "${ENV_BASE}" "${form}" "${form}" ;;
+  esac > "${BOX}/apps/instance/deploy/vps/.env"
+  run_deploy hosted-v1.1.0
+  if [ "${code}" -eq 0 ] && clean_output && ! grep -qF 'FAIL preflight' <<< "${out}" &&
+    log_has ' config -q'; then
+    ok "a .env value Compose takes is taken by the early check too (${form})"
+  else
+    bad "a .env value Compose takes is taken by the early check too (${form})"
+  fi
+done
+
+# The two forms the early check takes and Compose refuses: an unclosed quote,
+# and a value that is another, empty, variable. Compose's answer (the fake's,
+# here as Compose words it) refuses them, naming only a required variable, and
+# never a line or value of .env, on either output.
+SECRET='tok-SECRET-VALUE-for-tests'
+for form in unclosed indirect stray; do
+  new_box
+  # shellcheck disable=SC2016 # ${OTHER} is a dotenv reference, written as it is
+  case "${form}" in
+    unclosed) printf '%s\n%s\nOYL_SOME_TOKEN=%s\nOYL_ALLOY_REMOTE_WRITE_USER="000000\n' "${ENV_BASE}" \
+      'OYL_ALLOY_REMOTE_WRITE_URL=https://push.example.org/api/prom/push' "${SECRET}" ;;
+    indirect) printf '%s\nOYL_SOME_TOKEN=%s\nOTHER=\nOYL_ALLOY_REMOTE_WRITE_URL=${OTHER}\nOYL_ALLOY_REMOTE_WRITE_USER=000000\n' \
+      "${ENV_BASE}" "${SECRET}" ;;
+    # A name Compose reports that compose.yaml does not require: not printed.
+    stray) printf '%s\n%s\nOYL_SOME_TOKEN=%s\n' "${ENV_BASE}" "${ENV_ALLOY}" "${SECRET}" ;;
+  esac > "${BOX}/apps/instance/deploy/vps/.env"
+  case "${form}" in
+    unclosed) FAKE_CONFIG=parse run_deploy hosted-v1.0.0 ;;
+    indirect) FAKE_CONFIG=missing:OYL_ALLOY_REMOTE_WRITE_URL run_deploy hosted-v1.1.0 ;;
+    stray) FAKE_CONFIG=missing:OYL_SOME_TOKEN run_deploy hosted-v1.0.0 ;;
+  esac
+  case "${form}" in
+    indirect) said='FAIL preflight -- Docker Compose reads no value for OYL_ALLOY_REMOTE_WRITE_URL from .env beside compose.yaml: instance.env.example says what it is' ;;
+    *) said='FAIL preflight -- Docker Compose cannot read compose.yaml with the .env beside it (a line it does not parse, or a value it refuses); its message is not printed, as it may quote .env: check .env against instance.env.example' ;;
+  esac
+  if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "${said}" ] && ! grep -qF -- "${SECRET}" "${ERR}" &&
+    ! grep -qF 'push.example.org' "${ERR}" && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] &&
+    ! log_has 'fetch' && ! log_has '|build '; then
+    ok "Compose's refusal of a .env the early check takes stops the deploy, naming no value (${form})"
+  else
+    out="${out}
+$(cat "${ERR}")"
+    bad "Compose's refusal of a .env the early check takes stops the deploy, naming no value (${form})"
+  fi
+done
+
+# The tag's compose file is put to Compose too, after the checkout: refused,
+# and the clone goes back.
+new_box
+git -C "${BOX}" checkout --quiet --detach "${GOOD}" > /dev/null 2>&1
+run_deploy hosted-v1.0.0
+: > "${FAKE_LOG}"
+FAKE_CONFIG=missing:OYL_ALLOY_REMOTE_WRITE_USER FAKE_CONFIG_ON='# three' FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF "FAIL preflight -- Docker Compose reads no value for OYL_ALLOY_REMOTE_WRITE_USER from .env beside the tag's compose.yaml: instance.env.example says what it is" <<< "${out}" &&
+  [ "$(tail -n 1 <<< "${out}")" = "${BACK}" ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] &&
+  ! log_has 'verify-dhi' && ! log_has '|build '; then
+  ok "the tag's compose file is put to Compose after the checkout, and a refusal puts the clone back"
+else
+  out="${out}
+$(cat "${FAKE_LOG}")"
+  bad "the tag's compose file is put to Compose after the checkout, and a refusal puts the clone back"
 fi
 
 # --- no workflow reaches the box ----------------------------------------------

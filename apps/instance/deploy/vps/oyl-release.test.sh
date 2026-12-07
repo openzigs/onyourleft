@@ -166,6 +166,7 @@ fi
 # sequences, a bell, a carriage return, a C1 CSI raw and UTF-8 encoded, a tab),
 # the last line with no newline.
 if [ -n "${FAKE_SSH_CONTROL:-}" ]; then
+  printf 'box says \033]0;t\007\033[2Jcleared\r\302\233x\233y\tz\nand \033[31mmore' >&2
   printf 'PASS box -- \033]0;t\007\033[2Jcleared\r\302\233x\233y\tz\n'
   printf 'FAIL last\033[0m'
   exit 1
@@ -216,6 +217,7 @@ chmod +x "${BIN}"/*
 SUDO_PASSWORD='sudo password for tests'
 printf '%s\n' "${SUDO_PASSWORD}" > "${tmp}/password"
 printf 'not it\n' > "${tmp}/wrong-password"
+printf '\n' > "${tmp}/empty-password"
 export FAKE_LOG="${tmp}/log" FAKE_SUDO_PASSWORD="${SUDO_PASSWORD}"
 
 # The stand-in box: deploy.sh is a stub that prints a line, meets the drop
@@ -253,11 +255,13 @@ new_clone() {
   ORIGIN_BEFORE="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
 }
 
-# run_release <args...>: stdout in $out, the exit code in $code. Its stdin is
-# the test sudo password, or the file RELEASE_STDIN names.
+# run_release <args...>: stdout in $out, the exit code in $code, stderr in
+# the file ERR. Its stdin is the test sudo password, or the file RELEASE_STDIN
+# names.
+ERR="${tmp}/stderr"
 run_release() {
   out="$(PATH="${BIN}:${PATH}" OYL_VPS_SSH_HOST="${OYL_VPS_SSH_HOST-${HOST}}" \
-    bash "${CLONE}/apps/instance/deploy/vps/oyl-release.sh" "$@" 2> /dev/null < "${RELEASE_STDIN:-${tmp}/password}")"
+    bash "${CLONE}/apps/instance/deploy/vps/oyl-release.sh" "$@" 2> "${ERR}" < "${RELEASE_STDIN:-${tmp}/password}")"
   code=$?
 }
 
@@ -271,7 +275,8 @@ origin_unchanged() {
 }
 no_local_tag() { ! git -C "${CLONE}" rev-parse --verify --quiet "refs/tags/$1" > /dev/null; }
 
-# Every run: PASS/FAIL lines only, and no fingerprint, commit id or host.
+# Every run: PASS/FAIL lines only, and no fingerprint, commit id or host; and
+# the sudo password on neither stdout nor stderr.
 clean_output() {
   local line value
   while IFS= read -r line; do
@@ -281,7 +286,7 @@ clean_output() {
   for value in "${PINNED}" "${OTHER}" "$(git -C "${CLONE}" rev-parse HEAD)" "${HOST}" "${SUDO_PASSWORD}"; do
     case "${out}" in *"${value}"*) return 1 ;; esac
   done
-  return 0
+  ! grep -qF -- "${SUDO_PASSWORD}" "${ERR}"
 }
 
 # expect_refused <name> <FAIL text> <args...>: refused, nothing pushed, no tag
@@ -476,6 +481,73 @@ else
   bad 'with no sudo password given, nothing is sent to the box'
 fi
 
+# Asked for before the tag is signed (#3871): with no password, or an empty
+# one, no tag is made, nothing is pushed and nothing is sent.
+for given in none empty; do
+  new_clone
+  case "${given}" in
+    none) RELEASE_STDIN=/dev/null run_release 0.2.7 ;;
+    empty) RELEASE_STDIN="${tmp}/empty-password" run_release 0.2.7 ;;
+  esac
+  if [ "${code}" -eq 1 ] && clean_output && [ "$(ssh_calls)" -eq 0 ] && origin_unchanged &&
+    no_local_tag hosted-v0.2.7 && ! grep -q '^PASS sign\|^PASS push' <<< "${out}" &&
+    grep -qxF "FAIL sudo -- $([ "${given}" = none ] && printf 'no sudo password was given' || printf 'the sudo password was empty')$([ "${given}" = none ] && printf ': deploy.sh runs on the box under sudo -g docker (docs/self-hosting/vps.md section 6.4)' || printf '; nothing was sent to the box')" <<< "${out}"; then
+    ok "the sudo password is asked for before the tag is signed: ${given} given, nothing signed, pushed or sent"
+  else
+    bad "the sudo password is asked for before the tag is signed: ${given} given, nothing signed, pushed or sent"
+  fi
+done
+new_clone
+RELEASE_STDIN="${tmp}/empty-password" run_release --rollback
+if [ "${code}" -eq 1 ] && clean_output && [ "$(ssh_calls)" -eq 0 ] &&
+  [ "${out}" = 'FAIL sudo -- the sudo password was empty; nothing was sent to the box' ]; then
+  ok 'an empty sudo password is refused here and never sent to the box'
+else
+  bad 'an empty sudo password is refused here and never sent to the box'
+fi
+
+# The prompt never echoes the password (`read -s`): typed on a pseudo-terminal,
+# what the terminal echoes back is read. A plain `read` through the same
+# helper is the control: it must see the echo.
+cat > "${tmp}/echo-check.py" << 'PTY'
+import os, pty, select, subprocess, sys, termios, time
+wait, password, err = float(sys.argv[1]), sys.argv[2], sys.argv[3]
+master, slave = pty.openpty()
+with open(err, "wb") as stderr:
+    child = subprocess.Popen(sys.argv[4:], stdin=slave, stdout=subprocess.DEVNULL, stderr=stderr, start_new_session=True)
+    # Typed once the terminal's echo is off, or after <wait> s.
+    deadline = time.time() + wait
+    while time.time() < deadline and termios.tcgetattr(slave)[3] & termios.ECHO:
+        time.sleep(0.02)
+    os.write(master, (password + "\n").encode())
+    seen, end = b"", time.time() + 20
+    while time.time() < end:
+        ready = select.select([master], [], [], 0.1)[0]
+        if ready:
+            seen += os.read(master, 4096)
+        elif child.poll() is not None:
+            break
+    child.kill()
+    child.wait()
+print("echoed" if password.encode() in seen else "quiet")
+PTY
+if command -v python3 > /dev/null 2>&1; then
+  new_clone
+  control="$(python3 -I "${tmp}/echo-check.py" 0 "${SUDO_PASSWORD}" /dev/null bash -c 'IFS= read -r line')"
+  typed="$(PATH="${BIN}:${PATH}" OYL_VPS_SSH_HOST="${HOST}" python3 -I "${tmp}/echo-check.py" 3 "${SUDO_PASSWORD}" "${ERR}" \
+    bash "${CLONE}/apps/instance/deploy/vps/oyl-release.sh" --rollback)"
+  if [ "${control}" = echoed ] && [ "${typed}" = quiet ] && [ "$(cat "${FAKE_LOG}.stdin" 2> /dev/null)" = "${SUDO_PASSWORD}" ] &&
+    ! grep -qF -- "${SUDO_PASSWORD}" "${ERR}"; then
+    ok 'the sudo password typed on a terminal is not echoed (read -s), and still reaches ssh'
+  else
+    out="control: ${control}, typed: ${typed}"
+    bad 'the sudo password typed on a terminal is not echoed (read -s), and still reaches ssh'
+  fi
+else
+  out='python3 is needed for the pseudo-terminal'
+  bad 'the sudo password typed on a terminal is not echoed (read -s), and still reaches ssh'
+fi
+
 # On the stand-in box: the right password runs deploy.sh under sudo -g docker,
 # a wrong one never starts it, and says so.
 new_clone
@@ -548,7 +620,8 @@ else
 fi
 
 # Control bytes from the box never reach the owner's terminal (#3864): every
-# byte but printable ASCII is dropped from each line before it is printed.
+# byte but printable ASCII is dropped from each line before it is printed, on
+# stdout and (#3871) on stderr, where only the newlines are kept as well.
 new_clone
 FAKE_SSH_CONTROL=1 run_release --rollback
 expected="PASS box -- ]0;t[2Jclearedxyz
@@ -558,6 +631,14 @@ if [ "${code}" -eq 1 ] && [ "${out}" = "${expected}" ] && ! LC_ALL=C grep -q '[^
 else
   out="$(printf '%s' "${out}" | od -c | head -n 8)"
   bad "control bytes in the box's lines are dropped before they reach the terminal"
+fi
+expected="box says ]0;t[2Jclearedxyz
+and [31mmore"
+if [ "$(cat "${ERR}")" = "${expected}" ] && ! LC_ALL=C grep -q '[^ -~]' "${ERR}"; then
+  ok "control bytes on the box's stderr are dropped before they reach the terminal"
+else
+  out="$(od -c "${ERR}" | head -n 8)"
+  bad "control bytes on the box's stderr are dropped before they reach the terminal"
 fi
 
 new_clone

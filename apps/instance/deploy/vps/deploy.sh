@@ -18,7 +18,10 @@
 # checks, with a FAIL line each, that .env gives a value to every variable
 # compose.yaml requires (a box whose .env predates a new one, such as #3840's
 # OYL_ALLOY_REMOTE_WRITE_*, would otherwise fail at its first `compose ps`
-# with a message about rides), and that Docker can be reached at all.
+# with a message about rides), and that Docker can be reached at all. Then it
+# asks Compose itself (`docker compose config -q`), which reads .env as no
+# hand-written reader quite does, and is the check that decides; its message
+# is never printed, as it may quote .env, only a required name it reports.
 #
 # What a deploy does, in order. Each step prints one PASS or FAIL line, and the
 # first FAIL stops it with a non-zero exit. Nothing is built before step 2 has
@@ -52,7 +55,8 @@
 #      step 7). It prints PASS only when every one of them passed.
 #   3. Checks the verified commit out (detached; the tree must be clean), so
 #      the compose file, the Caddyfile and the Dockerfile are the tag's, and
-#      checks .env again against the tag's compose file. From
+#      checks .env again against the tag's compose file, and asks Compose
+#      again. From
 #      here until the new image is up, any FAIL checks the commit that is
 #      running out again (the one .deployed records; with none, where the
 #      clone was), so a refused deploy leaves the clone as it found it.
@@ -109,6 +113,10 @@
 # is the one built from it. An image that was running before deploy.sh first
 # ran came from no tag; the rollback to it says so. It stops on running rooms
 # as step 5 does, with the same --interrupt-rides. It prints how long it took.
+# Once the previous image is up it is recorded in .deployed, before Caddy and
+# Alloy, so a FAIL in those leaves a record of what runs: a second --rollback
+# then has no previous image and restores nothing, and the tag it went back to,
+# deployed again, finishes the last steps.
 #
 # Needs git, gpg (with the owner's PUBLIC key imported), flock (util-linux), Docker with Compose,
 # and what steps 4's scripts need: cosign, regctl, trivy and jq. A filled-in
@@ -155,7 +163,7 @@ restore_checkout() {
   local commit="${RESTORE}"
   [ -n "${commit}" ] || return 0
   RESTORE=''
-  if git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" > /dev/null 2>&1 &&
+  if git -C "${ROOT}" checkout --quiet --detach --end-of-options "${commit}^{commit}" > /dev/null 2>&1 &&
     [ "$(git -C "${ROOT}" rev-parse HEAD 2> /dev/null)" = "${commit}" ]; then
     printf 'PASS checkout -- %s\n' "${RESTORE_SAYS}"
   else
@@ -202,7 +210,7 @@ save_running_compose() {
   commit="$(state commit)"
   if [ -n "${commit}" ]; then
     if ! prefix="$(git -C "${HERE}" rev-parse --show-prefix 2> /dev/null)" ||
-      ! git -C "${ROOT}" show "${commit}:${prefix}compose.yaml" > "${RUNNING_COMPOSE}" 2> /dev/null; then
+      ! git -C "${ROOT}" show --end-of-options "${commit}:${prefix}compose.yaml" > "${RUNNING_COMPOSE}" 2> /dev/null; then
       stop "compose -- the running commit's compose file could not be read from the clone"
     fi
   else
@@ -231,29 +239,52 @@ write_state() {
   ) || stop 'state -- could not write .deployed beside deploy.sh'
 }
 
-# required_unset <compose file>: the variables the file requires
-# (`${NAME:?...}`) that neither .env nor the environment gives a value, but
-# OYL_INSTANCE_IMAGE, which this script sets: comma-separated names, never a
+# required_names <compose file>: the variables the file requires
+# (`${NAME:?...}`), one per line, but OYL_INSTANCE_IMAGE, which this script
+# sets.
+required_names() {
+  grep -oE '[$][{][A-Z0-9_]+:[?]' "$1" | sed -E 's/^[$][{]([A-Z0-9_]+):[?]$/\1/' | sort -u |
+    grep -vx OYL_INSTANCE_IMAGE
+}
+
+# required_unset <compose file>: the variables the file requires that neither
+# .env nor the environment gives a value: comma-separated names, never a
 # value. Compose reads the whole file for every command, so one of these
-# missing fails each of them, `ps` included.
+# missing fails each of them, `ps` included. The early check, before Docker is
+# asked; compose_reads_env is Compose's own answer, once Docker is reachable.
 required_unset() {
   local name value missing=''
   while IFS= read -r name; do
-    [ "${name}" != OYL_INSTANCE_IMAGE ] || continue
     [ -z "${!name:-}" ] || continue
-    # The last line that sets it, as Compose reads a dotenv value: inside
-    # its quotes, or up to a ` #` comment.
-    value="$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*=[[:space:]]*//p" "${HERE}/.env" |
+    # The last line that sets it (`NAME=` or `NAME:`), as Compose reads a
+    # dotenv value: inside its quotes, or up to a `#` after a space. A value
+    # that starts with `#` is a value to Compose, not a comment.
+    value="$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*[=:][[:space:]]*//p" "${HERE}/.env" |
       tail -n 1)"
     case "${value}" in
       \"*) value="${value#\"}" value="${value%%\"*}" ;;
       \'*) value="${value#\'}" value="${value%%\'*}" ;;
-      '#'*) value='' ;;
       *) value="$(sed -E -e 's/[[:space:]]+#.*$//' -e 's/[[:space:]]+$//' <<< "${value}")" ;;
     esac
     [ -n "${value}" ] || missing="${missing:+${missing}, }${name}"
-  done < <(grep -oE '[$][{][A-Z0-9_]+:[?]' "$1" | sed -E 's/^[$][{]([A-Z0-9_]+):[?]$/\1/' | sort -u)
+  done < <(required_names "$1")
   printf '%s' "${missing}"
+}
+
+# compose_reads_env <image> <what>: Compose's own reading of .env against the
+# compose file checked out (`config -q`), the check that decides: a dotenv
+# form required_unset reads differently (an unclosed quote, a value that is
+# another, empty variable) is refused here. Compose's message is never
+# printed, since it may quote a line of .env: only a name it says is missing,
+# and only when it is one the compose file requires.
+compose_reads_env() {
+  local said name
+  said="$(compose "$1" config -q 2>&1 > /dev/null)" && return 0
+  name="$(sed -n -E 's/.*required variable ([A-Z0-9_]+) is missing a value.*/\1/p' <<< "${said}" | head -n 1)"
+  if [ -n "${name}" ] && required_names "${HERE}/compose.yaml" | grep -xF -- "${name}" > /dev/null; then
+    stop "preflight -- Docker Compose reads no value for ${name} from .env beside $2: instance.env.example says what it is"
+  fi
+  stop "preflight -- Docker Compose cannot read $2 with the .env beside it (a line it does not parse, or a value it refuses); its message is not printed, as it may quote .env: check .env against instance.env.example"
 }
 
 usage() {
@@ -361,7 +392,7 @@ check_out() {
   [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ] ||
     stop 'checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
   # `^{commit}`: a local branch named for the id would win over the bare id.
-  git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" ||
+  git -C "${ROOT}" checkout --quiet --detach --end-of-options "${commit}^{commit}" ||
     stop 'checkout -- the verified commit could not be checked out'
   [ "$(git -C "${ROOT}" rev-parse HEAD 2> /dev/null)" = "${commit}" ] ||
     stop 'checkout -- what is checked out is not the verified commit'
@@ -510,7 +541,7 @@ alloy_up() {
     pass 'alloy -- not started: there is no secrets-alloy/ beside compose.yaml yet; set alerting up (docs/self-hosting/vps.md, section 7.3), then deploy this tag again'
     return 0
   fi
-  if [ -z "${from}" ] || ! git -C "${HERE}" diff --quiet "${from}" HEAD -- alloy > /dev/null 2>&1; then
+  if [ -z "${from}" ] || ! git -C "${HERE}" diff --quiet --end-of-options "${from}" HEAD -- alloy > /dev/null 2>&1; then
     recreate=--force-recreate
   fi
   compose "${image}" up -d --no-deps ${recreate:+"${recreate}"} alloy > /dev/null 2>&1 ||
@@ -597,9 +628,13 @@ back_to() {
     fi
   fi
   start "${image}" || stop 'rollback -- the previous image did not come back ready either; see docker compose logs instance'
-  the_rest "${image}" "${from}"
+  # Recorded before the rest, as a deploy is: the rollback has happened, so a
+  # FAIL in the_rest (Caddy, Alloy) leaves .deployed naming what runs. A second
+  # --rollback then finds no previous image and restores nothing again, and
+  # the tag gone back to, deployed again, finishes the last steps (finish).
   write_state "tag=${tag}" "commit=${commit}" "image=${image}" 'previous=' 'previous_tag=' \
     'previous_commit=' 'snapshot='
+  the_rest "${image}" "${from}"
   pass "rollback -- the previous image is ready, in $(elapsed) s"
 }
 
@@ -638,6 +673,7 @@ main() {
   command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'
   docker info > /dev/null 2>&1 ||
     stop 'preflight -- Docker cannot be reached: run deploy.sh as sudo -g docker bash apps/instance/deploy/vps/deploy.sh (docs/self-hosting/vps.md, section 6.2)'
+  compose_reads_env "$(running_image)" compose.yaml
   # Fd 9 stays open, and the lock held, until this process ends. Made
   # owner-only: any account that can open it can take the lock.
   umask 077
@@ -687,6 +723,7 @@ main() {
   [ -z "${missing}" ] ||
     stop "preflight -- the tag's compose.yaml needs a value in .env for ${missing}: instance.env.example says what each is"
   image="${IMAGE_REPOSITORY}:${commit}"
+  compose_reads_env "$(running_image)" "the tag's compose.yaml"
   build_and_scan "${commit}" "${image}"
 
   previous="$(state image)"

@@ -332,9 +332,12 @@ for `smoke.sh`. It still runs as you, so the clone and your gpg keyring are your
 password. Run without it, `deploy.sh` stops at once with `FAIL preflight -- Docker cannot be reached`.
 It also stops, before it calls Docker, when `.env` gives no value for a variable `compose.yaml`
 requires, and names each one (never a value). A `.env` from before alerting, without the two
-`OYL_ALLOY_REMOTE_WRITE_*` values, is the usual case: `instance.env.example` says what each is. It
-checks `.env` again against the tag's `compose.yaml` once it has checked the tag out, so a tag that
-adds a required value is refused before anything is built.
+`OYL_ALLOY_REMOTE_WRITE_*` values, is the usual case: `instance.env.example` says what each is. Once
+Docker answers, it asks Docker Compose itself to read `compose.yaml` with `.env` (`docker compose
+config -q`), which decides: Compose's own message is never printed, since it may quote a line of
+`.env`, only the name of a required variable it says has no value. It checks `.env` both ways again
+against the tag's `compose.yaml` once it has checked the tag out, so a tag that adds a required value
+is refused before anything is built.
 
 In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 
@@ -405,6 +408,10 @@ snapshot first, because the new build's migrations may have moved the database o
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
 long it took.
 
+Once the previous image is up, the rollback is recorded in `.deployed` before Caddy and Alloy are
+started. If either of those then fails, do not run `--rollback` again (it would find no previous image
+and refuse); deploy the tag it went back to again, which finishes those steps.
+
 Like a deploy, it first reads the running instance's room counts and stops if any room is running,
 or if the counts or `docker compose ps` cannot be read. Wait for the rooms list to empty, or add
 `--interrupt-rides` when the rollback cannot wait.
@@ -468,12 +475,15 @@ tag is left in your clone only, and nothing reached origin or the box. Running i
 the tag exists here but not on origin. Delete it with `git tag -d hosted-v<version>` and run
 `oyl-release <version>` again.
 
-Before it reaches the box, `oyl-release` asks for **your sudo password on the box**, without echoing
-it. The SSH session has no terminal for sudo to ask on, so `oyl-release` sends the password on the
-session's standard input to `sudo -S`, which reads it from there. It is never in an argument, never
+Before it signs the tag, `oyl-release` asks for **your sudo password on the box**, without echoing
+it, so a typing slip costs nothing; an empty one is refused there and never sent. You type it on every
+release and rollback: there is no passwordless sudo rule (owner decision, 2026-12-06). The SSH
+session has no terminal for sudo to ask on, so `oyl-release` sends the password on the session's
+standard input to `sudo -S`, which reads it from there. It is never in an argument, never
 printed and never stored, and `deploy.sh` itself never reads it. If sudo refuses it, nothing runs on
 the box and `oyl-release` prints `FAIL sudo -- deploy.sh did not start on the box`. sudo's own message
-is printed above that line.
+is printed above that line. Everything the box writes, on either output, reaches your terminal with
+its control characters removed.
 
 `--rollback` runs `deploy.sh --rollback` the same way and checks nothing on your computer. Add
 `--interrupt-rides` to any of the three only when it cannot wait (sections 6.2 and 6.3): it is passed to
