@@ -83,6 +83,15 @@ invite is sent ([the hosted deploy rules, section 9](../agents/instance.md#9-no-
    without undue delay when the breach is likely to put them at high risk. Write what happened, what
    data, and what was done, with no value from the deployment in any public text.
 
+**End every rider session and every outstanding invite** on the restored instance once it is restored
+and before riders reach it: a token or invite code read on the old box while it served still works on
+the restored copy (the database holds only each one's hash, so the copy itself leaks none).
+`docker compose exec instance node src/operator/cli.ts rider-tokens revoke` revokes every rider session
+and voids every unused invite in one transaction, and logs the two counts
+([Operating](../operating-an-instance.md#after-a-restore-from-a-compromise-end-every-rider-session-and-invite),
+[#3886](https://github.com/openzigs/onyourleft/issues/3886)). Riders sign in again with their device
+keys; mint again any invite you still want sent.
+
 ## 3. Egress allow-list
 
 Every destination the box sends traffic to, by role and not by account. Anything else leaving the box is

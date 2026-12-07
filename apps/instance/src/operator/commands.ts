@@ -74,6 +74,7 @@ import { createSync } from '../sync/sync.ts';
  * | `load-accounts add` | an APPROVED throwaway account, `Load N`, for each public key on standard input — what `tools/race-load.ts keys` printed — marked as the load run's (#1383) |
  * | `load-accounts erase` | every account `load-accounts add` made, erased as a rider's own erasure does it, and how many |
  * | `owner-claim reset` | the owner key the owner's claim recorded cleared, every claim code voided and every admin session ended (#2782, ADR 0080 D-3): the instance is unclaimed again. `OYL_INSTANCE_OWNER_KEY`, when set, still wins |
+ * | `rider-tokens revoke` | every rider session ended and every unused invite voided, in one transaction (#3886): what follows a restore from a compromise, since a token or invite code read on the old box still works on the restored copy. Riders sign in again with their device keys |
  * | `account-erase [--confirm]` | ONE rider's account, found by a recovery code on standard input that the rider emailed: its id and counts, and with `--confirm` erased as their own erasure does it (#1802) |
  *
  * ⚠️ `restore` ends by ROTATING the encryption key (#1189, ADR 0047 D-5),
@@ -1549,6 +1550,36 @@ export async function ownerClaimReset(
           }
         : {}),
     };
+  } finally {
+    await store.close();
+  }
+}
+
+/**
+ * `rider-tokens revoke` (#3886): every rider session revoked and every unused
+ * invite voided, in one transaction with its `rider_tokens_revoked` entry,
+ * which carries the two counts and nothing else. The step after a restore
+ * from a compromise: the database holds only each token's and code's
+ * SHA-256, so the copy leaks none, but one read on the old box while it
+ * served still works on the restored instance until it expires. A running
+ * instance refuses the tokens on its next request. Riders are not locked out:
+ * a device key signs in again. Admin and setup sessions are `owner-claim
+ * reset`'s.
+ */
+export async function riderTokensRevoke(paths: DataPaths, now?: () => Date) {
+  if (!existsSync(paths.database)) throw new CommandError('There is no database here.');
+  const store = openServingStore(paths.database);
+  try {
+    const at = secondsOf(now);
+    const revoked = await asOperatorAction(
+      store,
+      'rider_tokens_revoked',
+      (inside) => inside.revokeRiderTokens(at),
+      (done) =>
+        `sessions_revoked=${String(done.sessionsRevoked)},invites_voided=${String(done.invitesVoided)}`,
+      now,
+    );
+    return { command: 'rider-tokens revoke', ...revoked };
   } finally {
     await store.close();
   }

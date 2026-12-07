@@ -9787,7 +9787,8 @@
                               "registration_mode_set",
                               "invite_minted",
                               "setup_done",
-                              "analysis_model_pull"
+                              "analysis_model_pull",
+                              "rider_tokens_revoked"
                             ]
                           },
                           "detail": {

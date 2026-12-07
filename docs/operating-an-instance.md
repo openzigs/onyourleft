@@ -1371,6 +1371,26 @@ place, and reads a known activity record back through the store — and does the
 `backup-loop` made to serve a "back up now" (#2606). Restoring **on a second machine**
 is an owner's step — see [issue #733](https://github.com/openzigs/onyourleft/issues/733).
 
+### After a restore from a compromise: end every rider session and invite
+
+```bash
+docker compose exec instance node src/operator/cli.ts rider-tokens revoke
+```
+
+The database holds only each session token's and invite code's SHA-256, so a snapshot leaks none of
+them. But a token or code read on the old machine while it served (from a request, or its memory)
+still works on the restored copy until it expires: a session after 30 days, an invite after 7. When
+the old machine may have been compromised, run this before riders reach the restored instance
+([#3886](https://github.com/openzigs/onyourleft/issues/3886)). In one transaction it **revokes every
+rider session** not already revoked and **voids every unused invite** (its life ends now, so
+registration refuses it as expired), and writes `rider_tokens_revoked` to the operator log with the
+two counts (`sessions_revoked=…,invites_voided=…`) and nothing else. Its report is the same two
+counts. A running instance refuses the old tokens on its next request, with no restart.
+
+Riders are not locked out: a device signs in again with its own device key, which the restore kept
+(the test signs a rider back in and reads their account with the new session). Invites you still want sent are minted again from Moderation.
+Admin page and setup sessions are `owner-claim reset`'s, below.
+
 ## Erasing a rider's account when they email to ask
 
 ```bash
@@ -1678,7 +1698,8 @@ so the instance gains no new login. The server half is [#2602](https://github.co
   the CLI is run by whoever can reach the data, not by an account. The commands that change state —
   `migrate`, `backup` (each run of `backup-loop` too), `restore`, `room-open`, `model-key set|clear`,
   `instance-key init|rotate|rotate-identity|reset`, `load-accounts add|erase`, `account-erase
-  --confirm`, `analysis-settings clear|others`, `admin-code` and `owner-claim reset` — are logged; reads are not. From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
+  --confirm`, `analysis-settings clear|others`, `admin-code`, `owner-claim reset` and `rider-tokens
+  revoke` — are logged; reads are not. From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
   work has ended and says `logged` in its report; a restore logs into the database it restored, so a
   snapshot from before migration 0040 is `logged: false` until `migrate`. **The command succeeds when
   its work did**: if its entry cannot be written (a full disk, a lock held too long), it reports

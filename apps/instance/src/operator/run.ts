@@ -23,6 +23,7 @@ import {
   ownerClaimReset,
   registrationMode,
   restore,
+  riderTokensRevoke,
   setupCode,
   roomOpen,
   verify,
@@ -47,6 +48,7 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   admin-code   (a one-time code for the admin pages, valid 10 minutes)
   admin-passkeys list | revoke <id> | confirm <id>   (the owner's passkeys for the admin pages)
   owner-claim reset   (clear the owner the app claimed, so the instance can be claimed again)
+  rider-tokens revoke   (end every rider session and void every unused invite: after a restore from a compromise)
   setup-code   (a code for the first-run setup page on this machine, valid 10 minutes)
   registration set approval|invite|open|closed | clear   (the mode a new rider meets; clear returns to .env)
 `;
@@ -280,6 +282,11 @@ export async function runCommand(
           secretsDirectory: env.secretsDirectory,
           port: env.loopbackPort,
         });
+        break;
+      }
+      case 'rider-tokens': {
+        if (args.length !== 1 || args[0] !== 'revoke') throw new CommandError(USAGE);
+        report = await riderTokensRevoke(paths);
         break;
       }
       case 'setup-code': {

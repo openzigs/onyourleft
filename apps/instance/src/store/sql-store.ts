@@ -1048,6 +1048,8 @@ export const OPERATOR_ACTIONS = [
   'setup_done',
   // #2792: the setup's AI step asked the local model server to download a model.
   'analysis_model_pull',
+  // #3886: every rider session ended and every unused invite voided, after a restore.
+  'rider_tokens_revoked',
 ] as const;
 
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
@@ -1106,6 +1108,9 @@ export const OPERATOR_COUNT_LIMITS = {
   riders: 1_000,
   refused: 999_999_999,
   sessions_ended: 999_999_999,
+  // #3886: rider sessions revoked and invites voided by one `rider-tokens revoke`.
+  sessions_revoked: 999_999_999,
+  invites_voided: 999_999_999,
 } as const;
 
 /**
@@ -1255,6 +1260,8 @@ export const OPERATOR_DETAILS: {
   // #2792: why a download was not asked for — one is running, no Ollama
   // answered, or the name is not a model's. Never the model's name.
   analysis_model_pull: { words: ['busy', 'no_server', 'bad_model'], counts: [], oneWord: true },
+  // #3886: how many sessions and invites, never a token, a code or an athlete.
+  rider_tokens_revoked: { words: [], counts: ['sessions_revoked', 'invites_voided'] },
 };
 
 /**
@@ -2793,6 +2800,17 @@ export interface SqlStore {
    * session ended. Answers whether a key was claimed and how many sessions ended.
    */
   resetOwnerClaim(): Promise<{ readonly claimed: boolean; readonly sessionsEnded: number }>;
+  /**
+   * `operator rider-tokens revoke` (#3886): in ONE transaction every rider
+   * session not yet revoked revoked at `at`, and every invite neither spent
+   * nor past its life voided by ending its life at `at`, so registration
+   * refuses it as expired. A session already revoked keeps its moment, and a
+   * spent invite is left as it was. Answers how many of each it changed.
+   * Admin and setup sessions are `resetOwnerClaim`'s.
+   */
+  revokeRiderTokens(
+    at: number,
+  ): Promise<{ readonly sessionsRevoked: number; readonly invitesVoided: number }>;
   /**
    * The first-run setup's state (#2784, ADR 0080 D-7), or `undefined`: open,
    * at the claim step. Read on every `/setup` request, so a restart neither
@@ -8420,6 +8438,27 @@ function storeOver(
           return {
             claimed: Number(cleared.numDeletedRows) > 0,
             sessionsEnded: Number(ended.numDeletedRows) + Number(setupEnded.numDeletedRows),
+          };
+        }),
+      ),
+
+    revokeRiderTokens: (at) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const sessions = await trx
+            .updateTable('session')
+            .set({ revoked_at: at })
+            .where('revoked_at', 'is', null)
+            .executeTakeFirst();
+          const invites = await trx
+            .updateTable('invite_code')
+            .set({ expires_at: at })
+            .where('used_at', 'is', null)
+            .where('expires_at', '>', at)
+            .executeTakeFirst();
+          return {
+            sessionsRevoked: Number(sessions.numUpdatedRows),
+            invitesVoided: Number(invites.numUpdatedRows),
           };
         }),
       ),
