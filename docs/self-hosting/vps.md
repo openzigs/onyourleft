@@ -10,7 +10,8 @@ hardens the box, and the checklist that proves it), then the compose stack: the 
 Caddy, which ends TLS on the box, the deploy of a signed tag (section 6), alerting off the box
 (section 7), and the off-box backup with its monthly restore drill (section 8). The runbooks (secrets
 rotation, an incident, the egress allow-list and the go/no-go list before the first invite) are in
-[`vps-runbooks.md`](vps-runbooks.md) (section 9).
+[`vps-runbooks.md`](vps-runbooks.md) (section 9). Section 10 says which links use quantum-safe key
+exchange, and how the checklist proves it.
 
 **Your setup log stays in your own private notes**: which accounts, addresses and names you used is a
 record of the real deployment, and none of it goes in the repository, an issue or a pull request. This
@@ -168,8 +169,10 @@ where to look (a file, a container), never what it found.
 
 Run it on your own computer, **from a network with IPv6** (a scan from one without sees every IPv6
 port as closed). Before the IPv6 scan it connects to the validating resolver's name over IPv6, and if
-that fails both IPv6 scan lines are `FAIL ... no IPv6 route from here`, never `PASS`. It needs `dig`, `nc` and `curl`. Give it the box's addresses in your shell for the
-run, never in a file you commit:
+that fails both IPv6 scan lines are `FAIL ... no IPv6 route from here`, never `PASS`. It needs `dig`, `nc`, `curl`
+and **OpenSSL 3.5 or later**, either first on `PATH` or named in `OYL_VPS_OPENSSL`. A Mac's own `openssl` is
+LibreSSL and cannot offer the post-quantum group, so use Homebrew's `openssl@3`. Give it the box's addresses in
+your shell for the run, never in a file you commit:
 
 ```bash
 OYL_VPS_EXPECT_IPV4=<box address> OYL_VPS_EXPECT_IPV6=<box IPv6 address> \
@@ -188,6 +191,9 @@ It checks that:
 - once the stack runs (section 5): HTTP redirects to HTTPS, the certificate is issued by Let's Encrypt,
   HSTS is sent without `includeSubDomains` or `preload`, no `Alt-Svc` header offers HTTP/3, and
   `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate;
+- a TLS 1.3 handshake that offers **only** the hybrid post-quantum group `X25519MLKEM768` completes with
+  that group (section 10). A box that offers classical key exchange alone refuses such a handshake, so
+  this line cannot pass by accident. With no OpenSSL 3.5 or later to ask with, it fails and says so;
 - `/.well-known/security.txt` is served as `text/plain` with a `Contact`, one `Expires` and a
   `Canonical` naming this host's file, and its `Expires` is **more than 30 days** and at most a year
   away (section 5.1). Once it has passed the instance answers 404 for the file and keeps running, so
@@ -202,7 +208,8 @@ sudo bash apps/instance/deploy/vps/check.sh --inside
 ```
 
 It checks ufw (deny incoming, logging off, only the three rules, and each of them for IPv6 too with
-`IPV6=yes`), sshd (no password or root login, listening on the tailnet only), Tailscale SSH off, that
+`IPV6=yes`), sshd (no password or root login, hybrid post-quantum key exchange only (section 10),
+listening on the tailnet only), Tailscale SSH off, that
 nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
 two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
 the per-source connection cap on 80 and 443 for both families (its rules whole and first in
@@ -1067,3 +1074,69 @@ quote them, and nothing else, in a pull request or an issue.
   how much it sends.
 - **The go/no-go list** (section 4): what must `PASS` before the first rider is invited, ending with every
   agent's access revoked and no agent session on the box from then on.
+
+## 10. Quantum-safe transport
+
+Recorded traffic can be decrypted later, once a large enough quantum computer exists ("harvest now,
+decrypt later"). The defence is **hybrid post-quantum key exchange**: a classical X25519 exchange and a
+post-quantum ML-KEM-768 (or Streamlined NTRU Prime) one together, so the session key is safe if either
+holds ([#3902](https://github.com/openzigs/onyourleft/issues/3902)). Each link that carries rider data
+is pinned and checked, never left to a default.
+
+### 10.1 Riders to the box: TLS
+
+The Caddyfile names its TLS key-exchange groups: `x25519mlkem768` first, then `x25519` for devices that
+offer nothing better. **Nothing else is accepted**: a client that offers neither, such as one with
+P-256 alone, is refused. Every browser and WebView the app runs in offers X25519. `check.sh
+--outside` proves the hybrid group is negotiated (section 4.1). Which devices get it:
+
+| Client | Hybrid (X25519MLKEM768) | Older versions |
+| --- | --- | --- |
+| Android app (the system WebView, which is Chromium) | WebView 131 and later. It updates from the Play Store, apart from the OS | X25519 |
+| iOS and iPadOS app (WKWebView) | iOS and iPadOS 26 and later, for the system's TLS | X25519 |
+| Chrome, Edge and other Chromium browsers | 131 and later | X25519 |
+| Firefox | 132 and later on desktop, 145 and later on Android | X25519 |
+| Safari | 26 and later (macOS Tahoe 26, iOS 26) | X25519 |
+
+These versions are the vendors' own release notes as of 2026-12-07. Older devices fall back to X25519:
+they still get forward secrecy, but not protection from a future quantum computer.
+
+### 10.2 You to the box: SSH
+
+`bootstrap.sh` sets sshd's `KexAlgorithms` to the hybrid exchanges this OpenSSH knows and nothing else:
+`mlkem768x25519-sha256` (OpenSSH 9.9 and later) and `sntrup761x25519-sha512`, under both its names.
+**Ubuntu 24.04's OpenSSH 9.6p1 knows only `sntrup761x25519-sha512@openssh.com`**, so that is what the box
+offers until a newer OpenSSH arrives (checked against 24.04's `openssh-server` package on 2026-12-07).
+Bootstrap writes only names `ssh -Q kex` lists, since sshd will not start with a name it does not know,
+and it fails with nothing changed when the list holds none. `check.sh --inside` fails if sshd
+offers anything else, for example a provider's drop-in read before bootstrap's. **Your SSH client needs
+OpenSSH 8.5 or later**. macOS and current Linux and Windows OpenSSH all qualify. When you first run a
+`bootstrap.sh` that sets this, keep your session open and log in from a second terminal before closing
+it: a restart keeps open sessions.
+
+The tailnet underneath is **classical**. WireGuard and Tailscale's control protocol agree their keys with
+Curve25519 (Noise), with no post-quantum exchange. Admin SSH runs inside the tailnet, so a recording
+of tailnet traffic holds SSH sessions that are themselves post-quantum hybrid.
+
+### 10.3 The box to others
+
+The clients in the containers offer hybrid key exchange by default. The instance runs Node 26, whose bundled
+OpenSSL 3.5 offers `X25519MLKEM768` first. restic and Alloy are built with Go 1.27, and Caddy with a Go
+that offers it too. The host's own `curl`, `apt` and `git` use Ubuntu 24.04's OpenSSL 3.0 or GnuTLS,
+which have no ML-KEM. Whether a link is hybrid also depends on the far end, so the egress allow-list
+([`vps-runbooks.md`](vps-runbooks.md) section 3) records each destination as measured. The links
+that carry rider data are the mail provider (recovery codes) and the AI model provider (ride data).
+Both accept `X25519MLKEM768`, which Node offers first, so both links are hybrid. The backup's B2 endpoints answered with
+X25519 alone, but restic encrypts every snapshot before it leaves the box, with symmetric keys, so a
+recording of that link holds restic's ciphertext and nothing readable.
+
+To measure a destination again, offer only the hybrid group from an OpenSSL 3.5 or later, and print
+the one line that names the group:
+
+```bash
+openssl s_client -connect <destination>:443 -servername <destination> -tls1_3 \
+  -groups X25519MLKEM768 < /dev/null 2> /dev/null | grep 'Negotiated TLS1.3 group'
+```
+
+`Negotiated TLS1.3 group: X25519MLKEM768` is hybrid. Anything else, or a refused handshake, means the
+far end offers classical key exchange only. For SMTP submission on 587, add `-starttls smtp`.

@@ -58,6 +58,18 @@
 }
 
 {$OYL_VPS_HOSTNAME} {
+	# Hybrid post-quantum key exchange first (#3902): X25519 with ML-KEM-768,
+	# so traffic recorded today cannot be read later by a quantum computer.
+	# X25519 alone after it, for the devices that offer nothing better (an
+	# older browser or WebView, docs/self-hosting/vps.md section 10). Named
+	# here rather than left to Caddy's default, so a change of default is a
+	# change to this file. No NIST curve: every client that reaches the
+	# instance offers X25519. check.sh --outside proves the hybrid group is
+	# what a client offering only it gets.
+	tls {
+		curves x25519mlkem768 x25519
+	}
+
 	# HSTS WITHOUT includeSubDomains and WITHOUT preload: it binds this name
 	# only, and can be taken back.
 	header Strict-Transport-Security "max-age=31536000"

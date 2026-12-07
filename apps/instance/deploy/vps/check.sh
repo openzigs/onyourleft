@@ -17,7 +17,9 @@
 # three (#3731) ask restic and B2 over the network, with the credentials in
 # secrets-restic/ beside this file, and print nothing either answered.
 #
-# --outside <host> needs `dig`, `nc` and `curl`, and the box's addresses in
+# --outside <host> needs `dig`, `nc`, `curl` and an OpenSSL 3.5 or later
+# (`openssl` on PATH, or OYL_VPS_OPENSSL: a Mac's own is LibreSSL, so
+# Homebrew's openssl@3), and the box's addresses in
 # the environment (never on the command line, where shell history keeps them):
 #   OYL_VPS_EXPECT_IPV4          the address the A record must name
 #   OYL_VPS_EXPECT_IPV6          the address the AAAA record must name
@@ -249,7 +251,44 @@ outside() {
   esac
 
   check_edge "${host}"
+  check_pq_tls "${host}"
   check_security_txt "${host}"
+}
+
+# The TLS group a client offering only hybrid post-quantum key exchange must
+# get (#3902): X25519 with ML-KEM-768, the group the Caddyfile names first.
+PQ_TLS_GROUP=X25519MLKEM768
+
+# pq_openssl: the OpenSSL to ask with, OYL_VPS_OPENSSL or else `openssl` on
+# PATH, when it is OpenSSL 3.5 or later (the first that knows the group).
+# False otherwise: a Mac's own openssl is LibreSSL, whatever its number, and
+# a client that does not know the group cannot offer it alone.
+pq_openssl() {
+  local client="${OYL_VPS_OPENSSL:-openssl}" version
+  command -v "${client}" > /dev/null 2>&1 || return 1
+  version="$("${client}" version 2> /dev/null)"
+  [[ "${version}" =~ ^OpenSSL\ ([0-9]+)\.([0-9]+)[.\ ] ]] || return 1
+  [ "${BASH_REMATCH[1]}" -gt 3 ] || { [ "${BASH_REMATCH[1]}" -eq 3 ] && [ "${BASH_REMATCH[2]}" -ge 5 ]; } || return 1
+  printf '%s' "${client}"
+}
+
+# check_pq_tls <host>: a TLS 1.3 handshake offering ONLY the hybrid group
+# completes on it (#3902). A server with classical key exchange alone refuses
+# the handshake, so nothing but the hybrid group can pass. Nothing it read is
+# printed.
+check_pq_tls() {
+  local host="$1" name="outside: TLS key exchange is hybrid post-quantum (${PQ_TLS_GROUP})" client said
+  if ! client="$(pq_openssl)"; then
+    vps_fail "${name}" "no OpenSSL 3.5 or later to ask with: put one first on PATH, or name it in OYL_VPS_OPENSSL"
+    return
+  fi
+  said="$("${client}" s_client -connect "${host}:443" -servername "${host}" -tls1_3 -groups "${PQ_TLS_GROUP}" \
+    < /dev/null 2> /dev/null | tr -d '\r')"
+  if grep -qx "Negotiated TLS1.3 group: ${PQ_TLS_GROUP}" <<< "${said}"; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "the handshake offering only ${PQ_TLS_GROUP} did not complete with it: classical key exchange only, or no answer"
+  fi
 }
 
 # check_edge <host>: what Caddy answers the internet (#3729): HTTP redirects
@@ -422,6 +461,12 @@ check_sshd() {
     vps_pass "inside: sshd root login off"
   else
     vps_fail "inside: sshd root login off"
+  fi
+  # #3902: the key exchanges sshd offers, as it reads its whole configuration.
+  if vps_ssh_kex_pq_only "$(sed -n 's/^kexalgorithms //p' <<< "${config}" | head -n 1)"; then
+    vps_pass "inside: sshd offers only hybrid post-quantum key exchange"
+  else
+    vps_fail "inside: sshd offers only hybrid post-quantum key exchange" "a classical one too, or none: run bootstrap.sh, and check sshd_config.d for an earlier KexAlgorithms"
   fi
 }
 
