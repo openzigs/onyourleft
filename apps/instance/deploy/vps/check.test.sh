@@ -20,18 +20,18 @@
 # 100.64.0.0/10, are built from their octets when the suite runs. No real
 # address is written anywhere, here or in check.sh.
 #
-# Run: bash apps/instance/deploy/vps/check.test.sh [--part host|backup]
+# Run: bash apps/instance/deploy/vps/check.test.sh [--part host|backup|outside]
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# --part host | backup: one of the two halves, as CI runs them side by side;
-# no argument runs every case.
+# --part host | backup | outside: one of three parts, as CI runs them side by
+# side; no argument runs every case.
 PART=''
 if [ "${1:-}" = --part ]; then
   PART="${2:-}"
-  case "${PART}" in host | backup) ;; *)
-    printf 'usage: check.test.sh [--part host|backup]\n' >&2
+  case "${PART}" in host | backup | outside) ;; *)
+    printf 'usage: check.test.sh [--part host|backup|outside]\n' >&2
     exit 2
     ;;
   esac
@@ -656,8 +656,8 @@ edit() {
   mv "$1.edit" "$1"
 }
 
-# --part splits the cases in two for CI's concurrent Checks step (rules.yml):
-# the host's lines and the outside checks, and the off-box backup's lines.
+# --part splits the cases in three for CI's concurrent Checks step (rules.yml):
+# the host's inside lines, the off-box backup's lines, and --outside.
 if part host; then
 
 new_inside
@@ -1711,7 +1711,7 @@ fi
 INSIDE_ONLY=''
 fi
 
-if part host; then
+if part outside; then
 
 # --- outside ---------------------------------------------------------------
 

@@ -98,7 +98,7 @@ bash scripts/check-pr-text.test.sh
 # No box and no network. CI's `checks` shard runs both suites and shellchecks
 # the scripts. How to run the two scripts for real: docs/self-hosting/vps.md.
 bash apps/instance/deploy/vps/bootstrap.test.sh
-bash apps/instance/deploy/vps/check.test.sh   # every case; CI runs --part host and --part backup side by side
+bash apps/instance/deploy/vps/check.test.sh   # every case; CI runs --part host, backup and outside side by side
 
 # The hosted box's alerting (#3732): the PAM login push, the daily check,
 # host-metrics.sh and alerting.sh, with a fake `curl` that records what would
