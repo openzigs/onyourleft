@@ -217,6 +217,29 @@ describe('operator rider-tokens revoke (#3886)', () => {
     ]);
   });
 
+  it('voids a link code the box’s clock already counts as expired, so a corrected clock cannot revive it (#3894)', async () => {
+    const w = await start();
+    const riderDevice = await testDevice();
+    const signedUp = await w.signIn(riderDevice, { inviteCode: await mintInvite(w) });
+    const riderLink = await mintLinkCode(w, signedUp.body.sessionToken as string);
+    // A new box whose clock runs fast: the command's moment is past the
+    // code's expiry, while the true time, which the instance reads once the
+    // clock is put right, is before it.
+    const expiresAt = Math.floor(Date.now() / 1000) - 60;
+    // The world's one link code.
+    write(w, 'UPDATE link_code SET expires_at = ?', expiresAt);
+    expect(rowsOf(w, 'link_code')).toHaveLength(1);
+
+    const ran = await runHere(w, 'rider-tokens', 'revoke');
+    expect(ran.status).toBe(0);
+
+    // The clock put right: the code's life has not ended, and it adds no key.
+    w.clock.ms = (expiresAt - 60) * 1000;
+    const linked = await link(w, await testDevice(), riderLink);
+    expect(codeOf(linked.body)).toBe('code_used');
+    expect(rowsOf(w, 'device_key')).toHaveLength(3);
+  });
+
   it.each([
     ['the invites’ update', 'invite_code'],
     ['the link codes’ update', 'link_code'],

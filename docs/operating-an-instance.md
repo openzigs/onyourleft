@@ -1384,9 +1384,10 @@ still works on the restored copy until it expires: a session after 30 days, an i
 the old machine may have been compromised, run this before riders reach the restored instance
 ([#3886](https://github.com/openzigs/onyourleft/issues/3886)). In one transaction it **revokes every
 rider session** not already revoked, **voids every unused invite** (its life ends now, so
-registration refuses it as expired) and **every unused link code**
+registration refuses it as expired) and **every unused link code**, whatever its expiry
 ([#3889](https://github.com/openzigs/onyourleft/issues/3889); spent, as revoking a device spends the
-ones it minted), and writes `rider_tokens_revoked` to the operator log with two counts
+ones it minted, so a fast clock on the new machine cannot leave one to come back to life once it is
+put right, [#3894](https://github.com/openzigs/onyourleft/issues/3894)), and writes `rider_tokens_revoked` to the operator log with two counts
 (`sessions_revoked=…,invites_voided=…`) and nothing else. Its report is the same two counts.
 
 A running instance refuses the old tokens on its next HTTP request. A room socket or an event stream
@@ -1399,9 +1400,12 @@ Invites you still want sent are minted again from Moderation.
 It does not end an admin page or setup session (each lasts 2 hours at most). Those are
 `owner-claim reset`'s, below, which also clears the claimed owner, so the owner claims the instance
 again afterwards; with `OYL_INSTANCE_OWNER_KEY` set, the reset leaves that key the owner, so change or
-unset it as well. Nor does it touch recovery codes: they never expire, and one spent after the
-snapshot is unspent again in the restore, so riders replace theirs with the full reset once they are
-back in ([the VPS runbooks](self-hosting/vps-runbooks.md#2-incident-the-box-may-be-compromised)).
+unset it as well (and `OYL_INSTANCE_DEPUTY_KEY` the same way), then `docker compose up -d instance`,
+since a restart does not read `.env` again. Nor does it void an email recovery token: one mailed before
+the snapshot works for 30 minutes from its mailing, so keep riders off the restored instance until 30
+minutes after the snapshot was taken, which is almost always long past. Nor does it touch recovery
+codes: they never expire, and one spent after the snapshot is unspent again in the restore, so riders
+replace theirs with the full reset once they are back in ([the VPS runbooks](self-hosting/vps-runbooks.md#2-incident-the-box-may-be-compromised)).
 
 ## Erasing a rider's account when they email to ask
 
