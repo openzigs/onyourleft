@@ -245,6 +245,14 @@ export const EVENT_KEYS: ReadonlyMap<
       permissions: (value) => value === 'not-kept',
     },
   ],
+  // #3882: security.txt's Expires has passed, so the file answers 404 from
+  // now on. The variable to renew, never its value.
+  [
+    'security-txt',
+    {
+      variable: (value) => value === 'OYL_INSTANCE_SECURITY_EXPIRES',
+    },
+  ],
   // #2784 (ADR 0080 D-2): where the first-run setup is and where its code
   // IS — the file in the secrets folder, or the command that prints one —
   // and when the code ends. Never the code: standard output is not private.
@@ -366,6 +374,9 @@ export function isProblem(line: Readonly<Record<string, unknown>>): boolean {
     case 'mail':
       // #3734: a recovery mail the transport failed, or the day's budget refused.
       return state === 'failed' || state === 'refused';
+    case 'security-txt':
+      // #3882: the file has expired and answers 404 until it is renewed.
+      return state === 'expired';
     default:
       return false;
   }

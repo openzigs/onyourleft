@@ -190,7 +190,8 @@ It checks that:
   `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate;
 - `/.well-known/security.txt` is served as `text/plain` with a `Contact`, one `Expires` and a
   `Canonical` naming this host's file, and its `Expires` is **more than 30 days** and at most a year
-  away (section 5.1). An instance does not start with an expired one, so this line is the warning.
+  away (section 5.1). Once it has passed the instance answers 404 for the file and keeps running, so
+  this line and its twin in `--inside` are the warning.
 
 ### 4.2 On the box
 
@@ -211,7 +212,8 @@ and that **no public address** is in `/var/log` (the binary login records includ
 any container's logs. Once the stack runs (section 5) it also checks that Docker publishes only Caddy's
 80/tcp and 443/tcp, that every running image is the one `compose.yaml` pins (and the instance image the
 one `.env` names), that the secrets folder is owned by uid 1000 with mode 0600 files and is mounted on
-the instance alone, and that no container's environment holds a secret. Once alerting is set up (section 7)
+the instance alone, that no container's environment holds a secret, and that the running instance's
+`security.txt` `Expires` is more than 30 days away (section 5.1). Once alerting is set up (section 7)
 it checks that no fail2ban, CrowdSec or request-capturing error tracker is installed or running, that SSH
 logins and `sudo` push through PAM with the topic in a root-only file, that the daily check and host
 metrics timers are on with the ping URL in a root-only file and the host's numbers fresh, and that
@@ -269,9 +271,11 @@ In `apps/instance/deploy/vps/` on the box:
 repository's private vulnerability-reporting form, or a `mailto:` address), and
 `OYL_INSTANCE_SECURITY_EXPIRES`, when the file expires (an RFC 3339 time within the next year, such as
 `2027-06-01T00:00:00Z`). Its `Canonical` is `https://<host>/.well-known/security.txt`. Leave both empty
-and it answers 404 ([Operating](../operating-an-instance.md#securitytxt)). ⚠️ An `Expires` that has
-passed **stops the instance at its next start**. `check.sh --outside` fails once 30 days or fewer are
-left: set a later time in `.env`, then start the instance again so it reads it, with `OYL_INSTANCE_IMAGE`
+and it answers 404 ([Operating](../operating-an-instance.md#securitytxt)). ⚠️ Once an `Expires` has
+passed, the file **answers 404** (the instance keeps running and logs one line naming the variable).
+`check.sh --inside`, which the daily check runs, and `check.sh --outside` fail once 30 days or fewer
+are left, and `deploy.sh` refuses to deploy with a date that close: set a later time in `.env`, then
+start the instance again so it reads it, with `OYL_INSTANCE_IMAGE`
 in `.env` set to the image `.deployed` names: `sudo docker compose up -d instance`. Put the
 date in your calendar too.
 
@@ -392,7 +396,10 @@ Docker answers, it asks Docker Compose itself to read `compose.yaml` with `.env`
 config -q`), which decides: Compose's own message is never printed, since it may quote a line of
 `.env`, only the name of a required variable it says has no value. It checks `.env` both ways again
 against the tag's `compose.yaml` once it has checked the tag out, so a tag that adds a required value
-is refused before anything is built.
+is refused before anything is built. A deploy (not a rollback) also stops at once, before the lock,
+when `OYL_INSTANCE_SECURITY_EXPIRES` is set and has passed, is 30 days away or less, or is not an
+RFC 3339 time, saying `nothing was changed`: renew it as section 5.1 says, then deploy again. A
+rollback does not ask, so it never waits on a renewal.
 
 In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 

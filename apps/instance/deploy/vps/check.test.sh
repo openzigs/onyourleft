@@ -431,7 +431,7 @@ stack_fixtures() {
   printf '%s\n' PATH=/usr/local/bin OYL_INSTANCE_SECRETS_DIR=/run/secrets/onyourleft \
     OYL_INSTANCE_ORIGIN=https://box.example.org OYL_INSTANCE_REGISTRATION=invite \
     OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE=/run/secrets/onyourleft/discord-bot-token \
-    OYL_INSTANCE_METRICS_TOKEN= | put container-c2.env
+    OYL_INSTANCE_METRICS_TOKEN= OYL_INSTANCE_SECURITY_EXPIRES=2027-06-01T00:00:00.000Z | put container-c2.env
   printf 'PATH=/usr/local/bin\n' | put container-c3.env
   printf 'instance: listening on :8787\n' | put container-c2.log
   printf '/instance\n' | put container-c2.name
@@ -614,6 +614,7 @@ INSIDE_NAMES=(
   "inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket"
   "inside: the B2 bucket deletes a hidden file after 14 to 21 days, and hides nothing itself"
   "inside: the backup and restic environments hold no secret"
+  "inside: security.txt's Expires is more than 30 days away"
 )
 
 # INSIDE_ONLY: the lines a run checks, when a block of cases is about a few
@@ -680,7 +681,7 @@ fi
 # From here each case runs the lines before the off-box backup's, the ones
 # these cases are about; the few that need every line say so. The backup's
 # own block, further down, runs its own.
-LINES_BEFORE_BACKUP='check_ufw check_sshd check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
+LINES_BEFORE_BACKUP='check_ufw check_sshd check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
 INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 new_inside
@@ -1050,10 +1051,11 @@ INSIDE_ONLY=''
 run_inside
 INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 # The off-box backup's lines find the deploy folder and the backup service
-# through the stack, so they fail with it (#3731), as Alloy's does (#3732).
+# through the stack, so they fail with it (#3731), as Alloy's does (#3732),
+# and security.txt's Expires is read from the running instance (#3882).
 expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}" "${ALLOY_NAME}" \
   "${INSIDE_NAMES[28]}" "${INSIDE_NAMES[29]}" "${INSIDE_NAMES[30]}" "${INSIDE_NAMES[31]}" "${INSIDE_NAMES[32]}" \
-  "${INSIDE_NAMES[33]}"
+  "${INSIDE_NAMES[33]}" "${INSIDE_NAMES[34]}"
 
 new_inside
 printf '0\n' | put stat-secrets
@@ -1098,6 +1100,47 @@ if grep -qE 'hunter2|0123456789abcdef|fixture-secret-key-value' <<< "${out}"; th
 else
   ok "inside: a secret FAIL prints no secret"
 fi
+
+# security.txt's Expires as the running instance has it (#3882), read at NOW
+# (2026-12-06T12:00:00Z): the instance answers 404 for the file once it has
+# passed and keeps running, so this line, which the daily check runs, is what
+# says so, a month before. Each way it can be wrong turns it, and only it, red.
+SECURITY_EXPIRY_NAME="${INSIDE_NAMES[34]}"
+INSIDE_ONLY='check_security_txt_expiry'
+# expires_is <value>: the instance container's environment, with this Expires.
+expires_is() {
+  edit "${F}/container-c2.env" '/^OYL_INSTANCE_SECURITY_EXPIRES=/d'
+  [ -z "$1" ] || printf 'OYL_INSTANCE_SECURITY_EXPIRES=%s\n' "$1" >> "${F}/container-c2.env"
+}
+for case in '2027-01-05T12:00:01Z|30 days and a second away|' \
+  '2027-01-06T13:00:00+01:00|30 days and an hour away, as an offset|' \
+  '2027-01-05T12:00:00Z|exactly 30 days away|x' '2026-12-16T12:00:00.000Z|10 days away|x' \
+  '2026-12-01T00:00:00Z|passed|x' '2026-12-06T12:00:00Z|passing at this moment|x' \
+  '|unset|x' 'June 2027|not an RFC 3339 time|x'; do
+  IFS='|' read -r value what fails <<< "${case}"
+  new_inside
+  expires_is "${value}"
+  run_inside
+  if [ -n "${fails}" ]; then
+    expect "inside: security.txt's Expires ${what}" "${SECURITY_EXPIRY_NAME}"
+  else
+    expect "inside: security.txt's Expires ${what}"
+  fi
+done
+new_inside
+printf 'c1\nc3\nc4\n' | put docker-ps-stack
+run_inside
+expect "inside: security.txt's Expires with no instance running" "${SECURITY_EXPIRY_NAME}"
+new_inside
+expires_is '2026-12-16T12:00:00.000Z'
+run_inside
+if grep -qF -- '-- it has passed or is 30 days away or less; set a later OYL_INSTANCE_SECURITY_EXPIRES in .env' <<< "${out}" &&
+  ! grep -qF '2026-12-16' <<< "${out}"; then
+  ok "inside: security.txt's Expires FAIL names the setting and never the date"
+else
+  bad "inside: security.txt's Expires FAIL names the setting and never the date"
+fi
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 # Alerting (#3732): each line has fixtures that turn it, and only it, red.
 

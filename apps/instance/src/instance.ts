@@ -52,6 +52,7 @@ import type { Resolver } from './history/address.ts';
 import { createOllamaEmbedder } from './history/embedder.ts';
 import { createHistory, RETRY_PERIOD_MS, type History } from './history/history.ts';
 import { createRecentProblems, keepProblems, logEvent, logUnhandled, type LogSink } from './log.ts';
+import { securityTxtExpired } from './security-txt.ts';
 import type { SecretFromFile } from './setup/secrets.ts';
 import { createExampleAddressSetup, createSetup, type Setup } from './setup/setup.ts';
 import {
@@ -650,6 +651,11 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       EXAMPLE_ADDRESS_LOG_EVENT,
       setupRefused && loopbackPort !== undefined ? { open: setupAddress(loopbackPort) } : {},
     );
+  }
+  // #3882: an Expires that has already passed starts all the same; the file
+  // answers 404, and this says so, once, naming the variable to renew.
+  if (options.config.securityTxt !== null) {
+    securityTxtExpired(options.config.securityTxt, now(), log);
   }
   // Nothing catches what a listener throws, and this process holds every
   // room: the router's `upgrade` does not throw, and if it ever does the cost

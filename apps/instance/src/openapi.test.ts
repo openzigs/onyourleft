@@ -1085,11 +1085,12 @@ describe('every route answers with the shape its entry declares', () => {
     keysClose = () => store.close();
     instance = await startTestInstance({
       probes,
-      // #3733: a security.txt set, so it answers its success.
+      // #3733: a security.txt set, so it answers its success. #3882: the
+      // route compares Expires with the clock, so a date no run reaches.
       config: {
         securityTxt: {
           contact: 'https://code.example.org/security/advisories/new',
-          expires: '2027-06-01T00:00:00.000Z',
+          expires: '9999-12-31T00:00:00.000Z',
           canonical: 'https://ride.example/.well-known/security.txt',
         },
       },

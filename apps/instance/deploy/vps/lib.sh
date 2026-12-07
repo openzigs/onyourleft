@@ -424,6 +424,14 @@ vps_snapshot_epoch() {
   vps_iso_epoch "${BASH_REMATCH[1]}T${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}.${BASH_REMATCH[5]}Z"
 }
 
+# The fewest days security.txt's Expires may still be ahead (#3733, #3882).
+# Once it has passed the instance answers 404 for the file and keeps running,
+# so nothing else says so: deploy.sh refuses a deploy with this few left, and
+# check.sh's two lines (--outside, and --inside, which the daily check runs)
+# FAIL. Their names say 30: keep them together.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_SECURITY_TXT_MIN_DAYS=30
+
 # vps_iso_epoch <time>: an RFC 3339 time as restic writes it (fractional
 # seconds, `Z` or an offset), as Unix seconds. Arithmetic, not `date -d`,
 # which a Mac's date does not have. False for anything else.
