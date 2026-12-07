@@ -17,7 +17,9 @@
 #   OYL_DRILL_WORK_DIR   a directory on an ENCRYPTED disk, excluded from every
 #                        sync and backup (checked first; see below)
 #   OYL_DRILL_KEY_FILE   the drill athlete's key (drill.ts keygen), which the
-#                        owner holds off the repository and off the box
+#                        owner holds off the repository and off the box: an
+#                        ABSOLUTE path, in a folder kept as secrets-restic/ is
+#                        (checked first; see below)
 #   OYL_DRILL_SECOND_KEY_FILE
 #                        the second drill athlete's key, held the same way:
 #                        the room's second client (#3862)
@@ -39,7 +41,11 @@
 #      `secrets-restic/`, which opens every rider's data. Docker's data root,
 #      where the restored volume is written, is on an encrypted disk too (on a
 #      Mac, Docker Desktop's disk image is under the home folder, so the home
-#      folder's volume). Any of them untrue is a FAIL before anything runs.
+#      folder's volume). Each drill athlete's key file is named by an absolute
+#      path (a relative one, mounted with -v, would be a Docker named volume,
+#      made outside the drill's projects where the wipe check never looks),
+#      in a folder kept as secrets-restic/ is (#3885). Any of them untrue is a
+#      FAIL before anything runs.
 #   2. restic restores the latest snapshot restic.sh tagged complete into
 #      the work directory; one restic left incomplete is never restored.
 #   3. `cli.ts restore` restores its newest local snapshot into a new volume,
@@ -51,8 +57,12 @@
 #   6. The drill athlete opens a sealed group ride on a synthetic route, the
 #      second drill athlete joins it by its code, a client of each is seated
 #      on a room socket (a ticket the instance issued, the room's welcome),
-#      both leave, and the room is over: its route is deleted before the wipe
-#      (drill.ts room).
+#      both leave, and the room is over, its route deleted (drill.ts room).
+#      That is the PASS path only: a room that fails after it opened is left
+#      open (one nobody rode closes a day after it was made), and the wipe
+#      removes it with the rest of the restored instance (#3885). The client
+#      opens a room only on this drill's origin, which no live instance has.
+#      Each client run is bounded: CLIENT_SECONDS, below.
 #   7. The timings, and the drill's check is pinged.
 #
 # AFTERWARDS, whatever happened above, it removes the restored data, the
@@ -77,6 +87,12 @@ RESTIC_PROJECT=onyourleft-drill-restic
 # The restored instance's origin: never the real one, which is not on this host.
 DRILL_HOST=drill.example.invalid
 READY_SECONDS=180
+# The most one drill client run may take, the container's start included
+# (#3885). The client bounds each of its own waits (each request, each
+# welcome, three minutes for the room to be over), which come to well under
+# this; past it the drill stops reading the client, fails, and the wipe's
+# `down` stops its container.
+CLIENT_SECONDS=600
 
 started_at="$(date +%s)"
 DRILL=''
@@ -173,7 +189,29 @@ hygiene() {
     fail "hygiene -- Docker's data root is not on an encrypted disk, or could not be read"
     return 1
   fi
+  key_hygiene OYL_DRILL_KEY_FILE && key_hygiene OYL_DRILL_SECOND_KEY_FILE || return 1
+  pass "hygiene -- both drill athletes' keys are in folders on an encrypted disk, outside every sync folder and excluded from backup"
   DRILL="${work}/onyourleft-drill"
+}
+
+# key_hygiene <variable>: the key file the variable names is an absolute path,
+# in a folder kept as secrets-restic/ is (#3885). Names the variable, never
+# its value.
+key_hygiene() {
+  local file="${!1:-}" folder
+  case "${file}" in
+    /*) ;;
+    *)
+      fail "hygiene -- $1 must be an absolute path"
+      return 1
+      ;;
+  esac
+  folder="$(cd "$(dirname "${file}")" 2> /dev/null && pwd -P)" || folder=''
+  if [ -n "${folder}" ] && disk_encrypted "${folder}" && outside_sync "${folder}" && excluded_from_backup "${folder}"; then
+    return 0
+  fi
+  fail "hygiene -- the folder of $1 is missing, or not on an encrypted disk, or in a sync folder, or not excluded from backup"
+  return 1
 }
 
 preflight() {
@@ -240,11 +278,12 @@ restic_drill() {
 # drill_client <command> <key mount...> -- <drill.ts flags...>: the drill client
 # in the instance image, against the restored instance, each key file mounted
 # read-only. Its PASS and FAIL lines go through to stdout; `seen` is how many
-# PASS lines it printed and `client` its exit.
+# PASS lines it printed and `client` its exit, empty when it did not finish
+# within CLIENT_SECONDS (#3885).
 seen=0
-client=1
+client=''
 drill_client() {
-  local command="$1" line mounts=()
+  local command="$1" line left deadline mounts=()
   shift
   while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
     mounts+=(-v "$1")
@@ -252,8 +291,10 @@ drill_client() {
   done
   shift
   seen=0
-  client=1
-  while IFS= read -r line; do
+  client=''
+  deadline=$(($(date +%s) + CLIENT_SECONDS))
+  # Each line waited for only as long as the run has left.
+  while left=$((deadline - $(date +%s))) && [ "${left}" -gt 0 ] && IFS= read -r -t "${left}" line; do
     case "${line}" in
       'PASS '*) printf '%s\n' "${line}"; seen=$((seen + 1)) ;;
       'FAIL '*) printf '%s\n' "${line}"; failed=1 ;;
@@ -262,6 +303,7 @@ drill_client() {
   done < <(stack run --rm --no-deps -T ${mounts[@]+"${mounts[@]}"} --entrypoint node backup \
     src/operator/drill.ts "${command}" --url http://instance:8787 --origin "https://${DRILL_HOST}" "$@" \
     2> /dev/null; printf 'EXIT %s\n' "$?")
+  [ -n "${client}" ] || fail "${command} -- the drill client did not finish within ${CLIENT_SECONDS} s"
 }
 
 # --- 2 to 7. the drill ------------------------------------------------------------

@@ -16,7 +16,13 @@
  *       sign both drill athletes in, open a sealed group ride on a synthetic
  *       route, join it with the second by its code, seat a client of each on
  *       a room socket (a ticket the instance issued, the room's welcome),
- *       leave, and wait until the room is over and its route no longer served
+ *       leave, and wait until the room is over and its route no longer served.
+ *       Only against the restored instance: its origin must be
+ *       {@link DRILL_ORIGIN}, which no live instance has (#3885). A run that
+ *       fails after the room opened leaves it open: a room nobody rode closes
+ *       only a day after it was made (`rooms.ts`'s `UNRIDDEN_ROOM_LIFETIME_MS`),
+ *       so the client does not wait for it, and the drill's wipe removes it
+ *       with the rest of the restored instance.
  *
  * Each key is an Ed25519 key in a PKCS #8 PEM file the OWNER holds, off the
  * repository and off the box (the hosted deploy rules, section 2): it signs
@@ -26,6 +32,14 @@
  * It prints one PASS or FAIL line per step, and never a value: no URL, no
  * origin, no key, no athlete id, no token, no hash. A failure names the step
  * and the answer's status or error code, which are the instance's own words.
+ *
+ * The instance it talks to may be hung or hostile (a restore of data an
+ * attacker wrote into), so every wait is bounded (#3885): each request,
+ * answer and all, by {@link REQUEST_WAIT_MS}; each answer's size by
+ * {@link ANSWER_MAX_BYTES}; each room message by the protocol's own
+ * {@link MAXIMUM_MESSAGE_BYTES}; each welcome by {@link WELCOME_WAIT_MS}; and
+ * the wait for the room to be over by {@link ROOM_END_WAIT_MS} of time, not a
+ * count of looks.
  */
 
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
@@ -48,7 +62,7 @@ import {
   type SigningKey,
 } from '@onyourleft/domain';
 import { PHYSICS_VERSION } from '@onyourleft/physics';
-import { decodeRoomMessage, PROTOCOL_VERSION } from '@onyourleft/protocol';
+import { decodeRoomMessage, MAXIMUM_MESSAGE_BYTES, PROTOCOL_VERSION } from '@onyourleft/protocol';
 import { WebSocket } from 'ws';
 
 import { instanceHpkePrimitives } from '../auth/crypto.ts';
@@ -72,6 +86,13 @@ export interface DrillOptions {
    * unless a test's, which may end the room another way meanwhile.
    */
   readonly pause?: (ms: number) => Promise<void>;
+  /**
+   * Milliseconds, only ever counting up: what bounds `room`'s wait for the
+   * room to be over. `performance.now` unless a test's.
+   */
+  readonly clock?: () => number;
+  /** {@link REQUEST_WAIT_MS} unless a test's. */
+  readonly requestWaitMs?: number;
 }
 
 class DrillFailure extends Error {
@@ -127,11 +148,31 @@ async function keygen(file: string, out: DrillOutput): Promise<void> {
 
 // --- talking to the instance -------------------------------------------------
 
+/**
+ * The restored instance's origin, and the only one `room` opens a room on
+ * (#3885): `restore-drill.sh`'s `DRILL_HOST`. A `.invalid` name, so no live
+ * instance has it, and an instance refuses a sign-in stated for an origin not
+ * its own, so `room` run by hand against a live instance opens nothing there.
+ */
+export const DRILL_ORIGIN = 'https://drill.example.invalid';
+
+/** How long one request may take, its answer read to the end (#3885). */
+export const REQUEST_WAIT_MS = 30_000;
+
+/**
+ * The most of one answer the client reads (#3885). The largest it asks for is
+ * one of the drill's own synthetic rides, a few kilobytes, sealed and padded:
+ * this is far past that, and still a bound on what a hostile instance can make
+ * it hold.
+ */
+export const ANSWER_MAX_BYTES = 4 * 1024 * 1024;
+
 interface Instance {
   readonly url: string;
   readonly origin: string;
   readonly key: SigningKey;
   readonly now: () => number;
+  readonly requestWaitMs: number;
 }
 
 interface Answer {
@@ -162,6 +203,42 @@ function json<T>(answer: Answer): T {
   return JSON.parse(utf8Decode(answer.body) ?? 'null') as T;
 }
 
+/**
+ * One request to `path`, its answer read whole: bounded in time by the
+ * instance's `requestWaitMs` (the answer's body included) and in size by
+ * {@link ANSWER_MAX_BYTES}, counted as it streams, whatever its headers say.
+ * An answer over the size is a DrillFailure naming `step`; anything else
+ * thrown is the caller's to name.
+ */
+async function ask(
+  instance: Instance,
+  step: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<Answer> {
+  const response = await fetch(`${instance.url}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(instance.requestWaitMs),
+  });
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = response.body?.getReader();
+  for (;;) {
+    if (reader === undefined) break;
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > ANSWER_MAX_BYTES) {
+      void reader.cancel().catch(() => undefined);
+      throw new DrillFailure(
+        `${step} -- an answer was over ${String(ANSWER_MAX_BYTES / (1024 * 1024))} MiB, more than the drill reads`,
+      );
+    }
+    chunks.push(value);
+  }
+  return { status: response.status, body: new Uint8Array(Buffer.concat(chunks)) };
+}
+
 /** One sealed request, opened; any failure to reach or open it is a DrillFailure naming `step`. */
 async function sealed(
   instance: Instance,
@@ -169,9 +246,9 @@ async function sealed(
   request: { method: string; path: string; body?: unknown; token?: string },
 ): Promise<Answer> {
   try {
-    const served = (await (await fetch(`${instance.url}/v1/instance/keys`)).json()) as {
+    const served = json<{
       statements?: { statement: { keyId: string; encryptionKey: string } }[];
-    };
+    }>(await ask(instance, step, '/v1/instance/keys'));
     const newest = served.statements?.at(-1)?.statement;
     if (newest === undefined)
       throw new DrillFailure(`${step} -- the instance serves no encryption key`);
@@ -193,14 +270,13 @@ async function sealed(
     });
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (request.token !== undefined) headers.authorization = `Bearer ${request.token}`;
-    const response = await fetch(`${instance.url}${SEALED_PATH}`, {
+    const response = await ask(instance, step, SEALED_PATH, {
       method: 'POST',
       headers,
       body: JSON.stringify(prepared.envelope),
     });
-    const raw = new Uint8Array(await response.arrayBuffer());
-    if (response.status !== 200) return { status: response.status, body: raw };
-    const reply = await prepared.openReply(JSON.parse(utf8Decode(raw) ?? 'null') as unknown);
+    if (response.status !== 200) return response;
+    const reply = await prepared.openReply(json<unknown>(response));
     return { status: reply.status, body: reply.body };
   } catch (error) {
     if (error instanceof DrillFailure) throw error;
@@ -223,13 +299,14 @@ async function signIn(
 ): Promise<Session> {
   let nonce: unknown;
   try {
-    const response = await fetch(`${instance.url}/v1/auth/challenge`, {
+    const response = await ask(instance, step, '/v1/auth/challenge', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ publicKey: toHex(instance.key.publicKey) }),
     });
-    nonce = ((await response.json()) as { nonce?: unknown }).nonce;
-  } catch {
+    nonce = json<{ nonce?: unknown } | null>(response)?.nonce;
+  } catch (error) {
+    if (error instanceof DrillFailure) throw error;
     throw new DrillFailure(`${step} -- the instance could not be reached for a challenge`);
   }
   if (typeof nonce !== 'string')
@@ -437,16 +514,31 @@ function drillRoute(): string {
 /** A room id as it may go in a path: what the instance makes, and nothing a restored row could smuggle in. */
 const ROOM_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-interface Seated {
+export interface Seated {
   readonly socket: WebSocket;
   readonly riderId: number;
   readonly routeSha256: string;
 }
 
-/** One client on `roomId`'s socket, said hello with `ticket`, seated once the room's welcome comes. */
-function seat(instance: Instance, roomId: string, ticket: string, which: string): Promise<Seated> {
-  const base = instance.url.replace(/^http/, 'ws');
-  const socket = new WebSocket(`${base}/v1/rooms/${roomId}/socket`, { perMessageDeflate: false });
+/**
+ * One client on `roomId`'s socket at the instance `url`, said hello with
+ * `ticket`, seated once the room's welcome comes within `welcomeWaitMs`.
+ * Exported for its suite. A message over the protocol's own bound is refused
+ * by the socket before it is read whole (#3885): the instance never sends
+ * one, and the decoder would refuse it anyway.
+ */
+export function seat(
+  url: string,
+  roomId: string,
+  ticket: string,
+  which: string,
+  welcomeWaitMs = WELCOME_WAIT_MS,
+): Promise<Seated> {
+  const base = url.replace(/^http/, 'ws');
+  const socket = new WebSocket(`${base}/v1/rooms/${roomId}/socket`, {
+    perMessageDeflate: false,
+    maxPayload: MAXIMUM_MESSAGE_BYTES,
+  });
   return new Promise<Seated>((resolve, reject) => {
     let settled = false;
     const fail = (reason: string) => {
@@ -458,9 +550,9 @@ function seat(instance: Instance, roomId: string, ticket: string, which: string)
     };
     const timer = setTimeout(() => {
       fail('no welcome came');
-    }, WELCOME_WAIT_MS);
+    }, welcomeWaitMs);
     socket.on('error', () => {
-      fail('its socket could not be opened');
+      fail('its socket could not be opened, or failed');
     });
     // The close code only: a reason is the instance's text.
     socket.on('close', (code) => {
@@ -523,7 +615,7 @@ async function ticketFor(
 async function room(
   first: Instance,
   second: Instance,
-  pause: (ms: number) => Promise<void>,
+  wait: { pause: (ms: number) => Promise<void>; clock: () => number },
   out: DrillOutput,
 ): Promise<void> {
   const firstSession = await signIn(first, 'room');
@@ -594,11 +686,11 @@ async function room(
   const seats: Seated[] = [];
   try {
     seats.push(
-      await seat(first, roomId, await ticketFor(first, firstSession, roomId, 'first'), 'first'),
+      await seat(first.url, roomId, await ticketFor(first, firstSession, roomId, 'first'), 'first'),
     );
     seats.push(
       await seat(
-        second,
+        second.url,
         roomId,
         await ticketFor(second, secondSession, roomId, 'second'),
         'second',
@@ -622,18 +714,21 @@ async function room(
   }
 
   // Over once its last rider left and the grace passed: the route goes first.
-  for (let waited = 0; ; waited += ROOM_END_POLL_MS) {
+  // Bounded by the time that passed, looks and pauses together (#3885): a
+  // slow answer to each look is not a free extra pause.
+  const deadline = wait.clock() + ROOM_END_WAIT_MS;
+  for (;;) {
     const route = await routeOf();
     if (route.status === 404) break;
     if (route.status !== 200) {
       throw new DrillFailure(`room -- the room's route answered ${why(route)}`);
     }
-    if (waited >= ROOM_END_WAIT_MS) {
+    if (wait.clock() >= deadline) {
       throw new DrillFailure(
         `room -- the room was not over ${String(ROOM_END_WAIT_MS / 1000)} s after both clients left`,
       );
     }
-    await pause(ROOM_END_POLL_MS);
+    await wait.pause(ROOM_END_POLL_MS);
   }
   out.line('PASS room -- the room is over once both clients left, and its route no longer served');
 }
@@ -667,14 +762,18 @@ const COMMANDS: Readonly<Record<string, readonly string[]>> = {
   room: ['--url', '--origin', '--key', '--second-key'],
 };
 
-/** Runs one drill command; answers its exit code: 0 done, 1 a step failed, 2 a usage error. */
 /**
  * Whether the client may send the session token to `raw`. The token travels
  * in a header outside the sealed envelope, so plain http is refused unless
- * the request stays on this computer (loopback) or, for `read-back` and `room` only, on
- * the drill's Compose network, whose service names are one label (the drill's
- * own `http://instance:8787`). `enroll` runs by hand against the real
+ * the request stays on this computer (loopback) or, with `serviceName` (for
+ * `read-back` and `room`), goes to a one-label name, as the drill's Compose
+ * service `http://instance:8787` is. `enroll` runs by hand against the real
  * instance, so a mistyped `http://` there is refused, not sent in clear.
+ *
+ * This is about the token in clear and nothing else: it does NOT confine a
+ * command to the restored instance, since any https URL passes. `room` is
+ * confined by its origin ({@link DRILL_ORIGIN}, #3885); `read-back`, which
+ * only reads the drill athlete's own rides, is not confined.
  */
 export function urlAllowed(raw: string, serviceName = false): boolean {
   let url: URL;
@@ -694,6 +793,7 @@ export function urlAllowed(raw: string, serviceName = false): boolean {
   );
 }
 
+/** Runs one drill command; answers its exit code: 0 done, 1 a step failed, 2 a usage error. */
 export async function runDrill(args: readonly string[], options: DrillOptions): Promise<number> {
   const { out } = options;
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
@@ -711,7 +811,7 @@ export async function runDrill(args: readonly string[], options: DrillOptions): 
       return 2;
     }
     const url = (given.get('--url') ?? '').replace(/\/+$/, '');
-    // `read-back` and `room` run against the restored instance only.
+    // `read-back` and `room` are run by restore-drill.sh, over its Compose network.
     const restored = command !== 'enroll';
     if (!urlAllowed(url, restored)) {
       throw new DrillFailure(
@@ -720,11 +820,19 @@ export async function runDrill(args: readonly string[], options: DrillOptions): 
           : `${String(command)} -- --url must be https, or http only to this computer`,
       );
     }
+    const origin = given.get('--origin') ?? '';
+    // A room is opened on the restored instance only, never a live one (#3885).
+    if (command === 'room' && origin !== DRILL_ORIGIN) {
+      throw new DrillFailure(
+        'room -- --origin must be the restored instance’s, as restore-drill.sh gives it: room never runs against a live instance',
+      );
+    }
     const instance: Instance = {
       url,
-      origin: given.get('--origin') ?? '',
+      origin,
       key: await signingKeyFrom(given.get('--key') ?? ''),
       now,
+      requestWaitMs: options.requestWaitMs ?? REQUEST_WAIT_MS,
     };
     if (command === 'enroll') await enroll(instance, options.stdin, out);
     else if (command === 'read-back') await readBack(instance, out);
@@ -733,7 +841,10 @@ export async function runDrill(args: readonly string[], options: DrillOptions): 
       await room(
         instance,
         second,
-        options.pause ?? ((ms) => new Promise((done) => setTimeout(done, ms))),
+        {
+          pause: options.pause ?? ((ms) => new Promise((done) => setTimeout(done, ms))),
+          clock: options.clock ?? (() => performance.now()),
+        },
         out,
       );
     }

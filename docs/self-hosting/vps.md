@@ -859,11 +859,15 @@ and the Docker volumes, **whatever happened**, and checks they are gone.
 
 **Once, the two drill athletes.** On your own computer, from a clone at the tag the box runs, make
 their keys and keep both files off the repository and off the box (after `pnpm install` in the clone,
-on Node 26):
+on Node 26). Keep them in a folder of their own, kept as `secrets-restic/` is: on an encrypted disk,
+outside every sync folder and excluded from backup (`tmutil addexclusion` on the folder on a Mac, a
+`CACHEDIR.TAG` in it on Linux). The drill checks that folder, and refuses a key named by a relative
+path (#3885). A key lost with the computer is replaced by making and enrolling a new drill athlete.
 
 ```bash
-node apps/instance/src/operator/drill.ts keygen ~/drill-athlete.pem
-node apps/instance/src/operator/drill.ts keygen ~/drill-second-athlete.pem
+mkdir -m 700 ~/drill-keys && tmutil addexclusion ~/drill-keys   # on Linux: a CACHEDIR.TAG instead
+node apps/instance/src/operator/drill.ts keygen ~/drill-keys/drill-athlete.pem
+node apps/instance/src/operator/drill.ts keygen ~/drill-keys/drill-second-athlete.pem
 ```
 
 Send an invite for each, and enroll each athlete on the instance with its key, its invite code on
@@ -871,10 +875,13 @@ standard input. Each signs in and syncs one synthetic ride, placed at 0 °N 0 °
 
 ```bash
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-athlete.pem < <file holding the first invite code>
+  --key ~/drill-keys/drill-athlete.pem < <file holding the first invite code>
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-second-athlete.pem < <file holding the second invite code>
+  --key ~/drill-keys/drill-second-athlete.pem < <file holding the second invite code>
 ```
+
+`enroll` is the only command you run against the box. `room` refuses any origin but the restored
+instance's own, so it cannot open a room on the live instance (#3885).
 
 **Each month:**
 
@@ -897,20 +904,21 @@ node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin ht
 4. Run it:
 
    ```bash
-   OYL_DRILL_WORK_DIR=<work dir> OYL_DRILL_KEY_FILE=~/drill-athlete.pem \
-     OYL_DRILL_SECOND_KEY_FILE=~/drill-second-athlete.pem \
+   OYL_DRILL_WORK_DIR=<work dir> OYL_DRILL_KEY_FILE=~/drill-keys/drill-athlete.pem \
+     OYL_DRILL_SECOND_KEY_FILE=~/drill-keys/drill-second-athlete.pem \
      OYL_INSTANCE_IMAGE=<instance image> OYL_RESTIC_IMAGE=<restic image> \
      bash apps/instance/deploy/vps/restore-drill.sh
    ```
 
-In order, one line each: the hygiene checks; restic restores the latest snapshot tagged complete; `cli.ts restore`
+In order, one line each: the hygiene checks (the keys' folder among them); restic restores the latest snapshot tagged complete; `cli.ts restore`
 and `verify`; the instance starts on the restored data and makes its own keys (the box's secret is
 never on the drill machine, so the restored keys cannot be opened, and that is the point); the drill
 athlete signs in and reads back every synced ride, record and file; the drill athlete opens a sealed
 group ride on a synthetic route at 0 °N 0 °E, the second joins it by its code, a client of each is
 seated on a room socket with a ticket the instance issued and the room's welcome, both leave, and the
 drill waits until the room is over and its route is no longer served (a group ride closes a minute
-after its last rider leaves, so this line takes a minute or so); the timings; the drill's check is
+after its last rider leaves, so this line takes a minute or so; each client run is bounded at ten
+minutes, and a room that fails is left for the wipe to remove); the timings; the drill's check is
 pinged. Then the wipe line: the restored data, the containers and both drill projects' volumes are
 gone. If the wipe line is `FAIL`, remove what it names by hand (`docker volume ls` with the project
 label `onyourleft-drill` or `onyourleft-drill-restic`) before you do anything else.

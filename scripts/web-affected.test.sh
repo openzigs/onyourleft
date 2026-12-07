@@ -82,6 +82,8 @@ assert_classify true apps/instance/deploy/vps/restic.compose.yaml
 assert_classify true apps/instance/deploy/vps/restic/Dockerfile
 assert_classify false apps/instance/deploy/vps/restic.sh
 assert_classify false apps/instance/deploy/vps/restore-drill.test.sh
+# The restore drill, whose DRILL_HOST drill-room.test.ts reads (#3885).
+assert_classify true apps/instance/deploy/vps/restore-drill.sh
 # And the alerting files vps-alerting.test.ts reads (#3732), and not the rest.
 assert_classify true apps/instance/deploy/alerting/rules.yaml
 assert_classify true apps/instance/deploy/vps/alloy/config.alloy

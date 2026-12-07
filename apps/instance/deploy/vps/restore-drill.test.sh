@@ -24,6 +24,9 @@
 # real local repository, makes it READ-ONLY, and lets the drill's own restic
 # arguments run against it.
 #
+# A case that needs the drill client's overall bound short (#3885) edits
+# CLIENT_SECONDS in its own copy of the script, and checks the edit took.
+#
 # Every case asserts that stdout is PASS/FAIL lines only and names no fixture
 # value, and the cases that get past the hygiene check also assert the wipe
 # ran: the work directory holds nothing of the drill afterwards.
@@ -78,11 +81,15 @@ new_case() {
   printf '[default]\naws_access_key_id = K004fixturekeyid\naws_secret_access_key = fixture-application-key-value\n' \
     > "${V}/secrets-restic/b2-credentials"
   printf '%s\n' "${PING_URL}" > "${V}/secrets-restic/ping-drill"
-  # The fake never reads it: a stand-in, not a key.
-  printf 'a stand-in for the drill athlete key\n' > "${tmp}/drill-athlete.pem"
-  printf 'a stand-in for the second drill athlete key\n' > "${tmp}/drill-second-athlete.pem"
-  # A Mac with FileVault on every volume, and the work directory and
-  # secrets-restic/ excluded from Time Machine.
+  # The fake never reads them: stand-ins, not keys, in a folder of their own.
+  KEYS="${tmp}/keys"
+  mkdir -p "${KEYS}"
+  KEY1="${KEYS}/drill-athlete.pem"
+  KEY2="${KEYS}/drill-second-athlete.pem"
+  printf 'a stand-in for the drill athlete key\n' > "${KEY1}"
+  printf 'a stand-in for the second drill athlete key\n' > "${KEY2}"
+  # A Mac with FileVault on every volume, and the work directory,
+  # secrets-restic/ and the keys' folder excluded from Time Machine.
   printf 'Darwin\n' > "${F}/uname"
   : > "${F}/tm-excluded"
   write_fakes
@@ -158,6 +165,8 @@ case "$(basename "$0")" in
     case "$*" in
       *' down -v '*)
         [ -e "${F}/sticky-${project}" ] || rm -f "${F}/volume-${project}"
+        # Its containers stopped: a hung drill client's among them.
+        rm -f "${F}/hang-room"
         ;;
       *' run '*' restic restore latest '*)
         : > "${F}/volume-${project}"
@@ -214,6 +223,12 @@ case "$(basename "$0")" in
       *'drill.ts room '*)
         printf 'PASS room -- signed in as both drill athletes, on the restored instance\n'
         printf 'PASS room -- a sealed group ride opened, its synthetic route served back as it was sent\n'
+        # A client that hangs until its container is stopped, or 20 s pass:
+        # then it finishes, and passes, as if nothing bounded it.
+        for _ in $(seq 1 20); do
+          [ -e "${F}/hang-room" ] || break
+          sleep 1
+        done
         if [ -e "${F}/fail-room" ]; then
           printf 'FAIL room -- the second client was not seated: its socket was closed 4007\n'
           exit 1
@@ -232,10 +247,12 @@ FAKE
   for name in docker uname df diskutil tmutil findmnt lsblk curl; do ln -s fake "${tmp}/bin/${name}"; done
 }
 
+# run: the drill, from the case's own folder, so that a relative key path
+# names a real folder there and only the absolute-path check refuses it.
 run() {
-  out="$(HOME="${tmp}/home" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_DRILL_WORK_DIR="${WORK}" \
+  out="$(cd "${tmp}" && HOME="${tmp}/home" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_DRILL_WORK_DIR="${WORK}" \
     OYL_REAL_DOCKER="${REAL_DOCKER}" OYL_FAKE_SRC="${tmp}/src" \
-    OYL_DRILL_KEY_FILE="${tmp}/drill-athlete.pem" OYL_DRILL_SECOND_KEY_FILE="${tmp}/drill-second-athlete.pem" \
+    OYL_DRILL_KEY_FILE="${KEY1}" OYL_DRILL_SECOND_KEY_FILE="${KEY2}" \
     OYL_INSTANCE_IMAGE=onyourleft-instance:v1 \
     OYL_RESTIC_IMAGE=onyourleft-restic:v1 bash "${V}/restore-drill.sh" "$@" 2> /dev/null)"
   code=$?
@@ -303,10 +320,10 @@ else
   bad "drill.env sets every variable compose.yaml and restic.compose.yaml require (the real docker compose config)"
   sed 's/^/     | /' "${F}/config-error" 2> /dev/null
 fi
-if [ "$(grep -c '^PASS hygiene -- ' <<< "${out}")" = 4 ]; then
-  ok "the hygiene check passes the work directory, secrets-restic/ and Docker's data root"
+if [ "$(grep -c '^PASS hygiene -- ' <<< "${out}")" = 5 ]; then
+  ok "the hygiene check passes the work directory, secrets-restic/, Docker's data root and the keys' folders"
 else
-  bad "the hygiene check passes the work directory, secrets-restic/ and Docker's data root"
+  bad "the hygiene check passes the work directory, secrets-restic/, Docker's data root and the keys' folders"
 fi
 if grep -qxF "url = \"${PING_URL}\"" "${F}/pinged" 2> /dev/null && ! grep -qF -- "${PING_URL}" "${F}/calls"; then
   ok "the drill pings its check, the URL on curl's stdin"
@@ -355,6 +372,26 @@ run
 expect "a client that is not seated in the room fails the drill" 1 'room|room|'
 wiped "a client not seated in the room"
 if [ ! -e "${F}/pinged" ]; then ok "a failed room pings nothing"; else bad "a failed room pings nothing"; fi
+
+# A client that never finishes (#3885): the drill stops reading it at its
+# bound, fails, and the wipe still runs and stops its container.
+new_case
+sed 's/^CLIENT_SECONDS=600$/CLIENT_SECONDS=2/' "${V}/restore-drill.sh" > "${V}/bounded.sh" && mv "${V}/bounded.sh" "${V}/restore-drill.sh"
+: > "${F}/hang-room"
+at="$(date +%s)"
+run
+took=$(($(date +%s) - at))
+if grep -qx 'CLIENT_SECONDS=2' "${V}/restore-drill.sh"; then
+  expect "a room client that never finishes fails the drill at its bound" 1 'room|room|'
+  wiped "a room client that never finishes"
+  if grep -qxF 'FAIL room -- the drill client did not finish within 2 s' <<< "${out}" && [ "${took}" -lt 15 ]; then
+    ok "a hung room client: the drill names the bound, and stops waiting at it"
+  else
+    bad "a hung room client: the drill names the bound, and stops waiting at it (took ${took} s)"
+  fi
+else
+  bad "a room client that never finishes: CLIENT_SECONDS could not be shortened in the copy"
+fi
 
 # A client that exits 0 having printed fewer PASS lines than a room takes.
 new_case
@@ -418,6 +455,7 @@ printf 'crypt\npart\ndisk\n' > "${F}/lsblk"
 printf 'Signature: 8a477f597d28d172789f06886806bc55\n# a restore drill\n' > "${WORK}/CACHEDIR.TAG"
 : > "${F}/real-config"
 printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${V}/secrets-restic/CACHEDIR.TAG"
+printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${KEYS}/CACHEDIR.TAG"
 run
 expect "Linux: dm-crypt under the disk and a CACHEDIR.TAG pass" 0 ''
 
@@ -498,9 +536,47 @@ printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${V}/secrets-restic/CA
 run
 expect "Linux: Docker's data root on an unencrypted disk stops the drill" 1 'hygiene|'
 
+# The drill athletes' keys (#3885): absolute paths, in a folder kept as
+# secrets-restic/ is, each checked before Docker is touched.
+for which in KEY1 KEY2; do
+  new_case
+  # A path relative to where the drill runs: -v would make it a named volume.
+  printf -v "${which}" '%s' "keys/$(basename "${!which}")"
+  run
+  expect "a relative ${which} path stops the drill first" 1 'hygiene|'
+  if [ ! -e "${F}/calls" ]; then ok "a relative ${which} path: no docker call"; else bad "a relative ${which} path: no docker call"; fi
+done
+
+new_case
+printf '%s\n' "${KEYS}" > "${F}/tm-included"
+run
+expect "a keys' folder that Time Machine backs up stops the drill first" 1 'hygiene|'
+if [ ! -e "${F}/calls" ]; then ok "a keys' folder backed up: no docker call"; else bad "a keys' folder backed up: no docker call"; fi
+
+new_case
+printf '%s\n' "${KEYS}" > "${F}/external"
+: > "${F}/filevault-off-disk9s1"
+run
+expect "a keys' folder on a volume FileVault does not cover stops the drill" 1 'hygiene|'
+
+new_case
+mkdir -p "${tmp}/home/Library/CloudStorage/Drive/keys"
+cp "${KEY2}" "${tmp}/home/Library/CloudStorage/Drive/keys/"
+KEY2="${tmp}/home/Library/CloudStorage/Drive/keys/drill-second-athlete.pem"
+run
+expect "a second key in a sync folder stops the drill" 1 'hygiene|'
+
+new_case
+printf 'Linux\n' > "${F}/uname"
+printf 'crypt\npart\ndisk\n' > "${F}/lsblk"
+printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${WORK}/CACHEDIR.TAG"
+printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${V}/secrets-restic/CACHEDIR.TAG"
+run
+expect "Linux: a keys' folder with no CACHEDIR.TAG stops the drill" 1 'hygiene|'
+
 # Setup: what the drill needs, before it starts.
 new_case
-rm "${tmp}/drill-second-athlete.pem"
+rm "${KEY2}"
 run
 expect "no second drill athlete key stops the drill before it starts" 1 'setup|'
 wiped "no second drill athlete key"

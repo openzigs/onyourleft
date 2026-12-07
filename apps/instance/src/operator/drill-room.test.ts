@@ -19,11 +19,16 @@
  * (`decodeRoomMessage` wrapped). Both are pass-through until a case sets
  * `tamper`, and only the drill's client decodes room messages in this
  * process. `vi.mock` holds for the whole file.
+ *
+ * Every instance here states the drill's own origin, as the restored one
+ * does, except the one that plays a live instance (#3885): `room` refuses to
+ * open a room on any other.
  */
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type * as Domain from '@onyourleft/domain';
 import type * as Protocol from '@onyourleft/protocol';
@@ -36,7 +41,7 @@ import { roomShortCode } from '../operate/operate.ts';
 import { sealedAt } from '../sealed/sealed-testing.ts';
 import { readServerConfig, type ServerConfig } from '../server-config.ts';
 import { migrateForDeploy } from '../store/serving.ts';
-import { ROOM_END_POLL_MS, ROOM_END_WAIT_MS, runDrill } from './drill-client.ts';
+import { DRILL_ORIGIN, ROOM_END_POLL_MS, ROOM_END_WAIT_MS, runDrill } from './drill-client.ts';
 
 type Welcome = Protocol.Welcome;
 
@@ -44,6 +49,8 @@ const tamper = vi.hoisted(() => ({
   /** Changes the opened JSON body of a 200 answer to `method path`; `undefined` leaves it. */
   reply: undefined as
     ((method: string, path: string, body: Record<string, unknown>) => unknown) | undefined,
+  /** Called with each sealed request the client makes, before it is sent. */
+  sent: undefined as ((method: string, path: string) => void) | undefined,
   /** Changes the `index`th welcome the client decodes, counting from 0. */
   welcome: undefined as ((welcome: Welcome, index: number) => Welcome) | undefined,
   welcomes: 0,
@@ -54,6 +61,7 @@ vi.mock('@onyourleft/domain', async (original) => {
   return {
     ...real,
     sealRequest: async (input: Parameters<typeof real.sealRequest>[0]) => {
+      tamper.sent?.(input.method, input.path);
       const prepared = await real.sealRequest(input);
       return {
         ...prepared,
@@ -94,6 +102,7 @@ let directory: string | undefined;
 let running: StartedInstance | undefined;
 afterEach(async () => {
   tamper.reply = undefined;
+  tamper.sent = undefined;
   tamper.welcome = undefined;
   tamper.welcomes = 0;
   await running?.stop();
@@ -107,15 +116,22 @@ interface World {
   readonly first: string;
   readonly second: string;
   readonly stranger: string;
+  readonly origin: string;
   /** Ends every open rider's room, as the owner's End room does. */
   endEveryRoom(): Promise<number>;
+  /** How many rooms are open, as the owner's list shows them. */
+  openRooms(): Promise<number>;
 }
 
-async function world(overrides: Partial<ServerConfig> = {}): Promise<World> {
+/** An instance whose origin is `origin`: the drill's own unless a case plays a live one. */
+async function world(
+  overrides: Partial<ServerConfig> = {},
+  origin: string = DRILL_ORIGIN,
+): Promise<World> {
   directory = await mkdtemp(join(tmpdir(), 'oyl-drill-room-'));
   const path = join(directory, 'instance.sqlite');
   await migrateForDeploy(path);
-  const server = readServerConfig({ database: path, origin: TEST_ORIGIN, roomWorkers: '1' }, 1);
+  const server = readServerConfig({ database: path, origin, roomWorkers: '1' }, 1);
   if (!server.ok) throw new Error(server.problems.join(' '));
   const owner: TestDevice = await testDevice();
   running = await startInstance({
@@ -144,9 +160,7 @@ async function world(overrides: Partial<ServerConfig> = {}): Promise<World> {
     expect((await drill(['keygen', keys[name]])).code).toBe(0);
   }
   for (const key of [keys.first, keys.second]) {
-    expect(
-      (await drill(['enroll', '--url', url, '--origin', TEST_ORIGIN, '--key', key])).code,
-    ).toBe(0);
+    expect((await drill(['enroll', '--url', url, '--origin', origin, '--key', key])).code).toBe(0);
   }
 
   // The owner signs in only when a case ends a room: a registration limit
@@ -161,15 +175,18 @@ async function world(overrides: Partial<ServerConfig> = {}): Promise<World> {
           body: JSON.stringify({ publicKey: owner.publicKey }),
         })
       ).json()) as { nonce: string };
-      const signedIn = await sealedAt(url, TEST_ORIGIN, {
+      const signedIn = await sealedAt(url, origin, {
         method: 'POST',
         path: '/v1/auth/session',
-        body: { ...(await owner.statement(challenge.nonce)), displayName: 'Owner' },
+        body: {
+          ...(await owner.statement(challenge.nonce, { instanceOrigin: origin })),
+          displayName: 'Owner',
+        },
         signer: owner.signingKey,
       });
       token = (JSON.parse(signedIn.text) as { sessionToken: string }).sessionToken;
     }
-    return sealedAt(url, TEST_ORIGIN, {
+    return sealedAt(url, origin, {
       method,
       path: route,
       token,
@@ -178,12 +195,18 @@ async function world(overrides: Partial<ServerConfig> = {}): Promise<World> {
     });
   };
 
+  const listRooms = async () => {
+    const listed = await asOwner('GET', '/v1/operate/rooms');
+    expect(listed.status, listed.text).toBe(200);
+    return (JSON.parse(listed.text) as { rooms: { roomId: string }[] }).rooms;
+  };
   return {
     url,
     ...keys,
+    origin,
+    openRooms: async () => (await listRooms()).length,
     endEveryRoom: async () => {
-      const listed = await asOwner('GET', '/v1/operate/rooms');
-      const rooms = (JSON.parse(listed.text) as { rooms: { roomId: string }[] }).rooms;
+      const rooms = await listRooms();
       for (const { roomId } of rooms) {
         const ended = await asOwner('POST', `/v1/operate/rooms/${roomId}/end`, {
           reason: 'other',
@@ -196,12 +219,17 @@ async function world(overrides: Partial<ServerConfig> = {}): Promise<World> {
   };
 }
 
-async function drill(args: readonly string[], pause?: (ms: number) => Promise<void>) {
+async function drill(
+  args: readonly string[],
+  pause?: (ms: number) => Promise<void>,
+  clock?: () => number,
+) {
   const lines: string[] = [];
   const code = await runDrill(args, {
     out: { line: (text) => lines.push(text) },
     stdin: () => Promise.resolve(''),
     ...(pause === undefined ? {} : { pause }),
+    ...(clock === undefined ? {} : { clock }),
   });
   return { code, lines };
 }
@@ -211,7 +239,7 @@ const room = (w: World, first: string, second: string) => [
   '--url',
   w.url,
   '--origin',
-  TEST_ORIGIN,
+  w.origin,
   '--key',
   first,
   '--second-key',
@@ -243,7 +271,7 @@ describe('the restore drill’s room — #3862', () => {
     expect(ended).toBe(1);
     for (const line of answer.lines) {
       expect(line).not.toContain(w.url);
-      expect(line).not.toContain(TEST_ORIGIN);
+      expect(line).not.toContain(DRILL_ORIGIN);
     }
   });
 
@@ -270,15 +298,70 @@ describe('the restore drill’s room — #3862', () => {
   it('fails a room that is not over within its bound once both clients left', async () => {
     const w = await world();
     let pauses = 0;
-    const answer = await drill(room(w, w.first, w.second), () => {
-      pauses += 1;
-      return Promise.resolve();
-    });
+    let now = 0;
+    const answer = await drill(
+      room(w, w.first, w.second),
+      (ms) => {
+        pauses += 1;
+        now += ms;
+        return Promise.resolve();
+      },
+      () => now,
+    );
     expect(answer.code).toBe(1);
     expect(answer.lines.at(-1)).toBe(
       `FAIL room -- the room was not over ${String(ROOM_END_WAIT_MS / 1000)} s after both clients left`,
     );
     expect(pauses).toBe(ROOM_END_WAIT_MS / ROOM_END_POLL_MS);
+  });
+
+  it('bounds the wait for the room to be over by the time that passed, slow looks included — #3885', async () => {
+    const w = await world();
+    let pauses = 0;
+    let now = 0;
+    // Each look at the route takes a quarter of the bound to be answered,
+    // and each pause none: the bound is spent by the fourth look.
+    tamper.sent = (method, path) => {
+      if (method === 'GET' && /^\/v1\/rooms\/[^/]+\/route$/.test(path)) now += ROOM_END_WAIT_MS / 4;
+    };
+    const answer = await drill(
+      room(w, w.first, w.second),
+      () => {
+        pauses += 1;
+        return Promise.resolve();
+      },
+      () => now,
+    );
+    expect(answer.code).toBe(1);
+    expect(answer.lines.at(-1)).toBe(
+      `FAIL room -- the room was not over ${String(ROOM_END_WAIT_MS / 1000)} s after both clients left`,
+    );
+    expect(pauses).toBe(3);
+  });
+
+  it('refuses to open a room on any origin but the drill’s, and opens none there — #3885', async () => {
+    // An instance that is not the restored one: its own origin, its athletes enrolled.
+    const w = await world({}, TEST_ORIGIN);
+    const answer = await drill(room(w, w.first, w.second), () => {
+      throw new Error('a refused room never waits for one to end');
+    });
+    expect(answer).toEqual({
+      code: 1,
+      lines: [
+        'FAIL room -- --origin must be the restored instance’s, as restore-drill.sh gives it: room never runs against a live instance',
+      ],
+    });
+    expect(await w.openRooms()).toBe(0);
+  });
+
+  it('holds the origin it confines a room to to the one restore-drill.sh gives the restored instance', async () => {
+    const script = await readFile(
+      join(dirname(fileURLToPath(import.meta.url)), '../../deploy/vps/restore-drill.sh'),
+      'utf8',
+    );
+    expect(script).toMatch(/^DRILL_HOST=\S+$/m);
+    expect(script).toContain(`\nDRILL_HOST=${new URL(DRILL_ORIGIN).hostname}\n`);
+    expect(script).toContain('--origin "https://${DRILL_HOST}"');
   });
 
   it('fails a second key the restored instance does not know, before it opens a room', async () => {
@@ -295,7 +378,7 @@ describe('the restore drill’s room — #3862', () => {
   it('refuses a room without its second key, and plain http to anything but this computer or a Compose service', async () => {
     // Each refused before a key is read: no key file is there.
     const w = { url: 'https://box.example.org', first: 'absent-1.pem', second: 'absent-2.pem' };
-    const flags = ['--url', w.url, '--origin', TEST_ORIGIN, '--key', w.first];
+    const flags = ['--url', w.url, '--origin', DRILL_ORIGIN, '--key', w.first];
     expect((await drill(['room', ...flags])).code).toBe(2);
     expect((await drill(['room', ...flags, '--second-key', w.second, '--x', 'y'])).code).toBe(2);
     expect((await drill(['enroll', ...flags, '--second-key', w.second])).code).toBe(2);
@@ -305,7 +388,7 @@ describe('the restore drill’s room — #3862', () => {
       '--url',
       'http://box.example.org',
       '--origin',
-      TEST_ORIGIN,
+      DRILL_ORIGIN,
       '--key',
       w.first,
       '--second-key',

@@ -45,6 +45,9 @@
 #   apps/instance/deploy/alerting/rules.yaml, vps/alloy/config.alloy,
 #   vps/host-metrics.sh     ... and the alerting files vps-alerting.test.ts
 #                           reads (#3732)
+#   apps/instance/deploy/vps/restore-drill.sh
+#                           ... and the restore drill, whose DRILL_HOST
+#                           drill-room.test.ts holds to the client's (#3885)
 #   package.json  pnpm-lock.yaml  pnpm-workspace.yaml  .npmrc  .nvmrc
 #                           what the install resolves, its policies and Node
 #   tsconfig*.json  eslint.config.*  vite.config.*  vitest.config.*
@@ -130,6 +133,8 @@ affects() {
     # vps-alerting.test.ts reads these (#3732).
     apps/instance/deploy/alerting/rules.yaml | apps/instance/deploy/vps/alloy/config.alloy) return 0 ;;
     apps/instance/deploy/vps/host-metrics.sh) return 0 ;;
+    # drill-room.test.ts reads its DRILL_HOST (#3885).
+    apps/instance/deploy/vps/restore-drill.sh) return 0 ;;
     .github/dependabot.yml) return 0 ;;
     apps/instance/deploy/*) return 1 ;;
     apps/instance/*) return 0 ;;
