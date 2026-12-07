@@ -178,8 +178,9 @@ export GIT_GRAFT_FILE=/dev/null
 #   no transport but https, ssh and a local path (no ext::, which runs a
 #     command);
 #   no submodule recursion.
-# A filter, an include, or a remote's upload-pack or receive-pack program in
-# the clone's config is refused in the preflight (unsafe_clone_config): a
+# A filter, an include, a remote's upload-pack or receive-pack program, or
+# core.alternateRefsCommand in the clone's config (.git/config and the
+# worktree's config.worktree) is refused in the preflight (unsafe_clone_config): a
 # filter's and an include's names are the clone's own, and git takes the
 # FIRST upload-pack it reads, not the last, so no setting here can override
 # them.
@@ -257,15 +258,18 @@ say() { printf 'deploy: %s\n' "$1" >&2; }
 # `checkout`: git 2.43, Ubuntu 24.04's, reads it there as a path (#3871).
 object_id() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
 
-# unsafe_clone_config: true when the clone's own .git/config defines a filter
+# unsafe_clone_config: true when the clone's own config (.git/config and, with
+# extensions.worktreeConfig, .git/config.worktree: system and global are off)
+# defines a filter
 # (whose smudge or clean program git runs at checkout for a path an attribute
 # names, from .git/info/attributes as well as the tree), includes another
 # file, or names a remote's upload-pack or receive-pack program (which runs
-# on this machine for a remote that is a local path): pin_git_config can
+# on this machine for a remote that is a local path), or core.alternateRefsCommand
+# (which runs at a fetch where objects/info/alternates exists): pin_git_config can
 # override none of them (#3898).
 unsafe_clone_config() {
-  [ -n "$(git -C "${ROOT}" config --local --no-includes --name-only \
-    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$' 2> /dev/null)" ]
+  [ -n "$(git -C "${ROOT}" config --no-includes --name-only \
+    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$' 2> /dev/null)" ]
 }
 
 # snapshot_name <value>: true when the value is a snapshot's name as the
@@ -859,7 +863,7 @@ main() {
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
   ! unsafe_clone_config ||
-    stop "preflight -- the clone's .git/config defines a filter, an include or a remote's upload-pack, which could run a program: remove it (git config --local --list names it); nothing was changed"
+    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or an alternateRefsCommand, which could run a program: remove it (git config --list names it); nothing was changed"
   command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'
   docker info > /dev/null 2>&1 ||
     stop 'preflight -- Docker cannot be reached: run deploy.sh as sudo -g docker bash apps/instance/deploy/vps/deploy.sh (docs/self-hosting/vps.md, section 6.2)'

@@ -1711,20 +1711,51 @@ done
 # the lock, before any docker call, and before the program runs.
 for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included" \
   "includeIf.onbranch:main.path ${tmp}/included" "remote.origin.uploadpack ${tmp}/upload-pack" \
-  "remote.origin.receivepack ${tmp}/upload-pack"; do
+  "remote.origin.receivepack ${tmp}/upload-pack" "core.alternateRefsCommand ${tmp}/upload-pack"; do
   new_box
   rm -f "${MARKS}"/*
   # shellcheck disable=SC2086 # a key and a value
   git -C "${BOX}" config ${setting}
   run_deploy hosted-v1.0.0
   if [ "${code}" -ne 0 ] && clean_output &&
-    [ "${out}" = "FAIL preflight -- the clone's .git/config defines a filter, an include or a remote's upload-pack, which could run a program: remove it (git config --local --list names it); nothing was changed" ] &&
+    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or an alternateRefsCommand, which could run a program: remove it (git config --list names it); nothing was changed" ] &&
     [ ! -s "${FAKE_LOG}" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && ! marked; then
     ok "a ${setting%% *} in the clone's config is refused before anything"
   else
     bad "a ${setting%% *} in the clone's config is refused before anything"
   fi
 done
+
+# The same keys in the worktree's own config (.git/config.worktree, read when
+# extensions.worktreeConfig is set) are refused too: the check reads every
+# scope git reads, not only .git/config.
+for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included"; do
+  new_box
+  rm -f "${MARKS}"/*
+  git -C "${BOX}" config extensions.worktreeConfig true
+  # shellcheck disable=SC2086 # a key and a value
+  git -C "${BOX}" config --worktree ${setting}
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL preflight -- the clone' <<< "${out}" &&
+    [ ! -s "${FAKE_LOG}" ] && ! marked; then
+    ok "a ${setting%% *} in the clone's worktree config is refused before anything"
+  else
+    bad "a ${setting%% *} in the clone's worktree config is refused before anything"
+  fi
+done
+
+# The transport pin: an ext:: origin runs a command at the fetch, and protocol.allow
+# never refuses it, so the deploy fails at the fetch and the command never runs.
+marker ext-transport
+new_box
+rm -f "${MARKS}"/*
+git -C "${BOX}" remote set-url origin "ext::${tmp}/ext-transport"
+run_deploy hosted-v1.0.9
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL fetch --' <<< "${out}" && ! marked; then
+  ok "an ext:: origin runs no command at the fetch"
+else
+  bad "an ext:: origin runs no command at the fetch"
+fi
 
 # --- no workflow reaches the box ----------------------------------------------
 
