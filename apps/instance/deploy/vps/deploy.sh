@@ -179,19 +179,30 @@ export GIT_GRAFT_FILE=/dev/null
 #   the verifier: OpenPGP's is the gpg on PATH, and the X.509 and SSH ones
 #     are `false`, so a tag signed in either format never verifies;
 #   no hook (post-checkout, reference-transaction) and no fsmonitor;
-#   no credential helper or askpass program, and the plain ssh;
-#   no transport but https, ssh and a local path (no ext::, which runs a
-#     command);
+#   no credential helper, askpass program or ssh command from the clone's
+#     config (GIT_SSH_COMMAND and GIT_ASKPASS, from the operator's own
+#     shell, still win, as they should);
 #   no submodule recursion;
+#   no sparse checkout: an info/sparse-checkout file left the Dockerfile
+#     out of the checkout, and the build read none;
 #   no commit-graph: an edited objects/info/commit-graph gives a commit
 #     parents it does not have, as a graft would, and made an off-main
 #     commit read as on main.
 # And no pager: GIT_PAGER=cat beats a pager.<cmd> in the clone's config,
 # which git starts when stdout is a terminal (core.pager alone would not
 # beat it). GIT_CONFIG_PARAMETERS is unset: it is the command line's scope
-# too, read after the pairs below, so it would win over them.
+# too, read after the pairs below, so it would win over them. So is
+# GIT_TEST_COMMIT_GRAPH, which makes git read the commit-graph whatever
+# core.commitGraph says.
+# No transport but https, ssh and a local path: GIT_ALLOW_PROTOCOL, which
+# git reads in place of every protocol.* key. A protocol.allow pin alone
+# lost to the clone's own protocol.<name>.allow (the more specific key):
+# with protocol.ext.allow, an ext:: origin, an insteadOf to one or a
+# remote's vcs=ext ran a program at every fetch, as did a git:// origin
+# through core.gitProxy. Exported here, it also replaces the operator's own.
 # A filter, an include, a remote's upload-pack or receive-pack program,
-# core.alternateRefsCommand or gc.recentObjectsHook in the clone's config (.git/config and the
+# core.alternateRefsCommand, gc.recentObjectsHook or any protocol.* key
+# (which GIT_ALLOW_PROTOCOL already overrides) in the clone's config (.git/config and the
 # worktree's config.worktree) is refused in the preflight (unsafe_clone_config): a
 # filter's and an include's names are the clone's own, and git takes the
 # FIRST upload-pack it reads, not the last, so no setting here can override
@@ -202,17 +213,17 @@ pin_git_config() {
     gpg.x509.program false gpg.ssh.program false
     core.hooksPath /dev/null core.fsmonitor false
     credential.helper '' core.askPass false core.sshCommand ssh
-    protocol.allow never protocol.https.allow always protocol.ssh.allow always protocol.file.allow always
     submodule.recurse false fetch.recurseSubmodules false
-    core.commitGraph false
+    core.commitGraph false core.sparseCheckout false
   )
   local i=0
   while [ "$((i * 2))" -lt "${#pairs[@]}" ]; do
     export "GIT_CONFIG_KEY_${i}=${pairs[$((i * 2))]}" "GIT_CONFIG_VALUE_${i}=${pairs[$((i * 2 + 1))]}"
     i=$((i + 1))
   done
-  unset GIT_CONFIG_PARAMETERS
+  unset GIT_CONFIG_PARAMETERS GIT_TEST_COMMIT_GRAPH
   export GIT_CONFIG_COUNT="${i}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_PAGER=cat
+  export GIT_ALLOW_PROTOCOL=https:ssh:file
 }
 pin_git_config
 
@@ -280,11 +291,13 @@ object_id() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
 # file, or names a remote's upload-pack or receive-pack program (which runs
 # on this machine for a remote that is a local path), core.alternateRefsCommand
 # (which runs at a fetch where objects/info/alternates exists) or
-# gc.recentObjectsHook (which runs at a gc, and a fetch may start one):
+# gc.recentObjectsHook (which runs at a gc, and a fetch may start one), or
+# sets any protocol.* key (GIT_ALLOW_PROTOCOL overrides them all; refused as
+# well, so a clone that relies on one is found):
 # pin_git_config can override none of them (#3898).
 unsafe_clone_config() {
   [ -n "$(git -C "${ROOT}" config --no-includes --name-only \
-    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$|^gc[.]recentobjectshook$' 2> /dev/null)" ]
+    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$|^gc[.]recentobjectshook$|^protocol[.]' 2> /dev/null)" ]
 }
 
 # snapshot_name <value>: true when the value is a snapshot's name as the
@@ -567,7 +580,9 @@ verify_local() {
 check_out() {
   local commit="$1" changes
   # A status that fails is not a clean clone (#3898).
-  changes="$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ||
+  # --ignore-submodules=all: a nested repository's status would read its own
+  # config, filters included, which the preflight never saw.
+  changes="$(git -C "${ROOT}" status --porcelain --untracked-files=no --ignore-submodules=all)" ||
     stop 'checkout -- git status failed, so whether the clone has changes to tracked files is not known'
   [ -z "${changes}" ] ||
     stop 'checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
@@ -904,7 +919,7 @@ main() {
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
   ! unsafe_clone_config ||
-    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand or a recentObjectsHook, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook or a protocol setting, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
   command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'
   docker info > /dev/null 2>&1 ||
     stop 'preflight -- Docker cannot be reached: run deploy.sh as sudo -g docker bash apps/instance/deploy/vps/deploy.sh (docs/self-hosting/vps.md, section 6.2)'

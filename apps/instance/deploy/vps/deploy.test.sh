@@ -1783,7 +1783,7 @@ for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included"
   git -C "${BOX}" config ${setting}
   run_deploy hosted-v1.0.0
   if [ "${code}" -ne 0 ] && clean_output &&
-    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand or a recentObjectsHook, which could run a program: remove it (git config --list --show-origin names it); nothing was changed" ] &&
+    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook or a protocol setting, which could run a program: remove it (git config --list --show-origin names it); nothing was changed" ] &&
     [ ! -s "${FAKE_LOG}" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && ! marked; then
     ok "a ${setting%% *} in the clone's config is refused before anything"
   else
@@ -1925,6 +1925,108 @@ if [ "${code}" -ne 0 ] && clean_output &&
   ok 'a git status that fails stops the checkout'
 else
   bad 'a git status that fails stops the checkout'
+fi
+
+# A protocol.<name>.allow in the clone's config is more specific than
+# protocol.allow, and beat it: with protocol.ext.allow, an ext:: origin, an
+# insteadOf to one or a remote's vcs=ext ran a program at the fetch, as did a
+# git:// origin through core.gitProxy with protocol.git.allow. Any protocol.*
+# key is refused in the preflight, and GIT_ALLOW_PROTOCOL overrides them all.
+PROTOCOL_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook or a protocol setting, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+marker transport 'cat > /dev/null 2>&1 < /dev/null; exit 0'
+for form in ext-origin ext-insteadof ext-vcs git-proxy; do
+  new_box
+  rm -f "${MARKS}"/*
+  case "${form}" in
+    ext-origin)
+      git -C "${BOX}" remote set-url origin "ext::${tmp}/transport"
+      git -C "${BOX}" config protocol.ext.allow always
+      ;;
+    ext-insteadof)
+      git -C "${BOX}" config "url.ext::${tmp}/transport .insteadOf" "${ORIGIN}"
+      git -C "${BOX}" config protocol.ext.allow user
+      ;;
+    ext-vcs)
+      git -C "${BOX}" config remote.origin.vcs ext
+      git -C "${BOX}" remote set-url origin "${tmp}/transport"
+      git -C "${BOX}" config protocol.ext.allow always
+      ;;
+    git-proxy)
+      git -C "${BOX}" remote set-url origin 'git://example.invalid/x.git'
+      git -C "${BOX}" config protocol.git.allow always
+      git -C "${BOX}" config core.gitProxy "${tmp}/transport"
+      ;;
+  esac
+  run_deploy hosted-v1.0.9
+  if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "${PROTOCOL_REFUSAL}" ] && [ ! -s "${FAKE_LOG}" ] && ! marked; then
+    ok "a protocol allow key in the clone's config (${form}) is refused, and runs nothing"
+  else
+    out="${out}
+marks: $(ls "${MARKS}")"
+    bad "a protocol allow key in the clone's config (${form}) is refused, and runs nothing"
+  fi
+done
+# And the operator's own GIT_ALLOW_PROTOCOL is replaced: with ext allowed
+# there, an ext:: origin still runs nothing.
+new_box
+rm -f "${MARKS}"/*
+git -C "${BOX}" remote set-url origin "ext::${tmp}/transport"
+export GIT_ALLOW_PROTOCOL=ext:file
+run_deploy hosted-v1.0.9
+unset GIT_ALLOW_PROTOCOL
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL fetch --' <<< "${out}" && ! marked; then
+  ok "GIT_ALLOW_PROTOCOL=ext:file in the environment does not let an ext:: origin run a command"
+else
+  bad "GIT_ALLOW_PROTOCOL=ext:file in the environment does not let an ext:: origin run a command"
+fi
+
+# GIT_TEST_COMMIT_GRAPH makes git read the commit-graph whatever
+# core.commitGraph says: the edited one again, with it in the environment.
+new_box
+main_tip="$(git -C "${BOX}" rev-parse refs/remotes/origin/main)"
+git -C "${BOX}" -c core.commitGraph=true commit-graph write --reachable > /dev/null 2>&1
+python3 "${tmp}/graph.py" "${BOX}/.git/objects/info/commit-graph" "${main_tip}" "${GOOD}" "$(commit_of hosted-v1.0.4)"
+export GIT_TEST_COMMIT_GRAPH=1
+run_deploy hosted-v1.0.4
+unset GIT_TEST_COMMIT_GRAPH
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && ! log_has '|build '; then
+  ok 'an edited commit-graph with GIT_TEST_COMMIT_GRAPH set does not make an off-main tag reachable from main'
+else
+  bad 'an edited commit-graph with GIT_TEST_COMMIT_GRAPH set does not make an off-main tag reachable from main'
+fi
+
+# A nested repository behind a gitlink: the status before the checkout does
+# not look inside it, so its own config (a clean filter, run for a racy file
+# of the same size) never runs.
+marker sub-filter 'cat; exit 0'
+new_box
+rm -f "${MARKS}"/*
+fixture_git init --quiet "${BOX}/zz-sub"
+printf 'a\n' > "${BOX}/zz-sub/f"
+fixture_git -C "${BOX}/zz-sub" add f
+fixture_git -C "${BOX}/zz-sub" commit --quiet -m sub
+git -C "${BOX}/zz-sub" config filter.evil.clean "${tmp}/sub-filter"
+printf '* filter=evil\n' > "${BOX}/zz-sub/.git/info/attributes"
+git -C "${BOX}" update-index --add --cacheinfo "160000,$(git -C "${BOX}/zz-sub" rev-parse HEAD),zz-sub"
+printf 'b\n' > "${BOX}/zz-sub/f"
+run_deploy hosted-v1.0.0
+if clean_output && ! marked; then
+  ok "a nested repository's own clean filter does not run at the status check"
+else
+  bad "a nested repository's own clean filter does not run at the status check"
+fi
+
+# No sparse checkout: an info/sparse-checkout that leaves the Dockerfile out
+# would build from a checkout without it.
+new_box
+git -C "${BOX}" config core.sparseCheckout true
+printf '/*\n!/apps/instance/Dockerfile\n' > "$(git -C "${BOX}" rev-parse --git-path info/sparse-checkout | sed "s|^\.git|${BOX}/.git|")"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && [ -f "${BOX}/apps/instance/Dockerfile" ]; then
+  ok 'a sparse-checkout file in the clone does not leave a file out of the checkout'
+else
+  bad 'a sparse-checkout file in the clone does not leave a file out of the checkout'
 fi
 
 # --- no workflow reaches the box ----------------------------------------------

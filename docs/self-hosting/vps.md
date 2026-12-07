@@ -482,13 +482,18 @@ a renewal.
 **The clone's own git configuration runs nothing** ([#3898](https://github.com/openzigs/onyourleft/issues/3898)).
 `deploy.sh` reads no system or global git configuration, and it overrides the settings in the clone's
 `.git/config` that would run a program. The signature verifier is the `gpg` on `PATH`, whatever
-`gpg.program` says. No hook and no fsmonitor runs, and there is no credential helper and no transport
-but https, ssh and a local path. No pager runs either, even from a terminal (`GIT_PAGER=cat` beats a
-`pager.<command>` setting), and git reads no commit-graph file, which an edit could make an off-main
-commit read as on main. Without the pinned verifier, a `gpg.program` that reported every
+`gpg.program` says. No hook and no fsmonitor runs, and no credential helper, askpass program or ssh
+command from the clone's config (`GIT_SSH_COMMAND` and `GIT_ASKPASS` in your own shell still apply).
+There is no transport but https, ssh and a local path: `GIT_ALLOW_PROTOCOL=https:ssh:file` replaces
+every `protocol.` setting, and any `GIT_ALLOW_PROTOCOL` of your own. No pager runs either, even from a
+terminal (`GIT_PAGER=cat` beats a `pager.<command>` setting). Git reads no commit-graph file, which an
+edit could make an off-main commit read as on main, and no sparse-checkout file, which could leave a
+file the build reads out of the checkout. A nested repository's own configuration is not read at the
+status check before the checkout. Without the pinned verifier, a `gpg.program` that reported every
 signature good would have passed a tag signed by any key. A filter, an include, a remote's
 upload-pack or receive-pack program, `core.alternateRefsCommand` or `gc.recentObjectsHook` cannot be
-overridden, so the preflight stops before the lock on any of them, in `.git/config` or in the
+overridden, and a `protocol.` setting would only be ignored, so the preflight stops before the lock on
+any of them, in `.git/config` or in the
 worktree's `config.worktree`, with `nothing was changed`. `git config --list --show-origin` shows
 what to remove and which file it is in.
 
@@ -617,7 +622,7 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    - nothing in its configuration runs a program: `git config --list --show-origin` (every scope,
      `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `credential`,
      `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
-     `gc.recentobjectshook`, `uploadpack` or `receivepack` key, and
+     `gc.recentobjectshook`, `protocol.`, `uploadpack` or `receivepack` key, and
      `.git/hooks/` holds only the `.sample` files. *copy*'s `deploy.sh` may predate the pinned verifier
      ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these.
 
