@@ -42,6 +42,72 @@
         }
       }
     },
+    "/app/confirm": {
+      "get": {
+        "operationId": "getConfirmLinkPage",
+        "summary": "The page a mail’s link opens in a browser (#3509, ADR 0105 D-2.3): it shows the code from the link’s fragment and says to type it into the app, and redeems nothing — the fragment never reaches the server. `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, no third-party resource, and one inline script allowed by its hash.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/app/recover": {
+      "get": {
+        "operationId": "getRecoverLinkPage",
+        "summary": "The page a mail’s link opens in a browser (#3509, ADR 0105 D-2.3): it shows the code from the link’s fragment and says to type it into the app, and redeems nothing — the fragment never reaches the server. `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, no third-party resource, and one inline script allowed by its hash.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -101,7 +167,7 @@
     "/instance": {
       "get": {
         "operationId": "getInstance",
-        "summary": "What the operator calls this instance, or null — the name a rider’s app shows once connected (#777) — and the date its terms of service in force took effect, or null for none (#909): a rider’s app tells them when it changes.",
+        "summary": "What the operator calls this instance, or null — the name a rider’s app shows once connected (#777) — and the date its terms of service in force took effect, or null for none (#909): a rider’s app tells them when it changes. And whether it takes usernames (#3509): `off`, `on`, or `required` — the hosted sign-up, which asks a new rider for a username, an email address, the 18+ declaration and the consent to health data — so the app asks for them before it signs up.",
         "responses": {
           "200": {
             "description": "OK",
@@ -121,11 +187,20 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "usernames": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "on",
+                        "required"
+                      ]
                     }
                   },
                   "required": [
                     "name",
-                    "termsVersion"
+                    "termsVersion",
+                    "usernames"
                   ],
                   "additionalProperties": false
                 }
@@ -3340,6 +3415,18 @@
                         "reasons"
                       ],
                       "additionalProperties": false
+                    },
+                    "username": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "healthDataConsentedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -3348,7 +3435,9 @@
                     "registrationState",
                     "adultConfirmedAt",
                     "moderatorRole",
-                    "publicRooms"
+                    "publicRooms",
+                    "username",
+                    "healthDataConsentedAt"
                   ],
                   "additionalProperties": false
                 }
@@ -3726,6 +3815,18 @@
                         "reasons"
                       ],
                       "additionalProperties": false
+                    },
+                    "username": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "healthDataConsentedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -3734,7 +3835,9 @@
                     "registrationState",
                     "adultConfirmedAt",
                     "moderatorRole",
-                    "publicRooms"
+                    "publicRooms",
+                    "username",
+                    "healthDataConsentedAt"
                   ],
                   "additionalProperties": false
                 }
@@ -4609,7 +4712,7 @@
     "/v1/auth/recover/email": {
       "post": {
         "operationId": "requestEmailRecovery",
-        "summary": "Email a single-use recovery code — a code to type into the app, never a link — to an address, if it is an established recovery address of an athlete here (one in its first week recovers nothing). The same answer either way. `not_found` where the operator has not enabled email recovery.",
+        "summary": "Email a single-use recovery code to an address, if it is an established recovery address of an athlete here (one in its first week recovers nothing) — or, where the instance takes usernames (#3509), to every established address of the account a `username` names: signing in by email on a new device is this route and `recover` (ADR 0105 D-2.3). Send `address` or `username`, one of the two. The same answer, in the same time, whether or not either exists. The mail carries a code to type into the app, and also an `https:` link on this origin with the code in its fragment only where the operator declared that TLS ends on this machine. `not_found` where the operator has not enabled email recovery, or for a `username` where the instance takes none.",
         "x-oyl-sealed": "only",
         "requestBody": {
           "required": true,
@@ -4620,11 +4723,12 @@
                 "properties": {
                   "address": {
                     "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
                   }
                 },
-                "required": [
-                  "address"
-                ],
+                "required": [],
                 "additionalProperties": false
               }
             }
@@ -5025,6 +5129,12 @@
                   },
                   "confirmsAdult": {
                     "type": "boolean"
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "consentsToHealthData": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -5119,6 +5229,9 @@
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
           },
+          "409": {
+            "$ref": "#/components/responses/username_taken"
+          },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
           },
@@ -5210,6 +5323,221 @@
           },
           "403": {
             "$ref": "#/components/responses/sealed_required"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auth/username": {
+      "post": {
+        "operationId": "setUsername",
+        "summary": "Choose or change this athlete’s username (#3509, ADR 0105 D-2.2): 3 to 30 of `a-z 0-9 - _`, compared case-folded, not a reserved word. A sign-in name, never shown to another rider. `username_taken` when another account holds it — the one answer that says a name exists, so every try is rate-limited per athlete. `not_found` where the instance takes no usernames.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-oyl-sealed": "only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "username"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "username"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/validation_failed"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/sealed_required"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/username_taken"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/v1/billing/mail": {
+      "post": {
+        "operationId": "requestBillingMail",
+        "summary": "Mail a single-use BILLING code, good for 15 minutes, for the web account page (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1) — to an established recovery address, or to every established address of the account a `username` names. Its own kind of token: it adds no device key, recovers nothing, confirms nothing and reaches no sync, history or analysis route. The same answer whether or not either exists. In plaintext: the page is a browser, which seals nothing, so it is served only where the operator declared that TLS ends on this machine (`OYL_INSTANCE_TLS_ENDS_ON_BOX`) on an `https:` origin, with mail; `not_found` anywhere else.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "400": {
+            "$ref": "#/components/responses/validation_failed"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/v1/billing/session": {
+      "post": {
+        "operationId": "createBillingSession",
+        "summary": "Spend a billing code for a billing session, good for an hour, that reaches billing alone (#3509, ADR 0105 D-2.3): ONLY by this POST, from the page’s own button or its typed code, and never by the GET that opening a link makes — a mail scanner that fetches a link spends nothing. Its address is re-checked as it is spent (`address_unbound`). The session is no session of the device routes: every one of them answers it `unauthenticated`. Counted per client address (`rate_limited`), as every try at a code takes the store’s write lock. In plaintext, as the page is a browser, and `not_found` where `POST /v1/billing/mail` is.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "billingSession": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "billingSession",
+                    "expiresAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/validation_failed"
+          },
+          "401": {
+            "description": "One of `code_unknown`, `code_used`, `code_expired`, `address_unbound`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14245,6 +14573,7 @@
                   "moderation_not_applicable",
                   "address_in_use",
                   "address_limit",
+                  "username_taken",
                   "confirmation_superseded",
                   "not_suspended",
                   "already_appealed",
@@ -14630,6 +14959,16 @@
       },
       "address_limit": {
         "description": "`address_limit` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "username_taken": {
+        "description": "`username_taken` (409), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {

@@ -53,6 +53,45 @@ export interface AthleteTable {
    * load run, or `null` for every rider's account (#1383). Added by migration 0032.
    */
   readonly load_run_at: number | null;
+  /**
+   * When the rider gave the explicit consent to health data at sign-up, or
+   * `null` (#3509, ADR 0105 D-4.5). Added by migration 0055.
+   */
+  readonly health_data_consented_at: Generated<number | null>;
+}
+
+/**
+ * An athlete's username (#3509, ADR 0105 D-2.2), case-folded and unique on
+ * the instance. Its own table, so no read of an athlete carries it to another
+ * rider. Added by migration 0055.
+ */
+export interface AthleteUsernameTable {
+  readonly athlete_id: string;
+  readonly username: string;
+  readonly set_at: number;
+}
+
+/**
+ * A mailed billing token's SHA-256 (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1):
+ * single use, short-lived, its own kind. Added by migration 0055.
+ */
+export interface BillingTokenTable {
+  readonly token_sha256: string;
+  readonly athlete_id: string;
+  /** The address it was mailed to: re-checked when it is spent. */
+  readonly address: string;
+  readonly expires_at: number;
+  readonly used_at: number | null;
+}
+
+/**
+ * A billing session's SHA-256 (#3509): what a billing token's POST opens, and
+ * which reaches billing alone. Never in `session`. Added by migration 0055.
+ */
+export interface BillingSessionTable {
+  readonly token_sha256: string;
+  readonly athlete_id: string;
+  readonly expires_at: number;
 }
 
 /** An Ed25519 public key an athlete signs with (ADR 0014). */
@@ -1091,6 +1130,9 @@ export interface InstanceDatabase {
   readonly instance_setting: InstanceSettingTable;
   readonly mail_send_budget: MailSendBudgetTable;
   readonly owed_recovery_notice: OwedRecoveryNoticeTable;
+  readonly athlete_username: AthleteUsernameTable;
+  readonly billing_token: BillingTokenTable;
+  readonly billing_session: BillingSessionTable;
   readonly notice: NoticeTable;
   readonly statement: StatementTable;
   readonly appeal: AppealTable;

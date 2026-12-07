@@ -4,6 +4,7 @@ import { HOSTED_ROUTES } from './analysis/hosted-routes.ts';
 import { ANALYSIS_ROUTES } from './analysis/routes.ts';
 import { TACTICS_ROUTES } from './analysis/tactics-routes.ts';
 import { CAMERA_ROUTES } from './camera/routes.ts';
+import { MAIL_LINK_ROUTES } from './auth/mail-link-page.ts';
 import { IDENTITY_ROUTES } from './auth/routes.ts';
 import { INSTANCE_KEY_ROUTES } from './keys/routes.ts';
 import { errorResponse } from './errors.ts';
@@ -83,7 +84,7 @@ export const ROUTES: readonly Route[] = [
     operationId: 'getInstance',
     reaches: 'own',
     summary:
-      'What the operator calls this instance, or null — the name a rider’s app shows once connected (#777) — and the date its terms of service in force took effect, or null for none (#909): a rider’s app tells them when it changes.',
+      'What the operator calls this instance, or null — the name a rider’s app shows once connected (#777) — and the date its terms of service in force took effect, or null for none (#909): a rider’s app tells them when it changes. And whether it takes usernames (#3509): `off`, `on`, or `required` — the hosted sign-up, which asks a new rider for a username, an email address, the 18+ declaration and the consent to health data — so the app asks for them before it signs up.',
     response: {
       contentType: 'application/json',
       schema: {
@@ -91,13 +92,18 @@ export const ROUTES: readonly Route[] = [
         properties: {
           name: { type: ['string', 'null'] },
           termsVersion: { type: ['string', 'null'] },
+          usernames: { type: 'string', enum: ['off', 'on', 'required'] },
         },
-        required: ['name', 'termsVersion'],
+        required: ['name', 'termsVersion', 'usernames'],
         additionalProperties: false,
       },
     },
     handle: ({ config }) =>
-      json({ name: config.name, termsVersion: config.terms?.version ?? null }),
+      json({
+        name: config.name,
+        termsVersion: config.terms?.version ?? null,
+        usernames: config.usernames,
+      }),
   },
   {
     method: 'GET',
@@ -261,6 +267,7 @@ export const ROUTES: readonly Route[] = [
   ...INSTANCE_KEY_ROUTES,
   ...SEALED_ROUTES,
   ...IDENTITY_ROUTES,
+  ...MAIL_LINK_ROUTES,
   ...MODERATION_ROUTES,
   ...OPERATE_ROUTES,
   ...SYNC_ROUTES,

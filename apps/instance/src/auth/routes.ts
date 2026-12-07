@@ -73,6 +73,8 @@ const accountSchema = object({
     eligible: { type: 'boolean' },
     reasons: { type: 'array', items: string },
   }),
+  username: { type: ['string', 'null'] },
+  healthDataConsentedAt: nullableInteger,
 });
 
 const nullableString: Schema = { type: ['string', 'null'] };
@@ -154,11 +156,14 @@ export const IDENTITY_ROUTES: readonly Route[] = [
         recoveryEmail: string,
         inviteCode: string,
         confirmsAdult: { type: 'boolean' },
+        username: string,
+        consentsToHealthData: { type: 'boolean' },
       },
       Object.keys(STATEMENT_PROPERTIES),
     ),
     errors: [
       ...STATEMENT_ERRORS,
+      'username_taken',
       'key_revoked',
       'registration_closed',
       'registration_refused',
@@ -199,6 +204,8 @@ export const IDENTITY_ROUTES: readonly Route[] = [
             recoveryEmail: context.json.recoveryEmail,
             inviteCode: context.json.inviteCode,
             confirmsAdult: context.json.confirmsAdult,
+            username: context.json.username,
+            consentsToHealthData: context.json.consentsToHealthData,
           },
           context.client.address,
         ),
@@ -540,18 +547,86 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     operationId: 'requestEmailRecovery',
     reaches: 'own',
     summary:
-      'Email a single-use recovery code — a code to type into the app, never a link — to an address, if it is an established recovery address of an athlete here (one in its first week recovers nothing). The same answer either way. `not_found` where the operator has not enabled email recovery.',
+      'Email a single-use recovery code to an address, if it is an established recovery address of an athlete here (one in its first week recovers nothing) — or, where the instance takes usernames (#3509), to every established address of the account a `username` names: signing in by email on a new device is this route and `recover` (ADR 0105 D-2.3). Send `address` or `username`, one of the two. The same answer, in the same time, whether or not either exists. The mail carries a code to type into the app, and also an `https:` link on this origin with the code in its fragment only where the operator declared that TLS ends on this machine. `not_found` where the operator has not enabled email recovery, or for a `username` where the instance takes none.',
     identity: true,
-    request: object({ address: string }),
-    errors: ['validation_failed'],
+    request: object({ address: string, username: string }, []),
+    errors: ['validation_failed', 'rate_limited'],
     response: { contentType: 'none' },
     handle: async (context) => {
-      const outcome = await identityOf(context).requestEmailRecovery(
-        context.json.address,
+      const { address, username } = context.json;
+      if ((address === undefined) === (username === undefined)) {
+        return errorResponse('validation_failed', {
+          fields: [{ field: 'body', problem: 'must carry an address or a username, not both' }],
+        });
+      }
+      const outcome =
+        username === undefined
+          ? await identityOf(context).requestEmailRecovery(address, context.client.address)
+          : await identityOf(context).requestSignInMailByUsername(username, context.client.address);
+      return outcome.ok ? noContent() : answer(outcome);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/v1/auth/username',
+    sealed: 'only',
+    operationId: 'setUsername',
+    reaches: 'own',
+    admitsPending: true,
+    summary:
+      'Choose or change this athlete’s username (#3509, ADR 0105 D-2.2): 3 to 30 of `a-z 0-9 - _`, compared case-folded, not a reserved word. A sign-in name, never shown to another rider. `username_taken` when another account holds it — the one answer that says a name exists, so every try is rate-limited per athlete. `not_found` where the instance takes no usernames.',
+    identity: true,
+    auth: 'session',
+    request: object({ username: string }),
+    errors: ['unauthenticated', 'validation_failed', 'username_taken', 'rate_limited'],
+    response: { contentType: 'application/json', schema: object({ username: string }) },
+    handle: async (context) =>
+      answer(await identityOf(context).setUsername(callerOf(context), context.json.username)),
+  },
+  {
+    method: 'POST',
+    path: '/v1/billing/mail',
+    operationId: 'requestBillingMail',
+    reaches: 'own',
+    summary:
+      'Mail a single-use BILLING code, good for 15 minutes, for the web account page (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1) — to an established recovery address, or to every established address of the account a `username` names. Its own kind of token: it adds no device key, recovers nothing, confirms nothing and reaches no sync, history or analysis route. The same answer whether or not either exists. In plaintext: the page is a browser, which seals nothing, so it is served only where the operator declared that TLS ends on this machine (`OYL_INSTANCE_TLS_ENDS_ON_BOX`) on an `https:` origin, with mail; `not_found` anywhere else.',
+    identity: true,
+    request: object({ address: string, username: string }, []),
+    errors: ['validation_failed', 'rate_limited'],
+    response: { contentType: 'none' },
+    handle: async (context) => {
+      const outcome = await identityOf(context).requestBillingMail(
+        { address: context.json.address, username: context.json.username },
         context.client.address,
       );
       return outcome.ok ? noContent() : answer(outcome);
     },
+  },
+  {
+    method: 'POST',
+    path: '/v1/billing/session',
+    operationId: 'createBillingSession',
+    reaches: 'own',
+    summary:
+      'Spend a billing code for a billing session, good for an hour, that reaches billing alone (#3509, ADR 0105 D-2.3): ONLY by this POST, from the page’s own button or its typed code, and never by the GET that opening a link makes — a mail scanner that fetches a link spends nothing. Its address is re-checked as it is spent (`address_unbound`). The session is no session of the device routes: every one of them answers it `unauthenticated`. Counted per client address (`rate_limited`), as every try at a code takes the store’s write lock. In plaintext, as the page is a browser, and `not_found` where `POST /v1/billing/mail` is.',
+    identity: true,
+    request: object({ token: string }),
+    errors: [
+      'validation_failed',
+      'code_unknown',
+      'code_used',
+      'code_expired',
+      'address_unbound',
+      'rate_limited',
+    ],
+    response: {
+      contentType: 'application/json',
+      schema: object({ billingSession: string, expiresAt: integer }),
+    },
+    handle: async (context) =>
+      answer(
+        await identityOf(context).redeemBillingToken(context.json.token, context.client.address),
+      ),
   },
   {
     method: 'GET',

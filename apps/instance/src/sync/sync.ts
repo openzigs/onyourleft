@@ -216,6 +216,10 @@ export interface AccountExport {
     readonly adultConfirmedAt: number | null;
     /** When the account became active — registered active, or approved — or `null` (#775). */
     readonly activatedAt: number | null;
+    /** The rider's username, or `null` (#3509): a sign-in name, kept with the account. */
+    readonly username: string | null;
+    /** When the rider consented to health data at sign-up, or `null` (#3509, ADR 0105 D-4.5). */
+    readonly healthDataConsentedAt: number | null;
   };
   readonly displayNameChanges: readonly {
     readonly previousName: string;
@@ -613,6 +617,7 @@ export function createSync(options: SyncOptions): Sync {
             displayNameHiddenAt: athlete.displayNameHiddenAt,
             adultConfirmedAt: athlete.adultConfirmedAt,
             activatedAt: athlete.activatedAt,
+            ...(await store.accountDetails(caller.athleteId)),
           },
           displayNameChanges: (await store.listDisplayNameChanges(caller.athleteId)).map(
             (change) => ({ previousName: change.previousName, changedAt: change.changedAt }),

@@ -59,6 +59,10 @@ services:
       OYL_INSTANCE_NAME: ${OYL_INSTANCE_NAME:-}
       OYL_INSTANCE_SOURCE_URL: ${OYL_INSTANCE_SOURCE_URL:-}
       OYL_INSTANCE_REGISTRATION: ${OYL_INSTANCE_REGISTRATION:-approval}
+      # #3509: usernames (off unless set), and mail links, which a box behind
+      # the tunnel never turns on: TLS does not end on it.
+      OYL_INSTANCE_USERNAMES: ${OYL_INSTANCE_USERNAMES:-}
+      OYL_INSTANCE_TLS_ENDS_ON_BOX: ${OYL_INSTANCE_TLS_ENDS_ON_BOX:-}
       OYL_INSTANCE_ROOM_WORKERS: ${OYL_INSTANCE_ROOM_WORKERS:-}
       # #3749: the instance's ceilings on rooms. Empty: none.
       OYL_INSTANCE_MAX_RIDERS_SEATED: ${OYL_INSTANCE_MAX_RIDERS_SEATED:-}

@@ -72,6 +72,7 @@ export const ERROR_STATUS = {
   moderation_not_applicable: 409,
   address_in_use: 409,
   address_limit: 409,
+  username_taken: 409,
   confirmation_superseded: 409,
   not_suspended: 409,
   already_appealed: 409,
@@ -173,6 +174,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   address_in_use: 'That address is already the recovery address of another account here.',
   address_limit:
     'This account already has two recovery addresses. Clear one before adding another.',
+  username_taken: 'Another account already has that username. Choose another.',
   confirmation_superseded:
     'Another device’s confirmation of that address was used first, so this code no longer works.',
   address_unbound:

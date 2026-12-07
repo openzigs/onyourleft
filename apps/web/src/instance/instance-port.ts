@@ -326,6 +326,26 @@ export type RenameOutcome =
   | { readonly kind: 'renamed'; readonly displayName: string }
   | { readonly kind: 'refused'; readonly text: string };
 
+/**
+ * What a new rider gives an instance that takes usernames (#3509, ADR 0105
+ * D-7): sent only on a registration, and only sealed, like an invite. An
+ * instance that already knows this device's key ignores it.
+ */
+export interface SignUpDetails {
+  readonly username: string;
+  readonly recoveryEmail: string;
+  readonly confirmsAdult: boolean;
+  readonly consentsToHealthData: boolean;
+}
+
+/**
+ * Whether an instance takes usernames (#3509), as its `GET /instance` says:
+ * `required` is the hosted sign-up, which asks for every {@link SignUpDetails}
+ * field; `on` asks for a username alone, and may be left blank; `off`, or an
+ * instance from before, asks for none.
+ */
+export type SignUpAsks = 'off' | 'on' | 'required';
+
 /** What the Connect screen may ask of an instance. */
 export interface InstancePort {
   /** The connection this device holds, read back from the instance. */
@@ -345,7 +365,19 @@ export interface InstancePort {
    * for the card's own, and the code goes to `POST /v1/auth/session` only
    * SEALED to the key the card vouches for — never in plaintext.
    */
-  connect(address: string, displayName: string, card?: string): Promise<ConnectOutcome>;
+  connect(
+    address: string,
+    displayName: string,
+    card?: string,
+    signUp?: Partial<SignUpDetails>,
+  ): Promise<ConnectOutcome>;
+  /**
+   * What the instance a card names asks a new rider for (#3509): read from
+   * its `GET /instance`, which carries nothing personal, in plaintext. `off`
+   * for anything it cannot read, so a screen never asks for what an instance
+   * would refuse.
+   */
+  signUpAsks(card: string): Promise<SignUpAsks>;
   /**
    * Add THIS device to the athlete whose other device shows `offer` — a link
    * code and that device's card, one line (#773, #1190). The card is checked
@@ -572,6 +604,21 @@ export const INVITE_REFUSAL_TEXT = {
     'This server lets in only riders it invites, so ask whoever runs it for an invite, then scan it or paste its whole line on the Connect screen.',
 } as const;
 
+/**
+ * #3509: what the sign-up of an instance that takes usernames refuses, field
+ * by field. ⚠️ DRAFT wording for the owner to approve.
+ */
+export const SIGN_UP_REFUSAL_TEXT = {
+  username_taken: 'Somebody on this server already has that username. Choose another.',
+  username:
+    'A username is 3 to 30 lower-case letters, digits, - and _, starting with a letter or a digit, and not a word the server keeps for itself.',
+  recoveryEmail: 'This server needs an email address to sign you in on a new device.',
+  confirmsAdult: 'This server is for riders aged 18 or over.',
+  consentsToHealthData:
+    'This server keeps your rides, which are health data, only with your consent. Without it, you cannot sign up here.',
+  rate_limited: 'Too many tries from this device. Wait an hour, then try again.',
+} as const;
+
 /** The instance's refusal of a spent, unknown or expired invite, in its own sentence (#2826). */
 function inviteRefusal(error: unknown): string | undefined {
   if (!(error instanceof InstanceSignInError)) return undefined;
@@ -709,6 +756,21 @@ function httpsUrl(value: unknown): string | null {
   }
 }
 
+/**
+ * The sign-up fields to send (#3509): each one given, trimmed, and nothing
+ * for a blank one, so an instance that does not ask for a field is not sent it.
+ */
+function signUpFields(signUp: Partial<SignUpDetails>): Partial<SignUpDetails> {
+  const username = signUp.username?.trim() ?? '';
+  const recoveryEmail = signUp.recoveryEmail?.trim() ?? '';
+  return {
+    ...(username === '' ? {} : { username }),
+    ...(recoveryEmail === '' ? {} : { recoveryEmail }),
+    ...(signUp.confirmsAdult === true ? { confirmsAdult: true } : {}),
+    ...(signUp.consentsToHealthData === true ? { consentsToHealthData: true } : {}),
+  };
+}
+
 function refusalFor(error: unknown, sealedRequired?: string): string {
   if (error instanceof InstanceUnreachableError) return CONNECT_REFUSAL_TEXT['no-answer'];
   if (error instanceof InstanceSignInError) {
@@ -726,9 +788,20 @@ function refusalFor(error: unknown, sealedRequired?: string): string {
         return CONNECT_REFUSAL_TEXT[error.code];
       case 'validation_failed':
         // #2826: an invite-only instance names the invite, not the name.
-        return error.field === 'inviteCode'
-          ? INVITE_REFUSAL_TEXT.required
-          : CONNECT_REFUSAL_TEXT['bad-name'];
+        if (error.field === 'inviteCode') return INVITE_REFUSAL_TEXT.required;
+        // #3509: the sign-up's own fields, each in its own sentence.
+        if (
+          error.field === 'username' ||
+          error.field === 'recoveryEmail' ||
+          error.field === 'confirmsAdult' ||
+          error.field === 'consentsToHealthData'
+        ) {
+          return SIGN_UP_REFUSAL_TEXT[error.field];
+        }
+        return CONNECT_REFUSAL_TEXT['bad-name'];
+      case 'username_taken':
+      case 'rate_limited':
+        return SIGN_UP_REFUSAL_TEXT[error.code];
       case PIN_DIFFERS:
         return CONNECT_REFUSAL_TEXT.pin_differs;
       default:
@@ -1501,6 +1574,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
     displayName: string,
     card: string | undefined,
     afterClaim: boolean,
+    signUp: Partial<SignUpDetails> = {},
   ): Promise<ConnectOutcome> {
     // #2826: a rider invite is the card with an invite code beside it. The
     // card is checked as any card is; the code is sent only sealed, below.
@@ -1555,6 +1629,12 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       if (invite !== undefined && sealed === undefined) {
         return { kind: 'refused', text: sealedRequired };
       }
+      // #3509: a sign-up's username and address go only sealed too, for the
+      // same reason: in plaintext the edge would read them.
+      const signingUp = signUpFields(signUp);
+      if (Object.keys(signingUp).length > 0 && sealed === undefined) {
+        return { kind: 'refused', text: sealedRequired };
+      }
       const signedIn = await signInToInstance(
         {
           ...signIn(decision.origin, http),
@@ -1564,6 +1644,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
         {
           ...(name === undefined ? {} : { displayName: name }),
           ...(invite === undefined ? {} : { inviteCode: invite.code }),
+          ...signingUp,
         },
       );
       storage.setItem(
@@ -1680,7 +1761,26 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       }
     },
 
-    connect: (address, displayName, card) => connectTo(address, displayName, card, false),
+    connect: (address, displayName, card, signUp) =>
+      connectTo(address, displayName, card, false, signUp),
+
+    signUpAsks: async (card) => {
+      const read = readCodeWithCard(card);
+      const parsed = parseInstanceCard(read?.card ?? card.trim());
+      if (!parsed.ok) return 'off';
+      const decision = instanceAddress(parsed.card.origin);
+      if (decision.kind === 'refused') return 'off';
+      try {
+        const answer = await instanceHttp(decision.origin, dependencies.send).call(
+          'GET',
+          '/instance',
+        );
+        const said = (answer.body as { usernames?: unknown } | null)?.usernames;
+        return answer.status === 200 && (said === 'on' || said === 'required') ? said : 'off';
+      } catch {
+        return 'off';
+      }
+    },
 
     link: async (offer) => {
       const read = readCodeWithCard(offer);

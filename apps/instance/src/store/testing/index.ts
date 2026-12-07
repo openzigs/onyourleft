@@ -411,6 +411,19 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       },
       1_790_000_350,
     );
+    // Migration 0055's billing token (#3509), spent, and the billing
+    // session it opened: one row each.
+    await store.putBillingToken({
+      tokenSha256: hexOf(`billing-${athlete}`),
+      athleteId: athlete,
+      address: `${athlete}@example.org`,
+      expiresAt: 1_790_000_900,
+    });
+    // Spent once its address is established (confirmed above, no hold here).
+    await store.redeemBillingToken(hexOf(`billing-${athlete}`), 1_790_000_355, 1_790_000_355, {
+      tokenSha256: hexOf(`billing-session-${athlete}`),
+      expiresAt: 1_790_002_155,
+    });
     // Migration 0018's (#1193): the confirmation and the code above each
     // logged an entry, and the athlete's key has acknowledged the first.
     await store.acknowledgeAccountChanges(
@@ -644,6 +657,11 @@ export function registrationFixture(athleteId: string): Registration {
       address: `${athleteId}@example.org`,
       expiresAt: 1_790_086_400,
     },
+    // Migration 0055's (#3509): a username — the athlete id, where it is one
+    // (the shared ids are) — and a consent date, so the erasure and scoping
+    // tests see both.
+    ...(/^[a-z0-9][a-z0-9_-]{2,29}$/.test(athleteId) ? { username: athleteId } : {}),
+    healthDataConsentedAt: 1_790_000_001,
   };
 }
 

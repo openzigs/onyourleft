@@ -3414,6 +3414,7 @@
     "Until then your other recovery address and your recovery codes are what get you back in.",
     "Email address",
     "The address is sent sealed to this server alone, which keeps it with your account and mails a code to it.",
+    "Whoever can read the mail at an address you add can sign in to your account on a new device, so add only an address you alone read.",
     "Mail me a code",
     "What the server receives from this app",
     "This device’s public key, which is how the server knows it is you.",

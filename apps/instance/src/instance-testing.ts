@@ -64,6 +64,8 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     sourceUrl: `https://github.com/openzigs/onyourleft/tree/${TEST_COMMIT}`,
     bodyLimitBytes: 1024,
     registration: 'approval',
+    usernames: 'off',
+    tlsEndsOnBox: false,
     moderators: {},
     publicRooms: { minimumAccountDays: 7, minimumCompletedRides: 3 },
     clientAddressHeader: null,

@@ -40,6 +40,13 @@ export const RECOVERY_ADDRESSES_TEXT = {
   sent:
     'The address is sent sealed to this server alone, which keeps it with your account and ' +
     'mails a code to it.',
+  /**
+   * #3509, ADR 0105 D-2.6: an address is a way into the account, and the app
+   * says so where one is added.
+   */
+  mailboxSignsIn:
+    'Whoever can read the mail at an address you add can sign in to your account on a new ' +
+    'device, so add only an address you alone read.',
   addressLabel: 'Email address',
   send: 'Mail me a code',
   codeLabel: 'The code from the mail',
@@ -297,6 +304,7 @@ export function RecoveryAddressesPanel({
             />
           </p>
           <p className="oyl-muted">{RECOVERY_ADDRESSES_TEXT.sent}</p>
+          <p>{RECOVERY_ADDRESSES_TEXT.mailboxSignsIn}</p>
           <Button type="submit" variant="secondary" disabled={busy}>
             {RECOVERY_ADDRESSES_TEXT.send}
           </Button>

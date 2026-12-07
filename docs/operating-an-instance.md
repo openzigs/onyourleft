@@ -1089,6 +1089,28 @@ account takeover. Any app on a phone can claim a custom scheme (RFC 8252), and a
 browser wherever the app is not installed or the link is not verified. So do not add a "click here",
 do not wrap the code in a URL, and do not let a mail template turn the code into a link.
 
+**The one exception is a box where TLS ends** (#3509, ADR 0105 D-2.3). Set
+`OYL_INSTANCE_TLS_ENDS_ON_BOX=true` only where TLS ends on this machine with nothing in front of it
+that terminates it — Caddy on a VPS, never a Cloudflare Tunnel or a proxied DNS record — and only on an
+`https:` origin. Then the recovery and confirmation mails also carry an `https:` link on the
+instance's own origin, `/app/recover#<code>` or `/app/confirm#<code>`: the code is in the link's
+**fragment**, which a browser never sends, so it reaches no access log. The page the link opens shows
+the code and says to type it into the app, sends `Referrer-Policy: no-referrer` and
+`Cache-Control: no-store`, loads nothing from another origin, and redeems nothing. Every mail still
+carries the typed code. If the box is ever put behind an edge that ends TLS, unset it: the links stop
+and the typed code alone remains. The same setting turns on the web account page's billing sign-in
+(`POST /v1/billing/mail`, `POST /v1/billing/session`): a billing code of its own kind, redeemed only by
+a POST, and a session that reaches billing alone.
+
+**Usernames** (#3509, ADR 0105 D-2.2). `OYL_INSTANCE_USERNAMES` is `off` unless you set it. `on` lets
+a rider choose a username — 3 to 30 of `a-z 0-9 - _`, unique here compared case-folded, never a
+reserved word — and ask for a sign-in mail by it (`POST /v1/auth/recover/email` with `username`),
+which mails a recovery code to each established address of that account and answers the same whether
+or not the name exists. `required` is the project's hosted sign-up: a new rider must give a username, an
+email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
+never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
+rate-limited per client address, which slows a list of names and does not stop it (ADR 0105 D-2.2).
+
 **Whoever carries the mail can read the code** (ADR 0047 D-8). Mail is outside the instance's
 sealing: the mail provider, every relay on the way and the rider's own mail host hold the code in
 plaintext while it still works, and a provider that keeps sent mail holds it longer. Choose the mail

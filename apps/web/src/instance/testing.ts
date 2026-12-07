@@ -49,6 +49,7 @@ import type {
   RecoverOutcome,
   RecoveryAddress,
   RenameOutcome,
+  SignUpAsks,
 } from './instance-port';
 import {
   MODERATION_REFUSAL_TEXT,
@@ -228,6 +229,8 @@ export interface ScriptedInstanceOptions {
   readonly devices?: readonly InstanceDevice[];
   /** The recovery addresses it holds (#3742); none unless given. */
   readonly addresses?: readonly RecoveryAddress[];
+  /** What the instance asks a new rider for (#3509); `off` unless given. */
+  readonly signUpAsks?: SignUpAsks;
 }
 
 /** The six digits a scripted claim shows (#2823). */
@@ -278,14 +281,22 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
           },
         );
       },
-      connect: (address, displayName) => {
+      connect: (address, displayName, _card, signUp) => {
         calls.push(`connect ${address}`);
+        // #3509: what a sign-up sent, so a screen's test reads it back.
+        if (signUp !== undefined && Object.keys(signUp).length > 0) {
+          calls.push(`sign-up ${JSON.stringify(signUp)}`);
+        }
         const answer = options.connectAnswer ?? { kind: 'connected' };
         if (answer.kind === 'connected') {
           scripted.held.connected = true;
           if (displayName.trim() !== '') scripted.held.displayName = displayName.trim();
         }
         return Promise.resolve(answer);
+      },
+      signUpAsks: () => {
+        calls.push('sign-up-asks');
+        return Promise.resolve(options.signUpAsks ?? 'off');
       },
       link: (offer) => {
         calls.push(`link ${offer}`);

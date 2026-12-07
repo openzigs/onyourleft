@@ -288,7 +288,15 @@ function refuseUnconfirmedPin(dependencies: SignInDependencies): void {
  */
 export async function signInToInstance(
   dependencies: SignInDependencies,
-  registration: { readonly displayName?: string; readonly inviteCode?: string } = {},
+  registration: {
+    readonly displayName?: string;
+    readonly inviteCode?: string;
+    /** #3509: the sign-up an instance that takes usernames asks for. */
+    readonly username?: string;
+    readonly recoveryEmail?: string;
+    readonly confirmsAdult?: boolean;
+    readonly consentsToHealthData?: boolean;
+  } = {},
 ): Promise<SignedIn> {
   refuseUnconfirmedPin(dependencies);
   await dependencies.ensureLocalAthlete();
@@ -303,6 +311,16 @@ export async function signInToInstance(
     ...statement,
     ...(registration.displayName === undefined ? {} : { displayName: registration.displayName }),
     ...(registration.inviteCode === undefined ? {} : { inviteCode: registration.inviteCode }),
+    ...(registration.username === undefined ? {} : { username: registration.username }),
+    ...(registration.recoveryEmail === undefined
+      ? {}
+      : { recoveryEmail: registration.recoveryEmail }),
+    ...(registration.confirmsAdult === undefined
+      ? {}
+      : { confirmsAdult: registration.confirmsAdult }),
+    ...(registration.consentsToHealthData === undefined
+      ? {}
+      : { consentsToHealthData: registration.consentsToHealthData }),
   });
   const body = answer.body as Partial<Record<string, unknown>> | null;
   if (

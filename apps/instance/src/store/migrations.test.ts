@@ -158,6 +158,9 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   mail_send_budget: `INSERT INTO mail_send_budget VALUES ('2026-12-05', 3)`,
   // #3743: a notice of recovery the budget refused, owed to athlete 'a'.
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
+  athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
+  billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
+  billing_session: `INSERT INTO billing_session VALUES ('${'c'.repeat(64)}', 'a', 52)`,
 };
 
 /**

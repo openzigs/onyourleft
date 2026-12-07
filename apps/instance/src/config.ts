@@ -42,6 +42,20 @@
  *   from, as exact addresses separated by commas. Loopback is always trusted;
  *   unset means loopback alone (#891's review).
  *
+ * ## Usernames and mail links — #3509, ADR 0105 D-2.2, D-2.3
+ *
+ * - **`OYL_INSTANCE_USERNAMES`**: `off`, `on` or `required`. ⚠️ **Unset is
+ *   `off`**: a self-hosted instance has no usernames unless its operator
+ *   turns them on (D-2.2). `on` lets a rider choose one at sign-up or later,
+ *   and ask for a sign-in mail by it. `required` is the hosted instance's
+ *   sign-up (D-7): a new rider must give a username, an email address, the
+ *   18+ declaration and the explicit consent to health data (D-4.5).
+ * - **`OYL_INSTANCE_TLS_ENDS_ON_BOX`**: `true` only where TLS ends on this
+ *   machine, with no proxy or edge that terminates it in front (D-2.3's first
+ *   condition). Then, and only on an `https:` origin, a mailed code also
+ *   carries an `https:` link on this origin, the code in its fragment. Unset
+ *   is `false`: the typed code alone, as ADR 0047 D-8 has it.
+ *
  * ⚠️ **Neither set is a refusal to start, not a default.** An instance that does
  * not know which source it is would have to offer the repository's `main`,
  * which is not the source of what is running — the one answer §13 does not
@@ -97,6 +111,14 @@ export const REGISTRATION_MODES: readonly RegistrationMode[] = [
  */
 export const DEFAULT_REGISTRATION: RegistrationMode = 'approval';
 
+/** Whether, and how, an instance takes usernames (#3509, ADR 0105 D-2.2). */
+export type UsernameMode = 'off' | 'on' | 'required';
+
+export const USERNAME_MODES: readonly UsernameMode[] = ['off', 'on', 'required'];
+
+/** Unset: no usernames, as a self-hosted instance has by default (D-2.2). */
+export const DEFAULT_USERNAMES: UsernameMode = 'off';
+
 /** The longest name an operator may give their instance, in characters. */
 export const MAXIMUM_INSTANCE_NAME_LENGTH = 64;
 
@@ -107,6 +129,8 @@ export interface RawConfig extends RawLegalSettings, RawTermsSettings, RawSecuri
   readonly commit?: string | undefined;
   readonly sourceUrl?: string | undefined;
   readonly registration?: string | undefined;
+  readonly usernames?: string | undefined;
+  readonly tlsEndsOnBox?: string | undefined;
   readonly ownerKey?: string | undefined;
   readonly deputyKey?: string | undefined;
   readonly publicRoomMinAccountDays?: string | undefined;
@@ -253,6 +277,14 @@ export interface Config {
   readonly sourceUrl: string;
   readonly bodyLimitBytes: number;
   readonly registration: RegistrationMode;
+  /** Whether riders have usernames here, and must (#3509). */
+  readonly usernames: UsernameMode;
+  /**
+   * The operator declared that TLS ends on this machine (#3509, ADR 0105
+   * D-2.3): a mailed code may also carry a link. Read with the origin, which
+   * must be `https:` too (`identity.ts` §`mailLinkBase`).
+   */
+  readonly tlsEndsOnBox: boolean;
   /** The moderators' device keys (#83, #775). */
   readonly moderators: Moderators;
   readonly publicRooms: PublicRoomThresholds;
@@ -395,6 +427,25 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
     );
   }
 
+  let usernames = DEFAULT_USERNAMES;
+  if (present(raw.usernames)) {
+    const value = raw.usernames.trim().toLowerCase();
+    if ((USERNAME_MODES as readonly string[]).includes(value)) {
+      usernames = value as UsernameMode;
+    } else {
+      problems.push('OYL_INSTANCE_USERNAMES must be one of off, on or required.');
+    }
+  }
+  let tlsEndsOnBox = false;
+  if (present(raw.tlsEndsOnBox)) {
+    const value = raw.tlsEndsOnBox.trim().toLowerCase();
+    if (value === 'true' || value === 'false') {
+      tlsEndsOnBox = value === 'true';
+    } else {
+      problems.push('OYL_INSTANCE_TLS_ENDS_ON_BOX must be true or false.');
+    }
+  }
+
   let registration = DEFAULT_REGISTRATION;
   if (present(raw.registration)) {
     const value = raw.registration.trim().toLowerCase();
@@ -516,6 +567,8 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
       sourceUrl,
       bodyLimitBytes: DEFAULT_BODY_LIMIT_BYTES,
       registration,
+      usernames,
+      tlsEndsOnBox,
       moderators,
       publicRooms,
       clientAddressHeader,
@@ -839,11 +892,15 @@ export function localModelServer(
  */
 export function identitySettings(config: Config): {
   readonly registration: RegistrationMode;
+  readonly usernames: UsernameMode;
+  readonly tlsEndsOnBox: boolean;
   readonly moderators: Moderators;
   readonly publicRooms: PublicRoomThresholds;
 } {
   return {
     registration: config.registration,
+    usernames: config.usernames,
+    tlsEndsOnBox: config.tlsEndsOnBox,
     moderators: config.moderators,
     publicRooms: config.publicRooms,
   };
