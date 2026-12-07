@@ -16,7 +16,7 @@ rules in [`docs/agents/instance.md`](../agents/instance.md#hosted-deploy-rules-3
 
 Every secret the deploy reads, where it lives, how to rotate it, and what stops working until the
 rotation is finished. The first column names each file as it sits beside `compose.yaml` (or under
-`/etc/onyourleft/`): `apps/instance/src/vps-runbooks.test.ts` derives the secret files the VPS compose
+`/etc/onyourleft/`): `apps/instance/deploy/vps/runbooks.test.sh` derives the secret files the VPS compose
 files, the Alloy config and the scripts read, and fails if one of them is missing from this table.
 
 **Each secret is also in your password manager**, so that a lost box loses no credential. Write each new

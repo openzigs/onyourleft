@@ -912,7 +912,7 @@ quote them, and nothing else, in a pull request or an issue.
 [`vps-runbooks.md`](vps-runbooks.md) holds what you need once the box runs:
 
 - **Secrets rotation** (section 1): every secret, where it lives, how to rotate it and what stops working
-  meanwhile. `apps/instance/src/vps-runbooks.test.ts` fails if a secret file the deploy reads is missing
+  meanwhile. `apps/instance/deploy/vps/runbooks.test.sh` fails if a secret file the deploy reads is missing
   from it.
 - **An incident** (section 2): stop Caddy, image the disk, rotate every secret, restore to a new box,
   notify.

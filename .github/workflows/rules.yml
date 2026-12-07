@@ -1665,6 +1665,10 @@ jobs:
   #   `tmutil` and the rest): no B2, no network, no secret.
   #   vps release tests -- #3849. The suite of the owner's one-command
   #   release: the same fixture kind, a fake `ssh`.
+  #   vps runbooks tests -- #3733. The secrets rotation table in
+  #   docs/self-hosting/vps-runbooks.md against the secret files this
+  #   folder's scripts and compose files read, derived from them: here, so a
+  #   change to any script runs it, which the web shards would not.
   #   Both run with the box's own git since #3871: scripts/with-box-git.sh
   #   fetches Ubuntu 24.04's git package from Ubuntu's archive (signed,
   #   through an apt configuration of its own; no root) and puts it first on
@@ -1704,6 +1708,7 @@ jobs:
           'vps off-box backup tests' 'bash apps/instance/deploy/vps/restic.test.sh'
           'vps restore drill tests' 'bash apps/instance/deploy/vps/restore-drill.test.sh'
           'vps release tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/oyl-release.test.sh'
+          'vps runbooks tests' 'bash apps/instance/deploy/vps/runbooks.test.sh'
 
   # --- The required check ---------------------------------------------------------
   #

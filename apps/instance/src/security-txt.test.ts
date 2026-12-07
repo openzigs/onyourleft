@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { readConfig } from './config.ts';
-import { freeLoopbackPort, startTestInstance, type TestInstance } from './instance-testing.ts';
+import { startTestInstance, type TestInstance } from './instance-testing.ts';
 import { SECURITY_TXT_PATH } from './security-txt.ts';
 import { migrateForDeploy } from './store/serving.ts';
 
@@ -165,13 +165,14 @@ async function start(
   await mkdir(data);
   const database = join(data, 'instance.sqlite');
   await migrateForDeploy(database);
-  const port = await freeLoopbackPort();
+  // Port 0, and the address from its own `listening` line: a port picked
+  // here and bound there could be another test's by then (#3015, #3762).
   const child = spawn(process.execPath, [MAIN], {
     cwd: INSTANCE,
     env: {
       ...process.env,
       OYL_INSTANCE_COMMIT: COMMIT,
-      OYL_INSTANCE_PORT: String(port),
+      OYL_INSTANCE_PORT: '0',
       OYL_INSTANCE_DATABASE: database,
       OYL_INSTANCE_BLOBS: join(data, 'blobs'),
       OYL_INSTANCE_ROOM_WORKERS: '1',
@@ -192,7 +193,11 @@ async function start(
   try {
     for (let i = 0; ; i += 1) {
       if (code !== undefined) return { code, printed };
-      const answer = await fetch(`http://127.0.0.1:${String(port)}${path}`).catch(() => undefined);
+      const url = /"event":"listening","url":"(http:\/\/[^"]+)"/.exec(printed)?.[1];
+      const answer =
+        url === undefined
+          ? undefined
+          : await fetch(`${url.replace(/\/$/, '')}${path}`).catch(() => undefined);
       if (answer !== undefined) return { code: null, printed, body: await answer.text() };
       if (i > 100) throw new Error(`the instance neither answered nor exited: ${printed}`);
       await new Promise((done) => setTimeout(done, 50));
