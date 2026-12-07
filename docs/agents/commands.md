@@ -168,8 +168,9 @@ bash apps/instance/deploy/vps/restic.test.sh
 bash apps/instance/deploy/vps/restore-drill.test.sh
 
 # The secrets rotation table in docs/self-hosting/vps-runbooks.md against the
-# secret files the VPS compose files and scripts read, derived from them
-# (#3733). CI's `vps` shard runs it.
+# secret files every file under the VPS deploy folder reads and every `*_FILE`
+# constant in apps/instance/src names, derived from them (#3733, #3883). CI's
+# `vps` shard runs it.
 bash apps/instance/deploy/vps/runbooks.test.sh
 
 # Run several commands at once and fail if ANY of them fails (#651). Not a
