@@ -52,13 +52,25 @@ apt=(-o "Dir::Etc::SourceList=${work}/sources.list" -o "Dir::Etc::SourceParts=${
   -o "Dir::State::Lists=${work}/lists" -o "Dir::Cache=${work}/cache" -o Debug::NoLocking=1
   -o APT::Sandbox::User=root -o "APT::Architecture=${arch}" -o "APT::Architectures::=${arch}")
 
-apt-get "${apt[@]}" update -qq > /dev/null
-version="$(apt-cache "${apt[@]}" madison git | awk -F ' [|] ' '{ print $2; exit }')"
-[ -n "${version}" ] || {
-  printf 'with-box-git: Ubuntu'"'"'s archive offers no git for noble\n' >&2
-  exit 1
+# fetch: the package list, then the package, up to three times: a mirror
+# that is briefly unreachable is not a failed suite. apt's own output is
+# printed when the last attempt fails.
+fetch() {
+  apt-get "${apt[@]}" update -q &&
+    version="$(apt-cache "${apt[@]}" madison git | awk -F ' [|] ' '{ print $2; exit }')" &&
+    [ -n "${version}" ] &&
+    (cd "${work}/download" && apt-get "${apt[@]}" download -q "git=${version}")
 }
-(cd "${work}/download" && apt-get "${apt[@]}" download -qq "git=${version}" > /dev/null)
+version=''
+for attempt in 1 2 3; do
+  fetch > "${work}/apt.log" 2>&1 && break
+  if [ "${attempt}" -eq 3 ]; then
+    cat "${work}/apt.log" >&2
+    printf 'with-box-git: Ubuntu 24.04'"'"'s git package could not be fetched from Ubuntu'"'"'s archive\n' >&2
+    exit 1
+  fi
+  sleep $((attempt * 10))
+done
 dpkg-deb -x "${work}"/download/git_*.deb "${work}/root"
 
 export PATH="${work}/root/usr/bin:${PATH}"
