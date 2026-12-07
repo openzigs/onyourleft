@@ -430,7 +430,11 @@ never in the repository, an issue or a pull request.
    `OYL_INSTANCE_SMTP_FROM` (an address on `<mail subdomain>`). Leave `OYL_INSTANCE_SMTP_PORT` empty for
    465 or 587. Keep `OYL_INSTANCE_MAIL_DAILY_BUDGET` under the provider's daily limit: empty is 80,
    under Resend's 100, and 80 a day for a month is under its 3,000. Then apply it, in
-   `apps/instance/deploy/vps/`, and read the box back:
+   `apps/instance/deploy/vps/`, and read the box back. `compose.yaml` takes the image from
+   `OYL_INSTANCE_IMAGE` in `.env`, and `deploy.sh` never writes it there, so first set it to the image
+   `.deployed` names (`sed -n 's/^image=//p' .deployed`). Empty, the command stops with `required
+   variable missing` and no mail setting is applied. Left at an older image, it recreates the instance
+   on that image against a database the newer one has already migrated.
 
    ```bash
    sudo docker compose up -d --wait instance
