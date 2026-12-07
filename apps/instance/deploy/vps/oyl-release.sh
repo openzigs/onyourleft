@@ -48,13 +48,23 @@
 #      the commit checked out. A tag that fails is deleted here and never pushed.
 #   3. Pushes that one tag to origin, and nothing else (--no-follow-tags, so
 #      push.followTags cannot add another).
-#   4. Runs `deploy.sh <tag>` in the box's clone over SSH, streaming its
-#      PASS/FAIL lines, and exits with deploy.sh's exit code (255 is ssh's own:
-#      the box was not reached, or, after lines from it, the connection
-#      dropped). The remote command ignores SIGPIPE and SIGHUP before it starts
-#      deploy.sh, so a dropped connection cannot stop a deploy or a rollback
-#      half way; its lines are lost, and the box carries on. Ctrl-C ends only
-#      the local ssh: a started deploy cannot be stopped from this computer.
+#   4. Runs `sudo -g docker bash deploy.sh <tag>` in the box's clone over
+#      SSH, streaming its PASS/FAIL lines, and exits with deploy.sh's exit
+#      code (255 is ssh's own: the box was not reached, or, after lines from
+#      it, the connection dropped). The remote command ignores SIGPIPE and
+#      SIGHUP before it starts deploy.sh, so a dropped connection cannot stop
+#      a deploy or a rollback half way; its lines are lost, and the box
+#      carries on. Ctrl-C ends only the local ssh: a started deploy cannot be
+#      stopped from this computer.
+#
+#      Why sudo (#3866): the ops user is not in the box's `docker` group,
+#      which is root without a password, so deploy.sh runs with that group
+#      for the one command, as the owner's own uid. sudo asks for the ops
+#      user's password, and the SSH session has no terminal to ask on, so this
+#      script asks for it here, without echo, and sends it on ssh's standard
+#      input to `sudo -S`: never in an argument, never printed, never stored.
+#      `-k` makes sudo read it even when it holds a cached credential, so the
+#      line is never left for deploy.sh, whose standard input is /dev/null.
 #
 # An interrupt (Ctrl-C) after step 2 has signed and before step 3 has pushed
 # leaves the signed tag in this clone only. A re-run refuses it and says how
@@ -147,13 +157,21 @@ hosted_tag() {
 
 # --- 4. the box ---------------------------------------------------------------
 
-# on_box <deploy.sh arguments...>: runs deploy.sh in the box's clone and exits
-# with its code. The arguments and CLONE_PATH are checked before they get here;
-# %q quotes them for the remote shell all the same. SIGPIPE and SIGHUP are
-# ignored first, and an ignored signal stays ignored across `exec`: when the
+# on_box <deploy.sh arguments...>: runs deploy.sh in the box's clone, under
+# `sudo -g docker` (step 4), and exits with its code. The arguments and
+# CLONE_PATH are checked before they get here; %q quotes them for the remote
+# shell all the same. SIGPIPE and SIGHUP are ignored first, and an ignored
+# signal stays ignored across `exec`; the bash sudo starts ignores them again,
+# so they stay ignored whatever sudo does with the ones it was handed: when the
 # connection drops, deploy.sh's next line goes nowhere and it carries on,
 # rather than dying between a stop and a start. Ctrl-C here ends only the
 # local ssh, for the same reason: a started deploy cannot be stopped from here.
+#
+# The sudo password is read from standard input before ssh starts, with no
+# echo on a terminal, and is ssh's standard input: the one line sudo -S reads.
+# A sudo that refuses (a wrong password, or no rule for the docker group)
+# prints nothing on stdout, so a non-zero exit with no line from the box says
+# that deploy.sh never started.
 #
 # ssh's own failure is exit 255, both when the box is never reached and when
 # the connection drops part-way. The lines are passed through a reader that
@@ -163,17 +181,20 @@ hosted_tag() {
 # lines are: what comes from the box cannot drive the owner's terminal with an
 # escape sequence (#3864).
 on_box() {
-  local host="$1" what=deploy command code received line
+  local host="$1" what=deploy command code received line password
   shift
   [ "$1" != --rollback ] || what=rollback
-  command="trap '' PIPE HUP; cd -- $(printf '%q' "${CLONE_PATH}") 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec bash apps/instance/deploy/vps/deploy.sh"
+  IFS= read -r -s -p 'oyl-release: the sudo password of your user on the box: ' password ||
+    stop 'sudo -- no sudo password was given: deploy.sh runs on the box under sudo -g docker (docs/self-hosting/vps.md section 6.4)'
+  [ ! -t 0 ] || printf '\n' >&2
+  command="trap '' PIPE HUP; cd -- $(printf '%q' "${CLONE_PATH}") 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec sudo -k -S -p '' -g docker bash -c 'trap \"\" PIPE HUP; exec bash \"\$0\" \"\$@\" < /dev/null' apps/instance/deploy/vps/deploy.sh"
   while [ "$#" -gt 0 ]; do
     command="${command} $(printf '%q' "$1")"
     shift
   done
   # The reader runs in a subshell of its own: its status (0 when a line came)
   # is how it says so.
-  ssh -- "${host}" "${command}" | {
+  printf '%s\n' "${password}" | ssh -- "${host}" "${command}" | {
     received=''
     while IFS= read -r line || [ -n "${line}" ]; do
       printf '%s\n' "$(printf '%s' "${line}" | LC_ALL=C tr -d '\000-\037\177-\377')"
@@ -181,8 +202,11 @@ on_box() {
     done
     [ -n "${received}" ]
   }
-  code="${PIPESTATUS[0]}" received="${PIPESTATUS[1]}"
-  if [ "${code}" -eq 255 ] && [ "${received}" -ne 0 ]; then
+  code="${PIPESTATUS[1]}" received="${PIPESTATUS[2]}"
+  password=''
+  if [ "${code}" -ne 0 ] && [ "${code}" -ne 255 ] && [ "${received}" -ne 0 ]; then
+    printf 'FAIL sudo -- deploy.sh did not start on the box: sudo refused it (a wrong password, or no sudo rule for the docker group; ssh printed why)\n'
+  elif [ "${code}" -eq 255 ] && [ "${received}" -ne 0 ]; then
     printf 'FAIL ssh -- the box was not reached over SSH (OYL_VPS_SSH_HOST names the Host alias)\n'
   elif [ "${code}" -eq 255 ] && [ "${what}" = rollback ]; then
     printf 'FAIL ssh -- the connection dropped; the rollback may have finished on the box -- check .deployed there before you run anything again\n'

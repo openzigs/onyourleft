@@ -8,11 +8,15 @@
 # Two throwaway OpenPGP keys are made here and deleted at the end: the PINNED
 # key, whose fingerprint the fixture commits as release-key-fingerprint.txt,
 # and an OTHER key. `git` and `gpg` are real. `ssh` is a fake first on PATH
-# that logs its arguments, prints two PASS lines as deploy.sh would, and exits
-# with FAKE_SSH_CODE. With FAKE_BOX set it is a box instead: it runs the
-# command string under bash in a stand-in login directory whose deploy.sh is a
-# stub, and with FAKE_BOX_DROP=pipe the reader of that output goes away after
-# one line, as a dropped connection's does. The wrong-key case points
+# that logs its arguments and its standard input (apart), prints two PASS
+# lines as deploy.sh would, and exits with FAKE_SSH_CODE. With FAKE_BOX set it
+# is a box instead: it runs the command string under bash in a stand-in login
+# directory whose deploy.sh is a stub, and with FAKE_BOX_DROP=pipe the reader
+# of that output goes away after one line, as a dropped connection's does.
+# There `sudo` is a fake too (#3866): it takes only `-k -S -p '' -g docker`,
+# reads one line from standard input and refuses unless it is the test sudo
+# password, then runs the command with SIGHUP and SIGPIPE back at their
+# defaults; FAKE_SUDO_NOPASSWD reads nothing, as sudo with a NOPASSWD rule does. Every run is given that password on its stdin. The wrong-key case points
 # gpg.program at a wrapper that signs with the OTHER key whatever key git asks
 # for; the points-at-HEAD case at one that moves main on while git signs.
 #
@@ -141,6 +145,8 @@ cat > "${BIN}/ssh" << 'FAKE'
   printf ' <%s>' "$@"
   printf '\n'
 } >> "${FAKE_LOG}"
+# The box's own stdin is ssh's: kept for a box, recorded apart otherwise.
+[ -n "${FAKE_BOX:-}" ] || cat > "${FAKE_LOG}.stdin"
 if [ -n "${FAKE_BOX:-}" ]; then
   cd "${FAKE_BOX}" || exit 1
   for last in "$@"; do :; done
@@ -189,8 +195,28 @@ git -C "${MOVE_CLONE}" -c user.name=Fixture -c user.email=fixture@example.org -c
   commit --quiet --allow-empty -m moved > /dev/null 2>&1
 exec gpg "$@"
 FAKE
+# sudo as the box's command runs it: -k -S -p '' -g docker, then the command.
+cat > "${BIN}/sudo" << 'FAKE'
+#!/usr/bin/env bash
+[ "$1" = -k ] && [ "$2" = -S ] && [ "$3" = -p ] && [ "$4" = '' ] && [ "$5" = -g ] && [ "$6" = docker ] || exit 64
+shift 6
+if [ -z "${FAKE_SUDO_NOPASSWD:-}" ]; then
+  IFS= read -r given || exit 1
+  [ "${given}" = "${FAKE_SUDO_PASSWORD}" ] || {
+    printf 'Sorry, try again.\n' >&2
+    exit 1
+  }
+fi
+# The command gets SIGHUP and SIGPIPE at their defaults, the worst a sudo
+# could do with the ones it was handed ignored: the command must ignore them
+# itself. bash cannot reset a signal ignored at its start; perl can.
+exec perl -e '$SIG{HUP} = "DEFAULT"; $SIG{PIPE} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127' -- "$@"
+FAKE
 chmod +x "${BIN}"/*
-export FAKE_LOG="${tmp}/log"
+SUDO_PASSWORD='sudo password for tests'
+printf '%s\n' "${SUDO_PASSWORD}" > "${tmp}/password"
+printf 'not it\n' > "${tmp}/wrong-password"
+export FAKE_LOG="${tmp}/log" FAKE_SUDO_PASSWORD="${SUDO_PASSWORD}"
 
 # The stand-in box: deploy.sh is a stub that prints a line, meets the drop
 # (FAKE_BOX_DROP: pipe, the reader gone; hup, a SIGHUP), prints two more and
@@ -198,6 +224,7 @@ export FAKE_LOG="${tmp}/log"
 BOXDIR="${tmp}/box"
 mkdir -p "${BOXDIR}/onyourleft/apps/instance/deploy/vps"
 cat > "${BOXDIR}/onyourleft/apps/instance/deploy/vps/deploy.sh" << 'STUB'
+cat > "${FAKE_BOX}/stdin"
 printf 'PASS stub -- started\n'
 case "${FAKE_BOX_DROP:-}" in
   pipe)
@@ -226,17 +253,18 @@ new_clone() {
   ORIGIN_BEFORE="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
 }
 
-# run_release <args...>: stdout in $out, the exit code in $code.
+# run_release <args...>: stdout in $out, the exit code in $code. Its stdin is
+# the test sudo password, or the file RELEASE_STDIN names.
 run_release() {
   out="$(PATH="${BIN}:${PATH}" OYL_VPS_SSH_HOST="${OYL_VPS_SSH_HOST-${HOST}}" \
-    bash "${CLONE}/apps/instance/deploy/vps/oyl-release.sh" "$@" 2> /dev/null)"
+    bash "${CLONE}/apps/instance/deploy/vps/oyl-release.sh" "$@" 2> /dev/null < "${RELEASE_STDIN:-${tmp}/password}")"
   code=$?
 }
 
 ssh_calls() { grep -c '^ssh ' "${FAKE_LOG}"; }
 # box_command <clone> <args>: the command string a run sends, for deploy.sh <args>.
 box_command() {
-  printf '%s' "trap '' PIPE HUP; cd -- ${1} 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec bash apps/instance/deploy/vps/deploy.sh ${2}"
+  printf '%s' "trap '' PIPE HUP; cd -- ${1} 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec sudo -k -S -p '' -g docker bash -c 'trap \"\" PIPE HUP; exec bash \"\$0\" \"\$@\" < /dev/null' apps/instance/deploy/vps/deploy.sh ${2}"
 }
 origin_unchanged() {
   [ "$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')" = "${ORIGIN_BEFORE}" ]
@@ -250,7 +278,7 @@ clean_output() {
     [ -z "${line}" ] && continue
     case "${line}" in 'PASS '* | 'FAIL '*) ;; *) return 1 ;; esac
   done <<< "${out}"
-  for value in "${PINNED}" "${OTHER}" "$(git -C "${CLONE}" rev-parse HEAD)" "${HOST}"; do
+  for value in "${PINNED}" "${OTHER}" "$(git -C "${CLONE}" rev-parse HEAD)" "${HOST}" "${SUDO_PASSWORD}"; do
     case "${out}" in *"${value}"*) return 1 ;; esac
   done
   return 0
@@ -430,9 +458,61 @@ $(cat "${FAKE_LOG}")"
   bad 'a good run then runs exactly deploy.sh <tag> on the alias, once, and streams its lines'
 fi
 
+# The sudo password (#3866): on ssh's standard input, the one line, and never
+# in an argument or on stdout (clean_output checks that for every run).
+if [ "$(cat "${FAKE_LOG}.stdin" 2> /dev/null)" = "${SUDO_PASSWORD}" ] && ! grep -qF -- "${SUDO_PASSWORD}" "${FAKE_LOG}"; then
+  ok "the sudo password goes to ssh on its standard input, never in an argument"
+else
+  out="$(cat "${FAKE_LOG}")"
+  bad "the sudo password goes to ssh on its standard input, never in an argument"
+fi
+
+new_clone
+RELEASE_STDIN=/dev/null run_release --rollback
+if [ "${code}" -eq 1 ] && clean_output && [ "$(ssh_calls)" -eq 0 ] &&
+  [ "${out}" = 'FAIL sudo -- no sudo password was given: deploy.sh runs on the box under sudo -g docker (docs/self-hosting/vps.md section 6.4)' ]; then
+  ok 'with no sudo password given, nothing is sent to the box'
+else
+  bad 'with no sudo password given, nothing is sent to the box'
+fi
+
+# On the stand-in box: the right password runs deploy.sh under sudo -g docker,
+# a wrong one never starts it, and says so.
+new_clone
+rm -f "${BOXDIR}/finished" "${BOXDIR}/stdin"
+FAKE_BOX="${BOXDIR}" run_release --rollback --interrupt-rides
+if [ "${code}" -eq 0 ] && clean_output && [ "$(cat "${BOXDIR}/finished" 2> /dev/null)" = '--rollback --interrupt-rides' ] &&
+  [ "$(tail -n 1 <<< "${out}")" = 'PASS stub -- the last line' ]; then
+  ok 'on the box, sudo takes the password and runs deploy.sh with the docker group and its arguments'
+else
+  bad 'on the box, sudo takes the password and runs deploy.sh with the docker group and its arguments'
+fi
+new_clone
+rm -f "${BOXDIR}/finished"
+FAKE_BOX="${BOXDIR}" RELEASE_STDIN="${tmp}/wrong-password" run_release --rollback
+if [ "${code}" -eq 1 ] && clean_output && [ ! -e "${BOXDIR}/finished" ] &&
+  [ "${out}" = 'FAIL sudo -- deploy.sh did not start on the box: sudo refused it (a wrong password, or no sudo rule for the docker group; ssh printed why)' ]; then
+  ok 'a sudo password the box refuses never starts deploy.sh, and the FAIL line says why'
+else
+  bad 'a sudo password the box refuses never starts deploy.sh, and the FAIL line says why'
+fi
+# A sudo that asks for no password (a NOPASSWD rule) leaves the line unread:
+# deploy.sh's standard input is /dev/null all the same, so it never sees it.
+new_clone
+rm -f "${BOXDIR}/finished" "${BOXDIR}/stdin"
+FAKE_BOX="${BOXDIR}" FAKE_SUDO_NOPASSWD=1 run_release --rollback
+if [ "${code}" -eq 0 ] && [ "$(cat "${BOXDIR}/finished" 2> /dev/null)" = --rollback ] &&
+  [ -f "${BOXDIR}/stdin" ] && [ ! -s "${BOXDIR}/stdin" ]; then
+  ok "deploy.sh's standard input is never the password, even when sudo does not read it"
+else
+  out="${out}
+stdin: $(cat "${BOXDIR}/stdin" 2> /dev/null)"
+  bad "deploy.sh's standard input is never the password, even when sudo does not read it"
+fi
+
 new_clone
 FAKE_SSH_CODE=1 run_release 0.3.0
-if [ "${code}" -eq 1 ] && [ "$(ssh_calls)" -eq 1 ]; then
+if [ "${code}" -eq 1 ] && [ "$(ssh_calls)" -eq 1 ] && ! grep -qF 'FAIL sudo' <<< "${out}"; then
   ok "deploy.sh's FAIL exit code is oyl-release's"
 else
   bad "deploy.sh's FAIL exit code is oyl-release's"
@@ -614,7 +694,7 @@ printf 'changed\n' >> "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint
 tags_before="$(git -C "${CLONE}" tag -l)"
 FAKE_SSH_CODE=1 run_release --rollback
 if [ "${code}" -eq 1 ] && origin_unchanged && [ "$(ssh_calls)" -eq 1 ] &&
-  grep -qF 'exec bash apps/instance/deploy/vps/deploy.sh --rollback>' "${FAKE_LOG}" &&
+  grep -qxF "ssh <--> <${HOST}> <$(box_command onyourleft --rollback)>" "${FAKE_LOG}" &&
   [ "$(git -C "${CLONE}" tag -l)" = "${tags_before}" ]; then
   ok '--rollback runs deploy.sh --rollback on the box, whatever the clone, with its exit code'
 else
@@ -626,7 +706,7 @@ fi
 new_clone
 run_release --rollback --interrupt-rides
 if [ "${code}" -eq 0 ] && [ "$(ssh_calls)" -eq 1 ] &&
-  grep -qF 'exec bash apps/instance/deploy/vps/deploy.sh --rollback --interrupt-rides>' "${FAKE_LOG}"; then
+  grep -qxF "ssh <--> <${HOST}> <$(box_command onyourleft '--rollback --interrupt-rides')>" "${FAKE_LOG}"; then
   ok '--rollback --interrupt-rides passes both on'
 else
   bad '--rollback --interrupt-rides passes both on'
