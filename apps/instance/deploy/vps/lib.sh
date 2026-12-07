@@ -435,8 +435,19 @@ VPS_SECURITY_TXT_MIN_DAYS=30
 # vps_iso_epoch <time>: an RFC 3339 time as restic writes it (fractional
 # seconds, `Z` or an offset), as Unix seconds. Arithmetic, not `date -d`,
 # which a Mac's date does not have. False for anything else.
+#
+# Every field is range-checked (#3899): month 01-12, a day that month has
+# (29 February only in a leap year), hour 00-23, minute and second 00-59, and
+# an offset no further than 14:00 either way with minutes 00-59. Node's
+# Date.parse, which the instance reads OYL_INSTANCE_SECURITY_EXPIRES with,
+# refuses month 13, a day or month of 00, hour 25 and second 60; a check here
+# that let them through passed the deploy preflight with a typo the instance
+# then refused at start, which sets off the rollback. Where this is STRICTER
+# than Date.parse (31 April, 30 February, hour 24, an offset past 14:00,
+# which no time zone has), it refuses a value the instance would have read:
+# a refusal before anything changes, never one after.
 vps_iso_epoch() {
-  local y mo d h mi s tz off=0 era yoe mp doy doe
+  local y mo d h mi s tz oh om off=0 last
   [[ "$1" =~ ^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] ||
     return 1
   y=$((10#${BASH_REMATCH[1]}))
@@ -446,17 +457,129 @@ vps_iso_epoch() {
   mi=$((10#${BASH_REMATCH[5]}))
   s=$((10#${BASH_REMATCH[6]}))
   tz="${BASH_REMATCH[8]}"
+  [ "${mo}" -ge 1 ] && [ "${mo}" -le 12 ] || return 1
+  case "${mo}" in
+    2)
+      last=28
+      if [ $((y % 4)) -eq 0 ] && { [ $((y % 100)) -ne 0 ] || [ $((y % 400)) -eq 0 ]; }; then last=29; fi
+      ;;
+    4 | 6 | 9 | 11) last=30 ;;
+    *) last=31 ;;
+  esac
+  [ "${d}" -ge 1 ] && [ "${d}" -le "${last}" ] || return 1
+  [ "${h}" -le 23 ] && [ "${mi}" -le 59 ] && [ "${s}" -le 59 ] || return 1
   if [ "${tz}" != Z ]; then
-    off=$((10#${tz:1:2} * 3600 + 10#${tz:4:2} * 60))
+    oh=$((10#${tz:1:2}))
+    om=$((10#${tz:4:2}))
+    [ "${om}" -le 59 ] && [ $((oh * 60 + om)) -le $((14 * 60)) ] || return 1
+    off=$((oh * 3600 + om * 60))
     [ "${tz:0:1}" = - ] && off=$((-off))
   fi
-  # Days since 1970-01-01, the civil-calendar algorithm: the year starts in
-  # March, so the leap day is the year's last.
+  printf '%s' $(($(_vps_civil_epoch "${y}" "${mo}" "${d}" "${h}" "${mi}" "${s}") - off))
+}
+
+# _vps_civil_epoch <year> <month> <day> <hour> <minute> <second>: the UTC time
+# as Unix seconds, with no range check: a day past the month's end runs on
+# into the next month, as JavaScript's Date does (vps_year_ahead_epoch needs
+# that). Days since 1970-01-01, the civil-calendar algorithm: the year starts
+# in March, so the leap day is the year's last.
+_vps_civil_epoch() {
+  local y="$1" mo="$2" d="$3" era yoe mp doy doe
   [ "${mo}" -le 2 ] && y=$((y - 1))
   era=$((y / 400))
   yoe=$((y - era * 400))
   mp=$(((mo + 9) % 12))
   doy=$(((153 * mp + 2) / 5 + d - 1))
   doe=$((yoe * 365 + yoe / 4 - yoe / 100 + doy))
-  printf '%s' $(((era * 146097 + doe - 719468) * 86400 + h * 3600 + mi * 60 + s - off))
+  printf '%s' $(((era * 146097 + doe - 719468) * 86400 + $4 * 3600 + $5 * 60 + $6))
+}
+
+# vps_year_ahead_epoch: this moment a year on, as Unix seconds, as the
+# instance reckons the limit at start (security-txt.ts: the UTC year plus
+# one, so 29 February runs on to 1 March). Read from the clock now: a check
+# made before the instance starts reckons from an earlier moment, so it never
+# allows a time the start refuses.
+vps_year_ahead_epoch() {
+  local y mo d h mi s
+  read -r y mo d h mi s <<< "$(date -u '+%Y %m %d %H %M %S')"
+  _vps_civil_epoch $((10#${y} + 1)) $((10#${mo})) $((10#${d})) $((10#${h})) $((10#${mi})) $((10#${s}))
+}
+
+# The longest security.txt contact the instance accepts, in characters
+# (security-txt.ts, MAXIMUM_CONTACT_LENGTH).
+VPS_SECURITY_TXT_CONTACT_MAX=500
+
+# vps_security_txt_contact_ok <value>: true when the value, trimmed, is a
+# contact the instance accepts at start (security-txt.ts, contactOf): a
+# `mailto:` address by the instance's own rule, or an `https:` URL with no
+# user name or password (#3899). The instance asks the WHATWG URL parser,
+# which no shell can repeat, so the URL form here is a narrower one that
+# parser always takes: a host of letters, digits and hyphens in dotted labels
+# whose last label starts with a letter (one that is all digits, or 0x and
+# hex, is read as an IPv4 address and may be refused), a port up to 65535,
+# then printable ASCII after a `/`, `?` or `#`; a length in bytes. Anything else is refused,
+# which may refuse a URL the instance would take (an IPv6 literal, a non-ASCII
+# host): before anything changes, never after. Never printed.
+vps_security_txt_contact_ok() {
+  # Byte by byte, whatever the caller's locale: a range or a length in a
+  # UTF-8 locale is not the ASCII one meant here.
+  local LC_ALL=C value lower port
+  local mailbox='^[A-Za-z0-9.!#$*+/=^_`{|}~-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$'
+  local label='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
+  local url="^https://((${label}[.])*[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)(:([0-9]{1,5}))?([/?#][[:graph:]]*)?\$"
+  value="$(vps_trim "$1")"
+  [ -n "${value}" ] && [ "${#value}" -le "${VPS_SECURITY_TXT_CONTACT_MAX}" ] || return 1
+  case "${value}" in *[[:space:]]*) return 1 ;; esac
+  lower="$(printf '%s' "${value}" | tr '[:upper:]' '[:lower:]')"
+  case "${lower}" in
+    mailto:*) [[ "${value:7}" =~ ${mailbox} ]] ;;
+    https://*)
+      [[ "${lower}" =~ ${url} ]] || return 1
+      port="${BASH_REMATCH[6]}"
+      [ -z "${port}" ] || [ "$((10#${port}))" -le 65535 ]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# vps_security_txt_refusal <contact> <expires>: true when the instance would
+# start with these two settings (security-txt.ts, readSecurityTxtSettings);
+# otherwise false, printing which refusal it is, a word and never a value:
+#   expires-alone   Expires set, Contact not
+#   contact-alone   Contact set, Expires not
+#   contact         not a contact vps_security_txt_contact_ok takes
+#   form            Expires is not a time vps_iso_epoch takes
+#   far             Expires is more than a year ahead (vps_year_ahead_epoch)
+# Neither set is no file: true. An Expires that has passed is not refused
+# here, as the instance does not refuse it: deploy.sh adds that (#3882).
+# security-txt.preflight.test.ts runs this against the instance's own reader
+# (#3899): every pair the instance refuses, this refuses.
+vps_security_txt_refusal() {
+  local contact expires epoch
+  contact="$(vps_trim "$1")"
+  expires="$(vps_trim "$2")"
+  [ -n "${contact}" ] || [ -n "${expires}" ] || return 0
+  if [ -z "${contact}" ]; then
+    printf 'expires-alone'
+  elif [ -z "${expires}" ]; then
+    printf 'contact-alone'
+  elif ! vps_security_txt_contact_ok "${contact}"; then
+    printf 'contact'
+  elif ! epoch="$(vps_iso_epoch "${expires}")"; then
+    printf 'form'
+  elif [ "${epoch}" -gt "$(vps_year_ahead_epoch)" ]; then
+    printf 'far'
+  else
+    return 0
+  fi
+  return 1
+}
+
+# vps_trim <value>: the value without leading or trailing white space, as the
+# instance trims each setting (String.prototype.trim) before it reads it.
+vps_trim() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "${value}"
 }

@@ -125,10 +125,13 @@ services:
       OYL_INSTANCE_ACCOUNTABLE_PERSON: ${OYL_INSTANCE_ACCOUNTABLE_PERSON:-}
       OYL_INSTANCE_LEGAL_REPRESENTATIVE: ${OYL_INSTANCE_LEGAL_REPRESENTATIVE:-}
       OYL_INSTANCE_PRIVACY_POLICY_URL: ${OYL_INSTANCE_PRIVACY_POLICY_URL:-}
-      # /.well-known/security.txt (#3733, RFC 9116): both, or neither and a
-      # 404. Never a default. An Expires in the past or more than a year
-      # ahead stops the instance at start; check.sh --outside fails 30 days
-      # before it runs out.
+      # /.well-known/security.txt (#3733, RFC 9116): never a default, and the
+      # hosted box sets both (docs/self-hosting/vps.md, section 5.1). One
+      # without the other, or an Expires more than a year ahead, stops the
+      # instance at start, and deploy.sh refuses either before it changes
+      # anything (#3899). An Expires that has passed does NOT stop it: the
+      # file answers 404 from then on (#3882). check.sh --inside, which the
+      # daily check runs, and --outside fail 30 days before it runs out.
       OYL_INSTANCE_SECURITY_CONTACT: ${OYL_INSTANCE_SECURITY_CONTACT:-}
       OYL_INSTANCE_SECURITY_EXPIRES: ${OYL_INSTANCE_SECURITY_EXPIRES:-}
       OYL_INSTANCE_ROOM_WORKERS: ${OYL_INSTANCE_ROOM_WORKERS:-}

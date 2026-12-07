@@ -253,10 +253,14 @@ In `apps/instance/deploy/vps/` on the box:
 
 1. Copy `instance.env.example` to `.env` and fill it in: the image you built, the public hostname
    (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, a backup directory, and your Grafana Cloud
-   stack's Prometheus push URL and user (section 7), and the two `security.txt` settings below. **`.env`
-   holds no secret.** The instance makes its secret key and metrics token itself, in `secrets/`, the first
-   time it starts (ADR 0080 D-4).
-2. Make the two folders the instance's user (uid 1000) writes:
+   stack's Prometheus push URL and user (section 7). **`.env` holds no secret.** The instance makes its
+   secret key and metrics token itself, in `secrets/`, the first time it starts (ADR 0080 D-4).
+2. **Set both `security.txt` settings in `.env`** (below): `OYL_INSTANCE_SECURITY_CONTACT` and
+   `OYL_INSTANCE_SECURITY_EXPIRES`. Do it now, **before** section 7.3's `alerting.sh` turns the daily
+   check on. The daily check passes only when every line of `check.sh --inside` does, and that
+   checklist fails while either is unset, so a box without them sends that one failure every day and
+   hides every other behind it.
+3. Make the two folders the instance's user (uid 1000) writes:
 
    ```bash
    mkdir -p secrets <backup directory>
@@ -264,14 +268,16 @@ In `apps/instance/deploy/vps/` on the box:
    sudo chmod 700 secrets
    ```
 
-3. Start it: `sudo docker compose up -d`. Caddy gets its certificate on the first request to the hostname.
+4. Start it: `sudo docker compose up -d`. Caddy gets its certificate on the first request to the hostname.
 
 **`security.txt`.** The instance serves `/.well-known/security.txt` (RFC 9116) from two settings in
 `.env`: `OYL_INSTANCE_SECURITY_CONTACT`, where to report a vulnerability (an `https:` URL, such as your
 repository's private vulnerability-reporting form, or a `mailto:` address), and
 `OYL_INSTANCE_SECURITY_EXPIRES`, when the file expires (an RFC 3339 time within the next year, such as
-`2027-06-01T00:00:00Z`). Its `Canonical` is `https://<host>/.well-known/security.txt`. Leave both empty
-and it answers 404 ([Operating](../operating-an-instance.md#securitytxt)). ⚠️ Once an `Expires` has
+`2027-06-01T00:00:00Z`). Its `Canonical` is `https://<host>/.well-known/security.txt`
+([Operating](../operating-an-instance.md#securitytxt)). The hosted box sets both: `check.sh` fails
+without them. The instance refuses to start with one alone, with an `Expires` more than a year ahead,
+or with a contact it does not take, and `deploy.sh` refuses each of them first (section 6.2). ⚠️ Once an `Expires` has
 passed, the file **answers 404** (the instance keeps running and logs one line naming the variable).
 `check.sh --inside`, which the daily check runs, and `check.sh --outside` fail once 30 days or fewer
 are left, and `deploy.sh` refuses to deploy with a date that close: set a later time in `.env`, then
@@ -397,9 +403,13 @@ config -q`), which decides: Compose's own message is never printed, since it may
 `.env`, only the name of a required variable it says has no value. It checks `.env` both ways again
 against the tag's `compose.yaml` once it has checked the tag out, so a tag that adds a required value
 is refused before anything is built. A deploy (not a rollback) also stops at once, before the lock,
-when `OYL_INSTANCE_SECURITY_EXPIRES` is set and has passed, is 30 days away or less, or is not an
-RFC 3339 time, saying `nothing was changed`: renew it as section 5.1 says, then deploy again. A
-rollback does not ask, so it never waits on a renewal.
+on a `security.txt` setting the instance would refuse at start: one of the two set without the other,
+a contact that is not an `https:` URL or a `mailto:` address, or an `OYL_INSTANCE_SECURITY_EXPIRES`
+that is not a real RFC 3339 time (a month 13 or an hour 25 is refused) or is more than a year ahead.
+It stops too when that `Expires` has passed or is 30 days away or less: renew it as section 5.1 says,
+then deploy again. Each says `nothing was changed`, names the setting and whether its value came from
+`.env` or the environment, and never prints the value. A rollback does not ask, so it never waits on
+a renewal.
 
 In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 
@@ -708,7 +718,8 @@ first start):
    sudo tee apps/instance/deploy/vps/secrets-alloy/remote-write-token > /dev/null
    ```
 
-3. Run `alerting.sh`. It copies the scripts to `/usr/local/lib/onyourleft/` (root's: PAM and the timers
+3. Check that `.env` sets both `security.txt` settings (section 5.1, step 2): from this step on, the
+   daily check's one failure for them would hide every other. Then run `alerting.sh`. It copies the scripts to `/usr/local/lib/onyourleft/` (root's: PAM and the timers
    never run the checkout, which the ops user can write), hooks the push into PAM, turns the two timers
    on, makes `secrets-alloy/` and its files Alloy's (uid 473, mode 0400) with a copy of the instance's
    metrics token, and checks the two root-only files. It prints `PASS`/`FAIL` lines and nothing else, and
