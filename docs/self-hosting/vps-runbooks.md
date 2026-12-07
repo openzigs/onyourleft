@@ -182,28 +182,35 @@ so it fits inside one hour's allowance (or is spread over several), and to the a
 riders' traffic. Nothing on the box detects a copy leaving; the login pushes, the daily check and this
 list are what you have.
 
-| Role | Who sends it | When |
-| --- | --- | --- |
-| riders' answers (HTTPS and room sockets, 443) | Caddy | always: the bulk of the traffic |
-| Ubuntu's archive and security mirrors | apt, unattended-upgrades | daily |
-| Docker's and Tailscale's apt repositories | apt, unattended-upgrades | daily |
-| Tailscale's coordination and relay servers, and the tailnet peers | tailscaled | always |
-| the time servers (NTP) | systemd-timesyncd | always |
-| the provider's DNS resolvers | the host and Docker | always |
-| Let's Encrypt's ACME API | Caddy | at issue and renewal, about every 60 days |
-| the git host of this repository | `deploy.sh` (`git fetch` of the tag and `main`) | at each deploy |
-| the image registries (the project's mirror and Docker Hardened Images, with the signing key and attestations) | `docker build`, `cosign`, `regctl`, `verify-dhi-image.sh` | at each deploy |
-| the npm registry | the instance image's `pnpm install` in `docker build` | at each deploy |
-| the vulnerability database | `trivy`, in the deploy's image scan | at each deploy |
-| the B2 bucket's S3 endpoint | restic | every 6 hours, and the weekly check |
-| the storage provider's native API (B2's sign-in, and the API host it answers with) | `check.sh --inside`, which reads the box's key's capabilities and the bucket's lifecycle rule there, since the S3 API cannot say | daily, from `daily-check.sh`, and at each run by hand |
-| the git host's release downloads (restic's source tarball, and the asset storage the download redirects to) | `restic.sh build` | at each restic build |
-| the Go module proxy (`proxy.golang.org`), and a module's own source host for one the proxy does not have | `go build` in `restic/Dockerfile`'s build stage: restic's source tarball carries no `vendor/` folder, so the build downloads every module, each checked against the tarball's `go.sum`. The image sets no `GOPROXY`, so Go's default applies: the proxy, then `direct` | at each restic build |
-| Grafana Cloud's Prometheus push endpoint | Alloy | always, every scrape interval |
-| healthchecks.io | the daily check, restic's timers | daily and every 6 hours |
-| the ntfy server | the login push, the daily check | at each SSH login, `sudo` or failed check |
-| the mail provider's SMTP submission host, over TLS on 465 or 587 ([vps.md 5.5](vps.md#55-email-recovery-optional)) | the instance, with email recovery on ([#3508](https://github.com/openzigs/onyourleft/issues/3508)) | at each recovery or sign-in mail |
-| the AI model provider | the instance, for a rider's own hosted model key or the instance's analysis model ([#3513](https://github.com/openzigs/onyourleft/issues/3513)) | at each analysis job, when one is configured |
+The last column is the key exchange the link uses
+([#3902](https://github.com/openzigs/onyourleft/issues/3902), [vps.md section 10](vps.md#10-quantum-safe-transport)):
+**hybrid** is X25519 with ML-KEM-768, which a future quantum computer cannot read back from a recording;
+**classical** is X25519 alone. It was measured on 2026-12-07 from a client that offered only the
+hybrid group, against each provider's public endpoint (vps.md 10.3 says how). It changes when a provider
+or a package changes, so measure again before you rely on it.
+
+| Role | Who sends it | When | Key exchange (measured 2026-12-07) |
+| --- | --- | --- | --- |
+| riders' answers (HTTPS and room sockets, 443) | Caddy | always: the bulk of the traffic | hybrid with every client that offers it (vps.md 10.1); X25519 otherwise |
+| Ubuntu's archive and security mirrors | apt, unattended-upgrades | daily | none: plain HTTP, its indexes signed |
+| Docker's and Tailscale's apt repositories | apt, unattended-upgrades | daily | classical: apt's TLS (GnuTLS 3.8.3 on 24.04) has no ML-KEM, though both servers offer it |
+| Tailscale's coordination and relay servers, and the tailnet peers | tailscaled | always | classical: WireGuard and the control protocol use Curve25519 |
+| the time servers (NTP) | systemd-timesyncd | always | none: unencrypted |
+| the provider's DNS resolvers | the host and Docker | always | none: unencrypted |
+| Let's Encrypt's ACME API | Caddy | at issue and renewal, about every 60 days | classical: the server offers X25519 alone |
+| the git host of this repository | `deploy.sh` (`git fetch` of the tag and `main`) | at each deploy | classical: the server offers X25519 alone |
+| the image registries (the project's mirror and Docker Hardened Images, with the signing key and attestations) | `docker build`, `cosign`, `regctl`, `verify-dhi-image.sh` | at each deploy | classical from the project's mirror; Docker Hardened Images' registry offers hybrid |
+| the npm registry | the instance image's `pnpm install` in `docker build` | at each deploy | classical: the server offers X25519 alone |
+| the vulnerability database | `trivy`, in the deploy's image scan | at each deploy | hybrid from `mirror.gcr.io`, trivy's first choice; classical from its fallback on the git host's registry |
+| the B2 bucket's S3 endpoint | restic | every 6 hours, and the weekly check | classical: B2 offers X25519 alone; restic encrypts every snapshot first |
+| the storage provider's native API (B2's sign-in, and the API host it answers with) | `check.sh --inside`, which reads the box's key's capabilities and the bucket's lifecycle rule there, since the S3 API cannot say | daily, from `daily-check.sh`, and at each run by hand | classical: B2 offers X25519 alone, and the host's `curl` has no ML-KEM |
+| the git host's release downloads (restic's source tarball, and the asset storage the download redirects to) | `restic.sh build` | at each restic build | classical: the host's `curl` has no ML-KEM (the asset storage offers it) |
+| the Go module proxy (`proxy.golang.org`), and a module's own source host for one the proxy does not have | `go build` in `restic/Dockerfile`'s build stage: restic's source tarball carries no `vendor/` folder, so the build downloads every module, each checked against the tarball's `go.sum`. The image sets no `GOPROXY`, so Go's default applies: the proxy, then `direct` | at each restic build | hybrid: Go, and the proxy offers it |
+| Grafana Cloud's Prometheus push endpoint | Alloy | always, every scrape interval | hybrid: Alloy (Go) and the endpoint both offer it |
+| healthchecks.io | the daily check, restic's timers | daily and every 6 hours | classical: the host's `curl` has no ML-KEM; the server offers hybrid |
+| the ntfy server | the login push, the daily check | at each SSH login, `sudo` or failed check | classical: the host's `curl` has no ML-KEM; the server offers hybrid |
+| the mail provider's SMTP submission host, over TLS on 465 or 587 ([vps.md 5.5](vps.md#55-email-recovery-optional)) | the instance, with email recovery on ([#3508](https://github.com/openzigs/onyourleft/issues/3508)) | at each recovery or sign-in mail | hybrid: Node 26 and the provider, on 465 and with STARTTLS on 587 |
+| the AI model provider | the instance, for a rider's own hosted model key or the instance's analysis model ([#3513](https://github.com/openzigs/onyourleft/issues/3513)) | at each analysis job, when one is configured | hybrid: Node 26, and both providers ADR 0105 names offer it |
 
 ## 4. Go/no-go before the first invite
 

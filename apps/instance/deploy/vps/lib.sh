@@ -359,6 +359,39 @@ vps_leaked() {
   return "${found}"
 }
 
+# --- quantum-safe transport (#3902) -------------------------------------------
+
+# The SSH key exchanges that are hybrid post-quantum, the preferred first:
+# ML-KEM-768 with X25519 (OpenSSH 9.9 and later), and Streamlined NTRU Prime
+# with X25519 under its standard name (9.9 and later) and its older one (8.5
+# and later; the only one Ubuntu 24.04's OpenSSH 9.6 knows). bootstrap.sh
+# offers those the installed OpenSSH knows and nothing else, and check.sh
+# --inside fails an sshd that offers any other.
+VPS_SSH_PQ_KEX='mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com'
+
+# vps_ssh_pq_kex: read `ssh -Q kex` on stdin; print the names in
+# VPS_SSH_PQ_KEX that it lists, in that order, comma-separated, as
+# KexAlgorithms takes them. False when it lists none.
+vps_ssh_pq_kex() {
+  local known kex out=''
+  known="$(cat)"
+  for kex in ${VPS_SSH_PQ_KEX}; do
+    grep -qxF -- "${kex}" <<< "${known}" && out="${out:+${out},}${kex}"
+  done
+  [ -n "${out}" ] || return 1
+  printf '%s' "${out}"
+}
+
+# vps_ssh_kex_pq_only <list>: true when the comma-separated list (sshd -T's
+# kexalgorithms) is not empty and every name in it is in VPS_SSH_PQ_KEX.
+vps_ssh_kex_pq_only() {
+  local kex
+  [ -n "$1" ] || return 1
+  for kex in ${1//,/ }; do
+    case " ${VPS_SSH_PQ_KEX} " in *" ${kex} "*) ;; *) return 1 ;; esac
+  done
+}
+
 # --- the off-box backup (#3731) ----------------------------------------------
 # What restic.sh, check.sh and restore-drill.sh share.
 
