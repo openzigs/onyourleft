@@ -4,14 +4,22 @@
  * The words of the two mails an instance sends (#1194, ADR 0047 D-8): the
  * recovery code, and the code that confirms a recovery address.
  *
- * ⚠️ **Each carries its token as a code to TYPE into the app, and never a
- * link of any kind** — no `https:` URL on the instance's origin or any other,
- * no custom scheme and no App Link. A link opened in a browser would send the
- * token through the tunnel in plaintext, and the edge could redeem it in a
- * sealed `recover` signed with a key of its own; a custom scheme can be
+ * ⚠️ **Each carries its token as a code to TYPE into the app, and by default
+ * never a link of any kind** — no `https:` URL on the instance's origin or any
+ * other, no custom scheme and no App Link. A link opened in a browser would
+ * send the token through the tunnel in plaintext, and the edge could redeem it
+ * in a sealed `recover` signed with a key of its own; a custom scheme can be
  * claimed by any app on the phone (RFC 8252). `recovery-addresses.test.ts (§"mail carries no URL")` holds
  * both bodies to that, and `docs/operating-an-instance.md` says it to a
  * mailer's author: send this text as it is.
+ *
+ * ⚠️ **The one exception is ADR 0105 D-2.3 (#3509)**: where the operator
+ * declared that TLS ends on the box (`OYL_INSTANCE_TLS_ENDS_ON_BOX`) and the
+ * origin is `https:`, the recovery and confirmation mails ALSO carry an
+ * `https:` link on the instance's own origin — {@link RECOVER_LINK_PATH} or
+ * {@link CONFIRM_LINK_PATH} — with the token in the link's FRAGMENT, never
+ * its path or query. The page it opens shows the code and redeems nothing
+ * (`mail-link-page.ts`). The typed code stays in every mail.
  *
  * ⚠️ **The wording is a DRAFT for the owner's approval** (ADR 0047 D-14 Q6),
  * proposed in #1194's pull request. Change a sentence here and in the pull
@@ -21,7 +29,7 @@
 /** A mail, as the instance writes it: the operator's mailer sends it as it is. */
 export interface RecoveryMailText {
   readonly subject: string;
-  /** Plain text. Holds the code, and no URL. */
+  /** Plain text. Holds the code; a URL only as ADR 0105 D-2.3 allows (above). */
   readonly text: string;
 }
 
@@ -38,8 +46,35 @@ export function mailDay(unixSeconds: number): string {
 export const TYPE_THIS_CODE_TEXT =
   'Type this code into the On Your Left app, on the device that asked for it. It is not a link, and nothing in this mail is one: do not paste it into a web page.';
 
-/** The recovery mail (`POST /v1/auth/recover/email`). */
-export function recoveryMailText(token: string): RecoveryMailText {
+/** Where a recovery mail's link opens (#3509, ADR 0105 D-2.3): the token follows in the fragment. */
+export const RECOVER_LINK_PATH = '/app/recover';
+/** Where a confirmation mail's link opens (#3509, ADR 0105 D-2.3). */
+export const CONFIRM_LINK_PATH = '/app/confirm';
+
+/**
+ * A mail's link (#3509): `base` is the instance's own `https:` origin, and
+ * the token goes in the FRAGMENT, which a browser never sends to the server,
+ * so it lands in no access log and no proxy log (ADR 0105 D-2.3).
+ */
+export function mailLink(base: string, path: string, token: string): string {
+  return `${base}${path}#${token}`;
+}
+
+/**
+ * The lines a mail with a link ends on, in place of {@link TYPE_THIS_CODE_TEXT}
+ * (#3509): the code is still the way in, and the link only opens the app on
+ * this device, or a page that shows the same code.
+ */
+export function linkLines(link: string): readonly string[] {
+  return [
+    'Type this code into the On Your Left app, on the device that asked for it.',
+    `Or, on that device, open this link, which opens the app with the code: ${link}`,
+    'Opened in a web browser, the link shows the code to type into the app, and does nothing else. Never type the code into a web page.',
+  ];
+}
+
+/** The recovery mail (`POST /v1/auth/recover/email`), with its link where D-2.3 allows one. */
+export function recoveryMailText(token: string, link?: string): RecoveryMailText {
   return {
     subject: 'Your On Your Left recovery code',
     text: [
@@ -47,8 +82,28 @@ export function recoveryMailText(token: string): RecoveryMailText {
       '',
       `Your recovery code: ${token}`,
       '',
-      TYPE_THIS_CODE_TEXT,
+      ...(link === undefined ? [TYPE_THIS_CODE_TEXT] : linkLines(link)),
       'It works once, for 30 minutes. If you did not ask for it, ignore this mail: nothing changes until the code is typed in.',
+    ].join('\n'),
+  };
+}
+
+/**
+ * The billing mail (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1): a code for the
+ * web account page, and for nothing else. It never carries a link yet: the
+ * page it would open is #3517's, and until it is served the code is typed
+ * into it.
+ */
+export function billingMailText(token: string): RecoveryMailText {
+  return {
+    subject: 'Your On Your Left account page code',
+    text: [
+      'Somebody asked to open the account page of the On Your Left account that uses this address, where its subscription is managed.',
+      '',
+      `Your account page code: ${token}`,
+      '',
+      'Type this code into the account page that asked for it. It opens that page and nothing else: it cannot sign a device in, recover the account or reach your rides.',
+      'It works once, for 15 minutes. If you did not ask for it, ignore this mail: nothing changes until the code is typed in.',
     ].join('\n'),
   };
 }
@@ -59,7 +114,11 @@ export function recoveryMailText(token: string): RecoveryMailText {
  * finds two mails at one address types the code their own device asked for
  * (review L2).
  */
-export function confirmationMailText(token: string, askedByAddedAt: number): RecoveryMailText {
+export function confirmationMailText(
+  token: string,
+  askedByAddedAt: number,
+  link?: string,
+): RecoveryMailText {
   return {
     subject: 'Confirm your On Your Left recovery address',
     text: [
@@ -67,7 +126,7 @@ export function confirmationMailText(token: string, askedByAddedAt: number): Rec
       '',
       `Your confirmation code: ${token}`,
       '',
-      TYPE_THIS_CODE_TEXT,
+      ...(link === undefined ? [TYPE_THIS_CODE_TEXT] : linkLines(link)),
       'It works once, for 24 hours. A new address recovers nothing for a week after it is confirmed. If you did not ask for this, ignore this mail.',
     ].join('\n'),
   };

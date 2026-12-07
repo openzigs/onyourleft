@@ -7,9 +7,16 @@ import type { CameraController } from '../camera/session';
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
 import { cardRefusalText, codeWithCard, readCodeWithCard } from '../instance/instance-pin';
-import type { ConnectOutcome, InstancePort } from '../instance/instance-port';
+import type { ConnectOutcome, InstancePort, SignUpAsks } from '../instance/instance-port';
 import { CardScanner, CONNECT_CHOICE_CLASS } from './CardScanner';
 import { type ClaimProgress, OWNER_CLAIM_TEXT, OwnerClaim } from './OwnerClaim';
+import {
+  EMPTY_SIGN_UP,
+  SIGN_UP_TEXT,
+  SignUpFields,
+  signUpToSend,
+  type SignUpDraft,
+} from './SignUpFields';
 
 /**
  * **The Connect screen with no server yet: one scan, then one question** —
@@ -219,6 +226,34 @@ export function ConnectFlow({
   const [mismatch, setMismatch] = useState(false);
   /** The paste box was opened by its link: it takes the focus as it appears. */
   const [pasteOpened, setPasteOpened] = useState(false);
+  /**
+   * What the card's instance asks a new rider for (#3509): unknown until the
+   * first press of Connect asks it, so nothing is sent before that press.
+   */
+  const [asks, setAsks] = useState<SignUpAsks | undefined>(undefined);
+  const [signUp, setSignUp] = useState<SignUpDraft>(EMPTY_SIGN_UP);
+  const stepCard =
+    step.kind === 'card' ? step.card : step.kind === 'invite' ? step.line : undefined;
+  useEffect(() => {
+    setAsks(undefined);
+    setSignUp(EMPTY_SIGN_UP);
+  }, [stepCard]);
+
+  /**
+   * Connect with `card` (#3509): the first press asks the instance what a new
+   * rider gives it, and where it asks for anything, shows the fields and
+   * connects on the next press; an instance that asks for nothing is
+   * connected to at once.
+   */
+  async function connectWith(card: string): Promise<ConnectOutcome> {
+    let asked = asks;
+    if (asked === undefined) {
+      asked = await port.signUpAsks(card);
+      setAsks(asked);
+      if (asked !== 'off') return { kind: 'refused', text: SIGN_UP_TEXT.askedFirst };
+    }
+    return port.connect(address, name, card, signUpToSend(asked, signUp));
+  }
   const headingId = useId();
   const pasteId = useId();
   const addressId = useId();
@@ -341,10 +376,18 @@ export function ConnectFlow({
           aria-labelledby={headingId}
           onSubmit={(event) => {
             event.preventDefault();
-            void send(() => port.connect(address, name, card), 'step');
+            void send(() => connectWith(card), 'step');
           }}
         >
           {nameField}
+          <SignUpFields
+            asks={asks ?? 'off'}
+            draft={signUp}
+            onChange={(next) => {
+              setSignUp(next);
+              setRefusal(undefined);
+            }}
+          />
           <p className="oyl-muted">{NOTHING_SENT_UNTIL_CONNECT}</p>
           <Button type="submit" disabled={busy}>
             Connect

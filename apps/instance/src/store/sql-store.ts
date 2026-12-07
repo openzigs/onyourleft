@@ -571,11 +571,55 @@ export interface Registration {
    */
   readonly inviteCodeSha256?: string;
   /**
+   * The username the rider chose, already checked and case-folded
+   * (#3509, `auth/username.ts`). Held by another athlete, the registration
+   * throws {@link UsernameTakenError} and writes nothing.
+   */
+  readonly username?: string;
+  /** The rider gave the explicit consent to health data as they registered (#3509, ADR 0105 D-4.5): when. */
+  readonly healthDataConsentedAt?: number;
+  /**
    * Only from the operator's `load-accounts add` (#1383): when it made this
    * throwaway account, so `load-accounts erase` can find it and nothing else.
    * Registration over HTTP never sets it.
    */
   readonly loadRunAt?: number;
+}
+
+/** A registration's username is another athlete's (#3509): nothing was written. */
+export class UsernameTakenError extends Error {
+  override readonly name = 'UsernameTakenError';
+  constructor() {
+    super('That username is taken.');
+  }
+}
+
+/**
+ * What an athlete's own account holds beyond {@link AthleteRecord} (#3509):
+ * read only for the athlete themselves — their account, their export — and
+ * never by a read another rider reaches.
+ */
+export interface AccountDetails {
+  /** The case-folded username, or `null` for none. */
+  readonly username: string | null;
+  /** When the rider consented to health data at sign-up, or `null`. */
+  readonly healthDataConsentedAt: number | null;
+}
+
+/** A mailed billing token, as its SHA-256 (#3509, ADR 0106 D-5.1). */
+export interface BillingTokenWrite {
+  readonly tokenSha256: string;
+  readonly athleteId: string;
+  /** The established address it was mailed to. */
+  readonly address: string;
+  readonly expiresAt: number;
+}
+
+/** A billing session, as its SHA-256 (#3509): billing alone. */
+export interface BillingSession {
+  readonly tokenSha256: string;
+  readonly athleteId: string;
+  readonly expiresAt: number;
 }
 
 /** A moderator's invitation, as its SHA-256 (#775). */
@@ -1984,6 +2028,42 @@ export interface SqlStore {
   ): Promise<RevokeOutcome>;
   /** A new athlete with their first key and recovery codes, in one transaction (#772). */
   registerAthlete(registration: Registration): Promise<void>;
+
+  /** The athlete's username and health-data consent (#3509): for the athlete alone. */
+  accountDetails(athleteId: string): Promise<AccountDetails>;
+  /**
+   * The athlete holding a case-folded username, or `undefined` (#3509). A
+   * sign-in lookup: its caller answers the same either way (ADR 0105 D-2.2).
+   */
+  findAthleteByUsername(username: string): Promise<string | undefined>;
+  /**
+   * Set or change an athlete's username (#3509), in one transaction that
+   * checks it is free: `taken` when another athlete holds it, and nothing
+   * written; `not_found` when the athlete is gone.
+   */
+  setUsername(
+    athleteId: string,
+    username: string,
+    at: number,
+  ): Promise<'set' | 'taken' | 'not_found'>;
+  /** Keep a mailed billing token's SHA-256 (#3509). */
+  putBillingToken(token: BillingTokenWrite): Promise<void>;
+  /**
+   * Spend a billing token and open the billing session it buys, together
+   * (#3509, ADR 0105 D-2.3): single use, and only before it expires. Reads
+   * `billing_token` alone, so no recovery, confirmation or link code is one.
+   * Its address is re-checked as it is spent, as every mailed token's is (ADR
+   * 0047 D-8): no longer bound to the athlete, or bound after `heldSince`, it
+   * is `unbound`, and spent all the same.
+   */
+  redeemBillingToken(
+    tokenSha256: string,
+    at: number,
+    heldSince: number,
+    session: Omit<BillingSession, 'athleteId'>,
+  ): Promise<Take<{ athleteId: string }> | { readonly outcome: 'unbound' }>;
+  /** A billing session by its SHA-256 (#3509), or `undefined`. Read by billing alone (#3517). */
+  findBillingSession(tokenSha256: string): Promise<BillingSession | undefined>;
 
   /**
    * Hold the instance's ONE hosted model key (#1097), sealed, for `athleteId`
@@ -4546,8 +4626,27 @@ function storeOver(
               adult_confirmed_at: registration.adultConfirmedAt ?? null,
               activated_at: athlete.registrationState === 'active' ? athlete.createdAt : null,
               load_run_at: registration.loadRunAt ?? null,
+              health_data_consented_at: registration.healthDataConsentedAt ?? null,
             })
             .execute();
+          if (registration.username !== undefined) {
+            // Checked in the transaction that writes, so two sign-ups for one
+            // name at once cannot both have it (#3509).
+            const holder = await trx
+              .selectFrom('athlete_username')
+              .select('athlete_id')
+              .where('username', '=', registration.username)
+              .executeTakeFirst();
+            if (holder !== undefined) throw new UsernameTakenError();
+            await trx
+              .insertInto('athlete_username')
+              .values({
+                athlete_id: athlete.id,
+                username: registration.username,
+                set_at: athlete.createdAt,
+              })
+              .execute();
+          }
           await trx
             .insertInto('device_key')
             .values({
@@ -4585,6 +4684,124 @@ function storeOver(
           }
         }),
       ),
+
+    accountDetails: async (athleteId) => {
+      const username = await db
+        .selectFrom('athlete_username')
+        .select('username')
+        .where('athlete_id', '=', athleteId)
+        .executeTakeFirst();
+      const athlete = await db
+        .selectFrom('athlete')
+        .select('health_data_consented_at')
+        .where('id', '=', athleteId)
+        .executeTakeFirst();
+      return {
+        username: username?.username ?? null,
+        healthDataConsentedAt: athlete?.health_data_consented_at ?? null,
+      };
+    },
+
+    findAthleteByUsername: async (username) =>
+      (
+        await db
+          .selectFrom('athlete_username')
+          .select('athlete_id')
+          .where('username', '=', username)
+          .executeTakeFirst()
+      )?.athlete_id,
+
+    setUsername: (athleteId, username, at) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx): Promise<'set' | 'taken' | 'not_found'> => {
+          const athlete = await trx
+            .selectFrom('athlete')
+            .select('id')
+            .where('id', '=', athleteId)
+            .executeTakeFirst();
+          if (athlete === undefined) return 'not_found';
+          const holder = await trx
+            .selectFrom('athlete_username')
+            .select('athlete_id')
+            .where('username', '=', username)
+            .executeTakeFirst();
+          if (holder !== undefined && holder.athlete_id !== athleteId) return 'taken';
+          await trx
+            .insertInto('athlete_username')
+            .values({ athlete_id: athleteId, username, set_at: at })
+            .onConflict((conflict) =>
+              conflict.column('athlete_id').doUpdateSet({ username, set_at: at }),
+            )
+            .execute();
+          return 'set';
+        }),
+      ),
+
+    putBillingToken: (token) =>
+      exclusive(async () => {
+        await db
+          .insertInto('billing_token')
+          .values({
+            token_sha256: token.tokenSha256,
+            athlete_id: token.athleteId,
+            address: token.address,
+            expires_at: token.expiresAt,
+            used_at: null,
+          })
+          .execute();
+      }),
+
+    redeemBillingToken: (tokenSha256, at, heldSince, session) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const row = await trx
+            .selectFrom('billing_token')
+            .selectAll()
+            .where('token_sha256', '=', tokenSha256)
+            .executeTakeFirst();
+          const outcome = outcomeOf(row, at);
+          if (outcome !== 'spendable' || row === undefined) {
+            return { outcome: outcome === 'spendable' ? 'unknown' : outcome } as const;
+          }
+          await trx
+            .updateTable('billing_token')
+            .set({ used_at: at })
+            .where('token_sha256', '=', tokenSha256)
+            .execute();
+          const bound = await trx
+            .selectFrom('recovery_email')
+            .select('confirmed_at')
+            .where('athlete_id', '=', row.athlete_id)
+            .where('address', '=', row.address)
+            .executeTakeFirst();
+          if (
+            bound === undefined ||
+            !isEstablished({ confirmedAt: bound.confirmed_at }, heldSince)
+          ) {
+            return { outcome: 'unbound' } as const;
+          }
+          await trx
+            .insertInto('billing_session')
+            .values({
+              token_sha256: session.tokenSha256,
+              athlete_id: row.athlete_id,
+              expires_at: session.expiresAt,
+            })
+            .execute();
+          return { outcome: 'taken', athleteId: row.athlete_id } as const;
+        }),
+      ),
+
+    findBillingSession: async (tokenSha256) => {
+      const row = await db
+        .selectFrom('billing_session')
+        .selectAll()
+        .where('token_sha256', '=', tokenSha256)
+        .executeTakeFirst();
+      return row === undefined
+        ? undefined
+        : { tokenSha256: row.token_sha256, athleteId: row.athlete_id, expiresAt: row.expires_at };
+    },
 
     putChallenge: (challenge) =>
       exclusive(async () => {

@@ -186,6 +186,25 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   findSession: {
     notAScopedRead: 'authentication: the token is what names the athlete (#772)',
   },
+  accountDetails: {
+    // The fixture's username is the athlete's own id (#3509), so the row
+    // names whose it is.
+    probe: async (store, athleteId) => {
+      const details = await store.accountDetails(athleteId);
+      return details.username === null ? [] : [{ athleteId: details.username }];
+    },
+  },
+  findAthleteByUsername: {
+    notAScopedRead: 'sign-in: the username is what names the athlete (#3509)',
+  },
+  setUsername: { notAScopedRead: 'a write; sql-store.identity.test.ts holds it to its athlete' },
+  putBillingToken: { notAScopedRead: 'a write' },
+  redeemBillingToken: {
+    notAScopedRead: 'billing sign-in: the token is what names the athlete (#3509)',
+  },
+  findBillingSession: {
+    notAScopedRead: 'billing authentication: the token is what names the athlete (#3509)',
+  },
   findDeviceKey: {
     notAScopedRead: 'authentication: the public key is what names the athlete (#772)',
   },
