@@ -177,9 +177,16 @@ export GIT_GRAFT_FILE=/dev/null
 #   no credential helper or askpass program, and the plain ssh;
 #   no transport but https, ssh and a local path (no ext::, which runs a
 #     command);
-#   no submodule recursion.
-# A filter, an include, a remote's upload-pack or receive-pack program, or
-# core.alternateRefsCommand in the clone's config (.git/config and the
+#   no submodule recursion;
+#   no commit-graph: an edited objects/info/commit-graph gives a commit
+#     parents it does not have, as a graft would, and made an off-main
+#     commit read as on main.
+# And no pager: GIT_PAGER=cat beats a pager.<cmd> in the clone's config,
+# which git starts when stdout is a terminal (core.pager alone would not
+# beat it). GIT_CONFIG_PARAMETERS is unset: it is the command line's scope
+# too, read after the pairs below, so it would win over them.
+# A filter, an include, a remote's upload-pack or receive-pack program,
+# core.alternateRefsCommand or gc.recentObjectsHook in the clone's config (.git/config and the
 # worktree's config.worktree) is refused in the preflight (unsafe_clone_config): a
 # filter's and an include's names are the clone's own, and git takes the
 # FIRST upload-pack it reads, not the last, so no setting here can override
@@ -192,13 +199,15 @@ pin_git_config() {
     credential.helper '' core.askPass false core.sshCommand ssh
     protocol.allow never protocol.https.allow always protocol.ssh.allow always protocol.file.allow always
     submodule.recurse false fetch.recurseSubmodules false
+    core.commitGraph false
   )
   local i=0
   while [ "$((i * 2))" -lt "${#pairs[@]}" ]; do
     export "GIT_CONFIG_KEY_${i}=${pairs[$((i * 2))]}" "GIT_CONFIG_VALUE_${i}=${pairs[$((i * 2 + 1))]}"
     i=$((i + 1))
   done
-  export GIT_CONFIG_COUNT="${i}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  unset GIT_CONFIG_PARAMETERS
+  export GIT_CONFIG_COUNT="${i}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_PAGER=cat
 }
 pin_git_config
 
@@ -264,12 +273,13 @@ object_id() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
 # (whose smudge or clean program git runs at checkout for a path an attribute
 # names, from .git/info/attributes as well as the tree), includes another
 # file, or names a remote's upload-pack or receive-pack program (which runs
-# on this machine for a remote that is a local path), or core.alternateRefsCommand
-# (which runs at a fetch where objects/info/alternates exists): pin_git_config can
-# override none of them (#3898).
+# on this machine for a remote that is a local path), core.alternateRefsCommand
+# (which runs at a fetch where objects/info/alternates exists) or
+# gc.recentObjectsHook (which runs at a gc, and a fetch may start one):
+# pin_git_config can override none of them (#3898).
 unsafe_clone_config() {
   [ -n "$(git -C "${ROOT}" config --no-includes --name-only \
-    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$' 2> /dev/null)" ]
+    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$|^gc[.]recentobjectshook$' 2> /dev/null)" ]
 }
 
 # snapshot_name <value>: true when the value is a snapshot's name as the
@@ -527,8 +537,11 @@ verify_local() {
 # --- 3. the checkout ----------------------------------------------------------
 
 check_out() {
-  local commit="$1"
-  [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ] ||
+  local commit="$1" changes
+  # A status that fails is not a clean clone (#3898).
+  changes="$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ||
+    stop 'checkout -- git status failed, so whether the clone has changes to tracked files is not known'
+  [ -z "${changes}" ] ||
     stop 'checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
   object_id "${commit}" || stop 'checkout -- the commit to check out is not a full object id'
   # `^{commit}`: a local branch named for the id would win over the bare id.
@@ -703,7 +716,7 @@ alloy_up() {
 finish() {
   local commit="$1" interrupt="$2" image
   image="$(state image)"
-  [ -n "${image}" ] || stop 'deploy -- .deployed records that commit but no image; deploy another tag, or --rollback'
+  [ -n "${image}" ] || stop 'deploy -- .deployed records that commit but no image; nothing was changed: check .deployed by hand (the image built from a commit is onyourleft-instance:<commit>)'
   # #3869: the image to start is the one built from the verified commit, never
   # another name .deployed may hold: way_back refused any other in the
   # preflight (#3898), as .deployed's commit is this one.
@@ -863,7 +876,7 @@ main() {
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
   ! unsafe_clone_config ||
-    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or an alternateRefsCommand, which could run a program: remove it (git config --list names it); nothing was changed"
+    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand or a recentObjectsHook, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
   command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'
   docker info > /dev/null 2>&1 ||
     stop 'preflight -- Docker cannot be reached: run deploy.sh as sudo -g docker bash apps/instance/deploy/vps/deploy.sh (docs/self-hosting/vps.md, section 6.2)'

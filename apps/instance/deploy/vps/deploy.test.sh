@@ -1711,14 +1711,15 @@ done
 # the lock, before any docker call, and before the program runs.
 for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included" \
   "includeIf.onbranch:main.path ${tmp}/included" "remote.origin.uploadpack ${tmp}/upload-pack" \
-  "remote.origin.receivepack ${tmp}/upload-pack" "core.alternateRefsCommand ${tmp}/upload-pack"; do
+  "remote.origin.receivepack ${tmp}/upload-pack" "core.alternateRefsCommand ${tmp}/upload-pack" \
+  "gc.recentObjectsHook ${tmp}/upload-pack"; do
   new_box
   rm -f "${MARKS}"/*
   # shellcheck disable=SC2086 # a key and a value
   git -C "${BOX}" config ${setting}
   run_deploy hosted-v1.0.0
   if [ "${code}" -ne 0 ] && clean_output &&
-    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or an alternateRefsCommand, which could run a program: remove it (git config --list names it); nothing was changed" ] &&
+    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand or a recentObjectsHook, which could run a program: remove it (git config --list --show-origin names it); nothing was changed" ] &&
     [ ! -s "${FAKE_LOG}" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && ! marked; then
     ok "a ${setting%% *} in the clone's config is refused before anything"
   else
@@ -1755,6 +1756,111 @@ if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL fetch --' <<< "${out}" 
   ok "an ext:: origin runs no command at the fetch"
 else
   bad "an ext:: origin runs no command at the fetch"
+fi
+
+# No pager (#3898): git starts the pager a pager.<command> setting names when
+# stdout is a terminal, as it is when the operator runs deploy.sh, and the
+# suite's own runs have none. So these deploys run under a pseudo-terminal,
+# with the merge-base (the reachable-from-main check) and the checkout each
+# given a pager that leaves a mark. GIT_PAGER=cat beats it. Stdout and stdin
+# are the terminal; stderr stays the file the other runs write it to.
+cat > "${tmp}/ptyrun.py" << 'PTY'
+import os, pty, sys
+err = os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(err, 2)
+    os.execvp(sys.argv[1], sys.argv[1:])
+buf = b''
+while True:
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    buf += chunk
+_, status = os.waitpid(pid, 0)
+sys.stdout.write(buf.decode(errors='replace').replace('\r\n', '\n'))
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 99)
+PTY
+marker pager 'cat > /dev/null; exit 0'
+for key in pager.merge-base pager.checkout; do
+  new_box
+  rm -f "${MARKS}"/*
+  git -C "${BOX}" config "${key}" "${tmp}/pager"
+  out="$(PATH="${BIN}:${PATH}" GNUPGHOME="${BOX_HOME}" OYL_DEPLOY_READY_SECONDS=2 \
+    python3 "${tmp}/ptyrun.py" bash "${BOX}/apps/instance/deploy/vps/deploy.sh" hosted-v1.0.0 2> "${ERR}")"
+  code=$?
+  if [ "${code}" -eq 0 ] && clean_output && grep -qxF 'PASS checkout -- the verified commit is checked out' <<< "${out}" &&
+    ! marked; then
+    ok "the clone's ${key} runs nothing during a deploy from a terminal"
+  else
+    bad "the clone's ${key} runs nothing during a deploy from a terminal"
+  fi
+done
+
+# No commit-graph: an objects/info/commit-graph edited to give hosted-v1.0.0's
+# commit (an ancestor of main's tip) the off-main signed tag's commit as its
+# parent makes that commit read as on main to any git that reads the file.
+cat > "${tmp}/graph.py" << 'GRAPH'
+import hashlib, os, struct, sys
+path, tip, child, parent = sys.argv[1], *(bytes.fromhex(a) for a in sys.argv[2:5])
+os.chmod(path, 0o644)
+d = bytearray(open(path, 'rb').read()[:-20])
+assert d[:4] == b'CGPH'
+chunks = {}
+for i in range(d[6] + 1):
+    chunks[bytes(d[8 + 12 * i:12 + 12 * i])] = struct.unpack('>Q', d[12 + 12 * i:20 + 12 * i])[0]
+n = struct.unpack('>I', d[chunks[b'OIDF'] + 255 * 4:chunks[b'OIDF'] + 256 * 4])[0]
+oids = [bytes(d[chunks[b'OIDL'] + 20 * i:chunks[b'OIDL'] + 20 * i + 20]) for i in range(n)]
+def generation(i, level, offset):
+    e = chunks[b'CDAT'] + 36 * i
+    old = struct.unpack('>Q', d[e + 28:e + 36])[0]
+    d[e + 28:e + 36] = struct.pack('>Q', (level << 34) | (old & ((1 << 34) - 1)))
+    if b'GDA2' in chunks:
+        d[chunks[b'GDA2'] + 4 * i:chunks[b'GDA2'] + 4 * i + 4] = struct.pack('>I', offset)
+c = oids.index(child)
+e = chunks[b'CDAT'] + 36 * c
+d[e + 20:e + 24] = struct.pack('>I', oids.index(parent))
+generation(c, 500, 50000000)
+generation(oids.index(tip), 1000, 100000000)
+open(path, 'wb').write(bytes(d) + hashlib.sha1(bytes(d)).digest())
+GRAPH
+new_box
+main_tip="$(git -C "${BOX}" rev-parse refs/remotes/origin/main)"
+git -C "${BOX}" -c core.commitGraph=true commit-graph write --reachable > /dev/null 2>&1
+python3 "${tmp}/graph.py" "${BOX}/.git/objects/info/commit-graph" "${main_tip}" "${GOOD}" "$(commit_of hosted-v1.0.4)"
+run_deploy hosted-v1.0.4
+if git -C "${BOX}" -c core.commitGraph=true merge-base --is-ancestor "$(commit_of hosted-v1.0.4)" "${main_tip}" 2> /dev/null &&
+  [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && ! log_has '|build '; then
+  ok 'an edited commit-graph in the clone does not make an off-main tag reachable from main'
+else
+  bad 'an edited commit-graph in the clone does not make an off-main tag reachable from main'
+fi
+
+# GIT_CONFIG_PARAMETERS is the command line's scope too, read after the pins:
+# a gpg.program there is not the verifier either.
+new_box
+rm -f "${MARKS}"/*
+export GIT_CONFIG_PARAMETERS="'gpg.program'='${tmp}/gpg-liar'"
+expect_refused 'a gpg.program in GIT_CONFIG_PARAMETERS that reports every tag good is not the verifier' \
+  'signature -- the tag is not signed by the pinned release key' hosted-v1.0.3
+unset GIT_CONFIG_PARAMETERS
+if marked; then bad 'the gpg.program in GIT_CONFIG_PARAMETERS was asked to verify the tag'; fi
+
+# A git status that fails is not a clean clone: an index git cannot read is
+# refused at the checkout, and nothing is built.
+new_box
+printf 'not an index\n' > "${BOX}/.git/index"
+run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL checkout -- git status failed, so whether the clone has changes to tracked files is not known' <<< "${out}" &&
+  ! log_has '|build '; then
+  ok 'a git status that fails stops the checkout'
+else
+  bad 'a git status that fails stops the checkout'
 fi
 
 # --- no workflow reaches the box ----------------------------------------------
