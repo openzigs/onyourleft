@@ -371,7 +371,8 @@ the tag, or let `oyl-release` do both and the deploy (section 6.4).
 
 `deploy.sh` reads the fingerprint from the copy that is running, which is the copy the last verified tag
 checked out. So a new fingerprint takes effect only after a tag signed by the **old** key has brought it
-to the box.
+to the box. After that, `--rollback` to the tag before refuses: section 6.3 says how to go back by
+hand.
 
 ### 6.2 Deploy
 
@@ -411,8 +412,12 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    refused deploy leaves the clone as it found it.
 3. It verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
    start an image whose CVE scan fails**.
-4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first. If
-   the new image does not answer `/ready`, it rolls back by itself. The room counts and the snapshot
+4. It checks the rooms, checks the way back `.deployed` records, takes a pre-deploy snapshot, and
+   starts the new image, with `migrate` first. The way back must be sound before anything changes: the
+   previous image is the one built from the previous commit, the previous tag points at that commit,
+   and the commit is on `main`. There is no signature check here, so a deploy after a release-key change
+   is not stopped. If the new image does not answer `/ready`, it rolls back by itself. On a first deploy,
+   with no previous image to go back to, it stops the new image instead. The room counts and the snapshot
    use the compose file of the commit that is running, not the new tag's. The snapshot is taken
    whenever `.deployed` records an image, even when nothing is running (an instance you stopped by
    hand still has data the migration moves on). If `docker compose ps` fails and no image is
@@ -430,8 +435,9 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 A tag whose commit `.deployed` already records as deployed is not built again, and `.deployed` stays
 as it was, so `--rollback` still goes back to the version before. `.deployed` is written before step 5,
 so a deploy whose last steps failed (Caddy did not reload, say) is recorded but not finished. Running
-the same tag again finishes it: `deploy.sh` checks the recorded commit out, starts the recorded image
-only if it does not answer `/ready`, starts the backup service and Caddy, reloads Caddy's config and
+the same tag again finishes it: `deploy.sh` checks the recorded commit out (refusing a recorded image
+that is not the one built from it), starts the recorded image only if it does not answer `/ready`, and
+then only after the same rooms check as step 4, starts the backup service and Caddy, reloads Caddy's config and
 starts Alloy. It
 prints `PASS deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run
 again` only when every one of those passed, and a `FAIL` line otherwise. On a stack that is already up,
@@ -443,7 +449,7 @@ Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.depl
 while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
 that held it ends, however it ends: nothing `deploy.sh` starts is handed the lock. `deploy.sh` makes the
 lock file readable by its owner only. A lock file made by an earlier `deploy.sh` keeps the mode it was
-made with; `chmod 600 .deployed.lock` once.
+made with until the next run, which makes it owner-only.
 
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
@@ -462,9 +468,16 @@ does. It does not take `.deployed`'s
 word for where that is. Before anything stops, it verifies the previous tag again as a deploy does
 (signed by the pinned key, carrying its own name, its commit on `main`). It does this from the clone,
 without fetching, so a rollback does not wait on origin. It refuses unless that tag points at the
-previous commit and the previous image is the one built from it. The one exception is an instance
-that was running before `deploy.sh` first ran: that instance came from no tag, and the rollback to it
-says that there is no signature to check. It restores the pre-deploy
+previous commit and the previous image is the one built from it, or when the snapshot `.deployed` names
+is not a snapshot's name in the pre-deploy folder.
+
+The one exception is an instance that was running before `deploy.sh` first ran. That instance came from
+no tag, so `.deployed` records it with no previous tag or commit. Going back to it checks only that the
+image is still on the box: there is no signature, no commit and no checkout, and the rollback says
+so. Once the box has recorded a signed tag as the previous one (`tagged=1` in `.deployed`), a previous
+image with no tag cannot have come from a deploy, so both a rollback and a deploy refuse it.
+
+The rollback restores the pre-deploy
 snapshot first, because the new build's migrations may have moved the database on. Anything written
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
 long it took.
@@ -476,6 +489,53 @@ and refuse); deploy the tag it went back to again, which finishes those steps.
 Like a deploy, it first reads the running instance's room counts and stops if any room is running,
 or if the counts or `docker compose ps` cannot be read. Wait for the rooms list to empty, or add
 `--interrupt-rides` when the rollback cannot wait.
+
+**Across a release-key change, `--rollback` refuses, by design.** After a tag signed by the old key
+has brought a new fingerprint (section 6.1), the running copy pins the new key, and a previous tag
+signed by the old one fails its check. Refusing is the default because a key is usually changed when
+the old one may be compromised. If the old key is compromised, do not go back: deploy a fix forward,
+signed by the new key.
+
+If you still need to go back, and you trust the previous tag, run `--rollback` by hand from the copy of
+`deploy.sh` in a tag whose tree pins **the key that signed the previous tag**. That copy is not always
+the previous tag's own. Say the old key signed `T0` (which pins the old key) and `T1` (which brings the
+new fingerprint), and the new key signed `T2`:
+
+- Going back from `T1` to `T0`: `T0` is signed by the old key and its tree pins the old key, so `T0`'s
+  own copy is the one to run.
+- Going back from `T2` to `T1`: `T1` is signed by the old key, but its tree pins the new one, so `T1`'s
+  own copy refuses it as the running copy does. Run `T0`'s copy, which pins the old key.
+
+Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is the tag whose
+`deploy.sh` you run (the same tag as *previous* in the first case).
+
+1. On your own computer, check both tags. `git tag -v hosted-v<previous>` and `git tag -v
+   hosted-v<copy>` each show a good signature by the **old** key's fingerprint, and `git show
+   hosted-v<copy>:apps/instance/deploy/vps/release-key-fingerprint.txt` is the old key's
+   fingerprint. Note what `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
+   hosted-v<copy>^{commit}` print.
+2. On the box, in the clone, with no changes to tracked files, check that the box's tags are the ones
+   you checked: `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
+   hosted-v<copy>^{commit}` print the same commits as on your computer, and the first is also the
+   `previous_commit` in `apps/instance/deploy/vps/.deployed` (`sed -n 's/^previous_commit=//p'
+   apps/instance/deploy/vps/.deployed`). If any of them differs, stop here. Then `git checkout --detach
+   hosted-v<copy>`.
+3. Run that copy's rollback: `sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
+   [--interrupt-rides]`. It verifies the previous tag against the old key, restores the pre-deploy
+   snapshot and starts the previous image, as above. That copy is the `deploy.sh` of an older tag,
+   without any hardening added to the script since. Before you run it, check that the clone has no
+   replace refs (`git for-each-ref refs/replace/` prints nothing) and no graft file (`git rev-parse
+   --git-path info/grafts` names a file that does not exist).
+4. If step 3 refuses, nothing has been gone back to, and the clone is left on *copy*'s checkout, not
+   on what runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
+   apps/instance/deploy/vps/.deployed)"`.
+5. Which key the box pins afterwards: the rollback checks *previous* out, so the box pins the key in
+   *previous*'s tree.
+   - From `T1` to `T0`: the **old** key. The next deploy must be a tag signed by the old key, and to
+     move to the new key again you need another tag signed by the old key that brings the new
+     fingerprint (section 6.1).
+   - From `T2` to `T1`: the **new** key, which `T1` brought. The next deploy is a tag signed by the
+     new key, as before.
 
 ### 6.4 From your own computer: `oyl-release`
 

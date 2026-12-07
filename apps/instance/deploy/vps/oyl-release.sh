@@ -105,6 +105,15 @@
 
 set -uo pipefail
 
+# No replace refs (#3869), as deploy.sh: a refs/replace/<id> in this clone
+# would put another history under an id this script checks, and make a commit
+# off main look reachable from it. Exported, so every git below reads objects
+# as they are.
+export GIT_NO_REPLACE_OBJECTS=1
+# No grafts either (#3869): a .git/info/grafts line would give a commit
+# parents it does not have. /dev/null is an empty graft file.
+export GIT_GRAFT_FILE=/dev/null
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANCHOR="${HERE}/release-key-fingerprint.txt"
 ROOT=''
@@ -199,7 +208,10 @@ hosted_tag() {
 # lines go to stdout here, every other line to stderr, so the two stay in
 # step on the owner's terminal, and only a PASS or FAIL line counts as a line
 # from the box. ssh's own messages go through the same filter, newlines kept,
-# on to stderr.
+# on to stderr. Both filters drop a tab and every byte outside ASCII, too: a
+# message with an accented letter or a tab in it shows without them. That is
+# deliberate (#3869): what is dropped cannot be an escape sequence, and every
+# line deploy.sh prints is plain ASCII.
 on_box() {
   local host="$1" what=deploy command code received line
   shift

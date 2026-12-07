@@ -878,7 +878,8 @@ expect_rollback_refused '--rollback with a previous commit but no previous tag i
   'rollback -- .deployed records a previous commit or tag without the other'
 deployed_pair
 git -C "${BOX}" tag -d hosted-v1.0.0 > /dev/null 2>&1
-expect_rollback_refused '--rollback whose previous tag is gone from the clone is refused' 'tag -- not found'
+# #3869: a rollback fetches nothing, so the line does not say "after the fetch".
+expect_rollback_refused '--rollback whose previous tag is gone from the clone is refused' 'tag -- not found in the clone'
 
 # The re-verification needs nothing from origin: a rollback cannot wait for it.
 deployed_pair
@@ -1382,6 +1383,197 @@ else
   out="${out}
 $(cat "${FAKE_LOG}")"
   bad "the tag's compose file is put to Compose after the checkout, and a refusal puts the clone back"
+fi
+
+# --- the review follow-ups of #3865 and #3868 (#3869) -----------------------
+
+# No replace refs: a refs/replace/ in the clone that puts main's tip on a
+# commit whose parent is the off-main signed tag's must not make that tag's
+# commit look reachable from main.
+new_box
+main_tip="$(git -C "${BOX}" rev-parse refs/remotes/origin/main)"
+graft="$(git -C "${BOX}" -c user.name=Fixture -c user.email=fixture@example.org commit-tree \
+  -p "$(commit_of hosted-v1.0.4)" -m graft "${main_tip}^{tree}")"
+git -C "${BOX}" replace "${main_tip}" "${graft}" > /dev/null 2>&1
+run_deploy hosted-v1.0.4
+if [ -n "$(git -C "${BOX}" for-each-ref refs/replace/)" ] && [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && ! log_has '|build '; then
+  ok 'a replace ref in the clone does not make an off-main tag reachable from main'
+else
+  bad 'a replace ref in the clone does not make an off-main tag reachable from main'
+fi
+
+# No grafts: a .git/info/grafts line that gives main's tip the off-main
+# signed tag's commit as its parent must not make that commit look reachable
+# from main.
+new_box
+main_tip="$(git -C "${BOX}" rev-parse refs/remotes/origin/main)"
+grafts="$(git -C "${BOX}" rev-parse --git-path info/grafts)"
+case "${grafts}" in /*) ;; *) grafts="${BOX}/${grafts}" ;; esac
+mkdir -p "$(dirname "${grafts}")"
+printf '%s %s\n' "${main_tip}" "$(commit_of hosted-v1.0.4)" > "${grafts}"
+run_deploy hosted-v1.0.4
+if git -C "${BOX}" merge-base --is-ancestor "$(commit_of hosted-v1.0.4)" "${main_tip}" 2> /dev/null &&
+  [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && ! log_has '|build '; then
+  ok 'a graft in the clone does not make an off-main tag reachable from main'
+else
+  bad 'a graft in the clone does not make an off-main tag reachable from main'
+fi
+
+# The same tag again starts only the image built from its commit, whatever
+# .deployed says.
+new_box
+run_deploy hosted-v1.0.0
+set_state image onyourleft-instance:elsewhere
+: > "${FAKE_LOG}"
+run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL deploy -- .deployed records an image for that commit that is not the one built from it; nothing was changed: check .deployed by hand' <<< "${out}" &&
+  ! log_has ' up ' && ! log_has ' stop '; then
+  ok 'the same tag again refuses a recorded image that is not the one built from its commit'
+else
+  bad 'the same tag again refuses a recorded image that is not the one built from its commit'
+fi
+
+# The same tag again, its image not answering /ready on an instance with rooms
+# running: the rides check comes before the restart, and --interrupt-rides
+# is the way past it.
+new_box
+run_deploy hosted-v1.0.0
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=3 FAKE_NEVER_READY="onyourleft-instance:${GOOD}" run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL rides -- 2 room(s) running and 3 rider(s) seated' <<< "${out}" &&
+  ! log_has ' up '; then
+  ok 'the same tag again checks the rides before it restarts an image that does not answer /ready'
+else
+  bad 'the same tag again checks the rides before it restarts an image that does not answer /ready'
+fi
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 FAKE_ROOMS=2 FAKE_RIDERS=3 FAKE_NEVER_READY="onyourleft-instance:${GOOD}" run_deploy hosted-v1.0.0 --interrupt-rides
+if grep -qF 'PASS rides -- interrupting 2 room(s) running and 3 rider(s) seated (--interrupt-rides)' <<< "${out}" &&
+  log_has ' up -d --wait '; then
+  ok 'the same tag again restarts it past the rides check with --interrupt-rides'
+else
+  bad 'the same tag again restarts it past the rides check with --interrupt-rides'
+fi
+
+# A first deploy that never answers /ready has nothing to go back to: the new
+# image is stopped, and the clone put back.
+new_box
+before="$(git -C "${BOX}" rev-parse HEAD)"
+FAKE_NEVER_READY="onyourleft-instance:${GOOD}" run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL ready -- the new image did not answer /ready' <<< "${out}" &&
+  grep -qxF 'PASS stop -- the new image is stopped: there is no previous image to go back to' <<< "${out}" &&
+  log_has "docker onyourleft-instance:${GOOD}|compose --project-directory" && grep -qE ' stop instance$' "${FAKE_LOG}" &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${before}" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'a first deploy that never answers /ready stops the new image and puts the clone back'
+else
+  out="${out}
+$(cat "${FAKE_LOG}")"
+  bad 'a first deploy that never answers /ready stops the new image and puts the clone back'
+fi
+
+# What .deployed records as the way back is checked by a deploy before
+# anything changes: the image built from the commit, the tag pointing at the
+# commit, and the commit on main; no signature, so a deploy after a
+# release-key change (the previous tag signed by a key no longer pinned) is
+# not stopped.
+for case in "image|onyourleft-instance:elsewhere|rollback -- the previous image recorded is not the one built from the previous commit" \
+  "tag|hosted-v1.1.0|rollback -- the previous tag recorded does not point at the previous commit recorded" \
+  "off-main||rollback -- the previous commit recorded is not on main"; do
+  IFS='|' read -r key value said <<< "${case}"
+  new_box
+  run_deploy hosted-v1.0.0
+  if [ "${key}" = off-main ]; then
+    set_state tag hosted-v1.0.4
+    set_state commit "$(commit_of hosted-v1.0.4)"
+    set_state image "onyourleft-instance:$(commit_of hosted-v1.0.4)"
+  else
+    set_state "${key}" "${value}"
+  fi
+  : > "${FAKE_LOG}"
+  FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+  if [ "${code}" -ne 0 ] && clean_output && grep -qF "FAIL ${said}; nothing was changed" <<< "${out}" &&
+    ! log_has 'cli.ts backup' && ! log_has ' up ' && ! log_has ' stop ' &&
+    [ "$(git -C "${BOX}" rev-parse HEAD)" != "${GOOD2}" ]; then
+    ok "a deploy refuses a way back whose ${key} does not hold, before anything changes"
+  else
+    out="${out}
+$(cat "${FAKE_LOG}")"
+    bad "a deploy refuses a way back whose ${key} does not hold, before anything changes"
+  fi
+done
+new_box
+run_deploy hosted-v1.0.0
+set_state tag hosted-v1.0.3
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && [ "$(box_state previous_tag)" = hosted-v1.0.3 ]; then
+  ok 'a deploy whose way back is a tag signed by a key no longer pinned is not stopped'
+else
+  bad 'a deploy whose way back is a tag signed by a key no longer pinned is not stopped'
+fi
+
+# A snapshot .deployed names is a snapshot's name, never a path, before the
+# rollback restores it.
+for value in ../../etc 'snapshot-x/../../etc' '/srv/backups/snapshot-x'; do
+  deployed_pair
+  set_state snapshot "${value}"
+  expect_rollback_refused "--rollback refuses a recorded snapshot that is not a snapshot's name (${value})" \
+    'rollback -- .deployed records a snapshot that is not a snapshot name in the pre-deploy folder'
+done
+
+# The no-tag rollback is refused once the box has recorded a previous tag:
+# tagged=1 is written then and kept by every write after, a rollback's too.
+new_box
+FAKE_RUNNING=1 run_deploy hosted-v1.0.0
+first="$(box_state tagged)"
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+second="$(box_state tagged)"
+FAKE_RUNNING=1 run_deploy --rollback
+third="$(box_state tagged)"
+if [ -z "${first}" ] && [ "${second}" = 1 ] && [ "${third}" = 1 ] && [ "${code}" -eq 0 ]; then
+  ok 'tagged=1 is recorded with the first previous tag and kept by the rollback'
+else
+  bad "tagged=1 is recorded with the first previous tag and kept by the rollback (${first}/${second}/${third})"
+fi
+deployed_pair
+set_state previous onyourleft-instance:compose-only
+set_state previous_tag ''
+set_state previous_commit ''
+expect_rollback_refused '--rollback to an image from no tag is refused once a previous tag was recorded' \
+  'rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before'
+# The latch fails closed: any value but an empty one counts as set.
+for value in yes '1 ' '#garbage~'; do
+  deployed_pair
+  set_state previous onyourleft-instance:compose-only
+  set_state previous_tag ''
+  set_state previous_commit ''
+  set_state tagged "${value}"
+  expect_rollback_refused "--rollback to an image from no tag is refused when tagged is '${value}'" \
+    'rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before'
+done
+deployed_pair
+set_state tag ''
+set_state commit ''
+set_state image onyourleft-instance:compose-only
+FAKE_RUNNING=1 run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before' <<< "${out}" &&
+  ! log_has 'cli.ts backup' && ! log_has ' up '; then
+  ok 'a deploy whose way back is an image from no tag is refused once a previous tag was recorded'
+else
+  bad 'a deploy whose way back is an image from no tag is refused once a previous tag was recorded'
+fi
+
+# A lock file an earlier run left readable by others is made owner-only.
+new_box
+( umask 022 && : > "${BOX}/apps/instance/deploy/vps/.deployed.lock" )
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && [ -n "$(find "${BOX}/apps/instance/deploy/vps/.deployed.lock" -perm 600)" ]; then
+  ok 'a lock file left with another mode is made owner-only'
+else
+  bad 'a lock file left with another mode is made owner-only'
 fi
 
 # --- no workflow reaches the box ----------------------------------------------
