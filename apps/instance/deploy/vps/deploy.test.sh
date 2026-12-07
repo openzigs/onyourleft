@@ -247,7 +247,8 @@ case "$*" in
   *'instance-key rotate'*) [ "${FAKE_ROTATE:-}" = fail ] && exit 1; exit 0 ;;
   *'cli.ts backup '*)
     [ "${FAKE_SNAPSHOT:-}" = fail ] && exit 1
-    printf '{"snapshot":"/backups/pre-deploy/snapshot-test"}\n'; exit 0 ;;
+    # FAKE_SNAPSHOT_NAME: the backup names another snapshot (#3898).
+    printf '{"snapshot":"/backups/pre-deploy/%s"}\n' "${FAKE_SNAPSHOT_NAME:-snapshot-test}"; exit 0 ;;
   'inspect --format '*) printf 'onyourleft-instance:compose-only\n'; exit 0 ;;
 esac
 exit 0
@@ -760,22 +761,42 @@ fi
 
 # --- the HEAD assertion (#3854) ----------------------------------------------
 
-# A checkout that reports success but leaves HEAD elsewhere (a post-checkout
-# hook moving it) is caught only by the assertion after it.
+# A checkout that reports success but leaves HEAD elsewhere is caught only by
+# the assertion after it. A post-checkout hook in the clone was how this was
+# made; since #3898 no hook runs (the next case), so a git that moves HEAD
+# after a checkout of the verified commit stands in for whatever might.
 new_box
-cat > "${BOX}/.git/hooks/post-checkout" << HOOK
+mkdir -p "${tmp}/move-head"
+cat > "${tmp}/move-head/git" << WRAP
 #!/usr/bin/env bash
-[ "\$2" = "${GOOD}" ] && git update-ref --no-deref HEAD "${GOOD}~1"
-exit 0
-HOOK
-chmod +x "${BOX}/.git/hooks/post-checkout"
-run_deploy hosted-v1.0.0
+"${REAL_GIT}" "\$@"
+code=\$?
+case " \$* " in *" checkout "*"${GOOD}^{commit}"*) "${REAL_GIT}" -C "${BOX}" update-ref --no-deref HEAD "${GOOD}~1" ;; esac
+exit "\${code}"
+WRAP
+chmod +x "${tmp}/move-head/git"
+# The fake git first on PATH runs REAL_GIT: here, the wrapper.
+REAL_GIT="${tmp}/move-head/git" run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
   grep -qF 'FAIL checkout -- what is checked out is not the verified commit' <<< "${out}" &&
   ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has ' up '; then
   ok 'a checkout that leaves HEAD off the verified commit is refused before the build'
 else
   bad 'a checkout that leaves HEAD off the verified commit is refused before the build'
+fi
+# #3898: a post-checkout hook in the clone's own hooks folder does not run.
+new_box
+cat > "${BOX}/.git/hooks/post-checkout" << HOOK
+#!/usr/bin/env bash
+git update-ref --no-deref HEAD "${GOOD}~1"
+exit 0
+HOOK
+chmod +x "${BOX}/.git/hooks/post-checkout"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ]; then
+  ok "a post-checkout hook in the clone does not run during a deploy"
+else
+  bad "a post-checkout hook in the clone does not run during a deploy"
 fi
 
 # --- the clone back on the running commit after a FAIL (#3854) ---------------
@@ -1422,14 +1443,15 @@ else
 fi
 
 # The same tag again starts only the image built from its commit, whatever
-# .deployed says.
+# .deployed says: refused in the preflight, as the way back (#3898), before
+# the tag is fetched.
 new_box
 run_deploy hosted-v1.0.0
 set_state image onyourleft-instance:elsewhere
 : > "${FAKE_LOG}"
 run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
-  grep -qxF 'FAIL deploy -- .deployed records an image for that commit that is not the one built from it; nothing was changed: check .deployed by hand' <<< "${out}" &&
+  grep -qxF 'FAIL '"way back -- the image .deployed records is not the one built from its commit, so a deploy that did not come up could not roll back to it; nothing was changed: check .deployed by hand"'' <<< "${out}" && ! grep -q '^PASS fetch' <<< "${out}" &&
   ! log_has ' up ' && ! log_has ' stop '; then
   ok 'the same tag again refuses a recorded image that is not the one built from its commit'
 else
@@ -1474,14 +1496,16 @@ $(cat "${FAKE_LOG}")"
   bad 'a first deploy that never answers /ready stops the new image and puts the clone back'
 fi
 
-# What .deployed records as the way back is checked by a deploy before
-# anything changes: the image built from the commit, the tag pointing at the
+# What .deployed records as the way back is checked by a deploy in its
+# preflight (#3898): the image built from the commit, the tag pointing at the
 # commit, and the commit on main; no signature, so a deploy after a
 # release-key change (the previous tag signed by a key no longer pinned) is
-# not stopped.
-for case in "image|onyourleft-instance:elsewhere|rollback -- the previous image recorded is not the one built from the previous commit" \
-  "tag|hosted-v1.1.0|rollback -- the previous tag recorded does not point at the previous commit recorded" \
-  "off-main||rollback -- the previous commit recorded is not on main"; do
+# not stopped. Before the fetch, the checkout and the build, and its FAIL says
+# `way back`, not `rollback`: nothing is rolled back.
+for case in "image|onyourleft-instance:elsewhere|way back -- the image .deployed records is not the one built from its commit" \
+  "tag|hosted-v1.1.0|way back -- the tag .deployed records does not point at its commit" \
+  "off-main||way back -- the commit .deployed records is not on main" \
+  "commit-only|commit|way back -- .deployed records a commit or a tag without the other"; do
   IFS='|' read -r key value said <<< "${case}"
   new_box
   run_deploy hosted-v1.0.0
@@ -1489,14 +1513,17 @@ for case in "image|onyourleft-instance:elsewhere|rollback -- the previous image 
     set_state tag hosted-v1.0.4
     set_state commit "$(commit_of hosted-v1.0.4)"
     set_state image "onyourleft-instance:$(commit_of hosted-v1.0.4)"
+  elif [ "${key}" = commit-only ]; then
+    set_state tag ''
   else
     set_state "${key}" "${value}"
   fi
   : > "${FAKE_LOG}"
   FAKE_RUNNING=1 run_deploy hosted-v1.1.0
-  if [ "${code}" -ne 0 ] && clean_output && grep -qF "FAIL ${said}; nothing was changed" <<< "${out}" &&
-    ! log_has 'cli.ts backup' && ! log_has ' up ' && ! log_has ' stop ' &&
-    [ "$(git -C "${BOX}" rev-parse HEAD)" != "${GOOD2}" ]; then
+  if [ "${code}" -ne 0 ] && clean_output && grep -qF "FAIL ${said}, so a deploy that did not come up could not roll back" <<< "${out}" &&
+    [ "$(grep -c '^FAIL ' <<< "${out}")" -eq 1 ] && ! grep -qE '^PASS (fetch|signature|checkout)' <<< "${out}" &&
+    ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has 'cli.ts backup' && ! log_has ' up ' && ! log_has ' stop ' &&
+    [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ]; then
     ok "a deploy refuses a way back whose ${key} does not hold, before anything changes"
   else
     out="${out}
@@ -1559,11 +1586,26 @@ set_state commit ''
 set_state image onyourleft-instance:compose-only
 FAKE_RUNNING=1 run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
-  grep -qF 'FAIL rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before' <<< "${out}" &&
-  ! log_has 'cli.ts backup' && ! log_has ' up '; then
+  grep -qF 'FAIL way back -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before' <<< "${out}" &&
+  ! grep -q '^PASS fetch' <<< "${out}" && ! log_has 'cli.ts backup' && ! log_has ' up '; then
   ok 'a deploy whose way back is an image from no tag is refused once a previous tag was recorded'
 else
   bad 'a deploy whose way back is an image from no tag is refused once a previous tag was recorded'
+fi
+
+# .deployed records no image, tag or commit, but an instance is running: it
+# came from no tag, and once the box has recorded a tag it is refused as the
+# way back, after the rooms are read (the image is found running) and before
+# the snapshot (#3898 keeps this one check where it was).
+new_box
+printf 'tagged=1\n' > "${BOX}/apps/instance/deploy/vps/.deployed"
+FAKE_RUNNING=1 run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL way back -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before' <<< "${out}" &&
+  ! log_has 'cli.ts backup' && ! log_has ' up -d --wait '; then
+  ok 'a running instance from no tag, with nothing recorded but tagged, is refused as the way back'
+else
+  bad 'a running instance from no tag, with nothing recorded but tagged, is refused as the way back'
 fi
 
 # A lock file an earlier run left readable by others is made owner-only.
@@ -1575,6 +1617,114 @@ if [ "${code}" -eq 0 ] && [ -n "$(find "${BOX}/apps/instance/deploy/vps/.deploye
 else
   bad 'a lock file left with another mode is made owner-only'
 fi
+
+# The name the backup gives its snapshot is checked as it is read (#3898):
+# one that is not a snapshot's name stops the deploy there, before anything
+# is started, and .deployed never records it.
+for name in 'snapshot-a b' 'snapshot-x/../../etc' 'backup-1' "snapshot-test\$(true)"; do
+  new_box
+  run_deploy hosted-v1.0.0
+  : > "${FAKE_LOG}"
+  FAKE_RUNNING=1 FAKE_SNAPSHOT_NAME="${name}" run_deploy hosted-v1.1.0
+  if [ "${code}" -ne 0 ] && clean_output &&
+    grep -qxF 'FAIL snapshot -- the pre-deploy snapshot named no snapshot, so nothing was changed' <<< "${out}" &&
+    log_has 'cli.ts backup' && ! log_has ' up -d --wait ' && ! log_has ' stop ' &&
+    [ "$(box_state commit)" = "${GOOD}" ] && [ "$(box_state snapshot)" = '' ]; then
+    ok "a pre-deploy snapshot named '${name}' stops the deploy as it is read"
+  else
+    out="${out}
+$(cat "${FAKE_LOG}")"
+    bad "a pre-deploy snapshot named '${name}' stops the deploy as it is read"
+  fi
+done
+
+# --- the clone's configuration runs nothing (#3898) ---------------------------
+
+# A program that leaves a mark when git runs it, for each setting below.
+MARKS="${tmp}/marks"
+mkdir -p "${MARKS}"
+marker() {
+  printf '#!/usr/bin/env bash\n: > "%s/%s"\n%s\n' "${MARKS}" "$1" "${2:-exit 0}" > "${tmp}/$1"
+  chmod +x "${tmp}/$1"
+}
+marked() { [ -n "$(ls -A "${MARKS}")" ]; }
+# gpg as a liar: every --verify is a good signature by the PINNED key.
+cat > "${tmp}/gpg-liar" << FAKE
+#!/usr/bin/env bash
+: > "${MARKS}/gpg-liar"
+printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF Fixture\n'
+printf '[GNUPG:] VALIDSIG %s 2026-12-07 1796600000 0 4 0 22 10 00 %s\n' "${PINNED}" "${PINNED}"
+exit 0
+FAKE
+chmod +x "${tmp}/gpg-liar"
+
+# The verifier is pinned: a gpg.program (or gpg.openpgp.program) in the
+# clone's config that reports every tag good is never asked, and a tag the
+# OTHER key signed is refused. Without the pin, the liar passed it.
+for key in gpg.program gpg.openpgp.program; do
+  new_box
+  rm -f "${MARKS}"/*
+  git -C "${BOX}" config "${key}" "${tmp}/gpg-liar"
+  expect_refused "a ${key} in the clone's config that reports every tag good is not the verifier" \
+    'signature -- the tag is not signed by the pinned release key' hosted-v1.0.3
+  if marked; then bad "the clone's ${key} was asked to verify the tag"; fi
+done
+# And a good tag still deploys with it there: the real gpg verifies it.
+new_box
+rm -f "${MARKS}"/*
+git -C "${BOX}" config gpg.program "${tmp}/gpg-liar"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && grep -qxF 'PASS signature -- a good signature by the pinned release key' <<< "${out}" && ! marked; then
+  ok "a tag the pinned key signed deploys with a liar as the clone's gpg.program, which is never asked"
+else
+  bad "a tag the pinned key signed deploys with a liar as the clone's gpg.program, which is never asked"
+fi
+
+# Nothing else the clone's config names is run: hooks (post-checkout runs at
+# the checkout, reference-transaction at the fetch) and an fsmonitor (at the
+# status before the checkout). Each deploy still succeeds, and no mark is
+# left.
+marker post-checkout
+marker reference-transaction
+marker fsmonitor
+marker upload-pack 'exec git-upload-pack "$@"'
+mkdir -p "${tmp}/hooks"
+cp "${tmp}/post-checkout" "${tmp}/reference-transaction" "${tmp}/hooks/"
+for setting in "core.hooksPath ${tmp}/hooks" "core.fsmonitor ${tmp}/fsmonitor"; do
+  new_box
+  rm -f "${MARKS}"/*
+  # shellcheck disable=SC2086 # a key and a value
+  git -C "${BOX}" config ${setting}
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -eq 0 ] && clean_output && ! marked; then
+    ok "the clone's ${setting%% *} runs nothing during a deploy"
+  else
+    out="${out}
+$(ls "${MARKS}")"
+    bad "the clone's ${setting%% *} runs nothing during a deploy"
+  fi
+done
+
+# A filter, an include, or a remote's upload-pack or receive-pack in the
+# clone's config names a program or a file no pinned setting can override
+# (git takes the first upload-pack it reads): refused in the preflight, before
+# the lock, before any docker call, and before the program runs.
+for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included" \
+  "includeIf.onbranch:main.path ${tmp}/included" "remote.origin.uploadpack ${tmp}/upload-pack" \
+  "remote.origin.receivepack ${tmp}/upload-pack"; do
+  new_box
+  rm -f "${MARKS}"/*
+  # shellcheck disable=SC2086 # a key and a value
+  git -C "${BOX}" config ${setting}
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output &&
+    [ "${out}" = "FAIL preflight -- the clone's .git/config defines a filter, an include or a remote's upload-pack, which could run a program: remove it (git config --local --list names it); nothing was changed" ] &&
+    [ ! -s "${FAKE_LOG}" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && ! marked; then
+    ok "a ${setting%% *} in the clone's config is refused before anything"
+  else
+    bad "a ${setting%% *} in the clone's config is refused before anything"
+  fi
+done
 
 # --- no workflow reaches the box ----------------------------------------------
 

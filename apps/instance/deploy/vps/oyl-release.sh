@@ -323,6 +323,11 @@ check_clone() {
 
 # --- 2. the tag ---------------------------------------------------------------
 
+# The verifier every verify-tag here runs, whatever git's configuration says
+# (#3898; verify_signed says why).
+PINNED_VERIFIER=(-c gpg.program=gpg -c gpg.openpgp.program=gpg -c gpg.format=openpgp
+  -c gpg.x509.program=false -c gpg.ssh.program=false)
+
 # verify_signed <tag> <pinned>: the checks deploy.sh makes of the tag object --
 # annotated, a good signature by the pinned key and no other, and the object's
 # own name the one requested. Sets VERIFIED_COMMIT to the commit it points at.
@@ -333,8 +338,13 @@ verify_signed() {
     refuse 'tag -- not found here'
   [ "$(git -C "${ROOT}" cat-file -t "${object}")" = tag ] ||
     refuse 'tag -- a lightweight tag: only a signed annotated tag is deployed'
-  # gpg's status lines are on stderr with --raw; stdout is thrown away.
-  if ! status="$(git -C "${ROOT}" verify-tag --raw "${object}" 2>&1 > /dev/null)"; then
+  # gpg's status lines are on stderr with --raw; stdout is thrown away. The
+  # verifier pinned (#3898): a gpg.program in the clone's or your own git
+  # configuration that printed GOODSIG and VALIDSIG with the pinned
+  # fingerprint would pass any tag. OpenPGP's is the gpg on PATH, and the
+  # X.509 and SSH formats' are `false`, so a tag signed in either never
+  # verifies. Signing above uses your own configuration, as it should.
+  if ! status="$(git -C "${ROOT}" "${PINNED_VERIFIER[@]}" verify-tag --raw "${object}" 2>&1 > /dev/null)"; then
     refuse 'signature -- the tag has no good signature'
   fi
   signed_by_pinned "${status}" "${pinned}" ||
