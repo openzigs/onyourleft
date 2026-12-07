@@ -9,8 +9,8 @@
 # really removes them and a leftover is seen), `uname`, `df`, `diskutil`,
 # `tmutil`, `findmnt`, `lsblk` and `curl`. The fake `docker` plays restic's
 # restore (it writes local snapshot folders where the drill mounted /restore),
-# the instance's restore and verify, and the drill client's read-back, each
-# failing when the case says so.
+# the instance's restore and verify, and the drill client's read-back and room
+# (#3862), each failing when the case says so.
 #
 # Two things the fake does NOT play. Before the drill's first command on each
 # Compose file it runs the REAL `docker compose config` over that file (the
@@ -62,7 +62,7 @@ bad() {
 
 PING_URL='https://hc-ping.example.org/fixture-drill'
 SECRET_VALUES=("${PING_URL}" hc-ping.example.org fixture-restic-password K004fixturekeyid
-  fixture-application-key-value snapshot-2026 drill-athlete.pem)
+  fixture-application-key-value snapshot-2026 drill-athlete.pem drill-second-athlete.pem)
 
 new_case() {
   cleanup
@@ -80,6 +80,7 @@ new_case() {
   printf '%s\n' "${PING_URL}" > "${V}/secrets-restic/ping-drill"
   # The fake never reads it: a stand-in, not a key.
   printf 'a stand-in for the drill athlete key\n' > "${tmp}/drill-athlete.pem"
+  printf 'a stand-in for the second drill athlete key\n' > "${tmp}/drill-second-athlete.pem"
   # A Mac with FileVault on every volume, and the work directory and
   # secrets-restic/ excluded from Time Machine.
   printf 'Darwin\n' > "${F}/uname"
@@ -210,6 +211,18 @@ case "$(basename "$0")" in
         printf 'PASS read-back -- signed in as the drill athlete, on the restored instance\n'
         printf 'PASS read-back -- 1 synced ride(s) read back, each record and file as it was synced\n'
         ;;
+      *'drill.ts room '*)
+        printf 'PASS room -- signed in as both drill athletes, on the restored instance\n'
+        printf 'PASS room -- a sealed group ride opened, its synthetic route served back as it was sent\n'
+        if [ -e "${F}/fail-room" ]; then
+          printf 'FAIL room -- the second client was not seated: its socket was closed 4007\n'
+          exit 1
+        fi
+        printf 'PASS room -- two clients seated, each with a ticket the instance issued and the room\342\200\231s welcome\n'
+        # A client that stops short and still exits 0.
+        [ -e "${F}/short-room" ] && exit 0
+        printf 'PASS room -- the room is over once both clients left, and its route no longer served\n'
+        ;;
     esac
     ;;
 esac
@@ -222,7 +235,8 @@ FAKE
 run() {
   out="$(HOME="${tmp}/home" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_DRILL_WORK_DIR="${WORK}" \
     OYL_REAL_DOCKER="${REAL_DOCKER}" OYL_FAKE_SRC="${tmp}/src" \
-    OYL_DRILL_KEY_FILE="${tmp}/drill-athlete.pem" OYL_INSTANCE_IMAGE=onyourleft-instance:v1 \
+    OYL_DRILL_KEY_FILE="${tmp}/drill-athlete.pem" OYL_DRILL_SECOND_KEY_FILE="${tmp}/drill-second-athlete.pem" \
+    OYL_INSTANCE_IMAGE=onyourleft-instance:v1 \
     OYL_RESTIC_IMAGE=onyourleft-restic:v1 bash "${V}/restore-drill.sh" "$@" 2> /dev/null)"
   code=$?
 }
@@ -304,6 +318,22 @@ if grep -qE '^docker compose -p onyourleft-drill .* run --rm --no-deps -T -v .*d
 else
   bad "the read-back runs the drill client in the instance image, against the restored instance, key read-only"
 fi
+if grep -qE '^docker compose -p onyourleft-drill .* run --rm --no-deps -T -v .*/drill-athlete\.pem:/run/drill/key:ro -v .*/drill-second-athlete\.pem:/run/drill/second-key:ro --entrypoint node backup src/operator/drill\.ts room --url http://instance:8787 --origin https://drill\.example\.invalid --key /run/drill/key --second-key /run/drill/second-key$' "${F}/calls"; then
+  ok "the room runs the drill client in the instance image, against the restored instance, both keys read-only"
+else
+  bad "the room runs the drill client in the instance image, against the restored instance, both keys read-only"
+fi
+if [ "$(grep -c '^PASS room -- ' <<< "${out}")" = 5 ] &&
+  grep -qE '^PASS room -- two clients joined a room on the restored instance, and it is over, in [0-9]+ s$' <<< "${out}"; then
+  ok "the room's four client lines pass through, and its own line has its timing"
+else
+  bad "the room's four client lines pass through, and its own line has its timing"
+fi
+if [ "$(grep -E '^PASS (read-back|room|ping) -- ' <<< "${out}" | sed 's/^PASS //; s/ -- .*//' | uniq | tr '\n' ' ')" = 'read-back room ping ' ]; then
+  ok "the room runs after the read-back, and the drill is pinged only after it"
+else
+  bad "the room runs after the read-back, and the drill is pinged only after it"
+fi
 
 # The read-back: a failed one fails the drill, and the drill still wipes.
 new_case
@@ -312,6 +342,25 @@ run
 expect "a failed read-back fails the drill" 1 'read-back|read-back|'
 wiped "a failed read-back"
 if [ ! -e "${F}/pinged" ]; then ok "a failed drill pings nothing"; else bad "a failed drill pings nothing"; fi
+if ! grep -q 'drill\.ts room ' "${F}/calls"; then
+  ok "a failed read-back: no room after it"
+else
+  bad "a failed read-back: no room after it"
+fi
+
+# The room (#3862): a join that fails fails the drill, and the drill still wipes.
+new_case
+: > "${F}/fail-room"
+run
+expect "a client that is not seated in the room fails the drill" 1 'room|room|'
+wiped "a client not seated in the room"
+if [ ! -e "${F}/pinged" ]; then ok "a failed room pings nothing"; else bad "a failed room pings nothing"; fi
+
+# A client that exits 0 having printed fewer PASS lines than a room takes.
+new_case
+: > "${F}/short-room"
+run
+expect "a room client that stops short of the room being over fails the drill" 1 'room|'
 
 # The wipe check: a volume left behind is a FAIL.
 new_case
@@ -330,10 +379,10 @@ for step in fail-restic:'restic restore' no-snapshot:'restic restore' fail-resto
   run
   expect "a ${step%%:*} stops the drill at ${step#*:}" 1 "${step#*:}|"
   wiped "a ${step%%:*}"
-  if ! grep -q 'drill\.ts read-back ' "${F}/calls"; then
-    ok "a ${step%%:*}: nothing read back after it"
+  if ! grep -qE 'drill\.ts (read-back|room) ' "${F}/calls"; then
+    ok "a ${step%%:*}: nothing read back, and no room, after it"
   else
-    bad "a ${step%%:*}: nothing read back after it"
+    bad "a ${step%%:*}: nothing read back, and no room, after it"
   fi
 done
 
@@ -450,6 +499,12 @@ run
 expect "Linux: Docker's data root on an unencrypted disk stops the drill" 1 'hygiene|'
 
 # Setup: what the drill needs, before it starts.
+new_case
+rm "${tmp}/drill-second-athlete.pem"
+run
+expect "no second drill athlete key stops the drill before it starts" 1 'setup|'
+wiped "no second drill athlete key"
+
 new_case
 rm "${V}/secrets-restic/ping-drill"
 run

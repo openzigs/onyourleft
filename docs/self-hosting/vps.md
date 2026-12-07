@@ -852,22 +852,28 @@ not leave room for.
 
 `apps/instance/deploy/vps/restore-drill.sh` restores the latest snapshot on a **throwaway local Docker
 host** (your own computer, never the box), starts the instance on it, and signs in as a dedicated
-**drill athlete** to read its synced rides back. Afterwards it removes the restored data and the
-Docker volumes, **whatever happened**, and checks they are gone.
+**drill athlete** to read its synced rides back. Then it opens a room on the restored instance and
+seats two clients in it, the drill athlete and a **second drill athlete**, so a restore is proven to
+give working rooms and not only a readable database (#3862). Afterwards it removes the restored data
+and the Docker volumes, **whatever happened**, and checks they are gone.
 
-**Once, the drill athlete.** On your own computer, from a clone at the tag the box runs, make its key
-and keep the file off the repository and off the box (after `pnpm install` in the clone, on Node 26):
+**Once, the two drill athletes.** On your own computer, from a clone at the tag the box runs, make
+their keys and keep both files off the repository and off the box (after `pnpm install` in the clone,
+on Node 26):
 
 ```bash
 node apps/instance/src/operator/drill.ts keygen ~/drill-athlete.pem
+node apps/instance/src/operator/drill.ts keygen ~/drill-second-athlete.pem
 ```
 
-Send an invite, and enroll the athlete on the instance with that key, the invite code on standard
-input. It signs in and syncs one synthetic ride, placed at 0 °N 0 °E:
+Send an invite for each, and enroll each athlete on the instance with its key, its invite code on
+standard input. Each signs in and syncs one synthetic ride, placed at 0 °N 0 °E:
 
 ```bash
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-athlete.pem < <file holding the invite code>
+  --key ~/drill-athlete.pem < <file holding the first invite code>
+node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
+  --key ~/drill-second-athlete.pem < <file holding the second invite code>
 ```
 
 **Each month:**
@@ -892,6 +898,7 @@ node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin ht
 
    ```bash
    OYL_DRILL_WORK_DIR=<work dir> OYL_DRILL_KEY_FILE=~/drill-athlete.pem \
+     OYL_DRILL_SECOND_KEY_FILE=~/drill-second-athlete.pem \
      OYL_INSTANCE_IMAGE=<instance image> OYL_RESTIC_IMAGE=<restic image> \
      bash apps/instance/deploy/vps/restore-drill.sh
    ```
@@ -899,7 +906,11 @@ node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin ht
 In order, one line each: the hygiene checks; restic restores the latest snapshot tagged complete; `cli.ts restore`
 and `verify`; the instance starts on the restored data and makes its own keys (the box's secret is
 never on the drill machine, so the restored keys cannot be opened, and that is the point); the drill
-athlete signs in and reads back every synced ride, record and file; the timings; the drill's check is
+athlete signs in and reads back every synced ride, record and file; the drill athlete opens a sealed
+group ride on a synthetic route at 0 °N 0 °E, the second joins it by its code, a client of each is
+seated on a room socket with a ticket the instance issued and the room's welcome, both leave, and the
+drill waits until the room is over and its route is no longer served (a group ride closes a minute
+after its last rider leaves, so this line takes a minute or so); the timings; the drill's check is
 pinged. Then the wipe line: the restored data, the containers and both drill projects' volumes are
 gone. If the wipe line is `FAIL`, remove what it names by hand (`docker volume ls` with the project
 label `onyourleft-drill` or `onyourleft-drill-restic`) before you do anything else.
