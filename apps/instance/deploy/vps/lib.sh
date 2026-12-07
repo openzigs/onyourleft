@@ -256,40 +256,66 @@ vps_ufw_tailnet_ssh_active() {
   [ "${v4}" -eq 1 ] && [ "${v6}" -eq 1 ]
 }
 
-# The per-source cap on concurrent connections to 80 and 443 (#3814), in
-# Docker's DOCKER-USER chain, which sees every connection to a published port
-# (ufw's chains do not). One source is an IPv4 address, or an IPv6 /64: a
-# household's devices share one of either. Why 256 is in bootstrap.sh,
-# beside the rule.
+# The per-source caps on concurrent connections to 80 and 443 (#3814, #3850),
+# in Docker's DOCKER-USER chain, which sees every connection to a published
+# port (ufw's chains do not). One source is an IPv4 address, or an IPv6 /64: a
+# household's devices share one of either. IPv6 has a second, looser cap per
+# /48, for one client routed a whole /56 or /48. Why 256 and 1024 is in
+# bootstrap.sh, beside the rules.
 VPS_CONNECTION_CAP=256
+VPS_CONNECTION_CAP_48=1024
 VPS_CONNECTION_CAP_COMMENT=onyourleft-connection-cap
 
+# vps_connection_cap_rules <family: 4|6>: the cap's rules for one family, in
+# the order they head DOCKER-USER, each worded exactly as `iptables -S`
+# prints it (read from real iptables and ip6tables, nft and legacy, #3850).
+# bootstrap.sh inserts these words and both scripts compare the chain with
+# them, line for line.
+vps_connection_cap_rules() {
+  local mask above
+  for mask in $([ "$1" = 4 ] && echo 32 || echo 64 48); do
+    above="${VPS_CONNECTION_CAP}"
+    [ "${mask}" = 48 ] && above="${VPS_CONNECTION_CAP_48}"
+    printf -- '-A DOCKER-USER -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above %s --connlimit-mask %s --connlimit-saddr -m comment --comment %s -j REJECT --reject-with tcp-reset\n' \
+      "${above}" "${mask}" "${VPS_CONNECTION_CAP_COMMENT}"
+  done
+}
+
 # vps_connection_cap_ok <family: 4|6>: read `iptables -S DOCKER-USER` (or
-# ip6tables') on stdin; true when the chain holds the cap -- new TCP
-# connections to 80 and 443 that Docker forwarded (DNAT) to a container,
-# refused above VPS_CONNECTION_CAP from one source (a /32, or a /64) --
-# before any rule that lets a packet through, and no rule in the chain logs.
-# Both scripts read the firewall through this.
+# ip6tables') on stdin; true when the chain's first rules are the family's
+# cap rules (vps_connection_cap_rules), whole and in order, no other rule
+# carries the cap's comment, and no rule in the chain logs. Both scripts read
+# the firewall through this.
 vps_connection_cap_ok() {
-  local family="$1" rules mask found=0 line
+  local rules want n
   rules="$(cat)"
-  case "${family}" in 4) mask=32 ;; *) mask=64 ;; esac
+  want="$(vps_connection_cap_rules "$1")"
+  n="$(($(wc -l <<< "${want}")))"
   # No LOG, NFLOG or ULOG target anywhere in the chain: a logged packet is
   # an address in the kernel log (the privacy policy; the hosted rulings).
   if grep -qE -- '-j (LOG|NFLOG|ULOG|TRACE)( |$)' <<< "${rules}"; then return 1; fi
+  # First in the chain, word for word: a rule before the cap could let a
+  # connection past it, and an altered word (a mask, a port, a target, a
+  # state) could leave a rule that looks like the cap and is not.
+  [ "$(grep -- '^-A ' <<< "${rules}" | sed -n "1,${n}p")" = "${want}" ] || return 1
+  # And no other copy further down: an older cap left behind.
+  [ "$(grep -cE -- "--comment ${VPS_CONNECTION_CAP_COMMENT}( |$)" <<< "${rules}")" -eq "${n}" ]
+}
+
+# vps_forward_jumps_docker_user: read `iptables -S FORWARD` (or ip6tables')
+# on stdin; true when FORWARD jumps to DOCKER-USER for every packet and no
+# rule before that jump accepts one. Without the jump nothing reaches the cap.
+# The jump need not be FIRST: tailscaled puts its own ts-forward jump at the
+# head of FORWARD, and that chain accepts only tailnet traffic.
+vps_forward_jumps_docker_user() {
+  local rules line
+  # Read to the end first, so the producer never meets a closed pipe.
+  rules="$(cat)"
   while IFS= read -r line; do
-    # A rule that ends the chain for a packet before the cap is reached
-    # would let every connection past it.
-    case " ${line} " in *" -j RETURN "* | *" -j ACCEPT "*) return 1 ;; esac
-    case " ${line} " in *" --comment ${VPS_CONNECTION_CAP_COMMENT} "*) ;; *) continue ;; esac
-    case " ${line} " in *" -p tcp "*) ;; *) continue ;; esac
-    case " ${line} " in *" --dports 80,443 "*) ;; *) continue ;; esac
-    case " ${line} " in *" --ctstate DNAT "*) ;; *) continue ;; esac
-    case " ${line} " in *" --connlimit-above ${VPS_CONNECTION_CAP} "*) ;; *) continue ;; esac
-    case " ${line} " in *" --connlimit-mask ${mask} "*) ;; *) continue ;; esac
-    case " ${line} " in *" -j REJECT "* | *" -j DROP "*) found=1 && break ;; esac
+    [ "${line}" = "-A FORWARD -j DOCKER-USER" ] && return 0
+    case " ${line} " in *" -j ACCEPT "*) return 1 ;; esac
   done <<< "${rules}"
-  [ "${found}" -eq 1 ]
+  return 1
 }
 
 # vps_own_addresses: the box's own addresses, its default gateways and its
