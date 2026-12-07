@@ -662,7 +662,7 @@ edit() {
   mv "$1.edit" "$1"
 }
 
-# --part splits the cases in three for CI's concurrent Checks step (rules.yml):
+# --part splits the cases in three for CI's concurrent vps step (rules.yml):
 # the host's inside lines, the off-box backup's lines, and --outside.
 if part host; then
 

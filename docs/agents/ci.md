@@ -2845,17 +2845,15 @@ pairs, the shape it already accepts.
 [46474480276](https://github.com/openzigs/onyourleft/actions/runs/46474480276), attempts 1 to 3, the
 `tests-3` shard red on the one case that reads this table, before it had its `tests-4` column
 (`the table has a "tests-4" column`); every other case passed and each duration is the whole part's.
-Columns as in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts` reads**: a
-row added here moves every bound, a cell that is not a whole number fails the test, and a shard with
-no column fails it too.
+Columns as in §"Three browser shards — #1720". This was the table `nightly-split.test.ts` reads
+until #3874 gave `bare-clone` and `vps` columns: the table it reads is §"The bare-clone and VPS
+shards — #3874"'s now, in the same shape, and this one is the record.
 
-<!-- shard-measurements:start -->
 | Run | Wall | `checks` on | checks | `lint` on | lint | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
 |---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
 | 46474480276 attempt 2 | 626 | **EPYC 7763** | 314 | EPYC 9V74 | 376 | **EPYC 7763** | 478 | EPYC 9V74 | 439 | **EPYC 7763** | 569 | EPYC 9V45 | 314 | EPYC 9V74 | 458 | EPYC 9V45 | 371 | EPYC 9V45 | 317 | EPYC 9V45 | 535 | EPYC 9V74 | 334 | 19 | 436 | 350 | 299 | 516 | 315 |
 | attempt 3 | 838 | EPYC 9V45 | 217 | **EPYC 7763** | 307 | EPYC 9V74 | 344 | **EPYC 7763** | 564 | EPYC 9V74 | 444 | EPYC 9V45 | 319 | **EPYC 7763** | 531 | **EPYC 7763** | 535 | **EPYC 7763** | 514 | EPYC 9V74 | 580 | EPYC 9V45 | 281 | 23 | 508 | 510 | 461 | 556 | 260 |
 | attempt 4 | 781 | EPYC 9V45 | 203 | **EPYC 7763** | 328 | **EPYC 7763** | 472 | EPYC 9V74 | 433 | Xeon 8573C | 482 | **EPYC 7763** | 535 | EPYC 9V74 | 449 | EPYC 9V74 | 441 | Xeon 8370C | 478 | Xeon 8573C | 702 | **EPYC 7763** | 439 | 23 | 430 | 422 | 456 | 678 | 412 |
-<!-- shard-measurements:end -->
 
 - **The slowest Vitest job took 569 s, 391 s inside its 960 s stop** (`tests-3` on the EPYC 7763,
   attempt 2). The two parts of `src/game/` took 344 to 478 s (`tests-1`) and 314 to 535 s
@@ -3179,3 +3177,76 @@ Xeon 8370C, the CPU that took the old list to its stop (720 s, run 46374795678):
 own. `ride-hud-group`'s 14 cases took 216 s in `browser-5` on the EPYC 9V74. ⚠️ No run of these
 lists landed on an EPYC 7763; the simulation above gives 453 s there for `browser-4` and 464 s for
 `browser-5`.
+
+#### The bare-clone and VPS shards — #3874
+
+⚠️ **`check:repo`'s nine commands and the hosted box's shell suites are two shards of their own
+since [#3874](https://github.com/openzigs/onyourleft/issues/3874), `bare-clone` and `vps`, and a
+reviewer who remembers them in `Checks, concurrently` is reading the old file.** Each hosted-deploy
+suite (#3728, #3732, #3730, #3849) was one more entry in that step, and on 2026-12-06 the `checks`
+job took 613 to 676 s of its 720 s stop on `main`. **No stop moved**: every job keeps its
+`timeout-minutes`, and nothing left the required check.
+
+**Before**, the last three `main` push runs, read from `run-concurrently.sh`'s own summary (whole
+seconds from a command's start to its output closing, with forty-nine commands on the runner's four
+CPUs, two cores of two threads):
+
+| Run | CPU | `checks` | `Checks, concurrently` | `vps checklist tests` | `check-repo-rules tests` | `vps bootstrap tests` | `format:check` |
+|---|---|--:|--:|--:|--:|--:|--:|
+| [47713544023](https://github.com/openzigs/onyourleft/actions/runs/47713544023) | **EPYC 7763** | 662 | 608 | 538 | 607 | 374 | 409 |
+| [47716449718](https://github.com/openzigs/onyourleft/actions/runs/47716449718) | EPYC 9V74 | 613 | 563 | 563 | 488 | 307 | 320 |
+| [47730355479](https://github.com/openzigs/onyourleft/actions/runs/47730355479) (dd12ea6ad) | EPYC 9V45 | 676 | 625 | 624 | 498 | 332 | 320 |
+
+The six VPS entries summed to 1 500 s of the 5 463 s its forty-nine entries summed to on run
+47730355479, and its two long
+poles, the checklist suite and check-repo-rules' fixture suite, are each one bash process after
+another: a part of the step that no number of CPUs shortens.
+
+**What was tried on this change's pull request**, each layout measured before the next:
+
+| Layout | Run | What it showed |
+|---|---|---|
+| the six VPS entries to a `vps` shard | [47746258143](https://github.com/openzigs/onyourleft/actions/runs/47746258143) | `checks` 420 s on an EPYC 9V45, exactly five minutes inside its stop: check-repo-rules' fixture suite, now its long pole, took 373 s. `vps` 404 s on the EPYC 7763, the checklist suite 394 s of it |
+| one no-install shard, the VPS suites and the fixture suite | [47748193988](https://github.com/openzigs/onyourleft/actions/runs/47748193988) | `checks` 234 s, but the shard 456 s on the EPYC 7763: the checklist suite 448 s beside the fixture suite (319 s), 54 s slower than beside the VPS suites alone. Two long single-process suites on two cores slow each other |
+| **`bare-clone` (`check:repo`) and `vps`, a runner each** | [47750447675](https://github.com/openzigs/onyourleft/actions/runs/47750447675) | the rows below |
+
+Neither new shard installs anything: they run bash, coreutils, git, gpg, jq and shellcheck from the
+runner image, so each is a checkout, the CPU line and its concurrent step. `bare-clone` is
+`check:repo` command for command, as a contributor runs it on a bare clone. A command that comes
+to need Node fails there by name. `run-concurrently.test.sh` stays in `checks`, which `Repository
+rules` needs as it needs these two.
+
+**Measured** on this change's own pull request, run 47750447675, attempts 1 to 3, the `tests-3`
+shard red on the one case that reads this table, before it had its `bare-clone` and `vps` columns
+(`the table has a "bare-clone" column`); every other case passed and each duration is the whole
+job's. Columns as in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts`
+reads**: a row added here moves every bound, a cell that is not a whole number fails the test, and a
+shard with no column fails it too.
+
+<!-- shard-measurements:start -->
+| Run | Wall | `checks` on | checks | `lint` on | lint | `bare-clone` on | bare-clone | `vps` on | vps | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
+|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
+| 47750447675 attempt 1 | 668 | Xeon 6973P-C | 238 | EPYC 9V45 | 326 | **EPYC 7763** | 282 | **EPYC 7763** | 404 | EPYC 9V74 | 363 | EPYC 9V74 | 495 | **EPYC 7763** | 639 | Xeon 8573C | 494 | **EPYC 7763** | 554 | EPYC 9V74 | 476 | **EPYC 7763** | 572 | **EPYC 7763** | 532 | Xeon 6975P-C | 434 | 27 | 534 | 450 | 552 | 510 | 403 |
+| attempt 2 | 850 | Xeon 8573C | 310 | EPYC 9V74 | 336 | **EPYC 7763** | 270 | EPYC 9V74 | 363 | EPYC 9V74 | 384 | EPYC 9V74 | 472 | **EPYC 7763** | 630 | EPYC 9V74 | 420 | Xeon 8573C | 553 | Xeon 6975P-C | 415 | Xeon 8573C | 560 | **EPYC 7763** | 519 | EPYC 9V74 | 498 | 28 | 530 | 383 | 534 | 499 | 480 |
+| attempt 3 | 692 | Xeon 6975P-C | 228 | Xeon 8573C | 332 | EPYC 9V74 | 241 | Xeon 6975P-C | 266 | EPYC 9V45 | 279 | **EPYC 7763** | 622 | Xeon 6975P-C | 407 | **EPYC 7763** | 531 | EPYC 9V45 | 420 | EPYC 9V74 | 446 | EPYC 9V45 | 408 | EPYC 9V74 | 412 | **EPYC 7763** | 623 | 21 | 402 | 426 | 387 | 389 | 599 |
+<!-- shard-measurements:end -->
+
+- **`checks` took 228 to 310 s, 410 s inside its 720 s stop at the slowest**, against 613 to 676 s
+  before; its long poles are now `format:check` (177 to 251 s) and `typecheck` (164 to 229 s).
+- **`vps` took 266 to 404 s, the slowest 316 s inside its stop, on the EPYC 7763**, and the
+  checklist suite was 250 to 397 s of it every time: it is the column to watch. #3863 divides
+  that suite in three (`--part`) and adds two suites of its own, all `vps` entries;
+  `nightly-split.test.ts` fails a suite of `apps/instance/deploy/vps/` that runs anywhere else,
+  and requires the checklist suite as exactly its three parts. Its `host` part keeps nearly all of today's inside cases, which took 416 of the
+  suite's 448 s on run 47748193988, so dividing it does not by itself shorten this column.
+- **`bare-clone` took 241 to 282 s**, check-repo-rules' fixture suite 230 to 272 s of it.
+- **Two more runners per required run**: fourteen shard jobs with `ios`, and `rules`, each Linux job
+  a standard `ubuntu-latest` runner, free on this public repository (CLAUDE.md §8). Neither new job
+  installs, so the runner time added is two checkouts; the work itself moved, it did not grow.
+- `tests-2` (622 s) and `tests-3` (639 s), each on the EPYC 7763, are the Vitest parts nearest their
+  stops here, 338 and 321 s inside 960 s. No Vitest or browser file moved in this change.
+- `Wall` reached 850 s in attempt 2 because `iOS simulator build` took 816 s; `ios` is not in this
+  table (§"The iOS shard — #1756") and the bound on `Wall` is 900 s.
+
+⚠️ **When a row of this table brings `vps` or `bare-clone` within five minutes of its stop**, divide
+its long suite or move an entry to the other no-install shard. Not a longer stop.
