@@ -48,7 +48,7 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   admin-code   (a one-time code for the admin pages, valid 10 minutes)
   admin-passkeys list | revoke <id> | confirm <id>   (the owner's passkeys for the admin pages)
   owner-claim reset   (clear the owner the app claimed, so the instance can be claimed again)
-  rider-tokens revoke   (end every rider session and void every unused invite: after a restore from a compromise)
+  rider-tokens revoke   (end every rider session and void every unused invite and link code: after a restore from a compromise)
   setup-code   (a code for the first-run setup page on this machine, valid 10 minutes)
   registration set approval|invite|open|closed | clear   (the mode a new rider meets; clear returns to .env)
 `;

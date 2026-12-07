@@ -160,16 +160,25 @@ describe('security.txt refusals at start (#3733)', () => {
  * exit: below Vitest's default limit for a case (5 s, which this suite does
  * not raise), with room for the `SIGTERM` and the exit its `finally` waits
  * on, so a hung start fails with what the instance printed rather than as the
- * runner's own bare message (#3883).
+ * runner's own bare message (#3883). A request still unanswered then is
+ * aborted, so an instance that takes the connection and never answers fails
+ * the same way (#3889).
  */
 const ANSWER_WITHIN_MS = 4_000;
 
-/** `node src/main.ts` with this environment, to its exit or its first answer on `path`. */
+/**
+ * `node src/main.ts` with this environment, to its exit or its first answer on
+ * `path`. `instead` runs another script in its place, and waits `within`.
+ */
 async function start(
   env: Record<string, string>,
   path: string,
+  instead: { readonly script: readonly string[]; readonly within: number } = {
+    script: [MAIN],
+    within: ANSWER_WITHIN_MS,
+  },
 ): Promise<{ readonly code: number | null; readonly printed: string; readonly body?: string }> {
-  const giveUpAt = performance.now() + ANSWER_WITHIN_MS;
+  const giveUpAt = performance.now() + instead.within;
   directory = await mkdtemp(join(tmpdir(), 'oyl-security-txt-'));
   const data = join(directory, 'data');
   await mkdir(data);
@@ -177,7 +186,7 @@ async function start(
   await migrateForDeploy(database);
   // Port 0, and the address from its own `listening` line: a port picked
   // here and bound there could be another test's by then (#3015, #3762).
-  const child = spawn(process.execPath, [MAIN], {
+  const child = spawn(process.execPath, [...instead.script], {
     cwd: INSTANCE,
     env: {
       ...process.env,
@@ -204,14 +213,18 @@ async function start(
     for (;;) {
       if (code !== undefined) return { code, printed };
       const url = /"event":"listening","url":"(http:\/\/[^"]+)"/.exec(printed)?.[1];
+      // Aborted at `giveUpAt`, headers and body alike: an answer that never
+      // comes ends here, and the next turn throws this suite's own error.
+      const signal = AbortSignal.timeout(Math.max(1, Math.ceil(giveUpAt - performance.now())));
       const answer =
         url === undefined
           ? undefined
-          : await fetch(`${url.replace(/\/$/, '')}${path}`).catch(() => undefined);
-      if (answer !== undefined) return { code: null, printed, body: await answer.text() };
-      if (performance.now() > giveUpAt) {
+          : await fetch(`${url.replace(/\/$/, '')}${path}`, { signal }).catch(() => undefined);
+      const body = await answer?.text().catch(() => undefined);
+      if (body !== undefined) return { code: null, printed, body };
+      if (performance.now() >= giveUpAt) {
         throw new Error(
-          `the instance neither answered on ${path} nor exited within ${String(ANSWER_WITHIN_MS)} ms of the test starting it: ${printed}`,
+          `the instance neither answered on ${path} nor exited within ${String(instead.within)} ms of the test starting it: ${printed}`,
         );
       }
       await new Promise((done) => setTimeout(done, 50));
@@ -247,5 +260,18 @@ describe('the entry point reads security.txt from its environment (#3733, serve.
     );
     expect(started.code).toBe(1);
     expect(started.printed).toContain('OYL_INSTANCE_SECURITY_EXPIRES is in the past');
+  });
+});
+
+describe('the poll gives up with its own error (#3889)', () => {
+  it('when the instance takes the connection and never answers', async () => {
+    // A stand-in that prints the instance's `listening` line and holds every request open.
+    const silent = [
+      '-e',
+      "const s = require('node:http').createServer(() => {}); s.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ event: 'listening', url: `http://127.0.0.1:${s.address().port}/` })));",
+    ];
+    await expect(start({}, '/health', { script: silent, within: 1_000 })).rejects.toThrow(
+      'the instance neither answered on /health nor exited within 1000 ms of the test starting it',
+    );
   });
 });
