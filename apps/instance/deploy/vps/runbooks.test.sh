@@ -225,6 +225,10 @@ absolute() {
 # out of it gives `unparsed:<file>: <line>`.
 # shellcheck disable=SC2016 # an awk program, in single quotes on purpose
 VPS_AWK='
+# own <text>: a copy of its own, made before sub() or gsub() changes it in
+# place: gawk 5.2 frees a string twice when one shared with an array element
+# or another variable is changed in place.
+function own(s) { return sprintf("%s", s) }
 function spaces(n,   s) { s = ""; while (n-- > 0) s = s " "; return s }
 function blank(str, at, len) { return substr(str, 1, at - 1) spaces(len) substr(str, at + len) }
 function addf(set, f) {
@@ -236,14 +240,14 @@ function merge(out, set,   n, a, i) {
   for (i = 1; i <= n; i++) out = addf(out, a[i])
   return out
 }
-function count(set,   t) { t = set; return gsub(/\n/, "", t) }
+function count(set,   a) { return set == "" ? 0 : split(set, a, "\n") - 1 }
 function sameset(a, b) { return count(a) == count(b) && merge(a, b) == a }
 function lookup(sc, nm) {
-  if ((sc SUBSEP nm) in isdef) return fold[sc, nm]
-  if (("" SUBSEP nm) in isdef) return fold["", nm]
+  if ((sc SUBSEP nm) in isdef) return own(fold[sc, nm])
+  if (("" SUBSEP nm) in isdef) return own(fold["", nm])
   return ""
 }
-function trim(s) { gsub(/^[[:blank:]]+|[[:blank:]]+$/, "", s); gsub(/[[:blank:]]+/, " ", s); return s }
+function trim(s) { s = own(s); gsub(/^[[:blank:]]+|[[:blank:]]+$/, "", s); gsub(/[[:blank:]]+/, " ", s); return s }
 # file <text> <at>: whether a file name runs on from <at>, so that what
 # came before it is the folder a file is in, not the folder a variable holds.
 function file(str, at) { return !dn && substr(str, at, 1) == "/" && substr(str, at + 1, 1) ~ /[A-Za-z0-9_.$-]/ }
@@ -251,10 +255,10 @@ function file(str, at) { return !dn && substr(str, at, 1) == "/" && substr(str, 
 # names: a folder at the end of a path, or any folder through `dirname`.
 function folders(v, sc,    out, w, p, t, i, c, nm, dn0) {
   out = ""; dn0 = dn; dn = (v ~ /dirname/)
-  w = v
+  w = own(v)
   gsub(/\/run\/secrets/, "@@@@@@@@@@@@", w)
   if (match(w, /^["\047]?[A-Za-z0-9_.-]*[Ss][Ee][Cc][Rr][Ee][Tt][A-Za-z0-9_.-]*/) && !file(w, RSTART + RLENGTH)) {
-    t = substr(w, RSTART, RLENGTH); sub(/^["\047]/, "", t); out = addf(out, t)
+    t = own(substr(w, RSTART, RLENGTH)); sub(/^["\047]/, "", t); out = addf(out, t)
   }
   p = w
   while (match(p, /\/[A-Za-z0-9_.-]*[Ss][Ee][Cc][Rr][Ee][Tt][A-Za-z0-9_.-]*/)) {
@@ -282,12 +286,12 @@ function folders(v, sc,    out, w, p, t, i, c, nm, dn0) {
   }
   p = v
   while (match(p, /\$\{?[A-Za-z_][A-Za-z0-9_]*/)) {
-    nm = substr(p, RSTART, RLENGTH); sub(/^\$\{?/, "", nm)
+    nm = own(substr(p, RSTART, RLENGTH)); sub(/^\$\{?/, "", nm)
     out = merge(out, lookup(sc, nm)); p = substr(p, RSTART + RLENGTH)
   }
   p = v
   while (match(p, /\$\([[:blank:]]*[A-Za-z_][A-Za-z0-9_]*/)) {
-    nm = substr(p, RSTART, RLENGTH); sub(/^\$\([[:blank:]]*/, "", nm)
+    nm = own(substr(p, RSTART, RLENGTH)); sub(/^\$\([[:blank:]]*/, "", nm)
     if (nm in ffold) out = merge(out, ffold[nm])
     p = substr(p, RSTART + RLENGTH)
   }
@@ -314,7 +318,7 @@ BEGIN {
     if ((a[1] in mt) && mt[a[1]] != a[2]) mt[a[1]] = "collision:" a[1]; else mt[a[1]] = a[2]
   }
   while ((getline l < env) > 0) {
-    nm = l; sub(/ .*/, "", nm); v = l; sub(/^[^ ]* ?/, "", v)
+    nm = own(l); sub(/ .*/, "", nm); v = own(l); sub(/^[^ ]* ?/, "", v)
     def["", nm] = def["", nm] v "\n"; isdef["", nm] = 1
   }
   sc = ""
@@ -324,14 +328,14 @@ BEGIN {
   $0 = held $0; held = ""
   n++; line[n] = $0; opened = 0
   if (sc == "" && match($0, /^(function[[:blank:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:blank:]]*\(\)[[:blank:]]*\{/)) {
-    sc = substr($0, 1, RLENGTH); sub(/^function[[:blank:]]+/, "", sc); sub(/[[:blank:]]*\(.*$/, "", sc)
+    sc = own(substr($0, 1, RLENGTH)); sub(/^function[[:blank:]]+/, "", sc); sub(/[[:blank:]]*\(.*$/, "", sc)
     opened = 1; fnbody[sc] = ""
   }
   lsc[n] = sc
   if (sc != "") fnbody[sc] = fnbody[sc] "\n" $0
   if (match($0, /^[[:blank:]]*(((local|readonly|export|declare)[[:blank:]]+)(-[A-Za-z]+[[:blank:]]+)*)*[A-Za-z_][A-Za-z0-9_]*\+?=/)) {
-    nm = substr($0, RSTART, RLENGTH); sub(/\+?=$/, "", nm); sub(/^.*[[:blank:]]/, "", nm)
-    v = substr($0, RSTART + RLENGTH); sub(/[[:blank:]]+#.*$/, "", v)
+    nm = own(substr($0, RSTART, RLENGTH)); sub(/\+?=$/, "", nm); sub(/^.*[[:blank:]]/, "", nm)
+    v = own(substr($0, RSTART + RLENGTH)); sub(/[[:blank:]]+#.*$/, "", v)
     def[sc, nm] = def[sc, nm] v "\n"; isdef[sc, nm] = 1
   }
   if (sc != "" && ($0 ~ /^\}/ || (opened && $0 ~ /\}[[:blank:]]*$/))) sc = ""
@@ -351,7 +355,7 @@ END {
   }
   for (i = 1; i <= n; i++) {
     L = line[i]; sc = lsc[i]; m = L
-    w = L; gsub(/\/run\/secrets/, "@@@@@@@@@@@@", w)
+    w = own(L); gsub(/\/run\/secrets/, "@@@@@@@@@@@@", w)
     # A literal path into a folder whose name says secret.
     p = w; off = 0
     while (match(p, /[A-Za-z0-9_.-]*[Ss][Ee][Cc][Rr][Ee][Tt][A-Za-z0-9_.-]*/)) {
@@ -367,15 +371,15 @@ END {
     p = L; off = 0
     while (match(p, /\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$\([[:blank:]]*[A-Za-z_][A-Za-z0-9_]*[[:blank:]]*\)/)) {
       s = off + RSTART; len = RLENGTH; adv = RSTART + RLENGTH
-      t = substr(L, s, len); nm = t
-      if (t ~ /^\$\(/) { gsub(/^\$\([[:blank:]]*|[[:blank:]]*\)$/, "", nm); f = (nm in ffold) ? ffold[nm] : "" }
+      t = own(substr(L, s, len)); nm = own(t)
+      if (t ~ /^\$\(/) { gsub(/^\$\([[:blank:]]*|[[:blank:]]*\)$/, "", nm); f = ""; if (nm in ffold) f = own(ffold[nm]) }
       else { gsub(/^\$\{?|\}$/, "", nm); f = lookup(sc, nm) }
       if (f != "") {
         if (count(f) > 1) {
           used = 0
           if (match(substr(L, s + len), "^/" T "+")) { used = RLENGTH; print "U|collision:" t substr(L, s + len, used) }
         } else {
-          sub(/\n$/, "", f)
+          f = substr(f, 1, length(f) - 1)
           used = path(L, s + len, f, t !~ /^\$[A-Za-z_]/)
         }
         m = blank(m, s, len + used); adv += used
@@ -386,12 +390,12 @@ END {
     p = L; off = 0
     while (match(p, /[A-Za-z_][A-Za-z0-9_.]*(\?\.[A-Za-z]+\(\))?[[:blank:]]*\+[[:blank:]]*["\047`]\//)) {
       s = off + RSTART; len = RLENGTH; adv = RSTART + RLENGTH
-      t = substr(L, s, len); nm = t; sub(/(\?\.[A-Za-z]+\(\))?[[:blank:]]*\+.*$/, "", nm); sub(/^.*\./, "", nm)
+      t = own(substr(L, s, len)); nm = own(t); sub(/(\?\.[A-Za-z]+\(\))?[[:blank:]]*\+.*$/, "", nm); sub(/^.*\./, "", nm)
       q = substr(t, length(t) - 1, 1); f = lookup(sc, nm)
       if (f != "" || tolower(nm) ~ /secret/) {
         rest = substr(L, s + len); used = 0
         if (match(rest, /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*/) && substr(rest, RLENGTH + 1, 1) == q && substr(rest, RLENGTH + 2) !~ /^[[:blank:]]*\+/ && f != "" && count(f) == 1) {
-          sub(/\n$/, "", f); print "P|" f "|" substr(rest, 1, RLENGTH) "|"; used = RLENGTH + 1
+          f = substr(f, 1, length(f) - 1); print "P|" f "|" substr(rest, 1, RLENGTH) "|"; used = RLENGTH + 1
         } else print "U|unparsed:" trim(t rest)
         m = blank(m, s, len + used); adv += used
       }
@@ -401,7 +405,7 @@ END {
     p = L; off = 0
     while (match(p, /(^|[^A-Za-z0-9_])(cd|pushd)[[:blank:]]+[^;&|)]*/)) {
       s = off + RSTART; len = RLENGTH; adv = RSTART + RLENGTH
-      t = substr(L, s, len); sub(/^[^A-Za-z]*(cd|pushd)[[:blank:]]+/, "", t)
+      t = own(substr(L, s, len)); sub(/^[^A-Za-z]*(cd|pushd)[[:blank:]]+/, "", t)
       if (tolower(t) ~ /secret/ || folders(t, sc) != "") {
         if (L !~ /\$\([[:blank:]]*cd[[:blank:]]+[^;&|)]*&&[[:blank:]]*pwd( -P)?[[:blank:]]*\)/) print "U|dynamic:cd " trim(t)
         m = blank(m, s, len)
@@ -446,17 +450,21 @@ END {
 # not a comment or an import, still naming secret beside a path operation.
 # shellcheck disable=SC2016 # an awk program, in single quotes on purpose
 SRC_AWK='
-function trimv(s) { gsub(/^[[:blank:]]+|[[:blank:]]+$/, "", s); return s }
+# own <text>: a copy of its own, made before sub() or gsub() changes it in
+# place: gawk 5.2 frees a string twice when one shared with an array element
+# or another variable is changed in place.
+function own(s) { return sprintf("%s", s) }
+function trimv(s) { s = own(s); gsub(/^[[:blank:]]+|[[:blank:]]+$/, "", s); return s }
 function litval(r) {
-  r = trimv(r)
+  r = own(trimv(r))
   if (!sub(/;[[:blank:]]*(\/\/.*)?$/, "", r)) sub(/,[[:blank:]]*$/, "", r)
-  r = trimv(r); sub(/[[:blank:]]+as[[:blank:]]+const$/, "", r)
+  r = own(trimv(r)); sub(/[[:blank:]]+as[[:blank:]]+const$/, "", r)
   if (r ~ /^\047[^\047]*\047$/ || r ~ /^"[^"]*"$/ || r ~ /^`[^`$]*`$/) return substr(r, 2, length(r) - 2)
   return "\001"
 }
 function notsecret(nm) { return index(" " skip " ", " " nm " ") > 0 }
 function secretish(e, f,   x) {
-  x = e; sub(/(\?\.|\.)trim\(\)$/, "", x); sub(/\(\)$/, "", x); sub(/[!?]+$/, "", x)
+  x = own(e); sub(/(\?\.|\.)trim\(\)$/, "", x); sub(/\(\)$/, "", x); sub(/[!?]+$/, "", x)
   if (tolower(x) ~ /secret/) return 1
   return ((f SUBSEP x) in alias)
 }
@@ -464,7 +472,7 @@ function declared(l) {
   return match(l, /^[[:blank:]]*((export|declare|public|private|protected|static|readonly|override|abstract|const|let|var)[[:blank:]]+)*#?[A-Za-z_$][A-Za-z0-9_$]*[[:blank:]]*[?!]?[[:blank:]]*(:[^=]*)?=([^=>]|$)/)
 }
 function nameof(l,   nm) {
-  nm = substr(l, RSTART, RLENGTH); sub(/[[:blank:]]*[?!]?[[:blank:]]*(:[^=]*)?=.?$/, "", nm)
+  nm = own(substr(l, RSTART, RLENGTH)); sub(/[[:blank:]]*[?!]?[[:blank:]]*(:[^=]*)?=.?$/, "", nm)
   sub(/^.*[[:blank:]]/, "", nm); sub(/^#/, "", nm); return nm
 }
 # consumed <line> <file>: whether a reader below reads this line.
@@ -472,7 +480,7 @@ function consumed(l, f,   p, e) {
   if (index(l, "/run/secrets") || index(l, "/etc/onyourleft")) return 1
   p = l
   while (match(p, /(join|resolve)\([[:blank:]]*[A-Za-z_$#][A-Za-z0-9_$#.?!]*(\(\))?/)) {
-    e = substr(p, RSTART, RLENGTH); sub(/^(join|resolve)\([[:blank:]]*/, "", e)
+    e = own(substr(p, RSTART, RLENGTH)); sub(/^(join|resolve)\([[:blank:]]*/, "", e)
     if (secretish(e, f)) return 1
     p = substr(p, RSTART + RLENGTH)
   }
@@ -480,7 +488,7 @@ function consumed(l, f,   p, e) {
     e = substr(l, RSTART + 2, RLENGTH - 4); if (secretish(trimv(e), f)) return 1
   }
   if (match(l, /[A-Za-z_$#][A-Za-z0-9_$#.?!]*(\(\))?[[:blank:]]*\+[[:blank:]]*["\047`]\//)) {
-    e = substr(l, RSTART, RLENGTH); sub(/[[:blank:]]*\+.*$/, "", e); if (secretish(e, f)) return 1
+    e = own(substr(l, RSTART, RLENGTH)); sub(/[[:blank:]]*\+.*$/, "", e); if (secretish(e, f)) return 1
   }
   return 0
 }
@@ -497,7 +505,7 @@ pass == 1 {
     if ($0 ~ /^[[:blank:]]*(export[[:blank:]]+)?(const|let|var)[[:blank:]]/ && match(rhs, /^[[:blank:]]*[A-Za-z0-9_$.?!()[:blank:]]*/) && tolower(substr(rhs, 1, RLENGTH)) ~ /secret/)
       alias[FILENAME, nm] = 1
   }
-  l = $0
+  l = own($0)
   if (l ~ /^[[:blank:]]*(\/\/|\*|\/\*)/) l = ""
   sub(/[[:blank:]]\/\/.*$/, "", l)
   flat[FILENAME] = flat[FILENAME] " " trimv(l)
@@ -506,7 +514,7 @@ pass == 1 {
 {
   if (inmap != "") {
     if ($0 ~ /^[[:blank:]]*\}/) inmap = ""
-    else if ($0 ~ /^[[:blank:]]*[A-Za-z0-9_]+:[[:blank:]]*\047[^\047]*\047,?[[:blank:]]*$/) { v = $0; sub(/^[^\047]*\047/, "", v); sub(/\047.*$/, "", v); print "secrets/" v }
+    else if ($0 ~ /^[[:blank:]]*[A-Za-z0-9_]+:[[:blank:]]*\047[^\047]*\047,?[[:blank:]]*$/) { v = own($0); sub(/^[^\047]*\047/, "", v); sub(/\047.*$/, "", v); print "secrets/" v }
     else if ($0 !~ /^[[:blank:]]*(\/\/.*)?$/) print "unparsed:" inmap
     next
   }
@@ -543,13 +551,13 @@ END {
       a1 = substr(p, 1, RLENGTH); rest = substr(p, RLENGTH + 1)
       if (!secretish(a1, f)) continue
       if (!match(rest, /^[[:blank:]]*(,[^()]*)?\)/)) { print "unparsed:join"; continue }
-      args = substr(rest, 1, RLENGTH); sub(/^[[:blank:]]*,?/, "", args); sub(/\)$/, "", args)
+      args = own(substr(rest, 1, RLENGTH)); sub(/^[[:blank:]]*,?/, "", args); sub(/\)$/, "", args)
       out = "secrets"; bad = 0
       while (args !~ /^[[:blank:]]*$/) {
         if (match(args, /^[[:blank:]]*(\047[^\047]*\047|"[^"]*"|`[^`$]*`)[[:blank:]]*(,|$)/)) {
-          x = trimv(substr(args, RSTART, RLENGTH)); sub(/[[:blank:]]*,$/, "", x); x = substr(x, 2, length(x) - 2)
+          x = own(trimv(substr(args, RSTART, RLENGTH))); sub(/[[:blank:]]*,$/, "", x); x = substr(x, 2, length(x) - 2)
         } else if (match(args, /^[[:blank:]]*[A-Za-z_$][A-Za-z0-9_$]*[[:blank:]]*(,|$)/)) {
-          x = trimv(substr(args, RSTART, RLENGTH)); sub(/[[:blank:]]*,$/, "", x)
+          x = own(trimv(substr(args, RSTART, RLENGTH))); sub(/[[:blank:]]*,$/, "", x)
           if ((x in lit) && lit[x] != "\001") x = lit[x]; else { bad = 1; break }
         } else { bad = 1; break }
         out = out "/" x; args = substr(args, RLENGTH + 1)
@@ -565,7 +573,7 @@ END {
     }
     p = flat[f]
     while (match(p, /[A-Za-z_$#][A-Za-z0-9_$#.?!]*(\(\))?[[:blank:]]*\+[[:blank:]]*["\047`]\//)) {
-      e = substr(p, RSTART, RLENGTH); q = substr(e, length(e) - 1, 1); sub(/[[:blank:]]*\+.*$/, "", e)
+      e = own(substr(p, RSTART, RLENGTH)); q = substr(e, length(e) - 1, 1); sub(/[[:blank:]]*\+.*$/, "", e)
       p = substr(p, RSTART + RLENGTH)
       if (!secretish(e, f)) continue
       if (match(p, /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*/) && substr(p, RLENGTH + 1, 1) == q && substr(p, RLENGTH + 2) !~ /^[[:blank:]]*\+/)
