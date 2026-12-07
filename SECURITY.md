@@ -49,8 +49,10 @@ service on the public internet, not a plan, and it is in scope:
 
 ## Supported versions
 
-The project is in **planning** and has no releases yet. When releases exist, this section will state
-which are supported. Until then, `main` is the only supported code.
+Releases are tagged `vX.Y.Z` in this repository, the first being `v0.9.0`. **The latest release and
+`main` are supported**: a fix lands on `main` and ships in the next release, and no earlier release
+gets a backport. The hosted instance is deployed only from signed tags of this repository, so a fix
+reaches it with the next tag deployed there.
 
 ## What is in scope
 

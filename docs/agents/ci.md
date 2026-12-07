@@ -3250,3 +3250,25 @@ shard with no column fails it too.
 
 ⚠️ **When a row of this table brings `vps` or `bare-clone` within five minutes of its stop**, divide
 its long suite or move an entry to the other no-install shard. Not a longer stop.
+
+#### The box's git package, cached — #3884
+
+Since #3871 the `vps` shard runs the deploy and release suites through `scripts/with-box-git.sh`,
+which fetches Ubuntu 24.04's git package from Ubuntu's archive. That fetch failed two required runs
+on #3880, a pull request that touches neither suite (the last of three attempts read the three
+`InRelease` files and printed no error, so the wrapper never had a version to download). **Since [#3884](https://github.com/openzigs/onyourleft/issues/3884) the
+pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
+`scripts/with-box-git.pin`, no `restore-keys`), and the wrapper finds it through
+`WITH_BOX_GIT_CACHE`.
+
+- **A cached file is never used unverified.** With the archive's signed index readable it must hash
+  to that index's `SHA256:`; with it unreadable, or listing no git, to the hash in the pin file. A
+  file that fails either is refused and deleted. A miss with the archive down fails closed with the
+  message it always had.
+- **A pin the signed index contradicts fails the run**, so a wrong pin is red in the pull request
+  that makes it. When the archive's git is newer than the pin, the run uses the newer one, says
+  `update scripts/with-box-git.pin`, and caches nothing until the pin is updated.
+- `bash scripts/with-box-git.test.sh` holds each path with fake `apt-get`, `apt-cache`, `dpkg` and
+  `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
+  `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing
+  else moved: `contents: read`, `persist-credentials: false`, no secret, no stop raised.

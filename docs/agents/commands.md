@@ -155,8 +155,20 @@ bash apps/instance/deploy/vps/oyl-release.test.sh
 # Both vps suites again with the hosted box's own git, Ubuntu 24.04's package
 # (#3871): newer gits accept options 2.43 does not. Fetches the package from
 # Ubuntu's archive with an apt configuration of its own (no root) and puts it
-# first on PATH; needs an Ubuntu host (CI's runner, or a container).
+# first on PATH; needs an Ubuntu host (CI's runner, or a container). With
+# WITH_BOX_GIT_CACHE naming a directory it keeps the version
+# scripts/with-box-git.pin pins there and reuses it, verified against the
+# archive's signed index, or against the pin when the archive cannot be read
+# (#3884); CI's `vps` shard caches that directory.
 bash scripts/with-box-git.sh bash -c "bash apps/instance/deploy/vps/deploy.test.sh && bash apps/instance/deploy/vps/oyl-release.test.sh"
+
+# The wrapper's own suite (#3884): fake apt and dpkg, a tar standing in for the
+# .deb, no network and no root. A cache hit with a matching hash (archive up
+# and down), a tampered cached file (refused), a miss with the archive down
+# (fails), a pin the signed index contradicts (fails), a newer archive version
+# (used, not cached). Runs anywhere with bash and sha256sum; CI's `checks`
+# shard runs it.
+bash scripts/with-box-git.test.sh
 
 # The off-box backup and its restore drill (#3731), and their suites: restic.sh
 # with real git over a fixture repository and fake `docker`, `curl` and
@@ -168,8 +180,9 @@ bash apps/instance/deploy/vps/restic.test.sh
 bash apps/instance/deploy/vps/restore-drill.test.sh
 
 # The secrets rotation table in docs/self-hosting/vps-runbooks.md against the
-# secret files the VPS compose files and scripts read, derived from them
-# (#3733). CI's `vps` shard runs it.
+# secret files every file under the VPS deploy folder reads and every `*_FILE`
+# constant in apps/instance/src names, derived from them (#3733, #3883). CI's
+# `vps` shard runs it.
 bash apps/instance/deploy/vps/runbooks.test.sh
 
 # Run several commands at once and fail if ANY of them fails (#651). Not a
