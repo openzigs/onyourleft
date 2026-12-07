@@ -476,14 +476,18 @@ the tag exists here but not on origin. Delete it with `git tag -d hosted-v<versi
 `oyl-release <version>` again.
 
 Before it signs the tag, `oyl-release` asks for **your sudo password on the box**, without echoing
-it, so a typing slip costs nothing; an empty one is refused there and never sent. You type it on every
-release and rollback: there is no passwordless sudo rule (owner decision, 2026-12-06). The SSH
+it; an empty one is refused there and never sent. For a new release it then tries the password on the
+box with a sudo that runs nothing (`sudo -k -S -p '' -g docker true`), so a password the box refuses
+costs no signed and pushed tag. That is a second SSH login and sudo, and so a second pair of pushes
+(section 7), for each release; `--deploy` and `--rollback` push no tag and skip it. You type the
+password on every release and rollback: there is no passwordless sudo rule (owner decision, 2026-12-06). The SSH
 session has no terminal for sudo to ask on, so `oyl-release` sends the password on the session's
 standard input to `sudo -S`, which reads it from there. It is never in an argument, never
 printed and never stored, and `deploy.sh` itself never reads it. If sudo refuses it, nothing runs on
 the box and `oyl-release` prints `FAIL sudo -- deploy.sh did not start on the box`. sudo's own message
 is printed above that line. Everything the box writes, on either output, reaches your terminal with
-its control characters removed.
+its control characters removed, in the order the box wrote it: its PASS and FAIL lines on standard
+output, everything else (progress, sudo's messages) on standard error.
 
 `--rollback` runs `deploy.sh --rollback` the same way and checks nothing on your computer. Add
 `--interrupt-rides` to any of the three only when it cannot wait (sections 6.2 and 6.3): it is passed to

@@ -163,7 +163,8 @@ restore_checkout() {
   local commit="${RESTORE}"
   [ -n "${commit}" ] || return 0
   RESTORE=''
-  if git -C "${ROOT}" checkout --quiet --detach --end-of-options "${commit}^{commit}" > /dev/null 2>&1 &&
+  if object_id "${commit}" &&
+    git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" > /dev/null 2>&1 &&
     [ "$(git -C "${ROOT}" rev-parse HEAD 2> /dev/null)" = "${commit}" ]; then
     printf 'PASS checkout -- %s\n' "${RESTORE_SAYS}"
   else
@@ -171,6 +172,13 @@ restore_checkout() {
   fi
 }
 say() { printf 'deploy: %s\n' "$1" >&2; }
+
+# object_id <value>: true when the value is a full object id, 40 or 64 lower
+# case hex digits, and so can never be read by git as an option. Every commit
+# handed to git is one: .deployed's are checked by state_ids before git is
+# called, and the others come from rev-parse. Not `--end-of-options` on
+# `checkout`: git 2.43, Ubuntu 24.04's, reads it there as a path (#3871).
+object_id() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
 elapsed() { printf '%s' "$(($(date +%s) - started_at))"; }
 
 # The lock's fd 9 closed for every git and docker call: a process they leave
@@ -230,6 +238,17 @@ running_image() {
 }
 
 state() { [ -f "${STATE}" ] && sed -n "s/^$1=//p" "${STATE}" | head -n 1; }
+
+# state_ids: every commit .deployed records is empty or a full object id
+# (object_id), checked before any git call takes one.
+state_ids() {
+  local key value
+  for key in commit previous_commit; do
+    value="$(state "${key}")"
+    [ -z "${value}" ] || object_id "${value}" ||
+      stop "state -- .deployed records a ${key} that is not a full object id; nothing was changed: check .deployed by hand"
+  done
+}
 
 # write_state <key=value>...: the whole file, owner-only.
 write_state() {
@@ -391,8 +410,9 @@ check_out() {
   local commit="$1"
   [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ] ||
     stop 'checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
+  object_id "${commit}" || stop 'checkout -- the commit to check out is not a full object id'
   # `^{commit}`: a local branch named for the id would win over the bare id.
-  git -C "${ROOT}" checkout --quiet --detach --end-of-options "${commit}^{commit}" ||
+  git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" ||
     stop 'checkout -- the verified commit could not be checked out'
   [ "$(git -C "${ROOT}" rev-parse HEAD 2> /dev/null)" = "${commit}" ] ||
     stop 'checkout -- what is checked out is not the verified commit'
@@ -541,7 +561,7 @@ alloy_up() {
     pass 'alloy -- not started: there is no secrets-alloy/ beside compose.yaml yet; set alerting up (docs/self-hosting/vps.md, section 7.3), then deploy this tag again'
     return 0
   fi
-  if [ -z "${from}" ] || ! git -C "${HERE}" diff --quiet --end-of-options "${from}" HEAD -- alloy > /dev/null 2>&1; then
+  if [ -z "${from}" ] || ! object_id "${from}" || ! git -C "${HERE}" diff --quiet --end-of-options "${from}" HEAD -- alloy > /dev/null 2>&1; then
     recreate=--force-recreate
   fi
   compose "${image}" up -d --no-deps ${recreate:+"${recreate}"} alloy > /dev/null 2>&1 ||
@@ -682,6 +702,7 @@ main() {
   flock -n 9 ||
     stop 'lock -- another deploy.sh is running on this box; wait for it to end, then read .deployed'
 
+  state_ids
   save_running_compose
 
   if [ "${mode}" = rollback ]; then

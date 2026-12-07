@@ -65,8 +65,15 @@
 #      input to `sudo -S`: never in an argument, never printed, never stored.
 #      `-k` makes sudo read it even when it holds a cached credential, so the
 #      line is never left for deploy.sh, whose standard input is /dev/null.
-#      It is asked for before step 2, so a mistyped one costs no signed and
-#      pushed tag, and an empty one is refused here, never sent. Owner
+#      It is asked for before step 2, and an empty one is refused here, never
+#      sent. For a new release it is then tried on the box before step 2,
+#      with `sudo -k -S -p '' -g docker true` over the same SSH path, which
+#      runs nothing: a password the box refuses costs no signed and pushed
+#      tag. The trade-off: the password crosses the same SSH channel to the
+#      same sudo twice, so nothing new can read it, but a release makes two
+#      SSH logins and two sudo sessions on the box, and so two of each push
+#      (alerting.sh's login push); --deploy and --rollback push no tag and do
+#      not try it first. Owner
 #      decision 2026-12-06 (#3871): this, and not `ssh -t` with sudo asking on
 #      the box, and no passwordless sudo rule; the password is typed for every
 #      deploy and rollback.
@@ -186,14 +193,18 @@ hosted_tag() {
 # running there, or have finished, and the FAIL line says so. The reader drops
 # every byte of a line but printable ASCII before it prints it, as deploy.sh's
 # lines are: what comes from the box cannot drive the owner's terminal with an
-# escape sequence (#3864). Its standard error (deploy.sh's progress, sudo's
-# refusal, ssh's own) goes through the same filter, newlines kept, on to
-# stderr here.
+# escape sequence (#3864). The box's standard error (deploy.sh's progress,
+# sudo's refusal) is merged into its standard output there (`exec 2>&1`), so
+# one reader sees every line in the order the box wrote it: PASS and FAIL
+# lines go to stdout here, every other line to stderr, so the two stay in
+# step on the owner's terminal, and only a PASS or FAIL line counts as a line
+# from the box. ssh's own messages go through the same filter, newlines kept,
+# on to stderr.
 on_box() {
   local host="$1" what=deploy command code received line
   shift
   [ "$1" != --rollback ] || what=rollback
-  command="trap '' PIPE HUP; cd -- $(printf '%q' "${CLONE_PATH}") 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec sudo -k -S -p '' -g docker bash -c 'trap \"\" PIPE HUP; exec bash \"\$0\" \"\$@\" < /dev/null' apps/instance/deploy/vps/deploy.sh"
+  command="exec 2>&1; trap '' PIPE HUP; cd -- $(printf '%q' "${CLONE_PATH}") 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec sudo -k -S -p '' -g docker bash -c 'trap \"\" PIPE HUP; exec bash \"\$0\" \"\$@\" < /dev/null' apps/instance/deploy/vps/deploy.sh"
   while [ "$#" -gt 0 ]; do
     command="${command} $(printf '%q' "$1")"
     shift
@@ -209,8 +220,14 @@ on_box() {
   } 3>&1 | {
     received=''
     while IFS= read -r line || [ -n "${line}" ]; do
-      printf '%s\n' "$(printf '%s' "${line}" | LC_ALL=C tr -d '\000-\037\177-\377')"
-      received=1
+      line="$(printf '%s' "${line}" | LC_ALL=C tr -d '\000-\037\177-\377')"
+      case "${line}" in
+        'PASS '* | 'FAIL '*)
+          printf '%s\n' "${line}"
+          received=1
+          ;;
+        *) printf '%s\n' "${line}" >&2 ;;
+      esac
     done
     [ -n "${received}" ]
   }
@@ -239,6 +256,27 @@ ask_password() {
   [ ! -t 0 ] || printf '\n' >&2
   [ -n "${PASSWORD}" ] ||
     stop 'sudo -- the sudo password was empty; nothing was sent to the box'
+}
+
+# try_password <host>: the sudo password tried on the box before anything is
+# signed or pushed: `sudo -k -S -p '' -g docker true`, which runs nothing and,
+# with -k, leaves no cached credential behind. Everything the box says goes to
+# stderr through the byte filter.
+try_password() {
+  local host="$1" code
+  # A subshell, so its exit is ssh's status and not this script's.
+  (
+    printf '%s\n' "${PASSWORD}" |
+      ssh -- "${host}" "exec 2>&1; exec sudo -k -S -p '' -g docker true" 2>&1 |
+      LC_ALL=C tr -d '\000-\011\013-\037\177-\377' >&2
+    exit "${PIPESTATUS[1]}"
+  )
+  code=$?
+  case "${code}" in
+    0) pass 'sudo -- the box takes the sudo password' ;;
+    255) stop 'ssh -- the box was not reached over SSH (OYL_VPS_SSH_HOST names the Host alias); nothing was signed or pushed' ;;
+    *) stop 'sudo -- the box refused the sudo password (or has no sudo rule for the docker group); nothing was signed or pushed' ;;
+  esac
 }
 
 # --- 1. the clone and the version ---------------------------------------------
@@ -405,6 +443,7 @@ main() {
 
   # Before the tag is signed and pushed: a mistyped password costs nothing.
   ask_password
+  [ "${mode}" = deploy ] || try_password "${host}"
 
   if [ "${mode}" = deploy ]; then
     fetch_and_verify "${tag}" "${pinned}"

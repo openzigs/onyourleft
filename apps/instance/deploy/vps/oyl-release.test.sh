@@ -145,11 +145,18 @@ cat > "${BIN}/ssh" << 'FAKE'
   printf ' <%s>' "$@"
   printf '\n'
 } >> "${FAKE_LOG}"
+for last in "$@"; do :; done
+# The password tried on the box before a release signs (#3871): its stdin
+# recorded apart, FAKE_CHECK_SAY printed, FAKE_CHECK_CODE its exit.
+if [ -z "${FAKE_BOX:-}" ] && [ "${last}" = "exec 2>&1; exec sudo -k -S -p '' -g docker true" ]; then
+  cat > "${FAKE_LOG}.check-stdin"
+  [ -z "${FAKE_CHECK_SAY:-}" ] || printf '%b' "${FAKE_CHECK_SAY}"
+  exit "${FAKE_CHECK_CODE:-0}"
+fi
 # The box's own stdin is ssh's: kept for a box, recorded apart otherwise.
 [ -n "${FAKE_BOX:-}" ] || cat > "${FAKE_LOG}.stdin"
 if [ -n "${FAKE_BOX:-}" ]; then
   cd "${FAKE_BOX}" || exit 1
-  for last in "$@"; do :; done
   if [ "${FAKE_BOX_DROP:-}" = pipe ]; then
     # The reader takes one line and goes, and then says so: no reader is left.
     bash -c "${last}" | {
@@ -228,6 +235,12 @@ mkdir -p "${BOXDIR}/onyourleft/apps/instance/deploy/vps"
 cat > "${BOXDIR}/onyourleft/apps/instance/deploy/vps/deploy.sh" << 'STUB'
 cat > "${FAKE_BOX}/stdin"
 printf 'PASS stub -- started\n'
+# FAKE_BOX_ORDER: progress on stderr between the PASS lines, as deploy.sh's.
+if [ -n "${FAKE_BOX_ORDER:-}" ]; then
+  printf 'deploy: progress one\n' >&2
+  printf 'PASS stub -- between\n'
+  printf 'deploy: progress two\n' >&2
+fi
 case "${FAKE_BOX_DROP:-}" in
   pipe)
     n=0
@@ -265,10 +278,14 @@ run_release() {
   code=$?
 }
 
-ssh_calls() { grep -c '^ssh ' "${FAKE_LOG}"; }
+# ssh_calls: the runs of deploy.sh; check_calls: the password tried first;
+# all_ssh: every ssh at all.
+ssh_calls() { grep -c '^ssh .*deploy[.]sh' "${FAKE_LOG}"; }
+check_calls() { grep -c '^ssh .*-g docker true>$' "${FAKE_LOG}"; }
+all_ssh() { grep -c '^ssh ' "${FAKE_LOG}"; }
 # box_command <clone> <args>: the command string a run sends, for deploy.sh <args>.
 box_command() {
-  printf '%s' "trap '' PIPE HUP; cd -- ${1} 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec sudo -k -S -p '' -g docker bash -c 'trap \"\" PIPE HUP; exec bash \"\$0\" \"\$@\" < /dev/null' apps/instance/deploy/vps/deploy.sh ${2}"
+  printf '%s' "exec 2>&1; trap '' PIPE HUP; cd -- ${1} 2> /dev/null || { printf 'FAIL clone -- no clone of the repository at OYL_VPS_CLONE on the box\\n'; exit 1; }; exec sudo -k -S -p '' -g docker bash -c 'trap \"\" PIPE HUP; exec bash \"\$0\" \"\$@\" < /dev/null' apps/instance/deploy/vps/deploy.sh ${2}"
 }
 origin_unchanged() {
   [ "$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')" = "${ORIGIN_BEFORE}" ]
@@ -472,9 +489,51 @@ else
   bad "the sudo password goes to ssh on its standard input, never in an argument"
 fi
 
+# The password is tried on the box before the tag is signed (#3871): once,
+# first, with the password on its stdin, never in an argument.
+check_at="$(grep -n -- '-g docker true>$' "${FAKE_LOG}" | head -n 1 | cut -d: -f1)"
+deploy_at="$(grep -n 'deploy[.]sh' "${FAKE_LOG}" | head -n 1 | cut -d: -f1)"
+if [ "$(check_calls)" -eq 1 ] && [ -n "${check_at}" ] && [ -n "${deploy_at}" ] && [ "${check_at}" -lt "${deploy_at}" ] &&
+  grep -qxF "ssh <--> <${HOST}> <exec 2>&1; exec sudo -k -S -p '' -g docker true>" "${FAKE_LOG}" &&
+  [ "$(cat "${FAKE_LOG}.check-stdin" 2> /dev/null)" = "${SUDO_PASSWORD}" ] &&
+  [ "$(grep -n '^PASS sudo -- the box takes the sudo password$' <<< "${out}" | cut -d: -f1)" -lt "$(grep -n '^PASS sign -- ' <<< "${out}" | cut -d: -f1)" ]; then
+  ok 'a release tries the sudo password on the box once, before it signs'
+else
+  out="${out}
+$(cat "${FAKE_LOG}")"
+  bad 'a release tries the sudo password on the box once, before it signs'
+fi
+
+# A password the box refuses, or a box not reached, costs no tag: nothing
+# signed, nothing pushed, deploy.sh never run. What the box says is filtered.
+for check in '1 sudo -- the box refused the sudo password (or has no sudo rule for the docker group); nothing was signed or pushed' \
+  '255 ssh -- the box was not reached over SSH (OYL_VPS_SSH_HOST names the Host alias); nothing was signed or pushed'; do
+  new_clone
+  FAKE_CHECK_CODE="${check%% *}" FAKE_CHECK_SAY='Sorry, \033[2Jtry again.\r\n' run_release 0.2.8
+  if [ "${code}" -eq 1 ] && clean_output && [ "$(tail -n 1 <<< "${out}")" = "FAIL ${check#* }" ] &&
+    origin_unchanged && no_local_tag hosted-v0.2.8 && [ "$(ssh_calls)" -eq 0 ] && [ "$(check_calls)" -eq 1 ] &&
+    ! grep -q '^PASS sign' <<< "${out}" && grep -qxF 'Sorry, [2Jtry again.' "${ERR}" && ! LC_ALL=C grep -q '[^ -~]' "${ERR}"; then
+    ok "a password the box does not take (exit ${check%% *}) costs no signed or pushed tag"
+  else
+    out="${out}
+$(od -c "${ERR}" | head -n 4)"
+    bad "a password the box does not take (exit ${check%% *}) costs no signed or pushed tag"
+  fi
+done
+# The same through the stand-in box and its fake sudo, with a wrong password.
+new_clone
+FAKE_BOX="${BOXDIR}" RELEASE_STDIN="${tmp}/wrong-password" run_release 0.2.8
+if [ "${code}" -eq 1 ] && clean_output && origin_unchanged && no_local_tag hosted-v0.2.8 &&
+  [ "$(tail -n 1 <<< "${out}")" = 'FAIL sudo -- the box refused the sudo password (or has no sudo rule for the docker group); nothing was signed or pushed' ] &&
+  grep -qxF 'Sorry, try again.' "${ERR}"; then
+  ok 'a wrong sudo password, refused by the box, costs no signed or pushed tag'
+else
+  bad 'a wrong sudo password, refused by the box, costs no signed or pushed tag'
+fi
+
 new_clone
 RELEASE_STDIN=/dev/null run_release --rollback
-if [ "${code}" -eq 1 ] && clean_output && [ "$(ssh_calls)" -eq 0 ] &&
+if [ "${code}" -eq 1 ] && clean_output && [ "$(all_ssh)" -eq 0 ] &&
   [ "${out}" = 'FAIL sudo -- no sudo password was given: deploy.sh runs on the box under sudo -g docker (docs/self-hosting/vps.md section 6.4)' ]; then
   ok 'with no sudo password given, nothing is sent to the box'
 else
@@ -489,7 +548,7 @@ for given in none empty; do
     none) RELEASE_STDIN=/dev/null run_release 0.2.7 ;;
     empty) RELEASE_STDIN="${tmp}/empty-password" run_release 0.2.7 ;;
   esac
-  if [ "${code}" -eq 1 ] && clean_output && [ "$(ssh_calls)" -eq 0 ] && origin_unchanged &&
+  if [ "${code}" -eq 1 ] && clean_output && [ "$(all_ssh)" -eq 0 ] && origin_unchanged &&
     no_local_tag hosted-v0.2.7 && ! grep -q '^PASS sign\|^PASS push' <<< "${out}" &&
     grep -qxF "FAIL sudo -- $([ "${given}" = none ] && printf 'no sudo password was given' || printf 'the sudo password was empty')$([ "${given}" = none ] && printf ': deploy.sh runs on the box under sudo -g docker (docs/self-hosting/vps.md section 6.4)' || printf '; nothing was sent to the box')" <<< "${out}"; then
     ok "the sudo password is asked for before the tag is signed: ${given} given, nothing signed, pushed or sent"
@@ -499,7 +558,7 @@ for given in none empty; do
 done
 new_clone
 RELEASE_STDIN="${tmp}/empty-password" run_release --rollback
-if [ "${code}" -eq 1 ] && clean_output && [ "$(ssh_calls)" -eq 0 ] &&
+if [ "${code}" -eq 1 ] && clean_output && [ "$(all_ssh)" -eq 0 ] &&
   [ "${out}" = 'FAIL sudo -- the sudo password was empty; nothing was sent to the box' ]; then
   ok 'an empty sudo password is refused here and never sent to the box'
 else
@@ -568,6 +627,27 @@ if [ "${code}" -eq 1 ] && clean_output && [ ! -e "${BOXDIR}/finished" ] &&
 else
   bad 'a sudo password the box refuses never starts deploy.sh, and the FAIL line says why'
 fi
+# The box's stderr and stdout stay in the order the box wrote them (#3871):
+# merged there, then PASS/FAIL lines to stdout and the rest to stderr here.
+new_clone
+combined="$(PATH="${BIN}:${PATH}" OYL_VPS_SSH_HOST="${HOST}" FAKE_BOX="${BOXDIR}" FAKE_BOX_ORDER=1 \
+  bash "${CLONE}/apps/instance/deploy/vps/oyl-release.sh" --rollback 2>&1 < "${tmp}/password")"
+FAKE_BOX="${BOXDIR}" FAKE_BOX_ORDER=1 run_release --rollback
+expected='PASS stub -- started
+deploy: progress one
+PASS stub -- between
+deploy: progress two
+PASS stub -- after the drop
+PASS stub -- the last line'
+if [ "${combined}" = "${expected}" ] && [ "${code}" -eq 0 ] && clean_output &&
+  [ "$(cat "${ERR}")" = 'deploy: progress one
+deploy: progress two' ]; then
+  ok "the box's progress lines and its PASS lines stay in order, on stderr and stdout"
+else
+  out="${combined}"
+  bad "the box's progress lines and its PASS lines stay in order, on stderr and stdout"
+fi
+
 # A sudo that asks for no password (a NOPASSWD rule) leaves the line unread:
 # deploy.sh's standard input is /dev/null all the same, so it never sees it.
 new_clone
@@ -693,7 +773,7 @@ done
 new_clone
 local_before="$(git -C "${CLONE}" for-each-ref --format='%(refname) %(objectname)' refs/tags)"
 FAKE_SSH_CODE=3 run_release --deploy 0.1.0
-if [ "${code}" -eq 3 ] && origin_unchanged && clean_output && [ "$(ssh_calls)" -eq 1 ] &&
+if [ "${code}" -eq 3 ] && origin_unchanged && clean_output && [ "$(ssh_calls)" -eq 1 ] && [ "$(check_calls)" -eq 0 ] &&
   grep -qxF "ssh <--> <${HOST}> <$(box_command onyourleft hosted-v0.1.0)>" "${FAKE_LOG}" &&
   grep -qF 'PASS tag -- the signed object carries the requested name and its commit is on main' <<< "${out}" &&
   ! grep -q '^PASS sign --\|^PASS push --' <<< "${out}" &&
@@ -774,7 +854,7 @@ git -C "${CLONE}" checkout --quiet -b anywhere
 printf 'changed\n' >> "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint.txt"
 tags_before="$(git -C "${CLONE}" tag -l)"
 FAKE_SSH_CODE=1 run_release --rollback
-if [ "${code}" -eq 1 ] && origin_unchanged && [ "$(ssh_calls)" -eq 1 ] &&
+if [ "${code}" -eq 1 ] && origin_unchanged && [ "$(ssh_calls)" -eq 1 ] && [ "$(check_calls)" -eq 0 ] &&
   grep -qxF "ssh <--> <${HOST}> <$(box_command onyourleft --rollback)>" "${FAKE_LOG}" &&
   [ "$(git -C "${CLONE}" tag -l)" = "${tags_before}" ]; then
   ok '--rollback runs deploy.sh --rollback on the box, whatever the clone, with its exit code'

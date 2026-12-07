@@ -1226,36 +1226,36 @@ $(cat "${FAKE_LOG}")"
   fi
 done
 
-# A commit read from .deployed is never taken as an option by git (#3871):
-# `--output=<path>` there makes git diff (Alloy's config check) or git show
-# (the running compose file) write no file.
-new_box
-run_deploy hosted-v1.0.0
-FAKE_RUNNING=1 run_deploy hosted-v1.1.0
-sed -i.bak "s|^previous_commit=.*|previous_commit=--output=${tmp}/written-by-diff|" "${BOX}/apps/instance/deploy/vps/.deployed"
-: > "${FAKE_LOG}"
-FAKE_RUNNING=1 run_deploy hosted-v1.1.0
-if [ "${code}" -eq 0 ] && [ "$(tail -n 1 <<< "${out}")" = "${ALREADY}" ] && [ ! -e "${tmp}/written-by-diff" ] &&
-  grep -qF ' --force-recreate alloy' <<< "$(alloy_line "onyourleft-instance:${GOOD2}")"; then
-  ok 'a previous commit in .deployed that is a git option writes no file, and Alloy is recreated'
-else
-  bad 'a previous commit in .deployed that is a git option writes no file, and Alloy is recreated'
-fi
-new_box
-run_deploy hosted-v1.0.0
-mkdir -p "${tmp}/written-by-show:apps/instance/deploy/vps"
-sed -i.bak "s|^commit=.*|commit=--output=${tmp}/written-by-show|" "${BOX}/apps/instance/deploy/vps/.deployed"
-: > "${FAKE_LOG}"
-FAKE_RUNNING=1 run_deploy hosted-v1.1.0
-if [ "${code}" -ne 0 ] && clean_output &&
-  grep -qxF "FAIL compose -- the running commit's compose file could not be read from the clone" <<< "${out}" &&
-  [ ! -e "${tmp}/written-by-show:apps/instance/deploy/vps/compose.yaml" ] && ! log_has '|build '; then
-  ok 'a commit in .deployed that is a git option writes no file through git show, and is refused'
-else
-  out="${out}
-code ${code}; $(ls "${tmp}/written-by-show:apps/instance/deploy/vps"); $(grep -c '|build ' "${FAKE_LOG}")"
-  bad 'a commit in .deployed that is a git option writes no file through git show, and is refused'
-fi
+# A commit read from .deployed is never handed to git unless it is a full
+# object id (#3871): `--output=<path>` there would make git diff (Alloy's
+# config check) or git show (the running compose file) write a file, and an
+# abbreviated or upper-case id is refused the same way. Refused before any git
+# call takes it, for a deploy, a retry of the deployed tag and a rollback.
+for case in 'previous_commit --output' 'commit --output' 'commit short' 'previous_commit upper'; do
+  key="${case% *}"
+  new_box
+  run_deploy hosted-v1.0.0
+  FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+  case "${case#* }" in
+    --output) value="--output=${tmp}/written-${key}" ;;
+    short) value="${GOOD2:0:12}" ;;
+    upper) value="$(printf '%s' "${GOOD}" | tr 'a-f' 'A-F')" ;;
+  esac
+  mkdir -p "${tmp}/written-${key}:apps/instance/deploy/vps"
+  sed -i.bak "s|^${key}=.*|${key}=${value}|" "${BOX}/apps/instance/deploy/vps/.deployed"
+  for mode in hosted-v1.1.0 hosted-v1.0.0 --rollback; do
+    : > "${FAKE_LOG}"
+    FAKE_RUNNING=1 run_deploy "${mode}"
+    if [ "${code}" -ne 0 ] && clean_output &&
+      [ "$(tail -n 1 <<< "${out}")" = "FAIL state -- .deployed records a ${key} that is not a full object id; nothing was changed: check .deployed by hand" ] &&
+      [ ! -e "${tmp}/written-${key}" ] && [ ! -e "${tmp}/written-${key}:apps/instance/deploy/vps/compose.yaml" ] &&
+      ! log_has ' up ' && ! log_has '|build ' && ! log_has 'cli.ts restore' && ! log_has ' stop '; then
+      ok "a ${key} in .deployed that is not a full object id (${case#* }) is refused before git sees it (${mode})"
+    else
+      bad "a ${key} in .deployed that is not a full object id (${case#* }) is refused before git sees it (${mode})"
+    fi
+  done
+done
 
 # Docker Compose's own reading of .env decides, once Docker is reachable
 # (#3871). The early check now reads as Compose does the three forms it used to
