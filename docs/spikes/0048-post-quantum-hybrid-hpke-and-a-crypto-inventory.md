@@ -10,6 +10,10 @@
   **Proposed**, which this spike's §6 recommendation is written up as
 - **Status of this document**: a **spike write-up**. It decides nothing. ADR 0109 asks the owner
   to decide, and **nothing ships before that ADR is accepted** (#3903)
+- **Revised 2026-12-07**, the same day, after a security review of the first draft and the owner's
+  answers to ADR 0109's questions (comment on #3903): §2.2 gained six rows and the iOS 17–18
+  caveat, §4 names both X-Wing drafts, and §6 follows the answers (AES-256-GCM, no platform branch,
+  records counter-signed rather than re-signed). No figure in §3 changed
 
 > ## ⚠️ What this does NOT do
 >
@@ -68,30 +72,45 @@ AES-128 key search.
 | Blob uploads, `apps/instance/src/blob/s3-signature.ts` | AWS SigV4: HMAC-SHA256 | Requests to S3-compatible storage | No |
 | Content addressing (`sync.ts`, `blob-store.ts`, `rooms/share.ts`, `corridor-source.ts`, `transfer/browser.ts`, `setup.ts`) | SHA-256 | Integrity and names, not secrecy | No |
 | The side-camera link, `apps/web/src/camera/side-link*.ts` | WebRTC DTLS (classical ECDHE), no ICE server, LAN only, plus a one-time 32-byte secret in the QR code | Pose frames between two of the rider's devices | Yes in principle, but only to a recording made on the rider's own LAN |
-| Room sockets | TLS only: ADR 0047 D-14 Q5 left them unsealed | Live race state | Through a Cloudflare tunnel the edge already reads them in clear. Elsewhere, as their TLS |
+| Room sockets | TLS only: ADR 0047 D-14 Q5 left them unsealed | Live race state, and a room's Discord voice link in its welcome | Through a Cloudflare tunnel the edge already reads them in clear. Elsewhere, as their TLS, which is **classical on iOS 17 and 18** (§2.2) |
+| Unsealed routes | TLS only: the routes ADR 0047 D-7 leaves in plaintext | Whatever each carries | As their TLS, which is **classical on iOS 17 and 18** |
 
 ### 2.2 The transports and the operations around the program
 
 | Where | Algorithm, as pinned or documented | Exposed later? |
 |---|---|---|
-| **TLS to the hosted box**: Caddy `2.11.9` (`apps/instance/deploy/vps/compose.yaml`), Go's `crypto/tls` | Go offers X25519MLKEM768 by default since Go 1.24, and Caddy since 2.10.0 (Cloudflare's PQC support table; Go's `crypto/tls` defaults). Certificates are ECDSA or RSA signatures. **Not observed in a handshake** | No when the client offers the hybrid group, which current Chromium (on by default since Chrome 131, by Cloudflare's PQC support table) and iOS 26 (Apple support article 122756) do |
+| **TLS to the hosted box**: Caddy `2.11.9` (`apps/instance/deploy/vps/compose.yaml`), Go's `crypto/tls` | Go offers X25519MLKEM768 by default since Go 1.24, and Caddy since 2.10.0 (Cloudflare's PQC support table; Go's `crypto/tls` defaults). Certificates are ECDSA or RSA signatures. **Not observed in a handshake** | No when the client offers the hybrid group, which current Chromium (on by default since Chrome 131, by Cloudflare's PQC support table) and iOS 26 (Apple support article 122756) do. ⚠️ **Yes on iOS 17 and 18**: the app's iOS deployment target is 17.0 (`apps/mobile/ios/App/App.xcodeproj`), and only iOS 26 offers the hybrid group, so the handshake there is classical |
 | **TLS to Cloudflare's edge** (a home instance through `cloudflared`) | Cloudflare offers X25519MLKEM768 to clients. **The edge ends TLS** and sees each request as HTTP | The TLS leg is covered. **What the edge sees is protected only by HPKE**, which is the subject of this spike |
 | **`cloudflared` to the edge**: `cloudflare/cloudflared:2026.11.2` (`apps/instance/deploy/home/compose.yaml`) | Cloudflare's docs say tunnels use X25519MLKEM768. The release that made it the default was **not confirmed** | Probably not. Not confirmed |
-| **The tailnet** (`tailscale serve`, ADR 0079 D-2): `tailscale/tailscale:v1.104.7` in the home compose file | WireGuard: Curve25519, ChaCha20-Poly1305. Tailscale v1.106 (2026-12-03) adds an ML-KEM-768 hybrid to the handshake **only when both ends run 1.106 or later**. TLS inside it ends in `tailscaled` (Go TLS) | **Yes for the WireGuard layer at v1.104.7.** The TLS inside it is hybrid when the client offers it |
-| **Funnel** (ADR 0079 D-3) | TLS ends on the node in `tailscaled`; relays forward ciphertext | As its TLS: hybrid when the client offers it |
+| **The tailnet** (`tailscale serve`, ADR 0079 D-2): `tailscale/tailscale:v1.104.7` in the home compose file | WireGuard: Curve25519, ChaCha20-Poly1305. Tailscale v1.106 (2026-12-03) adds an ML-KEM-768 hybrid to the handshake **only when both ends run 1.106 or later**. TLS inside it ends in `tailscaled` (Go TLS) | **Yes for the WireGuard layer at v1.104.7**, and below 1.106 at the rider's end too. The TLS inside it is hybrid when the client offers it, so **classical on iOS 17 and 18** |
+| **Funnel** (ADR 0079 D-3) | TLS ends on the node in `tailscaled`; relays forward ciphertext | As its TLS: hybrid when the client offers it, so **classical on iOS 17 and 18** |
 | **SSH to the hosted box**: Ubuntu LTS's OpenSSH, tailnet only (`apps/instance/deploy/vps/bootstrap.sh`) | OpenSSH has offered a hybrid key exchange by default since 9.0 (`sntrup761x25519-sha512`) and made `mlkem768x25519-sha256` the default in 10.0 (2025-04-09). The Ubuntu release, and so the OpenSSH version, is not pinned. Host and user keys sign | No on any OpenSSH from 9.0. It runs inside WireGuard as well |
 | **Off-box backups**: restic to Backblaze B2 (`apps/instance/deploy/vps/restic.sh`) | restic: AES-256 in counter mode with Poly1305-AES, keyed from the repository password through scrypt. Uploaded over the provider's TLS | No at rest. Transport as the provider's TLS |
 | **The deploy's release key**: an owner OpenPGP key, checked by `git verify-tag` (`apps/instance/deploy/vps/oyl-release.sh`) | OpenPGP signature; the key's algorithm is the owner's choice and is not recorded in the repository | No: checked at deploy time |
 | **Base images**: Docker Hardened Images, verified with `cosign` (`scripts/verify-dhi-image.sh`) | Sigstore signatures | No: checked when pulled |
 | **The Android release**: APK signing through `apksigner` (`.github/workflows/release.yml`); the iOS build is signed by Apple's tooling | Classical signatures | No: checked at install |
 | **The apt repositories** the hosted box adds (Docker, Tailscale), pinned by fingerprint | OpenPGP signatures | No |
-| **Mail** (recovery and confirmation codes) | The mail provider's TLS | A recorded code is single-use and expires, so reading it later gains nothing |
+| **Mail** (recovery and confirmation codes): the instance to its SMTP server, through `nodemailer` (`apps/instance/src/mail/smtp-mailer.ts`) | STARTTLS or TLS from Node 26, which offers X25519MLKEM768 by default (below); the server's TLS from there to the rider | A recorded code is single-use and expires, so reading it later gains nothing. The address it went to is not secret from the mail provider in any case |
+| **The instance to its model provider** (AI analysis, [ADR 0046](../adr/0046-ai-analysis-on-the-riders-instance-as-a-tool-calling-agent.md); `apps/instance/src/analysis/model.ts`) | HTTPS from Node 26 | **As the provider's TLS**: hybrid if the provider's endpoint offers X25519MLKEM768, classical if not. The request carries ride data and the rider's prompt. Not the program's to change beyond Node's default |
+| **The instance to S3-compatible blob storage** (`apps/instance/src/blob/`) | HTTPS from Node 26, SigV4 inside | As the storage provider's TLS. What is uploaded is whatever the blob store holds |
+| **The device to its map tile, terrain and routing hosts** ([ADR 0010](../adr/0010-map-tiles-and-routing.md)) | The web view's TLS | As the host's TLS and the web view's: hybrid on Android and iOS 26 where the host offers it, **classical on iOS 17 and 18**. Which tiles and routes a rider asks for reveals where they ride, a `SECURITY.md` location class |
+| **The Discord voice link** (#875; `apps/instance/src/voice/`) | The instance calls Discord's API over Node 26's TLS with a bot token; riders' voice runs in Discord's own clients under Discord's protocol | The invite travels in a room welcome (§2.1, room sockets). The voice itself is Discord's, not the program's, and is outside anything this spike or ADR 0109 can cover |
 
-**What the inventory says**: on today's paths, **one secret is exposed later that nothing else
-covers: the X25519 key exchange inside HPKE, on a home instance reached through Cloudflare.** The
-tailnet's WireGuard layer at v1.104.7 is a second, smaller gap, because the TLS inside it is already
-hybrid when the client offers it. Everything at rest is 256-bit symmetric. Everything else is a
-signature, which a recording does not expose.
+**Node 26's outbound TLS**: Node 26 bundles OpenSSL 3.5, whose default key-exchange group list puts
+`X25519MLKEM768` first, so every outbound TLS connection the instance makes (the last four rows)
+**offers** the hybrid group with no setting. Whether it is **negotiated** depends on the far end.
+This was read from OpenSSL 3.5's defaults, not observed in a handshake.
+
+**What the inventory says**: on today's paths, **one secret is exposed later that the program
+cannot cover by any setting: the X25519 key exchange inside HPKE, on a home instance reached
+through Cloudflare.** Everything at rest is 256-bit symmetric, and the signatures are not exposed to
+a recording. **Every other path is TLS, and as post-quantum as its two ends.** Two of those gaps
+are wide: **on iOS 17 and 18 every TLS the app makes is classical**, so room sockets and unsealed
+routes to the hosted box, Funnel and `tailscale serve` can be recorded there, and so can tile and
+routing requests; and the paths the instance opens to third parties (model provider, storage,
+mail) are as the third party's TLS. The tailnet's WireGuard layer below 1.106 is a smaller gap,
+because TLS runs inside it. ADR 0109's Context states which of these its sealed suite covers and
+which it does not.
 
 ## 3. What was measured
 
@@ -160,7 +179,8 @@ execution."*
 `test-vectors.json` from [hpkewg/hpke-pq](https://github.com/hpkewg/hpke-pq), fetched on 2026-12-07,
 holds 13 vectors. **Every one is `mode_base`, and KEM `0x647a` appears only with AEAD `0x0003`
 (ChaCha20-Poly1305)**, once with HKDF-SHA256 (`0x0001`) and once with SHAKE256 (`0x0011`). There is
-**no vector for `0x647a / 0x0001 / 0x0001`**, the suite ADR 0109 proposes. What that costs the gate
+**no vector for `0x647a` with either AES-GCM** (`0x0001` or `0x0002`); ADR 0109 chose
+`0x647a / 0x0001 / 0x0002`. What that costs the gate
 is in §6.2.
 
 ## 4. What was read about the platforms
@@ -173,16 +193,16 @@ is in §6.2.
 | **iOS / iPadOS 26 native** | Yes: **CryptoKit** has `XWingMLKEM768X25519` and the HPKE suite `XWingMLKEM768X25519_SHA256_AES_GCM_256`, which Apple recommends for custom protocols | Apple CryptoKit documentation; WWDC25 session 314 |
 | **Android native** | No platform X-Wing or ML-KEM API was found. A native path would bundle its own library | Not confirmed either way |
 | **Audited JS libraries** | `@noble/post-quantum` (§3.3): X-Wing, not independently audited. `@hpke/hybridkem-x-wing` 0.7.0 and `@hpke/ml-kem` 0.3.1 (the hpke-js family that ADR 0047 D-3 named as its fallback): their README marks them *"EXPERIMENTAL AND NOT STANDARDIZED"*; no audit found | npm and JSR, read 2026-12-07 |
-| **The standards** | `draft-ietf-hpke-pq-05` (2026-07-06, HPKE working group) defines ML-KEM-512/768/1024 (`0x0040`–`0x0042`), MLKEM768-P256 (`0x0050`), MLKEM1024-P384 (`0x0051`) and **MLKEM768-X25519 (`0x647a`)**: `Nenc` 1,120, `Npk` 1,216, `Nsk` 32, `Nsecret` 32. It changes no key schedule, only adds KEMs and SHA-3 KDFs, and the PQ KEMs have no `AuthEncap`, so only `base` and `psk` modes remain. Its §3: implementers *"should generally prefer ML-KEM-768 or ML-KEM-1024, or the PQ/T hybrids"*. IANA's HPKE registry lists `0x647A` as X-Wing; Go's `crypto/hpke` calls `0x647a` *"MLKEM768-X25519 (a.k.a. X-Wing)"*, a SHA3-256 combiner over a 32-byte seed. The X-Wing draft itself (`draft-connolly-cfrg-xwing-kem-11`, 2026-09) is still an individual draft | IETF datatracker; IANA; `go.dev/src/crypto/hpke/pq.go` |
+| **The standards** | `draft-ietf-hpke-pq-05` (2026-07-06, HPKE working group) defines ML-KEM-512/768/1024 (`0x0040`–`0x0042`), MLKEM768-P256 (`0x0050`), MLKEM1024-P384 (`0x0051`) and **MLKEM768-X25519 (`0x647a`)**: `Nenc` 1,120, `Npk` 1,216, `Nsk` 32, `Nsecret` 32. It changes no key schedule, only adds KEMs and SHA-3 KDFs, and the PQ KEMs have no `AuthEncap`, so only `base` and `psk` modes remain. Its §3: implementers *"should generally prefer ML-KEM-768 or ML-KEM-1024, or the PQ/T hybrids"*. IANA's HPKE registry lists `0x647A` as X-Wing; Go's `crypto/hpke` calls `0x647a` *"MLKEM768-X25519 (a.k.a. X-Wing)"*, a SHA3-256 combiner over a 32-byte seed. The X-Wing draft itself (`draft-connolly-cfrg-xwing-kem-11`, 2026-09) is still an individual draft. `draft-irtf-cfrg-concrete-hybrid-kems` (CFRG) specifies the same construction among its concrete hybrid KEMs; it was named by the 2026-12-07 security review and was **not read for this spike**, so ADR 0109 D-3 gates the build on both drafts' vectors | IETF datatracker; IANA; `go.dev/src/crypto/hpke/pq.go` |
 
 ## 5. The options
 
 | Option | For | Against |
 |---|---|---|
-| **A. X-Wing (`0x647a`) as a second HPKE suite**, HKDF-SHA256 and AES-128-GCM kept | Secure if **either** ML-KEM-768 or X25519 holds. One codepoint every implementation above names. Node 26 has it natively, and it matched the draft's vectors. The KEM is the only thing that changes: the key schedule, `Export` and ADR 0047 D-2's reply derivation are untouched | No shipped WebView has it, so the client needs a library until one does (§6.3). `enc` grows from 32 B to 1,120 B and the statement's public key from 32 B to 1,216 B. The X-Wing draft is not yet an RFC |
+| **A. X-Wing (`0x647a`) as a second HPKE suite**, with HKDF-SHA256 (AES-256-GCM on the owner's answer, §6.1) | Secure if **either** ML-KEM-768 or X25519 holds. One codepoint every implementation above names. Node 26 has it natively, and it matched the draft's vectors. The KEM is the only thing that changes: the key schedule, `Export` and ADR 0047 D-2's reply derivation are untouched | No shipped WebView has it, so the client needs a library until one does (§6.3). `enc` grows from 32 B to 1,120 B and the statement's public key from 32 B to 1,216 B. The X-Wing draft is not yet an RFC |
 | B. ML-KEM-768 alone (`0x0041`) | 32 B smaller; Node has it without the hybrid | Gives up the classical hedge for a lattice scheme standardised in 2024. The HPKE-PQ draft lists the hybrids beside it, and Apple and Go chose the hybrid for this use |
 | C. MLKEM768-P256 (`0x0050`) | P-256 is in every WebCrypto | It buys nothing X25519 lacks (ADR 0047 D-1's reason again), and Node 26 still marks it experimental |
-| D. MLKEM1024-P384 (`0x0051`) | A higher security category | A 1,665 B `enc`, Node 26 marks it experimental, and nothing here asks for category 3 or 5 |
+| D. MLKEM1024-P384 (`0x0051`) | A higher security category | A 1,665 B `enc`, Node 26 marks it experimental, and ML-KEM-768 is already NIST category 3; nothing here asks for category 5 |
 | E. Our own combiner: today's DHKEM beside a separate ML-KEM, the two secrets concatenated | Every piece is a primitive | Exactly what the hybrid KEM drafts exist so that nobody writes, and no vector could gate it |
 | F. HPKE `psk` mode with a secret shared out of band | No new algorithm | A PSK must reach every device by a channel the edge never sees, per device; one shared by every device is leaked by any of them. ADR 0047 D-1 already rejected it |
 | G. Move home instances off Cloudflare (`tailscale serve` or Funnel, ADR 0079) | TLS then ends on the box, and Go's TLS offers the hybrid group | It is the rider's choice of path, not ours; the Cloudflare tunnel stays a supported path, and HPKE is the layer the edge cannot remove |
@@ -193,10 +213,12 @@ is in §6.2.
 ### 6.1 The construction
 
 **Option A**: a second sealed suite, HPKE `mode_base` with **KEM `0x647a` (MLKEM768-X25519, X-Wing),
-KDF `0x0001` (HKDF-SHA256), AEAD `0x0001` (AES-128-GCM)**, beside ADR 0047's suite until every app
-version that may still be in use seals with it. AES-128-GCM stays for ADR 0047 D-1's reason: X-Wing
-is a 128-bit-security KEM, NIST defines its lowest post-quantum category by an AES-128 key search, and the AEAD's
-code and vectors are already in the gate. Moving to AES-256-GCM is ADR 0109's Q3.
+KDF `0x0001` (HKDF-SHA256), AEAD `0x0002` (AES-256-GCM)**, `0x647a / 0x0001 / 0x0002`, beside ADR
+0047's suite until every app version that may still be in use seals with it. The first draft kept
+AES-128-GCM and called X-Wing a 128-bit KEM; that was wrong. **ML-KEM-768 is NIST category 3**,
+defined by an AES-192 key search, so AES-128-GCM would sit below it. The owner chose AES-256-GCM
+(ADR 0109 Q3), which is also Apple's X-Wing HPKE suite's AEAD. The reply's `Export` length becomes
+32, the new `Nk`.
 
 The **wire stays backward compatible**, read in the code:
 
@@ -208,34 +230,44 @@ The **wire stays backward compatible**, read in the code:
 - **New devices say which suite they used** with the envelope's `v` (`packages/domain/src/sealed/sealed.ts`
   §`SEALED_VERSION`, which today refuses anything but 1).
 - **No downgrade.** A device that has verified a hybrid statement never seals classically to that
-  instance again (ADR 0047 D-5's no-going-back rule, applied to the suite). Against an edge that
-  strips the hybrid statements from the start, the instance can say inside a classical sealed
-  reply that it holds a hybrid key, which the edge cannot read or strip today without breaking the
-  AEAD.
+  instance again (ADR 0047 D-5's no-going-back rule, applied to the suite). The instance can also
+  say inside a sealed reply that it holds a hybrid key, which the edge cannot read or strip today
+  without breaking the AEAD. ⚠️ **That mark does not cover the window before the first reply**: an
+  edge that strips the hybrid statements from a new device's first fetch could make registration,
+  link, recovery and the first sync go out as `v: 1`. ADR 0109 D-5 closes it with a hybrid-required
+  flag in the instance card, which the edge cannot write, and an empty sealed probe for pins made
+  before the flag existed.
 
 ### 6.2 The gate it would need
 
 ADR 0047 D-3's gate rests on RFC 9180 Appendix A.1, which has vectors for exactly its suite. §3.4
-shows there is no full vector for `0x647a / 0x0001 / 0x0001`. The gate can still check every step:
+shows there is no full vector for `0x647a / 0x0001 / 0x0002`. The gate can still check every step:
 
 1. **The KEM**: the X-Wing draft's Appendix C vectors through each implementation, as §3.1 and
    §3.3 did, including deterministic encapsulation where the implementation allows it.
 2. **The key schedule**: the HPKE-PQ vector `0x647a / 0x0001 / 0x0003`. Its `shared_secret`, `key`,
    `base_nonce`, `exporter_secret` and every export are computable by `packages/domain`'s own key
-   schedule with the vector's `suite_id`, **without a ChaCha20 cipher**. Only its `encryptions` need
-   ChaCha20, and they cannot be checked.
-3. **The AEAD**: unchanged, already gated by RFC 9180 A.1.
+   schedule with the vector's `suite_id` **and its AEAD's `Nk` (32)**, **without a ChaCha20
+   cipher**: `key` depends on `Nk` through `LabeledExpand`'s length prefix, and `hpke.ts` hard-codes
+   16 today, so `Nk` must become a suite parameter. ChaCha20-Poly1305 and AES-256-GCM share `Nk` 32,
+   so the vector exercises the length the chosen suite uses. Only its `encryptions` need ChaCha20,
+   and they cannot be checked.
+3. **The AEAD**: AES-256-GCM, gated by RFC 9180 A.6's `encryptions` from that vector's own `key` and
+   `base_nonce`; A.1 still gates the old suite.
 4. **The two sides together**: a client-sealed request opened by the instance's implementation, and
    a reply the other way, as ADR 0047 D-3 item 4 asks today.
 
 ### 6.3 Where the client's X-Wing comes from
 
-**Recommended**: the platform's WebCrypto `MLKEM768-X25519` when a WebView has it (feature-detected),
-and until then **`@noble/post-quantum`**, pinned exactly and loaded only when a sealed request is
-made. Its cost and its risk:
+**Recommended, and allowed by the owner on six conditions** (ADR 0109 D-2): **`@noble/post-quantum`**
+on every platform, **with no run-time branch to the platform's WebCrypto** until a later change
+replaces it whole ([#3916](https://github.com/openzigs/onyourleft/issues/3916)), pinned exactly
+and loaded only when a sealed request is made. Its cost and its risk:
 
-- **A cryptography dependency, the program's first.** ADR 0014 D-2 kept the count at zero and ADR
-  0047 D-3 rejected `@hpke/core` to keep it there. That is a decision for the owner (ADR 0109 Q2).
+- **A cryptography dependency, the program's first, and four packages, not one**:
+  `@noble/post-quantum` with `@noble/curves`, `@noble/hashes` and `@noble/ciphers`. ADR 0014 D-2
+  kept the count at zero and ADR 0047 D-3 rejected `@hpke/core` to keep it there. The owner allowed
+  it on 2026-12-07 (ADR 0109 Q2).
 - **Not independently audited**, and **not constant-time** in JavaScript. The device only ever
   **encapsulates**: the secret the library handles is the per-request ephemeral one, used once and
   dropped (ADR 0047 D-2). The long-lived private key is decapsulated on the instance, by Node's
@@ -254,21 +286,29 @@ Not now, because a recording does not expose a signature. The plan:
   D-3), which a JavaScript ML-DSA cannot be. It moves to an Ed25519 + ML-DSA-65 pair, both
   signatures required, once Chromium (the origin trial includes ML-DSA) and WebKit ship ML-DSA in
   WebCrypto.
-- **The instance identity key could move first**: Node 26 signs ML-DSA-65 (§3.1), and a device only
-  verifies, which holds no secret, so a JS verifier would do. A hybrid identity key is a new pin,
-  so it fits a planned `rotate-identity` (ADR 0047 D-5).
+- **The instance identity key could move first**, to an Ed25519 + ML-DSA-65 pair with **both
+  signatures required**: Node 26 signs ML-DSA-65 (§3.1), and a device only verifies, which holds no
+  secret, so a JS verifier would do. A hybrid identity key is a new pin, so it fits a planned
+  `rotate-identity` (ADR 0047 D-5).
 - **Signed activity records** (ADR 0019): a record signed today stops proving its author once a
-  quantum computer exists. Re-signing a device's records with its hybrid key, once it has one, is
-  the remedy, and belongs with that migration.
+  quantum computer exists. The first draft proposed re-signing them with the device's hybrid key;
+  that contradicts ADR 0014 (*"Nothing is silently re-signed"*, and its #881 amendment) and is
+  withdrawn. The remedy is an **instance ML-DSA counter-signature or timestamp over the exact
+  version 1 bytes**, detached, attesting only what the instance held and when, and made **before**
+  a quantum computer exists (ADR 0109 D-8).
 - **The release, image and APK signatures and passkeys** follow their tooling (OpenPGP, Sigstore,
   Android's and Apple's signing, WebAuthn). Each is checked at use, so none is exposed to a recording.
 
 ### 6.5 Two smaller follow-ups the inventory found
 
+Both filed on the owner's answer to ADR 0109 Q6:
+
 - **The home compose file pins `tailscale/tailscale:v1.104.7`.** Tailscale's hybrid WireGuard
-  handshake needs 1.106 at both ends. A bump, once the release is past the supply-chain age rule.
-- **`cloudflared`'s post-quantum default** is not confirmed for the pinned `2026.11.2` (§2.2); worth
-  confirming against its changelog when that image is next bumped.
+  handshake needs 1.106 at both ends, so the rider's own client must be 1.106 or later too. A bump,
+  once the release is past the supply-chain age rule:
+  [#3914](https://github.com/openzigs/onyourleft/issues/3914).
+- **`cloudflared`'s post-quantum default** is not confirmed for the pinned `2026.11.2` (§2.2):
+  [#3915](https://github.com/openzigs/onyourleft/issues/3915).
 
 ## 7. What was not settled
 
@@ -279,6 +319,8 @@ Not now, because a recording does not expose a signature. The plan:
 - **The X-Wing draft is not an RFC.** Its codepoint `0x647a` is registered with IANA, but its text, and in
   principle its vectors, can still change; only revision 11 was read.
 - **No live TLS handshake** with the hosted box, Cloudflare or `cloudflared` was observed.
+- **`draft-irtf-cfrg-concrete-hybrid-kems` was not read**, and neither its vectors nor Node 26's
+  outbound default group list was checked in a handshake (§2.2, §4).
 
 ## Appendix A — the probes
 
