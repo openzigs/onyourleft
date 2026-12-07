@@ -20,11 +20,23 @@
 # 100.64.0.0/10, are built from their octets when the suite runs. No real
 # address is written anywhere, here or in check.sh.
 #
-# Run: bash apps/instance/deploy/vps/check.test.sh
+# Run: bash apps/instance/deploy/vps/check.test.sh [--part host|backup]
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# --part host | backup: one of the two halves, as CI runs them side by side;
+# no argument runs every case.
+PART=''
+if [ "${1:-}" = --part ]; then
+  PART="${2:-}"
+  case "${PART}" in host | backup) ;; *)
+    printf 'usage: check.test.sh [--part host|backup]\n' >&2
+    exit 2
+    ;;
+  esac
+fi
+part() { [ -z "${PART}" ] || [ "${PART}" = "$1" ]; }
 CHECK="${HERE}/check.sh"
 
 pass=0
@@ -643,6 +655,10 @@ edit() {
   sed -e "$2" "$1" > "$1.edit"
   mv "$1.edit" "$1"
 }
+
+# --part splits the cases in two for CI's concurrent Checks step (rules.yml):
+# the host's lines and the outside checks, and the off-box backup's lines.
+if part host; then
 
 new_inside
 run_inside
@@ -1390,6 +1406,10 @@ new_inside
 printf 'disabled\n' | put systemctl-is-enabled-onyourleft-connection-cap.service
 run_inside
 expect "inside: the cap's unit is not enabled, so a reboot loses it" "${CAP_NAME}"
+fi
+
+if part backup; then
+STACK_ENV_NAME="${INSIDE_NAMES[22]}"
 
 # The off-box backup (#3731): each line has fixtures that turn it, and only it, red.
 # Each group of cases runs the lines it is about (INSIDE_ONLY), not all of
@@ -1689,6 +1709,9 @@ else
 fi
 
 INSIDE_ONLY=''
+fi
+
+if part host; then
 
 # --- outside ---------------------------------------------------------------
 
@@ -1983,6 +2006,8 @@ new_outside
 out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_VALIDATING_RESOLVER=-x bash "${CHECK}" --outside "${HOST}" 2>&1)"
 code=$?
 if [ "${code}" -eq 2 ]; then ok "outside: a resolver that dig would read as an option is a usage error"; else bad "outside: a resolver that dig would read as an option is a usage error"; fi
+
+fi
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

@@ -411,6 +411,9 @@ jobs:
       #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
       #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
       #   for `/`, and synthetic fixtures only. No box, no network, no secret.
+      #   The checklist suite runs as two entries side by side (--part host and
+      #   --part backup, #3731): one serial run of every case outgrew this
+      #   job's time limit, which is not raised.
       #   vps alerting tests -- #3732. The suite of the host's side of
       #   alerting: the PAM login push, the daily check, host-metrics.sh and
       #   alerting.sh, with a fake `curl` that records what would leave the
@@ -509,7 +512,8 @@ jobs:
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
           'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
-          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
+          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh --part host'
+          'vps checklist backup tests' 'bash apps/instance/deploy/vps/check.test.sh --part backup'
           'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'
           'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
           'vps off-box backup tests' 'bash apps/instance/deploy/vps/restic.test.sh'
