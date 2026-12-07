@@ -48,8 +48,9 @@
 #      the same tag (a retry after a dropped connection) cannot make the deploy
 #      its own rollback target. `.deployed` is written before the last steps of
 #      7, so a retry runs them again instead (#3864): it checks the recorded
-#      commit out, starts the recorded image only if it does not answer
-#      /ready, starts the backup service and Caddy, reloads Caddy's config and
+#      commit out (refusing a recorded image that is not the one built from
+#      it, #3869), starts the recorded image only if it does not answer
+#      /ready, after step 5's rides check (#3869), starts the backup service and Caddy, reloads Caddy's config and
 #      starts Alloy, all of which leave a stack that is already up as it is
 #      (Alloy is recreated when its config may differ from the one it read:
 #      step 7). It prints PASS only when every one of them passed.
@@ -83,7 +84,8 @@
 #   7. Brings the stack up on the new image: compose runs `migrate` to
 #      completion first, then the instance, which must answer /ready within
 #      OYL_DEPLOY_READY_SECONDS (default 120). If it does not, it rolls back by
-#      itself and exits 1. Then the backup service and Caddy, and Caddy's
+#      itself and exits 1; with no previous image to go back to (a first
+#      deploy), it stops the new one (#3869). Then the backup service and Caddy, and Caddy's
 #      config is RELOADED, never restarted, so a Caddyfile change keeps every
 #      open socket. Then Alloy (#3866): started, which brings up a new image
 #      or a stopped container, and RECREATED when its config folder, alloy/,
@@ -98,7 +100,8 @@
 #      prints how long the deploy took.
 #
 # One run at a time: a deploy or a rollback holds an flock(1) lock on
-# .deployed.lock beside this file (git ignores it; made owner-only), and a
+# .deployed.lock beside this file (git ignores it; made owner-only, and made
+# so again if an earlier run left it otherwise, #3869), and a
 # second run that finds it held stops at once with a FAIL. The kernel drops
 # the lock when the run ends, however it ends. The lock is fd 9, and no git,
 # docker or step-4 script is given it, so nothing they leave running (git's
@@ -110,8 +113,22 @@
 # word for where that is: it verifies the previous tag again, from the clone
 # and without a fetch (a rollback cannot wait on origin), as step 2 does, and
 # refuses unless the tag points at the previous commit and the previous image
-# is the one built from it. An image that was running before deploy.sh first
-# ran came from no tag; the rollback to it says so. It stops on running rooms
+# is the one built from it. It checks what .deployed says before using it
+# (#3869): the snapshot must be a snapshot's name in the pre-deploy folder,
+# never a path. After a release-key change (a tag signed by the old key that
+# pins a new one), the previous tag no longer verifies against the running
+# tree's key and the rollback is refused, by design: a key change usually
+# means the old key may be compromised. docs/self-hosting/vps.md section 6.3
+# says how to go back across one by hand.
+#
+# The no-tag rollback: an image that was running before deploy.sh first ran
+# came from no tag, so .deployed records it as the previous image with no
+# previous tag or commit. Going back to it checks only that the image is still
+# on the box: there is no signature, no commit and no checkout, and the line
+# says so. Once this box has recorded a previous tag (`tagged=1` in .deployed,
+# kept by every later write), a previous image with no tag cannot come from a
+# deploy, so it is refused, by a rollback and by a deploy (whose own rollback
+# it would be). It stops on running rooms
 # as step 5 does, with the same --interrupt-rides. It prints how long it took.
 # Once the previous image is up it is recorded in .deployed, before Caddy and
 # Alloy, so a FAIL in those leaves a record of what runs: a second --rollback
@@ -127,6 +144,12 @@
 # goes to stderr.
 
 set -uo pipefail
+
+# No replace refs (#3869): a refs/replace/<id> in the clone would put another
+# commit's tree, or another history, under an id this script verified, for the
+# checkout and for the reachable-from-main check alike. Exported, so every git
+# below, and every script it starts, reads objects as they are.
+export GIT_NO_REPLACE_OBJECTS=1
 
 # Everything is in functions and the last line calls main: step 3 checks a new
 # commit out, which may rewrite this very file, and bash reads a script as it
@@ -179,6 +202,11 @@ say() { printf 'deploy: %s\n' "$1" >&2; }
 # called, and the others come from rev-parse. Not `--end-of-options` on
 # `checkout`: git 2.43, Ubuntu 24.04's, reads it there as a path (#3871).
 object_id() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
+
+# snapshot_name <value>: true when the value is a snapshot's name as the
+# backup command makes one (snapshot-<time>): letters, digits and hyphens, so
+# never a path out of the pre-deploy folder it is joined to (#3869).
+snapshot_name() { [[ "$1" =~ ^snapshot-[0-9A-Za-z-]+$ ]]; }
 elapsed() { printf '%s' "$(($(date +%s) - started_at))"; }
 
 # The lock's fd 9 closed for every git and docker call: a process they leave
@@ -378,7 +406,7 @@ verify_local() {
   local tag="$1" pinned="$2" object status commit
   VERIFIED_COMMIT=''
   object="$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}")" ||
-    stop 'tag -- not found after the fetch'
+    stop 'tag -- not found in the clone'
   [ "$(git -C "${ROOT}" cat-file -t "${object}")" = tag ] ||
     stop 'tag -- a lightweight tag: only a signed annotated tag is deployed'
   [ "$(git -C "${ROOT}" cat-file -p "${object}" | sed -n 's/^type //p' | head -n 1)" = commit ] ||
@@ -581,13 +609,19 @@ alloy_up() {
 # then the backup service and Caddy, Caddy's config reloaded, and Alloy, from
 # the commit deployed before this one.
 finish() {
-  local commit="$1" image
+  local commit="$1" interrupt="$2" image
   image="$(state image)"
   [ -n "${image}" ] || stop 'deploy -- .deployed records that commit but no image; deploy another tag, or --rollback'
+  # #3869: the image to start is the one built from the verified commit, never
+  # another name .deployed may hold.
+  [ "${image}" = "${IMAGE_REPOSITORY}:${commit}" ] ||
+    stop 'deploy -- .deployed records an image for that commit that is not the one built from it; nothing was changed: check .deployed by hand'
   check_out "${commit}"
   if ready "${image}"; then
     pass 'ready -- the deployed image answers /ready'
   else
+    # #3869: starting it again may restart an instance that has rooms in it.
+    rides_check "${interrupt}"
     say 'the deployed image does not answer /ready: starting it'
     start "${image}" ||
       stop "ready -- the deployed image did not answer /ready within ${READY_SECONDS} s; see docker compose logs instance, or deploy.sh --rollback"
@@ -597,6 +631,38 @@ finish() {
   pass 'deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run again'
 }
 
+# no_tag_allowed: the no-tag rollback's one condition (#3869): this box has
+# never recorded a previous tag. Once it has, a previous image with no tag did
+# not come from a deploy.
+no_tag_allowed() {
+  [ "$(state tagged)" != 1 ] ||
+    stop 'rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before: an image from no tag is gone back to only before that; nothing was changed: check .deployed by hand'
+}
+
+# way_back <tag> <commit> <image>: a deploy's checks of what .deployed records
+# as the way back, before anything changes (#3869), so that a deploy which
+# does not come up ready never rolls back to what they would refuse: the image
+# is the one built from the commit, the tag points at the commit, and the
+# commit is on main. No signature: after a release-key change the previous
+# tag is signed by a key the running tree no longer pins, and that must not
+# stop the deploy that comes after it (--rollback checks it: verify_previous).
+way_back() {
+  local tag="$1" commit="$2" image="$3"
+  if [ -z "${tag}" ] && [ -z "${commit}" ]; then
+    no_tag_allowed
+    return 0
+  fi
+  [ -n "${tag}" ] && [ -n "${commit}" ] ||
+    stop 'rollback -- .deployed records a previous commit or tag without the other; nothing was changed'
+  [ "${image}" = "${IMAGE_REPOSITORY}:${commit}" ] ||
+    stop 'rollback -- the previous image recorded is not the one built from the previous commit; nothing was changed'
+  hosted_tag "${tag}" &&
+    [ "$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}^{commit}" 2> /dev/null)" = "${commit}" ] ||
+    stop 'rollback -- the previous tag recorded does not point at the previous commit recorded; nothing was changed'
+  git -C "${ROOT}" merge-base --is-ancestor "${commit}" refs/remotes/origin/main 2> /dev/null ||
+    stop 'rollback -- the previous commit recorded is not on main; nothing was changed'
+}
+
 # verify_previous <tag> <commit> <image>: --rollback's checks of where
 # .deployed says to go back to, before anything stops.
 verify_previous() {
@@ -604,6 +670,7 @@ verify_previous() {
   if [ -z "${tag}" ] && [ -z "${commit}" ]; then
     # Nothing recorded at all is back_to's refusal to make.
     [ -n "${image}" ] || return 0
+    no_tag_allowed
     pass 'rollback -- the previous image was running before deploy.sh first ran; it came from no tag, so there is no signature to check'
     return 0
   fi
@@ -625,8 +692,14 @@ verify_previous() {
 # after a deploy that did not come up ready. <from> is the commit whose Alloy
 # config is running (alloy_up).
 back_to() {
-  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5"
+  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" tagged
   [ -n "${image}" ] || stop 'rollback -- there is no previous image recorded in .deployed'
+  # #3869: what .deployed says, checked before anything uses it.
+  [ -z "${commit}" ] || [ "${image}" = "${IMAGE_REPOSITORY}:${commit}" ] ||
+    stop 'rollback -- the previous image recorded is not the one built from the previous commit; nothing was changed'
+  [ -z "${snapshot}" ] || snapshot_name "${snapshot}" ||
+    stop 'rollback -- .deployed records a snapshot that is not a snapshot name in the pre-deploy folder; nothing was changed: check .deployed by hand'
+  tagged="$(state tagged)"
   docker image inspect "${image}" > /dev/null 2>&1 || stop 'rollback -- the previous image is no longer on this box'
   if [ -n "${commit}" ]; then
     check_out "${commit}"
@@ -653,7 +726,7 @@ back_to() {
   # --rollback then finds no previous image and restores nothing again, and
   # the tag gone back to, deployed again, finishes the last steps (finish).
   write_state "tag=${tag}" "commit=${commit}" "image=${image}" 'previous=' 'previous_tag=' \
-    'previous_commit=' 'snapshot='
+    'previous_commit=' 'snapshot=' "tagged=${tagged}"
   the_rest "${image}" "${from}"
   pass "rollback -- the previous image is ready, in $(elapsed) s"
 }
@@ -662,7 +735,7 @@ back_to() {
 
 main() {
   local mode='' tag='' interrupt='' pinned commit image previous previous_tag previous_commit
-  local snapshot='' taken caller_umask missing
+  local snapshot='' taken caller_umask missing tagged
   caller_umask="$(umask)"
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -699,6 +772,10 @@ main() {
   umask 077
   exec 9>> "${LOCK}" || stop 'lock -- the lock file beside .deployed could not be opened'
   umask "${caller_umask}"
+  # The umask makes a new file owner-only; one an earlier run left otherwise
+  # is made so here (#3869).
+  chmod 600 "${LOCK}" 2> /dev/null ||
+    stop 'lock -- the lock file beside .deployed could not be made owner-only'
   flock -n 9 ||
     stop 'lock -- another deploy.sh is running on this box; wait for it to end, then read .deployed'
 
@@ -729,7 +806,7 @@ main() {
   # its own previous image and lose the way back. It finishes the one recorded.
   # After verify_tag, never before: a tag is trusted only once it passed.
   if [ "${commit}" = "$(state commit)" ]; then
-    finish "${commit}"
+    finish "${commit}" "${interrupt}"
     exit 0
   fi
 
@@ -755,6 +832,7 @@ main() {
   if [ -z "${previous}" ] && [ -n "${RUNNING}" ]; then
     previous="$(docker inspect --format '{{.Config.Image}}' "${RUNNING}" 2> /dev/null)" || previous=''
   fi
+  [ -z "${previous}" ] || way_back "${previous_tag}" "${previous_commit}" "${previous}"
 
   # A `ps` that failed (and --interrupt-rides) may hide a running instance,
   # and one that lists nothing may be an instance stopped by hand: snapshot
@@ -768,7 +846,7 @@ main() {
       src/operator/cli.ts backup /backups/pre-deploy --keep 3 2> /dev/null)" ||
       stop 'snapshot -- the pre-deploy snapshot failed, so nothing was changed'
     snapshot="$(printf '%s' "${taken}" | sed -n 's/.*"snapshot":"[^"]*\/\(snapshot-[^"]*\)".*/\1/p')"
-    [ -n "${snapshot}" ] || stop 'snapshot -- the pre-deploy snapshot named no snapshot, so nothing was changed'
+    snapshot_name "${snapshot}" || stop 'snapshot -- the pre-deploy snapshot named no snapshot, so nothing was changed'
     pass 'snapshot -- taken before anything changed'
   fi
 
@@ -777,6 +855,11 @@ main() {
     printf 'FAIL ready -- the new image did not answer /ready within %s s\n' "${READY_SECONDS}"
     if [ -n "${previous}" ]; then
       back_to "${previous}" "${previous_commit}" "${snapshot}" "${previous_tag}" "${previous_commit}"
+    elif compose "${image}" stop instance > /dev/null 2>&1; then
+      # #3869: nothing to go back to, so nothing is left running that never came up.
+      pass 'stop -- the new image is stopped: there is no previous image to go back to'
+    else
+      printf 'FAIL stop -- the new image could not be stopped: run docker compose stop instance by hand\n'
     fi
     restore_checkout
     exit 1
@@ -786,8 +869,11 @@ main() {
   pass 'ready -- the new image answers /ready'
   # Recorded before the rest, so a Caddy that does not come up still leaves
   # a rollback to the image before.
+  tagged="$(state tagged)"
+  [ -z "${previous_tag}" ] || tagged=1
   write_state "tag=${tag}" "commit=${commit}" "image=${image}" "previous=${previous}" \
-    "previous_tag=${previous_tag}" "previous_commit=${previous_commit}" "snapshot=${snapshot}"
+    "previous_tag=${previous_tag}" "previous_commit=${previous_commit}" "snapshot=${snapshot}" \
+    "tagged=${tagged}"
   the_rest "${image}" "${previous_commit}"
   pass "deploy -- done, in $(elapsed) s"
 }

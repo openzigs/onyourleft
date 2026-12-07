@@ -819,6 +819,23 @@ deploy_refused '--deploy of a signed tag whose commit is not on main is refused'
   'tag -- its commit is not reachable from main' 0.0.9
 deploy_refused '--deploy of a v<version> is refused' "version -- v* is the product releases' tag series" v0.1.0
 
+# No replace refs (#3869): a refs/replace/ in the owner's clone that puts
+# main's tip on a commit whose parent is the off-main tag's must not make that
+# tag's commit look reachable from main.
+new_clone
+main_tip="$(git -C "${CLONE}" rev-parse refs/remotes/origin/main)"
+graft="$(git -C "${CLONE}" commit-tree -p "$(git -C "${CLONE}" rev-parse 'refs/tags/hosted-v0.0.9^{commit}')" \
+  -m graft "${main_tip}^{tree}")"
+git -C "${CLONE}" replace "${main_tip}" "${graft}" > /dev/null 2>&1
+run_release --deploy 0.0.9
+if [ -n "$(git -C "${CLONE}" for-each-ref refs/replace/)" ] && [ "${code}" -ne 0 ] &&
+  grep -qF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && [ "$(ssh_calls)" -eq 0 ] &&
+  origin_unchanged && clean_output; then
+  ok 'a replace ref in the clone does not make an off-main tag reachable from main'
+else
+  bad 'a replace ref in the clone does not make an off-main tag reachable from main'
+fi
+
 # A tag this run fetched that fails a check is deleted again, so a corrected
 # tag of that name on origin is not refused later as differing from it.
 for refused in '0.8.0 signature -- the tag is not signed by the pinned release key' \
