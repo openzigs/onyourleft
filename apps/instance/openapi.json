@@ -9,6 +9,39 @@
     }
   },
   "paths": {
+    "/.well-known/security.txt": {
+      "get": {
+        "operationId": "getSecurityTxt",
+        "summary": "Where to report a vulnerability in this instance (RFC 9116, #3733): Contact, Expires and Canonical, from the operator’s settings. `not_found` when the operator set none.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",

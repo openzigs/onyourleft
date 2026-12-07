@@ -125,6 +125,12 @@ services:
       OYL_INSTANCE_ACCOUNTABLE_PERSON: ${OYL_INSTANCE_ACCOUNTABLE_PERSON:-}
       OYL_INSTANCE_LEGAL_REPRESENTATIVE: ${OYL_INSTANCE_LEGAL_REPRESENTATIVE:-}
       OYL_INSTANCE_PRIVACY_POLICY_URL: ${OYL_INSTANCE_PRIVACY_POLICY_URL:-}
+      # /.well-known/security.txt (#3733, RFC 9116): both, or neither and a
+      # 404. Never a default. An Expires in the past or more than a year
+      # ahead stops the instance at start; check.sh --outside fails 30 days
+      # before it runs out.
+      OYL_INSTANCE_SECURITY_CONTACT: ${OYL_INSTANCE_SECURITY_CONTACT:-}
+      OYL_INSTANCE_SECURITY_EXPIRES: ${OYL_INSTANCE_SECURITY_EXPIRES:-}
       OYL_INSTANCE_ROOM_WORKERS: ${OYL_INSTANCE_ROOM_WORKERS:-}
     volumes:
       - data:/data

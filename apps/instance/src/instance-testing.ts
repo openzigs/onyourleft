@@ -77,6 +77,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     name: null,
     legal: NO_LEGAL_SETTINGS,
     terms: null,
+    securityTxt: null,
     ...overrides,
   };
 }

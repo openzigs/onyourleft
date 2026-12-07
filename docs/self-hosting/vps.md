@@ -8,7 +8,13 @@ is written for any self-hoster, and it names no provider and no host: wherever a
 It covers the accounts and the host (hardening the accounts before you create any, the bootstrap that
 hardens the box, and the checklist that proves it), then the compose stack: the instance behind
 Caddy, which ends TLS on the box, the deploy of a signed tag (section 6), alerting off the box
-(section 7), and the off-box backup with its monthly restore drill (section 8).
+(section 7), and the off-box backup with its monthly restore drill (section 8). The runbooks (secrets
+rotation, an incident, the egress allow-list and the go/no-go list before the first invite) are in
+[`vps-runbooks.md`](vps-runbooks.md) (section 9).
+
+**Your setup log stays in your own private notes**: which accounts, addresses and names you used is a
+record of the real deployment, and none of it goes in the repository, an issue or a pull request. This
+guide contains none of it.
 
 ## 1. Before you create the first provider account
 
@@ -48,6 +54,31 @@ account names, not the provider's account or project IDs (the hosted deploy rule
   console, or put the expiry date in your calendar.
 - The provider's **web console** for the box. It is your break-glass route if the tailnet is ever down.
 - A checkout of this repository on the box (`git clone`), so you have `apps/instance/deploy/vps/`.
+
+### 2.1 DNS
+
+At your DNS provider, for the hostname riders reach (`<host>`):
+
+1. **An A and an AAAA record naming the box, DNS only, never proxied.** TLS ends on the box, so the
+   records must name the box itself, not a CDN in front of it. A proxied record would also make every
+   rider arrive from the CDN's addresses, and the instance would believe none of them (see
+   [Operating](../operating-an-instance.md#behind-caddy-on-a-vps-the-clients-address-and-the-logs)).
+   `check.sh --outside` fails a record that resolves into Cloudflare's ranges.
+2. **A CAA record** that lets only Let's Encrypt issue for the name, pinned to **your** ACME account
+   and to the validation methods Caddy uses:
+
+   ```text
+   <host>.  CAA  0 issue "letsencrypt.org; accounturi=<your ACME account URI>; validationmethods=http-01,tls-alpn-01"
+   ```
+
+   Caddy registers its ACME account on its first start, in the `caddy_data` volume; its log names the
+   account URI then. Until you know it, start with the record without `accounturi`, and add it as soon
+   as Caddy has its certificate. The account URI is a deployment value: it goes in your DNS and your
+   password manager, never in the repository, an issue or a pull request. A new `caddy_data` volume is
+   a new account: change the record first ([the runbooks](vps-runbooks.md#12-held-off-the-box)).
+3. **DNSSEC on**, at the DNS provider and with the DS record at the registrar, so that a validating
+   resolver can tell your records from forged ones. `check.sh --outside` asks a validating resolver
+   and fails without its AD flag.
 
 ## 3. Bootstrap the box
 
@@ -156,7 +187,10 @@ It checks that:
   `one.one.one.one`);
 - once the stack runs (section 5): HTTP redirects to HTTPS, the certificate is issued by Let's Encrypt,
   HSTS is sent without `includeSubDomains` or `preload`, no `Alt-Svc` header offers HTTP/3, and
-  `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate.
+  `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate;
+- `/.well-known/security.txt` is served as `text/plain` with a `Contact`, one `Expires` and a
+  `Canonical` naming this host's file, and its `Expires` is **more than 30 days** and at most a year
+  away (section 5.1). An instance does not start with an expired one, so this line is the warning.
 
 ### 4.2 On the box
 
@@ -217,9 +251,9 @@ In `apps/instance/deploy/vps/` on the box:
 
 1. Copy `instance.env.example` to `.env` and fill it in: the image you built, the public hostname
    (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, a backup directory, and your Grafana Cloud
-   stack's Prometheus push URL and user (section 7). **`.env` holds no
-   secret.** The instance makes its secret key and metrics token itself, in `secrets/`, the first time it
-   starts (ADR 0080 D-4).
+   stack's Prometheus push URL and user (section 7), and the two `security.txt` settings below. **`.env`
+   holds no secret.** The instance makes its secret key and metrics token itself, in `secrets/`, the first
+   time it starts (ADR 0080 D-4).
 2. Make the two folders the instance's user (uid 1000) writes:
 
    ```bash
@@ -229,6 +263,17 @@ In `apps/instance/deploy/vps/` on the box:
    ```
 
 3. Start it: `sudo docker compose up -d`. Caddy gets its certificate on the first request to the hostname.
+
+**`security.txt`.** The instance serves `/.well-known/security.txt` (RFC 9116) from two settings in
+`.env`: `OYL_INSTANCE_SECURITY_CONTACT`, where to report a vulnerability (an `https:` URL, such as your
+repository's private vulnerability-reporting form, or a `mailto:` address), and
+`OYL_INSTANCE_SECURITY_EXPIRES`, when the file expires (an RFC 3339 time within the next year, such as
+`2027-06-01T00:00:00Z`). Its `Canonical` is `https://<host>/.well-known/security.txt`. Leave both empty
+and it answers 404 ([Operating](../operating-an-instance.md#securitytxt)). ⚠️ An `Expires` that has
+passed **stops the instance at its next start**. `check.sh --outside` fails once 30 days or fewer are
+left: set a later time in `.env`, then start the instance again so it reads it, with `OYL_INSTANCE_IMAGE`
+in `.env` set to the image `.deployed` names: `sudo docker compose up -d instance`. Put the
+date in your calendar too.
 
 The instance believes the `X-Forwarded-For` header only from Caddy's two fixed addresses. Caddy writes
 that header itself and throws away any copy a client sent, so each rider keeps their own rate-limit
@@ -861,3 +906,17 @@ label `onyourleft-drill` or `onyourleft-drill-restic`) before you do anything el
 
 The drill prints `PASS`/`FAIL` lines and timings and nothing else. **Those lines are the evidence**:
 quote them, and nothing else, in a pull request or an issue.
+
+## 9. Runbooks and the go/no-go list
+
+[`vps-runbooks.md`](vps-runbooks.md) holds what you need once the box runs:
+
+- **Secrets rotation** (section 1): every secret, where it lives, how to rotate it and what stops working
+  meanwhile. `apps/instance/src/vps-runbooks.test.ts` fails if a secret file the deploy reads is missing
+  from it.
+- **An incident** (section 2): stop Caddy, image the disk, rotate every secret, restore to a new box,
+  notify.
+- **The egress allow-list** (section 3): every destination the box sends to, by role, beside the alert on
+  how much it sends.
+- **The go/no-go list** (section 4): what must `PASS` before the first rider is invited, ending with every
+  agent's access revoked and no agent session on the box from then on.

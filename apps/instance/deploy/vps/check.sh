@@ -249,6 +249,7 @@ outside() {
   esac
 
   check_edge "${host}"
+  check_security_txt "${host}"
 }
 
 # check_edge <host>: what Caddy answers the internet (#3729): HTTP redirects
@@ -298,6 +299,66 @@ check_edge() {
     vps_pass "outside: /metrics, /admin and /setup answer 404"
   else
     vps_fail "outside: /metrics, /admin and /setup answer 404" "not 404:${not404}"
+  fi
+}
+
+# The fewest days security.txt's Expires may still be ahead (#3733). The
+# instance refuses to start with an Expires in the past, so a date left to
+# run out is an instance that does not come back from its next restart: this
+# line fails a month before that. The line's name says 30; keep them together.
+SECURITY_TXT_MIN_DAYS=30
+# The most: RFC 9116 section 2.5.5 asks for less than a year, and the
+# instance refuses more than a year at start. 366 days, for a leap year.
+SECURITY_TXT_MAX_DAYS=366
+
+# check_security_txt <host>: /.well-known/security.txt (#3733, RFC 9116) is
+# served 200 as text/plain, with a Contact that is https: or mailto:, a
+# Canonical naming this host's own file, and exactly one Expires that is an
+# RFC 3339 time more than SECURITY_TXT_MIN_DAYS and at most
+# SECURITY_TXT_MAX_DAYS ahead. Nothing it read is printed: the contact is the
+# operator's.
+check_security_txt() {
+  local host="$1" name='outside: security.txt is valid and more than 30 days from expiry'
+  local answer trailer body expires epoch left
+  answer="$(curl -sS --proto '=https' --max-time 15 -w '\n%{http_code} %{content_type}' \
+    "https://${host}/.well-known/security.txt" 2> /dev/null | tr -d '\r')"
+  trailer="$(tail -n 1 <<< "${answer}")"
+  body="$(sed '$d' <<< "${answer}")"
+  case "${trailer}" in
+    '200 text/plain' | '200 text/plain;'*) ;;
+    '200 '*)
+      vps_fail "${name}" "not text/plain"
+      return
+      ;;
+    *)
+      vps_fail "${name}" "not served; set OYL_INSTANCE_SECURITY_CONTACT and OYL_INSTANCE_SECURITY_EXPIRES in .env"
+      return
+      ;;
+  esac
+  if ! grep -qE '^Contact: (https|mailto):' <<< "${body}"; then
+    vps_fail "${name}" "no https: or mailto: Contact"
+    return
+  fi
+  if ! grep -qxF "Canonical: https://${host}/.well-known/security.txt" <<< "${body}"; then
+    vps_fail "${name}" "Canonical does not name this host's file; check OYL_INSTANCE_ORIGIN"
+    return
+  fi
+  if [ "$(grep -c '^Expires: ' <<< "${body}")" -ne 1 ]; then
+    vps_fail "${name}" "not exactly one Expires"
+    return
+  fi
+  expires="$(sed -n 's/^Expires: //p' <<< "${body}")"
+  if ! epoch="$(vps_iso_epoch "${expires}")"; then
+    vps_fail "${name}" "Expires is not an RFC 3339 time"
+    return
+  fi
+  left=$((epoch - $(date +%s)))
+  if [ "${left}" -le $((SECURITY_TXT_MIN_DAYS * 86400)) ]; then
+    vps_fail "${name}" "Expires is ${SECURITY_TXT_MIN_DAYS} days away or less; set a later OYL_INSTANCE_SECURITY_EXPIRES in .env and start the instance again"
+  elif [ "${left}" -gt $((SECURITY_TXT_MAX_DAYS * 86400)) ]; then
+    vps_fail "${name}" "Expires is more than a year away"
+  else
+    vps_pass "${name}"
   fi
 }
 

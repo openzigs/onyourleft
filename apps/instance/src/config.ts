@@ -64,6 +64,11 @@ import {
 import type { Moderators } from './moderation/moderation.ts';
 import { readLegalSettings, type LegalSettings, type RawLegalSettings } from './legal.ts';
 import { readTermsSettings, type RawTermsSettings, type TermsSettings } from './terms.ts';
+import {
+  readSecurityTxtSettings,
+  type RawSecurityTxtSettings,
+  type SecurityTxtSettings,
+} from './security-txt.ts';
 
 /** This repository. The same URL `apps/web/src/privacy/policy.ts` §`REPOSITORY` names. */
 export const REPOSITORY = 'https://github.com/openzigs/onyourleft';
@@ -96,7 +101,7 @@ export const DEFAULT_REGISTRATION: RegistrationMode = 'approval';
 export const MAXIMUM_INSTANCE_NAME_LENGTH = 64;
 
 /** The raw values, as the environment gives them. */
-export interface RawConfig extends RawLegalSettings, RawTermsSettings {
+export interface RawConfig extends RawLegalSettings, RawTermsSettings, RawSecurityTxtSettings {
   readonly host?: string | undefined;
   readonly port?: string | undefined;
   readonly commit?: string | undefined;
@@ -297,6 +302,12 @@ export interface Config {
    * effect (#909, `terms.ts`), or `null` for none: never a default.
    */
   readonly terms: TermsSettings | null;
+  /**
+   * What `/.well-known/security.txt` says (#3733, `security-txt.ts`), or
+   * `null` for no file and a `404`: never a default. An `Expires` in the past
+   * or more than a year ahead is a refusal to start.
+   */
+  readonly securityTxt: SecurityTxtSettings | null;
 }
 
 /**
@@ -335,7 +346,7 @@ const present = (value: string | undefined): value is string =>
   value !== undefined && value.trim() !== '';
 
 /** Read and check a configuration. Every problem is reported, not only the first. */
-export function readConfig(raw: RawConfig): ConfigResult {
+export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult {
   const problems: string[] = [];
 
   const host = present(raw.host) ? raw.host.trim() : DEFAULT_HOST;
@@ -486,6 +497,7 @@ export function readConfig(raw: RawConfig): ConfigResult {
 
   const legal = readLegalSettings(raw, problems);
   const terms = readTermsSettings(raw, problems);
+  const securityTxt = readSecurityTxtSettings(raw, problems, now);
 
   if (problems.length > 0 || sourceUrl === undefined) {
     return { ok: false, problems };
@@ -521,6 +533,7 @@ export function readConfig(raw: RawConfig): ConfigResult {
       name: instanceName,
       legal,
       terms,
+      securityTxt,
     },
   };
 }

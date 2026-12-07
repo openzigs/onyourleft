@@ -8,8 +8,11 @@ Use GitHub's [private vulnerability reporting](https://github.com/openzigs/onyou
 — it is enabled on this repository. That creates a private advisory visible only to maintainers,
 where a fix can be prepared and a CVE requested before anything is disclosed.
 
-If you cannot use that form, open a regular issue saying only that you have a security report and
-asking for a private channel. **Do not include details in it.**
+**Private vulnerability reporting is the only channel for a report**, for the code and for the hosted
+service alike. We take no report by email, issue, discussion or chat, and the hosted service's
+`/.well-known/security.txt` points to the same form. If you cannot use it, open a regular issue saying
+only that you have a security report and asking how to reach us through it. **Do not include details
+in that issue.**
 
 ### What to expect
 
@@ -21,6 +24,28 @@ This is a volunteer open-source project with no paid staff and no SLA. Realistic
 
 If a report is urgent and we are not responding, say so in a public issue **without details** —
 that is a legitimate way to get attention and it does not disclose the problem.
+
+## The hosted service
+
+The project runs **one hosted instance** of `apps/instance` for riders who do not run their own
+([ADR 0105](docs/adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)). It is a running
+service on the public internet, not a plan, and it is in scope:
+
+- **What is in scope there**: the instance's HTTP API and room sockets, the TLS edge in front of it
+  (Caddy on the same box), and how it is deployed: the host-neutral templates under
+  `apps/instance/deploy/vps/`, the signed-tag deploy, the backups and the alerting
+  ([`docs/self-hosting/vps.md`](docs/self-hosting/vps.md)). Everything under "What is in scope" below
+  applies to it too, and a way for one rider to reach another's data on it is high severity.
+- **What is not**: the third-party services it uses (the server, DNS, storage, mail and monitoring
+  providers), which you should report to them; and load testing or a denial of service against it.
+  Do not test against the hosted instance with other people's accounts or data: run your own from
+  this repository, which is the same code.
+- **How to report**: through private vulnerability reporting, above, and only there. Its
+  `/.well-known/security.txt` (RFC 9116) says the same.
+- **No error tracker captures request data.** The service runs no error tracker that stores request
+  bodies, headers or addresses, no fail2ban and no CrowdSec, and it writes no IP address to any log
+  ([`docs/operating-an-instance.md`](docs/operating-an-instance.md#behind-caddy-on-a-vps-the-clients-address-and-the-logs)).
+  So a report cannot be matched to what we logged: tell us what you sent and what came back.
 
 ## Supported versions
 
@@ -75,7 +100,7 @@ control rather than a security one, but it is enforced in the same place.
 
 ## A note on scope, honestly
 
-There is **no application code in this repository yet**. This policy exists so it is in place before
-the first line lands, not because there is currently an attack surface. The scope list above
-describes the system being built, and it is deliberately specific so that a future reader can tell
-what we consider a real report rather than guessing.
+This policy was written before the first line of code, so that it would be in place when the code
+landed. The code has landed and the hosted service above is running: the scope list is the system as
+it is now, and it is deliberately specific so that a reader can tell what we consider a real report
+rather than guessing.
