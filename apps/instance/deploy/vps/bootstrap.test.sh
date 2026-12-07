@@ -184,6 +184,8 @@ case "$(basename "$0")" in
     esac
     ;;
   sshd) [ ! -e "${S}/sshd-invalid" ] ;;
+  # `ssh -Q kex`: the key exchanges this OpenSSH knows (#3902).
+  ssh) [ "$1" = -Q ] && [ "$2" = kex ] && cat "${S}/ssh-kex" ;;
   tailscale)
     case "$*" in
       'ip -4') cat "${S}/ip4" ;;
@@ -284,7 +286,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd tailscale loginctl passwd \
+  for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd ssh tailscale loginctl passwd \
     swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables; do
     ln -s fake "${tmp}/bin/${name}"
   done
@@ -340,6 +342,11 @@ new_box() {
   { head -c 292000 /dev/zero; lastlog_record pts/0 203.0.113.9; } > "${ROOT}/var/log/lastlog"
   printf 'sshd: Accepted publickey for ops from 203.0.113.9\n' > "${S}/journal"
   : > "${S}/actions"
+  # Ubuntu 24.04's OpenSSH 9.6p1, as `ssh -Q kex` lists them (#3902).
+  printf '%s\n' diffie-hellman-group1-sha1 diffie-hellman-group14-sha1 diffie-hellman-group14-sha256 \
+    diffie-hellman-group16-sha512 diffie-hellman-group18-sha512 diffie-hellman-group-exchange-sha1 \
+    diffie-hellman-group-exchange-sha256 ecdh-sha2-nistp256 ecdh-sha2-nistp384 ecdh-sha2-nistp521 \
+    curve25519-sha256 curve25519-sha256@libssh.org sntrup761x25519-sha512@openssh.com > "${S}/ssh-kex"
   printf 'sudo\n' > "${S}/groups"
   printf 'ca-certificates\ncurl\ngnupg\n' > "${S}/dpkg"
   printf 'KEY %s\nSUB D3306A018370199E527AE7997EA0A9C3F273FCD8\n' "${DOCKER_FPR}" > "${S}/keys/docker"
@@ -453,6 +460,7 @@ check "first run: sshd keys only, no root, the ops user only, on the tailnet onl
 KbdInteractiveAuthentication no
 PermitRootLogin no
 AllowUsers ops
+KexAlgorithms sntrup761x25519-sha512@openssh.com
 ListenAddress ${TS4}
 ListenAddress ${TS6}" ]'
 check "first run: sshd runs as a service, not from ssh.socket" \
@@ -630,6 +638,23 @@ new_box
 printf 'allow 443/udp\nallow OpenSSH\nallow 22\n' > "${S}/ufw-rules"
 run_bootstrap
 check "rules a provider image left behind are deleted" '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ]'
+
+# #3902: an OpenSSH that knows ML-KEM too (9.9 and later) offers every hybrid
+# name it knows, ML-KEM first, and still no classical one.
+new_box
+printf '%s\n' curve25519-sha256 ecdh-sha2-nistp256 mlkem768x25519-sha256 sntrup761x25519-sha512 \
+  sntrup761x25519-sha512@openssh.com >> "${S}/ssh-kex"
+run_bootstrap
+check "a newer OpenSSH: sshd offers ML-KEM first, then both NTRU Prime names, and nothing classical" \
+  '[ "${code}" -eq 0 ] && [ "$(grep "^KexAlgorithms " <<< "$(sshd_dropin)")" = "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com" ]'
+
+# An OpenSSH with no hybrid post-quantum key exchange: refused before the
+# drop-in is written, and before ufw is touched.
+new_box
+grep -v x25519-sha512 "${S}/ssh-kex" > "${S}/ssh-kex.new" && mv "${S}/ssh-kex.new" "${S}/ssh-kex"
+run_bootstrap
+check "no hybrid post-quantum key exchange: FAIL, no drop-in, ufw untouched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- this OpenSSH offers no hybrid post-quantum key exchange; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
 
 new_box
 touch "${S}/sshd-invalid"

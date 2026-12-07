@@ -611,6 +611,9 @@ describe('deploy/vps/compose.yaml — Alloy (#3732)', () => {
   });
 });
 
+/** The public site's one `tls` block: the key exchange it offers, and nothing else (#3902). */
+const PUBLIC_TLS = '\ttls {\n\t\tcurves x25519mlkem768 x25519\n\t}\n';
+
 describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
   it('serves the hostname from the environment, and no other name', () => {
     expect(PUBLIC_SITE).not.toBe('');
@@ -622,7 +625,19 @@ describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
     expect([...GLOBAL.matchAll(/^\s*cert_issuer\s+(.*)$/gm)].map((match) => match[1])).toEqual([
       'acme https://acme-v02.api.letsencrypt.org/directory',
     ]);
-    expect(CADDY).not.toMatch(/zerossl|acme_ca|local_certs|tls internal|\btls\b/i);
+    // The one `tls` block is the key exchange's (#3902), and holds nothing
+    // else: an issuer set there would win over the global one.
+    expect(CADDY.replace(PUBLIC_TLS, '')).not.toMatch(
+      /zerossl|acme_ca|local_certs|tls internal|\btls\b/i,
+    );
+  });
+
+  it('names its TLS key exchange: hybrid post-quantum first, X25519 after it, nothing else (#3902)', () => {
+    expect(PUBLIC_SITE).toContain(PUBLIC_TLS);
+    expect([...CADDY.matchAll(/^\s*tls\b.*$/gm)]).toHaveLength(1);
+    expect([...CADDY.matchAll(/^\s*curves\s+(.*)$/gm)].map((match) => match[1])).toEqual([
+      'x25519mlkem768 x25519',
+    ]);
   });
 
   it('redirects HTTP to HTTPS: automatic HTTPS stays on', () => {

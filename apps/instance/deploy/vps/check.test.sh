@@ -164,6 +164,17 @@ case "$(basename "$0")" in
   openssl)
     case "$1" in
       x509) cat "${F}/cert-issuer" 2> /dev/null ;;
+      version) cat "${F}/openssl-version" 2> /dev/null ;;
+      # The hybrid post-quantum handshake (#3902): its arguments kept, and
+      # the answer the case wrote. The issuer's s_client prints nothing.
+      s_client)
+        case "$*" in
+          *' -groups '*)
+            printf '%s\n' "$*" > "${F}/pq-args"
+            cat "${F}/pq-handshake" 2> /dev/null
+            ;;
+        esac
+        ;;
     esac
     ;;
   ip)
@@ -302,6 +313,7 @@ listenaddress [fd7a:115c:a1e0::7]:22
 permitrootlogin no
 passwordauthentication no
 kbdinteractiveauthentication no
+kexalgorithms sntrup761x25519-sha512@openssh.com
 versionaddendum none
 EOF
   put ss << 'EOF'
@@ -615,7 +627,9 @@ INSIDE_NAMES=(
   "inside: the B2 bucket deletes a hidden file after 14 to 21 days, and hides nothing itself"
   "inside: the backup and restic environments hold no secret"
   "inside: security.txt's Expires is more than 30 days away"
+  "inside: sshd offers only hybrid post-quantum key exchange"
 )
+SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
 
 # INSIDE_ONLY: the lines a run checks, when a block of cases is about a few
 # of them (check.sh honours it only with OYL_VPS_TEST_ROOT); empty is all.
@@ -738,6 +752,27 @@ new_inside
 edit "${F}/sshd-T" 's/^permitrootlogin no/permitrootlogin prohibit-password/'
 run_inside
 expect "inside: sshd root login by key" "${INSIDE_NAMES[4]}"
+
+# #3902: sshd offers hybrid post-quantum key exchange and nothing else.
+new_inside
+edit "${F}/sshd-T" 's/^kexalgorithms .*/&,curve25519-sha256,curve25519-sha256@libssh.org/'
+run_inside
+expect "inside: sshd offers a classical key exchange too" "${SSHD_KEX}"
+
+new_inside
+edit "${F}/sshd-T" 's/^kexalgorithms .*/kexalgorithms curve25519-sha256/'
+run_inside
+expect "inside: sshd offers only a classical key exchange" "${SSHD_KEX}"
+
+new_inside
+edit "${F}/sshd-T" '/^kexalgorithms /d'
+run_inside
+expect "inside: sshd -T names no key exchange" "${SSHD_KEX}"
+
+new_inside
+edit "${F}/sshd-T" 's/^kexalgorithms .*/kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com/'
+run_inside
+expect "inside: a newer sshd offering ML-KEM and both NTRU Prime names passes"
 
 new_inside
 edit "${F}/ss" 's/\[fd7a:115c:a1e0::7\]:22 /10.0.0.5:22             /'
@@ -1834,6 +1869,27 @@ new_outside() {
   # expires in about six months.
   printf '%s\n' "${NOW_OUTSIDE}" | put now
   security_txt '2027-06-01T00:00:00.000Z'
+  # The hybrid post-quantum handshake (#3902): an OpenSSL that knows the
+  # group, and an answer that took it. The address it dialled is in the
+  # answer, as s_client prints one: it must never reach the output.
+  printf 'OpenSSL 3.5.0 8 Apr 2025 (Library: OpenSSL 3.5.0 8 Apr 2025)\n' | put openssl-version
+  pq_handshake X25519MLKEM768
+  PQ_OPENSSL=''
+}
+
+# pq_handshake <group>: what `openssl s_client` prints when the handshake
+# completes with that group. X25519 alone is printed as a temporary key, as a
+# real one does.
+pq_handshake() {
+  {
+    printf 'Connecting to 192.0.2.10\r\nCONNECTED(00000003)\r\n---\r\n'
+    if [ "$1" = X25519 ]; then
+      printf 'Peer Temp Key: X25519, 253 bits\r\n'
+    else
+      printf 'Negotiated TLS1.3 group: %s\r\n' "$1"
+    fi
+    printf 'New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256\r\n'
+  } | put pq-handshake
 }
 
 # The clock the outside cases run at: 2026-12-06T12:00:00Z.
@@ -1861,21 +1917,80 @@ OUTSIDE_HSTS="outside: HSTS without includeSubDomains or preload"
 OUTSIDE_H3="outside: no Alt-Svc offering h3"
 OUTSIDE_404="outside: /metrics, /admin and /setup answer 404"
 OUTSIDE_SECURITY_TXT="outside: security.txt is valid and more than 30 days from expiry"
+OUTSIDE_PQ="outside: TLS key exchange is hybrid post-quantum (X25519MLKEM768)"
 
 run_outside() {
   out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_EXPECT_IPV4="${EXPECT4}" \
-    OYL_VPS_EXPECT_IPV6="${EXPECT6}" bash "${CHECK}" --outside "${HOST}" 2>&1)"
+    OYL_VPS_EXPECT_IPV6="${EXPECT6}" OYL_VPS_OPENSSL="${PQ_OPENSSL}" bash "${CHECK}" --outside "${HOST}" 2>&1)"
   code=$?
 }
 
 new_outside
 run_outside
 expect "outside: the all-good fixture is green"
-if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 15 ]; then
-  ok "outside: the all-good fixture prints one PASS per check (15)"
+if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 16 ]; then
+  ok "outside: the all-good fixture prints one PASS per check (16)"
 else
   bad "outside: the all-good fixture prints one PASS per check"
 fi
+# #3902: the handshake offered the hybrid group alone, over TLS 1.3, to the
+# host by name.
+if [ "$(cat "${F}/pq-args" 2> /dev/null)" = "s_client -connect ${HOST}:443 -servername ${HOST} -tls1_3 -groups X25519MLKEM768" ]; then
+  ok "outside: the post-quantum handshake offers X25519MLKEM768 alone, over TLS 1.3"
+else
+  out="$(cat "${F}/pq-args" 2> /dev/null)"
+  bad "outside: the post-quantum handshake offers X25519MLKEM768 alone, over TLS 1.3"
+fi
+
+# A server with classical key exchange alone refuses a handshake that offers
+# only the hybrid group: s_client prints no group.
+new_outside
+printf 'CONNECTED(00000003)\r\nNegotiated TLS1.3 group NID: 0\r\nNew, (NONE), Cipher is (NONE)\r\n' | put pq-handshake
+run_outside
+expect "outside: a server with classical key exchange only" "${OUTSIDE_PQ}"
+
+# An answer naming another group (X25519 alone) is not the hybrid one.
+new_outside
+pq_handshake X25519
+run_outside
+expect "outside: an answer that took X25519 alone" "${OUTSIDE_PQ}"
+
+new_outside
+: > "${F}/pq-handshake"
+run_outside
+expect "outside: no answer to the post-quantum handshake" "${OUTSIDE_PQ}"
+
+# No client that knows the group: a Mac's own LibreSSL, whatever its number,
+# an OpenSSL before 3.5, and an OYL_VPS_OPENSSL that is not there. Each FAILs
+# without asking the server.
+for version in 'LibreSSL 3.3.6' 'OpenSSL 3.4.1 11 Feb 2025 (Library: OpenSSL 3.4.1 11 Feb 2025)' 'OpenSSL 1.1.1w  11 Sep 2023'; do
+  new_outside
+  printf '%s\n' "${version}" | put openssl-version
+  run_outside
+  expect "outside: no OpenSSL 3.5 or later here (${version%% (*})" "${OUTSIDE_PQ}"
+  if [ -e "${F}/pq-args" ]; then bad "outside: ${version%% (*} was asked to offer the group"; fi
+done
+new_outside
+PQ_OPENSSL="${tmp}/no-such-openssl"
+run_outside
+expect "outside: OYL_VPS_OPENSSL names no program" "${OUTSIDE_PQ}"
+
+# OYL_VPS_OPENSSL is asked over the one on PATH: here the PATH one is
+# LibreSSL, and the named one OpenSSL 4.
+new_outside
+printf 'LibreSSL 3.3.6\n' | put openssl-version
+mkdir -p "${tmp}/brew"
+cat > "${tmp}/brew/openssl" << 'BREW'
+#!/usr/bin/env bash
+case "$1" in
+  version) printf 'OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)\n' ;;
+  *) exec "$(dirname "$0")/../bin/openssl" "$@" ;;
+esac
+BREW
+chmod +x "${tmp}/brew/openssl"
+PQ_OPENSSL="${tmp}/brew/openssl"
+run_outside
+expect "outside: OYL_VPS_OPENSSL is asked over the openssl on PATH"
 
 new_outside
 printf '192.0.2.11\n' | put dig-A

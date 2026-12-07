@@ -36,7 +36,9 @@
 #   6. The tailnet: tailscaled running and signed in (`sudo tailscale up` is
 #      the owner's step, because it prints a sign-in link), Tailscale SSH off.
 #   7. sshd: keys only, no root, only the ops user; on the tailnet only once
-#      the bootstrap window has closed.
+#      the bootstrap window has closed. Hybrid post-quantum key exchange only
+#      (#3902): the names in lib.sh's VPS_SSH_PQ_KEX that this OpenSSH knows
+#      (`ssh -Q kex`), and a FAIL with nothing changed when it knows none.
 #   8. ufw: IPv6 on (IPV6=yes); deny incoming; allow 80/tcp and 443/tcp (no
 #      443/udp: no HTTP/3 in the beta); 22/tcp only on tailscale0; logging
 #      off. Rules are compared by what they mean, not by ufw's wording, and a
@@ -499,7 +501,11 @@ tailnet() {
 # service settings that let sshd bind a tailnet address at boot. True when
 # sshd needs a restart.
 sshd_config() {
-  local tailnet_only="$1" restart=0 before
+  local tailnet_only="$1" restart=0 before kex
+  # Only names this OpenSSH knows: sshd refuses to start on one it does not,
+  # and Ubuntu 24.04's knows sntrup761x25519-sha512@openssh.com alone (#3902).
+  kex="$(ssh -Q kex 2> /dev/null | vps_ssh_pq_kex)" ||
+    stop "sshd hardened" "this OpenSSH offers no hybrid post-quantum key exchange; nothing was changed"
   before="$(cat "${R}${SSHD_DROPIN}" 2> /dev/null)"
   put_file "${SSHD_DROPIN}" 0644 < <(
     printf '# Written by apps/instance/deploy/vps/bootstrap.sh (#3728). Read first\n'
@@ -508,6 +514,10 @@ sshd_config() {
     printf 'KbdInteractiveAuthentication no\n'
     printf 'PermitRootLogin no\n'
     printf 'AllowUsers %s\n' "${OPS_USER}"
+    # Hybrid post-quantum key exchange only (#3902): a session recorded today
+    # cannot be read later by a quantum computer. A client needs OpenSSH 8.5
+    # or later (docs/self-hosting/vps.md section 10).
+    printf 'KexAlgorithms %s\n' "${kex}"
     if [ "${tailnet_only}" -eq 1 ]; then
       printf 'ListenAddress %s\n' "${TS4}"
       [ -z "${TS6}" ] || printf 'ListenAddress %s\n' "${TS6}"
