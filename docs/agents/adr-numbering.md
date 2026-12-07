@@ -12,6 +12,12 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0109 is [ADR 0109](../adr/0109-a-post-quantum-hybrid-kem-for-sealed-requests.md)**, taken
+  by [#3903](https://github.com/openzigs/onyourleft/issues/3903) on 2026-12-07 for a post-quantum
+  hybrid KEM (X-Wing) for sealed requests, on the owner's request of that day, **Proposed**, with
+  its measurements in spike 0048. It would supersede ADR 0047 D-1, D-3, D-4 and D-9 in part, and
+  ADR 0047 gained a dated `## Amendments` pointer. 0098 and 0104 are still claimed by open pull
+  requests. The next free number is **0110**.
   ⚠️ **0107 is [ADR 0107](../adr/0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md)**,
   taken by [#3475](https://github.com/openzigs/onyourleft/issues/3475) on 2026-11-29: Quaternius CC0
   kits are admitted for the animals in the fields, on the owner's ruling of 2026-11-28 on #3384.
@@ -19,14 +25,14 @@ It has the same authority as the root file. Where the text below says "this file
   [#3527](https://github.com/openzigs/onyourleft/pull/3527), with its three questions answered as
   recommended. The acceptance asked for 0108, but #3528 (#3523) had already merged as ADR 0108, so
   it keeps 0107. It supersedes ADR 0099 D-1 in part (the *For* cell of its Quaternius row), and ADR
-  0099 gained a dated `## Amendments` pointer. The next free number is **0109**.
+  0099 gained a dated `## Amendments` pointer. The next free number was then **0109**, which ADR 0109 above took.
   ⚠️ **0108 is [ADR 0108](../adr/0108-new-installs-start-in-the-realistic-world.md)**, taken by
   [#3523](https://github.com/openzigs/onyourleft/issues/3523) on 2026-11-29 for new installs
   starting in the realistic world, **Accepted** the same day on the owner's ruling on that issue. It
   supersedes ADR 0026 D-3's stylised default only, and ADR 0026 gained a dated `## Amendments`
   pointer. 0098 and 0104 are still claimed by open pull requests. 0107 was claimed by
   [#3527](https://github.com/openzigs/onyourleft/pull/3527) when this entry was written, and is now
-  ADR 0107 below. The next free number is **0109**.
+  ADR 0107 below. The next free number was then **0109**, which ADR 0109 above took.
   ⚠️ **0105 is [ADR 0105](../adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)
   and 0106 is [ADR 0106](../adr/0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md)**,
   taken together on 2026-11-29 in one pull request for the hosted-service epic
