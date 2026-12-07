@@ -46,9 +46,11 @@ afterEach(async () => {
 
 /** A stand-in instance on loopback: `routes` by path; anything else a 404. */
 async function standIn(routes: Readonly<Record<string, Handler>>): Promise<string> {
+  // A Map, so a path is only ever one of these, never a property of an object.
+  const byPath = new Map(Object.entries(routes));
   server = createServer((request, response) => {
     response.on('error', () => undefined);
-    const route = routes[(request.url ?? '').split('?')[0] ?? ''];
+    const route = byPath.get((request.url ?? '').split('?')[0] ?? '');
     if (route === undefined) {
       response.writeHead(404).end();
       return;
