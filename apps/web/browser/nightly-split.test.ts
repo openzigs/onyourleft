@@ -1373,11 +1373,12 @@ describe('the required check is one job over every shard — #1285', () => {
     const ran = new Map([...working].map(([id, job]) => [id, commandsOf(job)]));
     for (const command of required) {
       const where = [...ran].filter(([, commands]) => commands.includes(command)).map(([id]) => id);
-      // The install is each shard's own, and the browser install each browser
+      // The install is each shard's own but `vps`'s, which runs bash suites
+      // and installs nothing (#3874), and the browser install each browser
       // shard's (#1362); everything else runs once.
       const expected =
         command === 'pnpm install --frozen-lockfile'
-          ? working.size
+          ? working.size - 1
           : command.includes('playwright install')
             ? shardScripts().length
             : 1;
@@ -1401,6 +1402,53 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(vitest.filter(([, commands]) => commands.includes('pnpm run test:a11y'))).toHaveLength(
       1,
     );
+  });
+
+  it('runs every suite of the hosted box in the `vps` shard, and none anywhere else — #3874', () => {
+    // Each hosted-deploy suite was one more entry in `Checks, concurrently`
+    // until that job was within a minute of its stop. The list is derived
+    // from the directory, so a new suite there that is run nowhere, or run in
+    // `checks` again, is a red case rather than a slower `checks`.
+    const VPS = join(ROOT, 'apps', 'instance', 'deploy', 'vps');
+    const suites = readdirSync(VPS)
+      .filter((name) => name.endsWith('.test.sh'))
+      .map((name) => `apps/instance/deploy/vps/${name}`);
+    expect(suites.length).toBeGreaterThanOrEqual(5);
+    const vps = commandsOf(jobs.get('vps') ?? '');
+    for (const suite of suites) {
+      expect(
+        vps.filter(
+          (command) => command === `bash ${suite}` || command.startsWith(`bash ${suite} `),
+        ),
+        suite,
+      ).not.toEqual([]);
+    }
+    expect(vps).toContain('shellcheck apps/instance/deploy/vps/*.sh');
+    // Nothing else in the shard, an install least of all: the CPU line, the
+    // concurrency runner, and the hosted box's suites in it.
+    expect(jobs.get('vps')).toMatch(/^ +bash scripts\/run-concurrently\.sh$/m);
+    expect(
+      vps.filter(
+        (command) =>
+          command !== '>-' &&
+          !command.startsWith('lscpu ') &&
+          !command.startsWith('bash apps/instance/deploy/vps/') &&
+          command !== 'shellcheck apps/instance/deploy/vps/*.sh',
+      ),
+    ).toEqual([]);
+    // And no other shard names the directory in a command.
+    for (const [id, job] of working) {
+      if (id === 'vps') continue;
+      expect(
+        commandsOf(job).filter((command) => command.includes('apps/instance/deploy/vps/')),
+        id,
+      ).toEqual([]);
+    }
+    // A shard like the others: `rules` needs it (the case above), and its
+    // runner's suite runs in a shard it is judged beside.
+    expect(jobField(jobs.get('vps') ?? '', 'needs')).toBeUndefined();
+    expect(jobField(jobs.get('vps') ?? '', 'if')).toBeUndefined();
+    expect(commandsOf(jobs.get('checks') ?? '')).toContain('bash scripts/run-concurrently.test.sh');
   });
 
   it('installs only the browser the gate launches, and nothing from Ubuntu’s archives — #2207', () => {

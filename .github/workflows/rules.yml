@@ -7,15 +7,15 @@
 # review", and CLAUDE.md says rule SCOPE001 "fails the build". This workflow is
 # what makes those statements true. Until it existed they were not.
 #
-# Since #1285 the work is done by jobs side by side -- the SHARDS, twelve since
-# #3548 (eleven since #1756, ten since #3019) -- and one more, `rules`, that
-# does nothing but fail unless every one of them succeeded. `main` requires a
-# status check whose context is exactly "Repository rules", and that last job
-# is the one that carries the name: a shard reports under its own context,
-# which `main` does not require, so a red shard blocks a merge ONLY through the
-# job at the bottom of this file. The owner's ruling of 2026-10-12 (#1280,
-# #1285): one job of 23 minutes on the slower runner, growing about 21 s a day,
-# had to stop being one serial run.
+# Since #1285 the work is done by jobs side by side -- the SHARDS, thirteen
+# since #3874 (twelve since #3548, eleven since #1756, ten since #3019) -- and
+# one more, `rules`, that does nothing but fail unless every one of them
+# succeeded. `main` requires a status check whose context is exactly
+# "Repository rules", and that last job is the one that carries the name: a
+# shard reports under its own context, which `main` does not require, so a red
+# shard blocks a merge ONLY through the job at the bottom of this file. The
+# owner's ruling of 2026-10-12 (#1280, #1285): one job of 23 minutes on the
+# slower runner, growing about 21 s a day, had to stop being one serial run.
 #
 #   checks   the bare-clone script checks, format, lint, typecheck, the build,
 #            every checker and its suite, the instance image, the Capacitor
@@ -43,6 +43,9 @@
 #            since #3767 also whether a PULL REQUEST runs `tests-1` to
 #            `tests-4` and `browser-1` to `browser-5`, through
 #            scripts/web-affected.sh (the merge queue and `main` always do)
+#   vps      since #3874, the hosted box's shell suites under
+#            apps/instance/deploy/vps/ and their shellcheck, out of `checks`,
+#            which was within a minute of its stop
 #
 # ⚠️ A new gate goes INSIDE one of those shards. A new job is a new shard, and
 # a shard the `rules` job does not `needs` is a gate that cannot block a merge:
@@ -100,7 +103,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # --- Shard 1 of 12: everything that is not lint, Vitest or a browser ---------
+  # --- Shard 1 of 13: everything that is not lint, Vitest, a browser or the VPS -
   checks:
     name: Checks
     # Standard label only. Larger runners (`4-core`, `8-core`, any `larger`
@@ -407,21 +410,6 @@ jobs:
       #   valhalla build and upload script tests -- #2320. The suites of
       #   apps/web/tools/valhalla/build-graph.sh (a fake `docker`) and
       #   upload.sh (a fake `aws` and `curl`): no image, no bucket, no network.
-      #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
-      #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
-      #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
-      #   for `/`, and synthetic fixtures only. No box, no network, no secret.
-      #   vps alerting tests -- #3732. The suite of the host's side of
-      #   alerting: the PAM login push, the daily check, host-metrics.sh and
-      #   alerting.sh, with a fake `curl` that records what would leave the
-      #   box. No box, no network, no secret.
-      #   vps deploy tests -- #3730. The suite of the hosted deploy.sh: real git
-      #   and gpg over a fixture repository with throwaway keys it makes, a fake
-      #   `docker`, and the check that no workflow here reaches the box.
-      #   vps release tests -- #3849. The suite of the owner's one-command
-      #   release: the same fixture kind, a fake `ssh`, no box and no network.
-      #   `vps shellcheck` reads those scripts; it is its own entry because
-      #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
       #
       # Every one of these is also what it was before #651 in every other way:
       # the same command, and its failure fails the job. Most checkers need
@@ -438,6 +426,9 @@ jobs:
       # ⚠️ Nor, since #1285, `playwright install`: it was here because it is
       # mostly a download, and it is in each browser shard now (`browser-1` and
       # `browser-2` since #1362), the jobs that drive a browser.
+      # ⚠️ Nor, since #3874, the hosted box's shell suites under
+      # apps/instance/deploy/vps/ and their shellcheck: they are the `vps`
+      # shard's, and a new one goes there, not here (nightly-split.test.ts).
       # For `DHI pins` below (#3778): the verifier's two tools, the versions
       # mirror-base-image.yml's dhi job uses, pinned by version AND by
       # SHA-256 from each release's own checksum list (read on 2026-12-05):
@@ -503,12 +494,6 @@ jobs:
           'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
           'web change filter tests' 'bash scripts/web-affected.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
-          'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
-          'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
-          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
-          'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'
-          'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
-          'vps release tests' 'bash apps/instance/deploy/vps/oyl-release.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as
@@ -566,7 +551,7 @@ jobs:
       - name: Third-party notices
         run: pnpm run check:notices
 
-  # --- Shard 2 of 12: lint, alone (#3019) -----------------------------------------
+  # --- Shard 2 of 13: lint, alone (#3019) -----------------------------------------
   #
   # ⚠️ A shard of its own since #3019, and a reviewer who remembers `lint` in
   # `Checks, concurrently` is reading the old file. It was that step's long
@@ -626,7 +611,7 @@ jobs:
       - name: Lint
         run: pnpm run lint
 
-  # --- Shards 3 to 6 of 12: everything that is Vitest, in four parts (#2154, #3019, #3548)
+  # --- Shards 3 to 6 of 13: everything that is Vitest, in four parts (#2154, #3019, #3548)
   #
   # The accessibility gate and the suite, alone on their runners. Not side by
   # side with anything else: Vitest keeps three of the four CPUs busy and has
@@ -955,7 +940,7 @@ jobs:
       - name: Tests
         run: pnpm run test:required:shard-4
 
-  # --- Shards 7 to 11 of 12: the browser gate (#63), in five parts (#1362, #1720, #2376)
+  # --- Shards 7 to 11 of 13: the browser gate (#63), in five parts (#1362, #1720, #2376)
   #
   # It buys the only assertions in the repository that a real engine makes:
   # that MapLibre initialises against the style we build, that `addProtocol`
@@ -1424,7 +1409,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: bash scripts/web-affected.sh
 
-  # --- Shard 12 of 12: the iOS app, built and launched in a simulator (#1756) ---
+  # --- Shard 12 of 13: the iOS app, built and launched in a simulator (#1756) ---
   #
   # ADR 0018 D-5 puts the platform files in the pull request that can build
   # them, and an UNSIGNED simulator build needs no Apple account, so this job
@@ -1607,6 +1592,70 @@ jobs:
         timeout-minutes: 8
         run: node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration
 
+  # --- Shard 13 of 13: the hosted box's shell suites (#3874) ----------------------
+  #
+  # ⚠️ A shard of its own since #3874, and a reviewer who remembers these in
+  # `Checks, concurrently` is reading the old file. Each hosted-deploy suite
+  # (#3728 bootstrap and checklist, #3732 alerting, #3730 deploy, #3849
+  # release) was one more entry in that step, beside forty others on four
+  # CPUs, and `checks` took 613 to 676 s of its 720 s stop on `main` on
+  # 2026-12-06, the checklist suite its long pole at 538 to 624 s. The stop
+  # did NOT move. docs/agents/ci.md section 4c "The VPS shard -- #3874" has
+  # the measurements.
+  #
+  # What runs here, each with fakes on PATH and synthetic fixtures only, no
+  # box, no network and no secret:
+  #
+  #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
+  #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
+  #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
+  #   for `/`.
+  #   vps alerting tests -- #3732. The suite of the host's side of
+  #   alerting: the PAM login push, the daily check, host-metrics.sh and
+  #   alerting.sh, with a fake `curl` that records what would leave the box.
+  #   vps deploy tests -- #3730. The suite of the hosted deploy.sh: real git
+  #   and gpg over a fixture repository with throwaway keys it makes, a fake
+  #   `docker`, and the check that no workflow here reaches the box.
+  #   vps release tests -- #3849. The suite of the owner's one-command
+  #   release: the same fixture kind, a fake `ssh`.
+  #   `vps shellcheck` reads those scripts; it is its own entry because
+  #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
+  #
+  # ⚠️ The one working shard with NO install: bash, git, gpg, jq and
+  # shellcheck, each on the standard runner image, are all these suites run,
+  # and an install would only add a minute to every run. A suite that comes
+  # to need Node or a dependency fails here by name. A NEW suite under
+  # apps/instance/deploy/vps/ goes in this step: nightly-split.test.ts fails
+  # one that runs anywhere else, or nowhere. The runner's own suite,
+  # run-concurrently.test.sh, runs in `checks`, which `rules` needs as it
+  # needs this one.
+  vps:
+    name: VPS shell suites
+    runs-on: ubuntu-latest
+    # @see the `checks` shard's stop.
+    timeout-minutes: 12
+    steps:
+      - name: Check out the repository
+        # Pinned to a full commit SHA, as in the `checks` shard, which has the
+        # provenance.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Each shard prints its own CPU (#866, #864).
+      - name: Record the runner's CPU
+        run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
+
+      - name: VPS suites, concurrently
+        run: >-
+          bash scripts/run-concurrently.sh
+          'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
+          'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
+          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
+          'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'
+          'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
+          'vps release tests' 'bash apps/instance/deploy/vps/oyl-release.test.sh'
+
   # --- The required check ---------------------------------------------------------
   #
   # ⚠️ THE NAME IS LOAD-BEARING. `main` requires a status check whose context is
@@ -1649,7 +1698,7 @@ jobs:
   # it reports a failure here as `success`.
   rules:
     name: Repository rules
-    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, changes, ios]
+    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, changes, ios, vps]
     if: always()
     runs-on: ubuntu-latest
     # A checkout and one bash script: seconds. Five minutes is a stop.
