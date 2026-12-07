@@ -12,13 +12,22 @@
  * that ends the room through the owner's own End room (#2612): the same close
  * — route deleted first — the worker's let-go runs. What `room` is held to is
  * that it saw the room over, read back through the route a member fetches.
+ *
+ * A real instance always answers `room` correctly, so its FAIL branches for a
+ * wrong answer are reached by changing what the client is handed: the
+ * opened body of one sealed reply (`sealRequest` wrapped), or one welcome
+ * (`decodeRoomMessage` wrapped). Both are pass-through until a case sets
+ * `tamper`, and only the drill's client decodes room messages in this
+ * process. `vi.mock` holds for the whole file.
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import type * as Domain from '@onyourleft/domain';
+import type * as Protocol from '@onyourleft/protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { TEST_ORIGIN, testDevice, type TestDevice } from '../auth/identity-testing.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
@@ -29,9 +38,64 @@ import { readServerConfig, type ServerConfig } from '../server-config.ts';
 import { migrateForDeploy } from '../store/serving.ts';
 import { ROOM_END_POLL_MS, ROOM_END_WAIT_MS, runDrill } from './drill-client.ts';
 
+type Welcome = Protocol.Welcome;
+
+const tamper = vi.hoisted(() => ({
+  /** Changes the opened JSON body of a 200 answer to `method path`; `undefined` leaves it. */
+  reply: undefined as
+    ((method: string, path: string, body: Record<string, unknown>) => unknown) | undefined,
+  /** Changes the `index`th welcome the client decodes, counting from 0. */
+  welcome: undefined as ((welcome: Welcome, index: number) => Welcome) | undefined,
+  welcomes: 0,
+}));
+
+vi.mock('@onyourleft/domain', async (original) => {
+  const real = await original<typeof Domain>();
+  return {
+    ...real,
+    sealRequest: async (input: Parameters<typeof real.sealRequest>[0]) => {
+      const prepared = await real.sealRequest(input);
+      return {
+        ...prepared,
+        openReply: async (raw: unknown) => {
+          const reply = await prepared.openReply(raw);
+          if (tamper.reply === undefined || reply.status !== 200) return reply;
+          const changed = tamper.reply(
+            input.method,
+            input.path,
+            JSON.parse(real.utf8Decode(reply.body) ?? 'null') as Record<string, unknown>,
+          );
+          return changed === undefined
+            ? reply
+            : { ...reply, body: real.utf8Encode(JSON.stringify(changed)) };
+        },
+      };
+    },
+  };
+});
+
+vi.mock('@onyourleft/protocol', async (original) => {
+  const real = await original<typeof Protocol>();
+  return {
+    ...real,
+    decodeRoomMessage: (text: string) => {
+      const decoded = real.decodeRoomMessage(text);
+      if (tamper.welcome === undefined || !decoded.ok || decoded.message.type !== 'welcome') {
+        return decoded;
+      }
+      const index = tamper.welcomes;
+      tamper.welcomes += 1;
+      return { ok: true, message: tamper.welcome(decoded.message, index) };
+    },
+  };
+});
+
 let directory: string | undefined;
 let running: StartedInstance | undefined;
 afterEach(async () => {
+  tamper.reply = undefined;
+  tamper.welcome = undefined;
+  tamper.welcomes = 0;
   await running?.stop();
   running = undefined;
   if (directory !== undefined) await rm(directory, { recursive: true, force: true });
@@ -253,5 +317,92 @@ describe('the restore drill’s room — #3862', () => {
         'FAIL room -- --url must be https, or http only to this computer or a Compose service name',
       ],
     });
+  });
+});
+
+describe('the restore drill’s room fails an instance that answers it wrongly — #3862', () => {
+  const OTHER_HASH = 'ab'.repeat(32);
+  const PASSED_SIGN_IN = 'PASS room -- signed in as both drill athletes, on the restored instance';
+  const PASSED_OPEN =
+    'PASS room -- a sealed group ride opened, its synthetic route served back as it was sent';
+  const NOT_SEATED = 'FAIL room -- the two welcomes were not of two seats on the room’s route';
+
+  /** `room` against `w`, with a pause that fails the case: none of these reaches the wait. */
+  const failing = (w: World) =>
+    drill(room(w, w.first, w.second), () => {
+      throw new Error('a room failed before its clients left never waits for it to end');
+    });
+
+  /** Changes `field` of the answer to `method path` only. */
+  const answer =
+    (method: string, path: RegExp, field: string, value: unknown) =>
+    (asked: string, at: string, body: Record<string, unknown>) =>
+      asked === method && path.test(at) ? { ...body, [field]: value } : undefined;
+
+  it('fails a room whose id is not a plain id, before it is put in a path', async () => {
+    const w = await world();
+    tamper.reply = answer('POST', /^\/v1\/rooms$/, 'roomId', '../operate/rooms');
+    expect(await failing(w)).toEqual({
+      code: 1,
+      lines: [PASSED_SIGN_IN, 'FAIL room -- the room was not opened: 200'],
+    });
+  });
+
+  it('fails a room opened on a route of another hash', async () => {
+    const w = await world();
+    tamper.reply = answer('POST', /^\/v1\/rooms$/, 'routeSha256', OTHER_HASH);
+    expect(await failing(w)).toEqual({
+      code: 1,
+      lines: [PASSED_SIGN_IN, 'FAIL room -- the room was not opened: 200'],
+    });
+  });
+
+  it('fails a room whose route did not come back as it was sent', async () => {
+    const w = await world();
+    tamper.reply = (method, path, body) =>
+      method === 'GET' && /^\/v1\/rooms\/[^/]+\/route$/.test(path)
+        ? { ...body, gpx: `${String(body.gpx)} ` }
+        : undefined;
+    expect(await failing(w)).toEqual({
+      code: 1,
+      lines: [PASSED_SIGN_IN, "FAIL room -- the room's route was not served as it was sent: 200"],
+    });
+  });
+
+  it('fails a join that answers another room', async () => {
+    const w = await world();
+    tamper.reply = answer('POST', /^\/v1\/rooms\/join$/, 'roomId', 'another-room');
+    expect(await failing(w)).toEqual({
+      code: 1,
+      lines: [
+        PASSED_SIGN_IN,
+        PASSED_OPEN,
+        'FAIL room -- the second drill athlete could not join by its code: 200',
+      ],
+    });
+  });
+
+  it('fails two welcomes of the same seat', async () => {
+    const w = await world();
+    let firstRider: number | undefined;
+    tamper.welcome = (welcome, index) => {
+      if (index === 0) firstRider = welcome.riderId;
+      return index === 1 && firstRider !== undefined
+        ? { ...welcome, riderId: firstRider }
+        : welcome;
+    };
+    expect(await failing(w)).toEqual({ code: 1, lines: [PASSED_SIGN_IN, PASSED_OPEN, NOT_SEATED] });
+    expect(tamper.welcomes).toBe(2);
+  });
+
+  it.each([
+    ['first', 0],
+    ['second', 1],
+  ])('fails a %s welcome on another route', async (_which, changed) => {
+    const w = await world();
+    tamper.welcome = (welcome, index) =>
+      index === changed ? { ...welcome, routeRef: { sha256: OTHER_HASH } } : welcome;
+    expect(await failing(w)).toEqual({ code: 1, lines: [PASSED_SIGN_IN, PASSED_OPEN, NOT_SEATED] });
+    expect(tamper.welcomes).toBe(2);
   });
 });
