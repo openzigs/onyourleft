@@ -585,12 +585,18 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
   };
   /** What the levelling may add to a build's heap growth. */
   const LEVELLING_BYTES_PER_BUILD = 4 * 1024;
-  /** Windows of each kind the medians are taken over. */
-  const WINDOWS = 5;
+  /** Windows of each kind the means are taken over. */
+  const WINDOWS = 10;
   /** Windows tried for them, the two kinds in turn; a window a collection fell in is not kept. */
-  const ATTEMPTS = 40;
-  const median = (values: readonly number[]): number =>
-    [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] as number;
+  const ATTEMPTS = 80;
+  /**
+   * The mean of the windows with the largest and the smallest left out: one
+   * window a compiler's one-off spoiled, either way, moves nothing.
+   */
+  const trimmedMean = (values: readonly number[]): number => {
+    const kept = [...values].sort((a, b) => a - b).slice(1, -1);
+    return kept.reduce((sum, each) => sum + each, 0) / kept.length;
+  };
 
   it('allocates no more a build with the town levelled than with nothing mapped', () => {
     // ⚠️ A build allocates already — about 220 KB of small objects, measured
@@ -598,15 +604,18 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
     // it: one distance read a vertex, into the lent arrays, and nothing kept.
     builds(NO_LAND_CLASS, 300);
     builds(block.mask, 300);
-    // #3118: held as the MEDIAN of five windows of each, the two kinds taken
-    // in turn. A single window reads whatever else the process did inside it:
-    // a compiler's one-off made CI read 453 KB a build against 285 KB, and 494
-    // against 450, with nothing changed — and code it drops reads as the heap
-    // shrinking, which could hide an allocation. Two such windows of five move
-    // neither median. Levelling that allocates a build is in every levelled
-    // window, so it moves that median, and fails. ⚠️ What it gives up: an
-    // allocation made once in 25 builds or rarer lands in two windows of five
-    // at most, and is not seen.
+    // #3118: held as the mean of ten windows of each, the two kinds taken in
+    // turn, the largest and the smallest of each kind left out. A single window
+    // reads whatever else the process did inside it: a compiler's one-off made
+    // CI read 453 KB a build against 285 KB, and 494 against 450, with nothing
+    // changed — and code it drops reads as the heap shrinking, which could hide
+    // an allocation. One such window of ten is left out. Levelling that
+    // allocates a build is in every window, and one that allocates every 50th
+    // build is in two of them, so the second stays in the mean and it fails.
+    // ⚠️ What it gives up: an allocation made once in 100 builds or rarer is in
+    // one window at most, and is not seen. No window is measured again for
+    // reading high: that would stop at the first clean one, and a recurring
+    // allocation has clean windows.
     const unlevelled: number[] = [];
     const levelled: number[] = [];
     for (
@@ -625,7 +634,9 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
       Math.min(levelled.length, unlevelled.length),
       `a collection fell in too many windows: ${read}`,
     ).toBe(WINDOWS);
-    expect(median(levelled), read).toBeLessThan(median(unlevelled) + LEVELLING_BYTES_PER_BUILD);
+    expect(trimmedMean(levelled), read).toBeLessThan(
+      trimmedMean(unlevelled) + LEVELLING_BYTES_PER_BUILD,
+    );
   });
 
   it('lends the same four arrays with the town levelled', () => {
