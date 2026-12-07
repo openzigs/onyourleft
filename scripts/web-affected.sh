@@ -106,6 +106,7 @@ DOCS_READ=(
   docs/agents/ci.md
   docs/moderation/terms-of-service.md
   docs/self-hosting/home-machine.md
+  docs/self-hosting/vps.md
   docs/validation/0002-android-shell-and-game.md
 )
 
@@ -135,6 +136,8 @@ affects() {
     apps/instance/deploy/vps/host-metrics.sh) return 0 ;;
     # drill-room.test.ts reads its DRILL_HOST (#3885).
     apps/instance/deploy/vps/restore-drill.sh) return 0 ;;
+    # security-txt.preflight.test.ts runs it against the instance's reader (#3899).
+    apps/instance/deploy/vps/lib.sh) return 0 ;;
     .github/dependabot.yml) return 0 ;;
     apps/instance/deploy/*) return 1 ;;
     apps/instance/*) return 0 ;;

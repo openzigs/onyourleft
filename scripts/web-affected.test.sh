@@ -135,7 +135,10 @@ assert_classify false .gitignore
 assert_classify false docs/agents/conventions.md
 assert_classify false docs/agents/instance.md
 assert_classify false docs/adr/0101-a-new-decision.md
-assert_classify false docs/self-hosting/vps.md
+assert_classify false docs/self-hosting/vps-runbooks.md
+# security-txt.preflight.test.ts reads these two (#3899).
+assert_classify true docs/self-hosting/vps.md
+assert_classify true apps/instance/deploy/vps/lib.sh
 assert_classify false docs/agents/conventions.md docs/adr/0100-route-street-names.md
 # ... unless it changes one a test reads: every one directly under docs/, which
 # the privacy suite scans, and each one named below it.
@@ -182,7 +185,7 @@ assert_classify false eslint.config.d/x.js
 # One affecting path among many is enough, wherever it is in the list.
 assert_classify true docs/a/b.md scripts/check-pr-text.sh apps/instance/src/x.ts
 assert_classify true pnpm-lock.yaml docs/a/b.md
-assert_classify false docs/agents/conventions.md scripts/check-pr-text.sh apps/instance/deploy/vps/lib.sh
+assert_classify false docs/agents/conventions.md scripts/check-pr-text.sh apps/instance/deploy/vps/check.sh
 # Nothing changed is nothing that can affect them.
 assert_classify false ''
 
@@ -419,7 +422,7 @@ pr 'a docs-only pull request skips, and says so' false 'SKIPPED. 2 paths changed
   docs/agents/conventions.md docs/adr/0101-a-new-decision.md
 pr 'a scripts-only pull request skips' false 'SKIPPED. 1 paths changed' scripts/check-pr-text.sh
 pr 'an instance-deploy-only pull request skips' false 'SKIPPED. 2 paths changed' \
-  apps/instance/deploy/vps/bootstrap.sh apps/instance/deploy/vps/lib.sh
+  apps/instance/deploy/vps/bootstrap.sh apps/instance/deploy/vps/check.sh
 pr 'a pull request that changes apps/instance/src runs: the web tests start the instance' true \
   'among them apps/instance/src/server.ts' docs/a/b.md apps/instance/src/server.ts
 pr 'a lockfile change runs' true 'among them pnpm-lock.yaml' pnpm-lock.yaml
