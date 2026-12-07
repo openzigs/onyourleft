@@ -41,6 +41,22 @@
  * is bytes, so a JSON body inside the ciphertext is not escaped a second time
  * and an original activity file costs what it weighs.
  *
+ * ## The second suite, `v: 2` (#3913, ADR 0109 D-1, D-5)
+ *
+ * - A request sealed to the instance's X-Wing key is `{ "v": 2, "keyId",
+ *   "enc", "ct" }`, `enc` 1,120 bytes, HPKE `info` `"oyl-sealed-v2"`, the
+ *   suite `0x647a / 0x0001 / 0x0002`. Its reply carries `v: 2` and a 32-byte
+ *   `nonce`. The AAD, the statement, the padding and the framing are the same.
+ * - **The mark**: every sealed reply from an instance that holds a hybrid key
+ *   says `hybridRequired: true` in its frame header, inside the ciphertext —
+ *   a whole reply's `{ status, contentType }` and each stream event's `{ id,
+ *   kind }`, sealed errors included — so an edge cannot strip it.
+ * - **`appVersion`**: from the build on, every request's frame header carries
+ *   the app's version, bound to the envelope by the AEAD alone (the device's
+ *   statement does not cover it): a count, not an attestation (D-7).
+ * - **The probe**: `POST /v1/sealed/probe` ({@link SEALED_PROBE_PATH}), an
+ *   inner path only, with no body and no session (D-5).
+ *
  * ## What is NOT here
  *
  * The order of the instance's checks, the replay record, the route table and
@@ -54,20 +70,49 @@ import type { Sha256, SigningKey } from '../identity/seam';
 import { utf8Encode } from '../identity/utf8';
 import {
   openReply,
+  responseNonceBytes,
   sealReply,
   setupBaseRecipient,
   setupBaseSender,
+  setupXWingRecipient,
+  setupXWingSender,
   X25519_KEY_BYTES,
-  HPKE_RESPONSE_NONCE_BYTES,
+  XWING_ENC_BYTES,
   type HpkeRecipientContext,
   type HpkeReplyOpener,
   type HpkeReplySealer,
   type HpkeSenderContext,
 } from '../hpke/hpke';
-import type { HpkePrimitives, X25519KeyPair } from '../hpke/primitives';
+import type {
+  HpkePrimitives,
+  X25519KeyPair,
+  XWingEncapsulator,
+  XWingRecipientKem,
+} from '../hpke/primitives';
 
 /** The envelope's version: `v`. */
 export const SEALED_VERSION = 1;
+/** The X-Wing envelope's version (ADR 0109 D-5). */
+export const SEALED_HYBRID_VERSION = 2;
+/** Either envelope version. */
+export type SealedVersion = typeof SEALED_VERSION | typeof SEALED_HYBRID_VERSION;
+/** HPKE `info` of the X-Wing suite (ADR 0109 D-1). */
+export const SEALED_HYBRID_INFO = 'oyl-sealed-v2';
+/** The probe's inner path (ADR 0109 D-5): served only inside `POST /v1/sealed`. */
+export const SEALED_PROBE_PATH = '/v1/sealed/probe';
+
+/**
+ * ADR 0109 D-7's `appVersion` grammar: three dot-separated decimal numbers of
+ * at most four digits each, no leading zero (`0` is allowed, `01` is not) —
+ * at most 14 characters. It is unauthenticated input, so a value that fails
+ * is counted as *other* and never refused or logged as given.
+ */
+export function isAppVersion(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})$/.test(value)
+  );
+}
 /** The one sealed endpoint. */
 export const SEALED_PATH = '/v1/sealed';
 /** HPKE `info` (D-9). */
@@ -449,7 +494,7 @@ export function sealedRequestStatementBytes(statement: SealedRequestStatement): 
 
 /** The request on the wire. */
 export interface SealedEnvelope {
-  readonly v: typeof SEALED_VERSION;
+  readonly v: SealedVersion;
   readonly keyId: string;
   readonly enc: string;
   readonly ct: string;
@@ -457,6 +502,7 @@ export interface SealedEnvelope {
 
 /** A parsed envelope: its fields as bytes. */
 export interface ParsedEnvelope {
+  readonly v: SealedVersion;
   readonly keyId: string;
   readonly enc: Uint8Array;
   readonly ct: Uint8Array;
@@ -467,14 +513,16 @@ export function parseSealedEnvelope(
   json: Readonly<Record<string, unknown>>,
 ): ParsedEnvelope | undefined {
   const { v, keyId, enc, ct } = json;
-  if (Object.keys(json).length !== 4 || v !== SEALED_VERSION) return undefined;
+  if (Object.keys(json).length !== 4) return undefined;
+  if (v !== SEALED_VERSION && v !== SEALED_HYBRID_VERSION) return undefined;
   if (typeof keyId !== 'string' || !/^[0-9a-f]{16}$/.test(keyId)) return undefined;
   if (typeof enc !== 'string' || typeof ct !== 'string') return undefined;
   const encBytes = fromBase64url(enc);
   const ctBytes = fromBase64url(ct);
-  if (encBytes?.length !== X25519_KEY_BYTES || ctBytes === undefined) return undefined;
+  const encLength = v === SEALED_HYBRID_VERSION ? XWING_ENC_BYTES : X25519_KEY_BYTES;
+  if (encBytes?.length !== encLength || ctBytes === undefined) return undefined;
   if (ctBytes.length < SEALED_TAG_BYTES + PAD_MINIMUM_BYTES) return undefined;
-  return { keyId, enc: encBytes, ct: ctBytes };
+  return { v, keyId, enc: encBytes, ct: ctBytes };
 }
 
 /**
@@ -488,8 +536,10 @@ export function sealedEnvelopeLimit(innerLimit: number): number {
     LENGTH_PREFIX_BYTES + LENGTH_PREFIX_BYTES + MAXIMUM_FRAME_HEADER_BYTES + innerLimit;
   const ciphertext = paddedLength(framed) + SEALED_TAG_BYTES;
   const encoded = Math.ceil((ciphertext * 4) / 3);
-  // `{"v":1,"keyId":"<16>","enc":"<43>","ct":""}` and room for whitespace.
-  return encoded + 256;
+  // `{"v":2,"keyId":"<16>","enc":"<1,494>","ct":""}` and room for whitespace:
+  // the X-Wing `enc` is 1,120 bytes (ADR 0109 D-6), and the route reads the
+  // envelope before it knows which version it is.
+  return encoded + Math.ceil((XWING_ENC_BYTES * 4) / 3) + 256;
 }
 
 // --- The device's half ---------------------------------------------------------
@@ -497,7 +547,12 @@ export function sealedEnvelopeLimit(innerLimit: number): number {
 /** The instance's encryption key a request is sealed to: from its signed statement (#1189). */
 export interface SealedInstanceKey {
   readonly keyId: string;
+  /** 32 bytes of X25519, or with {@link hybrid} 1,216 bytes of X-Wing. */
   readonly publicKey: Uint8Array;
+  /** An `oyl-instance-key-v2` key: the request is `v: 2` (ADR 0109 D-4, D-5). */
+  readonly hybrid?: true;
+  /** The key's serial, from its statement: what a probe's negative answer is held for (D-5). */
+  readonly serial?: number;
 }
 
 /** What {@link sealRequest} needs. */
@@ -524,6 +579,10 @@ export interface SealRequestInput<PrivateKey> {
   readonly lastEventId?: string;
   /** At least this padded size: {@link PASTED_KEY_PAD_BYTES} for a pasted key. */
   readonly minimumPadding?: number;
+  /** X-Wing's `Encaps`, needed for a {@link SealedInstanceKey.hybrid} key (ADR 0109 D-2). */
+  readonly xwing?: XWingEncapsulator;
+  /** The app's version, in the frame header (ADR 0109 D-7). Must pass {@link isAppVersion}. */
+  readonly appVersion?: string;
 }
 
 /** A reply, opened. */
@@ -531,6 +590,8 @@ export interface OpenedSealedReply {
   readonly status: number;
   readonly contentType: string;
   readonly body: Uint8Array;
+  /** The in-ciphertext mark: the instance holds a hybrid key (ADR 0109 D-5). */
+  readonly hybridRequired: boolean;
 }
 
 /** One stream event, opened. */
@@ -538,6 +599,8 @@ export interface SealedEvent {
   readonly id: string;
   readonly kind: string;
   readonly data: Uint8Array;
+  /** The in-ciphertext mark, as on a whole reply. */
+  readonly hybridRequired: boolean;
 }
 
 /** Opens a stream's events in order. One that fails leaves it unable to open another. */
@@ -575,17 +638,33 @@ export async function sealRequest<PrivateKey>(
         ? null
         : await sessionTokenSha256(input.sha256, input.sessionToken),
   };
-  const context = await setupBaseSender(
-    input.primitives,
-    input.instanceKey.publicKey,
-    utf8Encode(SEALED_INFO),
-  );
+  const hybrid = input.instanceKey.hybrid === true;
+  let context: HpkeSenderContext;
+  if (hybrid) {
+    if (input.xwing === undefined) {
+      throw new SealedError('envelope', 'a hybrid key needs X-Wing to seal to it');
+    }
+    context = await setupXWingSender(
+      input.primitives,
+      input.xwing,
+      input.instanceKey.publicKey,
+      utf8Encode(SEALED_HYBRID_INFO),
+    );
+  } else {
+    context = await setupBaseSender(
+      input.primitives,
+      input.instanceKey.publicKey,
+      utf8Encode(SEALED_INFO),
+    );
+  }
+  const version: SealedVersion = hybrid ? SEALED_HYBRID_VERSION : SEALED_VERSION;
   const body = input.body ?? new Uint8Array(0);
   const header: Record<string, unknown> = {
     method: input.method,
     path: input.path,
     issuedAt: input.issuedAt,
     ...(input.lastEventId === undefined ? {} : { lastEventId: input.lastEventId }),
+    ...(input.appVersion === undefined ? {} : { appVersion: input.appVersion }),
   };
   if (input.signer !== undefined) {
     const statement: SealedRequestStatement = {
@@ -604,7 +683,7 @@ export async function sealRequest<PrivateKey>(
   const ct = await context.seal(sealedRequestAad(binding), plaintext);
   return {
     envelope: {
-      v: SEALED_VERSION,
+      v: version,
       keyId: input.instanceKey.keyId,
       enc: toBase64url(context.enc),
       ct: toBase64url(ct),
@@ -614,16 +693,21 @@ export async function sealRequest<PrivateKey>(
   };
 }
 
-function replyFields(reply: unknown): { nonce?: Uint8Array; ct: Uint8Array } | undefined {
+/** A reply's fields, for a request sealed in `context`'s suite: its `v` and its nonce length. */
+function replyFields(
+  reply: unknown,
+  context: HpkeSenderContext,
+): { nonce?: Uint8Array; ct: Uint8Array } | undefined {
   if (typeof reply !== 'object' || reply === null) return undefined;
   const { v, nonce, ct } = reply as Record<string, unknown>;
   if (typeof ct !== 'string') return undefined;
   const ctBytes = fromBase64url(ct);
   if (ctBytes === undefined) return undefined;
   if (nonce === undefined && v === undefined) return { ct: ctBytes };
-  if (v !== SEALED_VERSION || typeof nonce !== 'string') return undefined;
+  const expected = context.suite === 'xwing' ? SEALED_HYBRID_VERSION : SEALED_VERSION;
+  if (v !== expected || typeof nonce !== 'string') return undefined;
   const nonceBytes = fromBase64url(nonce);
-  if (nonceBytes?.length !== HPKE_RESPONSE_NONCE_BYTES) return undefined;
+  if (nonceBytes?.length !== responseNonceBytes(context.suite)) return undefined;
   return { nonce: nonceBytes, ct: ctBytes };
 }
 
@@ -633,7 +717,7 @@ async function openSealedReply<PrivateKey>(
   binding: SealedBinding,
   reply: unknown,
 ): Promise<OpenedSealedReply> {
-  const fields = replyFields(reply);
+  const fields = replyFields(reply, context);
   if (fields?.nonce === undefined) {
     throw new SealedError('envelope', 'the reply is not a sealed reply');
   }
@@ -647,7 +731,7 @@ async function openSealedReply<PrivateKey>(
   if (typeof status !== 'number' || !Number.isInteger(status) || typeof contentType !== 'string') {
     throw new SealedError('frame', 'the reply header is not a status and a content type');
   }
-  return { status, contentType, body };
+  return { status, contentType, body, hybridRequired: header.hybridRequired === true };
 }
 
 function sealedStreamOpener<PrivateKey>(
@@ -670,7 +754,7 @@ function sealedStreamOpener<PrivateKey>(
       } catch {
         return refuse();
       }
-      const fields = replyFields(parsed);
+      const fields = replyFields(parsed, context);
       if (fields === undefined) return refuse();
       if (opener === undefined) {
         if (fields.nonce === undefined) return refuse();
@@ -691,7 +775,12 @@ function sealedStreamOpener<PrivateKey>(
       try {
         const { header, body } = decodeFrame(unpad(opened, 'event'));
         if (typeof header.id !== 'string' || typeof header.kind !== 'string') return refuse();
-        return { id: header.id, kind: header.kind, data: body };
+        return {
+          id: header.id,
+          kind: header.kind,
+          data: body,
+          hybridRequired: header.hybridRequired === true,
+        };
       } catch {
         return refuse();
       }
@@ -730,6 +819,30 @@ export async function openSealedRequest<PrivateKey>(
   return { context, padded };
 }
 
+/**
+ * Decap and open one `v: 2` envelope with the instance's X-Wing private half
+ * (ADR 0109 D-1).
+ *
+ * @throws an `HpkeError` when it does not open.
+ */
+export async function openSealedRequestHybrid<PortKey, KemKey>(
+  primitives: HpkePrimitives<PortKey>,
+  kem: Pick<XWingRecipientKem<KemKey>, 'xwingDecapsulate'>,
+  privateKey: KemKey,
+  envelope: ParsedEnvelope,
+  binding: SealedBinding,
+): Promise<OpenedSealedRequest> {
+  const context = await setupXWingRecipient(
+    primitives,
+    kem,
+    privateKey,
+    envelope.enc,
+    utf8Encode(SEALED_HYBRID_INFO),
+  );
+  const padded = await context.open(sealedRequestAad(binding), envelope.ct);
+  return { context, padded };
+}
+
 /** The instance's side of one reply: a whole response, or a stream's events. */
 export interface SealedReplyWriter {
   /** One whole response, as its `{ v, nonce, ct }`. Only once, and not with {@link event}. */
@@ -738,24 +851,34 @@ export interface SealedReplyWriter {
   event(id: string, kind: string, data: Uint8Array): Promise<string>;
 }
 
-/** The reply to a request the instance opened (D-2): a fresh nonce, then message after message. */
+/**
+ * The reply to a request the instance opened (D-2): a fresh nonce, then
+ * message after message, each in the request's own `v`. With
+ * `hybridRequired`, every message's frame header carries the mark (ADR 0109
+ * D-5), so it is inside the ciphertext of every reply, sealed errors included.
+ */
 export async function sealedReplyWriter<PrivateKey>(
   primitives: HpkePrimitives<PrivateKey>,
   request: HpkeRecipientContext,
   binding: SealedBinding,
+  mark: { readonly hybridRequired: boolean } = { hybridRequired: false },
 ): Promise<SealedReplyWriter> {
   const sealer: HpkeReplySealer = await sealReply(primitives, request);
   const aad = sealedResponseAad(binding, request.enc, sealer.responseNonce);
   const nonce = toBase64url(sealer.responseNonce);
+  const v: SealedVersion = request.suite === 'xwing' ? SEALED_HYBRID_VERSION : SEALED_VERSION;
+  const marked = mark.hybridRequired ? { hybridRequired: true } : {};
   let first = true;
   return {
     async reply(status, contentType, body) {
-      const ct = await sealer.seal(aad, pad(encodeFrame({ status, contentType }, body)));
-      return { v: SEALED_VERSION, nonce, ct: toBase64url(ct) };
+      const ct = await sealer.seal(aad, pad(encodeFrame({ status, contentType, ...marked }, body)));
+      return { v, nonce, ct: toBase64url(ct) };
     },
     async event(id, kind, data) {
-      const ct = toBase64url(await sealer.seal(aad, padEvent(encodeFrame({ id, kind }, data))));
-      const frame = first ? { v: SEALED_VERSION, nonce, ct } : { ct };
+      const ct = toBase64url(
+        await sealer.seal(aad, padEvent(encodeFrame({ id, kind, ...marked }, data))),
+      );
+      const frame = first ? { v, nonce, ct } : { ct };
       first = false;
       return JSON.stringify(frame);
     },

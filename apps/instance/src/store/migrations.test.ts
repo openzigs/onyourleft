@@ -108,6 +108,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   instance_key_statement: `INSERT INTO instance_key_statement VALUES ('0123456789abcdef', 'key', 19, 172819, '{}', '${'cd'.repeat(64)}')`,
   instance_key_lease: `INSERT INTO instance_key_lease VALUES ('keys', 'holder', 20)`,
   sealed_replay: `INSERT INTO sealed_replay VALUES ('${'ef'.repeat(32)}', 20)`,
+  sealed_hybrid_device: `INSERT INTO sealed_hybrid_device VALUES ('${'a1'.repeat(32)}', 21)`,
   account_change: `INSERT INTO account_change (id, athlete_id, at, kind, actor_key, subject_key, via, address) VALUES (1, 'a', 21, 'key_added', 'key-a', 'key-a', 'link_code', NULL)`,
   account_change_mark: `INSERT INTO account_change_mark VALUES ('a', 'key-a', 1, 22)`,
   // The columns named, so migration 0022's `ride_id` is NULL (#1229).

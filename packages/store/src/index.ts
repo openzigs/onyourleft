@@ -325,3 +325,8 @@ export {
   webCryptoSha256,
   webCryptoVerifier,
 } from './web-crypto';
+/**
+ * The device's X-Wing encapsulation (#3913, ADR 0109 D-2): the one client port
+ * file that imports `@noble/post-quantum`. Its test-only half is not exported.
+ */
+export { webXWingEncapsulator } from './hpke-xwing';
