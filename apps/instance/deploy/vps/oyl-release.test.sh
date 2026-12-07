@@ -836,6 +836,25 @@ else
   bad 'a replace ref in the clone does not make an off-main tag reachable from main'
 fi
 
+# No grafts (#3869): a .git/info/grafts line in the owner's clone that gives
+# main's tip the off-main tag's commit as its parent must not make that
+# commit look reachable from main.
+new_clone
+main_tip="$(git -C "${CLONE}" rev-parse refs/remotes/origin/main)"
+off_main="$(git -C "${CLONE}" rev-parse 'refs/tags/hosted-v0.0.9^{commit}')"
+grafts="$(git -C "${CLONE}" rev-parse --git-path info/grafts)"
+case "${grafts}" in /*) ;; *) grafts="${CLONE}/${grafts}" ;; esac
+mkdir -p "$(dirname "${grafts}")"
+printf '%s %s\n' "${main_tip}" "${off_main}" > "${grafts}"
+run_release --deploy 0.0.9
+if git -C "${CLONE}" merge-base --is-ancestor "${off_main}" "${main_tip}" 2> /dev/null && [ "${code}" -ne 0 ] &&
+  grep -qF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && [ "$(ssh_calls)" -eq 0 ] &&
+  origin_unchanged && clean_output; then
+  ok 'a graft in the clone does not make an off-main tag reachable from main'
+else
+  bad 'a graft in the clone does not make an off-main tag reachable from main'
+fi
+
 # A tag this run fetched that fails a check is deleted again, so a corrected
 # tag of that name on origin is not refused later as differing from it.
 for refused in '0.8.0 signature -- the tag is not signed by the pinned release key' \

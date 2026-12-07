@@ -484,22 +484,51 @@ or if the counts or `docker compose ps` cannot be read. Wait for the rooms list 
 `--interrupt-rides` when the rollback cannot wait.
 
 **Across a release-key change, `--rollback` refuses, by design.** After a tag signed by the old key
-has brought a new fingerprint (section 6.1), the running copy pins the new key, and the previous tag is
-signed by the old one. Refusing is the default because a key is usually changed when the old one may be
-compromised. If you still need to go back, and you trust the previous tag, do it by hand with the
-previous tag's own `deploy.sh`, which pins the old key:
+has brought a new fingerprint (section 6.1), the running copy pins the new key, and a previous tag
+signed by the old one fails its check. Refusing is the default because a key is usually changed when
+the old one may be compromised. If the old key is compromised, do not go back: deploy a fix forward,
+signed by the new key.
 
-1. On your own computer, check that the previous tag is the one you signed: `git tag -v
-   hosted-v<previous>` shows a good signature by the **old** key's fingerprint.
-2. On the box, in the clone, with no changes to tracked files: `git checkout --detach
-   hosted-v<previous>`.
+If you still need to go back, and you trust the previous tag, run `--rollback` by hand from the copy of
+`deploy.sh` in a tag whose tree pins **the key that signed the previous tag**. That copy is not always
+the previous tag's own. Say the old key signed `T0` (which pins the old key) and `T1` (which brings the
+new fingerprint), and the new key signed `T2`:
+
+- Going back from `T1` to `T0`: `T0` is signed by the old key and its tree pins the old key, so `T0`'s
+  own copy is the one to run.
+- Going back from `T2` to `T1`: `T1` is signed by the old key, but its tree pins the new one, so `T1`'s
+  own copy refuses it as the running copy does. Run `T0`'s copy, which pins the old key.
+
+Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is the tag whose
+`deploy.sh` you run (the same tag as *previous* in the first case).
+
+1. On your own computer, check both tags. `git tag -v hosted-v<previous>` and `git tag -v
+   hosted-v<copy>` each show a good signature by the **old** key's fingerprint, and `git show
+   hosted-v<copy>:apps/instance/deploy/vps/release-key-fingerprint.txt` is the old key's
+   fingerprint. Note what `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
+   hosted-v<copy>^{commit}` print.
+2. On the box, in the clone, with no changes to tracked files, check that the box's tags are the ones
+   you checked: `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
+   hosted-v<copy>^{commit}` print the same commits as on your computer, and the first is also the
+   `previous_commit` in `apps/instance/deploy/vps/.deployed` (`sed -n 's/^previous_commit=//p'
+   apps/instance/deploy/vps/.deployed`). If any of them differs, stop here. Then `git checkout --detach
+   hosted-v<copy>`.
 3. Run that copy's rollback: `sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
    [--interrupt-rides]`. It verifies the previous tag against the old key, restores the pre-deploy
-   snapshot and starts the previous image, as above.
-4. The box now pins the **old** key again. The next deploy must be a tag signed by the old key, and
-   to move to the new key again you need another tag signed by the old key that brings the new
-   fingerprint (section 6.1). If the old key is compromised, do not go back: deploy a fix forward,
-   signed by the new key.
+   snapshot and starts the previous image, as above. That copy is the `deploy.sh` of an older tag,
+   without any hardening added to the script since. Before you run it, check that the clone has no
+   replace refs (`git for-each-ref refs/replace/` prints nothing) and no graft file (`git rev-parse
+   --git-path info/grafts` names a file that does not exist).
+4. If step 3 refuses, nothing has been gone back to, and the clone is left on *copy*'s checkout, not
+   on what runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
+   apps/instance/deploy/vps/.deployed)"`.
+5. Which key the box pins afterwards: the rollback checks *previous* out, so the box pins the key in
+   *previous*'s tree.
+   - From `T1` to `T0`: the **old** key. The next deploy must be a tag signed by the old key, and to
+     move to the new key again you need another tag signed by the old key that brings the new
+     fingerprint (section 6.1).
+   - From `T2` to `T1`: the **new** key, which `T1` brought. The next deploy is a tag signed by the
+     new key, as before.
 
 ### 6.4 From your own computer: `oyl-release`
 

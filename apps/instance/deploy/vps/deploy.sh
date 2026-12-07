@@ -126,7 +126,8 @@
 # previous tag or commit. Going back to it checks only that the image is still
 # on the box: there is no signature, no commit and no checkout, and the line
 # says so. Once this box has recorded a previous tag (`tagged=1` in .deployed,
-# kept by every later write), a previous image with no tag cannot come from a
+# where any value but an empty one counts, kept by every later write), a
+# previous image with no tag cannot come from a
 # deploy, so it is refused, by a rollback and by a deploy (whose own rollback
 # it would be). It stops on running rooms
 # as step 5 does, with the same --interrupt-rides. It prints how long it took.
@@ -150,6 +151,10 @@ set -uo pipefail
 # checkout and for the reachable-from-main check alike. Exported, so every git
 # below, and every script it starts, reads objects as they are.
 export GIT_NO_REPLACE_OBJECTS=1
+# No grafts either (#3869): a .git/info/grafts line gives a commit parents it
+# does not have, which would make an off-main commit look reachable from main.
+# /dev/null is an empty graft file.
+export GIT_GRAFT_FILE=/dev/null
 
 # Everything is in functions and the last line calls main: step 3 checks a new
 # commit out, which may rewrite this very file, and bash reads a script as it
@@ -633,9 +638,10 @@ finish() {
 
 # no_tag_allowed: the no-tag rollback's one condition (#3869): this box has
 # never recorded a previous tag. Once it has, a previous image with no tag did
-# not come from a deploy.
+# not come from a deploy. The latch fails closed: only a missing key or an
+# empty value is unset, and any other value (`yes`, `1 `, anything) is set.
 no_tag_allowed() {
-  [ "$(state tagged)" != 1 ] ||
+  [ -z "$(state tagged)" ] ||
     stop 'rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before: an image from no tag is gone back to only before that; nothing was changed: check .deployed by hand'
 }
 

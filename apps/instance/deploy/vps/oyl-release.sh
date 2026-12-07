@@ -110,6 +110,9 @@ set -uo pipefail
 # off main look reachable from it. Exported, so every git below reads objects
 # as they are.
 export GIT_NO_REPLACE_OBJECTS=1
+# No grafts either (#3869): a .git/info/grafts line would give a commit
+# parents it does not have. /dev/null is an empty graft file.
+export GIT_GRAFT_FILE=/dev/null
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANCHOR="${HERE}/release-key-fingerprint.txt"

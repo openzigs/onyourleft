@@ -1349,6 +1349,24 @@ else
   bad 'a replace ref in the clone does not make an off-main tag reachable from main'
 fi
 
+# No grafts: a .git/info/grafts line that gives main's tip the off-main
+# signed tag's commit as its parent must not make that commit look reachable
+# from main.
+new_box
+main_tip="$(git -C "${BOX}" rev-parse refs/remotes/origin/main)"
+grafts="$(git -C "${BOX}" rev-parse --git-path info/grafts)"
+case "${grafts}" in /*) ;; *) grafts="${BOX}/${grafts}" ;; esac
+mkdir -p "$(dirname "${grafts}")"
+printf '%s %s\n' "${main_tip}" "$(commit_of hosted-v1.0.4)" > "${grafts}"
+run_deploy hosted-v1.0.4
+if git -C "${BOX}" merge-base --is-ancestor "$(commit_of hosted-v1.0.4)" "${main_tip}" 2> /dev/null &&
+  [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && ! log_has '|build '; then
+  ok 'a graft in the clone does not make an off-main tag reachable from main'
+else
+  bad 'a graft in the clone does not make an off-main tag reachable from main'
+fi
+
 # The same tag again starts only the image built from its commit, whatever
 # .deployed says.
 new_box
@@ -1471,6 +1489,16 @@ set_state previous_tag ''
 set_state previous_commit ''
 expect_rollback_refused '--rollback to an image from no tag is refused once a previous tag was recorded' \
   'rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before'
+# The latch fails closed: any value but an empty one counts as set.
+for value in yes '1 ' '#garbage~'; do
+  deployed_pair
+  set_state previous onyourleft-instance:compose-only
+  set_state previous_tag ''
+  set_state previous_commit ''
+  set_state tagged "${value}"
+  expect_rollback_refused "--rollback to an image from no tag is refused when tagged is '${value}'" \
+    'rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before'
+done
 deployed_pair
 set_state tag ''
 set_state commit ''
