@@ -33,7 +33,8 @@
 # has closed its window that is the only way in.
 #
 # OYL_VPS_TEST_ROOT is for the suite (check.test.sh) and empty on the box: a
-# directory standing in for `/`.
+# directory standing in for `/`. With it set, OYL_VPS_TEST_ONLY may name the inside
+# lines to run (their functions); without it, that is ignored.
 
 set -uo pipefail
 
@@ -1125,6 +1126,15 @@ check_backup_environments() {
 inside() {
   if [ "$(id -u)" != 0 ]; then
     vps_fail "inside: running as root" "run it with sudo"
+    return
+  fi
+  # The suite only (with OYL_VPS_TEST_ROOT): run just the named lines, so a
+  # case about one line does not pay for all of them. Ignored on the box.
+  if [ -n "${R}" ] && [ -n "${OYL_VPS_TEST_ONLY:-}" ]; then
+    local only
+    for only in ${OYL_VPS_TEST_ONLY}; do
+      case "${only}" in check_*) "${only}" ;; esac
+    done
     return
   fi
   check_ufw

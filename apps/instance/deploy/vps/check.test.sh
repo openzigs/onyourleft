@@ -462,19 +462,20 @@ alerting_fixtures() {
 NOW=1796558400
 restic_fixtures() {
   cp "${HERE}/restic.compose.yaml" "${ROOT}${DEPLOY}/restic.compose.yaml"
-  mkdir -p "${ROOT}${DEPLOY}/secrets-restic"
+  # Written straight to the fixture folder: these hold no @…@ placeholder,
+  # and put's sed would cost four processes a file in every case.
+  # The backup service's local snapshots: the newest 3 hours old.
+  mkdir -p "${ROOT}${DEPLOY}/secrets-restic" "${ROOT}/srv/backups/snapshot-2026-12-06T03-00-00-000Z" \
+    "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z" "${ROOT}/srv/backups/pre-deploy"
   printf '[default]\naws_access_key_id = K004fixturekeyid\naws_secret_access_key = fixture-application-key-value\n' \
     > "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
   printf 'fixture-restic-password\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
   printf 'https://hc-ping.example.org/fixture-backup\n' > "${ROOT}${DEPLOY}/secrets-restic/ping-backup"
-  printf '1000 700\n' | put stat-secrets-restic
-  for file in b2-credentials restic-password ping-backup; do printf '1000 600\n' | put "stat-${file}"; done
-  printf '%s\n' "${NOW}" | put now
+  printf '1000 700\n' > "${F}/stat-secrets-restic"
+  for file in b2-credentials restic-password ping-backup; do printf '1000 600\n' > "${F}/stat-${file}"; done
+  printf '%s\n' "${NOW}" > "${F}/now"
   snapshot_at 2026-12-06T09:15:02.123456789Z
-  # The backup service's local snapshots: the newest 3 hours old.
-  mkdir -p "${ROOT}/srv/backups/snapshot-2026-12-06T03-00-00-000Z" "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z" \
-    "${ROOT}/srv/backups/pre-deploy"
-  put restic-config << 'EOF'
+  cat > "${F}/restic-config" << 'EOF'
 name: onyourleft-restic
 services:
   restic:
@@ -494,7 +495,7 @@ EOF
 
 # b2_rules <rules>: b2_list_buckets's answer, the bucket's lifecycle rules varied.
 b2_rules() {
-  put b2-buckets << EOF
+  cat > "${F}/b2-buckets" << EOF
 {
   "buckets": [
     {
@@ -515,12 +516,12 @@ EOF
 # snapshot_at <time>: restic's `snapshots --json` with one snapshot at that time.
 snapshot_at() {
   printf '[{"time":"%s","tree":"aa11","paths":["/backups"],"hostname":"onyourleft","username":"","id":"bb22","short_id":"bb22"}]\n' \
-    "$1" | put restic-snapshots
+    "$1" > "${F}/restic-snapshots"
 }
 
 # b2_answer <capabilities> <bucket id or null>: b2_authorize_account's answer.
 b2_answer() {
-  put b2-authorize << EOF
+  cat > "${F}/b2-authorize" << EOF
 {
   "absoluteMinimumPartSize": 5000000,
   "accountId": "fixtureaccount",
@@ -583,8 +584,12 @@ INSIDE_NAMES=(
   "inside: the backup and restic environments hold no secret"
 )
 
+# INSIDE_ONLY: the lines a run checks, when a block of cases is about a few
+# of them (check.sh honours it only with OYL_VPS_TEST_ROOT); empty is all.
+INSIDE_ONLY=''
 run_inside() {
-  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${ROOT}" bash "${CHECK}" --inside 2>&1)"
+  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${ROOT}" OYL_VPS_TEST_ONLY="${INSIDE_ONLY}" \
+    bash "${CHECK}" --inside 2>&1)"
   code=$?
 }
 
@@ -635,6 +640,12 @@ if [ "$(grep -c '^PASS ' <<< "${out}")" -eq "${#INSIDE_NAMES[@]}" ]; then
 else
   bad "inside: the all-good fixture prints one PASS per check"
 fi
+
+# From here each case runs the lines before the off-box backup's, the ones
+# these cases are about; the few that need every line say so. The backup's
+# own block, further down, runs its own.
+LINES_BEFORE_BACKUP='check_ufw check_sshd check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 new_inside
 printf '1000\n' | put uid
@@ -999,7 +1010,9 @@ expect "inside: the backup runs another build of the instance image" "${STACK_IM
 
 new_inside
 : | put docker-ps-stack
+INSIDE_ONLY=''
 run_inside
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 # The off-box backup's lines find the deploy folder and the backup service
 # through the stack, so they fail with it (#3731), as Alloy's does (#3732).
 expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}" "${ALLOY_NAME}" \
@@ -1035,7 +1048,9 @@ expect "inside: the secret key in the instance's environment" "${STACK_ENV_NAME}
 
 new_inside
 printf 'BACKUP_SEED=fixture-secret-key-value\n' >> "${F}/container-c3.env"
+INSIDE_ONLY=''
 run_inside
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}" "${INSIDE_NAMES[33]}"
 
 new_inside
@@ -1288,6 +1303,8 @@ run_inside
 expect "inside: the cap's unit is not enabled, so a reboot loses it" "${CAP_NAME}"
 
 # The off-box backup (#3731): each line has fixtures that turn it, and only it, red.
+# Each group of cases runs the lines it is about (INSIDE_ONLY), not all of
+# them: the all-good fixture above runs every line together.
 RESTIC_AGE_NAME="${INSIDE_NAMES[28]}"
 RESTIC_IMAGE_NAME="${INSIDE_NAMES[29]}"
 RESTIC_SECRETS_NAME="${INSIDE_NAMES[30]}"
@@ -1295,6 +1312,7 @@ B2_KEY_NAME="${INSIDE_NAMES[31]}"
 B2_RULE_NAME="${INSIDE_NAMES[32]}"
 BACKUP_ENV_NAME="${INSIDE_NAMES[33]}"
 
+INSIDE_ONLY='check_restic_snapshot'
 new_inside
 snapshot_at 2026-12-06T05:00:01Z
 run_inside
@@ -1325,6 +1343,7 @@ new_inside
 run_inside
 expect "inside: restic could not list the snapshots" "${RESTIC_AGE_NAME}"
 
+INSIDE_ONLY='check_b2'
 new_inside
 b2_answer '"deleteFiles", "listBuckets", "listFiles", "readFiles", "writeFiles"' '"fixturebucketid"'
 run_inside
@@ -1416,6 +1435,7 @@ else
   bad "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
 fi
 
+INSIDE_ONLY='check_restic_secrets check_b2'
 # secrets-restic/: modes, owner and mounts.
 new_inside
 printf '1000 755\n' | put stat-secrets-restic
@@ -1450,6 +1470,7 @@ rm -rf "${ROOT}${DEPLOY}/secrets-restic"
 run_inside
 expect "inside: no secrets-restic/" "${RESTIC_SECRETS_NAME}" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
 
+INSIDE_ONLY='check_restic_image'
 # The restic image after a deploy.
 new_inside
 printf 'tag=hosted-v2\ncommit=fedcba9876543210fedcba9876543210fedcba98\nimage=onyourleft-instance:v2\n' > "${ROOT}${DEPLOY}/.deployed"
@@ -1464,6 +1485,7 @@ rm "${ROOT}${DEPLOY}/.deployed"
 run_inside
 expect "inside: no deploy recorded" "${RESTIC_IMAGE_NAME}"
 
+INSIDE_ONLY='check_restic_snapshot'
 # A stalled backup service: restic's snapshots stay fresh, the local one does not.
 new_inside
 rm -rf "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z"
@@ -1490,6 +1512,7 @@ snapshot_at 2026-12-06T04:00:00Z
 run_inside
 expect "inside: an old complete snapshot fails though a newer incomplete one exists" "${RESTIC_AGE_NAME}"
 
+INSIDE_ONLY='check_b2'
 new_inside
 run_inside
 if grep -qF 'fixture-application-key-value' "${F}/b2-args" || ! grep -qxF 'user = "K004fixturekeyid:fixture-application-key-value"' "${F}/b2-config"; then
@@ -1498,6 +1521,7 @@ else
   ok "inside: the B2 key reaches curl on stdin, never in its arguments"
 fi
 
+INSIDE_ONLY='check_stack_environment check_backup_environments'
 new_inside
 printf 'RESTIC_PASSWORD=fixture-restic-password\n' >> "${F}/container-c3.env"
 run_inside
@@ -1574,6 +1598,8 @@ if [ -s "${F}/grep-args" ] && [ "${leaked}" -eq 0 ] && grep -qF "FAIL ${BACKUP_E
 else
   bad "inside: no secret value on grep's command line, and the search still finds one (${leaked} leaked)"
 fi
+
+INSIDE_ONLY=''
 
 # --- outside ---------------------------------------------------------------
 

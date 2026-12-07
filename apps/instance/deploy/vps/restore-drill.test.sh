@@ -18,6 +18,8 @@
 # drill's own drill.env, and fails as Compose would: a variable compose.yaml
 # requires that drill.env does not set fails this suite, not the owner's
 # drill. That needs Docker with Compose on the machine; CI's runner has it.
+# Each call is a real Docker CLI run, so only the cases that touch `real-config`
+# make it: the end-to-end pass, the Linux pass, and the missing variable.
 # And when OYL_TEST_RESTIC names a restic 0.20 binary, the last block makes a
 # real local repository, makes it READ-ONLY, and lets the drill's own restic
 # arguments run against it.
@@ -142,7 +144,7 @@ case "$(basename "$0")" in
     esac
     # The real Compose's reading of the file, once per file and case.
     file="$(value_after -f)"
-    if [ -n "${file}" ] && [ ! -e "${F}/config-$(basename "${file}")" ] && [ -n "$(value_after --env-file)" ]; then
+    if [ -e "${F}/real-config" ] && [ -n "${file}" ] && [ ! -e "${F}/config-$(basename "${file}")" ] && [ -n "$(value_after --env-file)" ]; then
       if "${OYL_REAL_DOCKER}" compose -p "${project}" --project-directory "$(value_after --project-directory)" -f "${file}" \
         --env-file "$(value_after --env-file)" config -q > /dev/null 2> "${F}/config-error"; then
         printf 'ok\n' > "${F}/config-$(basename "${file}")"
@@ -261,6 +263,7 @@ wiped() {
 }
 
 new_case
+: > "${F}/real-config"
 run
 expect "the drill passes end to end" 0 ''
 wiped "the drill passes end to end"
@@ -364,6 +367,7 @@ new_case
 printf 'Linux\n' > "${F}/uname"
 printf 'crypt\npart\ndisk\n' > "${F}/lsblk"
 printf 'Signature: 8a477f597d28d172789f06886806bc55\n# a restore drill\n' > "${WORK}/CACHEDIR.TAG"
+: > "${F}/real-config"
 printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${V}/secrets-restic/CACHEDIR.TAG"
 run
 expect "Linux: dm-crypt under the disk and a CACHEDIR.TAG pass" 0 ''
@@ -384,6 +388,7 @@ expect "Linux: no CACHEDIR.TAG stops the drill" 1 'hygiene|'
 # A variable compose.yaml newly requires and drill.env does not set stops the
 # drill at its first Compose command, and this suite sees it.
 new_case
+: > "${F}/real-config"
 # shellcheck disable=SC2016 # a Compose variable, for Compose to read
 printf '\nx-drill-probe: ${OYL_A_NEW_REQUIRED_SETTING:?set it}\n' >> "${V}/compose.yaml"
 run
