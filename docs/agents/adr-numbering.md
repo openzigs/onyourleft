@@ -14,11 +14,11 @@ It has the same authority as the root file. Where the text below says "this file
 
   ⚠️ **0109 is [ADR 0109](../adr/0109-a-post-quantum-hybrid-kem-for-sealed-requests.md)**, taken
   by [#3903](https://github.com/openzigs/onyourleft/issues/3903) on 2026-12-07 for a post-quantum
-  hybrid KEM (X-Wing) for sealed requests, on the owner's request of that day, **Proposed**, with
-  its measurements in spike 0048. It would supersede ADR 0047 D-1, D-3, D-4, D-6 and D-9 in part, and
-  ADR 0014 D-2's no-dependency rule for the client's X-Wing only; ADR 0047 gained a dated
-  `## Amendments` pointer, and ADR 0014 gains one when 0109 is accepted. 0098 and 0104 are still claimed by open pull
-  requests. The next free number is **0110**.
+  hybrid KEM (X-Wing) for sealed requests, on the owner's request of that day, **Accepted** the
+  same day on the owner's rulings on #3903, with its measurements in spike 0048. It supersedes ADR
+  0047 D-1, D-3, D-4, D-6, D-8 and D-9 in part, and ADR 0014 D-2's no-dependency rule for the
+  client's X-Wing only; ADR 0047 and ADR 0014 each gained a dated `## Amendments` pointer. 0098 and
+  0104 are still claimed by open pull requests. The next free number is **0110**.
   ⚠️ **0107 is [ADR 0107](../adr/0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md)**,
   taken by [#3475](https://github.com/openzigs/onyourleft/issues/3475) on 2026-11-29: Quaternius CC0
   kits are admitted for the animals in the fields, on the owner's ruling of 2026-11-28 on #3384.

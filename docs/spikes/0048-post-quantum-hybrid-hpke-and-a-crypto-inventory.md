@@ -7,9 +7,11 @@
   [#3504](https://github.com/openzigs/onyourleft/issues/3504). The owner asked for quantum-safe
   encryption on 2026-12-07
 - **What it feeds**: [ADR 0109](../adr/0109-a-post-quantum-hybrid-kem-for-sealed-requests.md),
-  **Proposed**, which this spike's §6 recommendation is written up as
-- **Status of this document**: a **spike write-up**. It decides nothing. ADR 0109 asks the owner
-  to decide, and **nothing ships before that ADR is accepted** (#3903)
+  **Accepted on 2026-12-07** on the owner's rulings of that day, which this spike's §6
+  recommendation is written up as
+- **Status of this document**: a **spike write-up**. It decides nothing. ADR 0109 records the
+  owner's decision, and nothing is built until its build issue,
+  [#3913](https://github.com/openzigs/onyourleft/issues/3913)
 - **Revised 2026-12-07**, the same day, after a security review of the first draft and the owner's
   answers to ADR 0109's questions (comment on #3903): §2.2 gained six rows and the iOS 17–18
   caveat, §4 names both X-Wing drafts, and §6 follows the answers (AES-256-GCM, no platform branch,

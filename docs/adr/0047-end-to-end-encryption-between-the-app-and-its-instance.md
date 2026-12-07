@@ -1671,13 +1671,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   other condition of the entry above applies unchanged. A token the reset voided, any other token,
   or a key alone is still refused `key_in_use`, and the column goes with its row when the athlete is
   erased. The body above is not edited. (#3795)
-- **2026-12-07** — **Once [ADR 0109](0109-a-post-quantum-hybrid-kem-for-sealed-requests.md) is
-  Accepted, D-1 gains a second suite beside its own: X-Wing (MLKEM768-X25519, KEM `0x647a`),
+- **2026-12-07** — **[ADR 0109](0109-a-post-quantum-hybrid-kem-for-sealed-requests.md), Accepted on
+  2026-12-07, gives D-1 a second suite beside its own: X-Wing (MLKEM768-X25519, KEM `0x647a`),
   HKDF-SHA256 and AES-256-GCM, `0x647a / 0x0001 / 0x0002`** (#3903, the owner's request of
-  2026-12-07 for quantum-safe encryption, and the owner's answers of that day). D-3's six-member port
-  grows by that KEM, and on the client by one library until the web views have it; D-4 gains a third
-  instance key in an `oyl-instance-key-v2` statement that old devices skip; D-6's card gains a
+  2026-12-07 for quantum-safe encryption, and the owner's answers of that day). D-3's six-member
+  port grows by that KEM, and on the client by one library until the web views have it; D-4 gains a
+  third instance key in an `oyl-instance-key-v2` statement that old devices skip; D-6's card gains a
   hybrid-required flag; D-8 and D-9's sessionless routes gain a sealed probe; D-9's envelope gains
-  `v: 2` and its errors two codes; and D-5's no-going-back rule extends to the suite. ADR 0109 is
-  **Proposed**: until it is accepted, every decision above stands as written. This entry only
+  `v: 2` and its errors two codes; and D-5's no-going-back rule extends to the suite. Every other
+  decision above stands as written, and nothing of ADR 0109 is built until #3913. This entry only
   points there. The body above is not edited. (#3903)

@@ -1,9 +1,9 @@
 # ADR 0109: A post-quantum hybrid KEM for sealed requests
 
-- **Status**: **Proposed**, 2026-12-07. The owner answered D-9's six questions on 2026-12-07
-  (comment on [#3903](https://github.com/openzigs/onyourleft/issues/3903)), after a Fable 5.2
-  security review of the first draft. **It is marked Accepted only after a Fable re-check of this
-  revised text.** Nothing is built until then (#3903: *"Nothing ships before the ADR is accepted"*)
+- **Status**: **Accepted (2026-12-07)**, by the owner, on the owner's rulings of 2026-12-07 on D-9's
+  six questions (comment on [#3903](https://github.com/openzigs/onyourleft/issues/3903)), after four
+  Fable 5.2 security reviews of the text, the last of which found it ready. The build is
+  [#3913](https://github.com/openzigs/onyourleft/issues/3913)
 - **Date**: 2026-12-07
 - **Deciders**: **the owner**, who asked for quantum-safe encryption on 2026-12-07 (#3903, under
   [#3504](https://github.com/openzigs/onyourleft/issues/3504)) and ruled on D-9 the same day. The
@@ -18,15 +18,16 @@
 - **Number**: **0109**, the next free number on `main` on 2026-12-07
   ([`docs/agents/conventions.md`](../agents/conventions.md) §7). No open pull request or issue
   claimed it; 0098 and 0104 stay claimed by the open pull requests #2966 and #3464
-- **Supersedes, once accepted, in part**: [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md)
-  D-1 (a second suite beside its one), D-3 (the six-member port and, on the client only, *"there is
-  no new dependency"*), D-4 (a third instance key and its statement), D-6 (the card gains a flag), D-8
-  and D-9's list of sessionless inner routes and the routes admitted without a sealed-request
-  statement (both gain the probe, D-5) and D-9 (the envelope's `v`, and two new error codes, D-5
-  and D-7). Also [ADR 0014](0014-portable-identity.md) D-2's *"no cryptography
-  dependency"*, for the client's X-Wing encapsulation only (Q2, answered yes). ADR 0047 gains a dated
-  `## Amendments` pointer in this pull request ([ADR 0013](0013-adr-amendments.md)); ADR 0014 gains
-  one in the pull request that marks this ADR Accepted. No other ADR's body is edited
+- **Supersedes, in part**:
+  [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-1 (a second suite
+  beside its one), D-3 (the six-member port and, on the client only, *"there is no new
+  dependency"*), D-4 (a third instance key and its statement), D-6 (the card gains a flag), D-8 and
+  D-9's list of sessionless inner routes and the routes admitted without a sealed-request statement
+  (both gain the probe, D-5) and D-9 (the envelope's `v`, and two new error codes, D-5 and D-7).
+  Also [ADR 0014](0014-portable-identity.md) D-2's *"no cryptography dependency"*, for the client's X-Wing
+  encapsulation only (Q2, answered yes). ADR 0047 gains a dated `## Amendments` pointer in this pull
+  request ([ADR 0013](0013-adr-amendments.md)), and so does ADR 0014, in the same pull request that
+  marks this ADR Accepted. No other ADR's body is edited
 - **Does not supersede**: ADR 0014's rule that *"Nothing is silently re-signed"* (its key-loss
   consequence) and its D-9 amendment of #881 (*"A record already signed is never re-signed into a
   new version"*). D-8 keeps both; see there
@@ -250,7 +251,7 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
 10. **A pre-build instance**: the probe sent to an instance whose `POST /v1/sealed` dispatch is
     today's (`apps/instance/src/sealed/routes.ts`, which answers an unknown sessionless path with a
     sealed `unauthenticated`) is read as a negative answer for that serial. The device then seals
-    `v: 1` and does not probe that serial again. Mutating the rule so that a sealed reply with no
+    `v: 1` and does not probe again before sealing. Mutating the rule so that a sealed reply with no
     mark counts as no reply must turn the test red.
 
 ### D-4 — A third instance key, published in a statement old devices skip
@@ -313,9 +314,9 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
   (`apps/instance/src/sealed/routes.ts`) answers an unknown sessionless path with a sealed
   `unauthenticated`, which has neither `{ hybrid, serial }` nor a mark. An edge cannot forge such a
   reply, because its keys come from the probe's encapsulation (ADR 0047 D-2). A plaintext reply
-  still counts as no reply. So an updated app talks to an old instance exactly as before, after one
-  probe per classical serial. The device's `v: 1` is **under three limits that bound what an edge
-  gains**:
+  still counts as no reply. So an updated app talks to an old instance exactly as before, once a
+  probe has answered, and does not probe again before sealing unless D-5's rules below send it back
+  to the probe. The device's `v: 1` is **under three limits that bound what an edge gains**:
   - **A negative answer holds only for the classical key serial it was sealed to.** A hybrid key is
     made only by a rotation, which always raises the serial (D-4), so before an unmarked device
     first seals to a classical statement of a **higher** serial it probes again. An edge cannot make
@@ -346,6 +347,9 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
     carries (D-7). The probe has no other content, and the AEAD binds all four to this `enc`.
   - **A fresh encapsulation on every attempt**: a retry is a new envelope with a new `enc`, never a
     resend of the same bytes, so ADR 0047 D-9's replay record never sees it twice.
+  - **The early-refuse setting (D-7) does not refuse a `v: 1` probe**: the probe carries no content,
+    and its sealed reply carries the mark, which is how a device still on `v: 1` learns to move.
+    Only content-bearing `v: 1` requests are refused.
   - **ADR 0047 D-9's per-client-address rate limit on sessionless sealed requests** applies, counted
     before any decapsulation, and the dispatch admits this path, and only this path, beside the
     named sessionless routes.
@@ -359,16 +363,17 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
 - **The mark survives a re-pin of the same origin**: a rider who scans a new card for the same
   origin keeps it, so a card printed before the hybrid key existed cannot undo it. The operator's way
   out when a box loses the algorithm is D-2's refusal to start, not a cleared mark.
-- **What an edge can still do, stated correctly.** The first draft said a downgrade *"needs a quantum
-  computer at the time of the request"*. **That is true of the mark, not of the window before it**:
-  without the flag and the probe, an edge that strips the `oyl-instance-key-v2` statements could make
-  a new device seal its first requests as `v: 1` and record them. The flag closes that window for
-  every device pinned from a current card. **For older pins the probe bounds it rather than closes
-  it**: after the instance makes its hybrid key, an unmarked device can seal `v: 1` with content
-  for **at most ADR 0047 D-5's 48 hours** (plus the box's clock error) while an edge serves the old
-  serial's last classical statement, and then it must probe again. The cost is one round trip per
-  older pin per classical serial. An edge can still **block** the probe or strip every hybrid
-  statement, which denies service; it cannot make a marked device seal classically.
+- **What an edge can still do, stated correctly.** The first draft said a downgrade *"needs a
+  quantum computer at the time of the request"*. **That is true of the mark, not of the window
+  before it**: without the flag and the probe, an edge that strips the `oyl-instance-key-v2`
+  statements could make a new device seal its first requests as `v: 1` and record them. The flag
+  closes that window for every device pinned from a current card. **For older pins the probe bounds
+  it rather than closes it**: after the instance makes its hybrid key, an unmarked device can seal
+  `v: 1` with content for **at most ADR 0047 D-5's 48 hours** (plus the box's clock error) while an
+  edge serves the old serial's last classical statement, and then it must probe again. The cost is a
+  probe round trip for an older pin whenever these rules send it back to the probe. An edge can
+  still **block** the probe or strip every hybrid statement, which denies service; it cannot make a
+  marked device seal classically.
 - **The instance's side, the tripwire** (*the author's choice*, answering Fable's N7): an instance
   **refuses `v: 1` from a device key that has already sealed `v: 2` to it**, with a new sealed
   error, **`sealed_downgrade_refused`**, that carries the mark. The device is known only after
@@ -387,7 +392,8 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
   adds four rounds per block over AES-128-GCM, which was not measured and is small beside the KEM at
   a sealed body's size. The device pays one encapsulation, 0.6 ms in desktop Chromium with the
   library, more on a phone (not yet measured, D-2 condition 5).
-- **One probe round trip per older pin per classical serial** (D-5).
+- **A probe round trip for an older pin** whenever D-5's rules send it back to the probe: a higher
+  classical serial, a missing sealed reply, or a `sealed_version_refused` (D-7).
 - **The app grows by about 17 KB gzipped**, loaded only when a sealed request is made.
 
 ### D-7 — The rollout, in three phases
@@ -425,11 +431,12 @@ behind the `*-testing.ts` convention, as the ephemeral key is today.
    (off by default, *the author's choice* of name in the build), for an instance whose riders have
    all updated. **The setting requires the instance to hold a hybrid key.** At start, with the
    setting on and no hybrid key, the order is: if the algorithm is present, **make the key first**
-   (a rotation, D-4), then start refusing `v: 1`; if it is absent, **refuse to start**, naming the
-   reason, because the instance would otherwise refuse every sealed request. A refused `v: 1`
+   (a rotation, D-4), then start refusing `v: 1`, **every `v: 1` request except the probe**, which
+   it still answers, sealed and with the mark (D-5); if it is absent, **refuse to start**, naming
+   the reason, because the instance would otherwise refuse every sealed request. A refused `v: 1`
    request gets a **new plaintext error code, `sealed_version_refused`**, added to ADR 0047 D-9's
-   list. ⚠️ **It is plaintext, so an edge can write it**, and an app from the build that sealed
-   `v: 1` is already up to date: such an app **does not tell the rider to update**; it refetches the
+   list. ⚠️ **It is plaintext, so an edge can write it**, and an app from the build that sealed `v:
+   1` is already up to date: such an app **does not tell the rider to update**; it refetches the
    statements and probes (D-5), which either marks it (and it seals `v: 2`) or answers, sealed, that
    the instance has no hybrid key, in which case the code was the edge's and the device goes on
    under D-5's limits. For a `v: 2` request the code cannot be honest, and the app treats it as an
@@ -494,8 +501,8 @@ ships ML-DSA in WebCrypto, and records the re-read as a dated amendment.
 - On the hosted box and the tailnet, it adds a post-quantum layer that does not depend on the
   client offering the hybrid TLS group, which matters most on iOS 17 and 18.
 - Old apps and old instances keep working, classically, through phase 2. An updated app reaches an
-  old instance after one probe per classical serial, whose sealed `unauthenticated` reply counts as
-  a negative answer (D-5).
+  old instance after a probe whose sealed `unauthenticated` reply counts as a negative answer, and
+  does not probe again before sealing unless D-5's rules send it back (D-5).
 
 ### What this costs, stated plainly
 
@@ -505,9 +512,9 @@ ships ML-DSA in WebCrypto, and records the re-read as a dated amendment.
   the vectors of both drafts; if either changes them, the build changes with it.
 - **A gate with steps checked in pieces** (D-3 items 3 and 4), because no full vector exists for
   the suite.
-- **About 1.45 KB more per request** in base64url, 2.4 KB more per statement, 32 µs more per
-  request on the box, 17 KB more in the app, and one probe round trip per older pin per classical
-  serial.
+- **About 1.45 KB more per request** in base64url, 2.4 KB more per statement, 32 µs more per request
+  on the box, 17 KB more in the app, and a probe round trip for an older pin whenever D-5's rules
+  send it back to the probe.
 - **A second key to rotate, wrap, back up and restore**, though always with the first, and **a box
   that will not start** if it loses the algorithm after making a hybrid key.
 - **A card old apps cannot newly pin** once it carries the flag; already-pinned old apps keep
@@ -518,12 +525,13 @@ ships ML-DSA in WebCrypto, and records the re-read as a dated amendment.
   error. The way out is to update the app; a release rollback past the build has to account for
   it.
 - **An instance restored from a backup older than its hybrid key** serves no hybrid statement, and
-  every marked device refuses to seal to it. The way out is the operator's: rotate at once (ADR 0047
-  D-5's `operator restore` already ends with a rotation, which makes the hybrid key), or the
-  instance makes the hybrid key at start when it has the algorithm and finds none, **which is a
-  rotation and raises the serial** (D-4), so unmarked devices holding a negative answer probe
-  again. The tripwire's record of which device keys sealed `v: 2` is lost with the restore, which
-  only weakens the tripwire until each device seals `v: 2` again.
+  every marked device refuses to seal to it. The restored instance no longer knows it had a hybrid
+  key, so the triggers are D-7's: **from phase 2**, the start check makes one, and so does ADR 0047
+  D-5's closing rotation of `operator restore`; **in phase 1**, where a first hybrid key comes only
+  from the operator, the operator rotates at once with the hybrid key asked for. Each is a rotation
+  and raises the serial (D-4), so unmarked devices holding a negative answer probe again. The
+  tripwire's record of which device keys sealed `v: 2` is lost with the restore, which only weakens
+  the tripwire until each device seals `v: 2` again.
 - **A device that loses its mark** normally recovers through the probe, and otherwise through the
   tripwire's sealed error, which carries the mark (D-3 item 9).
 - **The early-refuse setting's message is not shown by updated apps**, because its code is
@@ -540,4 +548,5 @@ ships ML-DSA in WebCrypto, and records the re-read as a dated amendment.
   may import the library; `apps/instance` never does (D-2 condition 2).
 - **Nothing calls a path in the Context table's right column quantum-safe**, in the app, the guide
   or a release note.
-- Until it is accepted, ADR 0047 stands unchanged.
+- ADR 0047 stands except where the header says this ADR supersedes it in part, and nothing of it is
+  built until [#3913](https://github.com/openzigs/onyourleft/issues/3913).
