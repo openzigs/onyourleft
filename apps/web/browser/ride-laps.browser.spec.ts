@@ -20,6 +20,9 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { FRAME_INTERVAL_MS } from '@onyourleft/protocol';
+
+import { FRAME_SILENCE_INTERVALS } from '../src/net/room-session';
 
 import {
   OVERLAY_VIEWPORTS,
@@ -242,3 +245,22 @@ for (const [race, query] of RACES_ON_A_LOOP) {
     });
   }
 }
+
+/**
+ * #3853: the harness's race room is a LIVE room for as long as a case reads it.
+ * Since #3750 a joined session takes {@link FRAME_SILENCE_INTERVALS} frame
+ * intervals without a frame as a lost link, and a lost room has no standings —
+ * so a room that sent one frame and fell silent took the standings, and the
+ * swap's *Show standings* with them, off the page 4 s after that frame, which
+ * a loaded runner reached in the middle of the case above. Held past the bound,
+ * with a second of slack: still joined, the standings and the swap still drawn.
+ */
+test('#3853 the race room is still joined past the frame-silence bound', async ({ page }) => {
+  const tablet = TABLET_VIEWPORTS[0];
+  if (tablet === undefined) throw new Error('no tablet viewport');
+  await openRide(page, tablet, '?room=lap-race&lap=ended');
+  await page.waitForSelector('.oyl-hud__standings');
+  await page.waitForTimeout(FRAME_SILENCE_INTERVALS * FRAME_INTERVAL_MS + 1_000);
+  expect(await page.locator('.oyl-hud__standings').count()).toBe(1);
+  expect(await swapControl(page, 'Show laps').isVisible()).toBe(true);
+});
