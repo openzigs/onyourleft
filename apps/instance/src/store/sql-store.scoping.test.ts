@@ -392,6 +392,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   resetOwnerClaim: {
     notAScopedRead: 'a write, instance-wide: the operator’s reset of the claim (#2782)',
   },
+  revokeRiderTokens: {
+    notAScopedRead:
+      'a write, instance-wide: every rider’s sessions and invites, after a restore (#3886)',
+  },
   setupState: {
     notAScopedRead: 'the instance’s ONE setup state (#2784): a step and two moments, no athlete',
   },

@@ -103,12 +103,14 @@ login, and the login changes the evidence. Steps 1 to 3 are all done from the pr
    image is kept.
 6. **End every rider session and every outstanding invite** on the restored instance, before riders
    reach it: a token or invite code read on the old box while it served still works on the restored
-   copy (the database holds only each one's hash, so the copy itself leaks none). No operator command
-   does this yet ([#3886](https://github.com/openzigs/onyourleft/issues/3886)). Until one does,
-   `registration set closed` refuses every outstanding invite, and nothing ends the sessions but their
-   30-day expiry: decide whether riders reach the restored instance before then, and say so in the
-   notice. Then **tell every rider to revoke the hosted model key they set on the instance**, at their
-   own model provider, and to set a new one: the old box held the secret that unwraps those keys.
+   copy (the database holds only each one's hash, so the copy itself leaks none).
+   `docker compose exec instance node src/operator/cli.ts rider-tokens revoke` revokes every rider
+   session and voids every unused invite in one transaction, and logs the two counts
+   ([Operating](../operating-an-instance.md#after-a-restore-from-a-compromise-end-every-rider-session-and-invite),
+   [#3886](https://github.com/openzigs/onyourleft/issues/3886)). Riders sign in again with their device
+   keys; mint again any invite you still want sent. Then **tell every rider to revoke the hosted model
+   key they set on the instance**, at their own model provider, and to set a new one: the old box held
+   the secret that unwraps those keys.
 7. **Notify** as the breach runbook says ([#3515](https://github.com/openzigs/onyourleft/issues/3515)):
    the supervisory authority within 72 hours of becoming aware where the law requires it, and riders
    without undue delay when the breach is likely to put them at high risk. Write what happened, what
