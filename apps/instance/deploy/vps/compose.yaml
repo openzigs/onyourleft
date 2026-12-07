@@ -135,6 +135,16 @@ services:
       OYL_INSTANCE_SECURITY_CONTACT: ${OYL_INSTANCE_SECURITY_CONTACT:-}
       OYL_INSTANCE_SECURITY_EXPIRES: ${OYL_INSTANCE_SECURITY_EXPIRES:-}
       OYL_INSTANCE_ROOM_WORKERS: ${OYL_INSTANCE_ROOM_WORKERS:-}
+      # Email recovery over SMTP (#3508): all empty is no mailer, and every
+      # email-recovery route is not_found, as before. The password is NOT in
+      # the environment: it is the file `secrets/smtp-password`, in the
+      # secrets folder mounted below (docs/self-hosting/vps.md, 5.5).
+      OYL_INSTANCE_SMTP_HOST: ${OYL_INSTANCE_SMTP_HOST:-}
+      OYL_INSTANCE_SMTP_PORT: ${OYL_INSTANCE_SMTP_PORT:-}
+      OYL_INSTANCE_SMTP_TLS: ${OYL_INSTANCE_SMTP_TLS:-}
+      OYL_INSTANCE_SMTP_USER: ${OYL_INSTANCE_SMTP_USER:-}
+      OYL_INSTANCE_SMTP_FROM: ${OYL_INSTANCE_SMTP_FROM:-}
+      OYL_INSTANCE_MAIL_DAILY_BUDGET: ${OYL_INSTANCE_MAIL_DAILY_BUDGET:-}
     volumes:
       - data:/data
       # The instance's secrets, on THIS service only: not `backup` (so no

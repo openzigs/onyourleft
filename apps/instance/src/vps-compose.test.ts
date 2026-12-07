@@ -18,6 +18,11 @@ import { describe, expect, it } from 'vitest';
 
 import { clientAddress } from './client-address.ts';
 import { DEFAULT_PORT, readConfig } from './config.ts';
+import {
+  DEFAULT_MAIL_DAILY_BUDGET,
+  readSmtpSettings,
+  SMTP_PASSWORD_FILE,
+} from './mail/smtp-settings.ts';
 import { DEFAULT_ROOM_CAPACITY } from './room/core/settings.ts';
 import { UNRIDDEN_ROOM_LIFETIME_MS } from './rooms/rooms.ts';
 
@@ -26,6 +31,7 @@ const read = (path: string): string => readFileSync(new URL(path, import.meta.ur
 const COMPOSE = read('../deploy/vps/compose.yaml');
 const CADDYFILE = read('../deploy/vps/caddy/Caddyfile');
 const ENV_TEMPLATE = read('../deploy/vps/instance.env.example');
+const SERVE = read('./serve.ts');
 const DEPENDABOT = read('../../../.github/dependabot.yml');
 
 /** The text without its comment lines. */
@@ -490,6 +496,87 @@ describe('deploy/vps/compose.yaml — secrets (#3729, ADR 0080 D-4)', () => {
     for (const line of ENV_TEMPLATE.split('\n')) {
       if (/^[A-Z0-9_]+=/.test(line)) expect(line).toMatch(/=$/);
     }
+  });
+});
+
+describe('deploy/vps/compose.yaml — email recovery over SMTP (#3508)', () => {
+  const instance = environment('instance');
+  /** Every mail setting the instance reads, as `serve.ts` names them: derived, never written down. */
+  const MAIL_SETTINGS = [
+    ...new Set(
+      [...SERVE.matchAll(/process\.env\.(OYL_INSTANCE_(?:SMTP|MAIL)_[A-Z_]+)/g)].map(
+        (match) => match[1] ?? '',
+      ),
+    ),
+  ];
+
+  /** The instance's mail settings under a synthetic `.env`: Compose's `${NAME:-}`, resolved. */
+  function resolved(dotenv: Record<string, string>): Record<string, string | undefined> {
+    return Object.fromEntries(
+      MAIL_SETTINGS.map((name) => {
+        const written = instance.get(name);
+        const from = /^\$\{([A-Z0-9_]+):-\}$/.exec(written ?? '')?.[1];
+        return [name, from === undefined ? written : (dotenv[from] ?? '')];
+      }),
+    );
+  }
+
+  function mailer(dotenv: Record<string, string>) {
+    const env = resolved(dotenv);
+    return readSmtpSettings({
+      host: env.OYL_INSTANCE_SMTP_HOST,
+      port: env.OYL_INSTANCE_SMTP_PORT,
+      tls: env.OYL_INSTANCE_SMTP_TLS,
+      user: env.OYL_INSTANCE_SMTP_USER,
+      from: env.OYL_INSTANCE_SMTP_FROM,
+      dailyBudget: env.OYL_INSTANCE_MAIL_DAILY_BUDGET,
+      secretsDirectory: instance.get('OYL_INSTANCE_SECRETS_DIR'),
+      passwordFile: { kind: 'read', text: 'synthetic-password' },
+    });
+  }
+
+  it('passes the instance every mail setting it reads, each optional from .env, with an empty placeholder in the template', () => {
+    expect(MAIL_SETTINGS).toContain('OYL_INSTANCE_SMTP_HOST');
+    expect(MAIL_SETTINGS).toContain('OYL_INSTANCE_MAIL_DAILY_BUDGET');
+    for (const name of MAIL_SETTINGS) {
+      // `:-`, never `:?`: an instance with no mailer deploys as before.
+      expect(instance.get(name), name).toBe(`\${${name}:-}`);
+      expect(ENV_TEMPLATE, name).toMatch(new RegExp(`^${name}=$`, 'm'));
+    }
+    // The password is the file in the secrets folder, never a setting.
+    expect(CODE).not.toMatch(/SMTP_PASS/);
+    expect(ENV_TEMPLATE).not.toMatch(/^[A-Z0-9_]*PASS[A-Z0-9_]*=/m);
+    expect(ENV_TEMPLATE).toContain(`secrets/${SMTP_PASSWORD_FILE}`);
+  });
+
+  it('is no mailer with .env left empty, and a mailer the instance accepts once it is filled in', () => {
+    expect(mailer({})).toEqual({ ok: true, settings: undefined });
+    const filled = mailer({
+      OYL_INSTANCE_SMTP_HOST: 'smtp.example.org',
+      OYL_INSTANCE_SMTP_TLS: 'implicit',
+      OYL_INSTANCE_SMTP_USER: 'example-user',
+      OYL_INSTANCE_SMTP_FROM: 'recovery@mail.example.org',
+    });
+    if (!filled.ok) throw new Error(filled.problems.join(' '));
+    expect(filled.settings).toEqual({
+      host: 'smtp.example.org',
+      port: 465,
+      tls: 'implicit',
+      user: 'example-user',
+      password: 'synthetic-password',
+      from: 'recovery@mail.example.org',
+      dailyBudget: DEFAULT_MAIL_DAILY_BUDGET,
+    });
+    // A budget the template sets reaches the instance too.
+    const budget = mailer({
+      OYL_INSTANCE_SMTP_HOST: 'smtp.example.org',
+      OYL_INSTANCE_SMTP_TLS: 'starttls',
+      OYL_INSTANCE_SMTP_USER: 'example-user',
+      OYL_INSTANCE_SMTP_FROM: 'recovery@mail.example.org',
+      OYL_INSTANCE_MAIL_DAILY_BUDGET: '60',
+    });
+    expect(budget.ok && budget.settings?.dailyBudget).toBe(60);
+    expect(budget.ok && budget.settings?.port).toBe(587);
   });
 });
 

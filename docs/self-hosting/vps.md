@@ -253,8 +253,9 @@ In `apps/instance/deploy/vps/` on the box:
 
 1. Copy `instance.env.example` to `.env` and fill it in: the image you built, the public hostname
    (`OYL_VPS_HOSTNAME`), the contact address for `/legal`, a backup directory, and your Grafana Cloud
-   stack's Prometheus push URL and user (section 7). **`.env` holds no secret.** The instance makes its
-   secret key and metrics token itself, in `secrets/`, the first time it starts (ADR 0080 D-4).
+   stack's Prometheus push URL and user (section 7); the mail settings stay empty unless you turn email
+   recovery on (section 5.5). **`.env` holds no secret.** The instance makes its secret key and metrics
+   token itself, in `secrets/`, the first time it starts (ADR 0080 D-4).
 2. **Set both `security.txt` settings in `.env`** (below): `OYL_INSTANCE_SECURITY_CONTACT` and
    `OYL_INSTANCE_SECURITY_EXPIRES`. Do it now, **before** section 7.3's `alerting.sh` turns the daily
    check on. The daily check passes only when every line of `check.sh --inside` does, and that
@@ -343,6 +344,66 @@ sudo -g docker bash apps/instance/deploy/vps/smoke.sh
 
 Run it on the box before go/no-go **with the real stack down**, because it uses the same subnets, and
 quote its `PASS` lines in the pull request.
+
+### 5.5 Email recovery (optional)
+
+Email recovery is off until you set the `OYL_INSTANCE_SMTP_*` lines of `.env` ([#3508](https://github.com/openzigs/onyourleft/issues/3508)). Off, every
+email-recovery route answers `not_found` and nothing else changes. The instance speaks plain SMTP
+over TLS to any provider, so changing provider is a change of settings alone.
+[Operating, "Email recovery"](../operating-an-instance.md#email-recovery) says what the mailer does
+and what it never logs. Read it first: whoever carries the mail can read the code in it.
+
+The project's own instance uses **Resend**'s free tier (the owner's ruling of 2026-12-07: 3,000 mails a
+month and 100 a day). Any provider with SMTP submission over TLS works the same way. Every value below
+is yours: it goes in your DNS, the provider's console, `.env` or `secrets/`, and your password manager,
+never in the repository, an issue or a pull request.
+
+1. **The account**, hardened as section 1 says: a passkey or hardware key, no SMS. The provider keeps
+   sent mail, body included (Resend: 30 days), so whoever signs in to the account can read a code
+   while it still works. That puts the account in the sign-in trust path: guard it like the box.
+2. **A sending subdomain** of the instance's domain, used for nothing else (`<mail subdomain>`, such as
+   `mail.<your domain>`). At your DNS provider, publish the records the provider's domain page lists
+   for it, as it lists them: its SPF (or return-path) record and its DKIM key. Then add DMARC:
+
+   ```text
+   _dmarc.<mail subdomain>.  TXT  "v=DMARC1; p=quarantine; adkim=s; aspf=r; rua=mailto:<reports address>"
+   ```
+
+   `adkim=s`: the DKIM signature must be the mail subdomain's own. `aspf=r`: a provider's bounce domain
+   is usually a name below the mail subdomain, which aligns only relaxed. Once the reports have shown
+   every mail passing for a few weeks, change `p=quarantine` to `p=reject`.
+3. **Click and open tracking off** on the sending domain, and read the setting back. Click tracking
+   rewrites links through the provider's own domain. The mail has no link today, but a sign-in link
+   added later must never leave the instance's origin. Open tracking adds a picture that tells the
+   provider when a rider read it.
+4. **A sending-only key**, restricted to the sending domain: never an account-wide one. It is the SMTP
+   password. Put it in `secrets/smtp-password` beside `compose.yaml`, typed or pasted from the
+   password manager, then make it the instance's own (uid 1000, mode 0600):
+
+   ```bash
+   sudo tee apps/instance/deploy/vps/secrets/smtp-password > /dev/null
+   sudo chown 1000:1000 apps/instance/deploy/vps/secrets/smtp-password
+   sudo chmod 600 apps/instance/deploy/vps/secrets/smtp-password
+   ```
+
+   End it with Enter, then Ctrl-D.
+5. **`.env`**: `OYL_INSTANCE_SMTP_HOST`, `OYL_INSTANCE_SMTP_TLS` (`implicit` or `starttls`, as the
+   provider's SMTP page says), `OYL_INSTANCE_SMTP_USER` (the user name that page gives) and
+   `OYL_INSTANCE_SMTP_FROM` (an address on `<mail subdomain>`). Leave `OYL_INSTANCE_SMTP_PORT` empty for
+   465 or 587. Keep `OYL_INSTANCE_MAIL_DAILY_BUDGET` under the provider's daily limit: empty is 80,
+   under Resend's 100, and 80 a day for a month is under its 3,000. Then start the instance again: run
+   the deploy of the tag that is deployed again (section 6.2).
+6. **Read the first real mail.** Ask for a recovery code to an address of your own, and read the mail
+   as it arrived: the code is there as typed text, nothing in the body is a link, the headers say SPF,
+   DKIM and DMARC passed, and `oyl_mail_sent_total` rose by one. Record `PASS` or `FAIL` for each.
+7. **The processing agreement.** Accept the provider's data processing agreement, and record the fact
+   and the date for the privacy policy ([#3515](https://github.com/openzigs/onyourleft/issues/3515)),
+   never its text.
+
+⚠️ **Never route the instance's mail, or the DMARC reports, through your DNS provider's or your
+edge's own mail service** (Cloudflare Email Routing among them), even where its DNS records are DNS
+only. A company that both carries the mail and answers for the instance's name can read the code and
+put itself between the rider and the box.
 
 ## 6. Deploy a signed tag: `deploy.sh`
 

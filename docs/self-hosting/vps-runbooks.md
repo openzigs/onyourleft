@@ -202,7 +202,7 @@ list are what you have.
 | Grafana Cloud's Prometheus push endpoint | Alloy | always, every scrape interval |
 | healthchecks.io | the daily check, restic's timers | daily and every 6 hours |
 | the ntfy server | the login push, the daily check | at each SSH login, `sudo` or failed check |
-| the mail relay (SMTP) | the instance, with email recovery on ([#3508](https://github.com/openzigs/onyourleft/issues/3508)) | at each recovery or sign-in mail |
+| the mail provider's SMTP submission host, over TLS on 465 or 587 ([vps.md 5.5](vps.md#55-email-recovery-optional)) | the instance, with email recovery on ([#3508](https://github.com/openzigs/onyourleft/issues/3508)) | at each recovery or sign-in mail |
 | the AI model provider | the instance, for a rider's own hosted model key or the instance's analysis model ([#3513](https://github.com/openzigs/onyourleft/issues/3513)) | at each analysis job, when one is configured |
 
 ## 4. Go/no-go before the first invite
@@ -224,6 +224,9 @@ pull request or your private notes; never the raw output.
       breach runbook published.
 - [ ] [#3508](https://github.com/openzigs/onyourleft/issues/3508)'s mail budget set, and a mail
       budget refusal seen to alert.
+- [ ] With email recovery on, [vps.md 5.5](vps.md#55-email-recovery-optional) done: tracking off and
+      read back, and the first real mail read (the code as typed text, no link, SPF, DKIM and DMARC
+      passing).
 - [ ] Every MCP connection and API token an agent used during setup revoked, in each provider's console
       and in the agent's user-scope config.
 - [ ] **No agent session on the box from then on**: nothing but you reaches it, by any route.
