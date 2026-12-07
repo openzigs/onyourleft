@@ -64,7 +64,8 @@ NOT_SECRET_PATHS='secrets-alloy/.metrics-token.new'
 
 # The characters of a file or folder name, wider than any name the deploy uses
 # (#3889): a name is read whole, so `ping-backup.old` or `metrics-token_v2` is
-# never cut short onto a row that exists.
+# never cut short onto a row that exists. Its `-` is last, and stays last in
+# every bracket it is put in: anywhere else GNU grep reads it as a range.
 N='A-Za-z0-9_.-'
 # What a path runs on to: anything but white space, a quote, a bracket, a
 # separator or a colon (which ends a compose volume's source). Braces are
@@ -183,7 +184,7 @@ derive() {
       # Every path into a secrets folder: secrets/ or secrets-<name>/.
       while IFS=' ' read -r folder line; do
         entry "${folder}" "${line}" "${text}"
-      done < <(grep -oE "(^|[^${N}\$])secrets(-[${N}]+)?/${T}*" <<< "${plain}" |
+      done < <(grep -oE "(^|[^\$${N}])secrets(-[${N}]+)?/${T}*" <<< "${plain}" |
         sed -E 's#^[^s]##; s#^([^/]+)/#\1 #' || true)
       # Every path through a variable that names a secrets folder, as
       # restic.sh's SECRETS and alerting.sh's ALLOY_SECRETS do.
