@@ -120,5 +120,73 @@ new_fixture
 run_scan
 assert_exit 'no image is a usage error' 2
 
+# --- --project-vex and CVE003 (#3934) -----------------------------------------
+
+# statement <json fragment>: one statement as the project writes it, with a
+# fragment merged over it, so each case breaks one thing and nothing else.
+statement() {
+  jq -n --argjson change "${1:-{\}}" '{
+    "@context": "https://openvex.dev/ns/v0.2.0",
+    statements: [({
+      vulnerability: { name: "CVE-0000-1" },
+      products: [{ "@id": "pkg:deb/debian/libexample@1.2.3-1%2Bdhi1" }],
+      status: "not_affected",
+      justification: "vulnerable_code_not_in_execute_path",
+      impact_statement: "Nothing in the image loads it."
+    } + $change)]
+  }' > "${tmp}/project.vex.json"
+}
+assert_not_asked() {
+  if [ -s "${tmp}/fake/calls" ]; then bad "$1 (Trivy was run)"; else ok "$1"; fi
+}
+
+new_fixture
+statement
+run_scan --vex "${tmp}/node.vex.json" --project-vex "${tmp}/project.vex.json" img:t
+assert_exit 'a justified, versioned project VEX document is accepted' 0
+assert_asked 'and passed to Trivy beside the base image one' \
+  "--vex ${tmp}/node.vex.json --vex ${tmp}/project.vex.json"
+
+new_fixture
+statement '{"products":[{"@id":"pkg:deb/debian/libexample@1.2.3-1%2Bdhi1?arch=amd64&distro=debian-13.8"}]}'
+run_scan --project-vex "${tmp}/project.vex.json" img:t
+assert_exit 'a versioned package URL with qualifiers is accepted' 0
+
+new_fixture
+run_scan --project-vex "${tmp}/missing.vex.json" img:t
+assert_exit 'a project VEX document that is not there fails' 1
+assert_says 'as CVE003' "CVE003 ${tmp}/missing.vex.json is not a project VEX document this scan accepts"
+assert_not_asked 'before Trivy runs'
+
+# Each of these clears more than one judged package version, or says nothing
+# of why: the gate refuses the document rather than the scan believing it.
+cve003() {
+  new_fixture
+  if [ -n "$2" ]; then statement "$2"; else printf '%s\n' "$3" > "${tmp}/project.vex.json"; fi
+  run_scan --project-vex "${tmp}/project.vex.json" img:t
+  assert_exit "$1" 1
+  assert_says "$1, as CVE003" 'CVE003'
+  assert_not_asked "$1, before Trivy runs"
+}
+cve003 'a product with no version fails' '{"products":[{"@id":"pkg:deb/debian/libexample"}]}'
+cve003 'a product with an empty version fails' '{"products":[{"@id":"pkg:deb/debian/libexample@"}]}'
+cve003 'a product that is the image, with subcomponents, fails' \
+  '{"products":[{"@id":"pkg:deb/debian/libexample@1","subcomponents":[{"@id":"pkg:deb/debian/libother"}]}]}'
+cve003 'a product that is not a package URL fails' '{"products":[{"@id":"libexample@1"}]}'
+cve003 'a statement with no products fails' '{"products":[]}'
+cve003 'a fixed statement fails' '{"status":"fixed"}'
+cve003 'an affected statement fails' '{"status":"affected"}'
+cve003 'a statement with no justification fails' '{"justification":null}'
+cve003 'a justification OpenVEX does not define fails' '{"justification":"not_reachable"}'
+cve003 'a blank impact statement fails' '{"impact_statement":"  "}'
+cve003 'a statement with no vulnerability fails' '{"vulnerability":{}}'
+cve003 'a document with no statements fails' '' '{"statements":[]}'
+cve003 'a document that is not JSON fails' '' 'not json'
+
+# The document the instance's scan and deploy pass (#3934) meets the rule.
+new_fixture
+run_scan --project-vex "${SCRIPT_DIR}/../apps/instance/deploy/instance.vex.json" img:t
+assert_exit "the instance's own VEX document is accepted" 0
+
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

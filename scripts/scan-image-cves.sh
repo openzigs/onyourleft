@@ -10,6 +10,16 @@
 # for that (scripts/verify-dhi-image.sh --vex-dir keeps it); pass it with
 # --vex.
 #
+# --project-vex is the project's own VEX document (#3934),
+# apps/instance/deploy/instance.vex.json: a not_affected statement this
+# project wrote, for a CVE in the base that cannot reach this service. It is
+# passed to Trivy like --vex, but only after CVE003 has read it: every
+# statement must be `not_affected` with an OpenVEX justification and a
+# written impact statement, and name its products as package URLs WITH A
+# VERSION and nothing else. So a statement can never clear a package by name
+# alone: a base image that carries any other version of it is scanned, and
+# judged, again.
+#
 # It prints one summary line, COUNTS ONLY -- `<image>: N critical, M high
 # with a fix` -- because it runs in a public CI log and on a pull request, and
 # the CVE list is a map of what to attack (SECURITY.md). Trivy's JSON report
@@ -20,25 +30,51 @@
 # Rules:
 #   CVE001  the scan did not run (no Trivy, no image, no database)
 #   CVE002  the image holds a critical or high CVE with a fix
+#   CVE003  a --project-vex document is missing or states more than a
+#           justified not_affected for a versioned package URL
 #
 # Its own suite, with a fake `trivy` on PATH:
 #   bash scripts/scan-image-cves.test.sh
 #
-# Run: bash scripts/scan-image-cves.sh [--vex FILE]... [--report FILE] <image>
+# Run: bash scripts/scan-image-cves.sh [--vex FILE]... [--project-vex FILE]... [--report FILE] <image>
 
 set -uo pipefail
 
 vex=()
+project_vex=()
 report=''
 while [ "$#" -gt 1 ]; do
   case "$1" in
     --vex) vex+=(--vex "$2"); shift 2 ;;
+    --project-vex) project_vex+=("$2"); vex+=(--vex "$2"); shift 2 ;;
     --report) report="$2"; shift 2 ;;
     *) break ;;
   esac
 done
-[ "$#" -eq 1 ] || { printf 'usage: scan-image-cves.sh [--vex FILE]... [--report FILE] <image>\n' >&2; exit 2; }
+[ "$#" -eq 1 ] || { printf 'usage: scan-image-cves.sh [--vex FILE]... [--project-vex FILE]... [--report FILE] <image>\n' >&2; exit 2; }
 image="$1"
+
+# CVE003: what a project-written statement may say. The justifications are
+# OpenVEX v0.2.0's five; `fixed` is refused because Trivy honours it too.
+PROJECT_VEX_RULE='
+  (.statements | type == "array" and length > 0)
+  and all(.statements[];
+    (.vulnerability.name | type == "string" and length > 0)
+    and .status == "not_affected"
+    and (.justification | IN("component_not_present", "vulnerable_code_not_present",
+      "vulnerable_code_not_in_execute_path", "vulnerable_code_cannot_be_controlled_by_adversary",
+      "inline_mitigations_already_exist"))
+    and (.impact_statement | type == "string" and test("[^[:space:]]"))
+    and (.products | type == "array" and length > 0)
+    and all(.products[];
+      type == "object" and keys == ["@id"]
+      and (.["@id"] | type == "string" and test("^pkg:[a-z]+/[^@?#]+@[^@?#/]+([?#].*)?$"))))'
+for document in ${project_vex[@]+"${project_vex[@]}"}; do
+  if ! jq -e "${PROJECT_VEX_RULE}" "${document}" > /dev/null 2>&1; then
+    printf 'scan-image-cves: CVE003 %s is not a project VEX document this scan accepts: every statement must be not_affected, with a justification and an impact statement, for package URLs with a version only.\n' "${document}" >&2
+    exit 1
+  fi
+done
 
 work="$(mktemp -d)" || exit 1
 trap 'rm -rf "${work}"' EXIT

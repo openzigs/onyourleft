@@ -404,6 +404,12 @@ if [ -n "${first_build}" ] && [ -n "${first_scan}" ] && [ -n "${first_up}" ] &&
 else
   bad "the image is scanned, with the base's VEX document, before it is started (${order})"
 fi
+# #3934: and with the project's own VEX document, from the checked-out tag.
+if grep -qE '^scan .*--project-vex [^ ]*/apps/instance/deploy/instance\.vex\.json onyourleft-instance:' "${FAKE_LOG}"; then
+  ok "the image is scanned with the project's own VEX document too"
+else
+  bad "the image is scanned with the project's own VEX document too"
+fi
 if log_has 'exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/caddy/admin.sock' &&
   ! log_has 'restart caddy' && ! grep -q ' up [^|]*--force-recreate[^|]*caddy' "${FAKE_LOG}"; then
   ok "Caddy's config is reloaded, never restarted"

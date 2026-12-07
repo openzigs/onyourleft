@@ -78,7 +78,9 @@
 #   4. Verifies the Docker Hardened Image the Dockerfile's final stage is built
 #      on and keeps its VEX document (scripts/verify-dhi-image.sh), builds the
 #      image from the tagged commit, and REFUSES TO START IT when its CVE scan
-#      fails (scripts/scan-image-cves.sh: a critical or high CVE with a fix).
+#      fails (scripts/scan-image-cves.sh: a critical or high CVE with a fix
+#      that neither that document nor the project's own,
+#      apps/instance/deploy/instance.vex.json, marks not_affected).
 #   5. Reads how many rooms are running and riders seated from the running
 #      instance's /metrics, inside its container. An interrupted race does not
 #      resume, and a group ride survives a restart only if its riders are
@@ -537,7 +539,9 @@ build_and_scan() {
     [ -f "${document}" ] && vex+=(--vex "${document}")
   done
   [ "${#vex[@]}" -gt 0 ] || stop 'CVE scan -- no VEX document was kept for the base image'
-  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${image}" > /dev/null 2>&1 9>&- ||
+  # #3934: and the project's own VEX document, as scan-instance-image.yml passes it.
+  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" \
+    --project-vex "${ROOT}/apps/instance/deploy/instance.vex.json" "${image}" > /dev/null 2>&1 9>&- ||
     stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run: not started'
   pass 'CVE scan -- no critical or high CVE with a fix'
 }

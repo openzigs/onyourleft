@@ -969,7 +969,10 @@ bash scripts/make-instance-bundle.test.sh
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
-# --vex document clears, printing counts only (CVE001-002); it needs Trivy and
+# --vex document clears, printing counts only (CVE001-002); --project-vex
+# passes the project's own apps/instance/deploy/instance.vex.json, refused
+# unless every statement is a justified not_affected for a versioned package
+# URL (CVE003, #3934); it needs Trivy and
 # is run by scan-instance-image.yml. The three suites fake their tools and
 # run in the required `checks` shard. verify-dhi-pins.sh (#3778) is the one
 # of them that needs no login: it verifies every ghcr.io/openzigs/dhi/ pin
@@ -980,7 +983,7 @@ bash scripts/verify-dhi-pins.sh
 bash scripts/verify-dhi-pins.test.sh
 bash scripts/verify-dhi-image.sh [--vex-dir DIR] <registry>/<name>:<tag>@sha256:<digest>...
 bash scripts/mirror-dhi-image.sh [--list] [<name>:<tag>[@sha256:<digest>]...]
-bash scripts/scan-image-cves.sh [--vex FILE]... <image>
+bash scripts/scan-image-cves.sh [--vex FILE]... [--project-vex FILE]... <image>
 bash scripts/verify-dhi-image.test.sh
 bash scripts/mirror-dhi-image.test.sh
 bash scripts/scan-image-cves.test.sh
