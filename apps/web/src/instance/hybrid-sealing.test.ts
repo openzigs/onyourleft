@@ -240,6 +240,34 @@ describe('an unmarked pin: the probe first — #3913, ADR 0109 D-5', () => {
     expect(sealedPosts(seen, after)).toEqual([expect.objectContaining({ v: 2 })]);
   });
 
+  it('takes the mark from inside the probe’s ciphertext even when the body does not say hybrid: true', async () => {
+    const { w, send, edge } = await world();
+    const rider = await device(send, w);
+    await w.instanceKeys.rotate({ hybrid: true });
+    writeHybridState(rider.storage, testing.TEST_ORIGIN, { negativeSerial: undefined });
+    // The edge strips the hybrid statements (so no key shows the mark) and
+    // forwards the probe twice, returning the second answer: a sealed
+    // `replayed`, whose body says nothing of hybrid but whose header is marked.
+    let probes = 0;
+    edge.rewrite = async (path, _request, forward) => {
+      const answer = await forward();
+      if (path === '/v1/instance/keys') {
+        const body = (await answer.json()) as { statements: { statement: { purpose: string } }[] };
+        body.statements = body.statements.filter(
+          (each) => each.statement.purpose === 'oyl-instance-key-v1',
+        );
+        return Response.json(body);
+      }
+      if (path !== '/v1/sealed' || probes > 0) return answer;
+      probes += 1;
+      return forward();
+    };
+    const held = await rider.session();
+    // Marked, and no hybrid key trusted: nothing is sent, and no negative answer is kept.
+    expect(await held()).toBe('no-hybrid-key');
+    expect(rider.state()).toMatchObject({ hybridRequired: true, negativeSerial: undefined });
+  });
+
   it('counts a probe’s answer only from a SEALED reply: a plaintext one is no answer, and the back-off holds', async () => {
     const { w, send, seen, edge } = await world();
     const rider = await device(send, w);
@@ -277,6 +305,18 @@ describe('"probes only" — #3913, ADR 0109 D-5 limit 2', () => {
     expect(await rider.ask()).toBe(200);
     expect(sealedPosts(seen, from)).toHaveLength(2);
     expect(rider.state().probesOnly).toBe(false);
+  });
+
+  it('also follows a reply padded past the answer limit: too large is no readable reply either', async () => {
+    const { w, send, edge } = await world();
+    const rider = await device(send, w);
+    expect(rider.state()).toMatchObject({ probesOnly: false });
+    edge.rewrite = (path, _request, forward) =>
+      path === '/v1/sealed'
+        ? Promise.resolve(Response.json({ padding: 'x'.repeat(1_100_000) }, { status: 200 }))
+        : forward();
+    expect(await rider.ask()).toBe('too-large');
+    expect(rider.state().probesOnly).toBe(true);
   });
 
   it('a plaintext sealed_version_refused sends the device back to the probe, once — never "update the app"', async () => {
@@ -354,6 +394,27 @@ describe('the mark — #3913, ADR 0109 D-5', () => {
     expect(outcome.kind).not.toBe('connected');
     expect(sealedPosts(seen).filter((each) => each.v === 1)).toEqual([]);
     expect(readHybridState(storage, testing.TEST_ORIGIN).hybridRequired).toBe(true);
+  });
+
+  it('is set by a verified hybrid statement even when no hybrid key is trusted (D-5 source 2)', async () => {
+    const { w, send, edge } = await world();
+    const rider = await device(send, w);
+    const keysUrl = `${testing.TEST_ORIGIN}/v1/instance/keys`;
+    const served = async () => w.instance.handler(new Request(keysUrl));
+    await w.instanceKeys.rotate({ hybrid: true });
+    const old = await (await served()).text();
+    await w.instanceKeys.rotate({ hybrid: true });
+    // The device now holds trust at the newest serial, and then loses the mark.
+    await rider.port.keys();
+    rider.storage.removeItem(HYBRID_STATE_STORAGE_KEY);
+    expect(rider.state().hybridRequired).toBe(false);
+    // The edge replays the older, validly signed statements: older than the record.
+    edge.rewrite = async (path, _request, forward) =>
+      path === '/v1/instance/keys'
+        ? new Response(old, { headers: { 'content-type': 'application/json' } })
+        : forward();
+    await rider.port.keys();
+    expect(rider.state().hybridRequired).toBe(true);
   });
 
   it('never seals v: 1 once held: with the hybrid statements stripped, nothing is sent', async () => {

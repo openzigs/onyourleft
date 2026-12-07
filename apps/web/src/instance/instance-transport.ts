@@ -868,13 +868,14 @@ export function sealedInstance(
     else if (!answer.sealed && key.hybrid !== true) keep({ probesOnly: true });
   }
 
-  /** A `v: 1` request that got no answer at all: probes only, then the error as it was. */
+  /**
+   * A `v: 1` request that got no readable reply: probes only, then the error as
+   * it was. EVERY unreachable error raised after the send counts — a reply
+   * padded past the limit (`too-large`) is as unreadable as none, and an edge
+   * must not hide D-5 limit 2 behind it.
+   */
   function unanswered(key: SealedInstanceKey, error: unknown): never {
-    if (
-      error instanceof InstanceUnreachableError &&
-      error.why === 'no-answer' &&
-      key.hybrid !== true
-    ) {
+    if (error instanceof InstanceUnreachableError && key.hybrid !== true) {
       keep({ probesOnly: true });
     }
     throw error;
