@@ -770,6 +770,7 @@ export interface Identity {
    */
   redeemBillingToken(
     token: unknown,
+    client: string | null,
   ): Promise<Outcome<{ billingSession: string; expiresAt: number }>>;
   /** Give an address for recovery: mails a code to confirm it, and binds nothing (#865). */
   setRecoveryEmail(caller: Caller, address: unknown): Promise<Outcome<null>>;
@@ -1158,6 +1159,10 @@ export function createIdentity(options: IdentityOptions): Identity {
   const sessionlessSealed = createRateLimiter(limits.sessionlessSealedPerAddress, now);
   const noticesPerAddress = createRateLimiter(limits.noticesPerAddress, now);
   const usernameChecks = createRateLimiter(limits.usernameChecksPerAddress, now);
+  // Every try at a billing code is counted per client address (#3509): the
+  // route is plaintext and unauthenticated, and each try takes the store's
+  // write lock. The same ceiling as an emailed confirmation's.
+  const billingRedemptions = createRateLimiter(limits.confirmationsPerAddress, now);
   const signInMailsPerUsername = createRateLimiter(limits.signInMailsPerUsername, now);
   const usernames = options.usernames ?? DEFAULT_USERNAMES;
   const linkBase = mailLinkBase(origin, options.tlsEndsOnBox === true);
@@ -1490,7 +1495,12 @@ export function createIdentity(options: IdentityOptions): Identity {
     // answer that says a name exists is rate-limited, per client address.
     if (username !== undefined) {
       if (!usernameChecks.allow(clientKey(address))) return refuse('rate_limited');
-      if ((await store.findAthleteByUsername(username)) !== undefined) {
+      // Not on an invite-only instance: the look would answer a stranger with
+      // no invite whether a name exists (ADR 0105 D-2.2 accepts that only where
+      // an invited or approved person reaches sign-up). There the write checks
+      // the invite first and the name second, in one transaction, so a taken
+      // name is told to a holder of a spendable invitation and to nobody else.
+      if (!invited && (await store.findAthleteByUsername(username)) !== undefined) {
         return refuse('username_taken');
       }
     }
@@ -2162,9 +2172,11 @@ export function createIdentity(options: IdentityOptions): Identity {
       return Promise.resolve({ ok: true, value: null });
     },
 
-    async redeemBillingToken(token) {
+    async redeemBillingToken(token, client) {
       if (mailer === undefined || linkBase === undefined) return refuse('not_found');
       if (typeof token !== 'string') return invalid('token', 'must be a string');
+      if (!billingRedemptions.allow(clientKey(client))) return refuse('rate_limited');
+
       const billingSession = randomToken(32);
       const at = seconds();
       const expiresAt = at + BILLING_SESSION_LIFETIME_SECONDS;

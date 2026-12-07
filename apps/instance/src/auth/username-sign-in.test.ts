@@ -34,6 +34,7 @@ import {
   type IdentityInstance,
   type TestDevice,
 } from './identity-testing.ts';
+import { startModerationWorld } from '../moderation/moderation-testing.ts';
 import { MAIL_LINK_PAGE_HEADERS, PAGE_SCRIPT, PAGE_SCRIPT_SHA256 } from './mail-link-page.ts';
 import {
   billingMailText,
@@ -186,6 +187,32 @@ describe('a username at sign-up and after (#3509)', () => {
     expect(codeIn(await w.signIn(await testDevice(), { username: 'free-name' }))).toBe(
       'rate_limited',
     );
+  });
+
+  it('on an invite-only instance tells a taken name to the holder of a spendable invitation and to nobody else', async () => {
+    const w = await startModerationWorld({
+      emailRecovery: true,
+      usernames: 'on',
+      registration: 'invite',
+    });
+    world = w;
+    expect((await w.as(w.owner, 'POST', '/v1/auth/username', { username: 'anna' })).status).toBe(
+      200,
+    );
+    // No invitation: a name that is held and one that is free answer alike.
+    const bogus = 'aaaa-bbbb-cccc-dddd';
+    const taken = await w.signIn(await testDevice(), { username: 'anna', inviteCode: bogus });
+    const free = await w.signIn(await testDevice(), { username: 'free-name', inviteCode: bogus });
+    expect(codeIn(taken)).toBe('code_unknown');
+    expect(codeIn(free)).toBe('code_unknown');
+    // A spendable invitation reaches the name, and a refusal spends nothing.
+    const { inviteCode } = (
+      await w.as(w.owner, 'POST', '/v1/moderation/invites', { reason: 'Tuesday group' })
+    ).body as { inviteCode: string };
+    const held = await w.signIn(await testDevice(), { username: 'anna', inviteCode });
+    expect(codeIn(held)).toBe('username_taken');
+    const used = await w.signIn(await testDevice(), { username: 'free-name', inviteCode });
+    expect(used.status, JSON.stringify(used.body)).toBe(200);
   });
 
   it('is chosen or changed later by the rider, and another’s name is refused, rate-limited per athlete', async () => {
@@ -484,6 +511,21 @@ describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
     expect(mailed.subject).toBe(billingMailText(mailed.token).subject);
     return { anna, token: mailed.token };
   }
+
+  it('counts every try at a code per client address, so a flood of guesses is refused before the store', async () => {
+    const w = await start({
+      tlsEndsOnBox: true,
+      limits: { ...DEFAULT_LIMITS, confirmationsPerAddress: { limit: 2, windowMs: 10 * 60_000 } },
+    });
+    const { token } = await billed(w);
+    const guess = (body: unknown) => w.call('POST', '/v1/billing/session', { body, plain: true });
+    expect(codeIn(await guess({ token: 'wrong-wrong-wrong' }))).toBe('code_unknown');
+    expect(codeIn(await guess({ token: 'wrong-wrong-wrong' }))).toBe('code_unknown');
+    // Over the limit even the right code is refused, and spent nothing.
+    expect(codeIn(await guess({ token }))).toBe('rate_limited');
+    w.clock.ms += 10 * 60_000 + 1;
+    expect((await guess({ token })).status).toBe(200);
+  });
 
   it('is redeemed by a POST alone, once: a GET spends nothing', async () => {
     const w = await start({ tlsEndsOnBox: true });

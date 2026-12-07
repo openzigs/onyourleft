@@ -608,16 +608,25 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     operationId: 'createBillingSession',
     reaches: 'own',
     summary:
-      'Spend a billing code for a billing session, good for an hour, that reaches billing alone (#3509, ADR 0105 D-2.3): ONLY by this POST, from the page’s own button or its typed code, and never by the GET that opening a link makes — a mail scanner that fetches a link spends nothing. Its address is re-checked as it is spent (`address_unbound`). The session is no session of the device routes: every one of them answers it `unauthenticated`. In plaintext, as the page is a browser, and `not_found` where `POST /v1/billing/mail` is.',
+      'Spend a billing code for a billing session, good for an hour, that reaches billing alone (#3509, ADR 0105 D-2.3): ONLY by this POST, from the page’s own button or its typed code, and never by the GET that opening a link makes — a mail scanner that fetches a link spends nothing. Its address is re-checked as it is spent (`address_unbound`). The session is no session of the device routes: every one of them answers it `unauthenticated`. Counted per client address (`rate_limited`), as every try at a code takes the store’s write lock. In plaintext, as the page is a browser, and `not_found` where `POST /v1/billing/mail` is.',
     identity: true,
     request: object({ token: string }),
-    errors: ['validation_failed', 'code_unknown', 'code_used', 'code_expired', 'address_unbound'],
+    errors: [
+      'validation_failed',
+      'code_unknown',
+      'code_used',
+      'code_expired',
+      'address_unbound',
+      'rate_limited',
+    ],
     response: {
       contentType: 'application/json',
       schema: object({ billingSession: string, expiresAt: integer }),
     },
     handle: async (context) =>
-      answer(await identityOf(context).redeemBillingToken(context.json.token)),
+      answer(
+        await identityOf(context).redeemBillingToken(context.json.token, context.client.address),
+      ),
   },
   {
     method: 'GET',
