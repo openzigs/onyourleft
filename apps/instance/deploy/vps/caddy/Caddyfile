@@ -28,6 +28,16 @@
 		# HTTP/3 off: no UDP 443 (ufw allows none). Rooms are WebSocket over
 		# TLS on TCP 443 (ADR 0037 D-3), so this costs them nothing.
 		protocols h1 h2
+
+		# A connection that has sent no request header after 10 s is closed
+		# (#3850). Caddy's default is a minute; the time covers the TLS
+		# handshake too, and an idle connection held open with nothing sent is
+		# one of the open files the firewall's per-source cap rations. A
+		# rider's request header arrives in well under a second. Only the
+		# wait for the header: a room socket, once upgraded, is not touched.
+		timeouts {
+			read_header 10s
+		}
 	}
 
 	# NO address and NO request header in Caddy's output (the privacy policy:
