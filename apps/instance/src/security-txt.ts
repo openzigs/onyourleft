@@ -17,15 +17,27 @@
  * of 2026-12-04: an instance never publishes a contact its operator did not
  * choose. One without the other is a refusal to start, naming the missing one.
  *
- * ⚠️ **An `Expires` in the past, or more than a year ahead, is a refusal to
- * start** (RFC 9116 §2.5.5: the file must not be served expired, and should
- * expire within a year so that it is read again). That makes an expired date a
- * stopped instance at its next restart: renew it before then.
- * `deploy/vps/check.sh --outside` fails once fewer than 30 days are left, so
- * the checklist says so first.
+ * **An `Expires` more than a year ahead is a refusal to start** (RFC 9116
+ * §2.5.5: the file should expire within a year, so that it is read again): it
+ * is wrong when written. **One that has passed is not** (#3882, the owner's
+ * ruling of 2026-12-07): a date that was valid must never take the instance
+ * down with no change by anyone, at a restart or a deploy. RFC 9116 §2.5.5
+ * says the file must not be served expired, so the route compares `Expires`
+ * with the clock on EACH request ({@link securityTxtExpired}) and answers
+ * `404` from that moment on, and the first time it does — at start, or at the
+ * first request after — it logs one line naming
+ * `OYL_INSTANCE_SECURITY_EXPIRES`. It never exits over it. On the VPS deploy,
+ * `deploy/vps/deploy.sh` refuses a date that has passed or is 30 days away or
+ * less before it changes anything, and `check.sh --inside`, which the daily
+ * check runs, fails 30 days before.
  *
  * Nothing here is a secret or a coordinate: the file is public by design.
  */
+
+import { logEvent, type LogSink } from './log.ts';
+
+/** The event the one line about an `Expires` that has passed is logged under (#3882). */
+export const SECURITY_TXT_LOG_EVENT = 'security-txt';
 
 /** The file's path, which RFC 9116 §3 fixes. */
 export const SECURITY_TXT_PATH = '/.well-known/security.txt';
@@ -78,7 +90,9 @@ function contactOf(value: string): string | null {
 
 /**
  * Read the settings; every problem is pushed onto `problems`, as `readConfig`
- * collects them. `null` is no file. `now` is the start's own clock.
+ * collects them. `null` is no file. `now` is the start's own clock, for the
+ * year-ahead limit only: an `Expires` that has passed is read as any other,
+ * and {@link securityTxtExpired} keeps it unserved.
  */
 export function readSecurityTxtSettings(
   raw: RawSecurityTxtSettings,
@@ -118,10 +132,6 @@ export function readSecurityTxtSettings(
       problems.push(
         'OYL_INSTANCE_SECURITY_EXPIRES must be an RFC 3339 time, such as 2027-06-01T00:00:00Z.',
       );
-    } else if (at <= now.getTime()) {
-      problems.push(
-        'OYL_INSTANCE_SECURITY_EXPIRES is in the past: security.txt must not be served expired (RFC 9116 §2.5.5). Set a time within the next year.',
-      );
     } else if (at > yearAhead.getTime()) {
       problems.push(
         'OYL_INSTANCE_SECURITY_EXPIRES is more than a year ahead: RFC 9116 §2.5.5 asks for less than a year, so that the file is read again. Set a time within the next year.',
@@ -158,4 +168,30 @@ export function securityTxt(settings: SecurityTxtSettings): string {
     `Canonical: ${settings.canonical}`,
     '',
   ].join('\n');
+}
+
+/** The settings whose expiry has been logged: one line a process, never one a request. */
+const expiryLogged = new WeakSet<SecurityTxtSettings>();
+
+/**
+ * Whether the file has expired at `now`, Unix milliseconds (#3882): from its
+ * `Expires` on, it is not served (RFC 9116 §2.5.5). The first time this finds
+ * it so for these settings, it logs one line naming
+ * `OYL_INSTANCE_SECURITY_EXPIRES`, and never again: a scanner asking every
+ * minute is not a line every minute. Never the date or the contact.
+ */
+export function securityTxtExpired(
+  settings: SecurityTxtSettings,
+  now: number,
+  log: LogSink,
+): boolean {
+  if (Date.parse(settings.expires) > now) return false;
+  if (!expiryLogged.has(settings)) {
+    expiryLogged.add(settings);
+    logEvent(log, SECURITY_TXT_LOG_EVENT, {
+      state: 'expired',
+      variable: 'OYL_INSTANCE_SECURITY_EXPIRES',
+    });
+  }
+  return true;
 }

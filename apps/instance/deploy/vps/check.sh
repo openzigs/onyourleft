@@ -302,11 +302,10 @@ check_edge() {
   fi
 }
 
-# The fewest days security.txt's Expires may still be ahead (#3733). The
-# instance refuses to start with an Expires in the past, so a date left to
-# run out is an instance that does not come back from its next restart: this
-# line fails a month before that. The line's name says 30; keep them together.
-SECURITY_TXT_MIN_DAYS=30
+# The fewest days security.txt's Expires may still be ahead: lib.sh's, which
+# deploy.sh holds too (#3882). Once it has passed the instance answers 404 for
+# the file and keeps running, so these lines fail a month before.
+SECURITY_TXT_MIN_DAYS="${VPS_SECURITY_TXT_MIN_DAYS}"
 # The most: RFC 9116 section 2.5.5 asks for less than a year, and the
 # instance refuses more than a year at start. 366 days, for a leap year.
 SECURITY_TXT_MAX_DAYS=366
@@ -331,7 +330,7 @@ check_security_txt() {
       return
       ;;
     *)
-      vps_fail "${name}" "not served; set OYL_INSTANCE_SECURITY_CONTACT and OYL_INSTANCE_SECURITY_EXPIRES in .env"
+      vps_fail "${name}" "not served; set OYL_INSTANCE_SECURITY_CONTACT and OYL_INSTANCE_SECURITY_EXPIRES in .env, or a later Expires if it has passed"
       return
       ;;
   esac
@@ -821,6 +820,37 @@ check_stack_environment() {
   fi
 }
 
+# check_security_txt_expiry: security.txt's Expires, as the running instance
+# has it in its environment (what it serves, which .env may not be yet), is an
+# RFC 3339 time more than SECURITY_TXT_MIN_DAYS days away (#3882). Once it has
+# passed the instance answers 404 for the file and keeps running, so this is
+# the line that says so, a month before, and the daily check runs it. Unset is
+# a FAIL too: the hosted box serves the file (section 5.1 of vps.md). Nothing
+# it read is printed.
+check_security_txt_expiry() {
+  local name="inside: security.txt's Expires is more than ${SECURITY_TXT_MIN_DAYS} days away"
+  local id service rest found='' expires='' epoch
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = instance ] || continue
+    found=1
+    expires="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null |
+      sed -n 's/^OYL_INSTANCE_SECURITY_EXPIRES=//p' | head -n 1)"
+    break
+  done
+  if [ -z "${found}" ]; then
+    vps_fail "${name}" "no instance container is running"
+  elif [ -z "${expires}" ]; then
+    vps_fail "${name}" "the instance has no OYL_INSTANCE_SECURITY_EXPIRES; set it and OYL_INSTANCE_SECURITY_CONTACT in .env"
+  elif ! epoch="$(vps_iso_epoch "${expires}")"; then
+    vps_fail "${name}" "the instance's OYL_INSTANCE_SECURITY_EXPIRES is not an RFC 3339 time"
+  elif [ $((epoch - $(date +%s))) -le $((SECURITY_TXT_MIN_DAYS * 86400)) ]; then
+    vps_fail "${name}" "it has passed or is ${SECURITY_TXT_MIN_DAYS} days away or less; set a later OYL_INSTANCE_SECURITY_EXPIRES in .env and start the instance again"
+  else
+    vps_pass "${name}"
+  fi
+}
+
 # --- inside: alerting (#3732) --------------------------------------------------
 
 # Where alerting.sh puts the host's side of alerting. The defaults are the
@@ -1236,6 +1266,7 @@ inside() {
   check_stack_images
   check_stack_secrets
   check_stack_environment
+  check_security_txt_expiry
   check_no_trackers
   check_login_pushes
   check_alerting_timers

@@ -2,10 +2,17 @@
 
 /**
  * `/.well-known/security.txt` (#3733, RFC 9116): unset is a `404`, set is the
- * file a scanner or a researcher reads, both through the real listener; and
- * an `Expires` in the past or more than a year ahead stops the instance at
- * start, naming the variable — through `readConfig` and through `node
- * src/main.ts` itself, so `serve.ts`'s wiring is held too.
+ * file a scanner or a researcher reads, both through the real listener; an
+ * `Expires` more than a year ahead stops the instance at start, naming the
+ * variable. One that has passed does NOT (#3882): the instance starts, the
+ * route compares the date with the clock on each request and answers `404`
+ * from it on, and one line names the variable — through `readConfig`, the
+ * listener, and `node src/main.ts` itself, so `serve.ts`'s and `instance.ts`'s
+ * wiring is held too.
+ *
+ * The listener's cases set the clock with Vitest's fake `Date` alone (the
+ * timers stay real, so the listener runs as it does): a date fixed in a test
+ * is never a test that starts failing on a day.
  */
 
 import { spawn } from 'node:child_process';
@@ -14,11 +21,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { readConfig } from './config.ts';
+import { isProblem } from './log.ts';
 import { startTestInstance, type TestInstance } from './instance-testing.ts';
-import { SECURITY_TXT_PATH } from './security-txt.ts';
+import { SECURITY_TXT_LOG_EVENT, SECURITY_TXT_PATH } from './security-txt.ts';
 import { migrateForDeploy } from './store/serving.ts';
 
 const COMMIT = 'fedcba9876543210fedcba9876543210fedcba98';
@@ -31,6 +39,7 @@ const INSTANCE = fileURLToPath(new URL('..', import.meta.url));
 let instance: TestInstance | undefined;
 let directory: string | undefined;
 afterEach(async () => {
+  vi.useRealTimers();
   await instance?.listening.close();
   instance = undefined;
   if (directory !== undefined) await rm(directory, { recursive: true, force: true });
@@ -68,6 +77,8 @@ describe('security.txt through the listener (#3733)', () => {
   });
 
   it('is served as text/plain with Contact, Expires and Canonical, from the settings read at start', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     const config = read({ contact: ` ${CONTACT} `, expires: '2027-06-01T00:00:00+01:00' });
     expect(config.ok).toBe(true);
     instance = await startTestInstance({ config: config.ok ? config.config : {} });
@@ -93,15 +104,58 @@ describe('security.txt through the listener (#3733)', () => {
   });
 });
 
-describe('security.txt refusals at start (#3733)', () => {
-  it('refuses an Expires in the past, or at this very moment, naming the variable', () => {
+/** The lines the test instance logged about security.txt's expiry. */
+const expiryLines = (lines: readonly string[]): string[] =>
+  lines.filter((line) => line.includes(`"event":"${SECURITY_TXT_LOG_EVENT}"`));
+
+describe('an Expires that has passed (#3882): the instance runs, the file is hidden', () => {
+  it('starts: readConfig takes an Expires in the past, or at this very moment', () => {
     for (const expires of ['2026-12-05T12:00:00Z', NOW.toISOString()]) {
       const result = read({ contact: CONTACT, expires });
-      expect(result.ok).toBe(false);
-      expect(problemsOf(result)).toContain('OYL_INSTANCE_SECURITY_EXPIRES is in the past');
+      expect(problemsOf(result)).toBe('');
+      expect(result.ok && result.config.securityTxt?.expires).toBe(new Date(expires).toISOString());
     }
   });
 
+  it('is served until the moment Expires passes, then answers 404 on the clock of each request, logging one line naming the variable', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const config = read({ contact: CONTACT, expires: '2026-12-06T13:00:00Z' });
+    instance = await startTestInstance({ config: config.ok ? config.config : {} });
+    const status = async (path: string): Promise<number> =>
+      (await fetch(`${instance?.url ?? ''}${path}`)).status;
+
+    expect(await status(SECURITY_TXT_PATH)).toBe(200);
+    vi.setSystemTime(new Date('2026-12-06T12:59:59.999Z'));
+    expect(await status(SECURITY_TXT_PATH)).toBe(200);
+    expect(expiryLines(instance.lines)).toEqual([]);
+
+    // The instance started before the date: the settings read at start are
+    // the same, and still the file is not served once the date has passed.
+    vi.setSystemTime(new Date('2026-12-06T13:00:00.000Z'));
+    const expired = await fetch(`${instance.url}${SECURITY_TXT_PATH}`);
+    expect(expired.status).toBe(404);
+    expect(await expired.text()).not.toContain('Contact:');
+    vi.setSystemTime(new Date('2027-03-01T00:00:00.000Z'));
+    expect(await status(SECURITY_TXT_PATH)).toBe(404);
+    // Still running: nothing exits over a date.
+    expect(await status('/health')).toBe(200);
+
+    // One line, however many requests: the variable, never the date or the contact.
+    const said = expiryLines(instance.lines);
+    expect(said).toHaveLength(1);
+    const line = JSON.parse(said[0] ?? '{}') as Record<string, unknown>;
+    expect(line).toEqual({
+      event: SECURITY_TXT_LOG_EVENT,
+      state: 'expired',
+      variable: 'OYL_INSTANCE_SECURITY_EXPIRES',
+    });
+    // A problem line, so the owner's Operate area shows it (#2614).
+    expect(isProblem(line)).toBe(true);
+  });
+});
+
+describe('security.txt refusals at start (#3733)', () => {
   it('refuses an Expires more than a year ahead, and takes one a year ahead to the millisecond', () => {
     const late = read({ contact: CONTACT, expires: '2027-12-06T12:00:00.001Z' });
     expect(late.ok).toBe(false);
@@ -236,16 +290,27 @@ describe('the entry point reads security.txt from its environment (#3733, serve.
     expect(started.body).toContain(`Canonical: ${ORIGIN}/.well-known/security.txt\n`);
   });
 
-  it('does not start with an expired Expires, and says which variable', async () => {
-    const started = await start(
-      {
-        OYL_INSTANCE_ORIGIN: ORIGIN,
-        OYL_INSTANCE_SECURITY_CONTACT: CONTACT,
-        OYL_INSTANCE_SECURITY_EXPIRES: '2020-01-01T00:00:00Z',
-      },
-      '/health',
-    );
-    expect(started.code).toBe(1);
-    expect(started.printed).toContain('OYL_INSTANCE_SECURITY_EXPIRES is in the past');
+  const EXPIRED = {
+    OYL_INSTANCE_ORIGIN: ORIGIN,
+    OYL_INSTANCE_SECURITY_CONTACT: CONTACT,
+    OYL_INSTANCE_SECURITY_EXPIRES: '2020-01-01T00:00:00Z',
+  };
+
+  it('starts with an Expires that has passed, and says so at start, naming the variable (#3882)', async () => {
+    // `/health`, so the line can only be the start's own.
+    const started = await start(EXPIRED, '/health');
+    expect(started.code).toBeNull();
+    expect(started.body).toContain('ok');
+    const said = expiryLines(started.printed.split('\n'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('"variable":"OYL_INSTANCE_SECURITY_EXPIRES"');
+  });
+
+  it('answers 404 for the expired file, and says so once (#3882)', async () => {
+    const started = await start(EXPIRED, SECURITY_TXT_PATH);
+    expect(started.code).toBeNull();
+    expect(started.body).toContain('not_found');
+    expect(started.body).not.toContain('Contact:');
+    expect(expiryLines(started.printed.split('\n'))).toHaveLength(1);
   });
 });

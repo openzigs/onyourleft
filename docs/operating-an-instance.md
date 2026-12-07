@@ -128,12 +128,19 @@ and there is **no default**:
 
 - **Neither set: `404`.** An instance never publishes a contact its operator did not choose.
 - **One without the other, or no origin, is a refusal to start**, naming what is missing.
-- ⚠️ **An `Expires` in the past, or more than a year ahead, is a refusal to start**, naming
-  `OYL_INSTANCE_SECURITY_EXPIRES` (RFC 9116 asks for less than a year, and an expired file must not
-  be served). So a date left to run out stops the instance at its **next restart**. Renew it well
-  before: on the VPS deploy, `check.sh --outside` fails once 30 days or fewer are left. Set the new
-  date in `.env`, start the instance again so it reads it (on the VPS deploy,
-  [`self-hosting/vps.md`](self-hosting/vps.md) section 5.1 says how), then run `check.sh --outside`.
+- **An `Expires` more than a year ahead is a refusal to start**, naming
+  `OYL_INSTANCE_SECURITY_EXPIRES` (RFC 9116 asks for less than a year).
+- ⚠️ **An `Expires` that has passed is not a refusal to start**
+  ([#3882](https://github.com/openzigs/onyourleft/issues/3882)): an expired file must not be served,
+  so from that moment the instance answers `404` for it, and keeps running. It compares the date with
+  the clock on each request, so an instance started before the date stops serving the file at it. The
+  first time it does, at start or at the first request after, it logs one line, `"event":"security-txt"`
+  with `"state":"expired"` and the variable's name, which the Operate area lists among its problems.
+  Renew it well before: on the VPS deploy, `check.sh --inside` (which the daily check runs) and
+  `check.sh --outside` fail once 30 days or fewer are left, and `deploy.sh` refuses to deploy with a
+  date that close, before it changes anything. Set the new date in `.env`, start the instance again so
+  it reads it (on the VPS deploy, [`self-hosting/vps.md`](self-hosting/vps.md) section 5.1 says how),
+  then run `check.sh --outside`.
 
 ## Inside the container: there is no shell
 

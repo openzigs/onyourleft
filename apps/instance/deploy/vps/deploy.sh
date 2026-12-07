@@ -23,6 +23,15 @@
 # hand-written reader quite does, and is the check that decides; its message
 # is never printed, as it may quote .env, only a required name it reports.
 #
+# A deploy, not a rollback, also refuses there a security.txt Expires
+# (OYL_INSTANCE_SECURITY_EXPIRES, from the environment or .env, as Compose
+# reads it) that is not an RFC 3339 time, has passed, or is
+# VPS_SECURITY_TXT_MIN_DAYS (lib.sh: 30) days away or less (#3882): the
+# instance answers 404 for the file once it has passed, so a deploy is where
+# it is renewed. Before the lock, so nothing was changed; never the value.
+# Unset is no file, and nothing to check. A rollback does not ask: it is the
+# way back from a bad deploy, and must not wait on a renewal.
+#
 # What a deploy does, in order. Each step prints one PASS or FAIL line, and the
 # first FAIL stops it with a non-zero exit. Nothing is built before step 2 has
 # passed, and nothing is stopped before step 5 has.
@@ -133,6 +142,10 @@ set -uo pipefail
 # runs it. A function's body is read whole before it runs.
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Read whole now, before step 3's checkout can change it: vps_iso_epoch and
+# VPS_SECURITY_TXT_MIN_DAYS (#3882).
+# shellcheck source=apps/instance/deploy/vps/lib.sh
+. "${HERE}/lib.sh"
 STATE="${HERE}/.deployed"
 LOCK="${HERE}/.deployed.lock"
 ANCHOR="${HERE}/release-key-fingerprint.txt"
@@ -266,28 +279,51 @@ required_names() {
     grep -vx OYL_INSTANCE_IMAGE
 }
 
+# env_value <name>: the value Compose interpolates for <name>: the
+# environment's, else the last line of .env that sets it (`NAME=` or
+# `NAME:`), read as Compose reads a dotenv value: inside its quotes, or up to
+# a `#` after a space. A value that starts with `#` is a value to Compose, not
+# a comment. Never printed by any caller.
+env_value() {
+  local name="$1" value
+  if [ -n "${!name:-}" ]; then
+    printf '%s' "${!name}"
+    return
+  fi
+  value="$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*[=:][[:space:]]*//p" "${HERE}/.env" |
+    tail -n 1)"
+  case "${value}" in
+    \"*) value="${value#\"}" value="${value%%\"*}" ;;
+    \'*) value="${value#\'}" value="${value%%\'*}" ;;
+    *) value="$(sed -E -e 's/[[:space:]]+#.*$//' -e 's/[[:space:]]+$//' <<< "${value}")" ;;
+  esac
+  printf '%s' "${value}"
+}
+
 # required_unset <compose file>: the variables the file requires that neither
 # .env nor the environment gives a value: comma-separated names, never a
 # value. Compose reads the whole file for every command, so one of these
 # missing fails each of them, `ps` included. The early check, before Docker is
 # asked; compose_reads_env is Compose's own answer, once Docker is reachable.
 required_unset() {
-  local name value missing=''
+  local name missing=''
   while IFS= read -r name; do
-    [ -z "${!name:-}" ] || continue
-    # The last line that sets it (`NAME=` or `NAME:`), as Compose reads a
-    # dotenv value: inside its quotes, or up to a `#` after a space. A value
-    # that starts with `#` is a value to Compose, not a comment.
-    value="$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*[=:][[:space:]]*//p" "${HERE}/.env" |
-      tail -n 1)"
-    case "${value}" in
-      \"*) value="${value#\"}" value="${value%%\"*}" ;;
-      \'*) value="${value#\'}" value="${value%%\'*}" ;;
-      *) value="$(sed -E -e 's/[[:space:]]+#.*$//' -e 's/[[:space:]]+$//' <<< "${value}")" ;;
-    esac
-    [ -n "${value}" ] || missing="${missing:+${missing}, }${name}"
+    [ -n "$(env_value "${name}")" ] || missing="${missing:+${missing}, }${name}"
   done < <(required_names "$1")
   printf '%s' "${missing}"
+}
+
+# security_txt_expiry: the deploy's refusal of a security.txt Expires that is
+# not an RFC 3339 time, has passed, or is VPS_SECURITY_TXT_MIN_DAYS days away
+# or less (#3882; the header says why). Unset is no file: nothing to check.
+security_txt_expiry() {
+  local value epoch
+  value="$(env_value OYL_INSTANCE_SECURITY_EXPIRES)"
+  [ -n "${value}" ] || return 0
+  epoch="$(vps_iso_epoch "${value}")" ||
+    stop 'preflight -- OYL_INSTANCE_SECURITY_EXPIRES in .env is not an RFC 3339 time, such as 2027-06-01T00:00:00Z; nothing was changed'
+  [ $((epoch - $(date +%s))) -gt $((VPS_SECURITY_TXT_MIN_DAYS * 86400)) ] ||
+    stop "preflight -- OYL_INSTANCE_SECURITY_EXPIRES in .env has passed or is ${VPS_SECURITY_TXT_MIN_DAYS} days away or less: set a later time, within the next year, and deploy again; nothing was changed"
 }
 
 # compose_reads_env <image> <what>: Compose's own reading of .env against the
@@ -688,6 +724,7 @@ main() {
   missing="$(required_unset "${HERE}/compose.yaml")"
   [ -z "${missing}" ] ||
     stop "preflight -- .env beside compose.yaml gives no value for ${missing}: instance.env.example says what each is"
+  [ "${mode}" = rollback ] || security_txt_expiry
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
   command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'

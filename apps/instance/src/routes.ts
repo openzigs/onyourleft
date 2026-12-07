@@ -13,7 +13,7 @@ import { OPERATE_ROUTES } from './operate/routes.ts';
 import { pageResponse } from './html.ts';
 import { LEGAL_PAGE_PATH, legalPage } from './legal.ts';
 import { TERMS_PAGE_PATH, termsPage } from './terms.ts';
-import { SECURITY_TXT_PATH, securityTxt } from './security-txt.ts';
+import { SECURITY_TXT_PATH, securityTxt, securityTxtExpired } from './security-txt.ts';
 import { assessReadiness } from './readiness.ts';
 import { json, type Route, type Schema } from './route-kit.ts';
 import { HISTORY_ROUTES } from './history/routes.ts';
@@ -157,11 +157,13 @@ export const ROUTES: readonly Route[] = [
     operationId: 'getSecurityTxt',
     reaches: 'own',
     summary:
-      'Where to report a vulnerability in this instance (RFC 9116, #3733): Contact, Expires and Canonical, from the operator’s settings. `not_found` when the operator set none.',
+      'Where to report a vulnerability in this instance (RFC 9116, #3733): Contact, Expires and Canonical, from the operator’s settings. `not_found` when the operator set none, and from the moment its Expires passes (#3882): an expired file is never served.',
     errors: ['not_found'],
     response: { contentType: 'text/plain' },
-    handle: ({ config }) =>
-      config.securityTxt === null
+    // #3882: the clock on each request, not the start's, so an instance
+    // started before the date stops serving the file at it.
+    handle: ({ config, log }) =>
+      config.securityTxt === null || securityTxtExpired(config.securityTxt, Date.now(), log)
         ? errorResponse('not_found')
         : new Response(securityTxt(config.securityTxt), {
             headers: { 'content-type': 'text/plain; charset=utf-8' },

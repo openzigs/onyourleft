@@ -118,6 +118,7 @@ fixture_git init --quiet --initial-branch=main "${SEED}"
 V="${SEED}/apps/instance/deploy/vps"
 mkdir -p "${V}" "${SEED}/scripts"
 cp "${DEPLOY}" "${V}/deploy.sh"
+cp "${HERE}/lib.sh" "${V}/lib.sh"
 printf '# The pinned test key.\n%s\n' "$(printf '%s' "${PINNED}" | sed 's/..../& /g')" > "${V}/release-key-fingerprint.txt"
 # Compose's ${NAME:?...} in each, not the shell's.
 # shellcheck disable=SC2016
@@ -1138,6 +1139,59 @@ if [ "${code}" -eq 0 ] && ! grep -qF 'FAIL preflight' <<< "${out}"; then
   ok 'a required value set in the environment instead of .env is not reported missing'
 else
   bad 'a required value set in the environment instead of .env is not reported missing'
+fi
+
+# security.txt's Expires (#3882): the instance answers 404 for the file once
+# it has passed and keeps running, so a deploy refuses one that has passed, is
+# 30 days away or less, or is not an RFC 3339 time, before the lock and
+# before any docker or git call: nothing was changed, and nothing rolls back.
+# Never the value. Times relative to the real clock, which deploy.sh reads.
+in_days() { perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + $ARGV[0] * 86400))' -- "$1"; }
+EXPIRY_PASSED='FAIL preflight -- OYL_INSTANCE_SECURITY_EXPIRES in .env has passed or is 30 days away or less: set a later time, within the next year, and deploy again; nothing was changed'
+EXPIRY_FORM='FAIL preflight -- OYL_INSTANCE_SECURITY_EXPIRES in .env is not an RFC 3339 time, such as 2027-06-01T00:00:00Z; nothing was changed'
+for case in "$(in_days -400)|has passed|${EXPIRY_PASSED}" "$(in_days 10)|is 10 days away|${EXPIRY_PASSED}" \
+  "$(in_days 29.99)|is just under 30 days away|${EXPIRY_PASSED}" "June 2027|is not an RFC 3339 time|${EXPIRY_FORM}"; do
+  IFS='|' read -r value what said <<< "${case}"
+  new_box
+  printf 'OYL_INSTANCE_SECURITY_EXPIRES="%s" # renew\n' "${value}" >> "${BOX}/apps/instance/deploy/vps/.env"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "${said}" ] && [ ! -s "${FAKE_LOG}" ] &&
+    [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed" ] &&
+    ! grep -qF -- "${value}" "${ERR}"; then
+    ok "a security.txt Expires that ${what} is refused before anything, naming the setting and not the value"
+  else
+    out="${out}
+$(cat "${FAKE_LOG}")"
+    bad "a security.txt Expires that ${what} is refused before anything, naming the setting and not the value"
+  fi
+done
+# More than 30 days away deploys; so does none (every other case here); and
+# Compose's precedence holds: the environment's value over .env's.
+new_box
+printf 'OYL_INSTANCE_SECURITY_EXPIRES=%s\n' "$(in_days 31)" >> "${BOX}/apps/instance/deploy/vps/.env"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && ! grep -qF 'FAIL' <<< "${out}"; then
+  ok 'a security.txt Expires more than 30 days away deploys'
+else
+  bad 'a security.txt Expires more than 30 days away deploys'
+fi
+new_box
+printf 'OYL_INSTANCE_SECURITY_EXPIRES=%s\n' "$(in_days -1)" >> "${BOX}/apps/instance/deploy/vps/.env"
+OYL_INSTANCE_SECURITY_EXPIRES="$(in_days 60)" run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && ! grep -qF 'FAIL' <<< "${out}"; then
+  ok "the environment's security.txt Expires is read over .env's, as Compose reads it"
+else
+  bad "the environment's security.txt Expires is read over .env's, as Compose reads it"
+fi
+# A rollback does not ask: it is the way back, and must not wait on a renewal.
+# Docker out of reach is the preflight after this one, so it is what stops it.
+new_box
+printf 'OYL_INSTANCE_SECURITY_EXPIRES=%s\n' "$(in_days -1)" >> "${BOX}/apps/instance/deploy/vps/.env"
+FAKE_DOCKER=down run_deploy --rollback
+if [ "${code}" -ne 0 ] && [ "${out}" = 'FAIL preflight -- Docker cannot be reached: run deploy.sh as sudo -g docker bash apps/instance/deploy/vps/deploy.sh (docs/self-hosting/vps.md, section 6.2)' ]; then
+  ok 'a rollback is not refused over a security.txt Expires'
+else
+  bad 'a rollback is not refused over a security.txt Expires'
 fi
 
 # The box runs hosted-v1.0.0, whose compose file does not need the Alloy values,
