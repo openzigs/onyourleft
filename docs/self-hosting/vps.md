@@ -307,7 +307,9 @@ by mistake, and a server fix that cannot wait needs no app version.
 3. Import the **public** key into the keyring of the user who deploys on the box
    (`gpg --import <public key file>`), and check that `gpg --fingerprint` shows the fingerprint you
    committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
-4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`.
+4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`, in
+   `/usr/local/bin` or another directory on sudo's `secure_path`. `deploy.sh` runs under `sudo`
+   (section 6.2), which replaces your `PATH` with that one, so a tool in your own `~/bin` is not found.
 
 Sign each release on your own computer with `git tag -s hosted-v<version> <commit on main>` and push
 the tag, or let `oyl-release` do both and the deploy (section 6.4).
@@ -325,8 +327,20 @@ from the instance's metrics before it stops anything. If any room is running, it
 counts. `--interrupt-rides` is the only way past that, for a security fix that cannot wait.
 
 ```bash
-bash apps/instance/deploy/vps/deploy.sh hosted-v<major>.<minor>.<patch>
+sudo -g docker bash apps/instance/deploy/vps/deploy.sh hosted-v<major>.<minor>.<patch>
 ```
+
+You are not in the `docker` group (section 2), so `-g docker` gives this one command that group, as
+for `smoke.sh`. It still runs as you, so the clone and your gpg keyring are yours, and sudo asks for your
+password. Run without it, `deploy.sh` stops at once with `FAIL preflight -- Docker cannot be reached`.
+It also stops, before it calls Docker, when `.env` gives no value for a variable `compose.yaml`
+requires, and names each one (never a value). A `.env` from before alerting, without the two
+`OYL_ALLOY_REMOTE_WRITE_*` values, is the usual case: `instance.env.example` says what each is. Once
+Docker answers, it asks Docker Compose itself to read `compose.yaml` with `.env` (`docker compose
+config -q`), which decides: Compose's own message is never printed, since it may quote a line of
+`.env`, only the name of a required variable it says has no value. It checks `.env` both ways again
+against the tag's `compose.yaml` once it has checked the tag out, so a tag that adds a required value
+is refused before anything is built.
 
 In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 
@@ -347,14 +361,20 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    recorded, there is nothing to take the snapshot with, and the deploy is refused even with
    `--interrupt-rides`.
 5. It starts the backup service and Caddy, and **reloads** Caddy's config. A reload keeps every open
-   socket, so a Caddyfile change never needs a restart.
+   socket, so a Caddyfile change never needs a restart. Then it starts Alloy (section 7.1), which
+   brings up a new Alloy image or one that was stopped. When `alloy/` differs between the tag that was
+   running and this one, Alloy is **recreated**, so it reads the new config: Compose does not see a
+   change inside a folder it mounts. It does not send Alloy a `SIGHUP`, because `docker kill -s` marks
+   a container as stopped by hand, and Docker would then leave it stopped after the next reboot. Until
+   `secrets-alloy/` exists (section 7.3), Alloy is not started, and its `PASS` line says so.
 6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
 
 A tag whose commit `.deployed` already records as deployed is not built again, and `.deployed` stays
 as it was, so `--rollback` still goes back to the version before. `.deployed` is written before step 5,
 so a deploy whose last steps failed (Caddy did not reload, say) is recorded but not finished. Running
 the same tag again finishes it: `deploy.sh` checks the recorded commit out, starts the recorded image
-only if it does not answer `/ready`, starts the backup service and Caddy, and reloads Caddy's config. It
+only if it does not answer `/ready`, starts the backup service and Caddy, reloads Caddy's config and
+starts Alloy. It
 prints `PASS deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run
 again` only when every one of those passed, and a `FAIL` line otherwise. On a stack that is already up,
 with nothing in `.env` changed, none of them restarts anything. Running a deploy again after a dropped connection, or after a failed
@@ -376,10 +396,11 @@ output is lost when the connection drops.
 ### 6.3 Roll back
 
 ```bash
-bash apps/instance/deploy/vps/deploy.sh --rollback
+sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
 ```
 
-This goes back to the previous image and the previous tag's checkout. It does not take `.deployed`'s
+This goes back to the previous image and the previous tag's checkout, and starts Alloy as a deploy
+does. It does not take `.deployed`'s
 word for where that is. Before anything stops, it verifies the previous tag again as a deploy does
 (signed by the pinned key, carrying its own name, its commit on `main`). It does this from the clone,
 without fetching, so a rollback does not wait on origin. It refuses unless that tag points at the
@@ -389,6 +410,10 @@ says that there is no signature to check. It restores the pre-deploy
 snapshot first, because the new build's migrations may have moved the database on. Anything written
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
 long it took.
+
+Once the previous image is up, the rollback is recorded in `.deployed` before Caddy and Alloy are
+started. If either of those then fails, do not run `--rollback` again (it would find no previous image
+and refuse); deploy the tag it went back to again, which finishes those steps.
 
 Like a deploy, it first reads the running instance's room counts and stops if any room is running,
 or if the counts or `docker compose ps` cannot be read. Wait for the rooms list to empty, or add
@@ -438,8 +463,8 @@ A release refuses, before it pushes anything or reaches the box, when `OYL_VPS_S
 tracked files, is not on `main`, or is behind or ahead of origin's `main`, or a tag of that name exists
 here or on origin. It signs the tag with the key pinned in `release-key-fingerprint.txt` and checks it as
 `deploy.sh` does; a tag that fails that check is deleted and never pushed. Then it pushes that one tag
-and no other, even with git's `push.followTags` set. It runs `deploy.sh <tag>` in the box's clone,
-prints its `PASS` and `FAIL` lines as they come, with every byte but printable ASCII dropped so that
+and no other, even with git's `push.followTags` set. It runs `sudo -g docker bash deploy.sh <tag>` in
+the box's clone (section 6.2), prints its `PASS` and `FAIL` lines as they come, with every byte but printable ASCII dropped so that
 nothing from the box can send your terminal an escape sequence, and exits with its exit code. Exit 255 is ssh's own:
 the box was not reached, or the connection dropped (below).
 
@@ -452,6 +477,20 @@ If you interrupt a release (Ctrl-C) after it has signed the tag and before it ha
 tag is left in your clone only, and nothing reached origin or the box. Running it again refuses, because
 the tag exists here but not on origin. Delete it with `git tag -d hosted-v<version>` and run
 `oyl-release <version>` again.
+
+Before it signs the tag, `oyl-release` asks for **your sudo password on the box**, without echoing
+it; an empty one is refused there and never sent. For a new release it then tries the password on the
+box with a sudo that runs nothing (`sudo -k -S -p '' -g docker true`), so a password the box refuses
+costs no signed and pushed tag. That is a second SSH login and sudo, and so a second pair of pushes
+(section 7), for each release; `--deploy` and `--rollback` push no tag and skip it. You type the
+password on every release and rollback: there is no passwordless sudo rule (owner decision, 2026-12-06). The SSH
+session has no terminal for sudo to ask on, so `oyl-release` sends the password on the session's
+standard input to `sudo -S`, which reads it from there. It is never in an argument, never
+printed and never stored, and `deploy.sh` itself never reads it. If sudo refuses it, nothing runs on
+the box and `oyl-release` prints `FAIL sudo -- deploy.sh did not start on the box`. sudo's own message
+is printed above that line. Everything the box writes, on either output, reaches your terminal with
+its control characters removed, in the order the box wrote it: its PASS and FAIL lines on standard
+output, everything else (progress, sudo's messages) on standard error.
 
 `--rollback` runs `deploy.sh --rollback` the same way and checks nothing on your computer. Add
 `--interrupt-rides` to any of the three only when it cannot wait (sections 6.2 and 6.3): it is passed to
@@ -561,9 +600,14 @@ first start):
    sudo bash apps/instance/deploy/vps/alerting.sh
    ```
 
-4. Start Alloy (`sudo docker compose up -d alloy`), then run `check.sh --inside` (section 4.2).
+4. Start Alloy: run the deploy of the tag that is deployed again (section 6.2). It builds nothing,
+   and now that `secrets-alloy/` is there it starts Alloy. Then run `check.sh --inside` (section 4.2).
 5. **Fire drill.** Stop the instance (`sudo docker compose stop instance`) and note when the email, the ntfy
    push and the uptime monitor each fire; start it again. Log in over SSH and run `sudo true`, and note
    each push. Record the timings only, never a screenshot or a value.
 
 Run `alerting.sh` again whenever the instance makes a new metrics token: Alloy reads its own copy.
+
+**Run `alerting.sh` again after every deploy and rollback.** PAM and the timers run root's copies of the
+scripts in `/usr/local/lib/onyourleft/`. `deploy.sh` runs as you and cannot write those copies, so until
+`alerting.sh` runs they are the previous tag's. A run that finds them current changes nothing.

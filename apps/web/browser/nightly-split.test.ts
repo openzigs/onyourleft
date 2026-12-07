@@ -1459,7 +1459,12 @@ describe('the required check is one job over every shard — #1285', () => {
       .filter((name) => name.endsWith('.test.sh'))
       .map((name) => `apps/instance/deploy/vps/${name}`);
     expect(suites.length).toBeGreaterThanOrEqual(5);
-    const vps = commandsOf(jobs.get('vps') ?? '');
+    // The deploy and release suites run under the box's own git (#3871):
+    // that wrapper, exactly, is the one prefix a suite may carry.
+    const BOX_GIT = 'bash scripts/with-box-git.sh ';
+    const vps = commandsOf(jobs.get('vps') ?? '').map((command) =>
+      command.startsWith(BOX_GIT) ? command.slice(BOX_GIT.length) : command,
+    );
     for (const suite of suites) {
       expect(
         vps.filter(

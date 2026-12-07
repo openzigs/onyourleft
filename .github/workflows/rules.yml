@@ -1659,6 +1659,16 @@ jobs:
   #   `docker`, and the check that no workflow here reaches the box.
   #   vps release tests -- #3849. The suite of the owner's one-command
   #   release: the same fixture kind, a fake `ssh`.
+  #   Both run with the box's own git since #3871: scripts/with-box-git.sh
+  #   fetches Ubuntu 24.04's git package from Ubuntu's archive (signed,
+  #   through an apt configuration of its own; no root) and puts it first on
+  #   PATH. This runner is a later Ubuntu with a newer git; gpg, flock and
+  #   bash stay its own. A `git checkout --end-of-options` passed every suite
+  #   on newer gits and failed every deploy on 2.43. Not a 24.04 container or
+  #   runner: the image would come from Docker Hub, which the required job
+  #   never asks (docs/agents/ci.md section 4c, #1231), and every shard runs
+  #   on ubuntu-latest (CLAUDE.md section 8, nightly-split.test.ts). In place
+  #   of the runner's git, not beside it: a newer git is what developers run.
   #   `vps shellcheck` reads those scripts; it is its own entry because
   #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
   vps:
@@ -1682,8 +1692,8 @@ jobs:
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh'
           'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'
-          'vps deploy tests' 'bash apps/instance/deploy/vps/deploy.test.sh'
-          'vps release tests' 'bash apps/instance/deploy/vps/oyl-release.test.sh'
+          'vps deploy tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/deploy.test.sh'
+          'vps release tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/oyl-release.test.sh'
 
   # --- The required check ---------------------------------------------------------
   #
