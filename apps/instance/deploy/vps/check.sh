@@ -176,6 +176,75 @@ caa_ok() {
   [ "${issue}" -eq 1 ]
 }
 
+# txt_records <name>: the name's TXT records, one per line, each record's
+# strings joined into one as SPF and DMARC read them (RFC 7208 3.3).
+txt_records() {
+  dig +short TXT "$1" 2> /dev/null | sed -e 's/" "//g' -e 's/^"//' -e 's/"$//'
+}
+
+# dmarc_tag <tag>: the value of one tag of the DMARC record on stdin, in
+# lower case and trimmed; nothing when the record has no such tag.
+dmarc_tag() {
+  tr ';' '\n' | tr '[:upper:]' '[:lower:]' \
+    | sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p" | head -n 1
+}
+
+# dmarc_held_back <host> (#3906): true when mail forged from the host, or from
+# any name under its domain, is held back. A receiver takes the host's own
+# DMARC record, else its organisational domain's, whose sp= (or p= when it
+# has no sp=) governs the names below it (RFC 7489 6.6.3). The public suffix
+# list is not read here, so it climbs from the host to its last two labels as
+# caa_records does, and every record it meets must hold mail back with both
+# p= and sp= (reject or quarantine) and pct= 100 or absent. At least one must
+# be found, and a name with two DMARC records has none (RFC 7489 6.6.3).
+# Prints the reason for a FAIL and never a record: it may name an address.
+dmarc_held_back() {
+  local name="$1" records found=0 policy subdomain pct
+  while :; do
+    records="$(txt_records "_dmarc.${name}" | grep -iE '^v[[:space:]]*=[[:space:]]*DMARC1[[:space:]]*(;|$)')"
+    if [ -n "${records}" ]; then
+      if [ "$(grep -c '' <<< "${records}")" -ne 1 ]; then
+        printf 'two DMARC records on one name: neither applies'
+        return 1
+      fi
+      found=1
+      policy="$(dmarc_tag p <<< "${records}")"
+      subdomain="$(dmarc_tag sp <<< "${records}")"
+      pct="$(dmarc_tag pct <<< "${records}")"
+      case "${policy}" in reject | quarantine) ;; *)
+        printf 'a DMARC record whose p= is not reject or quarantine'
+        return 1
+        ;;
+      esac
+      case "${subdomain:-${policy}}" in reject | quarantine) ;; *)
+        printf 'a DMARC record whose sp= is not reject or quarantine'
+        return 1
+        ;;
+      esac
+      case "${pct:-100}" in 100) ;; *)
+        printf 'a DMARC record with pct= below 100'
+        return 1
+        ;;
+      esac
+    fi
+    case "${name}" in *.*.*) name="${name#*.}" ;; *) break ;; esac
+  done
+  [ "${found}" -eq 1 ] || {
+    printf 'no DMARC record on the host or its domain'
+    return 1
+  }
+}
+
+# spf_sends_none <host> (#3906): true when the host has exactly one SPF
+# record and it is `v=spf1 -all`: no server may send as it. Two SPF records
+# are a permerror (RFC 7208 4.5), which a receiver may treat as none: their
+# lines, joined, can never read as the one record.
+spf_sends_none() {
+  local records
+  records="$(txt_records "$1" | grep -iE '^v=spf1([[:space:]]|$)')"
+  [ "$(tr '[:upper:]' '[:lower:]' <<< "${records}" | tr -s '[:space:]' ' ' | sed 's/ $//')" = 'v=spf1 -all' ]
+}
+
 # cloudflare_ranges: Cloudflare's published ranges, both families, fetched
 # now rather than written here: the list changes, and a public range written
 # into a host-neutral template is exactly what REL004 refuses.
@@ -186,7 +255,7 @@ cloudflare_ranges() {
 }
 
 outside() {
-  local host="$1" resolver a aaaa ranges range address proxied flags
+  local host="$1" resolver a aaaa ranges range address proxied flags why
   resolver="${OYL_VPS_VALIDATING_RESOLVER:-one.one.one.one}"
   a="$(dig +short A "${host}" 2> /dev/null | grep -E '^[0-9]+(\.[0-9]+){3}$' | sort -u)"
   aaaa="$(dig +short AAAA "${host}" 2> /dev/null | grep -E '^[0-9A-Fa-f:]+$' | grep ':' | sort -u)"
@@ -249,6 +318,17 @@ outside() {
     *" ad "*) vps_pass "outside: DNSSEC AD flag set by a validating resolver" ;;
     *) vps_fail "outside: DNSSEC AD flag set by a validating resolver" ;;
   esac
+
+  if why="$(dmarc_held_back "${host}")"; then
+    vps_pass "outside: DMARC rejects or quarantines mail forged from the host and its domain"
+  else
+    vps_fail "outside: DMARC rejects or quarantines mail forged from the host and its domain" "${why}"
+  fi
+  if spf_sends_none "${host}"; then
+    vps_pass "outside: SPF says the host sends no mail (v=spf1 -all)"
+  else
+    vps_fail "outside: SPF says the host sends no mail (v=spf1 -all)" "the host's SPF record is missing, doubled, or lets a server send"
+  fi
 
   check_edge "${host}"
   check_pq_tls "${host}"

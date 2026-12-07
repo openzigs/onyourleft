@@ -143,6 +143,11 @@ export interface SmtpFakeOptions {
   readonly reject?: 'rcpt' | 'data';
   /** Accept the connection and never say anything: a mailer's timeouts. */
   readonly silent?: boolean;
+  /**
+   * `false`: advertise no AUTH in EHLO and refuse an AUTH command with `503`,
+   * as a receiving MX server does (#3906). Default `true`.
+   */
+  readonly offersAuth?: boolean;
 }
 
 export interface SmtpFake {
@@ -183,7 +188,8 @@ export async function startSmtpFake(options: SmtpFakeOptions): Promise<SmtpFake>
       socket.write(`${text}\r\n`);
     };
     const ehlo = () => {
-      const lines = ['250-smtp.example.org', '250-AUTH PLAIN', '250-8BITMIME'];
+      const lines = ['250-smtp.example.org', '250-8BITMIME'];
+      if (options.offersAuth !== false) lines.push('250-AUTH PLAIN');
       if (options.tls === 'starttls' && !encrypted) lines.push('250-STARTTLS');
       lines.push('250 SMTPUTF8');
       reply(lines.join('\r\n'));
@@ -213,6 +219,8 @@ export async function startSmtpFake(options: SmtpFakeOptions): Promise<SmtpFake>
       }
       // A server that does not offer it says so, as a real one does.
       if (verb === 'STARTTLS') return reply('502 not offered');
+      if (verb === 'AUTH' && options.offersAuth === false)
+        return reply('503 5.5.1 AUTH not available');
       if (verb === 'AUTH') {
         const given = line.split(' ')[2];
         if (given !== undefined) {

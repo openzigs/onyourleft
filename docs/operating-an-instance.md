@@ -1098,7 +1098,9 @@ is done, but never the values: no key, key ID, account ID or DNS record goes in 
 issue or a pull request.
 
 1. Make an API key or SMTP credential that **can only send**, restricted to the one sending domain,
-   and use it as `OYL_INSTANCE_SMTP_USER` and `smtp-password`. Never use an account-wide key.
+   and use it as `OYL_INSTANCE_SMTP_USER` and `smtp-password`. Never use an account-wide key, and keep
+   none in the account at all, nor any team member you do not need (#3906): such a key, or another
+   member, can read the sent mail the provider keeps, codes still live among them.
 2. Turn on **two-factor authentication or a passkey** on the provider account.
 3. Publish **SPF**, **DKIM** and a **DMARC** policy for the sending domain, and confirm with the
    provider's own check that all three pass before the first rider's mail.

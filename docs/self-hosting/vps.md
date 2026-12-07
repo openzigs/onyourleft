@@ -80,6 +80,23 @@ At your DNS provider, for the hostname riders reach (`<host>`):
 3. **DNSSEC on**, at the DNS provider and with the DS record at the registrar, so that a validating
    resolver can tell your records from forged ones. `check.sh --outside` asks a validating resolver
    and fails without its AD flag.
+4. **No mail as `<host>`, nor as any name you do not send from** ([#3906](https://github.com/openzigs/onyourleft/issues/3906)).
+   `<host>` is the name riders trust most, so mail forged from it must be held back, whether or not
+   the instance sends mail (section 5.5 sends from a subdomain of its own). Publish DMARC on the
+   organisational domain (`<your domain>`, the name you registered) with a policy for the names below
+   it, and an SPF record that lets no server send on every name that sends no mail, `<host>` included:
+
+   ```text
+   _dmarc.<your domain>.  TXT  "v=DMARC1; p=reject; sp=reject"
+   <host>.                TXT  "v=spf1 -all"
+   ```
+
+   `sp=` covers every name below `<your domain>` with no DMARC record of its own, `<host>` among them.
+   If `<your domain>` already sends mail you have not checked, start both policies at `quarantine` and
+   move to `reject` once the reports show it passing. `check.sh --outside` reads them back: it fails
+   unless a DMARC record is found from `<host>` up to its domain and each one found holds mail back
+   (`p=` and `sp=` `reject` or `quarantine`, no `pct=` below 100), and unless `<host>` has one SPF
+   record, `v=spf1 -all`.
 
 ## 3. Bootstrap the box
 
@@ -188,6 +205,8 @@ It checks that:
   (`validationmethods`);
 - a validating resolver sets the DNSSEC AD flag on the answer (`OYL_VPS_VALIDATING_RESOLVER`, default
   `one.one.one.one`);
+- DMARC holds back mail forged from the host and from the names under its domain, and the host's SPF
+  record is `v=spf1 -all` (section 2.1). A FAIL never prints a record, which may name an address;
 - once the stack runs (section 5): HTTP redirects to HTTPS, the certificate is issued by Let's Encrypt,
   HSTS is sent without `includeSubDomains` or `preload`, no `Alt-Svc` header offers HTTP/3, and
   `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate;
@@ -368,6 +387,9 @@ never in the repository, an issue or a pull request.
 1. **The account**, hardened as section 1 says: a passkey or hardware key, no SMS. The provider keeps
    sent mail, body included (Resend: 30 days), so whoever signs in to the account can read a code
    while it still works. That puts the account in the sign-in trust path: guard it like the box.
+   **Keep no full-access API key and no other team member in it** ([#3906](https://github.com/openzigs/onyourleft/issues/3906)):
+   any such key, and anyone else signed in, can read those 30 days of sent mail, codes still live
+   among them. Delete a full-access key the provider made for you at sign-up.
 2. **A sending subdomain** of the instance's domain, used for nothing else (`<mail subdomain>`, such as
    `mail.<your domain>`). At your DNS provider, publish the records the provider's domain page lists
    for it, as it lists them: its SPF (or return-path) record and its DKIM key. Then add DMARC:
@@ -378,7 +400,16 @@ never in the repository, an issue or a pull request.
 
    `adkim=s`: the DKIM signature must be the mail subdomain's own. `aspf=r`: a provider's bounce domain
    is usually a name below the mail subdomain, which aligns only relaxed. Once the reports have shown
-   every mail passing for a few weeks, change `p=quarantine` to `p=reject`.
+   every mail passing for a few weeks, change `p=quarantine` to `p=reject`. This record covers the mail
+   subdomain only; `<host>` and the rest of your domain are section 2.1's DMARC record.
+
+   If `<reports address>` is on another domain than `<mail subdomain>` (`<reports domain>`), receivers
+   send it no reports until that domain says it takes them (RFC 7489 section 7.1). Publish, at
+   `<reports domain>`'s DNS:
+
+   ```text
+   <mail subdomain>._report._dmarc.<reports domain>.  TXT  "v=DMARC1"
+   ```
 3. **Click and open tracking off** on the sending domain, and read the setting back. Click tracking
    rewrites links through the provider's own domain. The mail has no link today, but a sign-in link
    added later must never leave the instance's origin. Open tracking adds a picture that tells the
@@ -398,8 +429,27 @@ never in the repository, an issue or a pull request.
    provider's SMTP page says), `OYL_INSTANCE_SMTP_USER` (the user name that page gives) and
    `OYL_INSTANCE_SMTP_FROM` (an address on `<mail subdomain>`). Leave `OYL_INSTANCE_SMTP_PORT` empty for
    465 or 587. Keep `OYL_INSTANCE_MAIL_DAILY_BUDGET` under the provider's daily limit: empty is 80,
-   under Resend's 100, and 80 a day for a month is under its 3,000. Then start the instance again: run
-   the deploy of the tag that is deployed again (section 6.2).
+   under Resend's 100, and 80 a day for a month is under its 3,000. Then apply it, in
+   `apps/instance/deploy/vps/`, and read the box back. `compose.yaml` takes the image from
+   `OYL_INSTANCE_IMAGE` in `.env`, and `deploy.sh` never writes it there, so first set it to the image
+   `.deployed` names (`sed -n 's/^image=//p' .deployed`). Empty, the command stops with `required
+   variable missing` and no mail setting is applied. Left at an older image, it recreates the instance
+   on that image against a database the newer one has already migrated.
+
+   ```bash
+   sudo docker compose up -d --wait instance
+   sudo bash check.sh --inside
+   ```
+
+   `--wait` returns only once the instance answers its health check, and fails if it does not. Do not
+   deploy the deployed tag again for this ([#3906](https://github.com/openzigs/onyourleft/issues/3906)):
+   with the instance already up it skips the rooms guard, and it prints `PASS` even while a bad mail
+   setting has the instance restarting in a loop. ⚠️ **A mail setting the instance cannot use stops the
+   whole instance, not mail alone.** The mail settings fail closed: a half-filled block (some
+   `OYL_INSTANCE_SMTP_*` lines set and others empty), a value it does not take, or no
+   `secrets/smtp-password` refuses to start, and that is a full outage until `.env` is fixed or the
+   block emptied again. The restart also cuts off any ride in a room: wait for the rooms list to empty
+   first.
 6. **Read the first real mail.** Ask for a recovery code to an address of your own, and read the mail
    as it arrived: the code is there as typed text, nothing in the body is a link, the headers say SPF,
    DKIM and DMARC passed, and `oyl_mail_sent_total` rose by one. Record `PASS` or `FAIL` for each.
@@ -407,10 +457,12 @@ never in the repository, an issue or a pull request.
    and the date for the privacy policy ([#3515](https://github.com/openzigs/onyourleft/issues/3515)),
    never its text.
 
-⚠️ **Never route the instance's mail, or the DMARC reports, through your DNS provider's or your
-edge's own mail service** (Cloudflare Email Routing among them), even where its DNS records are DNS
-only. A company that both carries the mail and answers for the instance's name can read the code and
-put itself between the rider and the box.
+⚠️ **Never route the instance's mail through your DNS provider's or your edge's own mail service**
+(Cloudflare Email Routing among them), even where its DNS records are DNS only. A company that both
+carries the mail and answers for the instance's name can read the code and put itself between the
+rider and the box. The DMARC aggregate reports (`rua`) carry no mail and no code, only counts and the
+addresses of the servers that sent as your names, so that reason does not reach them: send them to
+any mailbox you read.
 
 ## 6. Deploy a signed tag: `deploy.sh`
 
