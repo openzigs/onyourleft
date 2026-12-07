@@ -556,6 +556,19 @@ describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
     expect(CADDY).not.toMatch(/\bh3\b/);
   });
 
+  it('closes a connection that sends no request header within 10 s, and sets no other timeout (#3850)', () => {
+    const timeouts = /^\s*timeouts \{\n([\s\S]*?)\n\s*\}/m.exec(GLOBAL)?.[1] ?? '';
+    const lines = timeouts
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '');
+    expect(lines).toEqual([expect.stringMatching(/^read_header \S+$/)]);
+    const readHeader = durationMs(lines[0]?.split(/\s+/)[1] ?? '');
+    expect(readHeader).toBeGreaterThan(0);
+    expect(readHeader).toBeLessThanOrEqual(10_000);
+    expect([...CADDY.matchAll(/^\s*timeouts\b/gm)]).toHaveLength(1);
+  });
+
   it('has no access log, and discards the error log that writes a 5xx’s whole request', () => {
     // A `log` directive in a site turns on its access log.
     expect(PUBLIC_SITE).not.toMatch(/^\s*log\b/m);
