@@ -45,15 +45,23 @@
 # else can write to it.
 #
 # WHAT IS COPIED: the NEWEST complete local snapshot only. The older local
-# ones (a day of them), `pre-deploy/` (deploy.sh's rollback aid, kept by count
-# and not by age) and a `.partial-*` still being written are excluded, so data
-# erased from the instance stops being copied within one local interval. A
+# ones (a day of them), `pre-deploy/` (deploy.sh's rollback aid) and a
+# `.partial-*` still being written are excluded, so data erased from the
+# instance stops being copied within one local interval. A
 # restic snapshot is tagged complete only after restic exited 0; one restic
 # left incomplete (exit 3, a file it could not read) stays untagged, and
 # check.sh's age line and the restore drill use tagged snapshots only.
 #
 # THE RETENTION is the RESTIC_KEEP_DAYS setting below; the docs' bounds are
 # worked from it (docs/self-hosting/vps.md section 8.3).
+#
+# PRE-DEPLOY SNAPSHOTS (#3980): `backup` first removes each one in
+# `pre-deploy/` taken VPS_PRE_DEPLOY_KEEP_DAYS (21, lib.sh) days ago or more,
+# by the time in its name, a partial one too, before anything else it checks:
+# deploy.sh keeps the last three by count however old, and with rare deploys
+# they would hold erased data for months. lib.sh works the 30-day bound out.
+# A prune that fails is a FAIL line; the backup still runs, and its check is
+# not pinged, so a prune that keeps failing is a missed ping.
 #
 # OYL_VPS_TEST_ROOT is for the suite (restic.test.sh) and empty on the box: a
 # directory standing in for `/`.
@@ -153,14 +161,63 @@ ping_check() {
 # env_value <name>: the name's value in `.env` beside this file, or nothing.
 env_value() { sed -n "s/^$1=//p" "${HERE}/.env" 2> /dev/null | tail -n 1; }
 
-# backup: the newest complete local snapshot, and nothing else of /backups;
-# then the restic snapshot is tagged complete, then the ping.
+# prune_pre_deploy <the snapshot folder>: removes from its pre-deploy/ every
+# snapshot, and partial snapshot, whose name says it was taken
+# VPS_PRE_DEPLOY_KEEP_DAYS days ago or more; a name the backup command does
+# not write is left alone. Root removes in a folder uid 1000 writes, so
+# pre-deploy/ must be a real folder, and the names are removed from inside it,
+# once it is checked to be the folder meant, never through a path a symlink
+# could redirect. False, after a FAIL line, when one is still there.
+prune_pre_deploy() {
+  local base folder name taken now old=() left=0
+  base="$(cd -P -- "$1" 2> /dev/null && pwd -P)" || {
+    printf 'FAIL pre-deploy -- the snapshot folder could not be read\n'
+    return 1
+  }
+  folder="${base}/pre-deploy"
+  if [ -L "${folder}" ]; then
+    printf 'FAIL pre-deploy -- pre-deploy/ is a symlink, not a folder: nothing was removed\n'
+    return 1
+  fi
+  if [ ! -d "${folder}" ]; then
+    pass 'pre-deploy -- no pre-deploy/ folder yet: nothing to remove'
+    return 0
+  fi
+  now="$(date +%s)"
+  while IFS= read -r name; do
+    taken="$(vps_snapshot_epoch "${name#.partial-}")" || continue
+    [ $((now - taken)) -ge $((VPS_PRE_DEPLOY_KEEP_DAYS * 86400)) ] && old+=("${name}")
+  done < <(cd -P -- "${folder}" && find . -mindepth 1 -maxdepth 1 -type d \
+    \( -name 'snapshot-*' -o -name '.partial-snapshot-*' \) | sed 's#^\./##')
+  if [ "${#old[@]}" -eq 0 ]; then
+    pass "pre-deploy -- none taken ${VPS_PRE_DEPLOY_KEEP_DAYS} days ago or more"
+    return 0
+  fi
+  (cd -P -- "${folder}" && [ "$(pwd -P)" = "${folder}" ] && rm -rf -- "${old[@]}") > /dev/null 2>&1
+  # Read back: what is still there failed, whatever rm said.
+  for name in "${old[@]}"; do
+    [ ! -e "${folder}/${name}" ] || left=$((left + 1))
+  done
+  if [ "${left}" -gt 0 ]; then
+    printf 'FAIL pre-deploy -- %s of %s snapshot(s) taken %s days ago or more could not be removed\n' \
+      "${left}" "${#old[@]}" "${VPS_PRE_DEPLOY_KEEP_DAYS}"
+    return 1
+  fi
+  pass "pre-deploy -- ${#old[@]} snapshot(s) taken ${VPS_PRE_DEPLOY_KEEP_DAYS} days ago or more removed"
+}
+
+# backup: the pre-deploy prune; then the newest complete local snapshot, and
+# nothing else of /backups; then the restic snapshot is tagged complete, then
+# the ping.
 backup() {
-  local dir name names=() newest taken started status id
-  credentials_present
+  local dir name names=() newest taken started status id pruned=1
   dir="$(env_value OYL_BACKUP_DIR)"
   [ -n "${dir}" ] && [ -d "${R}${dir}" ] ||
     stop 'backup -- .env names no snapshot folder (OYL_BACKUP_DIR) on this box'
+  # First, so neither missing credentials nor a stalled backup service keeps
+  # an old pre-deploy snapshot on the box.
+  prune_pre_deploy "${R}${dir}" || pruned=''
+  credentials_present
   while IFS= read -r name; do
     [ -n "${name}" ] || continue
     # The names the backup service writes; anything else is not one, and a
@@ -196,6 +253,7 @@ backup() {
   vps_restic "${HERE}" tag --quiet "${LOCK_WAIT[@]}" "${CONNECTIONS[@]}" --add "${VPS_RESTIC_COMPLETE_TAG}" "${id}" >&2 ||
     stop 'backup -- the snapshot could not be tagged complete, so nothing will use it'
   pass "backup -- done in $(seconds_since "${started}") s"
+  [ -n "${pruned}" ] || stop 'backup -- done, but pre-deploy/ was not pruned (the FAIL above), so its check is not pinged'
   ping_check backup ping-backup
 }
 

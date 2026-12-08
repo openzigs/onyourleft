@@ -263,6 +263,9 @@ pull request or your private notes; never the raw output.
 - [ ] The alerting fire drill ([vps.md 7.3](vps.md#73-set-it-up)): the email, the ntfy push and the
       uptime monitor each fired, with their timings.
 - [ ] The restore drill ([vps.md 8.5](vps.md#85-the-restore-drill-monthly)): `PASS` this month.
+- [ ] The provider's daily disk backup keeps 7 days of images or fewer, read in its console. A
+      pre-deploy snapshot lives 21 days (`restic.sh backup` removes it, every 6 hours), and the
+      privacy policy's 30 days count on both ([vps.md 8](vps.md#8-the-off-box-backup-and-the-restore-drill)).
 - [ ] [#3513](https://github.com/openzigs/onyourleft/issues/3513)'s ceiling proven: the per-rider quotas
       and the monthly AI spend ceiling, with its alarm seen to fire.
 - [ ] [#3515](https://github.com/openzigs/onyourleft/issues/3515)'s privacy policy section, consent and
