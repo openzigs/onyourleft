@@ -616,7 +616,14 @@ operator's key, set with `operator model-key set`, may then serve other riders o
 `OYL_INSTANCE_SHARED_MODEL=on` is set, after the provider is picked and both prices are set. Each
 rider's write-up then runs on it only under their own consent naming its service, masked, and within
 the allowance. Setting the key at another origin, or clearing it, withdraws the consent to the old
-one of every rider who has no key of their own, and deletes their masking list.
+one of every rider who has no key of their own, and deletes their masking list. Setting the key at an
+origin for the first time withdraws, the same way, every consent to that origin of every rider who has
+no key of their own, except yours: those were given while no shared key was on offer there.
+
+Turn Share mode on before you set the key. If the key is already set when you turn it on, run
+`operator model-key clear` and then `operator model-key set` again, so that no consent recorded while
+Share mode was off is used for the shared key. Keep `OYL_INSTANCE_AI_REPLANS_PER_MONTH` unset on the
+hosted instance until the shared key's consent covers re-plans: today it names write-ups only.
 
 ## 6. Deploy a signed tag: `deploy.sh`
 

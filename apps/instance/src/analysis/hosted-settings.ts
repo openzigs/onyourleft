@@ -355,22 +355,20 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async clearKey(caller) {
-      await store.clearAthleteHostedKey(caller.athleteId);
+      // #3512 (the reviews of #3979): in Share mode, a rider whose removed key
+      // leaves them on the operator's key has their consent, given to their
+      // OWN key's service under the own-key consent's words, withdrawn with
+      // their list, in the key delete's own transaction: never carried over
+      // to the shared key, whose consent says whose key it is and what the
+      // allowance is. Only when a key was removed (the store's answer).
+      await store.clearAthleteHostedKey(
+        caller.athleteId,
+        options.sharedKey === true ? { at: Math.floor(options.now() / 1000) } : undefined,
+      );
       const now = await status(caller.athleteId);
       // Nothing left to use: the list goes (#1251). The operator's own key,
       // still held, is removed only by its command.
       if (now.key === null) await forgetMasking(caller.athleteId);
-      // #3512 (the Fable review of #3979): the rider falls back to the
-      // operator's key, offered in Share mode. Their consent was given to
-      // their OWN key's service, under the own-key consent's words, and is
-      // never carried over to the shared key, whose consent says whose key it
-      // is and what the allowance is: withdrawn as a withdrawal is, list and
-      // all, so the app asks them for the shared consent.
-      if (now.key?.setBy === 'instance-shared' && now.consent !== null) {
-        await store.clearHostedConsent(caller.athleteId);
-        await forgetMasking(caller.athleteId);
-        return status(caller.athleteId);
-      }
       return now;
     },
 

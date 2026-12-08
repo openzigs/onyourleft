@@ -2458,11 +2458,6 @@ describe('a hosted analysis job on the running instance — #1223', () => {
             now: 1_790_000_000 + index,
           });
         }
-        // Q10 (#1199): the job's athlete's own consent, recorded in the store,
-        // naming the key's endpoint's origin.
-        if (options.consent) {
-          await write.putHostedConsent({ athleteId, origin: HOSTED.origin, recordedAt: 1 });
-        }
         if (options.key === 'own' || options.key === 'both') {
           const secret = await importSecretKey(new Uint8Array(32).fill(SECRET_FILL));
           await write.putAthleteHostedKey(athleteId, {
@@ -2491,6 +2486,18 @@ describe('a hosted analysis job on the running instance — #1223', () => {
             ownerKey: deviceKeyFixture(OPERATOR).publicKey,
           },
         );
+      }
+      // Q10 (#1199): the job's athlete's own consent, recorded in the store,
+      // naming the key's endpoint's origin — after the operator's key is set,
+      // as a rider agrees to a key on offer: a consent recorded before it
+      // was on offer is withdrawn when it is set (#3512).
+      if (options.consent) {
+        const agree = openServingStore(path);
+        try {
+          await agree.putHostedConsent({ athleteId, origin: HOSTED.origin, recordedAt: 1 });
+        } finally {
+          await agree.close();
+        }
       }
       const { instance } = await start(
         path,

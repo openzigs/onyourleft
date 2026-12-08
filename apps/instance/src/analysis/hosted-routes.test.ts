@@ -723,6 +723,29 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', (
     expect(await w.freshRead((store) => readMaskingGuard(store, rider.athleteId))).toBeUndefined();
   });
 
+  it('withdraws nothing when the rider had no key of their own to remove: their consent to the shared key and their list stay (the review of #3979)', async () => {
+    const { w, rider } = await sharedWorld(true);
+    const put = await w.call('POST', `/v1/sync/items/masking/${MASKING_ITEM_KEY}`, {
+      token: rider.token,
+      body: { body: JSON.stringify({ words: ['Zennor'], zones: [] }) },
+    });
+    expect(put.status).toBe(200);
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    const cleared = (await w.call('DELETE', '/v1/analysis/hosted/key', { token: rider.token }))
+      .body as HostedStatus;
+    expect(cleared.key?.setBy).toBe('instance-shared');
+    expect(cleared.consent?.origin).toBe('https://operator.example');
+    expect((await w.freshRead((store) => store.getHostedConsent(rider.athleteId)))?.origin).toBe(
+      'https://operator.example',
+    );
+    expect(
+      await w.freshRead((store) => readMaskingGuard(store, rider.athleteId)),
+    ).not.toBeUndefined();
+  });
+
   it('keeps the consent of a rider whose removed key leaves nothing shared to fall back to (Share mode off)', async () => {
     const { w, rider } = await sharedWorld(false);
     await w.call('POST', '/v1/analysis/hosted/key', {

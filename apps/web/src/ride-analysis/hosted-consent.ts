@@ -51,6 +51,9 @@
  *    ruling of 2026-11-03, makes it true where the operator's command also set
  *    a key for the account: removing the rider's key then leaves a key that
  *    serves it, so `clearKey` keeps the list and only withdrawing deletes it.
+ *    Not so where the key left behind is the operator's, shared in Share mode
+ *    (#3512): the consent was to the rider's own key and is not carried over,
+ *    so removing a key withdraws the consent and deletes the list there too.
  *
  * It names no vendor and no model (ADR 0031 D-4): the service is named by the
  * address the rider typed.

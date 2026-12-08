@@ -7,6 +7,8 @@
  * does not.** Each read back on a fresh connection (`StoreHarness.read`).
  */
 
+import { DatabaseSync } from 'node:sqlite';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -124,7 +126,7 @@ describe('the operator’s key and riders’ consents (#3512)', () => {
     for (const athlete of ATHLETES) expect(await consentOf(h, athlete)).toBe(OLD);
   });
 
-  it('withdraws nothing when the key is set for the first time, or for no athlete', async () => {
+  it('withdraws nothing when the key is set for no athlete', async () => {
     harness = await createStoreHarness();
     const h = harness;
     await h.write(async (store) => {
@@ -135,5 +137,103 @@ describe('the operator’s key and riders’ consents (#3512)', () => {
       await h.write((store) => store.putHostedModelKey(ATHLETE_A, sealed(`${NEW}/v1`))),
     ).toEqual({ outcome: 'no-athlete' });
     expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+  });
+
+  it('the key set for the first time withdraws every consent to its origin of every rider with no key of their own, list and all, but its holder’s (the Fable re-review of #3979)', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    // Recorded while no shared key was on offer: B with no key of their own,
+    // C with a key of their own at the same origin, and A, who will hold it.
+    await h.write(async (store) => {
+      for (const athlete of ATHLETES) await store.registerAthlete(registrationFixture(athlete));
+      await store.putAthleteHostedKey(ATHLETE_C, sealed(`${NEW}/v1`, 7));
+      for (const [index, athleteId] of ATHLETES.entries()) {
+        await store.putHostedConsent({ athleteId, origin: NEW, recordedAt: 5 });
+        await store.putSyncItem({
+          athleteId,
+          kind: 'masking',
+          key: MASKING_SYNC_KEY,
+          body: new TextEncoder().encode('{"words":["a-street-name"]}'),
+          digest: String(index + 1).padStart(64, '0'),
+          now: 6,
+        });
+      }
+    });
+    expect(
+      await h.write((store) => store.putHostedModelKey(ATHLETE_A, sealed(`${NEW}/v1`, 2))),
+    ).toEqual({ outcome: 'stored' });
+    expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_B)).toBe(false);
+    // The key's holder: for them it is their own key.
+    expect(await consentOf(h, ATHLETE_A)).toBe(NEW);
+    expect(await listHeld(h, ATHLETE_A)).toBe(true);
+    // A key of their own: their consent is to it.
+    expect(await consentOf(h, ATHLETE_C)).toBe(NEW);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
+  });
+
+  it('a key moved to an origin a keyless rider had consented to withdraws that consent too', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 8 }),
+    );
+    await h.write((store) => store.putHostedModelKey(ATHLETE_A, sealed(`${NEW}/v1`, 2)));
+    expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_B)).toBe(false);
+  });
+});
+
+describe('a rider removing their own key in Share mode (#3512, the reviews of #3979)', () => {
+  const AT = 1_790_000_200;
+
+  it('withdraws their consent and their list with the key, read back on a fresh connection', async () => {
+    harness = await world();
+    const h = harness;
+    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, { at: AT }))).toBe(true);
+    expect(await h.read((store) => store.getAthleteHostedKey(ATHLETE_C))).toBeUndefined();
+    expect(await consentOf(h, ATHLETE_C)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_C)).toBe(false);
+    // Nobody else's.
+    expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_B)).toBe(true);
+  });
+
+  it('withdraws nothing when no key was removed', async () => {
+    harness = await world();
+    const h = harness;
+    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_B, { at: AT }))).toBe(
+      false,
+    );
+    expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_B)).toBe(true);
+  });
+
+  it('withdraws nothing outside Share mode', async () => {
+    harness = await world();
+    const h = harness;
+    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_C))).toBe(true);
+    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
+  });
+
+  it('removes the key, the consent and the list in one transaction: a list delete that fails keeps all three', async () => {
+    harness = await world();
+    const h = harness;
+    const raw = new DatabaseSync(h.path);
+    try {
+      raw.exec(
+        `CREATE TRIGGER refuse_masking_delete BEFORE DELETE ON sync_item
+         WHEN old.kind = 'masking' BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+      );
+    } finally {
+      raw.close();
+    }
+    await expect(
+      h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, { at: AT })),
+    ).rejects.toThrow();
+    expect(await h.read((store) => store.getAthleteHostedKey(ATHLETE_C))).toBeDefined();
+    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
   });
 });
