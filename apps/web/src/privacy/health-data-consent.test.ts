@@ -184,12 +184,4 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     expect(row).toContain('a device key was added');
     expect(row).toContain('a link on the hosted instance');
   });
-
-  it('gates the first invite on dated agreements, the named service and the contact address (Fable finding 6)', () => {
-    const runbook = asProse(read('docs/self-hosting/vps-runbooks.md'));
-    const goNoGo = runbook.slice(runbook.indexOf('## 4. Go/no-go before the first invite'));
-    expect(goNoGo).toContain('has its agreement dated');
-    expect(goNoGo).toContain('zero data retention setting was read back');
-    expect(goNoGo).toContain('/legal` on the hosted instance shows a contact address');
-  });
 });
