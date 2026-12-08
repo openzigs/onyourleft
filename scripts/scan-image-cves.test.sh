@@ -5,7 +5,9 @@
 #
 # A fake `trivy` first on PATH writes the report a case puts in
 # ${tmp}/fake/report.json to wherever --output names, and appends its
-# arguments to ${tmp}/fake/calls. No image, no database, no network.
+# arguments to ${tmp}/fake/calls. It keeps a copy of each --vex file it is
+# given as ${tmp}/fake/vex-<n>, so a case can read what Trivy itself read. No
+# image, no database, no network.
 #
 # Run: bash scripts/scan-image-cves.test.sh
 
@@ -53,8 +55,13 @@ new_fixture() {
   cat > "${tmp}/bin/trivy" <<'FAKE'
 #!/usr/bin/env bash
 printf 'trivy %s\n' "$*" >> "${OYL_FAKE_DIR}/calls"
+n=0
 while [ "$#" -gt 0 ]; do
   [ "$1" = --output ] && cp "${OYL_FAKE_DIR}/report.json" "$2"
+  if [ "$1" = --vex ]; then
+    n=$((n + 1))
+    [ -f "$2" ] && cp "$2" "${OYL_FAKE_DIR}/vex-${n}"
+  fi
   shift
 done
 exit "$(cat "${OYL_FAKE_DIR}/exit")"
@@ -144,8 +151,21 @@ new_fixture
 statement
 run_scan --vex "${tmp}/node.vex.json" --project-vex "${tmp}/project.vex.json" img:t
 assert_exit 'a justified, versioned project VEX document is accepted' 0
-assert_asked 'and passed to Trivy beside the base image one' \
-  "--vex ${tmp}/node.vex.json --vex ${tmp}/project.vex.json"
+if grep -qE -- "--vex ${tmp}/node\.vex\.json --vex [^ ]+/project-1\.vex\.json " "${tmp}/fake/calls"; then
+  ok 'and a copy of it is passed to Trivy beside the base image one'
+else
+  bad 'and a copy of it is passed to Trivy beside the base image one'
+fi
+if grep -qF -- "${tmp}/project.vex.json" "${tmp}/fake/calls"; then
+  bad 'and Trivy is never given the original file'
+else
+  ok 'and Trivy is never given the original file'
+fi
+if [ "$(cat "${tmp}/fake/vex-2")" = "$(jq -c . "${tmp}/project.vex.json")" ]; then
+  ok "the copy is jq's re-serialisation of the document"
+else
+  bad "the copy is jq's re-serialisation of the document"
+fi
 
 new_fixture
 statement '{"products":[{"@id":"pkg:deb/debian/libexample@1.2.3-1%2Bdhi1?arch=amd64&distro=debian-13.8"}]}'
@@ -200,6 +220,53 @@ cve003 'a top-level Statements fails' '' '{
     "products":[{"@id":"pkg:deb/debian/libexample"}],"status":"not_affected",
     "justification":"vulnerable_code_not_in_execute_path","impact_statement":"Not loaded."}]
 }'
+
+# jq judges the LAST of several values in a file, and Trivy reads the FIRST:
+# a name-only document followed by a compliant one is refused (#3934).
+new_fixture
+statement
+{
+  printf '%s\n' '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"vulnerability":{"name":"CVE-0000-1"},"products":[{"@id":"pkg:deb/debian/libexample"}],"status":"not_affected","justification":"vulnerable_code_not_in_execute_path","impact_statement":"x"}]}'
+  cat "${tmp}/project.vex.json"
+} > "${tmp}/two.vex.json"
+run_scan --project-vex "${tmp}/two.vex.json" img:t
+assert_exit 'a file with two JSON values fails' 1
+assert_says 'a file with two JSON values fails, as CVE003' 'CVE003'
+assert_not_asked 'a file with two JSON values fails, before Trivy runs'
+# And whichever comes first: a file holds one document or it is refused.
+new_fixture
+statement
+{ cat "${tmp}/project.vex.json"; printf '{}\n'; } > "${tmp}/two.vex.json"
+run_scan --project-vex "${tmp}/two.vex.json" img:t
+assert_exit 'a compliant document followed by another value fails' 1
+assert_says 'a compliant document followed by another value fails, as CVE003' 'CVE003'
+
+# Of two identical keys jq keeps the last and Trivy's decoder merges both, so
+# what the first copy says beside the second would reach Trivy. Trivy reads
+# jq's re-serialisation instead: each key once, the copy the rule judged.
+# dup_key <name> <document>: the document is judged on its last copies, and
+# Trivy's copy holds nothing from the first.
+dup_key() {
+  new_fixture
+  printf '%s\n' "$2" > "${tmp}/dup.vex.json"
+  run_scan --project-vex "${tmp}/dup.vex.json" img:t
+  if [ "${code}" -ne 0 ] && grep -qF 'CVE003' <<< "${out}" && [ ! -s "${tmp}/fake/calls" ]; then
+    ok "$1: refused"
+  elif [ "${code}" -eq 0 ] && [ -f "${tmp}/fake/vex-1" ] &&
+    [ "$(cat "${tmp}/fake/vex-1")" = "$(jq -c . "${tmp}/dup.vex.json")" ] &&
+    ! grep -qE 'identifiers|aliases|"pkg:deb/debian/libexample"' "${tmp}/fake/vex-1"; then
+    ok "$1: Trivy reads only the copy the rule judged"
+  else
+    bad "$1"
+  fi
+}
+good='"status":"not_affected","justification":"vulnerable_code_not_in_execute_path","impact_statement":"Not loaded."'
+dup_key 'duplicate products, the first with identifiers' \
+  "{\"statements\":[{\"vulnerability\":{\"name\":\"CVE-0000-1\"},\"products\":[{\"identifiers\":{\"purl\":\"pkg:deb/debian/libexample\"}}],\"products\":[{\"@id\":\"pkg:deb/debian/libexample@1.2.3-1\"}],${good}}]}"
+dup_key 'duplicate vulnerability, the first with aliases' \
+  "{\"statements\":[{\"vulnerability\":{\"aliases\":[\"CVE-0000-2\"]},\"vulnerability\":{\"name\":\"CVE-0000-1\"},\"products\":[{\"@id\":\"pkg:deb/debian/libexample@1.2.3-1\"}],${good}}]}"
+dup_key 'duplicate statements, the first name-only' \
+  "{\"statements\":[{\"vulnerability\":{\"name\":\"CVE-0000-1\"},\"products\":[{\"@id\":\"pkg:deb/debian/libexample\"}],${good}}],\"statements\":[{\"vulnerability\":{\"name\":\"CVE-0000-1\"},\"products\":[{\"@id\":\"pkg:deb/debian/libexample@1.2.3-1\"}],${good}}]}"
 
 # The document the instance's scan and deploy pass (#3934) meets the rule.
 new_fixture

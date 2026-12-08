@@ -12,8 +12,9 @@
 #
 # --project-vex is the project's own VEX document (#3934),
 # apps/instance/deploy/instance.vex.json: a not_affected statement this
-# project wrote, for a CVE in the base that cannot reach this service. It is
-# passed to Trivy like --vex, but only after CVE003 has read it: every
+# project wrote, for a CVE in the base that cannot reach this service.
+# CVE003 reads it first, and Trivy is then given jq's own re-serialisation of
+# what CVE003 read, never the original bytes: every
 # statement must be `not_affected` with an OpenVEX justification and a
 # written impact statement, and name its products as package URLs WITH A
 # VERSION and nothing else. So a statement can never clear a package by name
@@ -40,13 +41,21 @@
 
 set -uo pipefail
 
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "${work}"' EXIT
+
 vex=()
 project_vex=()
 report=''
 while [ "$#" -gt 1 ]; do
   case "$1" in
     --vex) vex+=(--vex "$2"); shift 2 ;;
-    --project-vex) project_vex+=("$2"); vex+=(--vex "$2"); shift 2 ;;
+    # Trivy reads the copy CVE003 writes below, in the place the original was given.
+    --project-vex)
+      project_vex+=("$2")
+      vex+=(--vex "${work}/project-${#project_vex[@]}.vex.json")
+      shift 2
+      ;;
     --report) report="$2"; shift 2 ;;
     *) break ;;
   esac
@@ -64,6 +73,14 @@ image="$1"
 # `Statements`, `Products`, `Status` or `Name` -- or a `vulnerability.aliases`
 # -- that clears a package by name alone. A key that is not one of these,
 # letter for letter, refuses the document, so a case variant does too.
+#
+# And Trivy never reads the original bytes. jq judges the LAST of several JSON
+# values in a file while Trivy reads the FIRST, and of two identical keys jq
+# keeps the last while Trivy's decoder merges both, so fields the second copy
+# omits survive from the first (an `identifiers` beside `products`, an
+# `aliases` beside `vulnerability`). So the file must hold exactly one value,
+# judged as jq parsed it, and Trivy is given jq's re-serialisation of that one
+# value: one value, each key once, exactly what the rule passed.
 PROJECT_VEX_RULE='
   (type == "object")
   and (keys - ["@context", "@id", "author", "role", "timestamp", "last_updated",
@@ -84,15 +101,16 @@ PROJECT_VEX_RULE='
     and all(.products[];
       type == "object" and keys == ["@id"]
       and (.["@id"] | type == "string" and test("^pkg:[a-z]+/[^@?#]+@[^@?#/]+([?#].*)?$"))))'
+n=0
 for document in ${project_vex[@]+"${project_vex[@]}"}; do
-  if ! jq -e "${PROJECT_VEX_RULE}" "${document}" > /dev/null 2>&1; then
+  n=$((n + 1))
+  if ! jq -e -s "length == 1 and (.[0] | ${PROJECT_VEX_RULE})" "${document}" > /dev/null 2>&1 ||
+    ! jq -c -s '.[0]' "${document}" > "${work}/project-${n}.vex.json" 2> /dev/null; then
     printf 'scan-image-cves: CVE003 %s is not a project VEX document this scan accepts: every statement must be not_affected, with a justification and an impact statement, for package URLs with a version only.\n' "${document}" >&2
     exit 1
   fi
 done
 
-work="$(mktemp -d)" || exit 1
-trap 'rm -rf "${work}"' EXIT
 report="${report:-${work}/report.json}"
 
 if ! trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
