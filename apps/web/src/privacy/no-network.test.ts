@@ -1657,7 +1657,8 @@ describe('the instance is disclosed, class by class — #778', () => {
 
   it('says nothing leaves until the rider connects, and to whom it goes', () => {
     expect(section).toContain(
-      'nothing is sent to any instance until you type its address and press connect',
+      // ADR 0105 D-5.1 (#3515): a named choice may stand in for typing; nothing is still sent before Connect.
+      'nothing is sent to any instance until you choose it — by typing its address, or, where the app offers it, by picking it from a list that names it — and press connect',
     );
     expect(section).toContain('only after you connect');
     expect(section).toContain('an instance you run yourself is yours');

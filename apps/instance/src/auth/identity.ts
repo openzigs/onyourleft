@@ -156,6 +156,7 @@ import {
   verifyEd25519,
 } from './crypto.ts';
 import { HIDDEN_DISPLAY_NAME, publicAthlete, type PublicAthlete } from './public-athlete.ts';
+import { isKnownHealthDataConsentVersion } from './health-data-consent.ts';
 import { DEFAULT_HISTORY_SEARCHES } from '../history/history.ts';
 import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from './rate-limit.ts';
 import { createTicketBook, type MintedTicket } from './tickets.ts';
@@ -620,6 +621,8 @@ export interface Account {
   readonly username: string | null;
   /** When the rider consented to health data at sign-up, or `null` (#3509, ADR 0105 D-4.5). */
   readonly healthDataConsentedAt: number | null;
+  /** Which wording of that consent they agreed to, or `null` (#3515). */
+  readonly healthDataConsentVersion: string | null;
 }
 
 /** What a registration may carry beyond the signed statement. */
@@ -634,6 +637,12 @@ export interface RegistrationFields {
   readonly username?: unknown;
   /** `true` when the rider gives the explicit consent to health data (#3509, ADR 0105 D-4.5). */
   readonly consentsToHealthData?: unknown;
+  /**
+   * Which wording of that consent the app showed (#3515): one of
+   * `health-data-consent.ts` §`HEALTH_DATA_CONSENT_VERSIONS`, and required
+   * beside a consent.
+   */
+  readonly healthDataConsentVersion?: unknown;
 }
 
 /** What a sign-in mail is asked for by (#3509): an address, or a username. */
@@ -1296,6 +1305,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     return {
       username: details.username,
       healthDataConsentedAt: details.healthDataConsentedAt,
+      healthDataConsentVersion: details.healthDataConsentVersion,
       athleteId: athlete.id,
       displayName: athlete.displayName,
       registrationState: athlete.registrationState,
@@ -1444,6 +1454,24 @@ export function createIdentity(options: IdentityOptions): Identity {
     ) {
       return invalid('consentsToHealthData', 'must be true or false');
     }
+    // #3515: a consent is evidence only with the words it was given to. The
+    // app names the wording it showed; one this instance does not know is
+    // refused, and so is a consent that names none.
+    if (
+      fields.healthDataConsentVersion !== undefined &&
+      !isKnownHealthDataConsentVersion(fields.healthDataConsentVersion)
+    ) {
+      return invalid(
+        'healthDataConsentVersion',
+        'this instance does not know that wording of the health-data consent',
+      );
+    }
+    if (fields.consentsToHealthData === true && fields.healthDataConsentVersion === undefined) {
+      return invalid(
+        'healthDataConsentVersion',
+        'a consent to health data names the wording the rider was shown',
+      );
+    }
     let username: string | undefined;
     if (fields.username !== undefined) {
       if (usernames === 'off') return invalid('username', 'this instance does not take usernames');
@@ -1530,7 +1558,13 @@ export function createIdentity(options: IdentityOptions): Identity {
               },
             }),
         ...(fields.confirmsAdult === true ? { adultConfirmedAt: at } : {}),
-        ...(fields.consentsToHealthData === true ? { healthDataConsentedAt: at } : {}),
+        ...(fields.consentsToHealthData === true &&
+        isKnownHealthDataConsentVersion(fields.healthDataConsentVersion)
+          ? {
+              healthDataConsentedAt: at,
+              healthDataConsentVersion: fields.healthDataConsentVersion,
+            }
+          : {}),
         ...(username === undefined ? {} : { username }),
         ...(invited
           ? { inviteCodeSha256: await sha256Hex(normalisedCode(fields.inviteCode as string)) }

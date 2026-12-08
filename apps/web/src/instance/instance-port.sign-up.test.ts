@@ -27,6 +27,7 @@ import {
   type InstanceStorage,
   type SignUpDetails,
 } from './instance-port';
+import { HEALTH_DATA_CONSENT_VERSION } from './health-data-consent';
 import type { InstanceSend } from './instance-transport';
 import { LOADED_LOCALLY } from './testing';
 
@@ -40,9 +41,11 @@ interface SignUpWorld {
 
 interface StoreReads {
   findAthleteByUsername(username: string): Promise<string | undefined>;
-  accountDetails(
-    athleteId: string,
-  ): Promise<{ username: string | null; healthDataConsentedAt: number | null }>;
+  accountDetails(athleteId: string): Promise<{
+    username: string | null;
+    healthDataConsentedAt: number | null;
+    healthDataConsentVersion: string | null;
+  }>;
   anyAthlete(): Promise<boolean>;
 }
 
@@ -151,6 +154,8 @@ describe('signing up to an instance that takes usernames — #3509', () => {
     const details = await world.freshRead((store) => store.accountDetails(athleteId!));
     expect(details.username).toBe('anna_r');
     expect(details.healthDataConsentedAt).toEqual(expect.any(Number));
+    // #3515: the wording this app showed, stored by the real instance beside the time.
+    expect(details.healthDataConsentVersion).toBe(HEALTH_DATA_CONSENT_VERSION);
     // Sealed: the registration never crossed the wire as /v1/auth/session in plaintext.
     expect(send.paths).not.toContain('/v1/auth/session');
   });

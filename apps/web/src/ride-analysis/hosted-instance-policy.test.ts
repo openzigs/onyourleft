@@ -72,7 +72,9 @@ describe('the hosted consent in the privacy policy (#1251, #1104 B1)', () => {
       // The short version and the sharing line.
       // The third since #1103 removed the second (#1104 C-6).
       'The third thing you can agree to: your instance sending a ride to a service you hold your own key for.',
-      "the operator's key is never used for you",
+      // ADR 0105 D-5.1 (#3515): true everywhere but the project's hosted instance, which the policy names.
+      "On an instance you run yourself or on anybody else's, the operator's key is never used for you.",
+      "The project's hosted instance is the exception: there the project's own key is used",
       'a ride your instance sends, masked, to a service you hold your own key for and agreed to by its address, for an analysis you asked for',
     ].map((each) => each.replaceAll('’', "'")),
   )('says %s', (fact) => {

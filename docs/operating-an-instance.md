@@ -1601,7 +1601,8 @@ never becomes ready. `deploy.sh --rollback` does the same by hand. Every migrati
 `down` that drops a table drops its rows. ⚠️ **Migration 0055's `down` destroys consent evidence**
 (#3918): it drops every rider's username and the date each gave the explicit consent to health data,
 which the privacy policy may have to show. Take a backup first, and keep it, before anything migrates
-below 0055.
+below 0055. **Migration 0059's `down` does the same** for which wording of that consent each rider
+agreed to (#3515): back up and keep the backup before anything migrates below 0059.
 
 ## Shutting down, sleeping and rebooting
 

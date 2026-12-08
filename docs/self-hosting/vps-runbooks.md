@@ -202,9 +202,12 @@ for the disk image, from another machine.
    The old certificates were revoked and the old account deactivated in step 3. Once DNS points at the
    new box and the edge is open, start Caddy, `sudo docker compose start caddy`: a fresh start asks for
    its certificate at once. Run `check.sh` both ways, then delete the old box once its image is kept.
-8. **Notify** as the breach runbook says ([#3515](https://github.com/openzigs/onyourleft/issues/3515)):
-   the supervisory authority within 72 hours of becoming aware where the law requires it, and riders
-   without undue delay when the breach is likely to put them at high risk. Write what happened, what
+8. **Notify** as the breach runbook says ([`docs/hosted/breach-notification.md`](../hosted/breach-notification.md)
+   for the project's hosted instance, [#3515](https://github.com/openzigs/onyourleft/issues/3515)):
+   for a US service holding riders' health data, the riders and the FTC within 60 days at most, and
+   sooner where a state's law says so; elsewhere, the supervisory authority within 72 hours of
+   becoming aware where the law requires it, and riders without undue delay when the breach is
+   likely to put them at high risk. Write what happened, what
    data, and what was done, with no value from the deployment in any public text.
 
 ## 3. Egress allow-list

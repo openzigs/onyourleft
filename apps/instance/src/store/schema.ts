@@ -58,6 +58,12 @@ export interface AthleteTable {
    * `null` (#3509, ADR 0105 D-4.5). Added by migration 0055.
    */
   readonly health_data_consented_at: Generated<number | null>;
+  /**
+   * Which wording of that consent the rider agreed to, or `null` (#3515):
+   * one of `auth/health-data-consent.ts` §`HEALTH_DATA_CONSENT_VERSIONS`.
+   * Added by migration 0059.
+   */
+  readonly health_data_consent_version: Generated<string | null>;
 }
 
 /**

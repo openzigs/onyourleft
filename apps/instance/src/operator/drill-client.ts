@@ -74,6 +74,7 @@ import { decodeRoomMessage, MAXIMUM_MESSAGE_BYTES, PROTOCOL_VERSION } from '@ony
 import { WebSocket } from 'ws';
 
 import { instanceHpkePrimitives } from '../auth/crypto.ts';
+import { CURRENT_HEALTH_DATA_CONSENT_VERSION } from '../auth/health-data-consent.ts';
 import { DEFAULT_EMPTY_GRACE_MS } from '../room/core/settings.ts';
 import { sha256 } from '../sealed/sealed.ts';
 import { sha256Bytes, toBase64 } from '../sync/sync.ts';
@@ -408,6 +409,7 @@ async function hostedSignUp(
     recoveryEmail: email,
     confirmsAdult: true,
     consentsToHealthData: true,
+    healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
   };
 }
 
