@@ -68,7 +68,13 @@ import {
 
 import type { AccountChangeEntry } from './account-change-notices';
 import { addressRefusalText, instanceAddress } from './address';
-import { APP_VERSION } from './app-version';
+import {
+  APP_UPDATE_REQUIRED,
+  APP_UPDATE_TEXT,
+  APP_VERSION,
+  isAppUpdateRequired,
+} from './app-version';
+import { COMPILED_HOSTED_CARD, hostedChoiceOf, type HostedChoice } from './hosted-card';
 import {
   HYBRID_STATE_STORAGE_KEY,
   HYBRID_TEXT,
@@ -506,6 +512,15 @@ export interface InstancePort {
    * and ask the instance to end the session. Touches nothing else.
    */
   disconnect(): Promise<void>;
+  /**
+   * The project's hosted instance as a named choice (#3510, ADR 0105 D-1.2,
+   * D-7, Q8): its card, compiled into this build, read on this device — or
+   * `undefined` when the build carries none, or in a copy loaded from a
+   * website, which offers nothing sealed (ADR 0047 D-11, ADR 0105 D-1.6).
+   * Asks nothing of any instance: nothing is sent until the rider presses
+   * *Connect* with the card it hands the flow.
+   */
+  hostedChoice?(): HostedChoice | undefined;
 }
 
 /** What `localStorage` has to offer this module. */
@@ -539,11 +554,21 @@ export interface SealingDependencies {
   readonly clock?: InstanceClock;
   /** X-Wing's `Encaps` (#3913): `@onyourleft/store`'s `webXWingEncapsulator` unless a test says otherwise. */
   readonly xwing?: XWingEncapsulator;
+  /**
+   * The app version every sealed request states (ADR 0109 D-7): the build's
+   * {@link APP_VERSION} unless a test plays an older build (#3510).
+   */
+  readonly appVersion?: string;
 }
 
 export interface InstancePortDependencies extends SealingDependencies {
   /** `ensureLocalAthlete`, bound: the athlete row exists before a key is asked for. */
   readonly ensureLocalAthlete: () => Promise<unknown>;
+  /**
+   * The hosted instance's card (#3510): the one this build compiled,
+   * {@link COMPILED_HOSTED_CARD}, unless a test hands its own.
+   */
+  readonly hostedCard?: string | undefined;
 }
 
 /**
@@ -832,6 +857,9 @@ function refusalFor(error: unknown, sealedRequired?: string): string {
         return SIGN_UP_REFUSAL_TEXT[error.code];
       case PIN_DIFFERS:
         return CONNECT_REFUSAL_TEXT.pin_differs;
+      // #3510 (ADR 0105 D-2.5): sealed, so the instance's own word.
+      case APP_UPDATE_REQUIRED:
+        return APP_UPDATE_TEXT;
       default:
         return CONNECT_REFUSAL_TEXT.other;
     }
@@ -1342,9 +1370,10 @@ function hybridSealingFor(
   origin: string,
   hybridKey: SealedInstanceKey | undefined,
 ): HybridSealing {
+  const appVersion = dependencies.appVersion ?? APP_VERSION;
   return {
     xwing: dependencies.xwing ?? webXWingEncapsulator,
-    ...(APP_VERSION === undefined ? {} : { appVersion: APP_VERSION }),
+    ...(appVersion === undefined ? {} : { appVersion }),
     storage: hybridStorageFor(dependencies, kit, origin),
     ...(hybridKey === undefined ? {} : { hybridKey }),
     backoff: kit.backoffs.for(origin),
@@ -1877,6 +1906,10 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           http.call('GET', '/source'),
         ]);
         if (session.status === 401) return { kind: 'signed-out', origin: http.origin };
+        // #3510 (ADR 0105 D-2.5): an app older than the instance's minimum.
+        if (isAppUpdateRequired(session.body)) {
+          return { kind: 'unreadable', origin: http.origin, text: APP_UPDATE_TEXT };
+        }
         if (isSealedRequired(session)) {
           const gate = sealedRouteGate(readInstanceAccount(storage), dependencies.loadedFrom);
           return {
@@ -2495,6 +2528,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       if (origin === undefined || !TERMS_VERSION.test(version)) return;
       storage.setItem(TERMS_READ_STORAGE_KEY, JSON.stringify({ origin, version }));
     },
+
+    hostedChoice: () =>
+      sealedBuildOffered(dependencies.loadedFrom)
+        ? hostedChoiceOf(dependencies.hostedCard ?? COMPILED_HOSTED_CARD)
+        : undefined,
 
     disconnect: async () => {
       // What signing out needs, kept in memory: the device forgets first, so a

@@ -735,3 +735,23 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     (ADR 0106 D-4) does not exist while checkout is closed, so D-6.3's *"a rider whose account
     carries the paid entitlement"* names nobody until then.
   - **Still open**: Q1's model provider, Q3, Q4(b), the rest of Q5, Q8 and Q9.
+- **2026-12-08** — **The owner answered Q8, Q9 and Q3 on 2026-12-08, all three as recommended**,
+  in a [comment on #3504](https://github.com/openzigs/onyourleft/issues/3504#issuecomment-7513433208).
+  It is recorded here in the author's words. The *What the owner has not decided* entries for the
+  three, and the 2026-12-04 entry's *"Still open"* line, no longer hold for them:
+  - **Q8 (offering it in the app): a named choice.** The Instance screen lists the hosted
+    instance as one named choice beside *"my own instance"*. It is never pre-selected, and nothing
+    is sent until the rider presses *Connect* (D-1.2, D-7). D-1.2's *"The author's choice … (Q8
+    asks whether that is allowed)"* is answered: it is allowed.
+    [#3510](https://github.com/openzigs/onyourleft/issues/3510) builds it with the compiled card
+    (D-2.5, accepted with Q2 on 2026-11-29). The choice and the card are offered only where ADR
+    0047 D-11 offers sealed features (D-1.6), and only by a build that carries a real card.
+  - **Q9 (keeping ADR 0002 A true): yes.** *"Leaving costs a re-sync"* (D-1.4) is kept. Two
+    things are added to it: a tested *"move to another instance"* flow in the app once a second
+    public instance exists, and a published export format. Neither is built by this entry. Each
+    waits for its own build issue.
+  - **Q3 (Share mode for self-hosters): not now.** Share mode stays hosted-only (D-6.7), and the
+    question is revisited after the hosted beta. Until then the setting that offers the operator's
+    key to other riders is read only where the instance's configuration declares itself the hosted
+    instance, as D-6.7 says.
+  - **Still open**: Q1's model provider (after #3516's measurement), Q4(b), and the rest of Q5.

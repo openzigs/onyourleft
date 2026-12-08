@@ -36,6 +36,12 @@ export interface Sealed {
    * 0109 D-7): every `v: 1` request but the probe is `sealed_version_refused`.
    */
   readonly refuseClassical: boolean;
+  /**
+   * `OYL_INSTANCE_MINIMUM_APP_VERSION` (#3510, ADR 0105 D-2.5): every sealed
+   * request from an older app is the sealed `app_update_required`
+   * (`minimum-version.ts`). `undefined`, the default, refuses nothing.
+   */
+  readonly minimumAppVersion: string | undefined;
   /** The day's counts of `v: 1` requests and probes by app version (D-7). */
   readonly versions: SealedVersionCounts;
   /**
@@ -65,6 +71,8 @@ export interface SealedOptions {
   readonly primitives?: HpkePrimitives<InstanceCryptoKey>;
   /** `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING`: off unless said. */
   readonly refuseClassical?: boolean;
+  /** `OYL_INSTANCE_MINIMUM_APP_VERSION`: none unless said. */
+  readonly minimumAppVersion?: string | undefined;
   /** Where the counts are kept: one for the life of the process, so `/metrics` reads them. */
   readonly versions?: SealedVersionCounts;
 }
@@ -103,6 +111,7 @@ export function createSealed(options: SealedOptions): Sealed {
     primitives: options.primitives ?? instanceHpkePrimitives,
     xwing: instanceXWing,
     refuseClassical: options.refuseClassical === true,
+    minimumAppVersion: options.minimumAppVersion,
     versions: options.versions ?? new SealedVersionCounts(options.now),
     recordHybridDevice: (deviceKey) => {
       const at = nowSeconds();

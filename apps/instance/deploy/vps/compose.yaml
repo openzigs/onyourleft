@@ -116,6 +116,9 @@ services:
       OYL_INSTANCE_ADMIN_PAGES: ${OYL_INSTANCE_ADMIN_PAGES:-off}
       # #3913: refuse classical sealed requests early, off unless .env says on.
       OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
+      # #3510 (ADR 0105 D-2.5): after a compromised identity-key rotation, the
+      # first app version carrying the new card; empty refuses no app by version.
+      OYL_INSTANCE_MINIMUM_APP_VERSION: ${OYL_INSTANCE_MINIMUM_APP_VERSION:-}
       # On, for the alerting piece of #3507 to scrape from inside the box; the
       # public origin answers /metrics 404 (the Caddyfile). The token is made
       # in the secrets folder below, never set here.

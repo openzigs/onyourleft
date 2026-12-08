@@ -30,6 +30,7 @@ import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { browserSecureWindow } from '../camera/secure-window-testing';
 import { CameraController } from '../camera/session';
 import { scriptedCamera } from '../camera/testing';
+import { HOSTED_CHOICE_TEXT, hostedChoiceOf } from '../instance/hosted-card';
 import { codeWithCard } from '../instance/instance-pin';
 import {
   CLAIM_REFUSAL_TEXT,
@@ -101,7 +102,8 @@ function expectClean(where: string): void {
   expect(controls.length, where).toBeGreaterThan(0);
   for (const control of controls) {
     const declared =
-      control.tagName === 'BUTTON'
+      // #3510: the policy beside the project's server is a link drawn as a button.
+      control.tagName === 'BUTTON' || control.tagName === 'A'
         ? control.classList.contains('oyl-button')
         : control.tagName === 'SUMMARY'
           ? control.parentElement?.classList.contains('oyl-details') === true
@@ -187,6 +189,20 @@ describe('the Connect flow, in each of its states (#2828)', () => {
     await connectByAddress();
     expect(saidUnder('Connect')).toContain(REFUSED);
     expectClean('start, address refused');
+  });
+
+  it('passes the audit with the project’s server offered as a named choice (#3510)', async () => {
+    const scripted = scriptedInstance();
+    await open({
+      ...scripted,
+      port: { ...scripted.port, hostedChoice: () => hostedChoiceOf(CARD) },
+    });
+    expect(buttonNamed(HOSTED_CHOICE_TEXT.choice).classList).toContain(CONNECT_CHOICE_CLASS);
+    expectClean('start, the project’s server offered');
+    await pressNamed(HOSTED_CHOICE_TEXT.choice);
+    // Its step's heading takes the focus, as every step's does.
+    expect(document.activeElement?.textContent).toBe(HOSTED_CHOICE_TEXT.stepHeading);
+    expectClean('the project’s server, before Connect');
   });
 
   it('passes the audit with the one question and its three large choices', async () => {

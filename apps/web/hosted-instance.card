@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The hosted instance's card, compiled into every app build (#3510, ADR 0105
+# D-2.5). One line, exactly as `operator instance-key show` prints it on the
+# hosted instance; lines starting with # are comments.
+#
+# Until the owner writes the real card here, at release, this holds the
+# placeholder below: a development or pull-request build then offers no hosted
+# instance, and a release build refuses to build
+# (apps/web/tools/hosted-card/hosted-card.ts). The release step is
+# apps/mobile/RELEASE.md §8, "Before every release build — the hosted
+# instance's card". After a rotation of the hosted instance's identity key,
+# the next build ships the new card from here.
+oyl-instance:https://hosted.example#PLACEHOLDER

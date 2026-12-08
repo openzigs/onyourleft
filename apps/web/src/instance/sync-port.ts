@@ -55,6 +55,7 @@ import { isHexOfLength, toHex, unixSeconds } from '@onyourleft/domain';
 import type { ActivityId, ActivityStore, AthleteId } from '@onyourleft/store';
 import { webCryptoSha256, webCryptoVerifier } from '@onyourleft/store';
 
+import { APP_UPDATE_REQUIRED, APP_UPDATE_TEXT } from './app-version';
 import { heldInstanceSession, heldSealedSession, type SealingDependencies } from './instance-port';
 import { sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
@@ -201,6 +202,8 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
         if (error.code === 'unauthenticated') {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['signed-out'] };
         }
+        // #3510 (ADR 0105 D-2.5): an app older than the instance's minimum.
+        if (error.code === APP_UPDATE_REQUIRED) return { kind: 'refused', text: APP_UPDATE_TEXT };
       }
       return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other };
     }

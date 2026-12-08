@@ -135,6 +135,7 @@ const server = readServerConfig(
     tunnelReadyUrl: process.env.OYL_INSTANCE_TUNNEL_READY_URL,
     adminPages: process.env.OYL_INSTANCE_ADMIN_PAGES,
     sealedRefuseV1: process.env.OYL_INSTANCE_REFUSE_CLASSICAL_SEALING,
+    minimumAppVersion: process.env.OYL_INSTANCE_MINIMUM_APP_VERSION,
     adminLoopbackPort: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PORT,
     adminAddresses: process.env.OYL_INSTANCE_ADMIN_ADDRESSES,
     mail: {

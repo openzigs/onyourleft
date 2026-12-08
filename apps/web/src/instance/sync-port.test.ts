@@ -27,6 +27,7 @@ import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
 import { rideSummaryOf } from '../ride-analysis/ride-summary';
 import { raceRouteOf } from '../detail/race-consent';
 import { importActivityFiles } from '../transfer/import-batch';
+import { APP_UPDATE_TEXT, APP_VERSION } from './app-version';
 import { WEB_BUILD_TEXT, type LoadedFrom } from './instance-pin';
 import {
   createInstancePort,
@@ -46,7 +47,10 @@ interface IdentityInstance {
 
 interface IdentityTesting {
   readonly TEST_ORIGIN: string;
-  startIdentityInstance(options?: { bodyLimitBytes?: number }): Promise<IdentityInstance>;
+  startIdentityInstance(options?: {
+    bodyLimitBytes?: number;
+    minimumAppVersion?: string;
+  }): Promise<IdentityInstance>;
 }
 
 const INSTANCE = (path: string): string =>
@@ -69,8 +73,8 @@ afterEach(async () => {
   for (const harness of harnesses.splice(0)) await harness.destroy();
 });
 
-async function world(): Promise<IdentityInstance> {
-  const started = await testing.startIdentityInstance({ bodyLimitBytes: 1024 * 1024 });
+async function world(options: { minimumAppVersion?: string } = {}): Promise<IdentityInstance> {
+  const started = await testing.startIdentityInstance({ bodyLimitBytes: 1024 * 1024, ...options });
   worlds.push(started);
   return started;
 }
@@ -109,7 +113,11 @@ function mapStorage(): InstanceStorage {
   };
 }
 
-async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALLY) {
+async function device(
+  send: InstanceSend,
+  loadedFrom: LoadedFrom = LOADED_LOCALLY,
+  appVersion?: string,
+) {
   const harness = createStoreHarness();
   harnesses.push(harness);
   let open: PersistentStore | undefined;
@@ -120,7 +128,14 @@ async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALL
   const store = (): PersistentStore => open as PersistentStore;
   const storage = mapStorage();
   const signingKey = () => ensureDeviceSigningKey(store(), LOCAL_ATHLETE, { now: () => NOW });
-  const sealing = { storage, loadedFrom, signingKey, send, now: () => NOW * 1000 };
+  const sealing = {
+    storage,
+    loadedFrom,
+    signingKey,
+    send,
+    now: () => NOW * 1000,
+    ...(appVersion === undefined ? {} : { appVersion }),
+  };
   const instance = createInstancePort({
     ...sealing,
     ensureLocalAthlete: () => ensureLocalAthlete(store(), NOW),
@@ -274,6 +289,26 @@ describe('a sync that fails part-way (#1195)', () => {
     net.resetCount();
     net.drop.add(1);
     expect(await on.sync.sync()).toEqual({ kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] });
+  });
+
+  it('says to update the app when the instance refuses this version of it (#3510)', async () => {
+    const w = await world({ minimumAppVersion: APP_VERSION ?? '0.0.0' });
+    const net = wire(w);
+    // Signed in by a current build, then synced by a copy older than the instance's minimum.
+    const on = await device(net.send, LOADED_LOCALLY, '0.0.0');
+    const current = createInstancePort({
+      storage: on.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(on.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: net.send,
+      now: () => NOW * 1000,
+      ensureLocalAthlete: () => ensureLocalAthlete(on.store(), NOW),
+    });
+    const card = (await w.instanceKeys.show()).card;
+    expect(await current.connect(testing.TEST_ORIGIN, 'Anna', card)).toMatchObject({
+      kind: 'connected',
+    });
+    expect(await on.sync.sync()).toEqual({ kind: 'refused', text: APP_UPDATE_TEXT });
   });
 
   it('turns a request that throws into an answer of that one thing, never a thrown sync', async () => {

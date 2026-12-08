@@ -10,6 +10,8 @@
  * reads every variable by name, so `scripts/check-env-example.sh` sees each.
  */
 
+import { isAppVersion } from '@onyourleft/domain';
+
 import { readSecretKey, SECRET_KEY_MALFORMED } from './analysis/hosted-key.ts';
 import { DEFAULT_HEARTBEAT_MS, MAXIMUM_HEARTBEAT_MS } from './analysis/jobs.ts';
 import { isAddress, normalisedAddress } from './client-address.ts';
@@ -42,6 +44,7 @@ export interface RawServerConfig {
   readonly tunnelReadyUrl?: string | undefined;
   readonly adminPages?: string | undefined;
   readonly sealedRefuseV1?: string | undefined;
+  readonly minimumAppVersion?: string | undefined;
   readonly adminLoopbackPort?: string | undefined;
   readonly adminAddresses?: string | undefined;
   /** The SMTP mailer's variables and password file (#3734): `mail/smtp-settings.ts` reads them. */
@@ -147,6 +150,13 @@ export interface ServerConfig {
    * start if it cannot — for an instance whose riders have all updated.
    */
   readonly sealedRefuseV1: boolean;
+  /**
+   * `OYL_INSTANCE_MINIMUM_APP_VERSION` (#3510, ADR 0105 D-2.5): the oldest app
+   * version whose sealed requests the instance serves — or `undefined`, the
+   * default, and none is refused for its version. Set after a compromised
+   * rotation of the identity key, to the first build carrying the new card.
+   */
+  readonly minimumAppVersion: string | undefined;
   /**
    * `OYL_INSTANCE_ADMIN_LOOPBACK_PORT` (#2643, ADR 0069 D-5): the port of a
    * SECOND listener that serves `/admin` and nothing else, at
@@ -306,6 +316,18 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
     'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING',
     problems,
   );
+
+  let minimumAppVersion: string | undefined;
+  if (present(raw.minimumAppVersion)) {
+    const text = raw.minimumAppVersion.trim();
+    if (isAppVersion(text)) {
+      minimumAppVersion = text;
+    } else {
+      problems.push(
+        'OYL_INSTANCE_MINIMUM_APP_VERSION must be an app version: three numbers of at most four digits separated by dots, with no leading zero, such as 1.4.0.',
+      );
+    }
+  }
 
   let adminLoopbackPort: number | undefined;
   if (present(raw.adminLoopbackPort)) {
@@ -469,6 +491,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       tunnelReadyUrl,
       adminPages,
       sealedRefuseV1,
+      minimumAppVersion,
       adminLoopbackPort,
       adminAddresses,
       mail: mail.settings,

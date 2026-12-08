@@ -344,6 +344,8 @@ export async function startIdentityInstance(
     sealedPrimitives?: Sealed['primitives'];
     /** `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913): off unless a test turns it on. */
     refuseClassical?: boolean;
+    /** `OYL_INSTANCE_MINIMUM_APP_VERSION` (#3510): none unless a test sets one. */
+    minimumAppVersion?: string;
     /** The route table: the production one unless a test adds a route of its own (#1191). */
     routes?: readonly Route[];
     /**
@@ -464,6 +466,7 @@ export async function startIdentityInstance(
     roomCode,
     sealedPrimitives,
     refuseClassical,
+    minimumAppVersion,
     routes,
     keyless,
     startsAt,
@@ -621,6 +624,7 @@ export async function startIdentityInstance(
     now: () => clock.ms,
     ...(sealedPrimitives === undefined ? {} : { primitives: sealedPrimitives }),
     ...(refuseClassical === true ? { refuseClassical } : {}),
+    ...(minimumAppVersion === undefined ? {} : { minimumAppVersion }),
   });
   // #2709: one model slot, shared by the jobs and the tactics, as `instance.ts` shares it.
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
@@ -848,6 +852,9 @@ export async function startIdentityInstance(
       ...(raw === undefined ? {} : { body: raw }),
       ...(callOptions.token === undefined ? {} : { token: callOptions.token }),
       signer: signer?.signingKey ?? null,
+      // #3510: a world with a minimum app version seals its own calls as an
+      // app of exactly that version, so they pass it.
+      ...(minimumAppVersion === undefined ? {} : { appVersion: minimumAppVersion }),
       // #3913: a world that refuses `v: 1` seals its own calls to the hybrid
       // key — once it holds one; before, it serves `v: 1` (#3935).
       ...(refuseClassical === true && (await world.instanceKeys.holdsHybridKey())
