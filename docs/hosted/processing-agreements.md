@@ -20,7 +20,7 @@ this table repeats only enough to say why it needs an agreement.
 | OVHcloud (US) | the server, and its provider-side daily backup | yes: everything the hosted instance holds | not yet recorded |
 | Backblaze (B2) | off-server backups | yes, encrypted before it leaves the server | not yet recorded |
 | Resend | mail | yes: a rider's email address and the codes mailed to it, kept 30 days | not yet recorded |
-| The AI model service | write-ups, re-plans, the AI pacer and AI bots, the AI bike-fit check | yes, what an AI feature a rider asked for and agreed to sends, with zero data retention | not yet recorded: the provider is not chosen yet (ADR 0105 Q1) |
+| The AI model service | write-ups, the AI pacer and AI bots, the AI bike-fit check | yes, what an AI feature a rider asked for and agreed to sends, with zero data retention | not yet recorded: the provider is not chosen yet (ADR 0105 Q1) |
 | Paddle | merchant of record for the paid plan | yes, once checkout opens: a payer's email, payment details and country, never ride data | not needed until the owner's recorded risk acceptance opens checkout (ADR 0106, amendment of 2026-12-04) |
 | Grafana Cloud, healthchecks.io, Better Stack | monitoring from off the server | **no**: the server's own metrics, pings and uptime checks only | not needed while they receive no rider data |
 | Cloudflare | DNS for the hosted instance's name, **DNS only**, never proxied | **no**: it answers lookups of the name and never sees a request to the instance | not needed while it is DNS only |

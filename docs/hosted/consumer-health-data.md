@@ -78,7 +78,7 @@ it **for us**, as our processors, under a data processing agreement, and only to
 | --- | --- | --- |
 | **OVHcloud** (US) | the server the hosted instance runs on, in the United States, and the daily backup of that server it keeps | everything the hosted instance holds, on its disks |
 | **Backblaze** (B2 storage) | the off-server copy of our backups | an **encrypted** copy of everything the hosted instance holds, which it cannot read |
-| **The AI model service** the hosted instance names when you agree to it | write-ups, re-plans, the AI pacer, AI bots and the AI bike-fit check | only what an AI feature you asked for sends, after you agreed to that service: a ride's numbers, masked; the parts of your history the model looks up; a picture of you during a bike-fit check you agreed to. It is called with **zero data retention** |
+| **The AI model service** the hosted instance names when you agree to it | write-ups, the AI pacer, AI bots and the AI bike-fit check (never a re-plan) | only what an AI feature you asked for sends, after you agreed to that service: a ride's numbers, masked; the parts of your history the model looks up; a picture of you during a bike-fit check you agreed to. It is called with **zero data retention** |
 
 Two more companies serve the hosted instance and receive **none** of your consumer health data:
 **Resend**, which sends its mail (your email address and the codes it mails you), and the
