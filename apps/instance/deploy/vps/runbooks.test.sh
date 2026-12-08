@@ -1088,6 +1088,7 @@ done
 # of both (the Fable check of the third push, findings 3 and 7). Read as one
 # line of words, like section 4.
 deletion="$(awk '/^## 5\. A deletion request/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
+# shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
 for line in 'send each processor we shared the data with a notice that names no rider' \
   'OVHcloud (the server and its own daily backup), Backblaze (the encrypted backup copy) and the AI model service' \
   'Never put a name, an email address, an account id or a recovery code in it.' \
