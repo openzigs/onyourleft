@@ -780,6 +780,10 @@ describe('a rider rejoining a held seat past the socket ceiling — #3749’s re
     // Ann's socket is known by its token, and has not said hello yet.
     const ann = await join('held', undefined, true, tokenOf('ann'));
     expect(await firstMessage(squatter, 'the squatter evicted')).toEqual(INSTANCE_FULL);
+    // The squatter's refusal reaches it before its worker reports the socket
+    // closed, so the router uncounts it later still: waited for here, so the
+    // count below is Bob's, the first probation socket's and Ann's alone (#3936).
+    await until(() => harness?.router.counts().sockets === 3, 'the squatter to go', WAIT_MS);
     clock.now = 60_000;
     const stranger = await join('held', undefined);
     expect(await firstMessage(stranger, 'the stranger’s answer')).toEqual(INSTANCE_FULL);
