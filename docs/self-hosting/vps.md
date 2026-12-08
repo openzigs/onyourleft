@@ -585,25 +585,39 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    altered in `.git/objects` would check out without an error. So `deploy.sh` then hashes every tracked
    file on disk again and checks that the result is the signed commit's tree
    ([#3921](https://github.com/openzigs/onyourleft/issues/3921)). An altered object stops the deploy
-   with `FAIL checkout -- the files checked out are not the signed commit's tree`. `git fsck` names
-   the object; clone the repository again.
+   with `FAIL checkout -- the files checked out are not the signed commit's tree` (an altered root
+   tree, before the checkout, with `FAIL checkout -- the signed commit's tree cannot be read`).
+   `git fsck` names the object; clone the repository again.
 
    That hashing converts a file as `git add` does, and so does the check for changes: a file in
    another encoding, or with other line ends, that an attribute or `core.autocrlf` converts to the
    signed bytes reads as unchanged to both. So `deploy.sh` also hashes every file again exactly as it
    is on disk, with no conversion, and compares each with the signed one, byte for byte
    ([#3961](https://github.com/openzigs/onyourleft/issues/3961)). A file that differs stops the deploy
-   with `FAIL checkout -- a file checked out is not the signed commit's bytes`. Before the checkout it
-   also refuses attributes from outside the tree: a `.git/info/attributes` that is not empty, a
-   `core.attributesFile` or `attr.tree` setting, or a `.gitattributes` git does not track. It pins
+   with `FAIL checkout -- a file checked out is not the signed commit's bytes`. This holds for the
+   tree's own `.gitattributes` too: a signed tag whose `.gitattributes` really converts a file (a
+   `text`, `eol`, `ident` or `working-tree-encoding` that changes its bytes at checkout) is refused
+   on every deploy, by design. Remove the attribute, and sign and deploy a new tag. Before the checkout
+   it also refuses attributes from outside the tree: a `.git/info/attributes` that is not empty, a
+   `core.attributesFile` or `attr.tree` setting in the clone's config, or a `.gitattributes` git does
+   not track in a directory the tag has (one under an ignored folder the tag does not have, such as
+   `node_modules/`, applies to no file it checks out, and is not refused). It reads no user-level or
+   system attributes file and ignores `GIT_ATTR_SOURCE`
+   ([#3963](https://github.com/openzigs/onyourleft/issues/3963)). It pins
    `core.autocrlf` false, and `core.fileMode` and `core.symlinks` true, whatever the clone's config
    says. From here until the new image is up, a `FAIL` checks the commit
    that is running out again (the one `.deployed` records; with none, where the clone was), so a
    refused deploy leaves the clone as it found it.
-3. It refuses a file git does not track, ignored or not, under a path that
-   `apps/instance/Dockerfile.dockerignore` lets into the build (such as `apps/instance/src`): the
-   build would read it, and nothing has checked it
-   ([#3961](https://github.com/openzigs/onyourleft/issues/3961)). `git ls-files -o` names it. It
+3. It builds from the signed commit, not from the clone
+   ([#3963](https://github.com/openzigs/onyourleft/issues/3963)). It writes the commit's tree with
+   `git archive` into a new, empty directory and hashes every file in it again, as it did the
+   checkout, so the build context is the signed tree and nothing else. A file git does not track in
+   the clone, ignored or not, is never in it, so nothing needs removing first. A difference stops the
+   deploy with `FAIL build context -- the files git archive wrote are not the signed commit's tree`:
+   an altered object (clone the repository again), or an `export-ignore` or `export-subst` attribute
+   in the tag's `.gitattributes`, which changes what `git archive` writes. The build always uses
+   BuildKit, whatever `DOCKER_BUILDKIT` says, because the legacy builder ignores
+   `apps/instance/Dockerfile.dockerignore`. It
    verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
    start an image whose CVE scan fails**.
 4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first.

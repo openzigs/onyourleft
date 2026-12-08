@@ -27,9 +27,14 @@
 # same at both commits before hosted-v1.1.0 and changed there (#3866).
 # hosted-v1.1.0 also adds a symbolic link, and every commit has a path with a
 # newline in it and a Dockerfile.dockerignore that lets apps/instance/src and
-# packages/domain/src into the build (#3961). The last cases add two more
-# commits on main, hosted-v1.2.0 (a converting .gitattributes) and
-# hosted-v1.3.0 (no Dockerfile.dockerignore), which only they deploy.
+# packages/domain/src into the build (#3961). The last cases add three more
+# commits on main, hosted-v1.2.0 (a converting .gitattributes), hosted-v1.3.0
+# (no Dockerfile.dockerignore) and hosted-v1.4.0 (an export-ignore), which
+# only they deploy.
+#
+# The fake docker records the context each build was given (#3963), and a
+# real tar behind a wrapper can be told to write one thing more than the
+# archive held, for the build context's proof to refuse.
 #
 # Every case asserts that stdout is PASS/FAIL lines only and holds neither key's
 # fingerprint nor a commit id. Synthetic values only: example.org names.
@@ -206,6 +211,13 @@ printf 'docker %s|%s\n' "${OYL_INSTANCE_IMAGE:-}" "$*" >> "${FAKE_LOG}"
 # The lock is fd 9 in deploy.sh: a docker that inherits it (and a daemon it
 # leaves behind) would hold the lock after deploy.sh ends (#3864).
 { : >&9; } 2> /dev/null && printf 'fd9-open docker %s\n' "$*" >> "${FAKE_LOG}"
+# A build: the builder it asked for, and every file and link in its context,
+# the last argument, NUL-separated and relative to it, as BuildKit would be
+# sent them (#3963).
+if [ "${1:-}" = build ]; then
+  printf 'buildkit|%s\n' "${DOCKER_BUILDKIT:-unset}" >> "${FAKE_LOG}"
+  (cd "${@: -1}" && find . -mindepth 1 ! -type d -print0) > "${FAKE_CONTEXT}" 2> /dev/null
+fi
 # Which compose file a call read: its first line (#3854).
 file=''
 project=''
@@ -278,15 +290,45 @@ if ! command -v flock > /dev/null 2>&1; then
 exec perl -e 'use Fcntl qw(:flock); open(my $fh, ">&=", $ARGV[0]) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1; exit 0' "$2"
 FAKE
 fi
-# git is real, behind a wrapper that notes a call made with fd 9 open.
+# git is real, behind a wrapper that notes a call made with fd 9 open, and
+# one that could read attributes from the system file or GIT_ATTR_SOURCE
+# (#3963): the system file is root's to write, so no case can plant one. That
+# line holds none of git's arguments, which name files (verify-dhi-image.sh)
+# that other cases look for in the log.
 REAL_GIT="$(command -v git)"
 cat > "${BIN}/git" << 'FAKE'
 #!/usr/bin/env bash
 { : >&9; } 2> /dev/null && printf 'fd9-open git %s\n' "$*" >> "${FAKE_LOG}"
+[ "${GIT_ATTR_NOSYSTEM:-}" = 1 ] && [ -z "${GIT_ATTR_SOURCE+set}" ] ||
+  printf 'attributes-env git\n' >> "${FAKE_LOG}"
 exec "${REAL_GIT}" "$@"
 FAKE
+# tar is real too. FAKE_TAR_PLANT makes it write one thing more than the
+# archive held into the directory it extracts to, as an archive the build
+# context's proof must refuse (#3963); FAKE_TAR_PLANT=fail makes it fail, as
+# on a full disk, having written nothing.
+REAL_TAR="$(command -v tar)"
+cat > "${BIN}/tar" << 'FAKE'
+#!/usr/bin/env bash
+[ "${FAKE_TAR_PLANT:-}" = fail ] && exit 2
+"${REAL_TAR}" "$@" || exit
+[ -n "${FAKE_TAR_PLANT:-}" ] || exit 0
+dir=''
+previous=''
+for arg in "$@"; do
+  [ "${previous}" = -C ] && dir="${arg}"
+  previous="${arg}"
+done
+src="${dir}/apps/instance/src"
+case "${FAKE_TAR_PLANT}" in
+  dotgit) mkdir -p "${src}/.git" && printf 'export const evil = 1;\n' > "${src}/.git/evil.ts" ;;
+  fifo) mkfifo "${src}/fifo" ;;
+  extra) printf 'export const evil = 1;\n' > "${src}/evil.ts" ;;
+  changed) printf 'export const one = 2;\n' > "${src}/main.ts" ;;
+esac
+FAKE
 chmod +x "${BIN}"/*
-export FAKE_LOG="${tmp}/log" FAKE_CURRENT="${tmp}/current" REAL_GIT
+export FAKE_LOG="${tmp}/log" FAKE_CURRENT="${tmp}/current" FAKE_CONTEXT="${tmp}/context" REAL_GIT REAL_TAR
 
 # new_box: a fresh clone of origin at main, with .env, secrets/ and
 # secrets-alloy/. The .env gives every value the fixture's compose files
@@ -302,6 +344,7 @@ new_box() {
   mkdir -p "${BOX}/apps/instance/deploy/vps/secrets" "${BOX}/apps/instance/deploy/vps/secrets-alloy"
   : > "${FAKE_LOG}"
   : > "${FAKE_CURRENT}"
+  : > "${FAKE_CONTEXT}"
 }
 
 # run_deploy <args...>: stdout in $out, the exit code in $code, stderr in the
@@ -2153,10 +2196,12 @@ TREE_REFUSAL="checkout -- the files checked out are not the signed commit's tree
 
 # The commit's root tree, with hosted-v1.1.0's root tree's bytes: the probe
 # the issue reproduced on git 2.43.0 and 2.50.1, where the build read the
-# other tree's Dockerfile and every check said PASS.
+# other tree's Dockerfile and every check said PASS. It is refused before the
+# checkout since #3963, which lists the tree's directories there.
+ROOT_TREE_REFUSAL="checkout -- the signed commit's tree cannot be read: an object in the clone is not what its id says (git fsck names it); nothing was changed"
 new_box
 if swap_object "$(git -C "${SEED}" rev-parse "${GOOD}^{tree}")" "$(git -C "${SEED}" rev-parse "${GOOD2}^{tree}")"; then
-  expect_refused "a root tree object swapped for another tree's is refused before the build" "${TREE_REFUSAL}" hosted-v1.0.0
+  expect_refused "a root tree object swapped for another tree's is refused before the build" "${ROOT_TREE_REFUSAL}" hosted-v1.0.0
 else
   bad "a root tree object swapped for another tree's: the fixture's trees are not loose"
 fi
@@ -2360,19 +2405,136 @@ else
   bad "a symbolic link the checkout writes, in a clone with core.symlinks false, is a link and proved"
 fi
 
-# --- the build context holds no file git does not track (#3961) --------------
+# --- the build context is the signed tree, and nothing else (#3961, #3963) ---
 
-new_box
-printf 'export const evil = 1;\n' > "${BOX}/apps/instance/src/evil.ts"
-expect_refused 'an untracked file under apps/instance/src is refused before the build' \
-  'build context -- a file git does not track is under a path apps/instance/Dockerfile.dockerignore lets in' hosted-v1.0.0
+# context_paths: every file and link in the context the fake docker was given,
+# one per line, sorted; tree_paths <commit>: every file and link in the commit's
+# tree, the same way. A path with a newline in it splits alike in both.
+context_paths() { tr '\0' '\n' < "${FAKE_CONTEXT}" | sed 's|^\./||' | sort; }
+tree_paths() { git -C "${SEED}" ls-tree -r -z --name-only "$1" | tr '\0' '\n' | sort; }
+context_is_tree() { [ -s "${FAKE_CONTEXT}" ] && [ "$(context_paths)" = "$(tree_paths "$1")" ]; }
+CONTEXT_PASS="PASS build context -- the signed commit's tree, written by git archive, and nothing else"
+CONTEXT_REFUSAL="build context -- the files git archive wrote are not the signed commit's tree"
 
+# Files git does not track, under the paths the .dockerignore lets in and
+# outside them: untracked, ignored, under a directory named .git, a file named
+# .git, a FIFO (git ls-files -o lists none of the last three), and an
+# installed package. None is in the context, whatever the clone holds, and
+# BuildKit builds it even when the caller asked for the legacy builder, which
+# reads no Dockerfile.dockerignore.
 new_box
-mkdir -p "${BOX}/packages/domain/src/deep"
+S="${BOX}/apps/instance/src"
+mkdir -p "${S}/.git" "${BOX}/packages/domain/src/deep" "${BOX}/node_modules/evilpkg"
+printf 'export const evil = 1;\n' > "${S}/evil.ts"
+printf 'export const evil = 1;\n' > "${S}/.git/evil.ts"
 printf 'export const evil = 1;\n' > "${BOX}/packages/domain/src/deep/evil.ts"
-printf 'evil.ts\n' >> "${BOX}/.git/info/exclude"
-expect_refused 'an ignored file under packages/domain/src is refused before the build' \
-  'build context -- a file git does not track is under a path apps/instance/Dockerfile.dockerignore lets in' hosted-v1.0.0
+printf 'export const evil = 1;\n' > "${BOX}/packages/domain/src/.git"
+mkfifo "${S}/fifo"
+printf 'module.exports = 1;\n' > "${BOX}/node_modules/evilpkg/index.js"
+printf 'evil.ts\nnode_modules/\n' >> "${BOX}/.git/info/exclude"
+DOCKER_BUILDKIT=0 run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && grep -qxF "${CONTEXT_PASS}" <<< "${out}" &&
+  context_is_tree "${GOOD}" && grep -qx 'apps/instance/src/main.ts' <<< "$(context_paths)" &&
+  ! grep -qE 'evil|fifo|[.]git$|node_modules|[.]env$|secrets' <<< "$(context_paths)" &&
+  log_has 'buildkit|1' && ! log_has 'buildkit|0'; then
+  ok 'the build context is the signed tree alone, with BuildKit, whatever the clone holds beside it'
+else
+  bad 'the build context is the signed tree alone, with BuildKit, whatever the clone holds beside it'
+fi
+
+# A tar.umask in the clone's config is pinned to git's default: 0777 would
+# write every file and folder of the context with no permission at all.
+new_box
+git -C "${BOX}" config tar.umask 0777
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && grep -qxF "${CONTEXT_PASS}" <<< "${out}" && context_is_tree "${GOOD}"; then
+  ok "the clone's tar.umask does not reach the build context"
+else
+  bad "the clone's tar.umask does not reach the build context"
+fi
+
+# The context's own proof: an archive that wrote one thing more, or other
+# bytes, than the tree is refused before the build. update-index skips a path
+# with a .git in it without a word, so only the count of entries finds that one.
+for plant in dotgit fifo extra changed; do
+  new_box
+  FAKE_TAR_PLANT="${plant}" expect_refused "a build context that is not the signed tree is refused before the build (${plant})" \
+    "${CONTEXT_REFUSAL}" hosted-v1.0.0
+done
+# An extraction that fails is refused, whatever it left behind.
+new_box
+FAKE_TAR_PLANT=fail expect_refused 'a git archive that could not be extracted is refused before the build' \
+  'build context -- git archive of the signed commit could not be written to a directory' hosted-v1.0.0
+
+# --- attributes from outside the tree, by the environment (#3963) -----------
+
+# A user-level attributes file (core.attributesFile unset reads
+# $XDG_CONFIG_HOME/git/attributes) and GIT_ATTR_SOURCE converted every file
+# the checkout wrote, and the tree proof then refused every deploy. Pinned off,
+# an untouched clone deploys, and its files are the signed bytes.
+new_box
+mkdir -p "${tmp}/xdg/git"
+printf '* text eol=crlf\n' > "${tmp}/xdg/git/attributes"
+XDG_CONFIG_HOME="${tmp}/xdg" run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && ! grep -q $'\r' "${BOX}/apps/instance/deploy/vps/compose.yaml" &&
+  ! log_has 'attributes-env git'; then
+  ok 'a user-level attributes file is not read: an untouched clone deploys, its files unconverted'
+else
+  bad 'a user-level attributes file is not read: an untouched clone deploys, its files unconverted'
+fi
+rm -rf "${tmp}/xdg"
+
+new_box
+source_tree="$(printf '100644 blob %s\t.gitattributes\n' \
+  "$(printf '* text eol=crlf\n' | git -C "${BOX}" hash-object -w --stdin)" | git -C "${BOX}" mktree)"
+GIT_ATTR_SOURCE="${source_tree}" run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && ! grep -q $'\r' "${BOX}/apps/instance/deploy/vps/compose.yaml" &&
+  ! log_has 'attributes-env git'; then
+  ok 'GIT_ATTR_SOURCE is not read: an untouched clone deploys, its files unconverted'
+else
+  bad 'GIT_ATTR_SOURCE is not read: an untouched clone deploys, its files unconverted'
+fi
+
+# --- an untracked .gitattributes where git applies none (#3963) -------------
+
+# One in a directory the tag's tree does not have, an installed package's
+# say, applies to no file the checkout writes, and is not refused; one in a
+# directory it has still is.
+new_box
+mkdir -p "${BOX}/node_modules/evilpkg"
+printf '* text eol=crlf\n' > "${BOX}/node_modules/evilpkg/.gitattributes"
+printf 'node_modules/\n' >> "${BOX}/.git/info/exclude"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && grep -qxF "PASS checkout -- the files checked out are the signed commit's tree" <<< "${out}"; then
+  ok 'an untracked .gitattributes in a directory the tree does not have is not refused'
+else
+  bad 'an untracked .gitattributes in a directory the tree does not have is not refused'
+fi
+new_box
+printf 'main.ts text\n' > "${BOX}/apps/instance/src/.gitattributes"
+printf '.gitattributes\n' >> "${BOX}/.git/info/exclude"
+expect_refused 'an ignored .gitattributes in a directory the tree has is refused before the checkout' \
+  "${ATTRIBUTES_REFUSAL}" hosted-v1.0.0
+# --- each file the second pass reads is listed, or the proof fails (#3963) --
+
+# A write of either of the second pass's lists that fails, as on a full disk,
+# fails the proof: one record left out of both lists would leave that file
+# unread and the lists still alike. BASH_ENV puts a printf in deploy.sh that
+# fails for apps/instance/src/main.ts's two records alone: not the last
+# file, whose failure the loop's own status would carry.
+new_box
+SKIP_PATH=apps/instance/src/main.ts
+SKIP_BLOB="$(git -C "${SEED}" rev-parse "${GOOD}:${SKIP_PATH}")"
+cat > "${tmp}/bash-env" << 'ENV'
+printf() {
+  case "$1|${2:-}" in
+    "%s\\0|${SKIP_PATH}" | "%s\\n|${SKIP_BLOB}") return 1 ;;
+  esac
+  builtin printf "$@"
+}
+ENV
+SKIP_PATH="${SKIP_PATH}" SKIP_BLOB="${SKIP_BLOB}" BASH_ENV="${tmp}/bash-env" expect_refused \
+  "a record the tree proof's second pass could not write is refused, not skipped" "${CONVERTED_REFUSAL}" hosted-v1.0.0
 
 # --- a converting .gitattributes in the signed tree (#3961) -------------------
 
@@ -2397,8 +2559,9 @@ else
   bad "a file the signed tree's own .gitattributes converts at checkout (git did not expand it)"
 fi
 
-# A signed tree with no Dockerfile.dockerignore: the build context is then the
-# whole clone, .env and secrets/ included, and what it reads is not known.
+# A signed tree with no Dockerfile.dockerignore: the build context is still
+# the signed tree, never the clone, so neither .env nor secrets/ is in it, and
+# it deploys (#3963: there is no allowlist to read).
 (
   cd "${SEED}" || exit 1
   fixture_git rm --quiet .gitattributes apps/instance/Dockerfile.dockerignore &&
@@ -2407,8 +2570,26 @@ fi
     fixture_git push --quiet origin main hosted-v1.3.0
 ) > /dev/null 2>&1 || bad 'the fixture commit with no Dockerfile.dockerignore was not made'
 new_box
-expect_refused 'a signed tree with no Dockerfile.dockerignore is refused before the build' \
-  'build context -- apps/instance/Dockerfile.dockerignore lets no path in by name' hosted-v1.3.0
+run_deploy hosted-v1.3.0
+if [ "${code}" -eq 0 ] && grep -qxF "${CONTEXT_PASS}" <<< "${out}" && context_is_tree hosted-v1.3.0 &&
+  ! grep -qE '[.]env$|secrets' <<< "$(context_paths)"; then
+  ok 'a signed tree with no Dockerfile.dockerignore builds from that tree alone, .env and secrets/ not in it'
+else
+  bad 'a signed tree with no Dockerfile.dockerignore builds from that tree alone, .env and secrets/ not in it'
+fi
+
+# An export-ignore in the signed tree's .gitattributes leaves a file out of
+# `git archive`, and the context's proof refuses the archive.
+(
+  cd "${SEED}" || exit 1
+  printf 'two.txt export-ignore\n' > .gitattributes &&
+    fixture_git add .gitattributes && fixture_git commit --quiet -m six &&
+    GNUPGHOME="${SIGN_HOME}" fixture_git -c "user.signingkey=${PINNED}" tag -s -m hosted-v1.4.0 hosted-v1.4.0 &&
+    fixture_git push --quiet origin main hosted-v1.4.0
+) > /dev/null 2>&1 || bad 'the fixture commit with an export-ignore attribute was not made'
+new_box
+expect_refused 'an archive an export-ignore attribute in the signed tree changed is refused before the build' \
+  "${CONTEXT_REFUSAL}" hosted-v1.4.0
 
 # --- no workflow reaches the box ----------------------------------------------
 

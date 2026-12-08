@@ -69,7 +69,7 @@
 #      (Alloy is recreated when its config may differ from the one it read:
 #      step 7). It prints PASS only when every one of them passed.
 #   3. Checks the verified commit out (detached; the tree must be clean, and
-#      git may take no attributes from outside it: #3961), proves the files
+#      git may take no attributes from outside it: #3961, #3963), proves the files
 #      checked out are its tree by hashing them again (#3921), and that each
 #      is the signed bytes as they are on disk, with no conversion git would
 #      make on the way in (#3961), so the compose file, the Caddyfile and the
@@ -79,8 +79,11 @@
 #      here until the new image is up, any FAIL checks the commit that is
 #      running out again (the one .deployed records; with none, where the
 #      clone was), so a refused deploy leaves the clone as it found it.
-#   4. Refuses a file git does not track under a path the Dockerfile's
-#      .dockerignore lets into the build context (#3961), which no proof read.
+#   4. Writes the verified commit's tree, with `git archive`, into a fresh
+#      directory, proves that directory is the tree as step 3 proves the
+#      checkout (#3963), and builds from it: the build context is the signed
+#      tree and nothing else, never the clone, so no file git does not track
+#      is in it, whatever the builder or the .dockerignore.
 #      Verifies the Docker Hardened Image the Dockerfile's final stage is built
 #      on and keeps its VEX document (scripts/verify-dhi-image.sh), builds the
 #      image from the tagged commit, and REFUSES TO START IT when its CVE scan
@@ -166,7 +169,8 @@
 # then has no previous image and restores nothing, and the tag it went back to,
 # deployed again, finishes the last steps.
 #
-# Needs git, gpg (with the owner's PUBLIC key imported), flock (util-linux), Docker with Compose,
+# Needs git, gpg (with the owner's PUBLIC key imported), flock (util-linux), tar, Docker with Compose
+# and BuildKit (docker-buildx-plugin, which bootstrap.sh installs),
 # and what steps 4's scripts need: cosign, regctl, trivy and jq. A filled-in
 # `.env` and the `secrets/` folder beside compose.yaml (docs/self-hosting/vps.md).
 #
@@ -210,7 +214,17 @@ export GIT_GRAFT_FILE=/dev/null
 #   core.fileMode and core.symlinks true, as Linux has them (#3961): with
 #     fileMode false the tree proof hashed every executable file as 644 and
 #     refused every deploy, and with symlinks false a link is checked out as
-#     a file, which the proof then refuses.
+#     a file, which the proof then refuses;
+#   no user-level attributes file (#3963): core.attributesFile, when unset,
+#     is $XDG_CONFIG_HOME/git/attributes, and a `text eol=crlf` there was
+#     applied at the checkout; /dev/null is an empty one;
+#   tar.umask as git's default, 0002 (#3963): the build context is a
+#     `git archive`, and a mask from the clone's config would change the
+#     modes of the files the image is built from.
+# And no attributes from outside the tree by the environment either (#3963):
+# GIT_ATTR_NOSYSTEM=1 skips the system attributes file, and GIT_ATTR_SOURCE
+# (which reads them from a tree it names, in place of the working tree) is
+# unset.
 # And no pager: GIT_PAGER=cat beats a pager.<cmd> in the clone's config,
 # which git starts when stdout is a terminal (core.pager alone would not
 # beat it). GIT_CONFIG_PARAMETERS is unset: it is the command line's scope
@@ -239,14 +253,16 @@ pin_git_config() {
     submodule.recurse false fetch.recurseSubmodules false
     core.commitGraph false core.sparseCheckout false
     core.autocrlf false core.fileMode true core.symlinks true
+    core.attributesFile /dev/null tar.umask 0002
   )
   local i=0
   while [ "$((i * 2))" -lt "${#pairs[@]}" ]; do
     export "GIT_CONFIG_KEY_${i}=${pairs[$((i * 2))]}" "GIT_CONFIG_VALUE_${i}=${pairs[$((i * 2 + 1))]}"
     i=$((i + 1))
   done
-  unset GIT_CONFIG_PARAMETERS GIT_TEST_COMMIT_GRAPH
+  unset GIT_CONFIG_PARAMETERS GIT_TEST_COMMIT_GRAPH GIT_ATTR_SOURCE
   export GIT_CONFIG_COUNT="${i}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_PAGER=cat
+  export GIT_ATTR_NOSYSTEM=1
   export GIT_ALLOW_PROTOCOL=https:ssh:file
 }
 pin_git_config
@@ -327,10 +343,15 @@ unsafe_clone_config() {
     --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$|^gc[.]recentobjectshook$|^protocol[.]|^alias[.]' 2> /dev/null)" ]
 }
 
-# unsafe_clone_attributes: true when the clone has git attributes from
-# anywhere but the tree checked out (#3961): a .git/info/attributes that is
-# not empty, a core.attributesFile or attr.tree setting in its config, or a
-# .gitattributes file git does not track, ignored or not. An attribute can
+# unsafe_clone_attributes <commit>: true when the clone has git attributes
+# from anywhere but the tree checked out (#3961): a .git/info/attributes that
+# is not empty, a core.attributesFile or attr.tree setting in its config (not
+# pin_git_config's own, which is the command line's scope), or a
+# .gitattributes git does not track, ignored or not, in a directory <commit>'s
+# tree has (#3963): the only places git applies one to a file the checkout
+# writes or the tree proof hashes. One in a directory the tree does not have
+# (node_modules/, say) applies to no tracked file, and is not walked. The
+# user-level and system files and GIT_ATTR_SOURCE are off (pin_git_config). An attribute can
 # tell git to convert a file between the disk and the index
 # (working-tree-encoding, text, eol, ident), and git then reads a file whose
 # bytes nobody signed as the signed one: the status check and the tree proof
@@ -341,14 +362,29 @@ unsafe_clone_config() {
 # the checkout, once the status check has read the index. Also true when it
 # cannot tell.
 unsafe_clone_attributes() {
-  local info
+  local commit="$1" info list dir path found=''
   info="$(git -C "${ROOT}" rev-parse --git-path info/attributes 2> /dev/null)" || return 0
   case "${info}" in /*) ;; *) info="${ROOT}/${info}" ;; esac
   [ ! -s "${info}" ] || return 0
-  [ -z "$(git -C "${ROOT}" config --no-includes --name-only \
-    --get-regexp '^core[.]attributesfile$|^attr[.]tree$' 2> /dev/null)" ] || return 0
-  info="$(git -C "${ROOT}" ls-files -o -- ':(glob)**/.gitattributes' 2> /dev/null)" || return 0
-  [ -n "${info}" ]
+  info="$(git -C "${ROOT}" config --no-includes --show-scope --name-only \
+    --get-regexp '^core[.]attributesfile$|^attr[.]tree$' 2> /dev/null | grep -v '^command[[:space:]]')"
+  [ -z "${info}" ] || return 0
+  # The tree's directories, NUL-separated, the root first (an empty name).
+  list="$(mktemp)" || return 0
+  if ! { printf '\0' && git -C "${ROOT}" ls-tree -r -d -z --name-only "${commit}"; } > "${list}" 2> /dev/null; then
+    rm -f "${list}"
+    return 0
+  fi
+  while IFS= read -r -d '' dir; do
+    path="${dir:+${dir}/}.gitattributes"
+    [ -e "${ROOT}/${path}" ] || [ -L "${ROOT}/${path}" ] || continue
+    [ -n "$(git -C "${ROOT}" ls-files -- ":(literal)${path}" 2> /dev/null)" ] || {
+      found=1
+      break
+    }
+  done < "${list}"
+  rm -f "${list}"
+  [ -n "${found}" ]
 }
 
 # snapshot_name <value>: true when the value is a snapshot's name as the
@@ -645,9 +681,14 @@ check_out() {
     stop 'checkout -- git ls-files failed, so whether the index hides a change is not known'
   ! grep -q '^[Sa-z] ' <<< "${flags}" ||
     stop 'checkout -- the index marks a tracked file skip-worktree or assume-unchanged, which hides a change from the status check: clear the bit (git ls-files -v names the file); nothing was changed'
-  ! unsafe_clone_attributes ||
-    stop "checkout -- the clone has git attributes from outside the tree (a .git/info/attributes, a core.attributesFile or attr.tree setting, or a .gitattributes git does not track), which can make git read a changed file as the signed one: remove them (git ls-files -o names an untracked one); nothing was changed"
   object_id "${commit}" || stop 'checkout -- the commit to check out is not a full object id'
+  # The root tree, hash-checked as git peels to it (prove_tree), before
+  # unsafe_clone_attributes lists its directories: a swapped one is refused
+  # as what it is, not as attributes it could not read (#3963).
+  object_id "$(git -C "${ROOT}" rev-parse --verify --quiet "${commit}^{tree}" 2> /dev/null)" ||
+    stop "checkout -- the signed commit's tree cannot be read: an object in the clone is not what its id says (git fsck names it); nothing was changed"
+  ! unsafe_clone_attributes "${commit}" ||
+    stop "checkout -- the clone has git attributes from outside the tree (a .git/info/attributes, a core.attributesFile or attr.tree setting, or a .gitattributes git does not track), which can make git read a changed file as the signed one: remove them (git ls-files -o names an untracked one); nothing was changed"
   # `^{commit}`: a local branch named for the id would win over the bare id.
   git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" ||
     stop 'checkout -- the verified commit could not be checked out'
@@ -665,16 +706,13 @@ check_out() {
 # commit through parse_object, which does, so its tree line is the signed one
 # (the suite's swapped-commit case holds that, under the box's git too).
 #
-# So the tree's id is computed again from what is on disk: every file the
-# index names (every path the checkout wrote, and no untracked one: .env and
-# secrets/ are not in it) hashed into a fresh index, with --info-only so no
-# object is written, and that index's tree written. Its id is the commit's
-# tree id only if every path, mode and blob is the signed one. A path the
-# checkout left out, or one an altered tree added, changes the id too. About a
-# second for this repository's files on a laptop, which the box spends once
-# a deploy; `git fsck --strict` would read every object in the clone, the
-# history included, and a `git archive` would leave the working tree, which
-# is what the build reads, unchecked.
+# So the tree's id is computed again from what is on disk (tree_proof): every
+# file the index names (every path the checkout wrote, and no untracked one:
+# .env and secrets/ are not in it). About a second for this repository's
+# files on a laptop, which the box spends once a deploy; `git fsck --strict`
+# would read every object in the clone, the history included. The build does
+# not read this checkout: it reads a `git archive` of the commit, proved the
+# same way (build_context, #3963).
 #
 # That hashing converts as `git add` does (#3961): an attribute or setting
 # that converts a file (working-tree-encoding, text, eol, ident,
@@ -686,36 +724,72 @@ check_out() {
 # hash the file it points at). check_out refuses the attributes it knows of
 # (unsafe_clone_attributes) and pin_git_config pins core.autocrlf; this
 # pass is what holds whatever the source, a converting .gitattributes in the
-# signed tree included.
+# signed tree included: such a file refuses every deploy of that tag, by
+# design.
 prove_tree() {
-  local commit="$1" tree index got converted=1
+  local commit="$1" tree dir proved=1
   # git hash-checks the root tree as it peels to it here, and stops on one
-  # whose bytes are not its id's (the suite's swapped-root case); the
-  # comparison below finds a subtree or a blob, which nothing else reads whole.
+  # whose bytes are not its id's (check_out has peeled it once already, before
+  # the checkout: the suite's swapped-root case); the comparison below finds a
+  # subtree or a blob, which nothing else reads whole.
   tree="$(git -C "${ROOT}" rev-parse --verify --quiet "${commit}^{tree}" 2> /dev/null)"
   object_id "${tree}" ||
     stop "checkout -- the files checked out are not the signed commit's tree: an object in the clone is not what its id says (git fsck names it); nothing was built"
-  index="$(mktemp -d)" || stop 'checkout -- could not make a directory for the tree proof'
-  got="$(git -C "${ROOT}" ls-files -z |
-    GIT_INDEX_FILE="${index}/index" git -C "${ROOT}" update-index --add --info-only -z --stdin > /dev/null 2>&1 &&
-    GIT_INDEX_FILE="${index}/index" git -C "${ROOT}" write-tree 2> /dev/null)"
-  [ "${got}" = "${tree}" ] && unconverted "${index}" && converted=''
-  rm -rf "${index}"
-  [ "${got}" = "${tree}" ] ||
-    stop "checkout -- the files checked out are not the signed commit's tree: an object in the clone is not what its id says (git fsck names it); nothing was built"
-  [ -z "${converted}" ] ||
-    stop "checkout -- a file checked out is not the signed commit's bytes, though git converts it to them (an attribute such as working-tree-encoding, text, eol or ident, or core.autocrlf), so the build would read bytes nobody signed; nothing was built"
-  pass "checkout -- the files checked out are the signed commit's tree"
+  dir="$(mktemp -d)" || stop 'checkout -- could not make a directory for the tree proof'
+  if git -C "${ROOT}" ls-files -z > "${dir}/list" 2> /dev/null; then
+    tree_proof "${ROOT}" "${tree}" "${dir}"
+    proved=$?
+  fi
+  rm -rf "${dir}"
+  case "${proved}" in
+    0) pass "checkout -- the files checked out are the signed commit's tree" ;;
+    2) stop "checkout -- a file checked out is not the signed commit's bytes, though git converts it to them (an attribute such as working-tree-encoding, text, eol or ident, or core.autocrlf), so the build would read bytes nobody signed; nothing was built" ;;
+    *) stop "checkout -- the files checked out are not the signed commit's tree: an object in the clone is not what its id says (git fsck names it); nothing was built" ;;
+  esac
 }
 
-# unconverted <dir>: true when every regular file the index <dir>/index names
-# hashes, as it is on disk and with no conversion, to the blob that index
-# holds for it (#3961). Paths go NUL-separated to `xargs -0`: hash-object's
+# proof_git <git dir> <work> <index> <git args...>: git on the files in
+# <work>, the clone's working tree or the build context, with the clone's
+# objects and the fresh index <index>.
+proof_git() {
+  local gitdir="$1" work="$2" index="$3"
+  shift 3
+  GIT_DIR="${gitdir}" GIT_WORK_TREE="${work}" GIT_INDEX_FILE="${index}" git -C "${work}" "$@"
+}
+
+# tree_proof <work> <tree> <dir>: whether the files in <work> that <dir>/list
+# names (NUL-separated, relative to <work>) are the tree <tree>, every path,
+# mode and blob (#3921, #3961, #3963). Each is hashed into a fresh index,
+# <dir>/index, with --info-only so no object is written, and that index's tree
+# written: its id is <tree> only if every path, mode and blob is the signed
+# one, and a path left out or added changes it too. Then the index must hold
+# as many entries as the list named, because update-index skips a path with a
+# .git in it and says nothing (#3963). Returns 0 when they are the tree; 2
+# when they are only through a conversion git makes on the way in
+# (unconverted); 1 when they are not, or anything fails.
+tree_proof() {
+  local work="$1" tree="$2" dir="$3" gitdir got listed indexed
+  gitdir="$(git -C "${ROOT}" rev-parse --absolute-git-dir 2> /dev/null)" || return 1
+  proof_git "${gitdir}" "${work}" "${dir}/index" update-index --add --info-only -z --stdin \
+    < "${dir}/list" > /dev/null 2>&1 || return 1
+  got="$(proof_git "${gitdir}" "${work}" "${dir}/index" write-tree 2> /dev/null)" || return 1
+  [ "${got}" = "${tree}" ] || return 1
+  proof_git "${gitdir}" "${work}" "${dir}/index" ls-files -s -z > "${dir}/entries" 2> /dev/null || return 1
+  listed="$(tr -cd '\000' < "${dir}/list" | wc -c | tr -d '[:space:]')"
+  indexed="$(tr -cd '\000' < "${dir}/entries" | wc -c | tr -d '[:space:]')"
+  [ -n "${listed}" ] && [ "${listed}" = "${indexed}" ] || return 1
+  unconverted "${gitdir}" "${work}" "${dir}" || return 2
+}
+
+# unconverted <git dir> <work> <dir>: true when every regular file
+# <dir>/entries (the fresh index's `ls-files -s -z`) names hashes, as it is
+# on disk in <work> and with no conversion, to the blob that index holds for
+# it (#3961). Paths go NUL-separated to `xargs -0`: hash-object's
 # --stdin-paths reads one per line, and a path may hold a newline. False when
-# anything fails, so a pass that read nothing never passes.
+# anything fails, a write of either list included (#3963), so a pass that
+# read nothing, or left a file out, never passes.
 unconverted() {
-  local dir="$1" record meta mode id
-  GIT_INDEX_FILE="${dir}/index" git -C "${ROOT}" ls-files -s -z > "${dir}/entries" 2> /dev/null || return 1
+  local gitdir="$1" work="$2" dir="$3" record meta mode id
   # Each entry is `<mode> <id> <stage>`, a tab, the path, and a NUL.
   while IFS= read -r -d '' record; do
     meta="${record%%$'\t'*}"
@@ -724,61 +798,55 @@ unconverted() {
     id="${id%% *}"
     case "${mode}" in
       100644 | 100755)
-        printf '%s\n' "${id}" >&3
-        printf '%s\0' "${record#*$'\t'}"
+        printf '%s\n' "${id}" >&3 || return 1
+        printf '%s\0' "${record#*$'\t'}" || return 1
         ;;
     esac
   done < "${dir}/entries" > "${dir}/paths" 3> "${dir}/want" || return 1
   [ -s "${dir}/want" ] || return 1
   # The git binary, not the function: xargs is given no fd 9 to pass on.
   # shellcheck disable=SC2033
-  xargs -0 git -C "${ROOT}" hash-object --no-filters -- < "${dir}/paths" > "${dir}/got" 2> /dev/null 9>&- ||
-    return 1
+  (cd "${work}" && GIT_DIR="${gitdir}" GIT_WORK_TREE="${work}" xargs -0 git hash-object --no-filters -- \
+    < "${dir}/paths" > "${dir}/got" 2> /dev/null 9>&-) || return 1
   cmp -s "${dir}/want" "${dir}/got"
 }
 
 # --- 4. build and scan --------------------------------------------------------
 
-# context_pathspecs: the paths apps/instance/Dockerfile.dockerignore lets
-# back into the build context (its `!` lines), each as two glob pathspecs, the
-# path and everything under it, one per line. Nothing when it lets nothing in.
-context_pathspecs() {
-  local line
-  [ -f "${ROOT}/apps/instance/Dockerfile.dockerignore" ] || return 0
-  while IFS= read -r line || [ -n "${line}" ]; do
-    line="${line%"${line##*[![:space:]]}"}"
-    case "${line}" in '!'?*) ;; *) continue ;; esac
-    line="${line#!}"
-    line="${line#/}"
-    printf ':(glob)%s\n:(glob)%s/**\n' "${line}" "${line}"
-  done < "${ROOT}/apps/instance/Dockerfile.dockerignore"
-}
-
-# context_tracked: step 4's first refusal (#3961). The build context is the
-# working tree, and the tree proof reads only the files git tracks, so a file
-# git does not track, ignored or not, under a path the Dockerfile's
-# .dockerignore lets in (apps/instance/src, packages/*/src) would be built
-# into the image unverified. Any such file is refused. A .dockerignore that
-# lets nothing in by name is refused too: what the build reads is then not
-# known.
-context_tracked() {
-  local specs=() spec found
-  while IFS= read -r spec; do
-    specs+=("${spec}")
-  done < <(context_pathspecs)
-  [ "${#specs[@]}" -gt 0 ] ||
-    stop 'build context -- apps/instance/Dockerfile.dockerignore lets no path in by name, so what the build would read is not known; nothing was built'
-  found="$(git -C "${ROOT}" ls-files -o -- "${specs[@]}" 2> /dev/null)" ||
-    stop 'build context -- git could not say whether a file it does not track is in it; nothing was built'
-  [ -z "${found}" ] ||
-    stop 'build context -- a file git does not track is under a path apps/instance/Dockerfile.dockerignore lets in, so the build would read bytes nobody signed: remove it (git ls-files -o names it); nothing was built'
-  pass 'build context -- every file in it is one git tracks'
+# build_context <commit>: step 4's first step (#3963): the build context, a
+# fresh directory in WORK holding the commit's tree as `git archive` writes
+# it, and nothing else, proved to be that tree as the checkout is
+# (tree_proof: every file in it, found with `find`, not git, so nothing git
+# would leave out of a listing is missed). The clone is never the context, so
+# a file git does not track there, ignored or not, named .git or a FIFO, is
+# not in it, whichever builder reads it and however a .dockerignore is read.
+# git does not hash-check what it archives any more than what it checks out,
+# hence the proof; it also refuses an archive that an export-ignore or
+# export-subst attribute in the signed tree changed. Sets CONTEXT.
+CONTEXT=''
+build_context() {
+  local commit="$1" tree dir proved=1
+  tree="$(git -C "${ROOT}" rev-parse --verify --quiet "${commit}^{tree}" 2> /dev/null)"
+  object_id "${tree}" || stop "build context -- the signed commit's tree could not be read; nothing was built"
+  CONTEXT="${WORK}/context"
+  dir="${WORK}/context-proof"
+  mkdir "${CONTEXT}" "${dir}" || stop 'build context -- could not make a directory for it; nothing was built'
+  git -C "${ROOT}" archive --format=tar "${commit}" 2> /dev/null | tar -xf - -C "${CONTEXT}" > /dev/null 2>&1 ||
+    stop 'build context -- git archive of the signed commit could not be written to a directory; nothing was built'
+  if (cd "${CONTEXT}" && find . -mindepth 1 ! -type d -print0) > "${dir}/list" 2> /dev/null; then
+    tree_proof "${CONTEXT}" "${tree}" "${dir}"
+    proved=$?
+  fi
+  rm -rf "${dir}"
+  [ "${proved}" -eq 0 ] ||
+    stop "build context -- the files git archive wrote are not the signed commit's tree (an object in the clone is not what its id says, or an export-ignore or export-subst attribute changed the archive); nothing was built"
+  pass "build context -- the signed commit's tree, written by git archive, and nothing else"
 }
 
 build_and_scan() {
   local commit="$1" image="$2" base document scan vex=()
-  context_tracked
   WORK="$(mktemp -d)" || stop 'build -- could not make a work directory'
+  build_context "${commit}"
   # The final stage's base, as scan-instance-image.yml reads it.
   base="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { image = $i; break } } END { print image }' \
     "${ROOT}/apps/instance/Dockerfile")"
@@ -787,8 +855,12 @@ build_and_scan() {
     stop 'base image -- the Docker Hardened Image did not verify'
   pass 'base image -- verified, and its VEX document kept'
   say 'building the image'
-  docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${commit}" \
-    -f "${ROOT}/apps/instance/Dockerfile" -t "${image}" "${ROOT}" > /dev/null 2>&1 ||
+  # BuildKit, whatever the caller's DOCKER_BUILDKIT says (#3963): the legacy
+  # builder does not read Dockerfile.dockerignore, so its image would hold
+  # every signed file of the folders the Dockerfile copies, tests and
+  # fixtures too, and not be the one CI builds and scans.
+  DOCKER_BUILDKIT=1 docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${commit}" \
+    -f "${CONTEXT}/apps/instance/Dockerfile" -t "${image}" "${CONTEXT}" > /dev/null 2>&1 ||
     stop 'build -- the image did not build'
   pass 'build -- the image is built from the tagged commit'
   for document in "${WORK}"/vex/*.vex.json; do
