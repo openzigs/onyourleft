@@ -67,9 +67,9 @@ import {
 } from '@onyourleft/store';
 
 import type { AccountChangeEntry } from './account-change-notices';
+import { HEALTH_DATA_CONSENT_VERSION } from '../privacy/health-data-consent';
 import { addressRefusalText, instanceAddress } from './address';
 import { APP_VERSION } from './app-version';
-import { HEALTH_DATA_CONSENT_VERSION } from './health-data-consent';
 import {
   HYBRID_STATE_STORAGE_KEY,
   HYBRID_TEXT,

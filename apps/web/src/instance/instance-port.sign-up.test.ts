@@ -20,6 +20,7 @@ import { createStoreHarness, type StoreHarness } from '@onyourleft/store/testing
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
+import { HEALTH_DATA_CONSENT_VERSION } from '../privacy/health-data-consent';
 import {
   createInstancePort,
   SIGN_UP_REFUSAL_TEXT,
@@ -27,7 +28,6 @@ import {
   type InstanceStorage,
   type SignUpDetails,
 } from './instance-port';
-import { HEALTH_DATA_CONSENT_VERSION } from './health-data-consent';
 import type { InstanceSend } from './instance-transport';
 import { LOADED_LOCALLY } from './testing';
 

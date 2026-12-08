@@ -5,7 +5,7 @@
  * ADR 0105 D-4.5 and its 2026-12-04 amendment, point 3).
  *
  * The app shows the rider the consent's words at sign-up, so the words are
- * the app's (`apps/web/src/instance/health-data-consent.ts`) and the
+ * the app's (`apps/web/src/privacy/health-data-consent.ts`) and the
  * instance cannot see them. What it can hold is **which** wording the rider
  * agreed to: the app sends the version it showed beside the consent, the
  * instance refuses a version not listed here, and stores the one it was given

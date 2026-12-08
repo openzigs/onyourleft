@@ -2,8 +2,8 @@
 
 import { useId, type JSX } from 'react';
 
-import { HEALTH_DATA_CONSENT } from '../instance/health-data-consent';
 import type { SignUpAsks, SignUpDetails } from '../instance/instance-port';
+import { HEALTH_DATA_CONSENT } from '../privacy/health-data-consent';
 import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
 
 /**
@@ -17,7 +17,7 @@ import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
  *   and its own sentence. The consent is a separate, unticked box, never
  *   folded into the terms (the Washington My Health My Data Act opt-in the
  *   owner ruled to comply with, #3515), in the words of
- *   `instance/health-data-consent.ts`, with a link to the Consumer Health
+ *   `privacy/health-data-consent.ts`, with a link to the Consumer Health
  *   Data page.
  * - `on` — a username alone, which may be left blank.
  *
@@ -25,7 +25,7 @@ import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
  * mailbox can sign in to the account.
  *
  * ⚠️ **Every sentence here is DRAFT wording for the owner to approve**. The
- * consent's own words live in `instance/health-data-consent.ts`, because the
+ * consent's own words live in `privacy/health-data-consent.ts`, because the
  * instance stores which version of them the rider agreed to (#3515).
  */
 export const SIGN_UP_TEXT = {
@@ -155,8 +155,14 @@ export function SignUpFields({
             <span className="oyl-muted" id={consentHintId}>
               {SIGN_UP_TEXT.consentHint}
             </span>
-            <br />
-            <a href={CONSUMER_HEALTH_DATA_URL} target="_blank" rel="noreferrer">
+          </p>
+          <p className="oyl-connect__field">
+            <a
+              className="oyl-button oyl-button--secondary"
+              href={CONSUMER_HEALTH_DATA_URL}
+              target="_blank"
+              rel="noreferrer"
+            >
               {SIGN_UP_TEXT.consentPageLink}
             </a>
           </p>

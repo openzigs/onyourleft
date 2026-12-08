@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { CONSUMER_HEALTH_DATA_PATH, CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
+import { CONSUMER_HEALTH_DATA_PATH, CONSUMER_HEALTH_DATA_URL } from './policy';
 import { SIGN_UP_TEXT } from '../views/SignUpFields';
 import { HEALTH_DATA_CONSENT, HEALTH_DATA_CONSENT_VERSION } from './health-data-consent';
 
