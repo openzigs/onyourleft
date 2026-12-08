@@ -203,8 +203,8 @@ export GIT_GRAFT_FILE=/dev/null
 # remote's vcs=ext ran a program at every fetch, as did a git:// origin
 # through core.gitProxy. Exported here, it also replaces the operator's own.
 # A filter, an include, a remote's upload-pack or receive-pack program,
-# core.alternateRefsCommand, gc.recentObjectsHook or any protocol.* key
-# (which GIT_ALLOW_PROTOCOL already overrides) in the clone's config (.git/config and the
+# core.alternateRefsCommand, gc.recentObjectsHook, any protocol.* key
+# (which GIT_ALLOW_PROTOCOL already overrides) or any alias in the clone's config (.git/config and the
 # worktree's config.worktree) is refused in the preflight (unsafe_clone_config): a
 # filter's and an include's names are the clone's own, and git takes the
 # FIRST upload-pack it reads, not the last, so no setting here can override
@@ -295,11 +295,14 @@ object_id() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
 # (which runs at a fetch where objects/info/alternates exists) or
 # gc.recentObjectsHook (which runs at a gc, and a fetch may start one), or
 # sets any protocol.* key (GIT_ALLOW_PROTOCOL overrides them all; refused as
-# well, so a clone that relies on one is found):
+# well, so a clone that relies on one is found), or defines any alias (an
+# alias.remote-file or alias.remote-ssh is what git runs for a file:: or
+# ssh:: remote, or a remote's vcs=file or vcs=ssh, as no helper by that name
+# ships, and both schemes are allowed; no deploy needs an alias):
 # pin_git_config can override none of them (#3898).
 unsafe_clone_config() {
   [ -n "$(git -C "${ROOT}" config --no-includes --name-only \
-    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$|^gc[.]recentobjectshook$|^protocol[.]' 2> /dev/null)" ]
+    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$|^gc[.]recentobjectshook$|^protocol[.]|^alias[.]' 2> /dev/null)" ]
 }
 
 # snapshot_name <value>: true when the value is a snapshot's name as the
@@ -580,7 +583,7 @@ verify_local() {
 # --- 3. the checkout ----------------------------------------------------------
 
 check_out() {
-  local commit="$1" changes
+  local commit="$1" changes flags
   # A status that fails is not a clean clone (#3898).
   # --ignore-submodules=all: a nested repository's status would read its own
   # config, filters included, which the preflight never saw.
@@ -588,6 +591,13 @@ check_out() {
     stop 'checkout -- git status failed, so whether the clone has changes to tracked files is not known'
   [ -z "${changes}" ] ||
     stop 'checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
+  # The status cannot see a file the index marks skip-worktree (`S`) or
+  # assume-unchanged (a lower-case tag): an edited Dockerfile with either
+  # bit was built. So neither bit may be set anywhere.
+  flags="$(git -C "${ROOT}" ls-files -v)" ||
+    stop 'checkout -- git ls-files failed, so whether the index hides a change is not known'
+  ! grep -q '^[Sa-z] ' <<< "${flags}" ||
+    stop 'checkout -- the index marks a tracked file skip-worktree or assume-unchanged, which hides a change from the status check: clear the bit (git ls-files -v names the file); nothing was changed'
   object_id "${commit}" || stop 'checkout -- the commit to check out is not a full object id'
   # `^{commit}`: a local branch named for the id would win over the bare id.
   git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" ||
@@ -929,7 +939,7 @@ main() {
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
   ! unsafe_clone_config ||
-    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook or a protocol setting, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
   command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'
   docker info > /dev/null 2>&1 ||
     stop 'preflight -- Docker cannot be reached: run deploy.sh as sudo -g docker bash apps/instance/deploy/vps/deploy.sh (docs/self-hosting/vps.md, section 6.2)'

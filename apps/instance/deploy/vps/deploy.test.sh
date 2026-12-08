@@ -1806,7 +1806,7 @@ for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included"
   git -C "${BOX}" config ${setting}
   run_deploy hosted-v1.0.0
   if [ "${code}" -ne 0 ] && clean_output &&
-    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook or a protocol setting, which could run a program: remove it (git config --list --show-origin names it); nothing was changed" ] &&
+    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed" ] &&
     [ ! -s "${FAKE_LOG}" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && ! marked; then
     ok "a ${setting%% *} in the clone's config is refused before anything"
   else
@@ -1955,7 +1955,7 @@ fi
 # insteadOf to one or a remote's vcs=ext ran a program at the fetch, as did a
 # git:// origin through core.gitProxy with protocol.git.allow. Any protocol.*
 # key is refused in the preflight, and GIT_ALLOW_PROTOCOL overrides them all.
-PROTOCOL_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook or a protocol setting, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+PROTOCOL_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
 marker transport 'cat > /dev/null 2>&1 < /dev/null; exit 0'
 for form in ext-origin ext-insteadof ext-vcs git-proxy; do
   new_box
@@ -2051,6 +2051,64 @@ if [ "${code}" -eq 0 ] && clean_output && [ -f "${BOX}/apps/instance/Dockerfile"
 else
   bad 'a sparse-checkout file in the clone does not leave a file out of the checkout'
 fi
+
+# An alias.remote-<scheme> is what git runs for a helper it does not ship:
+# a file:: or ssh:: remote, an insteadOf to one, or a remote's vcs=file or
+# vcs=ssh, and both schemes are allowed. Any alias is refused in the
+# preflight, before the program runs.
+ALIAS_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+for form in vcs-file file-origin file-insteadof vcs-ssh ssh-origin; do
+  new_box
+  rm -f "${MARKS}"/*
+  case "${form}" in
+    vcs-file) git -C "${BOX}" config remote.origin.vcs file ;;
+    file-origin) git -C "${BOX}" remote set-url origin "file::${ORIGIN}" ;;
+    file-insteadof) git -C "${BOX}" config "url.file::${ORIGIN}.insteadOf" "${ORIGIN}" ;;
+    vcs-ssh) git -C "${BOX}" config remote.origin.vcs ssh ;;
+    ssh-origin) git -C "${BOX}" remote set-url origin 'ssh::example.invalid/x' ;;
+  esac
+  case "${form}" in *ssh*) scheme='ssh' ;; *) scheme='file' ;; esac
+  git -C "${BOX}" config "alias.remote-${scheme}" "!${tmp}/transport"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "${ALIAS_REFUSAL}" ] && [ ! -s "${FAKE_LOG}" ] && ! marked; then
+    ok "an alias.remote-<scheme> in the clone's config (${form}) is refused, and runs nothing"
+  else
+    out="${out}
+marks: $(ls "${MARKS}")"
+    bad "an alias.remote-<scheme> in the clone's config (${form}) is refused, and runs nothing"
+  fi
+done
+
+# GIT_ALLOW_PROTOCOL alone, with no protocol key to refuse: git:// is allowed
+# by git's own default, so without the pin a git:// origin's core.gitProxy ran
+# at the fetch.
+new_box
+rm -f "${MARKS}"/*
+git -C "${BOX}" remote set-url origin 'git://example.invalid/x.git'
+git -C "${BOX}" config core.gitProxy "${tmp}/transport"
+run_deploy hosted-v1.0.9
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL fetch --' <<< "${out}" && ! marked; then
+  ok "a git:// origin's core.gitProxy runs nothing at the fetch, with no protocol key in the clone"
+else
+  bad "a git:// origin's core.gitProxy runs nothing at the fetch, with no protocol key in the clone"
+fi
+
+# The index's skip-worktree and assume-unchanged bits hide an edited file
+# from the status: an edited Dockerfile with either bit is refused at the
+# checkout, and nothing is built.
+for bit in skip-worktree assume-unchanged; do
+  new_box
+  git -C "${BOX}" update-index "--${bit}" apps/instance/Dockerfile
+  printf 'FROM registry.example.org/unsigned:1\n' > "${BOX}/apps/instance/Dockerfile"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output &&
+    grep -qxF 'FAIL checkout -- the index marks a tracked file skip-worktree or assume-unchanged, which hides a change from the status check: clear the bit (git ls-files -v names the file); nothing was changed' <<< "${out}" &&
+    ! log_has '|build '; then
+    ok "an edited Dockerfile the index marks ${bit} is refused at the checkout"
+  else
+    bad "an edited Dockerfile the index marks ${bit} is refused at the checkout"
+  fi
+done
 
 # --- no workflow reaches the box ----------------------------------------------
 

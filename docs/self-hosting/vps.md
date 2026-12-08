@@ -552,9 +552,11 @@ every `protocol.` setting, and any `GIT_ALLOW_PROTOCOL` of your own. No pager ru
 terminal (`GIT_PAGER=cat` beats a `pager.<command>` setting). Git reads no commit-graph file, which an
 edit could make an off-main commit read as on main, and no sparse-checkout file, which could leave a
 file the build reads out of the checkout. A nested repository's own configuration is not read at the
-status check before the checkout. Without the pinned verifier, a `gpg.program` that reported every
+status check before the checkout, and the checkout stops if the index marks any tracked file
+skip-worktree or assume-unchanged, either of which hides an edit from that check. Without the pinned verifier, a `gpg.program` that reported every
 signature good would have passed a tag signed by any key. A filter, an include, a remote's
-upload-pack or receive-pack program, `core.alternateRefsCommand` or `gc.recentObjectsHook` cannot be
+upload-pack or receive-pack program, `core.alternateRefsCommand`, `gc.recentObjectsHook` or an `alias.`
+(an `alias.remote-file` or `alias.remote-ssh` runs for a `file::` or `ssh::` remote) cannot be
 overridden, and a `protocol.` setting would only be ignored, so the preflight stops before the lock on
 any of them, in `.git/config` or in the
 worktree's `config.worktree`, with `nothing was changed`. `git config --list --show-origin` shows
@@ -685,7 +687,7 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    - nothing in its configuration runs a program: `git config --list --show-origin` (every scope,
      `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `credential`,
      `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
-     `gc.recentobjectshook`, `protocol.`, `uploadpack` or `receivepack` key, and
+     `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key, and
      `.git/hooks/` holds only the `.sample` files. *copy*'s `deploy.sh` may predate the pinned verifier
      ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these.
 
