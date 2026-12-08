@@ -178,7 +178,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   account_suspended: 'This account has been suspended by the instance’s moderators.',
   // #3910: one code and one sentence for both holds, as #3918's review asked.
   account_unconfirmed:
-    'This instance keeps what you sync only once your email address is confirmed and your consent to health data is given. Confirm the address it mailed a code to when you signed up. Nothing was kept.',
+    'This instance keeps nothing new from this account, and runs nothing for it, until your email address is confirmed and your consent to health data is given. Confirm your address under Recovery addresses. Nothing was kept.',
   step_up_required:
     'This needs one of your recovery codes, or a fresh signature from one of your devices.',
   registration_pending: 'This account is waiting for the instance’s moderators to approve it.',

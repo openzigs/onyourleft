@@ -26,7 +26,7 @@ import { keyFingerprint, type SyncOutcome, type SyncPort } from '../instance/syn
  * confirm and from nowhere else, and the dialog opens on *Keep it untrusted*.
  *
  * Every sentence here is the wording the owner approved on 2026-10-09 (#1195),
- * except {@link SYNC_UNCONFIRMED_TEXT}, which is DRAFT wording for the owner (#3910).
+ * except {@link SYNC_UNCONFIRMED_TEXT}, which the owner approved on 2026-12-08 (#3910).
  */
 
 /** The panel's heading. */
@@ -56,7 +56,7 @@ export function syncFailuresText(count: number): string {
  * #3910 (ADR 0105 D-7): the hosted sign-up keeps nothing a rider syncs until
  * the address it mailed a code to is confirmed, and refuses each write
  * `account_unconfirmed`. Said in place of {@link syncFailuresText}, because
- * the rider has one thing to do, and it is not to wait. ⚠️ DRAFT wording.
+ * the rider has one thing to do, and it is not to wait. Owner-approved 2026-12-08.
  */
 export const SYNC_UNCONFIRMED_TEXT =
   'This instance keeps nothing you sync until you confirm your email address. Open the mail it ' +

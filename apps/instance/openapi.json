@@ -6235,7 +6235,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"

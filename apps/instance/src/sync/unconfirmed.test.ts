@@ -176,6 +176,8 @@ const HELD = [
   'setHostedModelKey',
   'recordHostedConsent',
   'sendHostedTestQuestion',
+  // History search: an embedding-model call per search.
+  'searchHistory',
   'recordBotTacticsConsent',
   'startBotTacticsRace',
   'decideBotTactics',
@@ -262,6 +264,36 @@ describe('which routes the hold covers (#3910)', () => {
     expect(reached).toEqual(
       expect.arrayContaining(['deleteSyncItem', 'eraseAccount', 'withdrawSegment']),
     );
+  });
+
+  it('holds a non-GET session route that declares neither, at runtime: it fails closed', async () => {
+    // The first case fails such a route in review; this is the handler's own
+    // answer if one ships anyway (#3910's security review).
+    // `putSyncItem` with its declaration taken out, its handler a stub.
+    let reached = 0;
+    const undeclared: Route[] = ROUTES.map((route) => {
+      if (route.operationId !== 'putSyncItem') return route;
+      const copy: Record<string, unknown> = { ...route };
+      delete copy.whileUnconfirmed;
+      delete copy.sync;
+      copy.handle = () => {
+        reached += 1;
+        return json({});
+      };
+      return copy as unknown as Route;
+    });
+    const w = await start({ routes: undeclared });
+    const eve = await signUp(w, HOSTED_FIELDS('eve'));
+    const put = () => authorised(w, eve.token, 'POST', '/v1/sync/items/note/note-1', {});
+    expect(await codeOf(await put())).toBe('account_unconfirmed');
+    expect(reached).toBe(0);
+    // A read that declares nothing stays open, as every GET does.
+    expect((await authorised(w, eve.token, 'GET', '/v1/sync/manifest')).status).toBe(200);
+    // Once the address is confirmed, the same write is answered.
+    await confirmMailed(w, eve);
+    const later = await put();
+    expect(later.status, await later.clone().text()).toBe(200);
+    expect(reached).toBe(1);
   });
 });
 
@@ -442,6 +474,15 @@ describe('the hosted sign-up holds sync until the address is confirmed (#3910)',
 
     const post = (path: string, body: unknown) =>
       authorised(w, gil.token, 'POST', `/v1/sync/records/${contentSha256}/${path}`, body);
+    /** The one ride, read back through the export a device reads. */
+    const exportedActivity = async () => {
+      const exported = await authorised(w, gil.token, 'GET', '/v1/account/export');
+      const { activities } = (await exported.json()) as {
+        activities: { visibility: string; mayBeRaced: boolean; raceRouteSha256: string | null }[];
+      };
+      expect(activities).toHaveLength(1);
+      return activities[0];
+    };
     // Widening, or merely changing, is still held.
     expect(await codeOf(await post('visibility', { visibility: 'followers' }))).toBe(
       'account_unconfirmed',
@@ -458,6 +499,21 @@ describe('the hosted sign-up holds sync until the address is confirmed (#3910)',
       const answer = await post(path, body);
       expect(answer.status, `${path}: ${await answer.clone().text()}`).toBe(200);
     }
+    // A narrowing value carrying a second, widening field does not widen:
+    // the handler reads only the field the predicate tests (route-kit.ts
+    // §`narrows`). Read back after each, so one cannot hide the other.
+    for (const [path, body] of [
+      ['visibility', { visibility: 'private', mayBeRaced: true }],
+      ['race-consent', { mayBeRaced: false, visibility: 'public' }],
+    ] as const) {
+      // Let through as the narrowing it is; the second field is not read.
+      const answer = await post(path, body);
+      expect(answer.status, `${path}: ${await answer.clone().text()}`).toBe(200);
+      expect(await exportedActivity(), path).toMatchObject({
+        visibility: 'private',
+        mayBeRaced: false,
+      });
+    }
     // Sharing a ride's efforts is held; withdrawing them (none) is not.
     expect(
       await codeOf(await share([{ startedAt: 0, elapsedSeconds: 10, visibility: 'public' }])),
@@ -466,12 +522,7 @@ describe('the hosted sign-up holds sync until the address is confirmed (#3910)',
     expect(withdrawn.status, await withdrawn.clone().text()).toBe(200);
 
     // Read back through the export a device reads.
-    const exported = await authorised(w, gil.token, 'GET', '/v1/account/export');
-    const { activities } = (await exported.json()) as {
-      activities: { visibility: string; mayBeRaced: boolean; raceRouteSha256: string | null }[];
-    };
-    expect(activities).toHaveLength(1);
-    expect(activities[0]).toMatchObject({
+    expect(await exportedActivity()).toMatchObject({
       visibility: 'private',
       mayBeRaced: false,
       raceRouteSha256: null,

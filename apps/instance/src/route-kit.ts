@@ -344,7 +344,8 @@ export interface Route {
   /**
    * What the hosted sign-up's hold does to this route (#3910, ADR 0105 D-7).
    * Every non-GET session route says one or the other, and
-   * `sync/unconfirmed.test.ts` fails a new one that does not.
+   * `sync/unconfirmed.test.ts` fails a new one that does not. One that says
+   * neither is held by the handler all the same (fail closed).
    *
    * - `'held'`: the route stores rider content, widens who may see or use it,
    *   or spends the operator's money (a model, a room). On an instance whose
@@ -365,6 +366,12 @@ export interface Route {
    * rider who lost their address (a recovery reset, say) can still pull back
    * what is out there. Read from the parsed body; a body that is not a JSON
    * object is held.
+   *
+   * ⚠️ The predicate passes the WHOLE body, so a narrowing route's handler
+   * may read only the one field its predicate tests: a handler that also
+   * read a second field would let `{ visibility: 'private', <a widening
+   * field> }` past the hold and widen. `sync/unconfirmed.test.ts` sends
+   * such a body to two narrowing sync routes and reads back that nothing widened.
    */
   readonly narrows?: (json: Readonly<Record<string, unknown>>) => boolean;
   /** The route needs a signed-in device: `Authorization: Bearer <session token>`. */

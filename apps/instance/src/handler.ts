@@ -451,7 +451,12 @@ export function createHandler(options: HandlerOptions): Handler {
       // #3910 (ADR 0105 D-7): on the hosted sign-up, nothing a rider sends is
       // kept, and nothing spent, until their address is confirmed and their
       // consent given — except a request that only narrows what is out there.
-      if (matched.whileUnconfirmed === 'held' && (await identity?.writesHeld(caller)) === true) {
+      // A non-GET route that declares neither is held: a route added without
+      // a choice fails closed, not open (#3910's security review).
+      const held =
+        matched.whileUnconfirmed === 'held' ||
+        (matched.whileUnconfirmed === undefined && matched.method !== 'GET');
+      if (held && (await identity?.writesHeld(caller)) === true) {
         const narrowing = matched.narrows === undefined ? undefined : jsonObject(body);
         if (narrowing === undefined || matched.narrows?.(narrowing) !== true) {
           return errorResponse('account_unconfirmed');
