@@ -164,6 +164,38 @@ describe('hosted AI reservations (#3513)', () => {
     });
   });
 
+  it('a release gives back only the releasing athlete’s counters, never another athlete’s', async () => {
+    harness = await registered();
+    const h = harness;
+    const counters = ['free-write-ups', 'write-ups', 're-plans'] as const;
+    for (const athleteId of [ATHLETE_A, ATHLETE_B]) {
+      for (const counter of counters) {
+        await h.write((store) =>
+          store.reserveHostedAi(
+            reservation(`${athleteId}-${counter}`, { athleteId, counter, limit: 5 }),
+          ),
+        );
+      }
+    }
+    for (const counter of counters) {
+      await h.write((store) =>
+        store.settleHostedAi(ATHLETE_A, `${ATHLETE_A}-${counter}`, 'released'),
+      );
+    }
+    expect(await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).toEqual({
+      athleteId: ATHLETE_A,
+      freeWriteUps: 0,
+      writeUps: 0,
+      rePlans: 0,
+    });
+    expect(await h.read((store) => store.hostedAiUsage(ATHLETE_B, MONTH))).toEqual({
+      athleteId: ATHLETE_B,
+      freeWriteUps: 1,
+      writeUps: 1,
+      rePlans: 1,
+    });
+  });
+
   it('settles only the athlete’s own reservation: another athlete naming the job finds nothing', async () => {
     harness = await registered();
     const h = harness;
