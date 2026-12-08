@@ -68,8 +68,10 @@
 #      starts Alloy, all of which leave a stack that is already up as it is
 #      (Alloy is recreated when its config may differ from the one it read:
 #      step 7). It prints PASS only when every one of them passed.
-#   3. Checks the verified commit out (detached; the tree must be clean), so
-#      the compose file, the Caddyfile and the Dockerfile are the tag's, and
+#   3. Checks the verified commit out (detached; the tree must be clean),
+#      proves the files checked out are its tree by hashing them again
+#      (#3921), so the compose file, the Caddyfile and the Dockerfile are the
+#      tag's, and
 #      checks .env again against the tag's compose file, and asks Compose
 #      again. From
 #      here until the new image is up, any FAIL checks the commit that is
@@ -605,6 +607,43 @@ check_out() {
   [ "$(git -C "${ROOT}" rev-parse HEAD 2> /dev/null)" = "${commit}" ] ||
     stop 'checkout -- what is checked out is not the verified commit'
   pass 'checkout -- the verified commit is checked out'
+  prove_tree "${commit}"
+}
+
+# prove_tree <commit>: the files checked out are the commit's tree, byte for
+# byte (#3921). git does not hash-check a tree or a blob it reads, at checkout
+# or anywhere: whoever can write to .git/objects can put another tree's bytes
+# under the commit's tree id, and the checkout, the HEAD check and the build
+# all take them. The commit itself is hash-checked: git parses a commit through
+# parse_object, which does, so its tree line is the signed one (the suite's
+# swapped-commit case holds that, under the box's git too).
+#
+# So the tree's id is computed again from what is on disk: every file the
+# index names (every path the checkout wrote, and no untracked one: .env and
+# secrets/ are not in it) hashed into a fresh index, with --info-only so no
+# object is written, and that index's tree written. Its id is the commit's
+# tree id only if every path, mode and byte is the signed one. A path the
+# checkout left out, or one an altered tree added, changes the id too. About a
+# second for this repository's files on a laptop, which the box spends once
+# a deploy; `git fsck --strict` would read every object in the clone, the
+# history included, and a `git archive` would leave the working tree, which
+# is what the build reads, unchecked.
+prove_tree() {
+  local commit="$1" tree index got
+  # git hash-checks the root tree as it peels to it here, and stops on one
+  # whose bytes are not its id's (the suite's swapped-root case); the
+  # comparison below finds a subtree or a blob, which nothing else reads whole.
+  tree="$(git -C "${ROOT}" rev-parse --verify --quiet "${commit}^{tree}" 2> /dev/null)"
+  object_id "${tree}" ||
+    stop "checkout -- the files checked out are not the signed commit's tree: an object in the clone is not what its id says (git fsck names it); nothing was built"
+  index="$(mktemp -d)" || stop 'checkout -- could not make a directory for the tree proof'
+  got="$(git -C "${ROOT}" ls-files -z |
+    GIT_INDEX_FILE="${index}/index" git -C "${ROOT}" update-index --add --info-only -z --stdin > /dev/null 2>&1 &&
+    GIT_INDEX_FILE="${index}/index" git -C "${ROOT}" write-tree 2> /dev/null)"
+  rm -rf "${index}"
+  [ "${got}" = "${tree}" ] ||
+    stop "checkout -- the files checked out are not the signed commit's tree: an object in the clone is not what its id says (git fsck names it); nothing was built"
+  pass "checkout -- the files checked out are the signed commit's tree"
 }
 
 # --- 4. build and scan --------------------------------------------------------

@@ -580,7 +580,12 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    `main`, and refuses a lightweight tag, an unsigned tag, a tag signed by any key but the pinned one,
    and a tag whose commit is not on `main`.
 2. It checks the tagged commit out, so the compose file and the Caddyfile are the tag's. The clone must
-   have no changes to tracked files. From here until the new image is up, a `FAIL` checks the commit
+   have no changes to tracked files. git does not hash-check the objects it checks out, so an object
+   altered in `.git/objects` would check out without an error. So `deploy.sh` then hashes every tracked
+   file on disk again and checks that the result is the signed commit's tree, byte for byte
+   ([#3921](https://github.com/openzigs/onyourleft/issues/3921)). An altered object stops the deploy
+   with `FAIL checkout -- the files checked out are not the signed commit's tree`. `git fsck` names
+   the object; clone the repository again. From here until the new image is up, a `FAIL` checks the commit
    that is running out again (the one `.deployed` records; with none, where the clone was), so a
    refused deploy leaves the clone as it found it.
 3. It verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
