@@ -1482,8 +1482,11 @@ them. But a token or code read on the old machine while it served (from a reques
 still works on the restored copy until it expires: a session after 30 days, an invite after 7. When
 the old machine may have been compromised, run this before riders reach the restored instance
 ([#3886](https://github.com/openzigs/onyourleft/issues/3886)). In one transaction it **revokes every
-rider session** not already revoked, **voids every unused invite** (its life ends now, so
-registration refuses it as expired) and **every unused link code**, whatever its expiry
+rider session** not already revoked, **voids every unused invite** whatever its expiry (its life
+is ended at 0, a moment every clock has passed, so registration refuses it as expired even when the
+new machine's clock ran fast,
+[#3900](https://github.com/openzigs/onyourleft/issues/3900); one voided by an earlier run is not
+counted again) and **every unused link code**, whatever its expiry
 ([#3889](https://github.com/openzigs/onyourleft/issues/3889); spent, as revoking a device spends the
 ones it minted, so a fast clock on the new machine cannot leave one to come back to life once it is
 put right, [#3894](https://github.com/openzigs/onyourleft/issues/3894)), and writes `rider_tokens_revoked` to the operator log with two counts

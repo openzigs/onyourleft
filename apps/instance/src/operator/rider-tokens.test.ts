@@ -128,13 +128,21 @@ describe('operator rider-tokens revoke (#3886)', () => {
     const another = await mintInvite(w);
     // A link code the rider's session minted, as a stolen token could (#3889).
     const riderLink = await mintLinkCode(w, riderToken);
-    // An invite whose life already ended is void already: not counted again.
+    // An invite whose life the clock says has ended is voided too, whatever
+    // the clock says (#3900): the box's clock may be the one that is wrong.
     const lapsed = await mintInvite(w);
     write(
       w,
       'UPDATE invite_code SET expires_at = 1 WHERE code_sha256 = ?',
       // As the instance stores it: the code without its dashes.
       await sha256Hex(lapsed.replaceAll('-', '')),
+    );
+    // An invite an earlier run voided is void already: not counted again.
+    const voided = await mintInvite(w);
+    write(
+      w,
+      'UPDATE invite_code SET expires_at = 0 WHERE code_sha256 = ?',
+      await sha256Hex(voided.replaceAll('-', '')),
     );
     // A session its rider already ended keeps the moment they ended it.
     write(
@@ -151,11 +159,12 @@ describe('operator rider-tokens revoke (#3886)', () => {
     const ran = await runHere(w, 'rider-tokens', 'revoke');
     expect(ran.stderr).toBe('');
     expect(ran.status).toBe(0);
-    // Two sessions: the owner's and the rider's. Two invites: one was spent, one had lapsed.
+    // Two sessions: the owner's and the rider's. Three invites: of the five,
+    // one was spent and one was voided already.
     expect(JSON.parse(ran.stdout)).toEqual({
       command: 'rider-tokens revoke',
       sessionsRevoked: 2,
-      invitesVoided: 2,
+      invitesVoided: 3,
     });
 
     // The running instance refuses each bearer token at once, with no restart.
@@ -168,7 +177,7 @@ describe('operator rider-tokens revoke (#3886)', () => {
     expect(sessions.find((row) => row.token_sha256 === deputyHash)?.revoked_at).toBe(5);
 
     // A voided invite registers nobody, and the refusal spends nothing.
-    for (const code of [outstanding, another]) {
+    for (const code of [outstanding, another, lapsed, voided]) {
       const refused = await w.signIn(await testDevice(), { inviteCode: code });
       expect(codeOf(refused.body)).toBe('code_expired');
     }
@@ -205,7 +214,7 @@ describe('operator rider-tokens revoke (#3886)', () => {
       expect.objectContaining({
         source: 'cli',
         actor_athlete_id: null,
-        detail: 'sessions_revoked=2,invites_voided=2',
+        detail: 'sessions_revoked=2,invites_voided=3',
         outcome: 'done',
       }),
       expect.objectContaining({
@@ -238,6 +247,39 @@ describe('operator rider-tokens revoke (#3886)', () => {
     const linked = await link(w, await testDevice(), riderLink);
     expect(codeOf(linked.body)).toBe('code_used');
     expect(rowsOf(w, 'device_key')).toHaveLength(3);
+  });
+
+  it('voids every unused invite whatever the box’s clock says, so a corrected clock cannot revive one (#3900)', async () => {
+    const w = await start();
+    // A new box whose clock runs fast: the command reads its moment from it.
+    const live = await mintInvite(w);
+    // An invite the fast clock already counts as expired, whose life has not
+    // ended by the true time.
+    const lapsedEarly = await mintInvite(w);
+    const expiresAt = Math.floor(Date.now() / 1000) - 60;
+    write(
+      w,
+      'UPDATE invite_code SET expires_at = ? WHERE code_sha256 = ?',
+      expiresAt,
+      await sha256Hex(lapsedEarly.replaceAll('-', '')),
+    );
+
+    const ran = await runHere(w, 'rider-tokens', 'revoke');
+    expect(ran.status).toBe(0);
+    expect(JSON.parse(ran.stdout)).toMatchObject({ invitesVoided: 2 });
+
+    // The clock put right: before the early invite's expiry, and so an hour
+    // and more before the command's moment. Neither invite registers anybody.
+    w.clock.ms = (expiresAt - 3600) * 1000;
+    for (const code of [live, lapsedEarly]) {
+      const refused = await w.signIn(await testDevice(), { inviteCode: code });
+      expect(codeOf(refused.body)).toBe('code_expired');
+    }
+    expect(rowsOf(w, 'invite_code').filter((row) => row.used_at !== null)).toEqual([]);
+
+    // Run again: nothing is left to void.
+    const twice = await runHere(w, 'rider-tokens', 'revoke');
+    expect(JSON.parse(twice.stdout)).toMatchObject({ invitesVoided: 0 });
   });
 
   it.each([
