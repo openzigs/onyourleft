@@ -36,7 +36,7 @@
  * before anything about an athlete is read; `account_suspended` (#83) is a 403 sent only to the
  * suspended athlete's own devices, about their own account. `account_unconfirmed`
  * (#3910) is a 403 sent only to the athlete themselves, about their own account:
- * on the hosted sign-up, a sync write before their address is confirmed. A block
+ * on the hosted sign-up, a held write before their address is confirmed. A block
  * is never a 403: a request about somebody who blocked you is `not_found` (#83).
  */
 
@@ -69,7 +69,7 @@ export const ERROR_STATUS = {
   // already sealed `v: 2` here. SEALED, and its reply carries the mark.
   sealed_downgrade_refused: 403,
   account_suspended: 403,
-  // #3910 (ADR 0105 D-7): on the hosted sign-up, a sync write from an account
+  // #3910 (ADR 0105 D-7): on the hosted sign-up, a held write from an account
   // with no confirmed recovery address, or no consent to health data.
   account_unconfirmed: 403,
   step_up_required: 403,

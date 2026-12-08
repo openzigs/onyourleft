@@ -87,6 +87,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'createRoom',
+    whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
       'Make a room — a group ride or a race — on the caller’s own route (#784). PRIVATE unless `visibility` is `public`: a private room answers its code, to share; a public one (#788) has a `startsAt` within the next 12 hours, no code, and is listed for eligible athletes — only where the operator turned public rooms on, by an eligible athlete, at most 3 a day. The route is the creator’s own GPX, relayed to the members for the room’s lifetime and deleted once it is over. A `lapRace: { laps, items }` makes a private race a lap race on the creator’s loop, `lengthMetres` being one lap (#1910): refused for a group ride, a route that is not a loop, or a public room.',
@@ -113,6 +114,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     ),
     errors: [
       'unauthenticated',
+      'account_unconfirmed',
       'validation_failed',
       'not_eligible',
       'rate_limited',
@@ -134,6 +136,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'joinRoom',
+    whileUnconfirmed: 'held',
     reaches: { exempt: EXEMPT_ROOM },
     summary:
       'Join a private room by its code (#784). Rate-limited per athlete and per address, right or wrong; a code that is wrong, unknown or for a room that is over is `not_found`, the same answer every time.',
@@ -141,7 +144,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     rooms: true,
     auth: 'session',
     request: object({ code: string }),
-    errors: ['unauthenticated', 'not_found', 'rate_limited'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'not_found', 'rate_limited'],
     response: {
       contentType: 'application/json',
       schema: object(
@@ -202,6 +205,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     path: '/v1/rooms/{roomId}/join',
     sealed: 'only',
     operationId: 'joinPublicRoom',
+    whileUnconfirmed: 'held',
     reaches: {
       exempt:
         'joins a public room an eligible athlete was listed, by its id; refused as `not_found` where anybody in it blocks the caller or is blocked by them (#788)',
@@ -211,7 +215,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     identity: true,
     rooms: true,
     auth: 'session',
-    errors: ['unauthenticated', 'not_found', 'not_eligible'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'not_found', 'not_eligible'],
     response: {
       contentType: 'application/json',
       schema: object(
@@ -289,6 +293,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     path: '/v1/rooms/{roomId}/reports',
     sealed: 'only',
     operationId: 'reportInRoom',
+    whileUnconfirmed: 'open',
     reaches: {
       exempt:
         'names a SEAT in a room the caller is in, never an athlete; the room says who sits there, and the report goes to the moderators, never to the rider (#789)',
@@ -325,6 +330,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     path: '/v1/rooms/{roomId}/blocks',
     sealed: 'only',
     operationId: 'blockFromRaceResult',
+    whileUnconfirmed: 'open',
     reaches: {
       exempt:
         'names a ROW of a race’s result the caller rode in, never an athlete; only a row the caller is already shown by name, the block is the caller’s own row, and the answer names nobody (#1516)',
@@ -369,6 +375,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     path: '/v1/rooms/{roomId}/remove',
     sealed: 'only',
     operationId: 'removeFromMyRoom',
+    whileUnconfirmed: 'open',
     reaches: {
       exempt:
         'names a SEAT in the caller’s OWN private room, never an athlete; only the room’s host may, and the room says who sits there (#789)',

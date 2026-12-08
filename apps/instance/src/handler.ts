@@ -63,8 +63,9 @@ import { SEALED_PATH } from '@onyourleft/domain';
  *    awaiting approval unless the route `admitsPending` (#775,
  *    `registration_pending`), and not a suspended athlete's way-out session
  *    unless the route `admitsSuspended` (#898, `account_suspended`), nor, for
- *    a route that `keepsRiderData`, an account the hosted sign-up still holds
- *    (#3910, `account_unconfirmed`) — and a JSON object body (`validation_failed`).
+ *    a route `held` `whileUnconfirmed`, an account the hosted sign-up still
+ *    holds unless the request `narrows` (#3910, `account_unconfirmed`) — and
+ *    a JSON object body (`validation_failed`).
  * 4. **Whom the route reaches** (#83) — THE choke point. A route that names
  *    another athlete in its path is called only when `moderation.ts`
  *    §`canSee` says the caller may see them; otherwise the answer is
@@ -447,10 +448,14 @@ export function createHandler(options: HandlerOptions): Handler {
       if (caller.standing === 'suspended' && matched.admitsSuspended !== true) {
         return errorResponse('account_suspended');
       }
-      // #3910 (ADR 0105 D-7): on the hosted sign-up, nothing a rider syncs is
-      // kept until their address is confirmed and their consent given.
-      if (matched.keepsRiderData === true && (await identity?.syncWritesHeld(caller)) === true) {
-        return errorResponse('account_unconfirmed');
+      // #3910 (ADR 0105 D-7): on the hosted sign-up, nothing a rider sends is
+      // kept, and nothing spent, until their address is confirmed and their
+      // consent given — except a request that only narrows what is out there.
+      if (matched.whileUnconfirmed === 'held' && (await identity?.writesHeld(caller)) === true) {
+        const narrowing = matched.narrows === undefined ? undefined : jsonObject(body);
+        if (narrowing === undefined || matched.narrows?.(narrowing) !== true) {
+          return errorResponse('account_unconfirmed');
+        }
       }
     }
     if (!(await reachable(matched, params, caller))) return errorResponse('not_found');
