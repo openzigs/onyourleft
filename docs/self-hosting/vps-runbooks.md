@@ -236,7 +236,7 @@ or a package changes, so measure again before you rely on it.
 | Let's Encrypt's ACME API | Caddy | at issue and renewal, about every 60 days | classical: the server offers X25519 alone |
 | the git host of this repository | `deploy.sh` (`git fetch` of the tag and `main`) | at each deploy | classical: the server offers X25519 alone |
 | the image registries (the project's mirror and Docker Hardened Images, with the signing key and attestations) | `docker build`, `cosign`, `regctl`, `verify-dhi-image.sh` | at each deploy | classical from the project's mirror; Docker Hardened Images' registry offers hybrid |
-| the npm registry | the instance image's `pnpm install` in `docker build` | at each deploy | classical: the server offers X25519 alone |
+| the npm registry | the instance image's `pnpm install` in `docker build` | at each deploy | classical: the server refused TLS 1.3 and agreed X25519 over TLS 1.2 |
 | the vulnerability database | `trivy`, in the deploy's image scan | at each deploy | hybrid from `mirror.gcr.io`, trivy's first choice; classical from its fallback on the git host's registry |
 | the B2 bucket's S3 endpoint | restic | every 6 hours, and the weekly check | classical: B2 offers X25519 alone; restic encrypts every snapshot first |
 | the storage provider's native API (B2's sign-in, and the API host it answers with) | `check.sh --inside`, which reads the box's key's capabilities and the bucket's lifecycle rule there, since the S3 API cannot say | daily, from `daily-check.sh`, and at each run by hand | classical: B2 offers X25519 alone, and the host's `curl` has no ML-KEM |

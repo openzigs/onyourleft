@@ -185,7 +185,14 @@ case "$(basename "$0")" in
     ;;
   sshd) [ ! -e "${S}/sshd-invalid" ] ;;
   # `ssh -Q kex`: the key exchanges this OpenSSH knows (#3902).
-  ssh) [ "$1" = -Q ] && [ "$2" = kex ] && cat "${S}/ssh-kex" ;;
+  # ${S}/no-ssh: no ssh client on the box (#3919), as the shell answers one.
+  ssh)
+    if [ -e "${S}/no-ssh" ]; then
+      printf 'ssh: command not found\n' >&2
+      exit 127
+    fi
+    [ "$1" = -Q ] && [ "$2" = kex ] && cat "${S}/ssh-kex"
+    ;;
   tailscale)
     case "$*" in
       'ip -4') cat "${S}/ip4" ;;
@@ -591,6 +598,10 @@ check "no tailnet login yet: FAIL, exit non-zero" \
 check "no tailnet login yet: public 22 stays open, so the owner is not locked out" \
   'grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q "^ufw delete allow 22/tcp" "${S}/actions"'
 check "no tailnet login yet: sshd still listens everywhere" '! grep -q ListenAddress <<< "$(sshd_dropin)"'
+# #3919: the drop-in written while the window is open is hybrid-only too, not
+# only the one written once it closes.
+check "no tailnet login yet: sshd already offers only hybrid post-quantum key exchange" \
+  '[ "$(grep "^KexAlgorithms " <<< "$(sshd_dropin)")" = "KexAlgorithms sntrup761x25519-sha512@openssh.com" ]'
 check "no tailnet login yet: nothing is purged" \
   '[ -s "${ROOT}/var/log/auth.log" ] && [ -s "${S}/journal" ] && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
 
@@ -655,6 +666,14 @@ grep -v x25519-sha512 "${S}/ssh-kex" > "${S}/ssh-kex.new" && mv "${S}/ssh-kex.ne
 run_bootstrap
 check "no hybrid post-quantum key exchange: FAIL, no drop-in, ufw untouched" \
   '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- this OpenSSH offers no hybrid post-quantum key exchange; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
+
+# #3919: a box with no ssh client cannot say which key exchanges its OpenSSH
+# knows. Its own FAIL, not "no hybrid key exchange", and nothing changed.
+new_box
+touch "${S}/no-ssh"
+run_bootstrap
+check "no ssh client: FAIL that names it, no drop-in, ufw untouched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- the ssh client is not installed or could not list its key exchanges (ssh -Q kex): install openssh-client; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
 
 new_box
 touch "${S}/sshd-invalid"

@@ -1243,10 +1243,36 @@ they still get forward secrecy, but not protection from a future quantum compute
 offers until a newer OpenSSH arrives (checked against 24.04's `openssh-server` package on 2026-12-07).
 Bootstrap writes only names `ssh -Q kex` lists, since sshd will not start with a name it does not know,
 and it fails with nothing changed when the list holds none. `check.sh --inside` fails if sshd
-offers anything else, for example a provider's drop-in read before bootstrap's. **Your SSH client needs
-OpenSSH 8.5 or later**. macOS and current Linux and Windows OpenSSH all qualify. When you first run a
-`bootstrap.sh` that sets this, keep your session open and log in from a second terminal before closing
-it: a restart keeps open sessions.
+offers anything else, for example a provider's drop-in read before bootstrap's. A box with no `ssh`
+client cannot list them, and bootstrap says that, with nothing changed
+([#3919](https://github.com/openzigs/onyourleft/issues/3919)).
+
+**Which SSH clients work.** On Ubuntu 24.04 the only key exchange the box offers is
+`sntrup761x25519-sha512@openssh.com`, so **your SSH client needs OpenSSH 8.5 or later**: current macOS,
+current Linux distributions, and Windows 11's built-in OpenSSH qualify. These do **not** offer it, and
+cannot log in:
+
+- **Windows 10's built-in OpenSSH** (8.1). Install a current Win32-OpenSSH release, or use WSL.
+- Clients that are not OpenSSH and lack the exchange: tools built on Go's `x/crypto/ssh`, Python's
+  `paramiko`, and `libssh2`-based apps, which include many phone SSH apps. Check a client's key
+  exchange list for `sntrup761x25519-sha512@openssh.com` (or `mlkem768x25519-sha256`, once the box
+  offers it) before you depend on it.
+
+**Before you re-run `bootstrap.sh` on a box that does not have this yet**, prove that your own client
+will still get in. From the admin computer:
+
+```bash
+ssh -o KexAlgorithms=sntrup761x25519-sha512@openssh.com <ops user>@<the box's tailnet name> true
+```
+
+It must exit with no error. That proves your client offers the one exchange the box will accept. Run it
+again with the client of every other device you log in with. Then check that `bootstrap.sh`'s last run
+printed `PASS break-glass password set`. Keep your session open while you re-run bootstrap, and log in
+from a second terminal before you close the first one: a restart keeps open sessions. **If the second
+login fails**, do not close the first session. Without one, use the provider's web console, log in as
+the ops user with the break-glass password, and remove the `KexAlgorithms` line from
+`/etc/ssh/sshd_config.d/10-onyourleft.conf`. Restart `ssh.service`, then upgrade your client before
+you run bootstrap again.
 
 The tailnet underneath is **classical**. WireGuard and Tailscale's control protocol agree their keys with
 Curve25519 (Noise), with no post-quantum exchange. Admin SSH runs inside the tailnet, so a recording
