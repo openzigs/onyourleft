@@ -16,6 +16,11 @@
   terms, refund terms and how it applies the 14-day withdrawal right, on the day of integration (ADR
   0106 D-5.2 and D-6.2), and changes section 5 if they differ; and decides whether the paid plan is
   still offered in the United States only, as the beta is (section 1 says so for now).
+- **Re-plans on our AI key belong to the paid plan only** (section 2), and the beta does not offer
+  them: today the app asks the instance for a re-plan only on its own machine's model, and the
+  [Consumer Health Data page](consumer-health-data.md) says the AI model service gets write-ups
+  only. Before this is published, that page's AI row and its re-plan sentence change in the same
+  step as the paid plan turns them on.
 - **Adapted in part** from the [Basecamp open-source policies](https://github.com/basecamp/policies),
   licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): the shape of the cancellation
   and refund sections. Basecamp does not endorse it.

@@ -1091,6 +1091,9 @@ deletion="$(awk '/^## 5\. A deletion request/{on=1} on' "${DOC}" | tr -s ' \n' '
 for line in 'send each processor we shared the data with a notice that names no rider' \
   'OVHcloud (the server and its own daily backup), Backblaze (the encrypted backup copy) and the AI model service' \
   'Never put a name, an email address, an account id or a recovery code in it.' \
+  "A rider's own deletion in the app tells you neither who nor, reliably, whether" \
+  'record it only as `POST /v1/sealed`, the same as every other sealed request.' \
+  'A `/v1/account` line or count is an unsealed attempt that was refused, not a deletion.' \
   'every month, whether or not you know of a deletion, send a notice on the first day of the month' \
   '**Record the fact and the date** of each notice' 'Nothing that names the rider.' \
   'Resend, the mail provider, gets no notice'; do
@@ -1098,6 +1101,19 @@ for line in 'send each processor we shared the data with a notice that names no 
     ok "deletion request: ${line}"
   else
     bad "deletion request: ${line}" "section 5 of vps-runbooks.md has no such line"
+  fi
+done
+
+# Step 2 once said the request counter could show whether and when a rider
+# deleted an account. On an instance that holds keys the erase arrives inside
+# POST /v1/sealed, which the handler logs and counts by the outer route only
+# (handler.ts dispatchInner), so neither the log nor the metric can (the Fable
+# 5.2 check of b9f29fd51, findings 2 and 3). Refuse the claim's return.
+for line in 'can show you whether' 'counts erase requests' 'tells you who' 'with the rider'; do
+  if grep -qF -- "${line}" <<< "${deletion}"; then
+    bad "deletion request refuses: ${line}" "section 5 of vps-runbooks.md says it"
+  else
+    ok "deletion request refuses: ${line}"
   fi
 done
 
