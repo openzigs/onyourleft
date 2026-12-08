@@ -40,9 +40,9 @@ it**, as consumer health data, whether or not a court would. That is:
 - **What you send for an AI feature you ask for**: a ride's numbers for a write-up, your words to
   mask and your privacy zones (so they can be masked before anything leaves), block summaries for a
   re-plan, and what the AI pacer and AI bots are sent during a ride.
-- **Pictures of your body**, from the side camera, **only if you switch on sending them to a hosted
-  service you hold your own key for**. They pass through the hosted instance and are **never
-  stored** there: see **Pictures of your body** below.
+- **Pictures of your body**, from the side camera, **only while you have switched on sending them
+  to your instance**. They pass through the hosted instance and are **never stored** there, and only
+  a hosted service you hold your own key for looks at them: see **Pictures of your body** below.
 - **The evidence of your consent**: when you gave it, and which wording you agreed to (its version,
   below).
 
@@ -119,7 +119,7 @@ Beside the box:
 
 Under it:
 
-> We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it when you sync, and while you ride in a room or race you join: your power and cadence, your declared weight as you join, and the result of a race, which it keeps. It keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service. A picture of you goes only to a service you hold your own key for, and only while you have switched that on. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.
+> We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it when you sync, and while you ride in a room or race you join: your power and cadence, your declared weight as you join, and the result of a race, which it keeps. It keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service. A picture of you is sent only while you have switched that on, is not kept by this server, and is looked at only by a service you hold your own key for. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.
 
 With a link to this page.
 

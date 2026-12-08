@@ -75,7 +75,7 @@ describe('the consent to health data, as published (#3515)', () => {
       'your declared weight as you join, and the result of a race, which it keeps',
     );
     expect(hint).not.toContain('each time you send one');
-    expect(hint).toContain('A picture of you goes only to a service you hold your own key for');
+    expect(hint).toContain('is looked at only by a service you hold your own key for');
   });
 
   it('has a section on the page for every version the instance accepts, and the app sends the newest', () => {
