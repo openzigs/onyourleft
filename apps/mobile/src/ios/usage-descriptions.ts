@@ -20,9 +20,10 @@
  *
  * - **native**: Swift and Objective-C — the app's own, each plugin
  *   `CapApp-SPM/Package.swift` names, and `@capacitor/ios`;
- * - **web**: `apps/web/src`, which the WebView runs. WebKit asks iOS on the
- *   page's behalf, so `getUserMedia` with video needs the camera string just
- *   as `AVCaptureDevice` would.
+ * - **web**: `apps/web/src` and the `src` of each `packages/*` it depends on,
+ *   which the WebView runs. WebKit asks iOS on the page's behalf, so
+ *   `getUserMedia` with video needs the camera string just as
+ *   `AVCaptureDevice` would.
  *
  * {@link usageDescriptionFaults} then holds `Info.plist` to exactly the keys
  * the scan found.
@@ -32,7 +33,9 @@
  * file-accept.test.ts`'s check, which refuses any that would. A request made
  * through a binary framework, or a local-network connection opened by
  * `fetch` to a LAN address (the iOS app offers no instance, `offered.ts`), is
- * outside a text scan too.
+ * outside a text scan too. The microphone is found only from constraints in
+ * the same file as the `getUserMedia` call: `audio: true` built in another
+ * module and passed in is not seen.
  */
 
 import { swiftCode } from './swift-network';

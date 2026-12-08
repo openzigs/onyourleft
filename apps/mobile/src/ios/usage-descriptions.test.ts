@@ -6,14 +6,14 @@
  *
  * The scan reads the native sources `privacy-manifest.test.ts` reads (the app's
  * Swift, each plugin `Package.swift` names, and `@capacitor/ios`'s two
- * frameworks) and the web client the WebView runs, `apps/web/src`. The
- * imports from `apps/web` are read as text, not imported.
+ * frameworks) and the web client the WebView runs, `apps/web/src` and the
+ * `packages/*` it depends on. They are read as text, not imported.
  *
  * ⚠️ The built `.app`'s copy of the strings is `tools/ios-ci.mjs built-app`'s
  * to read; this holds the source file Xcode copies.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -67,7 +67,21 @@ const NATIVE_FILES = [
   join(CAPACITOR_IOS, 'Capacitor', 'Capacitor'),
   join(CAPACITOR_IOS, 'CapacitorCordova', 'CapacitorCordova'),
 ].flatMap((directory) => walk(directory, NATIVE));
-const WEB_FILES = walk(WEB_SRC, WEB);
+/**
+ * The `packages/*` sources the client bundles: each `@onyourleft/<name>` in
+ * `apps/web`'s `dependencies` that is a package of this repository.
+ */
+const PACKAGE_SRCS = Object.keys(
+  (
+    JSON.parse(readFileSync(join(ROOT, 'apps', 'web', 'package.json'), 'utf8')) as {
+      dependencies: Record<string, string>;
+    }
+  ).dependencies,
+)
+  .flatMap((name) => /^@onyourleft\/(.+)$/.exec(name)?.[1] ?? [])
+  .map((name) => join(ROOT, 'packages', name, 'src'))
+  .filter((directory) => existsSync(directory));
+const WEB_FILES = [WEB_SRC, ...PACKAGE_SRCS].flatMap((directory) => walk(directory, WEB));
 
 /** `resource → the first place found`, over `files` of one kind. */
 function scan(files: readonly string[], kind: SourceKind): Map<string, string> {
@@ -82,6 +96,13 @@ function scan(files: readonly string[], kind: SourceKind): Map<string, string> {
   return found;
 }
 
+/** Each `…UsageDescription` key in `plist` that {@link KNOWN_USAGE_KEYS} does not hold. */
+function unknownUsageKeys(plist: Readonly<Record<string, unknown>>): string[] {
+  return Object.keys(plist).filter(
+    (key) => /UsageDescription$/.test(key) && !KNOWN_USAGE_KEYS.includes(key),
+  );
+}
+
 const info = parsePlist(readFileSync(INFO_PLIST, 'utf8')) as Record<string, unknown>;
 
 describe('Info.plist usage descriptions — what the app reaches', () => {
@@ -93,9 +114,11 @@ describe('Info.plist usage descriptions — what the app reaches', () => {
     expect(files.some((file) => file.endsWith('Capacitor/CAPBridgeViewController.swift'))).toBe(
       true,
     );
-    expect(WEB_FILES.map((file) => relative(ROOT, file))).toContain(
-      'apps/web/src/camera/browser-camera.ts',
-    );
+    const web = WEB_FILES.map((file) => relative(ROOT, file));
+    expect(web).toContain('apps/web/src/camera/browser-camera.ts');
+    // The packages the client bundles run in the WebView too.
+    expect(web.some((file) => file.startsWith('packages/sensors/src/'))).toBe(true);
+    expect(web.some((file) => file.startsWith('packages/store/src/'))).toBe(true);
   });
 
   it('finds what the app uses on 2026-12-08: Bluetooth natively, the camera through WebKit', () => {
@@ -112,8 +135,18 @@ describe('Info.plist usage descriptions — what the app reaches', () => {
     ]);
     expect(usageDescriptionFaults(info, used)).toEqual([]);
     // A key this table does not know would escape the "nothing else" half.
-    const declared = Object.keys(info).filter((key) => /^NS\w+UsageDescription$/.test(key));
-    expect(declared.filter((key) => !KNOWN_USAGE_KEYS.includes(key))).toEqual([]);
+    expect(unknownUsageKeys(info)).toEqual([]);
+  });
+
+  it('counts every usage key as one to know, NS-prefixed or not', () => {
+    expect(
+      unknownUsageKeys({
+        NSCameraUsageDescription: 'a',
+        NFCReaderUsageDescription: 'b',
+        NSFaceIDUsageDescription: 'c',
+        CFBundleName: 'd',
+      }),
+    ).toEqual(['NFCReaderUsageDescription', 'NSFaceIDUsageDescription']);
   });
 });
 
